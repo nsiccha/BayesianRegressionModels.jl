@@ -5636,9 +5636,13 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     # periodic term's period. Fit-role inputs: a frozen replay keeps the fit's.
     modes = _rk_fit_input!(derived, columns, taken, Symbol(id, :_modes),
         collect(Int, state.K))
-    settings = _rk_fit_input!(derived, columns, taken, Symbol(id, :_settings),
-        _rk_hsgp_setting_values(state))
-    common = merge(common, (; modes, settings))
+    # The settings are inputs of their own, named for what they hold
+    # (`_rk_plan_hsgp_inputs!`). The spelling through 0.2.425 packed them into
+    # one `settings` vector, which a replay of it still reads.
+    common = merge(common, _rk_legacy_smooth() ?
+        (; modes, settings=_rk_fit_input!(derived, columns, taken, Symbol(id, :_settings),
+            _rk_hsgp_setting_values(state))) :
+        (; modes, inputs=_rk_plan_hsgp_inputs!(derived, columns, taken, id, state)))
     if state.cov === :periodic
         return _RKTermSpec(:hsgp, collect(axes),
             (; id, k=only(state.K), cov=:periodic, period=state.period, common...), id, id)
@@ -5685,7 +5689,23 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
             latent=state.latent, orthogonal, common..., grouped...), id, id)
 end
 
-# A term's `settings` input: a periodic term's period, then its anchor;
+# A term's settings as fit-role inputs, one per kind, each a vector over the
+# term's axes: the boundary factors of an automatic domain, the centers and
+# half-widths of a fixed one, the anchor of an anchored term; a periodic term's
+# period (one element). A kind the term does not have is `nothing`.
+function _rk_plan_hsgp_inputs!(derived, columns, taken, id, state)
+    input(name, values) = _rk_fit_input!(derived, columns, taken, Symbol(id, :_, name),
+        collect(Float64, values))
+    anchor = get(state, :anchor, nothing)
+    anchor = anchor === nothing ? nothing : input(:anchor, anchor)
+    none = (; boundary=nothing, center=nothing, width=nothing, period=nothing, anchor)
+    state.cov === :periodic && return merge(none, (; period=input(:period, (state.period,))))
+    state.explicit_domain || return merge(none, (; boundary=input(:boundary, state.c)))
+    merge(none, (; center=input(:center, first.(state.fits)),
+        width=input(:width, last.(state.fits))))
+end
+
+# The `settings` input of the spelling through 0.2.425: a periodic term's period, then its anchor;
 # otherwise each axis's boundary factor, then each axis's fixed center and
 # half-width when its domain is fixed, then each axis's anchor when anchored
 # (`_rk_hsgp_boundary`, `_rk_hsgp_fixed_center`, `_rk_hsgp_anchor_value`).

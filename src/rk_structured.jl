@@ -174,7 +174,10 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
     # The weights' spectral scales are a value of the block (`spectral`).
     spectral = _rk_block_local!(block, :spectral_scale)
     value = _rk_block_local!(block, :value)
-    scales_call, value_call = _rk_ast_hsgp_value_graph!(definitions, term, taken, arguments,
+    # The graphs read the term's basis: composed from its axes in the spelling
+    # through 0.2.425, passed in by the current one (src/rk_smooth_program.jl).
+    graphs! = _rk_legacy_smooth() ? _rk_ast_hsgp_value_graph! : _rk_ast_hsgp_spectral!
+    scales_call, value_call = graphs!(definitions, term, taken, arguments,
         sigma, rho, weights_value, spectral, bindings; group_index, multigroup)
     push!(block.statements, Expr(:(=), spectral, scales_call), Expr(:(=), value, value_call))
     doc = @_rk_definition_doc """
