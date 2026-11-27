@@ -1206,6 +1206,10 @@ _rk_ast_observed_slice(value::Expr, jobs, rows) =
 # SBBRMI's `<target>`: a linked predictor's carries its link (`log_v`).
 _rk_ast_linked_target(predictor) = predictor.link === :identity ?
     string(predictor.name) : string(predictor.link, "_", predictor.name)
+# Whether the predictor is one smooth term drawn under the predictor's own
+# link-scale name `name` (`_rk_smooth_term_id!`).
+_rk_ast_sole_smooth(predictor, name::Symbol) = any(term ->
+    term.kind in (:hsgp, :spline) && term.options.id === name, predictor.terms)
 
 # Each linked predictor's linear predictor, by the name its responses read it
 # under: `log_v` of `log(v) ~ …`, whose authored name is the response-scale
@@ -2313,7 +2317,10 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     rename = Dict{Symbol,Symbol}()
     for predictor in plan.predictors
         if predictor.link !== :identity
-            rename[predictor.name] =
+            # A predictor that is one smooth term draws it under this very
+            # name (`_rk_smooth_term_id!`), so the name is already its own.
+            linked = Symbol(_rk_ast_linked_target(predictor))
+            rename[predictor.name] = _rk_ast_sole_smooth(predictor, linked) ? linked :
                 _rk_ast_fresh_name(_rk_ast_linked_target(predictor), taken)
             continue
         end
@@ -2824,7 +2831,9 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             lone_intercepts[lhs] = affine
             affine = Expr(:call, :fill, affine, Expr(:call, :length, predictor.row_source))
         end
-        push!(stmts, Expr(:(=), lhs, affine))
+        # A predictor that is one smooth term was drawn under its own name
+        # above; it needs no `lhs = lhs`.
+        affine === lhs || push!(stmts, Expr(:(=), lhs, affine))
         if predictor.link !== :identity || values && lhs !== predictor.name
             value = _rk_value_link!(bindings, predictor.link, lhs, taken)
             push!(stmts, Expr(:(=), predictor.name, value))

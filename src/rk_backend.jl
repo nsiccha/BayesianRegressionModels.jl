@@ -5044,6 +5044,44 @@ function _rk_mint_smooth_id!(taken::Set{Symbol},
     _rk_mint_generated!(taken, columns, base)
 end
 
+# The smooth-term program as BRM emitted it through 0.2.425: a term named for
+# its axes, with a serial on a repeat, and an `hsgp` term's sizes, settings,
+# basis fit and length-scale floor as main-block statements of their own. A
+# fitted state or checkpoint exported by such a BRM stores that program. A
+# replay recognises it by planning and emitting under this switch
+# (`_rk_checked_fitted_state`) and then reads its fitted values in the current
+# program's form. Nothing else emits that spelling.
+const _RK_LEGACY_SMOOTH_PROGRAM = gensym(:legacy_smooth_program)
+_rk_legacy_smooth() = get(task_local_storage(), _RK_LEGACY_SMOOTH_PROGRAM, false)::Bool
+_rk_with_legacy_smooth(f) = task_local_storage(f, _RK_LEGACY_SMOOTH_PROGRAM, true)
+
+# The name a smooth term (`hsgp`, `s`, `t2`) is drawn under, which prefixes its
+# sampled coordinates and its generated inputs.
+# - A predictor that is exactly this term draws it under the predictor's own
+#   link-scale name `sole` (`season_cos ~ 0 + hsgp(east, north)` is
+#   `season_cos ~ brm_hsgp_effect(…)`; `log(err) ~ 0 + s(x)` draws `log_err`),
+#   so the program binds the name the declaration binds and needs no
+#   `season_cos = …` statement. The name is the predictor's, so only another
+#   model value or data column of the link-scale name takes it away.
+# - A term in a sum is named for its axes, `hsgp_east_north`; a repeat over the
+#   same axes is named for its predictor as well, `hsgp_<scope>_east_north`,
+#   as SBBRMI names its carriers (`_sb_unique_structured_term_names`) and as
+#   `mo` terms are named here (`_rk_ast_monotonic_name`). `scope` is the
+#   predictor's link-scale name.
+function _rk_smooth_term_id!(taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector},
+        family::String, axes::String, target::Symbol, sole, scope::String)
+    base = string(family, "_", axes)
+    _rk_legacy_smooth() && return _rk_mint_smooth_id!(taken, columns, base)
+    if sole !== nothing && !haskey(columns, sole) && (sole === target || !(sole in taken))
+        push!(taken, sole)
+        return sole
+    end
+    name = Symbol(base)
+    name in taken || haskey(columns, name) ||
+        return _rk_mint_smooth_id!(taken, columns, base)
+    _rk_mint_smooth_id!(taken, columns, string(family, "_", scope, "_", axes))
+end
+
 # `sd(...)` smoothing-scale overrides are sequenced: the thin-layer
 # spline surface takes default half-normal scales and fails overrides
 # closed, so BRM rejects them here with RK attribution instead of
@@ -5095,10 +5133,10 @@ end
 function _rk_plan_spline_term!(prepared::_BRMPreparedTerm{typeof(s)},
         target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector}, taken::Set{Symbol};
-        derived::Vector{_RKDerivedSpec})
+        derived::Vector{_RKDerivedSpec}, sole=nothing, scope::String=string(target))
     axis = prepared.source
     _rk_plan_spline_axis!(axis, target, "s", data, columns)
-    id = _rk_mint_smooth_id!(taken, columns, "s_" * string(axis))
+    id = _rk_smooth_term_id!(taken, columns, "s", string(axis), target, sole, scope)
     fit_columns = (_rk_fit_twin!(derived, columns, taken, data, axis),)
     _RKTermSpec(:spline, [axis],
         (; id, kind=:tps, k=prepared.state.fit.k, fit_columns), id, id)
@@ -5107,12 +5145,12 @@ end
 function _rk_plan_spline_term!(prepared::_BRMPreparedTerm{typeof(t2)},
         target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector}, taken::Set{Symbol};
-        derived::Vector{_RKDerivedSpec})
+        derived::Vector{_RKDerivedSpec}, sole=nothing, scope::String=string(target))
     first_axis, second_axis = prepared.source
     _rk_plan_spline_axis!(first_axis, target, "t2", data, columns)
     _rk_plan_spline_axis!(second_axis, target, "t2", data, columns)
-    base = "t2_" * string(first_axis) * "_" * string(second_axis)
-    id = _rk_mint_smooth_id!(taken, columns, base)
+    id = _rk_smooth_term_id!(taken, columns, "t2",
+        string(first_axis, "_", second_axis), target, sole, scope)
     fit_columns = Tuple(_rk_fit_twin!(derived, columns, taken, data, axis)
         for axis in (first_axis, second_axis))
     # The basis sizes are a fit-role input, so the program spells neither.
@@ -5492,7 +5530,8 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector}, taken::Set{Symbol}; hyper_plans=(),
         rho_stated=false, sigma_stated=false, derived::Vector{_RKDerivedSpec},
-        masked_axes::AbstractDict=Dict{Symbol,Any}())
+        masked_axes::AbstractDict=Dict{Symbol,Any}(), sole=nothing,
+        scope::String=string(target))
     prefix = "RK backend"
     state = prepared.state
     # A model-derived axis (an assignment or predictor value) is read by
@@ -5532,8 +5571,8 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         haskey(masked_axes, axis) &&
             _rk_plan_masked_axis!(axis, masked_axes[axis], columns, taken, derived)
     end
-    base = "hsgp_" * join(string.(axes), "_")
-    id = _rk_mint_smooth_id!(taken, columns, base)
+    id = _rk_smooth_term_id!(taken, columns, "hsgp", join(string.(axes), "_"), target,
+        sole, scope)
     # `length_scale_floor` in the length-scale prior reads the floor as a prior
     # argument, so the declaration needs no separate truncation (decision 1fk9b29).
     rho_floor_named = _brm_has_floor_marker(state.rho_prior)
@@ -6613,6 +6652,12 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     geometry = _rk_model_predictor_geometry(
         brmi, context, target; available_predictors=available,
         tolerant_default, matched_defaults)
+    # The predictor's link-scale name, `log_err` of `log(err) ~ …`
+    # (`_rk_ast_linked_target`), and whether one smooth term is all it holds:
+    # that term is then drawn under this name (`_rk_smooth_term_id!`).
+    scope = link === :identity ? string(target) : string(link, "_", target)
+    sole = length(structured) == 1 && isempty(grouped) &&
+        all(t -> t isa Integer && iszero(t), ordinary) ? Symbol(scope) : nothing
     for (raw, prepared) in zip(structured, geometry.terms)
         before = length(terms)
         if prepared.callable === gp
@@ -6620,10 +6665,10 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
                 prepared, target, context.data, columns, taken))
         elseif prepared.callable === s || prepared.callable === t2
             push!(terms, _rk_plan_spline_term!(
-                prepared, target, context.data, columns, taken; derived))
+                prepared, target, context.data, columns, taken; derived, sole, scope))
         elseif prepared.callable === hsgp
             push!(terms, _rk_plan_hsgp_term!(
-                prepared, target, context.data, columns, taken; derived,
+                prepared, target, context.data, columns, taken; derived, sole, scope,
                 masked_axes=_brm_masked_axis_columns(brmi),
                 hyper_plans=Tuple(p for p in _sb_collect_hyper_plans(brmi; prefix)
                     if p.lp === target && p.term_key === _brm_prepared_term_key(raw)),
@@ -8824,8 +8869,12 @@ function _rk_gate_name_hygiene!(predictor_specs::AbstractVector,
             "$prefix: generated derived column `$dn` collides with raw " *
             "column `$dn`; rename the raw column")
     end
+    # A predictor that is one smooth term draws it under the predictor's own
+    # name (`_rk_smooth_term_id!`), which is then no collision.
     snames = Symbol[]
+    own = Set{Symbol}()
     for spec in predictor_specs, term in spec.terms
+        term.kind in (:spline, :hsgp) && term.options.id === spec.name && push!(own, spec.name)
         term.kind === :spline || continue
         push!(snames, term.options.id)
     end
@@ -8835,7 +8884,7 @@ function _rk_gate_name_hygiene!(predictor_specs::AbstractVector,
         sn in both && error(
             "$prefix: internal: generated spline id `$sn` collides with " *
             "a parameter/assignment name")
-        sn in pnames && error(
+        sn in pnames && !(sn in own) && error(
             "$prefix: internal: generated spline id `$sn` collides with " *
             "predictor `$sn`")
         haskey(columns, sn) && error(
@@ -8890,7 +8939,7 @@ function _rk_gate_name_hygiene!(predictor_specs::AbstractVector,
         hn in both && error(
             "$prefix: internal: generated hsgp id `$hn` collides with " *
             "a parameter/assignment name")
-        hn in pnames && error(
+        hn in pnames && !(hn in own) && error(
             "$prefix: internal: generated hsgp id `$hn` collides with " *
             "predictor `$hn`")
         haskey(columns, hn) && error(
