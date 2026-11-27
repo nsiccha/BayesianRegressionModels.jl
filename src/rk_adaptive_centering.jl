@@ -733,7 +733,11 @@ end
 function _rk_adaptive_hsgp_widths(rk::RKBRMI, r, o)
     D = length(r.axes)
     if r.fit !== nothing
-        fit = Float64.(_rk_frozen_values(rk, [r.fit]).values[r.fit])
+        # The fit vector itself (the spelling through 0.2.425 and a record
+        # member), or its place in the term's fitted basis.
+        name, piece = r.fit isa Pair ? r.fit : (r.fit, nothing)
+        value = _rk_frozen_values(rk, [name]).values[name]
+        fit = Float64.(piece === nothing ? value : value[piece])
         index = _rk_hsgp_fit_index(o, D)
         return [fit[index.width(j)] for j in 1:D]
     end
