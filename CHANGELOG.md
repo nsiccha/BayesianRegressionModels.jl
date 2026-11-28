@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.440
+
+- A fitted RK open, `RKBRMI(template, state)`, reuses the structural lowering
+  of its declaration's earlier opens, including one a package image's workload
+  made. BRM keeps ReactiveKernelsPPL's `LoweringCache` beside the declaration's
+  emitted definitions and kernel-construction cache, and every lowering of a
+  fitted program (opens, design binders, replays) passes it.
+  ReactiveKernelsPPL still reads the current design and frozen fit values on
+  every call, and the stored lowering holds no fit data. While a package image
+  is generated an open lowers once more, so a workload that opens a fit once
+  also compiles the code a later hit runs. A program the cache does not
+  recognise lowers as before; at ReactiveKernelsPPL 0.1.275 that includes
+  every model with a `constant(...)` statement. On public synthetic
+  regressions with 58, 85 and 432 coordinates, a warm hit lowers in 0.4–0.6 ms
+  instead of 1.7–4.5 ms and allocates 0.2–0.3 MB instead of 1.0–1.5 MB; whole
+  opens of those models, first or repeated, are not measurably faster.
+
 ## 0.2.439
 
 - The Laplace mode searches of `brm_laplace_problem` (whole-model,

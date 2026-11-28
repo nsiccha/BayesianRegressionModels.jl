@@ -19,12 +19,36 @@
         result = Base.invokelatest(query, u)
         result isa Tuple ? only(result) : result
     end
+    # Whether an open's lowering replays its program's one stored lowering:
+    # only an actual hit copies a marker pushed into the stored plan.
+    function lowering_hit(rk)
+        program = ext._rk_program(rk)
+        length(program.plans.entries) == 1 || return false
+        stored = only(values(program.plans.entries)).plan
+        marker = :from_stored_lowering => :from_stored_lowering
+        push!(stored.named_values, marker)
+        lowered = try
+            first(ext._rk_lower_program(program, rk.plan; frozen=ext._rk_frozen(rk)))
+        finally
+            pop!(stored.named_values)
+        end
+        !isempty(lowered.named_values) && last(lowered.named_values) == marker
+    end
 
     a, b = fetch.([Threads.@spawn RKBRMI(W.template(design), state) for state in states])
     @test parentmodule(ext._rk_program(a).mod) === W
     centered_builds = ext._rk_program(a).builds
     @test !isnothing(image_constructors[centered_builds]) &&
         centered_builds.entry === image_constructors[centered_builds]
+    # The workload's structural lowering is in the image beside its kernel
+    # construction, and every open of either fit replays it. It stores no
+    # data, frozen value or input description of the fit it lowered (BRM's
+    # image-content decision `15fi19v`).
+    @test ext._rk_program(b).plans === ext._rk_program(a).plans
+    @test lowering_hit(a) && lowering_hit(b)
+    image_lowering = only(values(ext._rk_program(a).plans.entries)).plan
+    @test isempty(image_lowering.columns) && image_lowering.data_values === nothing
+    @test isempty(image_lowering.frozen.values) && isempty(image_lowering.frozen.inputs)
     @test ext._rk_program(b).mod === ext._rk_program(a).mod
     @test ext._rk_program(a).captured !== ext._rk_program(b).captured
     @test rk_bound_plan(a) !== rk_bound_plan(b)
@@ -68,6 +92,8 @@
     opens = fetch.([Threads.@spawn RKBRMI(builder(design), own) for _ in 1:4])
     @test parentmodule(ext._rk_program(first(opens)).mod) === Main
     @test all(rk -> ext._rk_program(rk).mod === ext._rk_program(first(opens)).mod, opens)
+    # They share one lowering too, stored by whichever open lowered first.
+    @test lowering_hit(last(opens))
     @test all(rk -> mean_prediction(rk) == mean_prediction(first(opens)), opens)
     @test first(opens).model.spec.ports !== last(opens).model.spec.ports
     @test rk_bound_plan(first(opens)) !== rk_bound_plan(last(opens))
@@ -125,6 +151,9 @@
     builds = ext._rk_program(before).builds
     @test !isnothing(image_constructors[builds]) && builds.entry === image_constructors[builds]
     @test ext._rk_program(reopen()).builds === builds
+    # The supplied graph binds by its ports and revision, so the image's
+    # lowering of this program is replayed too.
+    @test lowering_hit(before)
     # A provider returning a graph created for this call must not root it
     # in a package image or in the runtime definitions table.
     code = Dict{Symbol,Any}()
