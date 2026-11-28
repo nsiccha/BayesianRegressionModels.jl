@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.439
+
+- RKBRMI takes an `offset(...)` of a model value that reads an assignment
+  written with a dotted call or one of Base's constants, such as
+  `wave_cos = cos.(2π .* month ./ months)` read by
+  `offset(season_cos[cell_pos] .* wave_cos)`, and so a named term's
+  `multiply = wave_cos`. Before, it refused them as reading "a model value that
+  is neither a scalar nor a value on data rows": the row check of an offset
+  did not read `cos.(…)` as the elementwise `cos(…)` or `π` as a scalar, although
+  the program computes both. Such an assignment now lies on its data's rows.
+
 ## 0.2.438
 
 - A term inside a formula can carry a name: `(name = terms)` as a summand of
