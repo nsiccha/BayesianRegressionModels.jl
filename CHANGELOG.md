@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.435
+## 0.2.437
 
 - **Breaking:** the ReactiveKernelsPPL program `RKBRMI` emits for smooth terms
   (`hsgp`, `s`, `t2`) is restructured (read it with `rkppl_source(rk)`). The
@@ -88,6 +88,25 @@ instead of failing at run time.
   resume, because its identity holds the older program. Finish such a run on
   the version that started it, or start it again. A model without smooth terms
   keeps its program and its checkpoints.
+
+## 0.2.436
+
+- SBBRMI spells `logit(x)` (LogExpFunctions' function, which BRM exports) as
+  Stan's `logit` in a component member's body and in a model-scope
+  expression, as it spells `logistic` as `inv_logit`. Before, such a model
+  stopped in the StanBlocks transpile with "`tracetype` not defined for
+  logit(::real)", for example `p = logistic.(logit(share) .+ b .* x)`.
+
+## 0.2.435
+
+- A record member's linked predictor can put its margin in the parent's
+  correlation block: `logit(share) ~ 1 + (1 | parentblock(:p) | entry.subject)`
+  builds in SBBRMI and RKBRMI and binds `share` on the response scale, as the
+  identity spelling `logit_share ~ ...` followed by
+  `share = logistic.(logit_share)` does. It failed with
+  `UndefVarError: parentblock not defined` before. A linked predictor that is
+  only its margin, `log(rate) ~ 0 + (1 | parentblock(:p) | entry.subject)`,
+  works too.
 
 ## 0.2.434
 

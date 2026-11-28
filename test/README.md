@@ -1,7 +1,7 @@
 # Running the tests
 
 `rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
-0.2.435 from a model with smooth terms replays on this BRM, which writes such
+0.2.437 from a model with smooth terms replays on this BRM, which writes such
 terms differently (a one-term predictor's name on its draw, two statements and
 one fitted value per `hsgp` term, settings as inputs of their own, one graph
 for any number of axes). `fitted_state_programs/smooth_terms_0.2.424.jls` holds
@@ -42,6 +42,11 @@ The oracle reads the compiled spectral vectors and includes the documented
 smooth scale floor used only by the coordinate map. Native differentiation
 uses Enzyme Reverse. No observed bird data or sampling run is required.
 Run `julia --startup-file=no --project=test test/wren_hsgp.jl`.
+
+`sb_logit_calls.jl` checks that SBBRMI spells a deterministic `logit(x)` as
+Stan's `logit` in a component member's body, at model scope and in a plate
+cell, and that `stanc` accepts each program. Run
+`julia --startup-file=no --project=test test/sb_logit_calls.jl`.
 
 `string_ranef.jl` checks plain String random slopes in the Stan backend:
 cell means and treatment contrasts, merged and uncorrelated blocks, shared
@@ -365,7 +370,13 @@ member's population coefficients by its key against the model that writes
 each member out, and checks the coordinate transport of member coefficients,
 including the scalar coefficient of an intercept-only member and a member
 whose intercept sits beside its margin in the parent's block, addressed by
-unconstrained and constrained names. `component_collection_observations.jl` checks
+unconstrained and constrained names. `component_member_linked_parentblock.jl`
+checks a member's linked predictor beside its parent-block margin
+(`logit(share) ~ 1 + (1 | parentblock(:p) | g)`, also with a covariate, and
+`log(rate) ~ 0 + (1 | parentblock(:p) | g)`) against the identity spelling of
+the same member: compiled Stan and native RK densities and gradients, the
+RK-Stan coordinate transport, and each member coefficient's address.
+`component_collection_observations.jl` checks
 Gaussian, Student-t and censored readings of a shared subject trajectory,
 including readings indexed into each instrument's fitted curve.
 `component_length_scale_floor.jl` checks `length_scale_floor` in a record
