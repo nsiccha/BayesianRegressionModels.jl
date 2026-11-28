@@ -737,7 +737,7 @@ function _rk_adaptive_hsgp_widths(rk::RKBRMI, r, o)
         basis, slot = r.fit
         return Float64.(_rk_frozen_values(rk, [basis]).values[basis][slot])
     elseif r.fit !== nothing
-        # The fit vector of the spelling through 0.2.436.
+        # The fit vector of the older smooth-term spelling.
         fit = Float64.(_rk_frozen_values(rk, [r.fit]).values[r.fit])
         index = _rk_hsgp_fit_index(o, D)
         return [fit[index.width(j)] for j in 1:D]

@@ -171,7 +171,7 @@ function rows_of(data, rows)
     end)
 end
 
-@stestset "a state exported before 0.2.437 replays as this BRM's own export" begin
+@stestset "a state of the older smooth-term spelling replays as this BRM's own export" begin
     # Positive control: the fixture holds every model, in the older spelling.
     @test sort!(collect(keys(STATES))) == sort!(collect(keys(MODELS)))
     for (name, build) in MODELS
