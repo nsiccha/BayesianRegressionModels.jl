@@ -13,8 +13,10 @@
 # binds it. The term's submodel reads its sizes and its length-scale floor
 # from it before it draws, and its value graph composes the basis at the rows
 # from the axes and the fitted basis, so the basis matrix is a value of the
-# posterior's graph and what a binding holds is the fit-role inputs and the
-# fitted basis, as with the older spelling.
+# posterior's graph, as with the older spelling. A tuple is no bound column: a
+# binding holds the term's fit-role inputs, and preparation folds the fitted
+# basis from them once per binding. A replay of a fitted state and a design
+# binder bind it by value instead (`_rk_design_frozen`).
 #
 # Every graph is written once for any number of axes. A term's axes arrive as
 # one matrix, one column per axis (a one-axis term passes its axis as it is),

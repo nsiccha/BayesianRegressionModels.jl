@@ -373,20 +373,25 @@ end
 # fit's coordinates, while the planned replay is a model of its own rows (snag
 # `rk-replay-with-r-bf059724`). With the new levels' effects given, its value at
 # that draw, carried onto its own coordinates by name, is the binder's.
-# A fitted tuple (an `hsgp` term's fitted basis) is no bound column: the planned
-# replay computes it inside its graph from the fit-role inputs, while the binder
-# holds it frozen from the first design of a kind on and binds it by value.
-frozen_tuples(binder, inputs, planned) = (; (name => inputs[name] for name in keys(inputs)
-    if !haskey(planned, name) && inputs[name] isa Tuple &&
-        any(c -> c.frozen !== nothing && haskey(c.frozen.values, name), values(binder.classes)))...)
+# A design's inputs are the planned replay's, beside the fit's level sets and the
+# fitted bases of the model's `hsgp` terms. Such a basis is a tuple, which the
+# planned replay's preparation folds from the fit-role inputs at every binding;
+# the binder holds it from the first design of a kind on and binds it by value.
+# It is the value the planned replay's own program computes.
+function as_planned(binder, inputs, replay)
+    planned = merge(rk_bound_data(replay), binder.levels.values)
+    bases = Tuple(name for name in keys(inputs) if !haskey(planned, name) && inputs[name] isa Tuple)
+    isempty(bases) && return same_inputs(inputs, planned)
+    folded = BRM._rk_frozen_values(replay, collect(bases)).values
+    same_inputs(inputs, merge(planned, NamedTuple{bases}(Tuple(folded[name] for name in bases))))
+end
 function check_binder(rk, designs; resample_groups=(), want, runtime=d -> ())
     binder = rk_design_binder(rk; resample_groups)
     for design in designs
         inputs = binder(design)
         replay = reprocess(rk, design; resample_groups)
         planned = rk_bound_data(replay)
-        @test same_inputs(inputs, merge(planned, binder.levels.values,
-            frozen_tuples(binder, inputs, planned)))
+        @test as_planned(binder, inputs, replay)
         @test graph_value(rk, inputs, want, runtime(design)...) ≈
             graph_value(rk, planned, want, runtime(design)...; u=own_point(rk, replay)) atol=1e-12
     end
@@ -424,8 +429,8 @@ subject_effects(design) = (:b_p_subject => 0.1 .* reshape(
         base = first(designs)
         # Repeat a changed design of the same kind: the lowering stays fixed.
         changed = merge(base, (; x=reverse(base.x)))
-        @test same_inputs(binder(changed), merge(rk_bound_data(reprocess(rk, changed;
-            resample_groups=[:group])), binder.levels.values))
+        @test as_planned(binder, binder(changed), reprocess(rk, changed;
+            resample_groups=[:group]))
         @test only(values(binder.classes)).lowering === lowering
         if build === BM.derived_rows
             for x in ([8., 0.2, 0.7], [Inf, 0.2, 0.7])
@@ -464,8 +469,8 @@ end
         runtime=d -> (:b_group => reshape(0.1 .* collect(1:length(d.group)), :, 1),))
     @test length(binder.classes) == 1
     @test !occursin("replayed in full", sprint(show, binder))
-    @test same_inputs(binder(first(designs)), merge(rk_bound_data(reprocess(rk, first(designs);
-        resample_groups=[:group])), binder.levels.values))
+    @test as_planned(binder, binder(first(designs)), reprocess(rk, first(designs);
+        resample_groups=[:group]))
 end
 
 @stestset "derived masks and fitted levels retain replay validation" begin
@@ -564,8 +569,8 @@ end
     binder(design(2))
     before = BM.EMISSIONS[]
     for n in (1, 3, 5)
-        @test same_inputs(binder(design(n)), merge(rk_bound_data(reprocess(rk, design(n);
-            resample_groups=[:subject])), binder.levels.values))
+        @test as_planned(binder, binder(design(n)), reprocess(rk, design(n);
+            resample_groups=[:subject]))
     end
     # Each planned replay emits once; the binder's three designs emitted nothing.
     @test BM.EMISSIONS[] == before + 3
