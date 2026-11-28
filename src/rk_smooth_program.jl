@@ -23,7 +23,7 @@
 # and the per-axis sizes and settings are vectors. A variant that differs in
 # structure has a name that says how (`_rk_hsgp_basis_words`).
 #
-# The spelling through BRM 0.2.439 (`_rk_ast_term_hsgp`, src/rk_values.jl, over
+# The spelling through BRM 0.2.440 (`_rk_ast_term_hsgp`, src/rk_values.jl, over
 # the graphs of src/rk_hsgp_graph.jl) wrote five statements per term and one
 # copy of each graph per number of axes. It is emitted for replay only
 # (`_rk_legacy_smooth`): it is how an older fitted state's program is

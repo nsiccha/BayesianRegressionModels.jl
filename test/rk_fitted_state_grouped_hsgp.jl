@@ -252,7 +252,7 @@ end
             visit_time=[0.4, 1.2, 2.0], level=[0.3, -0.1, 0.7])
         replay = RKBRMI(readings(design), old)
         oracle = RKBRMI(readings(design), current)
-        # `drift` is this one term, so from 0.2.440 the term has the predictor's
+        # `drift` is this one term, so from 0.2.441 the term has the predictor's
         # name. The replay's coordinates are this BRM's: the export's draws in
         # the export's order, under that name.
         @test BRM._rk_layout_coordinate_names(replay) == current.coordinates

@@ -70,6 +70,42 @@ end
     @test all(v -> length(v) == length(data.y), va.mu)
 end
 
+# `multiply =` may read a model-scope assignment, here the wave computed in the
+# model from data with a dotted call and `π` (snag `split-grid-model-7e9f39c9`:
+# RKBRMI refused its offset as "neither a scalar nor a value on data rows").
+const named_assigned_wave = @brm begin
+    wave_cos = cos.(2π .* month ./ 12)
+    mu ~ 1 + hsgp(month; k=3, cov=:periodic, period=12.0) + hsgp(year; k=3) +
+         (place = hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept) +
+                  (1 | district))[pos] +
+         (season = hsgp(x, z; k=(2, 3), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept,
+                        at=pos, multiply=wave_cos))
+    y ~ Normal(mu, 1.0)
+end
+
+@testset "a named term's multiply reads a model-scope assignment" begin
+    data = named_term_data()
+    a, b = RKBRMI(named_assigned_wave(data)), RKBRMI(hand_split(data))
+    @test a.model.layout.total == b.model.layout.total
+    pa = rk_logdensity_problem(a; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    pb = rk_logdensity_problem(b; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    U = hcat(zeros(a.model.layout.total), 0.3 .* randn(Xoshiro(13), a.model.layout.total, 3))
+    for u in eachcol(U)
+        la, ga = LogDensityProblems.logdensity_and_gradient(pa, collect(u))
+        lb, gb = LogDensityProblems.logdensity_and_gradient(pb, collect(u))
+        @test la ≈ lb rtol=1e-11 atol=1e-9
+        @test ga ≈ gb rtol=1e-10 atol=1e-8
+    end
+    va = rk_draw_values(a, U, (:season, :mu))
+    vb = rk_draw_values(b, U, (:season, :mu))
+    for name in (:season, :mu), k in axes(U, 2)
+        @test va[name][k] ≈ vb[name][k] rtol=1e-12 atol=1e-12
+    end
+    # SBBRMI took this form before; it still compiles.
+    sb = SBBRMI(named_assigned_wave(data); mod=@__MODULE__)
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb.model); warn_pedantic=false).ok
+end
+
 @testset "named terms compile on SBBRMI" begin
     data = named_term_data()
     sb = SBBRMI(named_one_formula(data); mod=@__MODULE__)

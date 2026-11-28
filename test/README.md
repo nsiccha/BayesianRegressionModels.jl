@@ -1,7 +1,7 @@
 # Running the tests
 
 `rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
-0.2.440 from a model with smooth terms replays on this BRM, which writes such
+0.2.441 from a model with smooth terms replays on this BRM, which writes such
 terms differently (a one-term predictor's name on its draw, two statements and
 one fitted value per `hsgp` term, settings as inputs of their own, one graph
 for any number of axes). `fitted_state_programs/smooth_terms_0.2.424.jls` holds

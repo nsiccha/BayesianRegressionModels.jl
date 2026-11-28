@@ -524,7 +524,7 @@ end
 # The term's statements, the sampled block locals of a grouped or
 # hyper-predicted term (`_rk_ast_hsgp_grouped`; `nothing` for an ungrouped one),
 # and the name of its fitted interval (`_rk_ast_hsgp_fit!`; `nothing` when it
-# has none). This is the spelling through 0.2.439, which `_rk_ast_value_hsgp`
+# has none). This is the spelling through 0.2.440, which `_rk_ast_value_hsgp`
 # (src/rk_smooth_program.jl) packages into two statements; it is emitted as it
 # is for replay (`_rk_legacy_smooth`) and for a record member's term. A spatial
 # × periodic term is written by `_rk_ast_value_space_periodic_hsgp`
