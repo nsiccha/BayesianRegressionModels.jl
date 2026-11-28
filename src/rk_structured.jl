@@ -128,7 +128,8 @@ end
 # coordinate field), each hyperparameter's group effects (`hypers`), the local
 # each hyperparameter is sampled as (`scales`: itself, or its hyper-predictor's
 # intercept) and a multigroup coordinate field's own spatial scale (`lambda`).
-function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, bindings)
+function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, bindings;
+        reads=())
     options = term.options
     G = get(options, :n_groups, 1)
     level_set = _rk_hsgp_level_set(options)
@@ -144,6 +145,10 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
     sigma_prior = _rk_ast_hsgp_hyper_prior(options, :sd, bindings, taken)
     grouped = haskey(options, :group_index)
     block = _rk_block_body(rho_priors..., sigma_prior)
+    # `reads` are caller values the block's submodel comes to take beside its
+    # arguments here (the rows' axes and mask, src/rk_smooth_program.jl), which
+    # no local may capture either.
+    _rk_source_symbols!(block.captured, collect(Any, reads))
     # The level set comes first, and the block reads only its length: a design
     # binder replaces it with the fit's to keep a draw of the fit's
     # coordinates (`_rk_sizes_only`).

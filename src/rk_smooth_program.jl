@@ -105,7 +105,7 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
     locals = nothing
     if haskey(options, :group_index) || !isempty(hyper_plans)
         call, locals = _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent,
-            taken, bindings)
+            taken, bindings; reads=Any[term.columns..., _rk_hsgp_mask_actuals(term)...])
         push!(statements, Expr(:call, :~, id, call))
         base = _rk_hsgp_name("brm_grouped", v.periodic ? "periodic" : "", "hsgp", words...)
     else

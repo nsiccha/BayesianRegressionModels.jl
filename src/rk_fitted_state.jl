@@ -249,27 +249,55 @@ function _rk_fitted_replay_plan(template::BRMI, new_data, state::BRMFittedState;
     rebound = _brm_rebind_brmi(_rk_declare_scalars(_brm_resolve_optional_priors(template),
         state.scalars), _BRMReplayData(new_data, absent))
     frozen = _BRMFrozenReplay(state.scalars, groups, state.fits, record)
-    plan = _brm_with_frozen_replay(frozen) do
+    replan() = _brm_with_frozen_replay(frozen) do
         _brm_rk_plan(rebound; held_out,
             fitted_constants=(name, _source) -> get(state.constants, name, nothing))
     end
+    plan = replan()
     documentation = brm_documentation(template)
     emitted = _rk_emit_ast(plan; documentation)
-    state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix)
+    state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan)
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
     _rk_check_replay_terms(plan; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     plan, emitted, state
 end
 
-# Before 0.2.363 a grouped HSGP's index embedded its ordered labels and its
-# block embedded their count. Re-emit that spelling only for comparison with
-# the entire saved program. Bind the current program, so subsequent binders,
-# resampling and exports all use the in-graph level set.
-function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix)
+# A stored program that is not the current one may be an older spelling of it,
+# which BRM emits again only to compare it whole with the stored program
+# (`_rk_recognised_fitted_state`). The smooth-term spelling through 0.2.425
+# differs in its plan too, so it is planned again (`replan`) and its state
+# converted (src/rk_smooth_replay.jl).
+function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing)
     stored = map(_rk_stored_statement, state.program)
     current = _rk_replay_statements(emitted, plan)
     stored == current && return state
+    recognised = _rk_recognised_fitted_state(state, stored, plan, emitted, current,
+        documentation; prefix)
+    recognised === nothing || return recognised
+    if replan !== nothing && _rk_has_smooth_terms(plan)
+        older = _rk_with_legacy_smooth() do
+            older_plan = replan()
+            older = _rk_emit_ast(older_plan; documentation)
+            statements = _rk_replay_statements(older, older_plan)
+            recognised = stored == statements ? state :
+                _rk_recognised_fitted_state(state, stored, older_plan, older, statements,
+                    documentation; prefix)
+            recognised === nothing ? nothing : (recognised, older_plan, older)
+        end
+        older === nothing ||
+            return _rk_current_smooth_state(older..., plan, emitted, current; prefix)
+    end
+    _rk_check_replay_program(stored, current; prefix, exported=true)
+end
+
+# Before 0.2.363 a grouped HSGP's index embedded its ordered labels and its
+# block embedded their count. Re-emit that spelling only for comparison with
+# the entire saved program. Bind the given program (`emitted`, its statements
+# `current`), so subsequent binders, resampling and exports all use the
+# in-graph level set. `nothing` when no older spelling is the stored program.
+function _rk_recognised_fitted_state(state, stored, plan, emitted, current, documentation;
+        prefix)
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
     for predictor in _rk_replay_predictors(plan), term in predictor.terms
@@ -301,7 +329,7 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix)
             return _rk_restore_hsgp_levels(state, emitted, current, by_input; prefix)
         end
     end
-    _rk_check_replay_program(stored, current; prefix, exported=true)
+    nothing
 end
 
 function _rk_restore_hsgp_levels(state, emitted, program, by_input; prefix)
