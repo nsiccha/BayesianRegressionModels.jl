@@ -46,9 +46,12 @@ instead of failing at run time.
     observed range, an anchor, the projection of `orthogonal_to`); a periodic
     term's holds its harmonics, period and anchor. A fitted state holds it in
     place of `<id>_modes`, `<id>_settings`, `<id>_fit` and `<id>_rho_floor`.
-    The basis matrix, its frequencies and the length-scale floor are values of
-    the term's submodel (`<id>.PHI`, `<id>.omega2`, `<id>.rho_floor`), no longer
-    main-block values (`<id>_PHI`, `<id>_omega2`, `<id>_rho_floor`).
+    The basis counts and the length-scale floor are values of the term's
+    submodel (`<id>.modes`, `<id>.rho_floor`), and so are a periodic term's
+    basis and harmonics (`<id>.PHI`, `<id>.omega2`); the main-block values
+    `<id>_rho_floor`, `<id>_PHI` and `<id>_omega2` are gone. A
+    squared-exponential term's basis at the rows is composed inside its value
+    graph, as before.
   - **The settings are inputs of their own**: `<id>_boundary_fit` (an automatic
     domain's boundary factors), `<id>_center_fit` and `<id>_width_fit` (a fixed
     domain), `<id>_anchor_fit` and `<id>_period_fit` replace the packed
@@ -59,8 +62,9 @@ instead of failing at run time.
     `brm_hsgp_basis_fit`, `brm_hsgp_fixed_centered_basis_fit`,
     `brm_hsgp_centered_basis_matrix`, `brm_hsgp_rho_floor`,
     `brm_hsgp_axis_rho_floors`, `brm_hsgp_spectral_scales`,
-    `brm_hsgp_axis_spectral_scales`, `brm_hsgp_value`, `brm_hsgp_level_value`,
-    `brm_hsgp_centered_anisotropic_effect`, `brm_grouped_hsgp_centered_by_level`.
+    `brm_hsgp_axis_spectral_scales`, `brm_hsgp_value`, `brm_hsgp_centered_value`,
+    `brm_hsgp_level_value`, `brm_hsgp_centered_anisotropic_effect`,
+    `brm_hsgp_effect_at_rows` (with `at=`), `brm_grouped_hsgp_centered_by_level`.
     The graphs named `…_graph` and the copies with a serial
     (`brm_hsgp_basis_graph_2`, `brm_hsgp_effect_`) are gone. Two terms of one
     kind with different priors still take a serial on the second definition.
