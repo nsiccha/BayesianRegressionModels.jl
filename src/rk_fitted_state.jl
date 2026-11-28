@@ -255,7 +255,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
     planning = _RKFrozenPlanning(rebound, held_out, nothing, state.constants)
     replan() = _brm_with_frozen_replay(planning, frozen)
-    # A state of the smooth-term spelling through 0.2.438 is planned in that
+    # A state of the smooth-term spelling through 0.2.439 is planned in that
     # spelling first: its plan names the terms as the state's fits do
     # (src/rk_smooth_replay.jl).
     older_plan = nothing
@@ -277,7 +277,7 @@ end
 
 # A stored program that is not the current one may be an older spelling of it,
 # which BRM emits again only to compare it whole with the stored program
-# (`_rk_recognised_fitted_state`). The smooth-term spelling through 0.2.438
+# (`_rk_recognised_fitted_state`). The smooth-term spelling through 0.2.439
 # differs in its plan too, so it is planned again (`replan`) and its state
 # converted (src/rk_smooth_replay.jl).
 function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,

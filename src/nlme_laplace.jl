@@ -354,6 +354,32 @@ const _BRM_LAP_FLOOR_PROBE = 1 / 64
 _brm_lap_floor_candidate(λ, previous, tol) = tol < λ <= 1e-8 && λ >= previous / 4
 _brm_lap_at_floor(ρ, λ) = ρ >= (_BRM_LAP_FLOOR_PROBE / 2)^2 * λ
 
+# Whether a mode search takes the step of length t along a direction of
+# decrement λ (the density's slope along it at t = 0), which moves the density
+# from f to ft and its slope along the direction to `slope`.
+#
+# Armijo's test asks for a gain of at least 1e-4 t λ. Near the mode the gain
+# (λ/2 for a full Newton step) falls below what f can show: a density of
+# magnitude 3e7 has neighbouring floating-point values 3.7e-9 apart, so a
+# decrement of 1.5e-8 changes it by two of them and the two sums' own rounding
+# decides the comparison. A refused step then backtracks to nothing and the
+# search repeats it until its budget is spent. So where f and ft differ by less
+# than the density's rounding error (`_BRM_LAP_VALUE_ROUNDING`, relative) the
+# slope decides, which the gradient gives without that cancellation: the step
+# is taken when slope ≥ (2 × 1e-4 − 1) λ. On a quadratic that is Armijo's test
+# exactly (its gain is t (λ + slope) / 2). This is Hager and Zhang's
+# approximate Wolfe condition (their CG_DESCENT line search, which
+# `brm_laplace_mode` uses through LineSearches.HagerZhang), with their relative
+# bound on the value's error set at this rounding level instead of 1e-6. A
+# trial that lowers the density by more than its rounding error is refused as
+# before.
+const _BRM_LAP_ARMIJO = 1e-4
+const _BRM_LAP_VALUE_ROUNDING = 1e-12
+@inline function _brm_lap_gains(ft, f, t, λ, slope)
+    ft >= f + _BRM_LAP_ARMIJO * t * λ && return true
+    ft >= f - _BRM_LAP_VALUE_ROUNDING * abs(f) && slope >= (2 * _BRM_LAP_ARMIJO - 1) * λ
+end
+
 # Which of the candidate units are at their rounding floor (above), by one
 # evaluation at every unit's probe point.
 function _brm_laplace_at_floor(m, s, u, current, hessians, steps, decrements, candidate)
@@ -457,7 +483,9 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
             # so one evaluation scores every unit's trial. A unit whose decrement
             # is already small is in Newton's quadratic region, where its density
             # gain (half the decrement) can lie below the density's rounding
-            # error; its full step is taken unchecked.
+            # error; its full step is taken unchecked. A larger decrement's gain
+            # is judged by `_brm_lap_gains`, which reads the slope where the
+            # density cannot show it.
             scale = ones(length(blocks))
             trial_u = copy(u)
             for (i, block) in enumerate(blocks)
@@ -468,9 +496,12 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
                 rejected = [i for i in eachindex(blocks) if !(isfinite(trial.units[i]) &&
                     _brm_laplace_finite(view(trial.gradient, blocks[i])) &&
                     (decrements[i] <= 1e-8 ||
-                     _brm_laplace_blend(s, trial.units[i], view(trial_u, blocks[i])) >=
-                        _brm_laplace_blend(s, current.units[i], view(u, blocks[i])) +
-                        1e-4 * scale[i] * decrements[i]))]
+                     _brm_lap_gains(
+                        _brm_laplace_blend(s, trial.units[i], view(trial_u, blocks[i])),
+                        _brm_laplace_blend(s, current.units[i], view(u, blocks[i])),
+                        scale[i], decrements[i],
+                        dot(_brm_laplace_blend(s, view(trial.gradient, blocks[i]),
+                            view(trial_u, blocks[i])), steps[i]))))]
                 isempty(rejected) && break
                 for i in rejected
                     scale[i] /= 2

@@ -146,7 +146,7 @@ end
 # and outer curvature W) as in `_brm_spl_assemble!`; the soft constraints
 # below are prior and keep their weight.
 function _brm_spl_assemble_sums!(fc, g, h, p, u; derivatives, third, fb, tv,
-        correction=nothing, weight::Float64=1.0)
+        correction, weight::Float64=1.0)
     rest = 0.0
     parts = Any[]; jacobians = SparseMatrixCSC{Float64,Int}[]
     outers = SparseMatrixCSC{Float64,Int}[]

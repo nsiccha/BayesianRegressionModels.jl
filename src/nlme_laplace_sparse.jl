@@ -1449,7 +1449,7 @@ end
 function _brm_spl_assemble!(fc, g, hnz, p::BRMSparseLaplaceProblem, A, C, z;
         derivatives::Bool, third::Bool=false, rows=nothing, crows=nothing, fb=nothing,
         uA=nothing, tv=nothing, weight::Float64=1.0)
-    correction = p.algebra === nothing ? nothing : zeros(length(fc))
+    correction = zeros(length(fc))
     _brm_spl_prior!(fc, derivatives ? g : nothing, derivatives ? hnz : nothing,
         p, z, fb; correction)
     rest = 0.0
@@ -1645,12 +1645,9 @@ end
 # −Pz into `g` and P's sparse part into h's nonzeros (the soft sums' rank-one
 # part stays out of h, see `_brm_spl_woodbury`).
 # A large component's density can dwarf the final Newton gain. Compensating
-# its accumulation preserves that gain for the operator line search without
-# relaxing its acceptance or convergence tolerances.
-@inline function _brm_spl_add_value!(fc, ::Nothing, component, value)
-    fc[component] += value
-    nothing
-end
+# its accumulation (Kahan) keeps the sum's error at the last place of the
+# density itself, however many terms it has, on the exact and the operator
+# path alike; `_brm_lap_gains` judges a gain below that last place.
 @inline function _brm_spl_add_value!(fc, correction::AbstractVector, component, value)
     increment = value - correction[component]
     total = fc[component] + increment
@@ -1660,9 +1657,9 @@ end
 end
 
 function _brm_spl_prior!(fc, g, hnz, p::BRMSparseLaplaceProblem, z, fb=nothing;
-        correction=p.algebra === nothing ? nothing : zeros(length(fc)))
+        correction=zeros(length(fc)))
     fill!(fc, 0.0)
-    correction === nothing || fill!(correction, 0.0)
+    fill!(correction, 0.0)
     g === nothing || fill!(g, 0.0)
     fb === nothing || fill!(fb, 0.0)
     w = 0
@@ -2144,9 +2141,11 @@ function _brm_spl_stage!(p::BRMSparseLaplaceProblem, pop, z, s, tol, search, sta
     end
 end
 
-# Each component's Newton decrement gᵀδ over its effects. A function of its
-# own: the direction's type is known only at run time (exact or operator
-# algebra), and this loop runs once per effect and Newton step.
+# Each component's Newton decrement gᵀδ over its effects (with a trial's
+# gradient, the density's slope along δ there; with `p.sblock`, each step
+# block's share). A function of its own: the direction's type is known only at
+# run time (exact or operator algebra), and this loop runs once per effect and
+# Newton step.
 function _brm_spl_decrements!(λ, component, g, δ)
     fill!(λ, 0.0)
     for i in eachindex(g)
@@ -2268,10 +2267,11 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
         uA=pop.uA, weight)
     valid = _brm_spl_finite_blocks(p, gt, ht)
     converged = copy(converged)
+    slope = _brm_spl_decrements!(similar(λc), p.component, gt, δ)
     for c in eachindex(fc)
         converged[c] && continue
         if isfinite(ft[c]) && all(valid[p.sblock[i]] for i in p.components[c]) &&
-                (λc[c] <= 1e-8 || ft[c] >= fc[c] + 1e-4 * λc[c])
+                (λc[c] <= 1e-8 || _brm_lap_gains(ft[c], fc[c], 1.0, λc[c], slope[c]))
             converged[c] = true
             for i in p.components[c]
                 z[i] = trial[i]
@@ -2295,6 +2295,7 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
         fb, uA=pop.uA, weight)
     t = [moving(k) ? 1.0 : 0.0 for k in 1:nb]
     accepted = [!moving(k) for k in 1:nb]
+    slopeb = zeros(nb)
     # The first round's trial is the full step assembled above (the components
     # that took it are at it in z, the others' blocks step by t = 1), so it
     # reads that assembly's block values and derivatives.
@@ -2308,10 +2309,11 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
                 fb=fbt, uA=pop.uA, weight)
             valid = _brm_spl_finite_blocks(p, gt, ht)
         end
+        _brm_spl_decrements!(slopeb, p.sblock, gt, δ)
         for k in 1:nb
             moving(k) || continue
             if valid[k] && isfinite(fbt[k]) &&
-                    (λb[k] <= 1e-8 || fbt[k] >= fb[k] + 1e-4 * t[k] * λb[k])
+                    (λb[k] <= 1e-8 || _brm_lap_gains(fbt[k], fb[k], t[k], λb[k], slopeb[k]))
                 accepted[k] = true
             else
                 accepted[k] = false
@@ -2324,7 +2326,7 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
     for c in eachindex(fc)
         converged[c] && continue
         if all(accepted[k] for k in 1:nb if p.sblock_component[k] == c) && isfinite(ft[c]) &&
-                ft[c] >= fc[c] - 1e-12 * abs(fc[c])
+                ft[c] >= fc[c] - _BRM_LAP_VALUE_ROUNDING * abs(fc[c])
             for i in p.components[c]
                 z[i] = trial[i]
             end
@@ -2369,7 +2371,7 @@ function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, c; weight::Float64=
                 derivatives=true, uA=pop.uA, weight)
             valid = _brm_spl_finite_blocks(p, gt, ht)
             if isfinite(ft[c]) && all(valid[p.sblock[i]] for i in p.components[c]) &&
-                    ft[c] >= fc[c] + 1e-4 * step * λ
+                    _brm_lap_gains(ft[c], fc[c], step, λ, dot(view(gt, members), δ))
                 gained = true
                 break
             end
