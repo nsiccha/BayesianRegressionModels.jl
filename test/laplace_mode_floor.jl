@@ -106,31 +106,40 @@ end
 end
 
 @stestset "A Newton step whose gain the density cannot show is taken" begin
-    # Two rows at ±1e30 from the mean, at σ = 1e10, add exactly -1e40 to each unit's
-    # density, since y - mu rounds to ±1e30 at every z here, and exactly nothing to its
-    # gradient. The density's last place, 1.2e24, then hides every step's gain, so
-    # Armijo's test on the density refuses every step at every length. The third row, at
-    # 1e20 r, gives the gradient r - z with the prior's -z: one Newton step reaches the
-    # mode r, where the slope along the step is zero, so the slope test takes it. Snag
-    # v9-laplace-quoru-ad8f3e47 is the same at a smaller scale: a component density of
-    # -1.8e7 (last place 3.7e-9) hid a Newton gain of 7.4e-9 for 200 iterations.
-    r = [1.0, 0.5, 2.0, 1.5]
+    # Each unit's mean is o + τz, with the offset o = 2^39 (neighbouring doubles 2^-13
+    # apart) and the effects' scale τ = 2^-13, so it rounds to o for every effect z in
+    # [0, 0.5): the likelihood's value cannot move with z, while its gradient, through
+    # the mean, still reads the gain. (The sparse problem reads which rows an effect
+    # moves from o + 1 at scale one, which is exact and above 1e-12 of o.) Two rows at
+    # o ± 2^21 (σ = 4) give each unit a density near -2^38 and cancelling gradients ±16
+    # in z; the third, at o + 2^17 r, gives the gradient r, and the prior's -z puts the
+    # mode at r. Along a Newton step toward r the density then shows only the prior's
+    # loss, at most 0.1 here: within 1e-12 of the density (0.27) but far above its last
+    # place (6.1e-5). Armijo's test refuses every step that moves z visibly (a trial
+    # that reads equal passes it, since f + 1e-4 t λ rounds to f), so the search does
+    # not reach r in 50 iterations; the slope test takes the step. Snag
+    # v9-laplace-quoru-ad8f3e47 is the same at another scale: a component density of
+    # -1.8e7 read a Newton gain of 7.4e-9 as a loss of 1.5e-8, for 200 iterations.
+    o, τ = 2.0^39, 2.0^-13
+    r = [0.25, 0.375, 0.125, 0.4375]
     g = repeat(["u1", "u2", "u3", "u4"]; inner=3)
-    y = reduce(vcat, [[1e30, -1e30, 1e20 * ri] for ri in r])
-    rk = RKBRMI(@brm (; g, y) begin
-        mu ~ 1 + (1 | g)
-        y ~ Normal(mu, 1e10)
+    y = reduce(vcat, [[o + 2.0^21, o - 2.0^21, o + 2.0^17 * ri] for ri in r])
+    rk = RKBRMI(@brm (; g, o=fill(o, length(y)), y) begin
+        mu ~ 0 + offset(o) + (1 | g)
+        y ~ Normal(mu, 4)
     end)
     for (name, make) in FLOOR_TARGETS
         @testset "$name" begin
             p = make(rk, (; maxiter=50))
-            # Intercept zero and the effects' scale one.
-            value = LogDensityProblems.logdensity(p, zeros(length(p.population)))
+            # The effects' scale τ, the only population coordinate.
+            value = LogDensityProblems.logdensity(p, fill(log(τ), length(p.population)))
             @test isfinite(value)
             @test p.unconverged == 0
             @test p.nonfinite == 0
-            @test p.u[floor_effects(p)] ≈ r atol=1e-12
-            # One full Newton step per component, none refused.
+            # The cancelling rows' gradients carry some rounding into the mode; a
+            # search stalled at the prior's mode is at least 0.125 short of r.
+            @test p.u[floor_effects(p)] ≈ r atol=1e-9
+            # Every full Newton step taken, none refused.
             p isa BRMSparseLaplaceProblem && @test all(==(0), p.search.backtracks)
         end
     end
