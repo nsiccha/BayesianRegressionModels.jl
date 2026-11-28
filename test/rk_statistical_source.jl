@@ -265,9 +265,11 @@ end
     @test any(n -> startswith(string(n), "brm_population_effects"), collision)
     hsgp = emitted(6)
     @test names(6) == Set([:brm_hsgp_effect])
-    spectral = [d for d in hsgp.defs if
-        startswith(string(BRM._rk_source_definition(d).name), "brm_hsgp_spectral_graph")]
-    @test length(spectral) == 1
+    # One graph each for the spectral weights and the weighted basis.
+    for graph in ("brm_hsgp_spectral_scales", "brm_hsgp_value")
+        @test count(d -> startswith(string(BRM._rk_source_definition(d).name), graph),
+            hsgp.defs) == 1
+    end
 end
 
 @stestset "main block calls components like SBBRMI" begin

@@ -12,6 +12,66 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.428
+
+- **Breaking:** the ReactiveKernelsPPL program `RKBRMI` emits for smooth terms
+  (`hsgp`, `s`, `t2`) is restructured (read it with `rkppl_source(rk)`). The
+  numbers it computes are unchanged. Names change as follows; code that reads
+  RK draws, starts, `rk_bound_data` fields or fitted values by one of the older
+  names changes to the new one. Names on SBBRMI are unchanged.
+  - **A predictor that is exactly one smooth term gives the term its name.**
+    `season_cos ~ 0 + hsgp(east, north; ...)` emits
+    `season_cos ~ brm_hsgp_effect(...)` and no `season_cos = hsgp_east_north_2`
+    statement. Its coordinates are `season_cos.rho_iso`, `season_cos.sigma` and
+    `season_cos.beta_raw[b]`, where they were `hsgp_east_north.…` (for a second
+    term over the same axes `hsgp_east_north_2.…`); a grouped term's
+    `mu.z[g, b]` where it was `hsgp_t.z[g, b]`. The names the planner mints for
+    the term follow: `mu_group_index`, `mu_rows`, `mu_coordinate_grid`,
+    `mu_coordinate_prior`, and the coordinate-field fit under
+    `fits[(:multigroup, :mu)]`. The same holds for a one-term `s(...)` or
+    `t2(...)` predictor (`surface_fit`, `surface.fixed[1]`). The predictor's
+    name is then the draw, not a definition beside it: native
+    `constrain(layout, u).season_cos` holds the term's parameters, and a
+    `jax_source(...; values=(:season_cos,))` module returns the predictor's
+    value under `constrain(u, **p)["season_cos"]["return"]`, where it was
+    `constrain(u, **p)["season_cos"]`. A value query by name
+    (`prepare_query(model, plan, (:season_cos,))`) is unchanged.
+  - **A smooth term inside a sum keeps its name** (`hsgp_t`, `s_x`, `t2_x_z`). A
+    further term over the same axes in another predictor's sum is named for
+    that predictor, as on SBBRMI: `hsgp_log_err_t` where it was `hsgp_t_2`.
+  - **An `hsgp` term is two statements**: `<id>_basis = <fit>(...)`, the one
+    value it fits from its fit-role inputs, and `<id> ~ <effect>(X, <id>_basis)`.
+    `<id>_basis` is a tuple that opens with the basis counts, centers and
+    half-widths per axis, then holds what else the term fits (a clamped term's
+    observed range, an anchor, the projection of `orthogonal_to`); a periodic
+    term's holds its harmonics, period and anchor. A fitted state holds it in
+    place of `<id>_modes`, `<id>_settings`, `<id>_fit` and `<id>_rho_floor`.
+    The basis matrix, its frequencies and the length-scale floor are values of
+    the term's submodel (`<id>.PHI`, `<id>.omega2`, `<id>.rho_floor`), no longer
+    main-block values (`<id>_PHI`, `<id>_omega2`, `<id>_rho_floor`).
+  - **The settings are inputs of their own**: `<id>_boundary_fit` (an automatic
+    domain's boundary factors), `<id>_center_fit` and `<id>_width_fit` (a fixed
+    domain), `<id>_anchor_fit` and `<id>_period_fit` replace the packed
+    `<id>_settings_fit`. `<id>_modes_fit` is unchanged.
+  - **Each graph is written once for any number of axes.** A term's axes arrive
+    as one matrix (`hcat(east, north)`; a one-axis term passes its axis), and a
+    variant is named for what it does: `brm_hsgp_eigenfunctions`,
+    `brm_hsgp_basis_fit`, `brm_hsgp_fixed_centered_basis_fit`,
+    `brm_hsgp_centered_basis_matrix`, `brm_hsgp_rho_floor`,
+    `brm_hsgp_axis_rho_floors`, `brm_hsgp_spectral_scales`,
+    `brm_hsgp_axis_spectral_scales`, `brm_hsgp_value`, `brm_hsgp_level_value`,
+    `brm_hsgp_centered_anisotropic_effect`, `brm_grouped_hsgp_centered_by_level`.
+    The graphs named `…_graph` and the copies with a serial
+    (`brm_hsgp_basis_graph_2`, `brm_hsgp_effect_`) are gone. Two terms of one
+    kind with different priors still take a serial on the second definition.
+- A fitted state exported by 0.2.425 or earlier from a model with smooth terms
+  replays on this version (`RKBRMI(brmi, state)`): BRM plans and emits the
+  older spelling again, compares it whole with the stored program, and
+  converts the state, so its fitted values, fit-role records, planner-side fits
+  and coordinates are the ones this version exports from the same fit. A state
+  that does not convert exactly is refused with the export-again message.
+  Exports from before 0.2.363 and 0.2.359 are recognised in both spellings.
+
 ## 0.2.427
 
 - `rkppl_source(rk)` returns the ReactiveKernelsPPL program an `RKBRMI` runs as

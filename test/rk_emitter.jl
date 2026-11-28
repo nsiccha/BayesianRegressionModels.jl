@@ -1306,8 +1306,8 @@ end
     ids = [t.options.id for t in only(plan.predictors).terms
         if t.kind === :spline]
     @test ids == [:s_x, :s_z]
-    # ... and the same smooth in a second predictor serializes instead
-    # of colliding (exactly-one-use linkage per declaration).
+    # ... and the same smooth in a second predictor is named for that
+    # predictor instead of colliding (exactly-one-use linkage per declaration).
     brmi = @brm sdf begin
         mu ~ 1 + s(x)
         nu ~ 1 + s(x)
@@ -1318,7 +1318,7 @@ end
     plan = BRM._brm_rk_plan(brmi)
     ids = Set(t.options.id for p in plan.predictors for t in p.terms
         if t.kind === :spline)
-    @test ids == Set([:s_x, :s_x_2])
+    @test ids == Set([:s_x, :s_nu_x])
     # Generated ids disambiguate against fitted user parameters.
     brmi = @brm sdf begin
         mu ~ 1 + s(x)
@@ -1327,7 +1327,7 @@ end
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :spline)
-    @test term.options.id == :s_x_2
+    @test term.options.id == :s_mu_x
     # A smooth-only predictor plans (no ordinary terms required).
     brmi = @brm sdf begin
         mu ~ s(x)
@@ -2721,8 +2721,8 @@ end
     ids = [t.options.id for t in only(plan.predictors).terms
         if t.kind === :hsgp]
     @test ids == [:hsgp_x, :hsgp_z]
-    # ... and the same smooth in a second predictor serializes instead
-    # of colliding (exactly-one-use linkage per declaration).
+    # ... and the same smooth in a second predictor is named for that
+    # predictor instead of colliding (exactly-one-use linkage per declaration).
     brmi = @brm df begin
         mu ~ 1 + hsgp(x; k=4)
         nu ~ 1 + hsgp(x; k=4)
@@ -2733,7 +2733,7 @@ end
     plan = BRM._brm_rk_plan(brmi)
     ids = Set(t.options.id for p in plan.predictors for t in p.terms
         if t.kind === :hsgp)
-    @test ids == Set([:hsgp_x, :hsgp_x_2])
+    @test ids == Set([:hsgp_x, :hsgp_nu_x])
     # Generated ids disambiguate against user parameters.
     brmi = @brm df begin
         mu ~ 1 + hsgp(x; k=4)
@@ -2742,7 +2742,7 @@ end
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :hsgp)
-    @test term.options.id == :hsgp_x_2
+    @test term.options.id == :hsgp_mu_x
     # A smooth-only predictor plans (no ordinary terms required).
     brmi = @brm df begin
         mu ~ hsgp(x; k=4)

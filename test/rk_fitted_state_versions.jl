@@ -19,6 +19,14 @@
 # is this BRM's program, and a state carrying the 0.2.264 program replays as
 # this BRM's own export does (bound inputs, coordinates, binder inputs, re-export).
 #
+# 0.2.426 rewrote how smooth terms are written (names, statements per term, one
+# graph for any number of axes), which no rewrite of single statements bridges.
+# BRM emits the spelling through 0.2.425 again to recognise a state exported in
+# it and converts the state (src/rk_smooth_replay.jl), so a program stored
+# before 0.2.426 reads as that older spelling: for a model with a smooth term it
+# is not this BRM's own program. `test/rk_fitted_state_smooth_terms.jl` replays
+# complete older exports of such models.
+#
 # When an emission change fails this test: if it changes only how a statement
 # reads, not what the program computes, add its rewrite to
 # `_rk_stored_statement` and keep the stored files, so states exported before it
@@ -50,6 +58,11 @@ const RAGGED = (:flat_pk, :flat_pk_two, :flat_pk_ordered)
 fitted(name) = let (build, data) = VM.MODELS[name]
     brm_fitted_state(RKBRMI(build(data)))
 end
+# The program this BRM recognises a state of `version` by: its own, or the
+# smooth-term spelling through 0.2.425, which it emits again for that.
+const SMOOTH_SPELLING = v"0.2.426"
+expected_program(version, name) = version >= SMOOTH_SPELLING ? fitted(name).program :
+    BRM._rk_with_legacy_smooth(() -> fitted(name)).program
 # A state as an earlier version exported it: this BRM's export with that
 # version's program.
 with_program(state, program) = BRM.BRMFittedState(map(f -> f === :program ? program :
@@ -77,12 +90,15 @@ function refusal(f)
 end
 
 @stestset "a stored program reads as this BRM's" begin
-    # Positive control: both released versions are stored, for every model.
-    @test issubset((v"0.2.264", v"0.2.272"), keys(STORED))
+    # Positive control: the released versions are stored, for every model, and
+    # the model with a smooth term has two spellings.
+    @test issubset((v"0.2.264", v"0.2.272", SMOOTH_SPELLING), keys(STORED))
+    @test expected_program(v"0.2.272", :smooth) != fitted(:smooth).program
+    @test expected_program(v"0.2.272", :zscaled) == fitted(:zscaled).program
     for (version, programs) in STORED
         @test sort!(collect(keys(programs))) == sort!(collect(keys(VM.MODELS)))
         for (name, program) in programs
-            current = fitted(name).program
+            current = expected_program(version, name)
             migrated = map(BRM._rk_stored_statement, program)
             same = migrated == current
             same || @info "the program $version stored for $name differs" first_difference=something(
@@ -98,7 +114,7 @@ end
 @stestset "0.2.264 differs from this BRM only in its ragged joins" begin
     old = STORED[v"0.2.264"]
     for (name, program) in old
-        current = fitted(name).program
+        current = expected_program(v"0.2.264", name)
         @test length(program) == length(current)
         differing = [stored for (stored, now) in zip(program, current) if stored != now]
         if name in RAGGED

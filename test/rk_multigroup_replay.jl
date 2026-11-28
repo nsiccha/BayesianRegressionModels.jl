@@ -85,10 +85,13 @@ levels_of(x) = BRM._brm_fit_levels(x)
     fit = check_rk_source_roundtrip(RKBRMI(known(TRAIN)))
     state = roundtrip(brm_fitted_state(fit))
     @test length(rknames(fit)) == 16
-    @test rknames(fit) == [Symbol("hsgp_time.z.$p.$j") for j in 1:4 for p in 1:4]
-    @test state.fitted.values.hsgp_time_coordinate_grid[1] == [0., .25]
-    @test state.fitted.values.hsgp_time_coordinate_grid[2] == [1.5, 1.125]
-    @test state.fitted.values.hsgp_time_fit == [1.5, 2.25]
+    # `mu` is this one term, so the term and what the planner mints for it
+    # have the predictor's name.
+    @test rknames(fit) == [Symbol("mu.z.$p.$j") for j in 1:4 for p in 1:4]
+    @test state.fitted.values.mu_coordinate_grid[1] == [0., .25]
+    @test state.fitted.values.mu_coordinate_grid[2] == [1.5, 1.125]
+    # The term's fitted basis: its basis counts, then its center and half-width.
+    @test state.fitted.values.mu_basis == ([4], [1.5], [2.25])
     @test !any(v -> v isa AbstractArray && length(v) == 12,
         values(state.fitted.values))
     # Changing row order and categorical level order are distinct operations.
@@ -117,7 +120,7 @@ levels_of(x) = BRM._brm_fit_levels(x)
     @test all(c -> isempty(c.derived), values(binder.classes))
     free = RKBRMI(known(WINDOW), state; resample_groups=(:probe,))
     again = roundtrip(brm_fitted_state(free))
-    @test again.fits[(:multigroup, :hsgp_time)] == state.fits[(:multigroup, :hsgp_time)]
+    @test again.fits[(:multigroup, :mu)] == state.fits[(:multigroup, :mu)]
     @test value(RKBRMI(known(RETURNING), again; resample_groups=(:probe,)), point(fit)) ≈
         oracle(point(fit), RETURNING) atol=2e-12
     problem = rk_logdensity_problem(free; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
@@ -157,7 +160,10 @@ end
         state = roundtrip(brm_fitted_state(fit))
         replay = reprocess(fit,window;resample_groups=(:probe,))
         free = RKBRMI(build(window),state;resample_groups=(:probe,))
-        shared(ns) = filter(n -> startswith(string(n),"hsgp_time.z."),ns)
+        # A predictor that is the term alone gives the term its name.
+        term = build === reporter ? "hsgp_time" : "mu"
+        shared(ns) = filter(n -> startswith(string(n),term*".z."),ns)
+        @test !isempty(shared(rknames(fit)))
         @test shared(rknames(free)) == shared(rknames(fit))
         @test BRM._rk_program_statements(BRM._rk_emit_ast(free.plan)) == state.program
         ufit = point(fit)
@@ -177,9 +183,9 @@ end
         @test all(isfinite,value(singleton,point(singleton)))
         @test BRM._rk_program_statements(BRM._rk_emit_ast(singleton.plan)) == state.program
         if build === own_scale
-            prior = state.fitted.values.hsgp_time_coordinate_prior
+            prior = state.fitted.values.mu_coordinate_prior
             @test prior[1] == log(2.)
-            @test rk_bound_data(singleton).hsgp_time_coordinate_prior == prior
+            @test rk_bound_data(singleton).mu_coordinate_prior == prior
         elseif build === free_positions
             moved = RKBRMI(build(merge(window,(;px=[-.1,.1],py=[.1,.2]))),state;
                 resample_groups=(:probe,))
