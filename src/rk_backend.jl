@@ -5065,7 +5065,7 @@ function _rk_mint_smooth_id!(taken::Set{Symbol},
     _rk_mint_generated!(taken, columns, base)
 end
 
-# The smooth-term program in the older spelling: a term named for
+# The smooth-term program as BRM emitted it through 0.2.436: a term named for
 # its axes, with a serial on a repeat, and an `hsgp` term's sizes, settings,
 # basis fit and length-scale floor as main-block statements of their own. A
 # fitted state or checkpoint exported by such a BRM stores that program. A
@@ -5115,7 +5115,7 @@ function _rk_smooth_term_id!(taken::Set{Symbol}, columns::Dict{Symbol,AbstractVe
     _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, string(family, "_", scope, "_", axes)))
 end
 
-# A fitted state of the older spelling keys the fits the planner
+# A fitted state of the spelling through 0.2.436 keys the fits the planner
 # computes for a smooth term (a coordinate field's level map) by the id that
 # spelling gave the term. `_rk_recording_smooth_ids` collects the ids one
 # planning mints, in order; `_rk_with_older_smooth_ids` plans with those as the
@@ -5712,7 +5712,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     modes = _rk_fit_input!(derived, columns, taken, Symbol(id, :_modes),
         collect(Int, state.K))
     # The settings are inputs of their own, named for what they hold
-    # (`_rk_plan_hsgp_inputs!`). The older spelling packed them into
+    # (`_rk_plan_hsgp_inputs!`). The spelling through 0.2.436 packed them into
     # one `settings` vector, which a replay of it still reads.
     common = merge(common, _rk_legacy_smooth() ?
         (; modes, settings=_rk_fit_input!(derived, columns, taken, Symbol(id, :_settings),
@@ -5780,7 +5780,7 @@ function _rk_plan_hsgp_inputs!(derived, columns, taken, id, state)
         width=input(:width, last.(state.fits))))
 end
 
-# The `settings` input of the older spelling: a periodic term's period, then its anchor;
+# The `settings` input of the spelling through 0.2.436: a periodic term's period, then its anchor;
 # otherwise each axis's boundary factor, then each axis's fixed center and
 # half-width when its domain is fixed, then each axis's anchor when anchored
 # (`_rk_hsgp_boundary`, `_rk_hsgp_fixed_center`, `_rk_hsgp_anchor_value`).

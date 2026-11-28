@@ -26,16 +26,11 @@
 #
 # 0.2.437 rewrote how smooth terms are written (names, statements per term, one
 # graph for any number of axes), which no rewrite of single statements bridges.
-# BRM emits the older spelling again to recognise a state exported in it and
-# converts the state (src/rk_smooth_replay.jl), so a program stored before
-# 0.2.437 reads as that older spelling: for a model with a smooth term it is
-# not this BRM's own program. Which spelling a stored file is in is read from
-# the file, as BRM reads it from a state (`_rk_older_smooth_program`).
-# `fitted_state_programs/smooth_basis_and_draw.txt` holds the programs of the
-# spelling 0.2.437 introduced. It is named for the spelling, not for a version:
-# a landing assigns the version, and a file named for one it did not get would
-# claim another release's programs. `test/rk_fitted_state_smooth_terms.jl`
-# replays complete older exports of models with smooth terms.
+# BRM emits the spelling through 0.2.436 again to recognise a state exported in
+# it and converts the state (src/rk_smooth_replay.jl), so a program stored
+# before 0.2.437 reads as that older spelling: for a model with a smooth term it
+# is not this BRM's own program. `test/rk_fitted_state_smooth_terms.jl` replays
+# complete older exports of such models.
 #
 # When an emission change fails this test: if it changes only how a statement
 # reads, not what the program computes, add its rewrite to
@@ -62,23 +57,19 @@ const PROGRAMS = joinpath(@__DIR__, "fitted_state_programs")
 get(ENV, "BRM_WRITE_FITTED_PROGRAMS", "") == "1" &&
     println("wrote ", write_fitted_programs(joinpath(PROGRAMS, "$(pkgversion(BRM)).txt")))
 
-# The stored programs: by the released version that exported them, and those of
-# the current smooth-term spelling under its name.
-const SPELLING = "smooth_basis_and_draw"
-const STORED = Dict{Any,Any}(VersionNumber(first(splitext(file))) => read_fitted_programs(joinpath(PROGRAMS, file))
-    for file in readdir(PROGRAMS) if occursin(r"^\d+\.\d+\.\d+\.txt$", file))
-STORED[SPELLING] = read_fitted_programs(joinpath(PROGRAMS, SPELLING * ".txt"))
+const STORED = Dict(VersionNumber(first(splitext(file))) => read_fitted_programs(joinpath(PROGRAMS, file))
+    for file in readdir(PROGRAMS) if endswith(file, ".txt"))
 const RAGGED = (:flat_pk, :flat_pk_two, :flat_pk_ordered)
 
 backend(name) = let (build, data) = VM.MODELS[name]
     RKBRMI(build(data))
 end
 fitted(name) = brm_fitted_state(backend(name))
-# `f()` in the spelling this BRM recognises the stored programs `stored` by: its
-# own, or the older smooth-term spelling, which it emits again for that.
-older_spelling(stored) = BRM._rk_older_smooth_program(STORED[stored][:smooth])
-spelled(f, stored) = older_spelling(stored) ? BRM._rk_with_legacy_smooth(f) : f()
-expected_program(stored, name) = spelled(() -> fitted(name).program, stored)
+# `f()` in the spelling this BRM recognises a state of `version` by: its own, or
+# the smooth-term spelling through 0.2.436, which it emits again for that.
+const SMOOTH_SPELLING = v"0.2.437"
+spelled(f, version) = version >= SMOOTH_SPELLING ? f() : BRM._rk_with_legacy_smooth(f)
+expected_program(version, name) = spelled(() -> fitted(name).program, version)
 # A stored program as this BRM writes it for the model's own program.
 stored_program(program, rk) = BRM._rk_stored_program(program, BRM._rk_retained_program(rk))
 # The observation of one response array per cell, looping over its response as
@@ -115,8 +106,7 @@ end
 @stestset "a stored program reads as this BRM's" begin
     # Positive control: the released versions are stored, for every model, and
     # the model with a smooth term has two spellings.
-    @test issubset((v"0.2.264", v"0.2.272", SPELLING), keys(STORED))
-    @test older_spelling(v"0.2.264") && older_spelling(v"0.2.272") && !older_spelling(SPELLING)
+    @test issubset((v"0.2.264", v"0.2.272", SMOOTH_SPELLING), keys(STORED))
     @test expected_program(v"0.2.272", :smooth) != fitted(:smooth).program
     @test expected_program(v"0.2.272", :zscaled) == fitted(:zscaled).program
     for (version, programs) in STORED
@@ -138,7 +128,7 @@ end
             # which the program supplies.
             left = setdiff(map(BRM._rk_stored_statement, program), current)
             @test all(response_looped, left)
-            @test length(left) == (name in RAGGED && version isa VersionNumber && version < CELL_LOOP)
+            @test length(left) == (name in RAGGED && version < CELL_LOOP)
         end
     end
 end
