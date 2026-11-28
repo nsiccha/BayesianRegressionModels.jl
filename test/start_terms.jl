@@ -291,13 +291,14 @@ end
     s = brm_start(f.sb, f.model, (;); term_inits=terms)
     # Independent emitter coordinates: the three penalties are separate RK
     # scalars and the Stan vector's (rr,rn,nr) entries.
-    v = BRM._rk_constrained_values(f.rk, r).t2_x_z
+    # `mu` is this one term, so the RK draw has its name.
+    v = BRM._rk_constrained_values(f.rk, r).mu
     @test [v.sd1, v.sd2, v.sd3] ≈ [.11, .22, .33]
     c = BridgeStan.param_constrain(f.model, s)
     @test c[[findfirst(==("t2_mu_x_z_sd_pen.$j"), f.names) for j in 1:3]] ≈ [.11, .22, .33]
     @test_throws "three independent" brm_start(f.rk, (;); term_inits=[:(sd(mu, t2(x, z))) => .1])
     rb = brm_start(f.rk, (;); base=:prior_median)
-    @test BRM._rk_constrained_values(f.rk, rb).t2_x_z.sd1 ≈ median(truncated(Normal(), 0, Inf))
+    @test BRM._rk_constrained_values(f.rk, rb).mu.sd1 ≈ median(truncated(Normal(), 0, Inf))
 end
 
 @stestset "prior bases: partially known scales" begin
