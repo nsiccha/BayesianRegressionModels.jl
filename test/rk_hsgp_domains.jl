@@ -30,6 +30,13 @@ function printed_hsgp_replay(backend)
     namespace=Module(gensym(:PrintedHSGP))
     Core.eval(namespace,:(using ReactiveKernelsPPL))
     Core.eval(namespace,:(import ReactiveKernels))
+    # The names emitted source spells directly, which the module a program is
+    # lowered in imports (`_rk_emit_module`): a grouping's fitted levels are
+    # `g_fit_levels = brm_fit_levels(g_fit)`.
+    for (source,names) in pairs(BRM._RK_SOURCE_IMPORTS)
+        Core.eval(namespace,Expr(:import,Expr(:(:),Expr(:.,source),
+            (Expr(:.,name) for name in names)...)))
+    end
     for (name,value) in emitted.bindings
         Core.eval(namespace,Expr(:const,Expr(:(=),name,QuoteNode(value))))
     end
