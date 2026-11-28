@@ -10,8 +10,11 @@
 # (a clamped term's observed range, an anchor, the projection of
 # `orthogonal_to=`). It reads fit-role inputs alone, so it is a fitted value of
 # the program like any other: `brm_fitted_state` exports it and a frozen replay
-# binds it. The term's submodel computes everything that derives from it, the
-# basis at the rows and the length-scale floor, before it draws.
+# binds it. The term's submodel reads its sizes and its length-scale floor
+# from it before it draws, and its value graph composes the basis at the rows
+# from the axes and the fitted basis, so the basis matrix is a value of the
+# posterior's graph and what a binding holds is the fit-role inputs and the
+# fitted basis, as with the older spelling.
 #
 # Every graph is written once for any number of axes. A term's axes arrive as
 # one matrix, one column per axis (a one-axis term passes its axis as it is),
