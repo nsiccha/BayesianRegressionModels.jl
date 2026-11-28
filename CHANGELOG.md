@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.437
+
+- RKBRMI keeps a beta-binomial or beta whose mean is the logistic of a
+  predictor `x` exact at large `|x|`, for every way BRM writes it: an
+  intercept-only (scalar) mean, a mean with covariates, and a predictor that
+  adds a group effect gathered per row, such as `logistic(a + z[pos])`. Such a
+  mean is the `p` of `logit(p) ~ ...`, an assignment `p = logistic(x)` or an
+  inline `logistic(x)`, and the law is `BetaBinomial2(n, p, phi)` or a written
+  `Beta(mu * k, (1 - mu) * k)`. Before, their densities lost accuracy from
+  `x ≈ 20` and were `-Inf` from `x ≈ 37`, where `1 - logistic(x)` rounds to
+  zero. BRM still writes `1 - p`; ReactiveKernels 0.1.414 computes it from
+  `x`, so the `ReactiveKernels` compat floor is now 0.1.414. Shapes are exact
+  through `|x| = 700` and still underflow from about `|x| = 745`, as on SBBRMI
+  (0.2.425).
+
 ## 0.2.436
 
 - SBBRMI spells `logit(x)` (LogExpFunctions' function, which BRM exports) as
