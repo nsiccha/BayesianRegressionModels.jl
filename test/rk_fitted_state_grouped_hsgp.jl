@@ -237,7 +237,8 @@ end
         old = deserialize(plate_fixture(:readings))
         current = brm_fitted_state(RKBRMI(readings(readings_data)))
         @test any(contains("brm_grouped_hsgp(axis, "), old.program)
-        @test any(contains("brm_grouped_hsgp(fitted_levels, axis, "), current.program)
+        # This BRM passes the term's axes as `X`, beside its fitted basis.
+        @test any(contains("brm_grouped_hsgp(fitted_levels, X, "), current.program)
         # The observation is the one plate this BRM writes differently: the
         # same cell, looped over the subjects.
         plate = "statement: #= line 0 =# @plate(for i = eachindex("
@@ -251,7 +252,13 @@ end
             visit_time=[0.4, 1.2, 2.0], level=[0.3, -0.1, 0.7])
         replay = RKBRMI(readings(design), old)
         oracle = RKBRMI(readings(design), current)
-        @test BRM._rk_layout_coordinate_names(replay) == old.coordinates
+        # `drift` is this one term, so from 0.2.432 the term has the predictor's
+        # name. The replay's coordinates are this BRM's: the export's draws in
+        # the export's order, under that name.
+        @test BRM._rk_layout_coordinate_names(replay) == current.coordinates
+        @test current.coordinates == [Symbol(replace(string(name),
+            r"^hsgp_visit_time\." => "drift.")) for name in old.coordinates]
+        @test current.coordinates != old.coordinates
         draw = collect(range(-0.6, 0.9; length=length(old.coordinates)))
         @test value_at(replay, draw, :base) == value_at(oracle, draw, :base)
         @test value_at(replay, draw, :drift) == value_at(oracle, draw, :drift)
