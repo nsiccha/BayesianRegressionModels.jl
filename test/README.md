@@ -2801,6 +2801,15 @@ toolchain nor a derivative backend. Run
 `julia --startup-file=no --project=test test/ar1_normal_cost.jl`; it accepts
 its testset names as filters.
 
+`rkbrmi_logit_probability.jl` checks that on RKBRMI a `BetaBinomial2` or a
+written `Beta(mu * k, (1 - mu) * k)` whose mean is the logistic of a
+predictor stays exact through `|x| = 700`: four spellings of an
+intercept-only mean, a covariate mean, and a predictor adding a group effect
+gathered per row, each against 512-bit references, with linked `Binomial` and
+`Bernoulli` controls through `±800`. It needs ReactiveKernels 0.1.414 and an
+Enzyme Reverse backend, but no Stan toolchain. Run
+`julia --startup-file=no --project=test test/rkbrmi_logit_probability.jl`.
+
 `rk_callable_terms.jl` checks positional/keyword formula broadcasting, including
 singleton input axes, against independent and compiled Stan targets.
 `rk_kernel_values.jl` checks unequal and empty grouped cells, explicit ragged
