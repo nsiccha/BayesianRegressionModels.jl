@@ -238,7 +238,12 @@ end
 function _rk_ast_hsgp_level_weights!(block, z, lc::_BRMMultigroupCorrelation, options)
     L = _rk_block_argument!(block, :L_level, _rk_ast_level_factor_value(lc.base))
     tau = _rk_block_argument!(block, :tau_level, something(lc.tau_source, lc.tau))
-    exponent = _rk_ast_hsgp_frequency_exponent(options, length(_rk_hsgp_modes(options)))
+    # `rho^2 * omega2` summed over the axes of basis function `b`: written out
+    # per axis in the spelling through 0.2.425, over the frequency matrix's
+    # row in the current one.
+    exponent = _rk_legacy_smooth() ?
+        _rk_ast_hsgp_frequency_exponent(options, length(_rk_hsgp_modes(options))) :
+        :(sum(rho .^ 2 .* omega2[b, :]))
     # One independent Cholesky-times-vector product per frequency. Set the
     # diagonal explicitly, as in brm_hsgp_multigroup_weights, so it has no
     # derivative with respect to the sampled level factor.

@@ -89,6 +89,18 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
     # its draw, which is the form the effect emitters share with every caller.
     statements = Expr[]
     basis = _rk_ast_hsgp_basis_fit!(definitions, statements, term, taken, v)
+    # One weight per basis function. A squared-exponential term sizes them by
+    # its fitted basis counts, which are data whatever its axes are (the basis
+    # of a model-derived axis is a value of the draw). A periodic term sizes
+    # them by its harmonics; a record member's submodel is called per cell,
+    # where a size is written `1:n`.
+    if v.periodic
+        extent = collection_cell ? :(1:size(omega2, 1)) : :(axes(omega2, 1))
+    else
+        modes = _rk_ast_fresh_name(string(id, "_modes"), taken)
+        push!(statements, Expr(:(=), modes, Expr(:ref, basis, _RK_HSGP_BASIS_SLOTS.modes)))
+        extent = :(1:prod($modes))
+    end
     PHI = _rk_ast_fresh_name(string(id, "_PHI"), taken)
     omega2 = _rk_ast_fresh_name(string(id, "_omega2"), taken)
     _rk_ast_hsgp_row_basis!(definitions, statements, term, taken, v, basis, PHI, omega2)
@@ -100,7 +112,6 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis, bindings) :
         nothing
     inputs = Pair{Symbol,Any}[:PHI => PHI, :omega2 => omega2]
-    extent = :(axes(PHI, 2))
     words = _rk_hsgp_basis_words(v)
     locals = nothing
     if haskey(options, :group_index) || !isempty(hyper_plans)
@@ -121,7 +132,8 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         base = _rk_hsgp_name("brm", v.periodic ? "periodic" : "", "hsgp", words...,
             v.scalar ? "" : "anisotropic", "effect")
     end
-    statements = _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base)
+    statements = _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base;
+        cell=collection_cell)
     # The flat form minted names for values this program does not hold.
     held = _rk_source_symbols!(Set{Symbol}(), Any[statements..., definitions[first_new:end]...])
     setdiff!(taken, setdiff(setdiff(taken, before), held))
@@ -228,9 +240,12 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
             "the axis mean and the basis columns' means and slopes on the axis$(v.by_level ? ", per level" : "")")
     end
     push!(body.args, Expr(:return, Expr(:tuple, pieces...)))
-    words = _rk_hsgp_basis_words(v)
+    # Its name says what it fits: a mask and a projection only where it has
+    # fit rows for them.
+    words = filter(word -> !(word == "latent") && (v.fitted || word in ("anchored",)),
+        _rk_hsgp_basis_words(v))
     nothing_fitted = v.fixed && !v.fitted
-    name = _rk_hsgp_name("brm_hsgp", v.fixed ? "fixed" : "", filter(!=("latent"), words)...,
+    name = _rk_hsgp_name("brm_hsgp", v.fixed ? "fixed" : "", words...,
         nothing_fitted ? "basis" : "basis_fit")
     doc = @_rk_definition_doc """
         What an HSGP term $(nothing_fitted ? "keeps from its settings" : "takes from its training (fit-role) axes and its settings").
@@ -605,6 +620,11 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     arguments = Any[:PHI, :scales, :z]
     values = Any[held[:PHI], scales, z]
     body = Expr(:block)
+    # A multigroup coherence reads the frequencies beside `rho`.
+    if multigroup !== nothing
+        insert!(arguments, 2, :omega2)
+        insert!(values, 2, held[:omega2])
+    end
     # `cor=multigroup(...)`: the group weights of each basis frequency are
     # correlated by its multigroup coherence (src/level_correlation.jl), which
     # reads `rho`; the level-correlation emitter supplies the statement
@@ -674,8 +694,11 @@ end
 # its draw reads from it (the basis at the rows, the length-scale floor), then
 # the draw. The values between move into the draw's submodel, which then takes
 # what they read: the rows' axes, the mask, the fitted basis. The submodel is
-# named `base`. Returns the term's two statements.
-function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base)
+# named `base`. A record member's submodel is called per `cell`, where each
+# statement binds one name, so a pair of values is bound whole and then read by
+# position. Returns the term's two statements.
+function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base;
+        cell::Bool=false)
     fitted, derived, draw = first(statements), statements[2:end-1], last(statements)
     call = draw.args[3]
     callee, actuals = call.args[1], collect(Any, call.args[2:end])
@@ -717,10 +740,27 @@ function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, ba
     prelude = Expr[]
     for statement in derived
         value = statement.args[2]
-        Meta.isexpr(value, :call) && value.args[1] isa Symbol || error(
-            "RK backend: internal: smooth term `$id` derives a value without a graph")
-        graph = _rk_ast_definition_named(definitions, value.args[1])
-        names = graph === nothing ? Any[] : _rk_ast_definition_formals(definitions[graph])
+        graph = Meta.isexpr(value, :call) && value.args[1] isa Symbol ?
+            _rk_ast_definition_named(definitions, value.args[1]) : nothing
+        if graph === nothing
+            # A piece read off a value of the term: one the submodel holds or
+            # takes already, or the fitted value, which it then takes.
+            held = merge(renames, Dict{Symbol,Symbol}(actual => formal
+                for (formal, actual) in zip(Any[read_formals; kept_formals],
+                    Any[read_actuals; kept_actuals]) if actual isa Symbol))
+            for name in _rk_source_symbols!(Set{Symbol}(), value)
+                text = string(name)
+                haskey(held, name) || !startswith(text, prefix) && continue
+                haskey(held, name) && continue
+                push!(read_formals, _rk_ast_fresh_name(text[ncodeunits(prefix)+1:end], used))
+                push!(read_actuals, name)
+                held[name] = last(read_formals)
+            end
+            push!(prelude, Expr(:(=), _rk_rename_symbols(statement.args[1], renames),
+                _rk_rename_symbols(value, held)))
+            continue
+        end
+        names = _rk_ast_definition_formals(definitions[graph])
         arguments = Any[]
         for (i, actual) in enumerate(value.args[2:end])
             if actual isa Symbol && haskey(renames, actual)
@@ -740,8 +780,22 @@ function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, ba
             end
             push!(arguments, read_formals[at])
         end
-        push!(prelude, Expr(:(=), _rk_rename_symbols(statement.args[1], renames),
-            Expr(:call, value.args[1], arguments...)))
+        target = _rk_rename_symbols(statement.args[1], renames)
+        computed = Expr(:call, value.args[1], arguments...)
+        if cell && Meta.isexpr(target, :tuple)
+            whole = _rk_ast_fresh_name("at_rows", used)
+            push!(prelude, Expr(:(=), whole, computed))
+            append!(prelude, (Expr(:(=), name, Expr(:ref, whole, i))
+                for (i, name) in enumerate(target.args)))
+        else
+            push!(prelude, Expr(:(=), target, computed))
+        end
+    end
+    # The rows' axes and mask come first, then the fitted basis.
+    at = findfirst(isequal(fitted.args[1]), read_actuals)
+    if at !== nothing
+        push!(read_formals, popat!(read_formals, at))
+        push!(read_actuals, popat!(read_actuals, at))
     end
     body = _rk_rename_symbols(inner.args[2], renames)
     name = _rk_ast_shared_definition!(definitions, taken, base,
