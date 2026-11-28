@@ -132,7 +132,8 @@ function _brm_operator_step!(p, pop, z, direction, g, h, fc, converged; weight::
             accepted[c] && continue
             if isfinite(ft[c]) && all(valid[p.sblock[i]] for i in p.components[c]) &&
                     (decrement[c] <= 1e-8 ||
-                    ft[c] >= fc[c] + 1e-4 * steps[c] * decrement[c])
+                    _brm_lap_gains(ft[c], fc[c], steps[c], decrement[c],
+                        dot(view(gt, p.components[c]), view(direction, p.components[c]))))
                 accepted[c] = true
                 z[p.components[c]] .= trial[p.components[c]]
             else

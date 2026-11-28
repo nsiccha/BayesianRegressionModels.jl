@@ -3,7 +3,8 @@
 # exponential, Newton's decrement falls by a factor e per step, so it stops shrinking
 # fourfold while the gradient is still far from zero. The marginal must then come from
 # the mode, not from that point, on every problem kind. A Gaussian term beside a large
-# intercept has a real floor above `tol`, which must still stop the search.
+# intercept has a real floor above `tol`, which must still stop the search. Before the
+# floor, a Newton step can gain less than the density's own rounding: it is still taken.
 # RUN: julia --project=test test/laplace_mode_floor.jl
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
@@ -100,6 +101,37 @@ end
             # Scale one: the mode is 0.01 τ²/(τ² + σ²).
             @test only(p.u[floor_effects(p)]) ≈ 0.01 / (1 + σ^2) rtol=1e-6
             p isa BRMSparseLaplaceProblem && @test only(p.search.stop) === :floor
+        end
+    end
+end
+
+@stestset "A Newton step whose gain the density cannot show is taken" begin
+    # Two rows at ±1e30 from the mean, at σ = 1e10, add exactly -1e40 to each unit's
+    # density, since y - mu rounds to ±1e30 at every z here, and exactly nothing to its
+    # gradient. The density's last place, 1.2e24, then hides every step's gain, so
+    # Armijo's test on the density refuses every step at every length. The third row, at
+    # 1e20 r, gives the gradient r - z with the prior's -z: one Newton step reaches the
+    # mode r, where the slope along the step is zero, so the slope test takes it. Snag
+    # v9-laplace-quoru-ad8f3e47 is the same at a smaller scale: a component density of
+    # -1.8e7 (last place 3.7e-9) hid a Newton gain of 7.4e-9 for 200 iterations.
+    r = [1.0, 0.5, 2.0, 1.5]
+    g = repeat(["u1", "u2", "u3", "u4"]; inner=3)
+    y = reduce(vcat, [[1e30, -1e30, 1e20 * ri] for ri in r])
+    rk = RKBRMI(@brm (; g, y) begin
+        mu ~ 1 + (1 | g)
+        y ~ Normal(mu, 1e10)
+    end)
+    for (name, make) in FLOOR_TARGETS
+        @testset "$name" begin
+            p = make(rk, (; maxiter=50))
+            # Intercept zero and the effects' scale one.
+            value = LogDensityProblems.logdensity(p, zeros(length(p.population)))
+            @test isfinite(value)
+            @test p.unconverged == 0
+            @test p.nonfinite == 0
+            @test p.u[floor_effects(p)] ≈ r atol=1e-12
+            # One full Newton step per component, none refused.
+            p isa BRMSparseLaplaceProblem && @test all(==(0), p.search.backtracks)
         end
     end
 end
