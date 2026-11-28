@@ -1,7 +1,7 @@
 # Running the tests
 
 `rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
-0.2.432 from a model with smooth terms replays on this BRM, which writes such
+0.2.435 from a model with smooth terms replays on this BRM, which writes such
 terms differently (a one-term predictor's name on its draw, two statements and
 one fitted value per `hsgp` term, settings as inputs of their own, one graph
 for any number of axes). `fitted_state_programs/smooth_terms_0.2.424.jls` holds
@@ -2808,6 +2808,15 @@ equality, conditional likelihoods, stationary starts and independent standardize
 innovations at fixed fitted parameters. Fresh prior omission remains a separate
 control. Run `julia --startup-file=no --project=test test/ar1_forecast.jl`;
 it accepts `shared`, `varying` or `stepped` testset filters.
+
+`ar1_normal_cost.jl` checks that one RKBRMI log-density value of a per-group
+recurrence allocates in proportion to the rows: `AR1Normal` with shared or
+row-varying arguments and with or without `time`, and the `@scan` written in
+the cell, each at 250, 500 and 1,000 rows per group. It compares allocated
+bytes, which do not depend on the host's load, and needs neither a Stan
+toolchain nor a derivative backend. Run
+`julia --startup-file=no --project=test test/ar1_normal_cost.jl`; it accepts
+its testset names as filters.
 
 `rk_callable_terms.jl` checks positional/keyword formula broadcasting, including
 singleton input axes, against independent and compiled Stan targets.

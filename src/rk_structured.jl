@@ -7,40 +7,6 @@ function brm_structured_effect(block, prepared_inputs, field_index)
     _brm_native_structured_effect(prepared, block, prepared.state.fields[field_index])
 end
 
-# The statistical reader applies each group's weights to the same fitted
-# Hilbert basis. Shared hypers remain scalars; authored hyper predictors are
-# vectors with one value per declared group, and rho floors act per group.
-function brm_hsgp_grouped(PHI, omega2, z, group_index, rho, sigma)
-    values = similar(z, size(PHI,1))
-    if rho isa Number && sigma isa Number
-        spectrum = brm_hsgp_sqrt_spd(omega2, sigma, rho)
-        for i in axes(PHI,1)
-            value = zero(eltype(z))
-            for j in axes(PHI,2)
-                value += PHI[i,j] * z[group_index[i],j] * spectrum[j]
-            end
-            values[i] = value
-        end
-        return values
-    end
-    spectra = similar(z)
-    for g in axes(z,1)
-        spectrum = brm_hsgp_sqrt_spd(omega2,
-            sigma isa Number ? sigma : sigma[g], rho isa Number ? rho : rho[g])
-        for j in axes(z,2)
-            spectra[g,j] = spectrum[j]
-        end
-    end
-    for i in axes(PHI,1)
-        value = zero(eltype(z))
-        for j in axes(PHI,2)
-            value += PHI[i,j] * z[group_index[i],j] * spectra[group_index[i],j]
-        end
-        values[i] = value
-    end
-    values
-end
-
 # The authored prior of one HSGP hyperparameter, in the original statement
 # order: a shared scale's positive law, or a stated hyper-intercept law.
 function _rk_ast_hsgp_hyper_prior(options, hyper, bindings, taken)
@@ -180,7 +146,7 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
     spectral = _rk_block_local!(block, :spectral_scale)
     value = _rk_block_local!(block, :value)
     # The graphs read the term's basis: composed from its axes in the spelling
-    # through 0.2.431, passed in by the current one (src/rk_smooth_program.jl).
+    # through 0.2.434, passed in by the current one (src/rk_smooth_program.jl).
     graphs! = _rk_legacy_smooth() ? _rk_ast_hsgp_value_graph! : _rk_ast_hsgp_spectral!
     scales_call, value_call = graphs!(definitions, term, taken, arguments,
         sigma, rho, weights_value, spectral, bindings; group_index, multigroup)
@@ -239,7 +205,7 @@ function _rk_ast_hsgp_level_weights!(block, z, lc::_BRMMultigroupCorrelation, op
     L = _rk_block_argument!(block, :L_level, _rk_ast_level_factor_value(lc.base))
     tau = _rk_block_argument!(block, :tau_level, something(lc.tau_source, lc.tau))
     # `rho^2 * omega2` summed over the axes of basis function `b`: written out
-    # per axis in the spelling through 0.2.431, over the frequency matrix's
+    # per axis in the spelling through 0.2.434, over the frequency matrix's
     # row in the current one.
     exponent = _rk_legacy_smooth() ?
         _rk_ast_hsgp_frequency_exponent(options, length(_rk_hsgp_modes(options))) :
