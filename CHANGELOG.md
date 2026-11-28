@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.439
+
+- The Laplace mode searches of `brm_laplace_problem` (whole-model,
+  structured, sparse and matrix-free) no longer refuse a Newton step whose
+  gain is smaller than the density's rounding. A trial that fails Armijo's
+  test but lowers the density by no more than 1e-12 of its size is judged by
+  the density's slope along the step at the trial instead (Hager and Zhang's
+  approximate Wolfe condition, which is Armijo's test on a quadratic). The
+  exact sparse path now sums component densities with compensation, as the
+  operator path already did. Before, a component whose decrement sat just
+  above 1e-8 could repeat one refused step for all `maxiter` Newton
+  iterations, and the point scored `-Inf` with the "modes did not converge"
+  warning. On a 27,024-row model with an 8,124-effect component of density
+  -1.8e7, such an evaluation took 112–146 s; it now takes 0.3 s and is
+  finite. Points that converged before keep their mode and marginal up to
+  rounding.
+
 ## 0.2.438
 
 - A term inside a formula can carry a name: `(name = terms)` as a summand of

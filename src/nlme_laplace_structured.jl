@@ -768,7 +768,7 @@ function _brm_slap_unit_mode(p::BRMStructuredLaplaceProblem, A, M::SMatrix{D,D,F
                 trial = z + t * step
                 ft, gt, Ht = _brm_slap_unit(p, A, M, i, trial; weight=s)
                 if isfinite(ft) && all(isfinite, gt) &&
-                        (λ <= 1e-8 || ft >= f + 1e-4 * t * λ)
+                        (λ <= 1e-8 || _brm_lap_gains(ft, f, t, λ, dot(gt, step)))
                     z, f, g, H = trial, ft, gt, Ht
                     accepted = true
                     break
