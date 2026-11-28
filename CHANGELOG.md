@@ -35,7 +35,12 @@ instead of failing at run time.
     `jax_source(...; values=(:season_cos,))` module returns the predictor's
     value under `constrain(u, **p)["season_cos"]["return"]`, where it was
     `constrain(u, **p)["season_cos"]`. A value query by name
-    (`prepare_query(model, plan, (:season_cos,))`) is unchanged.
+    (`prepare_query(model, plan, (:season_cos,))`) is unchanged. A member of a
+    component repeated over records (`channels[c.id] ~ component(c)` in a
+    `for c in records` loop) is the exception: its smooth terms keep the names
+    of their axes (`channels_member_1.hsgp_config_time.rho_iso`), the spelling
+    by which a member's coordinates pair with SBBRMI's in
+    `brm_coordinate_transport`.
   - **A smooth term inside a sum keeps its name** (`hsgp_t`, `s_x`, `t2_x_z`). A
     further term over the same axes in another predictor's sum is named for
     that predictor, as on SBBRMI: `hsgp_log_err_t` where it was `hsgp_t_2`.

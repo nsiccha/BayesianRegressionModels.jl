@@ -309,7 +309,9 @@ function _brm_component_replay_scope(build, target, component, call; cell=nothin
     result
 end
 
-function _brm_component_rk_plan(component, call)
+# `member`: the call is one member of a component repeated over records, whose
+# smooth terms are named as their Stan twin's (`_rk_member_smooth_names`).
+function _brm_component_rk_plan(component, call; member::Bool=false)
     instance = _brm_component_instance(component, call)
     instance = _brm_resolve_prior_addresses(instance)
     frozen = _brm_frozen_replay()
@@ -331,13 +333,10 @@ function _brm_component_rk_plan(component, call)
     kernels = _rk_prepare_kernel_values(program)
     observations = _brm_direct_observation_list(instance;
         prefix="BRM component", require_observation=false)
-    # A component's smooth terms keep the names of their axes
-    # (`_rk_component_smooth_names`).
-    plan = _rk_with_component_smooth_names() do
-        _brm_rk_value_plan(instance, program, observations;
-            kernels, submodels, value_roots=_brm_component_results(component),
-            external_inputs=component.inputs)
-    end
+    planned() = _brm_rk_value_plan(instance, program, observations;
+        kernels, submodels, value_roots=_brm_component_results(component),
+        external_inputs=component.inputs)
+    plan = member ? _rk_with_member_smooth_names(planned) : planned()
     isempty(kernels) || (plan = _rk_with_kernel_observations(plan, kernels, program))
     _rk_attach_data_assignments!(plan, assignments, constants)
     plan, instance
@@ -359,7 +358,7 @@ end
 function _rk_submodel_rhs!(definitions, statements, data, bindings,
         target::Symbol, component::BRMComponent, call; reserved=(), cell=nothing)
     plan, instance, transforms = _brm_component_replay_scope(target, component, call; cell) do
-        plan, instance = _brm_component_rk_plan(component, call)
+        plan, instance = _brm_component_rk_plan(component, call; member=cell !== nothing)
         plan, instance, isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance)
     end
     cell === nothing || _rk_collection_smooth_inputs!(plan)

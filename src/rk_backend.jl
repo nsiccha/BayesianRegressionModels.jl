@@ -5055,14 +5055,14 @@ const _RK_LEGACY_SMOOTH_PROGRAM = gensym(:legacy_smooth_program)
 _rk_legacy_smooth() = get(task_local_storage(), _RK_LEGACY_SMOOTH_PROGRAM, false)::Bool
 _rk_with_legacy_smooth(f) = task_local_storage(f, _RK_LEGACY_SMOOTH_PROGRAM, true)
 
-# A function component's smooth terms keep the names of their axes, serial
-# included: the coordinates of a component repeated over records pair with
-# their Stan twin by spelling (`_brm_transport_scoped_pairs!`,
-# src/coordinate_transport.jl), and StanBlocks spells a term for its axes.
-const _RK_COMPONENT_SMOOTH_NAMES = gensym(:component_smooth_names)
-_rk_component_smooth_names() =
-    get(task_local_storage(), _RK_COMPONENT_SMOOTH_NAMES, false)::Bool
-_rk_with_component_smooth_names(f) = task_local_storage(f, _RK_COMPONENT_SMOOTH_NAMES, true)
+# A member of a component repeated over records names every smooth term as
+# SBBRMI names its carrier: for its axes, and for its predictor as well where
+# the axes repeat, also where the predictor is that one term. The member's
+# coordinates pair with their Stan twin by that spelling
+# (`_brm_transport_scoped_pairs!`, src/coordinate_transport.jl).
+const _RK_MEMBER_SMOOTH_NAMES = gensym(:member_smooth_names)
+_rk_member_smooth_names() = get(task_local_storage(), _RK_MEMBER_SMOOTH_NAMES, false)::Bool
+_rk_with_member_smooth_names(f) = task_local_storage(f, _RK_MEMBER_SMOOTH_NAMES, true)
 
 # The name a smooth term (`hsgp`, `s`, `t2`) is drawn under, which prefixes its
 # sampled coordinates and its generated inputs.
@@ -5071,7 +5071,9 @@ _rk_with_component_smooth_names(f) = task_local_storage(f, _RK_COMPONENT_SMOOTH_
 #   `season_cos ~ brm_hsgp_effect(…)`; `log(err) ~ 0 + s(x)` draws `log_err`),
 #   so the program binds the name the declaration binds and needs no
 #   `season_cos = …` statement. The name is the predictor's, so only another
-#   model value or data column of the link-scale name takes it away.
+#   model value or data column of the link-scale name takes it away. A member
+#   of a component repeated over records does not take this branch
+#   (`_rk_member_smooth_names`).
 # - A term in a sum is named for its axes, `hsgp_east_north`; a repeat over the
 #   same axes is named for its predictor as well, `hsgp_<scope>_east_north`,
 #   as SBBRMI names its carriers (`_sb_unique_structured_term_names`) and as
@@ -5080,9 +5082,9 @@ _rk_with_component_smooth_names(f) = task_local_storage(f, _RK_COMPONENT_SMOOTH_
 function _rk_smooth_term_id!(taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector},
         family::String, axes::String, target::Symbol, sole, scope::String)
     base = string(family, "_", axes)
-    (_rk_legacy_smooth() || _rk_component_smooth_names()) &&
-        return _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, base))
-    if sole !== nothing && !haskey(columns, sole) && (sole === target || !(sole in taken))
+    _rk_legacy_smooth() && return _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, base))
+    if !_rk_member_smooth_names() && sole !== nothing && !haskey(columns, sole) &&
+            (sole === target || !(sole in taken))
         push!(taken, sole)
         return _rk_note_smooth_id!(sole)
     end
