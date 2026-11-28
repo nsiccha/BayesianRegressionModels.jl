@@ -108,7 +108,7 @@ function check_members(component, single, sensors, smooth, variant, label)
             for (j, index) in enumerate(dst.coordinates)
                 suffix = parameter === :basis_weights ? ".$position.$j" : ".$position"
                 stan_to_rk[index] = coordinate(rknames,
-                    Symbol("channels_member_", variant, ".hsgp_config_time.",
+                    Symbol("channels_member_", variant, ".trend.",
                         NATIVE[parameter], suffix))
             end
         end

@@ -71,6 +71,11 @@ instead of failing at run time.
   and coordinates are the ones this version exports from the same fit. A state
   that does not convert exactly is refused with the export-again message.
   Exports from before 0.2.363 and 0.2.359 are recognised in both spellings.
+- **Breaking:** an SVI or SMC checkpoint, a carried posterior or a filter state
+  of a model with smooth terms that 0.2.425 or earlier wrote is refused on
+  resume, because its identity holds the older program. Finish such a run on
+  the version that started it, or start it again. A model without smooth terms
+  keeps its program and its checkpoints.
 
 ## 0.2.427
 

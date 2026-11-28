@@ -90,7 +90,8 @@ function check_twin(names, twin_names, density, twin_density)
     @test setdiff(twin_names, names) == []
     shared = [findfirst(==(n), names) for n in twin_names]
     extra = setdiff(eachindex(names), shared)
-    @test all(i -> occursin("hsgp_d_time", string(names[i])), extra)
+    # `drift` is one `hsgp` term, so the term's coordinates have its name.
+    @test all(i -> startswith(string(names[i]), "drift."), extra)
     weights = filter(i -> occursin("beta_raw", string(names[i])), extra)
     @test isempty(extra) || !isempty(weights)
     for u in points(length(names))
