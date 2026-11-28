@@ -164,10 +164,11 @@ with_program(state, program) = BRM.BRMFittedState(map(f -> f === :program ? prog
 # column's meaning (`pos` indexes the rows, so it follows them).
 function rows_of(data, rows)
     position = Dict(row => i for (i, row) in enumerate(rows))
-    map(pairs(data)) do (name, value)
+    NamedTuple{keys(data)}(map(keys(data)) do name
+        value = data[name]
         value isa AbstractVector && length(value) == N || return value
         name === :pos ? [get(position, value[row], 1) for row in rows] : value[rows]
-    end |> values |> NamedTuple{keys(data)}
+    end)
 end
 
 @stestset "a state exported before 0.2.428 replays as this BRM's own export" begin

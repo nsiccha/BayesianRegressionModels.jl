@@ -5055,6 +5055,15 @@ const _RK_LEGACY_SMOOTH_PROGRAM = gensym(:legacy_smooth_program)
 _rk_legacy_smooth() = get(task_local_storage(), _RK_LEGACY_SMOOTH_PROGRAM, false)::Bool
 _rk_with_legacy_smooth(f) = task_local_storage(f, _RK_LEGACY_SMOOTH_PROGRAM, true)
 
+# A function component's smooth terms keep the names of their axes, serial
+# included: the coordinates of a component repeated over records pair with
+# their Stan twin by spelling (`_brm_transport_scoped_pairs!`,
+# src/coordinate_transport.jl), and StanBlocks spells a term for its axes.
+const _RK_COMPONENT_SMOOTH_NAMES = gensym(:component_smooth_names)
+_rk_component_smooth_names() =
+    get(task_local_storage(), _RK_COMPONENT_SMOOTH_NAMES, false)::Bool
+_rk_with_component_smooth_names(f) = task_local_storage(f, _RK_COMPONENT_SMOOTH_NAMES, true)
+
 # The name a smooth term (`hsgp`, `s`, `t2`) is drawn under, which prefixes its
 # sampled coordinates and its generated inputs.
 # - A predictor that is exactly this term draws it under the predictor's own
@@ -5071,7 +5080,8 @@ _rk_with_legacy_smooth(f) = task_local_storage(f, _RK_LEGACY_SMOOTH_PROGRAM, tru
 function _rk_smooth_term_id!(taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector},
         family::String, axes::String, target::Symbol, sole, scope::String)
     base = string(family, "_", axes)
-    _rk_legacy_smooth() && return _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, base))
+    (_rk_legacy_smooth() || _rk_component_smooth_names()) &&
+        return _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, base))
     if sole !== nothing && !haskey(columns, sole) && (sole === target || !(sole in taken))
         push!(taken, sole)
         return _rk_note_smooth_id!(sole)

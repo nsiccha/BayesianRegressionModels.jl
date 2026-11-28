@@ -331,9 +331,13 @@ function _brm_component_rk_plan(component, call)
     kernels = _rk_prepare_kernel_values(program)
     observations = _brm_direct_observation_list(instance;
         prefix="BRM component", require_observation=false)
-    plan = _brm_rk_value_plan(instance, program, observations;
-        kernels, submodels, value_roots=_brm_component_results(component),
-        external_inputs=component.inputs)
+    # A component's smooth terms keep the names of their axes
+    # (`_rk_component_smooth_names`).
+    plan = _rk_with_component_smooth_names() do
+        _brm_rk_value_plan(instance, program, observations;
+            kernels, submodels, value_roots=_brm_component_results(component),
+            external_inputs=component.inputs)
+    end
     isempty(kernels) || (plan = _rk_with_kernel_observations(plan, kernels, program))
     _rk_attach_data_assignments!(plan, assignments, constants)
     plan, instance

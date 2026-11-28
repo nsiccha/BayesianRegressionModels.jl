@@ -149,7 +149,7 @@ end
             native = parameter === :sd ? :sigma : parameter === :length_scale ? :rho_iso : :beta_raw
             for (j, index) in enumerate(dst.coordinates)
                 suffix = parameter === :basis_weights ? ".$position.$j" : ".$position"
-                stan_to_rk[index] = coordinate(rknames, Symbol("channels_member_1.trend.",native,suffix))
+                stan_to_rk[index] = coordinate(rknames, Symbol("channels_member_1.hsgp_config_time.",native,suffix))
             end
         end
         (;ref,mapping)
