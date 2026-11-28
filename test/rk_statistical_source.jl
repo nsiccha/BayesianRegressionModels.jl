@@ -270,6 +270,11 @@ end
         @test count(d -> startswith(string(BRM._rk_source_definition(d).name), graph),
             hsgp.defs) == 1
     end
+    # A periodic term's graphs are named for it, so beside a squared-exponential
+    # term no definition takes a serial (`brm_hsgp_value_`).
+    mixed = [string(BRM._rk_source_definition(d).name) for d in emitted(7).defs]
+    @test issubset(("brm_hsgp_value", "brm_hsgp_periodic_value"), mixed)
+    @test !any(contains(r"_\d*$"), mixed)
 end
 
 # A formula's `hsgp` length scale keeps `LogNormal(0, 1)` on the support above

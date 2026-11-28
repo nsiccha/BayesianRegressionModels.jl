@@ -70,8 +70,9 @@ instead of failing at run time.
     `brm_hsgp_centered_basis_matrix`, `brm_hsgp_rho_floor`,
     `brm_hsgp_axis_rho_floors`, `brm_hsgp_spectral_scales`,
     `brm_hsgp_axis_spectral_scales`, `brm_hsgp_value`, `brm_hsgp_centered_value`,
-    `brm_hsgp_level_value`, `brm_hsgp_centered_anisotropic_effect`,
-    `brm_hsgp_effect_at_rows` (with `at=`), `brm_grouped_hsgp_centered_by_level`.
+    `brm_hsgp_level_value`, `brm_hsgp_periodic_value`,
+    `brm_hsgp_centered_anisotropic_effect`, `brm_hsgp_effect_at_rows` (with
+    `at=`), `brm_grouped_hsgp_centered_by_level`.
     The graphs named `…_graph` and the copies with a serial
     (`brm_hsgp_basis_graph_2`, `brm_hsgp_effect_`) are gone. Two terms of one
     kind with different priors still take a serial on the second definition.

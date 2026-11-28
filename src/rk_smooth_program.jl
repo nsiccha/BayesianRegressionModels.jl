@@ -750,8 +750,10 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
         times the standardized coefficients `z`$(group_index === nothing ? ", `PHI * (scales .* z)`" :
             ", each row reading its group's weights")$(at === nothing ? "" : ", read at the observation rows `row_index`")$(multiply === nothing ? "" : ", times each row's `multiplier`")."""
     # The value graph is named for its basis and for how it reads the weights.
+    # A periodic term's takes its prepared basis, where the other composes it,
+    # so it is named apart and neither takes a serial beside the other.
     entry = _rk_ast_shared_definition!(definitions, taken,
-        _rk_hsgp_name("brm_hsgp", (periodic ? () : _rk_hsgp_basis_words(v))...,
+        _rk_hsgp_name("brm_hsgp", (periodic ? ("periodic",) : _rk_hsgp_basis_words(v))...,
             multigroup !== nothing ? "multigroup" : group_index !== nothing ? "level" : "",
             by_group ? "scaled" : "", "value", at === nothing ? "" : "at_rows",
             multiply === nothing ? "" : "multiplied"),
