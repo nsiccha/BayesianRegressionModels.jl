@@ -64,7 +64,7 @@ instead of failing at run time.
     The graphs named `…_graph` and the copies with a serial
     (`brm_hsgp_basis_graph_2`, `brm_hsgp_effect_`) are gone. Two terms of one
     kind with different priors still take a serial on the second definition.
-- A fitted state exported by 0.2.425 or earlier from a model with smooth terms
+- A fitted state exported by 0.2.427 or earlier from a model with smooth terms
   replays on this version (`RKBRMI(brmi, state)`): BRM plans and emits the
   older spelling again, compares it whole with the stored program, and
   converts the state, so its fitted values, fit-role records, planner-side fits
@@ -72,7 +72,7 @@ instead of failing at run time.
   that does not convert exactly is refused with the export-again message.
   Exports from before 0.2.363 and 0.2.359 are recognised in both spellings.
 - **Breaking:** an SVI or SMC checkpoint, a carried posterior or a filter state
-  of a model with smooth terms that 0.2.425 or earlier wrote is refused on
+  of a model with smooth terms that 0.2.427 or earlier wrote is refused on
   resume, because its identity holds the older program. Finish such a run on
   the version that started it, or start it again. A model without smooth terms
   keeps its program and its checkpoints.

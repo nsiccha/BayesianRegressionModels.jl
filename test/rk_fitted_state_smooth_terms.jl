@@ -1,7 +1,7 @@
-# test/rk_fitted_state_smooth_terms.jl — a fitted state exported before 0.2.426
+# test/rk_fitted_state_smooth_terms.jl — a fitted state exported before 0.2.428
 # from a model with smooth terms replays on this BRM.
 #
-# 0.2.426 rewrote the program RKBRMI emits for smooth terms: a predictor that is
+# 0.2.428 rewrote the program RKBRMI emits for smooth terms: a predictor that is
 # one smooth term gives the term its name, an `hsgp` term is two statements over
 # one fitted value (`<id>_basis`) where it was five over three, its settings are
 # inputs of their own, and each graph is written once for any number of axes
@@ -170,7 +170,7 @@ function rows_of(data, rows)
     end |> values |> NamedTuple{keys(data)}
 end
 
-@stestset "a state exported before 0.2.426 replays as this BRM's own export" begin
+@stestset "a state exported before 0.2.428 replays as this BRM's own export" begin
     # Positive control: the fixture holds every model, in the older spelling.
     @test sort!(collect(keys(STATES))) == sort!(collect(keys(MODELS)))
     for (name, build) in MODELS

@@ -18,7 +18,7 @@
 # and the per-axis sizes and settings are vectors. A variant that differs in
 # structure has a name that says how (`_rk_hsgp_basis_words`).
 #
-# The spelling through BRM 0.2.425 (`_rk_ast_term_hsgp`, src/rk_values.jl, over
+# The spelling through BRM 0.2.427 (`_rk_ast_term_hsgp`, src/rk_values.jl, over
 # the graphs of src/rk_hsgp_graph.jl) wrote five statements per term and one
 # copy of each graph per number of axes. It is emitted for replay only
 # (`_rk_legacy_smooth`): it is how an older fitted state's program is
@@ -133,13 +133,21 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         rho_priors = [_rk_ast_hsgp_rho_prior(options, floors, axes == 1 ? nothing : j,
             bindings, taken) for j in 1:axes]
         sigma_prior = _rk_ast_positive_prior(options.sigma_prior, bindings, taken)
+        # `at=` reads the finished field at the observation rows, and
+        # `multiply=` scales those rows: both act on the term's value.
+        at = get(options, :at, nothing)
+        multiply = get(options, :multiply, nothing)
         scales, value = _rk_ast_hsgp_spectral!(definitions, term, taken,
             [a => a for a in first.(inputs)], :sigma, axes == 1 ? :rho_iso : :rho,
-            :beta_raw, :spectral_scale, bindings)
-        _rk_ast_hsgp_component!(definitions, statements, taken, id, inputs, floors,
+            :beta_raw, :spectral_scale, bindings; at, multiply)
+        component_inputs = copy(inputs)
+        at === nothing || push!(component_inputs, :row_index => at)
+        multiply === nothing || push!(component_inputs, :multiplier => multiply)
+        _rk_ast_hsgp_component!(definitions, statements, taken, id, component_inputs, floors,
             rho_priors, sigma_prior, value, extent; scales, truncated=options.rho_truncated)
         base = _rk_hsgp_name("brm", v.periodic ? "periodic" : "", "hsgp", words...,
-            v.scalar ? "" : "anisotropic", "effect")
+            v.scalar ? "" : "anisotropic", "effect", at === nothing ? "" : "at_rows",
+            multiply === nothing ? "" : "multiplied")
     end
     statements = _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base;
         cell=collection_cell)
@@ -600,7 +608,7 @@ end
 # `PHI` and `omega2`. The scales are a vector over the modes, or levels × modes
 # when a hyper-predictor scales `sd` or `length_scale` by level.
 function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z, scales,
-        bindings; group_index=nothing, multigroup=nothing)
+        bindings; group_index=nothing, multigroup=nothing, at=nothing, multiply=nothing)
     options = term.options
     held = Dict{Symbol,Any}(inputs)
     periodic = get(options, :cov, :exp_quad) === :periodic
@@ -700,7 +708,19 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
         zw = :z_multigroup
     end
     if group_index === nothing
-        push!(body.args, :(value = PHI * (scales .* z)), :(return value))
+        push!(body.args, :(value = PHI * (scales .* z)))
+        result = :value
+        if at !== nothing
+            push!(arguments, :row_index)
+            push!(values, :row_index)
+            result = :(value[row_index])
+        end
+        if multiply !== nothing
+            push!(arguments, :multiplier)
+            push!(values, :multiplier)
+            result = :($result .* multiplier)
+        end
+        push!(body.args, Expr(:return, result))
     else
         push!(arguments, :group_index)
         push!(values, group_index)
@@ -719,12 +739,13 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     doc = @_rk_definition_doc """
         An HSGP term's value at each row: the basis `PHI` times the basis weights `scales`
         times the standardized coefficients `z`$(group_index === nothing ? ", `PHI * (scales .* z)`" :
-            ", each row reading its group's weights")."""
+            ", each row reading its group's weights")$(at === nothing ? "" : ", read at the observation rows `row_index`")$(multiply === nothing ? "" : ", times each row's `multiplier`")."""
     # The value graph is named for its basis and for how it reads the weights.
     entry = _rk_ast_shared_definition!(definitions, taken,
         _rk_hsgp_name("brm_hsgp", (periodic ? () : _rk_hsgp_basis_words(v))...,
             multigroup !== nothing ? "multigroup" : group_index !== nothing ? "level" : "",
-            by_group ? "scaled" : "", "value"),
+            by_group ? "scaled" : "", "value", at === nothing ? "" : "at_rows",
+            multiply === nothing ? "" : "multiplied"),
         arguments, body; kernel=true, doc)
     scale_call, Expr(:call, entry, values...)
 end

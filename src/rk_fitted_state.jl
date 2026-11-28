@@ -253,7 +253,7 @@ function _rk_fitted_replay_plan(template::BRMI, new_data, state::BRMFittedState;
         _brm_rk_plan(rebound; held_out,
             fitted_constants=(name, _source) -> get(state.constants, name, nothing))
     end
-    # A state of the smooth-term spelling through 0.2.425 is planned in that
+    # A state of the smooth-term spelling through 0.2.427 is planned in that
     # spelling first: its plan names the terms as the state's fits do
     # (src/rk_smooth_replay.jl).
     older_plan = nothing
@@ -275,7 +275,7 @@ end
 
 # A stored program that is not the current one may be an older spelling of it,
 # which BRM emits again only to compare it whole with the stored program
-# (`_rk_recognised_fitted_state`). The smooth-term spelling through 0.2.425
+# (`_rk_recognised_fitted_state`). The smooth-term spelling through 0.2.427
 # differs in its plan too, so it is planned again (`replan`) and its state
 # converted (src/rk_smooth_replay.jl).
 function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
