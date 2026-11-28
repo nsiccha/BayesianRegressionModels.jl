@@ -32,7 +32,9 @@ end
         for (observed, expected) in zip(only(run.datasets)["points"], native)
             @test observed["log_density"]["jit"] ≈ expected.lp rtol=1e-12 atol=1e-12
             @test vec(observed["grad"]) ≈ expected.grad rtol=1e-10 atol=1e-10
-            @test vec(observed["constrain_jit"]["mu"]) ≈ expected.mu rtol=1e-12 atol=1e-12
+            # `mu` is the term's draw: its value is under `return` beside its
+            # parameters.
+            @test vec(observed["constrain_jit"]["mu"]["return"]) ≈ expected.mu rtol=1e-12 atol=1e-12
         end
     end
 end
