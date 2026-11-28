@@ -180,7 +180,7 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
     spectral = _rk_block_local!(block, :spectral_scale)
     value = _rk_block_local!(block, :value)
     # The graphs read the term's basis: composed from its axes in the spelling
-    # through 0.2.427, passed in by the current one (src/rk_smooth_program.jl).
+    # through 0.2.430, passed in by the current one (src/rk_smooth_program.jl).
     graphs! = _rk_legacy_smooth() ? _rk_ast_hsgp_value_graph! : _rk_ast_hsgp_spectral!
     scales_call, value_call = graphs!(definitions, term, taken, arguments,
         sigma, rho, weights_value, spectral, bindings; group_index, multigroup)
@@ -239,7 +239,7 @@ function _rk_ast_hsgp_level_weights!(block, z, lc::_BRMMultigroupCorrelation, op
     L = _rk_block_argument!(block, :L_level, _rk_ast_level_factor_value(lc.base))
     tau = _rk_block_argument!(block, :tau_level, something(lc.tau_source, lc.tau))
     # `rho^2 * omega2` summed over the axes of basis function `b`: written out
-    # per axis in the spelling through 0.2.427, over the frequency matrix's
+    # per axis in the spelling through 0.2.430, over the frequency matrix's
     # row in the current one.
     exponent = _rk_legacy_smooth() ?
         _rk_ast_hsgp_frequency_exponent(options, length(_rk_hsgp_modes(options))) :

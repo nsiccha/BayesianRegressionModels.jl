@@ -19,11 +19,11 @@
 # is this BRM's program, and a state carrying the 0.2.264 program replays as
 # this BRM's own export does (bound inputs, coordinates, binder inputs, re-export).
 #
-# 0.2.428 rewrote how smooth terms are written (names, statements per term, one
+# 0.2.431 rewrote how smooth terms are written (names, statements per term, one
 # graph for any number of axes), which no rewrite of single statements bridges.
-# BRM emits the spelling through 0.2.427 again to recognise a state exported in
+# BRM emits the spelling through 0.2.430 again to recognise a state exported in
 # it and converts the state (src/rk_smooth_replay.jl), so a program stored
-# before 0.2.428 reads as that older spelling: for a model with a smooth term it
+# before 0.2.431 reads as that older spelling: for a model with a smooth term it
 # is not this BRM's own program. `test/rk_fitted_state_smooth_terms.jl` replays
 # complete older exports of such models.
 #
@@ -59,8 +59,8 @@ fitted(name) = let (build, data) = VM.MODELS[name]
     brm_fitted_state(RKBRMI(build(data)))
 end
 # The program this BRM recognises a state of `version` by: its own, or the
-# smooth-term spelling through 0.2.427, which it emits again for that.
-const SMOOTH_SPELLING = v"0.2.428"
+# smooth-term spelling through 0.2.430, which it emits again for that.
+const SMOOTH_SPELLING = v"0.2.431"
 expected_program(version, name) = version >= SMOOTH_SPELLING ? fitted(name).program :
     BRM._rk_with_legacy_smooth(() -> fitted(name)).program
 # A state as an earlier version exported it: this BRM's export with that

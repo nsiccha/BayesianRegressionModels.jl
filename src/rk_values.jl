@@ -551,8 +551,10 @@ _rk_ast_replace_floor_marker(value, _floor) = value
 # periodic or has a single axis, and otherwise one scalar `rho_j` per axis
 # (`_rk_ast_hsgp_component!`). Its `rho` vector only assembles those scalars,
 # so a start or transport addresses these carriers, never `rho`.
-_rk_hsgp_length_axes(term) = get(term.options, :cov, :exp_quad) === :periodic ||
-    term.options.iso ? 1 : length(term.columns)
+_rk_hsgp_length_axes(term) = get(term.options, :cov, :exp_quad) === :space_periodic ?
+    (term.options.iso ? 2 : length(term.columns)) :
+    (get(term.options, :cov, :exp_quad) === :periodic || term.options.iso ?
+        1 : length(term.columns))
 
 function _rk_hsgp_length_carriers(term)
     axes = _rk_hsgp_length_axes(term)
@@ -562,9 +564,11 @@ end
 # The term's statements, the sampled block locals of a grouped or
 # hyper-predicted term (`_rk_ast_hsgp_grouped`; `nothing` for an ungrouped one),
 # and the name of its fitted interval (`_rk_ast_hsgp_fit!`; `nothing` when it
-# has none). This is the spelling through 0.2.427, which `_rk_ast_value_hsgp`
+# has none). This is the spelling through 0.2.430, which `_rk_ast_value_hsgp`
 # (src/rk_smooth_program.jl) packages into two statements; it is emitted as it
-# is for replay (`_rk_legacy_smooth`) and for a record member's term.
+# is for replay (`_rk_legacy_smooth`) and for a record member's term. A spatial
+# × periodic term is written by `_rk_ast_value_space_periodic_hsgp`
+# (src/rk_space_periodic.jl), which `_rk_ast_value_hsgp` hands it to first.
 function _rk_ast_term_hsgp(definitions, term, taken, bindings; collection_cell=false)
     stmts = Expr[]
     term = _rk_ast_hsgp_settings!(stmts, term, taken)

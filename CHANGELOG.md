@@ -12,13 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.428
+## 0.2.431
 
 - **Breaking:** the ReactiveKernelsPPL program `RKBRMI` emits for smooth terms
   (`hsgp`, `s`, `t2`) is restructured (read it with `rkppl_source(rk)`). The
   numbers it computes are unchanged. Names change as follows; code that reads
   RK draws, starts, `rk_bound_data` fields or fitted values by one of the older
-  names changes to the new one. Names on SBBRMI are unchanged.
+  names changes to the new one. Names on SBBRMI are unchanged. A spatial ×
+  periodic term (`hsgp(...; cov=:space_periodic)`, 0.2.430) is not part of
+  this: its statements and its names stay as 0.2.430 writes them.
   - **A predictor that is exactly one smooth term gives the term its name.**
     `season_cos ~ 0 + hsgp(east, north; ...)` emits
     `season_cos ~ brm_hsgp_effect(...)` and no `season_cos = hsgp_east_north_2`
@@ -73,7 +75,7 @@ instead of failing at run time.
     The graphs named `…_graph` and the copies with a serial
     (`brm_hsgp_basis_graph_2`, `brm_hsgp_effect_`) are gone. Two terms of one
     kind with different priors still take a serial on the second definition.
-- A fitted state exported by 0.2.427 or earlier from a model with smooth terms
+- A fitted state exported by 0.2.430 or earlier from a model with smooth terms
   replays on this version (`RKBRMI(brmi, state)`): BRM plans and emits the
   older spelling again, compares it whole with the stored program, and
   converts the state, so its fitted values, fit-role records, planner-side fits
@@ -81,12 +83,24 @@ instead of failing at run time.
   that does not convert exactly is refused with the export-again message.
   Exports from before 0.2.363 and 0.2.359 are recognised in both spellings.
 - **Breaking:** an SVI or SMC checkpoint, a carried posterior or a filter state
-  of a model with smooth terms that 0.2.427 or earlier wrote is refused on
+  of a model with smooth terms that 0.2.430 or earlier wrote is refused on
   resume, because its identity holds the older program. Finish such a run on
   the version that started it, or start it again. A model without smooth terms
   keeps its program and its checkpoints.
 
-## 0.2.427
+## 0.2.430
+
+- `hsgp(east, north, month; periodic=:month, period=12, k=(kx, ky, kh),
+  domain=box, at=cell_pos)` adds a separable spatial squared-exponential ×
+  periodic-season prior. The spatial basis and optional intercept projection
+  are evaluated on distinct locations; observation rows read those fields
+  through `at=` and combine them with a small Fourier basis. This avoids an
+  observation-sized tensor-product basis. The term has separate spatial and
+  periodic length scales, supports adaptive centring of its basis weights,
+  and works in the RK and Stan backends. It is a new prior, so it does not
+  reproduce two independent first-harmonic spatial fields.
+
+## 0.2.429
 
 - `rkppl_source(rk)` returns the ReactiveKernelsPPL program an `RKBRMI` runs as
   source text: each definition under its docstring (a submodel as `@rkppl
@@ -98,6 +112,46 @@ instead of failing at run time.
   `a ? b : c` and a sum of several terms as `a .+ b .+ c`. It replaces printing
   the internal `_rk_emit_ast(rk.plan)` by hand. The emitted program itself is
   unchanged, so fitted states and checkpoints are not affected.
+
+## 0.2.428
+
+- A fitted `RKBRMI`'s per-design entry points compile once per process for
+  every model instead of once per model: `rk_bound_data`, `rk_bound_plan`, a
+  data-free open `RKBRMI(brmi, state)`, `rk_design_binder` with its first and
+  later designs, `reprocess` and `brm_fitted_state`. A process that opens fits
+  of models it has not compiled, as a simulator does, pays only for each
+  model's own program. Their methods no longer specialize on the backend,
+  whose type spells the model's columns, and no closure on that path captures
+  the model or the design. Results, printed models and declaration text are
+  unchanged. `RKDesignBinder` is no longer parametric: code that names
+  `RKDesignBinder{B}` names `RKDesignBinder`.
+
+## 0.2.427
+
+- A fitted SBBRMI forecast of a grouped `AR1Normal` response can continue each
+  series from its last observed value. Pass the history rows with their
+  response and the rows to forecast with `missing` in one frame:
+  `reprocess(fit, vcat(history, future))`. Observed entries keep their
+  densities, so the replay keeps the fit's coordinates and the fit's draws feed
+  `:predict`. The first `missing` entry `k` steps after a series' last observed
+  one is drawn from `Normal(mu + phi^k * (y_last - mu_last), sigma * sqrt((1 -
+  phi^(2k)) / (1 - phi^2)))`, and later ones continue the recurrence. The
+  response's predictive output then holds one value per passed row: the
+  observed value on a history row, the draw on a `missing` row. A series with
+  no observed row starts from the stationary law, as before.
+- Descriptor: for a response that holds observed and `missing` entries,
+  `brm_output(d, :y; role=:posterior_predictive)` is its completed series
+  (StanBlocks `generative == :completed`), and the new role `:replicate` names
+  its `<y>_gen` twin, a whole new draw of every entry. Other programs have no
+  `:replicate` output and are unchanged.
+- A frame without the response column, or with a response column that holds
+  no values, forecasts as in 0.2.421: each series starts from the stationary
+  law. A complete response column replays as before.
+- A `missing` response before a series' last observed row is refused, naming
+  the series, the row and the reason: it would be a parameter the fit does not
+  have. Leave an unrecorded step out of the rows.
+- Requires StanBlocks 0.2.70, which forecasts the missing tail of a series an
+  observed `@scan` reads.
 
 ## 0.2.426
 

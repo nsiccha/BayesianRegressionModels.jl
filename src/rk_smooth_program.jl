@@ -23,7 +23,7 @@
 # and the per-axis sizes and settings are vectors. A variant that differs in
 # structure has a name that says how (`_rk_hsgp_basis_words`).
 #
-# The spelling through BRM 0.2.427 (`_rk_ast_term_hsgp`, src/rk_values.jl, over
+# The spelling through BRM 0.2.430 (`_rk_ast_term_hsgp`, src/rk_values.jl, over
 # the graphs of src/rk_hsgp_graph.jl) wrote five statements per term and one
 # copy of each graph per number of axes. It is emitted for replay only
 # (`_rk_legacy_smooth`): it is how an older fitted state's program is
@@ -83,6 +83,10 @@ end
 # (`nothing` for a periodic term): the main-block name of the fit vector in the
 # older spelling, `basis => slot` here.
 function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=false)
+    # A spatial × periodic term (src/rk_space_periodic.jl) keeps the statements
+    # and the names it was introduced with in 0.2.430, in both spellings.
+    get(term.options, :cov, :exp_quad) === :space_periodic &&
+        return _rk_ast_value_space_periodic_hsgp(definitions, term, taken, bindings)
     _rk_legacy_smooth() &&
         return _rk_ast_term_hsgp(definitions, term, taken, bindings; collection_cell)
     options = term.options

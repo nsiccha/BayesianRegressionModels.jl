@@ -4080,6 +4080,30 @@ StanBlocks.@deffun begin
         return rv
     end
 
+    # Contract the spatial and Fourier bases without an observation-sized
+    # tensor-product basis. The raw weights are column-major: one spatial
+    # field for each Fourier column.
+    @stanonly brm_hsgp_space_periodic_rows(
+            PHI_space::matrix[n_locations, n_space_basis],
+            PHI_period::matrix[n_obs, n_period_basis],
+            at::int[n_obs], beta_raw::vector[n_space_basis * n_period_basis],
+            space_scale::vector[n_space_basis],
+            period_scale::vector[n_period_basis])::vector[n_obs] = begin
+        fields::matrix[n_locations, n_period_basis]
+        rv::vector[n_obs]
+        for j in 1:n_period_basis
+            weights = segment(beta_raw, (j - 1) * n_space_basis + 1, n_space_basis)
+            fields[:, j] = PHI_space * (space_scale .* weights)
+        end
+        for i in 1:n_obs
+            rv[i] = 0.
+            for j in 1:n_period_basis
+                rv[i] += fields[at[i], j] * PHI_period[i, j] * period_scale[j]
+            end
+        end
+        return rv
+    end
+
     # Per-group spectral weights for hyper-predictor models: row g is
     # `brm_hsgp_sqrt_spd` at group g's own (rho, sigma), a groups x basis
     # matrix that scales the level weights (`_sb_hsgp_by_hyper_model`). The
@@ -4219,6 +4243,23 @@ _sb_hsgp_periodic = StanBlocks.@slic begin
     beta_raw ~ std_normal(; n=n_basis)
     sqrt_spd = brm_hsgp_periodic_sqrt_spd(harmonics, sigma, rho_iso)
     return PHI * (sqrt_spd .* beta_raw)
+end
+
+# Separable spatial squared-exponential × periodic covariance. One spatial
+# length scale is shared across every harmonic field; the second controls the
+# periodic kernel. Each Fourier column owns spatial basis weights.
+_sb_hsgp_space_periodic = StanBlocks.@slic begin
+    n_space_basis = dims(omega2_space)[1]
+    n_period_basis = dims(harmonics)[1]
+    n_space_axes = dims(omega2_space)[2]
+    rho :: vector[2] ~ lognormal(0., 1.; lower=rho_lower)
+    sigma    ~ lognormal(0., 1.; lower=0.)
+    beta_raw ~ std_normal(; n=n_space_basis * n_period_basis)
+    rho_space = rep_vector(rho[1], n_space_axes)
+    space_scale = brm_hsgp_sqrt_spd(omega2_space, sigma, rho_space)
+    period_scale = brm_hsgp_periodic_sqrt_spd(harmonics, 1., rho[2])
+    return brm_hsgp_space_periodic_rows(
+        PHI_space, PHI_period, at, beta_raw, space_scale, period_scale)
 end
 
 # One-dimensional HSGP over a model-derived vector. Unlike `_sb_hsgp`, PHI is
@@ -7736,19 +7777,8 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         end
         new_preproc[key] = e
     elseif e.kind === :kernel_ragged
-        arg_name, event_group, subject_group = e.raw_ref
-        subjects = _sb_reprocess_kernel_cells(df, subject_group, e.const_; freeze)
-        event_groups = _sb_df_column(df, event_group)
-        event_groups isa AbstractVector || error(
-            "sbimpl: reprocess: kernel event grouping column `$event_group` " *
-            "must be a vector, got $(typeof(event_groups))")
-        rows = _sb_kernel_ragged_partition(
-            arg_name, event_group,
-            collect(_sb_group_values(event_groups)), subjects;
-            observed=get(e.const_, :observed, false))
-        order = get(e.const_, :order, nothing)
-        isnothing(order) || _brm_kernel_order_rows!(rows, _sb_df_column(df, order),
-            order, event_group, length(event_groups); prefix="sbimpl: reprocess")
+        arg_name, event_group, _ = e.raw_ref
+        (; event_groups, rows) = _sb_reprocess_kernel_rows(df, e, freeze)
         if e.const_.is_lp
             new_data[key] = rows
         else
@@ -7798,6 +7828,37 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
     elseif e.kind === :gp
         axes = _sb_gp_axes_from_df(df, e.raw_ref, :gp)
         replay_and_bind(axes, :primary => key)
+    elseif e.kind === :space_periodic_hsgp
+        c = e.const_
+        _sb_check_replay_settings(df, :hsgp, c.setting_fields)
+        D = length(e.raw_ref) - 1
+        spatial_axes = Tuple(collect(Float64, _sb_df_column(df, e.raw_ref[j]))
+            for j in 1:D)
+        n_locations = length(first(spatial_axes))
+        all(x -> length(x) == n_locations, spatial_axes) || error(
+            "sbimpl: reprocess: spatial HSGP axes must have equal lengths")
+        time = collect(Float64, _sb_df_column(df, last(e.raw_ref)))
+        at = _sb_df_column(df, c.at)
+        at isa AbstractVector{<:Integer} &&
+            all(i -> 1 <= i <= n_locations, at) &&
+            length(at) == length(time) || error(
+            "sbimpl: reprocess: `at=` must map each periodic row to a spatial row")
+        space = _brm_hsgp_basis_state(spatial_axes, c.K[1:end-1],
+            :exp_quad, true, nothing; fits=c.fits, orthogonal=c.orthogonal,
+            projection=freeze ? c.projection : nothing)
+        periodic = _brm_hsgp_basis_state((time,), (last(c.K),),
+            :periodic, true, c.period)
+        new_data[key] = space.PHI
+        new_data[c.keys.omega2_space] = space.omega2
+        new_data[c.keys.PHI_period] = periodic.PHI
+        new_data[c.keys.harmonics] = periodic.harmonics
+        new_data[c.keys.rho_lower] = Float64[space.rho_lower, periodic.rho_lower]
+        new_data[c.at] = collect(Int, at)
+        foreach(k -> push!(handled, k),
+            (c.keys.omega2_space, c.keys.PHI_period, c.keys.harmonics,
+             c.keys.rho_lower, c.at))
+        new_preproc[key] = PreprocEntry(:space_periodic_hsgp,
+            merge(c, (; projection=space.projection)), e.raw_ref, false)
     elseif e.kind === :hsgp && get(e.const_, :cov, :exp_quad) === :periodic
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
         replay_and_bind(_sb_hsgp_replay_input(df, e; allow_empty=true), :primary => key,
@@ -8287,6 +8348,7 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
         groups = _sb_member_resample_groups(groups, group_sources, sb.preproc)
     end
     new_df = _sb_replay_data(sb, new_df, freeze_constants)
+    new_df, partial_series = _sb_series_replay_data(sb, new_df, freeze_constants)
     covariates = union(_sb_existing_covariates(sb.preproc),
         _sb_covariate_selection(sb.parent,resample_covariates))
     isempty(covariates) || union!(groups,_sb_covariate_resample_groups(sb.preproc))
@@ -8418,9 +8480,11 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
         k in handled && continue
         k in interaction_keys && continue
         has_column = _sb_df_has_column(new_df, k)
-        # The raw column of a gathered response predicted given the fit: the
-        # program reads only the gathered key step 1 marked.
+        # The raw column of a gathered response predicted given the fit, or
+        # of a series that continues from its observed entries: the program
+        # reads only the gathered key step 1 marked or gathered.
         k in forecast_columns && !has_column && continue
+        k in partial_series && continue
         if isnothing(v) || (!has_column && !(v isa Number) && is_absent_response(k))
             # A forecast replay's response (`nothing`: its values-free mark), or
             # a response the new data lacks: replay the frame's own values, or
@@ -8957,6 +9021,93 @@ function _sb_reprocess_kernel_cells(df, column, options; freeze=false)
         return copy(fitted)
     end
     labels
+end
+
+# A `:kernel_ragged` record's cells on a replayed frame: each cell's label
+# (`subjects`), the event grouping column, each cell's rows of `df` (in the
+# record's `order=` column when it has one) and that column's name.
+function _sb_reprocess_kernel_rows(df, e::PreprocEntry, freeze::Bool)
+    arg_name, event_group, subject_group = e.raw_ref
+    subjects = _sb_reprocess_kernel_cells(df, subject_group, e.const_; freeze)
+    event_groups = _sb_df_column(df, event_group)
+    event_groups isa AbstractVector || error(
+        "sbimpl: reprocess: kernel event grouping column `$event_group` " *
+        "must be a vector, got $(typeof(event_groups))")
+    rows = _sb_kernel_ragged_partition(
+        arg_name, event_group,
+        collect(_sb_group_values(event_groups)), subjects;
+        observed=get(e.const_, :observed, false))
+    order = get(e.const_, :order, nothing)
+    isnothing(order) || _brm_kernel_order_rows!(rows, _sb_df_column(df, order),
+        order, event_group, length(event_groups); prefix="sbimpl: reprocess")
+    (; subjects, event_groups, rows, order)
+end
+
+# The data sources of the series an observed scan reads in a plate cell: an
+# `AR1Normal` response, or the series of a cell's own `@scan`.
+function _sb_scan_series_sources(sb::SBBRMI)
+    plan = _generative_plan(sb, nothing, Set{Symbol}())
+    Set{Symbol}(d.data_source for d in plan.declarations
+        if d.role === :observation && d.family in (:AR1Normal, :scan) &&
+           !isnothing(d.data_source))
+end
+
+# A replay's series an observed scan reads may hold `missing` responses
+# (StanBlocks 0.2.70): the observed entries keep their densities, and each
+# `missing` entry after a series' last observed one is drawn from its step,
+# continuing from the last observed value. A column with no values at all is
+# replayed as absent, so its series start from the law of a new run, as
+# without the column. A `missing` entry before a series' last observed entry is
+# refused (`_sb_check_series_gaps`). Returns the replay data and the raw columns
+# that hold some `missing` entries: the program reads them only through their
+# gathered series, so `reprocess` leaves the raw column out of its data.
+function _sb_series_replay_data(sb::SBBRMI, df, freeze::Bool)
+    series = nothing
+    valueless = Symbol[]
+    partial = Set{Symbol}()
+    for (key, e) in sb.preproc
+        e.kind === :kernel_ragged && !e.const_.is_lp || continue
+        column = first(e.raw_ref)
+        _sb_df_has_column(df, column) || continue
+        values = _sb_df_column(df, column)
+        values isa AbstractVector && any(ismissing, values) || continue
+        isnothing(series) && (series = _sb_scan_series_sources(sb))
+        key in series || continue
+        if all(ismissing, values)
+            push!(valueless, column)
+        else
+            _sb_check_series_gaps(df, e, values, freeze)
+            push!(partial, column)
+        end
+    end
+    isempty(valueless) && return df, partial
+    _BRMReplayData(df, Dict{Symbol,Any}(column => _BRMReplayFailure(
+        "sbimpl: reprocess: replay column `$column` holds no values, so its series " *
+        "are forecast as without the column") for column in valueless)), partial
+end
+
+# A `missing` entry before a series' last observed entry would be a parameter
+# of the replay that the fit does not have, so the fit's draws could not be
+# replayed; given the later observation, its law is also an interpolation, not
+# a forecast. A step that was not recorded is left out of the rows instead.
+function _sb_check_series_gaps(df, e::PreprocEntry, values, freeze::Bool)
+    (; subjects, rows, order) = _sb_reprocess_kernel_rows(df, e, freeze)
+    times = isnothing(order) ? nothing : _sb_df_column(df, order)
+    place(row) = isnothing(times) ? "row $row" :
+        "row $row (`$order` = $(repr(times[row])))"
+    for (label, cell) in zip(subjects, rows)
+        last_observed = findlast(row -> !ismissing(values[row]), cell)
+        isnothing(last_observed) && continue
+        gap = findfirst(row -> ismissing(values[row]), view(cell, 1:last_observed))
+        isnothing(gap) && continue
+        error("sbimpl: reprocess: series $(repr(label)) of `$(first(e.raw_ref))` is ",
+            "`missing` at ", place(cell[gap]), " but observed later, at ",
+            place(cell[last_observed]), ". A replay forecasts the `missing` entries ",
+            "after a series' last observed entry, continuing from it. An earlier ",
+            "`missing` entry would be a parameter the fit does not have, and given the ",
+            "later observation its law is an interpolation, not a forecast. Leave a ",
+            "step that was not recorded out of the rows.")
+    end
 end
 
 function _sb_kernel_ragged_rows(data, arg_col, grp_arg, g_vals;
@@ -13567,7 +13718,7 @@ _sb_bucket_joins_columns(bucket) = length(_sb_bucket_group_columns(bucket)) > 1
 # New labels of one column draw their margins given the other columns' fitted
 # ones; SBBRMI builds that (`_sb_emit_joint_id_bucket!`), RKBRMI does not yet,
 # so it refuses rather than draws wrongly.
-function _brm_refuse_joint_resample(brmi::BRMI, groups; prefix)
+Base.@nospecializeinfer function _brm_refuse_joint_resample(@nospecialize(brmi::BRMI), groups; prefix)
     isempty(groups) && return nothing
     for (key, bucket) in _sb_collect_id_buckets(brmi)
         _sb_bucket_joins_columns(bucket) || continue
@@ -13595,7 +13746,7 @@ end
 
 _sb_collect_id_buckets(context::_BRMBackendContext) =
     _sb_collect_id_buckets(context.group_declarations)
-_sb_collect_id_buckets(brmi::BRMI) =
+Base.@nospecializeinfer _sb_collect_id_buckets(@nospecialize(brmi::BRMI)) =
     _sb_collect_id_buckets(_brm_group_declarations(brmi))
 
 # Expand one collected `|ID|` bucket with the exact ranef-column emitter used
@@ -16863,6 +17014,9 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
     end
     hyper_plans = _sb_hyper_plans_for(data, target, _sb_term_key(t))
     _check_term_kwargs(hsgp, kw)
+    haskey(kw, :periodic) &&
+        return _sb_hsgp_space_periodic_term!(
+            stmts, data, t, term_overrides, target; scope=term_scope)
     isempty(args) && error("sbimpl: `hsgp(x...)` expects at least one positional axis")
     names, backings, raw = _sb_hsgp_raw_axes(args)
     raw_flags = map(x -> !isnothing(x), raw)
@@ -17098,6 +17252,81 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
                             omega2=omega2_name, rho_lower=rho_lower_name)
     push!(stmts, Expr(:call, :~, col_name, call))
     _sb_hsgp_gather!(stmts, col_name, at, multiply)
+end
+
+# A fixed spatial box and an observation-row periodic axis. The basis keys
+# remain separate so Stan receives O(locations × spatial modes + observations
+# × Fourier modes) data, not the full tensor basis on observations.
+function _sb_hsgp_space_periodic_term!(stmts, data, t, term_overrides, target;
+                                       scope::Symbol=:population)
+    kw = getkwargs(t)
+    args = getargs(t)
+    haskey(kw, :k) || error(
+        "sbimpl: spatial × periodic HSGP needs `k=` for each axis")
+    names, _, raw = _sb_hsgp_raw_axes(args)
+    length(names) >= 2 || error("sbimpl: `periodic=` needs spatial and periodic axes")
+    last(names) === kw.periodic || error(
+        "sbimpl: `periodic=` must name the last raw-data axis")
+    all(!isnothing, raw) || error(
+        "sbimpl: spatial × periodic HSGP axes must be raw data")
+    for key in (:by, :cor, :rows, :anchor, :extrapolate, :multiply)
+        haskey(kw, key) && error(
+            "sbimpl: spatial × periodic HSGP does not accept `$key=`")
+    end
+    _sb_gp_iso(kw, :hsgp) || error(
+        "sbimpl: spatial × periodic HSGP currently shares one spatial length scale; " *
+        "use `iso=true`")
+    isempty(_sb_hyper_plans_for(data, target, _sb_term_key(t))) || error(
+        "sbimpl: spatial × periodic HSGP does not accept hyper-predictors")
+    for key in (:length_scale, :sd)
+        isnothing(_sb_term_cfg(term_overrides, t, key)) || error(
+            "sbimpl: spatial × periodic HSGP does not yet accept an explicit `$key` prior")
+    end
+    K, _ = _sb_hsgp_options(kw, length(names))
+    n_space_axes = length(names) - 1
+    fits = _sb_hsgp_domain_fits(kw, n_space_axes; required=true)
+    orthogonal = _sb_hsgp_orthogonal_to(kw, n_space_axes)
+    orthogonal === :linear && error(
+        "sbimpl: spatial × periodic HSGP supports `orthogonal_to=:intercept`")
+    period = _sb_gp_period(kw, :hsgp, :periodic)
+    axes = Tuple(_sb_hsgp_axis_values(names[j], raw[j], nothing)
+        for j in 1:n_space_axes)
+    n_locations = length(first(axes))
+    all(x -> length(x) == n_locations, axes) || error(
+        "sbimpl: spatial HSGP axes must have equal lengths")
+    time = _sb_hsgp_axis_values(last(names), last(raw), nothing)
+    at = _sb_hsgp_at(kw, n_locations)
+    at === nothing && error("sbimpl: spatial × periodic HSGP needs `at=`")
+    data[at] = last(_sb_inner_data(:hsgp, kw.at))
+    length(data[at]) == length(time) || error(
+        "sbimpl: `at=` and the periodic axis must have equal row counts")
+    _brm_check_hsgp_domain(fits, axes; prefix="sbimpl")
+    space = _brm_hsgp_basis_state(axes, K[1:end-1], :exp_quad, true,
+        nothing; fits, orthogonal)
+    periodic = _brm_hsgp_basis_state((time,), (last(K),), :periodic,
+        true, period)
+    suffix, col_name = _sb_unique_structured_term_names(
+        stmts, :hsgp, join(string.(names), "_"), target;
+        data, term=t, scope)
+    keys = (; PHI_space=Symbol(:PHI_space_hsgp_, suffix),
+        omega2_space=Symbol(:omega2_space_hsgp_, suffix),
+        PHI_period=Symbol(:PHI_period_hsgp_, suffix),
+        harmonics=Symbol(:harmonics_hsgp_, suffix),
+        rho_lower=Symbol(:rho_lower_hsgp_, suffix))
+    data[keys.PHI_space] = space.PHI
+    data[keys.omega2_space] = space.omega2
+    data[keys.PHI_period] = periodic.PHI
+    data[keys.harmonics] = periodic.harmonics
+    data[keys.rho_lower] = Float64[space.rho_lower, periodic.rho_lower]
+    _sb_record_preproc!(data, keys.PHI_space, PreprocEntry(
+        :space_periodic_hsgp,
+        (; K, fits, orthogonal, projection=space.projection, period,
+         setting_fields=_brm_setting_fields(
+            kw, (:k, :domain, :period)), keys, at), names, false))
+    call = _sb_term_model_call(:_sb_hsgp_space_periodic, term_overrides, t;
+        data, stem=col_name, keys..., at)
+    push!(stmts, Expr(:call, :~, col_name, call))
+    col_name
 end
 
 # `hsgp(x; cov=:periodic, period=...)`: one raw axis, `2k` cosine/sine

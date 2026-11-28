@@ -536,9 +536,29 @@ mutable struct _RKOnce
 end
 _RKOnce() = _RKOnce(ReentrantLock(), nothing)
 _RKOnce(value) = _RKOnce(ReentrantLock(), value)
-_rk_once!(compute, once::_RKOnce) = lock(once.lock) do
-    once.value === nothing && (once.value = compute())
-    once.value
+# `compute` is usually a closure over a backend, whose type spells the model's
+# columns, so neither form specializes on it: the value is `Any` either way.
+# `_rk_once!(f, x, once)` computes `f(x)`, so a named non-specializing `f`
+# compiles once for every model where a closure over `x` would compile per
+# model (snag `brm-methods-spec-39436695`).
+Base.@nospecializeinfer function _rk_once!(@nospecialize(compute), once::_RKOnce)
+    lock(once.lock)
+    try
+        once.value === nothing && (once.value = compute())
+        return once.value
+    finally
+        unlock(once.lock)
+    end
+end
+Base.@nospecializeinfer function _rk_once!(@nospecialize(compute), @nospecialize(arg),
+        once::_RKOnce)
+    lock(once.lock)
+    try
+        once.value === nothing && (once.value = compute(arg))
+        return once.value
+    finally
+        unlock(once.lock)
+    end
 end
 
 # What this process prepared from a backend's program and binding, for the next
@@ -712,8 +732,10 @@ function Base.deepcopy_internal(rk::RKBRMI, stackdict::IdDict)
     stackdict[rk] = invoke(Base.deepcopy_internal, Tuple{Any,IdDict}, rk, stackdict)
 end
 
-Base.parent(x::RKBRMI) = x.parent
-brm_source(x::RKBRMI) = x.source
+# Plain `@nospecialize`: one compiled body for every model, while typed
+# callers still infer the field's type.
+Base.parent(@nospecialize(x::RKBRMI)) = x.parent
+brm_source(@nospecialize(x::RKBRMI)) = x.source
 structure_of(x::RKBRMI) = structure_of(parent(x))
 priors_of(x::RKBRMI) = priors_of(parent(x))
 
@@ -5044,7 +5066,7 @@ function _rk_mint_smooth_id!(taken::Set{Symbol},
     _rk_mint_generated!(taken, columns, base)
 end
 
-# The smooth-term program as BRM emitted it through 0.2.427: a term named for
+# The smooth-term program as BRM emitted it through 0.2.430: a term named for
 # its axes, with a serial on a repeat, and an `hsgp` term's sizes, settings,
 # basis fit and length-scale floor as main-block statements of their own. A
 # fitted state or checkpoint exported by such a BRM stores that program. A
@@ -5094,7 +5116,7 @@ function _rk_smooth_term_id!(taken::Set{Symbol}, columns::Dict{Symbol,AbstractVe
     _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, string(family, "_", scope, "_", axes)))
 end
 
-# A fitted state of the spelling through 0.2.427 keys the fits the planner
+# A fitted state of the spelling through 0.2.430 keys the fits the planner
 # computes for a smooth term (a coordinate field's level map) by the id that
 # spelling gave the term. `_rk_recording_smooth_ids` collects the ids one
 # planning mints, in order; `_rk_with_older_smooth_ids` plans with those as the
@@ -5584,6 +5606,10 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         scope::String=string(target))
     prefix = "RK backend"
     state = prepared.state
+    state.cov === :space_periodic &&
+        return _rk_plan_space_periodic_hsgp_term!(
+            prepared, target, data, columns, taken; derived,
+            hyper_plans, rho_stated, sigma_stated)
     # A model-derived axis (an assignment or predictor value) is read by
     # name from the emitted graph; preparation already requires its fixed
     # `domain=`, one isotropic exp-quad axis and no `by=`/partial centering.
@@ -5687,7 +5713,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     modes = _rk_fit_input!(derived, columns, taken, Symbol(id, :_modes),
         collect(Int, state.K))
     # The settings are inputs of their own, named for what they hold
-    # (`_rk_plan_hsgp_inputs!`). The spelling through 0.2.427 packed them into
+    # (`_rk_plan_hsgp_inputs!`). The spelling through 0.2.430 packed them into
     # one `settings` vector, which a replay of it still reads.
     common = merge(common, _rk_legacy_smooth() ?
         (; modes, settings=_rk_fit_input!(derived, columns, taken, Symbol(id, :_settings),
@@ -5755,7 +5781,7 @@ function _rk_plan_hsgp_inputs!(derived, columns, taken, id, state)
         width=input(:width, last.(state.fits))))
 end
 
-# The `settings` input of the spelling through 0.2.427: a periodic term's period, then its anchor;
+# The `settings` input of the spelling through 0.2.430: a periodic term's period, then its anchor;
 # otherwise each axis's boundary factor, then each axis's fixed center and
 # half-width when its domain is fixed, then each axis's anchor when anchored
 # (`_rk_hsgp_boundary`, `_rk_hsgp_fixed_center`, `_rk_hsgp_anchor_value`).

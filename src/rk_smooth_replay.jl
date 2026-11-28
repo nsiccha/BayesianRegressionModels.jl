@@ -1,4 +1,4 @@
-# Fitted states and checkpoints of the smooth-term spelling through 0.2.427.
+# Fitted states and checkpoints of the smooth-term spelling through 0.2.430.
 #
 # That spelling named a smooth term for its axes (`hsgp_east_north_2`), wrote an
 # `hsgp` term as five main-block statements and held its fit as three values:
@@ -11,7 +11,7 @@
 # emitting it again (`_rk_with_legacy_smooth`) and comparing it whole with the
 # state's.
 
-# Whether a stored program is of the spelling through 0.2.427 with an `hsgp`
+# Whether a stored program is of the spelling through 0.2.430 with an `hsgp`
 # term: only that spelling defines a `brm_hsgp_spectral_graph`.
 _rk_older_smooth_program(program) = any(statement ->
     startswith(statement, "definition: ") && occursin("brm_hsgp_spectral_graph", statement),
@@ -190,6 +190,9 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
                     _rk_older_definition(emitted, copies(k)))
                 continue
             end
+            # A spatial × periodic term is written the same way, under the
+            # same names, in both.
+            get(term.options, :cov, :exp_quad) === :space_periodic && continue
             basis, owned = _rk_converted_hsgp_basis(values, old, term, older; prefix)
             foreach(name -> delete!(values, name), owned)
             name = _rk_older_definition(emitted, rhs -> Meta.isexpr(rhs, :call) &&
