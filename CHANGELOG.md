@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.431
+## 0.2.432
 
 - **Breaking:** the ReactiveKernelsPPL program `RKBRMI` emits for smooth terms
   (`hsgp`, `s`, `t2`) is restructured (read it with `rkppl_source(rk)`). The
@@ -87,6 +87,25 @@ instead of failing at run time.
   resume, because its identity holds the older program. Finish such a run on
   the version that started it, or start it again. A model without smooth terms
   keeps its program and its checkpoints.
+
+## 0.2.431
+
+- `RKBRMI(builder(design), state)` replays a fitted state exported before
+  0.2.416 for a model whose `@plate` observes one response array per cell
+  (`y[i] ~ normal(loc[i], sigma)`) and has labelled cells, for example
+  because it reads a per-subject predictor or a `groups(...)` join. 0.2.416
+  and every later version before this one refused such a state: 0.2.416 made
+  that observation loop over the column that labels the cells
+  (`eachindex(subject)`) where it looped over the response (`eachindex(y)`),
+  and the replay compares the stored program text. Both loops visit the same
+  cells of a fit, so the stored statement is now read in the current form. A
+  state those versions exported replays as before.
+- A fitted state that is refused names its first statement that differs in
+  the spelling its program was exported in. Before, the message named a
+  definition this BRM writes differently, whatever statement differed: the
+  `stan_add` definition for a state that binds the cell arithmetic helpers of
+  0.2.358 and earlier, and the `brm_grouped_hsgp` definition for a state with
+  a grouped HSGP (`hsgp(x; by=g)`) exported before 0.2.363.
 
 ## 0.2.430
 
