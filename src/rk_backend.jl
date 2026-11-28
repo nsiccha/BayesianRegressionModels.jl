@@ -5071,15 +5071,53 @@ _rk_with_legacy_smooth(f) = task_local_storage(f, _RK_LEGACY_SMOOTH_PROGRAM, tru
 function _rk_smooth_term_id!(taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector},
         family::String, axes::String, target::Symbol, sole, scope::String)
     base = string(family, "_", axes)
-    _rk_legacy_smooth() && return _rk_mint_smooth_id!(taken, columns, base)
+    _rk_legacy_smooth() && return _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, base))
     if sole !== nothing && !haskey(columns, sole) && (sole === target || !(sole in taken))
         push!(taken, sole)
-        return sole
+        return _rk_note_smooth_id!(sole)
     end
     name = Symbol(base)
     name in taken || haskey(columns, name) ||
-        return _rk_mint_smooth_id!(taken, columns, base)
-    _rk_mint_smooth_id!(taken, columns, string(family, "_", scope, "_", axes))
+        return _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, base))
+    _rk_note_smooth_id!(_rk_mint_smooth_id!(taken, columns, string(family, "_", scope, "_", axes)))
+end
+
+# A fitted state of the spelling through 0.2.425 keys the fits the planner
+# computes for a smooth term (a coordinate field's level map) by the id that
+# spelling gave the term. `_rk_recording_smooth_ids` collects the ids one
+# planning mints, in order; `_rk_with_older_smooth_ids` plans with those as the
+# terms' older ids, under which a frozen replay then reads the state's fits
+# (`_brm_frozen_fit`). Both spellings mint one id per smooth term in the same
+# order.
+const _RK_SMOOTH_ID_RECORD = gensym(:smooth_id_record)
+const _RK_OLDER_SMOOTH_IDS = gensym(:older_smooth_ids)
+function _rk_note_smooth_id!(id::Symbol)
+    record = get(task_local_storage(), _RK_SMOOTH_ID_RECORD, nothing)
+    record === nothing || push!(record, id)
+    older = get(task_local_storage(), _RK_OLDER_SMOOTH_IDS, nothing)
+    if older !== nothing
+        isempty(older.queue) && error("RK data-free replay: internal: the older and " *
+            "the current plan mint different numbers of smooth-term ids")
+        older.names[id] = popfirst!(older.queue)
+    end
+    id
+end
+function _rk_recording_smooth_ids(plan)
+    minted = Symbol[]
+    result = task_local_storage(plan, _RK_SMOOTH_ID_RECORD, minted)
+    result, minted
+end
+function _rk_with_older_smooth_ids(plan, ids)
+    older = (; queue=copy(ids), names=Dict{Symbol,Symbol}())
+    result = task_local_storage(plan, _RK_OLDER_SMOOTH_IDS, older)
+    isempty(older.queue) || error("RK data-free replay: internal: the older and the " *
+        "current plan mint different numbers of smooth-term ids")
+    result, older.names
+end
+# The key a fit is stored under in the state a replay reads.
+function _rk_older_fit_key(key)
+    older = get(task_local_storage(), _RK_OLDER_SMOOTH_IDS, nothing)
+    older === nothing ? key : (key[1], get(older.names, key[2], key[2]))
 end
 
 # `sd(...)` smoothing-scale overrides are sequenced: the thin-layer

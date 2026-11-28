@@ -84,66 +84,67 @@ end
         actual_outputs=join(hsgp_graph_outputs(kernel_graph(backend.model.spec)),"\n")
         # These are numerical intermediates in the built posterior, not
         # merely definitions in the emitted provider source.
-        for intermediate in ("basis_rows","omega2","weights")
+        for intermediate in ("rows","omega2","weights")
             @test occursin(intermediate,actual_outputs)
         end
-        # A tensor basis keeps one frequency vector per axis; a single axis
-        # computes `omega2` directly.
-        if length(K) > 1
-            for j in eachindex(K)
-                @test occursin("frequency_$j",actual_outputs)
-            end
+        # One graph serves any number of axes: the frequencies are one matrix,
+        # a column per axis, never a vector per axis.
+        @test occursin("frequencies",actual_outputs)
+        for j in eachindex(K)
+            @test !occursin("frequency_$j",actual_outputs)
         end
         PHI, omega2, floors = fixed_hsgp_oracle((data.x,data.w)[1:length(K)],K,domains)
-        length(K) == 1 && (omega2 = vec(omega2))
-        # One main-block line calls the effect on its axes; its spectral graph
-        # composes the shared basis graph. There are no per-term basis graphs,
-        # endpoint reader kernels or main-block basis values.
+        # Two main-block lines: the term's fitted basis, here its sizes and
+        # fixed domain, and its effect on the axes, which computes the basis
+        # matrix from both. The predictor is this one term, so the draw has
+        # its name. There are no per-term basis graphs, endpoint reader
+        # kernels or main-block basis values.
         main = sprint(Base.show_unquoted,emitted.main)
-        id = length(K)==1 ? "hsgp_x" : "hsgp_x_w"
-        columns = join(("x","w")[1:length(K)],", ")
-        @test occursin("$(id) ~ brm_hsgp_effect($(columns)",main)
-        @test occursin("(PHI, omega2) = brm_hsgp_basis_graph(",text)
+        id = "location"
+        stan_id = length(K)==1 ? "hsgp_x" : "hsgp_x_w"
+        columns = length(K)==1 ? "x" : "hcat(x, w)"
+        effect = iso ? "brm_hsgp_effect" : "brm_hsgp_anisotropic_effect"
+        @test occursin("$(id)_basis = brm_hsgp_fixed_basis($(id)_modes_fit, " *
+            "$(id)_center_fit, $(id)_width_fit)",main)
+        @test occursin("$(id) ~ $(effect)($(columns), $(id)_basis)",main)
+        @test occursin("(PHI, omega2) = brm_hsgp_eigenfunctions(X, modes, center, width)",text)
         for retired in ("$(id)_basis_graph","basis_matrix()","length_scale_floor",
-                "$(id)_PHI","$(id)_lambda","axis_1 =","s = sigma")
+                "$(id)_PHI","$(id)_lambda","axis_1 =","s = sigma","_settings",stan_id)
             @test !occursin(retired,text*main)
         end
         ext = Base.get_extension(BRM,:BayesianRegressionModelsReactiveKernelsExt)
         mod = ext._rk_emit_module(emitted)
-        owner = getfield(mod,:brm_hsgp_basis_graph)
+        owner = getfield(mod,:brm_hsgp_eigenfunctions)
         # The basis sizes and fixed domain are bound inputs of the program
-        # (user principle `0ikeidi`), passed after the axes.
+        # (user principle `0ikeidi`), each under its own name.
         bound = rk_bound_data(backend)
-        modes, settings = bound[Symbol(id,"_modes_fit")], bound[Symbol(id,"_settings_fit")]
+        modes, center, width = bound[Symbol(id,"_modes_fit")], bound[Symbol(id,"_center_fit")],
+            bound[Symbol(id,"_width_fit")]
         @test modes == collect(K)
-        @test settings[length(K)+1:end] == collect(Iterators.flatten(
-            ((lo+hi)/2, (hi-lo)/2) for (lo,hi) in domains))
-        @test occursin("$(id)_modes = copy($(id)_modes_fit)", main)
-        @test occursin("$(id) ~ brm_hsgp_effect($(columns), $(id)_modes, $(id)_settings",
-            main)
-        basis = Base.invokelatest(owner,(data.x,data.w)[1:length(K)]...,modes,settings)
+        @test center == [(lo+hi)/2 for (lo,hi) in domains]
+        @test width == [(hi-lo)/2 for (lo,hi) in domains]
+        # One graph argument holds the axes: the axis itself, or a column each.
+        stacked(axes) = length(axes) == 1 ? only(axes) : reduce(hcat,axes)
+        basis = Base.invokelatest(owner,stacked((data.x,data.w)[1:length(K)]),modes,center,width)
         @test length(basis) == 2
         for (actual, expected) in zip(basis,(PHI,omega2))
             @test actual ≈ expected atol=2e-15 rtol=2e-15
         end
-        # A fixed domain's validity floor is a main-block constant, present
-        # only where the truncated length-scale prior reads it.
-        floor_name = Symbol(id,"_rho_floor")
-        floor_statements = filter(x -> Meta.isexpr(x,:(=)) && x.args[1] === floor_name,
-            emitted.main.args)
+        # The validity floor is a graph over the fitted basis, which the effect
+        # calls only where the truncated length-scale prior reads it.
+        floor_graph = iso ? :brm_hsgp_rho_floor : :brm_hsgp_axis_rho_floors
         if all(==(1),K)
-            @test isempty(floor_statements)
+            @test !occursin("rho_floor",text*main)
         else
             # The floor reads the bound sizes and domain, not numbers of its own.
-            inputs = Expr(:block, Expr(:(=), Symbol(id,"_modes"), modes),
-                Expr(:(=), Symbol(id,"_settings"), settings))
-            @test Core.eval(mod,Expr(:let,inputs,last(only(floor_statements).args))) ≈
+            @test occursin("rho_floor = $(floor_graph)(basis)",text)
+            @test Base.invokelatest(getfield(mod,floor_graph),(modes,center,width)) ≈
                 (iso ? maximum(floors) : floors) atol=2e-15 rtol=2e-15
         end
         new_axes = ([0.9,-0.8,0.1,0.3],[-0.7,0.2,0.4,-0.3])[1:length(K)]
         new_expected = first(fixed_hsgp_oracle(new_axes,K,domains))
-        @test first(Base.invokelatest(owner,new_axes...,modes,settings)) ≈ new_expected atol=2e-15 rtol=2e-15
-        @test first(Base.invokelatest(owner,map(x->view(x,:),new_axes)...,modes,settings)) ≈ new_expected atol=2e-15 rtol=2e-15
+        @test first(Base.invokelatest(owner,stacked(new_axes),modes,center,width)) ≈ new_expected atol=2e-15 rtol=2e-15
+        @test first(Base.invokelatest(owner,stacked(map(x->view(x,:),new_axes)),modes,center,width)) ≈ new_expected atol=2e-15 rtol=2e-15
         names = coordinate_names(backend.model.layout)
         position(name) = only(findall(==(Symbol(name)),names))
         # The HSGP component owns its hyperparameters and basis weights.
@@ -163,9 +164,9 @@ end
         end
         sb = SBBRMI(brmi)
         stan = BRM.stan_instantiate(sb;path=joinpath(tempdir(),"brm-rk-consumer","domain-"*label*".stan"))
-        mapping = Pair{Symbol,String}[names[spos]=>id*"_sigma"]
-        append!(mapping,[names[zpos[b]]=>id*"_beta_raw.$b" for b in eachindex(zpos)])
-        append!(mapping,[names[rpos[j]]=>(iso ? id*"_rho_iso" : id*"_rho.$j") for j in eachindex(rpos)])
+        mapping = Pair{Symbol,String}[names[spos]=>stan_id*"_sigma"]
+        append!(mapping,[names[zpos[b]]=>stan_id*"_beta_raw.$b" for b in eachindex(zpos)])
+        append!(mapping,[names[rpos[j]]=>(iso ? stan_id*"_rho_iso" : stan_id*"_rho.$j") for j in eachindex(rpos)])
         replayed,sampler=printed_hsgp_replay(backend)
         @test coordinate_names(replayed.layout)==names
         @test hsgp_plate_depths(kernel_graph(replayed.spec))==inventory
@@ -207,8 +208,9 @@ end
         backend,problem=consumer_problem(brmi)
         names=coordinate_names(backend.model.layout)
         index(name)=only(findall(==(Symbol(name)),names))
-        r=index("hsgp_x.rho_iso");s=index("hsgp_x.sigma")
-        z=[index("hsgp_x.beta_raw.$b") for b in 1:3]
+        # The predictor is this one term, so its draw has the predictor's name.
+        r=index("location.rho_iso");s=index("location.sigma")
+        z=[index("location.beta_raw.$b") for b in 1:3]
         term=only(filter(t->t.kind===:hsgp,only(backend.plan.predictors).terms))
         @test !term.options.rho_truncated
         @test term.options.rho_stated && term.options.sigma_stated
@@ -225,8 +227,8 @@ end
                 sum(logpdf.(Normal(),u[z]))+sum(logpdf.(Normal.(locations,1.),data.y))
         end
         stan=consumer_stan(brmi,"fixed-hsgp-"*label)
-        mapping=Pair{Symbol,String}[Symbol("hsgp_x.rho_iso")=>"hsgp_x_rho_iso",
-            Symbol("hsgp_x.sigma")=>"hsgp_x_sigma"]
+        mapping=Pair{Symbol,String}[Symbol("location.rho_iso")=>"hsgp_x_rho_iso",
+            Symbol("location.sigma")=>"hsgp_x_sigma"]
         append!(mapping,[names[z[b]]=>"hsgp_x_beta_raw.$b" for b in 1:3])
         replayed,sampler=printed_hsgp_replay(backend)
         @test coordinate_names(replayed.layout)==names
@@ -265,11 +267,14 @@ end
     for (label,K,domains,authored,brmi) in cases
         backend,problem=consumer_problem(brmi)
         names=coordinate_names(backend.model.layout)
-        id=length(K)==1 ? "hsgp_x" : "hsgp_x_w"
+        # The predictor is this one term, so its draw has the predictor's name;
+        # the Stan twin keeps the name of the term's axes.
+        id="location"
+        stan_id=length(K)==1 ? "hsgp_x" : "hsgp_x_w"
         index(name)=only(findall(==(Symbol(name)),names))
         B=prod(K);G=2
         actual_outputs=join(hsgp_graph_outputs(kernel_graph(backend.model.spec)),"\n")
-        for intermediate in ("basis_rows","omega2",authored ? "spectra" : "weights")
+        for intermediate in ("rows","omega2",authored ? "spectra" : "weights")
             @test occursin(intermediate,actual_outputs)
         end
         weights=[index("$(id).z.$g.$b") for g in 1:G,b in 1:B]
@@ -308,13 +313,13 @@ end
         end
         for (hyper,shared_name) in (("rho","rho_iso"),("sigma","sigma"))
             if authored
-                push!(mapping,Symbol("$(id).$(hyper)_Intercept")=>"$(id)_by_g_beta0_$hyper")
-                push!(mapping,Symbol("$(id).$(hyper)_sd")=>"$(id)_by_g_sd_$hyper")
+                push!(mapping,Symbol("$(id).$(hyper)_Intercept")=>"$(stan_id)_by_g_beta0_$hyper")
+                push!(mapping,Symbol("$(id).$(hyper)_sd")=>"$(stan_id)_by_g_sd_$hyper")
                 for g in 1:G
-                    push!(mapping,Symbol("$(id).$(hyper)_z.$g")=>"$(id)_by_g_z_$hyper.$g")
+                    push!(mapping,Symbol("$(id).$(hyper)_z.$g")=>"$(stan_id)_by_g_z_$hyper.$g")
                 end
             else
-                push!(mapping,Symbol("$(id).$hyper")=>"$(id)_by_g_$shared_name")
+                push!(mapping,Symbol("$(id).$hyper")=>"$(stan_id)_by_g_$shared_name")
             end
         end
         replayed,sampler=printed_hsgp_replay(backend)

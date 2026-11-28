@@ -11,6 +11,12 @@
 # emitting it again (`_rk_with_legacy_smooth`) and comparing it whole with the
 # state's.
 
+# Whether a stored program is of the spelling through 0.2.425 with an `hsgp`
+# term: only that spelling defines a `brm_hsgp_spectral_graph`.
+_rk_older_smooth_program(program) = any(statement ->
+    startswith(statement, "definition: ") && occursin("brm_hsgp_spectral_graph", statement),
+    program)
+
 # Whether a plan holds a term the two spellings write differently.
 _rk_has_smooth_terms(plan) = any(term -> term.kind in (:hsgp, :spline),
     (term for predictor in _rk_replay_predictors(plan) for term in predictor.terms))
@@ -120,6 +126,18 @@ function _rk_smooth_coordinate(name::Symbol, ids)
     id === nothing ? name : Symbol(id, SubString(text, cut))
 end
 
+# The names a term's options hold in the older and the current plan, paired.
+_rk_option_names!(names, old::Symbol, new::Symbol) = (old === new || (names[old] = new); names)
+function _rk_option_names!(names, old::Union{Tuple,AbstractVector}, new::Union{Tuple,AbstractVector})
+    length(old) == length(new) && foreach((a, b) -> _rk_option_names!(names, a, b), old, new)
+    names
+end
+function _rk_option_names!(names, old::NamedTuple, new::NamedTuple)
+    foreach(key -> _rk_option_names!(names, old[key], new[key]), intersect(keys(old), keys(new)))
+    names
+end
+_rk_option_names!(names, _old, _new) = names
+
 # The main-block definitions `name = f(…)` of `program` with `f` among
 # `callees`, in order.
 function _rk_definitions_calling(program, callees)
@@ -157,6 +175,13 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
             old.kind === term.kind || error("$prefix: internal: the older and the " *
                 "current plan order their terms differently")
             ids[old.options.id] = term.options.id
+            # A name the planner minted for the term (its group index, its row
+            # mask, a coordinate field's grid and prior) follows the term's
+            # name, as a fitted value and as a fit-role input alike.
+            for key in intersect(keys(old.options), keys(term.options))
+                _rk_option_names!(value_names, old.options[key], term.options[key])
+                _rk_option_names!(input_names, old.options[key], term.options[key])
+            end
             if term.kind === :spline
                 # A spline is written the same way in both; only its names follow.
                 k_old, k = get(old.options, :k_fit, nothing), get(term.options, :k_fit, nothing)
@@ -211,8 +236,11 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
     frozen = typeof(state.fitted)(
         NamedTuple{Tuple(names)}(Tuple(values[name] for name in names)),
         NamedTuple(input => recorded[input] for input in sort!(collect(fit_inputs))))
+    # A fit the planner keyed by a term's id is held under its current one.
+    fits = Dict{Tuple{Symbol,Symbol},Any}((tag, get(ids, name, name)) => fit
+        for ((tag, name), fit) in state.fits)
     BRMFittedState(state.format, frozen, sort!(collect(fit_inputs)), reads,
-        Dict{Symbol,Symbol}(_rk_plan_fit_inputs(plan)), state.fits, state.constants,
+        Dict{Symbol,Symbol}(_rk_plan_fit_inputs(plan)), fits, state.constants,
         state.scalars, state.declaration, program,
         Symbol[_rk_smooth_coordinate(name, ids) for name in state.coordinates],
         state.columns, state.responses, state.held_out)

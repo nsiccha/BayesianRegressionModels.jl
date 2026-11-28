@@ -253,10 +253,20 @@ function _rk_fitted_replay_plan(template::BRMI, new_data, state::BRMFittedState;
         _brm_rk_plan(rebound; held_out,
             fitted_constants=(name, _source) -> get(state.constants, name, nothing))
     end
-    plan = replan()
+    # A state of the smooth-term spelling through 0.2.425 is planned in that
+    # spelling first: its plan names the terms as the state's fits do
+    # (src/rk_smooth_replay.jl).
+    older_plan = nothing
+    if _rk_older_smooth_program(state.program)
+        older_plan, ids = _rk_recording_smooth_ids(() -> _rk_with_legacy_smooth(replan))
+        plan, _ = _rk_with_older_smooth_ids(replan, ids)
+    else
+        plan = replan()
+    end
     documentation = brm_documentation(template)
     emitted = _rk_emit_ast(plan; documentation)
-    state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan)
+    state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan,
+        older_plan)
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
     _rk_check_replay_terms(plan; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
@@ -268,7 +278,8 @@ end
 # (`_rk_recognised_fitted_state`). The smooth-term spelling through 0.2.425
 # differs in its plan too, so it is planned again (`replan`) and its state
 # converted (src/rk_smooth_replay.jl).
-function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing)
+function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
+        older_plan=nothing)
     stored = map(_rk_stored_statement, state.program)
     current = _rk_replay_statements(emitted, plan)
     stored == current && return state
@@ -277,7 +288,7 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     recognised === nothing || return recognised
     if replan !== nothing && _rk_has_smooth_terms(plan)
         older = _rk_with_legacy_smooth() do
-            older_plan = replan()
+            older_plan === nothing && (older_plan = replan())
             older = _rk_emit_ast(older_plan; documentation)
             statements = _rk_replay_statements(older, older_plan)
             recognised = stored == statements ? state :

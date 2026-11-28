@@ -2422,8 +2422,10 @@ end
 
 function _brm_frozen_fit(compute, frozen::_BRMFrozenReplay, key)
     if frozen.fits !== nothing
-        haskey(frozen.fits, key) || _brm_fit_not_exported(key...)
-        return _brm_record_fit(frozen, key, frozen.fits[key])
+        # An older state holds a renamed smooth term's fit under its older id.
+        stored = _rk_older_fit_key(key)
+        haskey(frozen.fits, stored) || _brm_fit_not_exported(key...)
+        return _brm_record_fit(frozen, key, frozen.fits[stored])
     end
     _brm_record_fit(frozen, key, compute())
 end
