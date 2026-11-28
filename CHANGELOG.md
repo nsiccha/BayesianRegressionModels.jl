@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.437
+## 0.2.439
 
 - **Breaking:** the ReactiveKernelsPPL program `RKBRMI` emits for smooth terms
   (`hsgp`, `s`, `t2`) is restructured (read it with `rkppl_source(rk)`). The
@@ -88,6 +88,38 @@ instead of failing at run time.
   resume, because its identity holds the older program. Finish such a run on
   the version that started it, or start it again. A model without smooth terms
   keeps its program and its checkpoints.
+
+## 0.2.438
+
+- A term inside a formula can carry a name: `(name = terms)` as a summand of
+  the formula's `+`. The name holds the terms' value on their own rows, the
+  distinct axis rows of an `hsgp(...; at = position)` field or the rows of a
+  grouping's own table, and is a model value like a formula's:
+  `rk_draw_values(rk, U, (:place,))` reads it per draw, other statements read
+  it, and its priors are addressed through it (`sd(place, hsgp(east, north))`).
+  The formula adds the value on its own rows: a lone `hsgp` term's `at =` and
+  `multiply =` read and scale it as they do the unnamed term, and
+  `(name = terms)[positions]` reads a named sum of terms at the given positions.
+  So `when ~ 1 + hsgp(month) + (place = hsgp(east, north) + (1 | cell))[cell_pos]`
+  is the model of `place ~ 0 + hsgp(east, north) + (1 | cell)` with
+  `when ~ 1 + hsgp(month)` and `when + place[cell_pos]`, written as one formula.
+  Both backends take it; the source a builder prints keeps the formula as
+  written.
+
+## 0.2.437
+
+- RKBRMI keeps a beta-binomial or beta whose mean is the logistic of a
+  predictor `x` exact at large `|x|`, for every way BRM writes it: an
+  intercept-only (scalar) mean, a mean with covariates, and a predictor that
+  adds a group effect gathered per row, such as `logistic(a + z[pos])`. Such a
+  mean is the `p` of `logit(p) ~ ...`, an assignment `p = logistic(x)` or an
+  inline `logistic(x)`, and the law is `BetaBinomial2(n, p, phi)` or a written
+  `Beta(mu * k, (1 - mu) * k)`. Before, their densities lost accuracy from
+  `x ≈ 20` and were `-Inf` from `x ≈ 37`, where `1 - logistic(x)` rounds to
+  zero. BRM still writes `1 - p`; ReactiveKernels 0.1.414 computes it from
+  `x`, so the `ReactiveKernels` compat floor is now 0.1.414. Shapes are exact
+  through `|x| = 700` and still underflow from about `|x| = 745`, as on SBBRMI
+  (0.2.425).
 
 ## 0.2.436
 

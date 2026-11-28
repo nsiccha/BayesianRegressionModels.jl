@@ -1,4 +1,4 @@
-# Fitted states and checkpoints of the smooth-term spelling through 0.2.436.
+# Fitted states and checkpoints of the smooth-term spelling through 0.2.438.
 #
 # That spelling named a smooth term for its axes (`hsgp_east_north_2`), wrote an
 # `hsgp` term as five main-block statements and held its fit as three values:
@@ -11,7 +11,7 @@
 # emitting it again (`_rk_with_legacy_smooth`) and comparing it whole with the
 # state's.
 
-# Whether a stored program is of the spelling through 0.2.436 with an `hsgp`
+# Whether a stored program is of the spelling through 0.2.438 with an `hsgp`
 # term: only that spelling defines a `brm_hsgp_spectral_graph`.
 _rk_older_smooth_program(program) = any(statement ->
     startswith(statement, "definition: ") && occursin("brm_hsgp_spectral_graph", statement),

@@ -1,7 +1,7 @@
 # Running the tests
 
 `rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
-0.2.437 from a model with smooth terms replays on this BRM, which writes such
+0.2.439 from a model with smooth terms replays on this BRM, which writes such
 terms differently (a one-term predictor's name on its draw, two statements and
 one fitted value per `hsgp` term, settings as inputs of their own, one graph
 for any number of axes). `fitted_state_programs/smooth_terms_0.2.424.jls` holds
@@ -2828,6 +2828,15 @@ bytes, which do not depend on the host's load, and needs neither a Stan
 toolchain nor a derivative backend. Run
 `julia --startup-file=no --project=test test/ar1_normal_cost.jl`; it accepts
 its testset names as filters.
+
+`rkbrmi_logit_probability.jl` checks that on RKBRMI a `BetaBinomial2` or a
+written `Beta(mu * k, (1 - mu) * k)` whose mean is the logistic of a
+predictor stays exact through `|x| = 700`: four spellings of an
+intercept-only mean, a covariate mean, and a predictor adding a group effect
+gathered per row, each against 512-bit references, with linked `Binomial` and
+`Bernoulli` controls through `±800`. It needs ReactiveKernels 0.1.414 and an
+Enzyme Reverse backend, but no Stan toolchain. Run
+`julia --startup-file=no --project=test test/rkbrmi_logit_probability.jl`.
 
 `rk_callable_terms.jl` checks positional/keyword formula broadcasting, including
 singleton input axes, against independent and compiled Stan targets.

@@ -488,7 +488,14 @@ const PINS = [
     # RK 0.1.410 / RKPPL 0.1.273 runs a scan step's work that reads only shared
     # values once per scan, so an `AR1Normal` cell's value allocates linearly
     # in its rows (test/ar1_normal_cost.jl; RK snag scan-step-re-eva-8952ed66).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "cd02a022e51a570b8d7e44839efa2b4084390fca"),
+    # RK 0.1.409 computes `1 - logistic(x)` as `exp(-log1pexp(x))` through
+    # plate-output predictors, so a logit-mean BetaBinomial2 / Beta second
+    # shape with a covariate stays finite past eta = 37 (RK snag
+    # rk-stable-rewrit-f6a60366, BRM snag betabinomial2-af-14b00c0f). RK
+    # 0.1.414 reaches an intercept-only (scalar) mean under both samplers and
+    # a predictor adding a group effect gathered per row (RK snag
+    # rk-0-1-409-logis-00ccd623); test/rkbrmi_logit_probability.jl checks it.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "31aede5b47832fe1d19c786e2d58ec0b69cd3c03"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main
