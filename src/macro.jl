@@ -859,6 +859,8 @@ function _brm_builder_code(x::Expr; df=nothing)
     source = _brm_normalize_docs(Meta.isexpr(x, :block) ? x : Expr(:block, x))
     documentation = _brm_source_documentation(source)
     x = _brm_strip_docs(x)
+    # `(name = terms)` summands of a formula (named_terms.jl).
+    x = _brm_desugar_named_terms(x)
     # `T::shares(total) ~ Law(…)` in a `@plate` cell (cell_total_coordinates.jl).
     x = _brm_desugar_cell_bijections(x)
     info = _brm_parse_info(_brm_plate_groupings(x))
@@ -1944,9 +1946,15 @@ function _brm_print_source(io::IO, x::Expr, outer::Int=0; left::Bool=false)
             return Base.show_unquoted(io,
                 _brm_display_source(x, get(io, :brm_documentation, true)))
         end
+        # A named term inside a formula, `1 + (place = hsgp(x))` or
+        # `(place = terms)[pos]`, keeps the parentheses Julia needs to read it
+        # back (named_terms.jl); a statement prints bare.
+        parens = outer > 0
+        parens && print(io, "(")
         _brm_print_source(io, x.args[1])
         print(io, " = ")
         _brm_print_source(io, x.args[2])
+        parens && print(io, ")")
     elseif Meta.isexpr(x, :block) && count(a -> !(a isa LineNumberNode), x.args) == 1
         # The value of a short-form `sd(:, p) = value` statement.
         _brm_print_source(io, only(filter(a -> !(a isa LineNumberNode), x.args)), outer; left)
