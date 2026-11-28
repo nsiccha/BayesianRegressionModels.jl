@@ -605,7 +605,10 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     held = Dict{Symbol,Any}(inputs)
     periodic = get(options, :cov, :exp_quad) === :periodic
     v = _rk_hsgp_variant(term)
-    scalar = _rk_hsgp_length_axes(term) == 1
+    # One length scale, or one per axis as a vector. An ungrouped term with a
+    # single axis draws the scalar `rho_iso` whatever `iso=` says; a grouped
+    # block assembles a vector whenever `iso=false`.
+    scalar = periodic || options.iso || rho === :rho_iso
     rho_by_group = any(p -> p.hyper === :length_scale, options.hyper_plans)
     sigma_by_group = any(p -> p.hyper === :sd, options.hyper_plans)
     by_group = group_index !== nothing && (sigma_by_group || rho_by_group)

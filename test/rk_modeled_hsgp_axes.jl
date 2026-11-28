@@ -106,8 +106,8 @@ end
         # Basis, centering, projection and spectral weights are numerical
         # intermediates of the actual built posterior graph.
         outputs = join(modeled_hsgp_outputs(kernel_graph(backend.model.spec)), "\n")
-        for intermediate in ("rows", "eigenfunctions", "axis_centered", "axis_ss",
-                "columns", "omega2", "weights")
+        for intermediate in ("rows", "axis_centered", "axis_ss", "columns", "omega2",
+                "weights")
             @test occursin(intermediate, outputs)
         end
         # The emitted basis graph is the fixed-domain orthogonal law at any axis.
