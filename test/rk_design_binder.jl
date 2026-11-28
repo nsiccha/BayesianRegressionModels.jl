@@ -373,13 +373,20 @@ end
 # fit's coordinates, while the planned replay is a model of its own rows (snag
 # `rk-replay-with-r-bf059724`). With the new levels' effects given, its value at
 # that draw, carried onto its own coordinates by name, is the binder's.
+# A fitted tuple (an `hsgp` term's fitted basis) is no bound column: the planned
+# replay computes it inside its graph from the fit-role inputs, while the binder
+# holds it frozen from the first design of a kind on and binds it by value.
+frozen_tuples(binder, inputs, planned) = (; (name => inputs[name] for name in keys(inputs)
+    if !haskey(planned, name) && inputs[name] isa Tuple &&
+        any(c -> c.frozen !== nothing && haskey(c.frozen.values, name), values(binder.classes)))...)
 function check_binder(rk, designs; resample_groups=(), want, runtime=d -> ())
     binder = rk_design_binder(rk; resample_groups)
     for design in designs
         inputs = binder(design)
         replay = reprocess(rk, design; resample_groups)
         planned = rk_bound_data(replay)
-        @test same_inputs(inputs, merge(planned, binder.levels.values))
+        @test same_inputs(inputs, merge(planned, binder.levels.values,
+            frozen_tuples(binder, inputs, planned)))
         @test graph_value(rk, inputs, want, runtime(design)...) ≈
             graph_value(rk, planned, want, runtime(design)...; u=own_point(rk, replay)) atol=1e-12
     end

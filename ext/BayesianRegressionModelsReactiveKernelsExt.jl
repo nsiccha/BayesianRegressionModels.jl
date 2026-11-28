@@ -737,9 +737,18 @@ BRM._rk_design_lowering(replay::BRM.RKBRMI) =
 function BRM._rk_design_frozen(replay::BRM.RKBRMI, fixed)
     bound = BRM.rk_bound_plan(replay)
     held = hasproperty(bound, :frozen) ? keys(bound.frozen.values) : ()
-    fitted = BRM._rk_fitted_definitions(BRM._rk_retained_program(replay), replay.plan,
-        union(fixed, held))
-    names = [name for name in keys(fitted) if haskey(bound.columns, name) && !(name in held)]
+    program = BRM._rk_retained_program(replay)
+    fitted = BRM._rk_fitted_definitions(program, replay.plan, union(fixed, held))
+    # A fitted array is a bound column. A fitted tuple (an `hsgp` term's fitted
+    # basis) is none: preparation computes it inside the graph from the
+    # fit-role inputs. It is what the design's own statements read, so it is
+    # frozen all the same, and a later binding holds it as a value.
+    read = Set{Symbol}()
+    for (statement, reads) in BRM._rk_statement_reads(program, replay.plan)
+        BRM._rk_fitted_definition(statement, fitted) === nothing && union!(read, reads)
+    end
+    names = [name for name in keys(fitted) if !(name in held) &&
+        (haskey(bound.columns, name) || name in read)]
     isempty(names) && return nothing
     frozen_values(bound, union(held, names))
 end
