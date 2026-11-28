@@ -153,6 +153,17 @@ const FLAT_CASES = [
         sd(:, p) ~ Exponential(1)
         y ~ Normal(mu, s)
     end)),
+    # An assignment built with a dotted call and `π` lies on its data's rows
+    # (snag `split-grid-model-7e9f39c9`: before, its row axis was unknown and
+    # the offset was refused as "neither a scalar nor a value on data rows").
+    (:dotted, @brm(OFFSET_ROWS, begin
+        s ~ Exponential(1)
+        theta ~ Normal(0, 1)
+        wave = cos.(2π .* x ./ 4)
+        mu ~ 1 + offset(theta * wave)
+        effect(mu, :) ~ Normal(0, 1)
+        y ~ Normal(mu, s)
+    end)),
 ]
 
 function flat_oracle(case, names, data)
@@ -170,7 +181,8 @@ function flat_oracle(case, names, data)
             lp += logpdf(Normal(), u[ith])
             theta = u[ith]
             shift = case === :composed ? theta .* log.(data.exposure) :
-                case === :assignment ? 2 * theta : theta
+                case === :assignment ? 2 * theta :
+                case === :dotted ? theta .* cos.(2pi .* data.x ./ 4) : theta
         end
         mu = fill(0.0, length(data.y)) .+ shift
         if case in (:ranef, :predictor)
@@ -184,7 +196,7 @@ function flat_oracle(case, names, data)
             ix = coordinate(names, Symbol("pop_mu.beta_pop.2"))
             lp += logpdf(Normal(), u[ia]) + logpdf(Normal(), u[ix])
             mu = mu .+ u[ia] .+ u[ix] .* data.x
-        elseif case in (:composed, :assignment)
+        elseif case in (:composed, :assignment, :dotted)
             ia = coordinate(names, :mu_Intercept)
             lp += logpdf(Normal(), u[ia])
             mu = mu .+ u[ia]

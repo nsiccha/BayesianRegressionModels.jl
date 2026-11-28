@@ -70,6 +70,10 @@ function _rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(~)}
     (; source=geometry.design.row_source, nrows=size(geometry.design.matrix, 1))
 end
 function _rk_model_value_axis(value::NamedColumn, ::MissingColumn, context)
+    # A name the model leaves unbound that is one of Base's exported real
+    # constants (`π`, `ℯ`, `Inf`) is a scalar: the emitted source reads it by
+    # that name, as `wave = cos.(2π .* month ./ 12)` does.
+    _rk_base_real_constant(name(value)) && return ()
     context === nothing && return nothing
     producer = get(_brm_kernel_output_reads(context.parent), name(value), nothing)
     producer === nothing && return nothing
@@ -77,6 +81,8 @@ function _rk_model_value_axis(value::NamedColumn, ::MissingColumn, context)
     _rk_plate_offset_axis(value, last(getargs(declaration)), context)
 end
 _rk_model_value_axis(::NamedColumn, _backing, _context) = nothing
+_rk_base_real_constant(name::Symbol) = isdefined(Base, name) &&
+    Base.isexported(Base, name) && getfield(Base, name) isa Real
 
 function _rk_plate_offset_axis(value, rhs, context)
     args = getargs(rhs)
@@ -98,8 +104,12 @@ function _rk_plate_offset_axis(value, rhs, context)
     # emission proves one real scalar per cell before using it as formula rows.
     (; axis..., scalar_cells=(name(value),))
 end
+# A dotted call `cos.(x)` (`_BRMBroadcastCall`) is the elementwise call
+# `cos(x)` and lies on the same rows.
+_rk_elementwise_callable(callable) = callable
+_rk_elementwise_callable(call::_BRMBroadcastCall) = call.f
 function _rk_model_value_axis(value::ExprColumn, context)
-    callable = getf(value)
+    callable = _rk_elementwise_callable(getf(value))
     (haskey(_RK_DERIVED_BINOPS, callable) ||
      haskey(_RK_DERIVED_MATH, callable) ||
      haskey(_RK_DERIVED_CMP, callable)) && isempty(getkwargs(value)) || return nothing
