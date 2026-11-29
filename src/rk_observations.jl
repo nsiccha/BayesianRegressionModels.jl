@@ -155,9 +155,45 @@ Base.@nospecializeinfer function _rk_has_bound_observation(@nospecialize(brmi::B
             _sb_cell_param_observed(body, param) || continue
             _brm_observation_name(column) === nothing || return true
         end
+        _rk_cell_component_observes(body, _brm_inline_scope(first(args))) && return true
     end
     false
 end
+
+# A component a cell calls observes each input its body samples. A component
+# collection calls one per record and passes the record's fields as inputs
+# (`record.y[s] .~ Normal.(loc[s], record.scale)`), and only the fields its
+# records carry, so a sampled input is bound data, as the Stan backend's
+# triage counts the collection's fits.
+function _rk_cell_component_observes(body, scope)
+    found = false
+    function walk(x)
+        (found || !(x isa Expr)) && return
+        if _rk_sampling_statement(x)
+            component = _brm_component_cell_head(x.args[3], scope)
+            component isa BRMComponent && _rk_component_observes_input(component) &&
+                return (found = true)
+        end
+        foreach(walk, x.args)
+    end
+    walk(body)
+    found
+end
+function _rk_component_observes_input(component::BRMComponent)
+    inputs = Set{Symbol}(component.inputs)
+    found = false
+    function walk(x)
+        (found || !(x isa Expr)) && return
+        _rk_sampling_statement(x) && _rk_lhs_root(x.args[2]) in inputs && return (found = true)
+        foreach(walk, x.args)
+    end
+    foreach(walk, _brm_component_parts(component.source).body)
+    found
+end
+_rk_sampling_statement(x) = Meta.isexpr(x, :call, 3) && first(x.args) in (:~, :.~)
+_rk_lhs_root(x::Symbol) = x
+_rk_lhs_root(x::Expr) = x.head in (:ref, :.) && !isempty(x.args) ? _rk_lhs_root(first(x.args)) : nothing
+_rk_lhs_root(_) = nothing
 Base.@nospecializeinfer function _rk_unconditioned_plan(@nospecialize(brmi::BRMI))
     _rk_has_bound_observation(brmi) && return nothing
     # A formula term's own likelihood (a measured covariate) is a synthetic
