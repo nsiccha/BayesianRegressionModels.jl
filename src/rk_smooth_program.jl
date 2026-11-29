@@ -74,6 +74,7 @@ function _rk_hsgp_basis_words(v)
     v.anchored && push!(words, "anchored")
     v.orthogonal === :intercept && push!(words, "centered")
     v.orthogonal === :linear && push!(words, "detrended")
+    v.orthogonal === :groups && push!(words, "group_projected")
     v.by_level && push!(words, "by_level")
     words
 end
@@ -122,6 +123,8 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         inputs = Pair{Symbol,Any}[:X => _rk_hsgp_axes_value(term.columns)]
         v.masked && push!(inputs, :mask => _rk_hsgp_mask(term))
         push!(inputs, :basis => basis)
+        v.orthogonal === :groups && push!(inputs,
+            :projection_groups => Expr(:tuple, options.projection_sources...))
     end
     hyper_plans = get(options, :hyper_plans, ())
     # The length-scale floor exists only where a prior or hyper-predictor reads it.
@@ -203,6 +206,8 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
         argument!(:X_fit, _rk_hsgp_axes_value(_rk_hsgp_fit_axes(term)))
         v.masked && argument!(:mask_fit, options.fit_mask)
         v.by_level && argument!(:group_fit, options.fit_group_index)
+        v.orthogonal === :groups && argument!(:projection_groups_fit,
+            Expr(:tuple, options.projection_fit_sources...))
     end
     argument!(:modes, options.modes)
     if v.fixed
@@ -263,6 +268,7 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
         append!(pieces, _rk_ast_hsgp_projection_fit!(body, v, fit_basis))
         push!(held, v.orthogonal === :intercept ?
             "the basis columns' means$(v.by_level ? " per level" : "")" :
+            v.orthogonal === :groups ? "the grouping factors' fitted levels and joint projection coefficients" :
             "the axis mean and the basis columns' means and slopes on the axis$(v.by_level ? ", per level" : "")")
     end
     push!(body.args, Expr(:return, Expr(:tuple, pieces...)))
@@ -286,6 +292,24 @@ end
 # rows: the law of `_brm_hsgp_projection_fit`, per level for a `by=` term
 # (decision 15hn91t). Pushes its statements and returns the fitted names.
 function _rk_ast_hsgp_projection_fit!(body, v, fit_basis)
+    _rk_ast_hsgp_projection_fit!(Val(v.orthogonal), body, v, fit_basis)
+end
+
+function _rk_ast_hsgp_projection_fit!(::Val{:groups}, body, v, fit_basis)
+    if v.masked
+        groups = _rk_hsgp_plate(:(1:length(projection_groups_fit)), :j,
+            :(return projection_groups_fit[j][mask_fit .> 0]))
+        push!(body.args, :(selected_groups = $groups),
+            :(group_projection = brm_hsgp_group_projection_fit(
+                $fit_basis[mask_fit .> 0, :], Tuple(selected_groups))))
+    else
+        push!(body.args, :(group_projection = brm_hsgp_group_projection_fit(
+            $fit_basis, projection_groups_fit)))
+    end
+    Any[:group_projection]
+end
+
+function _rk_ast_hsgp_projection_fit!(::Val, body, v, fit_basis)
     columns = :(1:size($fit_basis, 2))
     if v.orthogonal === :intercept && !v.by_level
         count = v.masked ? :(sum(mask_fit)) : :(length(fit_phi))
@@ -423,6 +447,8 @@ function _rk_ast_hsgp_basis_matrix!(definitions, term, taken, v, basis)
         v.masked && argument!(:mask, _rk_hsgp_mask(term))
         argument!(:basis, basis)
         v.by_level && argument!(:group_index, options.group_index)
+        v.orthogonal === :groups && argument!(:projection_groups,
+            Expr(:tuple, options.projection_sources...))
         name, doc = _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     end
     entry = _rk_ast_shared_definition!(definitions, taken, name, formals, body; kernel=true, doc)
@@ -435,6 +461,7 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     v.anchored && push!(pieces, :anchor)
     fitted_projection = v.orthogonal !== nothing && v.fitted
     fitted_projection && append!(pieces,
+        v.orthogonal === :groups ? (:group_projection,) :
         v.orthogonal === :intercept ? (:column_means,) :
         v.by_level ? (:axis_means, :column_means, :slopes) :
         (:axis_mean, :axis_ss, :column_means, :slopes))
@@ -457,7 +484,19 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
         push!(steps, :kept => :(mask .* $value))
         value = :kept
     end
-    if v.orthogonal === :intercept && fitted_projection
+    if v.orthogonal === :groups && fitted_projection
+        labels = v.masked ? :(ifelse.(mask .> 0, projection_groups[j],
+            first(group_projection.levels[j]))) : :(projection_groups[j])
+        indices = _rk_hsgp_plate(:(1:length(projection_groups)), :j,
+            :(return brm_level_indices($labels, group_projection.levels[j])))
+        offsets = _rk_hsgp_plate(:(1:length(projection_groups)), :j,
+            :(return group_projection.coefficients[j][group_indices[j], b]))
+        columns = _rk_hsgp_plate(:(1:size($value, 2)), :b,
+            Expr(:block, :(offsets = $offsets), :(return $value[:, b] - sum(offsets))))
+        push!(steps, :group_indices => indices, :projected_columns => columns,
+            :projected => :(stack(projected_columns; dims=2)),
+            :PHI => (v.masked ? :(mask .* projected) : :projected))
+    elseif v.orthogonal === :intercept && fitted_projection
         means = v.by_level ? :(transpose(column_means[:, group_index])) :
             :(transpose(column_means))
         centered = :($value .- $means)
@@ -506,6 +545,7 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     v.masked && push!(how, "zero on the rows outside the term's mask")
     v.orthogonal === :intercept && push!(how, "with each column's mean$(v.by_level ? " over the row's level" : "") removed")
     v.orthogonal === :linear && push!(how, "with each column's mean and its slope on the axis$(v.by_level ? ", fitted on the row's level," : "") removed")
+    v.orthogonal === :groups && push!(how, "with the fitted joint projection onto its grouping factors removed")
     doc = @_rk_definition_doc """
         The basis of an HSGP term at the rows of `X`, from its fitted basis.
 

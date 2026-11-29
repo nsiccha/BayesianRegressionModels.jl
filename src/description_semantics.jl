@@ -107,6 +107,17 @@ _brmd_value(xs::Union{Tuple,AbstractArray}, env, id) =
     Tuple(_brmd_value(x, env, (id..., i)) for (i,x) in enumerate(xs))
 _brmd_value(xs::NamedTuple, env, id) = NamedTuple{keys(xs)}(
     Tuple(_brmd_value(x, env, (id..., k)) for (k,x) in pairs(xs)))
+
+_brmd_call_keywords(x::ExprColumn, env, id) = _brmd_value(getkwargs(x), env, id)
+function _brmd_call_keywords(x::ExprColumn{typeof(hsgp)}, env, id)
+    raw = getkwargs(x)
+    keywords = _brmd_value(raw, env, id)
+    haskey(raw, :orthogonal_to) || return keywords
+    # These symbols are literal projection choices, whereas NamedColumns
+    # are grouping factors. Preserve that distinction even when a data
+    # column is itself named `intercept` or `linear`.
+    merge(keywords, (; orthogonal_to=_brmd_snapshot(raw.orthogonal_to)))
+end
 _brmd_value(x::JointResponseColumn,env,id) =
     (;columns=_brmd_value(joint_response_columns(x),env,(id...,:columns)),impute=x.impute)
 

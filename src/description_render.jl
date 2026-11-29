@@ -614,9 +614,14 @@ function _brmd_gp_fragment(c,approximate)
     BRMDescriptionFragment(; prose=Tuple(prose),equations=Tuple(equations),covers=Tuple(covers))
 end
 # The directions an `orthogonal_to=` projection removes, and the text saying so.
-# The snapshot holds the keyword's symbol as a reference to that name.
+# Grouping columns are references; the existing intercept/linear choices are symbols.
 _brmd_hsgp_projection(orthogonal::BRMDescriptionReference) =
-    _brmd_hsgp_projection(orthogonal.name)
+    ("Z_{\\mathrm{" * _brmd_escape(orthogonal.name) * "}}", :group_projection)
+function _brmd_hsgp_projection(orthogonal::Tuple)
+    groups = filter(x -> x isa BRMDescriptionReference, orthogonal)
+    isempty(groups) && return _brmd_hsgp_projection(:intercept)
+    ("[" * join(first.(_brmd_hsgp_projection.(groups)), ",") * "]", :group_projection)
+end
 _brmd_hsgp_projection(orthogonal::Symbol) = _brmd_hsgp_projection(Val(orthogonal))
 _brmd_hsgp_projection(::Val{:linear}) = ("[1,x]", :orthogonal_projection)
 _brmd_hsgp_projection(::Val{:intercept}) = ("1", :intercept_projection)

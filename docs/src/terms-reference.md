@@ -108,6 +108,35 @@ on a grid using that fitted projection; it excludes other predictor terms
 and does not extrapolate beyond the domain. Include transformed parameters
 when obtaining the draws it needs.
 
+To identify an interaction field separately from group levels, project off
+all grouping factors together:
+
+```julia
+@brm begin
+    mu ~ 1 + (change = hsgp(east, north, time; k=(4, 4, 3), iso=false,
+        domain=((-2.0, 2.0), (-2.0, 2.0), (-1.0, 1.0)),
+        orthogonal_to=(:intercept, year, cell)))[position]
+    y ~ Normal(mu, 1)
+end
+```
+
+`year` and `cell` align with the distinct basis rows, before `position`
+gathers the field onto observations. Each basis column, and therefore the
+field at every draw, sums to zero within each fitted level of **both**
+factors. This is a joint least-squares projection, including for unbalanced
+tables; sequentially subtracting each factor's means once does not suffice.
+The optional `:intercept` is redundant with the indicators. A single factor
+may be written `orthogonal_to=year` or `orthogonal_to=(year,)`.
+
+The projection is fitted once at binding. Frozen replay keeps its level
+coefficients, including on reordered rows or a subset, and rejects unseen
+factor levels. A prediction subset need not itself sum to zero. A fresh fit
+recomputes the projection. Both RK and Stan support raw-data exp-quad terms,
+fixed or fitted domains, anisotropic scales, and named fields gathered by
+position. Group projections cannot combine with latent axes, `by=`, periodic
+kernels, or `anchor=`. Removing these directions changes the prior; this is
+a model constraint, not a post-processing decomposition of an unchanged fit.
+
 The default squared-exponential length prior enforces an approximation floor.
 For a one-axis half-domain width `L` and `k > 1`, it is
 ``(4L/\pi)\sqrt{\log(100)/(k^2-1)}``; an isotropic multi-axis basis uses the

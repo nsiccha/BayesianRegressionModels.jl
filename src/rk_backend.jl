@@ -5695,12 +5695,24 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
             fit_mask = _rk_fit_input!(derived, columns, taken, mask, Float64.(fit_rows))
         end
     end
+    projection_groups = get(state, :projection_groups, ())
+    projection_sources = map(projection_groups) do g
+        source, raw = g.source, data[g.source]
+        if haskey(columns, source) && columns[source] !== raw
+            source = _rk_mint_generated!(taken, columns, string(id, "_projection_", source))
+        end
+        columns[source] = raw
+        source
+    end
+    projection_fit_sources = map(g ->
+        _rk_fit_twin!(derived, columns, taken, data, g.source), projection_groups)
     common = (; rho_prior=state.rho_prior, sigma_prior=state.sigma_prior,
         rho_truncated=!rho_floor_named &&
             any(>(0), state.rho_lower isa Real ? (state.rho_lower,) : state.rho_lower),
         rho_floor_named, anchor=get(state, :anchor, nothing), mask,
         mask_source=isnothing(rows) ? nothing : rows.source,
         hyper_plans, rho_stated, sigma_stated, fit_axes, fit_mask,
+        projection_sources, projection_fit_sources,
         extrapolate=get(state, :extrapolate, :error),
         at=at === nothing ? nothing : at.source,
         multiply=multiply === nothing ? nothing : multiply.source)

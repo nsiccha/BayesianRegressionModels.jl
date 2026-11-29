@@ -1,13 +1,14 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.2.445"
+version = "0.2.447"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
 Bessels = "0e736298-9ec6-45e8-9647-e4fc86a2fe38"
 CategoricalArrays = "324d7699-5711-5eae-9e2f-1d82baa6b597"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+FixedEffects = "c8885935-8500-56a7-9867-7708b20db0eb"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -80,6 +81,7 @@ BayesianRegressionModelsSparseMatrixColoringsExt = "SparseMatrixColorings"
 BayesianRegressionModelsStanBlocksExt = "StanBlocks"
 
 [compat]
+FixedEffects = "3.5.2"
 MCMCDiagnosticTools = "0.3.19"
 DataStructures = "0.18, 0.19"
 HTMXObjects = "0.1.135"

@@ -210,7 +210,8 @@ function _brm_replay_preprocess(::Val{:hsgp}, entry, input::NamedTuple,
                                                       prefix) : nothing
     iso = entry.const_.iso
     basis = _brm_hsgp_basis_state(evaluated, K, :exp_quad, iso, nothing;
-        fits, orthogonal=orthogonal_to, anchor, mask, projection, group)
+        fits, orthogonal=orthogonal_to, anchor, mask, projection, group,
+        projection_groups=get(input, :projection_groups, ()))
     # A re-derived floor must stay below a floor-marked prior's upper bound.
     floor_upper = get(entry.const_, :floor_upper, nothing)
     isnothing(floor_upper) || _brm_check_hsgp_floor_below(

@@ -43,7 +43,7 @@ end
 function _brmd_value(x::ExprColumn, env, id)
     args = Tuple(_brmd_value(x, env, (id..., :argument, i))
                  for (i,x) in enumerate(_brm_semantic_args(x)))
-    kwargs = _brmd_value(getkwargs(x), env, (id..., :keyword))
+    kwargs = BayesianRegressionModels._brmd_call_keywords(x, env, (id..., :keyword))
     included=()
     if last(id)===:expression
         sites=filter(p->p.target===env.provenance.owner && isempty(p.context),env.descriptor.plan.declarations)

@@ -29,6 +29,7 @@ using SparseArrays: SparseMatrixCSC, sparse, spzeros, spdiagm, nonzeros, rowvals
 using Bessels: besselk, besselk0, besselk1
 import SparseArrays
 import PowerScaling
+import FixedEffects
 # Fitting-time packages (KLU, Krylov, KrylovKit, LimitedLDLFactorizations,
 # MCMCDiagnosticTools, MUMPS, SelectedInversion, SparseMatrixColorings) are weak
 # dependencies: a consumer that fits loads them, and BRM's extension for each;
@@ -45,6 +46,7 @@ include("hidden_markov.jl")
 include("censored_delays.jl")
 include("preparation_basis.jl")
 include("preparation_hsgp.jl")
+include("hsgp_group_projection.jl")
 include("formula_markers.jl")
 # The Stan backend's vocabulary as neutral and RK code asks for it; the Stan
 # side answers in sb_vocabulary.jl (snag `stanblocks-and-b-0e9cf921`).

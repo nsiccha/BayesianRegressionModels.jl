@@ -135,9 +135,16 @@ end
 
 function _brm_hsgp_orthogonal_to(kw, n_axes::Int)
     value = get(kw, :orthogonal_to, nothing)
+    if value isa NamedColumn || value isa Tuple
+        entries = value isa Tuple ? value : (value,)
+        !isempty(entries) && all(x -> x === :intercept || x isa NamedColumn, entries) || error(
+            "hsgp: a grouping projection accepts data columns and an optional `:intercept`, " *
+            "for example `orthogonal_to=(:intercept, year, cell)`")
+        return any(x -> x isa NamedColumn, entries) ? :groups : :intercept
+    end
     (isnothing(value) || value === :linear || value === :intercept) || error(
         "sbimpl: `hsgp(...; orthogonal_to=...)` supports `:intercept` and " *
-        "`:linear`, got $(repr(value))")
+        "`:linear`, or a tuple of grouping columns with an optional `:intercept`; got $(repr(value))")
     value === :linear && n_axes != 1 && error(
         "sbimpl: `hsgp(...; orthogonal_to=:linear)` currently supports exactly " *
         "one predictor axis, got $n_axes; `orthogonal_to=:intercept` centers " *

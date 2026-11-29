@@ -30,6 +30,7 @@ using SparseArrays: SparseMatrixCSC, sparse, spzeros, spdiagm, nonzeros, rowvals
 using Bessels: besselk, besselk0, besselk1
 import SparseArrays
 import PowerScaling
+import FixedEffects
 using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights, ProbabilityWeights, UnitWeights, Weights, aweights, fweights, pweights, uweights, weights
 import CategoricalArrays as CA
 import StatsFuns
