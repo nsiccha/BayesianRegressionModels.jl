@@ -37,6 +37,7 @@ function _brm_prepare_space_periodic_term(term::ExprColumn{typeof(hsgp)},
     period = _brm_gp_period(kw, :hsgp, :periodic)
     fits = _brm_hsgp_domain_fits(kw, n_space; required=true)
     orthogonal = _brm_hsgp_orthogonal_to(kw, n_space)
+    _brm_hsgp_check_group_projection(orthogonal, kw; space_periodic=true)
     orthogonal === :linear && error(
         "hsgp: spatial × periodic `orthogonal_to=:linear` is not supported")
     spatial_sources = names[1:end-1]

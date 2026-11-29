@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.448
+
+- Adds `hsgp(...; orthogonal_to=(year, cell))`: a single field projected off
+  the joint span of grouping indicators, so it sums to zero within every
+  fitted level of every factor, including on an unbalanced table. An optional
+  `:intercept` in the tuple is redundant; a single factor may be given directly.
+  RK and Stan share a matrix-free FixedEffects fit, evaluated once and frozen
+  for prediction. The factors align with basis rows before any gather. Raw
+  exp-quad axes support fixed/fitted domains, anisotropy, masks and named-field
+  gathers; latent axes, `by=`, periodic kernels and `anchor=` are refused.
+  Prediction requires known factor levels and does not re-center a subset.
+  These constraints remove prior directions and therefore change the model.
+
 ## 0.2.447
 
 - The sparse Laplace mode search of `brm_laplace_problem` (exact algebra)

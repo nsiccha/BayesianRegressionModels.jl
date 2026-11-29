@@ -3289,6 +3289,9 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
         input = _sb_hsgp_replay_input(df, e;
             allow_empty=!isnothing(get(e.const_, :domain_fits, nothing)))
+        projection_sources = get(e.const_, :projection_sources, ())
+        input = merge(input, (; projection_groups=map(
+            source -> _brm_df_column(df, source), projection_sources)))
         # A `by=` term's projection reads the replay rows' level codes, which
         # its grouping record (replayed first) has just written.
         level_index = get(e.const_, :level_index, nothing)
@@ -11309,6 +11312,7 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
     n = length(first(axes))
     all(v -> length(v) == n, axes) || error(
         "sbimpl: `hsgp(x...)` axes must have equal lengths (got $(length.(axes)))")
+    projection_groups = _brm_hsgp_projection_groups(kw, n)
     at = _sb_hsgp_at(kw, n)
     multiply = _sb_hsgp_multiply(kw, isnothing(at) ? n : length(data[at]))
 
@@ -11423,7 +11427,8 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
     fits = fitted.fits
     basis = _brm_hsgp_basis_state(
         fitted.axes, K, cov, iso, period; fits, orthogonal=orthogonal_to,
-        options.anchor, mask, fitted.projection)
+        options.anchor, mask, fitted.projection,
+        projection_groups=map(g -> g.values, projection_groups))
     PHI, omega2 = basis.PHI, basis.omega2
     data[PHI_name] = PHI
     data[omega2_name] = omega2
@@ -11433,6 +11438,7 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
         _brm_hsgp_floor_geometry(K, c, fits, !isnothing(domain_fits)),
         _brm_hsgp_floor_remedy(!isnothing(domain_fits)))
     preproc_const = (; fits, K, c, iso, domain_fits, orthogonal_to,
+                     projection_sources=map(g -> g.source, projection_groups),
                      omega2_key=omega2_name, rho_lower_key=rho_lower_name,
                      _sb_hsgp_option_const(options, fitted.support)...,
                      floor_const...)
@@ -11497,6 +11503,7 @@ function _sb_hsgp_space_periodic_term!(stmts, data, t, term_overrides, target;
     n_space_axes = length(names) - 1
     fits = _brm_hsgp_domain_fits(kw, n_space_axes; required=true)
     orthogonal = _brm_hsgp_orthogonal_to(kw, n_space_axes)
+    _brm_hsgp_check_group_projection(orthogonal, kw; space_periodic=true)
     orthogonal === :linear && error(
         "sbimpl: spatial × periodic HSGP supports `orthogonal_to=:intercept`")
     period = _brm_gp_period(kw, :hsgp, :periodic)

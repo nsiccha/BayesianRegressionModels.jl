@@ -465,6 +465,16 @@ projections are fitted per level: each group's basis is centered (and, for
 to zero over its rows. Both projections are fitted on the training rows and
 frozen on replay; neither combines with `anchor=`.
 
+`orthogonal_to=(year, cell)` projects a raw-data exp-quad basis off the joint
+span of those grouping indicators, so one shared field sums to zero within
+every year and every cell, even for an unbalanced table. `:intercept` may be
+included in that tuple; the indicators already span it. The factors align with
+the basis rows before any gather, and the projection is fitted once, not at
+every draw. Frozen prediction reuses its coefficients and requires known
+factor levels; it does not re-center a prediction subset. This form supports
+anisotropy and fixed domains, but not latent axes, `by=`, or periodic kernels.
+It changes the field's prior by removing those directions.
+
 `at=position` reads the finished field at the observation rows named by an
 integer position column. The basis and any `orthogonal_to=` projection are
 evaluated on the original distinct axis rows, so repeated observations do not

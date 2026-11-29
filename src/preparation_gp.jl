@@ -65,7 +65,8 @@ end
 # prepares terms with this alone.
 function _brm_hsgp_basis_geometry(axes, K, cov, iso, period;
                                   fits=nothing, orthogonal=nothing,
-                                  anchor=nothing, mask=nothing, group=nothing)
+                                  anchor=nothing, mask=nothing, group=nothing,
+                                  projection_groups=())
     cov === :periodic && return (; axes,
         harmonics=_brm_hsgp_periodic_harmonics(only(K)),
         rho_lower=_brm_hsgp_periodic_rho_lower(only(K)), fits=nothing)
@@ -82,7 +83,7 @@ end
 function _brm_hsgp_basis_state(axes, K, cov, iso, period;
                                fits=nothing, orthogonal=nothing,
                                anchor=nothing, mask=nothing, projection=nothing,
-                               group=nothing)
+                               group=nothing, projection_groups=())
     geometry = _brm_hsgp_basis_geometry(axes, K, cov, iso, period; fits)
     if cov === :periodic
         PHI = _brm_apply_hsgp_periodic(period, only(axes), only(K))
@@ -99,11 +100,13 @@ function _brm_hsgp_basis_state(axes, K, cov, iso, period;
         masked_axes = _brm_hsgp_masked_axes(axes, mask)
         masked_group = _brm_hsgp_masked_group(group, mask)
         rows = isnothing(mask) ? PHI : PHI[mask, :]
-        isnothing(projection) && (projection = _brm_hsgp_projection_fit(
-            orthogonal, rows, masked_axes, masked_group))
+        factors = map(g -> isnothing(mask) ? g : g[mask], projection_groups)
+        isnothing(projection) && (projection = _brm_hsgp_fit_projection(
+            Val(orthogonal), rows, masked_axes, masked_group, factors))
         # Only the masked rows are projected (a level may have none); the
         # others are zeroed below.
-        projected = _brm_hsgp_project(projection, rows, masked_axes, masked_group)
+        projected = _brm_hsgp_apply_projection(
+            Val(orthogonal), projection, rows, masked_axes, masked_group, factors)
         if isnothing(mask)
             PHI = projected
         else
@@ -132,6 +135,7 @@ function _brm_hsgp_extended_options(kw, n_axes::Int, cov::Symbol;
         end
     end
     orthogonal = get(kw, :orthogonal_to, nothing)
+    _brm_hsgp_check_group_projection(_brm_hsgp_orthogonal_to(kw, n_axes), kw; latent)
     !isnothing(orthogonal) && !isnothing(anchor) && error(
         "sbimpl: `hsgp(...; anchor=...)` cannot be combined with " *
         "`orthogonal_to=$(repr(orthogonal))`: the projection centers every " *
@@ -251,6 +255,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
            level_cor=_brm_hsgp_level_correlation(get(kw, :cor, nothing), source, levels))
     end
     n_basis = cov === :periodic ? 2 * only(K) : prod(K)
+    projection_groups = ()
     centeredness = _brm_hsgp_centeredness(kw, n_basis)
     if any(!iszero, centeredness)
         cov === :exp_quad || error(
@@ -303,8 +308,10 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
                                    prefix="BRM term preparation")
         _brm_check_hsgp_anchor(domain_fits, anchor; prefix="BRM term preparation")
         orthogonal = _brm_hsgp_orthogonal_to(kw, length(axes))
+        projection_groups = _brm_hsgp_projection_groups(kw, length(first(axes)))
         prepared = basis(axes, K, cov, iso, period; fits, orthogonal, anchor, mask,
-                         group=_brm_hsgp_projection_group(by_state))
+                         group=_brm_hsgp_projection_group(by_state),
+                         projection_groups=map(g -> g.values, projection_groups))
         prepared = merge(prepared, (; rho_lower=_brm_hsgp_declared_rho_lower(
             term, target, context, prepared.rho_lower,
             _brm_hsgp_floor_geometry(K, c, fits, !isnothing(domain_fits)),
@@ -312,11 +319,12 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         )))
         state = (; target, latent=false, explicit_domain=!isnothing(domain_fits),
                  K, c, centeredness, cov, iso, period, prepared...,
-                 orthogonal, by=by_state, anchor, extrapolate, support, rows,
+                 orthogonal, projection_groups, by=by_state, anchor, extrapolate, support, rows,
                  at, multiply,
                  _brm_gp_priors(term, target, context)...)
     end
     deps = (sources..., (isnothing(by_state) ? () : (by_state.source,))...,
+            map(g -> g.source, projection_groups)...,
             (isnothing(rows) ? () : (rows.source,))...,
             (isnothing(at) ? () : (at.source,))...,
             (isnothing(multiply) ? () : (multiply.source,))...)
@@ -371,6 +379,9 @@ function _brm_replay_term(::typeof(hsgp), training,
     # The replay rows keep the training levels; a projection reads their codes.
     by = isnothing(st.by) ? nothing :
         merge(st.by, (; idx=_brm_apply_levels(st.by.levels, context.data[st.by.source])))
+    projection_groups = map(get(st, :projection_groups, ())) do g
+        (; g.source, values=context.data[g.source])
+    end
     state = if periodic
         basis = _brm_hsgp_basis_state(axes, st.K, :periodic, true, st.period;
                                       anchor, mask)
@@ -385,8 +396,9 @@ function _brm_replay_term(::typeof(hsgp), training,
             fits=st.fits, orthogonal, anchor, mask,
             projection=_brm_hsgp_frozen_projection(st, orthogonal;
                                                    prefix="BRM term replay"),
-            group=_brm_hsgp_projection_group(by))
-        merge(st, (; axes, PHI=basis.PHI, omega2=basis.omega2, rows))
+            group=_brm_hsgp_projection_group(by),
+            projection_groups=map(g -> g.values, projection_groups))
+        merge(st, (; axes, PHI=basis.PHI, omega2=basis.omega2, rows, projection_groups))
     end
     isnothing(by) || (state = merge(state, (; by)))
     _BRMPreparedTerm(hsgp, training.source, state, training.dependencies)

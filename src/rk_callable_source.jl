@@ -108,6 +108,7 @@ const _RK_SOURCE_IMPORTS = (
         :brm_hsgp_multigroup_inducing_weights,
         :brm_gp_covariance, :brm_gp_latent, :brm_fit_levels, :brm_joint_fit_levels,
         :brm_level_indices, :brm_dummy,
+        :brm_hsgp_group_projection_fit,
         :brm_t2_fit, :brm_tps_fit, :brm_tps_apply,
         :brm_flatten_cells, :brm_invprobit, :brm_invcloglog,
         :brm_ragged_rows, :brm_ragged_rows_ordered, :brm_ragged_rows_shared,
