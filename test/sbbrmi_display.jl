@@ -40,8 +40,8 @@ end
     text = display_roundtrip(sb)
     @test length(findall("Base.merge(", text)) == 1
     @test length(findall("_sb_hsgp_configured_1", text)) == 3 # definition + two calls
-    @test occursin("rho_iso ~ lognormal(0.0, 4.0", text)
-    @test occursin("sigma ~ lognormal(0.0, 4.0", text)
+    @test occursin("rho_iso ~ restricted(lognormal, 0.0, 4.0", text)
+    @test occursin("sigma ~ restricted(lognormal, 0.0, 4.0", text)
     @test occursin("brm_hsgp_sqrt_spd", string(BRM._sb_hsgp.model))
     @test !occursin("brm_hsgp_sqrt_spd", text) # no nested implementation expansion
 
@@ -55,7 +55,7 @@ end
     text = display_roundtrip(SBBRMI(distinct))
     @test length(findall("Base.merge(", text)) == 2
     @test occursin("_sb_hsgp_configured_2", text)
-    @test occursin("gamma(2.0, 1.0 ./ 3.0", text)
+    @test occursin("restricted(gamma, 2.0, 1.0 ./ 3.0", text)
 
     unconfigured = @brm df begin
         mu ~ hsgp(x; k=5)
@@ -74,7 +74,7 @@ end
         y ~ Normal(mu, 1.)
     end
     text = display_roundtrip(SBBRMI(grouped))
-    @test occursin("tau ~ cauchy(", text)
+    @test occursin("tau ~ restricted(cauchy, ", text)
     # The block has one margin, so it calls its family's single-margin form,
     # which the display names rather than printing an untraced submodel. One
     # margin of the generic family and of `ranef_correlated_draws` is the same
@@ -87,7 +87,7 @@ end
         y ~ Normal(mu, 1.)
     end
     text = display_roundtrip(SBBRMI(correlated))
-    @test occursin("tau ~ cauchy(", text)
+    @test occursin("tau ~ restricted(cauchy, ", text)
     @test occursin("ranef_correlated_draws_generic", text)
     @test !occursin("_sb_single_margin_ranef", text)
     plain = @brm (; df..., group=repeat(1:4; inner=6)) begin
@@ -119,4 +119,28 @@ end
     base = BRM._sb_hsgp
     @test isnothing(BRM._sb_display_configuration(
         StanBlocks.SlicModel(base.model, Dict(:rho_lower=>1.), base.mod), templates))
+end
+
+@testset "a bounded prior's restricted reads back by its builtin name" begin
+    # A bounded prior is StanBlocks' `restricted` spliced as a function value,
+    # which Julia prints `(StanBlocks.builtin.restricted)(…)`: a module path a
+    # `@slic` body refuses. The display names a StanBlocks builtin bare.
+    df = (; x=collect(range(-1., 1.; length=24)), y=sin.(1:24))
+    configured = @brm df begin
+        mu ~ hsgp(x; k=5)
+        length_scale(:, hsgp(x)) ~ LogNormal(0, 4)
+        y ~ Normal(mu, 1.)
+    end
+    text = display_roundtrip(SBBRMI(configured))
+    @test occursin("rho_iso ~ restricted(lognormal, 0.0, 4.0; lower = 0.0)", text)
+    @test !occursin("StanBlocks.builtin", text)
+    # Outside any configured submodel, in the emitted body itself.
+    bounded = @brm df begin
+        mu ~ 1 + x
+        sigma ~ restricted(Normal(0, 1); lower=0.5)
+        y ~ Normal(mu, sigma)
+    end
+    text = display_roundtrip(SBBRMI(bounded))
+    @test occursin("sigma ~ restricted(normal, ", text)
+    @test !occursin("StanBlocks.builtin", text)
 end

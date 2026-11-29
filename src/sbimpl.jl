@@ -6224,12 +6224,28 @@ function _sb_display_symbols!(out, x::Expr)
     out
 end
 
+# A StanBlocks builtin spliced as a value, such as the `restricted` of a
+# bounded prior (`_sb_restricted_prior!`), prints by its module path,
+# `(StanBlocks.builtin.restricted)(…)`, and a `@slic` body refuses that path
+# (a Module binding). Its bare name reads back as the same function: SLIC
+# resolves a builtin name before the model's module, so BRM's own
+# `restricted` formula marker does not shadow it.
+_sb_display_name(x) = x
+function _sb_display_name(f::Function)
+    builtin = StanBlocks.stan.builtin
+    name = nameof(f)
+    parentmodule(f) === builtin && isdefined(builtin, name) &&
+        getfield(builtin, name) === f ? name : f
+end
+_sb_display_names(x) = _sb_display_name(x)
+_sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
+
 function _sb_display_parts(sb::SBBRMI)
     templates = _sb_display_templates()
     used = _sb_display_symbols!(Set{Symbol}(keys(sb.data)), sb.model.model)
     definitions = Expr[]
     configurations = Any[]
-    display_node(x) = x
+    display_node(x) = _sb_display_name(x)
     display_node(x::Expr) = Expr(x.head, display_node.(x.args)...)
     function display_node(x::StanBlocks.SlicModel)
         config = _sb_display_configuration(x, templates)
@@ -6251,7 +6267,7 @@ function _sb_display_parts(sb::SBBRMI)
             GlobalRef(@__MODULE__, :_sb_single_margin_ranef), base))
         constructor = isempty(config.overrides) ? base :
             Expr(:call, GlobalRef(Base, :merge), base,
-                 Expr(:quote, Expr(:block, config.overrides...)))
+                 Expr(:quote, Expr(:block, _sb_display_names.(config.overrides)...)))
         push!(definitions, Expr(:(=), alias, constructor))
         push!(configurations, (config, alias))
         alias
