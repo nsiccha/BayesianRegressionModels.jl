@@ -498,7 +498,13 @@ const PINS = [
     # 0.1.414 reaches an intercept-only (scalar) mean under both samplers and
     # a predictor adding a group effect gathered per row (RK snag
     # rk-0-1-409-logis-00ccd623); test/rkbrmi_logit_probability.jl checks it.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "31aede5b47832fe1d19c786e2d58ec0b69cd3c03"),
+    # RK 0.1.429 (1492572ad) differentiates a non-allocating plate's
+    # array-valued cells over slots of their own, so RKPPL's default
+    # `nonallocating = :auto` gradient keeps the likelihood part of a matrix
+    # parameter read in such a cell (RK snag nonallocating-pr-c4018422, BRM
+    # snag rk-hmm-hierarchi-fb4e8abd); test/hidden_markov.jl's hierarchical
+    # testset checks it.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "1492572ad923d14520f61c9010b7604e71fb9400"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main

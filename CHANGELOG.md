@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.446
+
+- RKBRMI's gradient keeps the likelihood part of a matrix parameter that a
+  `@plate` cell reads to compute an array, such as a hidden Markov cell's
+  per-individual transition matrix built from `eta[:, j]`. Under RKPPL's
+  default sampler preparation (`nonallocating = :auto`), that part was exactly
+  zero, so gradient-based samplers and optimizers followed only the prior in
+  those coordinates.
+  The density was always right. ReactiveKernels 0.1.429 fixes the gradient,
+  so the `ReactiveKernels` compat floor is now 0.1.429.
+
 ## 0.2.445
 
 - Requires StanBlocks 0.2.72. In a model built for the caller's module
