@@ -26,7 +26,8 @@
 # shared grouping's draws, labelled as its layout orders them, which a frozen
 # replay takes from its training); any other coordinate is its packed name,
 # which the frozen preprocessing below keeps fixed.
-function _brm_svi_coordinate_keys(m::BRMNLMEModel)
+# `m` is a BRMNLMEModel, or anything with its `view` and `backend`.
+function _brm_svi_coordinate_keys(m)
     view = m.view
     result = Any[(; coordinate=name) for name in view.coordinates]
     for (block, margins) in zip(view.subject_coordinates, view.subject_margins),

@@ -242,18 +242,21 @@ end
 # A checkpoint of the older spelling that differs from it in more than the
 # program is refused by what differs there. Any other checkpoint is returned as
 # it is, for the ordinary checks to judge.
-function _brm_svi_smooth_checkpoint(rk, state::BRMSVIOptimizerState)
+# `preprocessing`: the older spelling's fitted state a window's replay `rk`
+# converted (its carry's), from which that replay's older spelling is built.
+function _brm_svi_smooth_checkpoint(rk, state::BRMSVIOptimizerState; preprocessing=nothing)
     saved = state.identity
     _brm_svi_same_binding(rk, saved) && return state
     if hasproperty(saved, :binding_parts)
-        older = _rk_older_identity(_brm_rk_binding_parts, rk)
+        older = _rk_older_identity(_brm_rk_binding_parts, rk; state=preprocessing)
         older === nothing && return state
         parts, _, names = older
         differences = _brm_rk_binding_differences(parts, saved.binding_parts)
         "its emitted program" in differences && return state
         isempty(differences) || throw(_brm_svi_identity_refusal(join(differences, ", ")))
     else
-        older = _rk_older_identity(backend -> _brm_svi_same_binding(backend, saved), rk)
+        older = _rk_older_identity(backend -> _brm_svi_same_binding(backend, saved), rk;
+            state=preprocessing)
         older === nothing && return state
         matches, _, names = older
         matches || return state
@@ -437,8 +440,13 @@ function _brm_svi_resume(save, x, checkpoint; device=:cpu, ndraws=1000, stop_aft
     state.format == _BRM_SVI_OPTIMIZER_FORMAT || throw(ArgumentError(
         "brm_svi_resume: unsupported optimizer checkpoint format $(state.format)"))
     options = (; kwargs...)
+    # A window's checkpoint binds a replay of its carry's preprocessing, as its
+    # carry held it (`_brm_svi_smooth_checkpoint`).
+    preprocessing = state.previous === nothing ? nothing : state.previous.preprocessing
     if state.previous !== nothing
         x, options = _brm_svi_window_input(state.previous, x, options; caller="brm_svi_resume")
+        state = BRMSVIOptimizerState(state.format, state.identity,
+            _brm_svi_window_carry(state.previous, x, options), state.controls, state.run)
     end
     # A `@brm` model is lowered as its checkpoint's was; an older checkpoint
     # records no parametrization and is lowered from the grouping options.
@@ -450,7 +458,7 @@ function _brm_svi_resume(save, x, checkpoint; device=:cpu, ndraws=1000, stop_aft
     resumed = Ref(state)
     function check_lowered(lowered)
         rk = _brm_svi_backend(lowered)
-        resumed[] = _brm_svi_smooth_checkpoint(rk, state)
+        resumed[] = _brm_svi_smooth_checkpoint(rk, state; preprocessing)
         _brm_svi_check_binding(rk, resumed[].identity)
     end
     call = (; caller="brm_svi_resume", ndraws, stop_after, checkpoint_every, progress,

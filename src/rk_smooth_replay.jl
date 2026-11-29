@@ -260,14 +260,22 @@ end
 # backend once the coordinate names it holds follow.
 
 # `rk` as the spelling through 0.2.440 builds it: its source planned with the same
-# held-out rows, completion parametrization and CAR units. `nothing` when that
-# spelling writes `rk`'s program as this one does (no smooth term) or `rk` is not
-# a backend of its own training data (a replay or a frozen design).
-function _rk_older_spelling(rk::RKBRMI)
+# held-out rows, completion parametrization and CAR units, or, for a data-free
+# replay, its design replayed from `state`, the older spelling's fitted state the
+# replay converted (`RKBRMI(brmi, state)`). `nothing` when that spelling writes
+# `rk`'s program as this one does (no smooth term), or `rk` is neither (a frozen
+# design, or a replay without its older state).
+function _rk_older_spelling(rk::RKBRMI; state=nothing)
     _rk_has_smooth_terms(rk.plan) || return nothing
-    rk.fitted === nothing && rk.generated_design === nothing && rk.model_plan === rk.plan ||
-        return nothing
+    rk.generated_design === nothing && rk.model_plan === rk.plan || return nothing
     source = brm_source(rk)
+    if rk.fitted !== nothing
+        state !== nothing && _rk_older_smooth_program(state.program) || return nothing
+        return _rk_with_legacy_smooth() do
+            RKBRMI(source, state; resample_groups=rk.fitted.resample,
+                held_out=_rk_held_out_names(rk.plan))
+        end
+    end
     _rk_with_legacy_smooth() do
         RKBRMI(source; held_out=_rk_held_out_names(rk.plan),
             completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
@@ -306,8 +314,8 @@ end
 
 # The older spelling's identity of `rk` by `identity(backend)`, or `nothing` when
 # `rk` has none (`_rk_older_spelling`). Returns `(older_identity, older, names)`.
-function _rk_older_identity(identity, rk)
-    older = _rk_older_spelling(rk)
+function _rk_older_identity(identity, rk; state=nothing)
+    older = _rk_older_spelling(rk; state)
     older === nothing && return nothing
     names = _rk_older_coordinate_names(older, rk)
     names === nothing && return nothing

@@ -101,3 +101,33 @@ end
     @test_throws "bound data" brm_svi_resume(smooth_model(smooth_data(Xoshiro(2), 8)),
         checkpoint; ndraws=0)
 end
+
+@stestset "a streaming carry of the older spelling continues on a new window" begin
+    data, window = smooth_data(Xoshiro(1), 8), smooth_data(Xoshiro(2), 6)
+    carry = older(() -> brm_svi_checkpoint(brm_svi_fit(smooth_model(data); rng=Xoshiro(11),
+        SVI_OPT..., max_iterations=200, ndraws=0)))
+    # Positive control: the carry holds the older program and its names.
+    @test BRM._rk_older_smooth_program(carry.preprocessing.program)
+    @test Symbol("hsgp_w_2.rho_iso") in carry.globals
+    update(; kwargs...) = brm_svi_fit(carry, smooth_model(window); rng=Xoshiro(12), SVI_OPT...,
+        ndraws=0, kwargs...)
+    reference = older(() -> update(; stop_after=20))
+    fit = update(; stop_after=20)
+    @test svi_same_run(brm_svi_optimizer_checkpoint(fit).run,
+        brm_svi_optimizer_checkpoint(reference).run)
+    # The carry it writes is this BRM's: its program, its source and its names.
+    next = brm_svi_checkpoint(fit)
+    @test !BRM._rk_older_smooth_program(next.preprocessing.program)
+    @test next.source_id == BRM._brm_svi_source_id(RKBRMI(smooth_model(window), next.preprocessing))
+    @test Symbol("f.rho_iso") in next.globals && Symbol("hsgp_w.rho_iso") in next.globals
+    @test !(Symbol("hsgp_w_2.rho_iso") in next.globals)
+    # A window's optimizer checkpoint, which holds the older carry, resumes to the
+    # window's uninterrupted run.
+    stopped = brm_svi_optimizer_checkpoint(older(() -> update(; stop_after=7)))
+    resumed = brm_svi_resume(smooth_model(window), stopped; stop_after=13, ndraws=0)
+    @test svi_same_run(brm_svi_optimizer_checkpoint(resumed).run,
+        brm_svi_optimizer_checkpoint(fit).run)
+    # Another model's window is refused as before.
+    @test_throws "model source changed" brm_svi_fit(carry, svi_gauss_model(window);
+        SVI_OPT..., ndraws=0)
+end
