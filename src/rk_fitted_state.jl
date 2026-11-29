@@ -321,9 +321,11 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     # Before 0.2.451 BRM wrote group-level blocks and non-centred completions
     # in their sampling spelling instead of as their law; that program and
     # this one's target are the same model, coordinates and density. Every
-    # earlier spelling below is also non-centred (`laws = nothing`).
+    # earlier spelling below is also non-centred (`laws = nothing`). The state
+    # replays as this BRM's, its program included, as the eras below convert
+    # theirs: a carry that continues on the replay stores this BRM's program.
     legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing))
-    ==(legacy...) && return state, legacy
+    ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
     closest = _rk_closer_program(closest, legacy)
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
@@ -360,6 +362,10 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
 end
 _rk_closer_program(a, b) =
     _rk_first_program_difference(b...) > _rk_first_program_difference(a...) ? b : a
+
+# `state` with `program` as the program it stores, every other field as it is.
+_rk_with_fitted_program(state::BRMFittedState, program) = BRMFittedState(
+    (name === :program ? program : getfield(state, name) for name in fieldnames(BRMFittedState))...)
 
 function _rk_restore_hsgp_levels(state, emitted, program, by_input; prefix)
     values, inputs = state.fitted.values, state.fitted.inputs
