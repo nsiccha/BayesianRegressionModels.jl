@@ -12,6 +12,34 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.449
+
+- The ReactiveKernels compat floor is 0.1.433 and the ReactiveKernelsPPL
+  floor 0.1.274. With them, the sparse Laplace of an `AR1Normal` plate cell
+  over a walk its `mu` reads (`brm_laplace_problem(rk; integrate = (:serie_w,))`
+  for `level ~ 0 + serie_w + cdar(woche_w; by = serie_w)`, `mu ~ 0 +
+  offset(level[pos_w]) + x`) separates by series and by row. ReactiveKernelsPPL
+  0.1.274 makes each entry of an observed `@scan` whose bound is data one
+  summand, so the cell takes the sum route. ReactiveKernels 0.1.419 keeps a
+  cell's `mu[rows[g]]` at its own series' states through `X * beta`. From
+  `322a674fb` (0.1.433) a summand reading the cdar state frame's `vec(eta)`
+  reads only its own and its lag's weekly states. `max_cell_width` therefore
+  counts at most two states per summand, not the whole series. Values and
+  gradients are unchanged. ReactiveKernels `main` already read 0.1.433 one
+  commit before `322a674fb`, so only `322a674fb` or later carries the last fix.
+- On a toy of 4 series with 84 hourly rows per week and one weekly `cdar` walk
+  each, one gradient allocates 0.57 / 1.16 / 2.36 / 4.92 / 10.6 GB and takes
+  0.60 / 0.59 / 1.74 / 3.59 / 8.55 s at 2 / 4 / 8 / 16 / 32 weeks. The
+  problem has one component of W states per series. At ReactiveKernels 0.1.407
+  it had one component of all states, and a gradient allocated 0.45 / 3.1 /
+  23.6 GB at 2 / 4 / 8 weeks. The bytes still grow slightly faster than the
+  rows (2.16× from 16 to 32 weeks): each summand call allocates about 145 KB
+  plus one copy of its series' `time` column (ReactiveKernels snag
+  `per-entry-scan-t-6139072c`).
+- `test/ar1_normal_laplace.jl` also checks that there is one summand per row
+  and that each reads at most two weekly states. At 4 weeks, every summand
+  read all four before `322a674fb`.
+
 ## 0.2.448
 
 - Adds `hsgp(...; orthogonal_to=(year, cell))`: a single field projected off
