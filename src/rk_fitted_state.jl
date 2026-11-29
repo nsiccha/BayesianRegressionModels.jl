@@ -252,27 +252,69 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     rebound = _brm_rebind_brmi(_rk_declare_scalars(_brm_resolve_optional_priors(template),
         state.scalars), _BRMReplayData(new_data, absent))
     frozen = _BRMFrozenReplay(state.scalars, groups, state.fits, record)
-    plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, held_out, nothing,
-        state.constants), frozen)
+    # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
+    planning = _RKFrozenPlanning(rebound, held_out, nothing, state.constants)
+    replan() = _brm_with_frozen_replay(planning, frozen)
+    # A state of the smooth-term spelling through 0.2.440 is planned in that
+    # spelling first: its plan names the terms as the state's fits do
+    # (src/rk_smooth_replay.jl).
+    older_plan = nothing
+    if _rk_older_smooth_program(state.program)
+        older_plan, ids = _rk_recording_smooth_ids(() -> _rk_with_legacy_smooth(replan))
+        plan, _ = _rk_with_older_smooth_ids(replan, ids)
+    else
+        plan = replan()
+    end
     documentation = brm_documentation(template)
     emitted = _rk_emit_ast(plan; documentation)
-    state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix)
+    state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan,
+        older_plan)
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
     _rk_check_replay_terms(plan; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     plan, emitted, state
 end
 
+# A stored program that is not the current one may be an older spelling of it,
+# which BRM emits again only to compare it whole with the stored program
+# (`_rk_recognised_fitted_state`). The smooth-term spelling through 0.2.440
+# differs in its plan too, so it is planned again (`replan`) and its state
+# converted (src/rk_smooth_replay.jl).
+function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
+        older_plan=nothing)
+    recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
+        prefix)
+    recognised === nothing || return recognised
+    if replan !== nothing && _rk_has_smooth_terms(plan)
+        older = _rk_with_legacy_smooth() do
+            older_plan === nothing && (older_plan = replan())
+            older = _rk_emit_ast(older_plan; documentation)
+            recognised, nearer = _rk_recognised_fitted_state(state, older_plan, older,
+                documentation; prefix)
+            closest = _rk_closer_program(closest, nearer)
+            recognised === nothing ? nothing : (recognised, older_plan, older)
+        end
+        older === nothing || return _rk_current_smooth_state(older..., plan, emitted,
+            _rk_replay_statements(emitted, plan); prefix)
+    end
+    # Refuse by the spelling the saved program shares the most statements with.
+    # Against this BRM's own, a program of an earlier spelling differs first
+    # where the definitions end, whatever statement keeps it from replaying.
+    _rk_check_replay_program(closest...; prefix, exported=true)
+end
+
 # Before 0.2.363 a grouped HSGP's index embedded its ordered labels and its
 # block embedded their count. Re-emit that spelling only for comparison with
-# the entire saved program. Bind the current program, so subsequent binders,
-# resampling and exports all use the in-graph level set.
-function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix)
+# the entire saved program. Bind the given program (`emitted`), so subsequent
+# binders, resampling and exports all use the in-graph level set. Returns the
+# state to replay, or `nothing` when no spelling of `plan` is the stored
+# program, and beside it the spelling the stored program came closest to.
+function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix)
     # The saved program read as `candidate` writes it, beside `candidate`'s own.
     compared(candidate) = (_rk_stored_program(state.program, candidate),
         _rk_replay_statements(candidate, plan))
     stored, current = compared(emitted)
-    stored == current && return state
+    stored == current && return state, (stored, current)
     closest = (stored, current)
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
@@ -295,20 +337,17 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix)
         legacy = compared(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, true) do
             _rk_emit_ast(plan; documentation, options...)
         end)
-        ==(legacy...) &&
-            return _rk_restore_hsgp_levels(state, emitted, current, by_input; prefix)
+        ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
+            prefix), legacy
         closest = _rk_closer_program(closest, legacy)
     end
     if !isempty(literals)
         legacy = compared(_rk_emit_ast(plan; documentation, options...))
-        ==(legacy...) &&
-            return _rk_restore_hsgp_levels(state, emitted, current, by_input; prefix)
+        ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
+            prefix), legacy
         closest = _rk_closer_program(closest, legacy)
     end
-    # Refuse by the spelling the saved program shares the most statements with.
-    # Against this BRM's own, a program of an earlier spelling differs first
-    # where the definitions end, whatever statement keeps it from replaying.
-    _rk_check_replay_program(closest...; prefix, exported=true)
+    nothing, closest
 end
 _rk_closer_program(a, b) =
     _rk_first_program_difference(b...) > _rk_first_program_difference(a...) ? b : a

@@ -100,8 +100,9 @@ end
     s = brm_start(f.sb, f.model, (;); term_inits=terms)
     # The existing transport addresses HSGPs by axes, so repeated axes need
     # independent read-back from each emitter's distinct parameters.
+    # A second term over the same axis is named for its predictor on both.
     v = BRM._rk_constrained_values(f.rk, r)
-    @test [v.hsgp_x.sigma, v.hsgp_x_2.sigma] ≈ [.2, .4]
+    @test [v.hsgp_x.sigma, v.hsgp_mu_x.sigma] ≈ [.2, .4]
     c = BridgeStan.param_constrain(f.model, s)
     @test c[[findfirst(==("hsgp_x_sigma"), f.names),
         findfirst(==("hsgp_mu_x_sigma"), f.names)]] ≈ [.2, .4]
@@ -290,13 +291,14 @@ end
     s = brm_start(f.sb, f.model, (;); term_inits=terms)
     # Independent emitter coordinates: the three penalties are separate RK
     # scalars and the Stan vector's (rr,rn,nr) entries.
-    v = BRM._rk_constrained_values(f.rk, r).t2_x_z
+    # `mu` is this one term, so the RK draw has its name.
+    v = BRM._rk_constrained_values(f.rk, r).mu
     @test [v.sd1, v.sd2, v.sd3] ≈ [.11, .22, .33]
     c = BridgeStan.param_constrain(f.model, s)
     @test c[[findfirst(==("t2_mu_x_z_sd_pen.$j"), f.names) for j in 1:3]] ≈ [.11, .22, .33]
     @test_throws "three independent" brm_start(f.rk, (;); term_inits=[:(sd(mu, t2(x, z))) => .1])
     rb = brm_start(f.rk, (;); base=:prior_median)
-    @test BRM._rk_constrained_values(f.rk, rb).t2_x_z.sd1 ≈ median(truncated(Normal(), 0, Inf))
+    @test BRM._rk_constrained_values(f.rk, rb).mu.sd1 ≈ median(truncated(Normal(), 0, Inf))
 end
 
 @stestset "prior bases: partially known scales" begin
@@ -446,7 +448,7 @@ end
     address = :(length_scale(:, hsgp(x, z, t)))
     function rk_lengths(u)
         v = BRM._rk_constrained_values(f.rk, u)
-        map(w -> [w.rho_1, w.rho_2, w.rho_3], (v.hsgp_x_z_t, v.hsgp_x_z_t_2))
+        map(w -> [w.rho_1, w.rho_2, w.rho_3], (v.hsgp_x_z_t, v.hsgp_b_x_z_t))
     end
     stan_lengths(u) = (term_values(f, u, :a, :hsgp_x_z_t, :length_scale),
         term_values(f, u, :b, :hsgp_x_z_t, :length_scale))
@@ -497,7 +499,8 @@ end
     @test term_values(f, s, :mu, :hsgp_x_z, :length_scale) ≈ [1.5, 2.5]
     r, s = start_pair(f; base=:prior_median)
     medians = term_values(f, s, :mu, :hsgp_x_z, :length_scale)
-    v = BRM._rk_constrained_values(f.rk, r).hsgp_x_z
+    # `mu` is this one term, so the RK draw has its name.
+    v = BRM._rk_constrained_values(f.rk, r).mu
     @test [v.rho_1, v.rho_2] ≈ medians
 
     # A single axis samples one scale, whatever `iso=` says.
@@ -509,7 +512,7 @@ end
     f = start_fixture(one_axis, data, "one_axis_iso_false")
     r, s = start_pair(f; term_inits=[:(length_scale(mu, hsgp(x))) => 1.3])
     @test only(term_values(f, s, :mu, :hsgp_x, :length_scale)) ≈ 1.3
-    @test BRM._rk_constrained_values(f.rk, r).hsgp_x.rho_iso ≈ 1.3
+    @test BRM._rk_constrained_values(f.rk, r).mu.rho_iso ≈ 1.3
 
     # Known axes hold no sampled carrier: they may only be restated.
     known = @brm begin

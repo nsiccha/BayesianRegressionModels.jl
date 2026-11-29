@@ -74,9 +74,10 @@ end
     names = f.estimates.eta.names
     @test names[indices] == ["qt_time:hsgp(ecg_time)[$j]" for j in 1:4]
     @test size(f.estimates.eta.values) == (5, 4)
-    # The length scale and amplitude are the term's shared values.
+    # The length scale and amplitude are the term's shared values. `qt_time`
+    # is this one term, so the term has the predictor's name.
     hsgp_values = only(v for (key, v) in pairs(f.estimates.point.other)
-        if startswith(String(key), "hsgp_ecg_time"))
+        if String(key) == "qt_time")
     @test hsgp_values.rho > 0 && hsgp_values.sigma > 0
 
     fo = brm_nlme_fit(m, focei; options=FOCEOptions(maxeval=20))

@@ -265,9 +265,16 @@ end
     @test any(n -> startswith(string(n), "brm_population_effects"), collision)
     hsgp = emitted(6)
     @test names(6) == Set([:brm_hsgp_effect])
-    spectral = [d for d in hsgp.defs if
-        startswith(string(BRM._rk_source_definition(d).name), "brm_hsgp_spectral_graph")]
-    @test length(spectral) == 1
+    # One graph each for the spectral weights and the weighted basis.
+    for graph in ("brm_hsgp_spectral_scales", "brm_hsgp_value")
+        @test count(d -> startswith(string(BRM._rk_source_definition(d).name), graph),
+            hsgp.defs) == 1
+    end
+    # A periodic term's graphs are named for it, so beside a squared-exponential
+    # term no definition takes a serial (`brm_hsgp_value_`).
+    mixed = [string(BRM._rk_source_definition(d).name) for d in emitted(7).defs]
+    @test issubset(("brm_hsgp_value", "brm_hsgp_periodic_value"), mixed)
+    @test !any(contains(r"_\d*$"), mixed)
 end
 
 # A formula's `hsgp` length scale keeps `LogNormal(0, 1)` on the support above

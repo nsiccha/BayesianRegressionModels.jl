@@ -79,33 +79,42 @@ end
         main = sprint(Base.show_unquoted, emitted.main)
         blocks = join((sprint(Base.show_unquoted, d) for d in emitted.defs
             if BRM._rk_source_definition(d).kind === :rkppl), "\n")
-        # The effect reads the model-derived axis by name; its spectral graph
-        # composes the basis graph. A bounded authored length-scale prior
-        # reads no validity floor, so none is emitted.
-        @test occursin("hsgp_x ~ brm_hsgp_effect(x, hsgp_x_modes, hsgp_x_settings)", main)
+        # The term is two statements: its fitted basis, here its sizes and
+        # fixed domain alone, and its effect, which reads the model-derived
+        # axis by name and computes the basis from it. A bounded authored
+        # length-scale prior reads no validity floor, so none is emitted.
+        @test occursin("hsgp_x_basis = brm_hsgp_fixed_basis(hsgp_x_modes_fit, " *
+            "hsgp_x_center_fit, hsgp_x_width_fit)", main)
+        @test occursin("hsgp_x ~ brm_hsgp_latent_detrended_effect(x, hsgp_x_basis)", main)
         @test !occursin("rho_floor", main)
         definitions = join(sprint(Base.show_unquoted, d) for d in emitted.defs)
         # The basis size and fixed domain are inputs, not numbers of the
-        # program (user principle `0ikeidi`).
+        # program (user principle `0ikeidi`). The basis of a model-derived axis
+        # is a value of the draw, so the fitted basis counts size the weights.
+        @test occursin("modes = basis[1]", definitions)
         @test occursin("beta_raw[1:prod(modes)] .~ Normal.(0, 1)", definitions)
-        @test occursin("(PHI, omega2) = brm_hsgp_basis_graph(axis, modes, settings)", definitions)
+        @test occursin("(PHI, omega2) = brm_hsgp_latent_detrended_basis_matrix(X, basis)",
+            definitions)
+        @test occursin("(eigenfunctions, omega2) = brm_hsgp_latent_eigenfunctions(X, modes, " *
+            "center, width)", definitions)
         bound = rk_bound_data(backend)
-        modes, settings = bound[:hsgp_x_modes_fit], bound[:hsgp_x_settings_fit]
-        @test modes == [3] && settings[2:3] == [2.0, 2.0]
+        modes, center, width = bound[:hsgp_x_modes_fit], bound[:hsgp_x_center_fit],
+            bound[:hsgp_x_width_fit]
+        @test modes == [3] && center == [2.0] && width == [2.0]
         @test !occursin("rho_floor", definitions)
         @test occursin("rho_iso ~ Uniform(0.4, 3.0)", definitions)
         # Basis, centering, projection and spectral weights are numerical
         # intermediates of the actual built posterior graph.
         outputs = join(modeled_hsgp_outputs(kernel_graph(backend.model.spec)), "\n")
-        for intermediate in ("basis_rows", "raw_basis", "axis_centered", "axis_ss",
-                "basis_columns", "omega2", "weights")
+        for intermediate in ("rows", "axis_centered", "axis_ss", "columns", "omega2",
+                "weights")
             @test occursin(intermediate, outputs)
         end
         # The emitted basis graph is the fixed-domain orthogonal law at any axis.
         ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
         mod = ext._rk_emit_module(emitted)
-        owner = getfield(mod, :brm_hsgp_basis_graph)
-        reader(axis) = first(Base.invokelatest(owner, axis, modes, settings))
+        owner = getfield(mod, :brm_hsgp_latent_detrended_basis_matrix)
+        reader(axis) = first(Base.invokelatest(owner, axis, (modes, center, width)))
         for axis in ([0.4, 1.1, 2.6, 0.9, 3.3, 1.7], [0.3, 0.8, 2.2, 1.0])
             @test reader(axis) ≈
                 first(modeled_hsgp_basis(axis, 3, 2.0, 2.0; orthogonal=true)) atol=2e-14 rtol=2e-14

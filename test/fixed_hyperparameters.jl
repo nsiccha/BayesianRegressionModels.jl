@@ -69,16 +69,18 @@ starts(prefix) = name -> startswith(String(name), String(prefix))
     hyper = brm_hyperparameters(rk)
     @test issubset(hyper, names)
     @test issorted(map(h -> findfirst(==(h), names), hyper))
-    expected = Set(Symbol.(["sigma", "tau", "Omega.1", "hsgp_x.rho_iso", "hsgp_x.sigma",
-        "hsgp_xg.rho", "hsgp_xg.sigma", "b_s.tau.1", "b_s.tau.2", "b_s.L.1"]))
+    # `u` and `g` are one `hsgp` term each, so the terms have their names.
+    expected = Set(Symbol.(["sigma", "tau", "Omega.1", "u.rho_iso", "u.sigma",
+        "g.rho", "g.sigma", "b_s.tau.1", "b_s.tau.2", "b_s.L.1"]))
     @test Set(hyper) == expected
     # The latents: draws, weights, coefficients, the simplex rows and the
     # real-line scalar `b`.
     latent = setdiff(names, hyper)
     @test :b in latent
     @test all(n -> n in latent, filter(starts("b_s.z."), names))
-    @test all(n -> n in latent, filter(starts("hsgp_xg.z."), names))
-    @test all(n -> n in latent, filter(starts("hsgp_x.beta_raw."), names))
+    @test all(n -> n in latent, filter(starts("g.z."), names))
+    @test all(n -> n in latent, filter(starts("u.beta_raw."), names))
+    @test !isempty(filter(starts("g.z."), names)) && !isempty(filter(starts("u.beta_raw."), names))
     @test all(n -> n in latent, filter(starts("theta."), names))
     @test all(n -> n in latent, filter(starts("pop_mu."), names))
 end

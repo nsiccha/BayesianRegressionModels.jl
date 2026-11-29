@@ -1,5 +1,22 @@
 # Running the tests
 
+`rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
+0.2.441 from a model with smooth terms replays on this BRM, which writes such
+terms differently (a one-term predictor's name on its draw, two statements and
+one fitted value per `hsgp` term, settings as inputs of their own, one graph
+for any number of axes). `fitted_state_programs/smooth_terms_0.2.424.jls` holds
+complete exports of fourteen models from BRM 0.2.424: automatic and fixed
+domains over one to three axes, `orthogonal_to`, `rows=`, `anchor=`,
+`extrapolate=:clamp`, a periodic basis, `by=` with a projection per level,
+hyper-predicted scales, a coordinate field, repeats over the same axes and a
+`t2` spline. Each replays; its converted state equals the state this BRM
+exports from the same fit, value for value with types; the replay has the
+fit's density on the training rows and the training fit's replay on new rows;
+and it exports again as this BRM's state. A stored program that is neither
+spelling's is refused. Regenerate the fixture by running the file against
+0.2.424 with `--write-fixture`. Run
+`julia --startup-file=no --project=test test/rk_fitted_state_smooth_terms.jl`.
+
 `rk_source_text.jl` checks `rkppl_source(rk)`, the program an `RKBRMI` runs as
 source text. For a formula model with a smooth term and a value model with a
 two-axis field, the text of the definitions and of the main block parses back

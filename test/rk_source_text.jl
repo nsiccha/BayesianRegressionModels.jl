@@ -83,7 +83,10 @@ end
     # Each definition sits under its docstring and says what kind it is.
     @test occursin("\"\"\"\nA Hilbert-space Gaussian-process (HSGP) effect.", text.definitions)
     @test occursin(r"^@rkppl brm_hsgp_effect\("m, text.definitions)
-    @test occursin(r"^ReactiveKernels\.@kernel brm_hsgp_basis_graph\("m, text.definitions)
+    @test occursin(r"^ReactiveKernels\.@kernel brm_hsgp_eigenfunctions\("m, text.definitions)
+    # A smooth term is two statements: what it fits, then its draw.
+    @test occursin("hsgp_t_basis = brm_hsgp_basis_fit(t_fit, hsgp_t_modes_fit, " *
+        "hsgp_t_boundary_fit)\nhsgp_t ~ brm_hsgp_effect(t, hsgp_t_basis)\n", text.main)
     # Four columns per level; a block ends in its own column.
     @test occursin(r"^    rho_iso ~ "m, text.definitions)
     @test occursin(r"^end$"m, text.definitions)
@@ -106,6 +109,10 @@ end
     end
     text = check_source_text(RKBRMI(brmi))
     @test occursin(r"^mu = .* \.\+ .* \.\+ "m, text.main)
+    # A predictor that is one smooth term gives the draw its name, and the
+    # term's axes arrive as one matrix.
+    @test occursin("field ~ brm_hsgp_effect(hcat(east, north), field_basis)\n", text.main)
+    @test !occursin("hsgp_east_north", text.whole)
 end
 
 # The printer itself, on the constructs emitted programs use: each prints in

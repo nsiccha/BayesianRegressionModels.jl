@@ -7,19 +7,20 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 const RK_HSGP_OPTION_DATA = (; t=[0.5, 1.0, 2.0, 3.5], carried=[true, true, false, true],
     p=Float64[], y=[0.2, -0.1, 0.4, 0.3])
 
-# RK coordinate names onto the emitted Stan parameter names: `<id>.<rest>` is
-# `<id>_<rest>`, with an anisotropic `rho_<j>` as `rho.<j>`; a `by=` term's
-# scales live under `<id>_by_<group>_` and its weights `z.<g>.<b>` in the
-# flattened `zflat_hsgpw_<axes>_<group>` vector.
+# RK coordinate names onto the emitted Stan parameter names. `ids` pairs each
+# term's RK name with its Stan name: `<rk>.<rest>` is `<stan>_<rest>`, with an
+# anisotropic `rho_<j>` as `rho.<j>`; a `by=` term's scales live under
+# `<stan>_by_<group>_` and its weights `z.<g>.<b>` in the flattened
+# `zflat_hsgpw_<axes>_<group>` vector.
 function rk_hsgp_option_mapping(names, ids; by=nothing)
     weights = [match(r"\.z\.(\d+)\.(\d+)$", string(name)) for name in names]
     B = maximum((parse(Int, w[2]) for w in weights if w !== nothing); init=0)
     mapping = Pair{Symbol,String}[]
     for (name, w) in zip(names, weights)
         text = string(name)
-        id = findfirst(i -> startswith(text, i * "."), ids)
+        id = findfirst(i -> startswith(text, first(i) * "."), ids)
         id === nothing && continue
-        stem, rest = ids[id], text[length(ids[id]) + 2:end]
+        stem, rest = last(ids[id]), text[length(first(ids[id])) + 2:end]
         anisotropic = match(r"^rho_(\d+)$", rest)
         target = if w !== nothing
             g, b = parse(Int, w[1]), parse(Int, w[2])
@@ -86,17 +87,19 @@ end
     with_g = merge(data, (; g=["a", "b", "a", "b"]))
     # Rows outside the mask may be missing.
     with_missing = merge(data, (; t=[0.5, 1.0, missing, 3.5]))
+    # Each predictor is one `hsgp` term, so the RK draw has the predictor's
+    # name; the Stan twin names the term for its axes.
     cases = (
-        ("anchor", ["hsgp_t"], anchor_model, data, nothing),
-        ("rows", ["hsgp_t"], rows_model, data, nothing),
-        ("rows-missing", ["hsgp_t"], rows_model, with_missing, nothing),
-        ("anchor-rows", ["hsgp_t"], anchor_rows_model, data, nothing),
-        ("floor-prior", ["hsgp_t"], floor_prior_model, data, nothing),
-        ("floor-truncated", ["hsgp_t"], floor_truncated_model, data, nothing),
-        ("floor-anisotropic", ["hsgp_t_u"], floor_anisotropic_model, with_u, nothing),
-        ("floor-grouped", ["hsgp_t"], floor_grouped_model, with_g, "g"),
-        ("periodic-anchor-rows", ["hsgp_t"], periodic_anchor_rows_model, data, nothing),
-        ("empty-domain", ["hsgp_t", "hsgp_p"], empty_domain_model, data, nothing),
+        ("anchor", ["location" => "hsgp_t"], anchor_model, data, nothing),
+        ("rows", ["location" => "hsgp_t"], rows_model, data, nothing),
+        ("rows-missing", ["location" => "hsgp_t"], rows_model, with_missing, nothing),
+        ("anchor-rows", ["location" => "hsgp_t"], anchor_rows_model, data, nothing),
+        ("floor-prior", ["location" => "hsgp_t"], floor_prior_model, data, nothing),
+        ("floor-truncated", ["location" => "hsgp_t"], floor_truncated_model, data, nothing),
+        ("floor-anisotropic", ["location" => "hsgp_t_u"], floor_anisotropic_model, with_u, nothing),
+        ("floor-grouped", ["location" => "hsgp_t"], floor_grouped_model, with_g, "g"),
+        ("periodic-anchor-rows", ["location" => "hsgp_t"], periodic_anchor_rows_model, data, nothing),
+        ("empty-domain", ["location" => "hsgp_t", "drift" => "hsgp_p"], empty_domain_model, data, nothing),
     )
     for (label, ids, builder, frame, by) in cases
         @testset "$label" begin

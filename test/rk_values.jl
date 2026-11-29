@@ -150,7 +150,8 @@ end
     covariance[diagind(covariance)] .+= opts.jitter
     f = cholesky(Symmetric(covariance)).L * z
     # Independent one-axis Hilbert basis and exp-quad spectral weights.
-    hs = (; sigma=nt.hsgp_t.sigma, rho=nt.hsgp_t.rho_iso, z=nt.hsgp_t.beta_raw)
+    # `h` is one `hsgp` term, so the term's parameters are under its name.
+    hs = (; sigma=nt.h.sigma, rho=nt.h.rho_iso, z=nt.h.beta_raw)
     centered = df.t .- mean(df.t)
     L = 1.5maximum(abs, centered)
     omega = (1:3) .* (pi / (2L))

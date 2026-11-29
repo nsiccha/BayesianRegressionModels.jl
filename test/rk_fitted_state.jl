@@ -198,12 +198,15 @@ end
     @test state.constants[:xbar] ≈ mean(TRAIN.x)
     state = brm_fitted_state(RKBRMI(FM.factors(TRAIN)))
     @test collect(state.fits[(:levels, :r)]) == 1:4
-    # An automatic HSGP interval: the axis mean and the boundary-scaled
+    # An HSGP term's fitted basis: its basis counts, then an automatic
+    # interval's center, the axis mean, and its half-width, the boundary-scaled
     # largest deviation from it (`c = 1.5` by default).
     state = brm_fitted_state(RKBRMI(FM.smooth(TRAIN)))
     center = mean(TRAIN.x)
-    @test state.fitted.values.hsgp_x_fit[1] ≈ center
-    @test state.fitted.values.hsgp_x_fit[2] ≈ 1.5 * maximum(abs.(TRAIN.x .- center))
+    modes, centers, widths = state.fitted.values.hsgp_x_basis
+    @test modes == [5]
+    @test centers ≈ [center]
+    @test widths ≈ [1.5 * maximum(abs.(TRAIN.x .- center))]
 end
 
 @stestset "a design plans from the fitted state alone" begin

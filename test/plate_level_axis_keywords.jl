@@ -171,6 +171,19 @@ function name_permutation(names, twin_names)
     @test sort(perm) == collect(eachindex(twin_names))
     perm
 end
+# On RKBRMI a predictor that is exactly one smooth term gives the term its name
+# (`st.z…`), where the same term inside another predictor's sum is named for
+# its axes (`hsgp_t.z…`). A case whose plate model and twin differ in that way
+# names the term's two prefixes, and its coordinates pair through them. Names
+# on SBBRMI are the same in both.
+const RK_TERM_NAMES = Dict("reported: a predictor of its own beside mu" => ("st." => "hsgp_t."))
+function rk_twin_names(label, names)
+    haskey(RK_TERM_NAMES, label) || return names
+    own, summed = RK_TERM_NAMES[label]
+    # Positive control: the plate model does name the term for its predictor.
+    @test any(startswith(own), names) && !any(startswith(summed), names)
+    [startswith(n, own) ? summed * n[length(own)+1:end] : n for n in names]
+end
 
 @testset "the row axis skips level and edge keywords" begin
     @test !BRM._brm_row_keyword(BRM.hsgp, Val(:cor))
@@ -189,7 +202,8 @@ end
         @testset "$label" begin
             rk, rk_twin = RKBRMI(build(plate, df)), RKBRMI(build(twin, df))
             names = String.(coordinate_names(rk.model.layout))
-            perm = name_permutation(names, String.(coordinate_names(rk_twin.model.layout)))
+            perm = name_permutation(rk_twin_names(label, names),
+                String.(coordinate_names(rk_twin.model.layout)))
             problem, twin_problem = rk_problem(rk), rk_problem(rk_twin)
             for u in points(length(names))
                 v = similar(u); v[perm] .= u

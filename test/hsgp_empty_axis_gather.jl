@@ -86,11 +86,11 @@ points(n) = (zeros(n), fill(0.1, n), collect(range(-0.4, 0.4; length=n)))
 # weights must enter through their standard-normal prior alone, the shared
 # coordinates must have the twin's gradient, and moving only the shared
 # coordinates must leave the density offset (the extras' own prior) unchanged.
-function check_twin(names, twin_names, density, twin_density)
+function check_twin(names, twin_names, density, twin_density; term)
     @test setdiff(twin_names, names) == []
     shared = [findfirst(==(n), names) for n in twin_names]
     extra = setdiff(eachindex(names), shared)
-    @test all(i -> occursin("hsgp_d_time", string(names[i])), extra)
+    @test all(i -> startswith(string(names[i]), term), extra)
     weights = filter(i -> occursin("beta_raw", string(names[i])), extra)
     @test isempty(extra) || !isempty(weights)
     for u in points(length(names))
@@ -120,7 +120,8 @@ end
             check_twin(BridgeStan.param_unc_names(stan.model),
                 BridgeStan.param_unc_names(stan_twin.model),
                 u -> BridgeStan.log_density_gradient(stan.model, u; propto=false),
-                u -> BridgeStan.log_density_gradient(stan_twin.model, u; propto=false))
+                u -> BridgeStan.log_density_gradient(stan_twin.model, u; propto=false);
+                term="hsgp_d_time_")
         end
     end
     @test isequal(EMPTY_DRIFT, saved)
@@ -134,7 +135,9 @@ end
             check_twin(coordinate_names(backend.model.layout),
                 coordinate_names(twin_backend.model.layout),
                 u -> LogDensityProblems.logdensity_and_gradient(problem, u),
-                u -> LogDensityProblems.logdensity_and_gradient(twin_problem, u))
+                u -> LogDensityProblems.logdensity_and_gradient(twin_problem, u);
+                # `drift` is one `hsgp` term, so on RK the term has its name.
+                term="drift.")
         end
     end
 end

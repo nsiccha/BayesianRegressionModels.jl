@@ -732,7 +732,12 @@ end
 # record's `fit`, a fitted value of the program) or its fixed domain's settings.
 function _rk_adaptive_hsgp_widths(rk::RKBRMI, r, o)
     D = length(r.axes)
-    if r.fit !== nothing
+    if r.fit isa Pair
+        # The term's fitted basis and the place of its half-widths in it.
+        basis, slot = r.fit
+        return Float64.(_rk_frozen_values(rk, [basis]).values[basis][slot])
+    elseif r.fit !== nothing
+        # The fit vector of the spelling through 0.2.440.
         fit = Float64.(_rk_frozen_values(rk, [r.fit]).values[r.fit])
         index = _rk_hsgp_fit_index(o, D)
         return [fit[index.width(j)] for j in 1:D]

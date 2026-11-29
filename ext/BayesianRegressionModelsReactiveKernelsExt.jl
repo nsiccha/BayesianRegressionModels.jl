@@ -747,12 +747,24 @@ Base.@nospecializeinfer BRM._rk_design_lowering(@nospecialize(replay::BRM.RKBRMI
 # none. Binding reads each value off the replay's binding, without evaluating
 # it again. A value preparation folds instead is left to preparation: frozen,
 # a binding would list it among its inputs, which `reprocess` does not.
+#
+# The exception is a fitted tuple, which is an `hsgp` term's fitted basis
+# (src/rk_smooth_program.jl). A tuple is no bound column, so preparation folds
+# it from the term's fit-role inputs at every binding, which for a term with a
+# projection is a pass over the training rows. It is frozen like a fitted
+# column, and a design's binding lists it among its inputs beside what
+# `reprocess` binds.
 Base.@nospecializeinfer function BRM._rk_design_frozen(@nospecialize(replay::BRM.RKBRMI), fixed)
     bound = BRM.rk_bound_plan(replay)
     held = hasproperty(bound, :frozen) ? keys(bound.frozen.values) : ()
     fitted = BRM._rk_fitted_definitions(BRM._rk_retained_program(replay), replay.plan,
         union(fixed, held))
     names = [name for name in keys(fitted) if haskey(bound.columns, name) && !(name in held)]
+    folded = [name for name in keys(fitted) if !haskey(bound.columns, name) && !(name in held)]
+    if !isempty(folded)
+        values = frozen_values(bound, folded).values
+        append!(names, name for name in folded if values[name] isa Tuple)
+    end
     isempty(names) && return nothing
     frozen_values(bound, union(held, names))
 end
