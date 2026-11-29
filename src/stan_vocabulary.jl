@@ -67,40 +67,11 @@ _brm_stan_family_support(f, typed_args...) = throw(ArgumentError(
     "token or an `@lpxf` family). Load StanBlocks (`using StanBlocks`), or " *
     "write the component as a Distributions.jl family."))
 
-# An RK program with no bound observation (a prior-only program) and the
-# omitted responses of a reprocessed RK program are read, for now, from the
-# Stan backend's declaration inventory (`generative_plan`,
-# `_sb_observation_triage`), which sees synthetic observations such as a
-# modeled baseline. Until BRM derives them RK-natively these need StanBlocks.
+# A question only the Stan backend's objects can answer. Without StanBlocks
+# none of them exists, so the fallback names the missing `using`.
 _brm_stan_needed_for(what) = throw(ArgumentError(
-    "RKBRMI: $what is read from the Stan backend's declaration inventory, " *
-    "which needs StanBlocks (`using StanBlocks`)."))
-
-"""
-    _brm_stan_unconditioned_generative(brmi; mod)
-
-The Stan backend's `GenerativePlan` of `brmi` when its emitted program binds
-no observation to data, and `nothing` when it binds one.
-"""
-_brm_stan_unconditioned_generative(brmi; kwargs...) =
-    _brm_stan_needed_for("a program with no bound observation")
-
-"""
-    _brm_stan_unbound_observations(brmi; mod)
-
-The targets of the observations `brmi`'s emitted Stan program declares
-without binding them to data.
-"""
-_brm_stan_unbound_observations(brmi; kwargs...) =
-    _brm_stan_needed_for("an omitted response")
-
-"""
-    _brm_stan_sampled_parameters(model)
-
-The parameters a prior-only Stan program still samples (a restricted prior and
-its ancestors, which forward simulation would mis-draw).
-"""
-_brm_stan_sampled_parameters(model) = _brm_stan_needed_for("a prior-only program's sampled parameters")
+    "BRM: $what is read from the Stan backend, which needs StanBlocks " *
+    "(`using StanBlocks`)."))
 
 # A compiled Stan model's parameter names and constraining transform, for code
 # outside the Stan backend that receives one (the WarmupHMC extension's

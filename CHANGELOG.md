@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.446
+
+- An RK program that binds no observation (a prior-only program) plans its
+  prior from BRM's own program, so it builds, draws (`rk_prior_draws`) and
+  replays (`reprocess`) without StanBlocks loaded. On 0.2.444 and 0.2.445 it
+  raised an error naming `using StanBlocks`. The same holds for the omitted
+  responses that `rk_generated_draws` completes on a bound program. With
+  StanBlocks loaded, the classification is unchanged: the omitted responses
+  are the observations the Stan backend's declaration plan names, and a
+  restricted prior whose mass moves with a sampled value still refuses
+  prior draws ("keeps sampled parameters"; it now names only the restricted
+  declaration, not its ancestors).
+- `RKBRMI(...).plan` of such a program no longer carries the Stan backend's
+  `GenerativePlan`: its `responses` field names the omitted top-level
+  responses. `show_rk_plan` lists them in place of the generative snapshot.
+
 ## 0.2.445
 
 - Requires StanBlocks 0.2.72. In a model built for the caller's module

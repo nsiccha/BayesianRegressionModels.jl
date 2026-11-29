@@ -251,25 +251,61 @@ fallback(f, args...) = invoke(f, Tuple{ntuple(_ -> Any, length(args))...}, args.
 
     message(f, args...) = try fallback(f, args...); "" catch err sprint(showerror, err) end
     @test occursin("declared by StanBlocks", message(BRM._brm_stan_family_support, sum, 1.0))
-    @test occursin("no bound observation", message(BRM._brm_stan_unconditioned_generative, nothing))
-    @test occursin("omitted response", message(BRM._brm_stan_unbound_observations, nothing))
-    @test occursin("sampled parameters", message(BRM._brm_stan_sampled_parameters, nothing))
+    @test occursin("needs StanBlocks", message(BRM._brm_stan_param_unc_names, nothing))
 end
 
-@testset "a prior-only RK program still reads the Stan backend's declaration plan" begin
-    model = @brm begin
-        slope ~ Normal(0.0, 1.0)
-        mu = slope * dose
-        y ~ Normal(mu, 1.0)
-    end
-    brmi = model((; dose=[0.0, 1.0, 2.0]))
-    generated = BRM._brm_stan_unconditioned_generative(brmi)
-    @test generated isa BRM.GenerativePlan
-    @test :y in Tuple(d.target for d in generated.declarations if d.role === :observation)
-    bound = model((; dose=[0.0, 1.0, 2.0], y=[0.1, 0.2, 0.3]))
-    @test BRM._brm_stan_unconditioned_generative(bound) === nothing
-    @test BRM._brm_stan_unbound_observations(brmi) == [:y]
-    @test isempty(BRM._brm_stan_unbound_observations(bound))
+# An RK program that binds no observation plans its prior from BRM's own
+# program (snag `stanblocks-and-b-0e9cf921`, step 3), so it builds, draws and
+# replays in a session without StanBlocks, and so does the omitted-response
+# classification of a bound program. test/rk_prior_draws.jl checks the same
+# classification against the Stan backend's declaration plan.
+@testset "a prior-only RK program builds, draws and replays without StanBlocks" begin
+    lines = _fresh("""
+        using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL,
+            ReactiveKernelsDistributionKernels
+        const BRM = BayesianRegressionModels
+        model = @brm begin
+            scale ~ Exponential(1.0)
+            slope ~ Normal(0.0, scale)
+            mu = slope * dose
+            y ~ Normal(mu, 1.0)
+        end
+        prior = RKBRMI(model((; dose=[1.0, 2.0])))
+        println("PLAN ", prior.plan isa BRM._RKUnconditionedPlan, " ",
+            join(BRM._rk_prior_response_names(prior.plan), ","))
+        draws = rk_prior_draws(prior, 64; seed=5)
+        values = rk_draw_values(prior, draws, (:scale, :slope))
+        println("DRAWS ", length(values.scale), " ", all(>(0), values.scale))
+        replay = reprocess(prior, (; dose=[3.0]))
+        mu = rk_draw_values(replay, draws, (:mu,)).mu
+        println("REPLAY ", all(i -> mu[i] == [3.0 * values.slope[i]], eachindex(mu)))
+        restricted_model = @brm begin
+            center ~ Normal(0, 1)
+            bounded ~ restricted(Normal(0.2, 0.7), center, center + 2)
+            y ~ Normal(bounded, 0.8)
+        end
+        message = try
+            rk_prior_draws(RKBRMI(restricted_model((;))), 2; seed=1); "no error"
+        catch err
+            sprint(showerror, err)
+        end
+        println("MOVING ", occursin("keeps sampled parameters: bounded", message))
+        two = @brm begin
+            mu ~ 1 + x
+            y1 ~ Normal(mu, 1.0)
+            y2 ~ Normal(mu, 1.0)
+        end
+        omitted = BRM._rk_omitted_response_columns(two((; x=[0.0, 1.0], y1=[0.2, 0.4])))
+        println("OMITTED ", join(sort!(collect(keys(omitted))), ","))
+        println("LOADED ", join(sort!(collect(intersect(Set(k.name for k in keys(Base.loaded_modules)),
+            ["StanBlocks", "BridgeStan", "StanLogDensityProblems"]))), ","))
+        """)
+    @test lines["PLAN"] == "true y"
+    @test lines["DRAWS"] == "64 true"
+    @test lines["REPLAY"] == "true"
+    @test lines["MOVING"] == "true"
+    @test lines["OMITTED"] == "y2"
+    @test lines["LOADED"] == ""
 end
 
 # The functions emitted RK source calls by name must run without StanBlocks, so

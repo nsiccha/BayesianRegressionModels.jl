@@ -1,5 +1,6 @@
 # Cell observations identify their missing data explicitly. For ambiguous
-# top-level leaves, use the same generative declaration roles as prior replay.
+# top-level leaves, use the same omitted-response classification as prior
+# replay (`_rk_omitted_responses`).
 Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi::BRMI))
     missing = Dict{Symbol,Any}()
     outputs = keys(_brm_kernel_output_reads(brmi))
@@ -21,7 +22,7 @@ Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi
     read = Set(dep for op in program.operations for dep in op.dependencies)
     if any(op -> op.role === :parameter && !(op.name in read) &&
             (!isempty(op.dependencies) || _sb_plan_observation_only(brmi, op.name)), program.operations)
-        for key in _brm_stan_unbound_observations(brmi; _rk_cell_module(brmi)...)
+        for key in _rk_omitted_responses(brmi)
             get!(missing, key, _BRMAbsentResponse{Float64}(key))
         end
     end
