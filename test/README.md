@@ -583,6 +583,10 @@ and `eachrow`/`eachcol(G[1:m, 1:n]) .~ Dirichlet(...)`: printing, equal
 compiled-Stan and native densities and gradients for an elementwise matrix,
 simplex slices against their Dirichlet densities on both backends, data
 extents, a data-sized `Dirichlet(K, a)`, refusals, and plan roles.
+Slices with a sampled concentration, like `hierarchical_simplex.jl`'s simplex,
+are sampled in StanBlocks' stick frame, whose `jacobian = false` density keeps
+the frame's Jacobian: both files check Stan's density against the law pushed
+through Stan's own map (`stan_pushforward.jl`).
 `hypot.jl` checks stable elementwise formula norms on RK and Stan: scalar and
 vector operands, full densities and native gradients, replay, predictor terms,
 offsets, and overflow/underflow controls. It uses the StanBlocks 0.2.12 pin

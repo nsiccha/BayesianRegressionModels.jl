@@ -12,6 +12,7 @@
 # model as the matrix. Extents may be literals or computed from data.
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "stan_pushforward.jl"))
 
 points(n) = (zeros(n), fill(0.25, n), collect(range(-0.6, 0.6; length=n)))
 
@@ -159,7 +160,13 @@ end
         @test all(p -> sum(p) ≈ 1 && all(>=(0), p), eachrow(rk_matrix(rk, u, :G)))
         @test isfinite(LogDensityProblems.logdensity(problem, u))
     end
-    # A concentration the model samples keeps the data dimension.
+    # A concentration the model samples keeps the data dimension. StanBlocks
+    # (0.2.58+, `stanblocks-use` §4) samples a simplex whose concentration is
+    # sampled in its log-space stick frame: `G_rows_free` holds each row's two
+    # free coordinates and the model block adds their density, the frame's
+    # Jacobian included. So `jacobian = false` drops only `c`'s log transform,
+    # and the density without it is not the bare Dirichlet (snag
+    # `matrix-parameter-27e7d911`).
     sampled_alpha = @brm begin
         @plate for s in eachindex(y)
             y[s] ~ Normal(G[1, 2] + 2 * G[2, 3], 0.5)
@@ -169,13 +176,21 @@ end
     end
     stan = consumer_stan(sampled_alpha(DATA), "matrix_rows_sampled_alpha")
     @test BridgeStan.param_unc_num(stan.model) == 1 + 2 * 2
-    u = collect(range(-0.4, 0.4; length=5))
-    values = stan_values(stan, u)
-    G = stan_matrix(values, "G", 2, 3)
-    @test BridgeStan.log_density(stan.model, u; propto=false, jacobian=false) ≈
+    function law(values)
+        G = stan_matrix(values, "G", 2, 3)
         logpdf(LogNormal(0.0, 1.0), values["c"]) +
-        sum(logpdf(Dirichlet(3, values["c"]), collect(p)) for p in eachrow(G)) +
-        sum(logpdf(Normal(G[1, 2] + 2 * G[2, 3], 0.5), v) for y in DATA.y for v in y) atol=1e-10
+            sum(logpdf(Dirichlet(3, values["c"]), collect(p)) for p in eachrow(G)) +
+            sum(logpdf(Normal(G[1, 2] + 2 * G[2, 3], 0.5), v) for y in DATA.y for v in y)
+    end
+    independent(values) = [values["c"]; vec(stan_matrix(values, "G", 2, 2))]
+    for u in (points(5)..., collect(range(-0.4, 0.4; length=5)))
+        values = stan_values(stan, u)
+        @test all(p -> sum(p) ≈ 1 && all(>(0), p), eachrow(stan_matrix(values, "G", 2, 3)))
+        lp = BridgeStan.log_density(stan.model, u; propto=false, jacobian=true)
+        @test lp ≈ law(values) + log_jacobian(v -> independent(stan_values(stan, v)), u) atol=1e-7
+        @test BridgeStan.log_density(stan.model, u; propto=false, jacobian=false) ≈
+            lp - log(values["c"]) atol=1e-10
+    end
 end
 
 @stestset "malformed matrix declarations are refused" begin
