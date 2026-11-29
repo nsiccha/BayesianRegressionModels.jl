@@ -84,19 +84,6 @@ function _rk_dirichlet_law(@nospecialize(expression::ExprColumn{typeof(~)}))
     rhs isa ExprColumn && getf(rhs) === Dirichlet
 end
 
-# A formula term that brings its own likelihood binds an observation even
-# when no statement does: `me(x, sd)` observes the measured covariate `x`.
-_rk_has_term_observation(@nospecialize(x)) = false
-function _rk_has_term_observation(@nospecialize(x::ExprColumn))
-    getf(x) === me && return true
-    found = false
-    _brm_foreach_child((@nospecialize(a)) -> (found = found || _rk_has_term_observation(a)), x)
-    found
-end
-_rk_has_term_observation(@nospecialize(x::NamedColumn)) = _rk_has_term_observation(parent(x))
-Base.@nospecializeinfer _rk_has_term_observation(@nospecialize(brmi::BRMI)) =
-    any(_rk_has_term_observation, _brm_operation_values(brmi))
-
 # The declarations of `brmi` whose restricted law's mass moves with a sampled
 # value: the law's arguments or bounds read a sampled declaration, or a value
 # computed from one, and the law is not a zero-centred Normal on `[0, Inf)`,
@@ -222,10 +209,6 @@ _rk_lhs_root(x::Expr) = x.head in (:ref, :.) && !isempty(x.args) ? _rk_lhs_root(
 _rk_lhs_root(_) = nothing
 Base.@nospecializeinfer function _rk_unconditioned_plan(@nospecialize(brmi::BRMI))
     _rk_has_bound_observation(brmi) && return nothing
-    # A formula term's own likelihood (a measured covariate) is a synthetic
-    # observation. Endpoint absence alone must never discard its density or
-    # its inference coordinates.
-    _rk_has_term_observation(brmi) && return nothing
     _RKUnconditionedPlan(_rk_omitted_responses(brmi), _rk_training_columns(brmi), nothing)
 end
 function Base.getproperty(plan::_RKHeldOutPlan, field::Symbol)

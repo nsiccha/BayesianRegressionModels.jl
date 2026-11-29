@@ -185,7 +185,7 @@ end
 
 # An RK program that binds no observation plans its prior from BRM's own
 # program, without the Stan backend (snag `stanblocks-and-b-0e9cf921`, step
-# 3): its gate (`_rk_has_bound_observation`, `_rk_has_term_observation`), its
+# 3): its gate (`_rk_has_bound_observation`), its
 # omitted top-level responses (`_rk_omitted_responses`) and the restrictions
 # that keep it from forward simulation (`_rk_moving_restrictions`). Each must
 # agree with the Stan backend's declaration plan on the same model: its
@@ -269,8 +269,7 @@ end
         @testset "$label" begin
             sb = SBBRMI(brmi; BRM._rk_cell_module(brmi)...)
             triage = BRM._sb_observation_triage(sb)
-            unconditioned = !(BRM._rk_has_bound_observation(brmi) ||
-                              BRM._rk_has_term_observation(brmi))
+            unconditioned = !BRM._rk_has_bound_observation(brmi)
             @test unconditioned == (triage.bound == 0)
             responses = BRM._rk_omitted_responses(brmi)
             @test Set(responses) == Set(t for t in triage.unbound if !occursin('.', string(t)))
