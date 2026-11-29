@@ -635,7 +635,13 @@ const PINS = [
     # field geometry (test/nlme_svi_field_rows.jl).
     # b77d0b96 preserves the derivatives of exp(-exp(x)) in the saturated
     # tail, including the third derivative needed for the Laplace score.
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "b77d0b96ca011e43c011c35764964863404f10dd"),  # dogfood
+    # 1da36241 / libEnzyme 1d733454, the dogfood tip of 2026-11-29, contains
+    # b77d0b96 and the repair `taped_gather_index` (b35af335): a saved gather
+    # index packed beside an active scalar in a static forward-over-reverse
+    # Hessian product. An `AR1Normal` plate cell's Laplace HVPs raised
+    # EnzymeRuntimeActivityError there and fell back to reverse over forward
+    # (BRM snag ar1normal-plate-a2960527, point 3).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "1da362410f3855f8179f0e0c013e8dcef6226256"),  # dogfood
 ]
 
 # Derive every host mirror from the pins so newly added dependencies also
