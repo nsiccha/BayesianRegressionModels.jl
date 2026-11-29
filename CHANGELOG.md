@@ -16,7 +16,7 @@ instead of failing at run time.
 
 - An RK program that binds no observation (a prior-only program) plans its
   prior from BRM's own program, so it builds, draws (`rk_prior_draws`) and
-  replays (`reprocess`) without StanBlocks loaded. On 0.2.444 and 0.2.445 it
+  replays (`reprocess`) without StanBlocks loaded. On 0.2.444–0.2.445 it
   raised an error naming `using StanBlocks`. The same holds for the omitted
   responses that `rk_generated_draws` completes on a bound program. With
   StanBlocks loaded, the classification is unchanged: the omitted responses
