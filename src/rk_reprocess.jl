@@ -813,9 +813,15 @@ _rk_raw_data_columns!(columns, x::ExprColumn) =
 # differently from another checkout, depot, host or BRM release. The text puts
 # every macro call at `LineNumberNode(0)`, as the emitter's generated calls
 # already are; a program without such a call keeps its text.
+# A program that states blocks as their law also holds BRM's standard overlay
+# (`_rk_law_overlay`): it fixes the parametrization a fit's coordinates, a
+# checkpoint and a carried posterior are in, so it is part of the identity.
 function _rk_program_statements(emitted::_RKEmittedProgram)
+    overlay = _rk_law_overlay(emitted)
     vcat(["definition: " * _rk_program_text(d) for d in emitted.defs],
         [_rk_statement_text(s) for s in emitted.main.args if !(s isa LineNumberNode)],
+        overlay === nothing ? String[] : ["overlay: " * _rk_program_text(s)
+            for s in overlay.args if !(s isa LineNumberNode)],
         ["binding: " * string(first(b)) for b in emitted.bindings])
 end
 _rk_program_text(x) = sprint(Base.show_unquoted,

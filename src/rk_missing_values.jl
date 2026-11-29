@@ -436,7 +436,14 @@ end
 # group totals), and, for a part standardized by its law's location and scale,
 # the locals of the location, the scale and the value
 # (`_rk_emit_standardized!`), else `nothing`.
-function _rk_emit_missing_value!(definitions, statements, bindings, taken, completion)
+#
+# With a law registry (`laws`), a non-centred location-scale completion is
+# stated as its law, the centred `y_mis[axes(rows, 1)] .~ Normal.(…)` (or
+# `LogNormal.(…)`) that `completions = :centered` emits, and its standardized
+# spelling (`_rk_emit_standardized!`) is recorded as the definition's standard
+# overlay, which the backend merges in (`_rk_law_overlay`).
+function _rk_emit_missing_value!(definitions, statements, bindings, taken, completion;
+        laws=nothing)
     geometry = _rk_ast_statistical_call!(definitions, taken,
         :brm_covariate_geometry, completion.observed, completion.observed_rows,
         completion.missing_rows; kernel=true)
@@ -457,7 +464,9 @@ function _rk_emit_missing_value!(definitions, statements, bindings, taken, compl
     observed = _rk_block_argument!(block, :observed, completion.observed_component)
     rows = _rk_block_argument!(block, :rows, completion.missing_rows)
     order = _rk_block_argument!(block, :order, completion.order)
-    entry, missing = _rk_emit_mi_free!(definitions, taken, block, part, rows; draws=:z_mis, value=:y_mis)
+    overlay = laws !== nothing && part.noncentered && !part.bounded ? Any[] : nothing
+    entry, missing = _rk_emit_mi_free!(definitions, taken, block, part, rows; draws=:z_mis,
+        value=:y_mis, overlay)
     # Completion is a whole covariate value on its original row axis. Keep
     # its gather in an explicit graph when downstream likelihoods have
     # different observation axes, rather than inferring a scalar recipe; an
@@ -471,9 +480,10 @@ function _rk_emit_missing_value!(definitions, statements, bindings, taken, compl
         Draws the missing entries `$missing` (one per missing row `$rows`) from the
         covariate's law and returns the covariate on its original rows: the observed
         value `$observed` at an observed row, the drawn entry at a missing row (`$order`)."""
-    push!(statements, Expr(:call, :~, completion.source,
-        _rk_ast_block_call!(definitions, taken, "brm_missing_covariate", block,
-            completed; doc)))
+    call = _rk_ast_block_call!(definitions, taken, "brm_missing_covariate", block,
+        completed; doc)
+    overlay === nothing || _rk_record_law!(laws, first(call.args), overlay)
+    push!(statements, Expr(:call, :~, completion.source, call))
     (entry,)
 end
 
@@ -607,7 +617,10 @@ function _rk_entry_weights_template(n, weight)
     end)
 end
 
-function _rk_emit_mi_free!(definitions, taken, block, part, free_rows; draws=:z_free, value=:y_free)
+# `overlay`, a vector, states a standardized part as its law and collects its
+# standardized statements there instead (`_rk_emit_missing_value!`).
+function _rk_emit_mi_free!(definitions, taken, block, part, free_rows; draws=:z_free, value=:y_free,
+        overlay=nothing)
     if part.noncentered
         if part.bounded
             sampled = _rk_block_local!(block, draws)
@@ -639,6 +652,14 @@ function _rk_emit_mi_free!(definitions, taken, block, part, free_rows; draws=:z_
             return (; sampled, standardized=nothing, carrier=free), free
         end
         entry = _rk_emit_standardized!(block, part, free_rows, draws, value)
+        if overlay !== nothing
+            # The four standardized statements become the overlay; the block
+            # declares the value under the law they re-spell.
+            append!(overlay, splice!(block.statements, length(block.statements)-3:length(block.statements)))
+            law = _rk_ast_dotted(nameof(part.callable), part.location, part.scale)
+            push!(block.statements, Expr(:call, :.~,
+                Expr(:ref, entry.standardized.value, Expr(:call, :axes, free_rows, 1)), law))
+        end
         return entry, entry.standardized.value
     end
     free = _rk_block_local!(block, value)

@@ -200,7 +200,8 @@ _rk_bucket_eta(bucket) = something(bucket.eta_input, bucket.lkj_eta)
 
 function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindings;
         level_indices, level_sources=Dict{Symbol,Symbol}(), predictors=(),
-        population_priors=Dict(), coordinates=nothing, columns=(;), collection_cell=false)
+        population_priors=Dict(), coordinates=nothing, columns=(;), collection_cell=false,
+        laws=nothing)
     grouping = bucket.grouping
     K = length(bucket.margins)
     group = first(grouping.columns)
@@ -282,7 +283,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
             known ? Any[_rk_known_scale_read(p, law)
                 for (p, law) in zip(bucket.sd_priors, priors)] : priors;
             nu=_rk_ast_student_t_nu(bucket.dist, bindings, taken), L_value, dimension,
-            fitted_levels, per_margin)
+            fitted_levels, per_margin, laws=collection_cell ? nothing : laws)
         # Plain groups retain semantic transport metadata at their actual
         # component-owned declarations; other grouping forms remain unpaired.
         # A Student-t block also records its per-level mixing weights; Gaussian
@@ -1447,7 +1448,8 @@ function _rk_kernel_output_names(plan::_RKValuePlan)
 end
 
 function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=nothing,
-        documentation=(), collection_cell=false, literal_hsgp_levels=(;), value_roots=())
+        documentation=(), collection_cell=false, literal_hsgp_levels=(;), value_roots=(),
+        laws=_rk_default_laws())
     documentation_owners = _brm_documentation_owners(documentation)
     reserved = Set{Symbol}(keys(plan.columns))
     union!(reserved, (first(binding) for binding in _rk_extent_bindings(plan)))
@@ -1458,14 +1460,20 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     kernel_outputs = _rk_kernel_output_names(plan)
     union!(reserved, Iterators.flatten(values(kernel_outputs)))
     lone_intercepts = Dict{Symbol,Any}()
+    # `laws = nothing` (a component's submodel body) or a collection cell
+    # keeps every block's non-centred body; otherwise the regression's law
+    # blocks and this plan's completions record their overlays.
+    collection_cell && (laws = nothing)
     regression = _rk_emit_ast(plan.regression, false; values=true, reserved,
-        coordinates, lone_intercepts, collection_cell, literal_hsgp_levels)
+        coordinates, lone_intercepts, collection_cell, literal_hsgp_levels, laws)
     stmts = copy(regression.main.args)
     defs = copy(regression.defs)
     bindings = copy(regression.bindings)
     observations = Dict(completion.source => completion.observed for completion in plan.completions)
     stmts = map(statement -> _rk_observed_anchor_source(statement, observations), stmts)
     defs = map(definition -> _rk_observed_anchor_source(definition, observations), defs)
+    program_laws = Dict{Symbol,Any}(name => _RKLawOverlay(Any[_rk_observed_anchor_source(statement, observations)
+        for statement in overlay.statements]) for (name, overlay) in regression.laws)
     taken = Set{Symbol}(keys(plan.columns))
     union!(taken, (first(binding) for binding in _rk_extent_bindings(plan)))
     union!(taken, first.(bindings), (a.name for a in plan.assignments), kernel_cells,
@@ -1496,7 +1504,8 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     cell_sources === nothing || merge!(cell_sources, cells)
     _rk_offset_scalar_cells!(defs, stmts, taken, plan, cells)
     for completion in plan.completions
-        parts = _rk_emit_missing_value!(defs, stmts, bindings, taken, completion)
+        parts = _rk_emit_missing_value!(defs, stmts, bindings, taken, completion;
+            laws=laws === nothing ? nothing : program_laws)
         # `declaration` holds the completion's sampled coordinates: the missing
         # values, or their standardized draws when non-centered; with group
         # totals, the free entries and the grouped entries' shares. A part that
@@ -1576,7 +1585,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
             !isempty(a.observed)))
     emitted = _rk_scalar_lone_intercepts(
         _rk_fitted_source(_rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
-                reusable_code=regression.reusable_code),
+                reusable_code=regression.reusable_code, laws=program_laws),
             _rk_observed_names(plan); retained=authored, coordinates,
             required=union!(densities, value_roots)),
         lone_intercepts)

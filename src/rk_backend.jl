@@ -517,17 +517,27 @@ _RKStructuralPlan(responses, predictors, population_priors, parameters, assignme
 # `begin ... end` block lowered via `lower_rkppl(main, data_names;
 # mod)`. Kernel plans carry no defs (a single plate, no top-level
 # repeated structure — `plate() do` bodies are not expansion sites).
+#
+# `laws` maps each definition BRM states as its law (a group-level block
+# `b[…] .~ Normal.(0, tau[1])`, a completion `y_mis[…] .~ Normal.(…)`) to the
+# standard reparametrization BRM samples it in (`_RKLawOverlay`). The program
+# as written is `defs` and `main`; the backend's target is that program with
+# the overlay of every law call applied by RKPPL's `merge`
+# (`_rk_law_overlay`), so the parametrization is a post hoc edit of the model.
 struct _RKEmittedProgram
     defs::Vector{Expr}
     main::Expr
     bindings::Vector{Pair{Symbol,Any}}
     # Definitions and bindings whose provenance the emitter verified.
     reusable_code::Dict{Symbol,Any}
+    laws::Dict{Symbol,Any}
 end
 _RKEmittedProgram(defs, main, bindings=Pair{Symbol,Any}[]) =
     _RKEmittedProgram(defs, main, bindings, Dict{Symbol,Any}())
+_RKEmittedProgram(defs, main, bindings, reusable_code) =
+    _RKEmittedProgram(defs, main, bindings, reusable_code, Dict{Symbol,Any}())
 _rk_with_main(p::_RKEmittedProgram, main) =
-    _RKEmittedProgram(p.defs, main, p.bindings, p.reusable_code)
+    _RKEmittedProgram(p.defs, main, p.bindings, p.reusable_code, p.laws)
 
 # A value computed once, on first use, under its own lock.
 mutable struct _RKOnce
@@ -5071,10 +5081,14 @@ end
 # fitted state or checkpoint exported by such a BRM stores that program. A
 # replay recognises it by planning and emitting under this switch
 # (`_rk_checked_fitted_state`) and then reads its fitted values in the current
-# program's form. Nothing else emits that spelling.
+# program's form. Nothing else emits that spelling. Every program of it was
+# also written in the non-centred bodies, before BRM stated group-level blocks
+# and completions as their law (0.2.451), so the switch implies those.
 const _RK_LEGACY_SMOOTH_PROGRAM = gensym(:legacy_smooth_program)
 _rk_legacy_smooth() = get(task_local_storage(), _RK_LEGACY_SMOOTH_PROGRAM, false)::Bool
-_rk_with_legacy_smooth(f) = task_local_storage(f, _RK_LEGACY_SMOOTH_PROGRAM, true)
+_rk_with_legacy_smooth(f) = task_local_storage(_RK_LEGACY_SMOOTH_PROGRAM, true) do
+    _rk_with_noncentred_bodies(f)
+end
 
 # A member of a component repeated over records names every smooth term as
 # SBBRMI names its carrier: for its axes, and for its predictor as well where

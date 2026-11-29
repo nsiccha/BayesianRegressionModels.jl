@@ -603,11 +603,23 @@ end
 # Rows are level positions, one per level of `g`: callers gather them with
 # positions computed from the data (`b[g_level, k]`), which a `levels(g)` axis
 # would instead read as labels.
+#
+# With a law registry (`laws`, `_rk_record_law!`), a Gaussian block with
+# sampled scales is stated as its law, `b[rows, 1:1] .~ Normal.(0, tau[1])`
+# or `eachrow(b[rows, 1:K]) .~ MvNormalCholesky(zeros(K), tau .* L)`, and its
+# standard non-centred overlay (`z[rows, …] .~ Normal.(0, 1)`, then
+# `b = z .* tau[1]` or `b = z * transpose(tau .* L)`) is recorded for the
+# backend to merge in: the same coordinates `<name>.z` and density as the
+# non-centred body. Student-t, known-correlation and supplied-scale blocks,
+# and every block of an emission without a registry, keep that body.
 function _rk_ast_group_component!(definitions, statements, taken, name, group, K, eta,
         priors; scale_value=nothing, nu=nothing, L_value=nothing, dimension=K,
-        fitted_levels=false, per_margin=false)
+        fitted_levels=false, per_margin=false, laws=nothing)
+    law = laws !== nothing && scale_value === nothing && nu === nothing &&
+        L_value === nothing && !fitted_levels
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
-        (:g, :K, :eta, :tau, :L, :z, :w, :nu, (Symbol(:tau_, j) for j in 1:K)...))
+        (:g, :K, :eta, :tau, :L, :z, :w, :nu, (law ? (:b,) : ())...,
+            (Symbol(:tau_, j) for j in 1:K)...))
     index = K > 1 ? Expr(:call, :(:), 1, :K) : Expr(:call, :(:), 1, 1)
     # A collection cell receives its precomputed level table. Its coefficient
     # rows use the length of that table directly, including on frozen replay.
@@ -617,11 +629,22 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     # `L_value`: a known correlation's constant Cholesky factor (`cor(:, ID) = R`).
     K > 1 && L_value === nothing &&
         push!(body.args, Expr(:call, :~, :L, Expr(:call, :LKJCholesky, :K, :eta)))
-    push!(body.args, Expr(:call, :.~, Expr(:ref, :z, rows, index),
-        _rk_ast_dotted(:Normal, 0, 1)))
+    standardized = Expr(:call, :.~, Expr(:ref, :z, rows, index), _rk_ast_dotted(:Normal, 0, 1))
     value = K > 1 ?
         Expr(:call, :*, :z, Expr(:call, :transpose, Expr(:call, :.*, :tau, :L))) :
         Expr(:call, :.*, :z, Expr(:ref, :tau, 1))
+    if law
+        push!(body.args, K > 1 ?
+            Expr(:call, :.~, Expr(:call, :eachrow, Expr(:ref, :b, rows, index)),
+                Expr(:call, :MvNormalCholesky, Expr(:call, :zeros, :K),
+                    Expr(:call, :.*, :tau, :L))) :
+            Expr(:call, :.~, Expr(:ref, :b, rows, index),
+                _rk_ast_dotted(:Normal, 0, Expr(:ref, :tau, 1))))
+        overlay = Any[standardized, Expr(:(=), :b, value)]
+        value = :b
+    else
+        push!(body.args, standardized)
+    end
     if nu !== nothing
         half = Expr(:call, :/, :nu, 2)
         push!(body.args, Expr(:call, :.~, Expr(:ref, :w, rows),
@@ -649,13 +672,23 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     levels = K > 1 ? "`z * transpose(tau .* L)`" : "`z .* tau[1]`"
     mixing = nu === nothing ? "" : string(" Each level also draws a Student-t mixing ",
         "weight `w ~ InverseGamma(nu / 2, nu / 2)` and its row is scaled by `sqrt(w)`.")
-    doc = @_rk_definition_doc """
+    doc = law ? @_rk_definition_doc("""
+        Group-level (varying) effects of grouping `g`$(K > 1 ? ", `K` correlated margins per level" : "").
+
+        The level-by-margin matrix `b`, one row per level of `g` in order, from
+        $scales$correlation: $(K > 1 ? "each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`" :
+            "each entry `b[j, 1] ~ Normal(0, tau[1])`"). RKBRMI samples it non-centred,
+        `b = $(K > 1 ? "z * transpose(tau .* L)" : "z .* tau[1]")` from standardized effects
+        `z[1:length(levels(g)), 1:$(K > 1 ? "K" : "1")] ~ Normal(0, 1)`, a reparametrization it merges in after
+        the model is written.$(_rk_prior_inputs_doc(prior_inputs))""") :
+        @_rk_definition_doc """
         Group-level (varying) effects of grouping `g`$(K > 1 ? ", `K` correlated margins per level" : "").
 
         Non-centered, from $scales$correlation and standardized effects
         `z[$(fitted_levels ? "1:length(g)" : "1:length(levels(g))"), 1:$(K > 1 ? "K" : "1")] ~ Normal(0, 1)`. Returns the
         level-by-margin matrix $levels, one row per level of `g` in order.$mixing$(_rk_prior_inputs_doc(prior_inputs))"""
     callee = _rk_ast_shared_definition!(definitions, taken, base, arguments, body; doc)
+    law && _rk_record_law!(laws, callee, overlay)
     values = Any[group]
     K > 1 && push!(values, dimension, eta)
     scale_value === nothing || push!(values, scale_value)

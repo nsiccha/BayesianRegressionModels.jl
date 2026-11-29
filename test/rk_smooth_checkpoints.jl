@@ -49,7 +49,7 @@ end
     data = smooth_data(Xoshiro(1), 8)
     current = RKBRMI(smooth_model(data))
     legacy = older(() -> RKBRMI(smooth_model(data)))
-    twin = BRM._rk_older_spelling(current)
+    twin = BRM._rk_older_spelling(current, BRM._rk_with_legacy_smooth)
     statements(rk) = BRM._rk_program_statements(BRM._rk_retained_program(rk))
     @test statements(twin) == statements(legacy) != statements(current)
     names = BRM._rk_older_coordinate_names(twin, current)
@@ -59,8 +59,9 @@ end
     @test names[Symbol("hsgp_w_2.rho_iso")] === Symbol("hsgp_w.rho_iso")
     @test all(name -> get(names, name, name) in BRM._rk_bound_coordinate_names(current),
         BRM._rk_bound_coordinate_names(legacy))
-    # A model without a smooth term has no older spelling.
-    @test BRM._rk_older_spelling(RKBRMI(svi_gauss_model(data))) === nothing
+    # A model without a smooth term has no smooth-term spelling.
+    @test BRM._rk_with_legacy_smooth in BRM._rk_older_spellings(current)
+    @test !(BRM._rk_with_legacy_smooth in BRM._rk_older_spellings(RKBRMI(svi_gauss_model(data))))
 end
 
 @stestset "an SVI optimizer checkpoint of the older spelling resumes" begin

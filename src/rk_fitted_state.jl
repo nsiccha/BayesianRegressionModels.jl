@@ -288,7 +288,9 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     if replan !== nothing && _rk_has_smooth_terms(plan)
         older = _rk_with_legacy_smooth() do
             older_plan === nothing && (older_plan = replan())
-            older = _rk_emit_ast(older_plan; documentation)
+            # Every program of that spelling was written non-centred, before
+            # BRM stated blocks as their law (0.2.451).
+            older = _rk_emit_ast(older_plan; documentation, laws=nothing)
             recognised, nearer = _rk_recognised_fitted_state(state, older_plan, older,
                 documentation; prefix)
             closest = _rk_closer_program(closest, nearer)
@@ -316,6 +318,13 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     stored, current = compared(emitted)
     stored == current && return state, (stored, current)
     closest = (stored, current)
+    # Before 0.2.451 BRM wrote group-level blocks and non-centred completions
+    # in their sampling spelling instead of as their law; that program and
+    # this one's target are the same model, coordinates and density. Every
+    # earlier spelling below is also non-centred (`laws = nothing`).
+    legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing))
+    ==(legacy...) && return state, legacy
+    closest = _rk_closer_program(closest, legacy)
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
     for predictor in _rk_replay_predictors(plan), term in predictor.terms
@@ -335,14 +344,14 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     if any(s -> startswith(s, "binding: _rk_kernel_stan_add") ||
             startswith(s, "binding: _rk_kernel_stan_sub"), stored)
         legacy = compared(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, true) do
-            _rk_emit_ast(plan; documentation, options...)
+            _rk_emit_ast(plan; documentation, laws=nothing, options...)
         end)
         ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
             prefix), legacy
         closest = _rk_closer_program(closest, legacy)
     end
     if !isempty(literals)
-        legacy = compared(_rk_emit_ast(plan; documentation, options...))
+        legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing, options...))
         ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
             prefix), legacy
         closest = _rk_closer_program(closest, legacy)

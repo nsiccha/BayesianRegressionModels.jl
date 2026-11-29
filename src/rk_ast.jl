@@ -2263,7 +2263,10 @@ end
 function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         values::Bool=false, reserved=(), coordinates=nothing,
         lone_intercepts=Dict{Symbol,Any}(), documentation=(), collection_cell=false,
-        literal_hsgp_levels=(;))
+        literal_hsgp_levels=(;), laws=_rk_default_laws())
+    # A collection cell's statements sit in a plate, which no scoped overlay
+    # reaches: its blocks keep their non-centred bodies.
+    collection_cell && (laws = nothing)
     taken = union(Set(keys(plan.columns)), Set(keys(_rk_input_bindings(plan))),
         Set(keys(_rk_generated_inputs(plan))),
         Set(p.name for p in plan.parameters),
@@ -2411,7 +2414,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         bucket.decomposition === nothing || continue
         append!(stmts, _rk_ast_value_bucket(defs, bucket, ranef_draws[bi],
             ranef_effects, taken, bindings; level_indices, level_sources, coordinates, collection_cell,
-            columns=plan.columns))
+            columns=plan.columns, laws))
     end
     vector_priors = Dict(v.name => v for v in plan.vector_parameters)
     owned_vectors = Set{Symbol}()
@@ -2927,7 +2930,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     # `=` assignment no response reads (`_rk_plan_unread_assignments`).
     authored = union(Set(p.name for p in plan.predictors if p.link !== :identity),
         (a.name for a in plan.assignments))
-    emitted = _rk_fitted_source(_rk_source_program(defs, Expr(:block, stmts...), bindings, taken),
+    emitted = _rk_fitted_source(_rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
+            laws=something(laws, Dict{Symbol,Any}())),
         _rk_structural_responses(plan); retained=authored, coordinates)
     # A value plan resolves lone intercepts once its own readers are emitted.
     emitted = values ? emitted : _rk_scalar_lone_intercepts(emitted, lone_intercepts)

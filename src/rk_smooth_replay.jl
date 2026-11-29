@@ -249,34 +249,61 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
         state.columns, state.responses, state.held_out)
 end
 
-# Checkpoints, carried posteriors and filter states of the spelling through
-# 0.2.440. Their identities hash the emitted program, its bound inputs and its
-# packed coordinate names (`_brm_rk_binding_identity`, `_rk_identity_statements`),
-# all of which that spelling wrote differently. An identity of the older spelling
-# is reproduced by building the same backend in that spelling and computing the
-# identity on it, inside `_rk_with_legacy_smooth` (the identities plan again).
-# Both spellings pack the same coordinates in the same order and sizes, so a
-# checkpoint whose identity is the older spelling's continues on the current
-# backend once the coordinate names it holds follow.
+# Checkpoints, carried posteriors and filter states of an older spelling. Their
+# identities hash the emitted program, its bound inputs and its packed
+# coordinate names (`_brm_rk_binding_identity`, `_rk_identity_statements`), so a
+# checkpoint written by a BRM that spelled the program differently no longer
+# matches. Two spellings are recognised (`_rk_older_spellings`): the non-centred
+# bodies through 0.2.450, before group-level blocks and completions were stated
+# as their law (src/rk_law_overlay.jl), and the smooth-term spelling through
+# 0.2.440, which was non-centred as well. An identity of an older spelling is
+# reproduced by building the same backend in that spelling and computing the
+# identity on it, inside the spelling (the identities plan again). Every
+# spelling packs the same coordinates in the same order and sizes, so a
+# checkpoint whose identity is an older spelling's continues on the current
+# backend once the coordinate names it holds follow (only smooth terms were
+# renamed).
 
-# `rk` as the spelling through 0.2.440 builds it: its source planned with the same
-# held-out rows, completion parametrization and CAR units, or, for a data-free
-# replay, its design replayed from `state`, the older spelling's fitted state the
-# replay converted (`RKBRMI(brmi, state)`). `nothing` when that spelling writes
-# `rk`'s program as this one does (no smooth term), or `rk` is neither (a frozen
-# design, or a replay without its older state).
-function _rk_older_spelling(rk::RKBRMI; state=nothing)
-    _rk_has_smooth_terms(rk.plan) || return nothing
+# The older spellings of `rk`'s program, newest first, each as the function that
+# emits it around its argument. A spelling that writes `rk`'s program as this
+# BRM does is left out: the non-centred bodies when `rk` states no block as its
+# law, the smooth-term spelling when it has no smooth term.
+function _rk_older_spellings(rk::RKBRMI)
+    spellings = Function[]
+    isempty(_rk_retained_program(rk).laws) || push!(spellings, _rk_with_noncentred_bodies)
+    _rk_has_smooth_terms(rk.plan) && push!(spellings, _rk_with_legacy_smooth)
+    spellings
+end
+
+# Whether a stored program is of `spelling`: the non-centred bodies store no
+# overlay, and only the smooth-term spelling defines its basis graph.
+_rk_program_of_spelling(::typeof(_rk_with_legacy_smooth), program) =
+    _rk_older_smooth_program(program)
+_rk_program_of_spelling(::typeof(_rk_with_noncentred_bodies), program) =
+    !any(startswith("overlay: "), program) && !_rk_older_smooth_program(program)
+
+# Whether `program`, a carry's stored preprocessing program, is of an older
+# spelling of `rk`'s.
+_rk_older_program(rk, program) =
+    any(spelling -> _rk_program_of_spelling(spelling, program), _rk_older_spellings(rk))
+
+# `rk` as `spelling` builds it: its source planned with the same held-out rows,
+# completion parametrization and CAR units, or, for a data-free replay, its
+# design replayed from `state`, the older spelling's fitted state the replay
+# converted (`RKBRMI(brmi, state)`). `nothing` when `rk` is neither (a frozen
+# design, or a replay without a state of that spelling).
+function _rk_older_spelling(rk::RKBRMI, spelling; state=nothing)
     rk.generated_design === nothing && rk.model_plan === rk.plan || return nothing
     source = brm_source(rk)
     if rk.fitted !== nothing
-        state !== nothing && _rk_older_smooth_program(state.program) || return nothing
-        return _rk_with_legacy_smooth() do
+        state !== nothing && _rk_program_of_spelling(spelling, state.program) ||
+            return nothing
+        return spelling() do
             RKBRMI(source, state; resample_groups=rk.fitted.resample,
                 held_out=_rk_held_out_names(rk.plan))
         end
     end
-    _rk_with_legacy_smooth() do
+    spelling() do
         RKBRMI(source; held_out=_rk_held_out_names(rk.plan),
             completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
     end
@@ -312,12 +339,19 @@ function _rk_older_coordinate_names(older, rk)
     names
 end
 
-# The older spelling's identity of `rk` by `identity(backend)`, or `nothing` when
-# `rk` has none (`_rk_older_spelling`). Returns `(older_identity, older, names)`.
-function _rk_older_identity(identity, rk; state=nothing)
-    older = _rk_older_spelling(rk; state)
-    older === nothing && return nothing
-    names = _rk_older_coordinate_names(older, rk)
-    names === nothing && return nothing
-    (_rk_with_legacy_smooth(() -> identity(older)), older, names)
+# The identity by `identity(backend)` of `rk`'s newest older spelling whose
+# identity `accept`s, or `nothing` when none does. Returns
+# `(older_identity, older, names, spelling)`: that spelling's backend `older`,
+# the coordinate names it gives otherwise than `rk` (older => current), and the
+# spelling, inside which anything else read off `older` is computed.
+function _rk_older_identity(identity, rk; state=nothing, accept)
+    for spelling in _rk_older_spellings(rk)
+        older = _rk_older_spelling(rk, spelling; state)
+        older === nothing && continue
+        names = _rk_older_coordinate_names(older, rk)
+        names === nothing && continue
+        older_identity = spelling(() -> identity(older))
+        accept(older_identity) && return (older_identity, older, names, spelling)
+    end
+    nothing
 end

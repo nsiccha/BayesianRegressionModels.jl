@@ -34,7 +34,7 @@ end
 function prepare(rk, configuration)
     frozen = frozen_values(rk)
     id = source_identity(rk, frozen, configuration)
-    target = PPL.prepare_filter(BRM.rkppl_model(rk), BRM.rk_bound_plan(rk);
+    target = PPL.prepare_filter(BRM._rk_target_model(rk), BRM.rk_bound_plan(rk);
         model_id=id, frozen, configuration...)
     target, id
 end
@@ -45,7 +45,7 @@ function BRM.brm_filter(model::Union{BRM.BRMI,BRM.RKBRMI}; parameters=nothing,
     rk = backend(model)
     observations = Tuple(BRM._rk_observed_names(rk.plan))
     inputs = Tuple(Symbol.(inputs))
-    source = BRM.rkppl_model(rk)
+    source = BRM._rk_target_model(rk)
     columns = BRM.rk_bound_data(rk)
     select(point) = PPL.filter_parameters(source, constrained(rk, point);
         observations, inputs, data=columns)

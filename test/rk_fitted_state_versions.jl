@@ -32,6 +32,12 @@
 # is not this BRM's own program. `test/rk_fitted_state_smooth_terms.jl` replays
 # complete older exports of such models.
 #
+# 0.2.451 states Gaussian group blocks and plain non-centred completions as
+# their law and stores BRM's standard overlay beside them (`overlay:`
+# statements). The program it samples is the one earlier versions wrote, so a
+# program stored before 0.2.451 reads as the non-centred spelling, which BRM
+# emits again for it (`_rk_with_noncentred_bodies`).
+#
 # When an emission change fails this test: if it changes only how a statement
 # reads, not what the program computes, add its rewrite to
 # `_rk_stored_statement` (or, when the statement alone does not say how this BRM
@@ -65,10 +71,15 @@ backend(name) = let (build, data) = VM.MODELS[name]
     RKBRMI(build(data))
 end
 fitted(name) = brm_fitted_state(backend(name))
-# `f()` in the spelling this BRM recognises a state of `version` by: its own, or
-# the smooth-term spelling through 0.2.440, which it emits again for that.
+# `f()` in the spelling this BRM recognises a state of `version` by: its own,
+# the non-centred bodies through 0.2.450 (before group blocks and completions
+# were stated as their law, with the standard overlay merged in), or the
+# smooth-term spelling through 0.2.440, which it emits again for that.
 const SMOOTH_SPELLING = v"0.2.441"
-spelled(f, version) = version >= SMOOTH_SPELLING ? f() : BRM._rk_with_legacy_smooth(f)
+const LAW_SPELLING = v"0.2.451"
+spelled(f, version) = version >= LAW_SPELLING ? f() :
+    version >= SMOOTH_SPELLING ? BRM._rk_with_noncentred_bodies(f) :
+    BRM._rk_with_legacy_smooth(() -> BRM._rk_with_noncentred_bodies(f))
 expected_program(version, name) = spelled(() -> fitted(name).program, version)
 # A stored program as this BRM writes it for the model's own program.
 stored_program(program, rk) = BRM._rk_stored_program(program, BRM._rk_retained_program(rk))
@@ -106,9 +117,15 @@ end
 @stestset "a stored program reads as this BRM's" begin
     # Positive control: the released versions are stored, for every model, and
     # the model with a smooth term has two spellings.
-    @test issubset((v"0.2.264", v"0.2.272", SMOOTH_SPELLING), keys(STORED))
+    @test issubset((v"0.2.264", v"0.2.272", SMOOTH_SPELLING, LAW_SPELLING), keys(STORED))
     @test expected_program(v"0.2.272", :smooth) != fitted(:smooth).program
-    @test expected_program(v"0.2.272", :zscaled) == fitted(:zscaled).program
+    # A group block is stated as its law from 0.2.451, and its standard overlay
+    # is part of the program a state stores; a model without one is unchanged.
+    @test expected_program(v"0.2.441", :grouped) != fitted(:grouped).program
+    @test expected_program(v"0.2.272", :grouped) == expected_program(v"0.2.441", :grouped)
+    @test any(startswith("overlay: "), fitted(:grouped).program)
+    @test !any(startswith("overlay: "), expected_program(v"0.2.441", :grouped))
+    @test expected_program(v"0.2.441", :zscaled) == fitted(:zscaled).program
     for (version, programs) in STORED
         @test sort!(collect(keys(programs))) == sort!(collect(keys(VM.MODELS)))
         for (name, program) in programs

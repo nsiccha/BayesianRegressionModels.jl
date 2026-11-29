@@ -5,7 +5,7 @@ function filter_calibration(fit; scale, basis, inputs, max_reflections, maxiter,
     rk = fit.backend
     inputs = Tuple(Symbol.(inputs))
     observations = Tuple(BRM._rk_observed_names(rk.plan))
-    names = PPL.filter_parameter_names(BRM.rkppl_model(rk);
+    names = PPL.filter_parameter_names(BRM._rk_target_model(rk);
         observations, inputs, data=BRM.rk_bound_data(rk))
     isempty(names) && throw(ArgumentError("BRM filter learning: no static parameters to learn"))
     posterior = PPL.carry_smc(fit.state; parameters=names,
@@ -40,7 +40,7 @@ function prepare_filter_learning(calibration, model, ad_backend;
     id = filter_extension().source_identity(rk, preprocessing.frozen, configuration)
     boundary === nothing || boundary.model_id == id || throw(ArgumentError(
         "BRM filter learning: boundary source, preprocessing or configuration has changed"))
-    ordinary = PPL.prepare_filter(BRM.rkppl_model(rk), BRM.rk_bound_plan(rk);
+    ordinary = PPL.prepare_filter(BRM._rk_target_model(rk), BRM.rk_bound_plan(rk);
         model_id=id, frozen=preprocessing.frozen, configuration...)
     target = PPL.prepare_filter_smc(ordinary, calibration.posterior;
         backend=ad_backend, calibration_model_id=calibration.model_id)

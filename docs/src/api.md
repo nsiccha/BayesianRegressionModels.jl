@@ -311,6 +311,7 @@ rk_design_binder
 rk_model
 rk_new_population_effects
 rkppl_model
+rkppl_overlay
 rkppl_source
 stan_data
 Main.StanBlocks.stan_instantiate(::SBBRMI)

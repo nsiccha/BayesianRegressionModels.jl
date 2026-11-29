@@ -89,6 +89,7 @@ include("rk_backend.jl")
 include("rk_ast.jl")
 include("image_programs.jl")
 include("rk_callable_source.jl")
+include("rk_law_overlay.jl")
 include("rk_distribution_statistics.jl")
 include("rk_statistical.jl")
 include("rk_gmrf.jl")
@@ -325,7 +326,7 @@ export BRMFilter, brm_filter, brm_filter_step, brm_filter_stream,
 export BRMFilterSMC, brm_filter_tune
 export BRMCutFamily, brm_cut_family, brm_cut_fit, brm_cut_point, brm_cut_propagate, rk_draw_values
 export brm_gmrf_predict
-export rkppl_model, rk_model, rkppl_source
+export rkppl_model, rk_model, rkppl_source, rkppl_overlay
 # Re-export every Distributions.jl family BRM lowers so
 # `using BayesianRegressionModels` is the only import a model file needs — no
 # `using Distributions` on top (todo `0n9bz7p`, decision `0w84aut`). These are
