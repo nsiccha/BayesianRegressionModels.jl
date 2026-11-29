@@ -492,5 +492,7 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # (0.1.433) reads `vec(reshape(v, dims...))` at a cell's positions of `v`, so
 # each such term reads only its own entry's states (test/ar1_normal_laplace.jl).
 # RKPPL 0.1.280 (in 322a674fb) also lowers a merged model with `frozen` and
-# `cache`, as BRM's law blocks and their overlay need.
-rev = "322a674fb62e496810ca1bc05c9fbd1cec3564ee"
+# `cache`, as BRM's law blocks and their overlay need. c749c6a5b (0.1.436,
+# RKPPL 0.1.281) reads a cell gather's `length` from its index, so such a
+# term's scan bound no longer copies its whole series per call.
+rev = "c749c6a5be5754166da1188be24febc7d69c480b"
