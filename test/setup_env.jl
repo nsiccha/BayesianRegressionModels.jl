@@ -504,7 +504,22 @@ const PINS = [
     # parameter read in such a cell (RK snag nonallocating-pr-c4018422, BRM
     # snag rk-hmm-hierarchi-fb4e8abd); test/hidden_markov.jl's hierarchical
     # testset checks it.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "1492572ad923d14520f61c9010b7604e71fb9400"),
+    # RK 0.1.419 keeps a gather passed to a submodel at its rows through
+    # `X * beta`, `vcat` and sparse products (RK snag cell-footprint-h-95e7b619),
+    # and RKPPL 0.1.274 (RK 0.1.420) exposes an observed data-carried `@scan`'s
+    # entries as one reduction with per-entry terms (RK snag
+    # observed-scan-pl-df7dad18), so an `AR1Normal` cell's Laplace separates by
+    # series and by step. 0d6395483 (RK 0.1.430, RKPPL 0.1.279) computes a
+    # `vec(x)[rows[g]]` window's positions before gathering its entries once, so
+    # such a per-entry term's third-order accumulator compiles in about a
+    # minute instead of not finishing (RK snag per-entry-scan-t-01a68761).
+    # 322a674fb (RK 0.1.433, RKPPL 0.1.280) reads `vec(reshape(v, dims...))` at
+    # a cell's positions of `v` instead of whole rows of the reshaped matrix, so
+    # each per-entry term of a scan over BRM's cdar state frame reads only its
+    # own week's state (and the previous one at a week boundary) rather than
+    # every week of its series (RK snag observed-scan-en-20041955);
+    # test/ar1_normal_laplace.jl's growth bound checks it.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "322a674fb62e496810ca1bc05c9fbd1cec3564ee"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main
@@ -620,7 +635,13 @@ const PINS = [
     # field geometry (test/nlme_svi_field_rows.jl).
     # b77d0b96 preserves the derivatives of exp(-exp(x)) in the saturated
     # tail, including the third derivative needed for the Laplace score.
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "b77d0b96ca011e43c011c35764964863404f10dd"),  # dogfood
+    # 1da36241 / libEnzyme 1d733454, the dogfood tip of 2026-11-29, contains
+    # b77d0b96 and the repair `taped_gather_index` (b35af335): a saved gather
+    # index packed beside an active scalar in a static forward-over-reverse
+    # Hessian product. An `AR1Normal` plate cell's Laplace HVPs raised
+    # EnzymeRuntimeActivityError there and fell back to reverse over forward
+    # (BRM snag ar1normal-plate-a2960527, point 3).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "1da362410f3855f8179f0e0c013e8dcef6226256"),  # dogfood
 ]
 
 # Derive every host mirror from the pins so newly added dependencies also

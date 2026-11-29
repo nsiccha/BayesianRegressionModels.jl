@@ -2842,6 +2842,16 @@ gathered per row, each against 512-bit references, with linked `Binomial` and
 Enzyme Reverse backend, but no Stan toolchain. Run
 `julia --startup-file=no --project=test test/rkbrmi_logit_probability.jl`.
 
+`ar1_normal_laplace.jl` checks the sparse Laplace of an `AR1Normal` plate cell
+whose hourly mean reads its series' weekly `cdar` walk, integrated with
+`integrate = (:serie_w,)`. The model is Gaussian in the walk states, so the
+marginal is exact: the value and gradient match a dense oracle that integrates
+the public log density over the states. The problem has one component per
+series, and the bytes of one gradient double with the weeks (2, 4 and 8 weeks of
+24 hourly rows, three series). Run
+`julia --startup-file=no --project=test test/ar1_normal_laplace.jl`; it accepts
+its testset names as filters.
+
 `rk_callable_terms.jl` checks positional/keyword formula broadcasting, including
 singleton input axes, against independent and compiled Stan targets.
 `rk_kernel_values.jl` checks unequal and empty grouped cells, explicit ragged

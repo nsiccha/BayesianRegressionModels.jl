@@ -485,4 +485,10 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # eta = 37. RK 0.1.414 reaches a scalar mean and a gathered group effect too.
 # RK 0.1.429 keeps the likelihood gradient of a matrix parameter read in a
 # non-allocating plate's array-valued cell (test/hidden_markov.jl, hierarchical).
-rev = "1492572ad923d14520f61c9010b7604e71fb9400"
+# RK 0.1.419 / RKPPL 0.1.274 (RK 0.1.420) keep a plate cell's gathers at its rows
+# and expose an observed data-carried scan's entries as per-entry terms.
+# RK 0d6395483 (0.1.430) gathers a `vec(x)[rows[g]]` window after its
+# positions, so such a term's third-order accumulator compiles. 322a674fb
+# (0.1.433) reads `vec(reshape(v, dims...))` at a cell's positions of `v`, so
+# each such term reads only its own entry's states (test/ar1_normal_laplace.jl).
+rev = "322a674fb62e496810ca1bc05c9fbd1cec3564ee"
