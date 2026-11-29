@@ -198,7 +198,8 @@ function _rk_cell_component_observes(body, scope)
         end
         foreach(walk, x.args)
     end
-    walk(body)
+    # A cell's body is its statements (`_sb_kernel_lambda_parts`).
+    foreach(walk, body isa AbstractVector ? body : (body,))
     found
 end
 function _rk_component_observes_input(component::BRMComponent)
