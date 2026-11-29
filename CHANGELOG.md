@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.445
+
+- The sparse Laplace mode search of `brm_laplace_problem` (exact algebra)
+  costs far less where a component's full Newton step is refused, with the
+  same step rule. Its block Gauss–Seidel sweep steps every step block of one
+  colour together, each with its own step length and halving: blocks of one
+  colour share no term, cell, prior coupling or soft sum (a greedy colouring
+  of the blocks' conflicts, `target.sblock_colours`), so this is the
+  block-by-block sweep exactly, at one assembly of the problem per halving
+  round instead of one per block trial. All components that need a sweep in
+  one Newton step take it in the same assemblies. Before, a sweep cost its
+  component's blocks times the whole problem. A step block now halves its
+  share of a refused Newton step at most 16 times, not 60, before its
+  component falls back to the sweep; a block still refused at 2⁻¹⁶ of its
+  step had moved nothing the sweep did not. On a 27,024-row
+  negative-binomial model with 12 components of 24 crossed step blocks, one
+  value and gradient at a far-tail point took 96 s instead of 731 s (both
+  with `maxiter = 1000`). The sweep's colour order changes the path, 115–225
+  Newton steps per component instead of 114–218, but not the mode: the
+  marginal agrees up to rounding (−4.2e10, Δ 8e-6; gradient 9e-14 relative).
+  Points whose full Newton steps are taken are unaffected.
+
 ## 0.2.444
 
 - **Breaking:** StanBlocks is a weak dependency, and BridgeStan is no longer a

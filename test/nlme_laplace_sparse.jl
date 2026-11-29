@@ -873,6 +873,27 @@ end
     BRM._brm_spl_assemble!(f1, nothing, nothing, r, pop.A, pop.C, z1; derivatives=false)
     @test sum(f1) > f0
     @test f1 ≈ fc
+    # The sweep's colours (`sblock_colours`, snag sparse-laplace-n-dd16ab30):
+    # `a`'s effects, read at every level of `b`, join b1's block, so b2–b4
+    # conflict only with it and share one colour.
+    @test length(r.sblocks) == 4 && length(only(r.sblock_colours)) == 2
+    @test sort!(reduce(vcat, only(r.sblock_colours))) == 1:4
+    for class in only(r.sblock_colours), k in class
+        @test isempty(intersect(r.sblock_neighbours[k], class))
+    end
+    # Blocks of one colour share no piece of the density, so stepping them
+    # together is the block-by-block sweep in the same order.
+    together = copy(z); one_by_one = copy(z)
+    @test BRM._brm_spl_sweep!(r, pop, together, 1)
+    colours = r.sblock_colours
+    r.sblock_colours = [[[k] for k in reduce(vcat, classes)] for classes in colours]
+    @test BRM._brm_spl_sweep!(r, pop, one_by_one, 1)
+    r.sblock_colours = colours
+    @test together != z
+    @test together ≈ one_by_one rtol=1e-12
+    fs = zeros(length(r.components))
+    BRM._brm_spl_assemble!(fs, nothing, nothing, r, pop.A, pop.C, together; derivatives=false)
+    @test sum(fs) > f0
 end
 
 # `@plate` cells: subjects whose cells read their own effect and their rows'
