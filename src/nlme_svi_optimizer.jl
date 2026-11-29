@@ -88,10 +88,15 @@ end
 const _BRM_SVI_BINDING_TAG = "brm-svi-v1"
 
 # What the run's target and coordinates depend on besides its streaming carry.
-function _brm_svi_identity(t)
+# `older` (current => older coordinate name) computes it as the smooth-term
+# spelling through 0.2.440 named the fixed coordinates, to compare it with a
+# checkpoint of that spelling (`_brm_svi_smooth_checkpoint`).
+function _brm_svi_identity(t; older=nothing)
     m = t.m
     estimated = Set(vcat(t.globals, reduce(vcat, t.units; init=Int[])))
-    fixed = [(m.view.coordinates[i], m.unit[i]) for i in eachindex(m.unit) if !(i in estimated)]
+    name(i) = older === nothing ? m.view.coordinates[i] :
+        get(older, m.view.coordinates[i], m.view.coordinates[i])
+    fixed = [(name(i), m.unit[i]) for i in eachindex(m.unit) if !(i in estimated)]
     (; binding=_brm_rk_binding_identity(m.backend, _BRM_SVI_BINDING_TAG),
        binding_parts=_brm_rk_binding_parts(m.backend),
        completions=_rk_completion_mode(m.backend.plan),
@@ -221,6 +226,48 @@ function _brm_svi_check_binding(rk, saved)
     nothing
 end
 
+# Whether `rk`'s binding is the one `saved` (a checkpoint identity) records.
+function _brm_svi_same_binding(rk, saved)
+    hasproperty(saved, :binding_parts) &&
+        return isempty(_brm_rk_binding_differences(_brm_rk_binding_parts(rk), saved.binding_parts))
+    any(stable -> _brm_rk_binding_identity(rk, _BRM_SVI_BINDING_TAG; stable) == saved.binding,
+        (true, false))
+end
+
+# An optimizer checkpoint of the smooth-term spelling through 0.2.440 as one of
+# `rk`'s: when its binding is the older spelling's binding of `rk`
+# (`_rk_older_identity`), its binding becomes `rk`'s, the global coordinates it
+# requested take their current names, and `older_spelling` (current => older
+# name) lets the resume compare the fixed coordinates under the names it saved.
+# A checkpoint of the older spelling that differs from it in more than the
+# program is refused by what differs there. Any other checkpoint is returned as
+# it is, for the ordinary checks to judge.
+function _brm_svi_smooth_checkpoint(rk, state::BRMSVIOptimizerState)
+    saved = state.identity
+    _brm_svi_same_binding(rk, saved) && return state
+    if hasproperty(saved, :binding_parts)
+        older = _rk_older_identity(_brm_rk_binding_parts, rk)
+        older === nothing && return state
+        parts, _, names = older
+        differences = _brm_rk_binding_differences(parts, saved.binding_parts)
+        "its emitted program" in differences && return state
+        isempty(differences) || throw(_brm_svi_identity_refusal(join(differences, ", ")))
+    else
+        older = _rk_older_identity(backend -> _brm_svi_same_binding(backend, saved), rk)
+        older === nothing && return state
+        matches, _, names = older
+        matches || return state
+    end
+    current(name) = get(names, name, name)
+    identity = merge(saved, (; binding=_brm_rk_binding_identity(rk, _BRM_SVI_BINDING_TAG),
+        binding_parts=_brm_rk_binding_parts(rk),
+        older_spelling=Dict{Symbol,Symbol}(new => old for (old, new) in names)),
+        hasproperty(saved, :global_coordinates) ?
+            (; global_coordinates=Symbol[current(name) for name in saved.global_coordinates]) :
+            (;))
+    BRMSVIOptimizerState(state.format, identity, state.previous, state.controls, state.run)
+end
+
 function _brm_svi_check_run(t, s)
     _brm_svi_consistent(s.run, t, s.controls) || throw(ArgumentError(
         "brm_svi_resume: the checkpoint's optimizer state is inconsistent with its " *
@@ -278,7 +325,9 @@ end
 
 function _brm_svi_restored(t, s)
     identity = _brm_svi_identity(t)
-    _brm_svi_check_identity(identity, s.identity)
+    older = get(s.identity, :older_spelling, nothing)
+    _brm_svi_check_identity(older === nothing ? identity : _brm_svi_identity(t; older),
+        s.identity)
     _brm_svi_check_run(t, s)
     BRMSVIOptimizerState(s.format, identity, s.previous, s.controls, s.run)
 end
@@ -395,9 +444,17 @@ function _brm_svi_resume(save, x, checkpoint; device=:cpu, ndraws=1000, stop_aft
     # records no parametrization and is lowered from the grouping options.
     checkpoint_completions = x isa BRMI && hasproperty(state.identity, :completions) ?
         state.identity.completions : nothing
+    # The checkpoint as the lowered backend reads it: one of the smooth-term
+    # spelling through 0.2.440 continues under that backend's names
+    # (`_brm_svi_smooth_checkpoint`).
+    resumed = Ref(state)
+    function check_lowered(lowered)
+        rk = _brm_svi_backend(lowered)
+        resumed[] = _brm_svi_smooth_checkpoint(rk, state)
+        _brm_svi_check_binding(rk, resumed[].identity)
+    end
     call = (; caller="brm_svi_resume", ndraws, stop_after, checkpoint_every, progress,
-        snapshot, snapshot_every, snapshot_draws, checkpoint_completions,
-        check_lowered=lowered -> _brm_svi_check_binding(_brm_svi_backend(lowered), state.identity))
+        snapshot, snapshot_every, snapshot_draws, checkpoint_completions, check_lowered)
     if state.run isa _BRMSVILaplaceRun
         _brm_svi_laplace_device(device)
         threads === nothing || throw(ArgumentError(
@@ -405,17 +462,18 @@ function _brm_svi_resume(save, x, checkpoint; device=:cpu, ndraws=1000, stop_aft
             "threads; omit this option"))
         return _brm_svi_laplace_drive(save, x, state.previous, state.controls.method;
                 call..., description="BRM conditional Gaussian SVI resume", options...) do t, _
-            _brm_svi_laplace_restored(t, state)
+            _brm_svi_laplace_restored(t, resumed[])
         end
     end
     if hasproperty(state.identity, :global_coordinates) &&
             state.run isa _BRMSVIRun
+        # Read once the backend is lowered, under its names.
         options = merge((; cell_units=:first_unit), state.identity.separator,
-            (; global_coordinates=state.identity.global_coordinates,
+            (; global_coordinates=_ -> resumed[].identity.global_coordinates,
              field_states=get(state.identity, :field_states, :global)), options)
     end
     _brm_svi_drive(save, x, state.previous; call..., description="BRM SVI resume",
             device, threads, options...) do t
-        _brm_svi_restore(t, state)
+        _brm_svi_restore(t, resumed[])
     end
 end
