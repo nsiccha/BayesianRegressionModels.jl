@@ -44,9 +44,9 @@ end
                 both_lower=[-0.5,lo,lo], both_upper=[hi,hi,0.7])
             saved = deepcopy(data)
             sb = SBBRMI(builder(data); mod=@__MODULE__)
-            stanc = StanBlocks.stanc_check(stan_code(sb); warn_pedantic=false)
+            stanc = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false)
             @test stanc.ok
-            problem = stan_instantiate(sb; path=joinpath(tempdir(), "infinite_bounds.stan"))
+            problem = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "infinite_bounds.stan"))
             @test BridgeStan.param_unc_names(problem.model) == ["mu"]
             for mu in (-0.4, 0.0, 0.6)
                 value, gradient = BridgeStan.log_density_gradient(problem.model, [mu];

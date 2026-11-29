@@ -61,7 +61,7 @@ const BRM = BayesianRegressionModels
     sb = SBBRMI(builder(data); mod=@__MODULE__)
     replayed = reprocess(sb, (; y=[0.1, 0.2]))
     @test replayed.data[:y_mixture_weights] == [0.4, 0.6]
-    @test stan_code(replayed) == stan_code(sb)
+    @test StanBlocks.stan_code(replayed) == StanBlocks.stan_code(sb)
 end
 
 @testset "discrete mixtures lower exactly on the Stan path" begin
@@ -73,7 +73,7 @@ end
     end
     poisson_mixture = MixtureModel([Poisson(1.5), Poisson(4.0)], [0.3, 0.7])
     poisson_expected = logpdf.(poisson_mixture, poisson_data.y)
-    poisson_code = stan_code(SBBRMI(poisson_builder(poisson_data)))
+    poisson_code = StanBlocks.stan_code(SBBRMI(poisson_builder(poisson_data)))
     @test occursin("poisson_lpmf", poisson_code)
     @test occursin("poisson_rng", poisson_code)
     @test StanBlocks.stanc_check(poisson_code; warn_pedantic=false).ok
@@ -105,7 +105,7 @@ end
     binomial_mixture = MixtureModel(
         [Binomial(10, 0.2), Binomial(10, 0.8)], [0.5, 0.5])
     binomial_expected = logpdf.(binomial_mixture, binomial_data.y)
-    binomial_code = stan_code(SBBRMI(binomial_builder(binomial_data)))
+    binomial_code = StanBlocks.stan_code(SBBRMI(binomial_builder(binomial_data)))
     @test occursin("binomial_lpmf", binomial_code)
     @test occursin("brm_mixture_rows_int", binomial_code)
     @test StanBlocks.stanc_check(binomial_code; warn_pedantic=false).ok
@@ -130,11 +130,11 @@ end
         y ~ MixtureModel([Bernoulli(p1), Bernoulli(p2)], [0.5, 0.5])
     end
     bernoulli_data = (; y=[0, 1, 1, 0])
-    bernoulli_code = stan_code(SBBRMI(bernoulli_builder(bernoulli_data)))
+    bernoulli_code = StanBlocks.stan_code(SBBRMI(bernoulli_builder(bernoulli_data)))
     @test occursin("bernoulli_lpmf", bernoulli_code)
     @test StanBlocks.stanc_check(bernoulli_code; warn_pedantic=false).ok
     # Float 0/1 outcomes coerce to the `int` response Stan needs.
-    bernoulli_float_code = stan_code(
+    bernoulli_float_code = StanBlocks.stan_code(
         SBBRMI(bernoulli_builder((; y=[0.0, 1.0, 1.0, 0.0]))))
     @test StanBlocks.stanc_check(bernoulli_float_code; warn_pedantic=false).ok
 end
@@ -192,12 +192,12 @@ end
         y ~ MixtureModel([Normal(0, 1)], [1.0])
     end
     @test StanBlocks.stanc_check(
-        stan_code(SBBRMI(k1((; y=[0.1, -0.2])))); warn_pedantic=false).ok
+        StanBlocks.stan_code(SBBRMI(k1((; y=[0.1, -0.2])))); warn_pedantic=false).ok
     weighted_builder = @brm begin
         y ~ weighted(MixtureModel([Normal(0, 1), Normal(3, 1)], [0.5, 0.5]),
                      fweights(w))
     end
-    @test StanBlocks.stanc_check(stan_code(
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(
         SBBRMI(weighted_builder((; y=[0.1, 2.9], w=[1.0, 2.0]))));
         warn_pedantic=false).ok
 end

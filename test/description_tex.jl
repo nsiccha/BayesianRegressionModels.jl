@@ -35,7 +35,7 @@ let descriptions=Pair{Symbol,String}[]
         for (name,model) in pairs(TEX_DESCRIPTION_MODELS)
             sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
             descriptor=brm_descriptor(sb)
-            source=stan_code(sb); data=deepcopy(sb.data)
+            source=StanBlocks.stan_code(sb); data=deepcopy(sb.data)
             result=brm_description(descriptor)
             markdown=brm_description_markdown(result;prefix="tex-"*string(name))
             @test result.complete
@@ -44,7 +44,7 @@ let descriptions=Pair{Symbol,String}[]
             @test !occursin(raw"\simt",markdown)
             @test occursin("Student-t",markdown)
             @test occursin("student_t(",source)
-            @test stan_code(sb)==source
+            @test StanBlocks.stan_code(sb)==source
             @test isequal(sb.data,data)
             @test brm_descriptor(sb).id==descriptor.id
             if name===:standard

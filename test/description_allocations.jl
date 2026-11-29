@@ -27,7 +27,7 @@ const ALLOCATION_DATA=(;x=[-1.,0.,1.,2.,3.,4.],g=[1,1,2,2,3,3],y=[.2,.3,.5,.6,.9
         y ~ Normal(mu,1.0)
     end
     sb=SBBRMI(hs;mod=@__MODULE__,total_groups=())
-    before=stan_code(sb)
+    before=StanBlocks.stan_code(sb)
     hr=brm_description(sb)
     @test !hr.complete
     @test any(c->c.kind===:prior_allocation,hr.components)
@@ -36,7 +36,7 @@ const ALLOCATION_DATA=(;x=[-1.,0.,1.,2.,3.,4.],g=[1,1,2,2,3,3],y=[.2,.3,.5,.6,.9
     @test Set(p.distribution.arguments for p in scales)==Set([(0.,0.5),(0.,0.2)])
     @test all(p->p.support.lower==0.0,scales)
     @test any(p->last(p.id)===:raw,hr.priors)
-    @test stan_code(sb)==before
+    @test StanBlocks.stan_code(sb)==before
 end
 
 @testset "empty allocations and excluded population priors" begin
@@ -87,11 +87,11 @@ end
         z ~ Normal(b,sigma)
     end
     sb=SBBRMI(joint;mod=@__MODULE__,total_groups=())
-    before=stan_code(sb)
+    before=StanBlocks.stan_code(sb)
     jr=brm_description(sb)
     @test jr.complete
     @test isempty(jr.diagnostics)
-    @test stan_code(sb)==before
+    @test StanBlocks.stan_code(sb)==before
     @test any(p->p.distribution.callable===StanBlocks.stan.builtin.dirichlet &&
         p.distribution.arguments==((0.3,0.3,0.3,0.3,0.3),),jr.priors)
     @test any(e->startswith(e,"s_{a,x}=") && occursin("\\frac",e) && occursin("R^2_{1,1}",e),jr.equations)

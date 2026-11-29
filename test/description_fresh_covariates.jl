@@ -5,7 +5,7 @@ include(joinpath(@__DIR__,"covariate_resampling_fixtures.jl"))
  for (builder,selected) in ((FRESH_SCALAR_BUILDER,[:x,:z]),(FRESH_JOINT_BUILDER,[:x]))
   fitted=SBBRMI(builder(FRESH_SCALAR_DATA);mod=@__MODULE__,total_groups=())
   future=reprocess(fitted,FRESH_SCALAR_DATA;resample_covariates=selected)
-  code=stan_code(future); frozen=deepcopy(future.data)
+  code=StanBlocks.stan_code(future); frozen=deepcopy(future.data)
   d=brm_descriptor(future)
   r=brm_description(d)
   @test r.complete
@@ -19,7 +19,7 @@ include(joinpath(@__DIR__,"covariate_resampling_fixtures.jl"))
   @test all(p->!occursin("observed entries remain conditioned data",p) &&
       !occursin("Observed coordinates stay fixed",p),r.prose)
   @test StanBlocks.stanc_check(code;warn_pedantic=false).ok
-  @test isequal(future.data,frozen) && stan_code(future)==code
+  @test isequal(future.data,frozen) && StanBlocks.stan_code(future)==code
   for o in d.outputs
    o.role===:covariate_draw || continue
    @test any(c->any(p->p.name===o.name && p.role===o.role && p.logical===o.logical,c.outputs),brm_description_components(r))

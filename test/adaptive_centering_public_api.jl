@@ -177,7 +177,7 @@ end
         @testset "$label / target=$(Int(centered))" begin
             sb = SBBRMI(builder(PUBLIC_CENTERING_DATA); total_groups=(),
                 centered_groups=centered ? [:group] : (), mod=@__MODULE__)
-            problem = stan_instantiate(sb)
+            problem = StanBlocks.stan_instantiate(sb)
             names = BridgeStan.param_unc_names(problem.model)
             block = only(adaptive_centering_blocks(sb, names))
             @test block.target_c == Float64(centered)

@@ -47,7 +47,7 @@ compiles(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 @testset "logit in a component member" begin
     items = [(id=:a, x=[0.1, 0.5], p=[0.2, 0.7]),
              (id=:b, x=[-0.3, 0.2, 1.0], p=[0.4, 0.5, 0.9])]
-    code = stan_code(SBBRMI(members((; items, y=[0.3, 0.7]));
+    code = StanBlocks.stan_code(SBBRMI(members((; items, y=[0.3, 0.7]));
                             mod=@__MODULE__, total_groups=()))
     # `logistic.(logit(frac) .+ …)`: the sum is parenthesised inside `inv_logit`.
     @test occursin(r"inv_logit\(\s*\(?\s*logit\(", code)
@@ -56,10 +56,10 @@ end
 
 @testset "logit at model scope and in a plate cell" begin
     rows = (; x=[-1.0, 0.0, 2.0], y=[0.1, 0.4, 0.9])
-    code = stan_code(SBBRMI(scope(rows); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(scope(rows); mod=@__MODULE__))
     @test occursin(r"p\s*=\s*inv_logit\(\s*\(?\s*logit\(frac\)", code)
     @test compiles(code)
-    code = stan_code(SBBRMI(cell(rows); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(cell(rows); mod=@__MODULE__))
     @test occursin(r"(?<!inv_)logit\(frac\)", code)
     @test compiles(code)
 end

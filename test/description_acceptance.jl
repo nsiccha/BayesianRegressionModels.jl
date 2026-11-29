@@ -25,11 +25,11 @@ end
     end
     for model in (products,interactions)
         sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-        before=stan_code(sb)
+        before=StanBlocks.stan_code(sb)
         r=brm_description(sb)
         @test r.complete
         @test StanBlocks.stanc_check(before;warn_pedantic=false).ok
-        @test stan_code(sb)==before
+        @test StanBlocks.stan_code(sb)==before
         @test any(e->startswith(e,"\\mathrm{squared}=") && occursin("\\mathrm{x}",e),r.equations)
         @test any(e->startswith(e,"\\mathrm{mu}=") && occursin("\\mathrm{x}",e) &&
             occursin("\\mathrm{z}",e) && occursin("\\mathrm{squared}",e),r.equations)

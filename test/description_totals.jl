@@ -92,7 +92,7 @@ end
         y ~ Normal(mu, sigma)
     end
     (; auto, r, c) = totals_pair(m)
-    @test occursin("pop_mu_beta_pop ~ normal([0.0]', [0.1]');", stan_code(auto))
+    @test occursin("pop_mu_beta_pop ~ normal([0.0]', [0.1]');", StanBlocks.stan_code(auto))
     @test r.complete
     for label in (:Intercept, :x)
         @test totals_law(totals_prior(r, (:population, :mu, label))) ==

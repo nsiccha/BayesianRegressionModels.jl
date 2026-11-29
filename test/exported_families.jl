@@ -81,7 +81,7 @@ end
 
 @testset "a model module needs only using BayesianRegressionModels" begin
     sb = SBBRMI(OnlyBRMFamilies.build(); mod=OnlyBRMFamilies)
-    code = stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("lognormal", code)
     @test occursin(r"real<lower=0(\.0)?, upper=6\.9", code)
     @test occursin("uniform", code)
