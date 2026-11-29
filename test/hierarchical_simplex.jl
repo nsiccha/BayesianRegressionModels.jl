@@ -22,7 +22,7 @@ const BridgeStan = StanBlocks.BridgeStan
     alphas = (c -> fill(c, 3), c -> [c, 1.0, c + 1.0])
     cache = mkpath(joinpath(tempdir(), "brm-hierarchical-simplex"))
     for (builder, alpha) in zip((symmetric, heterogeneous), alphas)
-        code = BRM.stan_code(SBBRMI(builder(data)))
+        code = StanBlocks.stan_code(SBBRMI(builder(data)))
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test occursin("simplex[", code)
         descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())

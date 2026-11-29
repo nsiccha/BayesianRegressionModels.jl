@@ -1,5 +1,6 @@
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using HTMXObjects
 include("model_view_plain_text_checks.jl")
 

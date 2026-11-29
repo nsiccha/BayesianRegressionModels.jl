@@ -35,7 +35,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         @test occursin("held_out    = [$hold]", BRM.show_rk_plan(backend.plan))
         problem = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out=hold)
-        stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-consumer", "held-out-$separate-$hold.stan"))
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-consumer", "held-out-$separate-$hold.stan"))
         @test BridgeStan.param_unc_names(stan.model) == string.(expected_names)
         function oracle(u)
             mu = separate && active === :z ? u[2] .- data.x : u[1] .+ data.x

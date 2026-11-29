@@ -745,7 +745,7 @@ function _problem_unc_names(problem)
         "$(typeof(problem)) has no `.model` BridgeStan handle. Pass the compiled " *
         "model's unconstrained parameter names explicitly.",
     )
-    BRM.StanBlocks.BridgeStan.param_unc_names(getproperty(problem, :model))
+    BRM._brm_stan_param_unc_names(getproperty(problem, :model))
 end
 
 function _adaptive_centering_reparametrizer(blocks, locations=nothing)
@@ -2925,7 +2925,7 @@ end
 
 # Base-name index of BridgeStan's constrained output, e.g. "mu.3" -> :mu.
 function _s2z_constrained_index(model)
-    names = BRM.StanBlocks.BridgeStan.param_names(model; include_tp=true)
+    names = BRM._brm_stan_param_names(model; include_tp=true)
     index = Dict{Symbol,Vector{Int}}()
     for (i, n) in enumerate(names)
         push!(get!(index, Symbol(first(split(n, '.'))), Int[]), i)
@@ -2939,7 +2939,7 @@ function _s2z_select!(ir::BRMS2ZMapReparametrization, positions, plans, model, d
     for x in eachcol(positions)
         _, y = ir(collect(Float64, x))   # BridgeStan takes a plain Vector{Float64}
         values = try
-            BRM.StanBlocks.BridgeStan.param_constrain(model, y; include_tp=true)
+            BRM._brm_stan_param_constrain(model, y; include_tp=true)
         catch err
             err isa MethodError && rethrow()
             continue

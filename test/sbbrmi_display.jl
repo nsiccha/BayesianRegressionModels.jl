@@ -3,9 +3,11 @@
 # priors and data bindings. No sampling is needed to verify this display path.
 using Test, BayesianRegressionModels, StanBlocks, Distributions
 const BRM = BayesianRegressionModels
+# Julia methods and SLIC values the Stan extension defines for its own use.
+const SBExt = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
 
 function display_roundtrip(sb)
-    before = BRM.stan_code(sb)
+    before = StanBlocks.stan_code(sb)
     data_before = deepcopy(sb.data)
     text = sprint(show, sb)
     @test !occursin("SlicModel(untraced", text)
@@ -15,13 +17,19 @@ function display_roundtrip(sb)
     mod = Module(gensym(:DisplayedSBBRMI))
     Core.eval(mod, :(using BayesianRegressionModels, StanBlocks))
     header = split(sections[1], "configured submodels:\n"; limit=2)
+    # BRM's SLIC submodels are its StanBlocks extension's; the display binds
+    # the ones its body names (`name = BayesianRegressionModels.brm_stan_submodel(:name)`).
+    cited = split(header[1], "BRM submodels:\n"; limit=2)
+    if length(cited) == 2
+        Core.eval(mod, Meta.parse("begin\n" * cited[2] * "\nend"))
+    end
     if length(header) == 2
         Core.eval(mod, Meta.parse("begin\n" * header[2] * "\nend"))
     end
     body = Meta.parse(sections[2])
     rebuilt = StanBlocks.SlicModel(body, sb.data, mod)
     @test StanBlocks.stan_code(rebuilt) == before
-    @test BRM.stan_code(sb) == before
+    @test StanBlocks.stan_code(sb) == before
     @test sb.data == data_before
     @test StanBlocks.stanc_check(before; warn_pedantic=false).ok
     text
@@ -42,7 +50,7 @@ end
     @test length(findall("_sb_hsgp_configured_1", text)) == 3 # definition + two calls
     @test occursin("rho_iso ~ restricted(lognormal, 0.0, 4.0", text)
     @test occursin("sigma ~ restricted(lognormal, 0.0, 4.0", text)
-    @test occursin("brm_hsgp_sqrt_spd", string(BRM._sb_hsgp.model))
+    @test occursin("brm_hsgp_sqrt_spd", string(SBExt._sb_hsgp.model))
     @test !occursin("brm_hsgp_sqrt_spd", text) # no nested implementation expansion
 
     distinct = @brm df begin
@@ -80,7 +88,7 @@ end
     # margin of the generic family and of `ranef_correlated_draws` is the same
     # submodel (neither has a correlation factor), so either name reproduces it.
     @test occursin("BayesianRegressionModels._sb_single_margin_ranef(" *
-                   "BayesianRegressionModels.ranef_correlated_draws", text)
+                   "BayesianRegressionModels.brm_stan_submodel(:ranef_correlated_draws)", text)
     correlated = @brm (; df..., group=repeat(1:4; inner=6)) begin
         mu ~ 1 + x + (1 + x | site | group)
         sd(:, site) ~ Cauchy(0, 2)
@@ -116,7 +124,7 @@ end
     end
     @test isnothing(BRM._sb_display_configuration(unrelated, templates))
     # A changed data dictionary cannot borrow a familiar name.
-    base = BRM._sb_hsgp
+    base = SBExt._sb_hsgp
     @test isnothing(BRM._sb_display_configuration(
         StanBlocks.SlicModel(base.model, Dict(:rho_lower=>1.), base.mod), templates))
 end

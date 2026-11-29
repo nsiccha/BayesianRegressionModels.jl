@@ -234,8 +234,8 @@ end
 
 function compiled(sb, tag)
     mkpath(CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
 end
 
 @testset "SBBRMI: each plate model equals its plate-free twin" begin
@@ -273,7 +273,7 @@ end
         end
     else
         for (label, (plate, _, _)) in vcat(CASES, CDAR_CASES)
-            @test occursin("model", BRM.stan_code(SBBRMI(build(plate, df); mod=@__MODULE__)))
+            @test occursin("model", StanBlocks.stan_code(SBBRMI(build(plate, df); mod=@__MODULE__)))
         end
         @info "Skipping the compiled SB sets (BRM_PLATE_LEVEL_AXIS_RUNTIME=0)"
     end
@@ -289,7 +289,7 @@ end
             y[p] ~ Normal(st[p], 0.7)
         end
     end, df)
-    for text in (refusal(() -> RKBRMI(m)), refusal(() -> BRM.stan_code(SBBRMI(m; mod=@__MODULE__))))
+    for text in (refusal(() -> RKBRMI(m)), refusal(() -> StanBlocks.stan_code(SBBRMI(m; mod=@__MODULE__))))
         @test occursin("`st` read through `g`: `st` has $G entries (data vector `xg`)", text)
     end
 end

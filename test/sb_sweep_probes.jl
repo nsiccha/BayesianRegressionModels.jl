@@ -31,7 +31,7 @@ const PROBE_OUT = get(ENV, "SB_PROBE_OUT",
 
 # Compile (cached by Stan hash); return model + unconstrained names.
 function _probe_model(case::AbstractString, sb::BRM.SBBRMI)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     stan_sha = _short_sha(code)
     mkpath(_SWEEP_CACHE)
     path = joinpath(_SWEEP_CACHE, "probe-$(case)-$(stan_sha).stan")

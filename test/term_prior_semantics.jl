@@ -5,6 +5,7 @@
 #
 # Run: julia --project=test test/term_prior_semantics.jl
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL
 const BRM = BayesianRegressionModels
 

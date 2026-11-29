@@ -2,6 +2,7 @@
 include("online_centering_fixture.jl")
 using .OnlineCenteringFixture: prepare, wrap, scalar_model, correlated_model
 using BayesianRegressionModels, WarmupHMC, LinearAlgebra, Test
+using StanBlocks
 import LogDensityProblems as LDP
 
 # Conditional on log SD, (mu, z...) has a zero-mean Gaussian posterior.

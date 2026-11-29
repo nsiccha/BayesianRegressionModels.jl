@@ -8,6 +8,7 @@
 # `@plate` cell, on scalars) read as one indicator of their logical or/and, a
 # nested connective parenthesized. A formula's `(1 | g)` keeps its group term.
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 
 const DATA = let n = 24
     (; vessel=repeat([1, 2, 3, 4], 6), dose=collect(range(0.5, 6; length=n)),

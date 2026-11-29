@@ -173,7 +173,7 @@ else
 # Constrained draws (transformed parameters and generated quantities) at a few
 # random unconstrained points, with a name -> column lookup for the oracles.
 function constrained_draws(sb; n_draws = 3, seed = 1)
-    sm = BRM.stan_instantiate(sb).model
+    sm = StanBlocks.stan_instantiate(sb).model
     names = BS.param_names(sm; include_tp = true, include_gq = true)
     r = MersenneTwister(seed)
     rows = map(1:n_draws) do i

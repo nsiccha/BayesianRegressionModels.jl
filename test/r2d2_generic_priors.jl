@@ -15,7 +15,7 @@ const BRM = BayesianRegressionModels
         y ~ Normal(mu, 1.0)
     end
     sb = SBBRMI(whole(df); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("r2d2_mu_R2 ~ normal(prior_location, 0.2);", code)
     @test occursin(r"real<lower\s*=\s*0.0,\s*upper\s*=\s*1.0> r2d2_mu_R2", code)
@@ -27,7 +27,7 @@ const BRM = BayesianRegressionModels
         sd(:, p) ~ r2d2(R2=Uniform(0.1, 0.8), reference_scale=1.0)
         y ~ Normal(mu, 1.0)
     end
-    shared_code = BRM.stan_code(SBBRMI(shared(df); mod=@__MODULE__))
+    shared_code = StanBlocks.stan_code(SBBRMI(shared(df); mod=@__MODULE__))
     @test StanBlocks.stanc_check(shared_code; warn_pedantic=false).ok
     @test occursin("uniform(0.1, 0.8)", shared_code)
     @test occursin(r"real<lower\s*=\s*0.1,\s*upper\s*=\s*0.8>", shared_code)

@@ -101,3 +101,32 @@ The parameters a prior-only Stan program still samples (a restricted prior and
 its ancestors, which forward simulation would mis-draw).
 """
 _brm_stan_sampled_parameters(model) = _brm_stan_needed_for("a prior-only program's sampled parameters")
+
+# A compiled Stan model's parameter names and constraining transform, for code
+# outside the Stan backend that receives one (the WarmupHMC extension's
+# adaptive centering on a StanBlocks `StanProblem`). The answers are
+# BridgeStan's; without StanBlocks no such model exists.
+_brm_stan_param_unc_names(model) = _brm_stan_needed_for("a compiled Stan model's parameter names")
+_brm_stan_param_names(model; kwargs...) = _brm_stan_needed_for("a compiled Stan model's parameter names")
+_brm_stan_param_constrain(model, y; kwargs...) = _brm_stan_needed_for("a compiled Stan model's constraining transform")
+
+"""
+    _brm_stan_ref(name::Symbol)
+
+A `GlobalRef` to StanBlocks' binding `name` (a SLIC macro such as `@plate`
+anchored in generated syntax). Only the Stan backend emits one.
+"""
+_brm_stan_ref(name) = _brm_stan_needed_for("SLIC syntax")
+
+"""
+    brm_stan_submodel(name::Symbol)
+
+BRM's SLIC submodel `name` (`:popefs`, `:ranef_intercept`, …), or a Stan
+function only the Stan backend defines, for a consumer that builds its own
+`StanBlocks.SlicModel` with them. They are values of BRM's StanBlocks
+extension, so this needs `using StanBlocks`. `show(::SBBRMI)` binds the ones a
+model's body names this way, in its `BRM submodels:` section.
+"""
+brm_stan_submodel(name) = throw(ArgumentError(
+    "brm_stan_submodel(:$name): BRM's SLIC submodels belong to its StanBlocks " *
+    "extension, which needs StanBlocks (`using StanBlocks`)."))

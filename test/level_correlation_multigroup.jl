@@ -51,7 +51,7 @@ const aniso = @brm begin
     y ~ Normal(mu, 1.0)
 end
 
-stan(brmi) = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
 
 function random_factor(rng, n)
     A = randn(rng, n, n)
@@ -134,8 +134,8 @@ end
     sb = SBBRMI(known(df); mod=@__MODULE__)
     @test sb.data[:L_levelcor_C] ≈ Matrix(cholesky(Symmetric(df.C)).L)
     @test occursin("brm_hsgp_multigroup_weights(b_hsgpw_t_g, omega2_hsgp_t_by_g, " *
-                   "hsgp_t_by_g_rho, L_levelcor_C, 0.7)", BRM.stan_code(sb))
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+                   "hsgp_t_by_g_rho, L_levelcor_C, 0.7)", StanBlocks.stan_code(sb))
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     # One length scale per axis.
     code = stan(aniso(df))
     @test occursin("brm_hsgp_multigroup_weights(b_hsgpw_t_u_g, omega2_hsgp_t_u_by_g, " *
@@ -228,8 +228,8 @@ model {
 
 function compiled(sb, tag)
     mkpath(CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
 end
 
 function reference_name(n)
@@ -311,8 +311,8 @@ end
 @testset "replay keeps the fitted levels and the multigroup coherence" begin
     df = level_df()
     sb = SBBRMI(mg(df); mod=@__MODULE__)
-    @test BRM.stan_code(reprocess(sb, df)) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(reprocess(sb, df)) == StanBlocks.stan_code(sb)
     subset = (; t=df.t[1:8], g=df.g[1:8], u=df.u[1:8], y=df.y[1:8])
-    @test occursin("brm_hsgp_multigroup_weights(", BRM.stan_code(reprocess(sb, subset)))
+    @test occursin("brm_hsgp_multigroup_weights(", StanBlocks.stan_code(reprocess(sb, subset)))
     @test reprocess(RKBRMI(mg(df)), df) isa RKBRMI
 end

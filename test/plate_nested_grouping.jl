@@ -297,9 +297,9 @@ end
         class_frame=CLASSES, class_pos=[2, 1, 3, 1, 2])
     replay = reprocess(sb, future)
     @test replay.data[:kernel_nsub_y_cell] == 5
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     direct = SBBRMI(coarse_cells_model(future); mod=@__MODULE__, total_groups=())
-    @test BRM.stan_code(direct) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(direct) == StanBlocks.stan_code(sb)
     for key in keys(direct.data)
         @test isequal(replay.data[key], direct.data[key])
     end

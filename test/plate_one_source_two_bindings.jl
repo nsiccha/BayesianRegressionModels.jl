@@ -70,8 +70,8 @@ const FOLDER = joinpath(tempdir(), "brm-plate-one-source-two-bindings")
 function compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     mkpath(FOLDER)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
     (; sb, code, stan, names=BridgeStan.param_unc_names(stan.model))
 end
 
@@ -114,8 +114,8 @@ end
     end
     # A frozen replay onto the same rows keeps the density.
     again = reprocess(c.sb, columns(d))
-    stan = BRM.stan_instantiate(again; path=joinpath(FOLDER, "replay_" *
-        string(hash(BRM.stan_code(again)); base=16) * ".stan"))
+    stan = StanBlocks.stan_instantiate(again; path=joinpath(FOLDER, "replay_" *
+        string(hash(StanBlocks.stan_code(again)); base=16) * ".stan"))
     q = 0.2 .* randn(Xoshiro(4), length(c.names))
     @test BridgeStan.log_density(stan.model, q; propto=false) ≈
         BridgeStan.log_density(c.stan.model, q; propto=false) atol=1e-10

@@ -12,6 +12,37 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.443
+
+- **Breaking:** StanBlocks is a weak dependency, and BridgeStan is no longer a
+  dependency. The Stan backend (SBBRMI) is the extension
+  `BayesianRegressionModelsStanBlocksExt`, which loads with StanBlocks, so an
+  environment that only uses RKBRMI resolves, installs and loads neither
+  StanBlocks nor BridgeStan nor StanLogDensityProblems. Code that uses the
+  Stan backend adds StanBlocks to its environment and writes
+  `using BayesianRegressionModels, StanBlocks`. Without it, `SBBRMI(brmi)`
+  raises an error that says so.
+  - `stan_code`, `stan_model` and `stan_instantiate` are StanBlocks' functions
+    and come with `using StanBlocks`; BRM no longer re-exports them.
+  - BRM no longer exports its SLIC submodels (`popefs`, the `ranef_*` family,
+    `cdirichlet`, `c0dirichlet`, `c01dirichlet`, the `_sb_*` term
+    submodels, …); they are values of the extension. A consumer that builds
+    its own `StanBlocks.SlicModel` with one reads it with the new
+    `brm_stan_submodel(name)`, for example `brm_stan_submodel(:popefs)`.
+    SBBRMI still resolves them in a model built for the caller's module
+    (`SBBRMI(brmi; mod=@__MODULE__)`). `show(::SBBRMI)` binds the ones a
+    model's body names in a new `BRM submodels:` section
+    (`popefs = BayesianRegressionModels.brm_stan_submodel(:popefs)`), so the
+    printed program still evaluates under `using BayesianRegressionModels,
+    StanBlocks`.
+  - An RK `@plate` cell's lowercase Stan family token (`normal(…)`,
+    `censored(normal, …)`, `to_vector`, Stan's ODE builtins) resolves only
+    with StanBlocks loaded; an RK-only environment writes the Julia form,
+    for example `Normal(…)`.
+  - Until BRM has an RK-native plan for them, an RK program that binds no
+    observation (a prior-only program) still reads the Stan backend's
+    declaration plan and needs StanBlocks loaded.
+
 ## 0.2.442
 
 - A fitted RK open, `RKBRMI(template, state)`, reuses the structural lowering

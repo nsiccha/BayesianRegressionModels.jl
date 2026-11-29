@@ -88,9 +88,9 @@ end
 
     one = SBBRMI(brmi; mod=@__MODULE__, total_groups=[:unit => [:base]])
     @test predictors(one) == [:base]
-    @test BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=:unit => :base)) == BRM.stan_code(one)
+    @test StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=:unit => :base)) == StanBlocks.stan_code(one)
     @test predictors(SBBRMI(brmi; mod=@__MODULE__, total_groups=(:unit => [:amp, :base],))) == [:amp, :base]
-    code = BRM.stan_code(one)
+    code = StanBlocks.stan_code(one)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("rows_dot_product(total_base", code)
 
@@ -180,7 +180,7 @@ end
     end
     rebuilt = generative_plan(plan, future)
     @test predictors(rebuilt) == [:base]
-    @test StanBlocks.stanc_check(BRM.stan_code(rebuilt); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(rebuilt); warn_pedantic=false).ok
 end
 
 @testset "the joint WarmupHMC wrapper mixes totals with the group's conventional blocks" begin

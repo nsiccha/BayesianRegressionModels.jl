@@ -27,12 +27,12 @@ const DF = (; x=round.(2 .* rand(N) .- 1; digits=3), u=round.(rand(N); digits=3)
 
 build(builder; data=DF, kwargs...) =
     SBBRMI(builder(data); mod=@__MODULE__, total_groups=(), kwargs...)
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 
 function instantiate(sb)
     mkpath(KNOWN_CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(KNOWN_CACHE, string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(KNOWN_CACHE, string(hash(code)) * ".stan"))
 end
 
 # The log density (propto=false, jacobian=false) of a compiled model at a
@@ -447,7 +447,7 @@ end
     @test sort(known_keys) == [:hsgp_x_known_length_scale, :hsgp_x_known_sigma]
     @test data[:hsgp_x_known_length_scale] == 0.7
     @test data[:hsgp_x_known_sigma] == 0.4
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     d = brm_descriptor(sb; name=:both)
     check = hsgp_boundary_check(d, zeros(3, 0), String[]; predictor=:mu, term=:hsgp_x)
     @test check.mean_rho ≈ [0.7]

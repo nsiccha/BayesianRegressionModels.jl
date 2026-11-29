@@ -21,6 +21,7 @@ using BridgeStan, LinearAlgebra, LogDensityProblems, Random
 
 module ComponentBlocks
 using BayesianRegressionModels, Distributions
+using StanBlocks
 
 @brm function kinetics(subject)
     log(CL) ~ 1 + (1 | pk | subject)

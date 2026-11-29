@@ -16,6 +16,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module PlateOutputReadModels
 using BayesianRegressionModels, Distributions
+using StanBlocks
 # `tot` collected last: the spelling that always worked.
 reordered(d) = @brm d begin
     sigma ~ Exponential(1.0)

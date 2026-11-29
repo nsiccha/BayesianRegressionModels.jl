@@ -215,7 +215,7 @@ SM_RUNTIME && @testset "BridgeStan: a one-margin |ID| block is the plain block's
         y ~ Normal(mu, sigma)
     end
     folder = mktempdir()
-    model(brmi, name) = BRM.stan_instantiate(sm_build(brmi);
+    model(brmi, name) = StanBlocks.stan_instantiate(sm_build(brmi);
         path=joinpath(folder, name * ".stan")).model
     shared_model, plain_model = model(shared, "shared"), model(plain, "plain")
     rename = Dict("r_mu_g_tau.1" => "b_p_g_tau.1",

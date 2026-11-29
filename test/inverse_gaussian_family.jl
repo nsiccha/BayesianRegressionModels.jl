@@ -138,21 +138,21 @@ end
         y ~ Normal(0.0, sigma)
     end
     prior_model = SBBRMI(prior((; y=[1.0])); mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(prior_model)).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(prior_model)).ok
 
     prior_short = @brm begin
         sigma ~ InverseGaussian(1.5)
         y ~ Normal(0.0, sigma)
     end
     @test StanBlocks.stanc_check(
-        BRM.stan_code(SBBRMI(prior_short((; y=[1.0])); mod=@__MODULE__))).ok
+        StanBlocks.stan_code(SBBRMI(prior_short((; y=[1.0])); mod=@__MODULE__))).ok
 
     prior_unit = @brm begin
         sigma ~ InverseGaussian()
         y ~ Normal(0.0, sigma)
     end
     @test StanBlocks.stanc_check(
-        BRM.stan_code(SBBRMI(prior_unit((; y=[1.0])); mod=@__MODULE__))).ok
+        StanBlocks.stan_code(SBBRMI(prior_unit((; y=[1.0])); mod=@__MODULE__))).ok
 
     prior_bad_arity = @brm begin
         sigma ~ InverseGaussian(1.0, 2.0, 3.0)
@@ -186,7 +186,7 @@ stan_block(code, name) = something(match(Regex("(?ms)^$name \\{\\n(.*?)^\\}"), c
         end),
     )
     for builder in programs
-        code = BRM.stan_code(SBBRMI(builder((; dummy=[1.0])); mod=@__MODULE__))
+        code = StanBlocks.stan_code(SBBRMI(builder((; dummy=[1.0])); mod=@__MODULE__))
         @test StanBlocks.stanc_check(code).ok
         @test isempty(strip(stan_block(code, "parameters")))
         @test occursin("sigma = brm_inverse_gaussian_rng(", code)
@@ -200,7 +200,7 @@ end
         sigma ~ InverseGaussian(m, 2.0)
         y ~ Normal(0.0, sigma)
     end
-    code = BRM.stan_code(SBBRMI(fitted((; y=[0.4, -0.2])); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(fitted((; y=[0.4, -0.2])); mod=@__MODULE__))
     @test StanBlocks.stanc_check(code).ok
     @test occursin(r"real<lower=0(\.0)?> sigma;", stan_block(code, "parameters"))
     @test occursin("sigma ~ brm_inverse_gaussian(m, 2.0);", stan_block(code, "model"))
@@ -211,7 +211,7 @@ end
         sigma ~ restricted(InverseGaussian(1.0, 2.0); lower=0.5, upper=3.0)
         y ~ Normal(0.0, sigma)
     end
-    code = BRM.stan_code(SBBRMI(narrowed((; y=[0.4, -0.2])); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(narrowed((; y=[0.4, -0.2])); mod=@__MODULE__))
     @test StanBlocks.stanc_check(code).ok
     @test occursin(r"real<lower=0\.5, upper=3(\.0)?> sigma;", stan_block(code, "parameters"))
     @test occursin("sigma ~ brm_inverse_gaussian(1.0, 2.0);", stan_block(code, "model"))
@@ -219,7 +219,7 @@ end
         sigma ~ restricted(InverseGaussian(1.0, 2.0); lower=0.0)
         y ~ Normal(0.0, sigma)
     end
-    code = BRM.stan_code(SBBRMI(restating((; dummy=[1.0])); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(restating((; dummy=[1.0])); mod=@__MODULE__))
     @test StanBlocks.stanc_check(code).ok
     @test occursin("sigma = brm_inverse_gaussian_rng(", code)
 end

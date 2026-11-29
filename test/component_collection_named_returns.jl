@@ -321,7 +321,7 @@ end
     y = [.2, -.4, .7, -.9]
     sb = SBBRMI(mixed_model((; records, y)); mod=@__MODULE__, total_groups=())
     path = joinpath(mktempdir(), "mixed-readings.stan")
-    model = BRM.stan_instantiate(sb; path).model
+    model = StanBlocks.stan_instantiate(sb; path).model
     names = BridgeStan.param_unc_names(model)
     descriptor = brm_descriptor(sb)
     u = [.15, -.2, .25, -.3]

@@ -1,4 +1,5 @@
 using Test, BayesianRegressionModels, Distributions, Serialization
+using StanBlocks
 const BRM = BayesianRegressionModels
 const DOC_DATA = (; x=[-0.4, 0.2, 0.8], y=[0.1, 0.3, 0.7])
 const DOC_SOURCE = quote

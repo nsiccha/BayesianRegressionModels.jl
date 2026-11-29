@@ -66,10 +66,10 @@ end
     @test sb.data[:kernel_loc_obs_read_ragged] == PREGROUPED.obs_read
     @test sb.data[:kernel_loc_read_time_ragged] == PREGROUPED.read_time
     @test !haskey(sb.data, :read_subject)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    stan = BRM.stan_instantiate(sb; path=joinpath(mkpath(joinpath(tempdir(),
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(mkpath(joinpath(tempdir(),
         "brm-index-into")), "declared.stan"))
-    stan_ref = BRM.stan_instantiate(reference; path=joinpath(tempdir(),
+    stan_ref = StanBlocks.stan_instantiate(reference; path=joinpath(tempdir(),
         "brm-index-into", "pregrouped.stan"))
     @test BridgeStan.param_unc_names(stan.model) ==
           BridgeStan.param_unc_names(stan_ref.model)

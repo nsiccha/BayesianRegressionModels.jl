@@ -59,7 +59,7 @@ end
     @test isempty(ranef_effect_priors(brmi))
 
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
@@ -105,7 +105,7 @@ end
     # Formula-derived R2D2 constants are recorded as frozen preprocessing, so
     # a shared-ID resample target can rebuild them and move only z to GQ.
     replayed = reprocess(sb, df; resample_groups=[:subject])
-    replayed_code = BayesianRegressionModels.stan_code(replayed)
+    replayed_code = StanBlocks.stan_code(replayed)
     @test StanBlocks.stan.transpiles(replayed.model)
     @test StanBlocks.stanc_check(replayed_code; warn_pedantic=false).ok
     replayed_block = only(b for b in ranef_blocks(replayed) if b.id === :p)
@@ -139,7 +139,7 @@ end
         conc ~ Normal(eta, 1)
     end
     plain = SBBRMI(plain_builder(df); mod=@__MODULE__)
-    plain_code = BayesianRegressionModels.stan_code(plain)
+    plain_code = StanBlocks.stan_code(plain)
     @test StanBlocks.stan.transpiles(plain.model)
     @test StanBlocks.stanc_check(plain_code; warn_pedantic=false).ok
     @test occursin("real<lower=0.0> r2d2_eta_tau_bsv;", plain_code)
@@ -155,7 +155,7 @@ end
         conc ~ Normal(eta, 1)
     end
     control = SBBRMI(control_builder(df); mod=@__MODULE__)
-    control_code = BayesianRegressionModels.stan_code(control)
+    control_code = StanBlocks.stan_code(control)
     @test !occursin("r2d2", control_code)
     @test occursin("pop_eta_beta_pop ~ std_normal();", control_code)
     @test occursin("r_eta_subject", control_code)
@@ -190,7 +190,7 @@ end
     @test all(s -> s.family === r2d2, joint_specs)
 
     joint = SBBRMI(joint_brmi; mod=@__MODULE__)
-    joint_code = BayesianRegressionModels.stan_code(joint)
+    joint_code = StanBlocks.stan_code(joint)
     @test StanBlocks.stan.transpiles(joint.model)
     @test StanBlocks.stanc_check(joint_code; warn_pedantic=false).ok
     @test occursin("b_p_subject_r2d2_1_R2 ~ beta(2.0, 2.0);", joint_code)
@@ -208,7 +208,7 @@ end
     # z moves to generated quantities; R², phi, L and both reference scales
     # remain fitted coordinates.
     joint_cv = reprocess(joint, df; resample_groups=[:subject])
-    joint_cv_code = BayesianRegressionModels.stan_code(joint_cv)
+    joint_cv_code = StanBlocks.stan_code(joint_cv)
     @test StanBlocks.stan.transpiles(joint_cv.model)
     @test StanBlocks.stanc_check(joint_cv_code; warn_pedantic=false).ok
     block = only(b for b in ranef_blocks(joint_cv) if b.id === :p)
@@ -226,7 +226,7 @@ end
         conc ~ Normal(eta_a + eta_b, 1)
     end
     flat_cor = SBBRMI(flat_cor_builder(df); mod=@__MODULE__)
-    flat_cor_code = BayesianRegressionModels.stan_code(flat_cor)
+    flat_cor_code = StanBlocks.stan_code(flat_cor)
     @test StanBlocks.stan.transpiles(flat_cor.model)
     @test StanBlocks.stanc_check(flat_cor_code; warn_pedantic=false).ok
     @test occursin("b_p_subject_L ~ lkj_corr_cholesky(3.0);", flat_cor_code)
@@ -248,7 +248,7 @@ end
         conc ~ Normal(eta_a + eta_b + eta_c, sigma_pk)
     end
     icc = SBBRMI(icc_builder(df); mod=@__MODULE__)
-    icc_code = BayesianRegressionModels.stan_code(icc)
+    icc_code = StanBlocks.stan_code(icc)
     @test StanBlocks.stan.transpiles(icc.model)
     @test StanBlocks.stanc_check(icc_code; warn_pedantic=false).ok
     @test occursin("b_p_subject_r2d2_1_R2 ~ beta(1.0, 1.0);", icc_code)
@@ -273,7 +273,7 @@ end
         conc ~ Normal(exp(log_CL - log_V) * time, 1)
     end
     partial = SBBRMI(partial_builder(df); mod=@__MODULE__)
-    partial_code = BayesianRegressionModels.stan_code(partial)
+    partial_code = StanBlocks.stan_code(partial)
     @test StanBlocks.stan.transpiles(partial.model)
     @test StanBlocks.stanc_check(partial_code; warn_pedantic=false).ok
     # `wt` is excluded (share 0) and keeps its own loc/scale via the fallback
@@ -332,7 +332,7 @@ end
         conc ~ Normal(exp(log_CL - log_ka) * time, 1)
     end
     noop = SBBRMI(covariate_free(df); mod=@__MODULE__)
-    noop_code = BayesianRegressionModels.stan_code(noop)
+    noop_code = StanBlocks.stan_code(noop)
     @test StanBlocks.stan.transpiles(noop.model)
     @test StanBlocks.stanc_check(noop_code; warn_pedantic=false).ok
     @test occursin("r2d2_log_CL_R2 ~ beta(1.0, 1.0);", noop_code)

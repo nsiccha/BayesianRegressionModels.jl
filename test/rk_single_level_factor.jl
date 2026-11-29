@@ -6,6 +6,7 @@ using Random: Xoshiro
 
 module SingleLevelFactor
 using BayesianRegressionModels, Distributions
+using StanBlocks
 using Random: Xoshiro
 const N = 20
 const BASE = let rng = Xoshiro(7)

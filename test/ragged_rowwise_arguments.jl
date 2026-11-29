@@ -121,7 +121,7 @@ whole_memory_addprop(code) = occursin(
     plate = only(argument_plates(sb))
     @test occursin("addprop", sprint(show, plate))
     @test plate.args[2] in observation(sb).args[3].args
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test !whole_memory_addprop(code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
@@ -158,7 +158,7 @@ end
         replayed = reprocess(omitted, replay_data)
         for (model, segments) in ((bound, nothing), (omitted, [4, 7]),
                                   (replayed, [3, 5]))
-            code = BayesianRegressionModels.stan_code(model)
+            code = StanBlocks.stan_code(model)
             @test !whole_memory_addprop(code)
             @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
             segments === nothing && continue
@@ -193,7 +193,7 @@ plate_iterables(plate) = plate.args[3].args[1].args[2:end]
         @test occursin("addprop", sprint(show, plate))
         replayed = reprocess(omitted, replay_data)
         for (model, segments) in ((omitted, [3, 4, 8]), (replayed, [1, 3, 5]))
-            code = BayesianRegressionModels.stan_code(model)
+            code = StanBlocks.stan_code(model)
             @test !whole_memory_addprop(code)
             @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
             output = brm_output(brm_descriptor(model), :y;
@@ -219,7 +219,7 @@ plate_iterables(plate) = plate.args[3].args[1].args[2:end]
     mixed = @test_logs (:warn, r"`y` bind\(s\) no data column") SBBRMI(
         with_qt(merge(drop_response(grouped_data), (; qt))); mod=@__MODULE__)
     @test mixed.model.observations == (:qt, :y)
-    @test !whole_memory_addprop(BayesianRegressionModels.stan_code(mixed))
+    @test !whole_memory_addprop(StanBlocks.stan_code(mixed))
     reference = SBBRMI(qt_only((; subject=grouped_data.subject, qt));
         mod=@__MODULE__)
     problem = StanBlocks.stan_instantiate(mixed.model)

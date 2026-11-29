@@ -35,7 +35,7 @@ const ordinal_forecast_labels = (; grade=["mid", "mid", "mid"],
         @test forecast.preproc[response].const_.n_levels == 3
         @test forecast.data[Symbol(response, :_thresholds_length)] == 2
     end
-    code = BRM.stan_code(forecast)
+    code = StanBlocks.stan_code(forecast)
     checked = StanBlocks.stanc_check(code; warn_pedantic=false)
     checked.ok || @error "ordinal forecast rejected by stanc" output=checked.output
     @test checked.ok
@@ -50,7 +50,7 @@ const ordinal_forecast_labels = (; grade=["mid", "mid", "mid"],
     partial = reprocess(fit, merge(ordinal_forecast_rows, (; detected=[0, 1])))
     @test partial.held_out == Set((:grade, :stage, :rating))
     @test :fit in [operation.name for operation in brm_descriptor(partial).operations]
-    @test occursin("detected_likelihood", BRM.stan_code(partial))
+    @test occursin("detected_likelihood", StanBlocks.stan_code(partial))
     @test BRM.stan_data(partial)[:detected] == [0, 1]
 
     # A later replay can restore labels and can drop them again. The fitted
@@ -58,10 +58,10 @@ const ordinal_forecast_labels = (; grade=["mid", "mid", "mid"],
     labelled_rows = merge(ordinal_forecast_rows, ordinal_forecast_labels)
     control = reprocess(fit, labelled_rows; held_out=(:grade, :stage, :rating, :detected))
     restored = reprocess(forecast, labelled_rows)
-    @test BRM.stan_code(restored) == BRM.stan_code(control)
+    @test StanBlocks.stan_code(restored) == StanBlocks.stan_code(control)
     @test BRM.stan_data(restored) == BRM.stan_data(control)
-    @test BRM.stan_code(reprocess(forecast, ordinal_forecast_rows)) == code
-    @test BRM.stan_code(reprocess(restored, ordinal_forecast_rows)) == code
+    @test StanBlocks.stan_code(reprocess(forecast, ordinal_forecast_rows)) == code
+    @test StanBlocks.stan_code(reprocess(restored, ordinal_forecast_rows)) == code
     @test_throws r"level" reprocess(forecast,
         merge(labelled_rows, (; grade=["unseen", "mid", "low"])))
     @test isequal(fit.data, original_data)
@@ -69,9 +69,9 @@ const ordinal_forecast_labels = (; grade=["mid", "mid", "mid"],
     # Fitted unconstrained draws feed the forecast directly. Supplying arbitrary
     # valid placeholder classes gives the same predictive draws; the true
     # future classes are not needed even by that older, values-bearing route.
-    fit_problem = BRM.stan_instantiate(fit)
-    forecast_problem = BRM.stan_instantiate(forecast)
-    control_problem = BRM.stan_instantiate(control)
+    fit_problem = StanBlocks.stan_instantiate(fit)
+    forecast_problem = StanBlocks.stan_instantiate(forecast)
+    control_problem = StanBlocks.stan_instantiate(control)
     fit_names = BridgeStan.param_unc_names(fit_problem.model)
     @test BridgeStan.param_unc_names(forecast_problem.model) == fit_names
     @test BridgeStan.param_unc_names(control_problem.model) == fit_names
@@ -104,7 +104,7 @@ end
             fit = SBBRMI(builder((; x=[-1., 0., 1., 2.], y=categories)); mod=@__MODULE__)
             forecast = reprocess(fit, (; x=[0.2, 0.7]))
             @test forecast.data[:y_thresholds_length] == maximum(categories) - 1
-            @test StanBlocks.stanc_check(BRM.stan_code(forecast); warn_pedantic=false).ok
+            @test StanBlocks.stanc_check(StanBlocks.stan_code(forecast); warn_pedantic=false).ok
         end
     end
     # The threshold design supplies a row axis even when eta or discrimination
@@ -119,7 +119,7 @@ end
         fit = SBBRMI(builder((; x=[-1., 0., 1., 2.], w=[0., 1., 0., 1.],
             y=[1, 2, 3, 1])); mod=@__MODULE__)
         forecast = reprocess(fit, (; x=[0.2, 0.7], w=[0., 1.]))
-        @test StanBlocks.stanc_check(BRM.stan_code(forecast); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(forecast); warn_pedantic=false).ok
     end
     builder = @brm begin
         eta ~ 0 + x + (1 | group)
@@ -130,5 +130,5 @@ end
     forecast = reprocess(fit, (; x=[0.2, 0.7], group=[:c, :c]); resample_groups=[:group])
     @test forecast.held_out == Set((:y,))
     @test forecast.data[:y_thresholds_length] == 2
-    @test StanBlocks.stanc_check(BRM.stan_code(forecast); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(forecast); warn_pedantic=false).ok
 end

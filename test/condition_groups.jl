@@ -31,7 +31,7 @@ const future = (; kind=["a","b","b","a"], area=[1,2,2,1], site=[17,4,17,39], bat
     replay = reprocess(sb, future; condition_groups=selection, resample_groups=:batch)
     plan = reprocess(generative_plan(sb), future; condition_groups=selection, resample_groups=:batch)
     @test Set(plan.cv_groups) == Set([:site,:batch])
-    @test BRM.stan_code(plan) == BRM.stan_code(replay)
+    @test StanBlocks.stan_code(plan) == StanBlocks.stan_code(replay)
     @test restan_data(sb, future; condition_groups=selection, resample_groups=:batch) == BRM.stan_data(plan)
     @test only(filter(b -> b.group === :site, ranef_blocks(replay))).generated
     @test length(brm_outputs(brm_descriptor(replay); component=:conditional_moments)) == 1
@@ -44,14 +44,14 @@ const future = (; kind=["a","b","b","a"], area=[1,2,2,1], site=[17,4,17,39], bat
         condition_groups=(site=:reading, area=:reading), resample_groups=:batch)
 
     rebound = reprocess(replay, merge(future,(; reading=-future.reading)))
-    @test BRM.stan_code(rebound) == BRM.stan_code(replay)
+    @test StanBlocks.stan_code(rebound) == StanBlocks.stan_code(replay)
     @test_throws ArgumentError reprocess(replay, Base.structdiff(future, (; reading=nothing)))
     @test_throws ArgumentError reprocess(sb, merge(future,(;count=ones(Int,4)));
         condition_groups=selection, resample_groups=:batch, held_out=:reading)
 
     mktempdir() do dir
-        from = BRM.stan_instantiate(sb; path=joinpath(dir,"training.stan")).model
-        to = BRM.stan_instantiate(replay; path=joinpath(dir,"forecast.stan")).model
+        from = StanBlocks.stan_instantiate(sb; path=joinpath(dir,"training.stan")).model
+        to = StanBlocks.stan_instantiate(replay; path=joinpath(dir,"forecast.stan")).model
         training_names = string.(BridgeStan.param_unc_names(from))
         forecast_names = string.(BridgeStan.param_unc_names(to))
         u = zeros(1, length(training_names))
@@ -93,7 +93,7 @@ end
     replay(x) = reprocess(sb, (; site=[42], reading=[x]); condition_groups=(site=:reading,))
     mktempdir() do dir
         function samples(x)
-            target = BRM.stan_instantiate(replay(x); path=joinpath(dir,"one.stan")).model
+            target = StanBlocks.stan_instantiate(replay(x); path=joinpath(dir,"one.stan")).model
             v = zeros(length(BridgeStan.param_unc_names(target)))
             names = string.(BridgeStan.param_names(target; include_tp=true,include_gq=true))
             k = only(findall(==("level.1"),names))

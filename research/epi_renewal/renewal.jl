@@ -373,7 +373,7 @@ const RESULTS = joinpath(@__DIR__, "results", "renewal")
 
 function build(brmi; held_out=())
     sb = SBBRMI(brmi; mod=@__MODULE__, held_out)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     stanc = StanBlocks.stanc_check(code; warn_pedantic=false)
     stanc.ok || error("stanc rejected the model:\n" * stanc.output)
     (; sb, code, problem=StanBlocks.stan_instantiate(sb.model))

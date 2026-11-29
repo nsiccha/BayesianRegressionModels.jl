@@ -6,6 +6,7 @@
 # standard names, elementwise when broadcast, and StanBlocks'
 # `reshape(v, m, n)` as the column-major fill `to_matrix` also describes.
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 
 const DATA = (; x=[[0.1, 0.4, 0.2, 0.3], [0.5, 0.2, 0.1, 0.6]], total=[3.0, 2.5])
 

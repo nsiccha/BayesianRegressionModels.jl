@@ -91,7 +91,7 @@ const mgd_sd = @brm begin
     y ~ Normal(mu, 1.0)
 end
 
-stan(brmi) = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
 
 @testset "SBBRMI emission" begin
     df = level_df()
@@ -112,7 +112,7 @@ stan(brmi) = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__))
     @test occursin("hsgp_t_by_g_lambda~lognormal(", replace(stan(mgd_sd(df)), r"\s+" => ""))
     sb = SBBRMI(icm_known(df); mod=@__MODULE__)
     @test sb.data[:L_levelcor_C] ≈ Matrix(cholesky(Symmetric(df.C)).L)
-    @test occursin("L_levelcor_C * b_hsgpw_t_g", BRM.stan_code(sb))
+    @test occursin("L_levelcor_C * b_hsgpw_t_g", StanBlocks.stan_code(sb))
 end
 
 @testset "a per-level length scale under the multigroup coherence is refused" begin
@@ -158,7 +158,7 @@ end
         :Omega in outputs && @test brm_output(d, :Omega).dims == (R, R)
         md = BRM.brm_description_markdown(BRM.brm_description(d))
         @test occursin(phrase, md)
-        @test BRM.stan_code(reprocess(sb, df)) == BRM.stan_code(sb)
+        @test StanBlocks.stan_code(reprocess(sb, df)) == StanBlocks.stan_code(sb)
         @test reprocess(RKBRMI(model(df)), df) isa RKBRMI
     end
 end
@@ -234,8 +234,8 @@ model {
 
 function compiled(sb, tag)
     mkpath(CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
 end
 
 # BRM's SB coordinates under the references' names.

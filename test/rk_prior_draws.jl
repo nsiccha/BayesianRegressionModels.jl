@@ -52,7 +52,7 @@ end
     design = (; dose=[0.3, 3.0, 7.1], y=zeros(3))
     native = rk_draw_values(reprocess(prior, design), batch, (:mu, :slope, :sigma))
     sb = SBBRMI(model(design); mod=@__MODULE__)
-    stan = BRM.stan_instantiate(sb).model
+    stan = StanBlocks.stan_instantiate(sb).model
     names = BridgeStan.param_names(stan; include_tp=false, include_gq=false)
     outputs = BridgeStan.param_names(stan; include_tp=true, include_gq=false)
     descriptor = brm_descriptor(sb)

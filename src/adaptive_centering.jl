@@ -1147,8 +1147,7 @@ Base.show(io::IO, b::_HSGPAdaptiveCenteringBlock) = print(
     isempty(b.harmonics) ? ")" : ", periodic)",
 )
 
-_adaptive_stan_expr_value(x::StanBlocks.StanExpr) =
-    _adaptive_stan_expr_value(x.expr)
+
 _adaptive_stan_expr_value(x) = x
 
 # A declared constraint's value. StanBlocks evaluates every output's
@@ -1163,8 +1162,6 @@ _adaptive_stan_expr_value(x) = x
 # gets the view from its model, at the cost of one more `stan_descriptor`.
 # Shared by adaptive centering and `parameter_draws`.
 _brm_stan_view(d) = d.stan
-_brm_stan_view(plan::GenerativePlan) =
-    Base.invokelatest(StanBlocks.stan_descriptor, plan.model)
 
 function _brm_constraint_value(d, output::BRMOutput, key::Symbol)
     raw = output.constraints[key]

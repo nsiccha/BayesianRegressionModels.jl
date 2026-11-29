@@ -22,6 +22,7 @@
 using Test
 using Random
 using BayesianRegressionModels
+using StanBlocks
 
 const BRM = BayesianRegressionModels
 

@@ -31,14 +31,14 @@ tied_subjects = (; subject=[101, 102], age=[41.0, 41.0], wt=[66.0, 66.0],
 two_subjects = (; subject=[101, 102], age=[41.0, 50.0], wt=[66.0, 71.0],
                   ht=[168.0, 172.0], y=zeros(2))
 
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 
 @testset "one new subject replays on the training transform" begin
     fit = SBBRMI(subject_builder(subject_train); mod=@__MODULE__, total_groups=())
     reference = reprocess(fit, two_subjects; resample_groups=[:subject])
     for frame in (one_subject, tied_subjects)
         replay = reprocess(fit, frame; resample_groups=[:subject])
-        @test BRM.stan_code(replay) == BRM.stan_code(reference)
+        @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(reference)
         @test stanc_ok(replay)
         for key in (:standardize_age, :zscale_wt, :center_ht)
             @test replay.preproc[key].const_ == fit.preproc[key].const_
@@ -83,7 +83,7 @@ end
     end
     fit = SBBRMI(builder(subject_train); mod=@__MODULE__, total_groups=())
     copied = SBBRMI(builder(deepcopy(subject_train)); mod=@__MODULE__, total_groups=())
-    @test BRM.stan_code(copied) == BRM.stan_code(fit)
+    @test StanBlocks.stan_code(copied) == StanBlocks.stan_code(fit)
     labels = sort!([key for key in keys(fit.preproc) if occursin("_expr_", String(key))])
     @test length(labels) == 2
     @test labels == sort!([key for key in keys(copied.preproc)
@@ -117,7 +117,7 @@ end
         for sex in (["m"], ["f"])
             frame = merge(one_subject, (; sex))
             replay = reprocess(fit, frame; resample_groups=[:subject])
-            @test BRM.stan_code(replay) == BRM.stan_code(reference)
+            @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(reference)
             @test stanc_ok(replay)
             data = StanBlocks.stan_data(replay.model)
             for key in keys_
@@ -173,7 +173,7 @@ end
         fit = SBBRMI(builder(train); mod=@__MODULE__, total_groups=())
         # Plain frozen replay of the training frame reproduces the fit.
         replay = reprocess(fit, train)
-        @test BRM.stan_code(replay) == BRM.stan_code(fit)
+        @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(fit)
         @test StanBlocks.stan_data(replay.model) == StanBlocks.stan_data(fit.model)
         @test restan_data(fit, train) == StanBlocks.stan_data(fit.model)
         # A frozen replay of fitted subjects carrying one level.
@@ -186,7 +186,7 @@ end
         @test stanc_ok(reference)
         one = merge(one_subject, (; sex=one_sex))
         replay = reprocess(fit, one; resample_groups=[:subject])
-        @test BRM.stan_code(replay) == BRM.stan_code(reference)
+        @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(reference)
         @test stanc_ok(replay)
         @test restan_data(fit, one; resample_groups=[:subject]) ==
             StanBlocks.stan_data(replay.model)
@@ -229,7 +229,7 @@ end
     end
     train = merge(subject_train, (; sex=[1, 2, 1, 2], grp=fill(1, 4)))
     fit = SBBRMI(builder(train); mod=@__MODULE__, total_groups=())
-    @test BRM.stan_code(reprocess(fit, train)) == BRM.stan_code(fit)
+    @test StanBlocks.stan_code(reprocess(fit, train)) == StanBlocks.stan_code(fit)
     @test restan_data(fit, train) == StanBlocks.stan_data(fit.model)
     two = merge(two_subjects, (; sex=[1, 2], grp=[1, 1]))
     resampled_two = reprocess(fit, two; resample_groups=[:subject])
@@ -239,5 +239,5 @@ end
     # reserved them from the replay rows' levels; todo `05x61gq`).
     one = reprocess(fit, merge(one_subject, (; sex=[1], grp=[1])); resample_groups=[:subject])
     @test stanc_ok(one)
-    @test BRM.stan_code(one) == BRM.stan_code(resampled_two)
+    @test StanBlocks.stan_code(one) == StanBlocks.stan_code(resampled_two)
 end

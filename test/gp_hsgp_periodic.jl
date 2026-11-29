@@ -270,8 +270,8 @@ end
     plan = generative_plan(periodic_builder, df; mod=@__MODULE__)
     replayed_plan = reprocess(plan, new_df)
     @test replayed_plan.data[:PHI_hsgp_x] ≈ ref_basis(new_df.x, 5, PERIOD)
-    @test BayesianRegressionModels.stan_code(replayed_plan) ==
-          BayesianRegressionModels.stan_code(plan)
+    @test StanBlocks.stan_code(replayed_plan) ==
+          StanBlocks.stan_code(plan)
     @test :reprocess in Symbol[op.name for op in brm_descriptor(sb).operations]
 end
 

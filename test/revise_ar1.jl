@@ -4,9 +4,11 @@ using Revise
 using BayesianRegressionModels, StanBlocks, Test
 
 const BRM = BayesianRegressionModels
+# Julia methods and SLIC values the Stan extension defines for its own use.
+const SBExt = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
 
 @testset "AR1 submodel values survive package rescans" begin
-    models = copy(BRM._sb_ar1_normal_models)
+    models = copy(SBExt._sb_ar1_normal_models)
     @test length(models) == 16
     for (key, model) in models
         # The previous registration evaluated this anonymous macro. Direct
@@ -19,8 +21,8 @@ const BRM = BayesianRegressionModels
     for _ in 1:2
         Revise.revise(BRM; force=false)
         @test isempty(Revise.queue_errors)
-        @test keys(BRM._sb_ar1_normal_models) == keys(models)
-        @test all(key -> BRM._sb_ar1_normal_models[key] === models[key], keys(models))
+        @test keys(SBExt._sb_ar1_normal_models) == keys(models)
+        @test all(key -> SBExt._sb_ar1_normal_models[key] === models[key], keys(models))
     end
 end
 

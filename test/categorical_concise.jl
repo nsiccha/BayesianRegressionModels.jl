@@ -188,7 +188,7 @@ end
 @testset "concise categorical reaches Stan and BridgeStan" begin
     concise = concise_builder(df)
     concise_sb = SBBRMI(concise; mod=@__MODULE__)
-    concise_code = BRM.stan_code(concise_sb)
+    concise_code = StanBlocks.stan_code(concise_sb)
     @test StanBlocks.stanc_check(concise_code; warn_pedantic=false).ok
     @test occursin("y_cat ~ categorical_logit(y_cat_categorical_logits);",
                    concise_code)
@@ -204,13 +204,13 @@ end
     # Four classes: the same Stan program, a larger coefficient block.
     four_df = merge(df, (; y_cat=[20, 10, 30, 40, 30, 10]))
     four_sb = SBBRMI(concise_builder(four_df); mod=@__MODULE__)
-    @test BRM.stan_code(four_sb) == concise_code
+    @test StanBlocks.stan_code(four_sb) == concise_code
     @test four_sb.data[:y_cat_nonreference] == 3
     @test concise_sb.data[:y_cat] == [2, 1, 3, 2, 3, 1]
     @test concise_sb.preproc[:y_cat].const_.levels == [10, 20, 30]
 
     distributional_sb = SBBRMI(distributional_builder(df); mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(distributional_sb);
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(distributional_sb);
                                  warn_pedantic=false).ok
 
     replayed = reprocess(concise_sb, merge(df, (;

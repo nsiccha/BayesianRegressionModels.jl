@@ -57,7 +57,7 @@ end
     @test sb.data[:center_x_mean] ≈ mean(observed)
     @test !haskey(sb.data, :standardize_x)
     @test popcoefnames(sb.parent, :mu)[1:3] == [:Intercept, :standardize_x, :center_x]
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("vector<lower=0.0>[x_n_mis] x_y_mis;", code)
     same_mask = merge(MISSING_TOY, (;
@@ -65,7 +65,7 @@ end
     replay = reprocess(sb, same_mask)
     @test replay.data[:standardize_x_mean] == sb.data[:standardize_x_mean]
     @test replay.data[:standardize_x_scale] == sb.data[:standardize_x_scale]
-    @test BayesianRegressionModels.stan_code(replay) == code
+    @test StanBlocks.stan_code(replay) == code
     fresh = reprocess(sb, same_mask; freeze_constants=false)
     @test fresh.data[:standardize_x_mean] ≈ mean(skipmissing(same_mask.x))
     @test fresh.data[:standardize_x_scale] ≈ std(collect(skipmissing(same_mask.x)))
@@ -80,7 +80,7 @@ end
     @test replay.data[:x_obs] == [1.3, 2.7, 1.8]
     @test replay.data[:Jobs_x] == [1, 3, 5]
     @test replay.data[:Jmis_x] == [2, 4]
-    @test BayesianRegressionModels.stan_code(replay) == BayesianRegressionModels.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     changed = merge(MISSING_TOY, (;
         x=Union{Missing,Float64}[missing, 0.6, 2.1, missing, 1.4],))
     # Fitted draws address rows, so a changed frozen mask would reassign them.
@@ -161,7 +161,7 @@ end
     for (builder, family) in ((MISSING_JOINT_NORMAL, Normal),
                               (MISSING_JOINT_LOGNORMAL, LogNormal))
         sb = SBBRMI(builder(MISSING_TOY); mod=@__MODULE__)
-        code = BayesianRegressionModels.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test occursin("mz[Jobs_z]", code) && occursin("mz[Jmis_z]", code)
         @test occursin("zs[Jobs_z]", code) && occursin("zs[Jmis_z]", code)
@@ -250,7 +250,7 @@ end
     @test startswith(string(labels[3]), "log_")
     @test startswith(string(labels[6]), "standardize_")
     sb = SBBRMI(bound; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     observed_log = log.([2.0, 3.0, 2.9])
     @test sb.data[Symbol(labels[6], :_mean)] ≈ mean(observed_log)
@@ -282,7 +282,7 @@ end
         x=Union{Missing,Float64}[1.3, missing, 2.7, missing, 1.8],
         z=Union{Missing,Float64}[1.6, missing, 1.0, missing, 1.2],))
     replay = reprocess(sb, updated)
-    @test BayesianRegressionModels.stan_code(replay) == code
+    @test StanBlocks.stan_code(replay) == code
     for key in (:center_ratio_mean, Symbol(labels[6], :_mean), Symbol(labels[6], :_scale))
         @test replay.data[key] == sb.data[key]
     end
@@ -321,7 +321,7 @@ end
     observed = [complete.x[i] + complete.z[i] for i in (2, 3, 4)]
     @test sb.data[:standardize_combined_mean] ≈ mean(observed)
     @test sb.data[:standardize_combined_scale] ≈ std(observed)
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     changed = merge(complete, (; x=complete.x .+ 0.2,))
     @test reprocess(sb, changed).data[:standardize_combined_mean] == sb.data[:standardize_combined_mean]
     @test reprocess(sb, changed; freeze_constants=false).data[:standardize_combined_mean] ≈ mean(observed) + 0.2
@@ -340,7 +340,7 @@ end
     bound = MISSING_SHARED(df)
     @test popcoefnames(bound, :mu1) == popcoefnames(bound, :mu2)
     sb = SBBRMI(bound; mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     problem = StanBlocks.stan_instantiate(sb.model)
     names = BridgeStan.param_unc_names(problem.model)
     full_names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
@@ -393,7 +393,7 @@ end
 @stestset "shared derived missing covariate transforms survive frozen subject CV" begin
     sb = SBBRMI(MISSING_DERIVED_SHARED_KERNEL(MISSING_DERIVED_TOY); mod=@__MODULE__)
     cv = reprocess(sb, MISSING_DERIVED_TOY; resample_groups=[:subject])
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(cv); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(cv); warn_pedantic=false).ok
     source, target = StanBlocks.stan_instantiate(sb.model), StanBlocks.stan_instantiate(cv.model)
     source_names, target_names = BridgeStan.param_unc_names(source.model), BridgeStan.param_unc_names(target.model)
     @test all("$(stem)_y_mis.$i" in source_names && "$(stem)_y_mis.$i" in target_names
@@ -464,7 +464,7 @@ end
     complete_mi = SBBRMI(MISSING_PLAIN(complete); mod=@__MODULE__)
     @test complete_mi.data[:x_obs] == complete.x
     @test isempty(complete_mi.data[:Jmis_x])
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(complete_mi)).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(complete_mi)).ok
     replay_mi = reprocess(complete_mi, complete)
     @test replay_mi.data[:x_obs] == complete.x
     @test isempty(replay_mi.data[:Jmis_x])

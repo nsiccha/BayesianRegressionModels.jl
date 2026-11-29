@@ -15,7 +15,7 @@
 # packages the docs environment has: BayesianRegressionModels, Distributions and the
 # standard library. The fitting packages are loaded after the model.
 
-using BayesianRegressionModels, Distributions
+using BayesianRegressionModels, StanBlocks, Distributions
 using Random, Statistics, LinearAlgebra
 
 # ═══════════════════════════════════════════════════════════════════════════════

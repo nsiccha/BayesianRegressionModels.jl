@@ -58,7 +58,7 @@ const one_axis = @brm begin
 end
 
 function check_pair(rk, sb, tag; finite_differences=true)
-    stan = BRM.stan_instantiate(sb;
+    stan = StanBlocks.stan_instantiate(sb;
         path=joinpath(tempdir(), "grouped_anisotropic_$tag.stan"))
     transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
     problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))

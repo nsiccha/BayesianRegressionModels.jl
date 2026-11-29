@@ -36,7 +36,7 @@ end
 
 @testset "Normal analytic weights lower to sigma / sqrt(weight)" begin
     sb = SBBRMI(analytic_builder(analytic_df))
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test sb.data[:brm_weight_y] == Float64.(analytic_df.replicate_k)
     @test occursin("sqrt(brm_weight_y)", code)
     # What this pins is the SCALE: analytic weights rescale sigma and hand the
@@ -58,7 +58,7 @@ end
     )
     replay = reprocess(sb, new_df)
     @test replay.data[:brm_weight_y] == Float64.(new_df.replicate_k)
-    @test BRM.stan_code(replay) == code
+    @test StanBlocks.stan_code(replay) == code
 end
 
 frequency_builder = @brm begin
@@ -74,7 +74,7 @@ end
 @testset "frequency and power weights use the StanBlocks weighted HOF" begin
     freq_df = (; y=[-0.2, 0.1, 0.7], repeats=[1, 3, 2])
     freq_sb = SBBRMI(frequency_builder(freq_df))
-    freq_code = BRM.stan_code(freq_sb)
+    freq_code = StanBlocks.stan_code(freq_sb)
     @test freq_sb.data[:brm_weight_y] == [1.0, 3.0, 2.0]
     @test occursin("weighted_normal_lpdf", freq_code)
     @test occursin("weighted_normal_lpdfs", freq_code)
@@ -82,7 +82,7 @@ end
 
     power_df = (; counts=[0, 1, 3], power=[0.25, 1.0, 2.5])
     power_sb = SBBRMI(power_builder(power_df))
-    power_code = BRM.stan_code(power_sb)
+    power_code = StanBlocks.stan_code(power_sb)
     @test power_sb.data[:brm_weight_counts] == power_df.power
     @test occursin("weighted_poisson_lpmf", power_code)
     @test occursin("weighted_poisson_lpmfs", power_code)

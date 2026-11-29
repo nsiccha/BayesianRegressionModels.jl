@@ -221,7 +221,7 @@ function stan_emissions(brmi::BRM.BRMI, mod::Module;
     try
         sb = Base.invokelatest(BRM.SBBRMI, brmi; mod=mod, total_groups)
         sb_source = strip(sprint(show, sb), '\n')
-        stan_source = strip(Base.invokelatest(BRM.stan_code, sb), '\n')
+        stan_source = strip(Base.invokelatest(StanBlocks.stan_code, sb), '\n')
         return sb_source, stan_source
     catch err
         required && rethrow()

@@ -54,9 +54,9 @@ function build_and_trace_in_function(builder, data)
     sb = SBBRMI(builder(data); mod=@__MODULE__, total_groups=:auto)
     @test !isempty(total_effect_blocks(sb))
     direct_src = StanBlocks.stan_code(sb.model)
-    src = BRM.stan_code(sb)
+    src = StanBlocks.stan_code(sb)
     @test direct_src == src
-    traced = BRM.stan_model(sb)
+    traced = StanBlocks.stan_model(sb)
     (; sb, src, traced)
 end
 
@@ -72,10 +72,10 @@ end
     # Compile entry exists on the SBBRMI (same invokelatest pattern as the
     # trace entries; the C++ compile itself is covered by
     # test/total_effects_integration.jl at top level).
-    @test applicable(BRM.stan_instantiate, infunc.sb)
+    @test applicable(StanBlocks.stan_instantiate, infunc.sb)
 
     # Same builder + same data at top level: identical Stan source.
     sb_top = SBBRMI(builder(data); mod=@__MODULE__, total_groups=:auto)
-    @test BRM.stan_code(sb_top) == infunc.src
+    @test StanBlocks.stan_code(sb_top) == infunc.src
     @test StanBlocks.stan_code(sb_top.model) == infunc.src
 end

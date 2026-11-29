@@ -461,7 +461,7 @@ function coordinate_transport_fixture(brmi, name; mod=PublicCoordinateTransport,
     sb = SBBRMI(brmi; mod, total_groups=(), centered_groups)
     path = joinpath(tempdir(), "brm-coordinate-transport", name * ".stan")
     mkpath(dirname(path))
-    stan = BRM.stan_instantiate(sb; path)
+    stan = StanBlocks.stan_instantiate(sb; path)
     stan_names = BridgeStan.param_unc_names(stan.model)
     saved_names = copy(stan_names)
     transport = brm_coordinate_transport(rk, sb, stan_names)
@@ -937,7 +937,7 @@ end
     brmi = PublicSubmodelTransport.build_renamed(data)
     rk = RKBRMI(brmi)
     sb = SBBRMI(brmi; mod=PublicSubmodelTransport, total_groups=())
-    stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(),
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
         "brm-coordinate-transport", "provider-renamed.stan"))
     err = try
         brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))

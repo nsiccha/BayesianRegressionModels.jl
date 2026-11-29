@@ -34,7 +34,7 @@ const SEL_DATA = (; x=[0.0, 1.0, 0.0, 1.0, 2.0, 3.0], g=[1, 1, 2, 2, 3, 3],
     # The retained design is the verified Z matrix: a constant column here.
     @test block.design == ones(6, 1)
     # Carrier names resolve against the emitted Stan source, not convention.
-    code = BRM.stan_code(pilot)
+    code = StanBlocks.stan_code(pilot)
     @test occursin("r_mu_g_log_scale", code)
     names = ["r_mu_g_log_scale"]
     # Balanced groups, constant precision: raw = K / (1 + K), K = tau^2 * info.
@@ -70,7 +70,7 @@ end
         s2z_groups=[:g], s2z_rho=0.5, total_groups=())
     block = only(BRM.s2z_effect_blocks(sb))
     @test block.design ≈ hcat(ones(6), df.x)
-    code = BRM.stan_code(pilot)
+    code = StanBlocks.stan_code(pilot)
     @test occursin("b_mu__g__nocor__1_g_tau ~ lognormal(0.0, 1.0);", code)
     @test occursin("b_mu__g__nocor__2_g_tau", code)
     # Name-based (not positional) carrier lookup: decoy column first.

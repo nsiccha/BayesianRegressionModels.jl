@@ -96,8 +96,8 @@ end
         @test BRM.popcoefnames(brmi, :v) == [:Intercept, :x]
         @test BRM.popcoefnames(brmi, :f) == [:op_x]
         explicit = wildcard_model(replace(body, "effect(:, x)" => "effect(v, x)"))
-        @test BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=())) ==
-            BRM.stan_code(SBBRMI(explicit; mod=@__MODULE__, total_groups=()))
+        @test StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=())) ==
+            StanBlocks.stan_code(SBBRMI(explicit; mod=@__MODULE__, total_groups=()))
         stan = consumer_stan(brmi, "wildcard-ownership-$evidence")
         mapping = [Symbol(name) => replace(name, "." => "_"; count=1) for name in
             ("pop_log_v.beta_pop.1", "pop_log_v.beta_pop.2", "pop_f.beta_pop.1")]

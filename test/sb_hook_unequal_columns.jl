@@ -218,7 +218,7 @@ end
     h = only(d.highlights)
     @test h.name === :u_doubled
     @test h.definition.binding === :_doubled
-    code = BayesianRegressionModels.stan_code(d.plan)
+    code = StanBlocks.stan_code(d.plan)
     @test occursin("u_doubled(", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end

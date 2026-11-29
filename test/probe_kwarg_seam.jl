@@ -81,7 +81,7 @@ println("=== Transpile check ===")
 @assert StanBlocks.stan.transpiles(model) "SEAM FAIL: model does not transpile"
 println("Transpile: PASSED")
 
-code = BayesianRegressionModels.stan_code(sbbrmi)
+code = StanBlocks.stan_code(sbbrmi)
 
 println("\n=== Generated Stan code ===")
 println(code)

@@ -76,7 +76,7 @@ const SHAPES = [
         (:tau_inactive, :tau_active, :b_active, :n_inactive, :z)),
 ]
 
-emitted(sb) = BayesianRegressionModels.stan_code(sb)
+emitted(sb) = StanBlocks.stan_code(sb)
 
 @testset "a scale prior's input named like a submodel binding" begin
     for (label, (model, names)) in SHAPES

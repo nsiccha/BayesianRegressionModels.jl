@@ -6,6 +6,7 @@
 # inlined `lhs_local`.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Distributions
+using StanBlocks
 using Enzyme, LogDensityProblems, LinearAlgebra
 using DifferentiationInterface: AutoEnzyme
 include(joinpath(@__DIR__, "testset_filter.jl"))

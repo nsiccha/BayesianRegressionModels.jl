@@ -41,10 +41,10 @@ end
         brmi = builder(ARRAY_DATA)
         before = deepcopy(ARRAY_DATA)
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-        code = BayesianRegressionModels.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test isequal(ARRAY_DATA, before)
-        @test BayesianRegressionModels.stan_code(
+        @test StanBlocks.stan_code(
             SBBRMI(brmi; mod=@__MODULE__, total_groups=())) == code
     end
     sb = SBBRMI(ARRAY_MIXED(ARRAY_DATA); mod=@__MODULE__, total_groups=())
@@ -56,7 +56,7 @@ end
     fresh = SBBRMI(ARRAY_MIXED(merge(ARRAY_DATA, (; shift=-0.3)));
         mod=@__MODULE__, total_groups=())
     @test fresh.data[:shift] == -0.3
-    @test BayesianRegressionModels.stan_code(replay) == BayesianRegressionModels.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
 end
 
 @stestset "scalar arrays match independent densities gradients and outputs" begin

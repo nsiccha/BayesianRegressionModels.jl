@@ -79,7 +79,7 @@ const CALLABLE_CACHE = joinpath(tempdir(), "brm-callable-priors")
         y ~ Normal(theta, sigma)
     end
     sb = SBBRMI(builder(data); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("registered_positive_lpdf(x[1])", code)
     # The positive support is the declaration's bound, so the generated
     # density carries no coordinate guard for it.
@@ -123,7 +123,7 @@ end
         y ~ Normal(mu, 1)
     end
     r2_data = (; subject=["a", "a", "b"], y=[0.1, -0.2, 0.3])
-    r2_code = BRM.stan_code(SBBRMI(r2_builder(r2_data); mod=@__MODULE__))
+    r2_code = StanBlocks.stan_code(SBBRMI(r2_builder(r2_data); mod=@__MODULE__))
     @test occursin("reference_scale ~ registered_plain(0.7, 0.2);", r2_code)
     @test count("reference_scale ~ registered_plain", r2_code) == 1
     @test StanBlocks.stanc_check(r2_code; warn_pedantic=false).ok
@@ -159,7 +159,7 @@ end
     end
     data = (; subject=["a", "a", "b"], y=[0.1, -0.2, 0.3])
     sb = SBBRMI(builder(data); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin(r"brm_vector_prior_[0-9a-f]+_lpdf", code)
     @test occursin("registered_plain_lpdf(x[1]", code)
@@ -174,7 +174,7 @@ end
     end
     data = (; y=[0.1, -0.2])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    code = BRM.stan_code(descriptor.plan)
+    code = StanBlocks.stan_code(descriptor.plan)
     @test occursin("real<lower=-1.0, upper=1.0> theta;", code)
     @test occursin("theta ~ registered_plain(location, scale);", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -267,7 +267,7 @@ end)
         y ~ Normal(theta, sigma)
     end
     sb = SBBRMI(builder(data); mod=UserModFull)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("usermod_flat_lpdf(x[1])", code)
     @test occursin(r"b_docblock_school_tau ~ brm_vector_prior_", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -341,7 +341,7 @@ end)
         y ~ Normal(theta, sigma)
     end
     sb = SBBRMI(builder(data); mod=UserModType)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("typemod_half_normal_lpdf(x[1]", code)
     @test occursin(r"b_docblock_school_tau ~ brm_vector_prior_", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -370,7 +370,7 @@ end
         mu ~ 1 + s(x)
         y ~ Normal(mu, 1)
     end
-    smooth_code = BRM.stan_code(SBBRMI(smooth_builder(smooth_data); mod=UserModFull))
+    smooth_code = StanBlocks.stan_code(SBBRMI(smooth_builder(smooth_data); mod=UserModFull))
     @test occursin("usermod_flat_lpdf", smooth_code)
     @test StanBlocks.stanc_check(smooth_code; warn_pedantic=false).ok
 
@@ -383,7 +383,7 @@ end
         effect(mu, x2) ~ Normal(0, 0.5)
         y ~ Normal(mu, 1)
     end
-    pop_code = BRM.stan_code(SBBRMI(pop_builder(pop_data); mod=UserModFull))
+    pop_code = StanBlocks.stan_code(SBBRMI(pop_builder(pop_data); mod=UserModFull))
     @test occursin("usermod_normal_lpdf", pop_code)
     @test StanBlocks.stanc_check(pop_code; warn_pedantic=false).ok
 
@@ -395,7 +395,7 @@ end
         effect(mu, g) ~ usermod_normal_factory()
         y ~ Normal(mu, 1)
     end
-    cat_code = BRM.stan_code(SBBRMI(cat_builder(cat_data); mod=UserModFull))
+    cat_code = StanBlocks.stan_code(SBBRMI(cat_builder(cat_data); mod=UserModFull))
     @test occursin("usermod_normal_lpdf", cat_code)
     @test StanBlocks.stanc_check(cat_code; warn_pedantic=false).ok
 end
@@ -411,7 +411,7 @@ end
         sd(:, selblock) ~ selectivemod_flat_factory()
         y ~ Normal(theta, sigma)
     end
-    code = BRM.stan_code(SBBRMI(builder(data); mod=UserModSelective))
+    code = StanBlocks.stan_code(SBBRMI(builder(data); mod=UserModSelective))
     @test occursin("selectivemod_flat_lpdf(x[1])", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end
@@ -427,7 +427,7 @@ end
     data = (; y=[0.1, -0.2])
 
     sb = SBBRMI(builder(data); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("theta ~ registered_plain((location + 0.2 + 0.3), scale);", code)
     @test occursin("y ~ registered_plain((theta + 0.1 + -0.1), 1);", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok

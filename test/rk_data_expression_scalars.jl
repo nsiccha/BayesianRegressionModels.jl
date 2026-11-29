@@ -182,8 +182,8 @@ const SCALAR_FOLDER = joinpath(tempdir(), "brm-rk-data-expression-scalars")
 function scalar_compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__)
     mkpath(SCALAR_FOLDER)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(SCALAR_FOLDER,
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(SCALAR_FOLDER,
         replace(label, r"[^a-z0-9]+" => "_") * "_" * string(hash(code); base=16) * ".stan"))
     (; sb, stan, names=BridgeStan.param_unc_names(stan.model))
 end
@@ -256,8 +256,8 @@ end
             a, b = check_one_program(case.builder, data, other)
             # SBBRMI serves both values with one program too: the value is Stan data.
             get(case, :stan, true) &&
-                @test BRM.stan_code(SBBRMI(case.builder(data); mod=@__MODULE__)) ==
-                    BRM.stan_code(SBBRMI(case.builder(other); mod=@__MODULE__))
+                @test StanBlocks.stan_code(SBBRMI(case.builder(data); mod=@__MODULE__)) ==
+                    StanBlocks.stan_code(SBBRMI(case.builder(other); mod=@__MODULE__))
             la, lb = scalar_likelihood(a), scalar_likelihood(b)
             for u in scalar_probes(1)
                 @test Base.invokelatest(lb, u) ≈
@@ -280,8 +280,8 @@ end
                 check_against_stan(backend, brmi, case.label)
             end
             check_one_program(case.builder, data, other)
-            @test BRM.stan_code(SBBRMI(case.builder(data); mod=@__MODULE__)) ==
-                BRM.stan_code(SBBRMI(case.builder(other); mod=@__MODULE__))
+            @test StanBlocks.stan_code(SBBRMI(case.builder(data); mod=@__MODULE__)) ==
+                StanBlocks.stan_code(SBBRMI(case.builder(other); mod=@__MODULE__))
         end
     end
 end

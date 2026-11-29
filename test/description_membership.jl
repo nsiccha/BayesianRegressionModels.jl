@@ -1,4 +1,5 @@
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 import Markdown
 @testset "weighted pooled multi-membership axes" begin
     data=(;g1=["a","a","b"],g2=["b","c","c"],

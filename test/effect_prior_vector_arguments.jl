@@ -20,7 +20,7 @@ const LEVELS = (; y=[0.4, 1.3, -0.2, 2.1, 0.9, 1.7],
 const SCALES = [0.5, 1.0, 2.0, 4.0]
 
 sb(brmi) = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-code(brmi) = BRM.stan_code(sb(brmi))
+code(brmi) = StanBlocks.stan_code(sb(brmi))
 reparsed(brmi, data) = Base.invokelatest(
     Base.invokelatest(Core.eval, @__MODULE__, BRM._brm(string(brmi))), data)
 rk_source(backend) = sprint(Base.show_unquoted, BRM._rk_emit_ast(backend.plan).main)
@@ -28,7 +28,7 @@ rk_source(backend) = sprint(Base.show_unquoted, BRM._rk_emit_ast(backend.plan).m
 # The compiled program's log density at fixed unconstrained points, keyed by
 # coordinate name.
 function stan_points(brmi, label)
-    stan = BRM.stan_instantiate(sb(brmi);
+    stan = StanBlocks.stan_instantiate(sb(brmi);
         path=joinpath(mktempdir(), "effect_vector_$label.stan"))
     names = BridgeStan.param_unc_names(stan.model)
     n = length(names)
@@ -39,7 +39,7 @@ end
 # RKBRMI against the compiled Stan program through the coordinate transport.
 function check_rk_against_stan(brmi, label)
     backend, problem = consumer_problem(brmi)
-    stan = BRM.stan_instantiate(sb(brmi);
+    stan = StanBlocks.stan_instantiate(sb(brmi);
         path=joinpath(mktempdir(), "effect_vector_rk_$label.stan"))
     transport = brm_coordinate_transport(backend, sb(brmi),
         BridgeStan.param_unc_names(stan.model))

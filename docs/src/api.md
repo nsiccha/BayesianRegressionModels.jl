@@ -313,8 +313,8 @@ rk_new_population_effects
 rkppl_model
 rkppl_source
 stan_data
-stan_instantiate
-stan_model
+Main.StanBlocks.stan_instantiate(::SBBRMI)
+Main.StanBlocks.stan_model(::SBBRMI)
 structure_of
 term_priors
 transpiles
@@ -328,8 +328,11 @@ Additional exports in this task group:
 
 ### [`stan_code`](@id stan_code)
 
-Re-exported from StanBlocks. `stan_code(sb::SBBRMI)` returns the emitted Stan
-program for the bound model; [`stan_data`](@ref) returns its corresponding data.
+StanBlocks' function, with a method for `SBBRMI` once StanBlocks is loaded
+(`using BayesianRegressionModels, StanBlocks`): `stan_code(sb::SBBRMI)` returns
+the emitted Stan program for the bound model; [`stan_data`](@ref) returns its
+corresponding data. `stan_model` and `stan_instantiate` above are StanBlocks'
+functions in the same way.
 
 ## Response families
 

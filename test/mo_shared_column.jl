@@ -40,7 +40,7 @@ mo_df = (;
     @test popcoefnames(brmi, :a) == [:x, :mo_g]
     @test popcoefnames(brmi, :b) == [:x, :mo_g]
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # First occurrence keeps the historical carrier; the repeat qualifies.
     @test occursin("mo_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo_b_g_simplex_incr ~ dirichlet", code)
@@ -75,7 +75,7 @@ end
     blocks = (a=:pop_a, b=:pop_b, c=:pop_log_c)
     sb = SBBRMI(brmi; mod=@__MODULE__)
     d = brm_descriptor(sb)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("mo_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo_b_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo_log_c_g_simplex_incr ~ dirichlet", code)
@@ -115,7 +115,7 @@ end
         yb ~ Normal(b, 1.0)
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # Each predictor's own Dirichlet concentration reaches its own carrier.
     # Each term's concentration is its own Stan datum (BRM 0.2.233).
     @test occursin("mo_g_simplex_incr ~ dirichlet(mo_g_alpha);", code)
@@ -138,7 +138,7 @@ end
         yq ~ Normal(q, 1.0)
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("mo1_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo1_q_g_simplex_incr ~ dirichlet", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -154,7 +154,7 @@ end
         ya ~ Normal(a, 1.0)
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # brms semantics: two occurrences, two independent increment simplexes.
     @test occursin("mo_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo_a_g_simplex_incr ~ dirichlet", code)
@@ -187,7 +187,7 @@ end
         ya ~ Normal(a, 1.0)
     end
     sb = SBBRMI(builder(rdf); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("mo_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo_a_g_simplex_incr ~ dirichlet", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -213,7 +213,7 @@ end
         yb ~ Normal(b, 1.0)
     end
     sb = SBBRMI(builder(rdf); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("mo_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo_b_g_simplex_incr ~ dirichlet", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -258,9 +258,9 @@ end
     sb_work = SBBRMI(workaround; mod=@__MODULE__)
     # Same codes drive both programs.
     @test sb_fixed.data[:g_idx] == sb_work.data[:ga_idx] == sb_work.data[:gb_idx]
-    code_fixed = BRM.stan_code(sb_fixed)
+    code_fixed = StanBlocks.stan_code(sb_fixed)
     code_work = replace(
-        BRM.stan_code(sb_work),
+        StanBlocks.stan_code(sb_work),
         "mo_gb" => "mo_b_g", "mo_ga" => "mo_g",
         "gb_idx" => "g_idx", "ga_idx" => "g_idx")
     @test _mo_shared_without_data(code_work) ==
@@ -276,7 +276,7 @@ end
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
     again = reprocess(sb, mo_df)
-    code = BRM.stan_code(again)
+    code = StanBlocks.stan_code(again)
     @test occursin("mo_g_simplex_incr ~ dirichlet", code)
     @test occursin("mo_b_g_simplex_incr ~ dirichlet", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok

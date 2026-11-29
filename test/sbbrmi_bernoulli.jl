@@ -32,7 +32,7 @@ end)(merge(df, (; gg=[1, 2, 1, 2])))
 
 berno_code(brmi) = begin
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     code

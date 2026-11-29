@@ -11,6 +11,7 @@
 #     julia --project=test test/rk_adaptive_centering.jl [testset filter...]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, Distributions, Random, LinearAlgebra
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL, Enzyme, LogDensityProblems, WarmupHMC
 using DifferentiationInterface: AutoEnzyme
 using CategoricalArrays

@@ -153,7 +153,7 @@ end
         end
         oracle(u)=first(physical(u))
         sb=SBBRMI(brmi)
-        code=BRM.stan_code(sb)
+        code=StanBlocks.stan_code(sb)
         if label in ("original","ungrouped")
             prefix=grouped ? "hsgp_x_by_g" : "hsgp_x"
             for stem in ("rho","sigma")

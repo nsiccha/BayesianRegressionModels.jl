@@ -10,6 +10,7 @@
 
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Random
 using Distributions: Exponential, Normal, LKJCholesky, Uniform, truncated
 using Statistics: mean
@@ -71,7 +72,7 @@ covariates = (; x = randn(rng, n), subject = repeat(11:16; inner = 4))
 observed = merge(covariates, (; y = randn(rng, n)))       # `z` omitted
 both = merge(observed, (; z = randn(rng, n)))
 
-stan(b) = BRM.stan_code(SBBRMI(b; mod = @__MODULE__, total_groups = ()))
+stan(b) = StanBlocks.stan_code(SBBRMI(b; mod = @__MODULE__, total_groups = ()))
 rk(b) = (a = BRM.emit_rk_artifact(b; case_id = "prune"); (a.ast, a.defs))
 
 @testset "pruning gives the program of the formula without the pruned responses" begin

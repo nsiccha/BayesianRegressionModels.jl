@@ -26,6 +26,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module PlateGatheredPredictor
 using BayesianRegressionModels, Distributions
+using StanBlocks
 
 const DATA = (;
     x1=[0.1, -0.3, 0.5, 0.2, -0.1, 0.4],

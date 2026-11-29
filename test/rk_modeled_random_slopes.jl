@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module PublicModeledRandomSlope
 using BayesianRegressionModels, Distributions
+using StanBlocks
 function build(data)
     @brm data begin
         eta ~ 1 + (1 | location | subject)

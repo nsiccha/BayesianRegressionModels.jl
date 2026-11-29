@@ -6,6 +6,8 @@ import BridgeStan as BS
 import DifferentiationInterface as DI
 import LogDensityProblems as LDP
 const BRM = BayesianRegressionModels
+# Julia methods and SLIC values the Stan extension defines for its own use.
+const SBExt = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
 
 function vecchia_stan_data(; channels=false, seed=21)
     rng = MersenneTwister(seed)
@@ -54,7 +56,7 @@ end
     tables = BRM._brm_gmrf_footprint_data(f)
     L = [1.0 0.0; 0.5 sqrt(1 - 0.25)]
     x = 0.3 .* randn(MersenneTwister(1), f.ncoordinates)
-    @test BRM.brm_gmrf_vecchia_logdensity(x, 2.1, 1.3, L, values(tables)...) ≈
+    @test SBExt.brm_gmrf_vecchia_logdensity(x, 2.1, 1.3, L, values(tables)...) ≈
         BRM._brm_vecchia_logdensity(x, 2.1, 1.3, L, f) atol=1e-10
 end
 
@@ -67,7 +69,7 @@ end
             built = build_kernel(bound)
             rk = RKBRMI(model, artifact.plan, built)
             sb = SBBRMI(model; mod=@__MODULE__)
-            stan = BRM.stan_instantiate(sb)
+            stan = StanBlocks.stan_instantiate(sb)
             transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
             u = 0.1 .* sin.(1:built.layout.total)
             sampler = prepare_sampler(built, bound, u; backend=DI.AutoEnzyme(; mode=Enzyme.Reverse))
@@ -103,7 +105,7 @@ end
     fresh = BRM.reprocess(sb, subset; freeze_constants=false)
     @test fresh.data[keys_of(fresh.data, "_n_field")] == 3
     @test sort(fresh.data[keys_of(fresh.data, "_index")]) == 1:3
-    @test isfinite(BS.log_density(BRM.stan_instantiate(fresh).model,
+    @test isfinite(BS.log_density(StanBlocks.stan_instantiate(fresh).model,
         zeros(3 + fresh.data[keys_of(fresh.data, "_n_field")]); propto=false, jacobian=true))
 end
 

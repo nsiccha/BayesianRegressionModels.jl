@@ -1,5 +1,6 @@
 # Shared fixtures for RK parity and the independent BridgeStan spline anchors.
 using BayesianRegressionModels
+using StanBlocks
 using Distributions
 using Random: Xoshiro, randn
 

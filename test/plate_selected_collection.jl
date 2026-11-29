@@ -31,7 +31,7 @@ function selected_collection_builder(; side=false)
 end
 
 function selected_collection_problem(sb, tag)
-    BRM.stan_instantiate(sb; path=joinpath(mktempdir(), tag * ".stan"))
+    StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), tag * ".stan"))
 end
 
 @testset "selected vector cells remain indexable in ordinary helpers" begin
@@ -46,7 +46,7 @@ end
     for side in (false, true)
         builder = selected_collection_builder(; side)
         sb = SBBRMI(builder(data); mod=@__MODULE__)
-        @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         problem = selected_collection_problem(sb, "selected-collection-$side")
         @test BridgeStan.param_unc_num(problem.model) == 1
         for a in (-0.3, 0.0, 0.6)
@@ -58,7 +58,7 @@ end
             @test only(gradient) ≈ expected_gradient atol=2e-11 rtol=2e-11
         end
         prior = SBBRMI(builder(inputs); mod=@__MODULE__)
-        @test StanBlocks.stanc_check(BRM.stan_code(prior); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(prior); warn_pedantic=false).ok
         prior_problem = selected_collection_problem(prior, "selected-collection-prior-$side")
         @test BridgeStan.param_unc_num(prior_problem.model) == 0
         names = BridgeStan.param_names(prior_problem.model; include_tp=true, include_gq=true)

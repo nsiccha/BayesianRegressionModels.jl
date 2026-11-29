@@ -188,7 +188,7 @@ function capture_fixture(fixture)
         reprocess(sb, fixture.replay; freeze_constants=true) : nothing
     (;
         slic=sprint(show, sb.model.model),
-        stan=BRM.stan_code(sb),
+        stan=StanBlocks.stan_code(sb),
         data=stable_value(sb.data),
         preproc=stable_value(sb.preproc),
         declarations=map(identity_record, plan.declarations),
@@ -202,7 +202,7 @@ function capture_fixture(fixture)
         ),
         replay=isnothing(replay) ? nothing : (;
             slic=sprint(show, replay.model.model),
-            stan=BRM.stan_code(replay),
+            stan=StanBlocks.stan_code(replay),
             data=stable_value(replay.data),
             preproc=stable_value(replay.preproc),
         ),

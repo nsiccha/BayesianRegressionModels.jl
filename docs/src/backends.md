@@ -43,7 +43,7 @@ The generated panes come from the bound model during the documentation build;
 an unsupported backend shows its diagnostic in its tab.
 
 ```@example backend_inspection
-using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using BayesianRegressionModels, StanBlocks, ReactiveKernels, ReactiveKernelsPPL
 model = Main.BRMDocsComparisons.example_module(:BackendGuide).model
 sb = SBBRMI(model; total_groups=())
 rk = RKBRMI(model)
@@ -114,7 +114,7 @@ and effective priors. Check `complete` and `diagnostics` before treating
 the result as a complete scientific description.
 
 ```@example backend_description
-using BayesianRegressionModels
+using BayesianRegressionModels, StanBlocks
 model = Main.BRMDocsComparisons.example_module(:BackendGuide).model
 description = brm_description(brm_descriptor(SBBRMI(model; total_groups=())))
 @assert description.complete

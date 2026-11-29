@@ -102,7 +102,7 @@ end
 
 @testset "Stan: the dose axis equals the filled operation axis" begin
     dose_sb = sb_of(dose_axis_model(TRAINING.dose_axis))
-    @test StanBlocks.stanc_check(BRM.stan_code(dose_sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(dose_sb); warn_pedantic=false).ok
     # The basis is evaluated at the doses only.
     @test size(dose_sb.data[:PHI_hsgp_log_dose], 1) == 4
     filled = consumer_stan(filled_model(TRAINING.filled), "dose_axis_filled")
@@ -160,7 +160,7 @@ const NEW_SUBJECTS = operation_stream(;
     # The frozen basis at the replay's doses is the filled replay's at its dose rows.
     @test dose_replay.data[:PHI_hsgp_log_dose] ≈
           filled_replay.data[:PHI_hsgp_log_dose][[1, 3, 5], :] atol=1e-14
-    @test BRM.stan_code(dose_replay) == BRM.stan_code(dose_sb)
+    @test StanBlocks.stan_code(dose_replay) == StanBlocks.stan_code(dose_sb)
     resampled = reprocess(dose_sb, NEW_SUBJECTS.dose_axis; resample_groups=[:subject])
     @test size(resampled.data[:PHI_hsgp_log_dose], 1) == 2
 

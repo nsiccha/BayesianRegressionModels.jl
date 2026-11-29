@@ -106,7 +106,7 @@ function check_gather(label, data)
             for record in reverse(data.records)])
     replay = reprocess(rk, changed)
     replay_sb = reprocess(sb, changed)
-    replay_stan = BRM.stan_instantiate(replay_sb;
+    replay_stan = StanBlocks.stan_instantiate(replay_sb;
         path=joinpath(tempdir(), "brm-rk-consumer", "collection-replay-" * label * ".stan"))
     @test BridgeStan.param_unc_names(replay_stan.model) == names
     @test coordinate_names(replay.model.layout) == coordinate_names(rk.model.layout)
@@ -268,7 +268,7 @@ end
             for entry in reverse(endpoints)])
     replay = reprocess(rk, changed)
     @test coordinate_names(replay.model.layout) == coordinate_names(rk.model.layout)
-    replay_stan = BRM.stan_instantiate(reprocess(sb, changed);
+    replay_stan = StanBlocks.stan_instantiate(reprocess(sb, changed);
         path=joinpath(tempdir(), "brm-rk-consumer", "pipeline-replay.stan"))
     @test BridgeStan.param_unc_names(replay_stan.model) == names
     point = [.2, -.3, .1, -.2]

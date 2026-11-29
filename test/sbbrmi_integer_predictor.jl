@@ -53,7 +53,7 @@ intpred_logged(builder, df) =
 
     # Emission is unchanged: sex is treatment-coded, absent from beta_pop.
     @test popcoefnames(sb.parent, :eta) == [:Intercept, :len]
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("cat_eta_sex_beta", code)
@@ -103,7 +103,7 @@ end
     names = popcoefnames(sb.parent, :eta_p)
     @test length(names) == 3
     @test names[1:2] == [:Intercept, :len]
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test !occursin("cat_eta_p_sex", code)

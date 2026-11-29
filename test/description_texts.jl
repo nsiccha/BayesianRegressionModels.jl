@@ -2,6 +2,7 @@
 # every BRM text in German and the Markdown follows the description's language.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 using BayesianRegressionModels: aweights
 
 const TEXT_DATA=(;x=[-2.0,-0.5,0.7,2.5,3.0,4.2],g=[1,1,2,2,3,3],

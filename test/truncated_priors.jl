@@ -14,7 +14,7 @@ const BridgeStan = StanBlocks.BridgeStan
     end
     data = (; y=[0.1, 0.5])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    checked = StanBlocks.stanc_check(BRM.stan_code(descriptor.plan))
+    checked = StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan))
     checked.ok || @error "truncated-prior stanc" output=checked.output
     @test checked.ok
     cache = joinpath(tempdir(), "brm-truncated-priors")

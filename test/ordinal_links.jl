@@ -93,7 +93,7 @@ end
 
 @testset "typed ordinal formula lowering" begin
     sb = SBBRMI(ordinal_builder(ordinal_df))
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     checked = StanBlocks.stanc_check(code; warn_pedantic=false)
     checked.ok || @error "stanc rejected ordinal model" output=checked.output
     @test checked.ok
@@ -124,7 +124,7 @@ end
     @test replayed.data[:y_stopping] == new_df.y_stopping
     @test replayed.data[:treat] == Float64.(new_df.treat)
     @test StanBlocks.stanc_check(
-        BayesianRegressionModels.stan_code(replayed);
+        StanBlocks.stan_code(replayed);
         warn_pedantic=false).ok
 end
 

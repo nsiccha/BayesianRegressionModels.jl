@@ -64,7 +64,7 @@ end
 
 # Compile (cached by Stan hash) + evaluate the SBBRMI-emitted program at `q`.
 function sweep_eval(sb::BRM.SBBRMI, q::AbstractVector; case::AbstractString)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     stan_sha = _short_sha(code)
     mkpath(_SWEEP_CACHE)
     path = joinpath(_SWEEP_CACHE, "$(case)-$(stan_sha).stan")
@@ -122,7 +122,7 @@ function sweep_case(io::IO, case::AbstractString, build::Function;
         offset::Float64=0.0, offset_reason::String="",
         seeded_q::Union{Nothing,AbstractVector}=nothing)
     sb = build()
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     mkpath(_SWEEP_CACHE)
     path = joinpath(_SWEEP_CACHE, "$(case)-$(_short_sha(code)).stan")
     isfile(path) || write(path, code)

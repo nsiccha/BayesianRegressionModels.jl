@@ -16,7 +16,7 @@
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Statistics: mean
-const stan_code = BRM.stan_code
+const stan_code = StanBlocks.stan_code
 const stan_data = BRM.stan_data
 
 const COMPLETED = @brm begin

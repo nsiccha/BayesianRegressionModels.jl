@@ -32,8 +32,8 @@ function gmrf_output_cell_check()
         shift=[0.4, -0.7]))
     rows = ([1, 3, 4], [2])
     sb = SBBRMI(gmrf_output_cell_model(input); mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    problem = BRM.stan_instantiate(sb)
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    problem = StanBlocks.stan_instantiate(sb)
     names = BS.param_unc_names(problem.model)
     @test length(names) == 21
     a = only(findall(==("a"), names))

@@ -1,5 +1,6 @@
 # Run in a fresh process: julia --project=test test/laplace_start_imports.jl
 using BayesianRegressionModels, BridgeStan, Random, Test, WarmupHMC
+using StanBlocks
 
 const BRM = BayesianRegressionModels
 const group_ids = repeat(string.(1:16); inner=12)

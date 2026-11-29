@@ -153,8 +153,8 @@ const FOLDER = joinpath(tempdir(), "brm-rk-inline-response-location")
 function compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     mkpath(FOLDER)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(FOLDER,
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER,
         label * "_" * string(hash(code); base=16) * ".stan"))
     (; sb, stan, names=BridgeStan.param_unc_names(stan.model))
 end

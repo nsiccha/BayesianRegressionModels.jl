@@ -63,7 +63,7 @@ const addressed = @brm begin
     y ~ Normal(mu, 1.0)
 end
 
-stan(brmi) = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
 builds(f) = try
     f(); true
 catch
@@ -86,8 +86,8 @@ end
     # A known correlation is its Cholesky factor as data.
     sb = SBBRMI(known(df); mod=@__MODULE__)
     @test sb.data[:L_levelcor_C] ≈ Matrix(cholesky(Symmetric(df.C)).L)
-    @test occursin("b_mu__g_g = (L_levelcor_C * ", BRM.stan_code(sb))
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test occursin("b_mu__g_g = (L_levelcor_C * ", StanBlocks.stan_code(sb))
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 
     # One Omega correlates a shared `|ID|` block across its predictors.
     code = stan(shared(df))
@@ -206,8 +206,8 @@ model {
 
 function compiled(sb, tag)
     mkpath(CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
 end
 
 # BRM's ICM coordinates under the reference's names (M basis functions).
@@ -348,9 +348,9 @@ end
 @testset "replay keeps the fitted levels and their correlation" begin
     df = level_df()
     sb = SBBRMI(icm(df); mod=@__MODULE__)
-    @test BRM.stan_code(reprocess(sb, df)) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(reprocess(sb, df)) == StanBlocks.stan_code(sb)
     subset = (; t=df.t[1:8], g=df.g[1:8], y=df.y[1:8])
-    @test occursin("hsgp_t_by_g_beta_level = (Omega * ", BRM.stan_code(reprocess(sb, subset)))
+    @test occursin("hsgp_t_by_g_beta_level = (Omega * ", StanBlocks.stan_code(reprocess(sb, subset)))
     @test RKBRMI(icm(df)) isa RKBRMI
     @test reprocess(RKBRMI(icm(df)), df) isa RKBRMI
 end

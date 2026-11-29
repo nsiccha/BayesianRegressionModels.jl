@@ -14,6 +14,7 @@
 
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Random
 using Statistics
 import DifferentiationInterface as DI

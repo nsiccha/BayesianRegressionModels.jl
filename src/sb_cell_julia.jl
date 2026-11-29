@@ -69,18 +69,6 @@ _sb_julia_stan_builtin(::_BRMMatrixProduct, args) = (:*, args)
 _sb_julia_stan_builtin(::typeof(_brm_dotted_product), args) = (:.*, args)
 _sb_julia_stan_builtin(::_BRMRowScale, args) = (brm_scale_matrix_rows, args)
 
-# Julia broadcasts the vector along the first matrix axis. Singleton axes
-# can expand on either input, including when the other axis is empty.
-StanBlocks.@deffun begin
-    brm_scale_matrix_rows(X::matrix[n,k], b::vector[m])::matrix[(n == 1 ? m : n),k] = begin
-        if n == 1
-            return b * X[1, :]
-        elseif m == 1
-            return X * b[1]
-        end
-        return diag_pre_multiply(b, X)
-    end
-end
 
 # The Stan call for a Julia call, or `nothing` to keep the authored call.
 function _sb_julia_stan_call(callable, args)
@@ -124,16 +112,7 @@ _sb_julia_stan_call(::typeof(ones), args) = _sb_julia_stan_call(fill, Any[1.0; a
 _sb_julia_stan_call(::typeof(_brm_cell_vector_arg), args) =
     Expr(:call, brm_cell_vector_arg, args...)
 
-StanBlocks.@deffun begin
-    brm_cell_vector_arg(x::real, k::int)::vector[k] = rep_vector(x, k)
-    brm_cell_vector_arg(x::vector[n], k::int)::vector[k] = begin
-        if n == 1
-            return rep_vector(x[1], k)
-        end
-        @stan_assert n == k "law argument does not broadcast to the declared cell vector"
-        return x
-    end
-end
+
 # Stan concatenates two values at a time.
 _sb_julia_stan_call(::typeof(vcat), args) = length(args) < 2 ? nothing :
     foldl((a, b) -> Expr(:call, :append_row, a, b), args)
@@ -343,49 +322,14 @@ function _sb_cell_distribution_call(::Type{<:MvNormal}, positional, keywords)
     Expr(:call, brm_mvnormal, positional...)
 end
 
-StanBlocks.@deffun begin
-    brm_mvnormal_rng(vector[n], location::vector[n], covariance::matrix[n, n])::vector[n] = begin
-        result::vector[n]
-        if n > 0
-            result = multi_normal_rng(location, covariance)
-        end
-        return result
-    end
-    brm_mvnormal_lpdfs(value::vector[n], location::vector[n], covariance::matrix[n, n])::real = begin
-        result::real = 0.0
-        if n > 0
-            result = multi_normal_lpdf(value, location, covariance)
-        end
-        return result
-    end
-    @lhs @lpxf brm_mvnormal_lpdf(value::vector[n], location::vector[n], covariance::matrix[n, n])::real =
-        brm_mvnormal_lpdfs(value, location, covariance)
-end
 
 # An unbound family token (`normal`) names the StanBlocks family of that name.
 function _sb_cell_family_binding(scope, head)
     callable = _sb_cell_binding(scope, head)
-    callable === nothing && head isa Symbol && isdefined(StanBlocks, head) ?
-        getfield(StanBlocks, head) : callable
+    callable === nothing && head isa Symbol ? _brm_stan_token(head) : callable
 end
 
 _sb_cell_statement(x, scope) = _sb_cell_value(x, scope)
-function _sb_cell_statement(x::Expr, scope)
-    Meta.isexpr(x, :local, 1) &&
-        return Expr(:local, _sb_cell_statement(only(x.args), scope))
-    # A cell's `@scan` block and its step loop hold statements of their own.
-    _is_brm_scan(x) &&
-        return Expr(:macrocall, x.args[1:end-1]..., _sb_cell_block(x.args[end], scope))
-    Meta.isexpr(x, :for) &&
-        return Expr(:for, _sb_cell_value(x.args[1], scope), _sb_cell_block(x.args[2], scope))
-    Meta.isexpr(x, :call, 3) && x.args[1] === :~ || return _sb_cell_value(x, scope)
-    law = x.args[3]
-    if Meta.isexpr(law, :call) && first(law.args) === :weighted
-        law = _brm_cell_typed_weight(head -> _sb_cell_family_binding(scope, head),
-            law, "sbimpl"; normal=c -> c === Normal || c === StanBlocks.normal)
-    end
-    Expr(:call, :~, x.args[2], _sb_cell_logit_law(_sb_cell_family(law, scope)))
-end
 
 function _sb_cell_statements(statements, scope)
     out = Any[]
@@ -499,54 +443,3 @@ function _sb_ar1_normal_body(along::NTuple{3,Bool}, timed::Bool)
         end
     end
 end
-
-# One submodel per pattern of which of `mu`, `sigma`, `phi` vary along the
-# series, with a time column (`timed`) or one step apart.
-# Anonymous submodels are values, so construct them without top-level eval.
-# Keep the same scope and empty docstring metadata as an anonymous `@slic`.
-const _sb_ar1_normal_models = Dict{Tuple{NTuple{3,Bool},Bool},StanBlocks.SlicModel}()
-for along in Iterators.product((false, true), (false, true), (false, true)), timed in (false, true)
-    _sb_ar1_normal_models[(along, timed)] =
-        StanBlocks.SlicModel(_sb_ar1_normal_body(along, timed),
-            Dict{Symbol,Any}(:docstring => ""), @__MODULE__)
-end
-
-# A cell's statements with each `y ~ AR1Normal(...)` calling the AR(1)
-# submodel: on the observed series (`obs = y`), or drawing it when the
-# response is omitted and `y` is no cell parameter.
-function _sb_cell_ar1_normal_calls(statements, params)
-    any(_is_brm_ar1_normal, statements) || return statements
-    used = _brm_cell_value_refs!(Set{Symbol}(params), Expr(:block, statements...))
-    map(statements) do statement
-        _is_brm_ar1_normal(statement) || return statement
-        spec = _brm_kernel_ar1_normal(statement, params, statements)
-        observed = spec.response in params
-        observed || spec.length != :(length($(spec.response))) || error(
-            "sbimpl: `$(spec.response) ~ AR1Normal(...)` with `$(spec.response)` omitted " *
-            "draws a series whose length nothing in the cell gives; pass " *
-            "`time = t[p]`, or an argument read along the series")
-        mu, sigma, phi = spec.arguments
-        keywords = Any[Expr(:kw, :mu, mu), Expr(:kw, :sigma, sigma),
-            Expr(:kw, :phi, phi), Expr(:kw, :n, spec.length)]
-        spec.time === nothing || push!(keywords, Expr(:kw, :time, spec.time))
-        node = spec.response
-        if observed
-            pushfirst!(keywords, Expr(:kw, :obs, spec.response))
-            node = Symbol(spec.response, :_ar1)
-            while node in used
-                node = Symbol(node, :_)
-            end
-            push!(used, node)
-        end
-        submodel = _sb_ar1_normal_models[(spec.along, spec.time !== nothing)]
-        Expr(:call, :~, node, Expr(:call, submodel, Expr(:parameters, keywords...)))
-    end
-end
-
-# Whether an emitted statement is a cell's AR(1) submodel call.
-# The plan reads a copy of the emitted body, so the submodel is matched by
-# its model, not by identity.
-_sb_plan_ar1_normal_call(x) = Meta.isexpr(x, :call, 3) && x.args[1] === :~ &&
-    Meta.isexpr(x.args[3], :call) && (head = first(x.args[3].args);
-        head isa StanBlocks.SlicModel && any(submodel -> isequal(head.model, submodel.model),
-            values(_sb_ar1_normal_models)))

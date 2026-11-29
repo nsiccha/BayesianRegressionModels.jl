@@ -15,6 +15,7 @@ using LinearAlgebra, Random, Statistics
 
 module SharedIdRowSets
 using BayesianRegressionModels, Distributions, LinearAlgebra
+using StanBlocks
 
 # `a` on 8 rows over Kreise A-D; `b` observed on rows 1, 3, 4, 7, 8 of them.
 const OBS = [1, 3, 4, 7, 8]
@@ -146,7 +147,7 @@ stan_block(code, name) = (k = findfirst("\n" * name * " {", code);
 function stan_problem(sb, name)
     path = joinpath(tempdir(), "brm-shared-id-row-sets", name * ".stan")
     mkpath(dirname(path))
-    BRM.stan_instantiate(sb; path)
+    StanBlocks.stan_instantiate(sb; path)
 end
 
 @stestset "SB: one block over the joint levels, equal to the weight-0 twin" begin

@@ -22,7 +22,7 @@ const BRM = BayesianRegressionModels
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     @test StanBlocks.stanc_check(
-        BRM.stan_code(descriptor.plan); warn_pedantic=false).ok
+        StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
     cache = joinpath(tempdir(), "brm-mixture-response")
     isdir(cache) || mkpath(cache)
     problem = brm_execute(descriptor, :instantiate;

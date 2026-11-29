@@ -58,7 +58,7 @@ function check_same_named_modules()
         y ~ Normal(mu, 0.9)
     end
     codes = concurrent_builds(repeat(collect(owners), 4)) do owner
-        BRM.stan_code(SBBRMI(builder(GENERATION_DATA); mod=owner))
+        StanBlocks.stan_code(SBBRMI(builder(GENERATION_DATA); mod=owner))
     end
     @test all(code == codes[1] for code in codes[1:2:end])
     @test all(code == codes[2] for code in codes[2:2:end])
@@ -118,7 +118,7 @@ generation_result(index) = generation_result_for(GENERATION_BUILDERS[index])
                 output.type, size=repr(output.size), output.constraints, output.labels,
                 output.segments)
                for output in brm_outputs(descriptor)]
-    (; code=BRM.stan_code(sb), data=BRM.stan_data(sb), outputs)
+    (; code=StanBlocks.stan_code(sb), data=BRM.stan_data(sb), outputs)
 end
 
 function generation_mismatches(jobs, results, references)

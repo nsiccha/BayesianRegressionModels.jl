@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module ScopedCalibration
 using BayesianRegressionModels, Distributions
+using StanBlocks
 
 @brm function calibration(x, shared_scale)
     value = a + b * x
@@ -505,7 +506,7 @@ end
     rk = RKBRMI(builder(train))
     replay_sb, replay_rk = reprocess(sb, future), reprocess(rk, future)
     problem = rk_logdensity_problem(replay_rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-    stan = BRM.stan_instantiate(replay_sb;
+    stan = StanBlocks.stan_instantiate(replay_sb;
         path=joinpath(tempdir(), "brm-rk-consumer", "component-fitted.stan"))
     mapping = [pair.rk => pair.stan for pair in
         brm_coordinate_transport(replay_rk, replay_sb, BridgeStan.param_unc_names(stan.model)).pairs]

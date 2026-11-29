@@ -92,8 +92,8 @@ const MODELS = (; icm_sd, icm, icm_both, icm_aniso, known_sd, hyper_only, joint)
 
 function compiled(sb, tag)
     mkpath(CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
 end
 
 const BUILT = Dict{Symbol,Any}()

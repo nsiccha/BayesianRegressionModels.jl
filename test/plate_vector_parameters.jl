@@ -88,7 +88,7 @@ end
         end; mod=@__MODULE__)
         brmi = builder(vector_plate_data)
         sb = SBBRMI(brmi; mod=@__MODULE__)
-        @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         rk = RKBRMI(brmi)
         @test length(coordinate_names(rk.model.layout)) == (occursin("Dirichlet", string(law)) ? 2 : 3)
     end
@@ -106,7 +106,7 @@ end
     data = merge(vector_plate_data, (; subject=["c", "a", "b"]))
     brmi = builder(data)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     rk = RKBRMI(brmi)
     @test any(d -> d.target === :x && d.role === :prior, generative_plan(sb).declarations)
     @test count(n -> startswith(string(n), "x."), coordinate_names(rk.model.layout)) == 3
@@ -123,9 +123,9 @@ end
     data = (; y=0.4)
     brmi = builder(data)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     replay = reprocess(sb, (; y=-0.2))
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     rk, problem = consumer_problem(brmi)
     stan = consumer_stan(brmi, "plate-vector-own-axis")
     names = coordinate_names(rk.model.layout)
@@ -200,7 +200,7 @@ end
         declaration = only(d for d in generative_plan(sb).declarations if d.target === :x)
         @test declaration.role === :prior
         @test declaration.dimension == (:x_n,)
-        @test !occursin("x_gen", BRM.stan_code(sb))
+        @test !occursin("x_gen", StanBlocks.stan_code(sb))
         rk, problem = consumer_problem(brmi)
         stan = consumer_stan(brmi, "plate-vector-" * label)
         names = coordinate_names(rk.model.layout)

@@ -61,7 +61,7 @@ function build_and_trace_cv(builder, data)
         :subject_idx, marked[:subject_idx])
     cv_model = sb.model(; subject_idx=marked[:subject_idx])
     direct_source = StanBlocks.stan_code(cv_model)
-    cv_source = BRM.stan_code(cv_model)
+    cv_source = StanBlocks.stan_code(cv_model)
     (; cv_model, direct_source, cv_source)
 end
 
@@ -78,7 +78,7 @@ end
     marked_top[:subject_idx] = StanBlocks.stan.maybecv(
         :subject_idx, marked_top[:subject_idx])
     cv_model_top = sb_top.model(; subject_idx=marked_top[:subject_idx])
-    @test BRM.stan_code(cv_model_top) ==
+    @test StanBlocks.stan_code(cv_model_top) ==
           StanBlocks.stan_code(cv_model_top) ==
           infunc.cv_source
 end

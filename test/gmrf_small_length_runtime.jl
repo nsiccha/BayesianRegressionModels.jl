@@ -7,7 +7,7 @@ import DifferentiationInterface as DI
     model = gmrf_stan_model()
     rk = RKBRMI(model)
     sb = SBBRMI(model; mod=@__MODULE__)
-    stan = BRM.stan_instantiate(sb)
+    stan = StanBlocks.stan_instantiate(sb)
     transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
     names = coordinate_names(rk.model.layout)
     coordinates(role) = [only(findall(==(p.rk), names)) for p in transport.pairs

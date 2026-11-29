@@ -5,6 +5,7 @@ using Statistics: var
 
 module PublicR2D2
 using BayesianRegressionModels, Distributions
+using StanBlocks
 const DATA = (; subject=[1,1,2,2,3,3], x=[-0.6,0.2,0.4,0.8,0.3,1.0],
     ya=[0.2,-0.1,0.4,0.3,-0.2,0.6], yb=[-0.3,0.2,0.1,0.5,0.4,-0.1])
 function build(data=DATA; joint=false, categorical=false, latent=false, partial=false,

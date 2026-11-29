@@ -118,8 +118,8 @@ const LAW_FOLDER = joinpath(tempdir(), "brm-rk-data-law-arguments")
 function law_compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__)
     mkpath(LAW_FOLDER)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(LAW_FOLDER,
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(LAW_FOLDER,
         label * "_" * string(hash(code); base=16) * ".stan"))
     (; sb, stan, names=BridgeStan.param_unc_names(stan.model))
 end

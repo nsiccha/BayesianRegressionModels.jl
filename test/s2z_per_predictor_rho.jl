@@ -59,7 +59,7 @@ end
 @testset "compiled per-predictor weights run" begin
     sb = rho_build([:mu => [1.0, 0.0], :sigma => 0.5])
     @test StanBlocks.stanc_check(StanBlocks.stan_code(sb.model); warn_pedantic=false).ok
-    prob = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "s2z_per_predictor.stan"))
+    prob = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "s2z_per_predictor.stan"))
     x = 0.1 .* randn(Xoshiro(1), LogDensityProblems.dimension(prob))
     ld, g = LogDensityProblems.logdensity_and_gradient(prob, x)
     @test isfinite(ld)

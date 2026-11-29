@@ -27,7 +27,7 @@ natural_df = (;
         y ~ Normal(mu, sigma)
     end
     sb = SBBRMI(homogeneous; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
 
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -49,7 +49,7 @@ natural_df = (;
         sd(mu, p, x) ~ Normal(0, 0.5)
         y ~ Normal(mu, sigma)
     end
-    heterogeneous_code = BRM.stan_code(SBBRMI(heterogeneous; mod=@__MODULE__))
+    heterogeneous_code = StanBlocks.stan_code(SBBRMI(heterogeneous; mod=@__MODULE__))
     @test StanBlocks.stanc_check(heterogeneous_code; warn_pedantic=false).ok
     # Differing builtin families are native per-family statements over one
     # `vector<lower=0.0>` declaration (StanBlocks `vcat`), not a generated family.
@@ -72,7 +72,7 @@ natural_df = (;
         sd(mu, p, x) ~ Exponential(0.5)
         y ~ Normal(mu, sigma)
     end
-    same_family_code = BRM.stan_code(SBBRMI(same_family; mod=@__MODULE__))
+    same_family_code = StanBlocks.stan_code(SBBRMI(same_family; mod=@__MODULE__))
     @test StanBlocks.stanc_check(same_family_code; warn_pedantic=false).ok
     @test occursin("vector<lower=0.0>[n_terms_p_g] b_p_g_tau;", same_family_code)
     @test occursin("b_p_g_tau ~ exponential([0.5, 2.0]');", same_family_code)
@@ -86,7 +86,7 @@ natural_df = (;
         sd(mu, p, x) ~ Normal(0, 0.5)
         y ~ Normal(mu, sigma)
     end
-    shared_location_code = BRM.stan_code(SBBRMI(shared_location; mod=@__MODULE__))
+    shared_location_code = StanBlocks.stan_code(SBBRMI(shared_location; mod=@__MODULE__))
     @test StanBlocks.stanc_check(shared_location_code; warn_pedantic=false).ok
     @test occursin("b_p_g_tau ~ normal(0.0, [1.0, 0.5]');", shared_location_code)
     @test !occursin(r"brm_vector_prior_[0-9a-f]+", shared_location_code)
@@ -180,7 +180,7 @@ end
         y ~ Normal(mu, 1)
     end
     prior_sb = SBBRMI(prior; mod=@__MODULE__)
-    prior_code = BRM.stan_code(prior_sb)
+    prior_code = StanBlocks.stan_code(prior_sb)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
     @test occursin(
         "b_p_g_tau = exponential_vector_rng(n_terms_p_g, (1.0 ./ 2));",
@@ -263,7 +263,7 @@ end
         y ~ Normal(mu, 1)
     end
     exponential_sb = SBBRMI(exponential_prior; mod=@__MODULE__)
-    exponential_code = BRM.stan_code(exponential_sb)
+    exponential_code = StanBlocks.stan_code(exponential_sb)
     @test StanBlocks.stanc_check(exponential_code; warn_pedantic=false).ok
     @test !occursin(r"brm_vector_prior_[0-9a-f]+", exponential_code)
     exponential_draws = natural_prior_tau_draws(exponential_sb, "prior-exponential")
@@ -279,7 +279,7 @@ end
         y ~ Normal(mu, 1)
     end
     normal_sb = SBBRMI(normal_prior; mod=@__MODULE__)
-    normal_code = BRM.stan_code(normal_sb)
+    normal_code = StanBlocks.stan_code(normal_sb)
     @test StanBlocks.stanc_check(normal_code; warn_pedantic=false).ok
     @test !occursin(r"brm_vector_prior_[0-9a-f]+", normal_code)
     normal_draws = natural_prior_tau_draws(normal_sb, "prior-normal")
@@ -337,7 +337,7 @@ end
         y ~ Normal(mu, 1)
     end
     prior_sb = SBBRMI(prior; mod=@__MODULE__)
-    prior_code = BRM.stan_code(prior_sb)
+    prior_code = StanBlocks.stan_code(prior_sb)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
     @test !occursin(r"brm_vector_prior_[0-9a-f]+", prior_code)
     draws = natural_prior_tau_draws(prior_sb, "prior-mixed")
@@ -353,7 +353,7 @@ end
         y ~ Normal(mu, 1)
     end
     sb = SBBRMI(prior; mod=@__MODULE__, total_groups=())
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test !occursin(r"brm_vector_prior_[0-9a-f]+", code)
     problem = StanBlocks.stan_instantiate(

@@ -7,6 +7,7 @@
 # Run: julia --project=test test/shared_preparation.jl
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Distributions
 using LinearAlgebra
 using Random

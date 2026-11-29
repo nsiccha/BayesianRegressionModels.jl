@@ -20,8 +20,8 @@ function check_prior_spelling(brmi, label; law=nothing)
     backend, problem = consumer_problem(brmi)
     layout = backend.model.layout
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    stan = BRM.stan_instantiate(sb;
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    stan = StanBlocks.stan_instantiate(sb;
         path=joinpath(mktempdir(), "prior_spelling_$label.stan"))
     transport = brm_coordinate_transport(backend, sb,
         BridgeStan.param_unc_names(stan.model))
@@ -181,8 +181,8 @@ end
     before = deepcopy(SPELLING_CELL_DATA)
     backend, problem = consumer_problem(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "prior_spelling_cell.stan"))
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "prior_spelling_cell.stan"))
     transport = brm_coordinate_transport(backend, sb,
         BridgeStan.param_unc_names(stan.model))
     n = length(transport.rk_names)

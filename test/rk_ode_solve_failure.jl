@@ -106,7 +106,7 @@ end
     brmi = blowup_rk45(BLOWUP_DATA)
     backend, problem = consumer_problem(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "ode_blowup.stan"))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "ode_blowup.stan"))
     transport = brm_coordinate_transport(backend, sb, BridgeStan.param_unc_names(stan.model))
     names = transport.rk_names
     good = blowup_point(names, 0.0)

@@ -48,7 +48,7 @@ end
     beta_partial = [0.2, -0.35, 0.1, 0.4]
 
     sb = SBBRMI(HSGP_PARTIAL(HSGP_DATA); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     checked = StanBlocks.stanc_check(code)
     checked.ok || @error "partial HSGP stanc" output=checked.output
     @test checked.ok
@@ -79,7 +79,7 @@ end
     end
     brmi = builder(HSGP_DATA)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("hsgp_x_beta_partial", code)
     @test occursin("hsgp_log_sigma_x_beta_partial", code)
     @test haskey(sb.data, :PHI_hsgp_x)

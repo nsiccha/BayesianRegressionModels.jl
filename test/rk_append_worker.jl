@@ -216,6 +216,8 @@ if abspath(PROGRAM_FILE) == @__FILE__
 end
 
 using BayesianRegressionModels
+
+using StanBlocks
 using DifferentiationInterface: AutoEnzyme
 using Enzyme
 using LogDensityProblems: LogDensityProblems

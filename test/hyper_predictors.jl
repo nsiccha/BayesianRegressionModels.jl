@@ -93,7 +93,7 @@ hyper_grouped_names() = [
     sb = SBBRMI(hyper_grouped_model(df); mod=@__MODULE__)
     @test sb isa SBBRMI
     @test transpiles(sb.model)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # Predicted hypers replace the shared sampled scalars.
     @test occursin("beta0_rho", code)
     @test occursin("beta0_sigma", code)
@@ -109,7 +109,7 @@ end
     sb = SBBRMI(hyper_ungrouped_model(df); mod=@__MODULE__)
     @test sb isa SBBRMI
     @test transpiles(sb.model)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("beta0_rho", code)
     @test occursin("lognormal", code)
 end
@@ -118,7 +118,7 @@ end
     df = hyper_df()
     sb = SBBRMI(hyper_intercept_prior_model(df); mod=@__MODULE__)
     @test transpiles(sb.model)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("beta0_rho", code)
     @test occursin("beta0_sigma", code)
     @test occursin("0.5", code)
@@ -130,7 +130,7 @@ end
     df = hyper_df()
     sb = SBBRMI(hyper_mixed_model(df); mod=@__MODULE__)
     @test transpiles(sb.model)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("beta0_rho", code)
     @test !occursin("rho_iso", code)
     @test occursin("sigma", code)
@@ -219,7 +219,7 @@ end
                 (:grouped, SBBRMI(hyper_grouped_model(df); mod=@__MODULE__)),
                 (:ungrouped, SBBRMI(hyper_ungrouped_model(df); mod=@__MODULE__)),
                 (:mixed, SBBRMI(hyper_mixed_model(df); mod=@__MODULE__)))
-            code = BRM.stan_code(sb)
+            code = StanBlocks.stan_code(sb)
             problem = StanBlocks.stan_instantiate(
                 sb.model;
                 path=joinpath(HYPER_CACHE,
@@ -241,7 +241,7 @@ end
         isdir(HYPER_CACHE) || mkpath(HYPER_CACHE)
         df = hyper_df()
         sb = SBBRMI(hyper_grouped_model(df); mod=@__MODULE__)
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         problem = StanBlocks.stan_instantiate(
             sb.model;
             path=joinpath(HYPER_CACHE, "values-" * string(hash(code)) * ".stan"))

@@ -13,7 +13,7 @@ include("gmrf_stan_oracle.jl")
         y ~ Normal(field, 0.2)
     end
     sb = SBBRMI(model; mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     descriptor = brm_descriptor(sb; highlights=())
     # Stan's constrained correlation factor has four named entries but only
     # one free coordinate. Locate the identity field in unconstrained names.
@@ -46,7 +46,7 @@ end
 @testset "GMRF compiled normalized density, gradient and local reads" begin
     for known in (false, true)
         sb = SBBRMI(gmrf_stan_model(; known); mod=@__MODULE__)
-        problem = BRM.stan_instantiate(sb)
+        problem = StanBlocks.stan_instantiate(sb)
         descriptor = brm_descriptor(sb; highlights=())
         names = BS.param_names(problem.model; include_tp=false, include_gq=false)
         roles = known ? (:field,) : (:field, :sd, :spatial_length, :temporal_length)

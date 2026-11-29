@@ -9,6 +9,7 @@
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random
 using BayesianRegressionModels: ExprColumn, getargs, getf
+using StanBlocks
 
 const FAMILY_N = 24
 const FAMILY_DATA = let rng = Random.MersenneTwister(1)
@@ -45,7 +46,7 @@ const PLATE_BUILDER = @brm begin
     end
 end
 
-sb_code(brmi) = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+sb_code(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
 stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 has_optional(brmi) = any(BRM._brm_is_optional_prior ∘ first ∘ (op -> getargs(op, 2)),
     filter(op -> op isa ExprColumn && getf(op) === (~),

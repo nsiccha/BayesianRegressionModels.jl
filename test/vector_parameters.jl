@@ -27,13 +27,13 @@ function check_vector_case(builder, data, label, oracle; declaration, statement,
     before = deepcopy(data)
     brmi = builder(data)
     sb = @test_logs min_level=Warn SBBRMI(brmi; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test stan_declaration(code, declaration.name) == declaration.text
     @test occursin(statement, code)
     @test (declaration.name, :prior, (Symbol(declaration.name, :_n),)) in roles(sb)
     @test !occursin("$(declaration.name)_gen", code)
     # The model prints as written and re-parses to the same program.
-    @test BRM.stan_code(SBBRMI(reparsed(brmi, data); mod=@__MODULE__)) == code
+    @test StanBlocks.stan_code(SBBRMI(reparsed(brmi, data); mod=@__MODULE__)) == code
     backend, problem = consumer_problem(brmi)
     @test occursin(rk_source, sprint(Base.show_unquoted, BRM._rk_emit_ast(backend.plan).main))
     stan = consumer_stan(brmi, "vector-parameters-" * label)
@@ -119,7 +119,7 @@ end
         w[1:n] .~ Normal.(fill(0.5, n), ws ./ 2)
         y ~ Normal(w, 1.0)
     end
-    code = BRM.stan_code(SBBRMI(computed(vp_data); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(computed(vp_data); mod=@__MODULE__))
     @test occursin("w ~ normal(w_arg1, w_arg2);", code)
 end
 
@@ -160,7 +160,7 @@ end
     keyword_model = @test_logs legacy(data)
     source = string(model)
     @test startswith(source, "z[1:n] .~ restricted.(Normal.(0, 1), 0.0, Inf)\n")
-    @test BRM.stan_code(SBBRMI(model)) == BRM.stan_code(SBBRMI(keyword_model))
+    @test StanBlocks.stan_code(SBBRMI(model)) == StanBlocks.stan_code(SBBRMI(keyword_model))
     replay = brm(data, source; mod=@__MODULE__)
     @test string(replay) == source
     normalized = brm(data, replace(source, "restricted." => "truncated."); mod=@__MODULE__)
@@ -198,7 +198,7 @@ end
     model = explicit(data)
     source = string(model)
     @test startswith(source, "z[1:n] .~ restricted.(Normal.(0, ws); lower=lo, upper=hi)\n")
-    @test BRM.stan_code(SBBRMI(model)) == BRM.stan_code(SBBRMI(legacy(data)))
+    @test StanBlocks.stan_code(SBBRMI(model)) == StanBlocks.stan_code(SBBRMI(legacy(data)))
     held = (; data..., y=reverse(data.y))
     sb = reprocess(SBBRMI(model), held)
     rk = reprocess(RKBRMI(model), held)
@@ -228,7 +228,7 @@ end
     rebuilt = brm(vp_data, source; mod=@__MODULE__)
     sb = SBBRMI(rebuilt)
     @test brm_description(sb).complete
-    @test stan_declaration(BRM.stan_code(sb), :z) == "vector<upper=2.0>[z_n] z;"
+    @test stan_declaration(StanBlocks.stan_code(sb), :z) == "vector<upper=2.0>[z_n] z;"
     rk = RKBRMI(rebuilt)
     @test occursin("restricted.(Normal.(0", sprint(Base.show_unquoted, BRM._rk_emit_ast(rk.plan).main))
 end

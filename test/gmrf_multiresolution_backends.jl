@@ -5,6 +5,8 @@ import BridgeStan as BS
 import DifferentiationInterface as DI
 import LogDensityProblems as LDP
 const BRM = BayesianRegressionModels
+# Julia methods and SLIC values the Stan extension defines for its own use.
+const SBExt = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
 include("testset_filter.jl")
 
 function multiresolution_data(; channels=false)
@@ -59,18 +61,18 @@ multiresolution_problem(rk) = rk_logdensity_problem(rk;
     prepared = only(e.const_.prepared for e in values(sb.preproc) if e.kind === :gmrf)
     g = prepared.state.support
     t = BRM._sb_gmrf_multiresolution_data(prepared)
-    weights = BRM.brm_gmrf_multiresolution_basis(3.0, t.east, t.north, t.origin, t.item_ptr,
+    weights = SBExt.brm_gmrf_multiresolution_basis(3.0, t.east, t.north, t.origin, t.item_ptr,
         t.item_position, t.item_lag, t.neighbor_ptr, t.neighbor, t.state_pattern,
         t.basis_ptr, t.basis_node, t.M, t.minimum_distance)
     @test weights ≈ BRM._brm_multiresolution_basis(g.spatial, 3.0).weights atol=1e-12
     field = 0.2 .* sin.(1:g.ncoordinates)
-    readvalues = BRM.brm_gmrf_multiresolution_read(field, weights, t.C, t.n_read,
+    readvalues = SBExt.brm_gmrf_multiresolution_read(field, weights, t.C, t.n_read,
         t.basis_ptr, t.basis_node, t.read_ptr, t.path_ptr, t.mapid,
         t.run_ptr, t.run_start, t.run_stop, t.run_delta)
     @test readvalues[t.index] ≈ [BRM._brm_multiresolution_value(field, weights, g, r)
         for r in prepared.state.reads] atol=1e-14
     L = [1.0 0.0; 0.4 sqrt(0.84)]
-    @test BRM.brm_gmrf_multiresolution_logdensity(field, 13.0, L, t.times, t.path_ptr, t.path_time) ≈
+    @test SBExt.brm_gmrf_multiresolution_logdensity(field, 13.0, L, t.times, t.path_ptr, t.path_time) ≈
         BRM._brm_multiresolution_density(field, 13.0, L, g).value atol=1e-10
 end
 
@@ -111,7 +113,7 @@ end
         model = multiresolution_model(multiresolution_data(; channels); channels)
         fx = multiresolution_native(model; id="gmrf-multiresolution-transport-$channels")
         sb = SBBRMI(model; mod=@__MODULE__)
-        stan = BRM.stan_instantiate(sb)
+        stan = StanBlocks.stan_instantiate(sb)
         transport = brm_coordinate_transport(fx.rk, sb, BS.param_unc_names(stan.model))
         u = 0.1 .* sin.(1:fx.built.layout.total)
         sampler = prepare_sampler(fx.built, fx.bound, u; backend=DI.AutoEnzyme(; mode=Enzyme.Reverse))
@@ -142,7 +144,7 @@ end
         fx=multiresolution_native(model;id="multiresolution-primal-$channels")
         query=prepare_query(fx.built,fx.bound,:sampler)
         sb=SBBRMI(model;mod=@__MODULE__)
-        stan=BRM.stan_instantiate(sb)
+        stan=StanBlocks.stan_instantiate(sb)
         tr=brm_coordinate_transport(fx.rk,sb,BS.param_unc_names(stan.model))
         u=.1 .* sin.(1:fx.built.layout.total)
         for point in (zeros(length(u)),u)
@@ -347,7 +349,7 @@ end
     @test !isequal(supports[1].geometry.spatial.conditionals.east,
         supports[2].geometry.spatial.conditionals.east)
     sb = SBBRMI(model; mod=@__MODULE__)
-    stan = BRM.stan_instantiate(sb)
+    stan = StanBlocks.stan_instantiate(sb)
     tr = brm_coordinate_transport(fx.rk,sb,BS.param_unc_names(stan.model))
     u = .1 .* cos.(1:fx.built.layout.total)
     @test brm_check_coordinate_transport(tr,fx.rk,stan.model,u).max_error < 1e-10
@@ -388,7 +390,7 @@ end
         y ~ Normal(field,.2)
     end
     sb = SBBRMI(model;mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     @test BS.param_unc_num(problem.model) == 0
     descriptor = brm_descriptor(sb;highlights=())
     names = BS.param_names(problem.model;include_tp=true,include_gq=true)

@@ -24,8 +24,8 @@ end
 @testset "scalar Horseshoe scale keywords" begin
     default = SBBRMI(default_builder(HS_DF); mod=@__MODULE__)
     scaled = SBBRMI(scaled_builder(HS_DF); mod=@__MODULE__)
-    default_code = BRM.stan_code(default)
-    scaled_code = BRM.stan_code(scaled)
+    default_code = StanBlocks.stan_code(default)
+    scaled_code = StanBlocks.stan_code(scaled)
 
     # No keywords keep the historical sibling and unit half-Cauchy scales.
     default_decl = only(d for d in generative_plan(default).declarations
@@ -57,7 +57,7 @@ end
         beta ~ Horseshoe(local_scale=0.3)
         y ~ Normal(beta, 1)
     end
-    local_code = BRM.stan_code(SBBRMI(local_only; mod=@__MODULE__))
+    local_code = StanBlocks.stan_code(SBBRMI(local_only; mod=@__MODULE__))
     @test occursin("beta_lambda ~ cauchy(0.0, 0.3);", local_code)
     @test occursin("beta_tau ~ cauchy(0.0, 1.0);", local_code)
 
@@ -118,7 +118,7 @@ const HS_COLS = (;
         y ~ Normal(mu, s)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # One bare-form triple for the Horseshoe column (column 2 of beta_pop),
     # scalar Normal statements for the intercept and the sibling column, and
     # a transformed beta_pop assembled in column order.
@@ -149,7 +149,7 @@ end
         s ~ Exponential(1)
         y ~ Normal(mu, s)
     end
-    code = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
     # Every column (intercept included) gets the configured triple.
     @test occursin("hs_1_Intercept_lambda ~ cauchy(0.0, 0.5);", code)
     @test occursin("hs_1_Intercept_tau ~ cauchy(0.0, 0.25);", code)
@@ -165,7 +165,7 @@ end
         s ~ Exponential(1)
         y ~ Normal(mu, s)
     end
-    single_code = BRM.stan_code(SBBRMI(single; mod=@__MODULE__))
+    single_code = StanBlocks.stan_code(SBBRMI(single; mod=@__MODULE__))
     @test occursin("hs_1_x_raw ~ std_normal();", single_code)
     @test occursin("beta_pop = [pop_mu_hs_1_x]';", single_code)
     @test StanBlocks.stanc_check(single_code; warn_pedantic=false).ok

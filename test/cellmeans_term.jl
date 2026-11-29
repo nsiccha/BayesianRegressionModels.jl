@@ -23,7 +23,7 @@ cells_df() = (; patch=[1, 2, 3, 1, 2, 3], arm=[1, 1, 2, 2, 1, 2],
 sbbrmi(brmi) = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
 # BRM's own `stan_code` (it `invokelatest`s): a per-level prior of a new shape
 # generates its vector-prior family during the call, inside this testset's world.
-stan(sb::SBBRMI) = BayesianRegressionModels.stan_code(sb)
+stan(sb::SBBRMI) = StanBlocks.stan_code(sb)
 stan(brmi) = stan(sbbrmi(brmi))
 
 # Exactly one declaration of `name`, so a constraint or size asserted below can

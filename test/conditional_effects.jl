@@ -22,6 +22,7 @@
 
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using BridgeStan
 using Distributions: Gamma, Weibull, quantile
 using LogExpFunctions: logistic

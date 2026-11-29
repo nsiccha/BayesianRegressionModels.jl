@@ -145,13 +145,13 @@ if PRED_RUNTIME
             @test on_model[computed] ≈ tp(sm, pop[i, :])[computed]
         end
         # Applying it again, and replaying it, keep the program.
-        code = BRM.stan_code(pm)
-        @test code != BRM.stan_code(sb)
-        @test BRM.stan_code(population_model(pm; groups = :subject)) == code
+        code = StanBlocks.stan_code(pm)
+        @test code != StanBlocks.stan_code(sb)
+        @test StanBlocks.stan_code(population_model(pm; groups = :subject)) == code
         regrid = merge(df, (; t = df.t .* 0.5))
-        @test BRM.stan_code(reprocess(pm, regrid)) == code
-        @test BRM.stan_code(reprocess(pm, regrid)) ==
-            BRM.stan_code(population_model(reprocess(sb, regrid); groups = :subject))
+        @test StanBlocks.stan_code(reprocess(pm, regrid)) == code
+        @test StanBlocks.stan_code(reprocess(pm, regrid)) ==
+            StanBlocks.stan_code(population_model(reprocess(sb, regrid); groups = :subject))
         # refused: a typo'd factor must not silently return the fitted program.
         @test_throws "no random-effect block on grouping factor `subjct`" population_model(
             sb; groups = :subjct)

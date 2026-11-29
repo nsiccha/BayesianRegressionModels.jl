@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module PublicAdditiveProportionalScale
 using BayesianRegressionModels, Distributions
+using StanBlocks
 const scale_alias = addprop
 
 function build(data, route)
@@ -221,7 +222,7 @@ end
             sum(logpdf.(Exponential(), exp.(u[positive]))) + sum(u[positive]) +
             sum(sum, expected(u))
         sb = SBBRMI(brmi; mod=P, total_groups=())
-        stan = BRM.stan_instantiate(sb;
+        stan = StanBlocks.stan_instantiate(sb;
             path=joinpath(mktempdir(), "addprop_per_location.stan"))
         transport = brm_coordinate_transport(backend, sb,
             BridgeStan.param_unc_names(stan.model))
@@ -264,7 +265,7 @@ end
         mu ~ 1 + x
         y ~ Normal(mu, addprop(mu, a * w, b * w))
     end
-    code = BRM.stan_code(SBBRMI(plain; mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(plain; mod=@__MODULE__))
     @test occursin("addprop(mu, (a .* w), (b .* w))", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end

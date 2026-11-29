@@ -13,7 +13,7 @@ const BRM = BayesianRegressionModels
                              lower=0.0, upper=1.5)
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    code = BRM.stan_code(descriptor.plan)
+    code = StanBlocks.stan_code(descriptor.plan)
     checked = StanBlocks.stanc_check(code; warn_pedantic=false)
     checked.ok || @error "composition stanc" output=checked.output
     @test checked.ok

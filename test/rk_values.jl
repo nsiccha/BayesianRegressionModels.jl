@@ -2,6 +2,7 @@
 # private parameter packing is reproduced here.
 # Run: julia --project=test test/rk_values.jl [testset substring ...]
 using Test, BayesianRegressionModels, Distributions, Enzyme, LogDensityProblems
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL
 using DifferentiationInterface: AutoEnzyme
 import LogDensityProblems: dimension, logdensity, logdensity_and_gradient

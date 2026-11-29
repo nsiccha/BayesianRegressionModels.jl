@@ -1,5 +1,6 @@
 module ComponentSettingsTest
 using Test, BayesianRegressionModels
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
 
 @brm function calibration(config, x)
@@ -36,8 +37,8 @@ end
             output = brm_outputs(descriptor; submodel=:value, logical=key)
             @test isempty(output) == !(key in locals)
         end
-        @test BayesianRegressionModels.stan_code(reprocess(sb, design)) ==
-            BayesianRegressionModels.stan_code(sb)
+        @test StanBlocks.stan_code(reprocess(sb, design)) ==
+            StanBlocks.stan_code(sb)
     end
     design = (; x=[1.], y=[1.], settings=(curve=true, family=:shifted))
     sb = SBBRMI(model(design); mod=@__MODULE__, total_groups=())

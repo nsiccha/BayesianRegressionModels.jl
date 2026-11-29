@@ -2,6 +2,7 @@
 # Native initialization needs no compiled Stan model. The optional Stan leg
 # independently reads the physical matrices and compares transported points.
 using Test, BayesianRegressionModels, LinearAlgebra
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL
 const BRM = BayesianRegressionModels
 
@@ -83,8 +84,8 @@ if "--stan" in ARGS
             model = MATRIX_START_BUILDER((; K, eta=2.0, y=[0.1, -0.2]))
             rk = RKBRMI(model)
             sb = SBBRMI(model; mod=@__MODULE__)
-            code = BRM.stan_code(sb)
-            stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "matrix-start.stan")).model
+            code = StanBlocks.stan_code(sb)
+            stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "matrix-start.stan")).model
             descriptor = brm_descriptor(sb)
             names = BridgeStan.param_names(stan)
             positions = brm_output_coordinates(descriptor, :L, names)
@@ -118,7 +119,7 @@ if "--stan" in ARGS
             @test_throws DimensionMismatch brm_start(sb, stan, (; z=ones(1, 2)))
             @test_throws Exception brm_start(sb, stan, (; copy_L=matrix_start_factor(K)))
             @test_throws Exception brm_start(sb, stan, (; missing=matrix_start_factor(K)))
-            @test BRM.stan_code(sb) == code
+            @test StanBlocks.stan_code(sb) == code
         end
     end
 end

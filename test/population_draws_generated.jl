@@ -94,10 +94,10 @@ block_shape(b) = (b.binding, b.family, b.group, b.id, b.n_terms, b.n_groups, b.z
     @test block_shape.(ranef_blocks(pop)) == block_shape.(ranef_blocks(conv_sb))
     @test all(b -> b.population, ranef_blocks(pop))
     @test !any(b -> b.population, ranef_blocks(conv_sb))
-    @test BayesianRegressionModels.stan_code(pop) != BayesianRegressionModels.stan_code(conv_sb)
+    @test StanBlocks.stan_code(pop) != StanBlocks.stan_code(conv_sb)
     # Selecting an already-population factor again changes nothing.
-    @test BayesianRegressionModels.stan_code(population_model(pop; groups = :subject)) ==
-          BayesianRegressionModels.stan_code(pop)
+    @test StanBlocks.stan_code(population_model(pop; groups = :subject)) ==
+          StanBlocks.stan_code(pop)
     fitted_d = brm_descriptor(conv_sb)
     pop_d = brm_descriptor(pop)
     @test [(o.name, o.kind, o.role) for o in pop_d.outputs] ==
@@ -106,10 +106,10 @@ block_shape(b) = (b.binding, b.family, b.group, b.id, b.n_terms, b.n_groups, b.z
     regrid = merge(observed, (; x = randn(MersenneTwister(4), n)))
     replayed = reprocess(pop, regrid)
     @test all(b -> b.population, ranef_blocks(replayed))
-    @test BayesianRegressionModels.stan_code(replayed) ==
-          BayesianRegressionModels.stan_code(
+    @test StanBlocks.stan_code(replayed) ==
+          StanBlocks.stan_code(
               population_model(reprocess(conv_sb, regrid); groups = :subject))
-    @test BayesianRegressionModels.stan_code(replayed) == BayesianRegressionModels.stan_code(pop)
+    @test StanBlocks.stan_code(replayed) == StanBlocks.stan_code(pop)
     # refused: a typo'd factor must not silently return the fitted program
     # (fail closed, as `population_draws` does).
     @test_throws "no random-effect block on grouping factor `subjct`" population_model(
@@ -122,8 +122,8 @@ end
 # response is held out; the totals keep their placement.
 @testset "population_model: exact totals read their population mean" begin
     pop = population_model(totals_sb; groups = :subject)
-    code = BayesianRegressionModels.stan_code(pop)
-    @test code != BayesianRegressionModels.stan_code(totals_sb)
+    code = StanBlocks.stan_code(pop)
+    @test code != StanBlocks.stan_code(totals_sb)
     @test isempty(totals_sb.held_out)
     @test pop.held_out == Set([:y])
     @test BayesianRegressionModels._total_blocks_generated(
@@ -131,7 +131,7 @@ end
     @test isempty(ranef_blocks(pop))
     # Selecting an already-population factor again changes nothing.
     again = population_model(pop; groups = :subject)
-    @test BayesianRegressionModels.stan_code(again) == code
+    @test StanBlocks.stan_code(again) == code
     @test again.held_out == pop.held_out
     ops = Set(o.name for o in brm_descriptor(pop).operations)
     @test :predict in ops && :pointwise_loglik in ops && !(:fit in ops)
@@ -139,7 +139,7 @@ end
     regrid = merge(observed, (; x = randn(MersenneTwister(4), n)))
     replayed = reprocess(pop, regrid)
     @test replayed.held_out == Set([:y])
-    @test BayesianRegressionModels.stan_code(replayed) == BayesianRegressionModels.stan_code(
+    @test StanBlocks.stan_code(replayed) == StanBlocks.stan_code(
         population_model(reprocess(totals_sb, regrid); groups = :subject))
     # A response the caller already held out is not marked twice: the program
     # equals the one holding out both responses itself.
@@ -147,7 +147,7 @@ end
     held = SBBRMI(totals_builder(both); mod = @__MODULE__, held_out = :z, total_groups = :auto)
     pop_held = population_model(held; groups = :subject)
     @test pop_held.held_out == Set([:y, :z])
-    @test BayesianRegressionModels.stan_code(pop_held) == BayesianRegressionModels.stan_code(
+    @test StanBlocks.stan_code(pop_held) == StanBlocks.stan_code(
         population_model(SBBRMI(totals_builder(both); mod = @__MODULE__, total_groups = :auto); groups = :subject))
 end
 
@@ -166,7 +166,7 @@ entries(d, prefix) = [d[k] for k in sort!([k for k in keys(d) if startswith(k, p
                                           by = k -> parse(Int, split(k, '.')[end]))]
 
 @testset "conventional: sampled block zeroed, generated block skipped" begin
-    sm = BayesianRegressionModels.stan_instantiate(conv_sb).model
+    sm = StanBlocks.stan_instantiate(conv_sb).model
     unc = BS.param_unc_names(sm)
     draws = randn(MersenneTwister(5), 4, length(unc))
     pop = population_draws(conv_sb, draws, unc; groups = :subject)
@@ -192,8 +192,8 @@ end
 
 @testset "population_model: exact totals at the population mean" begin
     pop = population_model(totals_sb; groups = :subject)
-    sm = BayesianRegressionModels.stan_instantiate(totals_sb).model
-    pop_sm = BayesianRegressionModels.stan_instantiate(pop).model
+    sm = StanBlocks.stan_instantiate(totals_sb).model
+    pop_sm = StanBlocks.stan_instantiate(pop).model
     unc = BS.param_unc_names(sm)
     # The fitted coordinates, so fitted draws evaluate on it unchanged.
     @test BS.param_unc_names(pop_sm) == unc
@@ -233,7 +233,7 @@ end
 end
 
 @testset "exact totals: sampled totals recovered, generated totals skipped" begin
-    sm = BayesianRegressionModels.stan_instantiate(totals_sb).model
+    sm = StanBlocks.stan_instantiate(totals_sb).model
     unc = BS.param_unc_names(sm)
     @test !any(startswith("total_nu."), unc)
     draws = randn(MersenneTwister(6), 4, length(unc))
@@ -274,8 +274,8 @@ population_cases = [
 @testset "population_model: every block contributes exactly zero ($label)" for
         (label, (sb, gathers)) in population_cases
     pop = population_model(sb; groups = :subject)
-    sm = BayesianRegressionModels.stan_instantiate(sb).model
-    pop_sm = BayesianRegressionModels.stan_instantiate(pop).model
+    sm = StanBlocks.stan_instantiate(sb).model
+    pop_sm = StanBlocks.stan_instantiate(pop).model
     unc = BS.param_unc_names(sm)
     # The fitted coordinates, so fitted draws evaluate on it unchanged.
     @test BS.param_unc_names(pop_sm) == unc

@@ -124,8 +124,8 @@ const MAPPING = [:sigma => "sigma", :base => "base", :log_s => "log_s", :amp => 
 @stestset "one Julia cell runs on RK and compiles to the Stan cell" begin
     saved = deepcopy(DATA)
     julia, stan_spelled = julia_cell(DATA), stan_spelled_cell(DATA)
-    julia_code = BRM.stan_code(SBBRMI(julia; mod=@__MODULE__, total_groups=()))
-    @test julia_code == BRM.stan_code(SBBRMI(stan_spelled; mod=@__MODULE__, total_groups=()))
+    julia_code = StanBlocks.stan_code(SBBRMI(julia; mod=@__MODULE__, total_groups=()))
+    @test julia_code == StanBlocks.stan_code(SBBRMI(stan_spelled; mod=@__MODULE__, total_groups=()))
     @test occursin("inv_logit", julia_code) && !occursin("logistic", julia_code)
     backend, problem = consumer_problem(julia)
     names = coordinate_names(backend.model.layout)
@@ -164,7 +164,7 @@ end
     brmi = prims_cell(DATA)
     backend, problem = consumer_problem(brmi)
     stan = consumer_stan(brmi, "julia-first-prims")
-    code = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+    code = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
     for name in ("append_row", "cumulative_sum", "rep_vector", "log_sum_exp", "log1p_exp")
         @test occursin(name, code)
     end
@@ -219,8 +219,8 @@ end
 
 @stestset "normcdf and norminvcdf take Stan's Phi and inv_Phi" begin
     brmi = normcdf_cell(DATA)
-    code = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
-    @test code == BRM.stan_code(SBBRMI(phi_spelled_cell(DATA); mod=@__MODULE__,
+    code = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+    @test code == StanBlocks.stan_code(SBBRMI(phi_spelled_cell(DATA); mod=@__MODULE__,
         total_groups=()))
     @test occursin("Phi(", code) && occursin("inv_Phi(", code) &&
         !occursin("normcdf", code) && !occursin("norminvcdf", code)
@@ -306,7 +306,7 @@ end
 
 @stestset "model-scope values take the cells' Stan spellings" begin
     brmi = joined_fields(FIELDS)
-    code = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+    code = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
     @test occursin("u = append_row(append_row(u_a, u_b), u_c);", code)
     @test !occursin("vcat", code)
     # The same density as the cell spelling, at the same coordinates.
@@ -321,10 +321,10 @@ end
     # Joined ordinary LPs run the authored Julia on RKBRMI, equal to SBBRMI.
     lps = joined_lps(LPS)
     @test occursin("m = append_row(m_a, m_b);",
-        BRM.stan_code(SBBRMI(lps; mod=@__MODULE__, total_groups=())))
+        StanBlocks.stan_code(SBBRMI(lps; mod=@__MODULE__, total_groups=())))
     check_transported(lps, "model-scope-vcat-lps")
     # The rest of the table at model scope, compiled by stanc.
-    calls = BRM.stan_code(SBBRMI(scope_calls((; y=[0.3, -0.2, 0.5])); mod=@__MODULE__,
+    calls = StanBlocks.stan_code(SBBRMI(scope_calls((; y=[0.3, -0.2, 0.5])); mod=@__MODULE__,
         total_groups=()))
     for spelled in ("cumulative_sum([a, b, a]')", "rep_vector(a, 3)", "rep_vector(0.0, 3)",
             "inv_logit([a, b, a]')", "Phi([a, b, a]')", "log_sum_exp([a, b]')")
@@ -386,7 +386,7 @@ end
     names = coordinate_names(backend.model.layout)
     oracle = saturating_oracle(DATA, names)
     stan = consumer_stan(brmi, "julia-first-helper"; mod=DualHelper)
-    @test occursin("saturating", BRM.stan_code(SBBRMI(brmi; mod=DualHelper, total_groups=())))
+    @test occursin("saturating", StanBlocks.stan_code(SBBRMI(brmi; mod=DualHelper, total_groups=())))
     for u in ([0.0, 0.0, 0.0, 0.0], [0.3, -0.2, 0.1, 0.4])
         check_consumer_point(problem, u, oracle)
         check_consumer_stan(problem, stan, MAPPING, backend, u)

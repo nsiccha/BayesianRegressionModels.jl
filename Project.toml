@@ -1,12 +1,11 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.2.442"
+version = "0.2.443"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
 Bessels = "0e736298-9ec6-45e8-9647-e4fc86a2fe38"
-BridgeStan = "c88b6f0a-829e-4b0b-94b7-f06ab5908f5a"
 CategoricalArrays = "324d7699-5711-5eae-9e2f-1d82baa6b597"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
@@ -24,12 +23,12 @@ Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
-StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 StatsFuns = "4c63d2b9-4356-54db-8cca-17b64c39e42c"
 
 [weakdeps]
+StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
 KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
 Krylov = "ba0b0d4f-ebba-5204-a429-3ac8c609bfb7"
 KrylovKit = "0b1a1467-8014-51b9-945f-bf0ae24f4b77"
@@ -64,6 +63,7 @@ BayesianRegressionModelsOptimExt = "Optim"
 BayesianRegressionModelsPathfinderExt = "Pathfinder"
 BayesianRegressionModelsReactiveKernelsExt = ["ReactiveKernels", "ReactiveKernelsPPL", "ReactiveKernelsDistributionKernels"]
 BayesianRegressionModelsReactiveKernelsEnzymeExt = ["ReactiveKernels", "ReactiveKernelsPPL", "Enzyme", "DifferentiationInterface"]
+BayesianRegressionModelsReactiveKernelsStanBlocksExt = ["ReactiveKernels", "StanBlocks"]
 BayesianRegressionModelsSMCExt = ["ReactiveKernels", "ReactiveKernelsPPL", "SequentialMonteCarlo", "WarmupHMC", "Enzyme", "ADTypes", "DifferentiationInterface"]
 BayesianRegressionModelsFilterExt = ["ReactiveKernels", "ReactiveKernelsPPL", "SequentialMonteCarlo"]
 BayesianRegressionModelsTreebarsExt = "Treebars"
@@ -77,6 +77,7 @@ BayesianRegressionModelsMCMCDiagnosticToolsExt = "MCMCDiagnosticTools"
 BayesianRegressionModelsMUMPSExt = "MUMPS"
 BayesianRegressionModelsSelectedInversionExt = "SelectedInversion"
 BayesianRegressionModelsSparseMatrixColoringsExt = "SparseMatrixColorings"
+BayesianRegressionModelsStanBlocksExt = "StanBlocks"
 
 [compat]
 MCMCDiagnosticTools = "0.3.19"
@@ -91,7 +92,6 @@ KrylovKit = "0.10"
 Krylov = "0.10"
 LimitedLDLFactorizations = "0.5"
 ADTypes = "1"
-BridgeStan = "2.9"
 AlgebraOfVega = "0.2"
 DifferentiationInterface = "0.7"
 Enzyme = "0.13"

@@ -3,6 +3,7 @@ using Statistics: mean, std
 
 module PublicMissingValuePredictors
 using BayesianRegressionModels, Distributions
+using StanBlocks
 function build(data)
     @brm data begin
         mi(age) ~ LogNormal(1.4, 0.4)

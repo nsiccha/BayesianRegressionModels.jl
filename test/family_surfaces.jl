@@ -719,7 +719,7 @@ end
     # guard therefore also pins the exact compatibility boundary: the model
     # must resolve all three BRM wrappers against that public vocabulary.
     @test StanBlocks.stan.transpiles(plan.model)
-    code = BayesianRegressionModels.stan_code(plan)
+    code = StanBlocks.stan_code(plan)
 
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     # These unused prior-only variables are correctly moved to generated
@@ -814,7 +814,7 @@ end
         y=Union{Missing,Float64}[0.2, missing, -0.4, missing],
     ))
     sb = SBBRMI(scalar_scale; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     # The scalar scale broadcasts — it must never be int-vector indexed.
     @test !occursin("sigma[", code)
@@ -836,7 +836,7 @@ end
         x=[-1.0, 0.5, 2.0, 0.25],
         y=Union{Missing,Float64}[0.2, missing, -0.4, missing],
     ))
-    vcode = BayesianRegressionModels.stan_code(SBBRMI(vector_scale; mod=@__MODULE__))
+    vcode = StanBlocks.stan_code(SBBRMI(vector_scale; mod=@__MODULE__))
     @test StanBlocks.stanc_check(vcode; warn_pedantic=false).ok
     @test occursin("s[Jobs_y]", vcode)
     @test occursin("s[Jmis_y]", vcode)
@@ -873,7 +873,7 @@ end
     # Construction retains the requested composition. A missing native CDF is
     # diagnosed when the producer resolves that operation, without a BRM family
     # allowlist deciding which otherwise valid calls may reach it.
-    @test_throws Exception BRM.stan_code(SBBRMI(
+    @test_throws Exception StanBlocks.stan_code(SBBRMI(
         unsupported_builder(df); mod=@__MODULE__))
 end
 
@@ -941,7 +941,7 @@ end
         y_upper=[-0.1, 0.4, 1.2],
     )
     plan = generative_plan(renamed_builder, renamed_df; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(plan)
+    code = StanBlocks.stan_code(plan)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end
 
@@ -1032,7 +1032,7 @@ end
     sb = SBBRMI(family_builder(df); mod=@__MODULE__)
     mkpath(FAMILY_SURFACE_CACHE)
     path = joinpath(FAMILY_SURFACE_CACHE,
-                    string(hash(BayesianRegressionModels.stan_code(sb))) * ".stan")
+                    string(hash(StanBlocks.stan_code(sb))) * ".stan")
     problem = StanBlocks.stan_instantiate(sb.model; path)
     n = LogDensityProblems.dimension(problem)
     q = [0.05 * ((i % 5) - 2) for i in 1:n]

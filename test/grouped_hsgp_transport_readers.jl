@@ -60,8 +60,8 @@ const panel_model = @brm begin
 end
 
 compiled(sb, tag) = (mkpath(CACHE);
-    BRM.stan_instantiate(sb; path=joinpath(CACHE,
-        tag * "_" * string(hash(BRM.stan_code(sb))) * ".stan")))
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE,
+        tag * "_" * string(hash(StanBlocks.stan_code(sb))) * ".stan")))
 points(n) = (zeros(n), collect(range(-0.43, 0.51; length=n)), [0.37sin(i) for i in 1:n])
 
 df = panel()

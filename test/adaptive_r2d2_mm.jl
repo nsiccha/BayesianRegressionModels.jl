@@ -21,6 +21,7 @@
 
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Distributions: Beta, Exponential, LKJCholesky, Normal
 
 const BRM = BayesianRegressionModels

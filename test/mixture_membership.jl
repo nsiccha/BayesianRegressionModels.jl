@@ -28,7 +28,7 @@ membership_matrix(values, name, n, K) = [values["$name.$i.$k"] for i in 1:n, k i
         y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    @test StanBlocks.stanc_check(BRM.stan_code(descriptor.plan); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
     output = brm_output(descriptor, :y; role=:membership)
     @test output.name === :y_membership
     @test output.kind === :generated_quantity
@@ -97,7 +97,7 @@ end
         y ~ MixtureModel([Poisson(lambda1), Poisson(lambda2), Poisson(lambda3)], w)
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    @test StanBlocks.stanc_check(BRM.stan_code(descriptor.plan); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
     output = brm_output(descriptor, :y; role=:membership)
     @test output.labels == [:component_1, :component_2, :component_3]
     @test output.dims == (7, 3)

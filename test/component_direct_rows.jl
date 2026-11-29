@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module ComponentDirectRows
 using BayesianRegressionModels
+using StanBlocks
 
 @brm function rows(x, shared)
     @plate for j in eachindex(x)

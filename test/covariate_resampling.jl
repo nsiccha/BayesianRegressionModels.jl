@@ -23,7 +23,7 @@ end
         source=SBBRMI(builder(FRESH_SCALAR_DATA);mod=@__MODULE__,total_groups=())
         selected=builder===FRESH_SCALAR_BUILDER ? [:x,:z] : [:x]
         target=reprocess(source,FRESH_SCALAR_DATA;resample_covariates=selected)
-        code=BRM.stan_code(target)
+        code=StanBlocks.stan_code(target)
         println("FRESH_SOURCE=",builder===FRESH_SCALAR_BUILDER ? "scalar" : "joint","\n",code)
         @test StanBlocks.stanc_check(code;warn_pedantic=false).ok
         @test all(r->r.resampled,modeled_covariates(target))
@@ -40,14 +40,14 @@ end
         end
         @test isequal(before,FRESH_SCALAR_DATA)
         replay=reprocess(target,FRESH_SCALAR_DATA)
-        @test BRM.stan_code(replay)==code
+        @test StanBlocks.stan_code(replay)==code
         cv=reprocess(source,FRESH_SCALAR_DATA;resample_covariates=selected,resample_groups=[:subject])
-        @test StanBlocks.stanc_check(BRM.stan_code(cv);warn_pedantic=false).ok
-        @test BRM.stan_code(reprocess(cv,FRESH_SCALAR_DATA))==BRM.stan_code(cv)
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(cv);warn_pedantic=false).ok
+        @test StanBlocks.stan_code(reprocess(cv,FRESH_SCALAR_DATA))==StanBlocks.stan_code(cv)
         @test only(ranef_blocks(reprocess(cv,FRESH_SCALAR_DATA))).generated
         plan_target=reprocess(generative_plan(source),FRESH_SCALAR_DATA;
             resample_covariates=selected,resample_groups=[:subject])
-        @test BRM.stan_code(plan_target)==BRM.stan_code(cv)
+        @test StanBlocks.stan_code(plan_target)==StanBlocks.stan_code(cv)
         @test modeled_covariates(plan_target)==modeled_covariates(cv)
         @test restan_data(source,FRESH_SCALAR_DATA;resample_covariates=selected)==BRM.stan_data(target)
         @test_throws "frozen observed training anchors" reprocess(source,FRESH_SCALAR_DATA;
@@ -67,7 +67,7 @@ end
     target=reprocess(source,merge(data,(;x=[10.,20.,30.,40.]));resample_covariates=[:x])
     @test target.data[:standardize_x_mean] ≈ mean(data.x)
     @test target.data[:standardize_x_scale] ≈ std(data.x)
-    @test StanBlocks.stanc_check(BRM.stan_code(target);warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(target);warn_pedantic=false).ok
     @test !haskey(target.data,:standardize_x)
     @test only(modeled_covariates(source)).members==(:x,)
     @test_throws "expects a Symbol" reprocess(source,data;resample_covariates="x")
@@ -87,7 +87,7 @@ end
         sb=SBBRMI(scalar_builder(FRESH_SCALAR_DATA);mod=@__MODULE__,total_groups=())
         future=merge(FRESH_SCALAR_DATA,(;x=new_x))
         target=reprocess(sb,future;resample_covariates=[:x])
-        @test StanBlocks.stanc_check(BRM.stan_code(target);warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(target);warn_pedantic=false).ok
         @test only(modeled_covariates(target)).missing==(count(ismissing,new_x),)
         @test brm_output(brm_descriptor(target),:x;role=:covariate_draw).kind===:generated_quantity
     end
@@ -95,10 +95,10 @@ end
     # A complete column keeps the authored observed law with no missing coordinates (17b0ad2).
     complete=SBBRMI(scalar_builder(observed);mod=@__MODULE__,total_groups=())
     @test only(modeled_covariates(complete)).missing==(0,)
-    @test StanBlocks.stanc_check(BRM.stan_code(complete);warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(complete);warn_pedantic=false).ok
     before=deepcopy(FRESH_SCALAR_DATA)
     fitted=SBBRMI(FRESH_SCALAR_BUILDER(FRESH_SCALAR_DATA);mod=@__MODULE__,total_groups=())
-    @test BRM.stan_code(reprocess(fitted,FRESH_SCALAR_DATA))==BRM.stan_code(fitted)
+    @test StanBlocks.stan_code(reprocess(fitted,FRESH_SCALAR_DATA))==StanBlocks.stan_code(fitted)
     @test all(r->!r.resampled,modeled_covariates(reprocess(fitted,FRESH_SCALAR_DATA)))
     @test isequal(before,FRESH_SCALAR_DATA)
     centered=SBBRMI(FRESH_SCALAR_BUILDER(FRESH_SCALAR_DATA);mod=@__MODULE__,

@@ -66,7 +66,7 @@ end
           [:log_Vc, :log_k10, :qt_base]
 
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
@@ -129,7 +129,7 @@ end
 
     # Non-centred shared-ID resample replay: only z moves to GQ.
     replayed = reprocess(sb, df; resample_groups=[:subject])
-    replayed_code = BayesianRegressionModels.stan_code(replayed)
+    replayed_code = StanBlocks.stan_code(replayed)
     @test StanBlocks.stan.transpiles(replayed.model)
     @test StanBlocks.stanc_check(replayed_code; warn_pedantic=false).ok
     replayed_block = only(b for b in ranef_blocks(replayed) if b.id === :p)
@@ -137,7 +137,7 @@ end
     @test replayed_block.family === :ranef_correlated_draws_r2d2
 
     # Frozen prediction replay keeps the program byte-identical.
-    @test BayesianRegressionModels.stan_code(reprocess(sb, df)) == code
+    @test StanBlocks.stan_code(reprocess(sb, df)) == code
 
     if R2D2J_RUNTIME
         isdir(R2D2J_CACHE) || mkpath(R2D2J_CACHE)
@@ -180,7 +180,7 @@ end
         conc ~ Normal(log_Vc + log_k10, 1)
     end
     latent = SBBRMI(latent_builder(df); mod=@__MODULE__)
-    latent_code = BayesianRegressionModels.stan_code(latent)
+    latent_code = StanBlocks.stan_code(latent)
     @test StanBlocks.stan.transpiles(latent.model)
     @test StanBlocks.stanc_check(latent_code; warn_pedantic=false).ok
     # One sampled half-standard-normal reference per margin, and every
@@ -207,7 +207,7 @@ end
         conc ~ Normal(log_Vc + log_k10, sigma_pk)
     end
     plain = SBBRMI(plain_builder(df); mod=@__MODULE__)
-    plain_code = BayesianRegressionModels.stan_code(plain)
+    plain_code = StanBlocks.stan_code(plain)
     @test StanBlocks.stanc_check(plain_code; warn_pedantic=false).ok
     @test plain.data[:b_p_subject_r2d2_1_alpha] == fill(1.0, 2)
     @test occursin("pop_log_Vc_beta_pop ~ std_normal();", plain_code)

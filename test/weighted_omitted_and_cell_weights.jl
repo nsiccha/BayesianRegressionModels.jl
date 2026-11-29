@@ -12,7 +12,7 @@ using DifferentiationInterface: AutoEnzyme
 const BRM = BayesianRegressionModels
 
 omit(data, keys::Symbol...) = Base.structdiff(data, NamedTuple{keys})
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 rk_problem(brmi) = rk_logdensity_problem(RKBRMI(brmi);
     ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
 
@@ -44,11 +44,11 @@ predictive_law(kind) = kind === :analytic ? "(sigma ./ sqrt(brm_weight_y))" :
         builder = weighted_builder(kind)
         omitted = SBBRMI(builder(omit(flat, :y, :z)); mod=@__MODULE__)
         bound = SBBRMI(builder(omit(flat, :z)); mod=@__MODULE__)
-        code = BRM.stan_code(omitted)
+        code = StanBlocks.stan_code(omitted)
         @test stanc_ok(omitted)
         @test occursin(predictive_law(kind), code)
         # The fitted program draws its `y_gen` from that same law.
-        @test occursin(predictive_law(kind), BRM.stan_code(bound))
+        @test occursin(predictive_law(kind), StanBlocks.stan_code(bound))
         kind === :analytic || @test occursin("weighted_vector_normal_rng(", code)
         @test omitted.data[:brm_weight_y] == Float64.(getproperty(flat,
             kind === :power ? :w : kind === :frequency ? :n : :k))
@@ -111,7 +111,7 @@ end
     for kind in (:power, :analytic)
         sb = SBBRMI(mixed(kind)(omit(flat, :y)); mod=@__MODULE__)
         @test stanc_ok(sb)
-        @test occursin(predictive_law(kind), BRM.stan_code(sb))
+        @test occursin(predictive_law(kind), StanBlocks.stan_code(sb))
         # Only `z` conditions the fit, exactly as with an unweighted `y`.
         @test dimension(kind) == dimension(:plain)
         @test brm_output(brm_descriptor(sb), :y; role=:posterior_predictive).name === :y_gen
@@ -211,8 +211,8 @@ cell_builder(kind) =
                              (:frequency, :frequency_bare),
                              (:token_analytic, :analytic_spelled),
                              (:token_power, :token_power_bare))
-        @test BRM.stan_code(SBBRMI(cell_builder(typed)(cell); mod=@__MODULE__)) ==
-              BRM.stan_code(SBBRMI(cell_builder(spelled)(cell); mod=@__MODULE__))
+        @test StanBlocks.stan_code(SBBRMI(cell_builder(typed)(cell); mod=@__MODULE__)) ==
+              StanBlocks.stan_code(SBBRMI(cell_builder(spelled)(cell); mod=@__MODULE__))
         typed_problem = rk_problem(cell_builder(typed)(cell))
         spelled_problem = rk_problem(cell_builder(spelled)(cell))
         for u in ([0.3, log(0.7)], [-0.2, 0.1])
@@ -236,7 +236,7 @@ cell_builder(kind) =
     omitted = omit(cell, :y)
     sb = SBBRMI(cell_builder(:analytic)(omitted); mod=@__MODULE__)
     @test stanc_ok(sb)
-    @test occursin("sqrt(", BRM.stan_code(sb))
+    @test occursin("sqrt(", StanBlocks.stan_code(sb))
     @test RKBRMI(cell_builder(:analytic)(omitted)) isa RKBRMI
 end
 

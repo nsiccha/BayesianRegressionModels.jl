@@ -8,6 +8,7 @@
 # Run: julia --project=test test/rk_mi_forecast.jl
 using Test, Random, Statistics
 using BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
+using StanBlocks
 const BRM = BayesianRegressionModels
 
 module ForecastModels

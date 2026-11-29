@@ -82,7 +82,7 @@ end
 function stan_density(brmi, label, output_dir)
     mkpath(output_dir)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    checked = StanBlocks.stanc_check(BRM.stan_code(sb))
+    checked = StanBlocks.stanc_check(StanBlocks.stan_code(sb))
     checked.ok || error("stanc failed for $label\n$(checked.output)")
     density = StanBlocks.stan_instantiate(sb.model;
         path=joinpath(output_dir, "motorcycle-$label.stan"))

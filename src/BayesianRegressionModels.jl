@@ -49,6 +49,7 @@ include("formula_markers.jl")
 # The Stan backend's vocabulary as neutral and RK code asks for it; the Stan
 # side answers in sb_vocabulary.jl (snag `stanblocks-and-b-0e9cf921`).
 include("stan_vocabulary.jl")
+include("stan_backend_functions.jl")
 include("ode.jl")
 include("gmrf_precision.jl")
 include("gmrf_interpolation.jl")
@@ -118,9 +119,10 @@ include("cut.jl")
 include("rk_gmrf_predict.jl")
 
 # SBBRMI — StanBlocks backend. Lowers a BRMI into a StanBlocks SlicModel
-# so it can be compiled by BridgeStan / fit via Stan.
-using StanBlocks
-include("sb_vocabulary.jl")
+# so it can be compiled by BridgeStan / fit via Stan. StanBlocks is a weak
+# dependency (snag `stanblocks-and-b-0e9cf921`, user pick `079l8hv`): what
+# these files keep is backend-neutral lowering the RK backend shares, and the
+# definitions that use StanBlocks are ext/BayesianRegressionModelsStanBlocksExt.
 include("sbimpl.jl")
 include("sb_gmrf.jl")
 include("sb_gmrf_multiresolution.jl")
@@ -144,7 +146,6 @@ include("sb_censored_delays.jl")
 include("cell_total_coordinates.jl")
 include("named_terms.jl")
 include("lower_bounded_shares.jl")
-include("total_effects.jl")
 include("total_effects_plan.jl")
 
 # S2Z geometry kernel — implicit Helmert, Sean's rho partial map and the
@@ -254,11 +255,9 @@ include("powerscale.jl")
 # Conditional effects — bambi `interpret`-style predictions / comparisons /
 # slopes on reprocessed grids. The `:mean` engine constrains fitted draws
 # on the reprocessed problem through BridgeStan directly (transformed
-# parameters only, no RNG); `:predict` selection cannot reach them because
-# StanBlocks offers only `:draw` generated quantities there. `import`, not
-# `using`: BridgeStan exports `name`, which would clash with BRM's own
-# column accessor of the same name.
-import BridgeStan
+# parameters only, no RNG), in the StanBlocks extension; `:predict` selection
+# cannot reach them because StanBlocks offers only `:draw` generated
+# quantities there.
 include("conditional_effects.jl")
 include("draw_trees.jl")
 include("model_view.jl")
@@ -422,7 +421,7 @@ export name, getf, getargs, getkwargs, getop
 
 # Macro plumbing + compiled-output accessors used by downstream code
 # (web-macro's Formula struct, downstream direct pipeline calls).
-export parse!, _brm, stan_code, stan_data, stan_model, stan_instantiate,
+export parse!, _brm, stan_data,
        transpiles, compiles,
        reprocess, restan_data, generative_plan
 
@@ -462,44 +461,18 @@ export outcomes, linear_predictor_op, linear_predictors, predictors,
 export _sb_submodel_rhs!, _rk_submodel_rhs!, _rk_callable_source!
 export _sb_term_group_block, _sb_emit_group_block_term!
 
-# Internal @slic submodels from sbimpl.jl — exported so downstream
-# modules (downstream extensions via web-macro) that build their own SBBRMI-style
-# models with `StanBlocks.SlicModel(body, data, mod)` where `mod` is the
-# caller's namespace can still resolve the BRM built-in submodel names.
-export popefs, _popefs_normal, _popefs_coefs, _popefs_normal_coefs,
-       _popefs_classes, _popefs_classes_normal,
-       cdirichlet, c0dirichlet, c01dirichlet,
-       ranef_intercept, ranef_intercept_draws, ranef_slope,
-       ranef_correlated, ranef_correlated_by,
-       ranef_correlated_draws, ranef_correlated_by_draws,
-       ranef_correlated_draws_student_t,
-       ranef_intercept_centered, ranef_correlated_centered,
-       ranef_correlated_draws_centered,
-       ranef_correlated_draws_centered_student_t,
-       ranef_correlated_draws_effect,
+# BRM's SLIC submodels (`popefs`, `ranef_intercept`, `_sb_hsgp`, …) are the
+# StanBlocks extension's values, no longer BRM exports: a consumer building its
+# own `StanBlocks.SlicModel` from one reads it with `brm_stan_submodel(name)`,
+# and SBBRMI qualifies the ones its emitted bodies call. The Stan functions
+# below stay exported for models whose cells call them.
+export brm_stan_submodel
+export ranef_correlated_draws_effect,
        ranef_correlated_draws_centered_effect,
-       ranef_correlated_draws_r2d2, ranef_intercept_r2d2, ranef_correlated_r2d2,
-       ranef_correlated_draws_known_scale, ranef_correlated_draws_known_cor,
-       ranef_correlated_draws_known_scale_student_t,
-       ranef_correlated_draws_known_cor_student_t, brm_scatter_margins,
-       ranef_correlated_draws_centered_known_scale,
-       ranef_correlated_draws_centered_known_cor,
-       ranef_correlated_draws_marginal, ranef_correlated_draws_centered_marginal,
-       ranef_correlated_draws_completion,
+       brm_scatter_margins,
        brm_col_variances, brm_r2d2_scale, brm_cat_variances, brm_member_effects,
        multi_membership_intercept, multi_membership_correlated,
-       _sb_mo, _sb_cat, _sb_cat_normal, _sb_cat_cells, _sb_cat_cells_normal, _sb_ar1, _sb_dar1, _sb_rw1, _sb_rw2, _sb_rw_sum, _sb_rw2_sum, _sb_cdar, _sb_cdar_iid, _sb_car_icar, _sb_car_icar_scaled, _sb_car_bym2, _sb_s, _sb_t2, _sb_me,
-       _sb_interval_censored_predictor,
-       _sb_gp, _sb_gp_aniso, _sb_hsgp, _sb_hsgp_aniso,
-       _sb_hsgp_partial, _sb_hsgp_partial_aniso,
-       _sb_hsgp_by, _sb_hsgp_by_aniso, _sb_hsgp_by_levelcor, _sb_hsgp_by_aniso_levelcor,
-       _sb_hsgp_by_multigroup, _sb_hsgp_by_aniso_multigroup,
-       _sb_hsgp_by_multigroup_coordinates, _sb_hsgp_by_aniso_multigroup_coordinates,
-       _sb_hsgp_by_multigroup_inducing, _sb_hsgp_by_aniso_multigroup_inducing,
-       _sb_hsgp_by_multigroup_coordinates_lambda, _sb_hsgp_by_aniso_multigroup_coordinates_lambda,
-       _sb_hsgp_by_multigroup_inducing_lambda, _sb_hsgp_by_aniso_multigroup_inducing_lambda,
-       _sb_hsgp_latent, _sb_hsgp_latent_orthogonal, _sb_hsgp_latent_centered,
-       _sb_gp_periodic, _sb_hsgp_periodic, _sb_hsgp_space_periodic,
+       _sb_s, _sb_t2,
        brm_exp_quad_cov, brm_hsgp_sqrt_spd, brm_hsgp_log_sqrt_spd, brm_hsgp_multigroup_weights,
        brm_hsgp_multigroup_coordinate_weights, brm_multigroup_coordinate_grid,
        brm_hsgp_multigroup_inducing_weights, brm_multigroup_inducing_resolution,
@@ -510,7 +483,6 @@ export popefs, _popefs_normal, _popefs_coefs, _popefs_normal_coefs,
        brm_hsgp_by_hyper_sqrt_spd, brm_hsgp_by_level_rows,
        brm_periodic_cov, brm_hsgp_periodic_sqrt_spd,
        brm_hsgp_space_periodic_rows,
-       _sb_horseshoe, _sb_horseshoe_scaled,
        _sb_mi_normal, mi_merge,
        zero_inflated_poisson, zero_inflated_poisson_lpmf,
        zero_inflated_poisson_lpmfs, zero_inflated_poisson_rng,
@@ -523,7 +495,7 @@ export popefs, _popefs_normal, _popefs_coefs, _popefs_normal_coefs,
        brm_joint_mean_rows, brm_joint_column, brm_joint_observed,
        brm_joint_observed_lpdf, brm_joint_observed_lpdfs, brm_joint_observed_rng,
        brm_mixture_rows_int,
-       sb_group_demo_slic, sb_group_clamped_demo, sb_group_clamped_demo_slic
+       sb_group_clamped_demo
 
 # Cache reusable syntax planning and source emission, without constructing a
 # model or running an application workload during package loading.

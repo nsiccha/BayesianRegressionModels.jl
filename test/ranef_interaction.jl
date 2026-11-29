@@ -35,7 +35,7 @@ const RI_DF = (;
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_Srace_x_Sobj] ≈ RI_SRACE .* RI_SOBJ
     @test sb.preproc[:int_Srace_x_Sobj].kind === :interaction
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
@@ -49,7 +49,7 @@ const RI_DF = (;
     sb_workaround = SBBRMI(workaround; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_Srace_x_Sobj] ≈ sb_workaround.data[:inter]
     @test replace(code, "int_Srace_x_Sobj" => "inter") ==
-          BRM.stan_code(sb_workaround)
+          StanBlocks.stan_code(sb_workaround)
 end
 
 @testset "ranef cont×cat and cat×cat interactions" begin
@@ -70,7 +70,7 @@ end
     @test sb.data[:int_x_x_g_lvl_3] == df.x .* (df.g .== 3)
     @test sb.data[:int_g_lvl_2_x_h_lvl_2] == (df.g .== 2) .* (df.h .== 2)
     @test sb.data[:int_g_lvl_3_x_h_lvl_2] == (df.g .== 3) .* (df.h .== 2)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end
@@ -93,7 +93,7 @@ end
           [:Intercept, :int_x_x_g_lvl_2, :int_x_x_g_lvl_3]
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_x_x_g_lvl_2] == df.x .* (df.g .== 2)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end
@@ -113,7 +113,7 @@ end
     )
     replay = BRM.reprocess(sb, future)
     @test replay.data[:int_Srace_x_Sobj] ≈ future.Srace .* future.Sobj
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
 end
 
 @testset "ranef interaction refuses non-data operands" begin

@@ -14,7 +14,7 @@ const BRM = BayesianRegressionModels
     end
     data = (; y_normal=[9.7, 10.2, 10.8], y_laplace=[0.2, 0.7, 1.1])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    code = BRM.stan_code(descriptor.plan)
+    code = StanBlocks.stan_code(descriptor.plan)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     cache = joinpath(tempdir(), "brm-affine-distributions")
     mkpath(cache)
@@ -36,7 +36,7 @@ end
     end
     descriptor = brm_descriptor(builder, (; y=[9.8, 10.6]);
         mod=@__MODULE__, highlights=())
-    code = BRM.stan_code(descriptor.plan)
+    code = StanBlocks.stan_code(descriptor.plan)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     cache = joinpath(tempdir(), "brm-affine-distributions")
     mkpath(cache)

@@ -9,6 +9,7 @@
 # writes each part's sentences followed by its own equations, and an
 # incomplete page opens with the number of uncovered parts and their callables.
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 using Random: Xoshiro
 
 describe(builder; kwargs...) = brm_description(SBBRMI(builder; total_groups=()); kwargs...)

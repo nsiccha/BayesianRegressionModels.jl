@@ -76,7 +76,7 @@ hyper(name) = name in (:icm_amplitude, :multigroup_amplitude, :amplitude_length_
     df = level_df()
     for (name, model) in pairs(MODELS)
         sb = SBBRMI(model(df); mod=@__MODULE__)
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         term = term_of(name)
         PHI = sb.data[Symbol(:PHI_, term)]
         @testset "$name" begin
@@ -97,8 +97,8 @@ hyper(name) = name in (:icm_amplitude, :multigroup_amplitude, :amplitude_length_
 end
 
 compiled(sb, tag) = (mkpath(CACHE);
-    BRM.stan_instantiate(sb; path=joinpath(CACHE,
-        tag * "_" * string(hash(BRM.stan_code(sb))) * ".stan")))
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE,
+        tag * "_" * string(hash(StanBlocks.stan_code(sb))) * ".stan")))
 
 # The constrained value of output `name` (first index fastest, as Stan names it).
 function output(model, constrained, name, dims)

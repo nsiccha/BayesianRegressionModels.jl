@@ -32,7 +32,7 @@ function check_structure_first(builder, original, data, label; check_rk=true)
         end
     end
     sb = map(m -> SBBRMI(m; mod=StructureFirstExamples), models)
-    @test BRM.stan_code(sb[2]) == BRM.stan_code(sb[3])
+    @test StanBlocks.stan_code(sb[2]) == StanBlocks.stan_code(sb[3])
     stan = map(enumerate(models[1:2])) do (k, model)
         consumer_stan(model, "structure-first-$(label)-$(k)"; mod=StructureFirstExamples)
     end

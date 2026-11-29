@@ -16,6 +16,7 @@ using Random
 
 module BinderModels
 using BayesianRegressionModels, Distributions
+using StanBlocks
 function curve(t, dose_time, dose_amount, log_k, log_V, log_F, baseline)
     k, V = exp(log_k), exp(log_V)
     shift = isempty(baseline) ? 0.0 : sum(baseline) / length(baseline)

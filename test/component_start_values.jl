@@ -2,6 +2,7 @@
 # RUN: julia --project=test test/component_start_values.jl --stan
 # The default run constructs only RK models; it never instantiates Stan.
 using Test, BayesianRegressionModels, Distributions, LinearAlgebra
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL
 const BRM = BayesianRegressionModels
 
@@ -154,10 +155,10 @@ if "--stan" in ARGS
         model = START_BUILDER(START_DATA)
         rk = RKBRMI(model)
         sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
-        stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "component-start.stan")).model
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "component-start.stan")).model
         d = brm_descriptor(sb)
         names = String.(BridgeStan.param_names(stan))
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         function readback(u, path, name)
             constrained = BridgeStan.param_constrain(stan, u)
             coordinates = brm_output_coordinates(d, name, names; submodel=path)
@@ -178,7 +179,7 @@ if "--stan" in ARGS
                 @test only(readback(s, (:second, :inner), :sd)) ≈ median(Exponential(1.2))
             end
         end
-        @test BRM.stan_code(sb) == code
+        @test StanBlocks.stan_code(sb) == code
         for bad in ([:missing => (; a=.1)], [:inner => (; a=.1)],
                 [:left => (; missing=.1)], [:left => (; x=[1., 2., 3.])],
                 [:left => (; derived=.1)],

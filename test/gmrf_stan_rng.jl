@@ -11,7 +11,7 @@ include("gmrf_stan_runtime.jl")
         y ~ Normal(field, 0.2)
     end
     sb = SBBRMI(model; mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     @test BS.param_unc_num(problem.model) == 0
     descriptor = brm_descriptor(sb; highlights=())
     names = BS.param_names(problem.model; include_tp=true, include_gq=true)

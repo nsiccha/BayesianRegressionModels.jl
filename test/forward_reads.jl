@@ -23,6 +23,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module ForwardReads
 using BayesianRegressionModels, Distributions
+using StanBlocks
 
 const DATA = (;
     x=[0.1, 0.4, 0.2, 0.9, 0.5, 0.3, 0.7, 0.6],
@@ -115,7 +116,7 @@ end
 end
 
 const FR = ForwardReads
-stan(brmi) = BRM.stan_code(SBBRMI(brmi; mod=FR))
+stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=FR))
 probe_points(n) = (zeros(n), fill(0.1, n), collect(range(-0.4, 0.4; length=n)))
 
 function rk_equal(a, b)

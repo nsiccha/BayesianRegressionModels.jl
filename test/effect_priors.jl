@@ -39,7 +39,7 @@ end
     @test occursin("effect(log_ka, Intercept) ~ Normal", sprint(show, brmi))
 
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("vector[pop_log_ka_n_covariates] pop_log_ka_beta_pop;", code)
@@ -80,7 +80,7 @@ end
         y ~ Normal(0, sigma)
     end
     bounded_sb = SBBRMI(bounded; mod=@__MODULE__, total_groups=())
-    bounded_code = BayesianRegressionModels.stan_code(bounded_sb)
+    bounded_code = StanBlocks.stan_code(bounded_sb)
     @test occursin("real<lower=0.0> sigma;", bounded_code)
     @test occursin("sigma ~ normal(0, 2);", bounded_code)
     @test StanBlocks.stanc_check(bounded_code; warn_pedantic=false).ok
@@ -111,7 +111,7 @@ end
         y ~ Normal(mu, 1)
     end
     bounded_sb = SBBRMI(bounded; mod=@__MODULE__, total_groups=())
-    bounded_code = BayesianRegressionModels.stan_code(bounded_sb)
+    bounded_code = StanBlocks.stan_code(bounded_sb)
     @test declaration(bounded_code, "pop_mu_beta_pop") ==
         "vector<lower=[0.2, 0.3]', upper=[0.8, 0.9]'>[pop_mu_n_covariates] pop_mu_beta_pop;"
     @test occursin("pop_mu_beta_pop[1] ~ uniform(0.2, 0.8);", bounded_code)
@@ -126,7 +126,7 @@ end
         sd(mu, p, x) ~ Uniform(0, 1)
         y ~ Normal(mu, 1)
     end
-    margins_code = BayesianRegressionModels.stan_code(
+    margins_code = StanBlocks.stan_code(
         SBBRMI(margins; mod=@__MODULE__, total_groups=()))
     @test declaration(margins_code, "b_p_subject_tau") ==
         "vector<lower=0.0, upper=[2.0, 1.0]'>[n_terms_p_subject] b_p_subject_tau;"
@@ -143,17 +143,17 @@ end
         y ~ Normal(mu, 1)
     end
     mixed_sb = SBBRMI(mixed; mod=@__MODULE__, total_groups=())
-    mixed_code = BayesianRegressionModels.stan_code(mixed_sb)
+    mixed_code = StanBlocks.stan_code(mixed_sb)
     @test declaration(mixed_code, "pop_mu_beta_pop") == mixed_declaration
     @test StanBlocks.stanc_check(mixed_code; warn_pedantic=false).ok
-    keyword_code = BayesianRegressionModels.stan_code(SBBRMI((@brm df begin
+    keyword_code = StanBlocks.stan_code(SBBRMI((@brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0.75, 0.5; lower=0.0, upper=2.0)
         y ~ Normal(mu, 1)
     end); mod=@__MODULE__, total_groups=()))
     @test declaration(keyword_code, "pop_mu_beta_pop") == mixed_declaration
     @test StanBlocks.stanc_check(keyword_code; warn_pedantic=false).ok
-    one_margin_code = BayesianRegressionModels.stan_code(SBBRMI((@brm df begin
+    one_margin_code = StanBlocks.stan_code(SBBRMI((@brm df begin
         mu ~ 1 + (1 + x | p | subject)
         sd(mu, p, x) ~ Uniform(0, 1)
         y ~ Normal(mu, 1)
@@ -221,7 +221,7 @@ end
     end
 
     sb = SBBRMI(sampled_scale; mod=@__MODULE__, total_groups=())
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("slope_prior_sd ~ exponential((1.0 ./ 10.0));", code)
@@ -272,7 +272,7 @@ end
         y ~ Normal(mu, 1)
     end
     @test occursin("pop_mu_beta_pop ~ std_normal();",
-                   BayesianRegressionModels.stan_code(SBBRMI(default; mod=@__MODULE__, total_groups=())))
+                   StanBlocks.stan_code(SBBRMI(default; mod=@__MODULE__, total_groups=())))
 
     # `:` in the predictor slot is the default layer: it reaches every
     # predictor owning that column, so a single-predictor model reads exactly
@@ -283,7 +283,7 @@ end
         y ~ Normal(mu, 1)
     end
     @test occursin("[1.0, 0.25]'",
-                   BayesianRegressionModels.stan_code(SBBRMI(colon_lp; mod=@__MODULE__, total_groups=())))
+                   StanBlocks.stan_code(SBBRMI(colon_lp; mod=@__MODULE__, total_groups=())))
 
     # Reaching several predictors is the POINT of `:`, not an ambiguity: the old
     # concise form errored here, the default layer sets both.
@@ -293,7 +293,7 @@ end
         effect(:, Intercept) ~ Normal(0, 2)
         y ~ Normal(a + b, 1)
     end
-    both_code = BayesianRegressionModels.stan_code(SBBRMI(both; mod=@__MODULE__, total_groups=()))
+    both_code = StanBlocks.stan_code(SBBRMI(both; mod=@__MODULE__, total_groups=()))
     @test occursin("pop_a_beta_pop ~ normal([0]', [2]');", both_code)
     @test occursin("pop_b_beta_pop ~ normal([0]', [2]');", both_code)
 
@@ -310,7 +310,7 @@ end
         y ~ Normal(mu, 1)
     end
     generic_sb = SBBRMI(generic; mod=@__MODULE__, total_groups=())
-    generic_code = BayesianRegressionModels.stan_code(generic_sb)
+    generic_code = StanBlocks.stan_code(generic_sb)
     # The default-Normal intercept beside a Cauchy slope: native per-family
     # statements, not a generated family.
     @test occursin("pop_mu_beta_pop[1] ~ normal(0.0, 1.0);", generic_code)
@@ -329,7 +329,7 @@ end
         effect(mu, x) ~ Cauchy(0, 2)
         y ~ Normal(mu, 1)
     end
-    same_family_code = BayesianRegressionModels.stan_code(
+    same_family_code = StanBlocks.stan_code(
         SBBRMI(same_family; mod=@__MODULE__, total_groups=()))
     @test occursin("pop_mu_beta_pop ~ cauchy(0.0, [1.0, 2.0]');", same_family_code)
     @test !occursin("brm_vector_prior_", same_family_code)
@@ -340,7 +340,7 @@ end
         effect(mu, :) ~ Uniform(0.2, 0.8)
         y ~ Normal(mu, 1)
     end
-    bounded_vector_code = BayesianRegressionModels.stan_code(
+    bounded_vector_code = StanBlocks.stan_code(
         SBBRMI(bounded_vector; mod=@__MODULE__, total_groups=()))
     @test occursin("vector<lower=0.2, upper=0.8>", bounded_vector_code)
     # One shared prior is one native statement on the bounded vector.
@@ -354,7 +354,7 @@ end
         effect(mu, x) ~ Uniform(0.3, 0.9)
         y ~ Normal(mu, 1)
     end
-    heterogeneous_code = BayesianRegressionModels.stan_code(
+    heterogeneous_code = StanBlocks.stan_code(
         SBBRMI(heterogeneous_bounds; mod=@__MODULE__, total_groups=()))
     # Differing per-column supports bound their own coordinates of the one
     # declaration (snag per-column-unifo-6a3aa727); they used to leave it
@@ -370,7 +370,7 @@ end
         y ~ Normal(0, 1)
     end
     prior_only_sb = SBBRMI(prior_only; mod=@__MODULE__, total_groups=())
-    prior_only_code = BayesianRegressionModels.stan_code(prior_only_sb)
+    prior_only_code = StanBlocks.stan_code(prior_only_sb)
     @test occursin(
         "pop_mu_beta_pop = uniform_vector_rng(pop_mu_n_covariates, 0.2, 0.8);",
         prior_only_code)
@@ -499,7 +499,7 @@ end
           [:slope => nothing, :mu => [:Intercept, :x]]
 
     sb = SBBRMI(explicit; mod=@__MODULE__, total_groups=())
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     # The scalar prior stays an ordinary parameter…
     @test occursin("real log_F_bottle;", code)
@@ -516,7 +516,7 @@ end
         y ~ Normal(mu + log_F_bottle, 1)
     end
     @test occursin("pop_mu_beta_pop ~ normal([0.0, 0]', [1.0, 0.25]');",
-                   BayesianRegressionModels.stan_code(SBBRMI(colon_lp; mod=@__MODULE__, total_groups=())))
+                   StanBlocks.stan_code(SBBRMI(colon_lp; mod=@__MODULE__, total_groups=())))
 
     # Addressing the scalar prior itself is still an error, and names what IS
     # addressable instead of leaking `popcoefnames`' internal failure.
@@ -570,7 +570,7 @@ end
     @test popcoefnames(pk, :log_CL) == [:Intercept]
 
     sb = SBBRMI(pk; mod=@__MODULE__, total_groups=())
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("pop_log_CL_beta_pop ~ normal([$(log(1 / 8))]', [0.8]');", code)
@@ -619,7 +619,7 @@ end
           [(:Vc, :Intercept), (:Vc, :x)]
 
     linked_sb = @test_nowarn SBBRMI(linked; mod=@__MODULE__, total_groups=())
-    linked_code = BayesianRegressionModels.stan_code(linked_sb)
+    linked_code = StanBlocks.stan_code(linked_sb)
     @test StanBlocks.stan.transpiles(linked_sb.model)
     @test StanBlocks.stanc_check(linked_code; warn_pedantic=false).ok
     # Emitted under the LINKED spelling, and the inverse link is bound for the
@@ -655,7 +655,7 @@ end
         cor(:, p) ~ LKJCholesky(2, 2.0)
         y ~ Normal(log_Vc, 0.2)
     end
-    inert_code = BayesianRegressionModels.stan_code(SBBRMI(inert; mod=@__MODULE__, total_groups=()))
+    inert_code = StanBlocks.stan_code(SBBRMI(inert; mod=@__MODULE__, total_groups=()))
     params(code) = begin
         i = findfirst("parameters {", code)
         code[first(i):findnext("}", code, last(i))[end]]
@@ -715,7 +715,7 @@ end
                                      (predictor=:Ka, coefficient=:Intercept)]
 
     sb = SBBRMI(pk; mod=@__MODULE__, total_groups=())
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("pop_log_CL_beta_pop ~ normal([$(log(1 / 8)), 0]', [0.8, 0.1]');",
@@ -744,7 +744,7 @@ end
                 g=[1, 2, 3, 1, 2, 3],
                 y=[-2.4, -2.2, -2.0, -1.8, -1.7, -1.5])
 
-    code_of(m) = BayesianRegressionModels.stan_code(SBBRMI(m; mod=@__MODULE__, total_groups=()))
+    code_of(m) = StanBlocks.stan_code(SBBRMI(m; mod=@__MODULE__, total_groups=()))
 
     # Unconfigured: the hardcoded default, byte for byte as before.
     plain = @brm cat_df begin
@@ -761,7 +761,7 @@ end
         y ~ Normal(mu, 1)
     end
     sb = SBBRMI(configured; mod=@__MODULE__, total_groups=())
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("cat_mu_g_beta ~ normal(0.0, 0.5);", code)
@@ -842,7 +842,7 @@ end
         effect(mu, g) ~ Normal(0.0, 0.25)
         y ~ Normal(mu, 1)
     end
-    layered_code = BayesianRegressionModels.stan_code(SBBRMI(layered; mod=@__MODULE__, total_groups=()))
+    layered_code = StanBlocks.stan_code(SBBRMI(layered; mod=@__MODULE__, total_groups=()))
     @test occursin("cat_mu_g_beta ~ normal(0.0, 0.25);", layered_code)
     @test !occursin("cat_mu_g_beta ~ normal(0.0, 0.5);", layered_code)
 
@@ -862,7 +862,7 @@ end
         y ~ Normal(mu, 1)
     end
     generic_family_sb = SBBRMI(generic_family; mod=@__MODULE__, total_groups=())
-    generic_family_code = BayesianRegressionModels.stan_code(generic_family_sb)
+    generic_family_code = StanBlocks.stan_code(generic_family_sb)
     # One prior over every contrast is one native statement.
     @test occursin("cat_mu_g_beta ~ cauchy(0, 1);", generic_family_code)
     @test !occursin("brm_vector_prior_", generic_family_code)
@@ -907,7 +907,7 @@ end
         y ~ Normal(Vc + k10 + k12 + k21 + ka + qt_base + qt_slope, 1.0)
     end
     repeated_sb = SBBRMI(repeated; mod=@__MODULE__, total_groups=())
-    repeated_code = BayesianRegressionModels.stan_code(repeated_sb)
+    repeated_code = StanBlocks.stan_code(repeated_sb)
     @test StanBlocks.stan.transpiles(repeated_sb.model)
     @test StanBlocks.stanc_check(repeated_code; warn_pedantic=false).ok
     EFFECT_PRIOR_RUNTIME && @test StanBlocks.stan.compiles(repeated_sb.model)

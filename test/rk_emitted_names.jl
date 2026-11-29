@@ -122,7 +122,7 @@ end
     @test :(mo_mu_rank = mo_rank[rank_idx, 1]) in stmts
     @test :(mo_log_sigma_rank = mo_rank[rank_idx, 2]) in stmts
     @test occursin("mo1_rank ~ brm_monotonic_value(rank_idx", main)
-    code = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+    code = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
     for carrier in ("mo_rank", "mo1_rank", "mo_log_sigma_rank")
         @test occursin("$(carrier)_simplex_incr ~ dirichlet", code)
     end

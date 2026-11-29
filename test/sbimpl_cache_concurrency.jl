@@ -13,7 +13,7 @@
 # Single-threaded it still validates cache identity (same family object).
 
 using Test
-using BayesianRegressionModels
+using BayesianRegressionModels, StanBlocks
 using Distributions: Exponential
 
 const BRM = BayesianRegressionModels

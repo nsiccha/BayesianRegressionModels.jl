@@ -40,8 +40,8 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         @test any(d -> d.role === :observation && d.data_source === nothing,
             backend.plan.generative.declarations)
         @test occursin("rk_prior_draws", BRM.show_rk_plan(backend.plan))
-        @test BRM.stan_code(backend.plan.generative) ==
-            BRM.stan_code(SBBRMI(brmi))
+        @test StanBlocks.stan_code(backend.plan.generative) ==
+            StanBlocks.stan_code(SBBRMI(brmi))
         if label == "prior-ragged-bounds"
             # The bound read through the binding, gathered per subject.
             bound = only(k for k in keys(backend.plan.generative.data)

@@ -42,7 +42,7 @@ end
 
 function quantile_code(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     sb, code

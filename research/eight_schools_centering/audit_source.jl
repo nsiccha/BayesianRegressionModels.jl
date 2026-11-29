@@ -62,7 +62,7 @@ function audit_source(; output_dir=get(ENV, "BRM_EIGHT_SCHOOLS_OUTPUT", mktempdi
     centered_block = only(adaptive_centering_blocks(centered_sb, centered_names))
     centered_mu = only(findall(n -> occursin("pop_theta_beta_pop", n), centered_names))
     @testset "Native centered_groups and manual c=1 agree" begin
-        @test StanBlocks.stanc_check(BRM.stan_code(centered_sb)).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(centered_sb)).ok
         for point in 1:8
             q = [0.2sin(i+point) for i in eachindex(brm_names)]
             q[layout.scale] = -2 + 0.5point

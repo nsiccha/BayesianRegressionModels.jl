@@ -34,7 +34,7 @@ end
 
 function direct_output_problem(sb, tag)
     directory = mktempdir()
-    BRM.stan_instantiate(sb; path=joinpath(directory, tag * ".stan"))
+    StanBlocks.stan_instantiate(sb; path=joinpath(directory, tag * ".stan"))
 end
 
 @testset "fixed-width cells retain their outer axis across plates" begin
@@ -46,7 +46,7 @@ end
         before = deepcopy(data)
         builder = direct_output_builder(; side, reader_first=side)
         sb = SBBRMI(builder(data); mod=@__MODULE__)
-        @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         problem = direct_output_problem(sb, "direct-$side-$n")
         @test BridgeStan.param_unc_num(problem.model) == 1
         for a in (-0.3, 0.0, 0.6)
@@ -61,7 +61,7 @@ end
         # The identical declaration without y must forward-generate the
         # scalar prior, every complete cell and each response.
         prior = SBBRMI(builder((; axis)); mod=@__MODULE__)
-        @test StanBlocks.stanc_check(BRM.stan_code(prior); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(prior); warn_pedantic=false).ok
         prior_problem = direct_output_problem(prior, "direct-prior-$side-$n")
         @test BridgeStan.param_unc_num(prior_problem.model) == 0
         names = BridgeStan.param_names(prior_problem.model; include_tp=true, include_gq=true)
@@ -87,7 +87,7 @@ end
         builder = direct_output_builder(; shape, side)
         for values in (data, (; axis=data.axis, paths=data.paths))
             sb = SBBRMI(builder(values); mod=@__MODULE__)
-            @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+            @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         end
     end
 end
