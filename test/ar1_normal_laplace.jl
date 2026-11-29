@@ -15,7 +15,11 @@
 # and an observed `@scan` as one term over its whole series, the problem had one
 # component of all states and the bytes of one gradient grew about 7× per
 # doubling of the window (snag `ar1normal-plate-a2960527`; ReactiveKernels
-# snags `cell-footprint-h-95e7b619` and `observed-scan-pl-df7dad18`).
+# snags `cell-footprint-h-95e7b619` and `observed-scan-pl-df7dad18`). While it
+# reported each hour's term as reading every week of its series (`vec(eta)[i]`
+# of the walk frame's `eta = reshape(flat, P, W)` read whole rows, ReactiveKernels
+# snag `observed-scan-en-20041955`), the problem separated by series but the
+# bytes grew 2.6× and then 2.9× per doubling.
 #
 # The model is Gaussian in the walk states, so the Laplace marginal is exact.
 # The oracle integrates the public log density over the states densely: one
@@ -101,6 +105,12 @@ ar1_laplace_fd(f, x; h = 1e-5) = [(f(x + h * e) - f(x - h * e)) / (2h)
             p = ar1_laplace_problem(RKBRMI(ar1_laplace_model()(ar1_laplace_data(W))))
             @test length(p.integrated) == AR1_LAPLACE_SERIES * W
             @test sort(length.(p.components)) == fill(W, AR1_LAPLACE_SERIES)
+            # One summand per hour, each reading its own week's state and, at a
+            # week boundary, the previous week's: at most two of its series' W.
+            terms = [t for g in p.cells if g isa BayesianRegressionModels._BRMSumCellGroup
+                for c in g.cells for reduction in c.terms for t in reduction]
+            @test length(terms) == AR1_LAPLACE_SERIES * W * AR1_LAPLACE_HOURS
+            @test maximum(t -> length(t.lz), terms) <= 2
         end
     end
 
