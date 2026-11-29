@@ -1,26 +1,3 @@
-# Generic affine distribution composition. The transformed density, CDFs and
-# RNG all use the same retained base call; no location/scale argument positions
-# are guessed from a base family's arity.
-StanBlocks.@deffun begin
-    @lpxf brm_affine_lpdf(value::real, family, location, scale, args...)::real =
-        density(family, (value - location) / scale, args...) - log(scale)
-    brm_affine_lpdf(value::anything[n], family, location, scale, args...)::real =
-        sum(brm_affine_lpdfs(value, family, location, scale, args...))
-    brm_affine_lpdfs(value::real, family, location, scale, args...)::real =
-        brm_affine_lpdf(value, family, location, scale, args...)
-    brm_affine_lpdfs(value::anything[n], family, location, scale, args...)::vector[n] =
-        jbroadcasted(brm_affine_lpdf, value, family, location, scale, args...)
-    brm_affine_lcdf(value::real, family, location, scale, args...)::real =
-        logcdf(family, (value - location) / scale, args...)
-    brm_affine_lccdf(value::real, family, location, scale, args...)::real =
-        logccdf(family, (value - location) / scale, args...)
-    brm_affine_rng(family, location, scale, args...)::real =
-        location + scale * predictive(family, args...)
-    brm_affine_cell_rng(dummy, family, location, scale, args...)::real =
-        brm_affine_rng(family, location, scale, args...)
-    brm_affine_rng(vector[n], family, location, scale, args...)::vector[n] =
-        jbroadcasted(brm_affine_cell_rng, rep_vector(0., n), family, location, scale, args...)
-end
 
 function _sb_affine_call(loc, scale, base::ExprColumn, lower_arg)
     shape = _brm_distribution_shape(base)
@@ -35,7 +12,7 @@ function _sb_affine_call(loc, scale, base::ExprColumn, lower_arg)
     _sb_affine_call(base_constructor, lower_arg(loc), lower_arg(scale), args, base_name)
 end
 function _sb_affine_call(_constructor, loc, scale, args, base_name)
-    family = base_name isa Symbol ? getfield(StanBlocks, base_name) : base_name
+    family = base_name isa Symbol ? something(_brm_stan_token(base_name)) : base_name
     Expr(:call, brm_affine, family, loc, scale, args...)
 end
 # Preserve the established native Student-t program and its parameter identities.

@@ -39,7 +39,7 @@ periodic_hsgp_df = (;
     @test sb.data[:PHI_hsgp_z] == sb.data[:PHI_hsgp_b_z]
     @test sb.data[:harmonics_hsgp_z] == sb.data[:harmonics_hsgp_b_z]
     @test sb.data[:rho_lower_hsgp_z] == sb.data[:rho_lower_hsgp_b_z]
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # First occurrence keeps the historical carrier; the repeat qualifies —
     # and each owns an independent length-scale / sd / weight set.
     @test occursin("hsgp_z = (PHI_hsgp_z *", code)
@@ -61,7 +61,7 @@ end
     end
     sb = SBBRMI(builder(periodic_hsgp_df); mod=@__MODULE__)
     @test haskey(sb.data, :PHI_hsgp_z)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("hsgp_z = (PHI_hsgp_z *", code)
     @test !occursin("hsgp_mu_z", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok

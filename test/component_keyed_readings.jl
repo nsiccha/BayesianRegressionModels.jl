@@ -111,7 +111,7 @@ end
         rk_draw_values(rk, U, (:loc, :total); submodel=key)
     path = joinpath(mkpath(joinpath(tempdir(), "brm-rk-consumer")), "keyed-reading-returns.stan")
     for (design, r, s) in ((data, rk, sb), (changed, reprocess(rk, changed), reprocess(sb, changed)))
-        stan = BRM.stan_instantiate(s; path).model
+        stan = StanBlocks.stan_instantiate(s; path).model
         names = BridgeStan.param_names(stan; include_tp=true)
         descriptor = brm_descriptor(s)
         problem = rk_logdensity_problem(r; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
@@ -327,7 +327,7 @@ end
     for (design, rk, sfit) in ((data, fit, sb),
             (changed, reprocess(fit, changed), reprocess(sb, changed)),
             (leading_empty, reprocess(fit, leading_empty), reprocess(sb, leading_empty)))
-        stan = BRM.stan_instantiate(sfit; path).model
+        stan = StanBlocks.stan_instantiate(sfit; path).model
         names = BridgeStan.param_names(stan; include_tp=true, include_gq=true)
         descriptor = brm_descriptor(sfit)
         problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
@@ -401,7 +401,7 @@ end
     training = design([1, 2, 3], [[1], [1, 2], [3]])
     fit = SBBRMI(site_model(training); mod=@__MODULE__)
     dir = mkpath(joinpath(tempdir(), "brm-rk-consumer"))
-    fitted = BRM.stan_instantiate(fit; path=joinpath(dir, "member-reading-fit.stan")).model
+    fitted = StanBlocks.stan_instantiate(fit; path=joinpath(dir, "member-reading-fit.stan")).model
     from = BridgeStan.param_unc_names(fitted)
     point = collect(range(-0.3, 0.3; length=length(from)))
     for sites in (training.site, [3, 4, 5])
@@ -414,7 +414,7 @@ end
         readings = stan_data(replay)[:channels_all_entry_y].mem
         @test readings == reduce(vcat, [reduce(vcat, r.y) for r in sort(dense.records; by=r -> r.id)])
 
-        model = BRM.stan_instantiate(replay; path=joinpath(dir, "member-reading-redraw.stan")).model
+        model = StanBlocks.stan_instantiate(replay; path=joinpath(dir, "member-reading-redraw.stan")).model
         to = BridgeStan.param_unc_names(model)
         @test Set(to) == Set(filter(name -> !startswith(name, "b_p_site_z_flat."), from))
         transported = vec(transport_draws(fit, replay, reshape(point, 1, :), from, to))

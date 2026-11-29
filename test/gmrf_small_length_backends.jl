@@ -1,5 +1,8 @@
 include("gmrf_rk_numerical.jl")
 include("gmrf_small_length_oracle.jl")
+using StanBlocks
+# Julia methods and SLIC values the Stan extension defines for its own use.
+const SBExt = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
 
 @testset "RK and Stan helpers retain short-range GMRF densities" begin
     times = [0.0, 0.3, 1.7]
@@ -15,7 +18,7 @@ include("gmrf_small_length_oracle.jl")
             expected = Float64(gmrf_big_logpdf(field, mesh.mass, mesh.stiffness,
                 times, ell, 1.4, L))
             rk = query(field, ell, 1.4, L, geometry)
-            sb = BRM.brm_gmrf_logdensity(field, ell, 1.4, L, times, values(factor_data)...)
+            sb = SBExt.brm_gmrf_logdensity(field, ell, 1.4, L, times, values(factor_data)...)
             @test !isnan(rk) && !isnan(sb)
             @test rk ≈ expected rtol=5e-13 atol=2e-11
             @test sb ≈ expected rtol=5e-13 atol=2e-11

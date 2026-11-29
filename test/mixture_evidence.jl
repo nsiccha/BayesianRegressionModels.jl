@@ -20,7 +20,7 @@ row_softmax(terms) = (m = exp.(terms .- maximum(terms; dims=2)); m ./ sum(m; dim
 
 function evidence_program(builder, data)
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    @test StanBlocks.stanc_check(BRM.stan_code(descriptor.plan); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
     output = brm_output(descriptor, :y; role=:membership)
     @test output.name === :y_membership
     @test output.dims == (length(data.y), 2)

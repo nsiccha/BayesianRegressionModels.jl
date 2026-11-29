@@ -163,7 +163,7 @@ end
         y ~ Normal(theta, 1.0)
     end
     prior_model = SBBRMI(prior((; y=[0.5])); mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(prior_model)).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(prior_model)).ok
 end
 
 stan_block(code, name) = something(match(Regex("(?ms)^$name \\{\\n(.*?)^\\}"), code),
@@ -188,7 +188,7 @@ stan_block(code, name) = something(match(Regex("(?ms)^$name \\{\\n(.*?)^\\}"), c
         end),
     )
     for builder in programs
-        code = BRM.stan_code(SBBRMI(builder((; dummy=[1.0])); mod=@__MODULE__))
+        code = StanBlocks.stan_code(SBBRMI(builder((; dummy=[1.0])); mod=@__MODULE__))
         @test StanBlocks.stanc_check(code).ok
         @test isempty(strip(stan_block(code, "parameters")))
         @test occursin("theta = brm_von_mises_rng(", code)
@@ -201,7 +201,7 @@ stan_block(code, name) = something(match(Regex("(?ms)^$name \\{\\n(.*?)^\\}"), c
         theta ~ VonMises(m, 1.0)
         y ~ Normal(theta, 1.0)
     end
-    code = BRM.stan_code(SBBRMI(fitted((; y=[0.5])); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(fitted((; y=[0.5])); mod=@__MODULE__))
     @test StanBlocks.stanc_check(code).ok
     parameters = stan_block(code, "parameters")
     @test occursin("lower=(m - 3.141592653589793)", parameters)

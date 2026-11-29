@@ -1,5 +1,6 @@
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Distributions
 
 const BRM = BayesianRegressionModels
@@ -75,7 +76,7 @@ end
     @test only(prepared.observations).response == expected_counts
     @test isnothing(only(prepared.observations).weight)
     emitted = SBBRMI(brmi; mod=@__MODULE__)
-    @test occursin("multinomial", lowercase(BRM.stan_code(emitted)))
+    @test occursin("multinomial", lowercase(StanBlocks.stan_code(emitted)))
 
     weighted_vector = (@brm begin
         y ~ weighted(Normal(0, 1), aweights(w))

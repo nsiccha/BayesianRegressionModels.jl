@@ -48,7 +48,7 @@ omitted_ragged_data = (;
     # and scale. Omission changes the data binding, never the observation body.
     observed = SBBRMI(omitted_ragged_builder(merge(omitted_ragged_data,
         (; pk_conc=fill(0.2, 7)))); mod=@__MODULE__)
-    @test BayesianRegressionModels.stan_code(sb) isa String
+    @test StanBlocks.stan_code(sb) isa String
     # Bound, the observation reads the response gathered per subject.
     @test observed.model.observations == (:kernel_loc_pk_conc_ragged,)
     @test sb.data[bound_key] == observed.data[bound_key]
@@ -100,7 +100,7 @@ end
         ("changed layout", replayed, [3, 5], [0.21, 0.23, 0.25, 0.22, 0.24]),
     )
         @testset "$label" begin
-            code = BayesianRegressionModels.stan_code(model)
+            code = StanBlocks.stan_code(model)
             @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
             descriptor = brm_descriptor(model)
             output = brm_output(descriptor, :pk_conc; role=:posterior_predictive)

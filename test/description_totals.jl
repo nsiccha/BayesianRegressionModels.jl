@@ -92,7 +92,7 @@ end
         y ~ Normal(mu, sigma)
     end
     (; auto, r, c) = totals_pair(m)
-    @test occursin("pop_mu_beta_pop ~ normal([0.0]', [0.1]');", stan_code(auto))
+    @test occursin("pop_mu_beta_pop ~ normal([0.0]', [0.1]');", StanBlocks.stan_code(auto))
     @test r.complete
     for label in (:Intercept, :x)
         @test totals_law(totals_prior(r, (:population, :mu, label))) ==
@@ -166,7 +166,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
         y ~ Normal(mu, 1.0)
     end
     sb = SBBRMI(mixed; mod=@__MODULE__, total_groups=())
-    mixed_code = BRM.stan_code(sb)
+    mixed_code = StanBlocks.stan_code(sb)
     @test occursin("t2_mu_x_z_sd_pen[2] ~ normal(0.0, 1.0);", mixed_code)
     @test !occursin("brm_vector_prior_", mixed_code)
     r = brm_description(sb)
@@ -189,7 +189,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
     end
     sb = SBBRMI(same; mod=@__MODULE__, total_groups=())
     @test occursin("t2_mu_x_z_sd_pen ~ exponential([0.3333333333333333, 1.0, 2.0]');",
-                   BRM.stan_code(sb))
+                   StanBlocks.stan_code(sb))
     r = brm_description(sb)
     @test r.complete
     coordinates = sd_pen_coordinates(totals_prior(r, (:parameter, :t2_mu_x_z, :sd_pen)))

@@ -51,7 +51,7 @@ gaussian_builder = @brm begin
     y ~ Normal(mu, sigma)
 end
 
-stan_code(sb) = BRM.stan_code(sb)
+stan_code(sb) = StanBlocks.stan_code(sb)
 build(builder, data=df; kwargs...) =
     SBBRMI(builder(data); mod=@__MODULE__, total_groups=(), kwargs...)
 

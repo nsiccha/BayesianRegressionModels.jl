@@ -76,7 +76,7 @@ end
 @testset "StanBlocks lowering preserves outcome and row axes" begin
     brmi = joint_builder(joint_df)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
 
     @test sb.data[JOINT_DATA_KEY] ==
           [[0.1, 1.1], [0.2, 0.9], [-0.1, 1.2]]
@@ -131,7 +131,7 @@ end
         z=[-1.0, -0.5, 0.0, 0.5, 1.0],
         other=zeros(5),
     ))
-    code = BayesianRegressionModels.stan_code(
+    code = StanBlocks.stan_code(
         SBBRMI(two_axis(data); mod=@__MODULE__))
 
     @test occursin("vector[brm_joint_y1__y2_n] pop_mu1", code)
@@ -149,7 +149,7 @@ end
             [concentration_mu, effect_mu], L_res)
     end
     linked_sb = SBBRMI(linked; mod=@__MODULE__)
-    linked_code = BayesianRegressionModels.stan_code(linked_sb)
+    linked_code = StanBlocks.stan_code(linked_sb)
 
     @test occursin("shared_log_rate ~ normal(0, 1);", linked_code)
     @test occursin(
@@ -171,8 +171,8 @@ end
 
     @test replayed.data[JOINT_DATA_KEY] == [[10.0, 30.0], [20.0, 40.0]]
     @test replayed.data[JOINT_N_KEY] == 2
-    @test BayesianRegressionModels.stan_code(replayed) ==
-          BayesianRegressionModels.stan_code(sb)
+    @test StanBlocks.stan_code(replayed) ==
+          StanBlocks.stan_code(sb)
     @test restan_data(sb, new_df)[JOINT_DATA_KEY] ==
           (mem=[10.0, 30.0, 20.0, 40.0], ends=[2, 4])
 end
@@ -234,7 +234,7 @@ end
 
 @testset "joint density exposes one pointwise contribution per row" begin
     sb = SBBRMI(joint_builder(joint_df); mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     descriptor = brm_descriptor(sb; highlights=())
     byname = Dict(output.name => output for output in descriptor.outputs)
 

@@ -34,7 +34,7 @@ const OFFSET_CACHE = joinpath(tempdir(), "brm-formula-offset")
 @testset "sampled scalar offset is a direct fixed-one summand" begin
     brmi = SAMPLED_OFFSET_BUILDER(OFFSET_DF)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
 
     @test popcoefnames(brmi, :eta_ka) == Symbol[]
     @test :log_ka_pop in dependencies(brmi, :eta_ka).intermediates
@@ -47,7 +47,7 @@ end
 @testset "data offset remains direct while ordinary terms keep betas" begin
     brmi = DATA_OFFSET_BUILDER(OFFSET_DF)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
 
     @test popcoefnames(brmi, :log_rate) == [:Intercept]
     @test occursin("log(exposure)", code)
@@ -70,7 +70,7 @@ end
 @testset "sampled scalar offset has a finite BridgeStan density and gradient" begin
     sb = SBBRMI(SAMPLED_OFFSET_BUILDER(OFFSET_DF); mod=@__MODULE__)
     isdir(OFFSET_CACHE) || mkpath(OFFSET_CACHE)
-    path = joinpath(OFFSET_CACHE, string(hash(BayesianRegressionModels.stan_code(sb))) * ".stan")
+    path = joinpath(OFFSET_CACHE, string(hash(StanBlocks.stan_code(sb))) * ".stan")
     problem = StanBlocks.stan_instantiate(sb.model; path)
     dimension = LogDensityProblems.dimension(problem)
     q = [0.1 * ((i % 5) - 2) for i in 1:dimension]

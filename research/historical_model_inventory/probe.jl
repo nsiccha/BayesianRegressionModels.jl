@@ -241,7 +241,7 @@ function run_runtime!(built, state; cache_dir, sample=false, sample_draws=25)
     problem = try
         # Same-frame world-age convention as `build_static` above: the BRM
         # wrapper re-enters `StanBlocks.stan_instantiate` in the current world.
-        value = BayesianRegressionModels.stan_instantiate(
+        value = StanBlocks.stan_instantiate(
             built.sb;
             path,
             make_args=["O=0", "STAN_THREADS=true"],

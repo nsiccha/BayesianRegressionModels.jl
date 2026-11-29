@@ -1,19 +1,19 @@
-# test/stanblocks_boundary.jl — the RK backend reaches the Stan backend's
-# package only through src/stan_vocabulary.jl.
+# test/stanblocks_boundary.jl — StanBlocks and BridgeStan are the Stan
+# extension's, and BRM reaches them only through src/stan_vocabulary.jl.
 #
-# StanBlocks (and BridgeStan, which it requires) is becoming a weak dependency
-# of BRM (snag `stanblocks-and-b-0e9cf921`, user pick `079l8hv`): an
-# environment that only uses RKBRMI should not carry it. The first step is that
-# RK and shared numeric code never names StanBlocks, BridgeStan or SBBRMI. It
-# asks the functions src/stan_vocabulary.jl declares, whose fallbacks answer
-# for a session without StanBlocks, and the Stan backend adds the methods that
-# answer with it (src/sb_vocabulary.jl). This file checks that rule on the
-# parsed source (comments and strings do not count) and checks both answers
-# of every vocabulary function.
+# StanBlocks (and BridgeStan, which it requires) is a weak dependency of BRM
+# (snag `stanblocks-and-b-0e9cf921`, user pick `079l8hv`): an environment that
+# only uses RKBRMI carries neither. The Stan backend's definitions are
+# ext/BayesianRegressionModelsStanBlocksExt. BRM code asks the functions
+# src/stan_vocabulary.jl declares, whose fallbacks answer for a session without
+# StanBlocks, and the extension adds the methods that answer with it
+# (its sb_vocabulary.jl). This file checks that rule on the parsed source
+# (comments and strings do not count), the Project.toml entries, a fresh
+# process that loads only BRM, and both answers of every vocabulary function.
 #
 # Run: julia --startup-file=no --project=test test/stanblocks_boundary.jl
 using Test, BayesianRegressionModels, StanBlocks
-using Distributions: Normal
+using Distributions: Exponential, Normal
 const BRM = BayesianRegressionModels
 
 const REPO = dirname(@__DIR__)
@@ -42,22 +42,25 @@ function _named_stan(path)
     [(name, line) for (name, line) in out if name in STAN_NAMES]
 end
 
-# The RK backend's files, and the shared files RK lowering and NLME/SVI fitting
-# run. `rk_artifact.jl` is not one: it cross-checks RK against the Stan
-# backend and moves with the Stan backend.
-const RK_FILES = vcat(
-    sort!([f for f in readdir(joinpath(REPO, "src")) if startswith(f, "rk_") &&
-        endswith(f, ".jl") && f != "rk_artifact.jl"]),
-    ["ode.jl", "nlme_view.jl", "nlme_svi_laplace_plan.jl", "preparation_priors.jl",
-     "stan_vocabulary.jl"])
+# Every BRM source file, and every extension but the two Stan ones. The Stan
+# backend's definitions are ext/BayesianRegressionModelsStanBlocksExt; the
+# RK extension's Stan-builtin table is BayesianRegressionModelsReactiveKernelsStanBlocksExt.
+const STAN_EXTENSIONS = ("BayesianRegressionModelsStanBlocksExt",
+    "BayesianRegressionModelsReactiveKernelsStanBlocksExt")
+const BRM_FILES = vcat(
+    [joinpath("src", f) for f in sort!(readdir(joinpath(REPO, "src"))) if endswith(f, ".jl")],
+    [joinpath("ext", f) for f in sort!(readdir(joinpath(REPO, "ext")))
+        if endswith(f, ".jl") && !(first(splitext(f)) in STAN_EXTENSIONS)])
 
-@testset "RK and shared numeric code never names StanBlocks, BridgeStan or SBBRMI" begin
-    @test length(RK_FILES) > 30
+@testset "BRM code outside the Stan extensions never names StanBlocks or BridgeStan" begin
+    @test length(BRM_FILES) > 200
     violations = String[]
-    for file in RK_FILES
-        for (name, line) in _named_stan(joinpath(REPO, "src", file))
-            push!(violations, "src/$file:$line names `$name`; ask a function " *
-                "src/stan_vocabulary.jl declares")
+    for file in BRM_FILES
+        for (name, line) in _named_stan(joinpath(REPO, file))
+            name === :SBBRMI && continue
+            push!(violations, "$file:$line names `$name`; ask a function " *
+                "src/stan_vocabulary.jl declares, or move the definition into " *
+                "ext/BayesianRegressionModelsStanBlocksExt")
         end
     end
     isempty(violations) || foreach(v -> @error(v), violations)
@@ -68,6 +71,139 @@ const RK_FILES = vcat(
     write(probe, "# StanBlocks in a comment\nf() = \"BridgeStan in a string\"\ng(x) = StanBlocks.normal(x)\n")
     @test _named_stan(probe) == [(:StanBlocks, 3)]
     rm(probe)
+end
+
+@testset "StanBlocks is a weak dependency and BridgeStan none" begin
+    project = Base.parsed_toml(joinpath(REPO, "Project.toml"))
+    @test haskey(project["weakdeps"], "StanBlocks")
+    @test !haskey(project["deps"], "StanBlocks")
+    @test !haskey(project["deps"], "BridgeStan") && !haskey(project["weakdeps"], "BridgeStan")
+    @test project["extensions"]["BayesianRegressionModelsStanBlocksExt"] == "StanBlocks"
+    @test Set(project["extensions"]["BayesianRegressionModelsReactiveKernelsStanBlocksExt"]) ==
+        Set(["ReactiveKernels", "StanBlocks"])
+    @test Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt) !== nothing
+end
+
+# The extension imports every BRM binding, but a whole-module `using` in BRM
+# (`using Distributions`, `using LinearAlgebra`, …) gives BRM names it has no
+# binding for until used. So the extension repeats each top-level `using` and
+# `import` of BRM's files, and the definitions moved there see the same names.
+function _toplevel_usings(path; module_body=false)
+    ex = Meta.parseall(read(path, String); filename=path)
+    body = module_body ? only(a for a in ex.args if Meta.isexpr(a, :module)).args[3].args : ex.args
+    Set(string(a) for a in body if Meta.isexpr(a, (:using, :import)))
+end
+@testset "the Stan extension loads every package BRM's files load" begin
+    ext_file = joinpath(REPO, "ext", "BayesianRegressionModelsStanBlocksExt",
+        "BayesianRegressionModelsStanBlocksExt.jl")
+    ext_usings = _toplevel_usings(ext_file; module_body=true)
+    missing_usings = String[]
+    for file in sort!(readdir(joinpath(REPO, "src")))
+        endswith(file, ".jl") || continue
+        path = joinpath(REPO, "src", file)
+        for stmt in _toplevel_usings(path; module_body=file == "BayesianRegressionModels.jl")
+            stmt in ext_usings || push!(missing_usings, "src/$file: `$stmt`")
+        end
+    end
+    isempty(missing_usings) || foreach(m -> @error("add to the Stan extension's module: " * m), missing_usings)
+    @test isempty(missing_usings)
+    # Positive control: the parse finds the statements themselves.
+    @test "using SHA: sha256" in ext_usings && length(ext_usings) > 15
+end
+
+function _fresh(script)
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $script`
+    out = read(pipeline(cmd; stderr=devnull), String)
+    Dict(first(split(l, ' '; limit=2)) => last(split(l, ' '; limit=2))
+        for l in split(out, '\n') if occursin(' ', l))
+end
+
+@testset "using BRM loads neither package; SBBRMI names StanBlocks until it is loaded" begin
+    lines = _fresh("""
+        using BayesianRegressionModels
+        const BRM = BayesianRegressionModels
+        loaded() = Set(k.name for k in keys(Base.loaded_modules))
+        println("EAGER ", join(sort!(collect(intersect(loaded(), ["StanBlocks", "BridgeStan",
+            "StanLogDensityProblems"]))), ","))
+        model = @brm begin
+            slope ~ Normal(0.0, 1.0)
+            y ~ Normal(slope * x, 1.0)
+        end
+        brmi = model((; x=[0.0, 1.0], y=[0.1, 0.9]))
+        message = try SBBRMI(brmi); "no error" catch err sprint(showerror, err) end
+        println("NAMES ", occursin("needs StanBlocks", message) && occursin("using StanBlocks", message))
+        @eval using StanBlocks
+        println("EXT ", Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt) !== nothing)
+        sb = Base.invokelatest(SBBRMI, brmi)
+        println("BUILT ", sb isa SBBRMI)
+        """)
+    @test lines["EAGER"] == ""
+    @test lines["NAMES"] == "true"
+    @test lines["EXT"] == "true"
+    @test lines["BUILT"] == "true"
+end
+
+# A model built for the caller's module names BRM's submodels, which are the
+# extension's, so the call heads become the submodel values (StanBlocks binds
+# their data through the call's keywords; a `GlobalRef` head would trace the
+# submodel first: "Could not find X in model"). The generative plan still
+# names each family as the symbol BRM's tables are keyed by.
+@testset "a caller-module model embeds BRM's submodels and plans them by name" begin
+    model = @brm begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x + (1 | g)
+        y ~ Normal(mu, sigma)
+    end
+    brmi = model((; x=[0.0, 1.0, 2.0, 3.0], g=[1, 1, 2, 2], y=[1.0, 1.5, 2.0, 2.4]))
+    default = SBBRMI(brmi; total_groups=())
+    caller = SBBRMI(brmi; total_groups=(), mod=@__MODULE__)
+    @test caller.model.mod === @__MODULE__
+    @test StanBlocks.stan_code(caller) == StanBlocks.stan_code(default)
+    for sb in (default, caller)
+        families = Dict(d.target => d.family for d in generative_plan(sb).declarations)
+        @test families[:r_mu_g] === :ranef_intercept
+        @test families[:pop_mu] === :popefs
+    end
+end
+
+# StanBlocks finds a family's companions (`foo_rng`, `foo_lpdfs`, `foo_lcdf`) and
+# names its emitted Stan functions by the family's module (`_callable_key`,
+# `_companion_sibling`, `_family_companion_binding`). So every family BRM or its
+# Stan extension registers (`@lpxf`, which defines the three `lpxf_expr` hooks)
+# keeps them all in one module. A family BRM code names is BRM's, declared with
+# all its companions in src/stan_backend_functions.jl.
+@testset "each Stan family keeps its companions in one module" begin
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt)
+    families = Function[]
+    for m in methods(StanBlocks.lpxf_expr)
+        sig = Base.unwrap_unionall(m.sig)
+        T = sig.parameters[end]
+        (T isa DataType && isdefined(T, :instance)) || continue
+        f = T.instance
+        f isa Function && parentmodule(f) in (BRM, ext) && push!(families, f)
+    end
+    @test length(families) > 30
+    split = String[]
+    for f in families
+        mod = parentmodule(f)
+        for c in (StanBlocks.lpxf_expr(f), StanBlocks.rng_expr(f), StanBlocks.likelihood_expr(f))
+            parentmodule(c) === mod ||
+                push!(split, "$(nameof(f)) is $mod's but $(nameof(c)) is $(parentmodule(c))'s")
+        end
+        for suffix in ("_lcdf", "_lccdf", "_cdf")
+            name = Symbol(nameof(f), suffix)
+            isdefined(ext, name) || continue
+            v = getfield(ext, name)
+            v isa Function && parentmodule(v) === mod ||
+                push!(split, "$(nameof(f)) is $mod's but $name is not")
+        end
+    end
+    isempty(split) || foreach(s -> @error(s), split)
+    @test isempty(split)
+    for f in (BRM.brm_censored_delay, BRM.brm_ordinal, BRM.brm_affine, BRM.hurdle_poisson)
+        @test parentmodule(f) === BRM
+        @test f in families
+    end
 end
 
 # `invoke` on the fallback's signature gives the answer for a session without

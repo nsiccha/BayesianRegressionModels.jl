@@ -11,7 +11,7 @@ using Statistics: mean, var
 const BRM = BayesianRegressionModels
 
 omit(data, keys::Symbol...) = Base.structdiff(data, NamedTuple{keys})
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 
 const flat = (; x=[1.0, 2.0, 0.5, 1.5], y=[0.4, 0.25, 0.3, 0.5],
     z=[0.0, 0.4, 0.2, 0.9], lloq=fill(0.25, 4))
@@ -30,8 +30,8 @@ end
     # The fitted program draws its `y_gen` from that same law; only the size
     # it reads differs (`y_n` there, `lloq_n` here).
     law = r"lower_clamping_vector_normal_rng\((y|lloq)_n, lloq, mu, sigma\)"
-    @test occursin(law, BRM.stan_code(omitted))
-    @test occursin(law, BRM.stan_code(bound))
+    @test occursin(law, StanBlocks.stan_code(omitted))
+    @test occursin(law, StanBlocks.stan_code(bound))
     @test !haskey(omitted.data, :y)
     @test omitted.model.observations == (:y,)
     y = only(d for d in generative_plan(omitted).declarations if d.target === :y)
@@ -104,7 +104,7 @@ const self_bound_data = (; x=[-0.5, 0.2, 1.1], y=[-0.2, 0.4, 1.5])
 @testset "a response used as its own censoring endpoint retains observed evidence" begin
     for (builder, logmass) in zip(self_bound_builders, (logcdf, logccdf))
         sb = SBBRMI(builder(self_bound_data); mod=@__MODULE__, total_groups=())
-        problem = BRM.stan_instantiate(sb)
+        problem = StanBlocks.stan_instantiate(sb)
         @test BridgeStan.param_unc_names(problem.model) == ["mu"]
         expected(mu) = logpdf(Normal(), mu) + sum(
             logmass(Normal(mu + x, 0.8), y)
@@ -133,7 +133,7 @@ end
         sb = SBBRMI(builder(prior_data); mod=@__MODULE__, total_groups=())
         @test isequal(prior_data, before)
         @test stanc_ok(sb)
-        problem = BRM.stan_instantiate(sb)
+        problem = StanBlocks.stan_instantiate(sb)
         @test LogDensityProblems.dimension(problem) == 0
         names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
         coordinates = brm_output_coordinates(

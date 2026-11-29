@@ -16,7 +16,7 @@ include("gmrf_stan_oracle.jl")
         end
     end
     sb = SBBRMI(model; mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     descriptor = brm_descriptor(sb; highlights=())
     names = BS.param_unc_names(problem.model)
     field = brm_term_coordinates(descriptor, :field, names;

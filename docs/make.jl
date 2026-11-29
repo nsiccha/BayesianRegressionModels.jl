@@ -1,4 +1,7 @@
 using Documenter, DocumenterVitepress, BayesianRegressionModels
+# The Stan backend is BRM's StanBlocks extension: load it before the manual
+# collects docstrings, and bind `Main.StanBlocks` for api.md's `@docs` entries.
+using StanBlocks
 # The terms reference builds `car` models, whose preparation needs BRM's
 # SelectedInversion extension (a weak dependency).
 import SelectedInversion

@@ -25,7 +25,7 @@ const GROUPS = repeat(1:8; inner=4)
 const DF = (; g=GROUPS, b=[g <= 4 ? 1 : 2 for g in GROUPS],
             x=round.(sin.(1:32); digits=3), y=round.(cos.(3 .* (1:32)); digits=3))
 
-code(sb) = BRM.stan_code(sb)
+code(sb) = StanBlocks.stan_code(sb)
 build(b; kwargs...) = SBBRMI(b; mod=@__MODULE__, total_groups=(), kwargs...)
 stanc_ok(sb) = StanBlocks.stanc_check(code(sb); warn_pedantic=false).ok
 # Whether program `c` samples an element slice of `name` from `law` (a long
@@ -34,7 +34,7 @@ samples(c, name, law) = occursin(Regex(name * raw"\[[^\]]*\]\s*~ " * law), c)
 
 function instantiate(sb)
     mkpath(STRATIFIED_CACHE)
-    BRM.stan_instantiate(sb; path=joinpath(STRATIFIED_CACHE, string(hash(code(sb))) * ".stan"))
+    StanBlocks.stan_instantiate(sb; path=joinpath(STRATIFIED_CACHE, string(hash(code(sb))) * ".stan"))
 end
 
 # The reporter's shape: a lone intercept whose spread differs by stratum.

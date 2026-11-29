@@ -28,13 +28,13 @@ const BRM = BayesianRegressionModels
     # a generic missing-row rewrite must use its translated arguments.
     for builder in (normal, gamma, student)
         sb = SBBRMI(builder(df); mod=@__MODULE__)
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test occursin("mi_merge(", code)
         @test sb.data[:Jobs_y] == [1, 3]
         @test sb.data[:Jmis_y] == [2, 4]
     end
-    code = BRM.stan_code(SBBRMI(normal(df); mod=@__MODULE__))
+    code = StanBlocks.stan_code(SBBRMI(normal(df); mod=@__MODULE__))
     @test occursin("y_obs ~ normal(mu[Jobs_y], sigma);", code)
     @test !occursin("sigma[", code)
 end
@@ -45,7 +45,7 @@ end
         y ~ weighted(LocationScale(0.3, 0.7, TDist(4)), weights(power))
     end
     descriptor = brm_descriptor(builder, df; mod=@__MODULE__, highlights=())
-    code = BRM.stan_code(descriptor.plan)
+    code = StanBlocks.stan_code(descriptor.plan)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("weighted_student_t_lpdf", code)
     cache = joinpath(tempdir(), "brm-generic-weighted-observation")
@@ -69,7 +69,7 @@ end
     end
     brmi = builder(df)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("L_res_scales ~ normal(0.3, 0.7);", code)
     @test occursin("vector<lower = 0.0>[L_res_n] L_res_scales;", code) ||

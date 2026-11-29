@@ -16,6 +16,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module PlateOutputModels
 using BayesianRegressionModels, Distributions
+using StanBlocks
 # Cells of every shape beside a model-scope helper's nested value, which the
 # cells read.
 group_values(values, indices) = [values[ix] for ix in indices]

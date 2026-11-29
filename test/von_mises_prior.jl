@@ -17,7 +17,7 @@ const BridgeStan = StanBlocks.BridgeStan
     data = (; y=[6.8, 7.4])
     for builder in (ordinary, bounded)
         descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-        checked = StanBlocks.stanc_check(BRM.stan_code(descriptor.plan))
+        checked = StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan))
         checked.ok || @error "VonMises prior stanc" output=checked.output
         @test checked.ok
         cache = joinpath(tempdir(), "brm-von-mises-prior")

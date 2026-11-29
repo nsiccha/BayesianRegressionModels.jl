@@ -42,7 +42,7 @@ end
 
 @testset "repeated 2-D HSGP: one public term label per predictor" begin
     sb = SBBRMI(hsgp_label_builder(hsgp_label_df); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # Each predictor owns its own carriers and its own sd prior.
     @test occursin("hsgp_x_d_y_d_sigma ~ exponential((1.0 ./ 0.5))", code)
     @test occursin("hsgp_alpha_i_x_d_y_d_sigma ~ exponential((1.0 ./ 1.0))", code)
@@ -150,7 +150,7 @@ end
 
 @testset "repeated grouped HSGP: own carriers and weight block per predictor" begin
     sb = SBBRMI(hsgp_grouped_builder(hsgp_grouped_df); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("hsgp_b_x_by_g_sigma ~ exponential((1.0 ./ 1.0))", code)
     @test !occursin("hsgp_x_by_g_sigma ~ exponential(", code)
     @test StanBlocks.stan.compiles(sb.model)

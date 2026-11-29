@@ -74,13 +74,6 @@ end
 # the replacement model, preserving its log-density options.
 _brm_nlme_copy_conditional_target(::RKBRMI, target, stack) =
     Base.deepcopy_internal(target, stack)
-function _brm_nlme_copy_conditional_target(::SBBRMI, target, stack)
-    model = target.model
-    copied = BridgeStan.StanModel(Libdl.dlpath(model.lib), model.data,
-        model.seed; warn=false)
-    stack[model] = copied
-    Base.deepcopy_internal(target, stack)
-end
 
 function Base.deepcopy_internal(problem::BRMNLMEConditionalProblem, stack::IdDict)
     haskey(stack, problem) && return stack[problem]

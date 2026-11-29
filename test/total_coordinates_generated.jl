@@ -45,7 +45,7 @@ totals_sb = SBBRMI(totals_builder(observed); mod = @__MODULE__, total_groups=:au
 complete_sb = SBBRMI(totals_builder(complete); mod = @__MODULE__, total_groups=:auto)
 prior_sb = SBBRMI(totals_builder(covariates); mod = @__MODULE__, total_groups=:auto)
 
-# `BRM.stan_instantiate` takes an `SBBRMI`; a `GenerativePlan` goes through its
+# `StanBlocks.stan_instantiate` takes an `SBBRMI`; a `GenerativePlan` goes through its
 # traced program, in the current world for the same lowering-time reason.
 instantiate(model) = Base.invokelatest(StanBlocks.stan_instantiate, model.model)
 unc_names(model) = BS.param_unc_names(instantiate(model).model)

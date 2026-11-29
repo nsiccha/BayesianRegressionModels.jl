@@ -17,7 +17,7 @@ const interval_prior_data = Base.structdiff(interval_data, NamedTuple{(:y,)})
 
 @testset "bound intervals retain their probability mass and validation" begin
     bound = SBBRMI(interval_builder(interval_data); mod=@__MODULE__, total_groups=())
-    problem = BRM.stan_instantiate(bound)
+    problem = StanBlocks.stan_instantiate(bound)
     @test BridgeStan.param_unc_names(problem.model) == ["location", "sigma"]
     q = [0.2, log(0.8)]
     function expected(q)
@@ -50,7 +50,7 @@ end
     before = deepcopy(interval_prior_data)
     prior = SBBRMI(interval_builder(interval_prior_data); mod=@__MODULE__, total_groups=())
     @test isequal(interval_prior_data, before)
-    code = BRM.stan_code(prior)
+    code = StanBlocks.stan_code(prior)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test :y in prior.model.observations
     declaration = only(d for d in generative_plan(prior).declarations if d.target === :y)
@@ -60,7 +60,7 @@ end
     descriptor = brm_descriptor(prior)
     @test brm_output(descriptor, :y; role=:posterior_predictive).name === :y_gen
     @test [o.name for o in descriptor.outputs if o.logical === :y] == [:y_gen]
-    problem = BRM.stan_instantiate(prior)
+    problem = StanBlocks.stan_instantiate(prior)
     @test LogDensityProblems.dimension(problem) == 0
     @test BridgeStan.param_unc_num(problem.model) == 0
     names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
@@ -97,8 +97,8 @@ end
     end
     for (builder, hi) in ((scalar, fill(-100.0, 3)), (discrete, [1, 2, 3]))
         sb = SBBRMI(builder((; hi)); mod=@__MODULE__)
-        @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-        problem = BRM.stan_instantiate(sb)
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+        problem = StanBlocks.stan_instantiate(sb)
         @test LogDensityProblems.dimension(problem) == 0
         names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
         coordinates = brm_output_coordinates(
@@ -126,7 +126,7 @@ end
     end
     data = (; x=[-0.5, 0.5, 1.0], hi=fill(-100.0, 3), z=[-0.1, 0.2, 0.4])
     sb = SBBRMI(builder(data); mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     @test BridgeStan.param_unc_names(problem.model) == ["location"]
     @test LogDensityProblems.dimension(problem) == 1
     gradient = zeros(1)
@@ -151,10 +151,10 @@ end
         y ~ interval_censored(Normal(location, 1.0); upper=hi)
     end
     sb = SBBRMI(builder((; hi=[[0.1, 0.2], Float64[], [0.3]])); mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     output = brm_output(brm_descriptor(sb), :y; role=:posterior_predictive)
     @test output.segments == [2, 2, 3]
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     @test LogDensityProblems.dimension(problem) == 0
     names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
     coordinates = brm_output_coordinates(output, names)
@@ -174,7 +174,7 @@ end
         y=[0.4, 0.2, 1.1]))
     @test popcoefnames(brmi, :mu) == [:conc]
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     @test :mu ∉ sb.model.observations
 end
 
@@ -184,6 +184,6 @@ end
     end
     sb = SBBRMI(builder((; hi=0.5)); mod=@__MODULE__)
     @test :y in sb.model.observations
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     @test brm_output(brm_descriptor(sb), :y; role=:posterior_predictive).name === :y_gen
 end

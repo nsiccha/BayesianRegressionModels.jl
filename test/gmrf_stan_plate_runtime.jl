@@ -23,7 +23,7 @@ import BridgeStan as BS
     end
     sb = SBBRMI(model; mod=@__MODULE__)
     descriptor = brm_descriptor(sb; highlights=())
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     names = BS.param_unc_names(problem.model)
     fits = [e.const_ for e in values(descriptor.plan.preproc) if e.kind === :cell_formulas]
     @test length(fits) == 2

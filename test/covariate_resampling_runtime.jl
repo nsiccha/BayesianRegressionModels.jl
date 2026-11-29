@@ -90,6 +90,6 @@ end
         # observations are predictive, and fitted missing cells leave the frame.
         @test target_lp≈source_lp-covariate_lp-endpoint_lp-missing_jacobian-removed_effect_lp atol=1e-9
         @test isequal(original,FRESH_SCALAR_DATA)
-        @test BRM.stan_code(reprocess(prediction,future))==BRM.stan_code(prediction)
+        @test StanBlocks.stan_code(reprocess(prediction,future))==StanBlocks.stan_code(prediction)
     end
 end

@@ -180,13 +180,13 @@ end
     brmi = normal_builder(data)
     sb = SBBRMI(brmi; mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.4, total_groups=())
     block = only(s2z_effect_blocks(sb))
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test s2z_stanc_ok(sb)
     # Same-level and subset replays rebind through the fitted levels; an unseen
     # level fails on the block's group index.
     replay = reprocess(sb, (; data..., x=data.x .+ 0.7))
     @test replay.data[block.group_index] == sb.data[block.group_index]
-    @test BRM.stan_code(replay) == code
+    @test StanBlocks.stan_code(replay) == code
     newlevels = (; x=[9., 8., 7., 6.], g=[3, 3, 4, 4], y=[0., 0., 0., 0.])
     @test_throws ErrorException reprocess(sb, newlevels)
     reordered = (; x=[9., 8., 7., 6., 5., 4.], g=[2, 2, 1, 1, 3, 3], y=zeros(6))
@@ -197,7 +197,7 @@ end
     @test replay_subset.data[block.group_index] == [1, 1, 2, 2]
     @test replay_subset.data[block.group_count] == 3
     @test replay_subset.data[:s2z_rho_mu] == sb.data[:s2z_rho_mu]
-    @test BRM.stan_code(replay_subset) == code
+    @test StanBlocks.stan_code(replay_subset) == code
     @test_throws ArgumentError reprocess(sb, data; freeze_constants=false)
     plan = generative_plan(normal_builder, data; s2z_groups=[:g], s2z_rho=0.4,
         total_groups=())
@@ -231,7 +231,7 @@ end
                 total_groups=())
     block = only(s2z_effect_blocks(sb))
     replay = reprocess(sb, held)
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     @test replay.data[block.group_index] == [3, 1, 3]
     @test replay.data[block.group_count] == 4
     @test replay.data[:s2z_rho_mu] == sb.data[:s2z_rho_mu]

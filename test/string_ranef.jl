@@ -28,9 +28,9 @@ string_ranef_sb(builder, data=STRING_RANEF_DATA) =
     declared = merge(data, (; c=CA.categorical(data.c; levels=["a", "b", "c"])))
     for builder in builders
         plain, categorical = string_ranef_sb(builder), string_ranef_sb(builder, declared)
-        @test BRM.stan_code(plain) == BRM.stan_code(categorical)
+        @test StanBlocks.stan_code(plain) == StanBlocks.stan_code(categorical)
         @test BRM.stan_data(plain) == BRM.stan_data(categorical)
-        @test StanBlocks.stanc_check(BRM.stan_code(plain); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(plain); warn_pedantic=false).ok
     end
 end
 
@@ -62,9 +62,9 @@ end
     indicators = (; g_dummy_1=Float64.(g .== "a"), g_dummy_2=Float64.(g .== "b"))
     sb = string_ranef_sb(builder, data)
     numeric = string_ranef_sb(twin, merge(data, indicators))
-    @test BRM.stan_code(sb) == BRM.stan_code(numeric)
+    @test StanBlocks.stan_code(sb) == StanBlocks.stan_code(numeric)
     @test BRM.stan_data(sb) == BRM.stan_data(numeric)
-    problem = BRM.stan_instantiate(sb; path=joinpath(tempdir(), "string-ranef", "ar1.stan"))
+    problem = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "string-ranef", "ar1.stan"))
     nparams = LogDensityProblems.dimension(problem)
     @test nparams == 1 + 2 + 1 + 2 + 1 + 2 * 6
     for q in (zeros(nparams), collect(range(-0.3, 0.4; length=nparams)))
@@ -87,7 +87,7 @@ end
         for (i, level) in enumerate(levels)
             @test sb.data[Symbol(:c_dummy_, i)] == Float64.(c .== level)
         end
-        @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     end
 end
 
@@ -109,14 +109,14 @@ end
     sb = string_ranef_sb(builder)
     @test sb.data[:n_terms_p_g] == 6
     @test sb.data[:c_dummy_1] == Float64.(STRING_RANEF_DATA.c .== "a")
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     subset = (; c=["c", "a"], g=[2, 4], x=[0.2, -0.4], y=[0.0, 0.0])
     for replay in (reprocess(sb, subset), reprocess(sb, subset; resample_groups=[:g]))
         @test replay.data[:c_dummy_1] == [0.0, 1.0]
         @test replay.data[:c_dummy_2] == [0.0, 0.0]
         @test replay.data[:c_dummy_3] == [1.0, 0.0]
         @test only(ranef_blocks(replay)).n_terms == 6
-        @test StanBlocks.stanc_check(BRM.stan_code(replay); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(replay); warn_pedantic=false).ok
     end
     @test_throws "not a training level" reprocess(sb, merge(subset, (; c=["a", "new"])))
 end
@@ -134,9 +134,9 @@ end
     indicators = (; c_dummy_1=Float64.(data.c .== "a"),
         c_dummy_2=Float64.(data.c .== "b"), c_dummy_3=Float64.(data.c .== "c"))
     sb, numeric = string_ranef_sb(builder), string_ranef_sb(twin, merge(data, indicators))
-    @test BRM.stan_code(sb) == BRM.stan_code(numeric)
+    @test StanBlocks.stan_code(sb) == StanBlocks.stan_code(numeric)
     @test BRM.stan_data(sb) == BRM.stan_data(numeric)
-    problem = BRM.stan_instantiate(sb; path=joinpath(tempdir(), "string-ranef", "model.stan"))
+    problem = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "string-ranef", "model.stan"))
     n = LogDensityProblems.dimension(problem)
     @test n == 2 + 3 + 3 + 3 * 4
     for q in (zeros(n), collect(range(-0.3, 0.4; length=n)))

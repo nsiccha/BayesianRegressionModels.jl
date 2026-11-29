@@ -96,7 +96,7 @@ end
     @test block.W[:, findfirst(==(:z), labels)] == ZG
     d = brm_descriptor(sb)
     @test only(o for o in d.outputs if o.name === :pop_mu_beta_pop).labels == [:x, :almost]
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("brm_total(total_scale_mu, total_A_mu, total_W_mu,", code)
 
@@ -154,7 +154,7 @@ end
 
     # The population program reads each row's group-specific mean.
     pm = population_model(sb; groups=:g)
-    pcode = BRM.stan_code(pm)
+    pcode = StanBlocks.stan_code(pm)
     @test occursin("brm_total_location(total_W_mu, total_A_mu, population_mu)[total_group_mu, :]", pcode)
     @test StanBlocks.stanc_check(pcode; warn_pedantic=false).ok
 
@@ -172,7 +172,7 @@ end
     sb = SBBRMI(intercept_builder(df); mod=@__MODULE__, total_groups=:auto)
     block = only(total_effect_blocks(sb))
     replay = reprocess(sb, (; df..., x=df.x .+ 0.7, almost=df.almost .- 0.2))
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     @test replay.data[:total_W_mu] == sb.data[:total_W_mu]
     changed = (; df..., w=[i == 6 ? 1 - v : v for (i, v) in enumerate(df.w)])
     @test_throws "group-level predictor" reprocess(sb, changed)

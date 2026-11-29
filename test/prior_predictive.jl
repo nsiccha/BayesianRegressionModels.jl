@@ -52,10 +52,10 @@ end
 
     # The default remains byte-stable. The public partial mode is exactly the
     # StanBlocks activity-analysis program the manual workaround produced.
-    @test BayesianRegressionModels.stan_code(explicit_default) ==
-          BayesianRegressionModels.stan_code(ordinary)
-    @test BayesianRegressionModels.stan_code(partial) ==
-          BayesianRegressionModels.stan_code(manual_hold_out(ordinary, (:z,)))
+    @test StanBlocks.stan_code(explicit_default) ==
+          StanBlocks.stan_code(ordinary)
+    @test StanBlocks.stan_code(partial) ==
+          StanBlocks.stan_code(manual_hold_out(ordinary, (:z,)))
 
     full_d = brm_descriptor(ordinary)
     partial_d = brm_descriptor(partial)
@@ -109,7 +109,7 @@ end
     sb = @test_logs (:warn, r"bind\(s\) no data column") SBBRMI(
         brmi; mod=@__MODULE__)
     @test sb.model.observations == (:y, :z)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("z_gen", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     problem = StanBlocks.stan_instantiate(sb.model)
@@ -179,7 +179,7 @@ kernel_df = (;
     @test roles(sb) == roles(control) ==
           [(:log_a, :prior), (:sigma, :prior), (:y, :observation)]
     @test sb.model.observations == control.model.observations == (:y,)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("log_a ~ normal(log_a_init, sigma_init);", code)
     ids = Set(c.id for c in brm_description(sb).components)
     @test (:parameter, :log_a) in ids && (:observation, :log_a) ∉ ids
@@ -189,7 +189,7 @@ kernel_df = (;
         named((; x, constants...)); mod=@__MODULE__)
     @test roles(prior) == roles(control)
     @test prior.model.observations == (:y,)
-    prior_code = BayesianRegressionModels.stan_code(prior)
+    prior_code = StanBlocks.stan_code(prior)
     @test occursin("y_gen", prior_code) && !occursin("log_a_gen", prior_code)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
 end
@@ -216,7 +216,7 @@ end
     prior = @test_logs (:warn, r"^sbimpl: `y` bind\(s\) no data column") SBBRMI(
         hierarchical((; x)); mod=@__MODULE__)
     @test roles(prior)[:log_a] === :prior
-    prior_code = BayesianRegressionModels.stan_code(prior)
+    prior_code = StanBlocks.stan_code(prior)
     @test occursin("y_gen", prior_code) && !occursin("log_a_gen", prior_code)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
 
@@ -230,7 +230,7 @@ end
         leaf((; x)); mod=@__MODULE__)
     @test roles(omitted)[:y] === :observation
     @test omitted.model.observations == (:y,)
-    @test occursin("y_gen", BayesianRegressionModels.stan_code(omitted))
+    @test occursin("y_gen", StanBlocks.stan_code(omitted))
 
     # Control: a read-downstream response over data rows stays an observation,
     # so a missing mediator column still warns.
@@ -269,7 +269,7 @@ end
     prior = @test_logs (:warn, r"^sbimpl: `y` bind\(s\) no data column") SBBRMI(
         shares((; x)); mod=@__MODULE__)
     @test (roles(prior)[:s], roles(prior)[:w], roles(prior)[:y]) === (:prior, :prior, :observation)
-    prior_code = BayesianRegressionModels.stan_code(prior)
+    prior_code = StanBlocks.stan_code(prior)
     @test occursin("y_gen", prior_code) && !occursin("s_gen", prior_code)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
 end
@@ -331,7 +331,7 @@ using .SubmodelTermFixture: saturating, stream
     @test effect.role === :prior && isnothing(effect.draw)
     @test effect.family === :_sb_saturating
     @test sb.model.observations == (:y,)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test !occursin("effect_gen", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     d = brm_descriptor(sb)
@@ -344,7 +344,7 @@ using .SubmodelTermFixture: saturating, stream
     @test declaration(prior, :effect).role === :prior
     @test declaration(prior, :y).role === :observation
     @test prior.model.observations == (:y,)
-    prior_code = BayesianRegressionModels.stan_code(prior)
+    prior_code = StanBlocks.stan_code(prior)
     @test occursin("y_gen", prior_code) && !occursin("effect_gen", prior_code)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
 
@@ -377,8 +377,8 @@ end
     ordinary = SBBRMI(brmi; mod=@__MODULE__)
     pk_only = SBBRMI(brmi; mod=@__MODULE__, held_out=:qt_y)
 
-    @test BayesianRegressionModels.stan_code(pk_only) ==
-          BayesianRegressionModels.stan_code(manual_hold_out(ordinary, (:qt_y,)))
+    @test StanBlocks.stan_code(pk_only) ==
+          StanBlocks.stan_code(manual_hold_out(ordinary, (:qt_y,)))
 
     pk_only_d = brm_descriptor(pk_only)
     # Activity analysis removes a held-out plate response from the executable
@@ -404,8 +404,8 @@ end
     # the actual Stan/dataframe source that reprocess must mark again.
     alias = SBBRMI(brmi; mod=@__MODULE__, held_out=:qt_obs)
     @test alias.held_out == Set([:qt_y])
-    @test BayesianRegressionModels.stan_code(alias) ==
-          BayesianRegressionModels.stan_code(pk_only)
+    @test StanBlocks.stan_code(alias) ==
+          StanBlocks.stan_code(pk_only)
 end
 
 # Held-out versus omitted responses are two different transformations (user,
@@ -486,7 +486,7 @@ end
     @test sb.model.observations == (:pred_pk_obs, :pred_qt_obs)
     @test :pk_y ∉ keys(sb.data) && :qt_y ∉ keys(sb.data)
     @test :dose in keys(sb.data)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("kernel_nsub_pred", code)
     @test occursin(r"parameters\s*\{\s*\}", code)
@@ -518,7 +518,7 @@ end
     sb = @test_logs (:warn, r"bind\(s\) no data column") SBBRMI(
         brmi; mod=@__MODULE__)
     @test sb.model.observations == (:pk_y, :pred_qt_obs)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     problem = StanBlocks.stan_instantiate(sb.model)
     dimension = StanBlocks.LogDensityProblems.dimension(problem)
@@ -566,7 +566,7 @@ end
         y ~ Normal(eta, 1)
     end
     fitted_df = (; ranef_sd_df..., y = [-2.4, -2.2, -2.0, -1.8, -1.7, -1.5])
-    fitted_code = BayesianRegressionModels.stan_code(SBBRMI(fitted(fitted_df); mod=@__MODULE__))
+    fitted_code = StanBlocks.stan_code(SBBRMI(fitted(fitted_df); mod=@__MODULE__))
     @test occursin("b_p_subject_tau[1] ~ normal(0.0, 1.0);", fitted_code)
     @test occursin("b_p_subject_tau[2] ~ exponential(3.0);", fitted_code)
     @test occursin("b_p_subject_tau[3] ~ normal(0.0, 2.0);", fitted_code)
@@ -576,7 +576,7 @@ end
     sb = @test_logs (:warn, r"unconditioned \(prior\) program") SBBRMI(
         fitted(ranef_sd_df); mod=@__MODULE__)
     @test StanBlocks.stan.transpiles(sb.model)
-    prior_code = BayesianRegressionModels.stan_code(sb)
+    prior_code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
     @test occursin("b_p_subject_tau[1] = lower_conditioning_normal_rng(0.0, 0.0, 1.0);", prior_code)
     @test occursin("b_p_subject_tau[2] = exponential_rng(3.0);", prior_code)
@@ -623,7 +623,7 @@ end
         sd(:, p) ~ Exponential(2 / 3)
         y ~ Normal(eta, 1)
     end
-    blockwide_code = BayesianRegressionModels.stan_code(@test_logs (:warn, r"unconditioned") SBBRMI(
+    blockwide_code = StanBlocks.stan_code(@test_logs (:warn, r"unconditioned") SBBRMI(
         blockwide(ranef_sd_df); mod=@__MODULE__))
     @test StanBlocks.stanc_check(blockwide_code; warn_pedantic=false).ok
     @test occursin(
@@ -661,7 +661,7 @@ end
     @test prior_block.A == post_block.A
 
     @test StanBlocks.stan.transpiles(sb.model)
-    prior_code = BayesianRegressionModels.stan_code(sb)
+    prior_code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
     for name in ("total_mu", "population_mu", "deviation_mu",
                  "total_scale_mu", "total_ng_mu")
@@ -698,7 +698,7 @@ end
         joint((; x=joint_df.x, g=joint_df.g)); mod=@__MODULE__, total_groups=:auto)
     @test sort!([b.predictor for b in total_effect_blocks(joint_prior)]) ==
         [:eta, :mu]
-    joint_code = BayesianRegressionModels.stan_code(joint_prior)
+    joint_code = StanBlocks.stan_code(joint_prior)
     @test occursin("total_mu", joint_code) && occursin("total_eta", joint_code)
     @test !occursin("r_mu", joint_code) && !occursin("r_eta", joint_code)
 end

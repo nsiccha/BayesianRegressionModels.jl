@@ -23,7 +23,7 @@ using Distributions: Normal, Exponential
 
 stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 codeof(builder, df) =
-    BayesianRegressionModels.stan_code(SBBRMI(builder(df); mod=@__MODULE__, total_groups=()))
+    StanBlocks.stan_code(SBBRMI(builder(df); mod=@__MODULE__, total_groups=()))
 
 const zc_df = (; x=[-1.0, 0.5, 2.0, 0.25], g=[2, 1, 2, 3], y=[0.2, 1.1, -0.4, 0.7])
 

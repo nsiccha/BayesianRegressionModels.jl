@@ -104,7 +104,7 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
     end
 
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
 
     @testset "emitted Stan" begin
         @test occursin(r"matrix\[T, \w+\] h;", code)
@@ -115,7 +115,7 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @testset "density against the reference" begin
         folder = joinpath(tempdir(), "brm-plate-scan")
         mkpath(folder)
-        model = BRM.stan_instantiate(sb; path=joinpath(folder, "latent_ar.stan")).model
+        model = StanBlocks.stan_instantiate(sb; path=joinpath(folder, "latent_ar.stan")).model
         n = BridgeStan.param_unc_num(model)
         names = BridgeStan.param_names(model)
         nsub = length(SCAN_PANEL.y)
@@ -131,7 +131,7 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
     @testset "random-effect cells" begin
         data = (; SCAN_PANEL..., subject=["b", "a", "c"])
-        ranef_code = BRM.stan_code(SBBRMI(latent_ar_ranef(data); mod=@__MODULE__))
+        ranef_code = StanBlocks.stan_code(SBBRMI(latent_ar_ranef(data); mod=@__MODULE__))
         @test occursin(r"matrix\[T, \w+\] h;", ranef_code)
         @test stanc_ok(ranef_code)
     end
@@ -141,13 +141,13 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @testset "observed AR(1) errors" begin
         data = (; SCAN_PANEL..., subject=["b", "a", "c"])
         # Omitted: the cell forward-simulates each subject's whole series.
-        prior_code = BRM.stan_code(SBBRMI(
+        prior_code = StanBlocks.stan_code(SBBRMI(
             ar_errors_cell((; subject=data.subject, T=data.T)); mod=@__MODULE__))
         @test occursin(r"y\[1, \w+\] = normal_rng\(level\[\w+\], \(sigma / sqrt\(\(1 - \(phi \^ 2\)\)\)\)\);", prior_code)
         @test occursin(r"y\[t, \w+\] = normal_rng\(\s*\(level\[\w+\] \+ \(phi \* \(y\[\(t - 1\), \w+\] - level\[\w+\]\)\)\),\s*sigma\s*\);", prior_code)
         @test stanc_ok(prior_code)
         # Bound: each entry's conditional density, observed in the cell.
-        bound_code = BRM.stan_code(SBBRMI(ar_errors_cell(data); mod=@__MODULE__))
+        bound_code = StanBlocks.stan_code(SBBRMI(ar_errors_cell(data); mod=@__MODULE__))
         @test occursin(r"for\(t in 2:T\) \{\s+y\.1\[[^\n]*\] ~ normal\(", bound_code)
         @test occursin("y_likelihood", bound_code)
         @test stanc_ok(bound_code)
@@ -172,7 +172,7 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
     # Without `y` the random-effect level still counts the cells.
     @testset "omitted response simulates the trajectories" begin
-        prior_code = BRM.stan_code(SBBRMI(
+        prior_code = StanBlocks.stan_code(SBBRMI(
             latent_ar_ranef((; subject=["b", "a", "c"], T=SCAN_PANEL.T)); mod=@__MODULE__))
         @test occursin(r"h\[t, \w+\] = normal_rng\(", prior_code)
         @test stanc_ok(prior_code)

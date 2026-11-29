@@ -30,7 +30,7 @@ data = merge((; y=y), NamedTuple(Symbol("x$i") => X[:, i] for i in 1:p))
 
 function sample_fit(builder, dat, tag, seed; draws=800)
     sb = SBBRMI(builder(dat); mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb;
+    problem = StanBlocks.stan_instantiate(sb;
         path=joinpath(SCRATCH, ".out", "stan", "kulp_$tag.stan"))
     rp = try
         BRM.adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=0.0)
@@ -67,7 +67,7 @@ end
 function loo_of(builder, dat, tag, seed)
     f = JSON.parsefile(joinpath(OUT, "$tag.json"))
     sb = SBBRMI(builder(dat); mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb;
+    problem = StanBlocks.stan_instantiate(sb;
         path=joinpath(SCRATCH, ".out", "stan", "kulp_$tag.stan"))
     Cc = hcat([Float64.(f["draws"][i]) for i in eachindex(f["names"])]...)
     P = permutedims(hcat([BridgeStan.param_unconstrain(problem.model, collect(Cc[i, :]))

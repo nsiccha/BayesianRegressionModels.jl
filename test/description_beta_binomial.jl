@@ -1,4 +1,5 @@
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 
 # Independent toy counts: no downstream case-study model or data.
 const BB_DESCRIPTION_DATA = (; trials=[3, 8, 5, 11], hits=[1, 4, 2, 7],

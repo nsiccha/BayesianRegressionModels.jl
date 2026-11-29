@@ -121,8 +121,8 @@ const STAN_DIR = mkpath(joinpath(tempdir(), "brm-plate-empty-axis"))
 
 function stan_problem(brmi, name)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    sb, BRM.stan_instantiate(sb; path=joinpath(STAN_DIR, name * ".stan"))
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    sb, StanBlocks.stan_instantiate(sb; path=joinpath(STAN_DIR, name * ".stan"))
 end
 
 points(n) = (zeros(n), fill(0.1, n), collect(range(-0.4, 0.4; length=n)))
@@ -208,10 +208,10 @@ end
         direct = SBBRMI(model(PLACEBO_ROWS); mod=@__MODULE__, total_groups=())
         @test direct.data[key] == populated
         # The program does not depend on whether the axis has rows.
-        @test BRM.stan_code(direct) == BRM.stan_code(empty)
+        @test StanBlocks.stan_code(direct) == StanBlocks.stan_code(empty)
 
         filled = reprocess(empty, PLACEBO_ROWS; freeze_constants=true)
-        @test BRM.stan_code(filled) == BRM.stan_code(empty)
+        @test StanBlocks.stan_code(filled) == StanBlocks.stan_code(empty)
         @test filled.data == direct.data
 
         emptied = reprocess(direct, EMPTY_PLACEBO; freeze_constants=true)
@@ -224,7 +224,7 @@ end
     for (model, name) in ((lp_gather, "lp"), (intercept_gather, "intercept"))
         filled = reprocess(SBBRMI(model(EMPTY_PLACEBO); mod=@__MODULE__,
             total_groups=()), PLACEBO_ROWS; freeze_constants=true)
-        replayed = BRM.stan_instantiate(filled;
+        replayed = StanBlocks.stan_instantiate(filled;
             path=joinpath(STAN_DIR, name * "-replayed.stan"))
         _, direct = stan_problem(model(PLACEBO_ROWS), name * "-direct")
         for u in points(BridgeStan.param_unc_num(direct.model))
@@ -329,12 +329,12 @@ check_series_prior(stan) = check_series_prior(BridgeStan.param_unc_names(stan.mo
     @test sb.data[:kernel_y_cell_day_ragged] isa Vector{Vector{Int}}
     @test isempty(sb.data[:kernel_y_cell_x_ragged])
     @test sb.data[:kernel_nsub_y_cell] == 0
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    check_series_prior(BRM.stan_instantiate(sb; path=joinpath(STAN_DIR, "no-cells.stan")))
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    check_series_prior(StanBlocks.stan_instantiate(sb; path=joinpath(STAN_DIR, "no-cells.stan")))
 
     # The literal twin: the same law, whichever way its prior scale is written.
     literal = no_cells_sb(literal_series_model, NO_CELLS)
-    check_series_prior(BRM.stan_instantiate(literal;
+    check_series_prior(StanBlocks.stan_instantiate(literal;
         path=joinpath(STAN_DIR, "no-cells-literal.stan")))
     @test isequal(NO_CELLS, saved)
 end
@@ -343,23 +343,23 @@ end
     for model in (series_model, literal_series_model)
         empty = no_cells_sb(model, NO_CELLS)
         direct = no_cells_sb(model, TWO_SERIES)
-        @test BRM.stan_code(empty) == BRM.stan_code(direct)
+        @test StanBlocks.stan_code(empty) == StanBlocks.stan_code(direct)
 
         emptied = reprocess(direct, NO_CELLS)
-        @test BRM.stan_code(emptied) == BRM.stan_code(direct)
+        @test StanBlocks.stan_code(emptied) == StanBlocks.stan_code(direct)
         @test stan_data(emptied) == stan_data(empty)
 
         filled = reprocess(empty, TWO_SERIES)
-        @test BRM.stan_code(filled) == BRM.stan_code(direct)
+        @test StanBlocks.stan_code(filled) == StanBlocks.stan_code(direct)
         @test stan_data(filled) == stan_data(direct)
     end
     # The replayed programs evaluate like the ones built on their own data.
     direct = no_cells_sb(series_model, TWO_SERIES)
-    check_series_prior(BRM.stan_instantiate(reprocess(direct, NO_CELLS);
+    check_series_prior(StanBlocks.stan_instantiate(reprocess(direct, NO_CELLS);
         path=joinpath(STAN_DIR, "no-cells-emptied.stan")))
-    filled = BRM.stan_instantiate(reprocess(no_cells_sb(series_model, NO_CELLS), TWO_SERIES);
+    filled = StanBlocks.stan_instantiate(reprocess(no_cells_sb(series_model, NO_CELLS), TWO_SERIES);
         path=joinpath(STAN_DIR, "no-cells-filled.stan"))
-    built = BRM.stan_instantiate(direct; path=joinpath(STAN_DIR, "two-series.stan"))
+    built = StanBlocks.stan_instantiate(direct; path=joinpath(STAN_DIR, "two-series.stan"))
     for q in points(4)
         value = BridgeStan.log_density(built.model, q; propto=false)
         @test isfinite(value)
@@ -369,8 +369,8 @@ end
 
 @stestset "cells named by an empty label column are no cells on Stan" begin
     sb = no_cells_sb(labelled_cells_model, NO_CELLS)
-    @test BRM.stan_code(sb) == BRM.stan_code(no_cells_sb(labelled_cells_model, TWO_SERIES))
-    stan = BRM.stan_instantiate(sb; path=joinpath(STAN_DIR, "no-labelled-cells.stan"))
+    @test StanBlocks.stan_code(sb) == StanBlocks.stan_code(no_cells_sb(labelled_cells_model, TWO_SERIES))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(STAN_DIR, "no-labelled-cells.stan"))
     @test BridgeStan.param_unc_names(stan.model) == ["level"]
     for q in ([0.0], [0.7], [-1.3])
         value, gradient = BridgeStan.log_density_gradient(stan.model, q; propto=false)
@@ -397,10 +397,10 @@ end
 @stestset "a random effect with no levels keeps its priors on both backends" begin
     sb = SBBRMI(ranef_cells_model(NO_CELLS); mod=@__MODULE__, total_groups=())
     direct = SBBRMI(ranef_cells_model(TWO_SERIES); mod=@__MODULE__, total_groups=())
-    @test BRM.stan_code(sb) == BRM.stan_code(direct)
+    @test StanBlocks.stan_code(sb) == StanBlocks.stan_code(direct)
     # A replay keeps the fitted levels' coordinates, unobserved.
-    @test BRM.stan_code(reprocess(direct, NO_CELLS)) == BRM.stan_code(direct)
-    stan = BRM.stan_instantiate(sb; path=joinpath(STAN_DIR, "no-levels.stan"))
+    @test StanBlocks.stan_code(reprocess(direct, NO_CELLS)) == StanBlocks.stan_code(direct)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(STAN_DIR, "no-levels.stan"))
     stan_names = BridgeStan.param_unc_names(stan.model)
     @test sort(stan_names) == ["b_p_cell_tau.1", "pop_log_rate_beta_pop.1", "sigma"]
 

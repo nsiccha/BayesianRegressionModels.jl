@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module ComponentCellReturns
 using BayesianRegressionModels
+using StanBlocks
 
 @brm function paired(x, scale)
     @plate for i in eachindex(x)

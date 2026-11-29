@@ -28,7 +28,7 @@ try
         @test isempty(total_effect_blocks(SBBRMI(brmi;total_groups=())))
         @test isempty(total_effect_blocks(SBBRMI(brmi;centered_groups=[:g], total_groups=:auto)))
         @test_throws ArgumentError SBBRMI(brmi;total_groups=:missing_group)
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         @test StanBlocks.stanc_check(code;warn_pedantic=false).ok
         descriptor = brm_descriptor(sb)
         @test descriptor isa BRMDescriptor
@@ -72,11 +72,11 @@ try
                 @test BridgeStan.log_density(problem.model,x;propto=false) ≈ original_marginal(x) atol=1e-10
             end
             prior = SBBRMI(builder((;x=data.x,g=data.g)); total_groups=:auto)
-            @test StanBlocks.stanc_check(BRM.stan_code(prior);warn_pedantic=false).ok
+            @test StanBlocks.stanc_check(StanBlocks.stan_code(prior);warn_pedantic=false).ok
         end
         replay = reprocess(sb,(;data...,x=data.x.+0.7))
         @test replay.data[block.group_index] == sb.data[block.group_index]
-        @test BRM.stan_code(replay) == code
+        @test StanBlocks.stan_code(replay) == code
         @test_throws ArgumentError reprocess(sb,data;freeze_constants=false)
         recovered = recover_population_draws(sb,repeat(q',4000,1),names;rng=Xoshiro(913))[block.predictor]
         conditional = BRM._total_conditional(block,coords,q)
@@ -116,7 +116,7 @@ end
     block = only(total_effect_blocks(sb))
     @test block.population_columns == (:Intercept,)
     @test size(block.A) == (1,1)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb);warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb);warn_pedantic=false).ok
     d = brm_descriptor(sb)
     @test only(o for o in d.outputs if o.name === :pop_mu_beta_pop).labels == [:x]
     correlated = @brm begin

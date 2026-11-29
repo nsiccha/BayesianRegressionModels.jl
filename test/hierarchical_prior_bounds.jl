@@ -17,7 +17,7 @@ const BridgeStan = StanBlocks.BridgeStan
     data = (; y=[0.1, 0.5])
     for (builder, use_location) in ((dependent_location, true), (constraint_only, false))
         descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-        @test StanBlocks.stanc_check(BRM.stan_code(descriptor.plan)).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan)).ok
         cache = joinpath(tempdir(), "brm-hierarchical-bounds")
         mkpath(cache)
         problem = brm_execute(descriptor, :instantiate;

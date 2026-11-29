@@ -75,7 +75,7 @@ for (label, builder, varying, stepped) in (
         fit_data = deepcopy(fit.data)
         future_data = deepcopy(AR1_FUTURE)
         forecast = reprocess(fit, AR1_FUTURE)
-        code = BRM.stan_code(forecast)
+        code = StanBlocks.stan_code(forecast)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test forecast.held_out == Set((:kernel_y_cell_y_ragged,))
         @test all(!occursin("_y_ragged", String(key)) for key in keys(BRM.stan_data(forecast)))
@@ -87,8 +87,8 @@ for (label, builder, varying, stepped) in (
         fitted_predictive = brm_output(brm_descriptor(fit), :y; role=:posterior_predictive)
         @test predictive.name == fitted_predictive.name
 
-        fit_problem = BRM.stan_instantiate(fit)
-        forecast_problem = BRM.stan_instantiate(forecast)
+        fit_problem = StanBlocks.stan_instantiate(fit)
+        forecast_problem = StanBlocks.stan_instantiate(forecast)
         @test BridgeStan.param_unc_names(fit_problem.model) ==
             BridgeStan.param_unc_names(forecast_problem.model)
         n = LogDensityProblems.dimension(fit_problem)
@@ -102,7 +102,7 @@ for (label, builder, varying, stepped) in (
         # On the original rows, the forecast equals the fit's predictive twin
         # at the same fitted point and seed. It does not use observed lagged y.
         same_rows = reprocess(fit, ar1_without_y(AR1_FIT))
-        same_problem = BRM.stan_instantiate(same_rows)
+        same_problem = StanBlocks.stan_instantiate(same_rows)
         fitted_draw = brm_execute(brm_descriptor(fit), :predict;
             problem=fit_problem, draws=q, seed=2481)
         replay_draw = brm_execute(brm_descriptor(same_rows), :predict;
@@ -113,7 +113,7 @@ for (label, builder, varying, stepped) in (
         # preparation. Its generated trajectory also equals the forecast's.
         labelled = merge(AR1_FUTURE, (; y=collect(range(-2., 2.; length=length(AR1_FUTURE.x)))))
         control = reprocess(fit, labelled)
-        control_problem = BRM.stan_instantiate(control)
+        control_problem = StanBlocks.stan_instantiate(control)
         draw = brm_execute(descriptor, :predict; problem=forecast_problem, draws=q, seed=913)
         twin = brm_execute(brm_descriptor(control), :predict;
             problem=control_problem, draws=q, seed=913)
@@ -165,7 +165,7 @@ for (label, builder, varying, stepped) in (
         # Fresh omission has no fitted coordinates; the replay retains them.
         prior = SBBRMI(builder(AR1_FUTURE); mod=@__MODULE__)
         @test isempty(StanBlocks.stan_unc_names(prior.model))
-        @test StanBlocks.stanc_check(BRM.stan_code(prior); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(prior); warn_pedantic=false).ok
         @test n > 0
         @test isequal(fit.data, fit_data)
         @test isequal(AR1_FUTURE, future_data)
@@ -219,17 +219,17 @@ for (label, builder, varying, stepped) in (
         frame = deepcopy(AR1_CONTINUE)
         forecast = reprocess(fit, AR1_CONTINUE)
         @test isequal(frame, AR1_CONTINUE)
-        @test StanBlocks.stanc_check(BRM.stan_code(forecast); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(forecast); warn_pedantic=false).ok
 
         # The fit's draws replay: the same coordinates, and only the history
         # rows carry densities, as in a replay onto the history rows alone.
-        fit_problem = BRM.stan_instantiate(fit)
-        problem = BRM.stan_instantiate(forecast)
+        fit_problem = StanBlocks.stan_instantiate(fit)
+        problem = StanBlocks.stan_instantiate(forecast)
         @test BridgeStan.param_unc_names(fit_problem.model) ==
             BridgeStan.param_unc_names(problem.model)
         n = LogDensityProblems.dimension(fit_problem)
         q = collect(range(0.35, 0.75; length=n))
-        history = BRM.stan_instantiate(reprocess(fit, AR1_HISTORY))
+        history = StanBlocks.stan_instantiate(reprocess(fit, AR1_HISTORY))
         @test BridgeStan.log_density(problem.model, q; propto=false) ≈
             BridgeStan.log_density(history.model, q; propto=false) atol=1e-10
 
@@ -313,7 +313,7 @@ end
     for y in (fill(missing, length(AR1_FUTURE.x)),
               Vector{Union{Missing,Float64}}(missing, length(AR1_FUTURE.x)))
         replay = reprocess(fit, merge(AR1_FUTURE, (; y)))
-        @test BRM.stan_code(replay) == BRM.stan_code(absent)
+        @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(absent)
         @test replay.held_out == absent.held_out
         @test isequal(BRM.stan_data(replay), BRM.stan_data(absent))
     end

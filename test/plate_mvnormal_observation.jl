@@ -181,7 +181,7 @@ const AGGREGATE_NAMES = vcat(
     for empty in (false, true)
         data = aggregate_data(; empty_sector=empty)
         sb = SBBRMI(UNIT_LEVEL(data); mod=@__MODULE__)
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         @test occursin("brm_mvnormal", code)
         @test occursin("diag_matrix", code)
         stan = consumer_stan(UNIT_LEVEL(data), "plate_mvnormal_unit_$(empty)")
@@ -214,8 +214,8 @@ end
 
 @stestset "Diagonal and diagm both spell diag_matrix" begin
     data = aggregate_data()
-    diagonal = BRM.stan_code(SBBRMI(UNIT_LEVEL(data); mod=@__MODULE__))
-    @test BRM.stan_code(SBBRMI(UNIT_LEVEL_DIAGM(data); mod=@__MODULE__)) == diagonal
+    diagonal = StanBlocks.stan_code(SBBRMI(UNIT_LEVEL(data); mod=@__MODULE__))
+    @test StanBlocks.stan_code(SBBRMI(UNIT_LEVEL_DIAGM(data); mod=@__MODULE__)) == diagonal
 end
 
 @stestset "a covariance bound to a cell local gives the same density" begin

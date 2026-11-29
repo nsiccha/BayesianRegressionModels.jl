@@ -24,6 +24,7 @@ using Random, LinearAlgebra
 using Distributions: Exponential, Normal, LogNormal, Beta, logpdf
 using LogExpFunctions: log1pexp, logistic
 using BayesianRegressionModels.StatisticalPreparation: hsgp_basis
+using StanBlocks
 
 const DERIVED_RUNTIME = get(ENV, "BRM_DERIVED_TERM_RUNTIME", "1") != "0"
 const DERIVED_CACHE = joinpath(tempdir(), "brm-derived-term-parameters")
@@ -36,11 +37,11 @@ const DF = (; x=round.(2 .* rand(N) .- 1; digits=3), u=round.(rand(N); digits=3)
             from=[1, 2], to=[2, 3])
 
 build(builder; data=DF) = SBBRMI(builder(data); mod=@__MODULE__, total_groups=())
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 function instantiate(sb)
     mkpath(DERIVED_CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(DERIVED_CACHE, string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(DERIVED_CACHE, string(hash(code)) * ".stan"))
 end
 
 # ---- the reporter's shape: raw-scale hyperparameters of an HSGP ------------
@@ -283,7 +284,7 @@ end
     end
     @test stanc_ok(build(notebook))
     # The emitted Stan computes the parameter where the twin samples it.
-    code = BRM.stan_code(build(notebook))
+    code = StanBlocks.stan_code(build(notebook))
     @test occursin("hsgp_x_sigma = sqrt(log1p_exp(sf))", code)
     @test occursin("hsgp_x_rho_iso = (1 / log1p_exp(l))", code)
     @test !occursin("hsgp_x_sigma;", code) && !occursin("hsgp_x_rho_iso;", code)
@@ -344,7 +345,7 @@ end
     # A frozen replay keeps the expression: the program is the same.
     sb = build(hsgp_derived)
     replay = reprocess(sb, merge(DF, (; x=DF.x .* 0.9)))
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
 end
 
 DERIVED_RUNTIME && @stestset "SBBRMI: the oracle of the notebook GP" begin

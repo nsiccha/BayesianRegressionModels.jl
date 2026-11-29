@@ -37,7 +37,7 @@ df = (; x = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5],
         y = [-2.4, -2.2, -2.0, -1.8, -1.7, -1.5],
         y2 = [0.3, -0.1, 0.6, 0.2, -0.4, 0.8])
 
-emit(brmi) = BRM.stan_code(SBBRMI(brmi; mod = @__MODULE__))
+emit(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod = @__MODULE__))
 
 @testset "pure-population Gaussian fuses to normal_id_glm" begin
     brmi = @brm df begin
@@ -46,7 +46,7 @@ emit(brmi) = BRM.stan_code(SBBRMI(brmi; mod = @__MODULE__))
         y ~ Normal(mu, sigma)
     end
     sb = SBBRMI(brmi; mod = @__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
 
     @test StanBlocks.stanc_check(code; warn_pedantic = false).ok
     @test occursin("y ~ normal_id_glm(X_mu, 0.0, pop_mu, sigma);", code)

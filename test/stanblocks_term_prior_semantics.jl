@@ -27,7 +27,7 @@ term_semantics_df = (;
 )
 
 function instantiate_term_semantics(sb)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     mkpath(SB_TERM_SEMANTICS_CACHE)
     StanBlocks.stan_instantiate(sb.model;
         path=joinpath(SB_TERM_SEMANTICS_CACHE, string(hash(code)) * ".stan"))
@@ -40,7 +40,7 @@ end
         simplex(mu, mo1(c)) ~ Dirichlet(2)
     end
     scalar_sb = SBBRMI(scalar; mod=@__MODULE__)
-    scalar_code = BRM.stan_code(scalar_sb)
+    scalar_code = StanBlocks.stan_code(scalar_sb)
     # The concentration is a Stan datum (BRM 0.2.233), one value per increment.
     @test scalar_sb.data[:mo1_c_alpha] == fill(2.0, 3)
     @test occursin(
@@ -52,7 +52,7 @@ end
         simplex(mu, mo1(c)) ~ Dirichlet(1, 2, 4)
     end
     variadic_sb = SBBRMI(variadic; mod=@__MODULE__)
-    variadic_code = BRM.stan_code(variadic_sb)
+    variadic_code = StanBlocks.stan_code(variadic_sb)
     @test variadic_sb.data[:mo1_c_alpha] == [1.0, 2.0, 4.0]
     @test occursin(
         "mo1_c_simplex_incr ~ dirichlet(mo1_c_alpha);", variadic_code)
@@ -64,7 +64,7 @@ end
         mu ~ 1 + mo1(c)
         simplex(mu, mo1(c)) ~ Dirichlet(alpha)
     end
-    vector_sb_code = BRM.stan_code(SBBRMI(vector_concentration; mod=@__MODULE__))
+    vector_sb_code = StanBlocks.stan_code(SBBRMI(vector_concentration; mod=@__MODULE__))
     @test occursin("vector[alpha_n] alpha;", vector_sb_code)
     @test occursin("simplex[alpha_n] mo1_c_simplex_incr;", vector_sb_code)
     @test occursin("mo1_c_simplex_incr ~ dirichlet(alpha);", vector_sb_code)
@@ -77,7 +77,7 @@ end
         simplex(mu, mo1(c)) ~ asymmetric_simplex_prior(1, 2, 4)
     end
     fitted_sb = SBBRMI(fitted; mod=@__MODULE__)
-    fitted_code = BRM.stan_code(fitted_sb)
+    fitted_code = StanBlocks.stan_code(fitted_sb)
     # The simplex is sized by the term's concentration datum (user principle
     # `0ikeidi`), three increments here.
     @test occursin("simplex[mo1_c_alpha_n] mo1_c_simplex_incr;", fitted_code)
@@ -108,7 +108,7 @@ end
         simplex(mu, mo1(c)) ~ asymmetric_simplex_prior(1, 2, 4)
     end
     prior_sb = SBBRMI(prior; mod=@__MODULE__)
-    prior_code = BRM.stan_code(prior_sb)
+    prior_code = StanBlocks.stan_code(prior_sb)
     @test occursin("asymmetric_simplex_simplex_rng(mo1_c_alpha_n, 1, 2, 4)", prior_code)
     @test occursin(r"parameters\s*\{\s*\}", prior_code)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok

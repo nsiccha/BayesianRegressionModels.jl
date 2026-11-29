@@ -12,7 +12,7 @@ StanBlocks.@deffun StanBlocks.@juliacompat prior_scale(
     end
     data = (; y=[0.1, -0.2])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    code = BayesianRegressionModels.stan_code(descriptor.plan)
+    code = StanBlocks.stan_code(descriptor.plan)
     @test StanBlocks.stanc_check(code).ok
     cache = joinpath(tempdir(), "brm-prior-expression-keywords")
     mkpath(cache)

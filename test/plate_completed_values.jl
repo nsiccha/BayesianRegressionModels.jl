@@ -38,7 +38,7 @@ completion_points(n) = (zeros(n), fill(0.1, n), collect(range(-0.3, 0.4; length=
 
 function completion_stan(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    stan = BRM.stan_instantiate(sb)
+    stan = StanBlocks.stan_instantiate(sb)
     (; brmi, sb, stan, names=BridgeStan.param_unc_names(stan.model))
 end
 

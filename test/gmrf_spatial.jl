@@ -231,7 +231,7 @@ end
     @test sb.data[Symbol(FIELD, "_n_field")] == 5
     @test sb.data[Symbol(FIELD, "_times")] == [0.0]
     rk, bound, built = rk_build(model; case_id="gmrf-spatial-sb")
-    stan = BRM.stan_instantiate(sb)
+    stan = StanBlocks.stan_instantiate(sb)
     transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
     @test length(transport.pairs) == 7
     u = 0.1 .* sin.(1:built.layout.total)
@@ -253,7 +253,7 @@ end
         from_state = RKBRMI(BRM._brm_rebind_brmi(model, fresh), state)
         @test BRM._rk_layout_coordinate_names(replay) == BRM._rk_layout_coordinate_names(rk)
         @test BRM._rk_layout_coordinate_names(from_state) == BRM._rk_layout_coordinate_names(rk)
-        replay_stan = BRM.stan_instantiate(reprocess(sb, fresh))
+        replay_stan = StanBlocks.stan_instantiate(reprocess(sb, fresh))
         A = read_matrix(rows)
         names = BRM._rk_layout_coordinate_names(rk)
         z = field_coordinates(names)
@@ -308,7 +308,7 @@ end
             code = StanBlocks.stan_code(sb.model)
             @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
             @test !occursin("temporal_length", model_blocks(code))
-            stan = BRM.stan_instantiate(sb)
+            stan = StanBlocks.stan_instantiate(sb)
             transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
             sampler = prepare_sampler(built, bound, u; backend=AD)
             for point in (zeros(length(u)), u)
@@ -368,7 +368,7 @@ end
     code = StanBlocks.stan_code(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test !occursin("temporal_length", model_blocks(code))
-    stan = BRM.stan_instantiate(sb)
+    stan = StanBlocks.stan_instantiate(sb)
     transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
     for point in (zeros(length(u)), u)
         sv = BS.log_density(stan.model, brm_rk_to_stan(transport, point); propto=false, jacobian=true)
@@ -386,7 +386,7 @@ end
     sb = SBBRMI(model; mod=@__MODULE__)
     @test StanBlocks.stanc_check(StanBlocks.stan_code(sb.model); warn_pedantic=false).ok
     rk, bound, built = rk_build(model; case_id="gmrf-spatial-intercept")
-    stan = BRM.stan_instantiate(sb)
+    stan = StanBlocks.stan_instantiate(sb)
     transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
     u = 0.1 .* cos.(1:built.layout.total)
     problem = rk_logdensity_problem(rk; ad_backend=AD)

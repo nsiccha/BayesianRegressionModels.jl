@@ -170,7 +170,7 @@ end
                 sum(u[rpos]) + u[spos]
         end
         sb = SBBRMI(brmi)
-        stan = BRM.stan_instantiate(sb;path=joinpath(tempdir(),"brm-rk-consumer","domain-"*label*".stan"))
+        stan = StanBlocks.stan_instantiate(sb;path=joinpath(tempdir(),"brm-rk-consumer","domain-"*label*".stan"))
         mapping = Pair{Symbol,String}[names[spos]=>stan_id*"_sigma"]
         append!(mapping,[names[zpos[b]]=>stan_id*"_beta_raw.$b" for b in eachindex(zpos)])
         append!(mapping,[names[rpos[j]]=>(iso ? stan_id*"_rho_iso" : stan_id*"_rho.$j") for j in eachindex(rpos)])

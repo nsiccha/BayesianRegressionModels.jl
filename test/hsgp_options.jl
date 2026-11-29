@@ -17,7 +17,7 @@ options_df() = (; t=collect(range(0.0, 10.0; length=12)),
                   y=sin.(collect(range(0.0, 10.0; length=12)) ./ 3))
 options_data(sb) = StanBlocks.stan_data(sb.model)
 options_model(builder, df) = SBBRMI(builder(df); mod=@__MODULE__)
-stan_lines(sb, pattern) = filter(l -> occursin(pattern, l), split(BRM.stan_code(sb), '\n'))
+stan_lines(sb, pattern) = filter(l -> occursin(pattern, l), split(StanBlocks.stan_code(sb), '\n'))
 
 plain_builder = @brm begin
     mu ~ 1 + hsgp(t; k=5)
@@ -44,7 +44,7 @@ end
     wider = (; t=collect(range(0.0, 20.0; length=12)), y=df.y)
     fresh = reprocess(floored, wider; freeze_constants=false)
     @test fresh.data[:rho_lower_hsgp_t] ≈ 2 * options_data(floored)[:rho_lower_hsgp_t]
-    @test BRM.stan_code(fresh) == BRM.stan_code(floored)
+    @test StanBlocks.stan_code(fresh) == StanBlocks.stan_code(floored)
 
     truncated_floor = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5)
@@ -80,7 +80,7 @@ end
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
     end), merge(df, (; g=repeat(["a", "b"], 6))))
-    @test occursin("uniform(rho_lower_hsgp_t_by_g, 20.0)", BRM.stan_code(grouped))
+    @test occursin("uniform(rho_lower_hsgp_t_by_g, 20.0)", StanBlocks.stan_code(grouped))
 
     # refused: the marker names a length scale's floor (decision 1fk9b29)
     @test_throws "only valid in its own" options_model(@brm(begin
@@ -92,7 +92,7 @@ end
 
     if HSGP_OPTIONS_RUNTIME
         mkpath(HSGP_OPTIONS_CACHE)
-        problem = BRM.stan_instantiate(floored;
+        problem = StanBlocks.stan_instantiate(floored;
             path=joinpath(HSGP_OPTIONS_CACHE, "floor.stan"))
         names = BridgeStan.param_unc_names(problem.model)
         index = only(findall(==("hsgp_t_rho_iso"), names))
@@ -304,7 +304,7 @@ end
         y ~ Normal(mu, sigma)
     end
     clamped = options_model(clamp_builder, df)
-    @test BRM.stan_code(clamped) == BRM.stan_code(plain)
+    @test StanBlocks.stan_code(clamped) == StanBlocks.stan_code(plain)
     @test options_data(clamped)[:PHI_hsgp_t] == options_data(plain)[:PHI_hsgp_t]
     grid = collect(range(-20.0, 40.0; length=7))
     replay = reprocess(clamped, (; t=grid, y=zeros(7)))
@@ -341,7 +341,7 @@ end
     # t[1] == 0: the anchored basis is the plain one minus its first row.
     @test options_data(anchored)[:PHI_hsgp_t] ≈ PHI .- PHI[1:1, :]
     @test all(iszero, options_data(anchored)[:PHI_hsgp_t][1, :])
-    @test BRM.stan_code(anchored) == BRM.stan_code(plain)
+    @test StanBlocks.stan_code(anchored) == StanBlocks.stan_code(plain)
     # An anchor outside the training values widens the interval to contain it.
     outside = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, anchor=-4.0)
@@ -410,7 +410,7 @@ end
         y ~ Normal(mu, sigma)
     end), (; t=ifelse.(carried, df.t, missing), y=df.y, carried))
     @test options_data(gaps)[:PHI_hsgp_t] ≈ PHI
-    @test BRM.stan_code(gaps) == BRM.stan_code(masked)
+    @test StanBlocks.stan_code(gaps) == StanBlocks.stan_code(masked)
     @test all(iszero, reprocess(gaps, (; t=[1.0, missing], y=zeros(2),
                                        carried=[true, false])).data[:PHI_hsgp_t][2, :])
     @test_throws "marks as carrying the predictor" options_model(@brm(begin
@@ -457,7 +457,7 @@ end
     end), df)
     if HSGP_OPTIONS_RUNTIME
         mkpath(HSGP_OPTIONS_CACHE)
-        problem = BRM.stan_instantiate(empty_domain;
+        problem = StanBlocks.stan_instantiate(empty_domain;
             path=joinpath(HSGP_OPTIONS_CACHE, "empty.stan"))
         # Nothing reads the empty term here, so StanBlocks draws its
         # prior-only parameters in generated quantities.
@@ -476,7 +476,7 @@ end
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
     end), df)
-    code = BRM.stan_code(both)
+    code = StanBlocks.stan_code(both)
     @test occursin("real<lower=rho_lower_hsgp_t, upper=10.0> hsgp_t_rho_iso", code)
     @test occursin("real<lower=rho_lower_hsgp_mu_t> hsgp_mu_t_rho_iso", code)
     @test occursin("hsgp_mu_t_sigma ~ normal(0.0, 0.5)", code)
@@ -505,7 +505,7 @@ end
         length_scale(:, hsgp(t; k=5)) ~ Uniform(0.5, 10.0)
         y ~ Normal(mu, 1)
     end), df)
-    @test occursin("uniform(0.5, 10.0)", BRM.stan_code(lone))
+    @test occursin("uniform(0.5, 10.0)", StanBlocks.stan_code(lone))
     @test_throws "matches none" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t; k=20)) ~ Uniform(0.5, 10.0)
@@ -522,7 +522,7 @@ end
         mu ~ 1 + hsgp(t; k=4) + hsgp(t; k=4)
         y ~ Normal(mu, 1)
     end), options_df())
-    code = BRM.stan_code(twice)
+    code = StanBlocks.stan_code(twice)
     @test occursin("hsgp_t_rho_iso", code)
     @test occursin("hsgp_mu_t_rho_iso", code)
     d = brm_descriptor(twice)

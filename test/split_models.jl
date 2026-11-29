@@ -31,7 +31,7 @@ inline = @brm df begin
     sd(:, pk) ~ Exponential(1)
 end
 
-stan(brmi) = BayesianRegressionModels.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
 opkeys(brmi) = collect(keys(brmi.operations))
 
 @testset "priors_of / structure_of partition the operations" begin

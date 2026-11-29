@@ -246,7 +246,7 @@ if RUNTIME
         @testset "round trip: $label" begin
             sb = SBBRMI(builder(DF); mod=@__MODULE__)
             d = brm_descriptor(sb)
-            sm = BRM.stan_instantiate(sb).model
+            sm = StanBlocks.stan_instantiate(sb).model
             names = BS.param_names(sm; include_tp=true, include_gq=true)
             @test round_trip(d, names) >= 5
             # Grouping by predictor reaches every sampled coordinate.

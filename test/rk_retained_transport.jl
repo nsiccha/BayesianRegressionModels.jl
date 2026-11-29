@@ -45,7 +45,7 @@ end
         @test rk.plan === artifact.plan
         @test rk.model === built
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out)
-        stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(),
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
             "brm-coordinate-transport", "retained-$(held_out === () ? "all" : "y2").stan"))
         println("Retained RK and compiled Stan ready"); flush(stdout)
         transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
@@ -79,7 +79,7 @@ end
         # (reporter's explicit permutation-only comparison requirement).
         centered = SBBRMI(brmi; mod=@__MODULE__, total_groups=(),
             centered_groups=[:subject], held_out)
-        centered_stan = BRM.stan_instantiate(centered; path=joinpath(tempdir(),
+        centered_stan = StanBlocks.stan_instantiate(centered; path=joinpath(tempdir(),
             "brm-coordinate-transport", "retained-centered-$(held_out === () ? "all" : "y2").stan"))
         mapped = brm_coordinate_transport(rk, centered,
             BridgeStan.param_unc_names(centered_stan.model))
@@ -129,7 +129,7 @@ end
     rk = RKBRMI(brmi, artifact.plan, built)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=:auto)
     @test !isempty(total_effect_blocks(sb))
-    stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(),
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
         "brm-coordinate-transport", "retained-total.stan"))
     # Exact-total Stan and non-centered RK points are not a permutation
     # (reporter's explicit permutation-only comparison requirement).
@@ -160,7 +160,7 @@ end
     built = build_kernel(bound)
     rk = RKBRMI(brmi, artifact.plan, built)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(),
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
         "brm-coordinate-transport", "retained-cutpoints.stan"))
     transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
     @test sort(transport.permutation) == collect(1:built.layout.total)

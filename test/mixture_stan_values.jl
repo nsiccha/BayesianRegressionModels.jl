@@ -1,6 +1,7 @@
 # Shared by the SBBRMI `MixtureModel` tests: instantiate a descriptor's Stan
 # program and read its constrained values at an unconstrained point.
 using BayesianRegressionModels, BridgeStan
+using StanBlocks
 
 const MIXTURE_CACHE = joinpath(tempdir(), "brm-mixtures")
 isdir(MIXTURE_CACHE) || mkpath(MIXTURE_CACHE)

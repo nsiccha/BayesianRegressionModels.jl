@@ -35,7 +35,7 @@ b = @brm begin
     count ~ ZeroInflatedPoisson(lambda, zi0)
 end
 sb = SBBRMI(b(data); mod=@__MODULE__)
-problem = BRM.stan_instantiate(sb;
+problem = StanBlocks.stan_instantiate(sb;
     path=joinpath(SCRATCH, ".out", "stan", "plotcomp.stan"))
 rp = try
     BRM.adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=0.0)

@@ -62,7 +62,7 @@ end
     @test isnothing(ranefcoefnames(brmi, :absent))
 
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     # A shared bucket keeps one tau vector. Every margin is Exponential, so
@@ -130,7 +130,7 @@ end
     end
     partial_brmi = partial_builder(df)
     partial = SBBRMI(partial_brmi; mod=@__MODULE__, total_groups=())
-    partial_code = BayesianRegressionModels.stan_code(partial)
+    partial_code = StanBlocks.stan_code(partial)
     @test StanBlocks.stanc_check(partial_code; warn_pedantic=false).ok
     # Default half-Normal intercept margins beside an Exponential slope margin
     # are native per-family statements over the one `tau` declaration.
@@ -142,7 +142,7 @@ end
     @test partial_decl.keywords.lkj_eta === :b_p_subject_lkj_eta
 
     centered = SBBRMI(partial_brmi; mod=@__MODULE__, total_groups=(), centered_groups=[:subject])
-    centered_code = BayesianRegressionModels.stan_code(centered)
+    centered_code = StanBlocks.stan_code(centered)
     @test StanBlocks.stanc_check(centered_code; warn_pedantic=false).ok
     centered_block = only(ranef_blocks(centered))
     @test centered_block.family === :ranef_correlated_draws_centered_generic
@@ -181,7 +181,7 @@ end
     end
 
     cv = SBBRMI(partial_brmi; mod=@__MODULE__, total_groups=(), cv_groups=[:subject])
-    cv_code = BayesianRegressionModels.stan_code(cv)
+    cv_code = StanBlocks.stan_code(cv)
     @test StanBlocks.stanc_check(cv_code; warn_pedantic=false).ok
     cv_decl = only(d for d in generative_plan(cv).declarations
                    if d.target === :b_p_subject)
@@ -194,7 +194,7 @@ end
         y ~ Normal(eta_CL + eta_Vc, 1)
     end
     default_sb = SBBRMI(default_builder(df); mod=@__MODULE__, total_groups=())
-    default_code = BayesianRegressionModels.stan_code(default_sb)
+    default_code = StanBlocks.stan_code(default_sb)
     default_decl = only(d for d in generative_plan(default_sb).declarations
                         if d.target === :b_p_subject)
     @test default_decl.family === :ranef_correlated_draws
@@ -206,8 +206,8 @@ end
     replayed = reprocess(partial, new_df)
     @test replayed.data[:subject_idx] == partial.data[:subject_idx]
     @test replayed.data[:n_subject] == partial.data[:n_subject]
-    @test BayesianRegressionModels.stan_code(replayed) ==
-          BayesianRegressionModels.stan_code(partial)
+    @test StanBlocks.stan_code(replayed) ==
+          StanBlocks.stan_code(partial)
     @test_throws "unseen level" reprocess(
         partial, merge(new_df, (; subject=[1, 1, 2, 2, 3, 9])))
 
@@ -234,7 +234,7 @@ end
         y ~ Normal(eta, 1)
     end
     @test occursin("b_p_subject_tau ~ exponential((1.0 ./ 1));",
-        BayesianRegressionModels.stan_code(
+        StanBlocks.stan_code(
             SBBRMI(predictor_fanout(df); mod=@__MODULE__, total_groups=())))
 
     # `sd(eta, p)` and `sd(eta, p, x)` reach the same single margin, but they
@@ -247,7 +247,7 @@ end
         sd(eta, p, x) ~ Exponential(2)
         y ~ Normal(eta, 1)
     end
-    layered_code = BayesianRegressionModels.stan_code(
+    layered_code = StanBlocks.stan_code(
         SBBRMI(layered_resolution(df); mod=@__MODULE__, total_groups=()))
     @test occursin(
         "b_p_subject_tau ~ exponential((1.0 ./ 2));", layered_code)
@@ -273,7 +273,7 @@ end
         y ~ Normal(eta, 1)
     end
     half_normal_sb = SBBRMI(half_normal_sd(df); mod=@__MODULE__, total_groups=())
-    half_normal_code = BayesianRegressionModels.stan_code(half_normal_sb)
+    half_normal_code = StanBlocks.stan_code(half_normal_sb)
     @test occursin("b_p_subject_tau ~ normal(0, 0.5);", half_normal_code)
     @test !occursin(r"brm_vector_prior_[0-9a-f]+", half_normal_code)
     @test StanBlocks.stanc_check(half_normal_code; warn_pedantic=false).ok
@@ -286,7 +286,7 @@ end
         sd(:, p) ~ Normal(0.1, 0.5)
         y ~ Normal(eta, 1)
     end
-    shifted_code = BayesianRegressionModels.stan_code(
+    shifted_code = StanBlocks.stan_code(
         SBBRMI(shifted_normal_sd(df); mod=@__MODULE__, total_groups=()))
     @test occursin("vector<lower=0.0>[n_terms_p_subject] b_p_subject_tau;", shifted_code)
     @test occursin("b_p_subject_tau ~ normal(0.1, 0.5);", shifted_code)
@@ -298,7 +298,7 @@ end
         sd(:, p) ~ LocationScale(0.1, 0.5, Normal())
         y ~ Normal(eta, 1)
     end
-    affine_code = BayesianRegressionModels.stan_code(
+    affine_code = StanBlocks.stan_code(
         SBBRMI(affine_sd(df); mod=@__MODULE__, total_groups=()))
     @test occursin("brm_affine_normal_lpdf(x[1] | arg_2, arg_3, arg_4, arg_5)",
                    affine_code)
@@ -310,7 +310,7 @@ end
         y ~ Normal(eta, 1)
     end
     cauchy_sb = SBBRMI(cauchy_sd(df); mod=@__MODULE__, total_groups=())
-    cauchy_code = BayesianRegressionModels.stan_code(cauchy_sb)
+    cauchy_code = StanBlocks.stan_code(cauchy_sb)
     @test occursin("vector<lower=0.0>[n_terms_p_subject] b_p_subject_tau;", cauchy_code)
     @test occursin("b_p_subject_tau ~ cauchy(0, 1);", cauchy_code)
     @test !occursin(r"brm_vector_prior_[0-9a-f]+", cauchy_code)
@@ -323,7 +323,7 @@ end
         y ~ Normal(eta, 1)
     end
     sampled_scale_sb = SBBRMI(sampled_scale_sd(df); mod=@__MODULE__, total_groups=())
-    sampled_scale_code = BayesianRegressionModels.stan_code(sampled_scale_sb)
+    sampled_scale_code = StanBlocks.stan_code(sampled_scale_sb)
     @test occursin("log_scale ~ normal(0, 1);", sampled_scale_code)
     @test occursin(
         "b_p_subject_tau ~ exponential((1.0 ./ exp(log_scale)));",
@@ -356,7 +356,7 @@ end
           (cauchy_block.binding, cauchy_block.family, cauchy_block.group,
            cauchy_block.id, cauchy_block.n_terms, cauchy_block.n_groups,
            cauchy_block.z, cauchy_block.noncentered)
-    @test BayesianRegressionModels.stan_code(cauchy_replayed) == cauchy_code
+    @test StanBlocks.stan_code(cauchy_replayed) == cauchy_code
 
     bad_cor_family = @brm begin
         eta ~ 1 + (1 | p | subject)
@@ -413,7 +413,7 @@ end
 # population surface orders the three.
 @testset "`:` predictor claims one margin across every predictor" begin
     margin_names(b) = ranefcoefnames(b, :p)
-    rates(b) = BayesianRegressionModels.stan_code(SBBRMI(b; mod=@__MODULE__, total_groups=()))
+    rates(b) = StanBlocks.stan_code(SBBRMI(b; mod=@__MODULE__, total_groups=()))
 
     cross = @brm begin
         eta_Vc ~ 1 + x + (1 + x | p | subject)
@@ -477,7 +477,7 @@ end
         y ~ Normal(eta, 1)
     end
     single_sb = SBBRMI(single(df); mod=@__MODULE__, total_groups=())
-    single_code = BayesianRegressionModels.stan_code(single_sb)
+    single_code = StanBlocks.stan_code(single_sb)
     @test StanBlocks.stan.transpiles(single_sb.model)
     @test StanBlocks.stanc_check(single_code; warn_pedantic=false).ok
     @test !occursin("brm_ranef_sd", single_code)

@@ -118,7 +118,7 @@ function check_against_stan(brmi, name; points=3, scale=0.3)
     problem = rk_logdensity_problem(check_rk_source_roundtrip(rk);
         ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-cell-latents", name * ".stan"))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-cell-latents", name * ".stan"))
     names = String.(BridgeStan.param_unc_names(stan.model))
     t = brm_coordinate_transport(rk, sb, names)
     rng = Xoshiro(17)
@@ -178,7 +178,7 @@ end
             @test actual_grad ≈ grad
         end
         sb = SBBRMI(model; mod=@__MODULE__)
-        @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     end
     check_against_stan(cell(:(z[1:K] .~ Normal.(0, 1)), data), "explicit_cell_width")
     # The declared width is a destination, including for K=1.
@@ -237,7 +237,7 @@ end
         brmi = model(CELLS)
         rk = RKBRMI(brmi)
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-        stan = BRM.stan_instantiate(sb;
+        stan = StanBlocks.stan_instantiate(sb;
             path=joinpath(tempdir(), "brm-rk-cell-latents", "start_$label.stan"))
         t = brm_coordinate_transport(rk, sb, String.(BridgeStan.param_unc_names(stan.model)))
         inits = NamedTuple{(latent, :sigma)}((values, 0.5))

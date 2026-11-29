@@ -13,6 +13,7 @@
 
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Distributions: Exponential, Normal
 using SpecialFunctions: besselix
 

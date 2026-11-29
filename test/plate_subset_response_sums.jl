@@ -55,8 +55,8 @@ const FOLDER = joinpath(tempdir(), "brm-plate-subset-response-sums")
 function compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     mkpath(FOLDER)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
     (; sb, stan, names=BridgeStan.param_unc_names(stan.model))
 end
 nb2(mu, phi) = NegativeBinomial(phi, phi / (mu + phi))
@@ -84,7 +84,7 @@ end
         c = compiled(model(d), string(family))
         @test length(c.names) == (family === :nb) + 2 + 1 + 4
         # One sum per cell reads the predictor at that cell's suppressed rows.
-        @test occursin("sum(", BRM.stan_code(c.sb))
+        @test occursin("sum(", StanBlocks.stan_code(c.sb))
         rng = Xoshiro(3)
         for _ in 1:4
             q = 0.3 .* randn(rng, length(c.names))
@@ -92,8 +92,8 @@ end
         end
         # A frozen replay onto the same rows keeps the density.
         again = reprocess(c.sb, columns(d))
-        stan = BRM.stan_instantiate(again; path=joinpath(FOLDER, "replay_$(family)_" *
-            string(hash(BRM.stan_code(again)); base=16) * ".stan"))
+        stan = StanBlocks.stan_instantiate(again; path=joinpath(FOLDER, "replay_$(family)_" *
+            string(hash(StanBlocks.stan_code(again)); base=16) * ".stan"))
         q = 0.2 .* randn(Xoshiro(4), length(c.names))
         @test BridgeStan.log_density(stan.model, q; propto=false) ≈
             BridgeStan.log_density(c.stan.model, q; propto=false) atol=1e-10

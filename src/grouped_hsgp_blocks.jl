@@ -32,8 +32,6 @@ const _GroupedHSGPBlock = NamedTuple{
     (:block, :weights, :term, :group, :levels, :n_basis, :per_level, :generated, :hypers)}
 
 _grouped_hsgp_blocks(model) = _grouped_hsgp_blocks(_ranef_plan(model), nothing)
-_grouped_hsgp_blocks(d::BRMDescriptor{<:Any,<:StanBlocks.ModelDescriptor}) =
-    _grouped_hsgp_blocks(d.plan, d.stan)
 
 function _grouped_hsgp_blocks(plan, stan)
     brmi = plan.parent

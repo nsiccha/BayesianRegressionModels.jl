@@ -45,15 +45,15 @@ end
     shifted = merge(flat, (; x=flat.x .+ 0.1))
     kept = reprocess(held, shifted)
     @test kept.held_out == Set([:z])
-    @test BRM.stan_code(kept) == BRM.stan_code(held)
+    @test StanBlocks.stan_code(kept) == StanBlocks.stan_code(held)
     plain = reprocess(held, shifted; held_out=())
     @test isempty(plain.held_out)
-    @test BRM.stan_code(plain) == BRM.stan_code(full)
+    @test StanBlocks.stan_code(plain) == StanBlocks.stan_code(full)
     @test BRM.stan_data(plain) == BRM.stan_data(reprocess(full, shifted))
     @test restan_data(held, shifted; held_out=()) == BRM.stan_data(plain)
     swapped = reprocess(held, shifted; held_out=:y)
     @test swapped.held_out == Set([:y])
-    @test BRM.stan_code(swapped) == BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, held_out=:y))
+    @test StanBlocks.stan_code(swapped) == StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, held_out=:y))
 
     plan = generative_plan(joint, flat; mod=@__MODULE__, held_out=:z)
     @test generative_plan(plan, shifted).held_out == Set([:z])
@@ -92,7 +92,7 @@ const decay_future = (; subject=[:a, :d], wt=[60.0, 120.0],
     scaled = only(k for (k, e) in fit.preproc if e.kind === :zscale)
     for replay in (decay_data, decay_grid)
         replayed = reprocess(fit, replay)
-        @test BRM.stan_code(replayed) == BRM.stan_code(fit)
+        @test StanBlocks.stan_code(replayed) == StanBlocks.stan_code(fit)
         @test BRM.stan_data(replayed)[scaled] == BRM.stan_data(fit)[scaled]
         @test BRM.stan_data(replayed)[:y] ==
               BRM.stan_data(SBBRMI(decay(replay); mod=@__MODULE__, total_groups=()))[:y]
@@ -100,7 +100,7 @@ const decay_future = (; subject=[:a, :d], wt=[60.0, 120.0],
     # a new subject re-drawn in generated quantities keeps the fitted
     # `zscale(wt)` constants, which a fresh build would not
     future = reprocess(fit, decay_future; resample_groups=[:subject])
-    @test StanBlocks.stanc_check(BRM.stan_code(future); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(future); warn_pedantic=false).ok
     @test BRM.stan_data(future)[scaled] !=
           BRM.stan_data(SBBRMI(decay(decay_future); mod=@__MODULE__, total_groups=()))[scaled]
 end
@@ -150,7 +150,7 @@ stan_block(code, name) = (k = findfirst("\n" * name * " {", code);
     code[k[1]+1:findnext("\n}", code, k[1] + 1)[end]])
 operation_names(d) = [o.name for o in d.operations]
 function generated_draws(sb, prefix; seed=1)
-    problem = BRM.stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     model = problem.model
     n = LogDensityProblems.dimension(problem)
     names = BridgeStan.param_names(model; include_tp=true, include_gq=true)
@@ -162,10 +162,10 @@ end
 @testset "a replay without the response predicts it given the fit" begin
     fit = SBBRMI(washout(washout_fit); mod=@__MODULE__)
     forecast = reprocess(fit, washout_rows)
-    code = BRM.stan_code(forecast)
+    code = StanBlocks.stan_code(forecast)
     @test forecast.held_out == Set([:y])
     @test !occursin(r"\by\b", stan_block(code, "data"))
-    @test stan_block(code, "parameters") == stan_block(BRM.stan_code(fit), "parameters")
+    @test stan_block(code, "parameters") == stan_block(StanBlocks.stan_code(fit), "parameters")
     @test stan_block(code, "model") == """
         model {
             b ~ normal(b_mu, b_sd);
@@ -186,25 +186,25 @@ end
     @test draw.name === :y_gen               # the fit program's name
     @test draw.segments == [3, 6]            # shaped by `cell`
     # the fit's unconstrained draws feed it
-    fitted = BRM.stan_instantiate(fit)
-    @test BridgeStan.param_unc_names(BRM.stan_instantiate(forecast).model) ==
+    fitted = StanBlocks.stan_instantiate(fit)
+    @test BridgeStan.param_unc_names(StanBlocks.stan_instantiate(forecast).model) ==
           BridgeStan.param_unc_names(fitted.model)
     y_gen = generated_draws(forecast, "y_gen")
     @test length(y_gen) == 6 && all(isfinite, y_gen)
     # replayed onto rows that carry the response, the forecast is the fit's
     # hold-out replay
     rows_with_y = merge(washout_rows, (; y=[[0.1, 0.2, 0.3], [0.2, 0.1, 0.0]]))
-    @test BRM.stan_code(reprocess(forecast, rows_with_y)) ==
-          BRM.stan_code(reprocess(fit, rows_with_y; held_out=:y))
-    @test BRM.stan_code(reprocess(forecast, washout_rows)) == code
+    @test StanBlocks.stan_code(reprocess(forecast, rows_with_y)) ==
+          StanBlocks.stan_code(reprocess(fit, rows_with_y; held_out=:y))
+    @test StanBlocks.stan_code(reprocess(forecast, washout_rows)) == code
 end
 
 @testset "a forecast keeps every bound response conditioned" begin
     fit = SBBRMI(joint(flat); mod=@__MODULE__)
     partial = reprocess(fit, (; x=[3.0, 4.0], y=[0.1, 0.2]))
     @test partial.held_out == Set([:z])
-    code = BRM.stan_code(partial)
-    @test stan_block(code, "parameters") == stan_block(BRM.stan_code(fit), "parameters")
+    code = StanBlocks.stan_code(partial)
+    @test stan_block(code, "parameters") == stan_block(StanBlocks.stan_code(fit), "parameters")
     @test occursin("y_likelihood", code) && !occursin("z_likelihood", code)
     @test length(generated_draws(partial, "z_gen")) == 2
     d = brm_descriptor(partial)
@@ -225,10 +225,10 @@ end
     # same program as scoring placeholder responses, minus the placeholders
     placeholders = reprocess(fit, merge(grid, (; y=[zeros(4) for _ in 1:3])); held_out=:y)
     for block in ("parameters", "model")
-        @test stan_block(BRM.stan_code(forecast), block) ==
-              stan_block(BRM.stan_code(placeholders), block)
+        @test stan_block(StanBlocks.stan_code(forecast), block) ==
+              stan_block(StanBlocks.stan_code(placeholders), block)
     end
-    @test !occursin("y_likelihood", BRM.stan_code(forecast))
+    @test !occursin("y_likelihood", StanBlocks.stan_code(forecast))
     @test BRM.stan_data(forecast)[scaled] == BRM.stan_data(fit)[scaled]
     @test length(generated_draws(forecast, "y_gen")) == 12
 end
@@ -242,7 +242,7 @@ end
     future = (; subject=[:a, :d], wt=[60.0, 120.0],
         t=[collect(0.5:0.5:3.0), collect(0.5:0.5:4.0)])
     forecast = reprocess(fit, future; resample_groups=[:subject])
-    code = BRM.stan_code(forecast)
+    code = StanBlocks.stan_code(forecast)
     @test forecast.held_out == Set([:y])
     @test !occursin(r"\by\b", stan_block(code, "data"))
     @test !occursin("y_likelihood", code)
@@ -251,7 +251,7 @@ end
     placeholders = reprocess(fit, merge(future, (; y=[zeros(6), zeros(8)]));
         resample_groups=[:subject], held_out=:y)
     for block in ("parameters", "model")
-        @test stan_block(code, block) == stan_block(BRM.stan_code(placeholders), block)
+        @test stan_block(code, block) == stan_block(StanBlocks.stan_code(placeholders), block)
     end
     @test occursin("r_log_k_subject_xi = std_normal_vector_rng", code)
     # `zscale(wt)` keeps the window's mean 75 and SD 15
@@ -288,15 +288,15 @@ end
     fit = SBBRMI(grouped_response(observed); mod=@__MODULE__)
     rows = (; subject=observed.subject, obs_subject=["s1", "s3", "s3"], obs_idx=[4.0, 4.0, 5.0])
     forecast = reprocess(fit, rows)
-    code = BRM.stan_code(forecast)
-    @test stan_block(code, "parameters") == stan_block(BRM.stan_code(fit), "parameters")
+    code = StanBlocks.stan_code(forecast)
+    @test stan_block(code, "parameters") == stan_block(StanBlocks.stan_code(fit), "parameters")
     @test !occursin("obs_y", stan_block(code, "data"))
     @test !occursin("_likelihood", code)
     @test :fit ∉ operation_names(brm_descriptor(forecast))
     @test length(generated_draws(forecast, "kernel_pred_obs_y_ragged_gen")) == 3
     # the next replay with the response gathers it again
-    @test BRM.stan_code(reprocess(forecast, merge(rows, (; obs_y=[0.1, 0.2, 0.3])))) ==
-          BRM.stan_code(reprocess(fit, merge(rows, (; obs_y=[0.1, 0.2, 0.3])); held_out=:obs_y))
+    @test StanBlocks.stan_code(reprocess(forecast, merge(rows, (; obs_y=[0.1, 0.2, 0.3])))) ==
+          StanBlocks.stan_code(reprocess(fit, merge(rows, (; obs_y=[0.1, 0.2, 0.3])); held_out=:obs_y))
 end
 
 const joint_response = @brm begin
@@ -312,7 +312,7 @@ end
     # The joint emission reads its rows through its own density, which the
     # values-free mark cannot stand in for (todo `1fnt1zu`); the replay names
     # the columns it lacks instead of failing on a missing field.
-    @test_broken !isnothing(BRM.stan_code(reprocess(fit, (; x=[2.0, 3.0]))))
-    @test BRM.stan_code(reprocess(fit, merge(observed, (; x=observed.x .+ 0.1)))) ==
-          BRM.stan_code(fit)
+    @test_broken !isnothing(StanBlocks.stan_code(reprocess(fit, (; x=[2.0, 3.0]))))
+    @test StanBlocks.stan_code(reprocess(fit, merge(observed, (; x=observed.x .+ 0.1)))) ==
+          StanBlocks.stan_code(fit)
 end

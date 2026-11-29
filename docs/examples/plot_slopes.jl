@@ -25,7 +25,7 @@ data = (; switch=switch, dist100=dist100, educ4=educ4, arsenic=arsenic)
 
 function sample_engine(builder, dat, tag, seed; draws=800)
     sb = SBBRMI(builder(dat); mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb;
+    problem = StanBlocks.stan_instantiate(sb;
         path=joinpath(SCRATCH, ".out", "stan", "plotsl_$tag.stan"))
     rp = try
         BRM.adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=0.0)

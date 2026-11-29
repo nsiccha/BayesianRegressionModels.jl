@@ -236,7 +236,7 @@ model = survey((; sensors, y=[0.2, 1.0]))
 ```
 
 ```@example record_formulas
-using BayesianRegressionModels
+using BayesianRegressionModels, StanBlocks
 model = Main.BRMDocsComparisons.example_module(:RecordFormulaGuide).model
 sb = SBBRMI(model)
 left = brm_transform_constants(sb, :standardize_entry_temp; submodel=(:channels, :left))

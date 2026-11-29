@@ -251,7 +251,7 @@ function main()
     data = station_data()
     settings = FIELD_SETTINGS
     # Same content-key tuple as DocsFits 0.1; data includes simulation settings.
-    program = BayesianRegressionModels.stan_code(SBBRMI(station_field_model(data)))
+    program = StanBlocks.stan_code(SBBRMI(station_field_model(data)))
     key = DynamicObjects.canonical_hash((program, data, settings, FIELD_SEED, FIELD_HARNESS_VERSION))
     receipt_path = joinpath(outdir, "receipt.tsv")
     guard_rerun(receipt_path, key)

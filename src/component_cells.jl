@@ -75,20 +75,6 @@ function _rk_cell_scalar_captures(@nospecialize(brmi::BRMI), cell)
     captures
 end
 
-function _sb_component_cell_call(component, call, scope)
-    rhs = _brm_component_cell_ir(component, call, scope)
-    instance = _brm_component_instance(component, rhs)
-    compiled = SBBRMI(instance; mod=component.scope, total_groups=(),
-        _component_output=_brm_component_results(component))
-    data = Dict(k => v for (k, v) in compiled.data if !(k in component.inputs))
-    body = Expr(:block, compiled.model.model.args..., _sb_component_return(component))
-    model = StanBlocks.SlicModel(body, data, component.scope, compiled.model.observations)
-    read = _rk_source_symbols!(Set{Symbol}(), compiled.model.model)
-    inputs = Expr(:parameters, (Expr(:kw, input, _sb_scalar_expr(value, data))
-        for (input, value) in zip(component.inputs, _brm_component_arguments(component, rhs))
-        if input in read)...)
-    Expr(:call, model, inputs)
-end
 
 _rk_cell_component(call) = error("RK backend: internal: a component marker was evaluated")
 _rk_is_cell_component(statement) = Meta.isexpr(statement, :(=), 2) &&

@@ -33,8 +33,8 @@ const STAN_DIR = mktempdir()
 # with the coordinate names: equal results mean the same law under the same
 # parameterisation. Programs with one source share one compiled library.
 function stan_points(sb)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(STAN_DIR, "m" * string(hash(code); base=16) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(STAN_DIR, "m" * string(hash(code); base=16) * ".stan"))
     n = BridgeStan.param_unc_num(stan.model)
     points = (zeros(n), fill(0.3, n), collect(range(-0.7, 0.9; length=n)))
     (; names=BridgeStan.param_unc_names(stan.model),
@@ -198,12 +198,12 @@ const CASES = (
                 for (a, b) in zip(s2z_effect_blocks(sb), s2z_effect_blocks(reference))
                     @test a.location == b.location && a.precision == b.precision
                 end
-                case.same_source && @test BRM.stan_code(sb) == BRM.stan_code(reference)
-                @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+                case.same_source && @test StanBlocks.stan_code(sb) == StanBlocks.stan_code(reference)
+                @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
                 RUNTIME && @test same_law(stan_points(sb), stan_points(reference))
             end
             # One program across the values, whatever a literal twin spells.
-            @test BRM.stan_code(fielded(case.values)) == BRM.stan_code(fielded(case.changed))
+            @test StanBlocks.stan_code(fielded(case.values)) == StanBlocks.stan_code(fielded(case.changed))
             # The value is read: changing it changes the law, here and on the twin.
             RUNTIME && @test !same_law(stan_points(fielded(case.values)), stan_points(fielded(case.changed)))
         end
@@ -244,7 +244,7 @@ end
     for sb in (arithmetic, constants, elements)
         block = only(total_effect_blocks(sb))
         @test block.location == expected.location && block.precision == expected.precision
-        @test BRM.stan_code(sb) == BRM.stan_code(reference)
+        @test StanBlocks.stan_code(sb) == StanBlocks.stan_code(reference)
         RUNTIME && @test same_law(stan_points(sb), stan_points(reference))
     end
     # A data-only assignment, chained, is kept as a program value on both twins.
@@ -354,7 +354,7 @@ end
                                 ("changes", merge(GROUP_ROWS, (; m=9.0, s=0.5))))
                 replay = reprocess(sb, new)
                 @test (BRM.stan_data(replay)[form.location], BRM.stan_data(replay)[form.precision]) == fitted
-                @test BRM.stan_code(replay) == BRM.stan_code(sb)
+                @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
                 RUNTIME && @test same_law(stan_points(replay), stan_points(sb))
             end
             # These blocks refuse a fresh replay, literal or not.
@@ -403,7 +403,7 @@ end
         @test [p.id for p in report.priors] == [p.id for p in expected.priors]
         @test [p.support for p in report.priors] == [p.support for p in expected.priors]
         if RUNTIME
-            problem = BRM.stan_instantiate(sb; path=joinpath(STAN_DIR, "start" * string(hash(BRM.stan_code(sb)); base=16) * ".stan"))
+            problem = StanBlocks.stan_instantiate(sb; path=joinpath(STAN_DIR, "start" * string(hash(StanBlocks.stan_code(sb)); base=16) * ".stan"))
             inits = (; mu=(; Intercept=0.5, x=0.2))
             @test brm_start(sb, problem.model, inits) ≈ brm_start(reference, problem.model, inits)
         end

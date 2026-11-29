@@ -1,11 +1,13 @@
 include("gmrf_preparation.jl")
 using StanBlocks, Random, Enzyme
+# Julia methods and SLIC values the Stan extension defines for its own use.
+const SBExt = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
 
 function gmrf_shared_density_coordinates(u, factor_data, times)
     n = length(factor_data.mass) * 2 * length(times)
     rho = tanh(u[n + 3])
     L = [1.0 0.0; rho sqrt(1 - rho^2)]
-    BRM.brm_gmrf_logdensity(view(u, 1:n), exp(u[n + 1]), exp(u[n + 2]),
+    SBExt.brm_gmrf_logdensity(view(u, 1:n), exp(u[n + 1]), exp(u[n + 2]),
         L, times, values(factor_data)...)
 end
 
@@ -25,17 +27,17 @@ end
     state = reshape(0.03 .* sin.(1:30), 5, 2, 3)
     for spatial_length in (0.2, 1.3), temporal_length in (0.1, 2.1)
         expected = BRM._brm_gmrf_logpdf(state, mesh, times, spatial_length, temporal_length, L)
-        actual = BRM.brm_gmrf_logdensity(vec(state), spatial_length, temporal_length, L,
+        actual = SBExt.brm_gmrf_logdensity(vec(state), spatial_length, temporal_length, L,
             times, values(factor_data)...)
         @test actual ≈ expected rtol=2e-12 atol=2e-12
     end
     k2 = 2 / 0.7^2
-    factor = BRM.brm_gmrf_factor(k2, 1.0, factor_data.mass,
+    factor = SBExt.brm_gmrf_factor(k2, 1.0, factor_data.mass,
         factor_data.gptr, factor_data.grow, factor_data.gval, factor_data.lptr,
         factor_data.lrow, factor_data.previous_ptr, factor_data.previous_col, factor_data.previous_pos)
     b = [0.2, -0.8, 0.1, 0.5, 1.3]
     old = copy(b)
-    solution = BRM.brm_gmrf_solve(b, factor, factor_data.lptr, factor_data.lrow)
+    solution = SBExt.brm_gmrf_solve(b, factor, factor_data.lptr, factor_data.lrow)
     @test b == old
     @test (Matrix(mesh.factor_stiffness) + k2 * Diagonal(mesh.factor_mass)) * solution ≈ b
 end

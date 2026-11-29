@@ -1,4 +1,5 @@
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 @testset "unbounded censoring and distinct covariance blocks" begin
     data=(;x=[-1.,0.,1.,2.,3.,4.],g=[1,1,2,2,3,3],y=[.2,.3,.5,.6,.9,1.1])
     m=@brm data begin

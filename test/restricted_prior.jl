@@ -96,7 +96,7 @@ end
         y ~ Normal(bounded, 1)
     end
     sb = SBBRMI(model(DATA); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("real<lower=location, upper=(location + 2)> bounded;", code)
     @test occursin("bounded ~ normal(0.2, 0.7);", code)
     @test !occursin("conditioning", code)
@@ -117,7 +117,7 @@ end
         sd(mu, p, x) ~ Normal(h, 0.5)
         y ~ Normal(mu, 1)
     end
-    vector_code = BRM.stan_code(SBBRMI(blocks; mod=@__MODULE__))
+    vector_code = StanBlocks.stan_code(SBBRMI(blocks; mod=@__MODULE__))
     model_block = vector_code[first(findfirst(r"\nmodel \{", vector_code)):end]
     @test occursin("b_p_g_tau[2] ~ normal(h, 0.5);", model_block)
     @test !occursin("conditioning", model_block)
@@ -153,7 +153,7 @@ end
     end
     sb = @test_logs (:warn, r"unconditioned \(prior\) program.*A `restricted` prior \(`bounded`\) whose mass inside its bounds moves.*stays a sampled parameter") SBBRMI(
         moving((; dummy=[1.0])); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code).ok
     parameters = match(r"(?ms)^parameters \{\n(.*?)^\}", code).captures[1]
     @test occursin("real location;", parameters)
@@ -166,7 +166,7 @@ end
         y ~ Normal(bounded, 0.8)
     end
     sb = SBBRMI(constant((; dummy=[1.0])); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test isempty(strip(match(r"(?ms)^parameters \{\n(.*?)^\}", code).captures[1]))
     @test occursin("bounded = conditioning_normal_rng(", code)
 

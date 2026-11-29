@@ -123,7 +123,7 @@ end
     function compiled(source, label)
         fit = SBBRMI(source; mod=@__MODULE__, total_groups=())
         path = joinpath(mkpath(joinpath(tempdir(), "brm-rk-consumer")), label * ".stan")
-        stan = BayesianRegressionModels.stan_instantiate(fit; path).model
+        stan = StanBlocks.stan_instantiate(fit; path).model
         (; desc=brm_descriptor(fit), stan, names=BridgeStan.param_unc_names(stan))
     end
     combined = compiled(model((; records=[d,a,b,c], y=ys)), "independent-clocks")
@@ -211,7 +211,7 @@ end
     function density_model(bound, name)
         fit = SBBRMI(bound; mod=@__MODULE__, total_groups=())
         path = joinpath(mkpath(joinpath(tempdir(), "brm-rk-consumer")), name*".stan")
-        BayesianRegressionModels.stan_instantiate(fit; path).model
+        StanBlocks.stan_instantiate(fit; path).model
     end
     records = [e,b,d]
     assembled = model((;records,y=ys))

@@ -33,7 +33,7 @@ function consumer_stan(brmi, name; mod=@__MODULE__)
     sb = SBBRMI(brmi; mod, total_groups=())
     folder = joinpath(tempdir(), "brm-rk-consumer")
     mkpath(folder)
-    problem = BRM.stan_instantiate(sb; path=joinpath(folder, name * ".stan"))
+    problem = StanBlocks.stan_instantiate(sb; path=joinpath(folder, name * ".stan"))
     println("STAN_NAMES=", BridgeStan.param_unc_names(problem.model)); flush(stdout)
     problem
 end

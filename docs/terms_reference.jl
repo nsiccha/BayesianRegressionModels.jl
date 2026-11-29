@@ -1,6 +1,6 @@
 module BRMTermsReference
 
-using BayesianRegressionModels, Distributions, LinearAlgebra, Markdown
+using BayesianRegressionModels, StanBlocks, Distributions, LinearAlgebra, Markdown
 
 # One small synthetic fixture exercises the declarations, never a fit.
 const DATA = (;

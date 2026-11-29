@@ -83,7 +83,7 @@ const mgq = @brm begin
     y ~ Normal(mu, 1.0)
 end
 
-stan(brmi) = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
 # Stan source with each call's arguments on one line: a long call wraps.
 flat(code) = replace(code, r"\(\s+" => "(", r",\s+" => ", ", r"\s+\)" => ")")
 
@@ -243,7 +243,7 @@ end
 @testset "SBBRMI emission" begin
     df = coordinate_data()
     sb = SBBRMI(mgc(df); mod=@__MODULE__)
-    code = flat(BRM.stan_code(sb))
+    code = flat(StanBlocks.stan_code(sb))
     @test occursin("real<lower=230.0> lambda;", code)
     @test occursin("brm_hsgp_multigroup_coordinate_weights(b_hsgpw_t_g, omega2_hsgp_t_by_g, " *
                    "hsgp_t_by_g_rho, multigroup_sx_sy_coordinates, hsgp_t_by_g_grid_center, " *
@@ -264,7 +264,7 @@ end
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     # Inducing points: their own grid geometry and method code 1.
     sb = SBBRMI(mgi(df); mod=@__MODULE__)
-    code = flat(BRM.stan_code(sb))
+    code = flat(StanBlocks.stan_code(sb))
     @test occursin("hsgp_t_by_g_grid_scale, lambda, hsgp_t_by_g_grid_k, 1)", code)
     @test sb.data[:hsgp_t_by_g_grid_scale] ==
         brm_multigroup_coordinate_grid(hcat(df.sx, df.sy), KG, 1)[2]
@@ -272,7 +272,7 @@ end
     # Free positions: one weight row per position, read from a data matrix or
     # from the declared vectors side by side.
     sb = SBBRMI(mgp(df); mod=@__MODULE__)
-    code = flat(BRM.stan_code(sb))
+    code = flat(StanBlocks.stan_code(sb))
     @test occursin("multigroup_sx_sy_coordinates, multigroup_sx_sy_inducing_ux_uy, lambda)", code)
     @test sb.data[:multigroup_sx_sy_inducing_ux_uy] == hcat(df.ux, df.uy)
     @test sb.data[:n_rows_hsgpw_t_g] == 16
@@ -284,7 +284,7 @@ end
     # The term's own spatial scale: log-normal around the largest extent,
     # bounded below at 2√(ln 100) times the resolution.
     sb = SBBRMI(mgd(df); mod=@__MODULE__)
-    code = flat(BRM.stan_code(sb))
+    code = flat(StanBlocks.stan_code(sb))
     @test occursin("hsgp_t_by_g_lambda", code)
     s = hcat(df.sx, df.sy)
     @test sb.data[:multigroup_sx_sy_lambda_location] ≈
@@ -462,8 +462,8 @@ model {
 
 function compiled(sb, tag)
     mkpath(CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, tag * "_" * string(hash(code)) * ".stan"))
 end
 
 function reference_name(n)
@@ -721,10 +721,10 @@ end
 @testset "replay keeps the fitted levels and their coordinates" begin
     df = coordinate_data()
     sb = SBBRMI(mgc(df); mod=@__MODULE__)
-    @test BRM.stan_code(reprocess(sb, df)) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(reprocess(sb, df)) == StanBlocks.stan_code(sb)
     subset = (; t=df.t[1:16], g=df.g[1:16], u=df.u[1:16], y=df.y[1:16], df.sx, df.sy)
     replayed = reprocess(sb, subset)
-    @test occursin("brm_hsgp_multigroup_coordinate_weights(", BRM.stan_code(replayed))
+    @test occursin("brm_hsgp_multigroup_coordinate_weights(", StanBlocks.stan_code(replayed))
     @test replayed.data[:multigroup_sx_sy_coordinates] == hcat(df.sx, df.sy)
     @test reprocess(RKBRMI(mgc(df)), df) isa RKBRMI
     # free positions given as data stay the training positions

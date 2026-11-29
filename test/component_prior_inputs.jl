@@ -7,6 +7,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 # references `center`, a extension" while it accepted `a ~ Normal(center, 0.2)`.
 module ComponentPriorInputs
 using BayesianRegressionModels, Distributions
+using StanBlocks
 
 @brm function located(x, center, slope_scale)
     value ~ 1 + x

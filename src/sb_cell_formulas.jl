@@ -2,8 +2,7 @@
 # stacked on the plate axis; each invocation retains its own joint prior.
 _sb_cell_formula_syntax(x) = x
 _sb_cell_formula_syntax(x::Expr) = Expr(x.head, map(_sb_cell_formula_syntax, x.args)...)
-_sb_cell_formula_syntax(x::StanBlocks.SlicModel) =
-    (; model=_sb_cell_formula_syntax(x.model), x.data, x.mod, x.observations)
+
 _sb_cell_formula_syntax(x::AbstractVector) = map(_sb_cell_formula_syntax, x)
 _sb_cell_formula_syntax(x::AbstractDict) =
     Dict(key => _sb_cell_formula_syntax(value) for (key, value) in x)

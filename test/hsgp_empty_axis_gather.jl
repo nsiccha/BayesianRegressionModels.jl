@@ -147,10 +147,10 @@ end
         @testset "$label" begin
             sb = SBBRMI(gather(EMPTY_DRIFT); mod=@__MODULE__, total_groups=())
             filled = reprocess(sb, DRIFT_ROWS)
-            @test BRM.stan_code(filled) == BRM.stan_code(sb)
+            @test StanBlocks.stan_code(filled) == StanBlocks.stan_code(sb)
             @test size(filled.data[:PHI_hsgp_d_time]) == (3, B)
             @test length.(filled.data[:kernel_loc_drift_ragged]) == [1, 2]
-            problem = BRM.stan_instantiate(filled;
+            problem = StanBlocks.stan_instantiate(filled;
                 path=joinpath(tempdir(), "brm-rk-consumer", "hsgp-empty-filled-" * label * ".stan"))
             n = BridgeStan.param_unc_num(problem.model)
             @test isfinite(BridgeStan.log_density(problem.model, fill(0.1, n); propto=false))

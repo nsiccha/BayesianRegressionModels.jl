@@ -20,7 +20,7 @@ import StanBlocks
     mkpath(cache)
     for (builder, geometry) in ((gp_builder, :gp), (r2_builder, :r2))
         descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-        code = BayesianRegressionModels.stan_code(descriptor.plan)
+        code = StanBlocks.stan_code(descriptor.plan)
         checked = StanBlocks.stanc_check(code)
         checked.ok || @error "term-prior stanc" output=checked.output
         @test checked.ok

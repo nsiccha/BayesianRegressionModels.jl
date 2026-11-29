@@ -29,7 +29,7 @@ end
             built = build_kernel(bound)
             rk = RKBRMI(model, artifact.plan, built)
             sb = SBBRMI(model; mod=@__MODULE__)
-            stan = BRM.stan_instantiate(sb)
+            stan = StanBlocks.stan_instantiate(sb)
             transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan.model))
             @test length(transport.pairs) == (known ? 30 : 33) + sampled_correlation
             field = [p for p in transport.pairs if get(p.address, :parameter, nothing) === :field]
@@ -68,7 +68,7 @@ end
                 replay_lp = rk_logdensity_problem(replay; ad_backend=DI.AutoEnzyme(; mode=Enzyme.Reverse))
                 state_lp = rk_logdensity_problem(from_state; ad_backend=DI.AutoEnzyme(; mode=Enzyme.Reverse))
                 sb_replay = reprocess(sb, fresh)
-                replay_stan = BRM.stan_instantiate(sb_replay)
+                replay_stan = StanBlocks.stan_instantiate(sb_replay)
                 for point in (zeros(length(u)), u)
                     sv = BS.log_density(replay_stan.model, brm_rk_to_stan(transport, point);
                         propto=false, jacobian=true)

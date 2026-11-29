@@ -1,6 +1,7 @@
 # RUN: julia --project=test test/start_terms.jl
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, BridgeStan, Distributions, LinearAlgebra
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL
 const BRM = BayesianRegressionModels
 include("testset_filter.jl")
@@ -10,7 +11,7 @@ function start_fixture(builder, data, name)
     brmi = builder(data)
     rk = RKBRMI(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    model = BRM.stan_instantiate(sb; path=joinpath(CACHE, "$name.stan")).model
+    model = StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, "$name.stan")).model
     d = brm_descriptor(sb)
     names = String.(BridgeStan.param_names(model))
     (; rk, sb, model, d, names)
@@ -41,7 +42,7 @@ end
         kreis=repeat(["a", "b"], 3), I_kreis=Matrix(1.0I, 2, 2),
         y=[.01, -.01, .012, -.012, .013, -.013])
     f = start_fixture(builder, data, "atlas")
-    code = BRM.stan_code(f.sb)
+    code = StanBlocks.stan_code(f.sb)
     inits = (; mu=(; Intercept=0.03))
     terms = [:(sd(mu, cdar(year))) => 0.02, :(ar(mu, cdar(year))) => 0.6]
     saved = deepcopy(terms)
@@ -57,7 +58,7 @@ end
     @test brm_start(f.rk, inits; base=rb, term_inits=terms) ≈ re
     @test brm_start(f.sb, f.model, inits; base=sb, term_inits=terms) ≈ se
     @test terms == saved
-    @test BRM.stan_code(f.sb) == code
+    @test StanBlocks.stan_code(f.sb) == code
     @test isfinite(BridgeStan.log_density(f.model, s))
     for backend in ((args...; kw...) -> brm_start(f.rk, args...; kw...),
                     (args...; kw...) -> brm_start(f.sb, f.model, args...; kw...))
@@ -329,7 +330,7 @@ end
         y ~ Normal(mu, .2)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    model = BRM.stan_instantiate(sb; path=joinpath(CACHE, "bounded_pop.stan")).model
+    model = StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, "bounded_pop.stan")).model
     d = brm_descriptor(sb)
     names = String.(BridgeStan.param_names(model))
     c = BridgeStan.param_constrain(model, brm_start(sb, model, (;); base=:prior_median))
@@ -364,7 +365,7 @@ end
         y ~ Normal(mu, sigma)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=:auto)
-    model = BRM.stan_instantiate(sb; path=joinpath(CACHE, "total_priors.stan")).model
+    model = StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, "total_priors.stan")).model
     d = brm_descriptor(sb)
     names = String.(BridgeStan.param_names(model))
     s = brm_start(sb, model, (;); base=:prior_median)
@@ -574,7 +575,7 @@ end
         fresh = merge(data, (; rows=[2, 4], y=zeros(2)))
         rr = reprocess(f.rk, fresh; freeze_constants=false)
         ss = reprocess(f.sb, fresh)
-        model = BRM.stan_instantiate(ss;
+        model = StanBlocks.stan_instantiate(ss;
             path=joinpath(CACHE, "derived_term_inputs_$j.stan")).model
         replay = (; rk=rr, sb=ss, model, d=brm_descriptor(ss),
             names=String.(BridgeStan.param_names(model)))
@@ -632,7 +633,7 @@ end
         ur = brm_start(rr, (;); base=:prior_median)
         @test BRM._rk_constrained_values(rr, ur).log_weight ≈ log(4)
         replay = reprocess(f.sb, fresh)
-        model = BRM.stan_instantiate(replay;
+        model = StanBlocks.stan_instantiate(replay;
             path=joinpath(CACHE, "constant_dependency_$j.stan")).model
         cs = BridgeStan.param_constrain(model,
             brm_start(replay, model, (;); base=:prior_median))

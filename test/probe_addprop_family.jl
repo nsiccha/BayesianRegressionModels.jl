@@ -50,7 +50,7 @@ function try_probe(label, brmi)
     try
         transpiles = StanBlocks.stan.transpiles(sbbrmi.model)
         if transpiles
-            code = BayesianRegressionModels.stan_code(sbbrmi)
+            code = StanBlocks.stan_code(sbbrmi)
             println("  Transpile: PASSED ✓")
             println("\n  --- Generated Stan (parameters block) ---")
             for l in split(code, '\n')
@@ -74,7 +74,7 @@ function try_probe(label, brmi)
         println("  Transpile ERROR: $(sprint(showerror, e))")
         # Try to get Stan code even if it doesn't transpile cleanly
         try
-            code = BayesianRegressionModels.stan_code(sbbrmi)
+            code = StanBlocks.stan_code(sbbrmi)
             println("\n  --- Generated Stan (for diagnosis) ---")
             println(code)
         catch e2

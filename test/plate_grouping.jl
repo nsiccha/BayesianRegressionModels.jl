@@ -141,7 +141,7 @@ event_frame_slope(data) = @brm data begin
     end
 end
 
-stan_of(brmi) = BRM.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+stan_of(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
 drop_column(data, column) = NamedTuple(k => v for (k, v) in pairs(data) if k !== column)
 
 @testset "groups(g => labels): the indices of each label" begin
@@ -200,7 +200,7 @@ end
         reference_brmi; mod=@__MODULE__, total_groups=())
     @test !haskey(omitted.data, :y)
     @test omitted.model.observations == reference.model.observations
-    @test BRM.stan_code(omitted) == BRM.stan_code(reference)
+    @test StanBlocks.stan_code(omitted) == StanBlocks.stan_code(reference)
 end
 
 @testset "groups bindings — RK log-density parity" begin
@@ -291,7 +291,7 @@ end
 @testset "a per-subject LP without a random effect reads as x[i]" begin
     direct = SBBRMI(direct_slope(GROUPED); mod=@__MODULE__, total_groups=())
     @test !haskey(direct.data, :slope)
-    @test StanBlocks.stanc_check(BRM.stan_code(direct); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(direct); warn_pedantic=false).ok
     old_stan = consumer_stan(wrapped_slope(GROUPED), "plate_grouping_wrapped_slope")
     new_stan = consumer_stan(direct_slope(GROUPED), "plate_grouping_direct_slope")
     @test BridgeStan.param_unc_names(new_stan.model) ==

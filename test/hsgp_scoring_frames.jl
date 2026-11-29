@@ -1,4 +1,5 @@
 using Test, BayesianRegressionModels, WarmupHMC, Statistics
+using StanBlocks
 import LogDensityProblems
 import DifferentiationInterface as DI
 

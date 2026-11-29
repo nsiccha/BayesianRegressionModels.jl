@@ -115,9 +115,9 @@ end
         hsgp_builder, hsgp_df;
         mod=@__MODULE__, name=:hsgp_term_priors, highlights=())
 
-    code = BayesianRegressionModels.stan_code(sb)
-    @test BayesianRegressionModels.stan_code(from_sb.plan) == code
-    @test BayesianRegressionModels.stan_code(from_builder.plan) == code
+    code = StanBlocks.stan_code(sb)
+    @test StanBlocks.stan_code(from_sb.plan) == code
+    @test StanBlocks.stan_code(from_builder.plan) == code
     @test from_sb.id == from_builder.id
     @test from_sb.plan.model.model !== sb.model.model
     @test Set(from_sb.columns) == Set((:y, :op_log_dose))
@@ -683,7 +683,7 @@ end
     src = brm_execute(d, :transpile)
     @test src isa AbstractString
     @test occursin("y_gen", src)
-    @test src == BayesianRegressionModels.stan_code(d.plan)
+    @test src == StanBlocks.stan_code(d.plan)
 
     prob = brm_execute(d, :fit)
     n = StanBlocks.LogDensityProblems.dimension(prob)

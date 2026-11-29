@@ -88,8 +88,8 @@ const FOLDER = joinpath(tempdir(), "brm-mi-group-totals")
 function compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     mkpath(FOLDER)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
     (; sb, stan, names=BridgeStan.param_unc_names(stan.model))
 end
 constrained(c, u) = Dict(zip(BridgeStan.param_names(c.stan.model; include_tp=true),
@@ -270,7 +270,7 @@ end
     @test any(p -> occursin("known total", p), r.prose)
     @test brm_description(d; texts=description_texts(:de)).complete
     # The grouped entries keep their base coordinates: zero, equal shares of each residual.
-    stan = BRM.stan_instantiate(sb; path=joinpath(FOLDER, "start_" * string(hash(BRM.stan_code(sb)); base=16) * ".stan"))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER, "start_" * string(hash(StanBlocks.stan_code(sb)); base=16) * ".stan"))
     names = BridgeStan.param_unc_names(stan.model)
     u = brm_start(sb, stan.model, (; sigma = 0.5))
     @test u[findfirst(==("sigma"), names)] ≈ log(0.5)

@@ -102,12 +102,12 @@ end
 
 build(builder; kwargs...) =
     SBBRMI(builder(DF); mod=@__MODULE__, total_groups=(), kwargs...)
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 
 function instantiate(sb)
     mkpath(FIXED_CACHE)
-    code = BRM.stan_code(sb)
-    BRM.stan_instantiate(sb; path=joinpath(FIXED_CACHE, string(hash(code)) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    StanBlocks.stan_instantiate(sb; path=joinpath(FIXED_CACHE, string(hash(code)) * ".stan"))
 end
 
 # The Stan data dict a block's known values were bound to.
@@ -132,8 +132,8 @@ stan_data_of(sb) = BRM.stan_data(sb)
         sd(:, p) = omega_sd
         cor(:, p) = [1 0.3; 0.3 1]
     end
-    @test BRM.stan_code(SBBRMI(Base.merge(structure, fixed); mod=@__MODULE__,
-        total_groups=())) == BRM.stan_code(build(known_builder))
+    @test StanBlocks.stan_code(SBBRMI(Base.merge(structure, fixed); mod=@__MODULE__,
+        total_groups=())) == StanBlocks.stan_code(build(known_builder))
     estimated = @brm DF begin
         sd(:, p) ~ Exponential(1)
     end
@@ -189,7 +189,7 @@ end
     data = stan_data_of(mixed)
     @test data[:b_p_subject_tau_known] == [sqrt(0.1)]
     @test data[:b_p_subject_tau_free_idx] == [2]
-    code = BRM.stan_code(mixed)
+    code = StanBlocks.stan_code(mixed)
     @test occursin("b_p_subject_tau_free", code)
     @test !occursin("b_p_subject_L_known", code)
 
@@ -211,7 +211,7 @@ end
     @test data[:b_p_subject_tau] == [0.4, 0.4]
     @test data[:b_p_subject_L_known] ≈ Matrix(cholesky(R).L)
     @test stan_data_of(centered[mixed_builder])[:b_p_subject_tau_known] == [sqrt(0.1)]
-    code = BRM.stan_code(centered[mixed_builder])
+    code = StanBlocks.stan_code(centered[mixed_builder])
     @test occursin("b_p_subject_tau_free", code)
     @test !occursin("z_flat", code)
     # refused: an R2D2 decomposition derives the block's scales, so it cannot

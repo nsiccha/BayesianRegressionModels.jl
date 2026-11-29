@@ -196,8 +196,8 @@ end
          plate_terminal_named_ragged_legacy(PLATE_EVENTS),
          plate_terminal_named_ragged_annotated(PLATE_EVENTS)),
     )
-        old_code = BRM.stan_code(SBBRMI(old; mod=@__MODULE__, total_groups=()))
-        new_code = BRM.stan_code(SBBRMI(new; mod=@__MODULE__, total_groups=()))
+        old_code = StanBlocks.stan_code(SBBRMI(old; mod=@__MODULE__, total_groups=()))
+        new_code = StanBlocks.stan_code(SBBRMI(new; mod=@__MODULE__, total_groups=()))
         @testset "$label" begin
             @test new_code == old_code
             @test StanBlocks.stanc_check(new_code; warn_pedantic=false).ok
@@ -328,7 +328,7 @@ end
         @testset "$label" begin
             old_sb = SBBRMI(with_output(data); mod=@__MODULE__, total_groups=())
             new_sb = SBBRMI(effect_only(data); mod=@__MODULE__, total_groups=())
-            old_code, new_code = BRM.stan_code(old_sb), BRM.stan_code(new_sb)
+            old_code, new_code = StanBlocks.stan_code(old_sb), StanBlocks.stan_code(new_sb)
             @test StanBlocks.stanc_check(new_code; warn_pedantic=false).ok
             # Nothing is collected: the output form stores the prediction a
             # second time as its result; the observation-only cell does not.

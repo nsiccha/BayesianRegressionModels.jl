@@ -25,6 +25,7 @@ using Random, LinearAlgebra
 
 module RuntimeSettingsModels
 using BayesianRegressionModels, Distributions
+using StanBlocks
 const FIELD_PRIORS = quote
     sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
     length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(3.0), 0.4)

@@ -129,7 +129,7 @@ end
     @test [flat_data.obs_y[r] for r in groups(flat_data.obs_subject => flat_data.subject)] ==
         expected
     flat = SBBRMI(flat_builder(flat_data); mod=@__MODULE__)
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(flat);
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(flat);
         warn_pedantic=false).ok
     same_density(flat_builder, flat_data, grouped_builder, grouped_data)
 
@@ -155,7 +155,7 @@ end
     for brmi in (flat, grouped,
                  SBBRMI(censored_scalar_bound_builder(censored_flat_data); mod=@__MODULE__),
                  SBBRMI(truncated_two_bound_builder(censored_flat_data); mod=@__MODULE__))
-        @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(brmi);
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(brmi);
             warn_pedantic=false).ok
     end
     same_density(censored_flat_builder, censored_flat_data,

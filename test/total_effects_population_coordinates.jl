@@ -115,7 +115,7 @@ end
 
     # The resolved carriers are the independently emitted Stan program's own
     # recovered quantities, not descriptor-only metadata.
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("population_mu", code)
     @test occursin("population_Vc", code)
     @test occursin("brm_total_recover_rng", code)

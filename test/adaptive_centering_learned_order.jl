@@ -433,7 +433,7 @@ end
 @testset "compiled K=3 block, target=$(Int(centered))" for centered in (false, true)
     sb = SBBRMI(LEARNED_CORRELATED(LEARNED_DATA); total_groups=(),
                 centered_groups=centered ? [:group] : (), mod=@__MODULE__)
-    problem = stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     names = BridgeStan.param_unc_names(problem.model)
     block = only(adaptive_centering_blocks(sb, names))
     @test block.target_c == Float64(centered)
@@ -569,7 +569,7 @@ end
         g == 1 ? 0.9 : g == 2 ? 0.5 : 0.0
     models = map((ORDER_S_FIRST, ORDER_S_LAST)) do builder
         sb = SBBRMI(builder(ORDER_DATA); mod=@__MODULE__)
-        problem = stan_instantiate(sb)
+        problem = StanBlocks.stan_instantiate(sb)
         names = BridgeStan.param_unc_names(problem.model)
         block = only(adaptive_centering_blocks(sb, names))
         K, G = size(block.effects)
@@ -616,7 +616,7 @@ end
 
 @testset "a model without a correlated block gets the declared wrapper" begin
     sb = SBBRMI(LEARNED_SCALAR(LEARNED_DATA); total_groups=(), mod=@__MODULE__)
-    problem = stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     learned = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned,
                                          centeredness=0.4)
     declared = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=0.4)
@@ -631,7 +631,7 @@ end
 
 @testset "WarmupHMC runs, checkpoints and resumes the learned order" begin
     sb = SBBRMI(LEARNED_CORRELATED(LEARNED_DATA); total_groups=(), mod=@__MODULE__)
-    problem = stan_instantiate(sb)
+    problem = StanBlocks.stan_instantiate(sb)
     names = BridgeStan.param_unc_names(problem.model)
     dir = mktempdir()
     settings = (; n_evaluations=120, stepsize_adaptation_limit=20, max_tree_depth=7,

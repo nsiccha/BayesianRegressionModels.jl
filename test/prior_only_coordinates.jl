@@ -123,7 +123,7 @@ prior = fitted
     prior_sb  = SBBRMI(prior(df); mod=_MOD)
 
     # The prior program is genuinely the fixed_param / GQ regime.
-    prior_code = BayesianRegressionModels.stan_code(prior_sb)
+    prior_code = StanBlocks.stan_code(prior_sb)
     @test StanBlocks.stanc_check(prior_code; warn_pedantic=false).ok
     @test occursin(r"parameters\s*\{\s*\}", prior_code)
 

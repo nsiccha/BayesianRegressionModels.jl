@@ -35,7 +35,7 @@ drop_column(data, column) = NamedTuple(k => v for (k, v) in pairs(data) if k !==
     @test !haskey(omitted.preproc, :y)
     @test all(!occursin("_y_ragged", String(key)) for key in keys(omitted.data))
     @test omitted.model.observations == (:location_y,)
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(bound);
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(bound);
                                  warn_pedantic=false).ok
 
     bound_descriptor = brm_descriptor(bound)
@@ -51,7 +51,7 @@ drop_column(data, column) = NamedTuple(k => v for (k, v) in pairs(data) if k !==
 
     for (label, model) in (("omitted", omitted), ("replayed", replayed))
         @testset "$label compiler and public outputs" begin
-            code = BayesianRegressionModels.stan_code(model)
+            code = StanBlocks.stan_code(model)
             @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
             descriptor = brm_descriptor(model)
             output = brm_output(descriptor, :y; role=:posterior_predictive)

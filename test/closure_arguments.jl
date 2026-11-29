@@ -50,7 +50,7 @@ using .ClosureOps: lagged, lagged_weights
 const closure_df = (; time=collect(1.0:12), y=[3, 4, 6, 5, 8, 9, 12, 11, 15, 18, 17, 21],
                       w=[0.5, 0.3, 0.2])
 
-stan(brmi; kwargs...) = BayesianRegressionModels.stan_code(SBBRMI(brmi; mod=@__MODULE__, kwargs...))
+stan(brmi; kwargs...) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__, kwargs...))
 stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 function density(brmi, q)
     problem = StanBlocks.stan_instantiate(SBBRMI(brmi; mod=@__MODULE__).model)

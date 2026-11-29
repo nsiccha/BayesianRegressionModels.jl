@@ -19,7 +19,7 @@
 # Run: julia --startup-file=no --project=test test/rk_precompile_workload.jl
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
-using Test, BayesianRegressionModels, Pkg, TOML
+using Test, BayesianRegressionModels, StanBlocks, Pkg, TOML
 const BRM = BayesianRegressionModels
 
 const MODELS_SOURCE = """
@@ -237,7 +237,7 @@ dep(name) = name => string(Base.identify_package(name).uuid)
     @test BRM._rk_kernel_binding(scope, GlobalRef(Base, :sum)) === sum
     @test BRM._rk_kernel_binding(scope, :(Base.Math.sin)) === sin
     # An unbound SLIC family token is StanBlocks'.
-    @test BRM._rk_kernel_binding(scope, :normal) === BRM.StanBlocks.stan.normal
+    @test BRM._rk_kernel_binding(scope, :normal) === StanBlocks.stan.normal
     @test_throws "names nothing in module" BRM._rk_kernel_binding(scope, :no_such_name)
 end
 

@@ -4,6 +4,7 @@ using Statistics: mean
 # Generic public operation rows and a grouped consumer; no application model.
 module PublicMonotonicConsumer
 using BayesianRegressionModels, Distributions
+using StanBlocks
 function build(data)
     @brm data begin
         theta ~ 1 + (1 | p | subject)

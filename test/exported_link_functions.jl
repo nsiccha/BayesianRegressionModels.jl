@@ -99,12 +99,12 @@ end
 
 @testset "a link model needs only using BayesianRegressionModels" begin
     sb = SBBRMI(OnlyBRMLinks.builder(OnlyBRMLinks.data); mod=OnlyBRMLinks)
-    code = stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("inv_logit(logit_mu", code)
     @test StanBlocks.stan.compiles(sb.model)
 
     sb = SBBRMI(OnlyBRMLinks.others(OnlyBRMLinks.data); mod=OnlyBRMLinks)
-    code = stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("Phi(norminvcdf_q", code)
     @test occursin("log1p_exp(logexpm1_s", code)
     @test occursin("inv_logit(eta", code)
@@ -112,14 +112,14 @@ end
 
     # `brm(source; mod)` resolves its names in the same module.
     built = brm(OnlyBRMLinks.source; mod=OnlyBRMLinks)(OnlyBRMLinks.data)
-    @test occursin("inv_logit(logit_mu", stan_code(SBBRMI(built; mod=OnlyBRMLinks)))
+    @test occursin("inv_logit(logit_mu", StanBlocks.stan_code(SBBRMI(built; mod=OnlyBRMLinks)))
 end
 
 @testset "inverse softplus in a grouped likelihood and row-wise predictions" begin
     data = (; x=[-1.0, 0.5, 1.5], group=[1, 2, 1], labels=[1, 2], y=[1, 0],
               event=[0, 1, 1], measurements=[[0.1, 1.0], [0.5]])
     sb = SBBRMI(OnlyBRMLinks.inverse_softplus(data); mod=OnlyBRMLinks)
-    code = stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin(r"bernoulli_logit\(\s*log_diff_exp\(\s*sum\(\s*exp\(", code)
     @test occursin(r"normal\(\s*log_diff_exp\(\s*exp\(", code)
     @test occursin(r"q\s*=\s*log_diff_exp\(\s*exp\(eta\),\s*0\.0\)", code)

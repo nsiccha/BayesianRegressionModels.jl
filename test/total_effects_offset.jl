@@ -68,7 +68,7 @@ end
             block = only(total_effect_blocks(sb))
             @test block.predictor === :mu && block.group === :g
             @test block.population_columns == (:Intercept,)
-            code = BRM.stan_code(sb)
+            code = StanBlocks.stan_code(sb)
             @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
             @test occursin("rows_dot_product(total_mu", code)
             conventional = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
@@ -89,15 +89,15 @@ end
                 phi ~ Exponential(1)
                 y ~ NegativeBinomial2(mu, phi)
             end); mod=@__MODULE__, total_groups=:auto)
-            @test BRM.stan_code(no_offset) != code
+            @test StanBlocks.stan_code(no_offset) != code
             # Replay and the population program keep the offset.
             @test brm_descriptor(sb) isa BRMDescriptor
             shifted = (; OFFSET_DATA..., w=OFFSET_DATA.w .+ 0.5)
             replay = reprocess(sb, shifted)
-            @test BRM.stan_code(replay) == code
+            @test StanBlocks.stan_code(replay) == code
             @test replay.data[:w] == shifted.w
             pop = population_model(sb; groups=:g)
-            @test StanBlocks.stanc_check(BRM.stan_code(pop); warn_pedantic=false).ok
+            @test StanBlocks.stanc_check(StanBlocks.stan_code(pop); warn_pedantic=false).ok
             @test isempty(setdiff(Set(names), Set(BridgeStan.param_unc_names(
                 StanBlocks.stan_instantiate(pop.model; path=joinpath(mktempdir(), "pop.stan")).model))))
         end

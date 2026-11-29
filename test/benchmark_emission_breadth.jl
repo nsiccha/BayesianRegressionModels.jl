@@ -11,6 +11,7 @@ using Test
 
 loaded = @timed begin
     using BayesianRegressionModels
+    using StanBlocks
     using Distributions: Normal, Exponential
 end
 const BRM = BayesianRegressionModels
@@ -84,5 +85,5 @@ if mode in ("sb", "both")
         push!(emitted, measure(() -> emit_sb(model), "sb", index))
     end
     repeated = measure(() -> emit_sb(first(models)), "sb-repeat", 1)
-    @test BRM.stan_code(repeated) == BRM.stan_code(first(emitted))
+    @test StanBlocks.stan_code(repeated) == StanBlocks.stan_code(first(emitted))
 end

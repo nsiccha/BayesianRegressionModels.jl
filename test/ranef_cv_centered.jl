@@ -480,8 +480,8 @@ end
     for kwargs in ((; cv_groups=[:subject]), (; centered_groups=[:subject]))
         sb = SBBRMI(brmi; mod=@__MODULE__, kwargs...)
         plan = generative_plan(sb)
-        @test BayesianRegressionModels.stan_code(plan) ==
-              BayesianRegressionModels.stan_code(sb)
+        @test StanBlocks.stan_code(plan) ==
+              StanBlocks.stan_code(sb)
         @test any(d -> d.role === :observation && d.target === :y, plan.declarations)
     end
 end
@@ -514,7 +514,7 @@ end
     @test Vector{Int}(d[:g__by__b_idx]) == [1, 1, 2, 3, 3, 4]
     @test Vector{Int}(d[:g__by__b_stratum_idx]) == [1, 1, 2, 2]
 
-    model = BayesianRegressionModels.stan_instantiate(sb).model
+    model = StanBlocks.stan_instantiate(sb).model
     u = collect(range(-0.4, 0.4; length=8))
     @test BridgeStan.param_unc_names(model) ==
         ["pop_loc_beta_pop.1", "r_loc_g__by__b_tau_s_tau.1.1",

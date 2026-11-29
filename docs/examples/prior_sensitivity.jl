@@ -30,7 +30,7 @@ function sample_gq(builder, dat, tag, seed; draws=800)
     # BRM trace entries re-enter via invokelatest internally, so in-function
     # build + instantiate is call-site safe (snag two-sbbrmi-fits-f2beca06).
     sb = SBBRMI(builder(dat); mod=@__MODULE__)
-    problem = BRM.stan_instantiate(sb;
+    problem = StanBlocks.stan_instantiate(sb;
         path=joinpath(SCRATCH, ".out", "stan", "psens_$tag.stan"))
     rp = try
         BRM.adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=0.0)

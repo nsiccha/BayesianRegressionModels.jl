@@ -33,7 +33,7 @@ const RUN_BRIDGESTAN = get(ENV, "BRM_ROBUST_RUNTIME", "1") != "0"
 function robust_build(brmi; sb_kwargs...)
     sb = SBBRMI(brmi; mod=@__MODULE__, sb_kwargs...)
     @test BRM.transpiles(sb)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     checked = StanBlocks.stanc_check(code; warn_pedantic=false)
     checked.ok || @error "stanc rejected robust edge case" output=checked.output
     @test checked.ok
@@ -43,7 +43,7 @@ end
 function robust_value(sb, tag)
     isdir(ROBUST_CACHE) || mkpath(ROBUST_CACHE)
     path = joinpath(ROBUST_CACHE, replace(tag, "/" => "_") * ".stan")
-    problem = BRM.stan_instantiate(sb; path)
+    problem = StanBlocks.stan_instantiate(sb; path)
     d = LogDensityProblems.dimension(problem)
     q = zeros(d)
     g = zeros(d)

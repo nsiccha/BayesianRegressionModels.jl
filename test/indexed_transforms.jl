@@ -12,6 +12,7 @@ using Statistics
 
 module IndexedTransforms
 using BayesianRegressionModels, Distributions
+using StanBlocks
 standardized = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + standardize(age)[subject] + (1 | subject)
@@ -109,7 +110,7 @@ function same_data(indexed, twin, label)
     Set(twin_key.(keys(a))) == Set(keys(b)) || return false
     all(k -> same_value(a[k], b[twin_key(k)]), keys(a))
 end
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 record(sb, kind) = only(e for e in values(sb.preproc) if e.kind === kind)
 
 @stestset "standardize(x)[g] fits over one value per group" begin
@@ -119,8 +120,8 @@ record(sb, kind) = only(e for e in values(sb.preproc) if e.kind === kind)
     for total_groups in ((), :auto)
         sb = sbfit(IT.standardized, data; total_groups)
         twin = sbfit(IT.twin, twin_data(zage); total_groups)
-        @test renamed(BRM.stan_code(twin), "zage", "standardize_age_subject") ==
-            BRM.stan_code(sb)
+        @test renamed(StanBlocks.stan_code(twin), "zage", "standardize_age_subject") ==
+            StanBlocks.stan_code(sb)
         @test same_data(sb, twin, :standardize_age_subject)
         @test stanc_ok(sb)
     end
@@ -192,7 +193,7 @@ end
     @test collect(sb.preproc[:standardize_age_subject].const_) ≈ [mean(AGE), std(AGE)]
     # The slope design's intercept column takes the row axis from the index,
     # never from the per-group field.
-    @test occursin("rep_vector(1.0, num_elements(subject))", BRM.stan_code(sb))
+    @test occursin("rep_vector(1.0, num_elements(subject))", StanBlocks.stan_code(sb))
     @test stanc_ok(sb)
     names, densities = stan_density_points(IT.slope(data), "indexed-slope")
     twin_names, twin_densities = stan_density_points(

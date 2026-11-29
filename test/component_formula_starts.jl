@@ -8,6 +8,7 @@
 # default run builds RK models only; `--stan` adds compiled Stan readback of
 # the calls' predictor values and cross-backend physical-point parity.
 using Test, BayesianRegressionModels, Distributions, LinearAlgebra
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL
 const BRM = BayesianRegressionModels
 
@@ -173,7 +174,7 @@ if "--stan" in ARGS
         model = FORMULA_BUILDER(FORMULA_DATA)
         rk = RKBRMI(model)
         sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
-        stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "component-formula.stan")).model
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "component-formula.stan")).model
         names = String.(BridgeStan.param_names(stan; include_tp=true))
         d = brm_descriptor(sb)
         function predictor(u, path, name)
@@ -225,7 +226,7 @@ if "--stan" in ARGS
         model = SHIFTED_BUILDER(SHIFTED_DATA)
         rk = RKBRMI(model)
         sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
-        stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "component-shifted.stan")).model
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "component-shifted.stan")).model
         names = String.(BridgeStan.param_names(stan; include_tp=true))
         d = brm_descriptor(sb)
         s = brm_start(sb, stan, (;); component_inits=SHIFTED_COMPONENTS, base=:prior_median)

@@ -25,14 +25,14 @@ const DF = (; probe=PROBES, site=repeat(1:3; inner=16),
             c1=round.(cos.(2pi .* T); digits=4), s1=round.(sin.(2pi .* T); digits=4),
             y=round.(randn(48); digits=3))
 
-code(sb) = BRM.stan_code(sb)
+code(sb) = StanBlocks.stan_code(sb)
 build(b; kwargs...) = SBBRMI(b; mod=@__MODULE__, total_groups=(), kwargs...)
 stanc_ok(sb) = StanBlocks.stanc_check(code(sb); warn_pedantic=false).ok
 lines_with(c, needle) = [strip(l) for l in split(c, '\n') if occursin(needle, l)]
 
 function instantiate(sb)
     mkpath(GROUPING_CACHE)
-    BRM.stan_instantiate(sb; path=joinpath(GROUPING_CACHE, string(hash(code(sb))) * ".stan"))
+    StanBlocks.stan_instantiate(sb; path=joinpath(GROUPING_CACHE, string(hash(code(sb))) * ".stan"))
 end
 
 # The reporter's shape: `||` for exact total coefficients, and a distributional

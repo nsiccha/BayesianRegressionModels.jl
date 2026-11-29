@@ -199,7 +199,7 @@ rk_density(backend, u) = LogDensityProblems.logdensity(
         @test any(d -> occursin("brm_ar1_normal_steps(mu, sigma, phi) = begin",
             sprint(Base.show_unquoted, d)), stepped.defs)
         # SB: the cell calls BRM's `@slic` submodel on the observed series.
-        code = BRM.stan_code(SBBRMI(shared_ar(PANEL); mod=@__MODULE__))
+        code = StanBlocks.stan_code(SBBRMI(shared_ar(PANEL); mod=@__MODULE__))
         @test occursin("y_ar1", code)
 
         # On RK, each statement and the `@scan` it states are one density.
@@ -381,7 +381,7 @@ rk_density(backend, u) = LogDensityProblems.logdensity(
             @test coordinate_names(backend.model.layout) ==
                 coordinate_names(reference.model.layout)
             @test rk_density(backend, u) ≈ rk_density(reference, u) atol=1e-12
-            @test StanBlocks.stanc_check(BRM.stan_code(SBBRMI(model(PANEL);
+            @test StanBlocks.stanc_check(StanBlocks.stan_code(SBBRMI(model(PANEL);
                 mod=@__MODULE__)); warn_pedantic=false).ok
         end
         # refused: a collected per-group value could only be matched to its
@@ -408,11 +408,11 @@ rk_density(backend, u) = LogDensityProblems.logdensity(
 
     @testset "SBBRMI: the same density as RK, descriptor and prior program" begin
         stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
-        @test stanc_ok(BRM.stan_code(SBBRMI(shared_ar(PANEL); mod=@__MODULE__)))
+        @test stanc_ok(StanBlocks.stan_code(SBBRMI(shared_ar(PANEL); mod=@__MODULE__)))
         # With `y` omitted the same block draws whole trajectories.
         omitted = (; probe=PANEL.probe, day=PANEL.day, x=PANEL.x)
         for model in (shared_ar, stepped_ar)
-            prior_code = BRM.stan_code(SBBRMI(model(omitted); mod=@__MODULE__))
+            prior_code = StanBlocks.stan_code(SBBRMI(model(omitted); mod=@__MODULE__))
             @test occursin("normal_rng", prior_code)
             @test stanc_ok(prior_code)
         end
@@ -444,7 +444,7 @@ rk_density(backend, u) = LogDensityProblems.logdensity(
             (name, statement, scan) in (("shared", shared_ar, written),
                 ("varying", varying_ar, written_varying), ("local", local_ar, written_local),
                 ("stepped", stepped_ar, written_steps))
-        code = BRM.stan_code(SBBRMI(statement(PANEL); mod=@__MODULE__))
+        code = StanBlocks.stan_code(SBBRMI(statement(PANEL); mod=@__MODULE__))
         @test occursin("y_ar1", code)
         @test !occursin(r"rep_vector\(\s*(sigma|phi|exp\(log_s\))", code)
         a = consumer_stan(statement(PANEL), "ar1-statement-$name").model

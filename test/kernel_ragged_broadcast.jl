@@ -41,7 +41,7 @@ end
 @testset "kernel modeled ragged arguments in dotted calls" begin
     original_data = deepcopy(BROADCAST_DATA)
     ordinary = broadcast_backend("exp(local_log)")
-    ordinary_code = BRM.stan_code(ordinary)
+    ordinary_code = StanBlocks.stan_code(ordinary)
     @test StanBlocks.stanc_check(ordinary_code; warn_pedantic = false).ok
 
     # Plain, nested and arithmetic-containing dotted calls all consume the
@@ -51,7 +51,7 @@ end
                        "exp.(log.(exp.(local_log)))")
         @testset "$expression" begin
             sb = broadcast_backend(expression)
-            code = BRM.stan_code(sb)
+            code = StanBlocks.stan_code(sb)
             display = sprint(show, sb; context = :limit => false)
             @test !occursin(r"\blocal_log\b", display)
             @test occursin("item_log[kernel_rows_local_log]", display)
@@ -67,7 +67,7 @@ end
         sb = broadcast_backend("exp.(local_log)"; data_only = true)
         @test sb.data[:kernel_pred_raw_log_ragged] ==
               [[0.1, 0.3], Float64[], [-0.2, -0.2, 0.4]]
-        @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic = false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic = false).ok
     end
     @test isequal(BROADCAST_DATA, original_data)
 end

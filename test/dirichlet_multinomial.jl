@@ -148,7 +148,7 @@ end
 function check_dm_stan(model, data, label, points)
     backend, problem = consumer_problem(model)
     sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
-    stan = BRM.stan_instantiate(sb;
+    stan = StanBlocks.stan_instantiate(sb;
         path=joinpath(tempdir(), "brm-rk-consumer", label * ".stan"))
     @test Symbol.(BridgeStan.param_unc_names(stan.model)) ==
         coordinate_names(backend.model.layout)

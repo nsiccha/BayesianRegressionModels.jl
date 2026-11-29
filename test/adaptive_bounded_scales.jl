@@ -313,7 +313,7 @@ end
 
 @testset "floor-keeping and data-valued truncated scale bounds adapt" begin
     sb = SBBRMI(BOUNDED_FLOOR_BUILDER(bounded_floor_df()); mod=@__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     # The shape under test: every bound here is an intersection, not a symbol.
     @test count("<lower=fmax(0.0, ", code) == 3
     problem = bounded_instantiate(sb, "bounded_floor")
@@ -422,7 +422,7 @@ end
 @testset "anisotropic floor intersections are read per axis" begin
     sb = SBBRMI(BOUNDED_ANISO_FLOOR_BUILDER(bounded_aniso_df()); mod=@__MODULE__)
     # Stan's `fmax(real, vector)` is elementwise: one floor per axis.
-    @test occursin("vector<lower=fmax(0.0, ", BRM.stan_code(sb))
+    @test occursin("vector<lower=fmax(0.0, ", StanBlocks.stan_code(sb))
     problem = bounded_instantiate(sb, "bounded_aniso_floor")
     unc_names = BridgeStan.param_unc_names(problem.model)
     block = only(BRM._adaptive_hsgp_centering_blocks(sb, unc_names))
@@ -452,7 +452,7 @@ end
 
 @testset "a truncated scale bound written as arithmetic over data adapts" begin
     sb = SBBRMI(BOUNDED_ARITHMETIC_BUILDER(bounded_floor_df()); mod=@__MODULE__)
-    @test occursin("<lower=fmax(0.0, (2 * ", BRM.stan_code(sb))
+    @test occursin("<lower=fmax(0.0, (2 * ", StanBlocks.stan_code(sb))
     problem = bounded_instantiate(sb, "bounded_arithmetic")
     unc_names = BridgeStan.param_unc_names(problem.model)
     block = only(BRM._adaptive_hsgp_centering_blocks(sb, unc_names))

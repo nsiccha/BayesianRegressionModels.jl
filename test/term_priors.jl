@@ -45,11 +45,11 @@ term_df() = (;
     subject = repeat(1:8; inner=5),
 )
 
-code_of(brmi) = BayesianRegressionModels.stan_code(SBBRMI(brmi; mod=@__MODULE__))
+code_of(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
 transpiles_and_stanc(brmi) = begin
     sb = SBBRMI(brmi; mod=@__MODULE__)
     StanBlocks.stan.transpiles(sb.model) &&
-        StanBlocks.stanc_check(BayesianRegressionModels.stan_code(sb); warn_pedantic=false).ok
+        StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 end
 
 # --------------------------------------------------------------------- default

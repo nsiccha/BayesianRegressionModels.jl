@@ -33,7 +33,7 @@ const PANEL = (; y=[-1.1, 0.3, 0.8, 1.9, 0.2, -0.4],
                  x=[-1.0, -0.4, 0.1, 0.6, 1.2, -0.7])
 
 sb(brmi) = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-code(brmi) = BRM.stan_code(sb(brmi))
+code(brmi) = StanBlocks.stan_code(sb(brmi))
 compiles(brmi) = StanBlocks.stanc_check(code(brmi); warn_pedantic=false).ok
 
 # The compiled program's full log density at fixed unconstrained points, with
@@ -43,7 +43,7 @@ density_points(brmi, name) = density_points(sb(brmi), name)
 function density_points(model::SBBRMI, name)
     folder = joinpath(tempdir(), "brm-effect-prior-data-fields")
     mkpath(folder)
-    stan = BRM.stan_instantiate(model; path=joinpath(folder, name * ".stan"))
+    stan = StanBlocks.stan_instantiate(model; path=joinpath(folder, name * ".stan"))
     n = BridgeStan.param_unc_num(stan.model)
     points = (zeros(n), fill(0.3, n), collect(range(-0.7, 0.9; length=n)))
     BridgeStan.param_unc_names(stan.model),
@@ -194,7 +194,7 @@ const GROUPED = (; x=[0.0, 1.0, 0.0, 1.0, 2.0, 3.0], g=[1, 1, 2, 2, 3, 3],
         build(brmi) = SBBRMI(brmi; mod=@__MODULE__, form.kwargs...)
         fielded = build(model(merge(GROUPED, (; rate=0.5))))
         @test !isempty(form.blocks(fielded))
-        @test StanBlocks.stanc_check(BRM.stan_code(fielded); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(fielded); warn_pedantic=false).ok
         @test BRM.stan_data(fielded)[:rate] == 0.5
         RUNTIME || continue
         @test density_points(fielded, "sd_" * form.name) ==

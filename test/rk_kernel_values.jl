@@ -39,7 +39,7 @@ end
         end
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     @test any(d -> d.role === :observation && d.data_source === nothing &&
         !isempty(d.context), generative_plan(sb).declarations)
     backend = check_rk_source_roundtrip(RKBRMI(brmi))
@@ -180,7 +180,7 @@ end
         @test BRM._rk_observed_names(backend.plan) == (active,)
         problem = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out=selection)
-        stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-consumer",
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-consumer",
             "kernel-held-out-$selection.stan"))
         oracle(u) = logpdf(Normal(), u[1]) +
             sum(logpdf.(Normal.(

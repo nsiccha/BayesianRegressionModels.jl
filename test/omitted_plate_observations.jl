@@ -37,7 +37,7 @@ end
     @test :sigma_add ∉ omitted.model.observations
     @test :sigma_prop ∉ omitted.model.observations
 
-    code = BayesianRegressionModels.stan_code(omitted)
+    code = StanBlocks.stan_code(omitted)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     descriptor = brm_descriptor(omitted)
     output = brm_output(descriptor, :pk_conc; role=:posterior_predictive)
@@ -61,7 +61,7 @@ end
     bound = SBBRMI(plate_builder(merge(plate_data,
         (; pk_conc=[[0.4, 1.2], [0.6]]))); mod=@__MODULE__)
     @test :pk_conc in bound.model.observations
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(bound);
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(bound);
         warn_pedantic=false).ok
     bound_output = brm_output(brm_descriptor(bound), :pk_conc;
         role=:posterior_predictive)

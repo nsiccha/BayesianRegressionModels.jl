@@ -56,7 +56,7 @@ function check_gaussian_emission(n)
     cache = joinpath(tempdir(), "brm-rk-gaussian")
     mkpath(cache)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    stan = BayesianRegressionModels.stan_instantiate(sb;
+    stan = StanBlocks.stan_instantiate(sb;
         path=joinpath(cache, "gaussian.stan"))
     permutation = BayesianRegressionModels.resolve_sb_map([
         population[1] => "pop_mu_beta_pop.1",

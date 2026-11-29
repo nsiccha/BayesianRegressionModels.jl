@@ -216,7 +216,7 @@ end
 @stestset "shared grid: fitted spatial prior agrees with Stan" begin
     fit = check_rk_source_roundtrip(RKBRMI(own_scale(TRAIN)))
     sb = SBBRMI(own_scale(TRAIN); mod=@__MODULE__)
-    stan = BRM.stan_instantiate(sb;
+    stan = StanBlocks.stan_instantiate(sb;
         path=joinpath(tempdir(), "brm-rk-shared-grid-prior.stan"))
     transport = brm_coordinate_transport(fit,sb,BridgeStan.param_unc_names(stan.model))
     problem = rk_logdensity_problem(fit;ad_backend=AutoEnzyme(;mode=Enzyme.Reverse))

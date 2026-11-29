@@ -83,7 +83,7 @@ end
 
 @testset "SBBRMI: the subset plate is the weight-0 plate" begin
     sb = SBBRMI(partial_builder(partial_data); mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     partial = consumer_stan(partial_builder(partial_data), "plate_partial_cells")
     weighted = consumer_stan(weighted_builder(weighted_data), "plate_partial_cells_weighted")
     @test BridgeStan.param_unc_names(partial.model) ==
@@ -115,14 +115,14 @@ end
     sb = SBBRMI(partial_builder(partial_data); mod=@__MODULE__, total_groups=())
     forecast = reprocess(sb, merge(PARTIAL.frame, (; cell=PARTIAL.all_cells)))
     @test forecast.held_out == Set([:total_a, :total_b])
-    @test StanBlocks.stanc_check(BRM.stan_code(forecast); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(forecast); warn_pedantic=false).ok
     d = brm_descriptor(forecast)
     for response in (:total_a, :total_b)
         @test brm_output(d, response; role=:posterior_predictive).dims ==
               (length(PARTIAL.all_cells),)
     end
     # Replayed onto the fitted cells it is the fit's own program.
-    @test BRM.stan_code(reprocess(sb, partial_data)) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(reprocess(sb, partial_data)) == StanBlocks.stan_code(sb)
 end
 
 response_builder = @brm begin
@@ -140,7 +140,7 @@ end
     some_cells = merge(PARTIAL.frame, (; cell=PARTIAL.all_cells[OBSERVED],
         shift=zeros(PARTIAL.n_observed)))
     sb = SBBRMI(response_builder(all_cells); mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     _, problem = consumer_problem(response_builder(all_cells))
     @test isfinite(LogDensityProblems.logdensity(problem,
         zeros(LogDensityProblems.dimension(problem))))

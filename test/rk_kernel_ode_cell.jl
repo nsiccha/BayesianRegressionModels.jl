@@ -75,9 +75,9 @@ end
         brmi = getfield(@__MODULE__, Symbol(:ode_pk_, name))(ODE_DATA)
         backend, problem = consumer_problem(brmi)
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         @test occursin(string("ode_", replace(string(name), "_tol" => ""), "_tol("), code)
-        stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "ode_$name.stan"))
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "ode_$name.stan"))
         transport = brm_coordinate_transport(backend, sb,
             BridgeStan.param_unc_names(stan.model))
         for point in ODE_POINTS
@@ -159,7 +159,7 @@ end
         rk, problem = consumer_problem(brmi)
         @test coordinate_names(rk.model.layout) == names
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-        stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "transfer_$name.stan"))
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "transfer_$name.stan"))
         transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
         for point in ODE_POINTS
             u = point(names)

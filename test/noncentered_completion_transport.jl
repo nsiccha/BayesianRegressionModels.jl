@@ -76,8 +76,8 @@ const FOLDER = joinpath(tempdir(), "brm-noncentered-completion-transport")
 function compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     mkpath(FOLDER)
-    code = BRM.stan_code(sb)
-    stan = BRM.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
+    code = StanBlocks.stan_code(sb)
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
     (; sb, stan, names=String.(BridgeStan.param_unc_names(stan.model)))
 end
 constrained(c, u) = Dict(zip(BridgeStan.param_names(c.stan.model),

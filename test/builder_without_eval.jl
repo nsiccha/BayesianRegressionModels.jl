@@ -38,7 +38,7 @@ const PLATE_DATA = (;
     y=[0.81, 0.76, 0.52, 0.49, 0.21, 0.33])
 
 sb(brmi) = SBBRMI(brmi; mod=@__MODULE__)
-code_and_data(brmi) = (s = sb(brmi); (BRM.stan_code(s), BRM.stan_data(s)))
+code_and_data(brmi) = (s = sb(brmi); (StanBlocks.stan_code(s), BRM.stan_data(s)))
 compiled(source) = Core.eval(@__MODULE__, BRM._brm(source))
 
 # Two models are the same model when every field agrees. Anonymous functions
@@ -233,7 +233,7 @@ end
         (; declarations=[(d.role, d.target) for d in plan.declarations],
            formula=descriptor.formula,
            outputs=[(o.name, o.role, o.size) for o in brm_outputs(descriptor)],
-           replay=(BRM.stan_code(replay), BRM.stan_data(replay)))
+           replay=(StanBlocks.stan_code(replay), BRM.stan_data(replay)))
     end
     @test results[1] == results[2]
 end
@@ -384,7 +384,7 @@ dep(name) = name => string(Base.identify_package(name).uuid)
             using FamilyComposed
             @test FamilyComposed.WAS_PRECOMPILED
             data = FamilyComposed.FamilyFragments.DATA
-            code(m) = BayesianRegressionModels.stan_code(SBBRMI(m; mod=Main))
+            code(m) = StanBlocks.stan_code(SBBRMI(m; mod=Main))
             @test code(FamilyComposed.MERGED) == code(@brm data begin
                 mu ~ 1 + x
                 sigma ~ Exponential(1)

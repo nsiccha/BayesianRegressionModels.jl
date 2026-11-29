@@ -71,7 +71,7 @@ function compiled(brmi, label)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     folder = joinpath(tempdir(), "brm-total-shares")
     mkpath(folder)
-    stan = BRM.stan_instantiate(sb; path=joinpath(folder, label * ".stan"))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(folder, label * ".stan"))
     (; sb, stan, names=BridgeStan.param_unc_names(stan.model))
 end
 
@@ -106,7 +106,7 @@ function check_against_stan(brmi, name; points=3, scale=0.3)
     problem = rk_logdensity_problem(check_rk_source_roundtrip(rk);
         ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(), "brm-total-shares", name * ".stan"))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-total-shares", name * ".stan"))
     t = brm_coordinate_transport(rk, sb, String.(BridgeStan.param_unc_names(stan.model)))
     rng = Xoshiro(17)
     n = LogDensityProblems.dimension(problem)

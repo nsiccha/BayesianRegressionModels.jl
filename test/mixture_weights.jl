@@ -23,7 +23,7 @@ include("mixture_stan_values.jl")
         y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    code = BRM.stan_code(descriptor.plan)
+    code = StanBlocks.stan_code(descriptor.plan)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("brm_joint_mean_rows((1 - w), num_elements(y))", code)
     @test occursin("must be nonnegative and sum to 1", code)
@@ -63,7 +63,7 @@ end
         y ~ MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w])
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
-    @test StanBlocks.stanc_check(BRM.stan_code(descriptor.plan); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
     problem = mixture_problem(descriptor)
     D = LogDensityProblems.dimension(problem)
     values = mixture_values(problem, collect(range(-0.1, 0.4; length=D)))
@@ -102,7 +102,7 @@ end
                 w ~ Dirichlet(2, 1.0)
                 y ~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], w)
             end))
-        code = BRM.stan_code(SBBRMI(builder(data); mod=@__MODULE__))
+        code = StanBlocks.stan_code(SBBRMI(builder(data); mod=@__MODULE__))
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test !occursin("must be nonnegative and sum to 1", code)
     end

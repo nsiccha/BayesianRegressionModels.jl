@@ -115,7 +115,7 @@ end
 
 @stestset "bounded cell construction" begin
     m = lower_cells(LOWER_CELLS)
-    @test occursin("brm_lower_cell", BRM.stan_code(SBBRMI(m; mod=@__MODULE__, total_groups=())))
+    @test occursin("brm_lower_cell", StanBlocks.stan_code(SBBRMI(m; mod=@__MODULE__, total_groups=())))
     @test RKBRMI(m) isa RKBRMI
 end
 
@@ -265,7 +265,7 @@ end
     @test any(o -> o.name === :x_y_free && o.kind === :parameter, d.outputs)
     fresh = merge(data, (; lo=data.lo .+ [.2,.1,0,0,.3,0], total=[10.,2.]))
     moved = reprocess(sb, fresh)
-    stan = BRM.stan_instantiate(moved; path=joinpath(tempdir(), "brm-rk-consumer", "lower_completion_true.stan"))
+    stan = StanBlocks.stan_instantiate(moved; path=joinpath(tempdir(), "brm-rk-consumer", "lower_completion_true.stan"))
     for mode in (:centered, :noncentered)
         rk = RKBRMI(m; completions=mode)
         replay = reprocess(rk, fresh)
@@ -373,7 +373,7 @@ end
 @stestset "bounded completion construction" begin
     m = lower_model(lower_data())
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
-    @test occursin("brm_lower", BRM.stan_code(sb))
+    @test occursin("brm_lower", StanBlocks.stan_code(sb))
     for mode in (:centered, :noncentered)
         rk = RKBRMI(m; completions=mode)
         @test rk isa RKBRMI

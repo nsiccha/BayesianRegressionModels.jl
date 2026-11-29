@@ -26,7 +26,7 @@ function gmrf_stan_plate_correlations(; shadow=false)
             (; (k => v for (k, v) in pairs(input) if k !== :Omega)...)
         sb = SBBRMI(BRM.brm(source; mod=@__MODULE__)(rows); mod=@__MODULE__)
         descriptor = brm_descriptor(sb; highlights=())
-        problem = BRM.stan_instantiate(sb)
+        problem = StanBlocks.stan_instantiate(sb)
         names = BS.param_unc_names(problem.model)
         field = brm_output_coordinates(only(brm_outputs(descriptor;
             predictor=:field, component=:field, kind=:parameter)), names)

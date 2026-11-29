@@ -90,8 +90,8 @@ function check_same(a, b, label; points=3)
     pa = rk_logdensity_problem(check_rk_source_roundtrip(ra); ad_backend=AD)
     pb = rk_logdensity_problem(rb; ad_backend=AD)
     sa = SBBRMI(a; mod=@__MODULE__, total_groups=())
-    sta = BRM.stan_instantiate(sa; path=joinpath(FOLDER, label * "_a.stan"))
-    stb = BRM.stan_instantiate(SBBRMI(b; mod=@__MODULE__, total_groups=());
+    sta = StanBlocks.stan_instantiate(sa; path=joinpath(FOLDER, label * "_a.stan"))
+    stb = StanBlocks.stan_instantiate(SBBRMI(b; mod=@__MODULE__, total_groups=());
         path=joinpath(FOLDER, label * "_b.stan"))
     stan_names = BridgeStan.param_unc_names(sta.model)
     @test stan_names == BridgeStan.param_unc_names(stb.model)

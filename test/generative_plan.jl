@@ -19,15 +19,15 @@ stanc_ok(model) = StanBlocks.stanc_check(
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     plan = generative_plan(sb)
 
-    @test BayesianRegressionModels.stan_code(plan) ==
-          BayesianRegressionModels.stan_code(sb)
+    @test StanBlocks.stan_code(plan) ==
+          StanBlocks.stan_code(sb)
     @test stanc_ok(plan.model)
     @test count(d -> d.role === :observation, plan.declarations) == 2
     @test [(d.target, d.data_source, d.draw) for d in plan.declarations
            if d.role === :observation] ==
           [(:y, :y, :y_gen), (:z, :z, :z_gen)]
-    @test occursin("y_gen", BayesianRegressionModels.stan_code(plan))
-    @test occursin("z_gen", BayesianRegressionModels.stan_code(plan))
+    @test occursin("y_gen", StanBlocks.stan_code(plan))
+    @test occursin("z_gen", StanBlocks.stan_code(plan))
     @test any(d -> d.target === :sigma && d.family === :exponential,
               plan.declarations)
 
@@ -73,7 +73,7 @@ kernel_schedule(n; subject=collect(1:n)) = (;
     # StanBlocks currently emits no generated quantity for an observation
     # nested inside a plate. The plan still assigns it a stable executor-facing
     # draw name instead of pretending the posterior model already produces it.
-    @test !occursin(string(obs.draw), BayesianRegressionModels.stan_code(plan))
+    @test !occursin(string(obs.draw), StanBlocks.stan_code(plan))
     @test count(d -> d.family === :popefs, plan.declarations) == 2
     @test any(d -> d.family === :ranef_correlated_draws, plan.declarations)
     @test !any(d -> startswith(string(d.target), "kernel_L_") ||

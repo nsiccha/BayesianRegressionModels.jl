@@ -250,7 +250,7 @@ end
     @test length(s2z_effect_blocks(sb)) == 2
     @test s2z_stanc_ok(sb)
     # The claimed buckets' SD priors scale the S2Z blocks.
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("exponential", code)
     @test !any(r -> r.id in (:region_r, :region_i), ranef_blocks(sb))
     @test any(r -> r.id === :kreis, ranef_blocks(sb))

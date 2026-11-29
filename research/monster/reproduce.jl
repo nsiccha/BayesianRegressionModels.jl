@@ -337,7 +337,7 @@ function write_monster_stan_files(dir; data=monster_data())
     mkpath(dir)
     stan = joinpath(dir, "monster.stan")
     json = joinpath(dir, "monster.data.json")
-    write(stan, BayesianRegressionModels.stan_code(sb))
+    write(stan, StanBlocks.stan_code(sb))
     write(json, StanBlocks.bridgestan_data(BayesianRegressionModels.stan_data(sb)))
     (; stan, json)
 end

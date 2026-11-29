@@ -84,7 +84,7 @@ end
     @test sb.data[entry.const_.n_obs_key] == 3
     @test sb.data[entry.const_.n_memberships_key] == 2
     @test all(!haskey(sb.data, k) for k in (:g1, :g2, :w1, :w2))
-    intercept_code = BayesianRegressionModels.stan_code(sb)
+    intercept_code = StanBlocks.stan_code(sb)
     @test occursin("multi_membership_intercept", intercept_code)
     @test StanBlocks.stanc_check(intercept_code; warn_pedantic=false).ok
 
@@ -112,7 +112,7 @@ end
     slope_block = only(ranef_blocks(slope_sb))
     @test slope_block.family === :ranef_correlated_draws
     @test slope_block.n_terms == 2
-    code = BayesianRegressionModels.stan_code(slope_sb)
+    code = StanBlocks.stan_code(slope_sb)
     @test occursin("multi_membership_correlated", code)
     @test occursin(string(slope_block.z), code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -120,7 +120,7 @@ end
     shared_sb = SBBRMI(shared_source_builder(df); mod=@__MODULE__)
     @test haskey(shared_sb.data, :w1) # still needed by the population design
     @test !haskey(shared_sb.data, :w2)
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(shared_sb);
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(shared_sb);
                                  warn_pedantic=false).ok
 end
 
@@ -172,6 +172,6 @@ end
     @test mm.group == (:g1, :g2)
     @test mm.levels == ["a", "b", "c"]
     @test (mm.n_terms, mm.n_groups) == (1, 3)
-    @test StanBlocks.stanc_check(BayesianRegressionModels.stan_code(sb);
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb);
                                  warn_pedantic=false).ok
 end

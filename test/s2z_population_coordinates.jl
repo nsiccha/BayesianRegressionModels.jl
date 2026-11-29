@@ -51,7 +51,7 @@ build(builder; kw...) = SBBRMI(builder(data); mod = @__MODULE__, kw...)
 const S2Z = (; s2z_groups = [:g], s2z_rho = 1.0)
 
 function constrained_draws(sb; n_draws = 4, seed = 1)
-    sm = BRM.stan_instantiate(sb).model
+    sm = StanBlocks.stan_instantiate(sb).model
     names = BS.param_names(sm; include_tp = true, include_gq = true)
     r = MersenneTwister(seed)
     rows = map(1:n_draws) do i

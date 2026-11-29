@@ -29,8 +29,8 @@ end
     brmi = CENSORED_CELL(CENSORED_CELL_DATA)
     backend, problem = consumer_problem(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    stan = BRM.stan_instantiate(sb; path=joinpath(mktempdir(), "incell_censored.stan"))
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "incell_censored.stan"))
     transport = brm_coordinate_transport(backend, sb,
         BridgeStan.param_unc_names(stan.model))
     translated = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt).
@@ -121,8 +121,8 @@ end
         expected_by_level atol=2e-11 rtol=2e-11
 
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    stan = BRM.stan_instantiate(sb;
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    stan = StanBlocks.stan_instantiate(sb;
         path=joinpath(mktempdir(), "incell_weighted_censored.stan"))
     transport = brm_coordinate_transport(backend, sb,
         BridgeStan.param_unc_names(stan.model))

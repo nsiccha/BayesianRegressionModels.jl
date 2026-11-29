@@ -19,7 +19,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Statistics: mean
 
 const R2D2C_RUNTIME = get(ENV, "BRM_R2D2_RUNTIME", "1") != "0"
-const stan_code = BRM.stan_code
+const stan_code = StanBlocks.stan_code
 const stan_data = BRM.stan_data
 
 const PANEL = (;
@@ -119,7 +119,7 @@ sb(brmi) = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
 function sb_density_points(model, name)
     folder = joinpath(tempdir(), "brm-r2d2-constant-priors")
     mkpath(folder)
-    stan = BRM.stan_instantiate(model; path=joinpath(folder, name * ".stan"))
+    stan = StanBlocks.stan_instantiate(model; path=joinpath(folder, name * ".stan"))
     n = BridgeStan.param_unc_num(stan.model)
     points = (zeros(n), fill(0.1, n), collect(range(-0.4, 0.4; length=n)))
     BridgeStan.param_unc_names(stan.model),

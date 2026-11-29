@@ -147,7 +147,7 @@ end
                 # after matching named coordinates rather than their order.
                 sb = SBBRMI(brmi; mod=@__MODULE__)
                 cache = mktempdir(; prefix="brm-scalar-student-t-")
-                stan_problem = BRM.stan_instantiate(sb; path=joinpath(cache, "model.stan"))
+                stan_problem = StanBlocks.stan_instantiate(sb; path=joinpath(cache, "model.stan"))
                 names = BridgeStan.param_unc_names(stan_problem.model)
                 mapping = Dict(Symbol("pop_mu.beta_pop.1") => "pop_mu_beta_pop.1",
                     Symbol("pop_mu.beta_pop.2") => "pop_mu_beta_pop.2")

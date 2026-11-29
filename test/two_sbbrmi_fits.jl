@@ -58,10 +58,10 @@ end
 function build_and_trace_two_fits(builderB, builderA, data)
     sbB = SBBRMI(builderB(data); mod=@__MODULE__)
     @test BRM.transpiles(sbB)
-    srcB = BRM.stan_code(sbB)
+    srcB = StanBlocks.stan_code(sbB)
     sbA = SBBRMI(builderA(data); mod=@__MODULE__)
     @test BRM.transpiles(sbA)
-    srcA = BRM.stan_code(sbA)
+    srcA = StanBlocks.stan_code(sbA)
     # The reporter's failing call: a direct trace in the constructing frame.
     @test StanBlocks.stan_code(sbA.model) == srcA
     (; sbB, srcB, sbA, srcA)
@@ -82,9 +82,9 @@ end
 
     # Same builders + same data at top level: identical Stan source.
     sbB_top = SBBRMI(builderB(df); mod=@__MODULE__)
-    @test BRM.stan_code(sbB_top) == infunc.srcB
+    @test StanBlocks.stan_code(sbB_top) == infunc.srcB
     sbA_top = SBBRMI(builderA(df); mod=@__MODULE__)
-    @test BRM.stan_code(sbA_top) == infunc.srcA
+    @test StanBlocks.stan_code(sbA_top) == infunc.srcA
 end
 
 # The reporter's custom-family shape: one nine-margin correlated random-
@@ -136,7 +136,7 @@ end
 
 function build_and_materialize_data(builder, data)
     sb = SBBRMI(builder(data); mod=@__MODULE__)
-    src = BRM.stan_code(sb)
+    src = StanBlocks.stan_code(sb)
     direct_data = StanBlocks.stan_data(sb.model)
     prepared = BRM.stan_data(sb)
     (; sb, src, direct_data, prepared)

@@ -161,7 +161,7 @@ end
         rk = RKBRMI(model)
         problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         sb = SBBRMI(model; mod=@__MODULE__)
-        stan = BRM.stan_instantiate(sb;
+        stan = StanBlocks.stan_instantiate(sb;
             path=joinpath(mktempdir(), "offset-only-$component-$form.stan"))
         transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
         for (theta, level) in ((0.3, 0.2), (-0.2, 0.1))
@@ -204,7 +204,7 @@ end
         rk = RKBRMI(model)
         problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
-        stan = BRM.stan_instantiate(sb;
+        stan = StanBlocks.stan_instantiate(sb;
             path=joinpath(mktempdir(), "gathered-offset-$observed.stan"))
         names = BridgeStan.param_unc_names(stan.model)
         n = length(names)

@@ -2,6 +2,8 @@
 module OnlineCenteringFixture
 
 using BayesianRegressionModels, BridgeStan, CategoricalArrays, Distributions
+
+using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL, Enzyme, WarmupHMC
 using DifferentiationInterface: AutoEnzyme
 

@@ -130,7 +130,7 @@ end
         daysabs ~ NegativeBinomial2(mu, phi)
     end)(INT_COUNT_DF)
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("[2.5, 2.5, 2.5, 2.5, 2.5, 2.5]'", code)
@@ -149,7 +149,7 @@ end
     @test [isnothing(p) for p in overrides[:mu].pop] ==
           [true, true, true, true, false, true]
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("[1.0, 1.0, 1.0, 1.0, 2.5, 1.0]'", code)
@@ -170,7 +170,7 @@ end
     @test [isnothing(p) for p in overrides[:mu].pop] ==
           [true, true, false, false]
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     # lvl_2 carries the fanned-out (0, 2.5); lvl_3 the refining (1, 0.5).
@@ -189,7 +189,7 @@ end
     @test Set(keys(overrides)) == Set([:mu])
     @test [isnothing(p) for p in overrides[:mu].pop] == [true, false]
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("[1.0, 2.5]'", code)

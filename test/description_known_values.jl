@@ -13,6 +13,7 @@
 # - `NegativeBinomial2(mu, phi)` is described by its mean and dispersion, at
 #   top level and inside a `@plate` cell.
 using Test, BayesianRegressionModels, Distributions
+using StanBlocks
 
 const DATA = let n = 24
     (; g=repeat(["a", "b", "c"], 8), x=collect(range(-1, 1; length=n)),

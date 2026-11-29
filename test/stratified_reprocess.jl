@@ -22,7 +22,7 @@ const ROWS = (; g=[3, 3, 6, 8], b=[1, 1, 2, 2], h=[1, 2, 3, 4],
               x=[0.1, -0.2, 0.3, 0.0], y=[0.0, 0.1, -0.1, 0.2])
 
 build(b) = SBBRMI(b; mod=@__MODULE__, total_groups=())
-code(sb) = BRM.stan_code(sb)
+code(sb) = StanBlocks.stan_code(sb)
 stanc_ok(sb) = StanBlocks.stanc_check(code(sb); warn_pedantic=false).ok
 stan_block(c, name) = (k = findfirst("\n" * name * " {", c);
     c[k[1]+1:findnext("\n}", c, k[1] + 1)[end]])

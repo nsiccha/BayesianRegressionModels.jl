@@ -1,3 +1,5 @@
+# Moved from src/total_effects.jl: the definitions that use StanBlocks.
+
 # Exact Gaussian integration of population coefficients into group totals.
 # A maps population coefficients onto the random-effect design and W holds each
 # group's value of every absorbed coefficient's column: group g's total of

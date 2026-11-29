@@ -9,6 +9,7 @@
 # needed — the geometry under test is drawn, not sampled.
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Distributions: LogNormal, Normal
 
 const BRM = BayesianRegressionModels

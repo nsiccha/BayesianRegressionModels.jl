@@ -83,8 +83,8 @@ const STAN_DIR = mkpath(joinpath(tempdir(), "brm-mi-intercept-only"))
 build(brmi) = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
 function stan_problem(brmi, name)
     sb = build(brmi)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
-    sb, BRM.stan_instantiate(sb; path=joinpath(STAN_DIR, name * ".stan"))
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    sb, StanBlocks.stan_instantiate(sb; path=joinpath(STAN_DIR, name * ".stan"))
 end
 
 points(n) = (zeros(n), fill(0.1, n), collect(range(-0.4, 0.4; length=n)))
@@ -125,7 +125,7 @@ end
                             (normal_location(COLS), :y),
                             (covariate_scale(COVARIATE), :x))
         sb = build(model)
-        code = BRM.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         extent = Symbol(:n_rows_, source)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test sb.data[extent] == 6
@@ -140,7 +140,7 @@ end
         mu ~ 1
         mi(y) ~ Normal(mu, sigma)
     end)
-    code = BRM.stan_code(both)
+    code = StanBlocks.stan_code(both)
     @test count("rep_vector(1.0, n_rows_y)", code) == 2
     @test both.data[:n_rows_y] == 6
     # A predictor with a covariate keeps its own axis and binds no extent.
@@ -196,7 +196,7 @@ end
     direct = build(normal_scale(longer))
     replayed = reprocess(sb, longer; freeze_constants=false)
     @test replayed.data[:n_rows_y] == 8
-    @test BRM.stan_code(replayed) == BRM.stan_code(direct)
+    @test StanBlocks.stan_code(replayed) == StanBlocks.stan_code(direct)
     @test replayed.data == direct.data
     @test restan_data(sb, longer; freeze_constants=false)[:n_rows_y] == 8
     # A frozen replay keeps the fitted mask and refreshes the observed values.

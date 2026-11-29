@@ -65,14 +65,14 @@ end
     end
     # Assignments take precedence even over populated same-named df columns.
     decoy = merge(df, (; physical_x=fill(99., 4), physical_z=fill(77., 4)))
-    @test BayesianRegressionModels.stan_code(SBBRMI(JOINT_POSITIVE_FORMULA(decoy); mod=@__MODULE__)) ==
-          BayesianRegressionModels.stan_code(sb)
+    @test StanBlocks.stan_code(SBBRMI(JOINT_POSITIVE_FORMULA(decoy); mod=@__MODULE__)) ==
+          StanBlocks.stan_code(sb)
     @test isequal(original, df)
     updated = merge(df, (; x=Union{Missing,Float64}[0.6, missing, 1.4, missing]))
     replay = reprocess(sb, updated)
     @test replay.data[:standardize_physical_x_mean] == sb.data[:standardize_physical_x_mean]
     @test replay.data[:standardize_physical_x_scale] == sb.data[:standardize_physical_x_scale]
-    @test BayesianRegressionModels.stan_code(replay) == BayesianRegressionModels.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     fresh = reprocess(sb, updated; freeze_constants=false)
     @test fresh.data[:standardize_physical_x_mean] ≈ mean(exp.(collect(skipmissing(updated.x))))
 end
@@ -153,7 +153,7 @@ end
     @test refreshed.data[:brm_joint_x__z_obs] == [0.6, 0.8, 0.3, 1.4]
     anchor = only(key for (key, entry) in sb.preproc if entry.kind === :missing_standardize)
     @test refreshed.data[anchor] == sb.data[anchor]
-    @test BayesianRegressionModels.stan_code(refreshed) == BayesianRegressionModels.stan_code(cv)
+    @test StanBlocks.stan_code(refreshed) == StanBlocks.stan_code(cv)
     changed = merge(JOINT_MISSING_TOY, (; z=Union{Missing,Float64}[missing, 0.3, 0.6, missing]))
     # Reassigning fitted block coordinates is invalid even in group replay.
     @test_throws r"same fitted missing-row positions" reprocess(sb, changed; resample_groups=[:subject])
@@ -257,7 +257,7 @@ end
     brmi = JOINT_MISSING_FORMULA(JOINT_MISSING_TOY)
     @test length(outcomes(brmi)) == 2
     sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = BayesianRegressionModels.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     checked = StanBlocks.stanc_check(code; warn_pedantic=false)
     checked.ok || @error "stanc rejected joint imputation" output=checked.output code
     @test checked.ok
@@ -270,7 +270,7 @@ end
     replay = reprocess(sb, changed)
     @test replay.data[:brm_joint_x__z_obs] == [0.6, 0.8, 0.3, 1.4]
     @test replay.data[:center_x_mean] == sb.data[:center_x_mean]
-    @test BayesianRegressionModels.stan_code(replay) == code
+    @test StanBlocks.stan_code(replay) == code
     moved = merge(JOINT_MISSING_TOY, (;
         x=Union{Missing,Float64}[missing, 0.6, 1.4, missing]))
     # Frozen positions are fitted coordinate identities, never a new mask.

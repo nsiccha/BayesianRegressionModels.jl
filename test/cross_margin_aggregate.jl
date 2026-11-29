@@ -42,7 +42,7 @@ end
         (predictor = :log_mu, coefficient = :Intercept),
     ]
     sb = SBBRMI(brmi; mod = @__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin(r"lkj_corr_cholesky\(\w+_lkj_eta\)", code)
     @test occursin("diag_pre_multiply", code)
     @test occursin("poisson", lowercase(code))
@@ -83,7 +83,7 @@ end
 @testset "district total observes the summed facility rates" begin
     brmi = agg_builder(agg_df)
     sb = SBBRMI(brmi; mod = @__MODULE__)
-    code = BRM.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("poisson", lowercase(code))
     @test occursin("sum(", code)
     @test StanBlocks.stanc_check(code; warn_pedantic = false).ok
@@ -122,7 +122,7 @@ end
     first_only = merge(agg_df, (; district = [1], Y = [10]))
     sb = SBBRMI(agg_builder(first_only); mod = @__MODULE__)
     @test ragged_data(sb) == [[1, 2]]
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic = false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic = false).ok
     @test LogDensityProblems.dimension(rkprob(agg_builder(first_only))) == 6
     @test rkdensity(agg_builder(first_only)) ≈
         rkdensity(agg_builder(full)) - logpdf(Poisson(2), 7)
@@ -141,7 +141,7 @@ end
     df = (; facility = [1, 2, 3, 4], fac_district = [1, 1, 2, 2],
         site = [1, 2, 3], site_district = [2, 1, 2], district = [1, 2], Y = [10, 7])
     sb = SBBRMI(two_views(df); mod = @__MODULE__)
-    @test StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic = false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic = false).ok
     @test isfinite(rkdensity(two_views(df)))
 end
 
@@ -155,7 +155,7 @@ end
     )
     replay = reprocess(sb, future)
     # Three district cells on the new frame; Stan source is unchanged.
-    @test BRM.stan_code(replay) == BRM.stan_code(sb)
+    @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
     nsub_keys = [k for k in keys(replay.data) if startswith(string(k), "kernel_nsub_")]
     @test length(nsub_keys) == 1
     @test replay.data[only(nsub_keys)] == 3

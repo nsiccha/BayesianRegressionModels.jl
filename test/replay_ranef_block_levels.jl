@@ -141,7 +141,7 @@ end
     # `:group_index` record a replay frame carries (before, the records named
     # synthetic `h__nocor__k` columns no frame has).
     same_rp = reprocess(sb, train)
-    @test BayesianRegressionModels.stan_code(same_rp) == BayesianRegressionModels.stan_code(sb)
+    @test StanBlocks.stan_code(same_rp) == StanBlocks.stan_code(sb)
     for rp in (same_rp, reprocess(sb, new_g; resample_groups=[:g]))
         @test [b.levels for b in ranef_blocks(rp) if b.group === :h] == [H_LEVELS, H_LEVELS]
     end

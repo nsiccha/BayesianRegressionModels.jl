@@ -20,9 +20,9 @@ using Statistics: mean
 const BRM = BayesianRegressionModels
 
 omit(data, keys::Symbol...) = Base.structdiff(data, NamedTuple{keys})
-stanc_ok(sb) = StanBlocks.stanc_check(BRM.stan_code(sb); warn_pedantic=false).ok
+stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 # Emitted Stan without whitespace, so a call reads the same however it wraps.
-flat(sb) = replace(BRM.stan_code(sb), r"\s+" => "")
+flat(sb) = replace(StanBlocks.stan_code(sb), r"\s+" => "")
 operation_names(d) = Set(op.name for op in d.operations)
 
 # `n` constrained draws (generated quantities included) at the zero

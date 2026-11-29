@@ -69,7 +69,7 @@ end
 end
 
 function check_grouped_output_density(sb, rk, data, tag)
-    stan = BRM.stan_instantiate(sb; path=joinpath(tempdir(), tag * ".stan"))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), tag * ".stan"))
     problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
     point(shift, logscale) = brm_start(rk, (; shift, scale=exp(logscale)))

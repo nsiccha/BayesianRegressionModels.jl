@@ -11,6 +11,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test
 include(joinpath(@__DIR__, "testset_filter.jl"))
 using BayesianRegressionModels
+using StanBlocks
 using CategoricalArrays: categorical
 using Distributions: Bernoulli, Beta, Binomial, Categorical, Cauchy, Dirichlet,
                      Exponential, Gamma, InverseGaussian, Laplace,

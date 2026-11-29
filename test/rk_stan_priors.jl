@@ -41,7 +41,7 @@ end
     @test BayesianRegressionModels.transpiles(sb)
     cache = joinpath(tempdir(), "brm-rk-shared-priors")
     mkpath(cache)
-    problem = BayesianRegressionModels.stan_instantiate(sb;
+    problem = StanBlocks.stan_instantiate(sb;
         path=joinpath(cache, "shared-priors.stan"))
     stan_names = BridgeStan.param_unc_names(problem.model)
     rk_names = coordinate_names(backend.model.layout)

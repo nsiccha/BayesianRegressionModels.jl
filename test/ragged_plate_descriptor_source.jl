@@ -1,6 +1,7 @@
 # Run: julia --startup-file=no --project=test test/ragged_plate_descriptor_source.jl
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Distributions: Exponential, Normal
 
 const PANEL = (;

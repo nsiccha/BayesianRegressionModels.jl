@@ -95,9 +95,9 @@ end
 end
 
 @testset "broadcast lowering matches repeated rows" begin
-    stan_broadcast = BayesianRegressionModels.stan_code(
+    stan_broadcast = StanBlocks.stan_code(
         SBBRMI(broadcast_outcomes; mod=@__MODULE__))
-    stan_repeated = BayesianRegressionModels.stan_code(
+    stan_repeated = StanBlocks.stan_code(
         SBBRMI(repeated_outcomes; mod=@__MODULE__))
     @test stan_broadcast == stan_repeated
     checked = StanBlocks.stanc_check(stan_broadcast; warn_pedantic=false)

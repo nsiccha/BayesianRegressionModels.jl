@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test
 using BayesianRegressionModels
+using StanBlocks
 using Distributions: Cauchy, Exponential, Normal
 using LogExpFunctions: logit
 
