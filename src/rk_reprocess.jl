@@ -152,11 +152,12 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     merge!(absent, _rk_omitted_scalars(_rk_replay_scalars(rk), new_data))
     data = _BRMReplayData(new_data, absent)
     plan = if rk.plan isa _RKUnconditionedPlan
-        # Replay the fitted declarations and their preprocessing. Re-emitting
-        # them from the design would fit a new basis on its prediction rows.
+        # The fitted prior's graph replays on the design when it is drawn
+        # (`_rk_prior_values`), with the fitted preprocessing: re-emitting
+        # it from the design would fit a new basis on its prediction rows.
         source = rk.plan.replay === nothing ? rk : rk.plan.replay.source
-        generated = reprocess(source.plan.generative, data; held_out, resample_groups=groups)
-        _RKUnconditionedPlan(generated, Dict{Symbol,Any}(generated.data), (; data=new_data, groups, source))
+        _RKUnconditionedPlan(source.plan.responses, Dict{Symbol,Any}(pairs(new_data)),
+            (; data=new_data, groups, source))
     else
         rebound = _brm_rebind_brmi(parent(rk), data)
         _, fitted = _brm_resolve_constants(parent(rk); prefix)

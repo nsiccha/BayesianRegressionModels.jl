@@ -31,20 +31,6 @@ _brm_stan_value_family_label(callable::StanBlocks.ValueFamily) = callable.label
 _brm_stan_family_support(f::Function, typed_args...) =
     StanBlocks.family_support(f, typed_args...)
 
-Base.@nospecializeinfer function _brm_stan_unconditioned_generative(
-        @nospecialize(brmi::BRMI); kwargs...)
-    sb = SBBRMI(brmi; kwargs...)
-    _sb_observation_triage(sb).bound > 0 ? nothing : generative_plan(sb)
-end
-
-Base.@nospecializeinfer function _brm_stan_unbound_observations(
-        @nospecialize(brmi::BRMI); kwargs...)
-    _sb_observation_triage(SBBRMI(brmi; kwargs...)).unbound
-end
-
-_brm_stan_sampled_parameters(model::StanBlocks.SlicModel) =
-    [o.name for o in StanBlocks.stan_descriptor(model).outputs if o.kind === :parameter]
-
 _brm_stan_param_unc_names(model::BridgeStan.StanModel) = BridgeStan.param_unc_names(model)
 _brm_stan_param_names(model::BridgeStan.StanModel; kwargs...) = BridgeStan.param_names(model; kwargs...)
 _brm_stan_param_constrain(model::BridgeStan.StanModel, y; kwargs...) =

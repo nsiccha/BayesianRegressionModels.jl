@@ -182,3 +182,112 @@ end
         @test second_design.curve[i] ≈ first_design.offset[i] .+ doubled .* exp.(first_design.eta[i])
     end
 end
+
+# An RK program that binds no observation plans its prior from BRM's own
+# program, without the Stan backend (snag `stanblocks-and-b-0e9cf921`, step
+# 3): its gate (`_rk_has_bound_observation`), its
+# omitted top-level responses (`_rk_omitted_responses`) and what keeps it from
+# forward simulation (`_rk_prior_kept_sampled`: moving restrictions and a
+# measured covariate's latent values). Each must
+# agree with the Stan backend's declaration plan on the same model: its
+# observation triage, its top-level observation declarations and the
+# parameters its prior-only program still samples.
+@stestset "the RK-native prior plan classifies as the Stan declaration plan does" begin
+    model_regression = @brm begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x
+        y ~ Normal(mu, sigma)
+    end
+    model_direct = @brm begin
+        a ~ Normal(0, 1)
+        y ~ Normal(a, 1)
+    end
+    model_hierarchical_assignment = @brm begin
+        scale ~ Exponential(1.0)
+        slope ~ Normal(0.0, scale)
+        mu = slope * dose
+        y ~ Normal(mu, 1.0)
+    end
+    model_scalar_constant_prior = @brm begin
+        a ~ Normal(a0, 1)
+        y ~ Normal(a, 1)
+    end
+    model_group_effects = @brm begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + (1 | g)
+        y ~ Normal(mu, sigma)
+    end
+    model_hsgp = @brm begin
+        mu ~ 0 + hsgp(t; k=3)
+        y ~ Normal(mu, 1.0)
+    end
+    model_restricted_moving = @brm begin
+        center ~ Normal(0, 1)
+        bounded ~ restricted(Normal(0.2, 0.7), center, center + 2)
+        y ~ Normal(bounded, 0.8)
+    end
+    model_restricted_fixed = @brm begin
+        bounded ~ restricted(Normal(0.2, 0.7), 0.0, 2.0)
+        y ~ Normal(bounded, 0.8)
+    end
+    model_restricted_data_bound = @brm begin
+        bounded ~ restricted(Normal(0.2, 0.7), lo, 2.0)
+        y ~ Normal(bounded, 0.8)
+    end
+    model_observation_only_law = @brm begin
+        y ~ Poisson(lambda0)
+    end
+    model_dirichlet = @brm begin
+        p ~ Dirichlet(alpha)
+        y ~ Categorical(p)
+    end
+    model_measurement_error = @brm begin
+        mu ~ 1 + me(x, 0.5)
+        latent(mu, me(x)) ~ Normal(0.5, 1.5)
+        y ~ Normal(mu, 1.0)
+    end
+    model_bound_and_omitted = @brm begin
+        mu ~ 1 + x
+        y1 ~ Normal(mu, 1.0)
+        y2 ~ Normal(mu, 1.0)
+    end
+    cases = Pair{String,Any}[
+        "regression" => model_regression((; x=[-0.2, 0.4, 0.8])),
+        "direct" => model_direct((;)),
+        "hierarchical-assignment" => model_hierarchical_assignment((; dose=[1.0, 2.0])),
+        "scalar-constant-prior" => model_scalar_constant_prior((; a0=0.3)),
+        "group-effects" => model_group_effects((; g=["a", "b", "a", "c"])),
+        "hsgp" => model_hsgp((; t=[-1.0, 0.5, 2.0, 3.0])),
+        "restricted-moving" => model_restricted_moving((;)),
+        "restricted-fixed" => model_restricted_fixed((;)),
+        "restricted-data-bound" => model_restricted_data_bound((; lo=0.0)),
+        "observation-only-law" => model_observation_only_law((; lambda0=2.5)),
+        "dirichlet" => model_dirichlet((; alpha=[1.0, 1.0, 1.0])),
+        "measurement-error" => model_measurement_error((; x=[0.1, 0.5, 0.9])),
+        "bound-and-omitted" => model_bound_and_omitted((; x=[0.0, 1.0], y1=[0.2, 0.4])),
+    ]
+    for (label, brmi) in cases
+        @testset "$label" begin
+            sb = SBBRMI(brmi; BRM._rk_cell_module(brmi)...)
+            triage = BRM._sb_observation_triage(sb)
+            unconditioned = !BRM._rk_has_bound_observation(brmi)
+            @test unconditioned == (triage.bound == 0)
+            responses = BRM._rk_omitted_responses(brmi)
+            @test Set(responses) == Set(t for t in triage.unbound if !occursin('.', string(t)))
+            if unconditioned
+                plan = generative_plan(sb)
+                @test responses == Tuple(d.target for d in plan.declarations
+                    if d.role === :observation && isempty(d.context))
+                stan_sampled = [o.name for o in StanBlocks.stan_descriptor(plan.model).outputs
+                    if o.kind === :parameter]
+                native = BRM._rk_prior_kept_sampled(brmi)
+                @test isempty(native) == isempty(stan_sampled)
+                @test all(n -> any(s -> startswith(string(s), string(n)), stan_sampled), native)
+            end
+        end
+    end
+    # A measured covariate conditions its latent true values, so prior draws
+    # refuse the program rather than draw them from their prior alone.
+    measured = RKBRMI(model_measurement_error((; x=[0.1, 0.5, 0.9])))
+    @test_throws "keeps sampled parameters: me_x" rk_prior_draws(measured, 2; seed=3)
+end

@@ -37,20 +37,18 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         @test isempty(coordinate_names(backend.model.layout))
         @test isempty(BRM._rk_emit_ast(backend.plan).main.args)
         @test isempty(BRM._rk_observed_names(backend.plan))
-        @test any(d -> d.role === :observation && d.data_source === nothing,
-            backend.plan.generative.declarations)
+        # The omitted top-level responses are the ones the Stan backend's
+        # declaration plan names; a cell's outcome (`pk_conc`) is the cell's.
+        generated = generative_plan(SBBRMI(brmi; BRM._rk_cell_module(brmi)...))
+        @test backend.plan.responses == Tuple(d.target for d in generated.declarations
+            if d.role === :observation && isempty(d.context))
         @test occursin("rk_prior_draws", BRM.show_rk_plan(backend.plan))
-        @test StanBlocks.stan_code(backend.plan.generative) ==
-            StanBlocks.stan_code(SBBRMI(brmi))
         if label == "prior-ragged-bounds"
-            # The bound read through the binding, gathered per subject.
-            bound = only(k for k in keys(backend.plan.generative.data)
-                if occursin("pk_lloq", string(k)) && endswith(string(k), "_ragged"))
-            @test backend.plan.generative.data[bound] ==
-                [[0.11, 0.13, 0.14, 0.16], [0.10, 0.12, 0.15]]
+            @test isempty(backend.plan.responses)
             @test !haskey(backend.plan.columns, :pk_conc)
-        elseif label == "prior-regression"
-            @test backend.plan.generative.data[:x] == data.x
+        else
+            @test backend.plan.responses == (:y,)
+            label == "prior-regression" && @test backend.plan.columns[:x] == data.x
         end
         problem = rk_logdensity_problem(backend;
             ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
