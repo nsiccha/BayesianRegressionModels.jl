@@ -97,71 +97,39 @@ _rk_has_term_observation(@nospecialize(x::NamedColumn)) = _rk_has_term_observati
 Base.@nospecializeinfer _rk_has_term_observation(@nospecialize(brmi::BRMI)) =
     any(_rk_has_term_observation, _brm_operation_values(brmi))
 
-# The sampling sites of an emitted prior program whose `restricted` law's mass
-# moves with a sampled value: an argument or bound reads a declaration, or a
-# value computed from one, and the law is not one whose mass is constant
-# anyway (`_rk_constant_restriction_mass`). Forward sampling such a site's
+# The declarations of `brmi` whose `restricted` law's mass moves with a
+# sampled value: the law's arguments or bounds read a sampled declaration, or a
+# value computed from one, and the law is not a zero-centred Normal on
+# `[0, Inf)`, whose mass is one half whatever its scale
+# (`_rk_constant_restriction_mass`). Forward sampling such a declaration's
 # normalized truncation would change the joint law, so prior draws refuse it.
-function _rk_moving_restrictions(emitted::_RKEmittedProgram)
-    found = Set{Symbol}()
-    _rk_moving_restrictions!(found, Set{Symbol}(), emitted.main)
-    foreach(def -> _rk_moving_restrictions!(found, Set{Symbol}(), def), emitted.defs)
-    sort!(collect(found))
-end
-function _rk_moving_restrictions!(found, sampled, x)
-    x = _brm_undoc(x)
-    x isa Expr || return found
-    if x.head === :call && length(x.args) == 3 && first(x.args) in (:~, :.~)
-        outputs = _rk_source_outputs!(Set{Symbol}(), x)
-        law = x.args[3]
-        _rk_restricted_law(law) && !_rk_constant_restriction_mass(law) &&
-            !isdisjoint(_rk_law_symbols!(Set{Symbol}(), law), sampled) &&
-            union!(found, outputs)
-        union!(sampled, outputs)
-    elseif x.head === :(=) && length(x.args) == 2 && !Meta.isexpr(first(x.args), :call)
-        isdisjoint(_rk_law_symbols!(Set{Symbol}(), x.args[2]), sampled) ||
-            _rk_source_outputs!(sampled, x)
-    else
-        foreach(a -> _rk_moving_restrictions!(found, sampled, a), x.args)
+Base.@nospecializeinfer function _rk_moving_restrictions(@nospecialize(brmi::BRMI))
+    program = _brm_prepare_program(brmi)
+    byname = Dict(op.name => op for op in program.operations)
+    sampled = Set{Symbol}()
+    found = Symbol[]
+    for key in program.order
+        op = byname[key]
+        refs = _rk_law_references(op.expression)
+        if op.role === :parameter
+            law = last(getargs(op.expression, 2))
+            law isa ExprColumn && getf(law) === restricted && !isdisjoint(refs, sampled) &&
+                !_rk_half_normal_restriction(law) && push!(found, key)
+            push!(sampled, key)
+        elseif !isdisjoint(refs, sampled)
+            push!(sampled, key)
+        end
     end
-    found
+    sort!(found)
 end
-_rk_restricted_law(x) = x isa Expr && x.head in (:call, :.) && !isempty(x.args) &&
-    first(x.args) === :restricted
-_rk_law_symbols!(names, x::Symbol) = push!(names, x)
-_rk_law_symbols!(names, x) = names
-function _rk_law_symbols!(names, x::Expr)
-    args = if x.head === :call
-        x.args[2:end]
-    elseif x.head === :. && length(x.args) == 2
-        Meta.isexpr(x.args[2], :tuple) ? x.args[2:2] : x.args[1:1]
-    else
-        x.args
-    end
-    foreach(a -> _rk_law_symbols!(names, a), args)
-    names
-end
-
-Base.@nospecializeinfer function _rk_prior_value_plan(@nospecialize(brmi::BRMI),
-        response_names)
-    entries = filter(p -> first(p) ∉ response_names, _brm_operation_entries(brmi))
-    source = BRMI((; entries...), brmi.documentation)
-    program = _brm_prepare_program(source;
-        context=_brm_backend_context(source; retain_mm_sources=true))
-    kernels = _rk_prepare_kernel_values(program)
-    submodels = _rk_prepare_submodel_values(program)
-    roots = Tuple(op.name for op in program.operations
-        if op.role in (:parameter, :assignment, :predictor))
-    values = _brm_rk_value_plan(source, program, (); kernels, submodels, value_roots=roots)
-    isempty(kernels) ? values : _rk_with_kernel_observations(values, kernels, program)
-end
-
-# The module authoring the model's cells, where the Stan program reads the
-# functions they call; no keyword without a cell.
-Base.@nospecializeinfer function _rk_cell_module(@nospecialize(brmi::BRMI))
-    operations = _rk_kernel_ops(brmi)
-    isempty(operations) && return (;)
-    (; mod=_brm_inline_scope(first(getargs(last(first(operations))))))
+_rk_literal(x, value) = x isa Number && x == value ||
+    x isa NamedColumn && value == Inf && name(x) === :Inf
+function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
+    args = getargs(law)
+    length(args) == 3 || return false
+    base, lo, hi = args
+    base isa ExprColumn && getf(base) === Normal && length(getargs(base)) == 2 &&
+        _rk_literal(first(getargs(base)), 0) && _rk_literal(lo, 0) && _rk_literal(hi, Inf)
 end
 
 Base.@nospecializeinfer function _rk_has_bound_observation(@nospecialize(brmi::BRMI))
@@ -204,15 +172,15 @@ function Base.getproperty(plan::_RKHeldOutPlan, field::Symbol)
 end
 
 function _rk_prior_value_backend(rk::RKBRMI)
-    prior_responses = _rk_prior_response_names(rk.model_plan)
     brmi = parent(rk)
-    plan = _brm_rk_plan(brmi; prior_responses)
     # With moving mass a restricted prior stays sampled. Forward sampling the
     # individually bounded draws would change their joint law.
-    sampled = _rk_moving_restrictions(_rk_emit_ast(plan))
+    sampled = _rk_moving_restrictions(brmi)
     isempty(sampled) || throw(ArgumentError(
         "RK prior draws require a fully generative prior. The model keeps sampled parameters: " *
         join(sampled, ", ") * "."))
+    prior_responses = _rk_prior_response_names(rk.model_plan)
+    plan = _brm_rk_plan(brmi; prior_responses)
     _rk_backend_from_plan(brmi, plan, brm_source(rk))
 end
 function _rk_backend_from_plan end

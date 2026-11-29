@@ -280,8 +280,7 @@ end
                     if d.role === :observation && isempty(d.context))
                 stan_sampled = [o.name for o in StanBlocks.stan_descriptor(plan.model).outputs
                     if o.kind === :parameter]
-                native = BRM._rk_moving_restrictions(BRM._rk_emit_ast(
-                    BRM._brm_rk_plan(brmi; prior_responses=responses)))
+                native = BRM._rk_moving_restrictions(brmi)
                 @test isempty(native) == isempty(stan_sampled)
                 isempty(native) || @test issubset(string.(native), string.(stan_sampled))
             end
