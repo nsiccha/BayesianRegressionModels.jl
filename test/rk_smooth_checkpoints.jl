@@ -20,6 +20,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 include(joinpath(@__DIR__, "nlme_svi_fixture.jl"))
+include(joinpath(@__DIR__, "nlme_svi_laplace_streaming_fixture.jl"))
 using LinearAlgebra, Random, Serialization
 const BRM = BayesianRegressionModels
 
@@ -130,4 +131,37 @@ end
     # Another model's window is refused as before.
     @test_throws "model source changed" brm_svi_fit(carry, svi_gauss_model(window);
         SVI_OPT..., ndraws=0)
+end
+
+@stestset "a GaussianBlockLaplace carry of the older spelling continues on a new window" begin
+    # The fixture's term is grouped, multigroup and in a sum: it keeps its name,
+    # and its fitted inputs and the program change.
+    builder = laplace_window_builder()
+    method = GaussianBlockLaplace(averaging_window=3, carry_draws=12, carry_rank=3)
+    ad_backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    carry = older(() -> brm_svi_checkpoint(brm_svi_fit(builder(laplace_window_data([1, 2, 3]));
+        laplace=method, ad_backend, rng=Xoshiro(740), family=LowRankGlobal(2),
+        max_iterations=4, ndraws=0)))
+    @test BRM._rk_older_smooth_program(carry.preprocessing.program)
+    update() = brm_svi_fit(carry, builder(laplace_window_data([3, 4]; shift=0.7));
+        ad_backend, rng=Xoshiro(741), max_iterations=4, ndraws=3)
+    reference = older(update)
+    fit = update()
+    @test fit.draws == reference.draws
+    @test fit.diagnostics.elbo == reference.diagnostics.elbo
+    next = brm_svi_checkpoint(fit)
+    @test !BRM._rk_older_smooth_program(next.preprocessing.program)
+    @test next.source_id == BRM._brm_svi_source_id(RKBRMI(
+        builder(laplace_window_data([3, 4]; shift=0.7)), next.preprocessing))
+    # A window's optimizer checkpoint, which holds the older carry, resumes as the
+    # older spelling resumes it.
+    stopped = brm_svi_optimizer_checkpoint(older(() -> brm_svi_fit(carry,
+        builder(laplace_window_data([3, 4]; shift=0.7)); ad_backend, rng=Xoshiro(741),
+        max_iterations=4, stop_after=2, ndraws=0)))
+    resume() = brm_svi_resume(builder(laplace_window_data([3, 4]; shift=0.7)), stopped;
+        ad_backend, ndraws=3)
+    resumed_older = older(resume)
+    resumed = resume()
+    @test resumed.draws == resumed_older.draws
+    @test resumed.diagnostics.elbo == resumed_older.diagnostics.elbo
 end

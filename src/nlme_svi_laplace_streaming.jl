@@ -195,3 +195,23 @@ function _brm_svi_laplace_checkpoint(rng,t,q,draws,previous,layout,active)
         t.options,projection.metadata,m.view.unit_partition,
         previous===nothing ? 0 : previous.updates+1)
 end
+
+# A GaussianBlockLaplace carry of the older spelling as the window's, as above:
+# its coordinate names, the names its shared blocks are keyed by and its units'
+# keys follow.
+function _brm_svi_smooth_carry(rk, view, previous::BRMSVILaplaceState)
+    renames = _brm_svi_older_carry_renames(rk, view, previous)
+    renames === nothing && return previous
+    (; name, key) = renames
+    block(k) = first(k) === :coordinates ? (:coordinates, Tuple(map(name, last(k)))) : k
+    BRMSVILaplaceState(previous.format, rk.fitted.state, _brm_svi_source_id(rk),
+        Symbol[name(n) for n in previous.globals],
+        Symbol[name(n) for n in previous.shared_coordinates], previous.core,
+        Dict{Any,NamedTuple}(block(k) => b for (k, b) in previous.blocks),
+        Dict{Any,NamedTuple}(label => _brm_svi_renamed_record(unit, key)
+            for (label, unit) in previous.units),
+        previous.q, previous.group, previous.nested, previous.shared, previous.method,
+        previous.projection, previous.unit_partition, previous.updates)
+end
+_brm_svi_window_carry(state::BRMSVILaplaceState, x, options) =
+    _brm_svi_window_carried(state, x, options)

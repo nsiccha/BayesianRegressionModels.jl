@@ -69,18 +69,9 @@ end
 # follows (`view`: the window's SVI view). Any other carry is returned as it is,
 # for the ordinary checks to judge.
 function _brm_svi_smooth_carry(rk, view, previous::BRMSVIState)
-    rk.fitted === nothing && return previous
-    _brm_svi_source_id(rk) == previous.source_id && return previous
-    older = _rk_older_identity(_brm_svi_source_id, rk; state=previous.preprocessing)
-    older === nothing && return previous
-    source, twin, names = older
-    source == previous.source_id || return previous
-    older_view = _rk_with_legacy_smooth(() -> _brm_nlme_view(twin; subject_group=view.group,
-        nested_groups=view.nested_groups, shared_groups=view.shared_groups,
-        unit_partition=view.unit_partition))
-    keys = _brm_svi_older_keys((; view=older_view, backend=twin), (; view, backend=rk))
-    name(n) = get(names, n, n)
-    key(k) = get(keys, k, k)
+    renames = _brm_svi_older_carry_renames(rk, view, previous)
+    renames === nothing && return previous
+    (; name, key) = renames
     layout = hasproperty(previous.layout, :global_keys) ?
         merge(previous.layout, (; global_keys=_brm_svi_renamed(previous.layout.global_keys, key))) :
         previous.layout
@@ -91,6 +82,24 @@ function _brm_svi_smooth_carry(rk, view, previous::BRMSVIState)
         previous.group, previous.nested, previous.shared,
         Dict{Symbol,Float64}(name(n) => value for (n, value) in previous.fixed),
         previous.unit_partition, layout, previous.updates)
+end
+
+# What reads a carry of the older spelling as the window's: `name` renames a
+# coordinate and `key` a coordinate key, older => current. `nothing` unless the
+# window's backend `rk` replays the carry's preprocessing and the older spelling
+# of that replay has the carry's source.
+function _brm_svi_older_carry_renames(rk, view, previous)
+    rk.fitted === nothing && return nothing
+    _brm_svi_source_id(rk) == previous.source_id && return nothing
+    older = _rk_older_identity(_brm_svi_source_id, rk; state=previous.preprocessing)
+    older === nothing && return nothing
+    source, twin, names = older
+    source == previous.source_id || return nothing
+    older_view = _rk_with_legacy_smooth(() -> _brm_nlme_view(twin; subject_group=view.group,
+        nested_groups=view.nested_groups, shared_groups=view.shared_groups,
+        unit_partition=view.unit_partition))
+    keys = _brm_svi_older_keys((; view=older_view, backend=twin), (; view, backend=rk))
+    (; name=n -> get(names, n, n), key=k -> get(keys, k, k))
 end
 
 # The keys the SVI view `older` (of the older spelling) gives its coordinates,
@@ -533,7 +542,8 @@ end
 # a carry of the smooth-term spelling through 0.2.440 under the window's names
 # (`_brm_svi_smooth_carry`). The window's view is the prepared model's, or the
 # one its grouping options give.
-function _brm_svi_window_carry(state::BRMSVIState, x, options)
+_brm_svi_window_carry(state::BRMSVIState, x, options) = _brm_svi_window_carried(state, x, options)
+function _brm_svi_window_carried(state, x, options)
     _rk_older_smooth_program(state.preprocessing.program) || return state
     rk = x isa BRMNLMEModel ? x.backend : x isa RKBRMI ? x : return state
     _rk_has_smooth_terms(rk.plan) || return state

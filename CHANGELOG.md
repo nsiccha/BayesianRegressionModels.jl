@@ -12,6 +12,26 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.443
+
+- An SVI checkpoint that BRM 0.2.440 or earlier wrote for a model with smooth
+  terms (`hsgp`, `s`, `t2`) continues on this version, where 0.2.441 refused it
+  because its identity holds the older program: an optimizer checkpoint
+  (`brm_svi_resume`), a streaming carry (`brm_svi_fit(carry, window)`, a
+  GaussianBlockLaplace carry too) and a window's optimizer checkpoint. BRM
+  builds the same backend in the older spelling, checks the checkpoint against
+  it, and continues on the current backend under the current names: the
+  requested global coordinates, the fixed coordinates, a carry's frozen
+  preprocessing, coordinate names and unit keys follow. A run continued this
+  way agrees with its continuation on the older version to rounding; the two
+  programs' gradients differ in the last bits. A checkpoint of another model or
+  other data is refused as before.
+- Still refused across 0.2.441: an SMC checkpoint, a carried posterior and a
+  filter state of a model with smooth terms, which ReactiveKernelsPPL binds to
+  the program and coordinate frame that wrote them, and an SVI slice state or
+  start (`brm_svi_combine`, `start=`). Finish such a run on the version that
+  started it, or start it again.
+
 ## 0.2.442
 
 - A fitted RK open, `RKBRMI(template, state)`, reuses the structural lowering
