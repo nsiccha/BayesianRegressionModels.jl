@@ -20,6 +20,36 @@ function source_eval_blocks(page, source)
     filter(block -> occursin(source, block), blocks)
 end
 
+@testset "group-projection reference emits native panes and JAX export status" begin
+    page = joinpath(@__DIR__, "..", "docs", "src", "terms-reference.md")
+    BRMDocsComparisons.validate_no_bypasses([page])
+    BRMDocsComparisons.validate_generated_templates([page])
+    block = only(source_eval_blocks("terms-reference.md", ":grouping_projection_model"))
+    rendered = Core.eval(Module(), Meta.parseall(block; filename=page))
+    @test rendered isa Markdown.MD
+    panes = [pane for pane in rendered.content if pane isa Markdown.Code]
+    @test getfield.(panes[1:6], :language) ==
+        ["brm-comparison", "julia", "julia", "julia", "stan", "julia"]
+    @test StanBlocks.stanc_check(panes[5].code; warn_pedantic=false).ok
+    # The exporter currently refuses the data-only projection's composite
+    # fitted state. Show that measured boundary, and accept a real module
+    # once the upstream export supports it (RK snag jax-data-only-hs-ce4e43d3).
+    if last(panes).language == "text"
+        @test length(panes) == 7
+        @test occursin("This model has no JAX module yet.", last(panes).code)
+        @test occursin("brm_hsgp_group_projection_fit", last(panes).code)
+    else
+        @test getfield.(panes[7:8], :language) == ["python", "python"]
+        @test occursin("def log_density", panes[8].code)
+    end
+    mktemp() do path, io
+        show(io, MIME"text/markdown"(), rendered)
+        close(io)
+        @test isnothing(BRMDocsComparisons.validate_required_stan_outputs(
+            path, (:grouping_projection_model,)))
+    end
+end
+
 for (page, source) in DOCS_MODEL_PAGES
     @testset "docs page $page: blocks reading $source" begin
         blocks = source_eval_blocks(page, source)
