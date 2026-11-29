@@ -186,8 +186,9 @@ end
 # An RK program that binds no observation plans its prior from BRM's own
 # program, without the Stan backend (snag `stanblocks-and-b-0e9cf921`, step
 # 3): its gate (`_rk_has_bound_observation`), its
-# omitted top-level responses (`_rk_omitted_responses`) and the restrictions
-# that keep it from forward simulation (`_rk_moving_restrictions`). Each must
+# omitted top-level responses (`_rk_omitted_responses`) and what keeps it from
+# forward simulation (`_rk_prior_kept_sampled`: moving restrictions and a
+# measured covariate's latent values). Each must
 # agree with the Stan backend's declaration plan on the same model: its
 # observation triage, its top-level observation declarations and the
 # parameters its prior-only program still samples.
@@ -279,10 +280,14 @@ end
                     if d.role === :observation && isempty(d.context))
                 stan_sampled = [o.name for o in StanBlocks.stan_descriptor(plan.model).outputs
                     if o.kind === :parameter]
-                native = BRM._rk_moving_restrictions(brmi)
+                native = BRM._rk_prior_kept_sampled(brmi)
                 @test isempty(native) == isempty(stan_sampled)
-                isempty(native) || @test issubset(string.(native), string.(stan_sampled))
+                @test all(n -> any(s -> startswith(string(s), string(n)), stan_sampled), native)
             end
         end
     end
+    # A measured covariate conditions its latent true values, so prior draws
+    # refuse the program rather than draw them from their prior alone.
+    measured = RKBRMI(model_measurement_error((; x=[0.1, 0.5, 0.9])))
+    @test_throws "keeps sampled parameters: me_x" rk_prior_draws(measured, 2; seed=3)
 end

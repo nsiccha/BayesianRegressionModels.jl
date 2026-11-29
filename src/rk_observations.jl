@@ -113,6 +113,28 @@ Base.@nospecializeinfer function _rk_moving_restrictions(@nospecialize(brmi::BRM
 end
 _rk_literal(x, value) = x isa Number && x == value ||
     x isa NamedColumn && value == Inf && name(x) === :Inf
+# A measured covariate's true values (`me(x, sd)`, the latent `me_x`) stay
+# sampled in a prior-only program too: the measurement `x` is data and
+# conditions them, so forward simulation from their prior alone would ignore
+# it. The Stan backend's prior-only program keeps `me_x` a parameter.
+function _rk_measured_latents!(names, @nospecialize(x))
+    x isa NamedColumn && return _rk_measured_latents!(names, parent(x))
+    x isa ExprColumn || return names
+    if getf(x) === me && !isempty(getargs(x)) && first(getargs(x)) isa NamedColumn
+        push!(names, Symbol(:me_, name(first(getargs(x)))))
+    end
+    _brm_foreach_child((@nospecialize(a)) -> _rk_measured_latents!(names, a), x)
+    names
+end
+
+# What keeps a prior-only program from forward simulation: its moving
+# restrictions and its measured covariates' latent values.
+Base.@nospecializeinfer function _rk_prior_kept_sampled(@nospecialize(brmi::BRMI))
+    measured = Symbol[]
+    foreach(x -> _rk_measured_latents!(measured, x), _brm_operation_values(brmi))
+    sort!(unique!(vcat(_rk_moving_restrictions(brmi), measured)))
+end
+
 _rk_bounded_law(@nospecialize(law)) =
     law isa ExprColumn && any(in((:lower, :upper)), keys(getkwargs(law)))
 function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
@@ -218,9 +240,9 @@ end
 
 function _rk_prior_value_backend(rk::RKBRMI)
     brmi = parent(rk)
-    # With moving mass a restricted prior stays sampled. Forward sampling the
-    # individually bounded draws would change their joint law.
-    sampled = _rk_moving_restrictions(brmi)
+    # With moving mass a restricted prior stays sampled, as does a measured
+    # covariate's latent. Forward sampling them would change the joint law.
+    sampled = _rk_prior_kept_sampled(brmi)
     isempty(sampled) || throw(ArgumentError(
         "RK prior draws require a fully generative prior. The model keeps sampled parameters: " *
         join(sampled, ", ") * "."))

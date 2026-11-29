@@ -23,7 +23,8 @@ instead of failing at run time.
   are the observations the Stan backend's declaration plan names, and a
   restricted prior whose mass moves with a sampled value still refuses
   prior draws ("keeps sampled parameters"; it now names only the restricted
-  declaration, not its ancestors).
+  declaration, not its ancestors), as does a measured covariate (`me(x, sd)`,
+  named by its latent `me_x`).
 - `RKBRMI(...).plan` of such a program no longer carries the Stan backend's
   `GenerativePlan`: its `responses` field names the omitted top-level
   responses. `show_rk_plan` lists them in place of the generative snapshot.
