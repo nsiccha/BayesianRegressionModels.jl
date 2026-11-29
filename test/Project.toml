@@ -77,7 +77,7 @@ OptimizationBase = "5.10.1"
 PowerScaling = "0.1.0"
 Revise = "3"
 SequentialMonteCarlo = "0.7"
-StanBlocks = "0.2.71"
+StanBlocks = "0.2.72"
 StatsBase = "0.34"
 Treebars = "0.1.5"
 WarmupHMC = "0.3"
@@ -178,7 +178,9 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # StanBlocks 0.2.63 reports both endpoint and subject boundaries for nested plate outputs.
 # StanBlocks 0.2.71 (bc523c75) draws a scalar `binomial_logit` observation, which a
 # plate cell's `Binomial(n[i], logistic(eta))` lowers to.
-rev = "bc523c7524b88e741e967d2428eafe557edb14f1"
+# StanBlocks 0.2.72 (31238a0f) embeds a sub-model called through a `GlobalRef` head
+# like its name, which a caller-module SBBRMI body names BRM's submodels by.
+rev = "31238a0fbf1040ec765d93d8b2154e9cdd2f5c51"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl"
@@ -481,4 +483,6 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # RK 0.1.409 computes `1 - logistic(x)` from `x`, so a logit-mean
 # BetaBinomial2 / Beta second shape with a covariate stays finite past
 # eta = 37. RK 0.1.414 reaches a scalar mean and a gathered group effect too.
-rev = "31aede5b47832fe1d19c786e2d58ec0b69cd3c03"
+# RK 0.1.429 keeps the likelihood gradient of a matrix parameter read in a
+# non-allocating plate's array-valued cell (test/hidden_markov.jl, hierarchical).
+rev = "1492572ad923d14520f61c9010b7604e71fb9400"

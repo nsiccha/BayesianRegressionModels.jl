@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.445
+## 0.2.447
 
 - The sparse Laplace mode search of `brm_laplace_problem` (exact algebra)
   costs far less where a component's full Newton step is refused, with the
@@ -33,6 +33,27 @@ instead of failing at run time.
   Newton steps per component instead of 114–218, but not the mode: the
   marginal agrees up to rounding (−4.2e10, Δ 8e-6; gradient 9e-14 relative).
   Points whose full Newton steps are taken are unaffected.
+## 0.2.446
+
+- RKBRMI's gradient keeps the likelihood part of a matrix parameter that a
+  `@plate` cell reads to compute an array, such as a hidden Markov cell's
+  per-individual transition matrix built from `eta[:, j]`. Under RKPPL's
+  default sampler preparation (`nonallocating = :auto`), that part was exactly
+  zero, so gradient-based samplers and optimizers followed only the prior in
+  those coordinates.
+  The density was always right. ReactiveKernels 0.1.429 fixes the gradient,
+  so the `ReactiveKernels` compat floor is now 0.1.429.
+
+## 0.2.445
+
+- Requires StanBlocks 0.2.72. In a model built for the caller's module
+  (`SBBRMI(brmi; mod=@__MODULE__)`), the raw SLIC body (`sb.model.model`)
+  names BRM's submodels by a qualified name,
+  `BayesianRegressionModelsStanBlocksExt.popefs(; X = X_mu)`. On 0.2.444 it
+  held the submodel value itself, which prints as
+  `(SlicModel(untraced; inputs=0, statements=3))(; X = X_mu)`. The emitted
+  Stan program, its data, `show(::SBBRMI)` and the generative plan are
+  unchanged.
 
 ## 0.2.444
 

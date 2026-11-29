@@ -4314,16 +4314,12 @@ _sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
 function _sb_display_parts(sb::SBBRMI)
     templates = _sb_display_templates()
     own = _sb_own_names()
-    own_values = IdDict{Any,Symbol}(getfield(@__MODULE__, name) => name for name in own)
     used = _sb_display_symbols!(Set{Symbol}(keys(sb.data)), sb.model.model)
     definitions = Expr[]
     configurations = Any[]
     display_node(x) = _sb_display_name(x)
     display_node(x::Expr) = Expr(x.head, display_node.(x.args)...)
     display_node(x::GlobalRef) = x.mod === (@__MODULE__) && x.name in own ? x.name : x
-    # A spliced submodel or function of this module (`_sb_qualify_own`) prints by name.
-    display_node(x::Union{Function,StanBlocks.SubmodelFn}) =
-        haskey(own_values, x) ? own_values[x] : _sb_display_name(x)
     function display_node(x::StanBlocks.SlicModel)
         config = _sb_display_configuration(x, templates)
         isnothing(config) && return x
@@ -4364,11 +4360,7 @@ end
 
 _sb_plan_copy(x::Union{StanBlocks.ValueFamily,StanBlocks.ValueUDF}) = x
 
-# One of this module's own submodel templates, spliced into a caller-module
-# model's body as a value (`_sb_qualify_own`), is the template itself, which
-# BRM never mutates: it stays identical, so `_sb_plan_head` reads it back as its
-# name, as the plan read the symbol a body held before the extension existed.
-_sb_plan_copy(x::StanBlocks.SlicModel) = haskey(_sb_own_submodels(), x) ? x : _sb_slic(
+_sb_plan_copy(x::StanBlocks.SlicModel) = _sb_slic(
     _sb_plan_copy(x.model), deepcopy(x.data), x.mod, x.observations)
 
 # A formula predictor term that an extension emitted as a SLIC submodel call,

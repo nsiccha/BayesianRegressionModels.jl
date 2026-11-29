@@ -56,16 +56,13 @@ _brm_stan_ref(name::Symbol) = GlobalRef(StanBlocks, name)
 # this module's. A model built for a caller's module
 # (`SBBRMI(brmi; mod=@__MODULE__)`) names them by symbol in its emitted body,
 # and BRM no longer exports them into that module. So each call head naming one
-# that the caller's module does not bind itself is resolved here:
-# - a submodel becomes the value, which StanBlocks embeds as the named one,
-#   binding its data through the call's keywords (StanBlocks `_forward_head`).
-#   A `GlobalRef` would trace it before the keywords reach it ("Could not find
-#   X in model");
-# - a function becomes a `GlobalRef` into this module, which StanBlocks traces
-#   as the function.
-# A binding of the same name in the caller's module keeps its symbol, and so
-# still comes first, as before. `_sb_plan_head` reads either form back as the
-# name, so the generative plan sees the family BRM's tables are keyed by.
+# that the caller's module does not bind itself becomes a `GlobalRef` into this
+# module. StanBlocks embeds a submodel called through it like its name, binding
+# its data through the call's keywords, and traces a function as the function
+# (StanBlocks 0.2.72). A binding of the same name in the caller's module keeps
+# its symbol, and so still comes first, as before. `_sb_plan_head` reads the
+# `GlobalRef` back as the name, so the generative plan sees the family BRM's
+# tables are keyed by.
 const _SB_OWN_NAMES = Ref{Set{Symbol}}()
 function _sb_own_names()
     isassigned(_SB_OWN_NAMES) && return _SB_OWN_NAMES[]
@@ -84,21 +81,11 @@ function _sb_qualify_own(x::Expr, own, mod)
     args = Any[_sb_qualify_own(a, own, mod) for a in x.args]
     if x.head === :call && !isempty(args) && args[1] isa Symbol && args[1] in own &&
             !isdefined(mod, args[1])
-        value = getfield(@__MODULE__, args[1])
-        args[1] = value isa Union{StanBlocks.SlicModel,StanBlocks.SubmodelFn} ? value :
-            GlobalRef(@__MODULE__, args[1])
+        args[1] = GlobalRef(@__MODULE__, args[1])
     end
     Expr(x.head, args...)
 end
-const _SB_OWN_SUBMODELS = Ref{IdDict{Any,Symbol}}()
-function _sb_own_submodels()
-    isassigned(_SB_OWN_SUBMODELS) && return _SB_OWN_SUBMODELS[]
-    _SB_OWN_SUBMODELS[] = IdDict{Any,Symbol}(getfield(@__MODULE__, name) => name
-        for name in _sb_own_names()
-        if getfield(@__MODULE__, name) isa Union{StanBlocks.SlicModel,StanBlocks.SubmodelFn})
-end
 _sb_plan_head(head::GlobalRef) = head.mod === (@__MODULE__) && head.name in _sb_own_names() ? head.name : head
-_sb_plan_head(head::Union{StanBlocks.SlicModel,StanBlocks.SubmodelFn}) = get(_sb_own_submodels(), head, head)
 # Every SlicModel the Stan backend builds goes through here.
 _sb_slic(body, data, mod::Module, rest...) = StanBlocks.SlicModel(
     mod === (@__MODULE__) ? body : _sb_qualify_own(body, _sb_own_names(), mod), data, mod, rest...)
