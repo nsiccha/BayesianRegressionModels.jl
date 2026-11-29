@@ -151,8 +151,10 @@ end
     @test fit.diagnostics.elbo == reference.diagnostics.elbo
     next = brm_svi_checkpoint(fit)
     @test !BRM._rk_older_smooth_program(next.preprocessing.program)
-    @test next.source_id == BRM._brm_svi_source_id(RKBRMI(
-        builder(laplace_window_data([3, 4]; shift=0.7)), next.preprocessing))
+    # A source id holds no data (the update's window has a unit the first did
+    # not), so this BRM's backend of the first window names the current source.
+    current = BRM._brm_svi_source_id(RKBRMI(builder(laplace_window_data([1, 2, 3]))))
+    @test next.source_id == current != carry.source_id
     # A window's optimizer checkpoint, which holds the older carry, resumes as the
     # older spelling resumes it.
     stopped = brm_svi_optimizer_checkpoint(older(() -> brm_svi_fit(carry,
