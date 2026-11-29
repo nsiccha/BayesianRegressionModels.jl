@@ -143,11 +143,20 @@ end
     @test lines["BUILT"] == "true"
 end
 
+# Every call head in `ex`.
+_call_heads!(out, ex) = out
+function _call_heads!(out, ex::Expr)
+    ex.head === :call && !isempty(ex.args) && push!(out, ex.args[1])
+    foreach(a -> _call_heads!(out, a), ex.args)
+    out
+end
+
 # A model built for the caller's module names BRM's submodels, which are the
-# extension's, so the call heads become the submodel values (StanBlocks binds
-# their data through the call's keywords; a `GlobalRef` head would trace the
-# submodel first: "Could not find X in model"). The generative plan still
-# names each family as the symbol BRM's tables are keyed by.
+# extension's, so each call head becomes a `GlobalRef` into the extension
+# (StanBlocks 0.2.72 embeds a submodel called through one like its name,
+# binding its data through the call's keywords). Its raw SLIC body reads the
+# qualified name. The generative plan still names each family as the symbol
+# BRM's tables are keyed by.
 @testset "a caller-module model embeds BRM's submodels and plans them by name" begin
     model = @brm begin
         sigma ~ Exponential(1)
@@ -159,6 +168,12 @@ end
     caller = SBBRMI(brmi; total_groups=(), mod=@__MODULE__)
     @test caller.model.mod === @__MODULE__
     @test StanBlocks.stan_code(caller) == StanBlocks.stan_code(default)
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt)
+    heads = _call_heads!(Any[], caller.model.model)
+    @test GlobalRef(ext, :popefs) in heads
+    @test GlobalRef(ext, :ranef_intercept) in heads
+    @test !any(h -> h isa Union{StanBlocks.SlicModel,StanBlocks.SubmodelFn}, heads)
+    @test occursin("BayesianRegressionModelsStanBlocksExt.popefs(", string(caller.model.model))
     for sb in (default, caller)
         families = Dict(d.target => d.family for d in generative_plan(sb).declarations)
         @test families[:r_mu_g] === :ranef_intercept

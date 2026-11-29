@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.445
+
+- Requires StanBlocks 0.2.72. In a model built for the caller's module
+  (`SBBRMI(brmi; mod=@__MODULE__)`), the raw SLIC body (`sb.model.model`)
+  names BRM's submodels by a qualified name,
+  `BayesianRegressionModelsStanBlocksExt.popefs(; X = X_mu)`. On 0.2.444 it
+  held the submodel value itself, which prints as
+  `(SlicModel(untraced; inputs=0, statements=3))(; X = X_mu)`. The emitted
+  Stan program, its data, `show(::SBBRMI)` and the generative plan are
+  unchanged.
+
 ## 0.2.444
 
 - **Breaking:** StanBlocks is a weak dependency, and BridgeStan is no longer a

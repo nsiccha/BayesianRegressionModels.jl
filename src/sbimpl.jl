@@ -2147,8 +2147,9 @@ _sb_plan_lhs_name(_) = nothing
 _sb_plan_unrestricted(x) = x
 
 # The call head as the generative plan names a family. The Stan extension reads
-# a head it resolved for a caller's module (one of its submodels or functions,
-# `_sb_qualify_own`) back as the name BRM's tables are keyed by.
+# a head it resolved for a caller's module (a `GlobalRef` to one of its
+# submodels or functions, `_sb_qualify_own`) back as the name BRM's tables are
+# keyed by.
 _sb_plan_head(head) = head
 _sb_plan_family(x::Expr) = begin
     x = _sb_plan_unrestricted(x)
