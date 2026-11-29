@@ -248,3 +248,76 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
         Symbol[_rk_smooth_coordinate(name, ids) for name in state.coordinates],
         state.columns, state.responses, state.held_out)
 end
+
+# Checkpoints, carried posteriors and filter states of the spelling through
+# 0.2.440. Their identities hash the emitted program, its bound inputs and its
+# packed coordinate names (`_brm_rk_binding_identity`, `_rk_identity_statements`),
+# all of which that spelling wrote differently. An identity of the older spelling
+# is reproduced by building the same backend in that spelling and computing the
+# identity on it, inside `_rk_with_legacy_smooth` (the identities plan again).
+# Both spellings pack the same coordinates in the same order and sizes, so a
+# checkpoint whose identity is the older spelling's continues on the current
+# backend once the coordinate names it holds follow.
+
+# `rk` as the spelling through 0.2.440 builds it: its source planned with the same
+# held-out rows, completion parametrization and CAR units, or, for a data-free
+# replay, its design replayed from `state`, the older spelling's fitted state the
+# replay converted (`RKBRMI(brmi, state)`). `nothing` when that spelling writes
+# `rk`'s program as this one does (no smooth term), or `rk` is neither (a frozen
+# design, or a replay without its older state).
+function _rk_older_spelling(rk::RKBRMI; state=nothing)
+    _rk_has_smooth_terms(rk.plan) || return nothing
+    rk.generated_design === nothing && rk.model_plan === rk.plan || return nothing
+    source = brm_source(rk)
+    if rk.fitted !== nothing
+        state !== nothing && _rk_older_smooth_program(state.program) || return nothing
+        return _rk_with_legacy_smooth() do
+            RKBRMI(source, state; resample_groups=rk.fitted.resample,
+                held_out=_rk_held_out_names(rk.plan))
+        end
+    end
+    _rk_with_legacy_smooth() do
+        RKBRMI(source; held_out=_rk_held_out_names(rk.plan),
+            completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
+    end
+end
+
+# The smooth terms' ids in the older spelling's plan, paired with the current ones.
+function _rk_smooth_term_ids(older_plan, plan)
+    ids = Dict{Symbol,Symbol}()
+    for (old_predictor, predictor) in zip(_rk_replay_predictors(older_plan),
+            _rk_replay_predictors(plan))
+        for (old, term) in zip(old_predictor.terms, predictor.terms)
+            term.kind in (:hsgp, :spline) && old.kind === term.kind &&
+                (ids[old.options.id] = term.options.id)
+        end
+    end
+    ids
+end
+
+# The packed coordinate names of the older spelling's backend `older` that `rk`
+# names differently, older => current. `nothing` unless the two pack as many
+# coordinates and every difference is a smooth term's rename
+# (`_rk_smooth_coordinate`), so that a position holds one coordinate in both.
+function _rk_older_coordinate_names(older, rk)
+    old, new = _rk_bound_coordinate_names(older), _rk_bound_coordinate_names(rk)
+    length(old) == length(new) || return nothing
+    ids = _rk_smooth_term_ids(older.plan, rk.plan)
+    names = Dict{Symbol,Symbol}()
+    for (a, b) in zip(old, new)
+        a === b && continue
+        _rk_smooth_coordinate(a, ids) === b || return nothing
+        names[a] = b
+    end
+    names
+end
+
+# The older spelling's identity of `rk` by `identity(backend)`, or `nothing` when
+# `rk` has none (`_rk_older_spelling`). Returns `(older_identity, older, names)`.
+function _rk_older_identity(identity, rk; state=nothing)
+    older = _rk_older_spelling(rk; state)
+    older === nothing && return nothing
+    names = _rk_older_coordinate_names(older, rk)
+    names === nothing && return nothing
+    (_rk_with_legacy_smooth(() -> identity(older)), older, names)
+end

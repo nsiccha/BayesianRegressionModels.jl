@@ -2890,6 +2890,8 @@ function _brm_svi_drive(init, save, x, previous; caller, description, ndraws=100
             lowered = _brm_svi_lowered(x, phases.lower; completions=checkpoint_completions,
                 subject_group, nested_groups, shared_groups, unit_partition)
             check_lowered(lowered)
+            # A resume's requested globals, under the lowered backend's names.
+            global_coordinates isa Function && (global_coordinates = global_coordinates(lowered))
             m = _brm_svi_model(lowered, phases.prepare;
                 ad_backend, shared_point, subject_group, nested_groups, shared_groups, unit_partition)
             prepared = Ref{Any}(nothing)
