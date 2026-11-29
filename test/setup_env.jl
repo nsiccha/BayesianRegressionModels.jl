@@ -519,6 +519,18 @@ const PINS = [
     # own week's state (and the previous one at a week boundary) rather than
     # every week of its series (RK snag observed-scan-en-20041955);
     # test/ar1_normal_laplace.jl's growth bound checks it.
+    # 322a674fb also carries what BRM's law blocks need. RK 0.1.426 / RKPPL 0.1.278
+    # lets a scoped `merge` statement add a local to a submodel call (RK snag
+    # rkppl-scoped-mer-ad54cf14), and RKPPL 0.1.277
+    # takes a definition such as `g_fit_levels` as a slice declaration's axis
+    # (snag rkppl-eachrow-sl-f66ade99): BRM's law blocks and their standard
+    # overlay need both (test/rk_law_overlay.jl). RK 0.1.428 batches a HAVE
+    # port by the name `prepare` accepted when a submodel returns a local
+    # (RK snag vectorize-refuse-48a679df), which a law block's call is
+    # (`level_inputs`, test/rk_new_population.jl), and RKPPL 0.1.280 lowers a
+    # merged model with `frozen` and `cache` (RK snag
+    # lower-rkppl-on-a-3649e4be), which a data-free replay and the lowering
+    # cache of a law program need.
     ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "322a674fb62e496810ca1bc05c9fbd1cec3564ee"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.

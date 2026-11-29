@@ -88,9 +88,9 @@ end
 const _BRM_SVI_BINDING_TAG = "brm-svi-v1"
 
 # What the run's target and coordinates depend on besides its streaming carry.
-# `older` (current => older coordinate name) computes it as the smooth-term
-# spelling through 0.2.440 named the fixed coordinates, to compare it with a
-# checkpoint of that spelling (`_brm_svi_smooth_checkpoint`).
+# `older` (current => older coordinate name) computes it as an older spelling
+# named the fixed coordinates, to compare it with a checkpoint of that spelling
+# (`_brm_svi_older_checkpoint`).
 function _brm_svi_identity(t; older=nothing)
     m = t.m
     estimated = Set(vcat(t.globals, reduce(vcat, t.units; init=Int[])))
@@ -234,32 +234,32 @@ function _brm_svi_same_binding(rk, saved)
         (true, false))
 end
 
-# An optimizer checkpoint of the smooth-term spelling through 0.2.440 as one of
-# `rk`'s: when its binding is the older spelling's binding of `rk`
+# An optimizer checkpoint of an older spelling (`_rk_older_spellings`) as one of
+# `rk`'s: when its binding is an older spelling's binding of `rk`
 # (`_rk_older_identity`), its binding becomes `rk`'s, the global coordinates it
 # requested take their current names, and `older_spelling` (current => older
 # name) lets the resume compare the fixed coordinates under the names it saved.
-# A checkpoint of the older spelling that differs from it in more than the
-# program is refused by what differs there. Any other checkpoint is returned as
-# it is, for the ordinary checks to judge.
+# A checkpoint whose program is an older spelling's but that differs from it in
+# more is refused by what differs there. Any other checkpoint is returned as it
+# is, for the ordinary checks to judge.
 # `preprocessing`: the older spelling's fitted state a window's replay `rk`
 # converted (its carry's), from which that replay's older spelling is built.
-function _brm_svi_smooth_checkpoint(rk, state::BRMSVIOptimizerState; preprocessing=nothing)
+function _brm_svi_older_checkpoint(rk, state::BRMSVIOptimizerState; preprocessing=nothing)
     saved = state.identity
     _brm_svi_same_binding(rk, saved) && return state
     if hasproperty(saved, :binding_parts)
-        older = _rk_older_identity(_brm_rk_binding_parts, rk; state=preprocessing)
+        differences = parts -> _brm_rk_binding_differences(parts, saved.binding_parts)
+        older = _rk_older_identity(_brm_rk_binding_parts, rk; state=preprocessing,
+            accept=parts -> !("its emitted program" in differences(parts)))
         older === nothing && return state
         parts, _, names = older
-        differences = _brm_rk_binding_differences(parts, saved.binding_parts)
-        "its emitted program" in differences && return state
-        isempty(differences) || throw(_brm_svi_identity_refusal(join(differences, ", ")))
+        isempty(differences(parts)) ||
+            throw(_brm_svi_identity_refusal(join(differences(parts), ", ")))
     else
         older = _rk_older_identity(backend -> _brm_svi_same_binding(backend, saved), rk;
-            state=preprocessing)
+            state=preprocessing, accept=isequal(true))
         older === nothing && return state
-        matches, _, names = older
-        matches || return state
+        _, _, names = older
     end
     current(name) = get(names, name, name)
     identity = merge(saved, (; binding=_brm_rk_binding_identity(rk, _BRM_SVI_BINDING_TAG),
@@ -441,7 +441,7 @@ function _brm_svi_resume(save, x, checkpoint; device=:cpu, ndraws=1000, stop_aft
         "brm_svi_resume: unsupported optimizer checkpoint format $(state.format)"))
     options = (; kwargs...)
     # A window's checkpoint binds a replay of its carry's preprocessing, as its
-    # carry held it (`_brm_svi_smooth_checkpoint`).
+    # carry held it (`_brm_svi_older_checkpoint`).
     preprocessing = state.previous === nothing ? nothing : state.previous.preprocessing
     if state.previous !== nothing
         x, options = _brm_svi_window_input(state.previous, x, options; caller="brm_svi_resume")
@@ -452,13 +452,12 @@ function _brm_svi_resume(save, x, checkpoint; device=:cpu, ndraws=1000, stop_aft
     # records no parametrization and is lowered from the grouping options.
     checkpoint_completions = x isa BRMI && hasproperty(state.identity, :completions) ?
         state.identity.completions : nothing
-    # The checkpoint as the lowered backend reads it: one of the smooth-term
-    # spelling through 0.2.440 continues under that backend's names
-    # (`_brm_svi_smooth_checkpoint`).
+    # The checkpoint as the lowered backend reads it: one of an older spelling
+    # continues under that backend's names (`_brm_svi_older_checkpoint`).
     resumed = Ref(state)
     function check_lowered(lowered)
         rk = _brm_svi_backend(lowered)
-        resumed[] = _brm_svi_smooth_checkpoint(rk, state; preprocessing)
+        resumed[] = _brm_svi_older_checkpoint(rk, state; preprocessing)
         _brm_svi_check_binding(rk, resumed[].identity)
     end
     call = (; caller="brm_svi_resume", ndraws, stop_after, checkpoint_every, progress,

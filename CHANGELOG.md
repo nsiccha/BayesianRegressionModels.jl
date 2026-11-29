@@ -12,6 +12,62 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.451
+
+- **The model is the model on RKBRMI.** The RKPPL program BRM emits states
+  each Gaussian group-level block and each non-centred `mi(x)` completion as
+  its law, and the parametrization the backend samples is applied afterwards
+  as BRM's standard overlay, with RKPPL's `merge`. A `(1 | g)` block reads
+  `b[1:length(levels(g)), 1:1] .~ Normal.(0, tau[1])`, a correlated
+  `(1 + x | g)` block `eachrow(b[1:length(levels(g)), 1:K]) .~
+  MvNormalCholesky(zeros(K), tau .* L)`, and under `completions =
+  :noncentered` a missing covariate's entries `y_mis[axes(rows, 1)] .~
+  Normal.(mu, sigma)`, the program `completions = :centered` emits. The
+  backend lowers that program merged with the overlay `b_g.z[…] .~
+  Normal.(0, 1)`, `b_g.b = b_g.z .* b_g.tau[1]` (`b_g.z * transpose(b_g.tau
+  .* b_g.L)`; `xm.z_mis`, `xm.y_mis = …` for a completion). Its coordinates,
+  log density and gradient are exactly those of the former non-centred
+  program, so draws, starts, the coordinate transport, NLME unit draws,
+  adaptive centring and replays are unchanged.
+  - `rkppl_model(rk)` and `rkppl_source(rk)` return the model as written.
+    A consumer that pairs a model with `rk_bound_plan(rk)` (the SMC filter
+    extension does) needs the sampled one, model plus overlay.
+  - New: `rkppl_overlay(rk)` returns the overlay as an `Expr` (`nothing`
+    when no block is stated as its law), so `merge(rkppl_model(rk),
+    rkppl_overlay(rk))` is the program the backend samples, and
+    `rkppl_source(rk; part = :overlay)` prints it.
+  - Student-t, known-correlation, supplied-scale (R2D2M2) and stratified
+    blocks, a block inside a component's submodel or a collection cell,
+    HSGP weights, `mi` shares and totals and `car` units keep their
+    non-centred bodies for now.
+  - The program a fitted state, a checkpoint or a carried posterior stores
+    holds the overlay too, as `overlay:` statements after the main ones: it
+    fixes the parametrization their coordinates are in.
+  - A fitted state saved by an earlier BRM still replays: its program is
+    compared with the non-centred spelling as an earlier era.
+  - An SVI checkpoint that BRM 0.2.441 to 0.2.450 wrote for a model with
+    such a block continues, as 0.2.443 continues one of the smooth-term
+    spelling: an optimizer checkpoint (`brm_svi_resume`), a streaming carry
+    (`brm_svi_fit(carry, window)`, a GaussianBlockLaplace carry too) and a
+    window's optimizer checkpoint. BRM builds the same backend in the
+    non-centred spelling, checks the checkpoint against it and continues on
+    the current backend; no coordinate is renamed, and the continuation is
+    the earlier version's own. A checkpoint of the smooth-term spelling
+    through 0.2.440 still continues: that spelling is non-centred too.
+  - Still refused across 0.2.451, for a model with such a block: an SMC
+    checkpoint, a carried posterior and a filter state, which
+    ReactiveKernelsPPL binds to the program that wrote them, and an SVI
+    slice state or start (`brm_svi_combine`, `start=`). Finish such a run on
+    the version that started it, or start it again.
+  - `emit_rk_artifact` writes v5 artifacts, which add `laws` (the
+    standard overlay) to v4's keys; `rk_translate_artifact` applies it.
+  - Needs ReactiveKernelsPPL 0.1.280 (a merged model lowers with `frozen`
+    and `cache`; 0.1.278: a scoped `merge` appends a local to a submodel
+    call; 0.1.277: a definition as a slice declaration's axis) and
+    ReactiveKernels 0.1.428 (a HAVE port batched by the name of a submodel
+    call that returns a local, as a law block's call does), within the
+    0.1.433 floor.
+
 ## 0.2.450
 
 - The ReactiveKernels compat floor is 0.1.433 and the ReactiveKernelsPPL

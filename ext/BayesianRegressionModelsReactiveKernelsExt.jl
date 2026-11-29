@@ -312,7 +312,10 @@ end
 struct _RKProgram
     emitted::BRM._RKEmittedProgram
     mod::Module
+    # The model as written (`rkppl_model`) and the target the backend samples,
+    # that model with BRM's standard overlay applied (`_rk_target_model`).
     captured::BRM._RKOnce
+    target::BRM._RKOnce
     inputs::BRM._RKSourceInputs
     builds::Union{Nothing,KernelBuildCache}
     plans::Union{Nothing,LoweringCache}
@@ -321,8 +324,8 @@ end
 _rk_child_revisions(emitted) = Tuple(kernel_revision(value) for (_, value) in
     emitted.bindings if value isa KernelSpec)
 _RKProgram(emitted::BRM._RKEmittedProgram) =
-    _RKProgram(emitted, _rk_emit_module(emitted), BRM._RKOnce(), BRM._RKSourceInputs(emitted),
-        nothing, nothing, _rk_child_revisions(emitted))
+    _RKProgram(emitted, _rk_emit_module(emitted), BRM._RKOnce(), BRM._RKOnce(),
+        BRM._RKSourceInputs(emitted), nothing, nothing, _rk_child_revisions(emitted))
 # A program is code, as a compiled function is: a copy of a backend (a
 # per-chain copy) shares it with the original, and its replays share it too.
 # Julia refuses to deepcopy the module it holds.
@@ -412,7 +415,7 @@ function _rk_fitted_program(emitted, declaration, revisions)
         end
         slot.value
     end
-    _RKProgram(emitted, code.mod, BRM._RKOnce(), BRM._RKSourceInputs(emitted),
+    _RKProgram(emitted, code.mod, BRM._RKOnce(), BRM._RKOnce(), BRM._RKSourceInputs(emitted),
         code.builds, code.plans, revisions)
 end
 
@@ -423,11 +426,19 @@ end
 # program's `plans` reuse an earlier open's structural pass, including one made
 # by a package image's workload: RKPPL still reads the current inputs and frozen
 # record on every call, and lowers afresh what its cache does not recognize.
+#
+# A program stating blocks as their law lowers its target, the model with
+# BRM's standard overlay merged in (`_rk_target_model`); RKPPL keeps the
+# overlay's scoped edits only when it lowers the merged model itself.
 function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing)
     columns = BRM._rk_source_data_columns(plan, program.inputs; frozen)
     conditioned = BRM._rk_observed_names(plan)
-    lower() = lower_rkppl(program.emitted.main, columns; mod=program.mod, conditioned,
-        frozen, cache=program.plans)
+    # A merged model takes `frozen` and `cache` from RKPPL 0.1.280.
+    lower() = isempty(program.emitted.laws) ?
+        lower_rkppl(program.emitted.main, columns; mod=program.mod, conditioned,
+            frozen, cache=program.plans) :
+        lower_rkppl(_rk_target_model(program), columns; conditioned, frozen,
+            cache=program.plans)
     unbound = lower()
     # A workload that opens a fit once stores its lowering, which compiles only
     # the storing. Replay it once while the image is generated, so the image
@@ -518,13 +529,20 @@ end
 Base.@nospecializeinfer BRM._rk_retained_program(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_program(backend).emitted
 
-function BRM.rkppl_model(backend::BRM.RKBRMI)
-    program = _rk_program(backend)
-    BRM._rk_once!(program.captured) do
-        Core.eval(program.mod, Expr(:macrocall, Symbol("@rkppl"),
-            LineNumberNode(0), program.emitted.main))
-    end
+# The model as written: every converted block stated as its law.
+_rk_captured_model(program::_RKProgram) = BRM._rk_once!(program.captured) do
+    Core.eval(program.mod, Expr(:macrocall, Symbol("@rkppl"),
+        LineNumberNode(0), program.emitted.main))
 end
+# The model the backend samples: the model as written with BRM's standard
+# overlay of its law blocks (`BRM._rk_law_overlay`) applied by RKPPL `merge`.
+_rk_target_model(program::_RKProgram) = BRM._rk_once!(program.target) do
+    model = _rk_captured_model(program)
+    overlay = BRM._rk_law_overlay(program.emitted)
+    overlay === nothing ? model : Base.merge(model, overlay)
+end
+BRM.rkppl_model(backend::BRM.RKBRMI) = _rk_captured_model(_rk_program(backend))
+BRM._rk_target_model(backend::BRM.RKBRMI) = _rk_target_model(_rk_program(backend))
 
 const _RK_STATISTICAL_MODEL_MODULE = Ref{Union{Nothing,Module}}(nothing)
 const _RK_STATISTICAL_MODEL_LOCK = ReentrantLock()
@@ -557,13 +575,13 @@ BRM.rkppl_model(name::Symbol) = hasproperty(BRM._BRM_STATISTICAL_MODELS, name) ?
 """
     rk_translate_artifact(artifact) -> bound `StructuralPlan`
 
-Translate a v4 append artifact (`BRM.emit_rk_artifact` shape) through the
+Translate a v5 append artifact (`BRM.emit_rk_artifact` shape) through the
 production route, using the same definition module and data bindings as
 live `RKBRMI` builds. Fails closed on shape/version skew.
 """
 function BRM.rk_translate_artifact(artifact)
-    keys(artifact) == (:case_id, :ast, :defs, :bindings, :plan, :meta) || error(
-        "RK artifact: not a v4 artifact (keys $(keys(artifact)))")
+    keys(artifact) == (:case_id, :ast, :defs, :bindings, :laws, :plan, :meta) || error(
+        "RK artifact: not a v5 artifact (keys $(keys(artifact)))")
     artifact.meta.generator_version == BRM.rk_artifact_version() || error(
         "RK artifact: case `$(artifact.case_id)` has generator_version " *
         "$(artifact.meta.generator_version); this BRM translates " *
@@ -571,9 +589,7 @@ function BRM.rk_translate_artifact(artifact)
     artifact.plan isa BRM._RK_ARTIFACT_PLAN_TYPES || error(
         "RK artifact: case `$(artifact.case_id)` carries a " *
         "$(typeof(artifact.plan)), not an RK plan")
-    emitted = BRM._RKEmittedProgram(
-        artifact.defs, artifact.ast, artifact.bindings)
-    return _rk_translate_from_emitted(artifact.plan, emitted)
+    return _rk_translate_from_emitted(artifact.plan, BRM._rk_artifact_program(artifact))
 end
 
 # The executable `model` of an `RKBRMI` is the thin-layer `(; spec, layout)`
@@ -1180,9 +1196,7 @@ end
 function BRM._rk_cut_lowering(joint::BRM.RKBRMI, pins::NamedTuple)
     program = _rk_program(joint)
     columns = BRM._rk_source_data_columns(joint.plan, program.emitted)
-    model = Core.eval(program.mod, Expr(:macrocall, Symbol("@rkppl"),
-        LineNumberNode(0), program.emitted.main))
-    lowered = lower_rkppl(Base.merge(model, pins), columns;
+    lowered = lower_rkppl(Base.merge(_rk_target_model(program), pins), columns;
         conditioned=BRM._rk_observed_names(joint.plan))
     (; lowered, columns)
 end

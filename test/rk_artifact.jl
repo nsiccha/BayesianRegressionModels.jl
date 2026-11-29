@@ -3,7 +3,7 @@
 # Run: julia --project=test test/rk_artifact.jl
 #
 # Fixture-tests the BRM side of the parity-closeout append sweep (pair
-# closeout-appends): v4 artifact emit → serialize → read (RK-free),
+# closeout-appends): v5 artifact emit → serialize → read (RK-free),
 # artifact → bound-plan translation through the production route
 # (behavioral equivalence with the live RKBRMI path), the Layer-2 plan
 # dump, the explicit SB name-map machinery (pure), and the SB Stan
@@ -89,7 +89,7 @@ end
     brmi = _gaussian_brmi()
     a = BRM.emit_rk_artifact(brmi; case_id="fixture-gauss",
         provenance="test/rk_artifact.jl", brm_pin="test-pin")
-    @test keys(a) == (:case_id, :ast, :defs, :bindings, :plan, :meta)
+    @test keys(a) == (:case_id, :ast, :defs, :bindings, :laws, :plan, :meta)
     @test a.case_id == "fixture-gauss"
     @test a.ast isa Expr && a.ast.head === :block
     # The population effects are one self-contained component submodel.
@@ -100,7 +100,7 @@ end
     @test a.plan.n_obs == 6
     @test sort!(collect(keys(a.plan.columns))) == [:x, :y]
     @test a.meta.case_id == "fixture-gauss"
-    @test a.meta.generator_version == BRM.rk_artifact_version() == 4
+    @test a.meta.generator_version == BRM.rk_artifact_version() == 5
     @test a.meta.brm_pin == "test-pin"
     @test a.meta.emitted_at isa Int && a.meta.emitted_at > 0
     @test a.meta.julia_version == string(VERSION)

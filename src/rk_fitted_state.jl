@@ -288,7 +288,9 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     if replan !== nothing && _rk_has_smooth_terms(plan)
         older = _rk_with_legacy_smooth() do
             older_plan === nothing && (older_plan = replan())
-            older = _rk_emit_ast(older_plan; documentation)
+            # Every program of that spelling was written non-centred, before
+            # BRM stated blocks as their law (0.2.451).
+            older = _rk_emit_ast(older_plan; documentation, laws=nothing)
             recognised, nearer = _rk_recognised_fitted_state(state, older_plan, older,
                 documentation; prefix)
             closest = _rk_closer_program(closest, nearer)
@@ -316,6 +318,15 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     stored, current = compared(emitted)
     stored == current && return state, (stored, current)
     closest = (stored, current)
+    # Before 0.2.451 BRM wrote group-level blocks and non-centred completions
+    # in their sampling spelling instead of as their law; that program and
+    # this one's target are the same model, coordinates and density. Every
+    # earlier spelling below is also non-centred (`laws = nothing`). The state
+    # replays as this BRM's, its program included, as the eras below convert
+    # theirs: a carry that continues on the replay stores this BRM's program.
+    legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing))
+    ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
+    closest = _rk_closer_program(closest, legacy)
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
     for predictor in _rk_replay_predictors(plan), term in predictor.terms
@@ -335,14 +346,14 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     if any(s -> startswith(s, "binding: _rk_kernel_stan_add") ||
             startswith(s, "binding: _rk_kernel_stan_sub"), stored)
         legacy = compared(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, true) do
-            _rk_emit_ast(plan; documentation, options...)
+            _rk_emit_ast(plan; documentation, laws=nothing, options...)
         end)
         ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
             prefix), legacy
         closest = _rk_closer_program(closest, legacy)
     end
     if !isempty(literals)
-        legacy = compared(_rk_emit_ast(plan; documentation, options...))
+        legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing, options...))
         ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
             prefix), legacy
         closest = _rk_closer_program(closest, legacy)
@@ -351,6 +362,10 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
 end
 _rk_closer_program(a, b) =
     _rk_first_program_difference(b...) > _rk_first_program_difference(a...) ? b : a
+
+# `state` with `program` as the program it stores, every other field as it is.
+_rk_with_fitted_program(state::BRMFittedState, program) = BRMFittedState(
+    (name === :program ? program : getfield(state, name) for name in fieldnames(BRMFittedState))...)
 
 function _rk_restore_hsgp_levels(state, emitted, program, by_input; prefix)
     values, inputs = state.fitted.values, state.fitted.inputs

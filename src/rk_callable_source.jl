@@ -80,16 +80,17 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
         append!(pending, provider_bindings)
     end
     resolved = _RKEmittedProgram(_rk_unique_source_definitions(definitions),
-        emitted.main, bindings, reusable_code)
+        emitted.main, bindings, reusable_code, emitted.laws)
     _rk_validate_source_definitions(resolved)
     resolved
 end
 
 # `taken` holds the emitter's reserved names, including data columns the
 # source may never spell but the program binds by name.
-_rk_source_program(definitions, main, bindings, taken=(); reusable_code=Dict{Symbol,Any}()) =
+_rk_source_program(definitions, main, bindings, taken=(); reusable_code=Dict{Symbol,Any}(),
+        laws=Dict{Symbol,Any}()) =
     _rk_resolve_callable_sources(_rk_name_callable_bindings(
-        _RKEmittedProgram(definitions, main, bindings, reusable_code), taken))
+        _RKEmittedProgram(definitions, main, bindings, reusable_code, laws), taken))
 
 # An opaque callable is bound under a placeholder while the program is
 # emitted; `#` keeps it out of every authored and generated name.
@@ -173,7 +174,8 @@ function _rk_name_callable_bindings(emitted::_RKEmittedProgram, taken=())
         Expr[_rk_rename_symbols(definition, renames) for definition in emitted.defs],
         _rk_rename_symbols(emitted.main, renames),
         Pair{Symbol,Any}[get(renames, name, name) => callable
-            for (name, callable) in emitted.bindings], emitted.reusable_code)
+            for (name, callable) in emitted.bindings], emitted.reusable_code,
+        _rk_rename_laws(emitted.laws, renames))
 end
 
 _rk_rename_symbols(value, renames) = value

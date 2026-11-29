@@ -23,7 +23,7 @@ _rk_plan_summary(plan::_RKUnconditionedPlan) =
     "unconditioned program (zero fitted coordinates; omitted responses: " *
     (isempty(plan.responses) ? "none" : join(plan.responses, ", ")) * ")"
 _rk_observed_names(::_RKUnconditionedPlan) = ()
-_rk_emit_ast(::_RKUnconditionedPlan; documentation=()) =
+_rk_emit_ast(::_RKUnconditionedPlan; documentation=(), laws=nothing) =
     _RKEmittedProgram(Expr[], Expr(:block), Pair{Symbol,Any}[])
 
 # The same prior fit has a second graph for generation and readouts. Its
@@ -272,8 +272,10 @@ end
 function _rk_prior_rng_source(emitted::_RKEmittedProgram, normalize=Returns(true))
     main = _rk_prior_rng_expr(emitted.main, normalize)
     defs = map(def -> _rk_prior_rng_expr(def, normalize), emitted.defs)
-    main == emitted.main && defs == emitted.defs && return emitted
-    _RKEmittedProgram(defs, main, emitted.bindings, emitted.reusable_code)
+    laws = Dict{Symbol,Any}(name => _RKLawOverlay(Any[s isa Expr ? _rk_prior_rng_expr(s, normalize) : s
+        for s in overlay.statements]) for (name, overlay) in emitted.laws)
+    main == emitted.main && defs == emitted.defs && laws == emitted.laws && return emitted
+    _RKEmittedProgram(defs, main, emitted.bindings, emitted.reusable_code, laws)
 end
 
 # Slice the augmented program in reverse dependency order. Fitted declarations

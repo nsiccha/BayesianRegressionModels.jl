@@ -21,12 +21,15 @@
 """
     rkppl_source(rk::RKBRMI; part = :all) -> String
 
-The ReactiveKernelsPPL program `rk` runs, as source text.
+The ReactiveKernelsPPL model `rk` emits, as source text: the model as written.
 
 `RKBRMI` emits one program per model: definitions (the submodels and numerical
 graphs its statements call) and a main block with one statement per prior,
-value and observation. `rkppl_source` returns that program as it would be
-typed:
+value and observation. A converted block is stated as its law (a group-level
+block `b[…] .~ Normal.(0, tau[1])`, a missing covariate's entries under their
+law); the parametrization `rk` samples is BRM's standard overlay of those
+blocks, merged in afterwards ([`rkppl_overlay`](@ref)). `rkppl_source` returns
+the model as it would be typed:
 
 - each definition under its docstring, a submodel as `@rkppl name(args...) =
   begin … end`, a numerical graph as `ReactiveKernels.@kernel name(args...) =
@@ -38,7 +41,10 @@ A sum or product of several terms reads as it is typed, `a .+ b .+ c`.
 
 `part = :main` returns the statements of the main block alone, one per line
 and without the enclosing `@rkppl begin … end`; `part = :definitions` returns
-the definitions alone.
+the definitions alone. `part = :overlay` returns the standard overlay as
+`overlay = quote … end`, its statements in the model's names, or `""` when the
+model states no block as its law: `merge(model, overlay)` is the program `rk`
+samples.
 
 The text names the program's inputs and the `brm_*` preparation functions; it
 does not carry their values. [`rk_bound_data`](@ref) returns the bound inputs
@@ -52,10 +58,18 @@ write("model.jl", rkppl_source(rk))
 ```
 """
 function rkppl_source(backend::RKBRMI; part::Symbol=:all)
-    part in (:all, :main, :definitions) || throw(ArgumentError(
-        "rkppl_source: `part` is :all, :main or :definitions, not $(repr(part))"))
+    part in (:all, :main, :definitions, :overlay) || throw(ArgumentError(
+        "rkppl_source: `part` is :all, :main, :definitions or :overlay, not $(repr(part))"))
     program = _rk_retained_program(backend)
     io = IOBuffer()
+    if part === :overlay
+        overlay = _rk_law_overlay(program)
+        overlay === nothing && return ""
+        println(io, "overlay = quote")
+        _rk_print_statements(io, overlay.args, 4)
+        println(io, "end")
+        return String(take!(io))
+    end
     if part !== :main
         _rk_print_definitions(io, program.defs)
         part === :all && !isempty(program.defs) && print(io, "\n")

@@ -196,10 +196,10 @@ function _brm_svi_laplace_checkpoint(rng,t,q,draws,previous,layout,active)
         previous===nothing ? 0 : previous.updates+1)
 end
 
-# A GaussianBlockLaplace carry of the older spelling as the window's, as above:
+# A GaussianBlockLaplace carry of an older spelling as the window's, as above:
 # its coordinate names, the names its shared blocks are keyed by and its units'
 # keys follow.
-function _brm_svi_smooth_carry(rk, view, previous::BRMSVILaplaceState)
+function _brm_svi_older_carry(rk, view, previous::BRMSVILaplaceState)
     renames = _brm_svi_older_carry_renames(rk, view, previous)
     renames === nothing && return previous
     (; name, key) = renames

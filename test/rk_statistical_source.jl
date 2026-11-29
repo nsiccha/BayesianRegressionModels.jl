@@ -77,7 +77,10 @@ end
 function check_statistical_source(brmi, data; repeated=false, collision=false)
     before = deepcopy(data)
     backend = check_rk_source_roundtrip(RKBRMI(brmi))
-    emitted = BRM._rk_emit_ast(backend.plan)
+    # The program the backend samples, in one spelling: its blocks' sampling
+    # bodies, which `test/rk_law_overlay.jl` proves equal to the model as
+    # written (blocks stated as their law) with BRM's standard overlay.
+    emitted = BRM._rk_emit_ast(backend.plan; laws=nothing)
     definitions = block_definitions(emitted)
     @test !isempty(definitions)
     source = sprint(Base.show_unquoted, emitted.main)
@@ -311,12 +314,14 @@ end
     @test :(X_mu = hcat(ones(length(c)), x)) in main.args
     @test :(pop_mu ~ brm_population_effects(X_mu, 2, 0.0, 1.0)) in main.args
     definitions = Dict(submodel_name(d) => strip_lines(d) for d in submodels(emitted))
+    # The block is stated as its law; RKBRMI samples it non-centred through
+    # BRM's standard overlay (`test/rk_law_overlay.jl`).
     @test definitions[:brm_correlated_group_effects] == strip_lines(:(
         brm_correlated_group_effects(g, K, eta) = begin
             tau[1:K] .~ Exponential.(0.7)
             L ~ LKJCholesky(K, eta)
-            z[1:length(levels(g)), 1:K] .~ Normal.(0, 1)
-            return z * transpose(tau .* L)
+            eachrow(b[1:length(levels(g)), 1:K]) .~ MvNormalCholesky(zeros(K), tau .* L)
+            return b
         end))
     @test definitions[:brm_monotonic_effect] == strip_lines(:(
         brm_monotonic_effect(c, alpha, loc, scale) = begin

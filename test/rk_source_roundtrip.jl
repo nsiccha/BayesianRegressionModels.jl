@@ -6,9 +6,13 @@ function check_rk_source_roundtrip(backend; ad_backend=nothing)
     brm = BayesianRegressionModels
     ext = Base.get_extension(brm, :BayesianRegressionModelsReactiveKernelsExt)
     emitted = brm._rk_emit_ast(backend.plan)
+    # The model as written, and the standard overlay of its law blocks.
+    retype(x) = Meta.parse(sprint(Base.show_unquoted, x))
+    laws = Dict{Symbol,Any}(name => brm._RKLawOverlay(Any[retype(s) for s in overlay.statements])
+        for (name, overlay) in emitted.laws)
     retyped = brm._RKEmittedProgram(
-        [Meta.parse(sprint(Base.show_unquoted, definition)) for definition in emitted.defs],
-        Meta.parse(sprint(Base.show_unquoted, emitted.main)), emitted.bindings)
+        [retype(definition) for definition in emitted.defs],
+        retype(emitted.main), emitted.bindings, Dict{Symbol,Any}(), laws)
     original = ext._rk_translated_plan(backend.plan)
     translated = ext._rk_translate_from_emitted(backend.plan, retyped)
     rebuilt = Base.invokelatest(ReactiveKernelsPPL.build_kernel, translated)
