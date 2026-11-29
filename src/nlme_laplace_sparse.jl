@@ -175,6 +175,11 @@ mutable struct BRMSparseLaplaceProblem{K}
     tsbptr::Vector{Int}
     tsb::Vector{Int}
     wsblocks::Vector{Vector{Int}}
+    # The blocks each block shares a piece of the density with
+    # (`sblock_neighbours`) and each component's colour classes
+    # (`sblock_colours[c]`), which share none (`_brm_spl_block_colours!`).
+    sblock_neighbours::Vector{Vector{Int}}
+    sblock_colours::Vector{Vector{Vector{Int}}}
     # Factors by observation (`_brm_spl_cells!`): per observation its
     # cell query, compact AD and cells, each with its selection, its integrated
     # draws (`lz`, ascending) at selection positions `lpos`, its population
@@ -680,7 +685,8 @@ function _brm_sparse_laplace_problem(backend::RKBRMI, integrate; ad_backend, tol
         Int[], Int[], Int[], (;),
         spzeros(0, 0), Int[], Int[], Int[], Int32[], Int[], Vector{Int}[], Int[], Int[], Float64[],
         Vector{Int}[],
-        Float64[], Int[], Vector{Int}[], Int[], Int[], Int[], Vector{Int}[], Any[], omega,
+        Float64[], Int[], Vector{Int}[], Int[], Int[], Int[], Vector{Int}[],
+        Vector{Int}[], Vector{Vector{Int}}[], Any[], omega,
         false,
         u0[population], zeros(nψ), Int[], Int[], Float64[], copy(u0), Ref{Any}(nothing),
         Float64(tol), Int(maxiter), 0, 0, 0, 0, 0, 0, nothing, nothing, nothing, nothing)
@@ -1638,6 +1644,55 @@ function _brm_spl_step_blocks!(p::BRMSparseLaplaceProblem)
         push!(p.tsbptr, length(p.tsb) + 1)
     end
     p.wsblocks = [unique(p.sblock[i] for i in cols) for cols in p.wcols]
+    _brm_spl_block_colours!(p)
+end
+
+# The step blocks' conflict graph and a colouring of it. Two blocks conflict
+# when one piece of the density reads both: a term or cell (`tsb`), a prior
+# coupling on h's pattern (an edge, a CAR pair, a field's or a correlated
+# effect's precision) or a soft sum (`wsblocks`). Each component's blocks are
+# coloured greedily, most conflicts first (Welsh and Powell), in time linear in
+# the conflicts, so no two blocks of one colour conflict. Nested units never
+# conflict; crossed groupings need as many colours as their conflicts force,
+# usually a handful: 24 stop blocks that all read one block's crossed effects,
+# with a CAR walk along the stops, take four.
+function _brm_spl_block_colours!(p::BRMSparseLaplaceProblem)
+    nb = length(p.sblocks)
+    neighbours = [Int[] for _ in 1:nb]
+    link!(a, b) = a == b || (push!(neighbours[a], b); push!(neighbours[b], a))
+    for t in 1:(length(p.tsbptr) - 1)
+        r = p.tsbptr[t]:(p.tsbptr[t + 1] - 1)
+        for x in r, y in r
+            x < y && link!(p.tsb[x], p.tsb[y])
+        end
+    end
+    P = p.pattern
+    for j in axes(P, 2), k in nzrange(P, j)
+        i = rowvals(P)[k]
+        i < j && link!(p.sblock[i], p.sblock[j])
+    end
+    for blocks in p.wsblocks, x in eachindex(blocks), y in eachindex(blocks)
+        x < y && link!(blocks[x], blocks[y])
+    end
+    foreach(v -> sort!(unique!(v)), neighbours)
+    colour = zeros(Int, nb)
+    seen = zeros(Int, nb + 1)
+    colours = [Vector{Int}[] for _ in eachindex(p.components)]
+    for k in sort!(collect(1:nb); by=k -> (p.sblock_component[k], -length(neighbours[k]), k))
+        for j in neighbours[k]
+            colour[j] > 0 && (seen[colour[j]] = k)
+        end
+        c = 1
+        while seen[c] == k
+            c += 1
+        end
+        colour[k] = c
+        classes = colours[p.sblock_component[k]]
+        length(classes) < c && push!(classes, Int[])
+        push!(classes[c], k)
+    end
+    p.sblock_neighbours = neighbours
+    p.sblock_colours = colours
     p
 end
 
@@ -2235,17 +2290,27 @@ function _brm_spl_search!(p::BRMSparseLaplaceProblem, φ::AbstractVector; start=
     (; finite=true, pop..., z, u, h, F, W, iterations)
 end
 
+# How often a step block halves its share of a refused Newton step before its
+# component falls back to the sweep. Each round is an assembly of the whole
+# problem, and a block that shares terms with others can stay refused at any
+# length, since the others' moves change its terms as well. At 2⁻¹⁶ of its
+# Newton step a block moves nothing the sweep would not: on the 27,024-row
+# model of snag sparse-laplace-n-dd16ab30, where every blockwise step ran all
+# 60 rounds of before and still left about 90 blocks refused, 16 rounds gave
+# the same Newton steps and mode in 96 s instead of 181 s.
+const _BRM_SPL_BLOCK_ROUNDS = 16
+
 # One step along the Newton direction δ for the moving components, in place
 # in z. A component first tries the full step (Armijo on its density, or its
 # decrement at the rounding floor). Where that fails, each of its step blocks
 # halves its own step length until its own terms gain (Armijo on the terms and
-# prior pieces that touch it, with its share of the decrement); a component
-# whose density still did not rise then takes a block Gauss–Seidel sweep: each
-# block in turn its own Newton step on its own terms with the others fixed,
-# which can only raise it. Every accepted trial also has finite first and
-# second derivatives. Updates fc, g and h to the accepted z; the usual full
-# step therefore needs just one derivative assembly. False when a component
-# finds no finite gain.
+# prior pieces that touch it, with its share of the decrement), at most
+# `_BRM_SPL_BLOCK_ROUNDS` times; a component whose density still did not rise
+# then takes a block Gauss–Seidel sweep (`_brm_spl_sweep!`): each block its own
+# Newton step on its own terms with the others fixed, which can only raise it.
+# Every accepted trial also has finite first and second derivatives. Updates
+# fc, g and h to the accepted z; the usual full step therefore needs just one
+# derivative assembly. False when a component finds no finite gain.
 function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, converged;
         weight::Float64=1.0, search=nothing, trial_precision=nothing)
     p.algebra === nothing || return _brm_operator_step!(p, pop, z, δ, g, h, fc, converged;
@@ -2299,7 +2364,7 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
     # The first round's trial is the full step assembled above (the components
     # that took it are at it in z, the others' blocks step by t = 1), so it
     # reads that assembly's block values and derivatives.
-    for round in 1:60
+    for round in 1:_BRM_SPL_BLOCK_ROUNDS
         if round > 1
             for i in 1:n
                 k = p.sblock[i]
@@ -2322,21 +2387,26 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
         end
         all(accepted) && break
     end
-    swept = false
+    complete = trues(length(fc))
+    for k in 1:nb
+        accepted[k] || (complete[p.sblock_component[k]] = false)
+    end
+    swept = Int[]
     for c in eachindex(fc)
         converged[c] && continue
-        if all(accepted[k] for k in 1:nb if p.sblock_component[k] == c) && isfinite(ft[c]) &&
+        if complete[c] && isfinite(ft[c]) &&
                 ft[c] >= fc[c] - _BRM_LAP_VALUE_ROUNDING * abs(fc[c])
             for i in p.components[c]
                 z[i] = trial[i]
             end
         else
-            p.sweeps += 1
-            _brm_spl_sweep!(p, pop, z, c; weight) || return false
-            swept = true
+            push!(swept, c)
         end
     end
-    if swept
+    # The components share nothing, so one sweep steps them all.
+    p.sweeps += length(swept)
+    isempty(swept) || _brm_spl_sweep!(p, pop, z, swept; weight) || return false
+    if !isempty(swept)
         _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, uA=pop.uA,
             weight)
     else
@@ -2346,40 +2416,129 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
     true
 end
 
-# A block Gauss–Seidel sweep over component c's step blocks: each block's own
-# Newton step on its own terms (h's block, shifted where it is not positive
-# definite) with the other blocks fixed, halved until the component's density
-# rises. False when a block finds no finite gain.
-function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, c; weight::Float64=1.0)
-    nc = length(p.components)
-    fc = zeros(nc); ft = zeros(nc); g = zeros(length(z)); h = _brm_spl_precision(p)
-    gt = similar(g); ht = _brm_spl_precision(p)
-    _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, uA=pop.uA, weight)
-    for (k, members) in enumerate(p.sblocks)
-        p.sblock_component[k] == c || continue
-        gk = g[members]
-        δ = _brm_spl_block_direction(p, h, members, gk)
-        (δ === nothing || !all(isfinite, δ)) && return false
-        λ = dot(gk, δ)
-        λ <= 1e-8 && continue
-        trial = copy(z)
-        step = 1.0
-        gained = false
-        for _ in 1:60
-            trial[members] .= z[members] .+ step .* δ
-            _brm_spl_assemble!(ft, gt, ht, p, pop.A, pop.C, trial;
-                derivatives=true, uA=pop.uA, weight)
-            valid = _brm_spl_finite_blocks(p, gt, ht)
-            if isfinite(ft[c]) && all(valid[p.sblock[i]] for i in p.components[c]) &&
-                    _brm_lap_gains(ft[c], fc[c], step, λ, dot(view(gt, members), δ))
-                gained = true
-                break
-            end
-            step /= 2
+# A block Gauss–Seidel sweep over the step blocks of components `cs`: each
+# block's own Newton step on its own terms (h's block, shifted where it is not
+# positive definite) with the other blocks fixed, halved until the pieces of
+# the density that read the block (its share `fb`) gain, which raises its
+# component's density by as much. Blocks of one colour (`p.sblock_colours`)
+# share no piece, and components share nothing, so the j-th colour of every
+# swept component steps together, each block with its own step length and
+# halving: the block-by-block sweep exactly, in colour order, at one assembly
+# per halving round instead of one per block trial. A sweep thus costs the
+# most colours of any swept component, not their blocks, times the problem's
+# size (snag sparse-laplace-n-dd16ab30: 12 components of 24 crossed blocks,
+# swept one block trial at a time, had made it quadratic). A trial whose
+# derivatives come out nonfinite is refused for the block whose pieces they
+# sit in; where they sit in a block that reads two of the moving blocks, each
+# of those is tried alone, so no block's trial shortens another's step. False
+# when a block finds no finite gain, or when a swept component's derivatives
+# are not finite where a colour starts.
+_brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, c::Integer; weight::Float64=1.0) =
+    _brm_spl_sweep!(p, pop, z, (c,); weight)
+function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, cs; weight::Float64=1.0)
+    nc = length(p.components); nb = length(p.sblocks)
+    fc = zeros(nc); g = zeros(length(z)); h = _brm_spl_precision(p)
+    fb = zeros(nb)
+    trial = (; z=copy(z), fc=zeros(nc), g=similar(g), h=_brm_spl_precision(p), fb=zeros(nb))
+    swept = falses(nc)
+    swept[collect(cs)] .= true
+    # each block beside a round's moving ones: the one it reads, or -1 for several
+    reader = zeros(Int, nb)
+    for j in 1:maximum(c -> length(p.sblock_colours[c]), cs; init=0)
+        colour = Int[k for c in cs if j <= length(p.sblock_colours[c])
+            for k in p.sblock_colours[c][j]]
+        _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, fb, uA=pop.uA,
+            weight)
+        valid = _brm_spl_finite_blocks(p, g, h)
+        all(valid[k] for k in eachindex(valid) if swept[p.sblock_component[k]]) || return false
+        moving = Int[]; δs = Vector{Float64}[]; λs = Float64[]
+        for k in colour
+            members = p.sblocks[k]
+            gk = g[members]
+            δ = _brm_spl_block_direction(p, h, members, gk)
+            (δ === nothing || !all(isfinite, δ)) && return false
+            λ = dot(gk, δ)
+            λ <= 1e-8 && continue
+            push!(moving, k); push!(δs, δ); push!(λs, λ)
         end
-        gained || return false
-        z[members] .= trial[members]
-        copyto!(fc, ft); copyto!(g, gt); _brm_spl_copy_precision!(h, ht)
+        search = (; moving, δs, λs, steps=ones(length(moving)), fb)
+        pending = collect(eachindex(moving))
+        for _ in 1:60
+            isempty(pending) && break
+            valid = _brm_spl_sweep_trial!(trial, p, pop, z, search, pending, weight)
+            for a in pending, j in p.sblock_neighbours[moving[a]]
+                reader[j] = reader[j] == 0 || reader[j] == a ? a : -1
+            end
+            next = Int[]; alone = Int[]
+            for a in pending
+                k = moving[a]
+                if !(_brm_spl_sweep_own(valid, reader, p, k) &&
+                        _brm_spl_sweep_gains(trial, p, search, a))
+                    search.steps[a] /= 2
+                    push!(next, a)
+                elseif _brm_spl_sweep_valid(valid, p, k)
+                    members = p.sblocks[k]
+                    z[members] .= view(trial.z, members)
+                else
+                    push!(alone, a)
+                end
+            end
+            for a in pending, j in p.sblock_neighbours[moving[a]]
+                reader[j] = 0
+            end
+            for a in alone
+                k = moving[a]
+                valid = _brm_spl_sweep_trial!(trial, p, pop, z, search, (a,), weight)
+                if _brm_spl_sweep_valid(valid, p, k) && _brm_spl_sweep_gains(trial, p, search, a)
+                    members = p.sblocks[k]
+                    z[members] .= view(trial.z, members)
+                else
+                    search.steps[a] /= 2
+                    push!(next, a)
+                end
+            end
+            pending = sort!(next)
+        end
+        isempty(pending) || return false
+    end
+    true
+end
+
+# The sweep's trial: the moving blocks `as` of `search` at their step lengths
+# from z, the rest at z; its assembly into `trial`, and its blocks' validity.
+function _brm_spl_sweep_trial!(trial, p::BRMSparseLaplaceProblem, pop, z, search, as, weight)
+    copyto!(trial.z, z)
+    for a in as
+        members = p.sblocks[search.moving[a]]
+        trial.z[members] .= view(z, members) .+ search.steps[a] .* search.δs[a]
+    end
+    _brm_spl_assemble!(trial.fc, trial.g, trial.h, p, pop.A, pop.C, trial.z;
+        derivatives=true, fb=trial.fb, uA=pop.uA, weight)
+    _brm_spl_finite_blocks(p, trial.g, trial.h)
+end
+
+# Whether moving block a's trial gains on its own share of the density.
+function _brm_spl_sweep_gains(trial, p::BRMSparseLaplaceProblem, search, a)
+    k = search.moving[a]
+    isfinite(trial.fb[k]) && _brm_lap_gains(trial.fb[k], search.fb[k], search.steps[a],
+        search.λs[a], dot(view(trial.g, p.sblocks[k]), search.δs[a]))
+end
+
+# Whether block k and every block beside it have finite derivatives.
+function _brm_spl_sweep_valid(valid, p::BRMSparseLaplaceProblem, k)
+    valid[k] || return false
+    for j in p.sblock_neighbours[k]
+        valid[j] || return false
+    end
+    true
+end
+
+# Whether nothing that only block k's trial moved is invalid: its own
+# derivatives and those of the blocks beside it that no other moving block reads.
+function _brm_spl_sweep_own(valid, reader, p::BRMSparseLaplaceProblem, k)
+    valid[k] || return false
+    for j in p.sblock_neighbours[k]
+        valid[j] || reader[j] == -1 || return false
     end
     true
 end
