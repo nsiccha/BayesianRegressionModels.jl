@@ -13,7 +13,7 @@
 #
 # Run: julia --startup-file=no --project=test test/stanblocks_boundary.jl
 using Test, BayesianRegressionModels, StanBlocks
-using Distributions: Normal
+using Distributions: Exponential, Normal
 const BRM = BayesianRegressionModels
 
 const REPO = dirname(@__DIR__)
@@ -141,6 +141,29 @@ end
     @test lines["NAMES"] == "true"
     @test lines["EXT"] == "true"
     @test lines["BUILT"] == "true"
+end
+
+# A model built for the caller's module names BRM's submodels, which are the
+# extension's, so the call heads become the submodel values (StanBlocks binds
+# their data through the call's keywords; a `GlobalRef` head would trace the
+# submodel first: "Could not find X in model"). The generative plan still
+# names each family as the symbol BRM's tables are keyed by.
+@testset "a caller-module model embeds BRM's submodels and plans them by name" begin
+    model = @brm begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x + (1 | g)
+        y ~ Normal(mu, sigma)
+    end
+    brmi = model((; x=[0.0, 1.0, 2.0, 3.0], g=[1, 1, 2, 2], y=[1.0, 1.5, 2.0, 2.4]))
+    default = SBBRMI(brmi; total_groups=())
+    caller = SBBRMI(brmi; total_groups=(), mod=@__MODULE__)
+    @test caller.model.mod === @__MODULE__
+    @test StanBlocks.stan_code(caller) == StanBlocks.stan_code(default)
+    for sb in (default, caller)
+        families = Dict(d.target => d.family for d in generative_plan(sb).declarations)
+        @test families[:r_mu_g] === :ranef_intercept
+        @test families[:pop_mu] === :popefs
+    end
 end
 
 # StanBlocks finds a family's companions (`foo_rng`, `foo_lpdfs`, `foo_lcdf`) and

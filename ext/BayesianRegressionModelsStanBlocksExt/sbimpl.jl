@@ -4364,7 +4364,11 @@ end
 
 _sb_plan_copy(x::Union{StanBlocks.ValueFamily,StanBlocks.ValueUDF}) = x
 
-_sb_plan_copy(x::StanBlocks.SlicModel) = _sb_slic(
+# One of this module's own submodel templates, spliced into a caller-module
+# model's body as a value (`_sb_qualify_own`), is the template itself, which
+# BRM never mutates: it stays identical, so `_sb_plan_head` reads it back as its
+# name, as the plan read the symbol a body held before the extension existed.
+_sb_plan_copy(x::StanBlocks.SlicModel) = haskey(_sb_own_submodels(), x) ? x : _sb_slic(
     _sb_plan_copy(x.model), deepcopy(x.data), x.mod, x.observations)
 
 # A formula predictor term that an extension emitted as a SLIC submodel call,
