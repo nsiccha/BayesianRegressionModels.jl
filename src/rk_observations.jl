@@ -97,12 +97,14 @@ _rk_has_term_observation(@nospecialize(x::NamedColumn)) = _rk_has_term_observati
 Base.@nospecializeinfer _rk_has_term_observation(@nospecialize(brmi::BRMI)) =
     any(_rk_has_term_observation, _brm_operation_values(brmi))
 
-# The declarations of `brmi` whose `restricted` law's mass moves with a
-# sampled value: the law's arguments or bounds read a sampled declaration, or a
-# value computed from one, and the law is not a zero-centred Normal on
-# `[0, Inf)`, whose mass is one half whatever its scale
-# (`_rk_constant_restriction_mass`). Forward sampling such a declaration's
-# normalized truncation would change the joint law, so prior draws refuse it.
+# The declarations of `brmi` whose restricted law's mass moves with a sampled
+# value: the law's arguments or bounds read a sampled declaration, or a value
+# computed from one, and the law is not a zero-centred Normal on `[0, Inf)`,
+# whose mass is one half whatever its scale (`_rk_constant_restriction_mass`).
+# Forward sampling such a declaration's normalized truncation would change the
+# joint law, so prior draws refuse it. `@brm` reads `restricted(D(args...),
+# lower, upper)` as the declaration-bound law `D(args...; lower, upper)`
+# (`_brm_restricted_law`), so the bounds are the law's keywords.
 Base.@nospecializeinfer function _rk_moving_restrictions(@nospecialize(brmi::BRMI))
     program = _brm_prepare_program(brmi)
     byname = Dict(op.name => op for op in program.operations)
@@ -113,7 +115,7 @@ Base.@nospecializeinfer function _rk_moving_restrictions(@nospecialize(brmi::BRM
         refs = _rk_law_references(op.expression)
         if op.role === :parameter
             law = last(getargs(op.expression, 2))
-            law isa ExprColumn && getf(law) === restricted && !isdisjoint(refs, sampled) &&
+            _rk_bounded_law(law) && !isdisjoint(refs, sampled) &&
                 !_rk_half_normal_restriction(law) && push!(found, key)
             push!(sampled, key)
         elseif !isdisjoint(refs, sampled)
@@ -124,12 +126,13 @@ Base.@nospecializeinfer function _rk_moving_restrictions(@nospecialize(brmi::BRM
 end
 _rk_literal(x, value) = x isa Number && x == value ||
     x isa NamedColumn && value == Inf && name(x) === :Inf
+_rk_bounded_law(@nospecialize(law)) =
+    law isa ExprColumn && any(in((:lower, :upper)), keys(getkwargs(law)))
 function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
-    args = getargs(law)
-    length(args) == 3 || return false
-    base, lo, hi = args
-    base isa ExprColumn && getf(base) === Normal && length(getargs(base)) == 2 &&
-        _rk_literal(first(getargs(base)), 0) && _rk_literal(lo, 0) && _rk_literal(hi, Inf)
+    bounds = getkwargs(law)
+    getf(law) === Normal && length(getargs(law)) == 2 && _rk_literal(first(getargs(law)), 0) &&
+        haskey(bounds, :lower) && _rk_literal(bounds[:lower], 0) &&
+        (!haskey(bounds, :upper) || _rk_literal(bounds[:upper], Inf))
 end
 
 Base.@nospecializeinfer function _rk_prior_value_plan(@nospecialize(brmi::BRMI),
