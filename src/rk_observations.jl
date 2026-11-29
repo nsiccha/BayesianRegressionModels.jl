@@ -132,6 +132,28 @@ function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
         _rk_literal(first(getargs(base)), 0) && _rk_literal(lo, 0) && _rk_literal(hi, Inf)
 end
 
+Base.@nospecializeinfer function _rk_prior_value_plan(@nospecialize(brmi::BRMI),
+        response_names)
+    entries = filter(p -> first(p) ∉ response_names, _brm_operation_entries(brmi))
+    source = BRMI((; entries...), brmi.documentation)
+    program = _brm_prepare_program(source;
+        context=_brm_backend_context(source; retain_mm_sources=true))
+    kernels = _rk_prepare_kernel_values(program)
+    submodels = _rk_prepare_submodel_values(program)
+    roots = Tuple(op.name for op in program.operations
+        if op.role in (:parameter, :assignment, :predictor))
+    values = _brm_rk_value_plan(source, program, (); kernels, submodels, value_roots=roots)
+    isempty(kernels) ? values : _rk_with_kernel_observations(values, kernels, program)
+end
+
+# The module authoring the model's cells, where the Stan program reads the
+# functions they call; no keyword without a cell.
+Base.@nospecializeinfer function _rk_cell_module(@nospecialize(brmi::BRMI))
+    operations = _rk_kernel_ops(brmi)
+    isempty(operations) && return (;)
+    (; mod=_brm_inline_scope(first(getargs(last(first(operations))))))
+end
+
 Base.@nospecializeinfer function _rk_has_bound_observation(@nospecialize(brmi::BRMI))
     # Bound formula observations, including kernel-cell inputs, use the
     # ordinary planner. Empty bound arrays still retain this fitted role.
