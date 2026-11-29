@@ -320,20 +320,23 @@ function _rk_emit_module(emitted::BRM._RKEmittedProgram)
 end
 
 # A translated program: its emitted source and the module its definitions
-# are evaluated in. One program serves every binding of it.
+# are evaluated in. One program serves every binding of it. A fitted
+# program's definitions are shared by every open of its declaration, and so
+# are its structural lowerings (`plans`) and kernel constructions (`builds`).
 struct _RKProgram
     emitted::BRM._RKEmittedProgram
     mod::Module
     captured::BRM._RKOnce
     inputs::BRM._RKSourceInputs
     builds::Union{Nothing,KernelBuildCache}
+    plans::Union{Nothing,LoweringCache}
     child_revisions::Tuple
 end
 _rk_child_revisions(emitted) = Tuple(kernel_revision(value) for (_, value) in
     emitted.bindings if value isa KernelSpec)
 _RKProgram(emitted::BRM._RKEmittedProgram) =
     _RKProgram(emitted, _rk_emit_module(emitted), BRM._RKOnce(), BRM._RKSourceInputs(emitted),
-        nothing, _rk_child_revisions(emitted))
+        nothing, nothing, _rk_child_revisions(emitted))
 # A program is code, as a compiled function is: a copy of a backend (a
 # per-chain copy) shares it with the original, and its replays share it too.
 # Julia refuses to deepcopy the module it holds.
@@ -418,25 +421,34 @@ function _rk_fitted_program(emitted, declaration, revisions)
     slot = BRM._rk_definition_slot(digest, emitted.bindings)
     code = lock(slot.lock) do
         if isnothing(slot.value) || slot.value.revisions != revisions
-            slot.value = (; mod=_rk_emit_module(emitted), builds=KernelBuildCache(), revisions)
+            slot.value = (; mod=_rk_emit_module(emitted), builds=KernelBuildCache(),
+                plans=LoweringCache(), revisions)
         end
         slot.value
     end
     _RKProgram(emitted, code.mod, BRM._RKOnce(), BRM._RKSourceInputs(emitted),
-        code.builds, revisions)
+        code.builds, code.plans, revisions)
 end
 
 # Lowering reads the data values' shapes (rkppl-use §1), so each binding
 # lowers; the definitions are evaluated once per program. A data-free plan
 # (`RKBRMI(brmi, state)`) lowers with its fitted values `frozen` and without the
-# fit-role inputs they were fitted from, which RKPPL binds absent.
+# fit-role inputs they were fitted from, which RKPPL binds absent. A fitted
+# program's `plans` reuse an earlier open's structural pass, including one made
+# by a package image's workload: RKPPL still reads the current inputs and frozen
+# record on every call, and lowers afresh what its cache does not recognize.
 function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing)
     columns = BRM._rk_source_data_columns(plan, program.inputs; frozen)
     conditioned = BRM._rk_observed_names(plan)
-    frozen === nothing && return lower_rkppl(program.emitted.main, columns;
-        mod=program.mod, conditioned), columns
-    lower_rkppl(program.emitted.main, columns; mod=program.mod, conditioned,
-        frozen), columns
+    lower() = lower_rkppl(program.emitted.main, columns; mod=program.mod, conditioned,
+        frozen, cache=program.plans)
+    unbound = lower()
+    # A workload that opens a fit once stores its lowering, which compiles only
+    # the storing. Replay it once while the image is generated, so the image
+    # also holds the code a later open's hit runs (rkppl-use §2: a workload
+    # exercises insertion and a hit).
+    program.plans === nothing || BRM._brm_image_target() === nothing || lower()
+    unbound, columns
 end
 function _rk_bind_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing,
         response_cell_ranks=(;))
