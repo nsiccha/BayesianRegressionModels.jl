@@ -111,13 +111,29 @@ when obtaining the draws it needs.
 To identify an interaction field separately from group levels, project off
 all grouping factors together:
 
-```julia
-@brm begin
-    mu ~ 1 + (change = hsgp(east, north, time; k=(4, 4, 3), iso=false,
-        domain=((-2.0, 2.0), (-2.0, 2.0), (-1.0, 1.0)),
-        orthogonal_to=(:intercept, year, cell)))[position]
-    y ~ Normal(mu, 1)
+```@eval
+mod = Main.BRMDocsComparisons.example_module(:group_projection)
+Main.BRMDocsComparisons.comparison(mod, raw"""
+function grouping_projection_model()
+    # An unbalanced table of cell-years, followed by repeated observations.
+    pairs = [(c, t) for c in 1:6 for t in 1:5 if (c + 2t) % 5 != 0]
+    cell = ["cell-$(c)" for (c, t) in pairs]
+    year = [t for (c, t) in pairs]
+    east = [sin(c) for (c, t) in pairs]
+    north = [cos(0.7c) for (c, t) in pairs]
+    time = (year .- 3) ./ 3
+    position = repeat(collect(eachindex(cell)); inner=2)
+    y = sin.(0.1 .* eachindex(position))
+    model = @brm begin
+        mu ~ 1 + (change = hsgp(east, north, time; k=(4, 4, 3), iso=false,
+            domain=((-2.0, 2.0), (-2.0, 2.0), (-1.0, 1.0)),
+            orthogonal_to=(:intercept, year, cell)))[position]
+        y ~ Normal(mu, 1)
+    end
+    model((; east, north, time, year, cell, position, y))
 end
+""", :grouping_projection_model;
+    title="One field centred within every year and cell", require_stan=true)
 ```
 
 `year` and `cell` align with the distinct basis rows, before `position`
@@ -136,6 +152,10 @@ fixed or fitted domains, anisotropic scales, and named fields gathered by
 position. Group projections cannot combine with latent axes, `by=`, periodic
 kernels, or `anchor=`. Removing these directions changes the prior; this is
 a model constraint, not a post-processing decomposition of an unchanged fit.
+
+The current JAX exporter cannot export this joint projection's fitted state.
+Its pane above shows the export diagnostic; use the native RK or Stan backend
+for this term.
 
 The default squared-exponential length prior enforces an approximation floor.
 For a one-axis half-domain width `L` and `k > 1`, it is
