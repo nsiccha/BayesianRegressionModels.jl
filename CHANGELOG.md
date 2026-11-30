@@ -21,9 +21,11 @@ instead of failing at run time.
   seed, draw count or draw positions only draws and transforms the effects. A
   design equal to one of the binder's eight most recent designs also skips
   binding and layout; any other design is bound and checked as before. Values
-  are unchanged. On small test models a warm call went from 6 to 16 ms
-  (mostly fixed, whatever the number of draws) to the cost of the draw itself;
-  the fixed part grows with the size of the model's program.
+  are unchanged. On test models drawing 100 new subjects, a repeated warm call
+  went from 6-23 ms, mostly fixed whatever the number of draws, to the draw
+  itself: 0.3-0.5 ms for one draw, 3-10 ms for 400. A design the binder has
+  not seen recently still costs about what a call did before, most of it
+  binding the design.
 
 ## 0.2.458
 
