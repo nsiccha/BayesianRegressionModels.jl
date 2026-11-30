@@ -25,7 +25,7 @@ flat_pk(d) = @brm d begin
     @plate for i in eachindex(log_CL)
         dose = sum(exp.(log_F[doses[i]]))
         loc[i] = dose / exp(log_V[i]) .* exp.(-exp(log_CL[i]) .* obs_time[obs[i]])
-        y[obs[i]] ~ normal(loc[i], sigma)
+        y[obs[i]] .~ Normal.(loc[i], sigma)
     end
 end
 flat_pk_two(d) = @brm d begin
@@ -43,7 +43,7 @@ flat_pk_two(d) = @brm d begin
         dose = sum(dose_amount[doses[i]] .* exp.(log_F[doses[i]]))
         loc[i] = dose / exp(log_V[i]) .* exp.(-exp(log_CL[i]) .* obs_time[obs[i]]) .*
             obs_scale[obs[i]]
-        y[obs[i]] ~ normal(loc[i], sigma)
+        y[obs[i]] .~ Normal.(loc[i], sigma)
     end
 end
 flat_pk_ordered(d) = @brm d begin
@@ -57,7 +57,7 @@ flat_pk_ordered(d) = @brm d begin
     @plate for i in eachindex(log_CL)
         first_dose = exp(first(log_F[doses[i]]))
         loc[i] = first_dose .* exp.(-exp(log_CL[i]) .* obs_time[obs[i]])
-        y[obs[i]] ~ normal(loc[i], sigma)
+        y[obs[i]] .~ Normal.(loc[i], sigma)
     end
 end
 zscaled(d) = @brm d begin
