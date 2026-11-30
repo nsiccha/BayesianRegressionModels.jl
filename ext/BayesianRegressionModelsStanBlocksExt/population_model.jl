@@ -26,6 +26,78 @@ function _sb_population_submodel(head::Symbol, mod::Module, block)
     value
 end
 
+# A record member's own grouped HSGP lives in the member's native submodel,
+# which the parent's plate calls as a value: rewrite that submodel's weights
+# (and hyper effects) to `0.0 * …` and rebuild it, for every member at once.
+function _sb_population_member_hsgp(body::Expr, blocks)
+    isempty(blocks) && return body
+    hits = Dict(b.weights => 0 for b in blocks)
+    function rewrite(x)
+        if x isa StanBlocks.SlicModel
+            owned = [b for b in blocks
+                     if any(s -> Meta.isexpr(s, :(=)) && s.args[1] === b.block, x.model.args)]
+            isempty(owned) && return x
+            model = _sb_plan_copy(x.model)
+            for b in owned
+                _sb_population_grouped_hsgp!(model, b)
+                hits[b.weights] += 1
+            end
+            return _sb_slic(model, deepcopy(x.data), x.mod, x.observations)
+        end
+        x isa Expr || return x
+        Expr(x.head, map(rewrite, x.args)...)
+    end
+    out = rewrite(body)
+    missing_blocks = [w for (w, n) in hits if n == 0]
+    isempty(missing_blocks) || error(
+        "population_model: member grouped HSGP weights $(sort!(missing_blocks)) have ",
+        "no member submodel in the emitted body")
+    out
+end
+
+# A record member's own random-effect block: its declaration in the member's
+# native submodel returns `0.0 *` its effects, as a parent block's does.
+function _sb_population_member_ranef(body::Expr, blocks, mod::Module)
+    isempty(blocks) && return body
+    hits = Dict(b.z => 0 for b in blocks)
+    function rewrite(x)
+        if x isa StanBlocks.SlicModel
+            owned = [b for b in blocks if any(s -> Meta.isexpr(s, :call, 3) &&
+                         s.args[1] === :~ && _sb_plan_lhs_name(s.args[2]) === b.binding,
+                         x.model.args)]
+            isempty(owned) && return x
+            model = _sb_plan_copy(x.model)
+            for b in owned, stmt in model.args
+                Meta.isexpr(stmt, :call, 3) && stmt.args[1] === :~ &&
+                    _sb_plan_lhs_name(stmt.args[2]) === b.binding || continue
+                rhs = stmt.args[3]
+                base = _sb_population_submodel(rhs.args[1], x.mod, b)
+                rhs.args[1] = _sb_population_ranef(base, something(b.family, :member))
+                hits[b.z] += 1
+            end
+            return _sb_slic(model, deepcopy(x.data), x.mod, x.observations)
+        end
+        x isa Expr || return x
+        Expr(x.head, map(rewrite, x.args)...)
+    end
+    out = rewrite(body)
+    missing_blocks = [z for (z, n) in hits if n == 0]
+    isempty(missing_blocks) || error(
+        "population_model: member random-effect draws $(sort!(missing_blocks)) have no ",
+        "member submodel declaration in the emitted body")
+    out
+end
+
+# A caller-module body names BRM's submodels through a `GlobalRef` (StanBlocks
+# embeds it like the name; a resample re-emission spells its blocks that way).
+function _sb_population_submodel(head::GlobalRef, _mod::Module, block)
+    value = isdefined(head.mod, head.name) ? getfield(head.mod, head.name) : nothing
+    value isa StanBlocks.SlicModel || error(
+        "population_model: block `$(block.binding)` is emitted by `$head`, which ",
+        "does not resolve to a SLIC submodel")
+    value
+end
+
 function _sb_population_grouped_hsgp!(body::Expr, b)
     at = findall(s -> Meta.isexpr(s, :(=)) && s.args[1] === b.block, body.args)
     length(at) == 1 || error(
@@ -97,6 +169,13 @@ zero too, so every level sits at the population amplitude or length scale.
 This agrees with [`population_draws`](@ref), which zeroes the same
 coordinates.
 
+A record member's own grouped HSGP, `hsgp(x; by = entry.g)` in a component
+repeated over records, is selected by the record field `g`, as
+`reprocess(...; resample_groups = [:g])` selects it: every member's term is zero
+on every row, sampled or generated. On a design naming a level a member was not
+fitted on, take the population program of the resample replay,
+`population_model(reprocess(sb, rows; resample_groups = [:g]); groups = :g)`.
+
 # Exact total-coefficient blocks
 
 A selected factor may carry exact total-coefficient blocks
@@ -157,9 +236,12 @@ function population_model(sb::SBBRMI; groups)
     # one whose effects are a grouped HSGP's weights.
     total_factors = Set(b.group for b in totals)
     hsgp_blocks = filter(b -> b.group in selected, _grouped_hsgp_blocks(sb))
+    plan = _ranef_plan(sb)
+    member_blocks = filter(b -> b.group in selected, _member_grouped_hsgp_blocks(plan))
+    member_ranef = filter(b -> b.group in selected, _member_ranef_blocks(plan))
     all_blocks = ranef_blocks(sb)
     blocks = vcat(_ranef_select(all_blocks, setdiff(selected, total_factors);
-                                grouped_hsgp=hsgp_blocks),
+                                grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef)),
                   filter(b -> any(g -> _ranef_group_matches(b, g), total_factors), all_blocks))
     unique!(b -> b.binding, blocks)
     targets = Dict(b.binding => b for b in blocks if !b.population)
@@ -189,6 +271,8 @@ function population_model(sb::SBBRMI; groups)
     for b in hsgp_blocks
         _sb_population_grouped_hsgp!(body, b)
     end
+    body = _sb_population_member_hsgp(body, member_blocks)
+    body = _sb_population_member_ranef(body, member_ranef, sb.model.mod)
 
     # The declaration's callee is now a value, so the block's family travels in
     # its binding record, which `ranef_blocks` and the descriptor roles read.

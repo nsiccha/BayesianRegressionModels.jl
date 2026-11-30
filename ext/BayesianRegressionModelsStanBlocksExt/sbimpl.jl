@@ -3785,7 +3785,8 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
        centered_groups=Set{Symbol}(), total_groups=(),
        s2z_groups=(), s2z_rho=nothing, s2z_coordinates=:contrasts, held_out=(),
        resample_covariates=(), _frozen_preproc=nothing, _marginal_id_targets=nothing,
-       _s2z_generated=nothing, _source::BRMI=brmi, _component_output=nothing)
+       _s2z_generated=nothing, _source::BRMI=brmi, _component_output=nothing,
+       _member_cv_groups=nothing)
     brmi = _brm_resolve_prior_addresses(brmi)
     _brm_check_component_reads(brmi)
     # A frozen re-emission codes releveled factors over their fitted levels.
@@ -3825,6 +3826,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
         _SBPreprocContext(Dict{Symbol,PreprocEntry}(), _frozen_preproc)
     data[_SB_BINDINGS_KEY] = Dict{Symbol,NamedTuple}()
     data[_SB_GROUP_COLUMNS_KEY] = Dict{Symbol,Union{Nothing,Some}}()
+    isnothing(_member_cv_groups) || (data[_SB_MEMBER_CV_KEY] = Set{Symbol}(_member_cv_groups))
     output_reads = _brm_kernel_output_reads(brmi)
     data[_SB_KERNEL_OUTPUT_READS_KEY] = Set(keys(output_reads))
     # `name = constant(expr)` becomes an ordinary data field before the
@@ -4054,6 +4056,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     bindings = pop!(data, _SB_BINDINGS_KEY)
     pop!(data, _SB_COMPONENT_NAMES_KEY)
     pop!(data, :__brm_collection_buckets__, nothing)
+    pop!(data, _SB_MEMBER_CV_KEY, nothing)
     pop!(data, _SB_CELL_FORMULA_BINDINGS_KEY)
     pop!(data, _SB_TOTAL_PLANS_KEY)
     pop!(data, _SB_S2Z_PLANS_KEY)
@@ -4125,10 +4128,12 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
         build(; cv_groups, held_out, _marginal_id_targets) = SBBRMI(source_parent;
             mod, cv_groups, centered_groups, total_groups, s2z_groups, s2z_rho,
             s2z_coordinates, held_out, resample_covariates, _frozen_preproc,
-            _marginal_id_targets, _s2z_generated, _source)
-        probe = isempty(cv_groups) ? sb :
-            build(; cv_groups=Set{Symbol}(), held_out=(),
-                  _marginal_id_targets=_SBMarginalProbe())
+            _marginal_id_targets, _s2z_generated, _source, _member_cv_groups)
+        probe = isempty(cv_groups) && isnothing(_member_cv_groups) ? sb :
+            SBBRMI(source_parent; mod, cv_groups=Set{Symbol}(), centered_groups,
+                total_groups, s2z_groups, s2z_rho, s2z_coordinates, held_out=(),
+                resample_covariates, _frozen_preproc,
+                _marginal_id_targets=_SBMarginalProbe(), _s2z_generated, _source)
         inactive = _sb_marginal_id_probe(probe, marginal_candidates)
         isempty(inactive) ||
             return build(; cv_groups, held_out, _marginal_id_targets=inactive)
@@ -4443,7 +4448,7 @@ StanBlocks.stan_model(plan::GenerativePlan; kwargs...) =
 StanBlocks.stan_instantiate(plan::GenerativePlan; kwargs...) =
     Base.invokelatest(StanBlocks.stan_instantiate, plan.model; kwargs...)
 
-function _sb_mark_resample_groups(sb::SBBRMI, groups)
+function _sb_mark_resample_groups(sb::SBBRMI, groups; members=Dict{Symbol,Set{Symbol}}())
     marked = Dict{Symbol,Any}(sb.data)
     seen = Set{Symbol}()
     for (key, entry) in sb.preproc
@@ -4451,6 +4456,22 @@ function _sb_mark_resample_groups(sb::SBBRMI, groups)
         entry.raw_ref in groups || continue
         marked[key] = StanBlocks.stan.maybecv(key, marked[key])
         push!(seen, entry.raw_ref)
+    end
+    # A member's selected level coding reaches the shared submodel as the
+    # parent's stacked input of every member's index (`prepared`).
+    for (key, ports) in members
+        record = sb.preproc[key].const_
+        hits = 0
+        for (inner, outer) in record.prepared
+            any(fit -> (e = get(fit.preproc, inner, nothing);
+                        e isa PreprocEntry && e.kind === :group_index && e.raw_ref in ports),
+                record.fits) || continue
+            marked[outer] = StanBlocks.stan.maybecv(outer, marked[outer])
+            hits += 1
+        end
+        hits > 0 || error(
+            "sbimpl: resample replay: failed to mark the member group index of ",
+            "$(sort!(collect(ports))) in `$key`.")
     end
     # a resampled `cdar` term marked its redrawn-level count itself
     union!(seen, intersect(groups, _sb_cdar_by_columns(sb.preproc)))
@@ -4461,7 +4482,8 @@ function _sb_mark_resample_groups(sb::SBBRMI, groups)
     SBBRMI(sb.parent, model, marked, sb.preproc, copy(sb.held_out), sb.bindings, sb.source)
 end
 
-function _sb_reprocess_resample(sb::SBBRMI, new_df, groups, freeze::Bool, held_out, conditions)
+function _sb_reprocess_resample(sb::SBBRMI, new_df, groups, freeze::Bool, held_out, conditions;
+        members=(; selection=Dict{Symbol,Set{Symbol}}(), fields=Set{Symbol}()))
     # Redrawing some columns of a joined `|ID|` block conditions on the fitted
     # block the other columns keep reading; a fresh template refits that block
     # on the replay rows, whose coordinates are not the fit's.
@@ -4524,14 +4546,24 @@ function _sb_reprocess_resample(sb::SBBRMI, new_df, groups, freeze::Bool, held_o
         freeze ? sb.parent : _brm_rebind_brmi(sb.parent, new_df);
         mod=sb.model.mod, cv_groups=groups,
         held_out=(), total_groups=(), s2z_groups=(),
-        _frozen_preproc=freeze ? sb.preproc : nothing)
+        _frozen_preproc=freeze ? sb.preproc : nothing,
+        _member_cv_groups=isempty(members.fields) ? nothing : members.fields)
     _sb_assert_cv_reemission(cv_template, groups)
     preproc = _sb_resample_preproc(sb.preproc, cv_template.preproc, groups, new_df)
+    # Each member that groups its own effects by a selected field is its
+    # cv-sized re-emission over the levels its replay rows name.
+    for (key, ports) in members.selection
+        template = get(cv_template.preproc, key, nothing)
+        template isa PreprocEntry && template.kind === :collection_cells || error(
+            "sbimpl: resample replay: the re-emission lost the member record `$key`.")
+        foreach(fit -> _sb_assert_member_cv(fit, ports, key), template.const_.fits)
+        preproc[key] = _sb_resampled_member_cells(sb.preproc[key], template, ports, new_df)
+    end
     hybrid = SBBRMI(cv_template.parent, cv_template.model, cv_template.data, preproc,
                     Set{Symbol}(), cv_template.bindings)
     prepared = reprocess(hybrid, new_df; freeze_constants=freeze, held_out)
     conditioned = isempty(conditions) ? prepared : _sb_condition_groups(prepared, conditions, groups)
-    _sb_mark_resample_groups(conditioned, groups)
+    _sb_mark_resample_groups(conditioned, groups; members=members.selection)
 end
 
 # The steps a walk replay appends past the fitted grid (`_sb_rw1`, `_sb_cdar`):
@@ -4628,6 +4660,12 @@ concurrent calls and keep mutable scratch private to the call.
   A record component's `(1 | parentblock(:p) | entry.subject)` follows
   `:subject` along with the parent model's own subject effects. Select a
   differently named shared field such as `entry.reader` with `:reader`.
+  A member's own grouping is selected the same way, by the record field it
+  groups by: `hsgp(entry.time; by = entry.time_subject)` (or a member-local
+  `(1 | q | entry.site)`) redraws every level the member's replay rows name,
+  levels that member was not fitted on included, with `:time_subject`
+  (`:site`), from the member's fitted amplitude and length scale (fitted
+  covariance). Naming `:subject` alone leaves it fitted.
   Predictor constants remain frozen unless `freeze_constants=false` is also
   requested.
   This changes Stan source by construction; it is the new-population/CV twin
@@ -4702,9 +4740,19 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     union!(groups, keys(condition_groups))
     group_sources = isempty(groups) ? nothing : Dict{Symbol,Symbol}()
     new_df = _brm_collection_replay_data(brm_source(sb), new_df; group_sources)
+    # A record field a member groups its own effects by (`hsgp(...; by =
+    # entry.time_subject)`) is selected by its name, as a `parentblock` margin is.
+    members = _sb_member_group_selection(sb.preproc, brm_source(sb), groups)
+    isempty(intersect(members.fields, keys(condition_groups))) || throw(ArgumentError(
+        "condition_groups names record field(s) " *
+        join(("`$f`" for f in sort!(collect(intersect(members.fields, keys(condition_groups))))), ", ") *
+        " that a record member groups its own effects by; conditioning a member's " *
+        "levels on a reading is not supported. Use resample_groups to draw them."))
     if !isnothing(group_sources) && !isempty(group_sources)
         groups = _sb_member_resample_groups(groups, group_sources, sb.preproc)
     end
+    # A field only members group by is not one of the parent's groupings.
+    filter!(g -> !(g in members.fields) || _sb_parent_groups_by(sb.preproc, g), groups)
     new_df = _sb_replay_data(sb, new_df, freeze_constants)
     new_df, partial_series = _sb_series_replay_data(sb, new_df, freeze_constants)
     covariates = union(_sb_existing_covariates(sb.preproc),
@@ -4732,10 +4780,14 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     end
     isempty(covariates) || isempty(condition_groups) || throw(ArgumentError(
         "combining condition_groups with resample_covariates is not supported"))
+    isempty(covariates) || isempty(members.fields) || throw(ArgumentError(
+        "sbimpl: reprocess: resample_covariates together with resample_groups naming " *
+        "record field(s) " * join(("`$f`" for f in sort!(collect(members.fields))), ", ") *
+        " that a record member groups its own effects by is not supported yet."))
     isempty(covariates) || return _sb_reprocess_covariates(
         sb,new_df,covariates,groups,freeze_constants,held_out)
-    isempty(groups) || return _sb_reprocess_resample(
-        sb, new_df, groups, freeze_constants, held_out, condition_groups)
+    isempty(groups) && isempty(members.fields) || return _sb_reprocess_resample(
+        sb, new_df, groups, freeze_constants, held_out, condition_groups; members)
     # Current kernel(...) emitters record each gathered/index ragged input, but
     # an SBBRMI serialized by the short-lived fail-closed implementation may
     # still lack that provenance. Diagnose such a legacy artifact up front;
@@ -4807,7 +4859,7 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     for (key, e) in sb.preproc
         if e.kind === :collection_cells
             _sb_replay_collection_cells!(new_data, new_preproc, handled, key, e, new_df,
-                freeze_constants)
+                freeze_constants; source=brm_source(sb))
             continue
         end
         e.kind === :cell_formulas || continue

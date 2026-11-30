@@ -877,6 +877,16 @@ amplitude or length scale. [`ranef_blocks`](@ref) does not list these
 coordinates (they are not `ranef_*` submodels); a factor whose only effects
 they are is accepted.
 
+A record member's own grouped HSGP (`hsgp(x; by = entry.g)` in a component
+repeated over records) is selected by the record field it groups by,
+`groups = :g`, as `reprocess(...; resample_groups = [:g])` selects it: every
+member's weights (and per-level hyper effects) are zeroed, so each member's
+term is exactly zero on every row. A level a member was not fitted on has no
+coordinate to zero; replay such a design with
+`population_model(reprocess(fit, rows; resample_groups = [:g]); groups = :g)`.
+A member's own random-effect block, `(1 | q | entry.g)` without `parentblock`,
+is selected the same way and its standardized draws are zeroed.
+
 For exact total-coefficient blocks, each posterior draw instead recovers one
 population coefficient vector conditionally and replaces the selected group
 totals with its implied population means. `rng` controls this recovery. The
@@ -920,8 +930,14 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     # A grouped HSGP's per-level weights and hyper effects are the grouping's
     # effects too, though `ranef_blocks` does not list them.
     hsgp_blocks = filter(b -> b.group in selected, _grouped_hsgp_blocks(model))
+    # A record member's own grouped HSGP, addressed by the record field it
+    # groups by (`hsgp(...; by = entry.g)` → `groups = :g`).
+    plan = _ranef_plan(model)
+    member_blocks = filter(b -> b.group in selected, _member_grouped_hsgp_blocks(plan))
+    member_ranef = filter(b -> b.group in selected, _member_ranef_blocks(plan))
     all_blocks = isempty(remaining) ? RanefBlock[] :
-        _ranef_select(ranef_blocks(model), remaining; grouped_hsgp=hsgp_blocks)
+        _ranef_select(ranef_blocks(model), remaining;
+                      grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef))
     # A generated block has no coordinate in `draws`; Stan draws its effects
     # when generated quantities are evaluated (see the docstring).
     blocks = filter(b -> !b.generated, all_blocks)
@@ -930,12 +946,16 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     for g in selected
         (any(b -> _ranef_group_matches(b, g), blocks) ||
          any(b -> b.group === g, total_blocks) ||
-         any(b -> b.group === g && hsgp_sampled(b), hsgp_blocks)) && continue
+         any(b -> b.group === g && hsgp_sampled(b), hsgp_blocks) ||
+         any(b -> b.group === g && hsgp_sampled(b), member_blocks) ||
+         any(b -> b.group === g && !b.generated, member_ranef)) && continue
         error(
             "BRM prediction: every random-effect block of grouping factor `$g` ",
             "(", join(vcat([string(b.binding) for b in all_blocks if _ranef_group_matches(b, g)],
                            [string(b.binding) for b in all_totals if b.group === g],
-                           [string(b.block) for b in hsgp_blocks if b.group === g]), ", "),
+                           [string(b.block) for b in hsgp_blocks if b.group === g],
+                           [string(b.weights) for b in member_blocks if b.group === g],
+                           [string(b.z) for b in member_ranef if b.group === g]), ", "),
             ") is emitted in generated quantities, so `draws` carries no coordinate ",
             "of `$g` to zero. Stan draws those effects when generated quantities ",
             "are evaluated; population-level draws cannot set them to their mean.")
@@ -952,6 +972,8 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     # zero hyper effects put every level at the population amplitude or length
     # scale.
     out[:, _grouped_hsgp_population_coordinates(hsgp_blocks, unc_names)] .= 0.0
+    out[:, _member_grouped_hsgp_population_coordinates(member_blocks, unc_names)] .= 0.0
+    out[:, _member_ranef_population_coordinates(member_ranef, unc_names)] .= 0.0
     for block in total_blocks
         coordinates = _total_coordinates(model,block,unc_names)
         for i in axes(draws,1)
