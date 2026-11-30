@@ -23,7 +23,7 @@ pk(d) = @brm d begin
     sd(:, p) ~ Exponential(1)
     @plate for i in eachindex(log_CL)
         conc[i] = dose[i] .* exp.(-exp(log_CL[i]) .* t[i])
-        y[i] ~ normal(conc[i], sigma)
+        y[i] .~ Normal.(conc[i], sigma)
     end
 end
 grouped(d) = @brm d begin
