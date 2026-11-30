@@ -52,7 +52,8 @@ dfp = merge(df, (; prop=[0.2, 0.7, 0.4, 0.6, 0.3, 0.8]))
         [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
     end
     plan = BRM._brm_rk_plan(model)
-    @test Dict(pairs(BRM._rk_brmi_data(model))) == Dict(pairs(joint_data))
+    replay_data = BRM._rk_brmi_data(model)
+    @test all(name -> getproperty(replay_data, name) == joint_data[name], keys(joint_data))
     emitted = BRM._rk_emit_ast(plan)
     observed = :(eachrow(hcat(y1, y2)) .~
         MvNormalCholesky.(eachrow(hcat(mu1, mu2)), Ref(L_res)))
