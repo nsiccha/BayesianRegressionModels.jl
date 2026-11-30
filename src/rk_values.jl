@@ -221,9 +221,15 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         push!(positions, add_extent(dimension, 1))
         width = 1
         if codes isa _BRMMemberCodes
-            offsets[target] = dimension
-            member_inputs[target] = recipe.column
-            width = Expr(:call, :length, codes.extent)
+            # The static plan has one margin per current member, while the
+            # emitted block binds their full dynamic extent only once.
+            if haskey(member_inputs, target)
+                width = 0
+            else
+                offsets[target] = dimension
+                member_inputs[target] = recipe.column
+                width = Expr(:call, :length, codes.extent)
+            end
         end
         dimension = add_extent(dimension, width)
     end
