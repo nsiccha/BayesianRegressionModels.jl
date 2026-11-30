@@ -279,6 +279,7 @@ brm_outputs
 brm_population_effect_coordinates
 brm_ranef_sd_coordinates
 brm_source
+brm_stan_submodel
 brm_term_coordinates
 brm_transform_constants
 brm_two_stage_fit
@@ -436,6 +437,7 @@ ar
 brm_gmrf_predict
 brm_multigroup_coherence
 brm_multigroup_field
+brm_rw2_coordinates
 car
 cdar
 dar

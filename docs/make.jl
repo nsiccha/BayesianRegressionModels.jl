@@ -55,7 +55,11 @@ const DOCS_DEVBRANCH = "ns/devibe"
 makedocs(
     sitename = "BayesianRegressionModels.jl",
     repo = Documenter.Remotes.GitHub("nsiccha", "BayesianRegressionModels.jl"),
-    modules  = [BayesianRegressionModels],
+    # The Stan backend's docstrings (`stan_data`, `population_model`, the
+    # `SBBRMI` methods of StanBlocks' functions, ...) live in BRM's StanBlocks
+    # extension, so the manual collects them from that module as well.
+    modules  = [BayesianRegressionModels,
+                Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)],
     format   = DocumenterVitepress.MarkdownVitepress(
         repo = "github.com/nsiccha/BayesianRegressionModels.jl",
         devurl = "dev",
