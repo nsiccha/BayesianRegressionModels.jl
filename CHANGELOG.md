@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.453
+## 0.2.454
 
 - **Breaking:** Separate plain random-effect terms on the same predictor and
   grouping now define independent covariance blocks on both SB and RK, with
@@ -27,8 +27,20 @@ instead of failing at run time.
   the ordinary lognormal scale default when no scale statement reaches them.
 - Repeated explicit-ID declarations now share all their columns correctly,
   including categorical coding, predictor gathers and noncontiguous slices.
-- Level-correlated random effects resolve their built-in Stan submodels in
-  the Stan extension, avoiding an undefined-name error during emission.
+
+## 0.2.453
+
+- Two Stan-backend (`SBBRMI`) features work again. Both had thrown
+  `UndefVarError` since 0.2.443, when StanBlocks became a weak dependency:
+  - `reprocess(sb, data; resample_groups=...)` over a joined `|ID|`
+    group-level block;
+  - building an `SBBRMI` whose group-level term correlates the levels of
+    its grouping, `(0 + t | gr(g; cor=Omega))`.
+
+  Since 0.2.443, BRM's SLIC submodels (`_sb_joint_level_redraw`,
+  `ranef_correlated_draws`, …) are defined in the StanBlocks extension, but
+  these two emitters looked them up in BRM's own module. They now read them
+  through `brm_stan_submodel`.
 
 ## 0.2.452
 

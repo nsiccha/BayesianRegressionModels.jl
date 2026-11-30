@@ -9600,8 +9600,9 @@ function _sb_emit_joint_redraw!(stmts, bucket_name, n_terms_name, n_fitted, redr
     else
         :_sb_joint_level_redraw
     end
+    # The submodel is a value of the StanBlocks extension, not of BRM.
     push!(stmts, Expr(:call, :~, redraw.name, Expr(:call,
-        getfield(@__MODULE__, model), Expr(:parameters, kwargs...))))
+        brm_stan_submodel(model), Expr(:parameters, kwargs...))))
     nothing
 end
 
@@ -9637,7 +9638,8 @@ function _sb_apply_level_correlation!(stmts, data, bucket_name, g::NamedColumn,
     family = !isnothing(record) && !isnothing(record.family) ? record.family : head
     family isa Symbol || error(
         "sbimpl: internal — `$bucket_name` has no recorded random-effect family")
-    call.args[1] = _sb_level_correlated_ranef(head, family)
+    base = head isa Symbol ? brm_stan_submodel(head) : head
+    call.args[1] = _sb_level_correlated_ranef(base, family)
     parameters = only(a for a in call.args if Meta.isexpr(a, :parameters))
     push!(parameters.args, Expr(:kw, :L_level, _sb_level_correlation_factor!(data, lc)))
     metadata = isnothing(record) ? (;) :
