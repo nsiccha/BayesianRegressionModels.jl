@@ -1,11 +1,8 @@
-# Iteration harness: candidate count-reading conditioning, included into the
-# loaded modules (so BRM's image is not rebuilt), checked against quadrature.
+# Count-reading `condition_groups`: replay draws of one new site's level given
+# its count, against the exact posterior by quadrature (zero, small and large
+# counts; Poisson and NB2 readings).
+# julia --project=test research/condition_groups_count/exp1.jl [poisson] [nb2]
 using BayesianRegressionModels, StanBlocks, BridgeStan, Statistics, Printf
-const BRM = BayesianRegressionModels
-const EXT = Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt)
-Base.include(BRM, joinpath(@__DIR__, "site.jl"))
-Base.include(EXT, joinpath(@__DIR__, "count_functions.jl"))
-Base.include(EXT, joinpath(@__DIR__, "statement.jl"))
 
 const pois = @brm begin
     level ~ 0 + (1 | site)
@@ -35,14 +32,16 @@ function quadrature(y, logn; phi=Inf)
 end
 
 dir = mktempdir()
-for (label, builder, phi) in (("Poisson", pois, Inf), ("NB2 shape 2", nb2, 2.0))
+# `julia exp1.jl nb2` runs only the NB2 case (each family compiles one Stan model).
+const cases = (poisson=("Poisson", pois, Inf), nb2=("NB2 shape 2", nb2, 2.0))
+for (label, builder, phi) in (isempty(ARGS) ? values(cases) : [cases[Symbol(a)] for a in ARGS])
     sb = SBBRMI(builder(train); mod=@__MODULE__, total_groups=())
     for (k, y) in enumerate((0, 3, 40))
         replay = reprocess(sb, (; site=[42], prev_total=[y], log_n_prev=[log(10.)]);
                            condition_groups=(site=:prev_total,))
         if k == 1
             println("==== $label replay Stan program")
-            println(StanBlocks.stan_code(replay))
+            println(StanBlocks.stan_code(replay)); flush(stdout)
         end
         target = StanBlocks.stan_instantiate(replay; path=joinpath(dir, "r_$(label[1])$(k).stan")).model
         v = zeros(length(BridgeStan.param_unc_names(target)))
