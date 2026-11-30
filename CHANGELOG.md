@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.505
+
+- A data matrix now contracts with a formula predictor in model-scope
+  assignments and likelihood arguments on both backends, including
+  `A * exp.(g)` and `A * exp.(g .+ b)`. The predictor's terms supply its
+  row count; repeated grouping labels still produce one value per row.
+  Builtin dotted scalar calls retain their operand shape for declared
+  vectors too, so `A * exp.(z)` contracts when `z` is a declared vector.
+  Formula random-effect parametrizations, including SBBRMI sum-to-zero
+  blocks, remain available. As for declared vectors, a fresh shape that
+  already broadcasts keeps its 0.2.x row-scaling meaning, `.*` explicitly
+  scales rows, and replay preserves the fitted choice.
+
 ## 0.2.504
 
 - Fixed: `reprocess(fit, design)` and `rk_design_binder(fit)(design)` accept

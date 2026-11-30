@@ -3432,6 +3432,15 @@ nothing. That one needs an Enzyme whose libEnzyme build is `2b1f1cfe` or later
 (`setup_env.jl` pins dogfood `07842f2`, libEnzyme `fce75191`); with an earlier
 build its third order is NaN.
 
+`formula_matrix_products.jl` checks data-matrix contraction with formula
+predictors and elementwise combinations of them: compiled Stan values and
+gradients, native RK values and gradients, SBBRMI sum-to-zero blocks, replay
+onto square designs, repeated group labels, linked and population-only
+predictors, forward reads, and the existing explicit row-scaling semantics.
+Run `julia --startup-file=no --project=test test/formula_matrix_products.jl`.
+`matrix_vector_assignment.jl` covers the neighbouring declared-vector and
+derived-coefficient products, likelihood arguments and component calls.
+
 ## One-time bootstrap
 
 Use `test/setup_env.jl` as the single bootstrap entry:
