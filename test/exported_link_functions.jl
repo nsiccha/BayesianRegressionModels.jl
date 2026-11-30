@@ -16,13 +16,18 @@ const BRM = BayesianRegressionModels
 
 # The functions SBBRMI's Julia-to-Stan spelling table dispatches on through
 # `::typeof(f)` (`_sb_julia_stan_builtin`, src/sb_cell_julia.jl). Base functions
-# are bound in every module already.
+# are bound in every module already. BRM's own internal callables (an
+# underscore name defined in BRM, such as `_brm_dotted_product`, which `@brm`
+# writes for `X .* b`) reach the program as values the macro emits, never as a
+# name a model writes, so they need no export.
+brm_internal(f) = parentmodule(f) === BRM && startswith(String(nameof(f)), "_")
 function spelled_functions()
     fs = Set{Function}()
     for m in methods(BRM._sb_julia_stan_builtin)
         T = Base.unwrap_unionall(m.sig).parameters[2]
         T isa DataType && T <: Function && isdefined(T, :instance) || continue
-        parentmodule(T.instance) === Base || push!(fs, T.instance)
+        f = T.instance
+        parentmodule(f) === Base || brm_internal(f) || push!(fs, f)
     end
     fs
 end
@@ -48,6 +53,8 @@ const LOWERED = union(SPELLED, lowered_links(SPELLED))
         @test f in SPELLED
     end
     @test LogExpFunctions.logit in LOWERED
+    # Only BRM's own internals are left out.
+    @test brm_internal(BRM._brm_dotted_product) && !brm_internal(LogExpFunctions.logit)
     exported = Set(names(BRM))
     missing_exports = filter(f -> !(nameof(f) in exported), LOWERED)
     @test isempty(missing_exports)
