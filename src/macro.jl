@@ -3028,6 +3028,10 @@ _brm_formula_callee_expr(head::Expr) =
 
 _brm_formula_callee(_name, f::Union{Function,Type}, _mod) = f
 function _brm_formula_callee(name, @nospecialize(f), mod)
+    # A block that indexes with a bare `:` (`d[:, 2]`) reads it as a column, so
+    # a range `1:n` in that block calls the read: Julia's `Colon()` for the data
+    # evaluator and the RK lowering (`_brm_is_colon`), not a shadowing value.
+    _brm_is_colon(f) && return f
     isempty(methods(f)) || return f
     error(_brm_formula_callee_message(name, f, mod))
 end
