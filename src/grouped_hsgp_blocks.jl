@@ -200,3 +200,138 @@ function _grouped_hsgp_transport!(plan_idx, claimed, bf, bt, unc_from, unc_to, r
     end
     nothing
 end
+
+# ------------------------------------------------------------------------------
+# A record member's own grouped HSGP (`hsgp(...; by = entry.g)` in a component
+# repeated over records, `for entry in records; xs[entry.id] ~ comp(entry); end`).
+# Each variant's members share one native submodel inside a plate, so the
+# weights of all its members are one parent carrier `<plate>_<member>_zflat_<suffix>`
+# (one segment per member), as are per-level hyper effects. Their grouping is
+# addressed by the authored record field `g`, as `resample_groups` addresses it
+# (snag `collection-membe-3ee26e7f`, principle `three-modes`).
+#   suffix     — the member's own block suffix (`b_<suffix>`, `zflat_<suffix>`)
+#   block      — the member body's weights binding `b_<suffix>`
+#   term       — the member body's term statement owning the hyper effects
+#   weights    — the parent carrier of the standardized weights
+#   group      — the record field the member groups by
+#   collection — the repeated component's collection name
+#   generated  — the weights are drawn in generated quantities
+#   hypers     — `(; hyper, z, generated)`, `z` the parent carrier
+# ------------------------------------------------------------------------------
+function _member_grouped_hsgp_blocks(plan)
+    out = NamedTuple[]
+    axes = _brm_collection_axes(plan.parent)
+    isempty(axes) && return out
+    kinds = _ranef_output_kinds(plan, nothing)
+    for axis in axes
+        isempty(axis.path) && continue
+        fits = _brm_member_fits(plan.preproc, axis)
+        isnothing(fits) && continue
+        fit = first(fits)
+        fields = Dict(port.formal => field for (field, port) in pairs(axis.ports))
+        body = fit.model.model
+        seen = Set{Symbol}()
+        for (; f, rhs_e, field, suffix) in
+                _sb_group_block_plan(_sb_collect_group_block_terms(fit.parent))
+            f === hsgp && !(suffix in seen) || continue
+            push!(seen, suffix)
+            g = get(fields, _brm_structured_group_name(field.group, rhs_e), nothing)
+            isnothing(g) && continue
+            weights = _member_carrier(kinds, axis, Symbol(:zflat_, suffix))
+            isnothing(weights) && error(
+                "BRM prediction: the grouped HSGP weights `zflat_$suffix` of member ",
+                "collection `$(axis.collection)` have no carrier in the parent program.")
+            kind = kinds[weights]
+            kind in (:parameter, :generated_quantity) || error(
+                "BRM prediction: member grouped HSGP weights `$weights` have descriptor ",
+                "kind `$kind`; expected a sampled parameter or generated quantity.")
+            term = _grouped_hsgp_term_binding(body, Symbol(:b_, suffix))
+            hypers = NamedTuple[]
+            for (hyper, local_z) in ((:sd, :z_sigma), (:length_scale, :z_rho))
+                z = _member_carrier(kinds, axis, Symbol(term, :_, local_z))
+                isnothing(z) && continue
+                zk = kinds[z]
+                zk in (:parameter, :generated_quantity) || error(
+                    "BRM prediction: member hyper-predictor effects `$z` have descriptor ",
+                    "kind `$zk`; expected a sampled parameter or generated quantity.")
+                push!(hypers, (; hyper, z, generated=zk === :generated_quantity))
+            end
+            push!(out, (; suffix, block=Symbol(:b_, suffix), term, weights, group=g,
+                        collection=axis.collection,
+                        generated=kind === :generated_quantity, hypers=Tuple(hypers)))
+        end
+    end
+    out
+end
+
+# The parent carrier of a member-local value `name`: the plate keeps each cell
+# local as `<plate target>_<member>_<name>`.
+function _member_carrier(kinds, axis, name::Symbol)
+    tail = string("_", axis.path[2], "_", name)
+    hits = [k for k in keys(kinds) if endswith(String(k), tail)]
+    length(hits) > 1 && error(
+        "BRM prediction: member value `$name` of collection `$(axis.collection)` ",
+        "matches several parent carriers: $(sort!(hits)).")
+    isempty(hits) ? nothing : only(hits)
+end
+
+# Every sampled coordinate of the selected member grouped HSGPs: the whole
+# carrier, every member's segment.
+function _member_grouped_hsgp_population_coordinates(blocks, unc_names)
+    out = Int[]
+    carriers = Symbol[]
+    for b in blocks
+        b.generated || push!(carriers, b.weights)
+        for h in b.hypers
+            h.generated || push!(carriers, h.z)
+        end
+    end
+    for c in carriers
+        prefix = string(c, ".")
+        hits = findall(n -> startswith(String(n), prefix), unc_names)
+        isempty(hits) && error(
+            "BRM prediction: member carrier `$c` has no coordinate in `unc_names`.")
+        append!(out, hits)
+    end
+    out
+end
+
+# A record member's own random-effect block (`(1 | q | entry.g)` without
+# `parentblock`, whose margin the parent owns instead): its standardized draws
+# are the parent carrier `<plate>_<member>_<binding>_z_flat`, addressed by the
+# record field `g`. Non-centered, so zero draws are the population mean.
+function _member_ranef_blocks(plan)
+    out = NamedTuple[]
+    axes = _brm_collection_axes(plan.parent)
+    isempty(axes) && return out
+    kinds = _ranef_output_kinds(plan, nothing)
+    for axis in axes
+        isempty(axis.path) && continue
+        fits = _brm_member_fits(plan.preproc, axis)
+        isnothing(fits) && continue
+        fit = first(fits)
+        fields = Dict(port.formal => field for (field, port) in pairs(axis.ports))
+        for (binding, record) in fit.bindings
+            get(record, :role, nothing) === :random_effect || continue
+            g = get(fields, get(record, :logical, nothing), nothing)
+            isnothing(g) && continue
+            z = _member_carrier(kinds, axis, Symbol(binding, :_z_flat))
+            isnothing(z) && error(
+                "BRM prediction: member random-effect block `$binding` of collection ",
+                "`$(axis.collection)` has no standardized-draw carrier in the parent ",
+                "program (a centered member block is not supported).")
+            kind = kinds[z]
+            kind in (:parameter, :generated_quantity) || error(
+                "BRM prediction: member random-effect draws `$z` have descriptor kind ",
+                "`$kind`; expected a sampled parameter or generated quantity.")
+            push!(out, (; binding, z, group=g, collection=axis.collection,
+                        family=get(record, :family, nothing),
+                        generated=kind === :generated_quantity))
+        end
+    end
+    out
+end
+
+_member_ranef_population_coordinates(blocks, unc_names) =
+    _member_grouped_hsgp_population_coordinates(
+        [(; weights=b.z, generated=b.generated, hypers=()) for b in blocks], unc_names)

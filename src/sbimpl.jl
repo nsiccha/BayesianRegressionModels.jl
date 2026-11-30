@@ -1231,6 +1231,10 @@ const _SB_GROUP_COLUMNS_KEY = :__brm_group_columns__
 # Row count of each `mi(...)` column, which never reaches the Stan data as
 # itself (see `_sb_observation_extent!`).
 const _SB_SKIPPED_ROWS_KEY = :__brm_skipped_rows__
+# Record fields whose member groupings a resample re-emission sizes by their
+# replay levels (`_sb_collection_cell!`): `resample_groups` naming a field a
+# member groups its own effects by (`hsgp(...; by = entry.time_subject)`).
+const _SB_MEMBER_CV_KEY = :__brm_member_cv_groups__
 # Free names the model reads that are a cell's non-collected indexed output
 # (`_brm_kernel_output_reads`): another cell may slice such a name like a
 # collected output.
@@ -2755,6 +2759,50 @@ function _sb_resampled_record(e::PreprocEntry, groups, new_df, template::Preproc
         :cdar, merge(e.const_, (; resample=true)), e.raw_ref, e.dim_coupled)
     e
 end
+
+# The replay record of a repeated component whose members group their own
+# effects by a port `resample_groups` selected (`_sb_member_group_selection`):
+# each member is its re-emitted (cv-sized) fit with the fit's preprocessing,
+# its selected groupings over the levels the member's replay rows name. Its
+# frozen replay (`_sb_replay_collection_cells!`) then codes those rows into the
+# new levels, whose effects the parent's mark draws in generated quantities.
+function _sb_resampled_member_cells(training::PreprocEntry, template::PreprocEntry, ports, df)
+    old, new = training.const_, template.const_
+    length(old.fits) == length(new.fits) || error(
+        "sbimpl: resample replay: the re-emission changed the number of members of ",
+        "`$(template.raw_ref)` from $(length(old.fits)) to $(length(new.fits)).")
+    fits = map(eachindex(new.fits)) do i
+        fit = new.fits[i]
+        selected = Set{Symbol}(p for p in ports if _sb_member_groups_by(fit, p))
+        inputs = (; (formal => _brm_df_column(df, outer)[i] for (formal, outer) in new.inputs)...)
+        preproc = _sb_resample_preproc(old.fits[i].preproc, fit.preproc, selected, inputs)
+        SBBRMI(fit.parent, fit.model, fit.data, preproc, copy(fit.held_out),
+               fit.bindings, fit.source)
+    end
+    PreprocEntry(:collection_cells, _BRMCollectionCellReplay(fits, new.inputs, new.prepared),
+                 template.raw_ref, template.dim_coupled)
+end
+
+# Every member grouping a resample re-emission sized by its replay levels
+# carries a size local `… = maximum(<index>)` (`_sb_emit_group_blocks!`), through
+# which the parent's mark on the stacked index re-draws its weights. A member
+# can be traced only through the parent's call, so its body is read directly.
+function _sb_assert_member_cv(fit, ports, key)
+    body = fit.model.model.args
+    for (idx, e) in fit.preproc
+        e.kind === :group_index && e.raw_ref in ports || continue
+        any(s -> Meta.isexpr(s, :(=), 2) && s.args[2] == :(maximum($idx)), body) || error(
+            "sbimpl: `resample_groups` reaches the member grouping `$(e.raw_ref)` of ",
+            "`$key`, but its block has no level count sized by the replay rows. ",
+            "Stratified, multi-membership, consumer structured-term, and derived-scale ",
+            "R2D2 blocks are not supported by this new-population emission.")
+    end
+end
+
+# The parent's own groupings (not a member's) that a selector names.
+_sb_parent_groups_by(preproc, g::Symbol) =
+    any(e -> e.kind === :group_index && e.raw_ref === g, values(preproc)) ||
+    g in _sb_cdar_by_columns(preproc)
 
 # The `by` columns of a model's `cdar` terms, which `resample_groups` may name.
 _sb_cdar_by_columns(preproc) =
@@ -12230,7 +12278,8 @@ _sb_is_side_channel_key(k::Symbol) =
     k === _SB_THRESHOLD_LOCATED_KEY || k === _SB_HYPER_PLANS_KEY ||
     k === _SB_TOTAL_PLANS_KEY || k === _SB_S2Z_PLANS_KEY ||
     k === _SB_HS_PLANS_KEY || k === _SB_GROUP_COLUMNS_KEY ||
-    k === _SB_SKIPPED_ROWS_KEY || k === _SB_KERNEL_OUTPUT_READS_KEY
+    k === _SB_SKIPPED_ROWS_KEY || k === _SB_KERNEL_OUTPUT_READS_KEY ||
+    k === _SB_MEMBER_CV_KEY
 
 # Return `k` if `v` is a flat (non-ragged) vector, else `nothing` — replaces
 # the old `_is_flat_vec` Bool predicate so the caller composes via the

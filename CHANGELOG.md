@@ -12,6 +12,36 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.459
+
+- A record member's own grouping is reachable by the population routes on
+  SBBRMI. A component repeated over records can group a smooth by a record
+  field of its own, `hsgp(entry.time; by = entry.time_subject)`, or carry a
+  member-local `(1 | q | entry.site)` block, so each member has its own fitted
+  levels. That grouping is now selected by its record field, as a
+  `parentblock` margin is (0.2.373):
+
+  ```julia
+  replay = reprocess(fit, rows; resample_groups = [:subject, :time_subject])
+  population_draws(fit, draws, unc; groups = :time_subject)       # RE = 0
+  population_model(replay; groups = [:subject, :time_subject])    # RE = 0, new levels
+  ```
+
+  `resample_groups` draws every level the member's replay rows name, levels
+  the member was not fitted on included, in generated quantities from the
+  member's fitted amplitude and length scale (or fitted covariance). Before,
+  member replay was always frozen: a level the member had not seen was refused,
+  and a population replay kept each fitted level's own member curve.
+  `population_draws` and `population_model` zero every member's term. Naming
+  `:subject` alone still leaves a member grouped by `entry.time_subject`
+  fitted. Together with `resample_covariates`, a member field is refused for
+  now; RKBRMI does not reach member groupings yet.
+- A frozen replay that meets a level a member was not fitted on names the
+  member, `(collection, key)`, and the `resample_groups` selector that draws it.
+- `population_model` resolves a random-effect submodel the fitted body names
+  through a `GlobalRef`, as every SBBRMI built with `mod =` a caller module does
+  since 0.2.443. It used to stop with "emitted by an unrecognized callee".
+
 ## 0.2.458
 
 - Joint-response formulas keep their BRM spelling, for example
