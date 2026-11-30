@@ -1084,6 +1084,13 @@ matrix: a law read whole per state (`eachcol`, `eachrow`, a listed law) is a
 plate over the steps per state, so RK builds it once per state; a law read per
 entry (`Normal.(mu, sigma)`) keeps one plate cell per (step, state).
 
+`ranef_repeated_blocks.jl` checks independent plain random-effect terms on
+the same grouping and joint terms sharing an explicit ID. It covers scale
+fanout, scalar defaults, categorical coding and replay, stratified blocks,
+interleaved predictor columns, correlation ambiguity, printed RK replay and
+compiled Stan/RK density and gradient agreement. Run it with
+`julia --project=test test/ranef_repeated_blocks.jl [filter...]`.
+
 `fixed_ranef_scales.jl` checks random-effect scales and correlations held at
 known values, `sd(lp, ID) = value` and `cor(:, ID) = R`. It covers:
 

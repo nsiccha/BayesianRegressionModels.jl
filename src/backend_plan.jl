@@ -1826,6 +1826,9 @@ Base.@nospecializeinfer function _brm_simple_random_effect_plans(
                 "BRM backend lowering: zero-correlation `||` is not " *
                 "supported for stratified `gr($group, by=$by)` blocks")
             key = (id, group, by)
+            # One predictor may spell a shared-ID block in several terms.
+            # Its complete design is prepared at the first declaration.
+            key in seen && !isnothing(id) && continue
             key in seen && error(
                 "BRM backend lowering: predictor `$target` repeats " *
                 "random-effect block " *
@@ -1875,11 +1878,15 @@ Base.@nospecializeinfer function _brm_simple_random_effect_plans(
             end
         end
         raw_columns = Any[]
+        effects = isnothing(declaration.id) ? declaration.effects :
+            Tuple(t for d in grouped for t in d.effects
+                if d.id === declaration.id &&
+                   _sb_group_desc_matches(d.descriptor, declaration.descriptor))
         # Per-level coding of the first categorical term of an intercept-free
         # random-effect LHS (decision `0wfo466`) -- the population rule, applied
-        # to this declaration's own effects, as brms' shared `model.matrix` does.
-        cellmeans_block = _brm_cellmeans_block(declaration.effects)
-        for inner_term in declaration.effects
+        # to all of this predictor's effects in the block.
+        cellmeans_block = _brm_cellmeans_block(effects)
+        for inner_term in effects
             cellmeans = !isnothing(cellmeans_block) &&
                 _brm_categorical_term_block(inner_term) === cellmeans_block &&
                 !_brm_requests_treatment_coding(inner_term)

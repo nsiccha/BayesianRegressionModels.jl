@@ -177,8 +177,10 @@ end
         cor(:, probe) ~ LKJCholesky(2, 2.0)
         y ~ Normal(mu, 1.0)
     end
-    c = code(build(correlated))
-    @test "b_mu__probe_probe_L ~ lkj_corr_cholesky(2.0);" in lines_with(c, "~")
+    sb_correlated = build(correlated)
+    c = code(sb_correlated)
+    @test "b_mu__probe_probe_L ~ lkj_corr_cholesky(b_mu__probe_probe_lkj_eta);" in lines_with(c, "~")
+    @test BRM.stan_data(sb_correlated)[:b_mu__probe_probe_lkj_eta] == 2.0
     # The block's unaddressed scales keep the half-normal default.
     @test only(lines_with(c, "b_mu__probe_probe_tau ~")) == "b_mu__probe_probe_tau ~ normal(0.0, 1.0);"
 

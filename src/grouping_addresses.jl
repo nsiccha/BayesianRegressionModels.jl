@@ -11,11 +11,11 @@
 #     sd(:, probe)     ~ Exponential(50.0)   # every margin grouped by probe
 #     sd(sigma, probe) ~ Exponential(1.0)    # more specific: sigma's block
 #
-# One address can reach several independent blocks (each predictor's plain
-# block on `g`, and one block per `||` term), so `sd` addresses resolve margin
+# One address can reach several independent blocks (each plain declaration
+# on `g`, and one block per `||` term), so `sd` addresses resolve margin
 # by margin over all of them with the usual most-specific-wins rule. `cor(:, g)`
 # names the one correlated block grouped by `g` (`cor(lp, g)` picks a
-# predictor's when there are several), `ranef(<lp|:>, g)` the blocks of `lp`,
+# predictor's when that selects one), `ranef(<lp|:>, g)` the blocks of `lp`,
 # or all of them.
 #
 # The resolution happens once, before any backend reads the model: every block
@@ -27,13 +27,14 @@
 # their `parent`. Generated IDs:
 #
 #     plain `(… | g)` of `lp`      -> `|lp__g|`
+#     subsequent plain block      -> `|lp__g__block__k|`
 #     k-th `||` term on `g` of `lp` -> `|lp__g__nocor__k|`
 #
-# A plain `(… | g)` block no statement reaches is left as written, unless its
-# grouping correlates its levels (`gr(g; cor=...)`, src/level_correlation.jl):
-# such a block always lowers under its generated ID, keeping `gr(g; cor=...)`
-# as its grouping, since the `|ID|` machinery is where each backend correlates
-# a block's levels. An uncorrelated `(… || g)` block always lowers under its
+# A sole plain `(… | g)` block no statement reaches is left as written, unless
+# its grouping correlates its levels (`gr(g; cor=...)`, src/level_correlation.jl).
+# Such a block keeps `gr(g; cor=...)` under a generated ID, since the shared-ID
+# machinery correlates a block's levels. Repeated plain blocks also always
+# lower under separate generated IDs. An uncorrelated `(… || g)` block lowers under its
 # generated IDs, addressed or not, so its terms are gathered in one product per
 # row with the predictor's other blocks on `g` (snag
 # `uncorrelated-gro-ce63c15a`) and honor `centered_groups` / `cv_groups` by the
@@ -48,9 +49,9 @@ const _BRM_GROUPING_PREFIX = "BRM backend lowering"
 """
     _BRMGroupingBlock
 
-One random-effect block written without an `|ID|`, as the backends lower it: a
-predictor's plain terms on one grouping column coalesce into one correlated
-block, and each `||` term is its own block. `declarations` are the indices (in
+One random-effect block written without an `|ID|`, as the backends lower it:
+each plain declaration and each `||` term is its own independent block.
+`declarations` are the indices (in
 `_brm_group_declarations` order) of the formula terms that declare it, `id`
 the generated `|ID|` it is rewritten under, and `margins` its ordered
 `(predictor, coefficient)` addresses.
@@ -75,7 +76,7 @@ _brm_grouping_label(b::_BRMGroupingBlock) =
 # The ID-less blocks grouped by the columns in `groups`, in declaration order.
 function _brm_grouping_blocks(declarations, groups)
     blocks = _BRMGroupingBlock[]
-    coalesced = Dict{Tuple{Symbol,Any},Int}()
+    plain_count = Dict{Tuple{Symbol,Any},Int}()
     zerocorr_count = Dict{Tuple{Symbol,Symbol},Int}()
     for (index, d) in enumerate(declarations)
         isnothing(d.id) || continue
@@ -92,18 +93,13 @@ function _brm_grouping_blocks(declarations, groups)
             continue
         end
         key = (d.predictor, _sb_group_key(d.descriptor))
-        at = get(coalesced, key, nothing)
-        if isnothing(at)
-            id = d.descriptor isa Tuple ?
-                Symbol(d.predictor, :__, g, :__by__, name(last(d.descriptor))) :
-                Symbol(d.predictor, :__, g)
-            push!(blocks, _BRMGroupingBlock(d.predictor, g, d.descriptor,
-                false, [index], collect(Any, d.effects), id, NamedTuple[]))
-            coalesced[key] = length(blocks)
-        else
-            push!(blocks[at].declarations, index)
-            append!(blocks[at].effects, d.effects)
-        end
+        k = plain_count[key] = get(plain_count, key, 0) + 1
+        base = d.descriptor isa Tuple ?
+            Symbol(d.predictor, :__, g, :__by__, name(last(d.descriptor))) :
+            Symbol(d.predictor, :__, g)
+        id = k == 1 ? base : Symbol(base, :__block__, k)
+        push!(blocks, _BRMGroupingBlock(d.predictor, g, d.descriptor,
+            false, [index], collect(Any, d.effects), id, NamedTuple[]))
     end
     map(blocks) do b
         margins = _sb_id_bucket_margins(
@@ -166,9 +162,9 @@ function _brm_grouping_reach(spec, blocks; prefix=_BRM_GROUPING_PREFIX)
         end
         length(reach) == 1 || error(
             "$prefix: `$spelling` is ambiguous: $(length(reach)) correlated " *
-            "random-effect blocks are grouped by `$g` without an `|ID|`, one " *
-            "per predictor. Write `cor(<linear_predictor>, $g)` for one of " *
-            join(("`$(blocks[i].predictor)`" for i in reach), ", ") * ".")
+            "random-effect blocks are grouped by `$g` without an `|ID|`. " *
+            "Use `cor(<linear_predictor>, $g)` if that selects one block; " *
+            "otherwise give the blocks distinct `|ID|` labels and write `cor(:, ID)`.")
     else
         isnothing(spec.coefficient) || error(
             "$prefix: a random-effect law is block-wide in this version -- " *
@@ -215,13 +211,15 @@ end
 # that does not fit its block.
 function _brm_validate_grouping_specs(keys, specs, reaches, blocks;
                                       prefix=_BRM_GROUPING_PREFIX)
-    for g in unique(spec.id for spec in specs)
-        direct = [spec for spec in specs
-                  if spec.id === g && spec.class === :sd && spec.family !== r2d2]
+    # A coefficient address may reach the same named margin in several
+    # independent blocks (e.g. two intercepts). Validate its claims within
+    # each reached block, exactly as the rewritten ID statements will resolve.
+    for (i, block) in enumerate(blocks)
+        direct = [spec for (spec, reach) in zip(specs, reaches)
+                  if i in reach && spec.class === :sd && spec.family !== r2d2]
         isempty(direct) && continue
-        margins = NamedTuple[m for b in blocks if b.group === g for m in b.margins]
-        _brm_resolve_ranef_effect_overrides(direct, Dict((g, :grouping) => margins);
-                                            prefix)
+        _brm_resolve_ranef_effect_overrides(direct,
+            Dict((block.group, :grouping) => block.margins); prefix)
     end
     laws = Dict{Int,Tuple{Symbol,Any,Int}}()
     correlations = Dict{Int,Any}()
@@ -262,13 +260,25 @@ end
 Rewrite every random-effect block written without an `|ID|` that a
 grouping-column `sd`/`cor`/`ranef` statement reaches as a one-predictor `|ID|`
 block, and each such statement as one statement per block it reaches (see the
-file header). Returns `brmi` itself when no statement addresses a grouping
-column, so resolving twice is free.
+file header). Repeated plain declarations on the same predictor and grouping
+also lower under separate IDs, with or without an address. Returns `brmi`
+itself when no rewrite is needed, so resolving twice is free.
 """
 Base.@nospecializeinfer function _brm_resolve_grouping_addresses(@nospecialize(brmi::BRMI);
                                                                  prefix=_BRM_GROUPING_PREFIX)
     specs = ranef_effect_priors(brmi)
     declarations = _brm_group_declarations(brmi)
+    plain_counts = Dict{Tuple{Symbol,Any},Int}()
+    for d in declarations
+        (isnothing(d.id) && !d.uncorrelated &&
+         !isnothing(_brm_grouping_column(d))) || continue
+        key = (d.predictor, _sb_group_key(d.descriptor))
+        plain_counts[key] = get(plain_counts, key, 0) + 1
+    end
+    repeated = Set(key for (key, n) in plain_counts if n > 1)
+    repeated_groups = Symbol[_brm_grouping_column(d) for d in declarations
+        if isnothing(d.id) && !d.uncorrelated &&
+           (d.predictor, _sb_group_key(d.descriptor)) in repeated]
     # A block whose grouping carries a level correlation (`gr(g; cor=...)`,
     # src/level_correlation.jl) always lowers through the shared `|ID|`
     # machinery, addressed or not: that is where each backend correlates the
@@ -282,11 +292,12 @@ Base.@nospecializeinfer function _brm_resolve_grouping_addresses(@nospecialize(b
     zerocorr = Symbol[_brm_grouping_column(d) for d in declarations
                       if isnothing(d.id) && d.uncorrelated &&
                          !isnothing(_brm_grouping_column(d))]
-    isempty(specs) && isempty(correlated) && isempty(zerocorr) && return brmi
+    isempty(specs) && isempty(correlated) && isempty(zerocorr) &&
+        isempty(repeated) && return brmi
     ids = Set{Symbol}(d.id for d in declarations if !isnothing(d.id))
     idless = Set{Symbol}(_brm_grouping_column(d) for d in declarations
                          if isnothing(d.id) && !isnothing(_brm_grouping_column(d)))
-    groups = unique(vcat(correlated, zerocorr))
+    groups = unique(vcat(correlated, zerocorr, repeated_groups))
     for spec in specs
         spec.id in idless || continue
         spec.id in ids && error(
@@ -329,7 +340,8 @@ Base.@nospecializeinfer function _brm_resolve_grouping_addresses(@nospecialize(b
         union!(rewritten, b.declarations)
     end
     for b in blocks
-        b.zerocorr && union!(rewritten, b.declarations)
+        (b.zerocorr || (b.predictor, _sb_group_key(b.descriptor)) in repeated) &&
+            union!(rewritten, b.declarations)
     end
     scaled = Set{Int}(i for (spec, reach) in zip(addressed, reaches)
                       if spec.class === :sd for i in reach)

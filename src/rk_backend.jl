@@ -419,7 +419,7 @@ struct _RKRanefBucket
         # the real column refs in the grouping payload)
     kind::Symbol # :intercept1 | :slope1 | :correlated
     margins::Vector{_RKRanefMargin}
-    slices::Vector{Tuple{Symbol,UnitRange{Int}}}
+    slices::Vector{Tuple{Symbol,Vector{Int}}}
     lkj_eta::Float64 # correlated only; NaN otherwise
     label::Symbol # :bucket_<suffix>
     grouping::_RKRanefGrouping
@@ -4438,18 +4438,22 @@ end
 # `form` names the block in errors ("random effect" / "`mm(...)` random
 # effect" / "`gr(...; by=...)` random effect").
 function _rk_bucket_margins!(margins::Vector{_RKRanefMargin},
-        slices::Vector{Tuple{Symbol,UnitRange{Int}}}, context,
+        slices::Vector{Tuple{Symbol,Vector{Int}}}, context,
         targets::Vector{Any}, id::Union{Nothing,Symbol},
         columns::Dict{Symbol,AbstractVector}, taken::Set{Symbol},
         derived::Vector{_RKDerivedSpec}, form::String)
     prefix = "RK backend"
     data = context.data
     cursor = 0
-    for (target, d) in targets
+    # Share SB's per-predictor coding decision across repeated declarations,
+    # while retaining their order within the joint block.
+    raw = (; per_target=[target => collect(Any, d.effects) for (target, d) in targets])
+    lowered_targets = _sb_bucket_target_terms(raw)
+    selections = OrderedCollections.OrderedDict{Symbol,Vector{Int}}()
+    for ((target, d), (_, lowered)) in zip(targets, lowered_targets)
         what = id === nothing ? "predictor `$target` $form" :
             "`|$id|` $form block for predictor `$target`"
         _rk_gate_ranef_factor!(d.effects, target, what)
-        lowered = _sb_ranef_lowered_terms(collect(Any, d.effects))
         before = length(margins)
         _rk_ranef_recipes!(margins, lowered, target, data, columns,
             derived, taken, what; context)
@@ -4462,9 +4466,10 @@ function _rk_bucket_margins!(margins::Vector{_RKRanefMargin},
                 "degenerated; mirrors SB: an ID bucket target needs at " *
                 "least one column)")
         end
-        push!(slices, (target, (cursor+1):(cursor+ncols)))
+        append!(get!(selections, target, Int[]), (cursor+1):(cursor+ncols))
         cursor += ncols
     end
+    append!(slices, ((target, cols) for (target, cols) in selections))
     margins, slices
 end
 
@@ -4499,7 +4504,7 @@ function _rk_lower_ranef_bucket(context, id::Union{Nothing,Symbol},
     end
     bound = gname
     margins = _RKRanefMargin[]
-    slices = Tuple{Symbol,UnitRange{Int}}[]
+    slices = Tuple{Symbol,Vector{Int}}[]
     _rk_bucket_margins!(margins, slices, context, targets, id, columns,
         taken, derived, "random effect")
     isempty(margins) && return nothing
@@ -4622,7 +4627,7 @@ function _rk_lower_ranef_mm_bucket(context, term::MultiMembershipTerm,
     _brm_prepare_mm(raw_groups, raw_weights, getfield(term, :normalize);
         group_names, weight_names, prefix)
     margins = _RKRanefMargin[]
-    slices = Tuple{Symbol,UnitRange{Int}}[]
+    slices = Tuple{Symbol,Vector{Int}}[]
     _rk_bucket_margins!(margins, slices, context, targets, nothing, columns,
         taken, derived, "`mm(...)` random effect")
     isempty(margins) && return nothing
@@ -4677,7 +4682,7 @@ function _rk_lower_ranef_gr_bucket(context, gcol::NamedColumn, bcol::NamedColumn
     b_codes, _ = _rk_level_codes(columns[byname])
     _brm_group_strata(g_codes, b_codes, n_groups, gname, byname)
     margins = _RKRanefMargin[]
-    slices = Tuple{Symbol,UnitRange{Int}}[]
+    slices = Tuple{Symbol,Vector{Int}}[]
     _rk_bucket_margins!(margins, slices, context, targets, id, columns,
         taken, derived, "`gr(...; by=...)` random effect")
     isempty(margins) && return nothing
@@ -4758,11 +4763,6 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
                     "(`$(id_groups[d.id])` vs `$sym`) (mirrors SB)")
                 id_groups[d.id] = sym
                 key = (d.id, sym)
-                any(p -> p.predictor === d.predictor, get(gr_id_decls, key, ())) &&
-                    error("$prefix: predictor `$(d.predictor)` repeats " *
-                          "random-effect block ID `$(d.id)`, stratified block " *
-                          "`gr($(name(gcol)), by=$(name(bcol)))` (mirrors SB: " *
-                          "merge the declarations)")
                 haskey(gr_id_decls, key) || push!(gr_id_keys, key)
                 push!(get!(gr_id_decls, key, Any[]), d)
                 continue
@@ -4813,10 +4813,6 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
                     "predictor reads its margins of one block through one " *
                     "grouping column (mirrors SB)")
             end
-            any(p -> p.predictor === d.predictor, prior) && error(
-                "$prefix: predictor `$(d.predictor)` repeats " *
-                "random-effect block ID `$(d.id)`, group `$gname` " *
-                "(mirrors SB: merge the declarations)")
             haskey(id_decls, key) || push!(id_keys, key)
             push!(get!(id_decls, key, Any[]), d)
         end
@@ -6746,9 +6742,12 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
         append!(terms, _rk_term_specs(term, target, context.data,
             columns, derived, taken, has_intercept, spines; context))
     end
+    gathered_buckets = Set{Tuple{Symbol,Symbol,Union{Nothing,Symbol}}}()
     for term in grouped
         decl = _brm_group_declaration(target, term)
         key = (target, _rk_bucket_lookup_name(decl), decl.id)
+        key in gathered_buckets && continue
+        push!(gathered_buckets, key)
         haskey(ranef_buckets, key) || error(
             "$prefix: internal: no draws-regime bucket for predictor " *
             "`$target` term `$term`")

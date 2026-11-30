@@ -246,7 +246,7 @@ function _sb_emit_marginal_id_bucket!(stmts, data, bucket_name, n_terms_name,
 
     position = Dict(c => i for (i, c) in enumerate(active_cols))
     ranges = [target => (target in inactive ? (bucket_name, cols) :
-                         (carrier, position[first(cols)]:position[last(cols)]))
+                         (carrier, [position[c] for c in cols]))
               for (target, cols) in per_target_ranges]
     (; idx_name, ranges)
 end
