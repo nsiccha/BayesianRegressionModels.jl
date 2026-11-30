@@ -144,17 +144,8 @@ end
 
 Base.@nospecializeinfer function _rk_population_shapes(binder, population, @nospecialize(design))
     designs = population.designs
-    lock(designs.lock)
-    try
-        # A loop, not a closure over `design`, whose type spells the model's columns.
-        for (i, entry) in enumerate(designs.entries)
-            _rk_population_same(first(entry), binder, design) || continue
-            i == 1 || (deleteat!(designs.entries, i); pushfirst!(designs.entries, entry))
-            return last(entry)
-        end
-    finally
-        unlock(designs.lock)
-    end
+    shapes = _rk_population_recent!(designs, binder, design)
+    shapes === nothing || return shapes
     snapshot = _rk_population_snapshot(binder, design)
     plan = BRM._rk_design_plan(binder, design)
     # The design layout sizes only the fresh draws. The fit layout still
@@ -164,12 +155,31 @@ Base.@nospecializeinfer function _rk_population_shapes(binder, population, @nosp
     shapes = map(s -> layout[s], population.sites)
     lock(designs.lock)
     try
+        # Another thread may have bound an equal design meanwhile.
+        recent = _rk_population_recent!(designs, binder, design)
+        recent === nothing || return recent
         pushfirst!(designs.entries, snapshot => shapes)
         length(designs.entries) > _RK_POPULATION_DESIGNS && pop!(designs.entries)
     finally
         unlock(designs.lock)
     end
     shapes
+end
+
+# The shapes of a recent design equal to `design`, moved to the front, or `nothing`.
+Base.@nospecializeinfer function _rk_population_recent!(designs, binder, @nospecialize(design))
+    lock(designs.lock)
+    try
+        # A loop, not a closure over `design`, whose type spells the model's columns.
+        for (i, entry) in enumerate(designs.entries)
+            _rk_population_same(first(entry), binder, design) || continue
+            i == 1 || (deleteat!(designs.entries, i); pushfirst!(designs.entries, entry))
+            return last(entry)
+        end
+        nothing
+    finally
+        unlock(designs.lock)
+    end
 end
 
 function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,
