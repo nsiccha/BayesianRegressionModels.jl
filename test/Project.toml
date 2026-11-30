@@ -495,4 +495,6 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # `cache`, as BRM's law blocks and their overlay need. c749c6a5b (0.1.436,
 # RKPPL 0.1.281) reads a cell gather's `length` from its index, so such a
 # term's scan bound no longer copies its whole series per call.
-rev = "c749c6a5be5754166da1188be24febc7d69c480b"
+# 7977df6f8 (RKPPL 0.1.291) adds explicit joint row draws with Ref factors
+# and records every omitted outcome of such a row.
+rev = "7977df6f8fcc571e14d6a301c3b9f28d57d682f1"

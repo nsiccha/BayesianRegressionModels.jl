@@ -2185,9 +2185,8 @@ function _rk_ast_dar_names(plan::_RKStructuralPlan)
     names
 end
 
-# A joint correlated-outcomes response emits the plain-`~` vector form
-# directly in main (row-grouped, never broadcast — no stream-submodel
-# def): `[y1, y2] ~ MvNormalCholesky([mu1, mu2], L)`.
+# Each row is one multivariate draw. The columns remain ordinary Julia
+# vectors, and the covariance factor is shared explicitly across rows.
 function _rk_ast_joint_response(response::_RKLikelihoodSpec,
         rename::Dict{Symbol,Symbol})
     outcomes = [response.response; response.extra_responses...]
@@ -2200,8 +2199,13 @@ function _rk_ast_joint_response(response::_RKLikelihoodSpec,
     length(outcomes) == length(means) || error(
         "RK backend: internal: joint response `$(response.label)` has " *
         "$(length(outcomes)) outcomes but $(length(means)) means")
-    Expr(:call, :~, Expr(:vect, outcomes...),
-        Expr(:call, :MvNormalCholesky, Expr(:vect, means...), stem))
+    _rk_ast_joint_rows(outcomes, means, stem)
+end
+
+function _rk_ast_joint_rows(outcomes, means, factor)
+    rows(columns) = Expr(:call, :eachrow, Expr(:call, :hcat, columns...))
+    Expr(:call, :.~, rows(outcomes),
+        _rk_ast_dotted(:MvNormalCholesky, rows(means), Expr(:call, :Ref, factor)))
 end
 
 function _rk_ast_me_names(plan::_RKStructuralPlan)

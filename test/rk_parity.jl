@@ -505,6 +505,55 @@ end
     _check_parity_gradient(backend, u)
 end
 
+@stestset "rk parity correlated outcomes intercept and fitted replay" begin
+    build(data) = @brm data begin
+        mu1 ~ 1
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1), shape=2)
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end
+    backend = _parity_backend(build(_parity_cols_corr))
+    layout = backend.model.layout
+    @test layout.total == 6
+    u = collect(range(-0.3, 0.3; length=layout.total))
+    nt = constrain(layout, u)
+    m1 = only(_parity_population(nt, backend, :mu1))
+    beta2 = _parity_population(nt, backend, :mu2)
+    cols = _parity_cols_corr
+    L = [nt.L_res_scales[i] * nt.L_res_L_corr[i, j] for i in 1:2, j in 1:2]
+    ll = sum(_ref_mvn_chol_row([cols.y1[r], cols.y2[r]],
+        [m1, beta2[1] + beta2[2] * cols.x[r]], L) for r in eachindex(cols.x))
+    @test _rk_query(backend, :likelihood, u) ≈ ll
+    _check_parity_gradient(backend, u)
+
+    state = brm_fitted_state(backend)
+    old_observation = "statement: [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)"
+    current_observation = BRM._rk_statement_text(:(eachrow(hcat(y1, y2)) .~
+        MvNormalCholesky.(eachrow(hcat(mu1, mu2)), Ref(L_res))))
+    @test count(==(current_observation), state.program) == 1
+    old_program = replace(state.program, current_observation => old_observation)
+    old_state = BRM.BRMFittedState(map(field -> field === :program ? old_program :
+        getfield(state, field), fieldnames(BRM.BRMFittedState))...)
+    @test BRM._rk_identity_program(BRM._rk_retained_program(backend)) ==
+        replace(BRM._rk_program_statements(BRM._rk_retained_program(backend)),
+            current_observation => old_observation)
+    for data in (cols, map(column -> column[1:3], cols))
+        replay = RKBRMI(build(data), old_state)
+        current = RKBRMI(build(data), state)
+        @test isequal(rk_bound_data(replay), rk_bound_data(current))
+        @test coordinate_names(replay.model.layout) == coordinate_names(layout)
+        @test brm_fitted_state(replay).program == state.program
+        @test _rk_query(replay, :posterior, u) == _rk_query(current, :posterior, u)
+        @test BRM._brm_rk_binding_identity(replay, "joint-replay") ==
+            BRM._brm_rk_binding_identity(current, "joint-replay")
+    end
+    # The joint formula's existing complete-outcome requirement is unchanged.
+    for design in ((; x=cols.x[1:3]), (; x=cols.x[1:3], y1=cols.y1[1:3]))
+        @test_throws "requires every outcome to be a data-backed column" RKBRMI(
+            build(design), old_state)
+    end
+end
+
 @stestset "rk parity correlated outcomes K=3 sampled scale" begin
     brmi = @brm _parity_cols_corr begin
         mu1 ~ 1 + x

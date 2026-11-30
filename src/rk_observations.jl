@@ -489,6 +489,9 @@ function _rk_emitted_observation_name(lhs::Expr)
     # A matrix declared by its slices, `eachrow(G[1:m, 1:n]) .~ law`.
     Meta.isexpr(lhs, :call, 2) && lhs.args[1] in (:eachrow, :eachcol) &&
         return _rk_emitted_observation_name(lhs.args[2])
+    # Joint response rows concatenate their outcome columns explicitly.
+    Meta.isexpr(lhs, :call) && length(lhs.args) > 1 && lhs.args[1] === :hcat &&
+        return _rk_emitted_observation_name(lhs.args[2])
     nothing
 end
 _rk_emitted_observation_name(_) = nothing
