@@ -548,8 +548,10 @@ end
             BRM._brm_rk_binding_identity(current, "joint-replay")
     end
     # The joint formula's existing complete-outcome requirement is unchanged.
-    @test_throws "requires every outcome to be a data-backed column" RKBRMI(
-        build((; x=cols.x[1:3])), old_state)
+    for design in ((; x=cols.x[1:3]), (; x=cols.x[1:3], y1=cols.y1[1:3]))
+        @test_throws "requires every outcome to be a data-backed column" RKBRMI(
+            build(design), old_state)
+    end
 end
 
 @stestset "rk parity correlated outcomes K=3 sampled scale" begin
