@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.456
+
+- A block whose data-only assignment indexes with a bare colon can use a range
+  in the same block again. For example, `z = d[:, 2]` beside
+  `u = d[1:length(t), 1]`:
+
+  ```julia
+  @brm data begin
+      d = derived_design(t)
+      z = d[:, 2]
+      u = d[1:length(t), 1]
+      mu ~ 1 + z + u
+      y ~ Normal(mu, sigma)
+  end
+  ```
+
+  `@brm` refused such a block at expansion. A bare `:` reads as a column
+  (0.2.83), so the range's `:` looked like a call of that column, which the
+  formula-callee check (0.2.301) refuses. The check now lets the colon
+  through, and both backends read it as `Colon()`.
+
 ## 0.2.455
 
 - `rk_design_binder` keeps the first replay's input names and order on later
