@@ -36,7 +36,9 @@
 # their law and stores BRM's standard overlay beside them (`overlay:`
 # statements). The program it samples is the one earlier versions wrote, so a
 # program stored before 0.2.451 reads as the non-centred spelling, which BRM
-# emits again for it (`_rk_with_noncentred_bodies`).
+# emits again for it (`_rk_with_noncentred_bodies`). Each later law era
+# (`src/rk_law_overlay.jl`) states more block kinds as their law, so a program
+# stored in an earlier era reads as that era's spelling (`_RKLawEra`).
 #
 # When an emission change fails this test: if it changes only how a statement
 # reads, not what the program computes, add its rewrite to
@@ -71,13 +73,18 @@ backend(name) = let (build, data) = VM.MODELS[name]
     RKBRMI(build(data))
 end
 fitted(name) = brm_fitted_state(backend(name))
-# `f()` in the spelling this BRM recognises a state of `version` by: its own,
-# the non-centred bodies through 0.2.450 (before group blocks and completions
-# were stated as their law, with the standard overlay merged in), or the
-# smooth-term spelling through 0.2.440, which it emits again for that.
+# `f()` in the spelling this BRM recognises a state of `version` by: from
+# 0.2.451, the law era of the `program` that version stored (each era states
+# more block kinds as their law, `src/rk_law_overlay.jl`, and BRM reads the
+# era off the stored overlay, `_rk_program_law_era`, as its replay does), this
+# BRM's own without one; the non-centred bodies through 0.2.450 (before group
+# blocks and completions were stated as their law, with the standard overlay
+# merged in); or the smooth-term spelling through 0.2.440, which it emits again
+# for that.
 const SMOOTH_SPELLING = v"0.2.441"
 const LAW_SPELLING = v"0.2.451"
-spelled(f, version) = version >= LAW_SPELLING ? f() :
+spelled(f, version, program=nothing) = version >= LAW_SPELLING ?
+    (program === nothing ? f() : BRM._RKLawEra(BRM._rk_program_law_era(program))(f)) :
     version >= SMOOTH_SPELLING ? BRM._rk_with_noncentred_bodies(f) :
     BRM._rk_with_legacy_smooth(() -> BRM._rk_with_noncentred_bodies(f))
 expected_program(version, name) = spelled(() -> fitted(name).program, version)
@@ -126,10 +133,17 @@ end
     @test any(startswith("overlay: "), fitted(:grouped).program)
     @test !any(startswith("overlay: "), expected_program(v"0.2.441", :grouped))
     @test expected_program(v"0.2.441", :zscaled) == fitted(:zscaled).program
+    # The smooth term's HSGP weights are stated as their law in a later era than
+    # the 0.2.451 program's, so that program reads as its own era, not this
+    # BRM's own spelling.
+    law_smooth = STORED[LAW_SPELLING][:smooth]
+    @test BRM._rk_program_law_era(law_smooth) < BRM._RK_LAW_ERA
+    @test spelled(() -> fitted(:smooth).program, LAW_SPELLING, law_smooth) !=
+        fitted(:smooth).program
     for (version, programs) in STORED
         @test sort!(collect(keys(programs))) == sort!(collect(keys(VM.MODELS)))
         for (name, program) in programs
-            rk, current = spelled(version) do
+            rk, current = spelled(version, program) do
                 rk = backend(name)
                 rk, brm_fitted_state(rk).program
             end
