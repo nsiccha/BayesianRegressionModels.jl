@@ -31,9 +31,10 @@ instead of failing at run time.
   conditional is log-concave but not Gaussian. The draw finds the mode by
   Newton steps, bounds the density by an exponential hull from three
   tangents and accepts by rejection. A zero count needs no continuity
-  correction. Against the posterior by quadrature, at counts 0, 3 and 40
-  (`research/condition_groups_count/exp1.jl`), the Poisson draws' means are
-  within 0.003 and their SDs within 1%.
+  correction. Against the posterior by quadrature
+  (`research/condition_groups_count/exp1.jl`, 20,000 draws each), the draws'
+  means are within 0.003 and their SDs within 1%: Poisson at counts 0, 3
+  and 40, NegativeBinomial2 with shape 2 at counts 0 and 3.
   A Normal reading is conditioned as before; only it emits
   `conditional_moments`.
 - A reading whose location, SD or shape reads a grouping named in
