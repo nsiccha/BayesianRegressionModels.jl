@@ -65,7 +65,14 @@ function _sb_condition_groups(sb, conditions, redraw)
                                                condition_reading=site.kind,
                                                redraw_groups=Tuple(redraw)))
     end
-    ordered = _sb_condition_order(body, producers, changed)
+    # Statements drawing a redrawn grouping's levels from their prior.
+    redrawn = Dict{Int,Symbol}()
+    for d in declarations
+        entry = get(sb.preproc, get(d.keywords, :group_idx, nothing), nothing)
+        d.role === :prior && entry isa PreprocEntry && entry.raw_ref in redraw &&
+            haskey(producers, d.target) && (redrawn[producers[d.target]] = entry.raw_ref)
+    end
+    ordered = _sb_condition_order(body, producers, changed, redrawn)
     model = _sb_slic(ordered, sb.data, sb.model.mod, sb.model.observations)
     SBBRMI(sb.parent, model, sb.data, sb.preproc, copy(sb.held_out), bindings, sb.source)
 end

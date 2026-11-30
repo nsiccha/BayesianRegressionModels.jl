@@ -125,7 +125,7 @@ end
 
 # Move just the required profile and noise producers ahead of their intercept.
 # Other statements, including scoped submodels, keep their original ordering.
-function _sb_condition_order(body, producers, changed)
+function _sb_condition_order(body, producers, changed, redrawn=Dict{Int,Symbol}())
     prerequisites(i) = sort!([producers[k] for k in
         _sb_read_symbols!(Set{Symbol}(), body[i].args[end]) if haskey(producers, k)])
     ordered = Any[]
@@ -142,6 +142,12 @@ function _sb_condition_order(body, producers, changed)
     function prior_input(i)
         i in changed && throw(ArgumentError("condition_groups: a measurement profile or SD " *
             "depends on a conditioned intercept; the selected updates must be independent"))
+        # A level drawn from its prior and a reading conditioned on it would need
+        # one joint conditional; drawing the reading's level given a prior draw
+        # of the other is not that law.
+        haskey(redrawn, i) && throw(ArgumentError("condition_groups: a measurement " *
+            "profile, SD or shape depends on the redrawn grouping `$(redrawn[i])`, whose " *
+            "levels the reading would have to condition jointly"))
         i in independent && return
         push!(independent, i)
         foreach(prior_input, prerequisites(i))

@@ -37,7 +37,9 @@ const future = (; kind=["a","b","b","a"], area=[1,2,2,1], site=[17,4,17,39], bat
     @test length(brm_outputs(brm_descriptor(replay); component=:conditional_moments)) == 1
     @test_throws ArgumentError reprocess(sb, future; condition_groups=selection, resample_groups=:site)
     @test_throws ArgumentError reprocess(sb, future; condition_groups=(site=:count,), resample_groups=:batch)
-    @test_throws ArgumentError reprocess(sb, merge(future,(;count=ones(Int,4)));
+    # `count`'s log mean reads the redrawn `batch` effect: a reading of two
+    # levels, one drawn from its prior, has no conditional of the site alone.
+    @test_throws "redrawn grouping `batch`" reprocess(sb, merge(future,(;count=ones(Int,4)));
         condition_groups=(site=:count,), resample_groups=:batch)
     @test_throws ArgumentError reprocess(sb, future; condition_groups=(batch=:reading,), resample_groups=:site)
     @test_throws "updates must be independent" reprocess(sb, future;
@@ -120,5 +122,143 @@ end
         estimate = sum(w .* rate)
         @test estimate ≈ expected atol=5sqrt(sum(abs2, w .* (rate .- estimate)))
     end
+end
+
+# A count reading of a new level: last season's total `prev_total` over
+# `n_prev` sampled trips, `log(m_prev) = level + log(n_prev)`. Its conditional
+# given the count is log-concave but not Gaussian; the replay draws it exactly.
+const count_readings = (
+    poisson = @brm(begin
+        level ~ 0 + factor(kind) + (1 | site)
+        log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
+        prev_total ~ Poisson(m_prev)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end),
+    nb2 = @brm(begin
+        level ~ 0 + factor(kind) + (1 | site)
+        log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
+        prev_total ~ NegativeBinomial2(m_prev, 2.)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end),
+)
+const count_train = (; kind=["a","b","a","b"], site=1:4, log_n_prev=log.([3.,4.,5.,6.]),
+                     prev_total=[3,0,7,2], count=[3,2,4,1])
+
+# The standardized intercept's exact posterior by quadrature: prior N(0, 1),
+# each reading `y` at log mean `a + x` (Poisson, or NB2 with shape `phi`).
+function count_posterior(ys, as; phi=Inf, f=identity)
+    grid = -12:1e-3:12
+    loglik(y, eta) = phi == Inf ? y * eta - exp(eta) : y * eta - (y + phi) * log(phi + exp(eta))
+    lw = [-x^2 / 2 + sum(loglik(y, a + x) for (y, a) in zip(ys, as); init=0.) for x in grid]
+    w = exp.(lw .- maximum(lw)); w ./= sum(w)
+    m = sum(w .* grid)
+    (; mean=m, sd=sqrt(sum(w .* (grid .- m) .^ 2)), expect=sum(w .* f.(grid)))
+end
+
+function replay_draws(replay, dir, file, cols; n=4000, seed=0, v=nothing)
+    target = StanBlocks.stan_instantiate(replay; path=joinpath(dir, file)).model
+    names = string.(BridgeStan.param_names(target; include_tp=true, include_gq=true))
+    v = something(v, zeros(length(BridgeStan.param_unc_names(target))))
+    idx = [only(findall(==(c), names)) for c in cols]
+    reduce(hcat, [BridgeStan.param_constrain(target, v; include_tp=true, include_gq=true,
+        rng=BridgeStan.StanRNG(target, seed + i))[idx] for i in 1:n])
+end
+
+@testset "a count reading conditions each replayed intercept exactly" begin
+    mktempdir() do dir
+        for (family, phi) in ((:poisson, Inf), (:nb2, 2.))
+            sb = SBBRMI(count_readings[family](count_train); mod=@__MODULE__, total_groups=())
+            for y in (0, 3, 40)
+                rows = (; kind=["a"], site=[42], log_n_prev=[log(10.)], prev_total=[y])
+                replay = reprocess(sb, rows; condition_groups=(site=:prev_total,))
+                @test occursin("brm_count_conditional_rng", StanBlocks.stan_code(replay))
+                @test only(filter(b -> b.group === :site, ranef_blocks(replay))).generated
+                @test isempty(brm_outputs(brm_descriptor(replay); component=:conditional_moments))
+                # At the zero point every fitted coordinate is 0: profile 0, site SD 1.
+                x = vec(replay_draws(replay, dir, "$(family)_$y.stan", ["level.1"]; seed=100y))
+                exact = count_posterior([y], [log(10.)]; phi)
+                @test mean(x) ≈ exact.mean atol=5exact.sd/sqrt(length(x))
+                @test std(x) ≈ exact.sd rtol=.06
+            end
+        end
+    end
+end
+
+@testset "several count readings of one level, at the fitted profile" begin
+    sb = SBBRMI(count_readings.poisson(count_train); mod=@__MODULE__, total_groups=())
+    # Site 42 is read twice (0 and 7 at different efforts); site 43 once.
+    rows = (; kind=["a","b","a"], site=[42,42,43], log_n_prev=[0.,1.,log(3.)], prev_total=[0,7,2])
+    replay = reprocess(sb, rows; condition_groups=(site=:prev_total,))
+    mktempdir() do dir
+        from = StanBlocks.stan_instantiate(sb; path=joinpath(dir, "training.stan")).model
+        to = StanBlocks.stan_instantiate(replay; path=joinpath(dir, "forecast.stan")).model
+        training_names = string.(BridgeStan.param_unc_names(from))
+        u = zeros(1, length(training_names))
+        u[1, only(findall(==("cat_level_kind_beta.1"), training_names))] = .7
+        u[1, only(findall(==("cat_level_kind_beta.2"), training_names))] = -.4
+        v = vec(BRM.transport_draws(sb, replay, u, training_names,
+                                    string.(BridgeStan.param_unc_names(to))))
+        levels = replay_draws(replay, dir, "forecast.stan", ["level.1", "level.2", "level.3"]; v)
+        profile = [.7, -.4, .7]
+        effects = levels .- profile
+        # One draw per level, shared by its rows.
+        @test effects[1, :] ≈ effects[2, :]
+        site42 = count_posterior([0, 7], [.7, -.4 + 1.])
+        site43 = count_posterior([2], [.7 + log(3.)])
+        n = size(effects, 2)
+        @test mean(effects[1, :]) ≈ site42.mean atol=5site42.sd/sqrt(n)
+        @test std(effects[1, :]) ≈ site42.sd rtol=.06
+        @test mean(effects[3, :]) ≈ site43.mean atol=5site43.sd/sqrt(n)
+        @test std(effects[3, :]) ≈ site43.sd rtol=.06
+        @test abs(cor(effects[1, :], effects[3, :])) < .06
+    end
+end
+
+@testset "in-trip: passed counts reweight count-conditioned draws" begin
+    sb = SBBRMI(count_readings.poisson(count_train); mod=@__MODULE__, total_groups=())
+    # A new site read as 5 over 2 trips; its first visit is passed with count 0.
+    # The second visit's expected count integrates exp(level) against the prior,
+    # the Poisson reading and one NB2 probability of the passed zero.
+    rows = (; kind=["a"], site=[42], log_n_prev=[log(2.)], prev_total=[5])
+    replay = reprocess(sb, rows; condition_groups=(site=:prev_total,))
+    mktempdir() do dir
+        x = vec(replay_draws(replay, dir, "intrip.stan", ["level.1"]; n=6000, seed=500))
+        pzero(t) = (3 / (3 + exp(t)))^3
+        grid = -12:1e-3:12
+        lw = [-t^2/2 + 5 * (t + log(2.)) - exp(t + log(2.)) + log(pzero(t)) for t in grid]
+        mass = exp.(lw .- maximum(lw))
+        expected = sum(exp.(grid) .* mass) / sum(mass)
+        w = pzero.(x); w ./= sum(w)
+        rate = exp.(x)
+        estimate = sum(w .* rate)
+        @test estimate ≈ expected atol=5sqrt(sum(abs2, w .* (rate .- estimate)))
+    end
+end
+
+@testset "count readings that cannot be conditioned alone are refused" begin
+    # The level enters the reading's log mean through a fitted slope.
+    sloped = @brm begin
+        level ~ 0 + (1 | site)
+        log(m_prev) ~ 0 + level + offset(log_n_prev)
+        prev_total ~ Poisson(m_prev)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end
+    sb = SBBRMI(sloped(count_train); mod=@__MODULE__, total_groups=())
+    rows = (; site=[42], log_n_prev=[0.], prev_total=[3])
+    @test_throws "unit `offset`" reprocess(sb, rows; condition_groups=(site=:prev_total,))
+    # A family whose conditional this replay does not draw.
+    binomial = @brm begin
+        level ~ 0 + (1 | site)
+        logit(p_prev) ~ 0 + offset(level)
+        prev_total ~ Binomial(trials, p_prev)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end
+    sb = SBBRMI(binomial(merge(count_train, (; trials=fill(9, 4)))); mod=@__MODULE__, total_groups=())
+    @test_throws "is not supported" reprocess(sb, (; site=[42], trials=[9], prev_total=[3]);
+        condition_groups=(site=:prev_total,))
 end
 end

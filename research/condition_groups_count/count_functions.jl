@@ -19,7 +19,7 @@ StanBlocks.@deffun begin
     end
     # Log density (up to a constant), slope and curvature of every level's
     # conditional at the standardized points `x`.
-    brm_count_conditional_state(x::vector[groups], y::int[n], offset::vector[n],
+    brm_count_conditional_state(x::vector[groups], y::int[n], shift::vector[n],
                                 logphi::vector[n], index::int[n], scale::real,
                                 family::int)::matrix[groups, 3] = begin
         out = rep_matrix(0., groups, 3)
@@ -30,7 +30,7 @@ StanBlocks.@deffun begin
         end
         for i in 1:n
             g = index[i]
-            t = brm_count_reading_terms(y[i], offset[i] + scale * x[g], logphi[i], family)
+            t = brm_count_reading_terms(y[i], shift[i] + scale * x[g], logphi[i], family)
             out[g, 1] += t[1]
             out[g, 2] += scale * t[2]
             out[g, 3] += scale * scale * t[3]
@@ -45,55 +45,55 @@ StanBlocks.@deffun begin
     # at the mode, then rejection from the piecewise-exponential hull. The hull
     # bounds the density for any tangent points of a concave log density, so the
     # draw is exact however accurately the points were located.
-    brm_count_conditional_rng(y::int[n], offset::vector[n], logphi::vector[n], index::int[n],
+    brm_count_conditional_rng(y::int[n], shift::vector[n], logphi::vector[n], index::int[n],
                               scale::real, groups::int, family::int)::vector[groups] = begin
         m = rep_vector(0., groups)
-        s = brm_count_conditional_state(m, y, offset, logphi, index, scale, family)
+        s = brm_count_conditional_state(m, y, shift, logphi, index, scale, family)
         for it in 1:200
-            step = -s[:, 2] ./ s[:, 3]
-            if max(abs(step)) < 1e-10
+            delta = -s[:, 2] ./ s[:, 3]
+            if max(abs(delta)) < 1e-10
                 break
             end
-            trial = m + step
-            st = brm_count_conditional_state(trial, y, offset, logphi, index, scale, family)
+            trial = m + delta
+            st = brm_count_conditional_state(trial, y, shift, logphi, index, scale, family)
             for k in 1:60
                 worse = 0
                 for g in 1:groups
                     if !(st[g, 1] >= s[g, 1] - 1e-12 * (1. + abs(s[g, 1])))
-                        step[g] = 0.5 * step[g]
-                        trial[g] = m[g] + step[g]
+                        delta[g] = 0.5 * delta[g]
+                        trial[g] = m[g] + delta[g]
                         worse = 1
                     end
                 end
                 if worse == 0
                     break
                 end
-                st = brm_count_conditional_state(trial, y, offset, logphi, index, scale, family)
+                st = brm_count_conditional_state(trial, y, shift, logphi, index, scale, family)
             end
             m = trial
             s = st
         end
-        sd = 1. ./ sqrt(-s[:, 3])
-        lo = m - 1.5 * sd
-        hi = m + 1.5 * sd
+        width = 1. ./ sqrt(-s[:, 3])
+        lo = m - 1.5 * width
+        hi = m + 1.5 * width
         for it in 1:12
-            sl = brm_count_conditional_state(lo, y, offset, logphi, index, scale, family)
-            sh = brm_count_conditional_state(hi, y, offset, logphi, index, scale, family)
+            sl = brm_count_conditional_state(lo, y, shift, logphi, index, scale, family)
+            sh = brm_count_conditional_state(hi, y, shift, logphi, index, scale, family)
             for g in 1:groups
                 if sl[g, 2] > 0.
-                    lo[g] = fmax(lo[g] - (sl[g, 1] - s[g, 1] + 1.) / sl[g, 2], lo[g] - 4. * sd[g])
+                    lo[g] = fmax(lo[g] - (sl[g, 1] - s[g, 1] + 1.) / sl[g, 2], lo[g] - 4. * width[g])
                 else
-                    lo[g] = lo[g] - sd[g]
+                    lo[g] = lo[g] - width[g]
                 end
                 if sh[g, 2] < 0.
-                    hi[g] = fmin(hi[g] - (sh[g, 1] - s[g, 1] + 1.) / sh[g, 2], hi[g] + 4. * sd[g])
+                    hi[g] = fmin(hi[g] - (sh[g, 1] - s[g, 1] + 1.) / sh[g, 2], hi[g] + 4. * width[g])
                 else
-                    hi[g] = hi[g] + sd[g]
+                    hi[g] = hi[g] + width[g]
                 end
             end
         end
-        sl = brm_count_conditional_state(lo, y, offset, logphi, index, scale, family)
-        sh = brm_count_conditional_state(hi, y, offset, logphi, index, scale, family)
+        sl = brm_count_conditional_state(lo, y, shift, logphi, index, scale, family)
+        sh = brm_count_conditional_state(hi, y, shift, logphi, index, scale, family)
         z1::vector[groups]
         z2::vector[groups]
         u1::vector[groups]
@@ -143,7 +143,7 @@ StanBlocks.@deffun begin
                     end
                 end
             end
-            sp = brm_count_conditional_state(prop, y, offset, logphi, index, scale, family)
+            sp = brm_count_conditional_state(prop, y, shift, logphi, index, scale, family)
             for g in 1:groups
                 if done[g] == 0
                     x = prop[g]
