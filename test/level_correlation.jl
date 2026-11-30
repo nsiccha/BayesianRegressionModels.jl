@@ -144,13 +144,27 @@ end
     # refused: a known correlation must be positive definite
     bad = merge(df, (; C=[1.0 2.0 0.0 0.0; 2.0 1.0 0.0 0.0; 0.0 0.0 1.0 0.0; 0.0 0.0 0.0 1.0]))
     @test_throws "must be positive definite" SBBRMI(known(bad); mod=@__MODULE__)
-    # refused: terms that coalesce into one block must agree on its level correlation
+    # Refused: terms explicitly sharing one block must agree on its level correlation.
     mixed = @brm begin
+        Omega ~ LKJCholesky(4, 2.0)
+        mu ~ 1 + (1 | p | g) + (0 + t | p | gr(g; cor=Omega))
+        y ~ Normal(mu, 1.0)
+    end
+    @test_throws "name different level correlations" SBBRMI(mixed(df); mod=@__MODULE__)
+end
+
+@testset "independent blocks may have different level correlations" begin
+    mixed = @brm level_df() begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + (1 | g) + (0 + t | gr(g; cor=Omega))
         y ~ Normal(mu, 1.0)
     end
-    @test_throws "name different level correlations" SBBRMI(mixed(df); mod=@__MODULE__)
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(SBBRMI(mixed; mod=@__MODULE__));
+        warn_pedantic=false).ok
+    blocks = RKBRMI(mixed).plan.ranef_buckets
+    @test length(blocks) == 2
+    @test isnothing(blocks[1].level_cor)
+    @test !isnothing(blocks[2].level_cor)
 end
 
 @testset "combinations not implemented yet" begin

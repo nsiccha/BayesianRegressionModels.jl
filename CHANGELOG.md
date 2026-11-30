@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.453
+
+- **Breaking:** Separate plain random-effect terms on the same predictor and
+  grouping now define independent covariance blocks on both SB and RK, with
+  or without grouping-column priors. For example, `(1 + x | g) + (0 + z | g)`
+  has a correlated intercept/slope block independent of the `z` slope.
+  To retain joint correlation, write `(1 + x + z | g)` or give both terms
+  the same explicit `|ID|`. Previously SB coalesced plain terms; addressing
+  repeated terms with `sd(lp, g)` could fail with an internal column mismatch.
+- Grouping-column `sd` and `ranef` statements reach every matching independent
+  block. `cor(lp, g)` must select exactly one correlated block; an ambiguous
+  address asks for distinct explicit IDs. Repeated scalar intercepts retain
+  the ordinary lognormal scale default when no scale statement reaches them.
+- Repeated explicit-ID declarations now share all their columns correctly,
+  including categorical coding, predictor gathers and noncontiguous slices.
+- Level-correlated random effects resolve their built-in Stan submodels in
+  the Stan extension, avoiding an undefined-name error during emission.
+
 ## 0.2.452
 
 - The ReactiveKernels compat floor is 0.1.436 and the ReactiveKernelsPPL

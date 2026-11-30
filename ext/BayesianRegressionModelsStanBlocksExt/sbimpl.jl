@@ -683,6 +683,11 @@ const _SB_KNOWN_RANEF_FAMILIES = Dict{Tuple{Bool,Bool},Tuple{Symbol,StanBlocks.S
                      ranef_correlated_draws_known_cor_student_t),
 )
 
+# Emission names built-in submodels symbolically until the Stan extension
+# resolves them. Their bindings live here, not in the shared BRM module.
+_sb_level_correlated_ranef(base::Symbol, family::Symbol) =
+    _sb_level_correlated_ranef(getfield(@__MODULE__, base), family)
+
 function _sb_level_correlated_ranef(base::StanBlocks.SlicModel, family::Symbol)
     family in _SB_LEVEL_CORRELATED_RANEF_BASES || error(
         "sbimpl: a level correlation (`gr(g; cor=...)`) is not implemented " *

@@ -209,14 +209,19 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
     add_extent(a, b) = a == 0 ? b : b == 0 ? a :
         a isa Int && b isa Int ? a + b : Expr(:call, :+, a, b)
     offsets = Dict{Symbol,Any}()
+    positions = Any[]
     member_inputs = Dict{Symbol,Symbol}()
     dimension = 0
-    for (target, margins) in bucket.slices
-        recipe = bucket.margins[first(margins)].z
+    # Coordinates follow margin order, which need not keep one predictor's
+    # repeated explicit-ID declarations contiguous. Dynamic member columns
+    # contribute their bound extent at their own position in that order.
+    for margin in bucket.margins
+        target, recipe = margin.predictor, margin.z
         codes = get(columns, recipe.column, nothing)
-        offsets[target] = dimension
-        width = length(margins)
+        push!(positions, add_extent(dimension, 1))
+        width = 1
         if codes isa _BRMMemberCodes
+            offsets[target] = dimension
             member_inputs[target] = recipe.column
             width = Expr(:call, :length, codes.extent)
         end
@@ -382,7 +387,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
                 result
             else
                 gather_margin(_rk_target_group(grouping, target),
-                    add_extent(offsets[target], margin-first(margins)+1))
+                    positions[margin])
             end
             recipe = bucket.margins[margin].z
             if recipe.kind !== :ones

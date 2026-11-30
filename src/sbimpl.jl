@@ -7635,7 +7635,8 @@ end
 # `(… | g)` term of the block) to the term list the emitters consume, wrapping
 # the per-level term. Decided on the raw terms: the `factor(...)` lowering drops
 # the `cmc=false` opt-out, and an intercept contributed by ANOTHER term of the
-# same block (`(1 | g) + (0 + c | g)`) keeps `c` treatment-coded.
+# same explicit-ID block (`(1 | p | g) + (0 + c | p | g)`) keeps `c`
+# treatment-coded. Separate plain terms have separate coding decisions.
 function _sb_ranef_lowered_terms(raw_terms)
     cellmeans_block = _brm_cellmeans_block(raw_terms)
     out = Any[]
@@ -7652,10 +7653,9 @@ function _sb_ranef_lowered_terms(raw_terms)
     out
 end
 
-# Collected ranef handling. Terms that share a grouping symbol are merged into
-# a single correlated block (as in brms: `(1 | g) + (x | g)` is the
-# same as `(1 + x | g)`; `(1 | g) + (0 + x | g)` also collapses -- the two
-# terms' LKJ and tau parameters are shared by design). Per-group we build:
+# Collected ranef handling. Shared-ID declarations form one correlated block;
+# repeated plain declarations are separated by grouping-address resolution.
+# For a remaining plain block we build:
 #   Z_<target>_<g> = hcat(<col_1>, <col_2>, ...)   # n x K
 # and emit one `~ ranef_correlated(...)` (K >= 2) or `~ ranef_intercept(...)`
 # (K == 1, intercept-only) call. Scalar-slope-only blocks (K == 1 but not an
@@ -7745,8 +7745,9 @@ function _sb_emit_ranefs!(stmts, data, target::Symbol, ran_terms, summands;
                            r2d2_scale=nothing,
                            term_overrides=Dict{Symbol,Any}())
     isempty(ran_terms) && return
-    # Partition: ID'd terms route to the pre-emitted shared bucket; plain terms
-    # coalesce per-target via the existing `ranef_correlated` block. Bare-
+    # Partition: ID'd terms route to the pre-emitted shared bucket; repeated
+    # plain declarations already have distinct IDs from grouping resolution.
+    # The remaining plain terms use the existing `ranef_correlated` block. Bare-
     # NamedColumn and gr-by groups key differently so they never coalesce.
     plain_keys_seen = Any[]
     plain_by_group = Dict{Any, Vector{Any}}()
@@ -9381,16 +9382,20 @@ function _sb_emit_id_buckets!(stmts, data, buckets;
         bucket_name = Symbol(:b_, suffix)
         n_terms_name = Symbol(:n_terms_, suffix)
         cursor = 0
-        per_target_ranges = Pair{Symbol,UnitRange{Int}}[]
+        # A predictor may declare several pieces of the same explicit ID,
+        # interleaved with other predictors. Retain the bucket's margin order
+        # and collect every column it reads, rather than overwriting its slice.
+        per_target_columns = OrderedCollections.OrderedDict{Symbol,Vector{Int}}()
         for (brmi_key, terms) in _sb_bucket_target_terms(bucket)
             if any(t -> t isa _SBCellMeansTerm && _sb_cat_levels(t.term) isa _BRMMemberCodes, terms)
                 push!(get!(Set{Symbol}, data, :__brm_collection_buckets__), suffix)
             end
             ncols = sum(_sb_ranef_term_ncols(t, data) for t in terms; init=0)
             ncols > 0 || error("sbimpl: `|$id_sym|` bucket sees empty term list for target `$brmi_key`")
-            push!(per_target_ranges, brmi_key => (cursor+1):(cursor+ncols))
+            append!(get!(per_target_columns, brmi_key, Int[]), (cursor+1):(cursor+ncols))
             cursor += ncols
         end
+        per_target_ranges = collect(pairs(per_target_columns))
         n_terms_total = cursor
         n_terms_total >= 1 || error("sbimpl: `|$id_sym|` bucket has zero terms")
         data[n_terms_name] = n_terms_total
@@ -9632,8 +9637,7 @@ function _sb_apply_level_correlation!(stmts, data, bucket_name, g::NamedColumn,
     family = !isnothing(record) && !isnothing(record.family) ? record.family : head
     family isa Symbol || error(
         "sbimpl: internal — `$bucket_name` has no recorded random-effect family")
-    base = head isa Symbol ? getfield(@__MODULE__, head) : head
-    call.args[1] = _sb_level_correlated_ranef(base, family)
+    call.args[1] = _sb_level_correlated_ranef(head, family)
     parameters = only(a for a in call.args if Meta.isexpr(a, :parameters))
     push!(parameters.args, Expr(:kw, :L_level, _sb_level_correlation_factor!(data, lc)))
     metadata = isnothing(record) ? (;) :

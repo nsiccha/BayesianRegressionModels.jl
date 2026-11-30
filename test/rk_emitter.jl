@@ -5048,14 +5048,14 @@ end
         end)
     @test all(BRM.getf(prior) === Exponential && BRM.getargs(prior) == (0.3,)
         for prior in only(explicit_prior_plan.ranef_buckets).sd_priors)
-    # Duplicate blocks mirror SB's rejection.
-    rk_throws_admission("repeats") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 | g) + (x | g)
-            s ~ Exponential(1)
-            y ~ Normal(mu, s)
-        end)
-    end
+    # Separate plain terms are independent covariance blocks (1nuuqvm).
+    repeated_plan = BRM._brm_rk_plan(@brm df begin
+        mu ~ 1 + x + (1 | g) + (x | g)
+        s ~ Exponential(1)
+        y ~ Normal(mu, s)
+    end)
+    @test [b.id for b in repeated_plan.ranef_buckets] == [:mu__g, :mu__g__block__2]
+    @test all(b -> length(b.margins) == 1, repeated_plan.ranef_buckets)
     # refused: one predictor reads its margins of a block through one grouping
     # column (mirrors SB). Different predictors on different columns join one
     # block by label (decision 05d6dw7, test/shared_id_row_sets.jl).
