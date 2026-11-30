@@ -804,6 +804,8 @@ function _rk_raw_data_columns!(columns, x::NamedColumn)
 end
 _rk_raw_data_columns!(columns, x::ExprColumn) =
     (_brm_foreach_child(a -> _rk_raw_data_columns!(columns, a), x); columns)
+_rk_raw_data_columns!(columns, x::JointResponseColumn) =
+    (foreach(a -> _rk_raw_data_columns!(columns, a), joint_response_columns(x)); columns)
 
 # The program as text, for every identity and replay check that compares it.
 # A macro call keeps the place it was written (`#= file:line =#`), which
@@ -851,7 +853,55 @@ _rk_unlocated_statement(statement::AbstractString) =
 # first differing statement. `test/rk_fitted_state_versions.jl` holds the
 # programs released versions exported.
 _rk_stored_statement(statement::AbstractString) =
-    _rk_tupled_ragged_axes(_rk_unlocated_statement(statement))
+    _rk_rowed_joint_observation(_rk_tupled_ragged_axes(_rk_unlocated_statement(statement)))
+
+# The former emitted joint-response convention grouped vectors of columns by
+# row. Read precisely that spelling as explicit row draws; ordinary whole-value
+# multivariate observations and other statements retain their meaning.
+function _rk_rowed_joint_observation(statement::AbstractString)
+    startswith(statement, "statement: [") || return statement
+    ex = Meta.parse(chopprefix(statement, "statement: "); raise=false)
+    Meta.isexpr(ex, :call, 3) && ex.args[1] === :~ || return statement
+    lhs, rhs = ex.args[2], ex.args[3]
+    Meta.isexpr(lhs, :vect) && length(lhs.args) >= 2 &&
+        all(x -> x isa Symbol, lhs.args) || return statement
+    Meta.isexpr(rhs, :call, 3) && rhs.args[1] === :MvNormalCholesky || return statement
+    means, factor = rhs.args[2], rhs.args[3]
+    Meta.isexpr(means, :vect) && length(means.args) == length(lhs.args) &&
+        all(x -> x isa Symbol, means.args) && factor isa Symbol || return statement
+    _rk_statement_text(_rk_ast_joint_rows(lhs.args, means.args, factor))
+end
+
+# Checkpoint identities keep the joint observation's former spelling. Its law,
+# coordinates and bound data are unchanged; only the displayed program uses
+# explicit row draws. This does not lower or execute the older RKPPL syntax.
+function _rk_joint_identity_statement(statement::AbstractString)
+    startswith(statement, "statement: eachrow(hcat(") || return statement
+    ex = Meta.parse(chopprefix(statement, "statement: "); raise=false)
+    Meta.isexpr(ex, :call, 3) && ex.args[1] === :.~ || return statement
+    function columns(rows)
+        Meta.isexpr(rows, :call, 2) && rows.args[1] === :eachrow || return nothing
+        cols = rows.args[2]
+        Meta.isexpr(cols, :call) && cols.args[1] === :hcat &&
+            length(cols.args) >= 3 && all(x -> x isa Symbol, cols.args[2:end]) ||
+            return nothing
+        cols.args[2:end]
+    end
+    outcomes = columns(ex.args[2])
+    rhs = ex.args[3]
+    Meta.isexpr(rhs, :., 2) && rhs.args[1] === :MvNormalCholesky &&
+        Meta.isexpr(rhs.args[2], :tuple, 2) || return statement
+    rows, shared = rhs.args[2].args
+    means = columns(rows)
+    outcomes !== nothing && means !== nothing && length(outcomes) == length(means) &&
+        Meta.isexpr(shared, :call, 2) && shared.args[1] === :Ref &&
+        shared.args[2] isa Symbol || return statement
+    _rk_statement_text(Expr(:call, :~, Expr(:vect, outcomes...),
+        Expr(:call, :MvNormalCholesky, Expr(:vect, means...), shared.args[2])))
+end
+
+_rk_identity_program(emitted::_RKEmittedProgram) =
+    map(_rk_joint_identity_statement, _rk_program_statements(emitted))
 
 # A ragged join's partition statement as BRM wrote it before 0.2.270, the
 # columns read through the join as trailing arguments
@@ -935,7 +985,7 @@ function _rk_identity_statements(rk)
     emitted = _rk_retained_program(rk)
     scalars = _rk_fitted_scalars(rk)
     reads = _rk_prior_reads(emitted, _rk_response_names(rk.plan))
-    vcat(_rk_replay_statements(emitted, rk.plan),
+    vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan),
         String["prior input: $name = $(repr(scalars[name]))"
             for name in sort!(collect(intersect(reads, keys(scalars))))])
 end
@@ -1007,7 +1057,7 @@ function _brm_rk_binding_identity(rk, tag; stable=true)
     emitted = _rk_retained_program(rk)
     data = rk_bound_data(rk)
     io = IOBuffer()
-    serialize(io, (format=1, program=_rk_program_statements(emitted),
+    serialize(io, (format=1, program=_rk_identity_program(emitted),
         callables=stable ? _brm_stable_bindings(emitted.bindings) : emitted.bindings,
         data=stable ? map(_brm_stable_value, data) : data,
         coordinates=_rk_bound_coordinate_names(rk)))
@@ -1021,7 +1071,7 @@ function _brm_rk_binding_parts(rk)
     emitted = _rk_retained_program(rk)
     digests(entries) = Pair{Symbol,String}[name => _brm_value_digest(_brm_stable_value(value))
         for (name, value) in entries]
-    (; format=2, program=_brm_value_digest(_rk_program_statements(emitted)),
+    (; format=2, program=_brm_value_digest(_rk_identity_program(emitted)),
        callables=digests(emitted.bindings),
        data=digests(pairs(rk_bound_data(rk))),
        coordinates=_brm_value_digest(_rk_bound_coordinate_names(rk)))

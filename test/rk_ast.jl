@@ -43,6 +43,44 @@ probit(p) = quantile(Normal(), p)
 cloglog(p) = log(-log1p(-p))
 dfp = merge(df, (; prop=[0.2, 0.7, 0.4, 0.6, 0.3, 0.8]))
 
+@stestset "joint responses use explicit Julia row draws" begin
+    joint_data = (; y1=df.y, y2=reverse(df.y), x=df.x)
+    model = @brm joint_data begin
+        mu1 ~ 1
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end
+    plan = BRM._brm_rk_plan(model)
+    @test Dict(pairs(BRM._rk_brmi_data(model))) == Dict(pairs(joint_data))
+    emitted = BRM._rk_emit_ast(plan)
+    observed = :(eachrow(hcat(y1, y2)) .~
+        MvNormalCholesky.(eachrow(hcat(mu1, mu2)), Ref(L_res)))
+    @test observed in emitted.main.args
+    @test BRM._rk_emitted_observation_name(observed.args[2]) === :y1
+    # A mean used by hcat needs a vector, even when it is just an intercept.
+    intercept = only(s for s in emitted.main.args
+        if Meta.isexpr(s, :(=), 2) && s.args[1] === :mu1)
+    @test Meta.isexpr(intercept.args[2], :call)
+    @test intercept.args[2].args[1] === :fill
+    @test !BRM._rk_broadcast_only(:mu1, emitted.main.args, Set{Symbol}())
+    renamed = BRM._rk_ast_joint_response(only(plan.responses), Dict(:mu1 => :location1))
+    @test renamed == :(eachrow(hcat(y1, y2)) .~
+        MvNormalCholesky.(eachrow(hcat(location1, mu2)), Ref(L_res)))
+    # Fitted exports from the previous emitter still identify the same model.
+    old = "statement: [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)"
+    current = BRM._rk_statement_text(observed)
+    @test BRM._rk_stored_statement(old) == current
+    @test BRM._rk_stored_statement(current) == current
+    @test BRM._rk_joint_identity_statement(current) == old
+    @test BRM._rk_joint_identity_statement(old) == old
+    for other in ("statement: y ~ MvNormalCholesky(mu, L)",
+            "statement: [y1, y2] ~ MvNormalCholesky([mu1, mu2], other_factor)",
+            "statement: [y1, y2] ~ MvNormalCholesky([mu1], L_res)")
+        @test BRM._rk_stored_statement(other) != current
+    end
+end
+
 @stestset "link wrappers and triples" begin
     brmi = @brm df begin
         eta ~ 1 + x

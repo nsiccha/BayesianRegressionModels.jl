@@ -536,7 +536,9 @@ const PINS = [
     # index array from `I`, so an `AR1Normal` per-entry term's scan bound
     # `length(t[rows[g]])` no longer gathers its whole series on every call
     # (RK snag per-entry-scan-t-6139072c).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "c749c6a5be5754166da1188be24febc7d69c480b"),
+    # 6c6d44406 (RKPPL 0.1.289) accepts explicit eachrow(hcat(...)) joint
+    # draws with broadcast MvNormalCholesky constructors and a Ref factor.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "6c6d44406da715f57c09a97481f208be1bb6f18f"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main
