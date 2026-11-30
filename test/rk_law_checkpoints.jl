@@ -154,7 +154,7 @@ end
 end
 
 # Law era 2 (src/rk_law_overlay.jl) states a one-margin Student-t block and a
-# known-correlation block as their law too; era 1 (0.2.451–0.2.456) kept their
+# known-correlation block as their law too; era 1 (0.2.451 until era 2) kept their
 # non-centred bodies. Each model below has a law of each era, so its era-1
 # program differs from both this BRM's and the non-centred one. SVI fits the
 # known-correlation model: its estimators own a Gaussian random-effect prior and

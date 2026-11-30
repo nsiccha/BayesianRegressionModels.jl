@@ -29,7 +29,7 @@ instead of failing at run time.
     before, one mixing weight per level `b_g.w[…] .~ InverseGamma.(nu / 2,
     nu / 2)`, and `b_g.b = sqrt.(b_g.w) .* (b_g.z .* b_g.tau[1])`.
 
-  Coordinates, log density and gradient are exactly those of 0.2.456
+  Coordinates, log density and gradient are exactly those of the release before
   (`test/rk_law_overlay.jl`), so draws, starts, transport and replays are
   unchanged. A correlated Student-t block keeps its non-centred body for now:
   its law, `MvTDistCholesky`, arrived in ReactiveKernelsPPL 0.1.290, which BRM
@@ -37,10 +37,10 @@ instead of failing at run time.
   component's submodel or a collection cell, HSGP weights, `mi` shares and
   totals and `car` units are still non-centred in the model itself.
 - A fitted state, SVI optimizer checkpoint, streaming carry or
-  GaussianBlockLaplace carry that BRM 0.2.451 through 0.2.456 wrote for a model
-  with such a block replays or continues, as one of the non-centred spelling
-  through 0.2.450 does: BRM emits the program again in the spelling that
-  wrote it and continues on the current backend. Still refused across
+  GaussianBlockLaplace carry that BRM 0.2.451 or a later release before this
+  one wrote for a model with such a block replays or continues, as one of the
+  non-centred spelling through 0.2.450 does: BRM emits the program again in the
+  spelling that wrote it and continues on the current backend. Still refused across
   0.2.457 for such a model, as across 0.2.451: an SMC checkpoint, a carried
   posterior, a filter state, and an SVI slice state or start.
 
