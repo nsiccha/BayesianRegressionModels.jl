@@ -269,7 +269,8 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         r2d2 = _rk_ast_ranef_r2d2!(definitions, stmts, bucket, tau, bindings, taken,
             predictors, population_priors; stem_base=draws)
         _rk_ast_group_component!(definitions, stmts, taken, draws, levels_of, K,
-            _rk_bucket_eta(bucket), (); scale_value=tau, fitted_levels)
+            _rk_bucket_eta(bucket), (); scale_value=tau, fitted_levels,
+            laws=collection_cell ? nothing : laws)
         # Read by adaptive centring alone (`_RK_ADAPTIVE_RECORD_KINDS`): each
         # margin's derived scale (`_rk_ast_ranef_r2d2!`).
         _rk_coordinate_record!(coordinates, merge((; kind=:r2d2_ranef,

@@ -253,10 +253,11 @@ end
 # identities hash the emitted program, its bound inputs and its packed
 # coordinate names (`_brm_rk_binding_identity`, `_rk_identity_statements`), so a
 # checkpoint written by a BRM that spelled the program differently no longer
-# matches. Two spellings are recognised (`_rk_older_spellings`): the non-centred
-# bodies through 0.2.450, before group-level blocks and completions were stated
-# as their law (src/rk_law_overlay.jl), and the smooth-term spelling through
-# 0.2.440, which was non-centred as well. An identity of an older spelling is
+# matches. The spellings recognised (`_rk_older_spellings`) are the earlier law
+# eras (src/rk_law_overlay.jl): the non-centred bodies through 0.2.450, before
+# group-level blocks and completions were stated as their law, and each later
+# era that stated fewer block kinds as their law than this BRM. The smooth-term
+# spelling through 0.2.440 was non-centred as well. An identity of an older spelling is
 # reproduced by building the same backend in that spelling and computing the
 # identity on it, inside the spelling (the identities plan again). Every
 # spelling packs the same coordinates in the same order and sizes, so a
@@ -265,22 +266,31 @@ end
 # renamed).
 
 # The older spellings of `rk`'s program, newest first, each as the function that
-# emits it around its argument. A spelling that writes `rk`'s program as this
-# BRM does is left out: the non-centred bodies when `rk` states no block as its
-# law, the smooth-term spelling when it has no smooth term.
+# emits it around its argument. A law era writes `rk`'s program as the newest
+# era of the laws `rk` states that it already stated: each distinct older
+# program is listed once, as that era (`_RKLawEra`), down to the non-centred
+# bodies (era 0). Nothing is listed when `rk` states no block as its law, and
+# the smooth-term spelling only when it has a smooth term.
 function _rk_older_spellings(rk::RKBRMI)
     spellings = Function[]
-    isempty(_rk_retained_program(rk).laws) || push!(spellings, _rk_with_noncentred_bodies)
+    eras = _rk_program_law_eras(_rk_retained_program(rk).laws)
+    if !isempty(eras)
+        for era in sort!(collect(setdiff(push!(copy(eras), 0), (maximum(eras),))); rev=true)
+            push!(spellings, _RKLawEra(era))
+        end
+    end
     _rk_has_smooth_terms(rk.plan) && push!(spellings, _rk_with_legacy_smooth)
     spellings
 end
 
-# Whether a stored program is of `spelling`: the non-centred bodies store no
-# overlay, and only the smooth-term spelling defines its basis graph.
+# Whether a stored program is of `spelling`: a law era's program re-spells
+# exactly the laws of that era and none newer (`_rk_program_law_era`; the
+# non-centred bodies store no overlay), and only the smooth-term spelling
+# defines its basis graph.
 _rk_program_of_spelling(::typeof(_rk_with_legacy_smooth), program) =
     _rk_older_smooth_program(program)
-_rk_program_of_spelling(::typeof(_rk_with_noncentred_bodies), program) =
-    !any(startswith("overlay: "), program) && !_rk_older_smooth_program(program)
+_rk_program_of_spelling(spelling::_RKLawEra, program) =
+    _rk_program_law_era(program) == spelling.era && !_rk_older_smooth_program(program)
 
 # Whether `program`, a carry's stored preprocessing program, is of an older
 # spelling of `rk`'s.

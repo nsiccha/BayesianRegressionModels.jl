@@ -12,6 +12,38 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.457
+
+- **More RKBRMI blocks are stated as their law** (decision `16n6qjf`, "the
+  model is the model"; 0.2.451 converted the first ones). The RKPPL program
+  BRM emits now also states these group-level blocks as their law, and the
+  backend samples them through BRM's standard overlay as before:
+  - a block whose scales an R2D2M2 budget supplies (`sd(:, ID) ~ r2d2(…)`),
+    and a block with a known correlation (`cor(:, ID) = R`): the same
+    `b[…] .~ Normal.(0, tau[1])` or `eachrow(b[…]) .~
+    MvNormalCholesky(zeros(K), tau .* L)` as a block with sampled scales,
+    with `tau` or `L` an input of the definition;
+  - a one-margin Student-t block (`ranef(:, ID) ~ TDist(nu)` on a `(1 | ID | g)`
+    block): `b[1:length(levels(g)), 1:1] .~ StudentT.(nu, 0, tau[1])`. Its
+    overlay is the scale mixture the block was sampled as: `b_g.z` as
+    before, one mixing weight per level `b_g.w[…] .~ InverseGamma.(nu / 2,
+    nu / 2)`, and `b_g.b = sqrt.(b_g.w) .* (b_g.z .* b_g.tau[1])`.
+
+  Coordinates, log density and gradient are exactly those of the release before
+  (`test/rk_law_overlay.jl`), so draws, starts, transport and replays are
+  unchanged. A correlated Student-t block keeps its non-centred body for now:
+  its law, `MvTDistCholesky`, arrived in ReactiveKernelsPPL 0.1.290, which BRM
+  does not test against yet. Stratified blocks, a block inside a
+  component's submodel or a collection cell, HSGP weights, `mi` shares and
+  totals and `car` units are still non-centred in the model itself.
+- A fitted state, SVI optimizer checkpoint, streaming carry or
+  GaussianBlockLaplace carry that BRM 0.2.451 or a later release before this
+  one wrote for a model with such a block replays or continues, as one of the
+  non-centred spelling through 0.2.450 does: BRM emits the program again in the
+  spelling that wrote it and continues on the current backend. Still refused across
+  0.2.457 for such a model, as across 0.2.451: an SMC checkpoint, a carried
+  posterior, a filter state, and an SVI slice state or start.
+
 ## 0.2.456
 
 - A block whose data-only assignment indexes with a bare colon can use a range

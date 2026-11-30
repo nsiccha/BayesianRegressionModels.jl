@@ -16,8 +16,9 @@ end
 Base.:(==)(a::_RKLawOverlay, b::_RKLawOverlay) = isequal(a.statements, b.statements)
 
 # Records `callee`'s overlay. `laws === nothing` is an emission whose calls no
-# overlay could reach (a component's submodel body, a collection cell): it
-# keeps the non-centred bodies, so this is never called there.
+# overlay could reach (a component's submodel body, a collection cell) or the
+# non-centred era 0: it keeps the non-centred bodies, so this is never called
+# there.
 function _rk_record_law!(laws::AbstractDict, callee::Symbol, statements)
     overlay = _RKLawOverlay(collect(Any, statements))
     previous = get(laws, callee, nothing)
@@ -27,14 +28,77 @@ function _rk_record_law!(laws::AbstractDict, callee::Symbol, statements)
     callee
 end
 
-# Inside `f`, `_rk_emit_ast` writes every block in its non-centred body
-# (`laws = nothing`), the program every BRM before 0.2.451 emitted: a fitted
-# state, checkpoint or artifact stored in that spelling is recognised by
-# emitting it again, as `_rk_with_legacy_smooth` does for older smooth terms.
-const _RK_NONCENTRED_BODIES = gensym(:noncentred_bodies)
-_rk_noncentred_bodies() = get(task_local_storage(), _RK_NONCENTRED_BODIES, false)::Bool
-_rk_with_noncentred_bodies(f) = task_local_storage(f, _RK_NONCENTRED_BODIES, true)
-_rk_default_laws() = _rk_noncentred_bodies() ? nothing : Dict{Symbol,Any}()
+# Law eras. BRM converts block kinds to their law one landing at a time, and
+# each landing is an era: era 0 is the non-centred bodies every BRM before
+# 0.2.451 emitted, era 1 (0.2.451) states Gaussian group-level blocks with
+# sampled scales and plain location-scale completions as their law, and era 2
+# adds supplied-scale, known-correlation and one-margin Student-t group-level
+# blocks. A fitted state, checkpoint or artifact stored in an earlier era is
+# recognised by emitting it again in that era (`_rk_with_law_era`), as
+# `_rk_with_legacy_smooth` does for older smooth terms.
+const _RK_LAW_ERA = 2
+
+# The era that first stated a law definition's block as its law, read off the
+# base name its emitter gives the definition (`_rk_ast_group_component!`); a
+# minted name keeps its base as a prefix. One table serves both the emission
+# and a stored program's text (`_rk_program_law_era`).
+const _RK_LAW_ERA_NAMES = (2 => ("brm_scaled_", "brm_student_t_", "_known_cor_"),)
+function _rk_law_era(callee)
+    name = string(callee)
+    maximum((era for (era, parts) in _RK_LAW_ERA_NAMES if any(part -> occursin(part, name), parts));
+        init=1)
+end
+
+const _RK_LAW_SPELLING = gensym(:law_spelling)
+_rk_law_spelling() = get(task_local_storage(), _RK_LAW_SPELLING, _RK_LAW_ERA)::Int
+_rk_with_law_era(f, era::Int) = task_local_storage(f, _RK_LAW_SPELLING, era)
+# Whether the emission in progress states a block whose definition is `base` as
+# its law; `laws === nothing` is an emission no overlay reaches.
+_rk_states_law(laws, base) = laws !== nothing && _rk_law_era(base) <= _rk_law_spelling()
+_rk_default_laws() = _rk_law_spelling() == 0 ? nothing : Dict{Symbol,Any}()
+
+# An older era as the function that emits it around its argument: the
+# spellings `_rk_older_spellings` lists (src/rk_smooth_replay.jl).
+struct _RKLawEra <: Function
+    era::Int
+end
+(spelling::_RKLawEra)(f) = _rk_with_law_era(f, spelling.era)
+# The non-centred bodies, the program of every BRM before 0.2.451.
+const _rk_with_noncentred_bodies = _RKLawEra(0)
+
+# The era of a stored program (its `statement:` and `overlay:` lines): the
+# newest era among the law definitions its overlay re-spells, 0 when it has
+# no overlay.
+function _rk_program_law_era(program)
+    callees = Dict{Symbol,Symbol}()
+    era = 0
+    for line in program, (prefix, kind) in (("statement: ", :statement), ("overlay: ", :overlay))
+        startswith(line, prefix) || continue
+        statement = Meta.parse(line[ncodeunits(prefix)+1:end]; raise=false)
+        if kind === :statement
+            Meta.isexpr(statement, :call, 3) && statement.args[1] === :~ &&
+                statement.args[2] isa Symbol && Meta.isexpr(statement.args[3], :call) &&
+                statement.args[3].args[1] isa Symbol &&
+                (callees[statement.args[2]] = statement.args[3].args[1])
+        else
+            callee = get(callees, _rk_overlay_root(statement), nothing)
+            era = max(era, callee === nothing ? 1 : _rk_law_era(callee))
+        end
+    end
+    era
+end
+
+# The calling name an overlay statement re-spells: `b_g` of `b_g.z[…] .~ …`.
+_rk_overlay_root(x) = nothing
+_rk_overlay_root(x::Symbol) = x
+function _rk_overlay_root(x::Expr)
+    Meta.isexpr(x, :call) && x.args[1] in (:~, :.~) && return _rk_overlay_root(x.args[2])
+    x.head in (:(=), :ref, :.) && return _rk_overlay_root(x.args[1])
+    nothing
+end
+
+# The eras `laws` (an emitted program's law registry) were stated in.
+_rk_program_law_eras(laws) = Set{Int}(_rk_law_era(name) for name in keys(laws))
 
 # Renames law definitions together with the program's other symbols.
 _rk_rename_laws(laws, renames) = isempty(renames) || isempty(laws) ? laws :
