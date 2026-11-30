@@ -131,7 +131,10 @@ Base.@nospecializeinfer _rk_population_snapshot(binder, @nospecialize(design)) =
 Base.@nospecializeinfer function _rk_population_same(snapshot, binder, @nospecialize(design))
     for (name, value) in zip(binder.columns, snapshot)
         present = BRM._brm_df_has_column(design, name)
-        value isa _RKAbsentColumn && (present ? return false : continue)
+        if value isa _RKAbsentColumn
+            present && return false
+            continue
+        end
         present || return false
         column = BRM._brm_df_column(design, name)
         typeof(column) === typeof(value) && isequal(column, value) || return false
