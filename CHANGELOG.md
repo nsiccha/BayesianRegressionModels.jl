@@ -19,7 +19,7 @@ instead of failing at run time.
   row draws on RK:
   `eachrow(hcat(y1, y2)) .~ MvNormalCholesky.(eachrow(hcat(mu1, mu2)), Ref(L))`.
   An intercept-only mean retains its row-aligned vector beside a varying
-  mean. This requires ReactiveKernelsPPL 0.1.289.
+  mean. This requires ReactiveKernelsPPL 0.1.291.
 - Joint-response fitted states retain the outcome column metadata needed
   for replay and recognize the former joint-observation spelling.
   Checkpoint program fingerprints retain that spelling without executing
