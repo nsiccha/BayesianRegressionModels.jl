@@ -2,8 +2,14 @@
 # Regenerate them by running this file against that revision with --write-fixture.
 using Test, Serialization, Distributions, BayesianRegressionModels
 using ReactiveKernels, ReactiveKernelsPPL
+# The models below are written as they were at 0.2.351, Stan token
+# `normal(...)` in a cell included, because a replay checks the exported
+# state's authored model text. An RK cell resolves that token only while
+# BRM's StanBlocks extension is loaded (StanBlocks is a weak dependency
+# since 0.2.443).
+import StanBlocks
 const BRM = BayesianRegressionModels
-const fixture = joinpath(@__DIR__, "fitted_state_programs", "grouped_hsgp_0.2.351.jls")
+const fixture =joinpath(@__DIR__, "fitted_state_programs", "grouped_hsgp_0.2.351.jls")
 const cell_fixture = joinpath(@__DIR__, "fitted_state_programs", "cell_arithmetic_0.2.351.jls")
 
 curves(d) = @brm d begin
