@@ -2408,7 +2408,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         bucket.decomposition === nothing && continue
         append!(stmts, _rk_ast_value_bucket(defs, bucket, ranef_draws[bi],
             ranef_effects, taken, bindings; level_indices, level_sources, collection_cell,
-            predictors=plan.predictors, population_priors=joint_priors, coordinates))
+            predictors=plan.predictors, population_priors=joint_priors, coordinates, laws))
     end
     for (bi, bucket) in enumerate(plan.ranef_buckets)
         bucket.decomposition === nothing || continue

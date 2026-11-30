@@ -192,9 +192,11 @@ end
         prior = prepare_query(backend.model,translated,:prior)
         jacobian = prepare_query(backend.model,translated,:log_jacobian)
         pointwise = prepare_query(backend.model,translated,:pointwise)
+        # The printed program with its laws: from BRM 0.2.457 the shared block is
+        # stated as its law, and the overlay keeps it sampled as before.
         retyped = BRM._RKEmittedProgram(
             [Meta.parse(sprint(Base.show_unquoted,d)) for d in emitted.defs],
-            Meta.parse(source),emitted.bindings)
+            Meta.parse(source),emitted.bindings,Dict{Symbol,Any}(),emitted.laws)
         replay_plan = ext._rk_translate_from_emitted(backend.plan,retyped)
         replay_model = Base.invokelatest(build_kernel,replay_plan)
         replay = prepare_sampler(replay_model,replay_plan,zeros(length(names));

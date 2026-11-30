@@ -1,5 +1,6 @@
 # test/rk_law_checkpoints.jl — checkpoints and carried posteriors written by the
-# non-centred spelling through 0.2.450 continue on this BRM.
+# non-centred spelling through 0.2.450, or by an earlier law era since, continue
+# on this BRM.
 #
 # 0.2.451 states Gaussian group-level blocks and plain non-centred completions
 # as their law and applies BRM's standard overlay with RKPPL's `merge`
@@ -150,4 +151,80 @@ end
     resumed = resume()
     @test resumed.draws == resumed_older.draws
     @test resumed.diagnostics.elbo == resumed_older.diagnostics.elbo
+end
+
+# Law era 2 (src/rk_law_overlay.jl) states a one-margin Student-t block and a
+# known-correlation block as their law too; era 1 (0.2.451–0.2.456) kept their
+# non-centred bodies. Each model below has a law of each era, so its era-1
+# program differs from both this BRM's and the non-centred one. SVI fits the
+# known-correlation model: its estimators own a Gaussian random-effect prior and
+# refuse a Student-t block.
+svi_student_t_model(data) = @brm data begin
+    sigma ~ Exponential(1)
+    a ~ 1 + (1 | t | subject)
+    ranef(:, t) ~ TDist(4)
+    b ~ 1 + (1 | subject)
+    @plate for i in eachindex(a)
+        y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+    end
+end
+svi_known_cor_model(data) = @brm data begin
+    sigma ~ Exponential(1)
+    a ~ 1 + (1 | g | subject)
+    b ~ 1 + (1 | g | subject)
+    cor(:, g) = [1.0 0.3; 0.3 1.0]
+    c ~ 1 + (1 | subject)
+    @plate for i in eachindex(a)
+        y[i] ~ Normal(a[i] .+ b[i] .* x[i] .+ c[i], sigma)
+    end
+end
+era1(f) = BRM._RKLawEra(1)(f)
+
+@stestset "an SVI optimizer checkpoint of law era 1 resumes" begin
+    data = svi_gauss_data(Xoshiro(1), 8)
+    current = RKBRMI(svi_known_cor_model(data))
+    # Positive control: both older eras write a program of their own.
+    @test BRM._rk_older_spellings(current) == [BRM._RKLawEra(1), BRM._rk_with_noncentred_bodies]
+    @test statements(era1(() -> RKBRMI(svi_known_cor_model(data)))) != statements(current)
+    m = era1(() -> brm_nlme_model(RKBRMI(svi_known_cor_model(data)); ad_backend=NLME_AD))
+    checkpoint = brm_svi_optimizer_checkpoint(era1(() -> brm_svi_fit(m; rng=Xoshiro(102),
+        SVI_OPT..., stop_after=37, ndraws=0)))
+    @test !BRM._brm_svi_same_binding(current, checkpoint.identity)
+    short_older = era1(() -> brm_svi_resume(m, checkpoint; stop_after=20, ndraws=0))
+    short = brm_svi_resume(svi_known_cor_model(data), checkpoint; stop_after=20, ndraws=0)
+    @test svi_same_run(brm_svi_optimizer_checkpoint(short).run,
+        brm_svi_optimizer_checkpoint(short_older).run)
+    whole = brm_svi_resume(svi_known_cor_model(data), checkpoint; ndraws=15)
+    @test BRM._brm_svi_same_binding(RKBRMI(svi_known_cor_model(data)),
+        brm_svi_optimizer_checkpoint(whole).identity)
+end
+
+@stestset "a streaming carry of law era 1 continues on a new window" begin
+    data, window = svi_gauss_data(Xoshiro(1), 8), svi_gauss_data(Xoshiro(2), 6)
+    carry = era1(() -> brm_svi_checkpoint(brm_svi_fit(svi_known_cor_model(data);
+        rng=Xoshiro(11), SVI_OPT..., max_iterations=200, ndraws=0)))
+    # Positive control: the carry holds era 1's program.
+    @test BRM._rk_program_law_era(carry.preprocessing.program) == 1
+    update(; kwargs...) = brm_svi_fit(carry, svi_known_cor_model(window); rng=Xoshiro(12),
+        SVI_OPT..., ndraws=0, kwargs...)
+    reference = era1(() -> update(; stop_after=20))
+    fit = update(; stop_after=20)
+    @test svi_same_run(brm_svi_optimizer_checkpoint(fit).run,
+        brm_svi_optimizer_checkpoint(reference).run)
+    next = brm_svi_checkpoint(fit)
+    @test BRM._rk_program_law_era(next.preprocessing.program) == 2
+    @test next.source_id == BRM._brm_svi_source_id(RKBRMI(svi_known_cor_model(window),
+        next.preprocessing)) != carry.source_id
+end
+
+@stestset "a fitted state of law era 1 replays as this BRM's" begin
+    data = svi_gauss_data(Xoshiro(1), 8)
+    state = era1(() -> brm_fitted_state(RKBRMI(svi_student_t_model(data))))
+    own = brm_fitted_state(RKBRMI(svi_student_t_model(data)))
+    # Positive control: era 1 stored another program.
+    @test BRM._rk_program_law_era(state.program) == 1
+    @test state.program != own.program
+    replay = RKBRMI(svi_student_t_model(data), state)
+    @test replay.fitted.state.program == own.program
+    @test brm_fitted_state(replay).program == own.program
 end

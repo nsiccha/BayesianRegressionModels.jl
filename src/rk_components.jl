@@ -604,19 +604,28 @@ end
 # positions computed from the data (`b[g_level, k]`), which a `levels(g)` axis
 # would instead read as labels.
 #
-# With a law registry (`laws`, `_rk_record_law!`), a Gaussian block with
-# sampled scales is stated as its law, `b[rows, 1:1] .~ Normal.(0, tau[1])`
-# or `eachrow(b[rows, 1:K]) .~ MvNormalCholesky(zeros(K), tau .* L)`, and its
-# standard non-centred overlay (`z[rows, …] .~ Normal.(0, 1)`, then
-# `b = z .* tau[1]` or `b = z * transpose(tau .* L)`) is recorded for the
-# backend to merge in: the same coordinates `<name>.z` and density as the
-# non-centred body. Student-t, known-correlation and supplied-scale blocks,
-# and every block of an emission without a registry, keep that body.
+# With a law registry (`laws`, `_rk_record_law!`), a block is stated as its law,
+# `b[rows, 1:1] .~ Normal.(0, tau[1])` or
+# `eachrow(b[rows, 1:K]) .~ MvNormalCholesky(zeros(K), tau .* L)`, whether its
+# scales and correlation factor are sampled or inputs, and its standard
+# non-centred overlay (`z[rows, …] .~ Normal.(0, 1)`, then `b = z .* tau[1]`
+# or `b = z * transpose(tau .* L)`) is recorded for the backend to merge in:
+# the same coordinates `<name>.z` and density as the non-centred body. A
+# one-margin Student-t block's law is `b[rows, 1:1] .~ StudentT.(nu, 0, tau[1])`,
+# and its overlay is the scale mixture of the non-centred body: `z`, then
+# `w[rows] .~ InverseGamma.(nu / 2, nu / 2)` and `b = sqrt.(w) .* (z .* tau[1])`.
+# A law era before a block kind's (`_rk_states_law`), a correlated Student-t
+# block (its law `MvTDistCholesky` needs ReactiveKernelsPPL 0.1.290, newer than
+# BRM's tested ReactiveKernels) and a collection cell's block keep the
+# non-centred body.
 function _rk_ast_group_component!(definitions, statements, taken, name, group, K, eta,
         priors; scale_value=nothing, nu=nothing, L_value=nothing, dimension=K,
         fitted_levels=false, per_margin=false, laws=nothing)
-    law = laws !== nothing && scale_value === nothing && nu === nothing &&
-        L_value === nothing && !fitted_levels
+    base = string(scale_value === nothing ? "brm_" : "brm_scaled_",
+        nu === nothing ? "" : "student_t_",
+        L_value === nothing ? "" : "known_cor_",
+        K > 1 ? "correlated_group_effects" : "group_effects")
+    law = _rk_states_law(laws, base) && !fitted_levels && (nu === nothing || K == 1)
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
         (:g, :K, :eta, :tau, :L, :z, :w, :nu, (law ? (:b,) : ())...,
             (Symbol(:tau_, j) for j in 1:K)...))
@@ -629,27 +638,28 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     # `L_value`: a known correlation's constant Cholesky factor (`cor(:, ID) = R`).
     K > 1 && L_value === nothing &&
         push!(body.args, Expr(:call, :~, :L, Expr(:call, :LKJCholesky, :K, :eta)))
-    standardized = Expr(:call, :.~, Expr(:ref, :z, rows, index), _rk_ast_dotted(:Normal, 0, 1))
+    standardized = Any[Expr(:call, :.~, Expr(:ref, :z, rows, index), _rk_ast_dotted(:Normal, 0, 1))]
     value = K > 1 ?
         Expr(:call, :*, :z, Expr(:call, :transpose, Expr(:call, :.*, :tau, :L))) :
         Expr(:call, :.*, :z, Expr(:ref, :tau, 1))
+    if nu !== nothing
+        half = Expr(:call, :/, :nu, 2)
+        push!(standardized, Expr(:call, :.~, Expr(:ref, :w, rows),
+            _rk_ast_dotted(:InverseGamma, half, half)))
+        value = Expr(:call, :.*, _rk_ast_dotted(:sqrt, :w), value)
+    end
     if law
         push!(body.args, K > 1 ?
             Expr(:call, :.~, Expr(:call, :eachrow, Expr(:ref, :b, rows, index)),
                 Expr(:call, :MvNormalCholesky, Expr(:call, :zeros, :K),
                     Expr(:call, :.*, :tau, :L))) :
-            Expr(:call, :.~, Expr(:ref, :b, rows, index),
-                _rk_ast_dotted(:Normal, 0, Expr(:ref, :tau, 1))))
-        overlay = Any[standardized, Expr(:(=), :b, value)]
+            Expr(:call, :.~, Expr(:ref, :b, rows, index), nu === nothing ?
+                _rk_ast_dotted(:Normal, 0, Expr(:ref, :tau, 1)) :
+                _rk_ast_dotted(:StudentT, :nu, 0, Expr(:ref, :tau, 1))))
+        overlay = Any[standardized..., Expr(:(=), :b, value)]
         value = :b
     else
-        push!(body.args, standardized)
-    end
-    if nu !== nothing
-        half = Expr(:call, :/, :nu, 2)
-        push!(body.args, Expr(:call, :.~, Expr(:ref, :w, rows),
-            _rk_ast_dotted(:InverseGamma, half, half)))
-        value = Expr(:call, :.*, _rk_ast_dotted(:sqrt, :w), value)
+        append!(body.args, standardized)
     end
     push!(body.args, Expr(:return, value))
     arguments = Any[:g]
@@ -658,10 +668,6 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     L_value === nothing || push!(arguments, :L)
     nu === nothing || push!(arguments, :nu)
     append!(arguments, prior_inputs)
-    base = string(scale_value === nothing ? "brm_" : "brm_scaled_",
-        nu === nothing ? "" : "student_t_",
-        L_value === nothing ? "" : "known_cor_",
-        K > 1 ? "correlated_group_effects" : "group_effects")
     scales = scale_value === nothing ?
         (K > 1 ? "the scales `tau[1:K]` (drawn from their priors)" :
             "the scale `tau[1]` (drawn from its prior)") :
@@ -672,14 +678,22 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     levels = K > 1 ? "`z * transpose(tau .* L)`" : "`z .* tau[1]`"
     mixing = nu === nothing ? "" : string(" Each level also draws a Student-t mixing ",
         "weight `w ~ InverseGamma(nu / 2, nu / 2)` and its row is scaled by `sqrt(w)`.")
+    entries = K > 1 ? "each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`" :
+        nu === nothing ? "each entry `b[j, 1] ~ Normal(0, tau[1])`" :
+        "each entry `b[j, 1] ~ StudentT(nu, 0, tau[1])`, Student-t with `nu` degrees of freedom"
+    # The Gaussian blocks' text is the one BRM 0.2.451 printed.
+    sampled = nu === nothing ?
+        string("non-centred,\n`b = ", K > 1 ? "z * transpose(tau .* L)" : "z .* tau[1]",
+            "` from standardized effects\n`z[1:length(levels(g)), 1:", K > 1 ? "K" : "1",
+            "] ~ Normal(0, 1)`") :
+        string("as a scale mixture,\n`b = sqrt.(w) .* (z .* tau[1])` from standardized effects\n",
+            "`z[1:length(levels(g)), 1:1] ~ Normal(0, 1)` and one mixing weight per level,\n",
+            "`w[1:length(levels(g))] ~ InverseGamma(nu / 2, nu / 2)`")
     doc = law ? @_rk_definition_doc("""
         Group-level (varying) effects of grouping `g`$(K > 1 ? ", `K` correlated margins per level" : "").
 
         The level-by-margin matrix `b`, one row per level of `g` in order, from
-        $scales$correlation: $(K > 1 ? "each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`" :
-            "each entry `b[j, 1] ~ Normal(0, tau[1])`"). RKBRMI samples it non-centred,
-        `b = $(K > 1 ? "z * transpose(tau .* L)" : "z .* tau[1]")` from standardized effects
-        `z[1:length(levels(g)), 1:$(K > 1 ? "K" : "1")] ~ Normal(0, 1)`, a reparametrization it merges in after
+        $scales$correlation: $entries. RKBRMI samples it $sampled, a reparametrization it merges in after
         the model is written.$(_rk_prior_inputs_doc(prior_inputs))""") :
         @_rk_definition_doc """
         Group-level (varying) effects of grouping `g`$(K > 1 ? ", `K` correlated margins per level" : "").

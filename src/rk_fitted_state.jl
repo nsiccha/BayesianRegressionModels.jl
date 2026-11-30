@@ -318,15 +318,22 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     stored, current = compared(emitted)
     stored == current && return state, (stored, current)
     closest = (stored, current)
-    # Before 0.2.451 BRM wrote group-level blocks and non-centred completions
-    # in their sampling spelling instead of as their law; that program and
-    # this one's target are the same model, coordinates and density. Every
-    # earlier spelling below is also non-centred (`laws = nothing`). The state
-    # replays as this BRM's, its program included, as the eras below convert
-    # theirs: a carry that continues on the replay stores this BRM's program.
-    legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing))
-    ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
-    closest = _rk_closer_program(closest, legacy)
+    # An earlier law era wrote fewer blocks as their law and the others in their
+    # sampling spelling (src/rk_law_overlay.jl); before 0.2.451 every block was
+    # written that way (era 0). That program and this one's target are the same
+    # model, coordinates and density, so it is emitted again in the stored
+    # program's era. Every earlier spelling below is also non-centred
+    # (`laws = nothing`). The state replays as this BRM's, its program
+    # included, as the eras below convert theirs: a carry that continues on the
+    # replay stores this BRM's program.
+    era = _rk_program_law_era(state.program)
+    if era < _rk_law_spelling()
+        legacy = compared(_rk_with_law_era(era) do
+            _rk_emit_ast(plan; documentation)
+        end)
+        ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
+        closest = _rk_closer_program(closest, legacy)
+    end
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
     for predictor in _rk_replay_predictors(plan), term in predictor.terms

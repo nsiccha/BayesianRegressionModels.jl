@@ -59,6 +59,53 @@ const MODELS = [
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
     end),
+    # Law era 2.
+    "(1 | p | g) Student-t, constant nu" => () -> @brm(DATA, begin
+        mu ~ 1 + x + (1 | p | g)
+        ranef(:, p) ~ TDist(4)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 | p | g) Student-t, sampled nu, beside (1 | h)" => () -> @brm(DATA, begin
+        nu ~ Gamma(2, 10; lower=1.0)
+        mu ~ 1 + x + (1 | p | g) + (1 | h)
+        ranef(:, p) ~ TDist(nu)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | p | g) Student-t, not converted" => () -> @brm(DATA, begin
+        mu ~ 1 + x + (1 + x | p | g)
+        ranef(:, p) ~ TDist(4)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | p | g) known correlation" => () -> @brm(DATA, begin
+        mu ~ 1 + x + (1 + x | p | g)
+        cor(:, p) = [1 0.3; 0.3 1]
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | p | g) known scale and correlation" => () -> @brm(DATA, begin
+        mu ~ 1 + x + (1 + x | p | g)
+        sd(:, p) = 0.4
+        cor(:, p) = [1 0.3; 0.3 1]
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 | p | g) R2D2 scale" => () -> @brm(DATA, begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x + (1 | p | g)
+        sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
+        y ~ Normal(mu, sigma)
+    end),
+    "two-margin R2D2 block" => () -> @brm(DATA, begin
+        sigma ~ Exponential(1)
+        mu1 ~ 1 + (1 | p | g)
+        mu2 ~ 1 + (1 | p | g)
+        sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
+        cor(:, p) ~ LKJCholesky(2, 2)
+        y ~ Normal(mu1 + mu2, sigma)
+    end),
 ]
 
 # The plan emitted as BRM wrote it before: no law registry, non-centred bodies.
@@ -141,6 +188,93 @@ end
         b_g.z[1:length(levels(g_fit_levels)), 1:1] .~ Normal.(0, 1)
         b_g.b = b_g.z .* b_g.tau[1]
     end)
+end
+
+model_named(label) = last(only(filter(m -> first(m) == label, MODELS)))()
+law_names(backend) = keys(EXT._rk_program(backend).emitted.laws)
+# The model as written lowers by itself, its law's value a coordinate.
+function written_coordinates(backend)
+    program = EXT._rk_program(backend)
+    columns = BRM._rk_source_data_columns(backend.plan, program.inputs)
+    coordinate_names(Base.invokelatest(build_kernel, Base.invokelatest(bind_data,
+        lower_rkppl(rkppl_model(backend), columns;
+            conditioned=BRM._rk_observed_names(backend.plan)), columns)).layout)
+end
+
+@stestset "law era 2: Student-t, known-correlation and supplied-scale blocks" begin
+    # A one-margin Student-t block states its Student-t law; its overlay is the
+    # scale mixture the non-centred body samples.
+    backend = RKBRMI(model_named("(1 | p | g) Student-t, constant nu"))
+    emitted = EXT._rk_program(backend).emitted
+    @test collect(law_names(backend)) == [:brm_student_t_group_effects]
+    # Compared as printed text: the emitted bound is the number `Inf`.
+    @test printed(definitions(emitted)[:brm_student_t_group_effects]) == printed(:(
+        brm_student_t_group_effects(g, nu) = begin
+            tau[1:1] .~ restricted.(Normal(0, 1), 0.0, Inf)
+            b[1:length(levels(g)), 1:1] .~ StudentT.(nu, 0, tau[1])
+            return b
+        end))
+    @test strip_lines(BRM._rk_law_overlay(emitted)) == strip_lines(quote
+        b_p_g.z[1:length(levels(g_fit_levels)), 1:1] .~ Normal.(0, 1)
+        b_p_g.w[1:length(levels(g_fit_levels))] .~ InverseGamma.(4 / 2, 4 / 2)
+        b_p_g.b = sqrt.(b_p_g.w) .* (b_p_g.z .* b_p_g.tau[1])
+    end)
+    written = written_coordinates(backend)
+    @test any(n -> startswith(string(n), "b_p_g.b."), written)
+    @test !any(n -> startswith(string(n), "b_p_g.w."), written)
+    @test any(n -> startswith(string(n), "b_p_g.w."), coordinate_names(backend.model.layout))
+
+    # A sampled `nu` is passed by name; the Gaussian block beside it is era 1's.
+    sampled = RKBRMI(model_named("(1 | p | g) Student-t, sampled nu, beside (1 | h)"))
+    @test law_names(sampled) == Set([:brm_student_t_group_effects, :brm_group_effects])
+    @test BRM._rk_program_law_eras(EXT._rk_program(sampled).emitted.laws) == Set([1, 2])
+    @test !isempty(written_coordinates(sampled))
+
+    # A correlated Student-t block keeps its body until BRM tests against
+    # ReactiveKernelsPPL 0.1.290 (`MvTDistCholesky`).
+    correlated = RKBRMI(model_named("(1 + x | p | g) Student-t, not converted"))
+    @test isempty(law_names(correlated))
+    @test rkppl_overlay(correlated) === nothing
+
+    # A known correlation factor and a known scale are inputs of the same law.
+    known = RKBRMI(model_named("(1 + x | p | g) known correlation"))
+    @test collect(law_names(known)) == [:brm_known_cor_correlated_group_effects]
+    @test any(s -> Meta.isexpr(s, :call) && s.args[1] === :.~ &&
+            Meta.isexpr(s.args[2], :call) && s.args[2].args[1] === :eachrow,
+        definitions(EXT._rk_program(known).emitted)[:brm_known_cor_correlated_group_effects].args[2].args)
+    @test !isempty(written_coordinates(known))
+    @test !isempty(law_names(RKBRMI(model_named("(1 + x | p | g) known scale and correlation"))))
+
+    # An R2D2 budget supplies the block's scales.
+    for label in ("(1 | p | g) R2D2 scale", "two-margin R2D2 block")
+        r2d2 = RKBRMI(model_named(label))
+        @test any(name -> startswith(string(name), "brm_scaled_"), law_names(r2d2))
+        @test !isempty(written_coordinates(r2d2))
+    end
+end
+
+@stestset "law eras: an earlier era keeps a later era's blocks non-centred" begin
+    model = model_named("(1 | p | g) Student-t, sampled nu, beside (1 | h)")
+    current = RKBRMI(model)
+    era1 = BRM._RKLawEra(1)(() -> RKBRMI(model))
+    era0 = BRM._rk_with_noncentred_bodies(() -> RKBRMI(model))
+    @test law_names(era1) == Set([:brm_group_effects])
+    @test isempty(law_names(era0))
+    programs = [BRM._rk_program_statements(BRM._rk_retained_program(rk)) for rk in (current, era1, era0)]
+    @test allunique(programs)
+    @test BRM._rk_program_law_era.(programs) == [2, 1, 0]
+    @test BRM._rk_older_spellings(current) == [BRM._RKLawEra(1), BRM._rk_with_noncentred_bodies]
+    @test BRM._rk_program_of_spelling(BRM._RKLawEra(1), programs[2])
+    @test !BRM._rk_program_of_spelling(BRM._RKLawEra(1), programs[1])
+    @test !BRM._rk_program_of_spelling(BRM._RKLawEra(1), programs[3])
+    # A model whose laws are all era 1's writes the same program in eras 1 and 2.
+    gaussian = model_named("(1 + x | g) correlated")
+    @test BRM._rk_program_statements(BRM._rk_retained_program(RKBRMI(gaussian))) ==
+        BRM._rk_program_statements(BRM._rk_retained_program(BRM._RKLawEra(1)(() -> RKBRMI(gaussian))))
+    @test BRM._rk_older_spellings(RKBRMI(gaussian)) == [BRM._rk_with_noncentred_bodies]
+    # Only era 2 blocks: era 1 writes the non-centred program, listed once.
+    student = RKBRMI(model_named("(1 | p | g) Student-t, constant nu"))
+    @test BRM._rk_older_spellings(student) == [BRM._rk_with_noncentred_bodies]
 end
 
 @stestset "a non-centred completion states the centred law" begin
