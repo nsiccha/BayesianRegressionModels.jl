@@ -1,5 +1,27 @@
 # Running the tests
 
+Run `julia --project=test test/setup_env.jl` once, then run a set of files in
+one process:
+
+```sh
+julia --project=test test/run.jl rk_law_overlay rk_law_checkpoints changelog
+```
+
+Each file runs in a fresh module of its own, but BRM, ReactiveKernels, Enzyme
+and the other shared packages load and compile once for the whole set. Running
+each file as its own `julia --project=test test/<file>.jl` compiles them again
+for every file. A failing file is reported and the run goes on; the process
+exits 1 if any file failed, after a timed PASS/FAIL line per file. The
+`test/<file>.jl` commands below still run one file alone. Use that, or a
+second `test/run.jl` process, for a file that checks a weak dependency being
+absent (StanBlocks, for example) once an earlier file has loaded it, or that
+measures its own process.
+
+Verify a change by running each affected file once on the commit you hand in.
+A warm `kb-julia-session` that loaded that commit and applied no source edit
+counts: its results stand for the commit, and a fresh-process rerun repeats
+them. After a source fix, rerun only the files the fix can affect.
+
 `rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
 0.2.441 from a model with smooth terms replays on this BRM, which writes such
 terms differently (a one-term predictor's name on its draw, two statements and
