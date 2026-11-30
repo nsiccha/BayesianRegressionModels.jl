@@ -531,7 +531,12 @@ const PINS = [
     # merged model with `frozen` and `cache` (RK snag
     # lower-rkppl-on-a-3649e4be), which a data-free replay and the lowering
     # cache of a law program need.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "322a674fb62e496810ca1bc05c9fbd1cec3564ee"),
+    # c749c6a5b (RK 0.1.436, RKPPL 0.1.281) contains 322a674fb. In a cell
+    # factor it reads `length(x[I])` / `size(x[I])` of a gather by an integer
+    # index array from `I`, so an `AR1Normal` per-entry term's scan bound
+    # `length(t[rows[g]])` no longer gathers its whole series on every call
+    # (RK snag per-entry-scan-t-6139072c).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "c749c6a5be5754166da1188be24febc7d69c480b"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main

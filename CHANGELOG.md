@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.452
+
+- The ReactiveKernels compat floor is 0.1.436 and the ReactiveKernelsPPL
+  floor 0.1.281 (test pin `c749c6a5b`). In a cell factor, ReactiveKernels
+  0.1.436 reads the length of a gather by an integer index array from the
+  index. An `AR1Normal` plate cell's per-entry summand
+  therefore no longer copies its series' `time` column on each call to read
+  its scan bound `length(t[rows[g]])` (ReactiveKernels snag
+  `per-entry-scan-t-6139072c`). One summand call allocates about 139 KB
+  however long its series is; at 0.1.433 it was about 145 KB plus 8 bytes per
+  row of its series. Values and gradients are unchanged.
+- On the toy of 0.2.450 (4 series, 84 hourly rows per week, one weekly
+  `cdar` walk each), one sparse Laplace gradient now allocates 0.56 / 1.11 /
+  2.23 / 4.46 / 8.92 GB at 2 / 4 / 8 / 16 / 32 weeks. That is exactly 2.00×
+  per doubling, against 2.16× from 16 to 32 weeks before. It takes 1.74 /
+  3.22 / 6.29 s at 8 / 16 / 32 weeks (median of 7 warm gradients, one CPU,
+  loaded host), where 0.2.450 took 1.74 / 3.59 / 8.55 s (single readings).
+  Both memory and
+  time are now linear in the weeks, at about 280 MB and 0.2 s per week of
+  these four series.
+
 ## 0.2.451
 
 - **The model is the model on RKBRMI.** The RKPPL program BRM emits states
