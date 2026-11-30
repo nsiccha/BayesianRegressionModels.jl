@@ -9,14 +9,17 @@ Model documentation:
 - `y`: Measured response.
 - `b_mu__g_g`: Group-level (varying) effects of grouping `g`, `K` correlated margins per level.
 
-  Non-centered, from the scales `tau[1:K]` (drawn from their priors), the Cholesky factor of the margins' correlation `L ~ LKJCholesky(K, eta)` and standardized effects
-  `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`. Returns the
-  level-by-margin matrix `z * transpose(tau .* L)`, one row per level of `g` in order.
+  The level-by-margin matrix `b`, one row per level of `g` in order, from
+  the scales `tau[1:K]` (drawn from their priors), the Cholesky factor of the margins' correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`. RKBRMI samples it non-centred,
+  `b = z * transpose(tau .* L)` from standardized effects
+  `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`, a reparametrization it merges in after
+  the model is written.
 - `pop_mu`: Population-level effects: one coefficient per column of the design matrix `X`.
 
   Draws `beta_pop[1:ncoef] ~ Normal(loc, scale)` and returns the linear predictor
   `X * beta_pop`. `ncoef` is the number of columns of `X`. Each prior argument (`loc`, `scale`) is one value for all coefficients or a vector with one per coefficient.
 """
+import collections.abc
 import numpy as np
 import scipy.special as ssp
 from typing import Any
@@ -30,20 +33,19 @@ from jax.typing import ArrayLike
 jax.config.update("jax_enable_x64", True)
 
 DATA = {"g": {"dtype": "object", "ndim": 1, "ragged": False}, "g_fit": {"dtype": "object", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
-INPUTS = ("unconstrained", "ppl_last_b_mu_g_g_z", "ppl_axis1_b_mu_g_g_z", "ppl_first_pop_mu_beta_pop", "ppl_last_pop_mu_beta_pop", "g_level", "x", "X_mu", "y")
-PREPARED = {"ppl_last_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_axis1_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_first_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_last_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "g_level": {"dtype": "int64", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "X_mu": {"dtype": "float64", "ndim": 2, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
+INPUTS = ("unconstrained", "ppl_last_b_mu_g_g_z", "ppl_axis1_b_mu_g_g_z", "ppl_first_pop_mu_beta_pop", "ppl_last_pop_mu_beta_pop", "X_mu", "g_level", "x", "y")
+PREPARED = {"ppl_last_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_axis1_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_first_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_last_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "X_mu": {"dtype": "float64", "ndim": 2, "ragged": False}, "g_level": {"dtype": "int64", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
 UNTRANSLATED = {}
 
 
 def _rk_order_key_np(x):
-    # Julia's isless order of an array as sortable keys: a float is an integer
-    # key, -0.0 before 0.0 and every NaN last, equal for values isequal treats
-    # as equal. Integer and string arrays are their own keys.
     x = np.asarray(x)
     if x.dtype.kind != "f":
         return x
-    bits = np.where(np.isnan(x), np.nan, x).astype(np.float64).view(np.int64)
-    return np.where(bits < 0, bits ^ np.int64(0x7FFFFFFFFFFFFFFF), bits)
+    bits = x.view(f"i{x.dtype.itemsize}")
+    mask = np.iinfo(bits.dtype).max
+    keys = np.where(bits < 0, bits ^ mask, bits)
+    return np.where(np.isnan(x), mask, keys)
 
 
 def _rk_unique_np(x):
@@ -131,18 +133,30 @@ class _RKDict:
         return _RKDict(self.items())
 
 
+def _rk_host_position_np(i):
+    if np.isscalar(i):
+        i = int(i)
+        if i >= 1:
+            return i - 1
+    else:
+        i = np.asarray(i)
+        if not np.any(i < 1):
+            return i - 1
+    raise IndexError("BoundsError: array indices must be positive")
+
+
 def _brm_level_indices_np(labels, source):
     value = _brm_fit_levels_np(source)
     levels = value
     lookup = _RKDict()
     for k in range(1, len(levels) + 1):
-        lookup[levels[k - 1]] = k
+        lookup[levels[_rk_host_position_np(k)]] = k
     indices = np.zeros((len(labels),), dtype=np.int64)
     for r in range(1, len(labels) + 1):
-        position = lookup.get(labels[r - 1], 0)
+        position = lookup.get(labels[_rk_host_position_np(r)], 0)
         if position == 0:
-            raise ValueError("".join([str("RK backend: group label `"), str(labels[r - 1]), str("` is not one of the "), str(len(levels)), str(" fitted levels. A replay keeps the fitted levels of every grouping it does not resample; name the grouping in `resample_groups` to take the new data's own levels.")]))
-        indices[r - 1] = position
+            raise ValueError("".join([str("RK backend: group label `"), str(labels[_rk_host_position_np(r)]), str("` is not one of the "), str(len(levels)), str(" fitted levels. A replay keeps the fitted levels of every grouping it does not resample; name the grouping in `resample_groups` to take the new data's own levels.")]))
+        indices[_rk_host_position_np(r)] = position
     return indices
 
 
@@ -167,6 +181,16 @@ class StaticInt(int):
 jax.tree_util.register_pytree_node(StaticInt, lambda s: ((), int(s)), lambda v, _: StaticInt(v))
 
 
+def _ppl_lkj_weights_np(K, P):
+    weights = np.zeros((P,), dtype=np.float64)
+    p = 0
+    for j in range(2, K + 1):
+        for i in range(1, j - 1 + 1):
+            p = p + 1
+            weights[_rk_host_position_np(p)] = (j - i + 1) / 2
+    return weights
+
+
 def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[str, ...]) -> dict:
     """Population-level effects: one coefficient per column of the design matrix `X`.
 
@@ -179,11 +203,55 @@ def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[
     if any(name in outputs for name in ("ppl_prior_beta_pop", "ppl_pw_prior_beta_pop")):
         ppl_parg_beta_pop_2 = jnp.asarray([2.0, 1.0], dtype=jnp.float64)
         def ppl_pw_prior_beta_pop_cell(beta_pop_2, scale):
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
             log_scale = jnp.log(scale)
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
             standardized = (beta_pop_2 - 0.0) / jnp.where(jnp.logical_and(scale == 0, beta_pop_2 == 0.0), 1.0, scale)
-            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * standardized ** 2
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
             logpdf = standard_logpdf - jnp.where(jnp.logical_and(scale == 0, beta_pop_2 != 0.0), 0.0, log_scale)
-            return logpdf
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            checked_call = logpdf
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            endpoint_value = checked_call
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            return endpoint_value
         ppl_pw_prior_beta_pop = (jnp.zeros(beta_pop.shape[:1], dtype=jnp.float64) if 0 in beta_pop.shape[:1] and ppl_parg_beta_pop_2.shape[:1] == beta_pop.shape[:1] else jax.vmap(ppl_pw_prior_beta_pop_cell, in_axes=(0, 0))(beta_pop, ppl_parg_beta_pop_2))
     if any(name in outputs for name in ("ppl_prior_beta_pop",)):
         ppl_prior_beta_pop = jnp.sum(ppl_pw_prior_beta_pop)
@@ -196,18 +264,28 @@ def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[
     return results
 
 
+def _ppl_lkj_rows(z, K):
+    row, col = np.tril_indices(K, -1)
+    grid = jnp.zeros((K, K - 1), dtype=z.dtype).at[row, col].set(z)
+    products = jnp.cumprod(jnp.concatenate([jnp.ones((K, 1), dtype=z.dtype),
+                                            jnp.sqrt(1 - grid ** 2)], axis=1), axis=1)
+    return products[:, -1], jnp.pad(products[:, :-1] * grid, ((0, 0), (0, 1)))
+
+
 def brm_correlated_group_effects_density(
-    ppl_last_z: ArrayLike,
     tau: ArrayLike,
     unconstrained: ArrayLike,
+    z: ArrayLike,
     *,
     outputs: tuple[str, ...],
 ) -> dict:
     """Group-level (varying) effects of grouping `g`, `K` correlated margins per level.
 
-    Non-centered, from the scales `tau[1:K]` (drawn from their priors), the Cholesky factor of the margins' correlation `L ~ LKJCholesky(K, eta)` and standardized effects
-    `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`. Returns the
-    level-by-margin matrix `z * transpose(tau .* L)`, one row per level of `g` in order.
+    The level-by-margin matrix `b`, one row per level of `g` in order, from
+    the scales `tau[1:K]` (drawn from their priors), the Cholesky factor of the margins' correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`. RKBRMI samples it non-centred,
+    `b = z * transpose(tau .* L)` from standardized effects
+    `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`, a reparametrization it merges in after
+    the model is written.
     """
     results = {}
     if any(name in outputs for name in ("ppl_lkj_diagonal_L", "ppl_lkj_partials_L", "ppl_lkj_raw_L", "ppl_prior_L")):
@@ -215,58 +293,99 @@ def brm_correlated_group_effects_density(
     if any(name in outputs for name in ("ppl_lkj_diagonal_L", "ppl_lkj_partials_L", "ppl_prior_L")):
         ppl_lkj_partials_L = jnp.tanh(ppl_lkj_raw_L)
     if any(name in outputs for name in ("ppl_lkj_diagonal_L", "ppl_prior_L")):
-        out = jnp.ones((2,), dtype=jnp.float64)
-        tuple_ = (1, 2, 1.0)
-        i = tuple_[0]
-        j = tuple_[1]
-        d = tuple_[2]
-        def loop_body(p, carry):
-            (d_2, i_2, j_2, out_2) = carry
-            d_3 = d_2 * jnp.sqrt(1 - ppl_lkj_partials_L[p - 1] ** 2)
-            def then_arm():
-                i_3 = i_2 + 1
-                return (None, jnp.asarray(d_3, dtype=jnp.float64), jnp.asarray(i_3, dtype=jnp.int64), jnp.asarray(j_2, dtype=jnp.int64), out_2)
-            def else_arm():
-                out_3 = out_2.at[j_2 - 1].set(d_3)
-                tuple__2 = (1, j_2 + 1, 1.0)
-                i_4 = tuple__2[0]
-                j_3 = tuple__2[1]
-                d_4 = tuple__2[2]
-                return (None, jnp.asarray(d_4, dtype=jnp.float64), jnp.asarray(i_4, dtype=jnp.int64), jnp.asarray(j_3, dtype=jnp.int64), out_3)
-            branch = jax.lax.cond(i_2 + 1 < j_2, then_arm, else_arm)
-            return (branch[1], branch[2], branch[3], branch[4])
-        loop_carry = jax.lax.fori_loop(1, 2, loop_body, (jnp.asarray(d, dtype=jnp.float64), jnp.asarray(i, dtype=jnp.int64), jnp.asarray(j, dtype=jnp.int64), out))
-        ppl_lkj_diagonal_L = loop_carry[3]
-    if any(name in outputs for name in ("ppl_arrflat_z", "ppl_prior_z", "ppl_pw_prior_z")):
-        ppl_arrflat_z = unconstrained[4:ppl_last_z]
+        ppl_lkj_diagonal_L = _ppl_lkj_rows(ppl_lkj_partials_L, 2)[0]
     if any(name in outputs for name in ("ppl_prior_tau", "ppl_pw_prior_tau")):
         def ppl_pw_prior_tau_cell(tau_2):
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
             log_scale = np.log(1.0)
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
             logpdf = jax.lax.cond(tau_2 < 0, lambda: -jnp.inf, lambda: -log_scale - tau_2 / 1.0)
-            return logpdf
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            checked_call = logpdf
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            endpoint_value = checked_call
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            return endpoint_value
         ppl_pw_prior_tau = (jnp.zeros(tau.shape[:1], dtype=jnp.float64) if 0 in tau.shape[:1] else jax.vmap(ppl_pw_prior_tau_cell, in_axes=(0,))(tau))
     if any(name in outputs for name in ("ppl_prior_tau",)):
         ppl_prior_tau = jnp.sum(ppl_pw_prior_tau)
     if any(name in outputs for name in ("ppl_prior_L",)):
         total = -0.6931471805599453
-        def loop_body_2(i_2, carry_2):
-            (total_2,) = carry_2
-            total_3 = total_2 + (2 - i_2) * jnp.log(ppl_lkj_diagonal_L[i_2 - 1])
+        def loop_body(i, carry):
+            (total_2,) = carry
+            total_3 = total_2 + (2 - i) * jnp.log(ppl_lkj_diagonal_L[i - 1])
             return (total_3,)
-        loop_carry_2 = jax.lax.fori_loop(2, 3, loop_body_2, (jnp.asarray(total, dtype=jnp.float64),))
-        ppl_prior_L = loop_carry_2[0]
+        loop_carry = jax.lax.fori_loop(2, 3, loop_body, (jnp.asarray(total, dtype=jnp.float64),))
+        ppl_prior_L = loop_carry[0]
     if any(name in outputs for name in ("ppl_prior_z", "ppl_pw_prior_z")):
-        def ppl_pw_prior_z_cell(z):
+        def ppl_pw_prior_z_cell(z_2):
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
             log_scale = np.log(1.0)
-            standardized = (z - 0.0) / jnp.where((z == 0.0 if 1.0 == 0 else False), 1.0, 1.0)
-            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * standardized ** 2
-            logpdf = standard_logpdf - jnp.where((z != 0.0 if 1.0 == 0 else False), 0.0, log_scale)
-            return logpdf
-        ppl_pw_prior_z = (jnp.zeros(ppl_arrflat_z.shape[:1], dtype=jnp.float64) if 0 in ppl_arrflat_z.shape[:1] else jax.vmap(ppl_pw_prior_z_cell, in_axes=(0,))(ppl_arrflat_z))
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            standardized = (z_2 - 0.0) / jnp.where((z_2 == 0.0 if 1.0 == 0 else False), 1.0, 1.0)
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            logpdf = standard_logpdf - jnp.where((z_2 != 0.0 if 1.0 == 0 else False), 0.0, log_scale)
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            checked_call = logpdf
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            endpoint_value = checked_call
+            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            return endpoint_value
+        ppl_pw_prior_z = (jnp.zeros(z.shape[:2], dtype=jnp.float64) if 0 in z.shape[:2] else jax.vmap(jax.vmap(ppl_pw_prior_z_cell, in_axes=(0,)), in_axes=(0,))(z))
     if any(name in outputs for name in ("ppl_prior_z",)):
         ppl_prior_z = jnp.sum(ppl_pw_prior_z)
-    if "ppl_arrflat_z" in outputs:
-        results["ppl_arrflat_z"] = ppl_arrflat_z
     if "ppl_lkj_diagonal_L" in outputs:
         results["ppl_lkj_diagonal_L"] = ppl_lkj_diagonal_L
     if "ppl_lkj_partials_L" in outputs:
@@ -286,36 +405,12 @@ def brm_correlated_group_effects_density(
     return results
 
 
-def _ppl_lkj_lower(z: ArrayLike, diagonal: ArrayLike, K: ArrayLike, P: ArrayLike) -> jax.Array:
-    """Compute `_ppl_lkj_lower` from its authored source."""
-    out = jnp.zeros((K, K), dtype=jnp.float64)
-    out_2 = out.at[0, 0].set(1.0)
-    tuple_ = (1, 2, 1.0)
-    i = tuple_[0]
-    j = tuple_[1]
-    w = tuple_[2]
-    def loop_body(p, carry):
-        (i_2, j_2, out_3, w_2) = carry
-        out_4 = out_3.at[j_2 - 1, i_2 - 1].set(z[p - 1] * w_2)
-        w_3 = w_2 * jnp.sqrt(1 - z[p - 1] ** 2)
-        def then_arm():
-            i_3 = i_2 + 1
-            return (None, jnp.asarray(i_3, dtype=jnp.int64), jnp.asarray(j_2, dtype=jnp.int64), out_4, jnp.asarray(w_3, dtype=jnp.float64))
-        def else_arm():
-            out_5 = out_4.at[j_2 - 1, j_2 - 1].set(diagonal[j_2 - 1])
-            tuple__2 = (1, j_2 + 1, 1.0)
-            i_4 = tuple__2[0]
-            j_3 = tuple__2[1]
-            w_4 = tuple__2[2]
-            return (None, jnp.asarray(i_4, dtype=jnp.int64), jnp.asarray(j_3, dtype=jnp.int64), out_5, jnp.asarray(w_4, dtype=jnp.float64))
-        branch = jax.lax.cond(i_2 + 1 < j_2, then_arm, else_arm)
-        return (branch[1], branch[2], branch[3], branch[4])
-    carry_init = (jnp.asarray(i, dtype=jnp.int64), jnp.asarray(j, dtype=jnp.int64), out_2, jnp.asarray(w, dtype=jnp.float64))
-    loop_carry = jax.lax.fori_loop(1, P + 1, loop_body, carry_init) if 1 <= P else carry_init
-    return loop_carry[2]
+def _ppl_lkj_lower(z, diagonal, K, P):
+    lower = _ppl_lkj_rows(z, K)[1] + jnp.diag(jnp.asarray(diagonal).at[0].set(1.0))
+    return lower
 
 
-def brm_correlated_group_effects(
+def brm_correlated_group_effects_density_2(
     L: ArrayLike,
     tau: ArrayLike,
     z: ArrayLike,
@@ -324,19 +419,188 @@ def brm_correlated_group_effects(
 ) -> dict:
     """Group-level (varying) effects of grouping `g`, `K` correlated margins per level.
 
-    Non-centered, from the scales `tau[1:K]` (drawn from their priors), the Cholesky factor of the margins' correlation `L ~ LKJCholesky(K, eta)` and standardized effects
-    `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`. Returns the
-    level-by-margin matrix `z * transpose(tau .* L)`, one row per level of `g` in order.
+    The level-by-margin matrix `b`, one row per level of `g` in order, from
+    the scales `tau[1:K]` (drawn from their priors), the Cholesky factor of the margins' correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`. RKBRMI samples it non-centred,
+    `b = z * transpose(tau .* L)` from standardized effects
+    `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`, a reparametrization it merges in after
+    the model is written.
     """
     results = {}
-    if any(name in outputs for name in ("value",)):
-        value = z @ jnp.transpose(tau[..., None] * L)
-    if "value" in outputs:
-        results["value"] = value
+    if any(name in outputs for name in ("b",)):
+        b = z @ jnp.transpose(tau[..., None] * L)
+    if "b" in outputs:
+        results["b"] = b
     return results
 
 
-def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> dict:
+def _rk_check(valid, message):
+    # ReactiveKernels._runtime_check: raises when the program runs on values
+    # that fail the check.
+    def check(v):
+        import numpy as np
+        if not np.all(v):
+            raise ValueError(message)
+    # A plate checks all active lanes together. Re-entering checked
+    # batches outer vmap axes too; an empty axis executes no checks.
+    @jax.custom_batching.custom_vmap
+    def checked(v):
+        # Keep a successful check on the device, including inside scans.
+        jax.lax.cond(jnp.all(v), lambda: None, lambda: jax.debug.callback(check, v))
+        return ()
+    @checked.def_vmap
+    def checked_batch(axis_size, in_batched, v):
+        if axis_size:
+            checked(jnp.all(v))
+        return (), ()
+    # Indexed reads may batch this call: every lane shares its failure guard.
+    checked_batch._rk_checks_all_lanes = True
+    checked(valid)
+
+
+class PreparedData(collections.abc.Mapping):
+    """The prepared data by name: what `prepare_data` and the layout functions return.
+
+    It reads like a dict (`prepared["x"]`, `.get`, `.items()`, `f(u, **prepared)`)
+    and `dict(prepared)` gives a plain dict of the same values. It cannot be
+    changed in place: build a new one with `PreparedData({**prepared, name: value})`.
+
+    As a JAX pytree its leaves are one flat array per dtype, which hold every
+    NumPy array and scalar, followed by any other value as its own leaf (a JAX
+    array keeps its device). A Python number that `PREPARED` declares a scalar
+    is held at that dtype too: reading it gives the Python number, rounded to
+    the declared width, and inside a traced function it is a scalar of that
+    dtype rather than a weakly typed one. A number the declared dtype cannot
+    hold stays its own leaf. Passing it to a jitted function costs a few leaves
+    however many arrays it holds, and the function reads each value as a static
+    slice of its array. A value of two or more dimensions is read with the
+    row-major layout an argument has (`with_layout_constraint`): unpinned, the
+    reshape of a slice leaves its layout to XLA, whose choice under `vmap` over
+    many chains slowed the computations reading it (snag
+    `packed-preparedd-20adb5a4`). `jax.device_put` and `jax.tree_util.tree_map`
+    keep it packed.
+    """
+
+    __slots__ = ("_buffers", "_others", "_layout", "_values")
+
+    def __init__(self, values=(), scalars=None, /, **named):
+        values = dict(values, **named)
+        names = tuple(values)
+        if scalars is None:
+            scalars = globals().get("_RK_PREPARED_SCALARS", {})
+        pairs, tree = jax.tree_util.tree_flatten_with_path(values)
+        groups, spec, others = {}, [], []
+        for path, leaf in pairs:
+            python = None
+            if type(leaf) in (bool, int, float, complex) and len(path) == 1:
+                packed = _rk_pack_number(leaf, scalars.get(getattr(path[0], "key", None)))
+                if packed is not None:
+                    leaf, python = packed, type(leaf)
+            if isinstance(leaf, (np.ndarray, np.generic)) and leaf.dtype.kind in "biufc":
+                array = np.asarray(leaf)
+                group = groups.setdefault(array.dtype, [])
+                offset = sum(part.size for part in group)
+                group.append(array.reshape(-1))
+                spec.append((array.dtype, offset, array.shape, isinstance(leaf, np.generic), python))
+            else:
+                spec.append(len(others))
+                others.append(leaf)
+        dtypes = tuple(groups)
+        buffers = []
+        for dtype in dtypes:
+            buffer = np.concatenate(groups[dtype])
+            buffer.flags.writeable = False
+            buffers.append(buffer)
+        self._buffers, self._others = tuple(buffers), tuple(others)
+        self._layout = (names, tree, dtypes, tuple(spec))
+        self._values = None
+
+    @classmethod
+    def _unflatten(cls, layout, children):
+        self = object.__new__(cls)
+        count = len(layout[2])
+        self._buffers, self._others = tuple(children[:count]), tuple(children[count:])
+        self._layout, self._values = layout, None
+        return self
+
+    def _flatten(self):
+        return (*self._buffers, *self._others), self._layout
+
+    def __reduce__(self):
+        return PreparedData._unflatten, (self._layout, (*self._buffers, *self._others))
+
+    def __deepcopy__(self, memo):
+        import copy
+        buffers = copy.deepcopy(self._buffers, memo)
+        for buffer in buffers:
+            if isinstance(buffer, np.ndarray):
+                buffer.flags.writeable = False
+        return PreparedData._unflatten(self._layout, (*buffers, *copy.deepcopy(self._others, memo)))
+
+    def _read(self, entry):
+        if isinstance(entry, int):
+            return self._others[entry]
+        dtype, offset, shape, scalar, python = entry
+        buffer = self._buffers[self._layout[2].index(dtype)]
+        size = int(np.prod(shape, dtype=np.int64))
+        if isinstance(buffer, np.ndarray):
+            if scalar:
+                return buffer[offset] if python is None else python(buffer[offset])
+            return buffer[offset:offset + size].reshape(shape)
+        value = jax.lax.slice_in_dim(buffer, offset, offset + size).reshape(shape)
+        if len(shape) < 2:
+            return value
+        from jax.experimental.layout import Layout, with_layout_constraint
+        return with_layout_constraint(value, Layout(major_to_minor=tuple(range(len(shape)))))
+
+    def _dict(self):
+        if self._values is None:
+            names, tree, _, spec = self._layout
+            values = jax.tree_util.tree_unflatten(tree, [self._read(entry) for entry in spec])
+            self._values = {name: values[name] for name in names}
+        return self._values
+
+    def __getitem__(self, name):
+        return self._dict()[name]
+
+    def __iter__(self):
+        return iter(self._layout[0])
+
+    def __len__(self):
+        return len(self._layout[0])
+
+    def __contains__(self, name):
+        return name in self._layout[0]
+
+    def __repr__(self):
+        return "PreparedData(" + ", ".join(self._layout[0]) + ")"
+
+
+def _rk_pack_number(value: Any, dtype: Any) -> Any:
+    # The Python number `value` as a NumPy scalar of `dtype` (the dtype
+    # `PREPARED` declares for it), or None when no dtype is declared or the
+    # dtype cannot hold it: a float rounds to a narrower float, but an integer
+    # must survive exactly and a finite float may not overflow.
+    if dtype is None:
+        return None
+    try:
+        with np.errstate(all="ignore"):
+            packed = np.asarray(value, dtype=dtype)[()]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if packed.dtype.kind not in "biufc":
+        return None
+    if isinstance(value, float) and packed.dtype.kind in "fc":
+        return packed if np.isfinite(packed) or not np.isfinite(value) else None
+    return packed if packed.item() == value else None
+
+
+jax.tree_util.register_pytree_node(PreparedData, PreparedData._flatten, PreparedData._unflatten)
+
+
+_RK_PREPARED_SCALARS = {"ppl_last_b_mu_g_g_z": "int64", "ppl_axis1_b_mu_g_g_z": "int64", "ppl_first_pop_mu_beta_pop": "int64", "ppl_last_pop_mu_beta_pop": "int64"}
+
+
+def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> PreparedData:
     """The functions' data inputs, computed from the raw data once per dataset.
 
     Pass the data by the names the model reads them; a list of arrays is a ragged
@@ -346,7 +610,6 @@ def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> dict:
     g_fit = np.asarray(g_fit, dtype=object)
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
-    X_mu = np.asarray(np.concatenate([np.ones((len(g),), dtype=np.float64)[:, None], x[:, None]], axis=1), dtype=np.float64)
     value = _brm_fit_levels_np(g_fit)
     g_fit_levels = value
     value_2 = _brm_level_indices_np(g, g_fit_levels)
@@ -355,7 +618,8 @@ def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> dict:
     ppl_last_b_mu_g_g_z = 4 + 2 * ppl_axis1_b_mu_g_g_z
     ppl_first_pop_mu_beta_pop = ppl_last_b_mu_g_g_z + 1
     ppl_last_pop_mu_beta_pop = ppl_first_pop_mu_beta_pop + 1
-    return {"ppl_last_b_mu_g_g_z": StaticInt(ppl_last_b_mu_g_g_z), "ppl_axis1_b_mu_g_g_z": StaticInt(ppl_axis1_b_mu_g_g_z), "ppl_first_pop_mu_beta_pop": StaticInt(ppl_first_pop_mu_beta_pop), "ppl_last_pop_mu_beta_pop": StaticInt(ppl_last_pop_mu_beta_pop), "g_level": np.asarray(g_level, dtype=np.int64), "x": np.asarray(x, dtype=np.float64), "X_mu": np.asarray(X_mu, dtype=np.float64), "y": np.asarray(y, dtype=np.float64)}
+    X_mu = np.concatenate([np.ones((len(g),), dtype=np.float64)[:, None], x[:, None]], axis=1)
+    return PreparedData({"ppl_last_b_mu_g_g_z": StaticInt(ppl_last_b_mu_g_g_z), "ppl_axis1_b_mu_g_g_z": StaticInt(ppl_axis1_b_mu_g_g_z), "ppl_first_pop_mu_beta_pop": StaticInt(ppl_first_pop_mu_beta_pop), "ppl_last_pop_mu_beta_pop": StaticInt(ppl_last_pop_mu_beta_pop), "X_mu": np.asarray(X_mu, dtype=np.float64), "g_level": np.asarray(g_level, dtype=np.int64), "x": np.asarray(x, dtype=np.float64), "y": np.asarray(y, dtype=np.float64)})
 
 
 def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
@@ -364,29 +628,75 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     ppl_axis1_b_mu_g_g_z = prepared["ppl_axis1_b_mu_g_g_z"]
     ppl_first_pop_mu_beta_pop = prepared["ppl_first_pop_mu_beta_pop"]
     ppl_last_pop_mu_beta_pop = prepared["ppl_last_pop_mu_beta_pop"]
+    X_mu = prepared["X_mu"]
     g_level = prepared["g_level"]
     x = prepared["x"]
-    X_mu = prepared["X_mu"]
     y = prepared["y"]
+    if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
+        raise ValueError("authored argument requires AbstractVector{Float64}")
     unconstrained = jnp.asarray(unconstrained)
-    g_level = jnp.asarray(g_level)
-    x = jnp.asarray(x)
+    if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
+        raise ValueError("authored argument requires Int64")
+    if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
+        raise ValueError("authored argument requires Int64")
+    if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
+        raise ValueError("authored argument requires Int64")
+    if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
+        raise ValueError("authored argument requires Int64")
     X_mu = jnp.asarray(X_mu)
+    if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
+        raise ValueError("authored argument requires AbstractVector{Int64}")
+    g_level = jnp.asarray(g_level)
+    if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
+        raise ValueError("authored argument requires AbstractVector{Float64}")
+    x = jnp.asarray(x)
+    if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
+        raise ValueError("authored argument requires AbstractVector{Float64}")
     y = jnp.asarray(y)
     if _entry in ("log_density", "log_prior", "log_likelihood", "constrain"):
         u_argument = unconstrained[0]
+        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
         constrain_2 = jnp.exp(u_argument)
+        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        checked_call = constrain_2
+        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        sigma = checked_call
         plate_argument = unconstrained[1:3]
         def b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
+            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
             constrain_3 = jnp.exp(ppl_cell_b_mu_g_g_tau)
-            return constrain_3
+            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            checked_call_2 = constrain_3
+            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            endpoint_value = checked_call_2
+            return endpoint_value
         b_mu_g_g_tau = (jnp.zeros(plate_argument.shape[:1], dtype=jnp.float64) if 0 in plate_argument.shape[:1] else jax.vmap(b_mu_g_g_tau_cell, in_axes=(0,))(plate_argument))
     if _entry in ("log_density", "log_jacobian"):
         plate_argument_2 = unconstrained[1:3]
         def ppl_ljcells_b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
-            return ppl_cell_b_mu_g_g_tau
+            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            checked_call_2 = ppl_cell_b_mu_g_g_tau
+            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
+                raise ValueError("authored argument requires Float64")
+            endpoint_value = checked_call_2
+            return endpoint_value
         ppl_ljcells_b_mu_g_g_tau = (jnp.zeros(plate_argument_2.shape[:1], dtype=jnp.float64) if 0 in plate_argument_2.shape[:1] else jax.vmap(ppl_ljcells_b_mu_g_g_tau_cell, in_axes=(0,))(plate_argument_2))
+        value = _ppl_lkj_weights_np(2, 1)
+        ppl_lkj_weights_b_mu_g_g_L = jnp.asarray(value)
     if _entry in ("log_density", "log_prior", "log_likelihood", "constrain"):
+        ppl_arrflat_b_mu_g_g_z = unconstrained[4:ppl_last_b_mu_g_g_z]
+        b_mu_g_g_z = jnp.reshape(ppl_arrflat_b_mu_g_g_z, (ppl_axis1_b_mu_g_g_z, 2), order="F")
         pop_mu_beta_pop = unconstrained[ppl_first_pop_mu_beta_pop - 1:ppl_last_pop_mu_beta_pop]
         pop_mu = brm_population_effects(
             X=(X_mu if _entry in ("log_density", "log_likelihood", "constrain") else None),
@@ -401,18 +711,41 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
             ),
         )
     if _entry in ("log_density", "log_prior"):
+        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
         ppl_prior_sigma_log_scale = np.log(1.0)
-        logpdf = jax.lax.cond(constrain_2 < 0, lambda: -jnp.inf, lambda: -ppl_prior_sigma_log_scale - constrain_2 / 1.0)
+        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        logpdf = jax.lax.cond(sigma < 0, lambda: -jnp.inf, lambda: -ppl_prior_sigma_log_scale - sigma / 1.0)
+        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        checked_call_2 = logpdf
+        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        ppl_prior_sigma = checked_call_2
     if _entry in ("log_density", "log_jacobian"):
         u_argument_2 = unconstrained[0]
+        if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        checked_call_3 = u_argument_2
+        if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        sigma_logjac = checked_call_3
         plate_fold = jnp.sum(ppl_ljcells_b_mu_g_g_tau)
     b_mu_g_g = brm_correlated_group_effects_density(
-        ppl_last_z=(ppl_last_b_mu_g_g_z if _entry in ("log_density", "log_prior", "log_likelihood", "constrain") else None),
         tau=(b_mu_g_g_tau if _entry in ("log_density", "log_prior") else None),
         unconstrained=unconstrained,
+        z=(b_mu_g_g_z if _entry in ("log_density", "log_prior") else None),
         outputs=tuple(
             name for name, needed in (
-                ("ppl_arrflat_z", ("log_density", "log_prior", "log_likelihood", "constrain")),
                 ("ppl_lkj_diagonal_L", ("log_density", "log_prior", "log_likelihood", "constrain")),
                 ("ppl_lkj_partials_L", ("log_density", "log_prior", "log_likelihood", "log_jacobian", "constrain")),
                 ("ppl_lkj_raw_L", ("log_density", "log_prior", "log_likelihood", "log_jacobian", "constrain")),
@@ -426,67 +759,171 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         ),
     )
     if _entry in ("log_density", "log_likelihood", "constrain"):
-        ppl_lkj_lower = _ppl_lkj_lower(b_mu_g_g["ppl_lkj_partials_L"], b_mu_g_g["ppl_lkj_diagonal_L"], 2, 1)
-        b_mu_g_g_L = ppl_lkj_lower
+        b_mu_g_g_L = _ppl_lkj_lower(b_mu_g_g["ppl_lkj_partials_L"], b_mu_g_g["ppl_lkj_diagonal_L"], 2, 1)
     if _entry in ("log_density", "log_jacobian"):
-        total = 0.0
-        tuple_ = (1, 2)
-        i = tuple_[0]
-        j = tuple_[1]
-        def loop_body(p, carry):
-            (i_2, j_2, total_2) = carry
-            total_3 = total_2 + (j_2 - i_2 + 1) / 2 * jnp.log(1 - b_mu_g_g["ppl_lkj_partials_L"][p - 1] ** 2)
-            tuple__2 = jax.lax.cond(i_2 + 1 < j_2, lambda: (i_2 + 1, j_2), lambda: (1, j_2 + 1))
-            i_3 = tuple__2[0]
-            j_3 = tuple__2[1]
-            return (i_3, j_3, total_3)
-        loop_carry = jax.lax.fori_loop(1, 2, loop_body, (jnp.asarray(i, dtype=jnp.int64), jnp.asarray(j, dtype=jnp.int64), jnp.asarray(total, dtype=jnp.float64)))
-        ppl_lkj_logjac_b_mu_g_g_L = loop_carry[2]
-    if _entry in ("log_density", "log_likelihood", "constrain"):
-        b_mu_g_g_z = jnp.reshape(b_mu_g_g["ppl_arrflat_z"], (ppl_axis1_b_mu_g_g_z, 2), order="F")
+        ppl_lkj_logjac_b_mu_g_g_L = jnp.sum(ppl_lkj_weights_b_mu_g_g_L * jnp.log(1 - b_mu_g_g["ppl_lkj_partials_L"] ** 2))
     if _entry in ("log_density", "log_prior"):
-        prior = logpdf + b_mu_g_g["ppl_prior_tau"] + b_mu_g_g["ppl_prior_L"] + b_mu_g_g["ppl_prior_z"] + pop_mu["ppl_prior_beta_pop"]
+        prior = ppl_prior_sigma + b_mu_g_g["ppl_prior_tau"] + b_mu_g_g["ppl_prior_L"] + b_mu_g_g["ppl_prior_z"] + pop_mu["ppl_prior_beta_pop"]
     if _entry in ("log_density", "log_jacobian"):
-        log_jacobian_2 = u_argument_2 + plate_fold + ppl_lkj_logjac_b_mu_g_g_L
+        log_jacobian_2 = sigma_logjac + plate_fold + ppl_lkj_logjac_b_mu_g_g_L
     if _entry in ("log_density", "log_likelihood", "constrain"):
-        b_mu_g_g_2 = brm_correlated_group_effects(
+        b_mu_g_g_2 = brm_correlated_group_effects_density_2(
             L=(b_mu_g_g_L if _entry in ("log_density", "log_likelihood", "constrain") else None),
             tau=(b_mu_g_g_tau if _entry in ("log_density", "log_likelihood", "constrain") else None),
             z=(b_mu_g_g_z if _entry in ("log_density", "log_likelihood", "constrain") else None),
             outputs=tuple(
                 name for name, needed in (
-                    ("value", ("log_density", "log_likelihood", "constrain")),
+                    ("b", ("log_density", "log_likelihood", "constrain")),
                 )
                 if _entry in needed
             ),
         )
-        ranef_mu_mu_g_g = b_mu_g_g_2["value"][g_level - 1, 0] + b_mu_g_g_2["value"][g_level - 1, 1] * x
-        ppl_offset_mu = pop_mu["value"] + ranef_mu_mu_g_g
+        ranef_mu_mu_g_g = b_mu_g_g_2["b"][g_level - 1, 0] + b_mu_g_g_2["b"][g_level - 1, 1] * x
+        mu = ranef_mu_mu_g_g + pop_mu["value"]
     if _entry in ("log_density", "log_likelihood"):
-        def ppl_pw_y_resp_cell(y_2, mu, sigma):
+        def ppl_pw_y_resp_cell(y_2, mu_2, sigma_2):
             def then_arm():
-                log_scale = jnp.log(sigma)
-                standardized = (y_2 - mu) / jnp.where(jnp.logical_and(sigma == 0, y_2 == mu), 1.0, sigma)
-                standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * standardized ** 2
-                return standard_logpdf - jnp.where(jnp.logical_and(sigma == 0, y_2 != mu), 0.0, log_scale)
-            ppl_density = jax.lax.cond(sigma > 0, then_arm, lambda: -jnp.inf)
+                location = 1.0 * mu_2
+                scale = 1.0 * sigma_2
+                x_2 = 1.0 * y_2
+                if not (jnp.asarray(location).ndim == 0 and (jnp.asarray(location).dtype == jnp.float64)):
+                    _rk_check(jnp.logical_not(sigma_2 > 0), "authored argument requires Float64")
+                if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
+                    _rk_check(jnp.logical_not(sigma_2 > 0), "authored argument requires Float64")
+                if not (jnp.asarray(x_2).ndim == 0 and (jnp.asarray(x_2).dtype == jnp.float64)):
+                    _rk_check(jnp.logical_not(sigma_2 > 0), "authored argument requires Float64")
+                log_scale = jnp.log(scale)
+                standardized = (x_2 - location) / jnp.where(jnp.logical_and(scale == 0, x_2 == location), 1.0, scale)
+                standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
+                logpdf_2 = standard_logpdf - jnp.where(jnp.logical_and(scale == 0, x_2 != location), 0.0, log_scale)
+                return logpdf_2
+            branch = jax.lax.cond(sigma_2 > 0, then_arm, lambda: -jnp.inf)
+            ppl_density = branch
             return ppl_density
-        ppl_pw_y_resp = (jnp.zeros(y.shape[:1], dtype=jnp.float64) if 0 in y.shape[:1] and ppl_offset_mu.shape[:1] == y.shape[:1] else jax.vmap(ppl_pw_y_resp_cell, in_axes=(0, 0, None))(y, ppl_offset_mu, constrain_2))
+        ppl_pw_y_resp = (jnp.zeros(y.shape[:1], dtype=jnp.float64) if 0 in y.shape[:1] and mu.shape[:1] == y.shape[:1] else jax.vmap(ppl_pw_y_resp_cell, in_axes=(0, 0, None))(y, mu, sigma))
         ppl_lik_y_resp = jnp.sum(ppl_pw_y_resp)
     if _entry in ("log_density",):
         posterior = prior + ppl_lik_y_resp + log_jacobian_2
-    if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
-        raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
     if _entry == "log_density":
+        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
+            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
+        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
+            raise ValueError("authored argument requires AbstractVector{Int64}")
+        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(posterior, dtype=jnp.float64)
     if _entry == "log_prior":
+        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
+            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
+        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
+            raise ValueError("authored argument requires AbstractVector{Int64}")
+        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(prior, dtype=jnp.float64)
     if _entry == "log_likelihood":
+        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
+            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
+        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
+            raise ValueError("authored argument requires AbstractVector{Int64}")
+        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(ppl_lik_y_resp, dtype=jnp.float64)
     if _entry == "log_jacobian":
+        if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
+            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
+        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
+            raise ValueError("authored argument requires AbstractVector{Int64}")
+        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(log_jacobian_2, dtype=jnp.float64)
     if _entry == "constrain":
-        return {"sigma": jnp.asarray(constrain_2, dtype=jnp.float64), "b_mu__g_g": {"tau": jnp.asarray(b_mu_g_g_tau), "L": jnp.asarray(b_mu_g_g_L), "z": jnp.asarray(b_mu_g_g_z)}, "pop_mu": {"beta_pop": jnp.asarray(pop_mu_beta_pop)}, "mu": jnp.asarray(ppl_offset_mu)}
+        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
+            raise ValueError("authored argument requires Float64")
+        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
+            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
+        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
+            raise ValueError("authored argument requires Int64")
+        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
+            raise ValueError("authored argument requires AbstractVector{Int64}")
+        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
+            raise ValueError("authored argument requires AbstractVector{Float64}")
+        return {"sigma": jnp.asarray(sigma, dtype=jnp.float64), "b_mu__g_g": {"tau": jnp.asarray(b_mu_g_g_tau), "L": jnp.asarray(b_mu_g_g_L), "z": jnp.asarray(b_mu_g_g_z)}, "pop_mu": {"beta_pop": jnp.asarray(pop_mu_beta_pop)}, "mu": jnp.asarray(mu)}
 
 
 def log_density(unconstrained: ArrayLike, **prepared: ArrayLike) -> jax.Array:
@@ -523,6 +960,222 @@ def constrain(unconstrained: ArrayLike, **prepared: ArrayLike) -> dict:
     - `mu`: Expected response: a population line, and each group's own intercept and slope, correlated.
     """
     return model("constrain", unconstrained, **prepared)
+
+
+def _rk_batched_gradient(density: Any, positions: ArrayLike, data: Any) -> tuple:
+    return jax.vmap(jax.value_and_grad(lambda p: density(p, **data)))(positions)
+
+
+def bind_gradient(density: Any, prepared: Any, *, device: Any = None, memory_budget_bytes: int | None = None) -> Any:
+    """Bind a batched value-and-gradient to prepared data on one device.
+
+    Call the result with a floating-point array whose leading axis is chains.
+    The first call at a shape and dtype runs one feasible layout. An explicit
+    gradient.calibrate(positions, repeats=3) measures eligible layouts and
+    installs its winner for subsequent calls on this binding. It returns the
+    timing rows, winner first (empty without a layout selector). Overlapping
+    pilot timings trigger 12 interleaved rounds among the close contenders.
+
+    memory_budget_bytes limits the executable's planned device buffer bytes.
+    The device allocator, other live arrays and backend overhead are separate.
+    """
+    from copy import deepcopy
+    from functools import partial
+    from operator import index
+    from threading import RLock
+
+    if memory_budget_bytes is not None:
+        memory_budget_bytes = index(memory_budget_bytes)
+        if memory_budget_bytes < 0:
+            raise ValueError("memory_budget_bytes must be nonnegative")
+
+    # Calibration and execution must see the same bound values, even if the
+    # caller later edits a host array. JAX arrays already have value semantics.
+    immutable = {id(x): x for x in jax.tree_util.tree_leaves(prepared) if isinstance(x, jax.Array)}
+    data = deepcopy(prepared, immutable)
+    # The compiled program takes the data as a few flat arrays, also when the
+    # caller passes a plain dict.
+    if not isinstance(data, PreparedData):
+        data = PreparedData(data)
+    measure, layout_variants = None, None
+    confirm_layouts = None
+    programs = {}
+    lock = RLock()
+
+    def signature(positions):
+        if not hasattr(positions, "dtype"):
+            positions = np.asarray(positions)
+        if not positions.shape or positions.shape[0] == 0:
+            raise ValueError("positions must have a nonempty leading chain axis")
+        dtype = jax.dtypes.canonicalize_dtype(positions.dtype)
+        if not jnp.issubdtype(dtype, jnp.floating):
+            raise TypeError("positions must have a real floating-point dtype")
+        target = device
+        if target is None:
+            if isinstance(positions, jax.Array):
+                devices = positions.devices()
+                if len(devices) != 1:
+                    raise ValueError("specify a device for sharded positions")
+                target = next(iter(devices))
+            else:
+                # Respect jax.default_device for host positions.
+                target = jax.config.jax_default_device
+                if target is None or isinstance(target, str):
+                    target = jax.local_devices(backend=target)[0]
+        return (target, tuple(positions.shape), dtype, getattr(positions, "weak_type", False)), positions
+
+    def compile_program(chosen, key):
+        target, shape, dtype, weak = key
+        sharding = jax.sharding.SingleDeviceSharding(target)
+        function = jax.tree_util.Partial(density)
+        batch = jax.jit(_rk_batched_gradient, in_shardings=sharding)
+        abstract_positions = jax.ShapeDtypeStruct(shape, dtype, sharding=sharding, weak_type=weak)
+        program = batch.lower(function, abstract_positions, chosen).compile()
+        if memory_budget_bytes is not None:
+            try:
+                stats = program.memory_analysis()
+            except NotImplementedError as error:
+                raise MemoryError("backend cannot estimate gradient buffer bytes") from error
+            size = getattr(stats, "total_allocation_bytes", None)
+            if size is None or size < 0:
+                raise MemoryError("backend did not report planned device buffer bytes")
+            if size > memory_budget_bytes:
+                raise MemoryError(f"gradient requires {size} planned bytes, budget is {memory_budget_bytes}")
+        device_data = jax.device_put(chosen, target)
+        return lambda positions: program(function, positions, device_data)
+
+    supplied = ("supplied", None, None, None)
+
+    def alternatives():
+        if layout_variants is not None:
+            for name, groups, sequential, mode, chosen, _ in layout_variants(data, None):
+                yield (name, groups, sequential, mode), chosen
+
+    def candidates():
+        yield supplied, data
+        for layout, chosen in alternatives():
+            if chosen is not data:
+                yield layout, chosen
+
+    def gradient(positions):
+        key, positions = signature(positions)
+        with lock:
+            _, program = programs.get(key, (supplied, None))
+            if program is None:
+                failure = None
+                for layout, chosen in candidates():
+                    try:
+                        program = compile_program(chosen, key)
+                        result = jax.block_until_ready(program(jax.device_put(positions, key[0])))
+                    except (MemoryError, jax.errors.JaxRuntimeError) as error:
+                        if not isinstance(error, MemoryError) and "RESOURCE_EXHAUSTED" not in str(error):
+                            raise
+                        failure = str(error)
+                        program = None
+                        continue
+                    programs[key] = layout, program
+                    return result
+                raise MemoryError(f"no gradient layout fit on {key[0]}: {failure}")
+        return program(jax.device_put(positions, key[0]))
+
+    def same_as_supplied(chosen):
+        # Selectors share the bound model data. Compare only changed layout
+        # metadata, including the members and widths of a caller's own groups.
+        for name, value in chosen.items():
+            original = data.get(name)
+            if value is original:
+                continue
+            if name == "_rk_plate_layout":
+                value = {k: v for k, v in value.items() if v is not None}
+                original = {k: v for k, v in (original or {}).items() if v is not None}
+            leaves, tree = jax.tree_util.tree_flatten(value)
+            others, other_tree = jax.tree_util.tree_flatten(original)
+            if tree != other_tree or any(a is not b and not np.array_equal(a, b)
+                                         for a, b in zip(leaves, others)):
+                return False
+        return True
+
+    def calibration_candidates(active):
+        found = False
+        for layout, chosen in alternatives():
+            current = same_as_supplied(chosen) if active == supplied else layout == active
+            found = found or current
+            yield layout, chosen, current
+        if not found:
+            # A caller can supply a partition outside the default search.
+            yield supplied, data, True
+
+    def confirm(finalists, rows, steps):
+        confirmed = confirm_layouts(finalists, rows, steps, 12)
+        if not confirmed:
+            return None
+        confirmed.sort(key=lambda k: rows[k]["confirmation_median_seconds"])
+        current = next((k for k in confirmed if rows[k]["current"]), None)
+        if current is None:
+            return confirmed[0], "confirmation"
+
+        baseline = rows[current]["confirmation_samples_seconds"]
+        median = rows[current]["confirmation_median_seconds"]
+        for k in confirmed:
+            if rows[k]["confirmation_median_seconds"] >= median:
+                break
+            samples = rows[k]["confirmation_samples_seconds"]
+            if sum(a < b for a, b in zip(samples, baseline)) >= 10:
+                return k, "paired_win"
+        return current, "retain_current"
+
+    def select(rows, steps):
+        order = sorted(steps, key=lambda k: rows[k]["median_seconds"])
+        quartiles = {k: np.percentile(rows[k]["samples_seconds"], (25, 75)) for k in order}
+        while order:
+            low, high = quartiles[order[0]]
+            finalists = [k for k in order if quartiles[k][0] <= high and low <= quartiles[k][1]]
+            if len(finalists) == 1:
+                return finalists[0], "pilot"
+
+            winner = confirm(finalists, rows, steps)
+            if winner is not None:
+                return winner
+            # Every finalist ran out of memory. Compare the remaining pilots.
+            order = [k for k in order if k in steps]
+        errors = ", ".join(dict.fromkeys(row["error"] for row in rows.values()))
+        raise RuntimeError(f"bind_gradient: no candidate ran on this device: {errors}")
+
+    def calibrate(positions, repeats=3):
+        repeats = index(repeats)
+        if repeats < 1:
+            raise ValueError("repeats must be positive")
+        if measure is None:
+            gradient(positions)
+            return []
+        key, positions = signature(positions)
+
+        with lock:
+            active, program = programs.get(key, (supplied, None))
+            batch = jax.device_put(positions, key[0])
+            rows, steps = {}, {}
+            for layout, chosen, current in calibration_candidates(active):
+                def build():
+                    if current and program is not None:
+                        return partial(program, batch)
+                    bound_data = data if current and active == supplied else chosen
+                    executable = compile_program(bound_data, key)
+                    return partial(executable, batch)
+                step, row = measure(layout, len(positions), build, repeats)
+                row.update(current=current, confirmation_samples_seconds=[], confirmation_median_seconds=None)
+                rows[layout] = row
+                if step is not None:
+                    steps[layout] = step
+                    row["seconds"] = row["median_seconds"]
+                row["fit_seconds"] = row["seconds"]
+            winner, reason = select(rows, steps)
+            programs[key] = winner, steps[winner].func
+            first = rows.pop(winner)
+            first["selection_reason"] = reason
+            return [first, *sorted(rows.values(), key=lambda r: (r["error"] is not None, r["seconds"]))]
+
+    gradient.calibrate = calibrate
+    return gradient
 
 
 def dimension(prepared: dict) -> int:
