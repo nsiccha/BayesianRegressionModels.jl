@@ -87,52 +87,124 @@ end
 # RK's single-output reader may return its array directly.
 _rk_population_outputs(names, x) = NamedTuple{names}(x isa Tuple ? x : (x,))
 
+# What every draw of a binder shares, built once (snag `rk-new-populatio-8838a472`:
+# binding the design and preparing both cuts again on each call cost a
+# downstream simulator 0.1-0.34 s per call, whatever its number of draws, on
+# its larger programs). A new population depends on a design
+# only through its levels of the resampled groupings, which size the fresh
+# draws. Every other value the two cuts read is one no design changes: the
+# fitted level sets, and the data a level's law reads (a prior's scalar, a
+# known scale), which a design may only repeat (`rk_design_binder`). So both
+# cuts bind the fit's own inputs, and the sampling cut takes the seed's streams
+# and the fresh draws' shapes as inputs.
+function _rk_population(binder)
+    graph = _rk_population_graph(binder)
+    bound = merge(BRM.rk_bound_data(binder.rk), binder.levels.values)
+    sampling = ReactiveKernels.prepare(graph.spec;
+        have=(:unconstrained, graph.position, graph.keys_port, graph.shapes_port, keys(bound)...),
+        want=graph.fresh_sites, bound)
+    draw = ReactiveKernels.vectorize(sampling; batched=(:unconstrained, graph.position))
+    innovations = Tuple(s for group in graph.groups for s in graph.locals[group])
+    read = isempty(graph.groups) ? nothing : ReactiveKernels.vectorize(
+        ReactiveKernels.prepare(binder.rk.model.spec;
+            have=(:unconstrained, innovations..., keys(bound)...), want=graph.groups, bound);
+        batched=(:unconstrained, innovations...))
+    (; graph..., innovations, draw, read, designs=_RKPopulationDesigns())
+end
+
+# The fresh draws' shapes of the designs a binder drew for most recently, each
+# beside an owned copy of that design's values of the fit's columns, so a
+# design equal to one of them skips binding and layout. Any other design is
+# bound, and so checked, as `binder(design)` checks it.
+struct _RKPopulationDesigns
+    lock::ReentrantLock
+    entries::Vector{Pair{Vector{Any},Any}}
+end
+_RKPopulationDesigns() = _RKPopulationDesigns(ReentrantLock(), Pair{Vector{Any},Any}[])
+const _RK_POPULATION_DESIGNS = 8
+struct _RKAbsentColumn end
+
+Base.@nospecializeinfer _rk_population_snapshot(binder, @nospecialize(design)) =
+    Any[BRM._brm_df_has_column(design, name) ? deepcopy(BRM._brm_df_column(design, name)) :
+        _RKAbsentColumn() for name in binder.columns]
+
+Base.@nospecializeinfer function _rk_population_same(snapshot, binder, @nospecialize(design))
+    for (name, value) in zip(binder.columns, snapshot)
+        present = BRM._brm_df_has_column(design, name)
+        value isa _RKAbsentColumn && (present ? return false : continue)
+        present || return false
+        column = BRM._brm_df_column(design, name)
+        typeof(column) === typeof(value) && isequal(column, value) || return false
+    end
+    true
+end
+
+Base.@nospecializeinfer function _rk_population_shapes(binder, population, @nospecialize(design))
+    designs = population.designs
+    lock(designs.lock)
+    try
+        # A loop, not a closure over `design`, whose type spells the model's columns.
+        for (i, entry) in enumerate(designs.entries)
+            _rk_population_same(first(entry), binder, design) || continue
+            i == 1 || (deleteat!(designs.entries, i); pushfirst!(designs.entries, entry))
+            return last(entry)
+        end
+    finally
+        unlock(designs.lock)
+    end
+    snapshot = _rk_population_snapshot(binder, design)
+    plan = BRM._rk_design_plan(binder, design)
+    # The design layout sizes only the fresh draws. The fit layout still
+    # unpacks U, including for a fitted state restored without training rows.
+    layout = Dict(Symbol(join(p.path, ".")) => p.shape
+        for p in parameter_metadata(assign_layout(plan)))
+    shapes = map(s -> layout[s], population.sites)
+    lock(designs.lock)
+    try
+        pushfirst!(designs.entries, snapshot => shapes)
+        length(designs.entries) > _RK_POPULATION_DESIGNS && pop!(designs.entries)
+    finally
+        unlock(designs.lock)
+    end
+    shapes
+end
+
 function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,
         U::AbstractMatrix; seed::Integer, draw_positions=axes(U, 2))
-    plan = BRM._rk_design_plan(binder, design)
     levels = binder.levels
-    BRM._rk_check_fit_coordinates(levels, plan; prefix="rk_new_population_effects")
-    isempty(levels.uncovered) || throw(ArgumentError(
-        "rk_new_population_effects: no new-level reader inputs for $(join(levels.uncovered, ", "))"))
+    population = nothing
+    if isempty(binder.level_inputs) || !isempty(levels.uncovered)
+        plan = BRM._rk_design_plan(binder, design)
+        BRM._rk_check_fit_coordinates(levels, plan; prefix="rk_new_population_effects")
+        isempty(levels.uncovered) || throw(ArgumentError(
+            "rk_new_population_effects: no new-level reader inputs for $(join(levels.uncovered, ", "))"))
+    else
+        population = BRM._rk_once!(_rk_population, binder, binder.population)
+        shapes = _rk_population_shapes(binder, population, design)
+    end
     positions = collect(draw_positions)
     positions isa AbstractVector || throw(ArgumentError("draw positions must form a vector"))
     length(positions) == size(U, 2) || throw(DimensionMismatch(
         "pass one draw position for each of the $(size(U, 2)) draw columns"))
     all(d -> d isa Integer && 0 < d <= typemax(UInt64), positions) ||
         throw(ArgumentError("draw positions must be positive integers representable as UInt64"))
-    isempty(binder.level_inputs) && return (;)
+    population === nothing && return (;)
     size(U, 1) == length(levels.fit_names) || throw(DimensionMismatch(
         "expected $(length(levels.fit_names)) fitted coordinates, got $(size(U, 1))"))
 
-    graph = BRM._rk_once!(() -> _rk_population_graph(binder), binder.population)
-    # The design layout sizes only the fresh draws. The fit layout still
-    # unpacks U, including for a fitted state restored without training rows.
-    shapes = Dict(Symbol(join(p.path, ".")) => p.shape
-        for p in parameter_metadata(assign_layout(plan)))
     names = keys(binder.level_inputs)
     if isempty(positions)
+        sized = NamedTuple{population.sites}(shapes)
         return NamedTuple{names}(map(names) do name
-            site = name in graph.groups ? first(graph.locals[name]) : name
-            Array{Float64}(undef, shapes[site]..., 0)
+            site = name in population.groups ? first(population.locals[name]) : name
+            Array{Float64}(undef, sized[site]..., 0)
         end)
     end
-    bound = merge(BRM._rk_plan_columns(plan), levels.values)
-    settings = NamedTuple{(graph.keys_port, graph.shapes_port)}((
-        map((cols, site) -> _rk_population_key(seed, cols, site), graph.columns, graph.sites),
-        map(s -> shapes[s], graph.sites)))
-    sampling = ReactiveKernels.prepare(graph.spec;
-        have=(:unconstrained, graph.position, keys(bound)..., keys(settings)...),
-        want=graph.fresh_sites, bound=merge(bound, settings))
-    draw = ReactiveKernels.vectorize(sampling; batched=(:unconstrained, graph.position))
-    noise = _rk_population_outputs(graph.sites, Base.invokelatest(draw, U, UInt64.(positions)))
-    effects = if isempty(graph.groups)
-        (;)
-    else
-        innovations = Tuple(s for group in graph.groups for s in graph.locals[group])
-        transform = ReactiveKernels.prepare(binder.rk.model.spec;
-            have=(:unconstrained, innovations..., keys(bound)...), want=graph.groups, bound)
-        read = ReactiveKernels.vectorize(transform; batched=(:unconstrained, innovations...))
-        _rk_population_outputs(graph.groups, Base.invokelatest(read, U, (noise[s] for s in innovations)...))
-    end
+    streams = map((cols, site) -> _rk_population_key(seed, cols, site),
+        population.columns, population.sites)
+    noise = _rk_population_outputs(population.sites,
+        Base.invokelatest(population.draw, U, UInt64.(positions), streams, shapes))
+    effects = population.read === nothing ? (;) : _rk_population_outputs(population.groups,
+        Base.invokelatest(population.read, U, (noise[s] for s in population.innovations)...))
     NamedTuple{names}(map(n -> haskey(effects, n) ? effects[n] : noise[n], names))
 end

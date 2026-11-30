@@ -151,3 +151,42 @@ end
     @test rk_new_population_effects(rk_design_binder(free; resample_groups=groups),d,U;seed) == e
     @test rk_new_population_effects(rk_design_binder(rk),training,U;seed) == (;)
 end
+
+# The docstring's cost contract: one prepared draw per binder, recent designs
+# skip binding, and every other design is bound and checked as `binder(design)`
+# checks it (snag rk-new-populatio-8838a472).
+@stestset "one prepared draw per binder; recent designs skip binding, others are checked" begin
+    rk = RKBRMI(curves(training))
+    U = randn(Xoshiro(5), rk.model.layout.total, 3) ./ 3
+    binder = rk_design_binder(rk; resample_groups=(:subject,))
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+    d = (; subject=[31,32,33], series=[1,2,3], x=[0.1,0.5,0.9], y=zeros(3))
+    e = rk_new_population_effects(binder, d, U; seed)
+    @test keys(e) == (:b_subject,)
+    population = binder.population.value
+    designs = population.designs.entries
+    @test length(designs) == 1
+    # Another seed, draw count and positions, and an equal design: the same
+    # prepared draw and no new design.
+    same = deepcopy(d)
+    @test rk_new_population_effects(binder, same, U[:, [3, 1]]; seed,
+        draw_positions=[3, 1]).b_subject == e.b_subject[:, :, [3, 1]]
+    @test rk_new_population_effects(binder, d, U; seed=seed+1).b_subject != e.b_subject
+    @test binder.population.value === population
+    @test length(designs) == 1
+    @test rk_new_population_effects(rk_design_binder(rk; resample_groups=(:subject,)), d, U; seed) == e
+    # A design changed in place after a call is bound again.
+    same.x[1] = 0.3
+    @test rk_new_population_effects(binder, same, U; seed) == e
+    @test length(designs) == 2
+    # An unseen level of a grouping the binder does not resample is refused,
+    # although the resampled levels are those of a recent design.
+    unseen = merge(d, (; series=[1,2,99]))
+    @test_throws Exception binder(unseen)
+    @test_throws Exception rk_new_population_effects(binder, unseen, U; seed)
+    @test length(designs) == 2
+    for k in 1:10
+        rk_new_population_effects(binder, merge(d, (; x=d.x .* (1 - k / 100))), U; seed)
+    end
+    @test length(designs) == ext._RK_POPULATION_DESIGNS
+end
