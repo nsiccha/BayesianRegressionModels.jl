@@ -65,7 +65,7 @@ _plate_pk() = @brm _PK_DATA begin
         CL = exp(log_CL[i])
         Vc = exp(log_V[i])
         pred[i] = dose[i] / Vc .* exp.(-(CL / Vc) .* t[i])
-        dv[i] ~ normal(pred[i], sigma)
+        dv[i] .~ Normal.(pred[i], sigma)
     end
 end
 

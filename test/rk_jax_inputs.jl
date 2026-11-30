@@ -15,7 +15,7 @@ const plate_source = """
     a ~ Normal(0, 1)
     @plate for i in eachindex(x)
         m = a .* x[i] ./ calibration
-        y[i] ~ normal(m, 1.0)
+        y[i] .~ Normal.(m, 1.0)
     end
 """
 plate(d) = @brm d begin
@@ -23,7 +23,7 @@ plate(d) = @brm d begin
     a ~ Normal(0, 1)
     @plate for i in eachindex(x)
         m = a .* x[i] ./ calibration
-        y[i] ~ normal(m, 1.0)
+        y[i] .~ Normal.(m, 1.0)
     end
 end
 untranslated(d) = @brm d begin
@@ -37,7 +37,7 @@ vector_constant(d) = @brm d begin
     a ~ Normal(0, 1)
     @plate for i in eachindex(x)
         m = a .* x[i] ./ sum(calibration)
-        y[i] ~ normal(m, 1.0)
+        y[i] .~ Normal.(m, 1.0)
     end
 end
 end
@@ -173,7 +173,7 @@ const SOURCES = (
         b ~ Normal(0, 1)
         @plate for i in eachindex(t)
             m = a .* t[i] .+ b .* ws[i]
-            y[i] ~ normal(m, 1.0)
+            y[i] .~ Normal.(m, 1.0)
         end
     end,
 )
@@ -206,7 +206,7 @@ const MACROS = (
         b ~ Normal(0, 1)
         @plate for i in eachindex(t)
             m = a .* t[i] .+ b .* ws[i]
-            y[i] ~ normal(m, 1.0)
+            y[i] .~ Normal.(m, 1.0)
         end
     end),
 )
@@ -223,7 +223,7 @@ const TWINS = (
         b ~ Normal(0, 1)
         @plate for i in eachindex(t)
             m = a .* t[i] .+ b .* ws[i]
-            y[i] ~ normal(m, 1.0)
+            y[i] .~ Normal.(m, 1.0)
         end
     end,
 )
