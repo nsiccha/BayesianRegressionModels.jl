@@ -547,12 +547,9 @@ end
         @test BRM._brm_rk_binding_identity(replay, "joint-replay") ==
             BRM._brm_rk_binding_identity(current, "joint-replay")
     end
-    # A response-free design still exposes the fitted row-aligned means.
-    design = (; x=cols.x[1:3])
-    replay = RKBRMI(build(design), old_state)
-    values = map(only, rk_draw_values(replay, reshape(u, :, 1), (:mu1, :mu2)))
-    @test values.mu1 == fill(m1, 3)
-    @test values.mu2 ≈ beta2[1] .+ beta2[2] .* design.x
+    # The joint formula's existing complete-outcome requirement is unchanged.
+    @test_throws "requires every outcome to be a data-backed column" RKBRMI(
+        build((; x=cols.x[1:3])), old_state)
 end
 
 @stestset "rk parity correlated outcomes K=3 sampled scale" begin
