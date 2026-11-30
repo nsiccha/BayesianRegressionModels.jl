@@ -28,7 +28,8 @@ The graph inputs of new designs (prediction scenarios) for the fitted model
 `NamedTuple`, without planning, emitting or lowering the program again: the
 first design of each kind (the same columns, column types, empty columns and
 missing values) is replayed in full, and every later one is checked and bound
-into that replay's lowered program.
+into that replay's lowered program. Calls of one kind keep the first replay's
+input names and order; additional values frozen for caching stay internal.
 
 - `resample_groups=[:g]` (new levels of `g`): the inputs keep the fit's level
   set of `g` (`g_fit_levels`), which sizes `g`'s standardized draws as in the
@@ -123,13 +124,15 @@ _RKDesignChecks() = _RKDesignChecks(Any[], Any[], Pair{Symbol,Symbol}[])
 # take from a later design (`_rk_design_kept_scalars`).
 struct _RKDesignClass
     sources::Vector{Pair{Symbol,Any}}
+    # The first replay's public inputs, before caching adds frozen definitions.
+    inputs::Tuple{Vararg{Symbol}}
     lowering::Any
     checks::_RKDesignChecks
     derived::Vector{Symbol}
     frozen::Any
     scalars::Vector{Pair{Symbol,Any}}
 end
-_RKDesignClass(derived::Vector{Symbol}) = _RKDesignClass(Pair{Symbol,Any}[], nothing,
+_RKDesignClass(derived::Vector{Symbol}, inputs) = _RKDesignClass(Pair{Symbol,Any}[], inputs, nothing,
     _RKDesignChecks(), derived, nothing, Pair{Symbol,Any}[])
 _rk_design_planned(class::_RKDesignClass) = !isempty(class.derived)
 
@@ -179,9 +182,9 @@ Base.@nospecializeinfer _rk_fit_constant_names(@nospecialize(rk::RKBRMI)) = rk.f
     Set{Symbol}(keys(_rk_fitted_state(rk).constants))
 
 Base.@nospecializeinfer function (binder::RKDesignBinder)(@nospecialize(design))
-    plan = _rk_design_plan(binder, design)
+    plan, inputs = _rk_design_binding(binder, design)
     _rk_check_fit_coordinates(binder.levels, plan; prefix="RK design binder")
-    merge(_rk_plan_columns(plan), binder.levels.values)
+    merge(NamedTuple{inputs}(_rk_plan_columns(plan)), binder.levels.values)
 end
 
 # A draw of the fit on a design that resamples groupings. The design's binding
@@ -402,14 +405,20 @@ function _rk_plan_coordinate_names end
 # planned replay's own binding for the first design of a kind and for a kind
 # whose inputs BRM derives in Julia.
 Base.@nospecializeinfer function _rk_design_plan(binder::RKDesignBinder, @nospecialize(design))
+    first(_rk_design_binding(binder, design))
+end
+
+# The internal plan may hold extra frozen definitions; public inputs retain
+# the first replay's schema. Consumers of the plan still use every frozen value.
+Base.@nospecializeinfer function _rk_design_binding(binder::RKDesignBinder, @nospecialize(design))
     key = _rk_design_key(binder, design)
     class = _rk_design_class_of(binder, key)
     class === nothing && return _rk_design_first!(binder, key, design)
-    _rk_design_planned(class) && return rk_bound_plan(_rk_design_replay(binder, design))
+    _rk_design_planned(class) && return _rk_design_replay_binding(binder, design)
     # Loops, not closures over `design`, whose type spells the model's columns.
     for (name, value) in class.scalars
         isequal(_brm_df_column(design, name), value) ||
-            return rk_bound_plan(_rk_design_replay(binder, design))
+            return _rk_design_replay_binding(binder, design)
     end
     for check in class.checks.raw
         check(design)
@@ -427,7 +436,7 @@ Base.@nospecializeinfer function _rk_design_plan(binder::RKDesignBinder, @nospec
         # Successful designs still use only the cached lowering.
         err isa InterruptException && rethrow()
         isempty(class.checks.bound) && rethrow()
-        return rk_bound_plan(_rk_design_replay(binder, design))
+        return _rk_design_replay_binding(binder, design)
     end
     if !isempty(class.checks.bound)
         data = _BRMReplayData(design, _rk_design_check_values(plan, class.checks.columns))
@@ -435,7 +444,12 @@ Base.@nospecializeinfer function _rk_design_plan(binder::RKDesignBinder, @nospec
             check(data)
         end
     end
-    plan
+    plan, class.inputs
+end
+
+Base.@nospecializeinfer function _rk_design_replay_binding(binder::RKDesignBinder, @nospecialize(design))
+    plan = rk_bound_plan(_rk_design_replay(binder, design))
+    plan, keys(_rk_plan_columns(plan))
 end
 
 Base.@nospecializeinfer _rk_design_replay(binder::RKDesignBinder, @nospecialize(design)) =
@@ -474,7 +488,7 @@ Base.@nospecializeinfer function _rk_design_first!(binder::RKDesignBinder, @nosp
     finally
         unlock(binder.lock)
     end
-    plan
+    plan, class.inputs
 end
 
 # The kind `key`'s class, or `nothing` before its first design.
@@ -555,10 +569,11 @@ end
 Base.@nospecializeinfer function _rk_design_class(binder::RKDesignBinder,
         @nospecialize(replay::RKBRMI), @nospecialize(design))
     rk = binder.rk
+    inputs = keys(rk_bound_data(replay))
     # A provider that emits new callables per design binds its own program;
     # a plan whose value checks the binder cannot read replays in full.
-    replay.program === rk.program || return _RKDesignClass([:callables])
-    _rk_design_checked(replay.plan) || return _RKDesignClass([:plan])
+    replay.program === rk.program || return _RKDesignClass([:callables], inputs)
+    _rk_design_checked(replay.plan) || return _RKDesignClass([:plan], inputs)
     columns = _rk_source_data_columns(replay, _rk_retained_program(rk))
     twins = _rk_plan_fit_inputs(replay.plan)
     fitted = binder.fitted
@@ -590,11 +605,11 @@ Base.@nospecializeinfer function _rk_design_class(binder::RKDesignBinder,
             push!(sources, name => _RKDesignInput(column))
     end
     checks = _rk_design_checks(binder, replay.plan, design, derived)
-    isempty(derived) || return _RKDesignClass(sort!(derived))
+    isempty(derived) || return _RKDesignClass(sort!(derived), inputs)
     # What the program fits from the fixed inputs alone is the same for every
     # design: bound frozen, it is computed once, here, not on every binding.
     fixed = Set{Symbol}(name for (name, source) in sources if source isa _RKFixedInput)
-    _RKDesignClass(sources, _rk_design_lowering(replay), checks, Symbol[],
+    _RKDesignClass(sources, inputs, _rk_design_lowering(replay), checks, Symbol[],
         _rk_design_frozen(replay, fixed), _rk_design_kept_scalars(rk, replay, design, columns))
 end
 

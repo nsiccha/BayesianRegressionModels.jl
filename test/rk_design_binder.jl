@@ -155,8 +155,7 @@ masked_periodic(d) = @brm d begin
     mu ~ 1 + hsgp(x; k=2, cov=:periodic, period=4.0, rows=keep)
     y ~ Normal(mu, sigma)
 end
-# Data-only definitions used by validation can be materialized at binding
-# (the HSGP axis) or folded later by preparation (the grouping key).
+# Data-only definitions used by validation are read through the bound program.
 pack_rows(x, key) = hcat(x .+ 0.25, key)
 pack_rows(x::AbstractVector{<:AbstractVector}, key) =
     pack_rows(reduce(vcat, x), reduce(vcat, [fill(k, length(v)) for (k, v) in zip(key, x)]))
@@ -290,6 +289,16 @@ interval(d) = @brm d begin
     mu ~ 1 + hsgp(x; k=5)
     y ~ Normal(mu, sigma)
 end
+binding_smooth(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + hsgp(x; k=4) + (1 | g)
+    y ~ Normal(mu, sigma)
+end
+binding_linear(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + x + (1 | g)
+    y ~ Normal(mu, sigma)
+end
 zscaled(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x)
@@ -374,17 +383,11 @@ end
 # fit's coordinates, while the planned replay is a model of its own rows (snag
 # `rk-replay-with-r-bf059724`). With the new levels' effects given, its value at
 # that draw, carried onto its own coordinates by name, is the binder's.
-# A design's inputs are the planned replay's, beside the fit's level sets and the
-# fitted bases of the model's `hsgp` terms. Such a basis is a tuple, which the
-# planned replay's preparation folds from the fit-role inputs at every binding;
-# the binder holds it from the first design of a kind on and binds it by value.
-# It is the value the planned replay's own program computes.
+# Frozen definitions added for caching are internal to the binder's plan;
+# they do not add public inputs beside the replay's and the fit's level sets.
 function as_planned(binder, inputs, replay)
     planned = merge(rk_bound_data(replay), binder.levels.values)
-    bases = Tuple(name for name in keys(inputs) if !haskey(planned, name) && inputs[name] isa Tuple)
-    isempty(bases) && return same_inputs(inputs, planned)
-    folded = BRM._rk_frozen_values(replay, collect(bases)).values
-    same_inputs(inputs, merge(planned, NamedTuple{bases}(Tuple(folded[name] for name in bases))))
+    same_inputs(inputs, planned)
 end
 function check_binder(rk, designs; resample_groups=(), want, runtime=d -> ())
     binder = rk_design_binder(rk; resample_groups)
@@ -442,9 +445,10 @@ subject_effects(design) = (:b_p_subject => 0.1 .* reshape(
                 @test_throws message binder(invalid)
             end
         else
-            # This definition is absent from bound columns: validation must
-            # still read it through the program without changing the inputs.
-            @test !haskey(binder(base), :key)
+            # Validation must preserve the replay's inputs whether RKPPL
+            # materializes the derived grouping key or folds it at preparation.
+            @test as_planned(binder, binder(base),
+                reprocess(rk, base; resample_groups=[:group]))
             for invalid in (merge(base, (; x=base.x[1:2])),
                     merge(base, (; raw_rank=base.raw_rank[1:2])))
                 message = try
@@ -555,6 +559,53 @@ end
         want=(:conc,), bound=binder.fitted)
     value = Base.invokelatest(once, point(rk), last.(effects)..., values(rest)...)
     @test (value isa Tuple ? only(value) : value) == graph_value(rk, inputs, :conc, effects...)
+end
+
+@stestset "cached binding preserves inputs for a reader prepared once" begin
+    train = (; x=collect(range(-1.0, 1.0; length=12)),
+        g=repeat([1, 2, 3]; inner=4), y=sin.(1:12))
+    for build in (BM.binding_smooth, BM.binding_linear)
+        fit = RKBRMI(build(train))
+        state = brm_fitted_state(fit)
+        for resample in (false, true), data_free in (false, true)
+            groups = resample ? (:g,) : ()
+            design(n) = (; x=collect(range(-0.7; step=0.3, length=n)),
+                g=resample ? collect(11:10+n) : mod1.(1:n, 3))
+            first_design = design(2)
+            rk = data_free ? RKBRMI(build(first_design), state; resample_groups=groups) : fit
+            binder = rk_design_binder(rk; resample_groups=groups)
+            first_inputs = binder(first_design)
+            names = keys(first_inputs)
+            rest_names = Tuple(n for n in names if !haskey(binder.fitted, n))
+            effects = resample ? (:b_g,) : ()
+            once = ReactiveKernels.prepare(rk.model.spec;
+                have=(:unconstrained, effects..., rest_names..., keys(binder.fitted)...),
+                want=(:mu,), bound=binder.fitted)
+            if build === BM.binding_smooth
+                @test haskey(first_inputs, :hsgp_x_basis) == data_free
+                @test haskey(binder.fitted, :hsgp_x_basis) == data_free
+                # The cached basis stays available internally on both paths.
+                basis = BRM._rk_design_plan(binder, first_design).frozen.values.hsgp_x_basis
+                @test BRM._rk_design_plan(binder, design(4)).frozen.values.hsgp_x_basis === basis
+            end
+            # Repeat, change rows and levels above/below the fit's three, then
+            # return to the first design, all through one prepared reader.
+            for d in (first_design, design(4), design(1), first_design)
+                inputs = binder(d)
+                replay = reprocess(rk, d; resample_groups=groups)
+                @test keys(inputs) == names
+                @test as_planned(binder, inputs, replay)
+                rest = NamedTuple{rest_names}(inputs)
+                runtime = resample ? (:b_g => reshape(0.1 .* collect(1:length(d.g)), :, 1),) : ()
+                actual = Base.invokelatest(once, point(fit), last.(runtime)..., values(rest)...)
+                actual = actual isa Tuple ? only(actual) : actual
+                expected = graph_value(rk, rk_bound_data(replay), :mu, runtime...;
+                    u=own_point(fit, replay))
+                @test actual ≈ expected atol=1e-12
+            end
+            @test length(binder.classes) == 1
+        end
+    end
 end
 
 @stestset "a later design emits no program" begin

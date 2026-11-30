@@ -750,11 +750,12 @@ function _rk_bound_columns(columns)
     NamedTuple{names}(Tuple(columns[name] for name in names))
 end
 
-# A design binder's lowering for one kind of design: a replay's, which every
-# later design of that kind binds into (lowering reads only the data's names,
-# numbers and arrays per index, rkppl-use §1).
+# Rebind the first replay's complete plan: beside its lowering, it carries
+# response cell ranks supplied by BRM. Rebuilding a bare lowering drops those
+# declarations and changes omitted gathered responses into scalar placeholders.
+# RKPPL's bind_data replaces the columns while retaining that binding metadata.
 Base.@nospecializeinfer BRM._rk_design_lowering(@nospecialize(replay::BRM.RKBRMI)) =
-    first(_rk_lower_program(_rk_program(replay), replay.plan; frozen=_rk_frozen(replay)))
+    BRM.rk_bound_plan(replay)
 # The definitions a kind of design binds frozen: those binding evaluates from
 # the `fixed` inputs (and values already frozen) alone, as the replay `replay`
 # bound them, beside the replay's own frozen values; `nothing` when there are
@@ -766,8 +767,8 @@ Base.@nospecializeinfer BRM._rk_design_lowering(@nospecialize(replay::BRM.RKBRMI
 # (src/rk_smooth_program.jl). A tuple is no bound column, so preparation folds
 # it from the term's fit-role inputs at every binding, which for a term with a
 # projection is a pass over the training rows. It is frozen like a fitted
-# column, and a design's binding lists it among its inputs beside what
-# `reprocess` binds.
+# column in the internal plan. The binder's public inputs keep the first
+# replay's names, so caching this tuple does not add an argument for callers.
 Base.@nospecializeinfer function BRM._rk_design_frozen(@nospecialize(replay::BRM.RKBRMI), fixed)
     bound = BRM.rk_bound_plan(replay)
     held = hasproperty(bound, :frozen) ? keys(bound.frozen.values) : ()

@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.455
+
+- `rk_design_binder` keeps the first replay's input names and order on later
+  designs of the same kind. Caching an HSGP's fitted basis no longer adds an
+  input on the second call, so a reader prepared once accepts every design.
+  Fitted bases remain cached internally; data-free fitted-state bindings
+  retain their existing frozen inputs, and resampled groups retain the fit's
+  coordinates.
+- Cached designs also retain the replay's response cell ranks: an omitted
+  gathered response stays an array-of-cells placeholder on later designs.
+
 ## 0.2.454
 
 - **Breaking:** Separate plain random-effect terms on the same predictor and
