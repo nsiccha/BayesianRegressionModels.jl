@@ -142,9 +142,18 @@ const count_readings = (
         log(mu) ~ 0 + offset(level)
         count ~ NegativeBinomial2(mu, 3.)
     end),
+    # The shape grows with the effort, through a fitted parameter.
+    nb2_effort = @brm(begin
+        level ~ 0 + factor(kind) + (1 | site)
+        log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
+        phi ~ Exponential(1.)
+        prev_total ~ NegativeBinomial2(m_prev, n_prev .* phi)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end),
 )
-const count_train = (; kind=["a","b","a","b"], site=1:4, log_n_prev=log.([3.,4.,5.,6.]),
-                     prev_total=[3,0,7,2], count=[3,2,4,1])
+const count_train = (; kind=["a","b","a","b"], site=1:4, n_prev=[3.,4.,5.,6.],
+                     log_n_prev=log.([3.,4.,5.,6.]), prev_total=[3,0,7,2], count=[3,2,4,1])
 
 # The standardized intercept's exact posterior by quadrature: prior N(0, 1),
 # each reading `y` at log mean `a + x` (Poisson, or NB2 with shape `phi`).
@@ -168,16 +177,24 @@ end
 
 @testset "a count reading conditions each replayed intercept exactly" begin
     mktempdir() do dir
-        for (family, phi) in ((:poisson, Inf), (:nb2, 2.))
+        for family in keys(count_readings)
             sb = SBBRMI(count_readings[family](count_train); mod=@__MODULE__, total_groups=())
             for y in (0, 3, 40)
-                rows = (; kind=["a"], site=[42], log_n_prev=[log(10.)], prev_total=[y])
+                rows = (; kind=["a"], site=[42], n_prev=[10.], log_n_prev=[log(10.)], prev_total=[y])
                 replay = reprocess(sb, rows; condition_groups=(site=:prev_total,))
                 @test occursin("brm_count_conditional_rng", StanBlocks.stan_code(replay))
                 @test only(filter(b -> b.group === :site, ranef_blocks(replay))).generated
                 @test isempty(brm_outputs(brm_descriptor(replay); component=:conditional_moments))
                 # At the zero point every fitted coordinate is 0: profile 0, site SD 1.
-                x = vec(replay_draws(replay, dir, "$(family)_$y.stan", ["level.1"]; seed=100y))
+                if family === :nb2_effort
+                    draws = replay_draws(replay, dir, "$(family)_$y.stan", ["level.1", "phi"]; seed=100y)
+                    x = draws[1, :]
+                    # The shape is evaluated at the transported draw: 10 phi.
+                    phi = 10 * only(unique(draws[2, :]))
+                else
+                    x = vec(replay_draws(replay, dir, "$(family)_$y.stan", ["level.1"]; seed=100y))
+                    phi = family === :nb2 ? 2. : Inf
+                end
                 exact = count_posterior([y], [log(10.)]; phi)
                 @test mean(x) ≈ exact.mean atol=5exact.sd/sqrt(length(x))
                 @test std(x) ≈ exact.sd rtol=.06
