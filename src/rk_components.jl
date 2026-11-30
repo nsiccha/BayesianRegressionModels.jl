@@ -785,13 +785,20 @@ end
 # SBBRMI's `real<lower=floor>` declaration (brm-use hsgp-priors.md). An
 # explicit prior naming `length_scale_floor` arrives with the floor inside its
 # own law and `truncated=false`, so a `truncated(...)` there keeps its normalizer.
+#
+# With a law registry (`laws`, law era 3) the effect states its weights as their
+# law, `beta[extent] .~ Normal.(0, spectral_scale)`, and `value` is the
+# pre-scaled value graph reading `beta` (`_rk_ast_hsgp_spectral!`). Its overlay
+# is the non-centred body's draw: `beta_raw[extent] .~ Normal.(0, 1)` and
+# `beta = beta_raw .* spectral_scale`.
 function _rk_ast_hsgp_component!(definitions, statements, taken, name, inputs,
         floors, rho_priors, sigma_prior, value, extent; scales, truncated=true,
-        base="brm_hsgp_effect")
+        base="brm_hsgp_effect", laws=nothing)
     formals = first.(inputs)
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(
         [rho_priors; sigma_prior],
         (formals..., :rho_floor, :rho_iso, :rho, :sigma, :beta_raw, :spectral_scale,
+            (laws === nothing ? () : (:beta,))...,
             (Symbol(:rho_, j) for j in eachindex(rho_priors))...))
     rho_priors, sigma_prior = priors[1:end-1], last(priors)
     body = Expr(:block)
@@ -812,11 +819,15 @@ function _rk_ast_hsgp_component!(definitions, statements, taken, name, inputs,
         push!(body.args, Expr(:(=), :rho, Expr(:vect, rhos...)))
     end
     push!(body.args, _rk_ast_hyper_statement(:sigma, sigma_prior))
-    push!(body.args, Expr(:call, :.~, Expr(:ref, :beta_raw, extent),
-        _rk_ast_dotted(:Normal, 0, 1)))
+    standardized = Expr(:call, :.~, Expr(:ref, :beta_raw, extent), _rk_ast_dotted(:Normal, 0, 1))
     # The weights' spectral scales, a value of the component that learned SVI
     # centering reads (src/nlme_svi_centering.jl).
-    push!(body.args, Expr(:(=), :spectral_scale, scales))
+    if laws === nothing
+        push!(body.args, standardized, Expr(:(=), :spectral_scale, scales))
+    else
+        push!(body.args, Expr(:(=), :spectral_scale, scales), Expr(:call, :.~,
+            Expr(:ref, :beta, extent), _rk_ast_dotted(:Normal, 0, :spectral_scale)))
+    end
     push!(body.args, Expr(:return, value))
     periodic = occursin("periodic", base)
     lengths = length(rho_priors) == 1 ? "the length scale `rho_iso`" :
@@ -824,7 +835,16 @@ function _rk_ast_hsgp_component!(definitions, statements, taken, name, inputs,
     floor = !truncated ? "" : length(rho_priors) == 1 ?
         ", bounded below by the floor `rho_floor` the basis resolves (its prior's density on that support, not renormalized)" :
         ", each bounded below by its axis's floor in `rho_floor` the basis resolves (each prior's density on that support, not renormalized)"
-    doc = @_rk_definition_doc """
+    doc = laws !== nothing ? @_rk_definition_doc("""
+        A $(periodic ? "periodic " : "")Hilbert-space Gaussian-process (HSGP) effect.
+
+        Draws $lengths$floor, the marginal scale `sigma` and the basis coefficients
+        `beta ~ Normal(0, spectral_scale)`: each basis function's coefficient has the square
+        root of the covariance's spectral density at its frequency as its scale. The effect
+        at the rows is the basis times the coefficients. RKBRMI samples the coefficients
+        non-centred, `beta = beta_raw .* spectral_scale` from `beta_raw ~ Normal(0, 1)`, a
+        reparametrization it merges in after the model is written.$(_rk_prior_inputs_doc(prior_inputs))""") :
+        @_rk_definition_doc """
         A $(periodic ? "periodic " : "")Hilbert-space Gaussian-process (HSGP) effect.
 
         Draws $lengths$floor, the marginal scale `sigma` and standardized basis
@@ -833,6 +853,8 @@ function _rk_ast_hsgp_component!(definitions, statements, taken, name, inputs,
         effect at the rows is the basis times the weighted coefficients.$(_rk_prior_inputs_doc(prior_inputs))"""
     callee = _rk_ast_shared_definition!(definitions, taken, base,
         (formals..., floor_argument..., prior_inputs...), body; doc)
+    laws === nothing || _rk_record_law!(laws, callee, Any[standardized,
+        Expr(:(=), :beta, Expr(:call, :.*, :beta_raw, :spectral_scale))])
     push!(statements, _rk_ast_component_call(name, callee, last.(inputs)...,
         (truncated ? (floors,) : ())..., prior_values...))
     name
