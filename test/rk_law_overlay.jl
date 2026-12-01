@@ -73,12 +73,6 @@ const MODELS = [
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
     end),
-    "(1 + x | p | g) Student-t, not converted" => () -> @brm(DATA, begin
-        mu ~ 1 + x + (1 + x | p | g)
-        ranef(:, p) ~ TDist(4)
-        sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
-    end),
     "(1 + x | p | g) known correlation" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 + x | p | g)
         cor(:, p) = [1 0.3; 0.3 1]
@@ -136,6 +130,34 @@ const MODELS = [
     "hsgp(x; by=g, cor=Omega), not converted" => () -> @brm(DATA, begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + hsgp(x; k=3, by=g, cor=Omega)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    # Law era 4: correlated Student-t blocks.
+    "(1 + x | p | g) Student-t" => () -> @brm(DATA, begin
+        mu ~ 1 + x + (1 + x | p | g)
+        ranef(:, p) ~ TDist(4)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | p | g) Student-t, sampled nu, beside (1 | h)" => () -> @brm(DATA, begin
+        nu ~ Gamma(2, 10; lower=1.0)
+        mu ~ 1 + x + (1 + x | p | g) + (1 | h)
+        ranef(:, p) ~ TDist(nu)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | p | g) Student-t, known correlation" => () -> @brm(DATA, begin
+        mu ~ 1 + x + (1 + x | p | g)
+        cor(:, p) = [1 0.3; 0.3 1]
+        ranef(:, p) ~ TDist(4)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | p | g) Student-t, one known scale" => () -> @brm(DATA, begin
+        mu ~ 1 + x + (1 + x | p | g)
+        sd(mu, p, Intercept) = 0.3
+        ranef(:, p) ~ TDist(4)
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
     end),
@@ -263,12 +285,6 @@ end
     @test BRM._rk_program_law_eras(EXT._rk_program(sampled).emitted.laws) == Set([1, 2])
     @test !isempty(written_coordinates(sampled))
 
-    # A correlated Student-t block keeps its body until BRM tests against
-    # ReactiveKernelsPPL 0.1.290 (`MvTDistCholesky`).
-    correlated = RKBRMI(model_named("(1 + x | p | g) Student-t, not converted"))
-    @test isempty(law_names(correlated))
-    @test rkppl_overlay(correlated) === nothing
-
     # A known correlation factor and a known scale are inputs of the same law.
     known = RKBRMI(model_named("(1 + x | p | g) known correlation"))
     @test collect(law_names(known)) == [:brm_known_cor_correlated_group_effects]
@@ -323,6 +339,59 @@ end
     @test BRM._rk_older_spellings(plain) == [BRM._rk_with_noncentred_bodies, BRM._rk_with_legacy_smooth]
     @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(plain))) == 3
     @test isempty(law_names(BRM._RKLawEra(2)(() -> RKBRMI(model_named("hsgp(x)")))))
+end
+
+@stestset "law era 4: correlated Student-t blocks" begin
+    # A correlated Student-t block states its multivariate Student-t law; its
+    # overlay is the scale mixture the non-centred body samples.
+    backend = RKBRMI(model_named("(1 + x | p | g) Student-t"))
+    emitted = EXT._rk_program(backend).emitted
+    @test collect(law_names(backend)) == [:brm_student_t_correlated_group_effects]
+    @test BRM._rk_law_era(:brm_student_t_correlated_group_effects) == 4
+    # Compared as printed text: the emitted bound is the number `Inf`.
+    @test printed(definitions(emitted)[:brm_student_t_correlated_group_effects]) == printed(:(
+        brm_student_t_correlated_group_effects(g, K, eta, nu) = begin
+            tau[1:K] .~ restricted.(Normal(0, 1), 0.0, Inf)
+            L ~ LKJCholesky(K, eta)
+            eachrow(b[1:length(levels(g)), 1:K]) .~ MvTDistCholesky(nu, zeros(K), tau .* L)
+            return b
+        end))
+    @test printed(BRM._rk_law_overlay(emitted)) == printed(quote
+        b_p_g.z[1:length(levels(g_fit_levels)), 1:2] .~ Normal.(0, 1)
+        b_p_g.w[1:length(levels(g_fit_levels))] .~ InverseGamma.(4.0 / 2, 4.0 / 2)
+        b_p_g.b = sqrt.(b_p_g.w) .* (b_p_g.z * transpose(b_p_g.tau .* b_p_g.L))
+    end)
+    written = written_coordinates(backend)
+    @test any(n -> startswith(string(n), "b_p_g.b."), written)
+    @test !any(n -> startswith(string(n), "b_p_g.w."), written)
+    @test any(n -> startswith(string(n), "b_p_g.w."), coordinate_names(backend.model.layout))
+
+    # A known correlation factor is an input of the same law; its name holds
+    # era 2's `_known_cor_` as well, and the newest era wins.
+    known = RKBRMI(model_named("(1 + x | p | g) Student-t, known correlation"))
+    @test collect(law_names(known)) == [:brm_student_t_known_cor_correlated_group_effects]
+    @test BRM._rk_law_era(:brm_student_t_known_cor_correlated_group_effects) == 4
+    @test !isempty(written_coordinates(known))
+    # Supplied scales take `brm_scaled_`; a one-margin Student-t block stays era 2's.
+    @test BRM._rk_law_era(:brm_scaled_student_t_correlated_group_effects) == 4
+    @test BRM._rk_law_era(:brm_student_t_group_effects) == 2
+
+    # Eras 2 and 3 wrote the block non-centred: their spelling states no law
+    # for it, so a stored program of theirs is the non-centred one.
+    model = model_named("(1 + x | p | g) Student-t")
+    @test isempty(law_names(BRM._RKLawEra(3)(() -> RKBRMI(model))))
+    @test BRM._rk_older_spellings(backend) == [BRM._rk_with_noncentred_bodies]
+    # Beside an era-1 block, the older spelling is era 1's: the Gaussian block
+    # stated as its law, the Student-t block non-centred.
+    sampled = RKBRMI(model_named("(1 + x | p | g) Student-t, sampled nu, beside (1 | h)"))
+    @test law_names(sampled) == Set([:brm_student_t_correlated_group_effects, :brm_group_effects])
+    @test BRM._rk_program_law_eras(EXT._rk_program(sampled).emitted.laws) == Set([1, 4])
+    @test BRM._rk_older_spellings(sampled) == [BRM._RKLawEra(1), BRM._rk_with_noncentred_bodies]
+    era3 = BRM._RKLawEra(3)(() -> RKBRMI(model_named("(1 + x | p | g) Student-t, sampled nu, beside (1 | h)")))
+    @test law_names(era3) == Set([:brm_group_effects])
+    @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(era3))) == 1
+    @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(sampled))) == 4
+    @test !isempty(written_coordinates(sampled))
 end
 
 @stestset "law eras: an earlier era keeps a later era's blocks non-centred" begin
