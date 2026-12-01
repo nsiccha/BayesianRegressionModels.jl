@@ -271,3 +271,31 @@ end
     @test replay.fitted.state.program == own.program
     @test brm_fitted_state(replay).program == own.program
 end
+
+# Law era 4 states a correlated Student-t block as its law; eras 2 and 3 kept
+# its non-centred body. The Gaussian block beside it is era 1's, so the program
+# eras 1-3 stored differs from both this BRM's and the non-centred one.
+correlated_student_t_model(data) = @brm data begin
+    sigma ~ Exponential(1)
+    a ~ 1 + (1 | t | subject)
+    b ~ 1 + (1 | t | subject)
+    ranef(:, t) ~ TDist(4)
+    c ~ 1 + (1 | subject)
+    @plate for i in eachindex(a)
+        y[i] ~ Normal(a[i] .+ b[i] .* x[i] .+ c[i], sigma)
+    end
+end
+
+@stestset "a fitted state of law era 3 replays as this BRM's" begin
+    data = svi_gauss_data(Xoshiro(1), 8)
+    state = BRM._RKLawEra(3)(() -> brm_fitted_state(RKBRMI(correlated_student_t_model(data))))
+    own = brm_fitted_state(RKBRMI(correlated_student_t_model(data)))
+    # Positive control: era 3 stored another program, which stated only the
+    # Gaussian block as its law.
+    @test BRM._rk_program_law_era(state.program) == 1
+    @test BRM._rk_program_law_era(own.program) == 4
+    @test state.program != own.program
+    replay = RKBRMI(correlated_student_t_model(data), state)
+    @test replay.fitted.state.program == own.program
+    @test brm_fitted_state(replay).program == own.program
+end

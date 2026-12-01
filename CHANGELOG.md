@@ -12,6 +12,26 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.463
+
+- **Correlated Student-t group-level blocks are stated as their law**
+  (decision `16n6qjf`, law era 4). In the RKPPL program RKBRMI emits, a block
+  `(1 + x | p | g)` with `ranef(:, p) ~ TDist(nu)` states its level rows as
+  `eachrow(b[1:length(levels(g)), 1:K]) .~ MvTDistCholesky(nu, zeros(K), tau .* L)`:
+  each row is multivariate Student-t with `nu` degrees of freedom and scale
+  `Diagonal(tau) * L * L' * Diagonal(tau)`, with a sampled or known
+  correlation and sampled or known scales. The backend samples the block as
+  before, through BRM's standard overlay: the standardized `z`, one mixing
+  weight per level `w ~ InverseGamma(nu / 2, nu / 2)`, and
+  `b = sqrt.(w) .* (z * transpose(tau .* L))`. Coordinates, log density and
+  gradient are exactly those of the release before (`test/rk_law_overlay.jl`).
+  A collection cell's block keeps the non-centred body. Requires
+  ReactiveKernelsPPL 0.1.290 for `MvTDistCholesky`; BRM's floor is already
+  above it.
+- A fitted state an earlier BRM wrote for a model with such a block replays
+  as this BRM's (`test/rk_law_checkpoints.jl`): BRM emits the program again in
+  the spelling that wrote it, where the block is non-centred.
+
 ## 0.2.462
 
 - A `reprocess` design, or a data-free replay of a fitted state, that omits a

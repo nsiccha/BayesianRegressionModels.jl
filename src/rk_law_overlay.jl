@@ -33,20 +33,23 @@ end
 # 0.2.451 emitted, era 1 (0.2.451) states Gaussian group-level blocks with
 # sampled scales and plain location-scale completions as their law, and era 2
 # adds supplied-scale, known-correlation and one-margin Student-t group-level
-# blocks, and era 3 the basis weights of HSGP terms whose weights are independent
-# (the term's submodel, `src/rk_smooth_program.jl`). A fitted state, checkpoint
+# blocks, era 3 the basis weights of HSGP terms whose weights are independent
+# (the term's submodel, `src/rk_smooth_program.jl`), and era 4 correlated
+# Student-t group-level blocks. A fitted state, checkpoint
 # or artifact stored in an earlier era is recognised by emitting it again in
 # that era (`_rk_with_law_era`), as `_rk_with_legacy_smooth` does for older
 # smooth terms.
-const _RK_LAW_ERA = 3
+const _RK_LAW_ERA = 4
 
 # The era that first stated a law definition's block as its law, read off the
 # base name its emitter gives the definition (`_rk_ast_group_component!`, an
 # HSGP term's submodel `brm_…hsgp…`); a minted name keeps its base as a prefix.
+# A correlated Student-t block's name also holds era 2's `brm_student_t_` (or
+# `brm_scaled_`, `_known_cor_`): the newest era whose part it holds wins.
 # One table serves both the emission and a stored program's text
 # (`_rk_program_law_era`).
 const _RK_LAW_ERA_NAMES = (2 => ("brm_scaled_", "brm_student_t_", "_known_cor_"),
-    3 => ("hsgp",))
+    3 => ("hsgp",), 4 => ("student_t_correlated_", "student_t_known_cor_correlated_"))
 function _rk_law_era(callee)
     name = string(callee)
     maximum((era for (era, parts) in _RK_LAW_ERA_NAMES if any(part -> occursin(part, name), parts));
@@ -230,8 +233,8 @@ non-centred completion (`completions = :noncentered`) gets `x.z_mis`, its
 location and scale, and `x.y_mis = …`. An HSGP term's submodel `hsgp_x` gets
 `hsgp_x.beta_raw` (or `hsgp_x.z` when grouped) and `hsgp_x.beta`. Converted
 blocks: Gaussian group-level blocks (with sampled, supplied or known scales and
-correlation), one-margin Student-t blocks, plain location-scale completions and
-HSGP basis weights that are independent. Others keep their non-centred bodies
+correlation), Student-t group-level blocks, one-margin or correlated, plain
+location-scale completions and HSGP basis weights that are independent. Others keep their non-centred bodies
 in the model itself. Load ReactiveKernels and
 ReactiveKernelsPPL first; treat the block as read-only.
 """

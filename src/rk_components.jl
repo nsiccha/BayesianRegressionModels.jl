@@ -614,10 +614,11 @@ end
 # one-margin Student-t block's law is `b[rows, 1:1] .~ StudentT.(nu, 0, tau[1])`,
 # and its overlay is the scale mixture of the non-centred body: `z`, then
 # `w[rows] .~ InverseGamma.(nu / 2, nu / 2)` and `b = sqrt.(w) .* (z .* tau[1])`.
-# A law era before a block kind's (`_rk_states_law`), a correlated Student-t
-# block (its law `MvTDistCholesky` needs ReactiveKernelsPPL 0.1.290, newer than
-# BRM's tested ReactiveKernels) and a collection cell's block keep the
-# non-centred body.
+# A correlated Student-t block's law (law era 4) is
+# `eachrow(b[rows, 1:K]) .~ MvTDistCholesky(nu, zeros(K), tau .* L)`, and its
+# overlay is the same scale mixture with the correlated product:
+# `b = sqrt.(w) .* (z * transpose(tau .* L))`. A law era before a block kind's
+# (`_rk_states_law`) and a collection cell's block keep the non-centred body.
 function _rk_ast_group_component!(definitions, statements, taken, name, group, K, eta,
         priors; scale_value=nothing, nu=nothing, L_value=nothing, dimension=K,
         fitted_levels=false, per_margin=false, laws=nothing)
@@ -625,7 +626,7 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
         nu === nothing ? "" : "student_t_",
         L_value === nothing ? "" : "known_cor_",
         K > 1 ? "correlated_group_effects" : "group_effects")
-    law = _rk_states_law(laws, base) && !fitted_levels && (nu === nothing || K == 1)
+    law = _rk_states_law(laws, base) && !fitted_levels
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
         (:g, :K, :eta, :tau, :L, :z, :w, :nu, (law ? (:b,) : ())...,
             (Symbol(:tau_, j) for j in 1:K)...))
@@ -650,8 +651,10 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     end
     if law
         push!(body.args, K > 1 ?
-            Expr(:call, :.~, Expr(:call, :eachrow, Expr(:ref, :b, rows, index)),
+            Expr(:call, :.~, Expr(:call, :eachrow, Expr(:ref, :b, rows, index)), nu === nothing ?
                 Expr(:call, :MvNormalCholesky, Expr(:call, :zeros, :K),
+                    Expr(:call, :.*, :tau, :L)) :
+                Expr(:call, :MvTDistCholesky, :nu, Expr(:call, :zeros, :K),
                     Expr(:call, :.*, :tau, :L))) :
             Expr(:call, :.~, Expr(:ref, :b, rows, index), nu === nothing ?
                 _rk_ast_dotted(:Normal, 0, Expr(:ref, :tau, 1)) :
@@ -678,7 +681,10 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     levels = K > 1 ? "`z * transpose(tau .* L)`" : "`z .* tau[1]`"
     mixing = nu === nothing ? "" : string(" Each level also draws a Student-t mixing ",
         "weight `w ~ InverseGamma(nu / 2, nu / 2)` and its row is scaled by `sqrt(w)`.")
-    entries = K > 1 ? "each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`" :
+    entries = K > 1 ? (nu === nothing ?
+            "each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L' * Diagonal(tau))`" :
+            string("each row `b[j, :] ~ MvTDist(nu, 0, Diagonal(tau) * L * L' * Diagonal(tau))`, ",
+                "multivariate Student-t with `nu` degrees of freedom")) :
         nu === nothing ? "each entry `b[j, 1] ~ Normal(0, tau[1])`" :
         "each entry `b[j, 1] ~ StudentT(nu, 0, tau[1])`, Student-t with `nu` degrees of freedom"
     # The Gaussian blocks' text is the one BRM 0.2.451 printed.
@@ -686,8 +692,10 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
         string("non-centred,\n`b = ", K > 1 ? "z * transpose(tau .* L)" : "z .* tau[1]",
             "` from standardized effects\n`z[1:length(levels(g)), 1:", K > 1 ? "K" : "1",
             "] ~ Normal(0, 1)`") :
-        string("as a scale mixture,\n`b = sqrt.(w) .* (z .* tau[1])` from standardized effects\n",
-            "`z[1:length(levels(g)), 1:1] ~ Normal(0, 1)` and one mixing weight per level,\n",
+        string("as a scale mixture,\n`b = sqrt.(w) .* (",
+            K > 1 ? "z * transpose(tau .* L)" : "z .* tau[1]",
+            ")` from standardized effects\n`z[1:length(levels(g)), 1:", K > 1 ? "K" : "1",
+            "] ~ Normal(0, 1)` and one mixing weight per level,\n",
             "`w[1:length(levels(g))] ~ InverseGamma(nu / 2, nu / 2)`")
     doc = law ? @_rk_definition_doc("""
         Group-level (varying) effects of grouping `g`$(K > 1 ? ", `K` correlated margins per level" : "").
