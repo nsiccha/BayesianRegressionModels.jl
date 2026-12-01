@@ -430,9 +430,15 @@ end
 # A program stating blocks as their law lowers its target, the model with
 # BRM's standard overlay merged in (`_rk_target_model`); RKPPL keeps the
 # overlay's scoped edits only when it lowers the merged model itself.
-function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing)
+function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing,
+        extra=nothing)
     columns = BRM._rk_source_data_columns(plan, program.inputs; frozen)
     conditioned = BRM._rk_observed_names(plan)
+    # `extra`: definitions appended to the target by RKPPL `merge`
+    # (`rk_centering_cells`), lowered as a model of their own, without the
+    # program's lowering cache.
+    extra === nothing || return lower_rkppl(Base.merge(_rk_target_model(program), extra),
+        columns; conditioned, frozen), columns
     # A merged model takes `frozen` and `cache` from RKPPL 0.1.280.
     lower() = isempty(program.emitted.laws) ?
         lower_rkppl(program.emitted.main, columns; mod=program.mod, conditioned,
@@ -450,8 +456,8 @@ end
 # `graph_plan` is the plan whose binding built the graph this binding is
 # prepared on (`RKBRMI`'s `model_plan`): a `reprocess` replay shares its fit's.
 function _rk_bind_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing,
-        response_cell_ranks=(;), graph_plan=plan)
-    unbound, columns = _rk_lower_program(program, plan; frozen)
+        response_cell_ranks=(;), graph_plan=plan, extra=nothing)
+    unbound, columns = _rk_lower_program(program, plan; frozen, extra)
     # An omitted response that holds one array per index needs its cell rank.
     # RKPPL gets each cell's size from the law at the current draw.
     # - A gathered response indexes the original rows even when no values were
@@ -748,15 +754,33 @@ Base.@nospecializeinfer BRM.rk_bound_data(@nospecialize(backend::BRM.RKBRMI),
 
 function BRM._rk_jax_bound_data(plan, source::ReactiveKernels.JAXSource)
     prepare = only(f for f in source.functions if f.name == "prepare_data")
-    names = Tuple(Symbol(first(input)) for input in prepare.inputs)
+    _rk_named_bound_values(plan, Tuple(Symbol(first(input)) for input in prepare.inputs))
+end
+
+# The values of `names` in a binding, data or data-only definitions. JAX names
+# scalar data by their authored names; the native binding can hold only their
+# internal ports. Request exactly the missing names through RKPPL, which also
+# reuses folded data-only definitions.
+function _rk_named_bound_values(plan, names::Tuple)
     bound = _rk_bound_inputs(plan)
-    # JAX names scalar data by their authored names; the native binding can
-    # hold only their internal ports. Request exactly the missing module
-    # inputs through RKPPL, which also reuses folded data-only definitions.
     missing = Tuple(name for name in names if !haskey(bound, name))
     values = isempty(missing) ? bound : merge(bound, frozen_values(plan, missing).values)
     NamedTuple{names}(Tuple(values[name] for name in names))
 end
+
+# rk_centering_cells (src/rk_centering_cells.jl): the backend's program with
+# `definitions` appended, bound and built as `rk_bound_plan(rk)` and `rk.model`
+# are; the values it checks the location weights on; layout entries and names.
+function BRM._rk_centering_build(rk::BRM.RKBRMI, definitions::Expr)
+    bound = _rk_bind_program(_rk_program(rk), rk.plan; frozen=_rk_frozen(rk),
+        graph_plan=rk.model_plan, extra=definitions)
+    (; model=build_kernel(bound), plan=bound)
+end
+BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple) =
+    _rk_named_bound_values(BRM.rk_bound_plan(rk), names)
+BRM._rk_centering_entries(built) = Dict{Symbol,NamedTuple}(entry.name =>
+    (; entry.transform, entry.offset, entry.size) for entry in built.layout.entries)
+BRM._rk_centering_coordinate_names(built) = coordinate_names(built.layout)
 
 # A binding's inputs: its columns, and the frozen values RK preparation takes as
 # HAVE values in place of the definitions it folds (not in `columns`).

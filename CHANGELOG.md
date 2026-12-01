@@ -12,6 +12,34 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.466
+
+- **`rk_centering_cells(rk)`: an RKBRMI's adaptive-centring cells as the
+  `cells` of ReactiveKernelsPPL's `jax_source`** (decision `14cvta4`).
+  `c = rk_centering_cells(rk)` returns `(; model, plan, cells, design,
+  skipped)`, and `jax_source(c.model, c.plan; cells = c.cells)` emits the
+  program with those cells as a runtime chart: the module's `endpoints`
+  realize the map `adaptive_centering_cells` states for the covered rows, and
+  `rk_bound_data(rk, src)` gives its inputs as before. `model` and `plan` are
+  `rk`'s program with each cell's location and log scale appended as
+  definitions that read the program's own values: a random-effect cell's
+  location projects the predictor's population coefficients (the matched
+  coefficient, numeric columns and factor levels) on its level's design
+  with least-squares weights that data-only definitions compute from the
+  program's level index, design column and population design; its log scale
+  is the log of the block's scale; an HSGP cell's log scale is the log of the
+  program's spectral scales with the map's smooth floor. `design` names the
+  program values holding each latent's level index and levels, or its axes,
+  fitted basis and spectral scales; `skipped` lists every row not covered,
+  with its reason. Covered: one-term random-effect blocks with an ordinary
+  scale (centred on 0 or on their predictor's population coefficients,
+  through a grouping with one random-effect column on that predictor) and the
+  basis weights of ungrouped HSGP terms. Nothing changes without the call:
+  `rk` is not modified and `jax_source(rk.model, rk_bound_plan(rk))` emits the
+  same text. Adds the program helpers `brm_level_projection`,
+  `brm_level_share_index`, `brm_level_share_weights` and
+  `brm_centering_log_scale` (`test/rk_centering_cells.jl`).
+
 ## 0.2.465
 
 - BRM requires ReactiveKernelsPPL 0.1.297 (was 0.1.291), the release its
