@@ -435,23 +435,18 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     call_args = [formal in cell_inputs && arg isa Symbol ? Expr(:brm_component_cells, arg) : arg
         for (formal, arg) in zip(params, args)]
     push!(statements, Expr(:call, :~, target, Expr(:call, entry, call_args...)))
+    # Each fit-role input under the caller's name, by the caller's column it
+    # twins. Some fitted inputs, such as HSGP mode counts and boundaries, are
+    # model settings without a raw data column in the enclosing program: they
+    # twin themselves.
+    outer_fits = Dict{Symbol,Symbol}(column_names[input] =>
+        get(column_names, source, column_names[input]) for (input, source) in fit_inputs)
+    observed = Tuple(column_names[name] for name in _rk_observed_names(plan))
     # A plate invocation keeps its fit computations inside the indexed
     # submodel. Its caller supplies their per-member inputs. The member's own
     # coordinate records travel with it, so the coordinate transport can pair
     # what the member declares (its population coefficients) by meaning.
-    if cell !== nothing
-        # Some fitted inputs, such as HSGP mode counts, are model settings
-        # without a separate raw data column in the enclosing program.
-        fits = Dict{Symbol,Symbol}(column_names[input] =>
-            get(column_names, source, column_names[input]) for (input, source) in fit_inputs)
-        observed = Tuple(column_names[name] for name in _rk_observed_names(plan))
-        return (; fits, coordinates, transforms, observed)
-    end
-    outer_fits = Dict{Symbol,Symbol}()
-    for (input, source) in fit_inputs
-        outer_fits[column_names[input]] = column_names[source]
-    end
-    observed = Tuple(column_names[name] for name in _rk_observed_names(plan))
+    cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed)
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells
         returned = output === cell_output ? component.result : output

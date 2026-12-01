@@ -45,6 +45,10 @@ end
     ranef(:, q) ~ TDist(4)
     return level
 end
+@brm function smooth_level(x)
+    level ~ 1 + hsgp(x; k=4)
+    return level
+end
 
 const MODELS = [
     "(1 | g)" => () -> @brm(DATA, begin
@@ -188,6 +192,11 @@ const MODELS = [
     end),
     "nested component" => () -> @brm(DATA, begin
         mu ~ wrapped_rates(g)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "component with an hsgp term" => () -> @brm(DATA, begin
+        mu ~ smooth_level(x)
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
     end),
@@ -451,6 +460,11 @@ end
     nested = RKBRMI(model_named("nested component"))
     @test collect(law_names(nested)) == [:mu_component]
     @test occursin("mu.inner.b_rates_g.z[", printed(rkppl_overlay(nested)))
+
+    # An HSGP term's weights are reached through the call too.
+    smooth = RKBRMI(model_named("component with an hsgp term"))
+    @test collect(law_names(smooth)) == [:mu_component]
+    @test occursin("mu.hsgp_x.beta_raw", printed(rkppl_overlay(smooth)))
 
     # Eras 1-4 wrote a component's blocks non-centred.
     model = model_named("component with a correlated block")

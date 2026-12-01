@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.469
+
+- **A plain component's `hsgp` term over a data column builds on RKBRMI.** A
+  component (`@brm function`) called once, as `mu ~ f(x)`, whose body holds
+  `hsgp(x; …)` over one of its inputs failed with an internal
+  `KeyError: key :hsgp_x_modes not found`. The term's mode counts and boundary
+  are settings with no data column in the calling program; the call now names
+  them as fit-role inputs of their own, as a collection member's are. The
+  model is exactly the term written inline, its coordinates under `mu.`: log
+  density, replay on new rows, and a data-free backend from its fitted state
+  (`test/component_plain_hsgp.jl`). Its weights are stated as their law inside
+  the component (law era 5), checked exact in `test/rk_law_overlay.jl`.
+
 ## 0.2.468
 
 - **Blocks inside a component's submodel are stated as their law** (decision
