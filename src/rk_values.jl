@@ -1505,7 +1505,9 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
             _rk_plate_output_cells!(cells, stmts, assignment, kernel_outputs[assignment.name])
         else
             _rk_emit_value_assignment!(defs, stmts, bindings, taken,
-                _rk_plate_cell_reads(assignment, cells))
+                _rk_plate_cell_reads(assignment, cells);
+                (assignment isa _RKPreparedSubmodelAssignment ?
+                    (; laws=laws === nothing ? nothing : program_laws) : (;))...)
         end
         # A downstream submodel provider owns the declarations scoped under
         # its target; the transport pairs them with the SB declaration's.
