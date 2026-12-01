@@ -167,18 +167,31 @@ def _rk_levels_np(x):
 
 
 class StaticInt(int):
-    """An integer of the prepared data that sets a shape.
+    """An integer of the prepared data that sets a shape or decides a branch.
 
     It is an `int` everywhere, and `jax.jit` treats it as static, so the
     functions jit with the prepared data as arguments; a new value traces
-    them again.
+    them again. `declared_dtype` is the dtype of the Bool or sized integer it
+    was prepared from, converted to that dtype as a prepared array is, or
+    None for the default integer.
     """
 
+    def __new__(cls, value, dtype=None):
+        if dtype is not None:
+            dtype = np.dtype(dtype)
+            value = np.asarray(value, dtype=dtype).item()
+        self = super().__new__(cls, value)
+        self.declared_dtype = dtype
+        return self
+
     def __repr__(self):
-        return "StaticInt(%d)" % int(self)
+        if self.declared_dtype is None:
+            return "StaticInt(%d)" % int(self)
+        return "StaticInt(%d, %r)" % (int(self), self.declared_dtype.name)
 
 
-jax.tree_util.register_pytree_node(StaticInt, lambda s: ((), int(s)), lambda v, _: StaticInt(v))
+jax.tree_util.register_pytree_node(StaticInt, lambda s: ((), (int(s), s.declared_dtype)),
+                                   lambda aux, _: StaticInt(*aux))
 
 
 def _ppl_lkj_weights_np(K, P):
@@ -966,7 +979,8 @@ def _rk_batched_gradient(density: Any, positions: ArrayLike, data: Any) -> tuple
     return jax.vmap(jax.value_and_grad(lambda p: density(p, **data)))(positions)
 
 
-def bind_gradient(density: Any, prepared: Any, *, device: Any = None, memory_budget_bytes: int | None = None) -> Any:
+def bind_gradient(density: Any, prepared: Any, *, device: Any = None, memory_budget_bytes: int | None = None,
+                  compiler_options: dict[str, Any] | None = None) -> Any:
     """Bind a batched value-and-gradient to prepared data on one device.
 
     Call the result with a floating-point array whose leading axis is chains.
@@ -978,6 +992,8 @@ def bind_gradient(density: Any, prepared: Any, *, device: Any = None, memory_bud
 
     memory_budget_bytes limits the executable's planned device buffer bytes.
     The device allocator, other live arrays and backend overhead are separate.
+    compiler_options is copied at binding and passed to the outer jax.jit for
+    every shape and calibration candidate. None keeps JAX's defaults.
     """
     from copy import deepcopy
     from functools import partial
@@ -988,6 +1004,7 @@ def bind_gradient(density: Any, prepared: Any, *, device: Any = None, memory_bud
         memory_budget_bytes = index(memory_budget_bytes)
         if memory_budget_bytes < 0:
             raise ValueError("memory_budget_bytes must be nonnegative")
+    compiler_options = deepcopy(compiler_options)
 
     # Calibration and execution must see the same bound values, even if the
     # caller later edits a host array. JAX arrays already have value semantics.
@@ -1028,7 +1045,8 @@ def bind_gradient(density: Any, prepared: Any, *, device: Any = None, memory_bud
         target, shape, dtype, weak = key
         sharding = jax.sharding.SingleDeviceSharding(target)
         function = jax.tree_util.Partial(density)
-        batch = jax.jit(_rk_batched_gradient, in_shardings=sharding)
+        batch = jax.jit(_rk_batched_gradient, in_shardings=sharding,
+                        compiler_options=compiler_options)
         abstract_positions = jax.ShapeDtypeStruct(shape, dtype, sharding=sharding, weak_type=weak)
         program = batch.lower(function, abstract_positions, chosen).compile()
         if memory_budget_bytes is not None:
