@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.471
+
+- New-population level sets are computed directly by a cut of the built
+  RKPPL model. The duplicate level-set kernel and its statement walker are
+  removed. The draw still reads only the grouping columns and leaves design
+  validation to `binder(design)`. Requires ReactiveKernelsPPL 0.1.302, which
+  retains data-only definitions as graph producers.
+
 ## 0.2.470
 
 - `rk_new_population_effects` reads a design only through its columns of the
