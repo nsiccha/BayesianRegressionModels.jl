@@ -299,3 +299,34 @@ end
     @test replay.fitted.state.program == own.program
     @test brm_fitted_state(replay).program == own.program
 end
+
+# Law era 5 states the blocks inside a component's submodel as their law; eras
+# 1-4 kept them non-centred. The Gaussian block beside the component is era
+# 1's, so the program eras 1-4 stored differs from both this BRM's and the
+# non-centred one.
+@brm function subject_levels(subject)
+    level ~ 1 + (1 | q | subject)
+    return level
+end
+component_model(data) = @brm data begin
+    sigma ~ Exponential(1)
+    a ~ subject_levels(subject)
+    b ~ 1 + (1 | subject)
+    @plate for i in eachindex(b)
+        y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+    end
+end
+
+@stestset "a fitted state of law era 4 replays as this BRM's" begin
+    data = svi_gauss_data(Xoshiro(1), 8)
+    state = BRM._RKLawEra(4)(() -> brm_fitted_state(RKBRMI(component_model(data))))
+    own = brm_fitted_state(RKBRMI(component_model(data)))
+    # Positive control: era 4 stored another program, which stated only the
+    # Gaussian block beside the component as its law.
+    @test BRM._rk_program_law_era(state.program) == 1
+    @test BRM._rk_program_law_era(own.program) == 5
+    @test state.program != own.program
+    replay = RKBRMI(component_model(data), state)
+    @test replay.fitted.state.program == own.program
+    @test brm_fitted_state(replay).program == own.program
+end

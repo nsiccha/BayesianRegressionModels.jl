@@ -27,6 +27,25 @@ const DATA = let rng = Xoshiro(20261129), n = 24
     (; y=randn(rng, n), x, xm, g=repeat(["a", "b", "c", "d"], 6), h=repeat(1:3, 8))
 end
 
+# Law era 5: blocks inside a component's submodel.
+@brm function linked_rates(g)
+    log(rise) ~ 1 + (1 | rates | g)
+    log(fall) ~ 1 + (1 | rates | g)
+    sd(rise, rates) ~ Exponential(1)
+    sd(fall, rates) ~ Exponential(2)
+    cor(:, rates) ~ LKJCholesky(2, 2)
+    return rise + fall
+end
+@brm function wrapped_rates(g)
+    inner ~ linked_rates(g)
+    return inner
+end
+@brm function t_levels(g)
+    level ~ 1 + (1 | q | g)
+    ranef(:, q) ~ TDist(4)
+    return level
+end
+
 const MODELS = [
     "(1 | g)" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 | g)
@@ -160,6 +179,23 @@ const MODELS = [
         ranef(:, p) ~ TDist(4)
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
+    end),
+    # Law era 5: blocks inside a component's submodel.
+    "component with a correlated block" => () -> @brm(DATA, begin
+        mu ~ linked_rates(g)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "nested component" => () -> @brm(DATA, begin
+        mu ~ wrapped_rates(g)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "Student-t component beside (1 | h)" => () -> @brm(DATA, begin
+        a ~ t_levels(g)
+        mu ~ 1 + x + (1 | h)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu + a, sigma)
     end),
 ]
 
@@ -392,6 +428,41 @@ end
     @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(era3))) == 1
     @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(sampled))) == 4
     @test !isempty(written_coordinates(sampled))
+end
+
+@stestset "law era 5: blocks inside a component's submodel" begin
+    # The component's helper states its block as its law; the overlay reaches
+    # it through the call, as `mu.<local>`.
+    backend = RKBRMI(model_named("component with a correlated block"))
+    emitted = EXT._rk_program(backend).emitted
+    @test collect(law_names(backend)) == [:mu_component]
+    @test BRM._rk_law_era(:mu_component) == 5
+    text = printed(BRM._rk_law_overlay(emitted))
+    @test occursin("mu.b_rates_g.z[", text)
+    @test occursin("mu.b_rates_g.b = mu.b_rates_g.z * transpose(mu.b_rates_g.tau .* mu.b_rates_g.L)", text)
+    helper = only(name for name in keys(definitions(emitted))
+        if occursin("correlated_group_effects", string(name)))
+    @test occursin("MvNormalCholesky(zeros(K), tau .* L)", printed(definitions(emitted)[helper]))
+    written = written_coordinates(backend)
+    @test any(n -> startswith(string(n), "mu.b_rates_g.b."), written)
+    @test !any(n -> startswith(string(n), "mu.b_rates_g.z."), written)
+
+    # A nested component's blocks are reached through both calls.
+    nested = RKBRMI(model_named("nested component"))
+    @test collect(law_names(nested)) == [:mu_component]
+    @test occursin("mu.inner.b_rates_g.z[", printed(rkppl_overlay(nested)))
+
+    # Eras 1-4 wrote a component's blocks non-centred.
+    model = model_named("component with a correlated block")
+    @test isempty(law_names(BRM._RKLawEra(4)(() -> RKBRMI(model))))
+    @test BRM._rk_older_spellings(backend) == [BRM._rk_with_noncentred_bodies]
+    student = RKBRMI(model_named("Student-t component beside (1 | h)"))
+    @test law_names(student) == Set([:a_component, :brm_group_effects])
+    @test BRM._rk_older_spellings(student) == [BRM._RKLawEra(1), BRM._rk_with_noncentred_bodies]
+    era4 = BRM._RKLawEra(4)(() -> RKBRMI(model_named("Student-t component beside (1 | h)")))
+    @test law_names(era4) == Set([:brm_group_effects])
+    @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(era4))) == 1
+    @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(student))) == 5
 end
 
 @stestset "law eras: an earlier era keeps a later era's blocks non-centred" begin

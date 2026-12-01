@@ -41,6 +41,9 @@ struct _RKPreparedSubmodelAssignment
     fit_inputs::Dict{Symbol,Symbol}
     observed::Tuple{Vararg{Symbol}}
     component::Any
+    # A component's helper definitions stated as their law, with its overlay
+    # (`_rk_submodel_rhs!`); `nothing` when it states none.
+    law::Any
 end
 
 function _rk_prepare_submodel_values(program)
@@ -74,19 +77,33 @@ function _rk_prepare_submodel_values(program)
             claimed isa NamedTuple ? get(claimed, :fit_inputs, Dict{Symbol,Symbol}()) :
                 Dict{Symbol,Symbol}(),
             claimed isa NamedTuple ? get(claimed, :observed, ()) : (),
-            claimed isa NamedTuple ? get(claimed, :component, nothing) : nothing))
+            claimed isa NamedTuple ? get(claimed, :component, nothing) : nothing,
+            _rk_canonical_component_law(claimed isa NamedTuple ? get(claimed, :law, nothing) : nothing)))
     end
     Tuple(submodels)
 end
 
+_rk_canonical_component_law(law) = law === nothing ? nothing :
+    merge(law, (; definitions=Expr[_rk_canonical_source_definition(d) for d in law.definitions]))
+
+# A component stated as its law (law era 5) emits those helper definitions and
+# records its overlay under its entry definition, which `_rk_law_overlay`
+# re-paths to `<target>.<local>`; an earlier law era or a program without a
+# law registry (`laws = nothing`) emits its non-centred helpers.
 function _rk_emit_value_assignment!(defs, statements, bindings, taken,
-        submodel::_RKPreparedSubmodelAssignment)
+        submodel::_RKPreparedSubmodelAssignment; laws=nothing)
     for (name, value) in submodel.bindings
         previous = findfirst(pair -> first(pair) === name, bindings)
         previous === nothing || last(bindings[previous]) === value || error(
             "RK backend: native submodel `$(submodel.name)` callable `$name` collides")
         previous === nothing && push!(bindings, name => value)
     end
-    append!(defs, submodel.definitions)
+    law = submodel.law
+    if law !== nothing && _rk_states_law(laws, law.entry)
+        append!(defs, law.definitions)
+        _rk_record_law!(laws, law.entry, law.overlay)
+    else
+        append!(defs, submodel.definitions)
+    end
     append!(statements, submodel.statements)
 end

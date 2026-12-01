@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.465
+
+- **Blocks inside a component's submodel are stated as their law** (decision
+  `16n6qjf`, law era 5). A component (`@brm function`) called as
+  `mu ~ f(...)` becomes its own submodel in the RKPPL program RKBRMI emits.
+  Its group-level blocks, and any other block the top level states as its
+  law, are now stated as their law there too. `rkppl_overlay(rk)` reaches them
+  through the call: `mu.b_g.z`, `mu.b_g.b = …`, or `mu.inner.b_g.z` for a
+  component nested in another. Coordinates, log density and gradient are
+  exactly those of the release before (`test/rk_law_overlay.jl`). A
+  collection cell's blocks keep the non-centred body.
+- A fitted state an earlier BRM wrote for a model with such a component
+  replays as this BRM's (`test/rk_law_checkpoints.jl`): BRM emits the
+  program again in the spelling that wrote it, where the component's blocks
+  are non-centred.
+
 ## 0.2.464
 
 - `jax_source(rk.model, rk_bound_plan(rk))` emits a working module for a keyed

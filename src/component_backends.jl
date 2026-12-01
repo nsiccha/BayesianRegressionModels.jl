@@ -328,12 +328,19 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     cell === nothing || _rk_collection_smooth_inputs!(plan)
     cells = Dict{Symbol,Symbol}()
     coordinates = Any[]
-    # The component's statements become the body of its own submodel, where
-    # no scoped overlay of the backend reaches: its blocks keep their
-    # non-centred bodies (`_rk_law_overlay`).
+    # The component's statements become the body of its own submodel. Its
+    # helper definitions are kept in both spellings: non-centred (every law era
+    # before 5, and a collection cell, whose plate no scoped overlay reaches)
+    # and, from law era 5, stated as their law (`_rk_component_law`).
     emitted = _rk_emit_ast(plan; cell_sources=cells, coordinates, collection_cell=cell !== nothing,
         documentation=brm_documentation(instance), value_roots=_brm_component_results(component),
         laws=nothing)
+    stated = cell === nothing ? _rk_with_law_era(_RK_LAW_ERA) do
+        _rk_emit_ast(plan; cell_sources=Dict{Symbol,Symbol}(), coordinates=Any[],
+            documentation=brm_documentation(instance), value_roots=_brm_component_results(component),
+            laws=Dict{Symbol,Any}())
+    end : nothing
+    stated === nothing || isempty(stated.laws) && (stated = nothing)
     _rk_strip_adaptive_records!(coordinates)
     cell_output = _brm_component_cell_output(component, instance)
     if cell_output !== nothing
@@ -365,6 +372,8 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         push!(bindings, renamed => value)
     end
     append!(definitions, (_rk_rename_symbols(definition, renames) for definition in emitted.defs))
+    stated_definitions = stated === nothing ? nothing :
+        _rk_component_stated_definitions(stated, emitted, renames, taken, target)
     # Fitted graph summaries belong to this call, but are named in the parent
     # graph so its ordinary frozen-values export can retain them. Their native
     # computations still execute at binding time; no Julia-side fitting or
@@ -415,6 +424,10 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     header = Tuple(doc for doc in _brm_component_own_documentation(component) if isempty(doc.path))
     definition = Expr(:(=), Expr(:call, entry, params...), body)
     push!(definitions, _brm_documented_statement(definition, header))
+    law = stated === nothing ? nothing : (; entry,
+        definitions=push!(stated_definitions, _brm_documented_statement(definition, header)),
+        overlay=Any[_rk_rename_symbols(statement, renames) for statement in
+            _rk_law_overlay(stated).args if !(statement isa LineNumberNode)])
     # A component that indexes a graph argument in its own plate needs one
     # complete cell per index. The caller knows the producer's emitted name.
     cell_inputs = Set(input.source for kernel in _rk_plan_kernels(plan) for input in kernel.inputs
@@ -461,7 +474,25 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         for (input, value) in zip(component.inputs, arguments) if value isa NamedColumn)
     metadata = (; definition=component, source=instance, plan, entry, renames, row_cells,
         coordinates, inputs)
-    (; kind=:component, fit_inputs=outer_fits, observed, component=metadata)
+    (; kind=:component, fit_inputs=outer_fits, observed, component=metadata, law)
+end
+
+# The helper definitions of a component stated as their law (`stated`), named
+# as its non-centred ones (`emitted`) are. Only helpers may differ: the
+# component's main block and its bindings are those of the non-centred
+# emission. A helper only the law states (an HSGP term's submodel inlines its
+# effect, law era 3) gets its own private name, as the others did.
+function _rk_component_stated_definitions(stated, emitted, renames, taken, target)
+    stated.main == emitted.main && first.(stated.bindings) == first.(emitted.bindings) ||
+        error("RK backend: internal: component `$target` stated as its law differs " *
+            "from its non-centred program beyond its helper definitions")
+    names = Dict{Symbol,Symbol}()
+    for key in (_rk_source_definition(d).name for d in stated.defs)
+        names[key] = get(renames, key) do
+            _rk_ast_fresh_name(string(target, "_component_", key), taken)
+        end
+    end
+    Expr[_rk_rename_symbols(definition, merge(renames, names)) for definition in stated.defs]
 end
 
 # The caller's offset can require a row proof inside a component. Retained
