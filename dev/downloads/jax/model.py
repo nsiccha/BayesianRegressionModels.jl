@@ -223,47 +223,11 @@ def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[
             if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
             log_scale = jnp.log(scale)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             standardized = (beta_pop_2 - 0.0) / jnp.where(jnp.logical_and(scale == 0, beta_pop_2 == 0.0), 1.0, scale)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             logpdf = standard_logpdf - jnp.where(jnp.logical_and(scale == 0, beta_pop_2 != 0.0), 0.0, log_scale)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             checked_call = logpdf
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             endpoint_value = checked_call
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(scale).ndim == 0 and (jnp.asarray(scale).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             return endpoint_value
         ppl_pw_prior_beta_pop = (jnp.zeros(beta_pop.shape[:1], dtype=jnp.float64) if 0 in beta_pop.shape[:1] and ppl_parg_beta_pop_2.shape[:1] == beta_pop.shape[:1] else jax.vmap(ppl_pw_prior_beta_pop_cell, in_axes=(0, 0))(beta_pop, ppl_parg_beta_pop_2))
     if any(name in outputs for name in ("ppl_prior_beta_pop",)):
@@ -314,25 +278,9 @@ def brm_correlated_group_effects_density(
             if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
             log_scale = np.log(1.0)
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             logpdf = jax.lax.cond(tau_2 < 0, lambda: -jnp.inf, lambda: -log_scale - tau_2 / 1.0)
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             checked_call = logpdf
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             endpoint_value = checked_call
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             return endpoint_value
         ppl_pw_prior_tau = (jnp.zeros(tau.shape[:1], dtype=jnp.float64) if 0 in tau.shape[:1] else jax.vmap(ppl_pw_prior_tau_cell, in_axes=(0,))(tau))
     if any(name in outputs for name in ("ppl_prior_tau",)):
@@ -354,47 +302,11 @@ def brm_correlated_group_effects_density(
             if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
             log_scale = np.log(1.0)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             standardized = (z_2 - 0.0) / jnp.where((z_2 == 0.0 if 1.0 == 0 else False), 1.0, 1.0)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             logpdf = standard_logpdf - jnp.where((z_2 != 0.0 if 1.0 == 0 else False), 0.0, log_scale)
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             checked_call = logpdf
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             endpoint_value = checked_call
-            if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             return endpoint_value
         ppl_pw_prior_z = (jnp.zeros(z.shape[:2], dtype=jnp.float64) if 0 in z.shape[:2] else jax.vmap(jax.vmap(ppl_pw_prior_z_cell, in_axes=(0,)), in_axes=(0,))(z))
     if any(name in outputs for name in ("ppl_prior_z",)):
@@ -446,7 +358,7 @@ def brm_correlated_group_effects_density_2(
     return results
 
 
-def _rk_check(valid, message):
+def _rk_check(valid: ArrayLike, message: str) -> None:
     # ReactiveKernels._runtime_check: raises when the program runs on values
     # that fail the check.
     def check(v):
@@ -671,24 +583,14 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
         constrain_2 = jnp.exp(u_argument)
-        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         checked_call = constrain_2
-        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         sigma = checked_call
         plate_argument = unconstrained[1:3]
         def b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
             if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             constrain_3 = jnp.exp(ppl_cell_b_mu_g_g_tau)
-            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             checked_call_2 = constrain_3
-            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             endpoint_value = checked_call_2
             return endpoint_value
         b_mu_g_g_tau = (jnp.zeros(plate_argument.shape[:1], dtype=jnp.float64) if 0 in plate_argument.shape[:1] else jax.vmap(b_mu_g_g_tau_cell, in_axes=(0,))(plate_argument))
@@ -697,11 +599,7 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         def ppl_ljcells_b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
             if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
-            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             checked_call_2 = ppl_cell_b_mu_g_g_tau
-            if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
-                raise ValueError("authored argument requires Float64")
             endpoint_value = checked_call_2
             return endpoint_value
         ppl_ljcells_b_mu_g_g_tau = (jnp.zeros(plate_argument_2.shape[:1], dtype=jnp.float64) if 0 in plate_argument_2.shape[:1] else jax.vmap(ppl_ljcells_b_mu_g_g_tau_cell, in_axes=(0,))(plate_argument_2))
@@ -729,28 +627,14 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
         ppl_prior_sigma_log_scale = np.log(1.0)
-        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         logpdf = jax.lax.cond(sigma < 0, lambda: -jnp.inf, lambda: -ppl_prior_sigma_log_scale - sigma / 1.0)
-        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         checked_call_2 = logpdf
-        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         ppl_prior_sigma = checked_call_2
     if _entry in ("log_density", "log_jacobian"):
         u_argument_2 = unconstrained[0]
         if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
         checked_call_3 = u_argument_2
-        if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         sigma_logjac = checked_call_3
         plate_fold = jnp.sum(ppl_ljcells_b_mu_g_g_tau)
     b_mu_g_g = brm_correlated_group_effects_density(
@@ -818,124 +702,24 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     if _entry in ("log_density",):
         posterior = prior + ppl_lik_y_resp + log_jacobian_2
     if _entry == "log_density":
-        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
             raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
-        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
-            raise ValueError("authored argument requires AbstractVector{Int64}")
-        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(posterior, dtype=jnp.float64)
     if _entry == "log_prior":
-        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
-        if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
             raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
-        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
-            raise ValueError("authored argument requires AbstractVector{Int64}")
-        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(prior, dtype=jnp.float64)
     if _entry == "log_likelihood":
-        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
             raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
-        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
-            raise ValueError("authored argument requires AbstractVector{Int64}")
-        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(ppl_lik_y_resp, dtype=jnp.float64)
     if _entry == "log_jacobian":
-        if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
             raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
-        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
-            raise ValueError("authored argument requires AbstractVector{Int64}")
-        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
         return jnp.asarray(log_jacobian_2, dtype=jnp.float64)
     if _entry == "constrain":
-        if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
-            raise ValueError("authored argument requires Float64")
         if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
             raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
-        if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(ppl_last_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_last_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_axis1_b_mu_g_g_z).ndim == 0 and (jnp.asarray(ppl_axis1_b_mu_g_g_z).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_first_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_first_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
-            raise ValueError("authored argument requires Int64")
-        if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
-            raise ValueError("authored argument requires AbstractVector{Int64}")
-        if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
-        if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
-            raise ValueError("authored argument requires AbstractVector{Float64}")
         return {"sigma": jnp.asarray(sigma, dtype=jnp.float64), "b_mu__g_g": {"tau": jnp.asarray(b_mu_g_g_tau), "L": jnp.asarray(b_mu_g_g_L), "z": jnp.asarray(b_mu_g_g_z)}, "pop_mu": {"beta_pop": jnp.asarray(pop_mu_beta_pop)}, "mu": jnp.asarray(mu)}
 
 
