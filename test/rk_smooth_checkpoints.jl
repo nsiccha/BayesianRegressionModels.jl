@@ -13,8 +13,10 @@
 # Each checkpoint below is written under it and resumed without it. Oracle: the
 # older spelling's own continuation of the same checkpoint. The two spellings
 # compute the same densities; their reverse-mode gradients agree to rounding
-# (relative 1e-15 at some points), so a long run agrees to rounding and a short
-# one exactly.
+# (relative 1e-15 at some points), so a run agrees to rounding. The older
+# spelling writes the HSGP weights non-centred, the current one as their law
+# with the standard overlay (law era 3, src/rk_law_overlay.jl), so SVI's
+# per-unit gradients round differently even over a short continuation.
 #
 # Run: julia --startup-file=no --project=test test/rk_smooth_checkpoints.jl [filter]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
@@ -71,11 +73,16 @@ end
     checkpoint = brm_svi_optimizer_checkpoint(stopped)
     # Positive control: this BRM's own binding of the model is not the checkpoint's.
     @test !BRM._brm_svi_same_binding(RKBRMI(smooth_model(data)), checkpoint.identity)
-    # A short continuation is the older spelling's own, step for step.
+    # A short continuation is the older spelling's own, step for step, to
+    # rounding: the variational arrays agree to a few ulp, as in
+    # test/rk_law_checkpoints.jl.
     short_older = older(() -> brm_svi_resume(m, checkpoint; stop_after=20, ndraws=0))
     short = brm_svi_resume(smooth_model(data), checkpoint; stop_after=20, ndraws=0)
-    @test svi_same_run(brm_svi_optimizer_checkpoint(short).run,
-        brm_svi_optimizer_checkpoint(short_older).run)
+    a, b = brm_svi_optimizer_checkpoint(short).run, brm_svi_optimizer_checkpoint(short_older).run
+    @test a.iteration == b.iteration
+    arrays(q) = [getfield(q, n) for n in fieldnames(typeof(q)) if getfield(q, n) isa AbstractArray{<:Real}]
+    @test !isempty(arrays(a.q))
+    @test all(isapprox.(arrays(a.q), arrays(b.q); rtol=1e-12, atol=1e-14))
     # Run to the end it agrees to rounding, and its checkpoint is this BRM's.
     whole_older = older(() -> brm_svi_resume(m, checkpoint; ndraws=15))
     whole = brm_svi_resume(smooth_model(data), checkpoint; ndraws=15)

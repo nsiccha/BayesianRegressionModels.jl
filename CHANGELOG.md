@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.461
+
+- **HSGP basis weights are stated as their law** (decision `16n6qjf`, law era
+  3). In the RKPPL program RKBRMI emits, an HSGP term's submodel states its
+  basis coefficients as `beta[…] .~ Normal.(0, spectral_scale)`: each basis
+  function's coefficient has the square root of the covariance's spectral
+  density at its frequency as its scale. The backend samples them as before,
+  through BRM's standard overlay: `hsgp_x.beta_raw` (an ungrouped term) or
+  `hsgp_x.z` (`by=`, one row per level) `~ Normal(0, 1)`, and `beta` their
+  product with the spectral scales. This covers ungrouped, grouped, periodic
+  and anisotropic terms and scales a hyper-predictor sets by level.
+  Coordinates, log density and gradient are exactly those of the release
+  before (`test/rk_law_overlay.jl`). Level-correlated (`cor=`) and multigroup
+  weights, a spatial × periodic term, an HSGP field of a value model and a
+  term in a collection cell keep the non-centred body.
+- A fitted state, SVI optimizer checkpoint, streaming carry or
+  GaussianBlockLaplace carry an earlier BRM wrote for a model with such a term
+  replays or continues: BRM emits the program again in the spelling that wrote
+  it. Where the two spellings differ only in an HSGP term, an SVI continuation
+  agrees with the older spelling's own to rounding (one ulp of the variational
+  mean in `test/rk_law_checkpoints.jl`), not bit for bit.
+
 ## 0.2.460
 
 - `rk_new_population_effects` prepares its two ReactiveKernels readers once

@@ -83,7 +83,8 @@ end
 # term (`nothing` for an ungrouped one), and where its half-widths are held
 # (`nothing` for a periodic term): the main-block name of the fit vector in the
 # older spelling, `basis => slot` here.
-function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=false)
+function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=false,
+        laws=nothing)
     # A spatial × periodic term (src/rk_space_periodic.jl) keeps the statements
     # and the names it was introduced with in 0.2.430, in both spellings.
     get(term.options, :cov, :exp_quad) === :space_periodic &&
@@ -137,7 +138,8 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
     locals = nothing
     if haskey(options, :group_index) || !isempty(hyper_plans)
         call, locals = _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent,
-            taken, bindings; reads=Any[term.columns..., _rk_hsgp_mask_actuals(term)...])
+            taken, bindings; reads=Any[term.columns..., _rk_hsgp_mask_actuals(term)...],
+            laws=_rk_states_law(laws, "brm_grouped_hsgp") ? laws : nothing)
         push!(statements, Expr(:call, :~, id, call))
         base = _rk_hsgp_name("brm_grouped", v.periodic ? "periodic" : "", "hsgp", words...)
     else
@@ -149,20 +151,22 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         # `multiply=` scales those rows: both act on the term's value.
         at = get(options, :at, nothing)
         multiply = get(options, :multiply, nothing)
+        law = _rk_states_law(laws, "brm_hsgp_effect")
         scales, value = _rk_ast_hsgp_spectral!(definitions, term, taken,
             [a => a for a in first.(inputs)], :sigma, axes == 1 ? :rho_iso : :rho,
-            :beta_raw, :spectral_scale, bindings; at, multiply)
+            law ? :beta : :beta_raw, :spectral_scale, bindings; at, multiply, prescaled=law)
         component_inputs = copy(inputs)
         at === nothing || push!(component_inputs, :row_index => at)
         multiply === nothing || push!(component_inputs, :multiplier => multiply)
         _rk_ast_hsgp_component!(definitions, statements, taken, id, component_inputs, floors,
-            rho_priors, sigma_prior, value, extent; scales, truncated=options.rho_truncated)
+            rho_priors, sigma_prior, value, extent; scales, truncated=options.rho_truncated,
+            laws=law ? laws : nothing)
         base = _rk_hsgp_name("brm", v.periodic ? "periodic" : "", "hsgp", words...,
             v.scalar ? "" : "anisotropic", "effect", at === nothing ? "" : "at_rows",
             multiply === nothing ? "" : "multiplied")
     end
     statements = _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base;
-        cell=collection_cell)
+        cell=collection_cell, laws)
     # The flat form minted names for values this program does not hold.
     held = _rk_source_symbols!(Set{Symbol}(), Any[statements..., definitions[first_new:end]...])
     setdiff!(taken, setdiff(setdiff(taken, before), held))
@@ -655,9 +659,14 @@ end
 # axes (`X`, a `mask`) and its fitted `basis`, from which the graphs compose the
 # frequencies and the basis at the rows; a periodic term passes its prepared
 # `PHI` and `omega2`. The scales are a vector over the modes, or levels × modes
-# when a hyper-predictor scales `sd` or `length_scale` by level.
+# when a hyper-predictor scales `sd` or `length_scale` by level. `prescaled=true`
+# is the value graph of a term stated as its law (law era 3): `z` is then the
+# weights themselves, `beta ~ Normal(0, scales)`, and the graph reads no scales.
 function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z, scales,
-        bindings; group_index=nothing, multigroup=nothing, at=nothing, multiply=nothing)
+        bindings; group_index=nothing, multigroup=nothing, at=nothing, multiply=nothing,
+        prescaled::Bool=false)
+    prescaled && multigroup !== nothing && error("RK backend: internal: a multigroup " *
+        "HSGP term's weights are not independent, so it has no pre-scaled value graph")
     options = term.options
     held = Dict{Symbol,Any}(inputs)
     periodic = get(options, :cov, :exp_quad) === :periodic
@@ -723,8 +732,8 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
 
     body = Expr(:block)
     if periodic
-        arguments = Any[:PHI, :scales, :z]
-        values = Any[held[:PHI], scales, z]
+        arguments = prescaled ? Any[:PHI, :z] : Any[:PHI, :scales, :z]
+        values = prescaled ? Any[held[:PHI], z] : Any[held[:PHI], scales, z]
         # A multigroup coherence reads the frequencies beside `rho`.
         if multigroup !== nothing
             insert!(arguments, 2, :omega2)
@@ -735,8 +744,9 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
         # basis. A per-level projection reads each row's level.
         entry, formals, _ = _rk_ast_hsgp_basis_matrix!(definitions, term, taken, v, held[:basis])
         row_formals = Any[formal for formal in formals if formal !== :group_index]
-        arguments = Any[row_formals..., :scales, :z]
-        values = Any[(held[formal] for formal in row_formals)..., scales, z]
+        arguments = prescaled ? Any[row_formals..., :z] : Any[row_formals..., :scales, :z]
+        values = Any[(held[formal] for formal in row_formals)...,
+            (prescaled ? () : (scales,))..., z]
         push!(body.args, Expr(:(=), Expr(:tuple, :PHI, :omega2), Expr(:call, entry, formals...)))
     end
     # `cor=multigroup(...)`: the group weights of each basis frequency are
@@ -757,7 +767,7 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
         zw = :z_multigroup
     end
     if group_index === nothing
-        push!(body.args, :(value = PHI * (scales .* z)))
+        push!(body.args, prescaled ? :(value = PHI * z) : :(value = PHI * (scales .* z)))
         result = :value
         if at !== nothing
             push!(arguments, :row_index)
@@ -773,7 +783,7 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     else
         push!(arguments, :group_index)
         push!(values, group_index)
-        push!(body.args, by_group ? :(scaled_z = $zw .* scales) :
+        push!(body.args, prescaled ? :(scaled_z = $zw) : by_group ? :(scaled_z = $zw .* scales) :
             :(scaled_z = $zw .* transpose(scales)))
         # The same row-wise contraction as the scalar sum: gather the row's
         # group's mode weights, multiply by the row's basis, then reduce only
@@ -785,7 +795,11 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
         append!(arguments, multigroup.formals)
         append!(values, multigroup.values)
     end
-    doc = @_rk_definition_doc """
+    doc = prescaled ? @_rk_definition_doc("""
+        An HSGP term's value at each row: the basis `PHI` times the weighted basis
+        coefficients `z`$(group_index === nothing ? ", `PHI * z`" :
+            ", each row reading its group's coefficients")$(at === nothing ? "" : ", read at the observation rows `row_index`")$(multiply === nothing ? "" : ", times each row's `multiplier`").""") :
+        @_rk_definition_doc """
         An HSGP term's value at each row: the basis `PHI` times the basis weights `scales`
         times the standardized coefficients `z`$(group_index === nothing ? ", `PHI * (scales .* z)`" :
             ", each row reading its group's weights")$(at === nothing ? "" : ", read at the observation rows `row_index`")$(multiply === nothing ? "" : ", times each row's `multiplier`")."""
@@ -795,7 +809,8 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     entry = _rk_ast_shared_definition!(definitions, taken,
         _rk_hsgp_name("brm_hsgp", (periodic ? ("periodic",) : _rk_hsgp_basis_words(v))...,
             multigroup !== nothing ? "multigroup" : group_index !== nothing ? "level" : "",
-            by_group ? "scaled" : "", "value", at === nothing ? "" : "at_rows",
+            by_group && !prescaled ? "scaled" : "", prescaled ? "weighted" : "", "value",
+            at === nothing ? "" : "at_rows",
             multiply === nothing ? "" : "multiplied"),
         arguments, body; kernel=true, doc)
     scale_call, Expr(:call, entry, values...)
@@ -829,7 +844,7 @@ end
 # statement binds one name, so a pair of values is bound whole and then read by
 # position. Returns the term's two statements.
 function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base;
-        cell::Bool=false)
+        cell::Bool=false, laws=nothing)
     fitted, derived, draw = first(statements), statements[2:end-1], last(statements)
     call = draw.args[3]
     callee, actuals = call.args[1], collect(Any, call.args[2:end])
@@ -932,6 +947,13 @@ function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, ba
     name = _rk_ast_shared_definition!(definitions, taken, base,
         Any[read_formals; kept_formals], Expr(:block, prelude..., body.args...);
         doc=_rk_ast_definition_doc(effect))
+    # An effect stated as its law (law era 3) hands its overlay to the
+    # submodel its body moved into, renamed as the body was.
+    if laws !== nothing && haskey(laws, callee)
+        overlay = pop!(laws, callee)
+        _rk_record_law!(laws, name, Any[_rk_rename_symbols(statement, renames)
+            for statement in overlay.statements])
+    end
     Expr[fitted, Expr(:call, :~, draw.args[2],
         Expr(:call, name, read_actuals..., kept_actuals...))]
 end

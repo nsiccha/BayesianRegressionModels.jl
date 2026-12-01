@@ -94,8 +94,14 @@ end
 # coordinate field), each hyperparameter's group effects (`hypers`), the local
 # each hyperparameter is sampled as (`scales`: itself, or its hyper-predictor's
 # intercept) and a multigroup coordinate field's own spatial scale (`lambda`).
+#
+# With a law registry (`laws`, law era 3) a block whose weights are independent
+# (no `cor=`) states them as their law, `beta[rows, modes] .~ Normal.(0, S)` with
+# `S` the spectral scales (transposed to one row when they are shared by every
+# level), and its value graph reads `beta` (`prescaled`). Its overlay is the
+# non-centred draw: `z[rows, modes] .~ Normal.(0, 1)` and `beta = z .* S`.
 function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, bindings;
-        reads=())
+        reads=(), laws=nothing)
     options = term.options
     G = get(options, :n_groups, 1)
     level_set = _rk_hsgp_level_set(options)
@@ -139,19 +145,44 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
     weights = grouped ? (Expr(:call, :(:), 1,
                               _rk_ast_hsgp_weight_rows!(block, level_cor, options, G)),
                          extent) : (extent,)
-    push!(block.statements, Expr(:call, :.~, Expr(:ref, z, weights...),
-        _rk_ast_dotted(:Normal, 0, 1)))
+    standardized = Expr(:call, :.~, Expr(:ref, z, weights...), _rk_ast_dotted(:Normal, 0, 1))
+    law = laws !== nothing && level_cor === nothing && !_rk_legacy_smooth()
+    law || push!(block.statements, standardized)
     weights_value, multigroup = _rk_ast_hsgp_level_weights!(block, z, level_cor, options)
+    beta = law ? _rk_block_local!(block, :beta) : nothing
     # The weights' spectral scales are a value of the block (`spectral`).
     spectral = _rk_block_local!(block, :spectral_scale)
     value = _rk_block_local!(block, :value)
     # The graphs read the term's basis: composed from its axes in the spelling
     # through 0.2.440, passed in by the current one (src/rk_smooth_program.jl).
     graphs! = _rk_legacy_smooth() ? _rk_ast_hsgp_value_graph! : _rk_ast_hsgp_spectral!
-    scales_call, value_call = graphs!(definitions, term, taken, arguments,
-        sigma, rho, weights_value, spectral, bindings; group_index, multigroup)
-    push!(block.statements, Expr(:(=), spectral, scales_call), Expr(:(=), value, value_call))
-    doc = @_rk_definition_doc """
+    scales_call, value_call = law ?
+        _rk_ast_hsgp_spectral!(definitions, term, taken, arguments, sigma, rho, beta,
+            spectral, bindings; group_index, prescaled=true) :
+        graphs!(definitions, term, taken, arguments,
+            sigma, rho, weights_value, spectral, bindings; group_index, multigroup)
+    push!(block.statements, Expr(:(=), spectral, scales_call))
+    if law
+        # Shared spectral scales are one row over the modes; scales a
+        # hyper-predictor sets by level are a levels × modes matrix.
+        by_level = grouped && any(p -> p.hyper in (:sd, :length_scale), options.hyper_plans)
+        S = grouped && !by_level ? Expr(:call, :transpose, spectral) : spectral
+        push!(block.statements,
+            Expr(:call, :.~, Expr(:ref, beta, weights...), _rk_ast_dotted(:Normal, 0, S)))
+        overlay = Any[standardized, Expr(:(=), beta, Expr(:call, :.*, z, S))]
+    end
+    push!(block.statements, Expr(:(=), value, value_call))
+    doc = law ? @_rk_definition_doc("""
+        An HSGP term$(G isa Expr ? " with one coefficient row per fitted group" : G > 1 ? " with $G groups" : "") whose length scale and marginal scale may vary by group.
+
+        Draws the length scale(s) `$rho` and marginal scale(s) `$sigma` with their
+        priors (and their group-level effects, when they have predictors), and the basis
+        coefficients `$beta ~ Normal(0, $spectral)`: each basis function's coefficient has the
+        square root of the covariance's spectral density at its frequency as its scale. The
+        term at each row is its basis times the coefficients of its group. RKBRMI samples the
+        coefficients non-centred, `$beta = $z .* $spectral` from `$z ~ Normal(0, 1)`, a
+        reparametrization it merges in after the model is written.""") :
+        @_rk_definition_doc """
         An HSGP term$(G isa Expr ? " with one coefficient row per fitted group" : G > 1 ? " with $G groups" : "") whose length scale and marginal scale may vary by group.
 
         Draws the length scale(s) `$rho` and marginal scale(s) `$sigma` with their
@@ -159,7 +190,9 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
         standardized basis coefficients `$z ~ Normal(0, 1)`. Each basis function is weighted
         by the square root of the covariance's spectral density (`$spectral`); the term at
         each row is its basis times the weighted coefficients of its group."""
-    _rk_ast_block_call!(definitions, taken, "brm_grouped_hsgp", block, value; doc),
+    call = _rk_ast_block_call!(definitions, taken, "brm_grouped_hsgp", block, value; doc)
+    law && _rk_record_law!(laws, call.args[1], overlay)
+    call,
         (; weights=z, hypers=(length_scale=rho_effects, sd=sigma_effects),
            scales=(length_scale=rho_sampled, sd=sigma_sampled), spectral,
            lambda=isnothing(multigroup) ? nothing : get(multigroup, :lambda, nothing))

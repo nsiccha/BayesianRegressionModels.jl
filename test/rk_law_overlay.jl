@@ -106,6 +106,39 @@ const MODELS = [
         cor(:, p) ~ LKJCholesky(2, 2)
         y ~ Normal(mu1 + mu2, sigma)
     end),
+    # Law era 3: HSGP basis weights.
+    "hsgp(x)" => () -> @brm(DATA, begin
+        mu ~ 1 + hsgp(x; k=5)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "hsgp(x; by=g)" => () -> @brm(DATA, begin
+        mu ~ 1 + hsgp(x; k=4, by=g)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "periodic hsgp(x)" => () -> @brm(DATA, begin
+        mu ~ 1 + hsgp(x; k=3, cov=:periodic, period=2.0)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "anisotropic hsgp(x, h)" => () -> @brm(DATA, begin
+        mu ~ 1 + hsgp(x, h; k=3, iso=false)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "hsgp(x; by=g) with sd by level" => () -> @brm(DATA, begin
+        mu ~ 1 + hsgp(x; k=4, by=g)
+        log(sd(hsgp(x))) ~ 1 + (1 | g)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "hsgp(x; by=g, cor=Omega), not converted" => () -> @brm(DATA, begin
+        Omega ~ LKJCholesky(4, 2.0)
+        mu ~ 1 + hsgp(x; k=3, by=g, cor=Omega)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
 ]
 
 # The plan emitted as BRM wrote it before: no law registry, non-centred bodies.
@@ -251,6 +284,45 @@ end
         @test any(name -> startswith(string(name), "brm_scaled_"), law_names(r2d2))
         @test !isempty(written_coordinates(r2d2))
     end
+end
+
+@stestset "law era 3: HSGP basis weights" begin
+    # An ungrouped term states its weights as their law; its overlay draws the
+    # standardized `beta_raw` and scales it by the spectral scales.
+    plain = RKBRMI(model_named("hsgp(x)"))
+    emitted = EXT._rk_program(plain).emitted
+    @test collect(law_names(plain)) == [:brm_hsgp_effect]
+    @test BRM._rk_law_era(:brm_hsgp_effect) == 3
+    body = definitions(emitted)[:brm_hsgp_effect].args[2].args
+    declared(name) = any(s -> Meta.isexpr(s, :call) && s.args[1] === :.~ &&
+        Meta.isexpr(s.args[2], :ref) && s.args[2].args[1] === name, body)
+    @test declared(:beta) && !declared(:beta_raw)
+    @test printed(BRM._rk_law_overlay(emitted)) == printed(quote
+        hsgp_x.beta_raw[1:prod(hsgp_x.modes)] .~ Normal.(0, 1)
+        hsgp_x.beta = hsgp_x.beta_raw .* hsgp_x.spectral_scale
+    end)
+    @test !isempty(written_coordinates(plain))
+
+    # A grouped term's scales are shared by every level (one row), unless a
+    # hyper-predictor sets them by level.
+    for (label, scales) in ("hsgp(x; by=g)" => :(transpose(hsgp_x.spectral_scale)),
+            "hsgp(x; by=g) with sd by level" => :(hsgp_x.spectral_scale))
+        grouped = RKBRMI(model_named(label))
+        @test collect(law_names(grouped)) == [:brm_grouped_hsgp]
+        @test printed(BRM._rk_law_overlay(EXT._rk_program(grouped).emitted)) == printed(quote
+            hsgp_x.z[1:length(g_fit_levels), 1:prod(hsgp_x.modes)] .~ Normal.(0, 1)
+            hsgp_x.beta = hsgp_x.z .* $scales
+        end)
+        @test !isempty(written_coordinates(grouped))
+    end
+    # Level-correlated weights are not independent: no law.
+    @test isempty(law_names(RKBRMI(model_named("hsgp(x; by=g, cor=Omega), not converted"))))
+
+    # An HSGP model's older programs: the non-centred one (every BRM through
+    # 0.2.457 wrote its weights so) and the smooth-term spelling through 0.2.440.
+    @test BRM._rk_older_spellings(plain) == [BRM._rk_with_noncentred_bodies, BRM._rk_with_legacy_smooth]
+    @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(plain))) == 3
+    @test isempty(law_names(BRM._RKLawEra(2)(() -> RKBRMI(model_named("hsgp(x)")))))
 end
 
 @stestset "law eras: an earlier era keeps a later era's blocks non-centred" begin

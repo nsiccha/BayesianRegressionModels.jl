@@ -217,6 +217,49 @@ end
         next.preprocessing)) != carry.source_id
 end
 
+# Law era 3 states an HSGP term's basis weights as their law; every BRM through
+# 0.2.457 wrote them non-centred. `svi_hsgp_model` has a law of era 1 (its
+# correlated block) and one of era 3, so era 2's program differs from this BRM's.
+svi_hsgp_data(rng, N) = merge(svi_gauss_data(rng, N),
+    (; w=[0.3 * i + 0.1 * randn(rng) for i in 1:N]))
+svi_hsgp_model(data) = @brm data begin
+    sigma ~ Exponential(1)
+    a ~ 1 + (1 | g | subject)
+    b ~ 1 + (1 | g | subject)
+    f ~ 0 + hsgp(w; k=4)
+    @plate for i in eachindex(a)
+        y[i] ~ Normal(a[i] .+ f[i] .+ b[i] .* x[i], sigma)
+    end
+end
+era2(f) = BRM._RKLawEra(2)(f)
+
+@stestset "an SVI optimizer checkpoint of an HSGP model from law era 2 resumes" begin
+    data = svi_hsgp_data(Xoshiro(1), 8)
+    current = RKBRMI(svi_hsgp_model(data))
+    # Positive control: era 2 wrote the weights non-centred, the block as its law.
+    older_program = statements(era2(() -> RKBRMI(svi_hsgp_model(data))))
+    @test BRM._rk_program_law_era(older_program) == 1
+    @test older_program != statements(current)
+    m = era2(() -> brm_nlme_model(RKBRMI(svi_hsgp_model(data)); ad_backend=NLME_AD))
+    checkpoint = brm_svi_optimizer_checkpoint(era2(() -> brm_svi_fit(m; rng=Xoshiro(102),
+        SVI_OPT..., stop_after=37, ndraws=0)))
+    @test !BRM._brm_svi_same_binding(current, checkpoint.identity)
+    short_older = era2(() -> brm_svi_resume(m, checkpoint; stop_after=20, ndraws=0))
+    short = brm_svi_resume(svi_hsgp_model(data), checkpoint; stop_after=20, ndraws=0)
+    # The two spellings' log density and full gradient are bit for bit the same
+    # (test/rk_law_overlay.jl); SVI's per-unit gradients agree to rounding (one
+    # ulp of the variational mean over these 20 steps), as rk_smooth_checkpoints'
+    # long runs do.
+    a, b = brm_svi_optimizer_checkpoint(short).run, brm_svi_optimizer_checkpoint(short_older).run
+    @test a.iteration == b.iteration
+    arrays(q) = [getfield(q, n) for n in fieldnames(typeof(q)) if getfield(q, n) isa AbstractArray{<:Real}]
+    @test !isempty(arrays(a.q))
+    @test all(isapprox.(arrays(a.q), arrays(b.q); rtol=1e-12, atol=1e-14))
+    whole = brm_svi_resume(svi_hsgp_model(data), checkpoint; ndraws=15)
+    @test BRM._brm_svi_same_binding(RKBRMI(svi_hsgp_model(data)),
+        brm_svi_optimizer_checkpoint(whole).identity)
+end
+
 @stestset "a fitted state of law era 1 replays as this BRM's" begin
     data = svi_gauss_data(Xoshiro(1), 8)
     state = era1(() -> brm_fitted_state(RKBRMI(svi_student_t_model(data))))

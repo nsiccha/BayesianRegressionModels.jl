@@ -2709,7 +2709,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         for term in predictor.terms
             term.kind === :hsgp || continue
             term = _rk_hsgp_with_level_set(term, level_sets, literal_hsgp_levels)
-            hsgp_stmts, locals, fit = _rk_ast_value_hsgp(defs, term, taken, bindings; collection_cell)
+            hsgp_stmts, locals, fit = _rk_ast_value_hsgp(defs, term, taken, bindings; collection_cell, laws)
             append!(stmts, hsgp_stmts)
             # An HSGP component owns its hyperparameters and basis weights
             # under its id. A grouped or hyper-predicted term (`grouped`) also
