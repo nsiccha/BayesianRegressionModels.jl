@@ -111,6 +111,15 @@ end
         checkpoint; ndraws=0)
 end
 
+# Two SVI runs whose spellings differ in an HSGP term (law era 3, BRM 0.2.461)
+# take the same steps to rounding: the same iteration, the variational arrays
+# equal to a few ulp. The exact `svi_same_run` holds only within one spelling.
+function svi_close_run(a, b)
+    arrays(q) = [getfield(q, n) for n in fieldnames(typeof(q)) if getfield(q, n) isa AbstractArray{<:Real}]
+    a.iteration == b.iteration && !isempty(arrays(a.q)) &&
+        all(isapprox.(arrays(a.q), arrays(b.q); rtol=1e-12, atol=1e-14))
+end
+
 @stestset "a streaming carry of the older spelling continues on a new window" begin
     data, window = smooth_data(Xoshiro(1), 8), smooth_data(Xoshiro(2), 6)
     carry = older(() -> brm_svi_checkpoint(brm_svi_fit(smooth_model(data); rng=Xoshiro(11),
@@ -122,7 +131,7 @@ end
         ndraws=0, kwargs...)
     reference = older(() -> update(; stop_after=20))
     fit = update(; stop_after=20)
-    @test svi_same_run(brm_svi_optimizer_checkpoint(fit).run,
+    @test svi_close_run(brm_svi_optimizer_checkpoint(fit).run,
         brm_svi_optimizer_checkpoint(reference).run)
     # The carry it writes is this BRM's: its program, its source and its names.
     next = brm_svi_checkpoint(fit)
@@ -134,7 +143,7 @@ end
     # window's uninterrupted run.
     stopped = brm_svi_optimizer_checkpoint(older(() -> update(; stop_after=7)))
     resumed = brm_svi_resume(smooth_model(window), stopped; stop_after=13, ndraws=0)
-    @test svi_same_run(brm_svi_optimizer_checkpoint(resumed).run,
+    @test svi_close_run(brm_svi_optimizer_checkpoint(resumed).run,
         brm_svi_optimizer_checkpoint(fit).run)
     # Another model's window is refused as before.
     @test_throws "model source changed" brm_svi_fit(carry, svi_gauss_model(window);
