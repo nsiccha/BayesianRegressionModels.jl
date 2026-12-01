@@ -35,12 +35,14 @@ end
 # adds supplied-scale, known-correlation and one-margin Student-t group-level
 # blocks, era 3 the basis weights of HSGP terms whose weights are independent
 # (the term's submodel, `src/rk_smooth_program.jl`), era 4 correlated
-# Student-t group-level blocks, and era 5 the blocks inside a component's
-# submodel (`_rk_submodel_rhs!`). A fitted state, checkpoint
+# Student-t group-level blocks, era 5 the blocks inside a component's
+# submodel (`_rk_submodel_rhs!`), and era 6 non-centred completions with known
+# group totals (`mi(x)::shares(total, rows)`, `src/rk_missing_values.jl`). A
+# fitted state, checkpoint
 # or artifact stored in an earlier era is recognised by emitting it again in
 # that era (`_rk_with_law_era`), as `_rk_with_legacy_smooth` does for older
 # smooth terms.
-const _RK_LAW_ERA = 5
+const _RK_LAW_ERA = 6
 
 # The era that first stated a law definition's block as its law, read off the
 # base name its emitter gives the definition (`_rk_ast_group_component!`, an
@@ -52,7 +54,7 @@ const _RK_LAW_ERA = 5
 # (`_rk_program_law_era`).
 const _RK_LAW_ERA_NAMES = (2 => ("brm_scaled_", "brm_student_t_", "_known_cor_"),
     3 => ("hsgp",), 4 => ("student_t_correlated_", "student_t_known_cor_correlated_"),
-    5 => ("_component",))
+    5 => ("_component",), 6 => ("brm_missing_totals", "brm_missing_shares"))
 function _rk_law_era(callee)
     name = string(callee)
     maximum((era for (era, parts) in _RK_LAW_ERA_NAMES if any(part -> occursin(part, name), parts));
@@ -233,11 +235,15 @@ b_g.b = b_g.z .* b_g.tau[1]
 so its draws are the standardized `b_g.z` and its value `b_g.b` a definition. A
 correlated block reads `b_g.b = b_g.z * transpose(b_g.tau .* b_g.L)`; a
 non-centred completion (`completions = :noncentered`) gets `x.z_mis`, its
-location and scale, and `x.y_mis = …`. An HSGP term's submodel `hsgp_x` gets
+location and scale, and `x.y_mis = …`; one with known group totals
+(`mi(x)::shares(total, rows)`) also gets the grouped entries' `x.z_shares`, their
+share values `x.y_shares = …` and each group's term, which the overlay observes
+through the placeholder the call passes (`x_shares_weights .~ …`). An HSGP term's submodel `hsgp_x` gets
 `hsgp_x.beta_raw` (or `hsgp_x.z` when grouped) and `hsgp_x.beta`. Converted
 blocks: Gaussian group-level blocks (with sampled, supplied or known scales and
 correlation), Student-t group-level blocks, one-margin or correlated, plain
-location-scale completions and HSGP basis weights that are independent, also
+location-scale completions, completions with known group totals (unless their
+free entries' law is not location-scale) and HSGP basis weights that are independent, also
 inside a component's submodel, where the overlay reaches them through the call
 (`mu.b_g.z`, `mu.inner.b_g.z` for a nested component). Others, a collection
 cell's blocks among them, keep their non-centred bodies in the model itself.
