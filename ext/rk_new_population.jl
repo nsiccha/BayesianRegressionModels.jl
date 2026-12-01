@@ -121,9 +121,9 @@ end
 # (terms, basis functions). The level sets are data-only definitions of the
 # program over the design's grouping columns (`g_fit_levels =
 # brm_fit_levels(g_fit)`, a multi-membership block's `vcat(g1, g2)`), which
-# RKPPL evaluates when it binds a design. A kernel of exactly those definitions
-# computes them from those columns alone: no other value of a design reaches the
-# draw, and a design's amounts, times or covariates cost nothing. That kernel
+# RKPPL retains in the built model's graph. A cut of that graph computes them
+# from those columns alone: no other value of a design reaches the draw, and
+# a design's amounts, times or covariates cost nothing. That cut
 # does not check the design; `binder(design)` does.
 function _rk_population_levels(binder, sites)
     rk = binder.rk
@@ -131,42 +131,20 @@ function _rk_population_levels(binder, sites)
     levels = binder.levels
     sets = Tuple(levels.level_sets[BRM._rk_record_root(site)] for site in sites)
     names = Tuple(unique(sets))
-    statements = Pair{Symbol,Any}[]
-    for s in BRM._rk_retained_program(rk).main.args
-        s = BRM._brm_undoc(s)
-        Meta.isexpr(s, :(=), 2) && s.args[1] isa Symbol && push!(statements, s.args[1] => s.args[2])
-    end
-    definitions = Dict{Symbol,Any}(statements)
-    # The definitions the level sets read, and the inputs they read.
-    inputs, needed, pending = Set{Symbol}(), Set{Symbol}(), collect(Symbol, names)
-    while !isempty(pending)
-        name = pop!(pending)
-        (name in needed || name in inputs) && continue
-        if haskey(definitions, name)
-            push!(needed, name)
-            append!(pending, BRM._rk_source_symbols!(Set{Symbol}(), definitions[name]))
-        elseif haskey(ports, name)
-            push!(inputs, name)
-        end
-    end
     # A fixed input keeps the fit's value; any other is a column of the design,
-    # the column a fit-role copy twins (`_rk_design_column_of`).
-    fixed = Tuple(sort!([name for name in inputs if haskey(binder.fitted, name)]; by=string))
-    bound = NamedTuple{fixed}(map(name -> binder.fitted[name], fixed))
-    have = Tuple(sort!([name for name in inputs if !haskey(bound, name)]; by=string))
+    # or the column a fit-role copy twins. The binder already records which
+    # grouping columns size these blocks; RK selects their definitions.
     twins = BRM._rk_plan_fit_inputs(rk.plan)
+    groups = Set(column for input in values(binder.level_inputs) for column in input.columns)
+    inputs = keys(BRM._rk_source_data_columns(rk, BRM._rk_retained_program(rk)))
+    # The binder also holds the fit's level sets for interpreting fitted
+    # coordinates. This cut must compute the requested sets from the design.
+    fixed = Tuple(name for name in keys(binder.fitted) if haskey(ports, name) && !(name in names))
+    bound = NamedTuple{fixed}(map(name -> binder.fitted[name], fixed))
+    have = Tuple(sort!([name for name in inputs
+        if get(twins, name, name) in groups && !haskey(bound, name)]; by=string))
     columns = map(name -> get(twins, name, name), have)
-    # The definitions in program order, each name they call or read resolved in
-    # the program's module as RKPPL resolves it there; authored in a module of
-    # its own, so the program's stays as it was.
-    program = _rk_program(rk).mod
-    locals = union(needed, inputs)
-    body = Expr(:block, (Expr(:(=), name, _rk_population_resolve(rhs, program, locals))
-        for (name, rhs) in statements if name in needed)...)
-    definition = Expr(:(=), Expr(:call, :brm_population_level_sets, have..., fixed...), body)
-    kernel = Core.eval(_rk_new_module(), Expr(:macrocall,
-        GlobalRef(ReactiveKernels, Symbol("@kernel")), LineNumberNode(0), definition))
-    read = ReactiveKernels.prepare(kernel; have=(have..., fixed...), want=names, bound)
+    read = ReactiveKernels.prepare(rk.model.spec; have=(have..., fixed...), want=names, bound)
     # A site's extents beyond its rows are those of the backend's own layout,
     # which no level set changes. (Its rows are its own binding's levels: a
     # data-free backend of a design that resampled them has that design's.)
@@ -175,15 +153,6 @@ function _rk_population_levels(binder, sites)
     extents = map(site -> Base.tail(layout[site]), sites)
     positions = map(set -> findfirst(==(set), names), sets)
     (; read, columns, extents, positions)
-end
-
-# A name a definition reads, other than one of `locals`, as its binding in the
-# program's module. A keyword's name stays a name.
-function _rk_population_resolve(x, mod, locals)
-    x isa Symbol && return x in locals || !isdefined(mod, x) ? x : GlobalRef(mod, x)
-    x isa Expr || return x
-    x.head === :kw && return Expr(:kw, x.args[1], _rk_population_resolve(x.args[2], mod, locals))
-    Expr(x.head, (_rk_population_resolve(a, mod, locals) for a in x.args)...)
 end
 
 # A block's rows: the levels of its level set, as its component's
