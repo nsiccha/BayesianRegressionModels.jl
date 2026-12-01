@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.470
+
+- `rk_new_population_effects` reads a design only through its columns of the
+  resampled groupings. A cut of the model computes their level sets from those
+  columns, and the level counts size the new levels' draws. A design that
+  differs only in other values (amounts, times, covariates, the number of rows)
+  now costs what a repeated design costs and draws the same effects, however
+  many such designs a caller cycles through. The binder's cache of its eight
+  most recent designs (0.2.460) is gone, and with it the full binding of every
+  other design.
+- The draw no longer binds or checks the rest of the design. `binder(design)`
+  still refuses a design exactly as before, for example one with an unseen
+  level of a grouping that is not resampled; a draw for such a design now
+  returns its effects. A design without a resampled grouping's column is an
+  `ArgumentError` naming the column.
+
 ## 0.2.469
 
 - **A plain component's `hsgp` term over a data column builds on RKBRMI.** A
