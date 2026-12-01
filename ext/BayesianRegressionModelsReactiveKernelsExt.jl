@@ -447,23 +447,44 @@ function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=not
     program.plans === nothing || BRM._brm_image_target() === nothing || lower()
     unbound, columns
 end
+# `graph_plan` is the plan whose binding built the graph this binding is
+# prepared on (`RKBRMI`'s `model_plan`): a `reprocess` replay shares its fit's.
 function _rk_bind_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing,
-        response_cell_ranks=(;))
+        response_cell_ranks=(;), graph_plan=plan)
     unbound, columns = _rk_lower_program(program, plan; frozen)
-    # A gathered response indexes the original rows even when no values were
-    # supplied. Its rank follows from the BRM gather. RKPPL gets each cell's
-    # size from the law at the current draw.
+    # An omitted response that holds one array per index needs its cell rank.
+    # RKPPL gets each cell's size from the law at the current draw.
+    # - A gathered response indexes the original rows even when no values were
+    #   supplied. Its rank follows from the BRM gather.
+    # - A response the graph's binding observed in cells keeps their rank: the
+    #   graph declares its port from those cells, and RK checks every bound
+    #   value against that declaration, so a flat stand-in is refused.
     ranks = Dict{Symbol,Any}(pairs(response_cell_ranks))
     for kernel in BRM._rk_plan_kernels(plan), obs in kernel.observations
-        obs.input.kind === :gather && obs.nested && !haskey(columns, obs.source) || continue
+        obs.nested && !haskey(columns, obs.source) || continue
         BRM._rk_joint_observation(obs.callable) && continue
         obs.source in BRM._rk_observed_names(plan) || continue
-        rank = obs.input.matrix_rows ? 2 : 1
+        gathered = obs.input.kind === :gather
+        rank = gathered ? (obs.input.matrix_rows ? 2 : 1) :
+            _rk_observed_cell_rank(graph_plan, obs.source)
+        rank === nothing && continue
         get!(ranks, obs.source, rank) == rank || throw(ArgumentError(
-            "response_cell_ranks: BRM gathers rank-$rank cells for `$(obs.source)`"))
+            "response_cell_ranks: $(gathered ? "BRM gathers" : "the fit observed") " *
+            "rank-$rank cells for `$(obs.source)`"))
     end
     isempty(ranks) && return bind_data(unbound, columns)
     bind_data(unbound, columns; response_cell_ranks=ranks)
+end
+
+# The rank of the arrays `plan`'s data held per index for a response, or
+# `nothing` when it held none there (a flat column, or a response absent there).
+function _rk_observed_cell_rank(plan, name::Symbol)
+    cells = get(plan.columns, name, nothing)
+    cells isa AbstractVector && !(cells isa BRM._BRMAbsentResponse) || return nothing
+    eltype(cells) <: AbstractArray && return ndims(eltype(cells))
+    !isempty(cells) && all(cell -> cell isa AbstractArray, cells) || return nothing
+    rank = ndims(first(cells))
+    all(cell -> ndims(cell) == rank, cells) ? rank : nothing
 end
 
 _rk_translate_from_emitted(plan::_RK_PLAN_TYPES, emitted::BRM._RKEmittedProgram) =
@@ -488,7 +509,8 @@ Base.@nospecializeinfer _rk_emit_program(@nospecialize(backend::BRM.RKBRMI)) =
 Base.@nospecializeinfer _rk_translated(@nospecialize(backend::BRM.RKBRMI)) =
     BRM._rk_once!(_rk_bind_backend, backend, backend.bound)
 Base.@nospecializeinfer _rk_bind_backend(@nospecialize(backend::BRM.RKBRMI)) =
-    _rk_bind_program(_rk_program(backend), backend.plan; frozen=_rk_frozen(backend))
+    _rk_bind_program(_rk_program(backend), backend.plan; frozen=_rk_frozen(backend),
+        graph_plan=backend.model_plan)
 # The fitted values a data-free backend binds frozen.
 Base.@nospecializeinfer _rk_frozen(@nospecialize(backend::BRM.RKBRMI)) =
     backend.fitted === nothing ? nothing : backend.fitted.frozen
@@ -519,7 +541,7 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
     if previous !== nothing && _rk_program(previous).child_revisions == revisions &&
             BRM._rk_same_callables(BRM._rk_retained_program(previous), emitted)
         program = _rk_program(previous)
-        bound = _rk_bind_program(program, plan; frozen)
+        bound = _rk_bind_program(program, plan; frozen, graph_plan=previous.model_plan)
         return previous.program, BRM._RKOnce(bound), previous.model
     end
     program = _rk_fitted_program(emitted, declaration, revisions)
