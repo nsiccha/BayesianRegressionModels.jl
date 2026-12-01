@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.467
+
+- **`rk_centering_cells` gathers a factor's level shares as `V[index]`** and
+  requires ReactiveKernels 0.1.463, whose `jax_source` translates a gather by
+  an integer index array of any rank (RK snag `jax-source-refus-1545eea9`). The
+  merged program's location definition reads
+  `vec(sum(weights .* V[index]; dims = 2))` in place of the equivalent
+  `reshape(V[vec(index)], size(index, 1), :)` of 0.2.466; values, the module's
+  inputs and the program without the call are unchanged. BRM's tests pin
+  ReactiveKernels `d9f3be8b1` (RK 0.1.463, RKPPL 0.1.298).
+
 ## 0.2.466
 
 - **`rk_centering_cells(rk)`: an RKBRMI's adaptive-centring cells as the
