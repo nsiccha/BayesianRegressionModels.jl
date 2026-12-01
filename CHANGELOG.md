@@ -30,6 +30,17 @@ instead of failing at run time.
   non-centred body.
 - A checkpoint an earlier BRM wrote for such a model is recognised as the
   non-centred spelling it is (`_rk_older_spellings`).
+- **A fitted state of a fit with non-centred completions replays.**
+  `RKBRMI(brmi, brm_fitted_state(rk))` for a fit
+  `rk = RKBRMI(brmi; completions = :noncentered)` (or a collection of `mi`
+  sources) was refused as a model "this version emits differently": the
+  data-free replay planned centred completions. It now reads the
+  parametrization from the state's program (the sources whose standardized
+  draws it declares) and replays as `reprocess(rk, design)` does: the same
+  completions, program and density (`test/rk_fitted_state.jl`). States of
+  earlier law eras replay as this BRM's (`test/rk_law_checkpoints.jl`). The
+  state's format is unchanged.
+
 ## 0.2.471
 
 - New-population level sets are computed directly by a cut of the built

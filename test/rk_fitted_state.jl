@@ -1109,3 +1109,48 @@ end
     @test issubset((:loc_in, :a, :q, :rate, :cell_scale, :nested_scale), reads)
     @test isdisjoint(reads, (:X, :n, :G, :w, :m_in, :noise_in, :dose, :t, :out, :known_sd, :y))
 end
+
+# A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them so
+# in its program; the state does not record the choice. Its data-free replay is
+# that fit's: the same completion parametrization, program and density as
+# `reprocess` of the fit (todo `0cmmwvq`; before, the replay planned centred
+# completions and refused the state as another model's).
+completions_data(rng, n) = let
+    x, z = randn(rng, n), randn(rng, n)
+    xm, zm = Vector{Union{Missing,Float64}}(x), Vector{Union{Missing,Float64}}(z)
+    xm[2:5:n] .= missing
+    zm[4:7:n] .= missing
+    (; xm, zm, y=0.3 .* x .- 0.2 .* z .+ randn(rng, n))
+end
+two_completions(d) = @brm d begin
+    sigma_x ~ Exponential(1)
+    mu_x ~ 1
+    mi(xm) ~ Normal(mu_x, sigma_x)
+    sigma_z ~ Exponential(1)
+    mi(zm) ~ Normal(0, sigma_z)
+    mu ~ 1 + xm + zm
+    sigma ~ Exponential(1)
+    y ~ Normal(mu, sigma)
+end
+
+@stestset "a fit with non-centred completions replays from its fitted state" begin
+    # New values on the same missing rows: the fit's draws are the replay's.
+    train, design = completions_data(Xoshiro(3), 20), completions_data(Xoshiro(4), 20)
+    for completions in (:noncentered, (:zm,), :centered)
+        fit = RKBRMI(two_completions(train); completions)
+        state = brm_fitted_state(fit)
+        replay = RKBRMI(two_completions(design), state)
+        @test BRM._rk_completion_mode(replay.plan) == completions
+        @test replay.fitted.state.program == state.program
+        expected = reprocess(fit, design)
+        u = 0.2 .* randn(Xoshiro(5), replay.model.layout.total)
+        @test density(replay, u) == density(expected, u)
+        # A state of the non-centred bodies BRM wrote before stating
+        # completions as their law (0.2.451) replays as this BRM's.
+        older = BRM._rk_with_noncentred_bodies(() -> brm_fitted_state(
+            RKBRMI(two_completions(train); completions)))
+        completions === :centered || @test older.program != state.program
+        @test RKBRMI(two_completions(design), older).fitted.state.program == state.program
+    end
+end
+

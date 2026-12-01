@@ -254,6 +254,12 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     frozen = _BRMFrozenReplay(state.scalars, groups, state.fits, record)
     # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
     planning = _RKFrozenPlanning(rebound, held_out, nothing, state.constants)
+    # A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them
+    # so; the state does not record the choice, its program does.
+    completions = _rk_stored_completion_mode(state.program,
+        () -> _rk_value_completions(_brm_with_frozen_replay(planning, frozen)))
+    completions === :centered || (planning = _RKFrozenPlanning(rebound, held_out, nothing,
+        state.constants, (completions, nothing)))
     replan() = _brm_with_frozen_replay(planning, frozen)
     # A state of the smooth-term spelling through 0.2.440 is planned in that
     # spelling first: its plan names the terms as the state's fits do
@@ -273,6 +279,40 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     _rk_check_replay_terms(plan; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     plan, emitted, state
+end
+
+# The completion parametrization a stored program was written in, as
+# `RKBRMI(brmi; completions)` takes it: the `mi` sources whose standardized draws
+# (`z_mis`, or `z_free` / `z_shares` with group totals) its overlay declares
+# (`<source>.z_mis[…] .~ …`, law era 1 or later) or the definition its
+# `<source> ~ callee(…)` statement calls does (a completion no era states as
+# its law). `completions()` lists the model's completions; it is planned only
+# when the program draws such a coordinate at all. The replay's whole-program
+# comparison still decides whether the state is this model's.
+const _RK_STANDARDIZED_DRAWS = r"\b(z_mis|z_free|z_shares)\b"
+function _rk_stored_completion_mode(program, completions)
+    any(line -> occursin(_RK_STANDARDIZED_DRAWS, line), program) || return :centered
+    sources = Symbol[c.source for c in completions()]
+    callees = Dict{Symbol,Symbol}()
+    for line in program
+        startswith(line, "statement: ") || continue
+        statement = Meta.parse(line[ncodeunits("statement: ")+1:end]; raise=false)
+        Meta.isexpr(statement, :call, 3) && statement.args[1] === :~ &&
+            statement.args[2] in sources && Meta.isexpr(statement.args[3], :call) &&
+            statement.args[3].args[1] isa Symbol &&
+            (callees[statement.args[2]] = statement.args[3].args[1])
+    end
+    noncentered = filter(sources) do source
+        callee = get(callees, source, nothing)
+        any(program) do line
+            startswith(line, "overlay: $source.") &&
+                occursin(_RK_STANDARDIZED_DRAWS, line) ||
+            callee !== nothing && startswith(line, "definition: $callee(") &&
+                occursin(_RK_STANDARDIZED_DRAWS, line)
+        end
+    end
+    isempty(noncentered) ? :centered :
+        length(noncentered) == length(sources) ? :noncentered : Tuple(noncentered)
 end
 
 # A stored program that is not the current one may be an older spelling of it,
