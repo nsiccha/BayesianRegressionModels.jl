@@ -497,4 +497,6 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # term's scan bound no longer copies its whole series per call.
 # 7977df6f8 (RKPPL 0.1.291) adds explicit joint row draws with Ref factors
 # and records every omitted outcome of such a row.
-rev = "7977df6f8fcc571e14d6a301c3b9f28d57d682f1"
+# 0c799d557 (RK 0.1.455, RKPPL 0.1.297) joins vectors of vectors row by row in
+# `jax_source`, as the JAX module of a keyed collection of mixed member shapes needs.
+rev = "0c799d557014599a91453374d46dae9cd11210cf"

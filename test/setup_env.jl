@@ -539,7 +539,12 @@ const PINS = [
     # 7977df6f8 (RKPPL 0.1.291) accepts explicit eachrow(hcat(...)) joint
     # draws with broadcast MvNormalCholesky constructors and a Ref factor,
     # and records every omitted outcome of such a row.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "7977df6f8fcc571e14d6a301c3b9f28d57d682f1"),
+    # 0c799d557 (RK 0.1.455, RKPPL 0.1.297) contains 7977df6f8. `jax_source`
+    # joins vectors of vectors row by row as Julia's `vcat` does (RK snag
+    # jax-source-vcat-d25722ea), which the JAX module of a keyed collection
+    # whose members return rows of different lengths needs
+    # (test/rk_jax_models.jl, "keyed members of mixed shape").
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "0c799d557014599a91453374d46dae9cd11210cf"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main

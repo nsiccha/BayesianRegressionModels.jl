@@ -87,6 +87,10 @@ _brm_concat_members(left, right) = vcat(left, right)
 # stability. When the shapes differ, give each scalar member a length-one
 # vector, as SBBRMI's ragged join does (`brm_member_vectors`), so the gathered
 # field has one concrete element type. `brm_subject_value` reads either shape.
+# The scalar members' rows are `vcat.(x)` rather than a comprehension: RK's JAX
+# export translates a helper's lowered code only when it has no loop
+# (reactivekernels-use §4j), and a comprehension lowers to one (snag
+# `jax-source-membe-a8a378ae`).
 const _BRMScalarMembers = AbstractVector{<:Real}
 const _BRMVectorMembers = AbstractVector{<:AbstractVector{<:Real}}
 _brm_concat_members(left::_BRMScalarMembers, right::_BRMVectorMembers) =
@@ -101,7 +105,7 @@ function _brm_concat_member_vectors(left, right)
 end
 _brm_member_eltype(x::_BRMScalarMembers) = eltype(x)
 _brm_member_eltype(x::_BRMVectorMembers) = eltype(eltype(x))
-_brm_member_vectors(::Type{T}, x::_BRMScalarMembers) where {T} = Vector{T}[T[v] for v in x]
+_brm_member_vectors(::Type{T}, x::_BRMScalarMembers) where {T} = convert(Vector{Vector{T}}, vcat.(x))
 _brm_member_vectors(::Type{T}, x::_BRMVectorMembers) where {T} = convert(Vector{Vector{T}}, x)
 
 # A numeric cell axis is also the provenance for rebuilding columns from a new
