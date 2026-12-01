@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.460
+
+- `rk_new_population_effects` prepares its two ReactiveKernels readers once
+  per design binder, at the first call, instead of binding the design and
+  preparing both again on every call. The seed's streams and the new levels'
+  shapes are now inputs of the prepared draw, so a later call with another
+  seed, draw count or draw positions only draws and transforms the effects. A
+  design equal to one of the binder's eight most recent designs also skips
+  binding and layout; any other design is bound and checked as before. Values
+  are unchanged. On test models drawing 100 new subjects, a repeated warm call
+  went from 6-23 ms, mostly fixed whatever the number of draws, to the draw
+  itself: 0.3-0.5 ms for one draw, 3-10 ms for 400. A design the binder has
+  not seen recently still costs about what a call did before, most of it
+  binding the design.
+
 ## 0.2.459
 
 - A record member's own grouping is reachable by the population routes on

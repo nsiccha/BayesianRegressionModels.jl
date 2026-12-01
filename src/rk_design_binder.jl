@@ -169,6 +169,12 @@ positive draw positions explicitly. Each stochastic declaration has its own
 stream. Student-t blocks share one fresh mixing weight across each level's
 terms, using that draw's degrees of freedom. The returned arrays can be kept
 and supplied to multiple readers.
+
+The binder prepares the draw once, at its first call. Later calls with any
+seed, draw count or draw positions only draw and transform the effects, and a
+design equal to one of the binder's eight most recent designs skips binding
+and layout as well. Any other design is bound, and so checked, as
+`binder(design)` checks it.
 """
 function rk_new_population_effects end
 
