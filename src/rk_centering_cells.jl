@@ -566,7 +566,8 @@ that predictor; and the basis weights of ungrouped HSGP terms. Not covered,
 each listed in `skipped` with its reason: correlated blocks, Student-t blocks,
 derived (bounded, known, R2D2) scales, `||` and other groupings with several
 columns on one predictor, cells centred on containing groupings or `rw` walks,
-stratified blocks, grouped HSGP terms and level cells, `car` and `cdar` cells.
+stratified and multi-membership blocks, grouped HSGP terms and level cells,
+`car` and `cdar` cells.
 
 The keywords are those of `adaptive_centering_cells`. Needs ReactiveKernelsPPL
 ≥ 0.1.284 (`jax_source`'s `cells`) and the ReactiveKernels extension.
