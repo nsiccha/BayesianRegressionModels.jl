@@ -171,10 +171,14 @@ terms, using that draw's degrees of freedom. The returned arrays can be kept
 and supplied to multiple readers.
 
 The binder prepares the draw once, at its first call. Later calls with any
-seed, draw count or draw positions only draw and transform the effects, and a
-design equal to one of the binder's eight most recent designs skips binding
-and layout as well. Any other design is bound, and so checked, as
-`binder(design)` checks it.
+seed, draw count or draw positions only draw and transform the effects. The
+draw reads a design only through its columns of the resampled groupings: their
+level sets, computed by the program's own definitions of them, size the fresh
+levels. So a design that differs only in other values (amounts, times,
+covariates, the number of rows) costs what a repeated one does and draws the
+same effects. The
+draw does not bind or check the rest of the design: `binder(design)` does, and
+refuses a design there exactly as before.
 """
 function rk_new_population_effects end
 
@@ -216,13 +220,16 @@ end
 struct _RKFitCoordinateLevels
     values::NamedTuple
     sized::Set{Symbol}
+    # The level set (a name among `values`) that sizes each block in `sized`.
+    level_sets::Dict{Symbol,Symbol}
     uncovered::Vector{String}
     fit_names::Vector{Symbol}
     inputs::NamedTuple
 end
 
 Base.@nospecializeinfer function _rk_fit_coordinate_levels(@nospecialize(rk::RKBRMI), groups)
-    none = _RKFitCoordinateLevels((;), Set{Symbol}(), String[], Symbol[], (;))
+    none = _RKFitCoordinateLevels((;), Set{Symbol}(), Dict{Symbol,Symbol}(), String[],
+        Symbol[], (;))
     isempty(groups) && return none
     statements = [_brm_undoc(s) for s in _rk_retained_program(rk).main.args
         if !(s isa LineNumberNode)]
@@ -266,7 +273,7 @@ Base.@nospecializeinfer function _rk_fit_coordinate_levels(@nospecialize(rk::RKB
         append!(entries, _rk_level_inputs(get(hsgp, block, nothing), block,
             Tuple(level_columns[level_set])))
     end
-    _RKFitCoordinateLevels(levels, sized, uncovered, fit_names,
+    _RKFitCoordinateLevels(levels, sized, Dict{Symbol,Symbol}(blocks), uncovered, fit_names,
         NamedTuple{Tuple(first.(entries))}(Tuple(last.(entries))))
 end
 

@@ -96,7 +96,8 @@ _rk_population_outputs(names, x) = NamedTuple{names}(x isa Tuple ? x : (x,))
 # fitted level sets, and the data a level's law reads (a prior's scalar, a
 # known scale), which a design may only repeat (`rk_design_binder`). So both
 # cuts bind the fit's own inputs, and the sampling cut takes the seed's streams
-# and the fresh draws' shapes as inputs.
+# and the fresh draws' shapes as inputs. A third cut computes those level sets
+# from a design (`_rk_population_levels`).
 function _rk_population(binder)
     graph = _rk_population_graph(binder)
     bound = merge(BRM.rk_bound_data(binder.rk), binder.levels.values)
@@ -109,77 +110,99 @@ function _rk_population(binder)
         ReactiveKernels.prepare(binder.rk.model.spec;
             have=(:unconstrained, innovations..., keys(bound)...), want=graph.groups, bound);
         batched=(:unconstrained, innovations...))
-    (; graph..., innovations, draw, read, designs=_RKPopulationDesigns())
+    (; graph..., innovations, draw, read, levels=_rk_population_levels(binder, graph.sites))
 end
 
-# The fresh draws' shapes of the designs a binder drew for most recently, each
-# beside an owned copy of that design's values of the fit's columns, so a
-# design equal to one of them skips binding and layout. Any other design is
-# bound, and so checked, as `binder(design)` checks it.
-struct _RKPopulationDesigns
-    lock::ReentrantLock
-    entries::Vector{Pair{Vector{Any},Any}}
-end
-_RKPopulationDesigns() = _RKPopulationDesigns(ReentrantLock(), Pair{Vector{Any},Any}[])
-const _RK_POPULATION_DESIGNS = 8
-struct _RKAbsentColumn end
-
-Base.@nospecializeinfer _rk_population_snapshot(binder, @nospecialize(design)) =
-    Any[BRM._brm_df_has_column(design, name) ? deepcopy(BRM._brm_df_column(design, name)) :
-        _RKAbsentColumn() for name in binder.columns]
-
-Base.@nospecializeinfer function _rk_population_same(snapshot, binder, @nospecialize(design))
-    for (name, value) in zip(binder.columns, snapshot)
-        present = BRM._brm_df_has_column(design, name)
-        if value isa _RKAbsentColumn
-            present && return false
-            continue
-        end
-        present || return false
-        column = BRM._brm_df_column(design, name)
-        typeof(column) === typeof(value) && isequal(column, value) || return false
+# The fresh draws' shapes on a design (snag `rk-new-populatio-249be1bc`: binding
+# every design the binder had not drawn for recently cost a downstream dose
+# sweep 10-150 ms per call). A site's draws have one row per level of the level
+# set that sizes its block, `1:length(levels(g))` in the block's component
+# (`_rk_fit_coordinate_levels`), and the fit's extent along every other axis
+# (terms, basis functions). The level sets are data-only definitions of the
+# program over the design's grouping columns (`g_fit_levels =
+# brm_fit_levels(g_fit)`, a multi-membership block's `vcat(g1, g2)`), which
+# RKPPL evaluates when it binds a design. A kernel of exactly those definitions
+# computes them from those columns alone: no other value of a design reaches the
+# draw, and a design's amounts, times or covariates cost nothing. That kernel
+# does not check the design; `binder(design)` does.
+function _rk_population_levels(binder, sites)
+    rk = binder.rk
+    ports = rk.model.spec.ports
+    levels = binder.levels
+    sets = Tuple(levels.level_sets[BRM._rk_record_root(site)] for site in sites)
+    names = Tuple(unique(sets))
+    statements = Pair{Symbol,Any}[]
+    for s in BRM._rk_retained_program(rk).main.args
+        s = BRM._brm_undoc(s)
+        Meta.isexpr(s, :(=), 2) && s.args[1] isa Symbol && push!(statements, s.args[1] => s.args[2])
     end
-    true
+    definitions = Dict{Symbol,Any}(statements)
+    # The definitions the level sets read, and the inputs they read.
+    inputs, needed, pending = Set{Symbol}(), Set{Symbol}(), collect(Symbol, names)
+    while !isempty(pending)
+        name = pop!(pending)
+        (name in needed || name in inputs) && continue
+        if haskey(definitions, name)
+            push!(needed, name)
+            append!(pending, BRM._rk_source_symbols!(Set{Symbol}(), definitions[name]))
+        elseif haskey(ports, name)
+            push!(inputs, name)
+        end
+    end
+    # A fixed input keeps the fit's value; any other is a column of the design,
+    # the column a fit-role copy twins (`_rk_design_column_of`).
+    fixed = Tuple(sort!([name for name in inputs if haskey(binder.fitted, name)]; by=string))
+    bound = NamedTuple{fixed}(map(name -> binder.fitted[name], fixed))
+    have = Tuple(sort!([name for name in inputs if !haskey(bound, name)]; by=string))
+    twins = BRM._rk_plan_fit_inputs(rk.plan)
+    columns = map(name -> get(twins, name, name), have)
+    # The definitions in program order, each name they call or read resolved in
+    # the program's module as RKPPL resolves it there; authored in a module of
+    # its own, so the program's stays as it was.
+    program = _rk_program(rk).mod
+    locals = union(needed, inputs)
+    body = Expr(:block, (Expr(:(=), name, _rk_population_resolve(rhs, program, locals))
+        for (name, rhs) in statements if name in needed)...)
+    definition = Expr(:(=), Expr(:call, :brm_population_level_sets, have..., fixed...), body)
+    kernel = Core.eval(_rk_new_module(), Expr(:macrocall,
+        GlobalRef(ReactiveKernels, Symbol("@kernel")), LineNumberNode(0), definition))
+    read = ReactiveKernels.prepare(kernel; have=(have..., fixed...), want=names, bound)
+    # A site's extents beyond its rows are those of the backend's own layout,
+    # which no level set changes. (Its rows are its own binding's levels: a
+    # data-free backend of a design that resampled them has that design's.)
+    layout = Dict(Symbol(join(p.path, ".")) => p.shape
+        for p in parameter_metadata(assign_layout(BRM.rk_bound_plan(rk))))
+    extents = map(site -> Base.tail(layout[site]), sites)
+    positions = map(set -> findfirst(==(set), names), sets)
+    (; read, columns, extents, positions)
 end
+
+# A name a definition reads, other than one of `locals`, as its binding in the
+# program's module. A keyword's name stays a name.
+function _rk_population_resolve(x, mod, locals)
+    x isa Symbol && return x in locals || !isdefined(mod, x) ? x : GlobalRef(mod, x)
+    x isa Expr || return x
+    x.head === :kw && return Expr(:kw, x.args[1], _rk_population_resolve(x.args[2], mod, locals))
+    Expr(x.head, (_rk_population_resolve(a, mod, locals) for a in x.args)...)
+end
+
+# A block's rows: the levels of its level set, as its component's
+# `1:length(levels(g))` counts them (RKPPL reads `DataAPI.levels`).
+_rk_population_rows(set) = length(BRM.CA.levels(set))
 
 Base.@nospecializeinfer function _rk_population_shapes(binder, population, @nospecialize(design))
-    designs = population.designs
-    shapes = _rk_population_recent!(designs, binder, design)
-    shapes === nothing || return shapes
-    snapshot = _rk_population_snapshot(binder, design)
-    plan = BRM._rk_design_plan(binder, design)
-    # The design layout sizes only the fresh draws. The fit layout still
-    # unpacks U, including for a fitted state restored without training rows.
-    layout = Dict(Symbol(join(p.path, ".")) => p.shape
-        for p in parameter_metadata(assign_layout(plan)))
-    shapes = map(s -> layout[s], population.sites)
-    lock(designs.lock)
-    try
-        # Another thread may have bound an equal design meanwhile.
-        recent = _rk_population_recent!(designs, binder, design)
-        recent === nothing || return recent
-        pushfirst!(designs.entries, snapshot => shapes)
-        length(designs.entries) > _RK_POPULATION_DESIGNS && pop!(designs.entries)
-    finally
-        unlock(designs.lock)
+    (; read, columns, extents, positions) = population.levels
+    # A loop, not a closure over `design`, whose type spells the model's columns.
+    values = Vector{Any}(undef, length(columns))
+    for (i, column) in enumerate(columns)
+        BRM._brm_df_has_column(design, column) || throw(ArgumentError(
+            "rk_new_population_effects: the design has no column `$column`, whose levels " *
+            "the new levels of $(join(binder.resample_groups, ", ")) take"))
+        values[i] = BRM._brm_df_column(design, column)
     end
-    shapes
-end
-
-# The shapes of a recent design equal to `design`, moved to the front, or `nothing`.
-Base.@nospecializeinfer function _rk_population_recent!(designs, binder, @nospecialize(design))
-    lock(designs.lock)
-    try
-        # A loop, not a closure over `design`, whose type spells the model's columns.
-        for (i, entry) in enumerate(designs.entries)
-            _rk_population_same(first(entry), binder, design) || continue
-            i == 1 || (deleteat!(designs.entries, i); pushfirst!(designs.entries, entry))
-            return last(entry)
-        end
-        nothing
-    finally
-        unlock(designs.lock)
-    end
+    sets = Base.invokelatest(read, values...)
+    sets = sets isa Tuple ? sets : (sets,)
+    map((p, extent) -> (_rk_population_rows(sets[p]), extent...), positions, extents)
 end
 
 function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,

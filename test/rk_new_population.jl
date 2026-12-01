@@ -28,6 +28,11 @@ curves = @brm begin
     log(length_scale(hsgp(x))) ~ 1 + (1 | series)
     y ~ Normal(mu, sigma)
 end
+membership = @brm begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + (1 | mm(g1, g2))
+    y ~ Normal(mu, sigma)
+end
 const training = (; subject=[1,1,2,2,3,3], series=[1,1,2,2,3,3],
     x=[0.,0.2,0.4,0.6,0.8,1.], y=[0.,1.,0.,1.,0.,1.])
 const seed = 19
@@ -152,41 +157,73 @@ end
     @test rk_new_population_effects(rk_design_binder(rk),training,U;seed) == (;)
 end
 
-# The docstring's cost contract: one prepared draw per binder, recent designs
-# skip binding, and every other design is bound and checked as `binder(design)`
-# checks it (snag rk-new-populatio-8838a472).
-@stestset "one prepared draw per binder; recent designs skip binding, others are checked" begin
+# The docstring's cost contract: one prepared draw per binder (snag
+# rk-new-populatio-8838a472), which reads a design only through the level sets
+# of its resampled groupings (snag rk-new-populatio-249be1bc). A cut of the
+# model computes them from those columns: the draws take the shapes the
+# design's own binding lays out, the design is never bound, and a design that
+# changes no level set (other amounts, times, covariates or rows) draws the
+# same effects. Checking the design is `binder(design)`'s.
+@stestset "one prepared draw per binder, which reads a design only through its resampled level sets" begin
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+    # The shapes the design's own binding lays out, which the draw used to read.
+    function bound_shapes(binder, design)
+        layout = Dict(Symbol(join(p.path, ".")) => p.shape
+            for p in parameter_metadata(assign_layout(BRM._rk_design_plan(binder, design))))
+        map(s -> layout[s], binder.population.value.sites)
+    end
+    members = (; g1=["a","b","c","a"], g2=["b","c","a","c"], y=[0.,1.,0.,1.])
+    cases = (
+        (student, training, (:subject,), [
+            (; subject=[31,32,33], x=[0.1,0.5,0.9], y=zeros(3)),
+            (; subject=[9,5,5,9,2,9], x=collect(0.0:0.2:1.0), y=zeros(6))]),
+        (curves, training, (:series, :subject), [
+            (; subject=[21,22,23,24], series=[12,11,11,12], x=[0.2,0.7,0.9,0.1], y=zeros(4)),
+            (; subject=[1,2,3], series=[4,5,6], x=[0.3,0.4,0.5], y=zeros(3))]),
+        (membership, members, (:g1, :g2), [
+            (; g1=["x","y"], g2=["y","x"], y=zeros(2)),
+            (; g1=["p","q","r","p"], g2=["q","w","v","w"], y=zeros(4))]),
+    )
+    for (builder, data, groups, designs) in cases, design in designs
+        rk = RKBRMI(builder(data))
+        U = randn(Xoshiro(5), rk.model.layout.total, 3) ./ 3
+        binder = rk_design_binder(rk; resample_groups=groups)
+        e = rk_new_population_effects(binder, design, U; seed)
+        @test keys(e) == keys(binder.level_inputs)
+        # Drawn without binding the design.
+        @test isempty(binder.classes)
+        population = binder.population.value
+        shapes = ext._rk_population_shapes(binder, population, design)
+        @test shapes == bound_shapes(binder, design)
+        sized = NamedTuple{population.sites}(shapes)
+        for name in keys(e)
+            site = name in population.groups ? first(population.locals[name]) : name
+            @test size(e[name]) == (sized[site]..., size(U, 2))
+        end
+        # Other values and more rows with the same level sets: the same draw.
+        other = map(v -> v isa Vector{Float64} ? 2 .* v .+ 1 : v, design)
+        @test rk_new_population_effects(binder, other, U; seed) == e
+        twice = map(v -> vcat(v, reverse(v)), design)
+        @test rk_new_population_effects(binder, twice, U; seed) == e
+        # Another seed, positions and a fresh binder.
+        @test rk_new_population_effects(binder, design, U[:, [3, 1]]; seed,
+            draw_positions=[3, 1]) == map(x -> selectdim(x, ndims(x), [3, 1]), e)
+        @test rk_new_population_effects(binder, design, U; seed=seed+1) != e
+        @test binder.population.value === population
+        @test rk_new_population_effects(rk_design_binder(rk; resample_groups=groups), design, U;
+            seed) == e
+    end
     rk = RKBRMI(curves(training))
     U = randn(Xoshiro(5), rk.model.layout.total, 3) ./ 3
     binder = rk_design_binder(rk; resample_groups=(:subject,))
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     d = (; subject=[31,32,33], series=[1,2,3], x=[0.1,0.5,0.9], y=zeros(3))
     e = rk_new_population_effects(binder, d, U; seed)
-    @test keys(e) == (:b_subject,)
-    population = binder.population.value
-    designs = population.designs.entries
-    @test length(designs) == 1
-    # Another seed, draw count and positions, and an equal design: the same
-    # prepared draw and no new design.
-    same = deepcopy(d)
-    @test rk_new_population_effects(binder, same, U[:, [3, 1]]; seed,
-        draw_positions=[3, 1]).b_subject == e.b_subject[:, :, [3, 1]]
-    @test rk_new_population_effects(binder, d, U; seed=seed+1).b_subject != e.b_subject
-    @test binder.population.value === population
-    @test length(designs) == 1
-    @test rk_new_population_effects(rk_design_binder(rk; resample_groups=(:subject,)), d, U; seed) == e
-    # A design changed in place after a call is bound again.
-    same.x[1] = 0.3
-    @test rk_new_population_effects(binder, same, U; seed) == e
-    @test length(designs) == 2
-    # An unseen level of a grouping the binder does not resample is refused,
-    # although the resampled levels are those of a recent design.
+    # An unseen level of a grouping the binder does not resample is
+    # `binder(design)`'s refusal; the draw does not read that column.
     unseen = merge(d, (; series=[1,2,99]))
     @test_throws Exception binder(unseen)
-    @test_throws Exception rk_new_population_effects(binder, unseen, U; seed)
-    @test length(designs) == 2
-    for k in 1:10
-        rk_new_population_effects(binder, merge(d, (; x=d.x .* (1 - k / 100))), U; seed)
-    end
-    @test length(designs) == ext._RK_POPULATION_DESIGNS
+    @test rk_new_population_effects(binder, unseen, U; seed) == e
+    # The resampled grouping's column is the one the draw needs.
+    @test_throws ArgumentError rk_new_population_effects(binder, Base.structdiff(d, (; subject=0)),
+        U; seed)
 end
