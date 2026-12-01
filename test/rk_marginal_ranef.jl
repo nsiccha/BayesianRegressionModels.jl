@@ -474,6 +474,25 @@ end
     @test size(effects.b_p_subject) == (2, 3, size(U, 2))
 end
 
+# A design omitting a response the fit observed in cells (`ya`, one vector per
+# subject) binds it absent in those cells: the replay prepares on the fit's
+# graph, whose `ya` port is declared from them, and ReactiveKernels checks each
+# bound value against that declaration (snag rk-marginal-rane-62ec60c5).
+@stestset "a replay binds an omitted response in the cells its fit observed" begin
+    fit = RKBRMI(RKM.reported_data(RKM.LONG_OMIT_C))
+    U = randn(Xoshiro(5), fit.model.layout.total, 3)
+    dense = (; RKM.LONG.subject, RKM.LONG.x, obs_subject=repeat(RKM.LONG.subject; inner=3),
+        t=repeat([0.2, 0.4, 0.6]; outer=4))
+    kept = rk_draw_values(fit, U, (:kept_out,)).kept_out
+    data_free = RKBRMI(RKM.reported_data(RKM.LONG_OMIT_C), brm_fitted_state(fit))
+    for rk in (fit, data_free)
+        design = reprocess(rk, dense)
+        @test design.model === rk.model
+        @test rk_bound_data(design).ya isa AbstractVector{Vector{Float64}}
+        @test rk_draw_values(design, U, (:kept_out,)).kept_out ≈ kept
+    end
+end
+
 @stestset "conditional RK replay draws interleaved LKJ margins under the configured priors" begin
     fit = RKBRMI(RKM.configured(RKM.OMIT_B))
     u = collect(range(-0.7, 0.8; length=fit.model.layout.total))

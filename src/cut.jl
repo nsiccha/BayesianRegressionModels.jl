@@ -341,9 +341,11 @@ Each column of `points` is a packed unconstrained draw for `backend`, including
 the parameters of omitted responses. Use this pair with RK graph readers,
 [`rk_design_binder`](@ref), or a posterior-predictive query on
 [`rk_bound_plan`](@ref). A compatible frozen replay of the fit can reuse the
-same batch. BRM supplies the cell rank for gathered responses. When an opaque
-cell calculation hides the rank, pass `response_cell_ranks=(y=1,)` for a
-vector per plate index or `(y=2,)` for a matrix. The predictive law supplies
+same batch. BRM supplies the cell rank for gathered responses and for a
+response the fit observed with one array per plate index. When an opaque cell
+calculation hides the rank of a response the fit did not observe, pass
+`response_cell_ranks=(y=1,)` for a vector per plate index or `(y=2,)` for a
+matrix. The predictive law supplies
 each cell's dimensions on the current design. Prepare this backend once for
 the design and pass its columns to the query.
 """

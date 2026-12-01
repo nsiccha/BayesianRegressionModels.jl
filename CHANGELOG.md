@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.460
+
+- A `reprocess` design, or a data-free replay of a fitted state, that omits a
+  response the fit observed with one array per plate index (`ya[i] ~
+  Normal(loc[i], s)` over `ya = [[0.3, 0.9], [-0.2], …]`) binds that response
+  absent in the fit's cells. The replay prepares on the fit's graph, whose
+  input for the response holds one vector per index, and ReactiveKernels
+  0.1.443 and later check every bound value against that input: the flat
+  placeholder bound before was refused with a `MethodError` from
+  `_AuthoredInputCheck`, so no value of the design could be read
+  (`rk_draw_values`, `rk_generated_replay`, `rk_design_binder` on such a
+  design). `rk_generated_replay` supplies that cell rank too; its
+  `response_cell_ranks` is needed only for a response the fit did not observe.
+
 ## 0.2.459
 
 - A record member's own grouping is reachable by the population routes on
