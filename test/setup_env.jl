@@ -544,7 +544,11 @@ const PINS = [
     # jax-source-vcat-d25722ea), which the JAX module of a keyed collection
     # whose members return rows of different lengths needs
     # (test/rk_jax_models.jl, "keyed members of mixed shape").
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "0c799d557014599a91453374d46dae9cd11210cf"),
+    # d9f3be8b1 (RK 0.1.463, RKPPL 0.1.298) contains 0c799d557. `jax_source`
+    # gathers by an integer index array of any rank (RK snag
+    # jax-source-refus-1545eea9), which `rk_centering_cells`' factor shares
+    # read (test/rk_centering_cells.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "d9f3be8b15daee937fb51ec5f7d4118cec8d3ee3"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main

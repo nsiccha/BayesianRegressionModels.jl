@@ -407,14 +407,11 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
         weights = define!("centering_share_weights",
             Expr(:call, :brm_level_share_weights, p.read.level, design, f.codes, n_levels),
             "Least-squares weights of those codes on each level's design (data-only).")
-        # The codes' coefficients, gathered by the flat index and laid out as
-        # the index table: `reshape(V[vec(index)], size(index, 1), :)` is
-        # `V[index]`, whose rank-2 gather `jax_source` does not translate.
-        gathered = Expr(:call, :reshape, Expr(:ref, f.vector, Expr(:call, :vec, index)),
-            Expr(:call, :size, index, 1), :(:))
+        # `V[index]` gathers the codes' coefficients in the index table's
+        # layout (a rank-2 gather; `jax_source` translates it from RK 0.1.463).
         push!(summands, Expr(:call, :vec, Expr(:call, :sum,
             Expr(:parameters, Expr(:kw, :dims, 2)),
-            Expr(:call, :.*, weights, gathered))))
+            Expr(:call, :.*, weights, Expr(:ref, f.vector, index)))))
     end
     value = length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...)
     location = define!("centering_location", Expr(:call, :reshape, value, :(:), 1),

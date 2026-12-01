@@ -499,4 +499,6 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # and records every omitted outcome of such a row.
 # 0c799d557 (RK 0.1.455, RKPPL 0.1.297) joins vectors of vectors row by row in
 # `jax_source`, as the JAX module of a keyed collection of mixed member shapes needs.
-rev = "0c799d557014599a91453374d46dae9cd11210cf"
+# d9f3be8b1 (RK 0.1.463, RKPPL 0.1.298) gathers by an integer index array of any
+# rank in `jax_source`, as `rk_centering_cells`' factor shares need.
+rev = "d9f3be8b15daee937fb51ec5f7d4118cec8d3ee3"
