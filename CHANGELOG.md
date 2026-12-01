@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.465
+
+- BRM requires ReactiveKernelsPPL 0.1.297 (was 0.1.291), the release its
+  tests already pin. With 0.1.291, `brm_svi_fit` could not minibatch a
+  per-subject model: preparing its partition threw `PartitionLocalityError`
+  (`_ppl_range_values(…) has no row form`) for the per-subject `@plate` cell
+  BRM emits, and a nested-units model threw `PlanningError: authored call
+  argument dependencies are cyclic`. With 0.1.291, the explicit joint-response
+  rows of 0.2.458 also took the general density path, which made a joint
+  model's density and gradient about 75 times (5 rows) to 2000 times
+  (400 rows) slower than the bracketed form. 0.1.297 lowers those rows to the
+  same structural joint response as the bracketed form. BRM's code is
+  unchanged.
+
 ## 0.2.464
 
 - `jax_source(rk.model, rk_bound_plan(rk))` emits a working module for a keyed
