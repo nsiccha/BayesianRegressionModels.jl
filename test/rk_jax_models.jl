@@ -349,8 +349,15 @@ end
 # CDF-based laws, a `dar` walk's truncated persistence prior included.
 @testset "censored, interval-censored and truncated laws" begin
     S = station_data()
+    # From ReactiveKernels 0.1.447 the interval-censored Normal's density calls
+    # declared scalar rules whose input checks sit inside a branch on the data,
+    # and `jax_source` refuses it (`a throw that depends on data has no JAX
+    # translation`) until those checks are masked to the lanes that take the call
+    # (RK todo `ReactiveKernels:jax-device/todos/2026-11-30T22-04-16-506-17a1mb4`).
+    # The fix makes this an unexpected pass: put the model back in the loop.
+    rounded = RKBRMI(JMS.rounded((; S.y_lo, S.y_hi, S.x)))
+    @test_broken jax_source(rounded.model, rk_bound_plan(rounded)) isa JAXSource
     for build in (() -> RKBRMI(JMS.detection_limit((; y = S.ycens, S.x, S.lod))),
-            () -> RKBRMI(JMS.rounded((; S.y_lo, S.y_hi, S.x))),
             () -> RKBRMI(JMS.truncated_response((; y = abs.(S.y), S.x))),
             () -> RKBRMI(JMS.differenced_walk((; S.y, day_grid = collect(1.0:9.0), day_idx = Int.(S.day)))))
         check_model(build())
@@ -491,4 +498,73 @@ car_data(area, from, to) = (; area, from, to, y = 0.2 .* sin.(1:length(area)),
             end
         end
     end
+end
+
+# A keyed collection whose members return a number for some records and a
+# vector for others, or vectors of different lengths, joins its members' rows
+# (`_brm_concat_members`) before a parent `@plate` reads them with
+# `brm_subject_value`, as `test/component_collection_subject_gather.jl` checks
+# against Stan. Its JAX module needs ReactiveKernels 0.1.455, which joins vectors
+# of vectors row by row as Julia's `vcat` does (snag `jax-source-membe-a8a378ae`).
+module JaxKeyedMembers
+using BayesianRegressionModels, Distributions
+@brm function reading(entry)
+    bias ~ Normal(0, 1)
+    if entry.series
+        value = bias .+ entry.grid
+    else
+        value = bias + entry.level
+    end
+    return (; value)
+end
+@brm function scaled_reading(entry)
+    bias ~ Normal(0, 1)
+    if entry.series
+        value = bias .+ entry.grid
+    else
+        value = bias .* entry.grid
+    end
+    return (; value)
+end
+gathered = @brm begin
+    for entry in records
+        channels[entry.id] ~ reading(entry)
+    end
+    values = channels.value
+    n_members = constant(length(records))
+    @plate for i in eachindex(y)
+        selected = [brm_subject_value(values[j], i) for j in 1:n_members]
+        shared[i] = sum(weights .* selected)
+        y[i] ~ Normal(shared[i], 1)
+    end
+end
+gathered_scaled = @brm begin
+    for entry in records
+        channels[entry.id] ~ scaled_reading(entry)
+    end
+    values = channels.value
+    n_members = constant(length(records))
+    @plate for i in eachindex(y)
+        selected = [brm_subject_value(values[j], i) for j in 1:n_members]
+        shared[i] = sum(weights .* selected)
+        y[i] ~ Normal(shared[i], 1)
+    end
+end
+end
+
+@testset "keyed members of mixed shape" begin
+    vector_b = (; id = :b, series = true, grid = [0.5, 1.2, -0.3], level = 0.0)
+    vector_a = (; id = :a, series = true, grid = [1.1, -0.2, 0.7], level = 0.0)
+    scalar_b = (; id = :b, series = false, grid = Float64[], level = 0.4)
+    scalar_a = (; id = :a, series = false, grid = Float64[], level = -0.3)
+    joined(records) = (; records, weights = [0.3, 0.8], y = [0.2, -0.1, 0.3])
+    # A number beside a vector, in both member orders.
+    check_model(RKBRMI(JaxKeyedMembers.gathered(joined([vector_b, scalar_a]))))
+    check_model(RKBRMI(JaxKeyedMembers.gathered(joined([scalar_b, vector_a]))))
+    # Every member a vector or every member a number: one shape, no row join.
+    check_model(RKBRMI(JaxKeyedMembers.gathered(joined([vector_b, vector_a]))))
+    check_model(RKBRMI(JaxKeyedMembers.gathered(joined([scalar_b, scalar_a]))))
+    # Two branch variants that both return vectors, of lengths 3 and 4.
+    check_model(RKBRMI(JaxKeyedMembers.gathered_scaled(joined([vector_b,
+        (; id = :a, series = false, grid = [1.1, -0.2, 0.7, 0.4], level = 0.0)]))))
 end

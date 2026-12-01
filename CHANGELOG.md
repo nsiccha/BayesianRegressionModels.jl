@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.463
+
+- `jax_source(rk.model, rk_bound_plan(rk))` emits a working module for a keyed
+  component collection (`for entry in records; coll[entry.id] ~
+  component(entry); end`) whose members return a number for some records and
+  a vector for others, or vectors of different lengths, as when a parent
+  `@plate` reads them with `brm_subject_value(values[j], i)`. Before, the
+  emitter refused the member join (`JAXEmissionError: the function
+  `_brm_member_vectors` has loops or branches`), and with that fixed the
+  module failed in Python on the join of rows of different lengths. BRM's
+  join no longer loops, and ReactiveKernels 0.1.455 joins vectors of vectors
+  row by row, so the `[compat]` floor is now `ReactiveKernels = "0.1.455"`.
+  Native values are unchanged. `test/rk_jax_models.jl`, "keyed members of
+  mixed shape", checks both member orders, every member a vector, every
+  member a number, and two variants returning vectors of lengths 3 and 4
+  against native RK in value and gradient (snag `jax-source-membe-a8a378ae`).
+  Since ReactiveKernels 0.1.447, `jax_source` refuses a model with an
+  `interval_censored(Normal(...))` response (`a throw that depends on data has
+  no JAX translation`) until RK masks its declared rules' input checks to the
+  lanes that take them (RK todo `17a1mb4`); `test/rk_jax_models.jl` marks that
+  case broken. Its native fit is unaffected.
+
 ## 0.2.462
 
 - A `reprocess` design, or a data-free replay of a fitted state, that omits a
