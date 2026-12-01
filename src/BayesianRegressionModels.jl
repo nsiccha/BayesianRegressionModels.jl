@@ -245,6 +245,7 @@ include("adaptive_centering.jl")
 include("adaptive_centering_projection.jl")
 include("rk_adaptive_centering.jl")
 include("adaptive_centering_cells.jl")
+include("rk_centering_cells.jl")
 include("posterior_diagnostics.jl")
 # Per-draw random-effect SDs, correlations and per-level effects, read from
 # the emitted carriers through the descriptor and the description metadata.
@@ -310,7 +311,7 @@ export primary_censored, double_interval_censored, PrimaryCensored, DoubleInterv
 # Fusion append API (cross-package: the RK reporter resolves this by name).
 export rk_translate_artifact
 export rk_artifact_inputs
-export rk_bound_data, rk_bound_plan, rk_design_binder, RKDesignBinder
+export rk_bound_data, rk_bound_plan, rk_centering_cells, rk_design_binder, RKDesignBinder
 export rk_prior_draws, rk_generated_draws, rk_generated_replay
 export rk_new_population_effects
 export brm_fitted_state, BRMFittedState

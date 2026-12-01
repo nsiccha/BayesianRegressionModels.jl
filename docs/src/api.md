@@ -308,6 +308,7 @@ restan_data
 rk_artifact_inputs
 rk_bound_data
 rk_bound_plan
+rk_centering_cells
 rk_design_binder
 rk_model
 rk_new_population_effects
