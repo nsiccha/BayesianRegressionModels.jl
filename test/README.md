@@ -196,6 +196,13 @@ during the call. A test that fits, or builds a `car` term, includes
 `fitting_packages.jl`, which imports them. Run it with
 `julia --startup-file=no --project=test test/lazy_dependencies.jl`.
 
+That file also runs `fitting_dependency_diagnostics.jl`, an isolated loader-state
+check of BRM's fitting fallback with tiny stand-in packages. It checks unloaded,
+loaded-but-inactive, mixed, and all-loaded states: imports name only unloaded
+packages, while inactive extensions suggest resolving the environment and
+restarting Julia. Run this check alone without the numerical fitting stack with
+`julia --startup-file=no --project=@stdlib test/fitting_dependency_diagnostics.jl`.
+
 `hsgp_basis_js.jl` checks `StatisticalPreparation.hsgp_basis`:
 - **Exactness.** It equals bit for bit an independent oracle, SB's per-axis
   `_brm_apply_hsgp` tensored in `CartesianIndices(k)` order. This covers one to

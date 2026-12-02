@@ -19,6 +19,8 @@ const BRM = BayesianRegressionModels
 const REPO = dirname(@__DIR__)
 const EXTENSIONS = BRM._BRM_FITTING_EXTENSIONS
 
+include("fitting_dependency_diagnostics.jl")
+
 # Every unquoted identifier in `ex`, with its line.
 function _identifiers!(out, ex, line=0)
     if ex isa Symbol

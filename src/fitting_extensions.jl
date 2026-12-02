@@ -51,13 +51,37 @@ const _BRM_FITTING_FUNCTIONS = (
 )
 
 function _brm_missing_fitting_package(name::Symbol)
-    missing_now = [String(n) for n in keys(_BRM_FITTING_EXTENSIONS)
+    # Take the loader's locked snapshot: an inactive extension does not imply
+    # its package is absent (a stale manifest can omit the extension entirely).
+    loaded = Set(Symbol(Base.PkgId(m).name) for m in Base.loaded_modules_array())
+    inactive = [n for n in keys(_BRM_FITTING_EXTENSIONS)
         if Base.get_extension(@__MODULE__, _BRM_FITTING_EXTENSIONS[n]) === nothing]
-    error("BayesianRegressionModels: this needs `$name`, a weak dependency of BRM. " *
-        "Add it to your environment and load it first (`import $name`). Fitting uses " *
+    missing_now = filter(n -> n ∉ loaded, inactive)
+    inactive_loaded = filter(n -> n ∈ loaded, inactive)
+    message = if name ∈ loaded
+        "BayesianRegressionModels: `$name` is loaded, but BRM's extension " *
+            "`$(_BRM_FITTING_EXTENSIONS[name])` is not active. "
+    else
+        "BayesianRegressionModels: this needs `$name`, a weak dependency of BRM. " *
+            "Add it to your environment and load it first (`import $name`). "
+    end
+    message *= "Fitting uses " *
         "$(join(keys(_BRM_FITTING_EXTENSIONS), ", ")), and building a `car` term uses " *
-        "SelectedInversion; to load every one this session lacks: " *
-        "`import $(join(missing_now, ", "))`.")
+        "SelectedInversion. "
+    if !isempty(missing_now)
+        message *= "To load every fitting package this session lacks: " *
+            "`import $(join(missing_now, ", "))`. "
+    end
+    if !isempty(inactive_loaded)
+        message *= "Loaded packages with inactive BRM extensions: " *
+            "$(join(inactive_loaded, ", ")). The environment's manifest may predate " *
+            "these extensions. Run `import Pkg; Pkg.resolve()` in the active " *
+            "environment, or rerun its setup script (for BRM's tests: " *
+            "`julia --project=test test/setup_env.jl`), then restart Julia and " *
+            "load BRM and the packages again. If the extensions remain inactive, " *
+            "check earlier extension-loading errors."
+    end
+    error(rstrip(message))
 end
 
 # A call that reaches the fallback with `name`'s extension loaded began before
