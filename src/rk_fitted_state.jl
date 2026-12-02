@@ -485,7 +485,14 @@ Base.@nospecializeinfer RKBRMI(@nospecialize(brmi::BRMI), state::BRMFittedState;
 Base.@nospecializeinfer function _rk_brmi_data(@nospecialize(brmi::BRMI))
     # Data preparation resolves prior addresses too. Match the training
     # constructor before it sees optional addresses for absent model terms.
-    columns = _rk_training_columns(_brm_resolve_optional_priors(brmi))
+    brmi = _brm_resolve_optional_priors(brmi)
+    columns = _brm_backend_context(brmi; retain_mm_sources=true).data
+    # Reconstruction needs the original payloads, before backend preparation
+    # turns collection axes and observed-member rows into numeric arrays.
+    # Keep prepared fields as a fallback, but let raw data take precedence.
+    for op in _brm_operation_values(brmi)
+        _rk_raw_data_columns!(columns, op)
+    end
     names = Tuple(sort!(collect(keys(columns))))
     NamedTuple{names}(Tuple(columns[name] for name in names))
 end
