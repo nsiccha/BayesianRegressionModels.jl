@@ -3019,11 +3019,13 @@ child plates and scans.
 
 `rk_studentt_scale_priors.jl` checks addressed HSGP and group scale priors
 written as `LocationScale(location, scale, TDist(df))`, with scalar data for
-the arguments and bounds. Keyword and positional truncation agree; normalized
+the arguments and truncation bounds (group restriction bounds are literals).
+Keyword and positional truncation agree; normalized
 truncation differs from support restriction by the independent CDF mass.
 Half-laws and noncentral finite windows are compared with Distributions.jl
 densities and analytic gradient differences against a Normal control. Complete
-printed-source replay and caller data ownership are checked as well.
+printed-source replay and caller data ownership are checked as well. Testset
+filters select `HSGP` or `group`.
 
 `rk_statistical_first_call.jl` checks, in a fresh process, that the first
 `rkppl_model(name)` call of a session returns every catalogue body: one call
