@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.476
+
+- `RKBRMI` accepts Student-t scale priors written as
+  `LocationScale(location, scale, TDist(df))` on addressed HSGP and group
+  terms, including `truncated` and `restricted` wrappers. These priors use
+  the same native Student-t translation as declared scalar parameters,
+  preserving their bounds and the normalization of explicit truncation.
+  Previously bounded addressed Student-t priors failed during construction
+  with an unknown `brm_value_function` distribution.
+
 ## 0.2.475
 
 - `brm_coordinate_transport` pairs a record component member's own

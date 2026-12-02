@@ -34,12 +34,25 @@ _rk_value_dummy(values, level) = Float64.(isequal.(values, level))
 # preserving the original family kernel. Mathematical truncation keeps its
 # own normalized wrapper. This also applies when a prior addresses a log
 # hyper-intercept rather than a shared positive scale.
+_rk_ast_prior_family(prepared, bindings, taken) =
+    _rk_value_expr!(bindings, prepared, taken)
+_rk_ast_prior_family(prepared::_BRMPreparedExpr, bindings, taken) =
+    _rk_ast_prior_family(prepared.callable, prepared, bindings, taken)
+_rk_ast_prior_family(_callable, prepared, bindings, taken) =
+    _rk_value_expr!(bindings, prepared, taken)
+function _rk_ast_prior_family(::Type{LocationScale}, prepared, bindings, taken)
+    # Addressed priors use the same Julia-to-RKPPL family translation as
+    # declared scalars, including beneath a support or truncation wrapper.
+    family, args, _ = _rk_locationscale_studentt(prepared, :term)
+    Expr(:call, family, map(arg -> _rk_value_expr!(bindings, arg, taken), args)...)
+end
+
 function _rk_ast_declared_prior(prior, bindings, taken)
     prepared = _brm_prepare_expr(prior)
     prepared.callable === truncated &&
         return _rk_ast_truncated_prior(prepared, bindings, taken)
     _rk_declaration_bounded(prepared) ||
-        return _rk_value_expr!(bindings, prepared, taken)
+        return _rk_ast_prior_family(prepared, bindings, taken)
     _rk_ast_restricted_prior(prepared, bindings, taken)
 end
 
@@ -58,7 +71,7 @@ function _rk_ast_restricted_prior(prepared, bindings, taken; floor=nothing)
         max(floor, Float64(lower)) : _BRMPreparedExpr(max, (floor, lower), (;)))
     lower = _rk_value_expr!(bindings, lower, taken)
     upper = _rk_value_expr!(bindings, get(prepared.kwargs, :upper, Inf), taken)
-    Expr(:call, :restricted, _rk_value_expr!(bindings, base, taken), lower, upper)
+    Expr(:call, :restricted, _rk_ast_prior_family(base, bindings, taken), lower, upper)
 end
 
 function _rk_ast_truncated_prior(prepared, bindings, taken)
@@ -76,7 +89,7 @@ function _rk_ast_truncated_prior(prepared, bindings, taken)
     lower === nothing && (lower = -Inf)
     upper === nothing && (upper = Inf)
     Expr(:call, :truncated,
-        _rk_value_expr!(bindings, first(args), taken),
+        _rk_ast_prior_family(first(args), bindings, taken),
         _rk_value_expr!(bindings, lower, taken),
         _rk_value_expr!(bindings, upper, taken))
 end
@@ -106,7 +119,7 @@ function _rk_ast_positive_prior(prior, bindings, taken; default=:HalfNormal)
         return _rk_ast_truncated_prior(prepared, bindings, taken)
     _rk_declaration_bounded(prepared) &&
         return _rk_ast_restricted_prior(prepared, bindings, taken; floor=0.0)
-    expression = _rk_value_expr!(bindings, prepared, taken)
+    expression = _rk_ast_prior_family(prepared, bindings, taken)
     family = nameof(getf(prior))
     family in (:Exponential, :Gamma, :InverseGamma, :LogNormal, :Weibull,
         :HalfNormal, :HalfCauchy, :truncated) && return expression
