@@ -94,12 +94,13 @@ _walk(x, inside_nested_brm::Bool) = begin
                 "qualified/dotted calls are not allowed in formulas (got `$fname`). " *
                 "Use a bare allowlisted function name.")
         end
-        if fname isa Expr && fname.head == :curly
-            tname = fname.args[1]
-            tname isa Symbol && tname ∉ _ALLOWED_CALLS &&
-                return FormulaSecurityError(
-                    "type constructor `$tname` is not in the formula allowlist")
-        end
+        # A computed callee is executable Julia while @brm constructs its IR.
+        # In particular, a block callee can assign through a module binding
+        # before returning its function. The formula-local walk skips call
+        # heads, so those bindings are not converted to data columns. Admit
+        # only the bare function names whose behavior the allowlist covers.
+        fname isa Symbol || return FormulaSecurityError(
+            "formula calls must use a bare allowlisted function name (got `$fname`)")
     end
     x.head ∉ _SAFE_HEADS &&
         return FormulaSecurityError(
