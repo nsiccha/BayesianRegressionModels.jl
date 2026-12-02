@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.474
+
+- `rk_generated_draws` applies the standard non-centred overlay to
+  omitted-response law blocks inside `@generate`, including Hilbert-space
+  Gaussian process (HSGP) terms, group effects and components. This preserves
+  the completed replay's parameter coordinates. Previously these calls failed
+  with "where no standard overlay reaches". As before, each omitted law needs
+  a normalized generator.
+
 ## 0.2.473
 
 - **Requires ReactiveKernelsPPL 0.1.304.** A model with a group-level block

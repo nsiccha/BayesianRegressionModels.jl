@@ -607,11 +607,18 @@ end
     end
 end
 
-@stestset "a law callee read outside a main-block call is refused" begin
+@stestset "a law callee read outside an overlayable call is refused" begin
     emitted = EXT._rk_program(RKBRMI(last(MODELS[1])())).emitted
     callee = only(keys(emitted.laws))
-    main = Expr(:block, emitted.main.args..., :(extra = $callee))
-    @test_throws r"outside a main-block call" BRM._rk_law_overlay(BRM._rk_with_main(emitted, main))
+    # Scoped merge does not reach plate/scan cells, including generated ones.
+    for extra in (:(extra = $callee), :(@plate for i in 1:2
+            extra[i] ~ $callee()
+        end), :(@generate @plate for i in 1:2
+            extra[i] ~ $callee()
+        end))
+        main = Expr(:block, emitted.main.args..., extra)
+        @test_throws r"where no standard overlay reaches" BRM._rk_law_overlay(BRM._rk_with_main(emitted, main))
+    end
 end
 
 @stestset "rkppl_overlay and part = :overlay give the sampled model" begin
