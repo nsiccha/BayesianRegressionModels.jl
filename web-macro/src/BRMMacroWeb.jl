@@ -18,6 +18,7 @@ using LogDensityProblems
 # its own import.
 using LogExpFunctions: logistic, logit, softmax, logsumexp
 using StanBlocks
+using StanBlocks: stan_code
 using Distributions
 using OrderedCollections: OrderedDict
 using WarmupHMC: initialize_mcmc, adaptive_warmup_mcmc
@@ -57,8 +58,8 @@ using BayesianRegressionModels: AbstractColumn, MissingColumn, DataColumn,
     BetaBinomial, BetaBinomial2, CircularVonMises,
     # Accessors used unqualified by html_expr.jl and stan_compile code.
     name, getargs, getf, getkwargs, getop,
-    # Macro / pipeline entry points called by Formula + stan_code.
-    parse!, _brm, stan_code, maybedata
+    # Macro / pipeline entry points called by Formula and AppData.
+    parse!, _brm, maybedata
 # Extension hooks — use `import` (not `using`) so a confidential -ext.jl can
 # ADD methods to the same function binding rather than creating a shadowing
 # local function.

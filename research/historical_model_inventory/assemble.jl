@@ -13,10 +13,7 @@ const ALL_OUTPUT = joinpath(ROOT, "all_source_rows_matrix.tsv")
 const DEPLOYED_OUTPUT = joinpath(ROOT, "model_matrix.tsv")
 const SOURCE_SUMMARY_OUTPUT = joinpath(ROOT, "final_summary_by_source.tsv")
 
-tsv_unescape(value) = replace(value,
-    "\\t" => "\t", "\\n" => "\n", "\\r" => "\r", "\\\\" => "\\")
-tsv_escape(value) = replace(string(value),
-    '\\' => "\\\\", '\t' => "\\t", '\n' => "\\n", '\r' => "\\r")
+include(joinpath(@__DIR__, "tsv_fields.jl"))
 
 function read_tsv(path; escaped=true)
     lines = readlines(path)
