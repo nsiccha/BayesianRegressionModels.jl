@@ -548,6 +548,9 @@ const PINS = [
     # gathers by an integer index array of any rank (RK snag
     # jax-source-refus-1545eea9), which `rk_centering_cells`' factor shares
     # read (test/rk_centering_cells.jl).
+    # 0e6e4840a (RK 0.1.474, RKPPL 0.1.302) keeps undotted elementwise array
+    # arithmetic, including unary minus, local to a partition's selected rows
+    # (test/nlme_svi.jl, "flat-row grouped observations").
     # 743c08b2e (RK 0.1.474, RKPPL 0.1.304) contains 215bf8e9c. A density
     # catalogue plate over an elementwise two-axis array prior (BRM's group
     # block `z[levels(g), 1:K]`) runs over the entries' column-major positions,

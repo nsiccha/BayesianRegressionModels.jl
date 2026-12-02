@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.477
+
+- Require ReactiveKernels 0.1.474 for flat-row grouped observations in
+  minibatch SVI. This release evaluates undotted elementwise array arithmetic,
+  including unary `-CL`, at a cell's selected rows instead of rejecting the
+  partition as nonlocal. The existing test pin contains the repair;
+  the ReactiveKernelsPPL floor remains 0.1.304.
+
 ## 0.2.476
 
 - `RKBRMI` accepts Student-t scale priors written as
