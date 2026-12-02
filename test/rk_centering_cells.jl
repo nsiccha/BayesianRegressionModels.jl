@@ -38,6 +38,34 @@ function centering_data(; seed=5, G=8, n=10)
        h=categorical(rand(rng, ["h1", "h2", "h3"], G * n)))
 end
 
+# A lone population intercept is emitted as a scalar, also beside factors or
+# smooths. Its projection onto a random slope is not generally weight one.
+function scalar_intercept_models(data)
+    (
+        intercept=RKBRMI(@brm data begin
+            sigma ~ restricted(Normal(0, 1); lower=0.0)
+            mu ~ 1 + (1 | g)
+            y ~ Normal(mu, sigma)
+        end),
+        slope=RKBRMI(@brm data begin
+            sigma ~ Exponential(1)
+            mu ~ 1 + (0 + x | g)
+            y ~ Normal(mu, sigma)
+        end),
+        factor=RKBRMI(@brm data begin
+            sigma ~ Exponential(1)
+            mu ~ 1 + factor(h) + (1 | g)
+            y ~ Normal(mu, sigma)
+        end),
+        renamed=RKBRMI(@brm data begin
+            sigma ~ Exponential(1)
+            eta ~ 1 + (1 | g)
+            mu = eta
+            y ~ Normal(mu, sigma)
+        end),
+    )
+end
+
 # ---- the rows' map, from the rows alone -------------------------------------
 
 logistic(v) = inv(1 + exp(-v))
@@ -205,6 +233,41 @@ end
           jax_source(none.model, rk_bound_plan(none)).text
 end
 
+@stestset "scalar population intercepts and their level projections" begin
+    for G in (1, 6)
+        rng = Xoshiro(1)
+        n = 10G
+        data = (; y=randn(rng, n), x=collect(range(-1.0, 1.0; length=n)),
+            g=repeat(1:G, 10), h=repeat(["a", "b"], n ÷ 2))
+        for (label, rk) in pairs(scalar_intercept_models(data))
+            rows = adaptive_centering_cells(rk)
+            before = rkppl_source(rk)
+            identity_before = BRM._brm_rk_binding_identity(rk, "scalar-test")
+            c = rk_centering_cells(rk)
+            @test c.cells !== nothing
+            @test isempty(c.skipped)
+            @test length(only(values(c.design)).rows) == G
+            @test rkppl_source(rk) == before
+            @test BRM._brm_rk_binding_identity(rk, "scalar-test") == identity_before
+            @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+                ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+            cell = only(values(c.cells))
+            for x in centering_points(rk, rows)
+                names = Tuple(v for v in (cell.location, cell.log_scale) if v isa Symbol)
+                q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(x,))
+                vals = Base.invokelatest(q, x)
+                value(v) = v isa Symbol ? vals[findfirst(==(v), names)] : v
+                check_endpoints(c, rows, x, _ -> (value(cell.location), value(cell.log_scale)))
+                if label in (:intercept, :renamed)
+                    intercept = label === :renamed ? "eta_Intercept" : "mu_Intercept"
+                    i = findfirst(==(intercept), String.(BRM._rk_layout_coordinate_names(rk)))
+                    @test vec(value(cell.location)) ≈ fill(x[i], G)
+                end
+            end
+        end
+    end
+end
+
 # ---- the Python/JAX module ----------------------------------------------------
 
 const _BRM_JAX_CHARTED_DRIVER = raw"""
@@ -349,6 +412,49 @@ end
         for (key, d) in pairs(c.design)
             entry = out["layout"][String(key)]
             @test entry["stop"] - entry["start"] == length(d.rows)
+        end
+    end
+end
+
+@stestset "scalar-intercept Python/JAX cells" begin
+    if brm_jax_require_python()
+        rng = Xoshiro(1)
+        G, n = 6, 60
+        g = repeat(1:G, 10)
+        x = collect(range(-1.0, 1.0; length=n))
+        x[g .== 1] .= 0.0 # a random-slope level with no design information
+        data = (; y=randn(rng, n), x, g, h=repeat(["a", "b"], n ÷ 2))
+        models = scalar_intercept_models(data)
+        for rk in (models.intercept, models.slope)
+            rows = adaptive_centering_cells(rk)
+            c = rk_centering_cells(rk)
+            @test c.cells !== nothing && isempty(c.skipped)
+            src = jax_source(c.model, c.plan; cells=c.cells)
+            plain = jax_source(rk.model, rk_bound_plan(rk))
+            inputs = rk_bound_data(rk, src)
+            @test inputs == rk_bound_data(rk, plain)
+            points = centering_points(rk, rows)[1:2]
+            key = only(keys(c.cells))
+            charts = [Dict(String(key) => 0.0), Dict(String(key) => 1.0),
+                Dict(String(key) => reshape(collect(range(0.1, 0.9; length=G)), G, 1))]
+            out = brm_jax_charted_run(src.text, plain.text, inputs, points, charts)
+            @test [cell["name"] for cell in out["CELLS"]] == [String(key)]
+            @test all(isempty, out["UNTRANSLATED"])
+            for (u, r) in zip(points, out["points"])
+                @test r["at_target"] ≈ r["plain"] rtol=1e-12
+                check_endpoints(c, rows, u, _ ->
+                    (r["endpoints"][String(key)]["location"],
+                     r["endpoints"][String(key)]["log_scale"]))
+                for (chart, cr) in zip(charts, r["charts"])
+                    @test cr["to_model"] ≈ u rtol=1e-12 atol=1e-12
+                    @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
+                    ls = flat(r["endpoints"][String(key)]["log_scale"], G)
+                    jac = -sum(flat(chart[String(key)], G) .* ls)
+                    @test cr["log_density"] ≈ r["plain"] + jac rtol=1e-10
+                    @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
+                    @test all(isfinite, cr["grad"])
+                end
+            end
         end
     end
 end
