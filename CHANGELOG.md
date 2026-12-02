@@ -12,6 +12,35 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.472
+
+- **Non-centred completions with known group totals are stated as their law**
+  (decision `16n6qjf`, law era 6). With `RKBRMI(brmi; completions =
+  :noncentered)`, a `mi(x)::shares(total, rows)` completion's call in the
+  emitted RKPPL program (`rkppl_model(rk)`) now holds the centred law: its free
+  entries under the covariate's law and its grouped entries as one joint
+  latent of shares. `rkppl_overlay(rk)` re-spells it non-centred: standardized
+  `x.z_free`, the grouped entries' `x.z_shares`, their share values and each
+  group's term, observed through the placeholder the call passes
+  (`x_shares_weights .~ …`). The call keeps passing that placeholder and the
+  share coordinates' axis, which only the overlay reads. Coordinates and the
+  prior, likelihood and sampler densities and gradient are exactly those of
+  the release before (`test/rk_law_overlay.jl`). A completion whose free
+  entries' law is not location-scale (a Gamma, a bounded law) keeps its
+  non-centred body.
+- A checkpoint an earlier BRM wrote for such a model is recognised as the
+  non-centred spelling it is (`_rk_older_spellings`).
+- **A fitted state of a fit with non-centred completions replays.**
+  `RKBRMI(brmi, brm_fitted_state(rk))` for a fit
+  `rk = RKBRMI(brmi; completions = :noncentered)` (or a collection of `mi`
+  sources) was refused as a model "this version emits differently": the
+  data-free replay planned centred completions. It now reads the
+  parametrization from the state's program (the sources whose standardized
+  draws it declares) and replays as `reprocess(rk, design)` does: the same
+  completions, program and density (`test/rk_fitted_state.jl`). States of
+  earlier law eras replay as this BRM's (`test/rk_law_checkpoints.jl`). The
+  state's format is unchanged.
+
 ## 0.2.471
 
 - New-population level sets are computed directly by a cut of the built

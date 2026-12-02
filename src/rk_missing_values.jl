@@ -454,7 +454,8 @@ function _rk_emit_missing_value!(definitions, statements, bindings, taken, compl
     # without missing entries (a forecast) share one program, and a module
     # emitted for one binds the other (user principle `0ikeidi`).
     completion.totals === nothing ||
-        return _rk_emit_missing_totals!(definitions, statements, bindings, taken, completion)
+        return _rk_emit_missing_totals!(definitions, statements, bindings, taken, completion;
+            laws)
     # One block, as StanBlocks' `_sb_mi_response`: the missing entries with
     # their law, completed onto the covariate's original row axis. The
     # declared dimensions belong to the missing-row axis; unlike an
@@ -525,21 +526,27 @@ end
 # draws whose groups each observe the rest of the joint latent's density
 # (`_BRMGroupShareWeight`). The coordinates and the density are the
 # centred ones; only the prior/likelihood split differs.
-function _rk_emit_missing_totals!(definitions, statements, bindings, taken, completion)
+function _rk_emit_missing_totals!(definitions, statements, bindings, taken, completion;
+        laws=nothing)
     t = completion.totals
     t.downstream || return _rk_emit_missing_shares!(definitions, statements, bindings,
-        taken, completion)
+        taken, completion; laws)
     free_part = _rk_mi_free_part(bindings, taken, completion)
     grouped_part = _rk_mi_grouped_part(bindings, taken, completion)
-    block = _rk_block_body(free_part.reads, grouped_part.reads)
+    stated = _rk_mi_totals_states_law(laws, completion, free_part, "brm_missing_totals")
+    law_part = stated ? _rk_mi_grouped_part(bindings, taken, _rk_mi_centred(completion)) : nothing
+    block = stated ? _rk_block_body(free_part.reads, grouped_part.reads, law_part.reads) :
+        _rk_block_body(free_part.reads, grouped_part.reads)
     observed = _rk_block_argument!(block, :observed, completion.observed_component)
     free_rows = _rk_block_argument!(block, :free_rows, t.free_rows)
     grouped_rows = _rk_block_argument!(block, :grouped_rows, t.grouped_rows)
     order = _rk_block_argument!(block, :order, completion.order)
     grouped_data = _rk_mi_grouped_arguments!(block, completion)
-    free_entry, free = _rk_emit_mi_free!(definitions, taken, block, free_part, free_rows)
-    shares_sampled, shares = _rk_emit_mi_grouped!(definitions, taken, block, grouped_part,
-        grouped_rows, grouped_data)
+    overlay = stated ? Any[] : nothing
+    free_entry, free = _rk_emit_mi_free!(definitions, taken, block, free_part, free_rows;
+        overlay)
+    shares_sampled, shares = _rk_emit_mi_grouped_law!(definitions, taken, block, grouped_part,
+        grouped_rows, grouped_data, law_part, overlay)
     missing = _rk_block_local!(block, :y_mis)
     push!(block.statements, Expr(:(=), missing, Expr(:call, :vcat, free, shares)))
     completed = _rk_block_local!(block, :completed)
@@ -552,26 +559,63 @@ function _rk_emit_missing_totals!(definitions, statements, bindings, taken, comp
         grouped ones (rows `$grouped_rows`) as shares of each group's remaining total, and
         returns the covariate on its original rows: the observed value `$observed` at an
         observed row, a drawn entry at a missing row (`$order`)."""
-    push!(statements, Expr(:call, :~, completion.source,
-        _rk_ast_block_call!(definitions, taken, "brm_missing_covariate", block, completed;
-            doc)))
+    call = _rk_ast_block_call!(definitions, taken,
+        stated ? "brm_missing_totals" : "brm_missing_covariate", block, completed; doc)
+    stated && _rk_record_law!(laws, first(call.args), overlay)
+    push!(statements, Expr(:call, :~, completion.source, call))
     (free_entry, (; sampled=shares_sampled, standardized=nothing))
 end
 
-function _rk_emit_missing_shares!(definitions, statements, bindings, taken, completion)
+function _rk_emit_missing_shares!(definitions, statements, bindings, taken, completion;
+        laws=nothing)
     t = completion.totals
     grouped_part = _rk_mi_grouped_part(bindings, taken, completion)
-    block = _rk_block_body(grouped_part.reads)
+    stated = _rk_mi_totals_states_law(laws, completion, nothing, "brm_missing_shares")
+    law_part = stated ? _rk_mi_grouped_part(bindings, taken, _rk_mi_centred(completion)) : nothing
+    block = stated ? _rk_block_body(grouped_part.reads, law_part.reads) :
+        _rk_block_body(grouped_part.reads)
     grouped_rows = _rk_block_argument!(block, :grouped_rows, t.grouped_rows)
     grouped_data = _rk_mi_grouped_arguments!(block, completion)
-    sampled, shares = _rk_emit_mi_grouped!(definitions, taken, block, grouped_part,
-        grouped_rows, grouped_data)
+    overlay = stated ? Any[] : nothing
+    sampled, shares = _rk_emit_mi_grouped_law!(definitions, taken, block, grouped_part,
+        grouped_rows, grouped_data, law_part, overlay)
     doc = @_rk_definition_doc """
         The missing entries of a covariate with known group totals (`mi(x)::shares(total, rows)`),
         drawn as shares of each group's remaining total (rows `$grouped_rows`)."""
-    push!(statements, Expr(:call, :~, completion.source,
-        _rk_ast_block_call!(definitions, taken, "brm_missing_shares", block, shares; doc)))
+    call = _rk_ast_block_call!(definitions, taken, "brm_missing_shares", block, shares; doc)
+    stated && _rk_record_law!(laws, first(call.args), overlay)
+    push!(statements, Expr(:call, :~, completion.source, call))
     ((; sampled, standardized=nothing),)
+end
+
+# Law era 6: a non-centred completion with group totals states its law, the
+# centred block `completions = :centered` emits: the free entries under the
+# covariate's law and the grouped ones as one joint latent
+# (`_BRMGroupedShares`). Its non-centred spelling is the overlay: standardized
+# free entries, the grouped entries' standard normal coordinates, their share
+# values and each group's term, observed through the placeholder the call
+# passes (`weights`), which the overlay observes in the caller's name. A
+# bounded free part keeps the whole block non-centred.
+_rk_mi_totals_states_law(laws, completion, free_part, base) =
+    completion.noncentered && _rk_states_law(laws, base) &&
+        (free_part === nothing || !free_part.bounded)
+
+_rk_mi_centred(c::_RKMissingValueSpec) = _RKMissingValueSpec(c.source, c.observed,
+    c.observed_rows, c.missing_rows, c.observed_component, c.order, c.nmissing,
+    c.distribution, false, c.totals, c.free_weights)
+
+# The grouped entries' statements; with a law (`law_part`, the centred part),
+# their non-centred statements go to `overlay` and the block declares the shares
+# under the law they re-spell.
+function _rk_emit_mi_grouped_law!(definitions, taken, block, part, grouped_rows, data,
+        law_part, overlay)
+    first_statement = length(block.statements) + 1
+    sampled, shares = _rk_emit_mi_grouped!(definitions, taken, block, part, grouped_rows, data)
+    law_part === nothing && return sampled, shares
+    append!(overlay, splice!(block.statements, first_statement:length(block.statements)))
+    push!(block.statements, Expr(:call, :~,
+        Expr(:ref, shares, Expr(:call, :axes, grouped_rows, 1)), law_part.law))
+    sampled, shares
 end
 
 # The free entries' law, gathered onto their rows: their law as written, or,

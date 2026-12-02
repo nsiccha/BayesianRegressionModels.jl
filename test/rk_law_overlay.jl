@@ -50,6 +50,21 @@ end
     return level
 end
 
+# Law era 6: completions with known group totals (`mi(x)::shares(total, rows)`),
+# as test/mi_group_totals.jl writes them. Groups 1, 2 and 4 miss entries; group
+# 6 has no total, so its missing row is free.
+const TOTALS = let rng = Xoshiro(2), n = 24
+    g = repeat(1:6, inner=4)
+    x = randn(rng, n)
+    truth = exp.(1.5 .+ 0.4 .* x .+ 0.3 .* randn(rng, n))
+    gap = falses(n)
+    gap[[1, 2, 6, 7, 8, 13, 22]] .= true
+    cells = [1, 2, 3, 4, 5]
+    tot = [sum(truth[g .== k]) for k in cells]
+    v = Union{Missing,Float64}[m ? missing : t for (m, t) in zip(gap, truth)]
+    (; x, g, cells, tot, v, y=1.0 .+ 0.5 .* log.(truth) .+ 0.1 .* randn(rng, n))
+end
+
 const MODELS = [
     "(1 | g)" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 | g)
@@ -199,6 +214,34 @@ const MODELS = [
         mu ~ smooth_level(x)
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
+    end),
+    "mi(v)::shares(tot, rows) ~ LogNormal, read" => () -> @brm(TOTALS, begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x
+        rows = groups(g => cells)
+        mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+        lv = log(v)
+        m ~ 1 + lv
+        y ~ Normal(m, 0.5)
+    end),
+    "mi(v)::shares(tot, rows) ~ LogNormal, unread" => () -> @brm(TOTALS, begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x
+        rows = groups(g => cells)
+        mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+    end),
+    "mi(v)::shares(tot, rows) ~ Gamma, read" => () -> @brm(TOTALS, begin
+        mu ~ 1 + x
+        rows = groups(g => cells)
+        mi(v)::shares(tot, rows) ~ Gamma(4.0, exp(mu) / 4.0)
+        lv = log(v)
+        m ~ 1 + lv
+        y ~ Normal(m, 0.5)
+    end),
+    "mi(v)::shares(tot, rows) ~ Gamma, unread" => () -> @brm(TOTALS, begin
+        mu ~ 1 + x
+        rows = groups(g => cells)
+        mi(v)::shares(tot, rows) ~ Gamma(4.0, exp(mu) / 4.0)
     end),
     "Student-t component beside (1 | h)" => () -> @brm(DATA, begin
         a ~ t_levels(g)
@@ -477,6 +520,43 @@ end
     @test law_names(era4) == Set([:brm_group_effects])
     @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(era4))) == 1
     @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(student))) == 5
+end
+
+@stestset "law era 6: completions with known group totals" begin
+    # The completion's call states the centred law; the overlay re-spells it
+    # non-centred and observes the groups' placeholder in the caller's name.
+    model = model_named("mi(v)::shares(tot, rows) ~ LogNormal, read")
+    backend = RKBRMI(model; completions=:noncentered)
+    emitted = EXT._rk_program(backend).emitted
+    @test collect(law_names(backend)) == [:brm_missing_totals]
+    @test BRM._rk_law_era(:brm_missing_totals) == 6
+    law = printed(definitions(emitted)[:brm_missing_totals])
+    @test occursin("y_free[axes(free_rows, 1)] .~ LogNormal.(", law)
+    @test occursin("y_shares[axes(grouped_rows, 1)] ~ ", law)
+    @test !occursin("z_shares", law) && !occursin("z_free", law)
+    overlay = printed(rkppl_overlay(backend))
+    @test occursin("v.z_shares[axes(v_shares_coordinates, 1)] .~ Normal.(0, 1)", overlay)
+    @test occursin("v_shares_weights .~ ", overlay)
+    @test any(n -> startswith(string(n), "v.y_shares."), written_coordinates(backend))
+    @test !any(n -> startswith(string(n), "v.z_shares."), written_coordinates(backend))
+    @test any(n -> startswith(string(n), "v.z_shares."), coordinate_names(backend.model.layout))
+    # Nothing reads the completion: only the grouped entries, stated alike.
+    unread = RKBRMI(model_named("mi(v)::shares(tot, rows) ~ LogNormal, unread"); completions=:noncentered)
+    @test collect(law_names(unread)) == [:brm_missing_shares]
+    # A bounded free part keeps the whole completion non-centred; centred
+    # completions are the law itself.
+    @test isempty(law_names(RKBRMI(model_named("mi(v)::shares(tot, rows) ~ Gamma, read");
+        completions=:noncentered)))
+    @test isempty(law_names(RKBRMI(model; completions=:centered)))
+    # Eras 1-5 wrote the completion non-centred, the spelling of era 0, which a
+    # checkpoint of theirs is recognised as.
+    era5 = BRM._RKLawEra(5)(() -> RKBRMI(model; completions=:noncentered))
+    @test isempty(law_names(era5))
+    @test BRM._rk_older_spellings(backend) == [BRM._rk_with_noncentred_bodies]
+    stored = BRM._rk_program_statements(BRM._rk_retained_program(era5))
+    @test BRM._rk_program_law_era(stored) == 0
+    @test BRM._rk_older_program(backend, stored)
+    @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(backend))) == 6
 end
 
 @stestset "law eras: an earlier era keeps a later era's blocks non-centred" begin

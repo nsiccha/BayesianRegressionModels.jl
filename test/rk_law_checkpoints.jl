@@ -330,3 +330,39 @@ end
     @test replay.fitted.state.program == own.program
     @test brm_fitted_state(replay).program == own.program
 end
+
+# Law era 6: a non-centred completion with known group totals.
+totals_model(data) = @brm data begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + x
+    rows = groups(g => cells)
+    mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+    lv = log(v)
+    m ~ 1 + lv
+    y ~ Normal(m, 0.5)
+end
+const TOTALS = let rng = Xoshiro(2), n = 24
+    g = repeat(1:6, inner=4)
+    x = randn(rng, n)
+    truth = exp.(1.5 .+ 0.4 .* x .+ 0.3 .* randn(rng, n))
+    gap = falses(n)
+    gap[[1, 2, 6, 7, 8, 13, 22]] .= true
+    cells = [1, 2, 3, 4, 5]
+    tot = [sum(truth[g .== k]) for k in cells]
+    v = Union{Missing,Float64}[m ? missing : t for (m, t) in zip(gap, truth)]
+    (; x, g, cells, tot, v, y=1.0 .+ 0.5 .* log.(truth) .+ 0.1 .* randn(rng, n))
+end
+
+@stestset "a fitted state of law era 5 replays as this BRM's" begin
+    model = totals_model(TOTALS)
+    state = BRM._RKLawEra(5)(() -> brm_fitted_state(RKBRMI(model; completions=:noncentered)))
+    own = brm_fitted_state(RKBRMI(model; completions=:noncentered))
+    # Positive control: era 5 stored the completion non-centred, with no law.
+    @test BRM._rk_program_law_era(state.program) == 0
+    @test BRM._rk_program_law_era(own.program) == 6
+    @test state.program != own.program
+    replay = RKBRMI(model, state)
+    @test replay.fitted.state.program == own.program
+    @test brm_fitted_state(replay).program == own.program
+end
+
