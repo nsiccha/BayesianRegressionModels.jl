@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.479
+
+- `rk_centering_cells` exports random-effect cells whose population location
+  includes a lone scalar intercept, such as `mu ~ 1 + (1 | g)`. The intercept
+  uses the same level projection as numeric population columns, including for
+  random slopes, so native and emitted JAX cell endpoints agree.
+
 ## 0.2.478
 
 - **Requires ReactiveKernelsPPL 0.1.311.** JAX emission from a fresh `RKBRMI`

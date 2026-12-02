@@ -262,7 +262,8 @@ end
 
 # The population summands of the sum `read` is a summand of: population
 # components `S ~ f(X, ...)` whose coefficients `S.beta_pop[j]` RK's records
-# name, and factor reads `V[I]` of a `:population_block` coefficient `D` (`V` is
+# name, scalar intercepts (an implicit constant design column), and factor
+# reads `V[I]` of a `:population_block` coefficient `D` (`V` is
 # `D` or `vcat(0.0, D)`) at integer codes `I`.
 function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
     sums = [rhs for rhs in values(cx.assignments) if read in _rk_centering_summands(rhs)]
@@ -270,7 +271,13 @@ function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
     components = NamedTuple[]
     factors = NamedTuple[]
     for s in _rk_centering_summands(only(sums))
-        if s isa Symbol && haskey(cx.calls, s)
+        if s isa Symbol && any(r -> r.kind === :population &&
+                r.declaration === s && isempty(get(r, :index, ())) &&
+                r.coefficient === :Intercept, cx.records)
+            # The row map uses only unbounded population coordinates.
+            cx.entries[s].transform === :identity || continue
+            push!(components, (; call=s, design=nothing, declaration=s, ncoef=1))
+        elseif s isa Symbol && haskey(cx.calls, s)
             declaration = Symbol(s, ".beta_pop")
             indices = [r.index for r in cx.records if r.kind === :population &&
                        r.declaration === declaration]
@@ -394,11 +401,18 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
         Expr(:call, :ones, Expr(:call, :length, p.read.level)) : p.read.column
     summands = Any[]
     for c in p.population.components
+        population_design = c.design === nothing ?
+            Expr(:call, :ones, Expr(:call, :length, p.read.level), 1) : c.design
+        columns = c.design === nothing ? "the constant intercept column" :
+            "`$(c.design)`'s columns"
         weights = define!("centering_weights",
-            Expr(:call, :brm_level_projection, p.read.level, design, c.design, n_levels),
-            "Least-squares weights of `$(c.design)`'s columns on each level's design " *
+            Expr(:call, :brm_level_projection, p.read.level, design, population_design, n_levels),
+            "Least-squares weights of $columns on each level's design " *
             "(data-only), the weights of `$(p.latent)`'s cell locations.")
-        push!(summands, Expr(:call, :*, weights, _rk_centering_path(c.declaration)))
+        coefficient = _rk_centering_path(c.declaration)
+        push!(summands, c.design === nothing ?
+            Expr(:call, :.*, Expr(:call, :vec, weights), coefficient) :
+            Expr(:call, :*, weights, coefficient))
     end
     for f in p.population.factors
         index = define!("centering_share_index",
@@ -432,7 +446,8 @@ function _rk_centering_check_weights(cx::_RKCenteringContext, rows, p, values)
     n_levels == G || return "its program's level table holds $n_levels levels for " *
         "$G cells"
     design = p.read.column === nothing ? ones(length(level)) : Float64.(values[p.read.column])
-    W = [brm_level_projection(level, design, values[c.design], n_levels)
+    W = [brm_level_projection(level, design,
+             c.design === nothing ? ones(length(level), 1) : values[c.design], n_levels)
          for c in p.population.components]
     for (k, c) in enumerate(p.population.components)
         size(W[k], 2) == c.ncoef || return "`$(c.design)` has $(size(W[k], 2)) " *
@@ -557,9 +572,10 @@ cells"; ReactiveKernels' guide "JAX partial centering").
 
 Covered: random-effect blocks with one term per level, the exp of one
 coordinate as scale and no Student-t mixing, centred on 0 or on their
-predictor's population coefficients (the matched coefficient, numeric columns
-and `factor(...)` levels) through a grouping with one random-effect column on
-that predictor; and the basis weights of ungrouped HSGP terms. Not covered,
+predictor's unbounded population coefficients (including a lone scalar
+intercept, numeric columns and `factor(...)` levels) through a grouping with
+one random-effect column on that predictor; and the basis weights of ungrouped
+HSGP terms. Not covered,
 each listed in `skipped` with its reason: correlated blocks, Student-t blocks,
 derived (bounded, known, R2D2) scales, `||` and other groupings with several
 columns on one predictor, cells centred on containing groupings or `rw` walks,
@@ -593,7 +609,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     needed = unique!(Symbol[s for p in covered if p.kind === :ranef && p.population !== nothing
         for s in Iterators.flatten(((p.read.level, p.table),
             p.read.column === nothing ? () : (p.read.column,),
-            (c.design for c in p.population.components),
+            (c.design for c in p.population.components if c.design !== nothing),
             (f.codes for f in p.population.factors)))])
     values = isempty(needed) ? (;) : _rk_centering_values(rk, Tuple(needed))
     kept = NamedTuple[]
