@@ -50,6 +50,46 @@ end
     return level
 end
 
+# Ragged record members, including a nested component and a Student-t block.
+@brm function collection_level(record)
+    level ~ 0 + (1 | q | record.g)
+    return sum(level)
+end
+@brm function collection_nested(record)
+    inner ~ wrapped_rates(record.g)
+    return sum(inner)
+end
+@brm function collection_correlated(record)
+    a ~ 0 + (1 | q | record.g)
+    b ~ 0 + (1 | q | record.g)
+    return sum(a + b)
+end
+@brm function collection_correlated_student(record)
+    a ~ 0 + (1 | q | record.g)
+    b ~ 0 + (1 | q | record.g)
+    ranef(:, q) ~ TDist(4)
+    return sum(a + b)
+end
+@brm function collection_student(record)
+    level ~ 0 + (1 | q | record.g)
+    ranef(:, q) ~ TDist(4)
+    return sum(level)
+end
+@brm function scalar_level(g)
+    level ~ 0 + (1 | g)
+    return sum(level)
+end
+@brm function collection_nested_scalar(record)
+    inner ~ scalar_level(record.g)
+    return inner
+end
+@brm function collection_smooth(record)
+    level ~ 0 + hsgp(record.x; k=3)
+    return sum(level)
+end
+const RECORDS = (; records=[(id=:a, g=["b", "a", "b"], x=[-0.8, 0.1, 0.7]),
+    (id=:b, g=["a", "c", "b", "c"], x=[-0.6, -0.2, 0.3, 0.9])], g=["a", "b"], y=[0.1, -0.2])
+
 # Law era 6: completions with known group totals (`mi(x)::shares(total, rows)`),
 # as test/mi_group_totals.jl writes them. Groups 1, 2 and 4 miss entries; group
 # 6 has no total, so its missing row is free.
@@ -248,6 +288,55 @@ const MODELS = [
         mu ~ 1 + x + (1 | h)
         sigma ~ Exponential(1)
         y ~ Normal(mu + a, sigma)
+    end),
+    "collection scalar block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_level(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection nested correlated block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_nested(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection Student-t block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_student(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection nested scalar block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_nested_scalar(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection HSGP block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_smooth(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "ordinary component beside collection blocks" => () -> @brm(RECORDS, begin
+        shift ~ t_levels(g)
+        for record in records
+            blocks[record.id] ~ collection_level(record)
+        end
+        y ~ Normal(blocks + shift, 1)
+    end),
+    "collection correlated block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_correlated(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection correlated Student-t block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_correlated_student(record)
+        end
+        y ~ Normal(blocks, 1)
     end),
 ]
 
@@ -559,6 +648,50 @@ end
     @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(backend))) == 6
 end
 
+@stestset "law era 7: collection cells and their earlier spelling" begin
+    @testset "$label" for label in ("collection scalar block", "collection nested correlated block",
+            "collection Student-t block", "collection nested scalar block", "collection HSGP block",
+            "ordinary component beside collection blocks", "collection correlated block",
+            "collection correlated Student-t block")
+        model = model_named(label)
+        backend = RKBRMI(model)
+        emitted = EXT._rk_program(backend).emitted
+        overlay = rkppl_overlay(backend)
+        @test overlay !== nothing
+        mixed = label == "ordinary component beside collection blocks"
+        @test any(BRM._rk_overlay_has_cell, overlay.args)
+        @test all(BRM._rk_overlay_has_cell, overlay.args) == !mixed
+        @test 7 in BRM._rk_program_law_eras(emitted)
+        @test BRM._rk_program_law_era(BRM._rk_program_statements(emitted)) == 7
+        # The bare model draws its law's value, the backend its standardized
+        # coordinates. No label count is fixed across these ragged records.
+        written = string.(written_coordinates(backend))
+        value, raw = label == "collection HSGP block" ? (".beta.", ".beta_raw.") : (".b.", ".z.")
+        @test any(n -> occursin(value, n), written)
+        @test !any(n -> occursin(raw, n), written)
+        @test !any(n -> occursin(".z.", n), written)
+        @test any(n -> occursin(raw, string(n)), coordinate_names(backend.model.layout))
+        previous = BRM._RKLawEra(6)(() -> RKBRMI(model))
+        @test isempty(law_names(previous)) == !mixed
+        stored = BRM._rk_program_statements(BRM._rk_retained_program(previous))
+        own = BRM._rk_program_statements(emitted)
+        @test BRM._rk_program_law_era(stored) == (mixed ? 5 : 0)
+        @test BRM._rk_program_law_eras(emitted) == (mixed ? Set([5, 7]) : Set([7]))
+        @test stored != own
+        @test BRM._rk_older_program(backend, stored)
+        older = BRM._RKLawEra(6)(() -> BRM._rk_emit_ast(backend.plan))
+        @test BRM._rk_program_statements(older) == stored
+        # A collection's fitted group inputs are not exported by
+        # brm_fitted_state; replay uses the training backend.
+        replay = reprocess(backend, (; RECORDS..., records=reverse(RECORDS.records)))
+        @test BRM._rk_program_statements(BRM._rk_retained_program(replay)) == own
+        @test coordinate_names(replay.model.layout) == coordinate_names(previous.model.layout)
+    end
+    # An index on the declaration alone is not a cell scope.
+    @test !BRM._rk_overlay_has_cell(:(b_g.z[1:3, 1:1] .~ Normal.(0, 1)))
+    @test BRM._rk_overlay_has_cell(:(outer.v[i].z[1:3] .~ Normal.(0, 1)))
+end
+
 @stestset "law eras: an earlier era keeps a later era's blocks non-centred" begin
     model = model_named("(1 | p | g) Student-t, sampled nu, beside (1 | h)")
     current = RKBRMI(model)
@@ -610,8 +743,8 @@ end
 @stestset "a law callee read outside an overlayable call is refused" begin
     emitted = EXT._rk_program(RKBRMI(last(MODELS[1])())).emitted
     callee = only(keys(emitted.laws))
-    # Scoped merge does not reach plate/scan cells, including generated ones.
-    for extra in (:(extra = $callee), :(@plate for i in 1:2
+    # Scan and generated-plate calls remain outside the overlay contract.
+    for extra in (:(extra = $callee), :(@scan for i in 1:2
             extra[i] ~ $callee()
         end), :(@generate @plate for i in 1:2
             extra[i] ~ $callee()

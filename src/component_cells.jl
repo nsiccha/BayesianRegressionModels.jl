@@ -115,6 +115,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     transforms = ()
     observed = ()
     member_axis = nothing
+    law = nothing
     for axis in values(kernel_columns)
         axis isa _BRMCollectionAxis && !isempty(axis.path) && last(axis.path) === lhs || continue
         raw = Dict(param => kernel_columns[source] for (param, source) in sources)
@@ -123,7 +124,8 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         break
     end
     if isnothing(calls)
-        _rk_submodel_rhs!(defs, statements, columns, bound, lhs, component, rhs)
+        claimed = _rk_submodel_rhs!(defs, statements, columns, bound, lhs, component, rhs)
+        law = claimed.law
     else
         programs = map(eachindex(calls)) do i
             defs, body = Expr[], Expr[]
@@ -133,11 +135,12 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
                     cell=(; sources, position=i))
             end
             (; defs, body, data, bindings, member.fits, member.coordinates, member.transforms,
-                member.observed, member.plan, member.levels)
+                member.observed, member.plan, member.levels, member.law)
         end
         head = first(programs)
         all(p -> p.defs == head.defs && p.body == head.body &&
-            keys(p.data) == keys(head.data) && p.bindings == head.bindings && p.fits == head.fits, programs) ||
+            keys(p.data) == keys(head.data) && p.bindings == head.bindings && p.fits == head.fits &&
+            p.law == head.law, programs) ||
             throw(ArgumentError("component `$(component.name)` has different programs within a collection variant"))
         append!(defs, head.defs)
         append!(statements, head.body)
@@ -148,6 +151,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         level_records = head.levels
         plans = Tuple(p.plan for p in programs)
         observed = head.observed
+        law = head.law
         transforms = map(p -> p.transforms, programs)
         for key in keys(head.data)
             columns[key] = [p.data[key] for p in programs]
@@ -173,7 +177,8 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         columns=Tuple(get(fields, c, get(sources, c, c)) for c in r.columns))
         for r in level_records]
     (; defs, statement=last(statements), preparations, bound, fields, sliced, fits,
-        coordinates=records, plans, transforms, observed=responses, levels)
+        coordinates=records, plans, transforms, observed=responses, levels,
+        law=_rk_canonical_component_law(law))
 end
 
 # Lift the member's existing fitted recipes over its input cells. Each named
@@ -200,11 +205,15 @@ function _rk_component_fitted_cells!(statements, definitions, taken, prepared, r
     end
 end
 
-function _rk_component_cell_statement(statement, kernel, definitions, bindings, taken, statements)
+function _rk_component_cell_statement(statement, kernel, definitions, bindings, taken, statements;
+        laws=nothing)
     lhs, marker = statement.args
     prepared = marker.args[3]
+    law = prepared.law
+    stated = laws !== nothing && _rk_law_spelling() >= 7 && law !== nothing
+    defs = stated ? law.definitions : prepared.defs
     renames = copy(prepared.fields)
-    for name in (_rk_source_definition(def).name for def in prepared.defs)
+    for name in (_rk_source_definition(def).name for def in defs)
         renames[name] = _rk_ast_fresh_name(string(kernel.name, "_", name), taken)
     end
     for (name, value) in prepared.bound
@@ -215,8 +224,10 @@ function _rk_component_cell_statement(statement, kernel, definitions, bindings, 
         shared || (renames[name] = outer)
         push!(bindings, outer => value)
     end
-    append!(definitions, (_rk_rename_symbols(def, renames) for def in prepared.defs))
+    append!(definitions, (_rk_rename_symbols(def, renames) for def in defs))
     _rk_component_fitted_cells!(statements, definitions, taken, prepared, renames)
+    stated && _rk_record_law!(laws, renames[law.entry],
+        Any[_rk_rename_symbols(s, renames) for s in law.overlay])
     emitted = _rk_rename_symbols(prepared.statement, renames)
     apply = emitted.args[3]
     if !isempty(prepared.sliced)

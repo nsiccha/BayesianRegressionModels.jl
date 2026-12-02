@@ -16,9 +16,7 @@ end
 Base.:(==)(a::_RKLawOverlay, b::_RKLawOverlay) = isequal(a.statements, b.statements)
 
 # Records `callee`'s overlay. `laws === nothing` is an emission whose calls no
-# overlay could reach (a component's submodel body, a collection cell) or the
-# non-centred era 0: it keeps the non-centred bodies, so this is never called
-# there.
+# overlay is requested for, including the non-centred era 0.
 function _rk_record_law!(laws::AbstractDict, callee::Symbol, statements)
     overlay = _RKLawOverlay(collect(Any, statements))
     previous = get(laws, callee, nothing)
@@ -37,12 +35,13 @@ end
 # (the term's submodel, `src/rk_smooth_program.jl`), era 4 correlated
 # Student-t group-level blocks, era 5 the blocks inside a component's
 # submodel (`_rk_submodel_rhs!`), and era 6 non-centred completions with known
-# group totals (`mi(x)::shares(total, rows)`, `src/rk_missing_values.jl`). A
+# group totals (`mi(x)::shares(total, rows)`, `src/rk_missing_values.jl`), and
+# era 7 the blocks of component calls inside plate cells. A
 # fitted state, checkpoint
 # or artifact stored in an earlier era is recognised by emitting it again in
 # that era (`_rk_with_law_era`), as `_rk_with_legacy_smooth` does for older
 # smooth terms.
-const _RK_LAW_ERA = 6
+const _RK_LAW_ERA = 7
 
 # The era that first stated a law definition's block as its law, read off the
 # base name its emitter gives the definition (`_rk_ast_group_component!`, an
@@ -88,13 +87,13 @@ function _rk_program_law_era(program)
         startswith(line, prefix) || continue
         statement = Meta.parse(line[ncodeunits(prefix)+1:end]; raise=false)
         if kind === :statement
-            Meta.isexpr(statement, :call, 3) && statement.args[1] === :~ &&
-                statement.args[2] isa Symbol && Meta.isexpr(statement.args[3], :call) &&
-                statement.args[3].args[1] isa Symbol &&
-                (callees[statement.args[2]] = statement.args[3].args[1])
+            for (lhs, rhs) in _rk_law_calls!(Tuple{Any,Expr}[], statement)
+                callees[_rk_overlay_root(lhs)] = rhs.args[1]
+            end
         else
             callee = get(callees, _rk_overlay_root(statement), nothing)
-            era = max(era, callee === nothing ? 1 : _rk_law_era(callee))
+            era = max(era, _rk_overlay_has_cell(statement) ? 7 :
+                callee === nothing ? 1 : _rk_law_era(callee))
         end
     end
     era
@@ -109,8 +108,37 @@ function _rk_overlay_root(x::Expr)
     nothing
 end
 
-# The eras `laws` (an emitted program's law registry) were stated in.
-_rk_program_law_eras(laws) = Set{Int}(_rk_law_era(name) for name in keys(laws))
+# A cell's scope has an index before a property (`v[i].b`), whereas an array
+# declaration inside a model-level call has it after (`v.b[rows]`). Detect
+# this from the overlay itself, preserving the existing names and artifact
+# format while distinguishing era 7 from ordinary components (era 5).
+_rk_overlay_has_cell(x) = false
+function _rk_overlay_has_cell(x::Expr)
+    Meta.isexpr(x, :call) && x.args[1] in (:~, :.~) &&
+        return _rk_overlay_has_cell(x.args[2])
+    if x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
+        return Meta.isexpr(x.args[1], :ref) || _rk_overlay_has_cell(x.args[1])
+    end
+    x.head in (:(=), :ref) && return _rk_overlay_has_cell(x.args[1])
+    false
+end
+
+_rk_program_law_eras(laws::AbstractDict) = Set{Int}(_rk_law_era(name) for name in keys(laws))
+function _rk_program_law_eras(emitted::_RKEmittedProgram)
+    eras = Set{Int}()
+    for (lhs, rhs) in _rk_law_calls!(Tuple{Any,Expr}[], emitted.main)
+        overlay = get(emitted.laws, rhs.args[1], nothing)
+        overlay === nothing && continue
+        if Meta.isexpr(lhs, :ref)
+            push!(eras, 7)
+        else
+            any(_rk_overlay_has_cell, overlay.statements) && push!(eras, 7)
+            any(s -> !_rk_overlay_has_cell(s), overlay.statements) &&
+                push!(eras, _rk_law_era(rhs.args[1]))
+        end
+    end
+    eras
+end
 
 # Renames law definitions together with the program's other symbols.
 _rk_rename_laws(laws, renames) = isempty(renames) || isempty(laws) ? laws :
@@ -122,7 +150,7 @@ _rk_rename_laws(laws, renames) = isempty(renames) || isempty(laws) ? laws :
 # program's names: a local of the call is the path `lhs.<local>`, an argument
 # the expression the call passes. Property names, quoted symbols and free names
 # keep their spelling.
-function _rk_law_call_overlay(lhs::Symbol, call::Expr, parts, overlay::_RKLawOverlay)
+function _rk_law_call_overlay(lhs, call::Expr, parts, overlay::_RKLawOverlay)
     length(call.args) - 1 == length(parts.parameters) && all(a -> !Meta.isexpr(a, (:kw, :parameters)), call.args) ||
         error("RK backend: internal: law call `$call` does not pass `$(parts.name)`'s " *
             "$(length(parts.parameters)) positional arguments")
@@ -163,37 +191,18 @@ function _rk_count_symbols!(counts::Dict{Symbol,Int}, x)
     counts
 end
 
-# RKPPL's scoped merge reaches a generated submodel just as it reaches a
-# fitted one. The declarations appended by that merge stay inside @generate,
-# so their draws add neither fitted coordinates nor density. Do not descend
-# into arbitrary syntax: plate/scan cells still need a different overlay.
-function _rk_law_overlay!(statements, calls, parts, laws, statement)
-    plain = _brm_undoc(statement)
-    if Meta.isexpr(plain, :macrocall) && first(plain.args) === Symbol("@generate")
-        body = last(plain.args)
-        children = Meta.isexpr(body, :block) ? body.args : (body,)
-        foreach(child -> _rk_law_overlay!(statements, calls, parts, laws, child), children)
-        return
-    end
-    Meta.isexpr(plain, :call, 3) && plain.args[1] === :~ || return
-    lhs, rhs = plain.args[2], plain.args[3]
-    lhs isa Symbol && Meta.isexpr(rhs, :call) && haskey(parts, rhs.args[1]) || return
-    callee = rhs.args[1]
-    calls[callee] += 1
-    append!(statements, _rk_law_call_overlay(lhs, rhs, parts[callee], laws[callee]))
-end
-
 """
     _rk_law_overlay(emitted::_RKEmittedProgram) -> Union{Nothing,Expr}
 
 The `merge` block that turns the program as written (`emitted.defs`,
 `emitted.main`) into the program the backend samples: the standard overlay of
-every main-block or `@generate` call of a law definition (`emitted.laws`), in
-the calling program's names. `nothing` when the program states no law.
+every main-block, plate-cell or `@generate` call of a law definition
+(`emitted.laws`), in the calling program's names. `nothing` when the program
+states no law.
 
-A law definition must be called only by statements `lhs ~ callee(…)` in the
-main block or `@generate`: a scoped edit reaches no plate or scan cell, so any
-other read of it is an emission error rather than a silently centred block.
+A law definition must be called by a main-block, plate-cell or `@generate`
+statement `lhs ~ callee(…)`. Generated plate cells and other reads remain an
+emission error rather than a silently centred block.
 """
 function _rk_law_overlay(emitted::_RKEmittedProgram)
     isempty(emitted.laws) && return nothing
@@ -207,8 +216,11 @@ function _rk_law_overlay(emitted::_RKEmittedProgram)
     # call to re-spell either.
     statements = Any[]
     calls = Dict{Symbol,Int}(name => 0 for name in keys(parts))
-    for statement in emitted.main.args
-        _rk_law_overlay!(statements, calls, parts, emitted.laws, statement)
+    for (lhs, rhs) in _rk_law_calls!(Tuple{Any,Expr}[], emitted.main)
+        haskey(parts, rhs.args[1]) || continue
+        callee = rhs.args[1]
+        calls[callee] += 1
+        append!(statements, _rk_law_call_overlay(lhs, rhs, parts[callee], emitted.laws[callee]))
     end
     # Each law name occurs once in its own signature and once per call above.
     reads = Dict{Symbol,Int}(name => 0 for name in keys(parts))
@@ -216,10 +228,32 @@ function _rk_law_overlay(emitted::_RKEmittedProgram)
     foreach(definition -> _rk_count_symbols!(reads, definition), emitted.defs)
     for (name, count) in reads
         count == calls[name] + 1 || error("RK backend: internal: law definition `$name` is " *
-            "read $(count - calls[name] - 1) time(s) outside a main-block or @generate call " *
+            "read $(count - calls[name] - 1) time(s) outside a main-block, plate-cell or @generate call " *
             "`lhs ~ $name(…)`, where no standard overlay reaches")
     end
     isempty(statements) ? nothing : Expr(:block, statements...)
+end
+
+# Only follow statement containers. A call hidden in a scan, comprehension,
+# conditional value or arbitrary expression is not an addressable law call.
+# Generated calls retain their declarations inside @generate after merge;
+# they add neither fitted coordinates nor density. Generated plate cells
+# retain the separate unsupported boundary of the generated-call contract.
+function _rk_law_calls!(calls, statement; plate=false, generated=false)
+    plain = _brm_undoc(statement)
+    if Meta.isexpr(plain, :block)
+        foreach(s -> _rk_law_calls!(calls, s; plate, generated), plain.args)
+    elseif !plate && Meta.isexpr(plain, :macrocall) && first(plain.args) === Symbol("@generate")
+        _rk_law_calls!(calls, last(plain.args); generated=true)
+    elseif !generated && _is_brm_plate(plain)
+        loop = last(plain.args)
+        Meta.isexpr(loop, :for, 2) && _rk_law_calls!(calls, last(loop.args); plate=true)
+    elseif Meta.isexpr(plain, :call, 3) && plain.args[1] === :~
+        lhs, rhs = plain.args[2], plain.args[3]
+        (lhs isa Symbol || (plate && Meta.isexpr(lhs, :ref))) &&
+            Meta.isexpr(rhs, :call) && rhs.args[1] isa Symbol && push!(calls, (lhs, rhs))
+    end
+    calls
 end
 
 # The RK extension implements it: the `RKPPLModel` an `RKBRMI` samples, its
@@ -259,8 +293,8 @@ correlation), Student-t group-level blocks, one-margin or correlated, plain
 location-scale completions, completions with known group totals (unless their
 free entries' law is not location-scale) and HSGP basis weights that are independent, also
 inside a component's submodel, where the overlay reaches them through the call
-(`mu.b_g.z`, `mu.inner.b_g.z` for a nested component). Others, a collection
-cell's blocks among them, keep their non-centred bodies in the model itself.
+(`mu.b_g.z`, `mu.inner.b_g.z` for a nested component), and inside collection
+cells (`member[i].b_g.z`). Other blocks keep their non-centred bodies in the model itself.
 Load ReactiveKernels and
 ReactiveKernelsPPL first; treat the block as read-only.
 """

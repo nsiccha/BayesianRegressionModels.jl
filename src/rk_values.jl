@@ -287,7 +287,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
             predictors, population_priors; stem_base=draws)
         _rk_ast_group_component!(definitions, stmts, taken, draws, levels_of, K,
             _rk_bucket_eta(bucket), (); scale_value=tau, fitted_levels,
-            laws=collection_cell ? nothing : laws)
+            laws)
         # Read by adaptive centring alone (`_RK_ADAPTIVE_RECORD_KINDS`): each
         # margin's derived scale (`_rk_ast_ranef_r2d2!`).
         _rk_coordinate_record!(coordinates, merge((; kind=:r2d2_ranef,
@@ -312,7 +312,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
             known ? Any[_rk_known_scale_read(p, law)
                 for (p, law) in zip(bucket.sd_priors, priors)] : priors;
             nu=_rk_ast_student_t_nu(bucket.dist, bindings, taken), L_value, dimension,
-            fitted_levels, per_margin, laws=collection_cell ? nothing : laws)
+            fitted_levels, per_margin, laws)
         # Plain groups retain semantic transport metadata at their actual
         # component-owned declarations; other grouping forms remain unpaired.
         # A Student-t block also records its per-level mixing weights; Gaussian
@@ -1526,10 +1526,8 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     kernel_outputs = _rk_kernel_output_names(plan)
     union!(reserved, Iterators.flatten(values(kernel_outputs)))
     lone_intercepts = Dict{Symbol,Any}()
-    # `laws = nothing` (a component's submodel body) or a collection cell
-    # keeps every block's non-centred body; otherwise the regression's law
-    # blocks and this plan's completions record their overlays.
-    collection_cell && (laws = nothing)
+    # Earlier law eras kept a collection cell's blocks non-centred.
+    collection_cell && _rk_law_spelling() < 7 && (laws = nothing)
     regression = _rk_emit_ast(plan.regression, false; values=true, reserved,
         coordinates, lone_intercepts, collection_cell, literal_hsgp_levels, laws)
     stmts = copy(regression.main.args)
@@ -1557,6 +1555,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
                 graph_outputs=kernel_outputs[assignment.name], cell_sources=cells, densities,
                 scalar_parameters=Set(p.name for p in plan.regression.parameters
                     if p.dimension === nothing && p.family !== :LKJCovarianceFactor),
+                laws=laws === nothing ? nothing : program_laws,
                 documentation=get(documentation_owners, assignment.name, ()))
             _rk_plate_output_cells!(cells, stmts, assignment, kernel_outputs[assignment.name])
         else

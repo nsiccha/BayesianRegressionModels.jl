@@ -626,7 +626,7 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
         nu === nothing ? "" : "student_t_",
         L_value === nothing ? "" : "known_cor_",
         K > 1 ? "correlated_group_effects" : "group_effects")
-    law = _rk_states_law(laws, base) && !fitted_levels
+    law = _rk_states_law(laws, base)
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
         (:g, :K, :eta, :tau, :L, :z, :w, :nu, :mixing_shape, (law ? (:b,) : ())...,
             (Symbol(:tau_, j) for j in 1:K)...))

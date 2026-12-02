@@ -2268,9 +2268,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         values::Bool=false, reserved=(), coordinates=nothing,
         lone_intercepts=Dict{Symbol,Any}(), documentation=(), collection_cell=false,
         literal_hsgp_levels=(;), laws=_rk_default_laws())
-    # A collection cell's statements sit in a plate, which no scoped overlay
-    # reaches: its blocks keep their non-centred bodies.
-    collection_cell && (laws = nothing)
+    # Collection-cell overlays start with law era 7.
+    collection_cell && _rk_law_spelling() < 7 && (laws = nothing)
     taken = union(Set(keys(plan.columns)), Set(keys(_rk_input_bindings(plan))),
         Set(keys(_rk_generated_inputs(plan))),
         Set(p.name for p in plan.parameters),

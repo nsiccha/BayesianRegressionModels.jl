@@ -275,7 +275,9 @@ end
 
 # `member`: the call is one member of a component repeated over records, whose
 # smooth terms are named as their Stan twin's (`_rk_member_smooth_names`).
-function _brm_component_rk_plan(component, call; member::Bool=false)
+# `collection_cell` follows nested calls too: their declarations need cell
+# extents even though they are not themselves record members.
+function _brm_component_rk_plan(component, call; member::Bool=false, collection_cell::Bool=member)
     instance = _brm_component_instance(component, call)
     instance = _brm_resolve_prior_addresses(instance)
     frozen = _brm_frozen_replay()
@@ -293,7 +295,7 @@ function _brm_component_rk_plan(component, call; member::Bool=false)
     instance, assignments = _brm_resolve_data_assignments(instance; prefix="BRM component")
     program = _brm_prepare_program(instance;
         context=_brm_backend_context(instance; retain_mm_sources=true))
-    submodels = _rk_prepare_submodel_values(program)
+    submodels = _rk_prepare_submodel_values(program; collection_cell)
     kernels = _rk_prepare_kernel_values(program)
     observations = _brm_direct_observation_list(instance;
         prefix="BRM component", require_observation=false)
@@ -320,37 +322,41 @@ function _rk_drop_unread_level_twins!(fit_inputs, plan, emitted)
 end
 
 function _rk_submodel_rhs!(definitions, statements, data, bindings,
-        target::Symbol, component::BRMComponent, call; reserved=(), cell=nothing)
+        target::Symbol, component::BRMComponent, call; reserved=(), cell=nothing,
+        collection_cell::Bool=cell !== nothing)
     plan, instance, transforms = _brm_component_replay_scope(target, component, call; cell) do
-        plan, instance = _brm_component_rk_plan(component, call; member=cell !== nothing)
+        plan, instance = _brm_component_rk_plan(component, call; member=cell !== nothing, collection_cell)
         plan, instance, isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance)
     end
-    cell === nothing || _rk_collection_smooth_inputs!(plan)
+    collection_cell && _rk_collection_smooth_inputs!(plan)
     cells = Dict{Symbol,Symbol}()
     coordinates = Any[]
     # The component's statements become the body of its own submodel. Its
     # helper definitions are kept in both spellings: non-centred (every law era
-    # before 5, and a collection cell, whose plate no scoped overlay reaches)
-    # and, from law era 5, stated as their law (`_rk_component_law`).
-    emitted = _rk_emit_ast(plan; cell_sources=cells, coordinates, collection_cell=cell !== nothing,
+    # before 5, or 7 for a collection cell) and stated as their law.
+    emitted = _rk_emit_ast(plan; cell_sources=cells, coordinates, collection_cell,
         documentation=brm_documentation(instance), value_roots=_brm_component_results(component),
         laws=nothing)
-    stated = cell === nothing ? _rk_with_law_era(_RK_LAW_ERA) do
+    stated = _rk_with_law_era(_RK_LAW_ERA) do
         _rk_emit_ast(plan; cell_sources=Dict{Symbol,Symbol}(), coordinates=Any[],
+            collection_cell,
             documentation=brm_documentation(instance), value_roots=_brm_component_results(component),
             laws=Dict{Symbol,Any}())
-    end : nothing
-    stated === nothing || isempty(stated.laws) && (stated = nothing)
+    end
+    isempty(stated.laws) && (stated = nothing)
     _rk_strip_adaptive_records!(coordinates)
     cell_output = _brm_component_cell_output(component, instance)
     if cell_output !== nothing
         # Keep the raw cells in the returned binding. Its public local plate
         # value retains the ordinary flattened representation for other reads.
-        returned = [plain for statement in emitted.main.args
-            for plain in (_brm_undoc(statement),)
-            if Meta.isexpr(plain, :(=), 2) && plain.args[1] === component.result]
-        length(returned) == 1 || error("component emission lost returned binding `$(component.result)`")
-        only(returned).args[2] = cells[cell_output]
+        for program in (emitted, stated)
+            program === nothing && continue
+            returned = [plain for statement in program.main.args
+                for plain in (_brm_undoc(statement),)
+                if Meta.isexpr(plain, :(=), 2) && plain.args[1] === component.result]
+            length(returned) == 1 || error("component emission lost returned binding `$(component.result)`")
+            only(returned).args[2] = cells[cell_output]
+        end
     end
     taken = union(Set{Symbol}(component.inputs), Set(_brm_operation_names(instance)),
         Set{Symbol}(reserved))
@@ -379,7 +385,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # computations still execute at binding time; no Julia-side fitting or
     # sampled value is substituted for them.
     fit_inputs = _rk_plan_fit_inputs(plan)
-    cell === nothing || _rk_drop_unread_level_twins!(fit_inputs, plan, emitted)
+    collection_cell && _rk_drop_unread_level_twins!(fit_inputs, plan, emitted)
     fitted = _rk_fitted_definitions(emitted, plan, Set{Symbol}(keys(fit_inputs)))
     for key in sort!(collect(keys(fitted)))
         renames[key] = _rk_ast_fresh_name(string(target, "_component_", key), taken)
@@ -450,7 +456,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # Its coordinate records let transport pair declarations by meaning. Keep
     # each member's plan for the levels of its own random-effect blocks.
     cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan,
-        levels=_rk_member_level_records(plan, emitted, renames, column_names))
+        levels=_rk_member_level_records(plan, emitted, renames, column_names), law)
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells
         returned = output === cell_output ? component.result : output

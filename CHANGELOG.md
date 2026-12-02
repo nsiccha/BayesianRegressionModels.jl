@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.506
+
+- **Collection-cell blocks are stated as their law** (decision `16n6qjf`,
+  law era 7). A component called once per record now exposes its Gaussian or
+  Student-t group-level blocks and independent HSGP weights in the model
+  returned by `rkppl_model`. The standard `rkppl_overlay` reaches each cell
+  through its indexed call path, such as `member[i].b_g.z` and
+  `member[i].b_g.b = …`, including nested component calls. The sampled
+  coordinates, prior, likelihood, density and gradient equal the former
+  non-centred program exactly. Earlier program spellings remain recognizable;
+  replay on a training backend still uses `reprocess`.
+- **Requires ReactiveKernelsPPL 0.1.316**, which supports scoped overlays on
+  submodels called inside plate cells. The test environment pins
+  ReactiveKernels `92d11902d`, including cell dependency ordering and factor removal.
+
 ## 0.2.505
 
 - Fixed: on RKBRMI, `mm(g1, g2, ...; normalize=false)` without `weights` gave
