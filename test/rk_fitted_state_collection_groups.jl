@@ -43,6 +43,18 @@ const smooth_total_model = @brm begin
     y ~ Normal(blocks, 1)
 end
 
+@brm function centered_expression_total(record)
+    value ~ 1 + center(log(record.x))
+    effect(value, :) ~ Normal(0, 1)
+    return sum(value)
+end
+const centered_expression_model = @brm begin
+    for record in records
+        blocks[record.id] ~ centered_expression_total(record)
+    end
+    y ~ Normal(blocks, 1)
+end
+
 function serialized_state(state)
     io = IOBuffer()
     serialize(io, state)
@@ -155,4 +167,26 @@ end
     @test collection_value(replay, u) == collection_value(live, u)
     reopened = RKBRMI(smooth_total_model(changed), brm_fitted_state(replay))
     @test collection_value(reopened, u) == collection_value(replay, u)
+end
+
+@testset "Member-local fitted expressions retain only their summaries" begin
+    train = (; records=[(id=:east, x=[0.1, 0.2, 0.3, 0.4, 0.5]),
+                       (id=:west, x=[0.1, 0.2, 0.6, 0.4, 0.8, 0.9, 1.0])], y=[0.1, -0.2])
+    changed = (; records=[(id=:west, x=[0.2, 0.4]),
+                         (id=:east, x=[0.3, 0.6, 1.0])], y=[0.3, 0.5])
+    fit = RKBRMI(centered_expression_model(train))
+    state = deserialize(IOBuffer(serialized_state(brm_fitted_state(fit))))
+    # Neither the raw inputs nor the fitted log(x) vectors belong in the state.
+    @test length(state.fitted.values) == 1
+    @test only(values(state.fitted.values)) ≈ [sum(log, r.x) / length(r.x) for r in train.records]
+    for design in (train, changed, merge(train, (; records=reverse(train.records))))
+        replay = RKBRMI(centered_expression_model(design), state)
+        live = reprocess(fit, design)
+        u = collect(range(-0.2, 0.3; length=length(state.coordinates)))
+        @test training_inputs_absent(replay, state)
+        @test collection_value(replay, u) == collection_value(live, u)
+        @test collection_density(replay, u) == collection_density(live, u)
+        reopened = RKBRMI(centered_expression_model(design), brm_fitted_state(replay))
+        @test collection_density(reopened, u) == collection_density(replay, u)
+    end
 end

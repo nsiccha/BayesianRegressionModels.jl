@@ -416,6 +416,10 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         push!(statements, _rk_rename_symbols(statement, hoisted_names))
     end
     for key in sort!(collect(keys(fitted)))
+        # A collection passes only summaries read by the member body. Passing
+        # unused intermediate fit vectors would make them terminal values of
+        # the parent plate and retain one entry per training row on export.
+        cell !== nothing && !(renames[key] in local_reads) && continue
         push!(params, renames[key])
         push!(args, renames[key])
     end
