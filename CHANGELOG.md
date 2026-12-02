@@ -23,9 +23,10 @@ instead of failing at run time.
   coordinates, prior, likelihood, density and gradient equal the former
   non-centred program exactly. Earlier program spellings remain recognizable;
   replay on a training backend still uses `reprocess`.
-- **Requires ReactiveKernelsPPL 0.1.316**, which supports scoped overlays on
-  submodels called inside plate cells. The test environment pins
-  ReactiveKernels `92d11902d`, including cell dependency ordering and factor removal.
+- **Requires ReactiveKernelsPPL 0.1.325**, including per-cell LKJ factors
+  beside joint normal/Student-t slice laws and scoped overlays on submodels
+  called inside plate cells. The test environment pins ReactiveKernels
+  `0718e05d9`, which also includes exact dependency ordering and factor removal.
 
 ## 0.2.505
 
