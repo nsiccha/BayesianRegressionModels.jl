@@ -5,9 +5,9 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 # Its local grouping is over readings, independently of the outer subjects.
 @brm function reading(settings)
     unit = settings.unit
-    effect ~ 0 + (1 | unit)
-    sd(effect, unit) ~ Normal(0.0, settings.width)
-    curve = settings.weight .* effect
+    reading_shift ~ 0 + (1 | unit)
+    sd(reading_shift, unit) ~ Normal(0.0, settings.width)
+    curve = settings.weight .* reading_shift
     @observe i prediction member begin
         settings.values[i] ~ Normal(member[settings.rows[i]] .+ prediction, 0.8)
     end
