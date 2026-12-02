@@ -118,12 +118,19 @@ end
     end
     rk, problem = consumer_problem(m)
     @test rk.model.layout.total == 9
+    transport = brm_coordinate_transport(rk,
+        SBBRMI(m; mod=@__MODULE__, total_groups=()), BridgeStan.param_unc_names(stan.model))
     ref_rk, ref_problem = consumer_problem(reference)
     for u in (zeros(9), fill(0.27,9))
         value, grad = LogDensityProblems.logdensity_and_gradient(problem, u)
         expected, ref_grad = LogDensityProblems.logdensity_and_gradient(ref_problem, u)
         @test value ≈ expected
         @test sort(grad) ≈ sort(ref_grad)
+        stan_value, stan_grad = BridgeStan.log_density_gradient(stan.model,
+            brm_rk_point_to_stan(transport, u); propto=false)
+        @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value)
+        @test grad ≈ brm_stan_gradient_to_rk(transport, u, stan_grad)
+        @test brm_check_coordinate_transport(transport, rk, stan.model, u).max_error < 1e-10
     end
 end
 
@@ -141,6 +148,8 @@ end
     native, rp = consumer_problem(m)
     native_ref, twin_rp = consumer_problem(ref)
     @test native.model.layout.total == native_ref.model.layout.total == 10
+    transport = brm_coordinate_transport(native,
+        SBBRMI(m; mod=@__MODULE__, total_groups=()), BridgeStan.param_unc_names(stan))
     for x in (0., 0.23)
         u = fill(x,10)
         value, gradient = BridgeStan.log_density_gradient(stan,u;propto=false)
@@ -151,6 +160,11 @@ end
         expected, ref_gradient = LogDensityProblems.logdensity_and_gradient(twin_rp,u)
         @test value ≈ expected
         @test sort(gradient) ≈ sort(ref_gradient)
+        stan_value, stan_grad = BridgeStan.log_density_gradient(stan,
+            brm_rk_point_to_stan(transport, u); propto=false)
+        @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value)
+        @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_grad)
+        @test brm_check_coordinate_transport(transport, native, stan, u).max_error < 1e-10
     end
 end
 

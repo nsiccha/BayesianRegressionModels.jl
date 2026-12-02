@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.473
+
+- `brm_coordinate_transport` pairs a record component member's own
+  random-effect block by member key, grouping level and predictor/coefficient
+  margin. Scales, standardized draws and Student-t
+  mixing weights use the same semantic matching as model-scope blocks,
+  including known scales, known correlations and unequal member group counts.
+  Population coefficients and local random effects can occur together in the
+  same member. Stratified member blocks and sampled member correlation factors
+  still require backend lowering support.
+
 ## 0.2.472
 
 - **Non-centred completions with known group totals are stated as their law**

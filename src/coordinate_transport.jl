@@ -445,8 +445,11 @@ labels stay apart. A member of a component repeated over records
 population coefficients by the member's key and coefficient label, with
 `scope = (:blocks, key)` in their semantic addresses. An ungrouped HSGP's
 basis weights pair by member and basis position, including when the members
-use different basis counts. A member's own
-random-effect block is not paired yet. A provider declaration
+use different basis counts. A member's own random-effect block pairs by
+member key, grouping level and margin, including scales and Student-t mixing
+weights. Unequal member group counts, known scales and known correlations
+are supported. Stratified member blocks and sampled member correlation
+factors still require backend lowering support. A provider declaration
 `<target>.<path>` pairs with the sampled SB output that the same `<target>`
 declaration owns under StanBlocks' submodel name `<target>_<path>` (path
 segments joined by `_`), element by element; a simplex declaration pairs as a
@@ -1960,8 +1963,8 @@ end
 
 # A plate cell's component call, such as one member of a component repeated
 # over records. Its declarations pair by their scoped spelling, and a
-# collection member's population coefficients by meaning (below), which
-# supersedes a spelling match of the same coordinates.
+# collection member's population coefficients and random effects by meaning,
+# which supersedes a spelling match of the same coordinates.
 function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         ::Val{:cell_component}, record, rk, d, stan, stan_pos)
     first_generic = length(pairs) + 1
@@ -1969,12 +1972,86 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         :submodel, record.name, rk, d, stan, stan_pos;
         context=(record.kernel,), declaration_scope=record.declaration, member_first=true)
     members = _brm_transport_member_population(record, d, stan)
+    _brm_transport_member_blocks!(members, record, d, stan)
     isempty(members) && return nothing
     rk_claimed = Set(pair.rk for pair in members)
     stan_claimed = Set(pair.stan for pair in members)
     deleteat!(pairs, [i for i in first_generic:length(pairs)
         if pairs[i].rk in rk_claimed || pairs[i].stan in stan_claimed])
     append!(pairs, members)
+    nothing
+end
+
+# View one member's sampled carriers in the namespace and shapes of its own
+# plan. The parent's descriptor owns placement and member slices: tracing a
+# member alone would mark returned effects as generated, and can fail when it
+# reads a margin supplied by the parent. Rectangular carriers drop the member
+# index; segmented vectors use the member's recorded segment boundaries.
+function _brm_transport_member_names(call, stan)
+    prefix = string(join(call.native_path, "_"), "_")
+    names, global_names = String[], String[]
+    outputs = NamedTuple[]
+    for output in call.outputs
+        startswith(String(output.name), prefix) || continue
+        local_name = chop(String(output.name); head=length(prefix), tail=0)
+        push!(outputs, (; name=Symbol(local_name), kind=output.kind))
+        output.kind === :parameter || continue
+        for position in _brm_member_element_coordinates(output, stan)
+            name = string(stan[position])
+            index = Tuple(parse.(Int, split(name, '.')[2:end]))
+            local_index = if !isnothing(output.segments) && length(index) == 1
+                segment = _brm_member_positions(output.member, output.segments)
+                (only(index) - first(segment) + 1,)
+            else
+                Base.front(index)
+            end
+            push!(names, isempty(local_index) ? local_name :
+                string(local_name, ".", join(local_index, ".")))
+            push!(global_names, name)
+        end
+    end
+    (; names, global_names, outputs)
+end
+
+# Reuse the model-scope block matcher on each member's own plans, then attach
+# its key and its leading RK cell index. No level or margin is inferred from
+# the flattened Stan position.
+function _brm_transport_member_blocks!(pairs, record, d, stan)
+    records = [r for r in get(record, :members, ()) if r.kind === :ranef]
+    isempty(records) && return nothing
+    axis = get(_brm_collection_paths(d.plan.parent), (record.kernel, record.name), nothing)
+    axis === nothing && return nothing
+    fits = _brm_member_fits(d, axis)
+    plans = record.member_plans
+    fits !== nothing && length(fits) == length(plans) == length(axis.keys) ||
+        _brm_transport_error(:unsupported_coverage,
+            "brm_coordinate_transport: collection `$(axis.collection)` has no matching " *
+            "per-member plans for its random-effect blocks")
+    for (i, key) in enumerate(axis.keys)
+        scope = (axis.collection, key)
+        call = _brm_submodel_entry(d, scope)
+        local_names = _brm_transport_member_names(call, stan)
+        local_pos = Dict(name => j for (j, name) in enumerate(local_names.names))
+        global_name(name) = local_names.global_names[local_pos[name]]
+        descriptor = _BRMCallDescriptor(_brm_plan_of(fits[i]), (; local_names.outputs))
+        local_pairs, local_factors = BRMCoordinatePair[], NamedTuple[]
+        local_centered = NamedTuple[]
+        for r in records
+            _brm_transport_pairs!(local_pairs, local_factors, NamedTuple[], local_centered,
+                Val(r.kind), r, (; plan=plans[i]), descriptor, local_names.names, local_pos)
+        end
+        isempty(local_centered) || _brm_transport_error(:parameterization_mismatch,
+            "brm_coordinate_transport: member $scope has a centered SB block")
+        isempty(local_factors) || _brm_transport_error(:unsupported_coverage,
+            "brm_coordinate_transport: member $scope samples a correlation factor")
+        for pair in local_pairs
+            declaration = Symbol(record.declaration, ".", pair.rk_declaration)
+            index = (i, pair.rk_index...)
+            push!(pairs, BRMCoordinatePair(merge((; scope), pair.address),
+                Symbol(declaration, ".", join(index, ".")), global_name(pair.stan),
+                declaration, index, pair.relation, global_name(pair.stan_value)))
+        end
+    end
     nothing
 end
 
