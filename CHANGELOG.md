@@ -23,6 +23,12 @@ instead of failing at run time.
   coordinates, prior, likelihood, density and gradient equal the former
   non-centred program exactly. Earlier program spellings remain recognizable;
   replay on a training backend still uses `reprocess`.
+- **Separated CAR fields are stated as their law** (law era 8).
+  `RKBRMI(model; car_units=...)` exposes the ICAR field and its component
+  sum-to-zero factors in `rkppl_model`. The overlay supplies the separated
+  shared and unit coordinates, reconstructs the field, and removes the sum
+  factor already included in their density. This covers ICAR, scaled ICAR
+  and BYM2 fields while preserving their sampled coordinates and exact target.
 - **Requires ReactiveKernelsPPL 0.1.325**, including per-cell LKJ factors
   beside joint normal/Student-t slice laws and scoped overlays on submodels
   called inside plate cells. The test environment pins ReactiveKernels
