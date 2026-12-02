@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.473
+
+- **Requires ReactiveKernelsPPL 0.1.304.** A model with a group-level block
+  (`z[levels(g), 1:K]`, an elementwise two-axis array prior) refused every
+  per-unit density-factor query on earlier RKPPL (`plate_partition: a
+  partition runs over a one-dimensional plate domain; this plate's domain has
+  2 dimensions`), so `brm_svi_fit` could not minibatch such a model when its
+  units also own an authored vector. 0.1.304 runs that plate over the
+  entries' column-major positions; each unit reads its level's whole row.
+  BRM's emission is unchanged. The test environment pins ReactiveKernels
+  `743c08b2e` (RK 0.1.474, RKPPL 0.1.304).
+
 ## 0.2.472
 
 - **Non-centred completions with known group totals are stated as their law**
