@@ -380,8 +380,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # sampled value is substituted for them.
     fit_inputs = _rk_plan_fit_inputs(plan)
     cell === nothing || _rk_drop_unread_level_twins!(fit_inputs, plan, emitted)
-    fitted = cell !== nothing ? Dict{Symbol,Set{Symbol}}() :
-        _rk_fitted_definitions(emitted, plan, Set{Symbol}(keys(fit_inputs)))
+    fitted = _rk_fitted_definitions(emitted, plan, Set{Symbol}(keys(fit_inputs)))
     for key in sort!(collect(keys(fitted)))
         renames[key] = _rk_ast_fresh_name(string(target, "_component_", key), taken)
     end
@@ -442,11 +441,10 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     outer_fits = Dict{Symbol,Symbol}(column_names[input] =>
         get(column_names, source, column_names[input]) for (input, source) in fit_inputs)
     observed = Tuple(column_names[name] for name in _rk_observed_names(plan))
-    # A plate invocation keeps its fit computations inside the indexed
-    # submodel. Its caller supplies their per-member inputs. The member's own
-    # coordinate records travel with it, so the coordinate transport can pair
-    # what the member declares by meaning. Keep each member's plan for the
-    # grouping levels of its own random-effect blocks.
+    # A plate invocation lifts these same fit computations over the collection
+    # in the parent graph. Its caller supplies their per-member summaries.
+    # Its coordinate records let transport pair declarations by meaning. Keep
+    # each member's plan for the levels of its own random-effect blocks.
     cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan)
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells

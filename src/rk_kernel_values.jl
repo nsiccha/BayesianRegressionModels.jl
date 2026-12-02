@@ -994,9 +994,9 @@ end
 # `AR1Normal` observation calling the AR(1) submodel, added to the program's
 # definitions once. A cell latent keeps its marker, with its family named and
 # its arguments' calls bound, for `_rk_emit_kernel_plate!` to declare.
-function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken)
+function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken, statements)
     _rk_is_cell_component(statement) &&
-        return _rk_component_cell_statement(statement, kernel, defs, bindings, taken)
+        return _rk_component_cell_statement(statement, kernel, defs, bindings, taken, statements)
     _is_brm_ar1_normal(statement) &&
         return _rk_kernel_ar1_normal_call!(statement, kernel, defs, bindings, taken)
     _rk_is_cell_latent(statement) || return _rk_kernel_bind_calls(statement,
@@ -1616,7 +1616,7 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         "RK backend: kernel `$(kernel.name)` reads an unbound in-cell response outside its observation")
     # Cell fields fit their supports at model scope, before the plate.
     selected = _rk_emit_cell_gmrf_supports!(statements, bindings, taken, slice.body)
-    cell = Any[[_rk_kernel_cell_statement(statement, slice, defs, bindings, taken)
+    cell = Any[[_rk_kernel_cell_statement(statement, slice, defs, bindings, taken, statements)
         for statement in slice.body];
         [Expr(:(=), cells, _rk_kernel_bind_calls(value, kernel.scope, bindings, taken; defs))
             for (cells, value) in outputs];

@@ -30,6 +30,13 @@ Independent Normal-density oracles, further replay, design binding and state
 re-export check that reconstruction retains both collection and observation
 metadata.
 
+`rk_fitted_state_collection_groups.jl` checks member-local grouping levels and
+centering with both scalar and vector member returns. Serialized states replay
+changed rows and reordered records with the same values, densities and gradients
+as live replay, retain fitted summaries without training inputs, and export
+again. An independent density oracle checks the scalar grouped model, and a
+smooth-term case checks member-local fitted domains.
+
 `rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
 0.2.441 from a model with smooth terms replays on this BRM, which writes such
 terms differently (a one-term predictor's name on its draw, two statements and
