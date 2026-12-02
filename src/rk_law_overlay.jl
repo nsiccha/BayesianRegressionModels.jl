@@ -163,17 +163,37 @@ function _rk_count_symbols!(counts::Dict{Symbol,Int}, x)
     counts
 end
 
+# RKPPL's scoped merge reaches a generated submodel just as it reaches a
+# fitted one. The declarations appended by that merge stay inside @generate,
+# so their draws add neither fitted coordinates nor density. Do not descend
+# into arbitrary syntax: plate/scan cells still need a different overlay.
+function _rk_law_overlay!(statements, calls, parts, laws, statement)
+    plain = _brm_undoc(statement)
+    if Meta.isexpr(plain, :macrocall) && first(plain.args) === Symbol("@generate")
+        body = last(plain.args)
+        children = Meta.isexpr(body, :block) ? body.args : (body,)
+        foreach(child -> _rk_law_overlay!(statements, calls, parts, laws, child), children)
+        return
+    end
+    Meta.isexpr(plain, :call, 3) && plain.args[1] === :~ || return
+    lhs, rhs = plain.args[2], plain.args[3]
+    lhs isa Symbol && Meta.isexpr(rhs, :call) && haskey(parts, rhs.args[1]) || return
+    callee = rhs.args[1]
+    calls[callee] += 1
+    append!(statements, _rk_law_call_overlay(lhs, rhs, parts[callee], laws[callee]))
+end
+
 """
     _rk_law_overlay(emitted::_RKEmittedProgram) -> Union{Nothing,Expr}
 
 The `merge` block that turns the program as written (`emitted.defs`,
 `emitted.main`) into the program the backend samples: the standard overlay of
-every main-block call of a law definition (`emitted.laws`), in the calling
-program's names. `nothing` when the program states no law.
+every main-block or `@generate` call of a law definition (`emitted.laws`), in
+the calling program's names. `nothing` when the program states no law.
 
-A law definition must be called only by main-block statements `lhs ~ callee(…)`:
-a scoped edit reaches no plate or scan cell, so any other read of it is an
-emission error rather than a silently centred block.
+A law definition must be called only by statements `lhs ~ callee(…)` in the
+main block or `@generate`: a scoped edit reaches no plate or scan cell, so any
+other read of it is an emission error rather than a silently centred block.
 """
 function _rk_law_overlay(emitted::_RKEmittedProgram)
     isempty(emitted.laws) && return nothing
@@ -188,13 +208,7 @@ function _rk_law_overlay(emitted::_RKEmittedProgram)
     statements = Any[]
     calls = Dict{Symbol,Int}(name => 0 for name in keys(parts))
     for statement in emitted.main.args
-        plain = _brm_undoc(statement)
-        Meta.isexpr(plain, :call, 3) && plain.args[1] === :~ || continue
-        lhs, rhs = plain.args[2], plain.args[3]
-        lhs isa Symbol && Meta.isexpr(rhs, :call) && haskey(parts, rhs.args[1]) || continue
-        callee = rhs.args[1]
-        calls[callee] += 1
-        append!(statements, _rk_law_call_overlay(lhs, rhs, parts[callee], emitted.laws[callee]))
+        _rk_law_overlay!(statements, calls, parts, emitted.laws, statement)
     end
     # Each law name occurs once in its own signature and once per call above.
     reads = Dict{Symbol,Int}(name => 0 for name in keys(parts))
@@ -202,7 +216,7 @@ function _rk_law_overlay(emitted::_RKEmittedProgram)
     foreach(definition -> _rk_count_symbols!(reads, definition), emitted.defs)
     for (name, count) in reads
         count == calls[name] + 1 || error("RK backend: internal: law definition `$name` is " *
-            "read $(count - calls[name] - 1) time(s) outside a main-block call " *
+            "read $(count - calls[name] - 1) time(s) outside a main-block or @generate call " *
             "`lhs ~ $name(…)`, where no standard overlay reaches")
     end
     isempty(statements) ? nothing : Expr(:block, statements...)
