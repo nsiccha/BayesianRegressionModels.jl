@@ -1,0 +1,122 @@
+using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using Distributions, Enzyme, LogDensityProblems
+using DifferentiationInterface: AutoEnzyme
+include(joinpath(@__DIR__, "rk_source_roundtrip.jl"))
+include(joinpath(@__DIR__, "testset_filter.jl"))
+
+const DATA = (; y=[-0.7, 0.2, 0.6, -0.1, 0.4, 0.9],
+    x=collect(range(-1.0, 1.0; length=6)), g=[1, 2, 3, 1, 2, 3],
+    prior_location=0.0, prior_scale=2.0, prior_df=3.0, lo=0.0, hi=Inf)
+
+const HSGP = @brm begin
+    mu ~ 1 + hsgp(x; k=5, domain=(-1.5, 1.5))
+    y ~ Normal(mu, 1)
+end
+const GROUP = @brm begin
+    mu ~ 1 + x + (1 | g)
+    y ~ Normal(mu, 1)
+end
+const HSGP_PRIORS = (
+    truncated=@brm(begin
+        sd(mu, hsgp(x)) ~ truncated(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=lo, upper=hi)
+    end),
+    positional=@brm(begin
+        sd(mu, hsgp(x)) ~ truncated(LocationScale(prior_location, prior_scale, TDist(prior_df)), lo, hi)
+    end),
+    restricted=@brm(begin
+        sd(mu, hsgp(x)) ~ restricted(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=lo, upper=hi)
+    end),
+    normal=@brm(begin
+        sd(mu, hsgp(x)) ~ truncated(Normal(prior_location, prior_scale); lower=lo, upper=hi)
+    end),
+    unbounded=@brm(begin
+        sd(mu, hsgp(x)) ~ LocationScale(prior_location, prior_scale, TDist(prior_df))
+    end))
+const GROUP_PRIORS = (
+    truncated=@brm(begin
+        sd(mu, g) ~ truncated(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=lo, upper=hi)
+    end),
+    positional=@brm(begin
+        sd(mu, g) ~ truncated(LocationScale(prior_location, prior_scale, TDist(prior_df)), lo, hi)
+    end),
+    restricted=@brm(begin
+        sd(mu, g) ~ restricted(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=0.0, upper=Inf)
+    end),
+    normal=@brm(begin
+        sd(mu, g) ~ truncated(Normal(prior_location, prior_scale); lower=lo, upper=hi)
+    end),
+    unbounded=@brm(begin
+        sd(mu, g) ~ LocationScale(prior_location, prior_scale, TDist(prior_df))
+    end))
+
+function check_scale_prior(structure, priors, scale_suffix, data)
+    original = deepcopy(data)
+    backends = map(prior -> RKBRMI(merge(structure, prior)(data)), priors)
+    reference = backends.truncated
+    names = coordinate_names(reference.model.layout)
+    @test all(rk -> coordinate_names(rk.model.layout) == names, backends)
+    index = only(findall(name -> endswith(string(name), scale_suffix), names))
+    problems = map(rk -> rk_logdensity_problem(rk;
+        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), backends)
+    student = LocationScale(data.prior_location, data.prior_scale, TDist(data.prior_df))
+    normal = Normal(data.prior_location, data.prior_scale)
+    mass = cdf(student, data.hi) - cdf(student, data.lo)
+    differences = Float64[]
+    for q in (-0.4, 0.0, 0.5)
+        u = fill(q, length(names))
+        scale = isfinite(data.hi) ? data.lo + (data.hi-data.lo)/(1+exp(-q)) :
+            data.lo + exp(q)
+        values = map(p -> LogDensityProblems.logdensity(p, u), problems)
+        @test all(isfinite, values)
+        @test values.truncated ≈ values.positional atol=2e-10 rtol=2e-12
+        @test values.truncated - values.restricted ≈ -log(mass) atol=2e-10 rtol=2e-12
+        expected = logpdf(truncated(student, data.lo, data.hi), scale) -
+            logpdf(truncated(normal, data.lo, data.hi), scale)
+        @test values.truncated - values.normal ≈ expected atol=2e-10 rtol=2e-12
+        push!(differences, values.truncated - values.normal)
+        if data.lo == 0.0 && isinf(data.hi)
+            @test values.unbounded ≈ values.restricted atol=2e-10 rtol=2e-12
+        end
+        _, gradient = LogDensityProblems.logdensity_and_gradient(problems.truncated, u)
+        _, control_gradient = LogDensityProblems.logdensity_and_gradient(problems.normal, u)
+        # All other factors and their Jacobians cancel, leaving the authored
+        # scale prior's derivative in this one unconstrained coordinate.
+        dscale = isfinite(data.hi) ? (data.hi-data.lo)*exp(-q)/(1+exp(-q))^2 : exp(q)
+        z = (scale-data.prior_location)/data.prior_scale
+        expected_gradient = (-(data.prior_df+1)*z/(data.prior_df+z^2) + z) /
+            data.prior_scale * dscale
+        delta = gradient - control_gradient
+        @test delta[index] ≈ expected_gradient atol=2e-9 rtol=2e-9
+        @test all(j -> j == index || abs(delta[j]) < 2e-9, eachindex(delta))
+        @test all(isfinite, gradient)
+    end
+    # A half-normal substitution changes the target by more than a constant.
+    @test maximum(differences) - minimum(differences) > 1e-4
+    check_rk_source_roundtrip(reference)
+    @test isequal(data, original)
+    reference
+end
+
+# Noncentral, finite-window laws exercise argument order and the normalized
+# mass, beyond the symmetric half-law's log(2).
+const WINDOW_DATA = merge(DATA, (; prior_location=0.3, prior_scale=1.2,
+    prior_df=5.0, lo=0.2, hi=2.7))
+
+@stestset "HSGP Student-t scale priors preserve their law and bounds" begin
+    check_scale_prior(HSGP, HSGP_PRIORS, ".sigma", DATA)
+    check_scale_prior(HSGP, Base.structdiff(HSGP_PRIORS, (; unbounded=nothing)),
+        ".sigma", WINDOW_DATA)
+end
+
+@stestset "group Student-t scale priors preserve their law and bounds" begin
+    check_scale_prior(GROUP, GROUP_PRIORS, ".tau.1", DATA)
+    # For an array scale, RKPPL currently refuses the max(0, lo) that BRM
+    # emits for a data-bound restriction, including with a Normal base law.
+    # Keep restriction bounds literal; truncation still reads data bounds.
+    window_restriction = @brm begin
+        sd(mu, g) ~ restricted(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=0.2, upper=2.7)
+    end
+    window_priors = merge(Base.structdiff(GROUP_PRIORS, (; unbounded=nothing)),
+        (; restricted=window_restriction))
+    check_scale_prior(GROUP, window_priors, ".tau.1", WINDOW_DATA)
+end
