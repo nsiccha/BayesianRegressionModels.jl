@@ -60,7 +60,7 @@ const direct_code = StanBlocks.stan_code(direct)
     @test Consumer._sb_submodel_rhs! === BRM._sb_submodel_rhs!
     @test occursin("toy_normal_lpdf", direct_code)
     @test occursin("toy_normal_lpdfs", direct_code)
-    @test occursin("toy_normal_rng", direct_code)
+    @test occursin("y_gen = toy_normal_vector_rng", direct_code)
     @test StanBlocks.stanc_check(direct_code; warn_pedantic=false).ok
     @test BRM.stan_data(direct)[:x] == training.x
     replay = reprocess(direct, (; x=1.2, y=[0.1, 0.2, 0.8]))
