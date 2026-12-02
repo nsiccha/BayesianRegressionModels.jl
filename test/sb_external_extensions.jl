@@ -65,6 +65,9 @@ const direct_code = StanBlocks.stan_code(direct)
     @test BRM.stan_data(direct)[:x] == training.x
     replay = reprocess(direct, (; x=1.2, y=[0.1, 0.2, 0.8]))
     @test StanBlocks.stan_code(replay) == direct_code
+    @test BRM.stan_data(replay)[:x] == training.x
+    replay = reprocess(direct, (; x=1.2, y=[0.1, 0.2, 0.8]); freeze_constants=false)
+    @test StanBlocks.stan_code(replay) == direct_code
     @test BRM.stan_data(replay)[:x] == 1.2
     @test BRM.stan_data(direct)[:x] == training.x
 end
