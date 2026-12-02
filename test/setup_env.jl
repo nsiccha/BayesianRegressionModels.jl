@@ -548,7 +548,13 @@ const PINS = [
     # gathers by an integer index array of any rank (RK snag
     # jax-source-refus-1545eea9), which `rk_centering_cells`' factor shares
     # read (test/rk_centering_cells.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "215bf8e9cb3e26d3f9e07ae8762a9111cd23973a"),
+    # 743c08b2e (RK 0.1.474, RKPPL 0.1.304) contains 215bf8e9c. A density
+    # catalogue plate over an elementwise two-axis array prior (BRM's group
+    # block `z[levels(g), 1:K]`) runs over the entries' column-major positions,
+    # so a per-unit density-factor query no longer meets `plate_partition`'s
+    # one-dimensional refusal (RK snag rkppl-plate-part-f3c55765;
+    # test/nlme_svi_centering.jl, "an authored Gaussian vector the units own").
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "743c08b2e9ff9106c76d1e9ebb47505a67bf3084"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main
