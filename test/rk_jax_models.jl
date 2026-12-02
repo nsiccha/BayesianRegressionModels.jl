@@ -349,15 +349,10 @@ end
 # CDF-based laws, a `dar` walk's truncated persistence prior included.
 @testset "censored, interval-censored and truncated laws" begin
     S = station_data()
-    # From ReactiveKernels 0.1.447 the interval-censored Normal's density calls
-    # declared scalar rules whose input checks sit inside a branch on the data,
-    # and `jax_source` refuses it (`a throw that depends on data has no JAX
-    # translation`) until those checks are masked to the lanes that take the call
-    # (RK todo `ReactiveKernels:jax-device/todos/2026-11-30T22-04-16-506-17a1mb4`).
-    # The fix makes this an unexpected pass: put the model back in the loop.
-    rounded = RKBRMI(JMS.rounded((; S.y_lo, S.y_hi, S.x)))
-    @test_broken jax_source(rounded.model, rk_bound_plan(rounded)) isa JAXSource
+    # RK 0.1.467 masks scalar-rule input checks to the lanes taking the call,
+    # restoring the interval-censored Normal's JAX translation (RK todo 17a1mb4).
     for build in (() -> RKBRMI(JMS.detection_limit((; y = S.ycens, S.x, S.lod))),
+            () -> RKBRMI(JMS.rounded((; S.y_lo, S.y_hi, S.x))),
             () -> RKBRMI(JMS.truncated_response((; y = abs.(S.y), S.x))),
             () -> RKBRMI(JMS.differenced_walk((; S.y, day_grid = collect(1.0:9.0), day_idx = Int.(S.day)))))
         check_model(build())

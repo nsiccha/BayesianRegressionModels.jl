@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.478
+
+- **Requires ReactiveKernelsPPL 0.1.311.** JAX emission from a fresh `RKBRMI`
+  binding exports opaque data-only definitions as module inputs without
+  requiring a native query first. `rk_bound_data(rk, source)` supplies their
+  values; translatable design matrices remain computed in the graph.
+
 ## 0.2.477
 
 - Require ReactiveKernels 0.1.474 for flat-row grouped observations in

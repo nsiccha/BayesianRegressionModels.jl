@@ -557,7 +557,12 @@ const PINS = [
     # so a per-unit density-factor query no longer meets `plate_partition`'s
     # one-dimensional refusal (RK snag rkppl-plate-part-f3c55765;
     # test/nlme_svi_centering.jl, "an authored Gaussian vector the units own").
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "743c08b2e9ff9106c76d1e9ebb47505a67bf3084"),
+    # be14c5f98 (RK 0.1.481, RKPPL 0.1.313) contains 39d730182
+    # (RKPPL 0.1.311): `jax_source` evaluates untranslated data-only
+    # definitions from the current binding before selecting host definitions,
+    # so a fresh binding exports opaque calibration values as module inputs
+    # (RK snag jax-source-raise-32cad379; test/rk_jax_inputs.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "be14c5f98343e4c02d41fd8647a29877c58a50d8"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main

@@ -124,7 +124,10 @@ end
     @test inputs.calibration ≈ 1.43
     @test !occursin("UNTRANSLATED = {}", source.text)
     @test !haskey(inputs, :X_mu)
-    @test haskey(rk_bound_data(rk), :X_mu)
+    # The design is computed in the graph, not supplied as a bound input.
+    @test !haskey(rk_bound_data(rk), :X_mu)
+    design = frozen_values(rk_bound_plan(rk), (:X_mu,)).values[:X_mu]
+    @test design ≈ hcat(ones(length(data.x)), data.x ./ 1.43)
     query = prepare_query(rk.model, rk_bound_plan(rk), :sampler)
     if rk_jax_available()
         u = collect(range(-0.4, 0.7; length=rk.model.layout.total))

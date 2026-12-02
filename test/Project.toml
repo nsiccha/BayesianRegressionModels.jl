@@ -505,4 +505,6 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # arithmetic, including unary minus, local to a partition's selected rows.
 # 743c08b2e (RK 0.1.474, RKPPL 0.1.304) runs a two-axis array prior's density
 # catalogue plate over linear positions, as a per-unit factor query needs.
-rev = "743c08b2e9ff9106c76d1e9ebb47505a67bf3084"
+# be14c5f98 (RK 0.1.481, RKPPL 0.1.313) includes RKPPL 0.1.311's
+# fresh-binding export of untranslated data-only definitions as JAX inputs.
+rev = "be14c5f98343e4c02d41fd8647a29877c58a50d8"
