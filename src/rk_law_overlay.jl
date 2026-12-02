@@ -36,12 +36,13 @@ end
 # Student-t group-level blocks, era 5 the blocks inside a component's
 # submodel (`_rk_submodel_rhs!`), and era 6 non-centred completions with known
 # group totals (`mi(x)::shares(total, rows)`, `src/rk_missing_values.jl`), and
-# era 7 the blocks of component calls inside plate cells. A
+# era 7 the blocks of component calls inside plate cells, and era 8
+# unit-separated CAR fields. A
 # fitted state, checkpoint
 # or artifact stored in an earlier era is recognised by emitting it again in
 # that era (`_rk_with_law_era`), as `_rk_with_legacy_smooth` does for older
 # smooth terms.
-const _RK_LAW_ERA = 7
+const _RK_LAW_ERA = 8
 
 # The era that first stated a law definition's block as its law, read off the
 # base name its emitter gives the definition (`_rk_ast_group_component!`, an
@@ -53,7 +54,8 @@ const _RK_LAW_ERA = 7
 # (`_rk_program_law_era`).
 const _RK_LAW_ERA_NAMES = (2 => ("brm_scaled_", "brm_student_t_", "_known_cor_"),
     3 => ("hsgp",), 4 => ("student_t_correlated_", "student_t_known_cor_correlated_"),
-    5 => ("_component",), 6 => ("brm_missing_totals", "brm_missing_shares"))
+    5 => ("_component",), 6 => ("brm_missing_totals", "brm_missing_shares"),
+    8 => ("brm_car_",))
 function _rk_law_era(callee)
     name = string(callee)
     maximum((era for (era, parts) in _RK_LAW_ERA_NAMES if any(part -> occursin(part, name), parts));
@@ -103,6 +105,8 @@ end
 _rk_overlay_root(x) = nothing
 _rk_overlay_root(x::Symbol) = x
 function _rk_overlay_root(x::Expr)
+    Meta.isexpr(x, :macrocall) && x.args[1] === Symbol("@remove_factor") &&
+        return _rk_overlay_root(last(x.args))
     Meta.isexpr(x, :call) && x.args[1] in (:~, :.~) && return _rk_overlay_root(x.args[2])
     x.head in (:(=), :ref, :.) && return _rk_overlay_root(x.args[1])
     nothing

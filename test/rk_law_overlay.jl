@@ -433,6 +433,57 @@ function written_coordinates(backend)
             conditioned=BRM._rk_observed_names(backend.plan)), columns)).layout)
 end
 
+@stestset "law era 8: unit-separated CAR fields" begin
+    # Two connected components, an island, and unit borders within a component.
+    data = (; area=repeat(1:9, 2), subject=repeat([1, 1, 1, 2, 2, 2, 3, 3, 3], 2),
+        from=[1, 2, 3, 4, 5, 7], to=[2, 3, 4, 5, 6, 8],
+        y=collect(range(-0.2, 0.3; length=18)))
+    models = [
+        "icar" => @brm(data, begin
+            mu ~ 1 + car(area; edges=(from, to), type=:icar)
+            y ~ Normal(mu, 1)
+        end),
+        "scaled icar" => @brm(data, begin
+            mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=true)
+            y ~ Normal(mu, 1)
+        end),
+        "bym2" => @brm(data, begin
+            mu ~ 1 + car(area; edges=(from, to), type=:bym2)
+            y ~ Normal(mu, 1)
+        end),
+    ]
+    for (label, model) in models
+        @testset "$label" begin
+            backend = RKBRMI(model; car_units=data.subject)
+            emitted = EXT._rk_program(backend).emitted
+            @test all(name -> BRM._rk_law_era(name) == 8, keys(emitted.laws))
+            @test length(emitted.laws) == 1
+            source = rkppl_source(backend)
+            @test occursin("ICAR(", source)
+            @test occursin("phi_sums", source)
+            @test !occursin("z_1[", source)
+            overlay = rkppl_overlay(backend)
+            @test count(s -> Meta.isexpr(s, :macrocall) &&
+                s.args[1] === Symbol("@remove_factor"), overlay.args) == 1
+            @test BRM._rk_program_law_era(BRM._rk_program_statements(
+                BRM._rk_retained_program(backend))) == 8
+            @test any(n -> occursin(".phi.", string(n)), written_coordinates(backend))
+            @test !any(n -> occursin(".phi.", string(n)), coordinate_names(backend.model.layout))
+            exact_against_noncentred(backend)
+            check_rk_source_roundtrip(backend; ad_backend=AD)
+            legacy = BRM._RKLawEra(7)(() -> RKBRMI(model; car_units=data.subject))
+            @test isempty(law_names(legacy))
+            @test isempty(law_names(RKBRMI(model)))
+            @test BRM._rk_program_statements(BRM._rk_retained_program(
+                BRM._rk_older_spelling(backend, BRM._RKLawEra(7)))) ==
+                BRM._rk_program_statements(BRM._rk_retained_program(legacy))
+            replay = reprocess(backend, data)
+            @test coordinate_names(replay.model.layout) == coordinate_names(backend.model.layout)
+            exact_against_noncentred(replay)
+        end
+    end
+end
+
 @stestset "law era 2: Student-t, known-correlation and supplied-scale blocks" begin
     # A one-margin Student-t block states its Student-t law; its overlay is the
     # scale mixture the non-centred body samples.

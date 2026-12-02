@@ -1647,22 +1647,24 @@ end
 # standard-normal `theta` per island, whose number is the length of the data
 # vector `island_nodes`, so a graph without islands is the same program.
 function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing,
-        bindings=Pair{Symbol,Any}[])
+        bindings=Pair{Symbol,Any}[], laws=nothing)
     options = term.options
     bym2 = options.type === :bym2
     scaled = _brm_car_scaled_icar(options)
     separation = get(options, :separation, nothing)
+    base = bym2 ? "brm_car_bym2" : scaled ? "brm_car_icar_scaled" : "brm_car_icar"
+    stated = separation !== nothing && _rk_states_law(laws, base)
     sigma_prior = _rk_ast_param_law(options.sigma_param, bindings, taken)
     rho_prior = bym2 ? _rk_ast_param_law(options.rho_param, bindings, taken) : nothing
     block = bym2 ? _rk_block_body(sigma_prior, rho_prior) : _rk_block_body(sigma_prior)
     sigma_prior, rho_prior = _rk_block_derived_inputs!(block, sigma_prior, rho_prior)
-    if separation === nothing
+    if separation === nothing || stated
         node1 = _rk_block_argument!(block, :node1, options.node1)
         node2 = _rk_block_argument!(block, :node2, options.node2)
     end
     struct_pos = _rk_block_argument!(block, :struct_pos, options.struct_pos)
     rows = _rk_block_argument!(block, :area, positions)
-    if separation === nothing
+    if separation === nothing || stated
         comp_start = _rk_block_argument!(block, :comp_start, options.comp_start)
         comp_size = _rk_block_argument!(block, :comp_size, options.comp_size)
     end
@@ -1691,7 +1693,18 @@ function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing
             Expr(:call, :.~, Expr(:ref, theta, Expr(:call, :axes, island_nodes, 1)),
                 _rk_ast_dotted(:Normal, 0, 1)))
     end
-    if separation === nothing
+    overlay = Any[]
+    separated = (;)
+    if separation !== nothing
+        first_separated = length(block.statements) + 1
+        separated = _rk_ast_car_separated!(definitions, taken, bindings, block,
+            separation, arguments, phi)
+        if stated
+            append!(overlay, block.statements[first_separated:end])
+            resize!(block.statements, first_separated - 1)
+        end
+    end
+    if separation === nothing || stated
         S, cs = _rk_block_local!(block, :S), _rk_block_local!(block, :cs)
         totals = _rk_block_local!(block, :phi_sums)
         push!(block.statements,
@@ -1704,10 +1717,9 @@ function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing
                 Expr(:ref, cs, comp_start))),
             Expr(:call, :.~, totals,
                 _rk_ast_dotted(:Normal, 0.0, Expr(:call, :.*, 0.001, comp_size))))
-        separated = (;)
-    else
-        separated = _rk_ast_car_separated!(definitions, taken, bindings, block,
-            separation, arguments, phi)
+        # The separated shared-coordinate law already includes this density.
+        # Replacing `phi` alone would retain it and count it twice.
+        stated && push!(overlay, Expr(:macrocall, Symbol("@remove_factor"), nothing, totals))
     end
     push!(block.statements,
         Expr(:(=), field, Expr(:ref, Expr(:call, :vcat, phi, 0.0), struct_pos)))
@@ -1727,7 +1739,7 @@ function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing
                 Expr(:call, :.*, rho, is_struct))), theta))) :
         Expr(:call, :.*, sigma, field)
     push!(block.statements, Expr(:(=), effects, value))
-    structured = separation === nothing ?
+    structured = separation === nothing || stated ?
         "the ICAR field `$phi ~ ICAR(node1, node2)` over the areas' adjacency, with a soft sum-to-zero per connected component" :
         "the ICAR field `$phi`, separated into independent parts"
     doc = scaled ? @_rk_definition_doc("""
@@ -1744,9 +1756,9 @@ function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing
         and $structured. Islands read 0. Returns each row's area effect,
         $(bym2 ? "`$sigma .* (sqrt.($rho .* inv_scale) .* $field .+ sqrt.(1 .- $rho .* is_struct) .* $theta)`" :
             "`$sigma .* $field`") at the row's area `$rows`."""
-    call = _rk_ast_block_call!(definitions, taken,
-        bym2 ? "brm_car_bym2" : scaled ? "brm_car_icar_scaled" : "brm_car_icar",
+    call = _rk_ast_block_call!(definitions, taken, base,
         block, Expr(:ref, effects, rows); doc)
+    stated && _rk_record_law!(laws, first(call.args), overlay)
     locals = bym2 ? (; sigma, rho, phi, theta, separated...) :
         scaled ? (; sigma, phi, theta, separated...) : (; sigma, phi, separated...)
     call, locals
@@ -2541,7 +2553,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                     kernel=true)))
                 indices = _rk_ast_car_separation_indices!(stmts, defs, taken, term)
                 call, locals = _rk_ast_car_block!(defs, taken, term, positions; indices,
-                    bindings)
+                    bindings, laws)
                 refactual[index] = term.options.value
                 push!(stmts, Expr(:call, :~, term.options.value, call))
                 _rk_coordinate_record!(coordinates, (; kind=:car,
