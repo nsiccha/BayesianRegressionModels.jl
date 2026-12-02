@@ -445,8 +445,9 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # A plate invocation keeps its fit computations inside the indexed
     # submodel. Its caller supplies their per-member inputs. The member's own
     # coordinate records travel with it, so the coordinate transport can pair
-    # what the member declares (its population coefficients) by meaning.
-    cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed)
+    # what the member declares by meaning. Keep each member's plan for the
+    # grouping levels of its own random-effect blocks.
+    cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan)
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells
         returned = output === cell_output ? component.result : output

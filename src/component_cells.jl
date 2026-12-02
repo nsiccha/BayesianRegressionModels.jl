@@ -110,6 +110,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         if haskey(kernel_columns, input.source))
     calls = nothing
     records = ()
+    plans = ()
     transforms = ()
     observed = ()
     for axis in values(kernel_columns)
@@ -126,7 +127,8 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
             data, bindings = Dict{Symbol,Any}(), Pair{Symbol,Any}[]
             member = _rk_submodel_rhs!(defs, body, data, bindings, lhs, component, calls[i];
                 cell=(; sources, position=i))
-            (; defs, body, data, bindings, member.fits, member.coordinates, member.transforms, member.observed)
+            (; defs, body, data, bindings, member.fits, member.coordinates, member.transforms,
+                member.observed, member.plan)
         end
         head = first(programs)
         all(p -> p.defs == head.defs && p.body == head.body &&
@@ -138,6 +140,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         merge!(fit_inputs, head.fits)
         # Every member runs one program, so one member's records describe all.
         records = head.coordinates
+        plans = Tuple(p.plan for p in programs)
         observed = head.observed
         transforms = map(p -> p.transforms, programs)
         for key in keys(head.data)
@@ -154,7 +157,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     fits = Dict{Symbol,Symbol}(fields[input] => get(fields, source, get(sources, source, source))
         for (input, source) in fit_inputs)
     responses = Tuple(get(fields, key, get(sources, key, key)) for key in observed)
-    (; defs, statement=only(statements), bound, fields, sliced, fits, coordinates=records,
+    (; defs, statement=only(statements), bound, fields, sliced, fits, coordinates=records, plans,
         transforms, observed=responses)
 end
 
