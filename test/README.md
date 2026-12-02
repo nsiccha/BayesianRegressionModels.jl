@@ -22,6 +22,14 @@ A warm `kb-julia-session` that loaded that commit and applied no source edit
 counts: its results stand for the commit, and a fresh-process rerun repeats
 them. After a source fix, rerun only the files the fix can affect.
 
+`rk_fitted_state_collections.jl` checks data-free replay of record components
+whose formulas read each member's own covariates, including observations that
+select rows of a returned vector. Serialized states reopen with changed ragged
+data and record order; their values, densities and gradients match live replay.
+Independent Normal-density oracles, further replay, design binding and state
+re-export check that reconstruction retains both collection and observation
+metadata.
+
 `rk_fitted_state_smooth_terms.jl` checks that a fitted state exported before
 0.2.441 from a model with smooth terms replays on this BRM, which writes such
 terms differently (a one-term predictor's name on its draw, two statements and

@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.480
+
+- Reopening `RKBRMI(brmi, state)` from a `BRMFittedState` preserves record
+  collection and observed-member metadata. Record components whose formulas
+  read their own covariates now reopen as they do through live `reprocess`,
+  including observations that select rows of a returned member vector.
+  Previously reconstruction could discard that metadata and reject a member
+  covariate as not being a data column.
+
 ## 0.2.479
 
 - `rk_centering_cells` exports random-effect cells whose population location
