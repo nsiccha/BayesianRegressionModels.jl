@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.481
+
+- `brm_fitted_state` exports fitted preprocessing inside record collection
+  members, including local grouping levels and centered covariates. Their
+  summaries are retained independently for each keyed member, so serialized
+  states reopen with changed rows and record order without training columns.
+
 ## 0.2.480
 
 - Reopening `RKBRMI(brmi, state)` from a `BRMFittedState` preserves record

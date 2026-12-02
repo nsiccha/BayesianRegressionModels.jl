@@ -154,14 +154,44 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         fields[name] = outer
         kernel_columns[outer] = value
     end
+    preparations = statements[1:end-1]
+    for statement in preparations
+        name = first(_brm_undoc(statement).args)
+        fields[name] = _rk_ast_fresh_name(string(kernel_name, "_", name), reserved)
+        isnothing(calls) || push!(sliced, name)
+    end
     fits = Dict{Symbol,Symbol}(fields[input] => get(fields, source, get(sources, source, source))
         for (input, source) in fit_inputs)
     responses = Tuple(get(fields, key, get(sources, key, key)) for key in observed)
-    (; defs, statement=only(statements), bound, fields, sliced, fits, coordinates=records, plans,
-        transforms, observed=responses)
+    (; defs, statement=last(statements), preparations, bound, fields, sliced, fits,
+        coordinates=records, plans, transforms, observed=responses)
 end
 
-function _rk_component_cell_statement(statement, kernel, definitions, bindings, taken)
+# Lift the member's existing fitted recipes over its input cells. Each named
+# summary remains a data-only graph value, so RKPPL can freeze it independently
+# of the training columns. Mapping a recipe preserves ragged results and uses
+# each member's own fit; no preprocessing is evaluated by this emitter.
+function _rk_component_fitted_cells!(statements, definitions, taken, prepared, renames)
+    sliced = Set(renames[name] for name in prepared.sliced)
+    for original in prepared.preparations
+        statement = _rk_rename_symbols(original, renames)
+        name, rhs = _brm_undoc(statement).args
+        inputs = sort!(collect(intersect(_rk_source_symbols!(Set{Symbol}(), rhs), sliced)))
+        if isempty(inputs)
+            push!(statements, statement)
+            continue
+        end
+        recipe = _rk_ast_fresh_name(string(name, "_by_member"), taken)
+        scalar = Expr(:->, Expr(:tuple, inputs...), rhs)
+        body = Expr(:block, Expr(:return, Expr(:call, :map, scalar, inputs...)))
+        definition = Expr(:function, Expr(:call, recipe, inputs...), body)
+        push!(definitions, _rk_documented_definition(definition,
+            @_rk_definition_doc("Compute each collection member's fitted summary from its own inputs.")))
+        push!(statements, Expr(:(=), name, Expr(:call, recipe, inputs...)))
+    end
+end
+
+function _rk_component_cell_statement(statement, kernel, definitions, bindings, taken, statements)
     lhs, marker = statement.args
     prepared = marker.args[3]
     renames = copy(prepared.fields)
@@ -177,6 +207,7 @@ function _rk_component_cell_statement(statement, kernel, definitions, bindings, 
         push!(bindings, outer => value)
     end
     append!(definitions, (_rk_rename_symbols(def, renames) for def in prepared.defs))
+    _rk_component_fitted_cells!(statements, definitions, taken, prepared, renames)
     emitted = _rk_rename_symbols(prepared.statement, renames)
     apply = emitted.args[3]
     if !isempty(prepared.sliced)
