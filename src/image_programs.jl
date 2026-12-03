@@ -57,7 +57,13 @@ function _brm_register_image(owner::Module)
     end
     nothing
 end
-_brm_register_image(id::Base.PkgId) = _brm_register_image(Base.root_module(id))
+function _brm_register_image(id::Base.PkgId)
+    # Internal stdlib loads (e.g. the SIGUSR1 Profile loader) can notify
+    # package callbacks without registering an ordinary root module.
+    owner = Base.maybe_root_module(id)
+    isnothing(owner) && return
+    _brm_register_image(owner)
+end
 
 function __init__()
     push!(Base.package_callbacks, _brm_register_image)

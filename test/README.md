@@ -1253,6 +1253,13 @@ without string templating:
 - fragments a package defines compose in another package's precompile workload,
   where the evaluating route fails with "closed module".
 
+`image_programs.jl` checks that Julia's internal `Profile` loader, where
+available, produces no BRM package-callback error. It checks ordinary loading
+afterward and that a precompiled package's model entries are found and
+registered only once.
+Run it in a fresh process:
+`julia --startup-file=no --project=test test/image_programs.jl`.
+
 `shadowed_call_head.jl` checks that a formula call whose head is bound to a
 value that cannot be called is refused when the model is built, through `@brm`
 and `brm(source; mod)` with the same message: a module variable named like the
