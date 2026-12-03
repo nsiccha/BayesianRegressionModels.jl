@@ -48,8 +48,9 @@ include("nlme_svi_laplace_collection_fixture.jl")
         data=(; DATA..., mu=zeros(3))))
 
     # The return is just a conditional scalar, but its prior reads the
-    # parent predictor. It must not be certified as an independent offset.
-    @test_throws ArgumentError certificate(fixture(member=:coupled_member,
+    # parent predictor. The NLME view rejects its prior ownership before
+    # the Gaussian certificate can treat it as an independent offset.
+    @test_throws BRM.BRMNLMEViewError certificate(fixture(member=:coupled_member,
         arguments=Any[:record, :mu]))
 
     # Member-law dependence is carried by the cell's prepared input/global
