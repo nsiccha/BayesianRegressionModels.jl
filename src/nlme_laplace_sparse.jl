@@ -1522,14 +1522,22 @@ function _brm_spl_assemble!(fc, g, hnz, p::BRMSparseLaplaceProblem, A, C, z;
                     next += 1
                     continue
                 end
-                value = _rk_nlme_cell_value(group.query, values, c.i)
+                evaluated = _brm_spl_domain_eval() do
+                    value = _rk_nlme_cell_value(group.query, values, c.i)
+                    block = derivatives && comp != 0 ?
+                        _brm_spl_cell_hessian(group, u, c, batch) : nothing
+                    (value, block)
+                end
+                value, block = evaluated === nothing ? (-Inf, nothing) : evaluated
+                if evaluated === nothing && derivatives
+                    g[c.lz] .= NaN
+                end
                 tv === nothing || (tv[c.term] = value)
                 if comp == 0
                     rest += value
                     next += 1
                     continue
                 end
-                block = derivatives ? _brm_spl_cell_hessian(group, u, c, batch) : nothing
                 _brm_spl_add_value!(fc, correction, comp, weight * value)
                 if fb !== nothing
                     for k in p.tsbptr[c.term]:(p.tsbptr[c.term + 1] - 1)

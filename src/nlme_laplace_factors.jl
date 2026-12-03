@@ -10,6 +10,20 @@ function _rk_spl_factor_third end
 function _rk_spl_factor_value end
 function _rk_spl_factor_accumulate end
 
+# A density may signal an infeasible point by throwing, rather than returning
+# -Inf. Catch at the cell boundary so only its own step blocks backtrack.
+# Programming errors and interrupts must still reach the caller.
+function _brm_spl_domain_eval(f)
+    try
+        f()
+    catch err
+        err isa DomainError || rethrow()
+        nothing
+    end
+end
+
+_brm_spl_domain_value(f) = something(_brm_spl_domain_eval(f), -Inf)
+
 struct _BRMSumCellGroup
     name::Symbol
     query::Any
@@ -216,22 +230,30 @@ end
 # clique enters D; each outer block enters W once. Structural zero entries
 # are retained for selected inverse requests as the curvature changes sign.
 # This is shared by Newton assembly and the saved state for its derivatives.
-function _brm_spl_factor_curvature(prepared, u, n, np)
-    prepared.q.cached || return _brm_spl_factor_curvature(prepared, u, n, np, u)
+function _brm_spl_factor_curvature(prepared, u, n, np; reject_domain::Bool=false)
+    prepared.q.cached || return _brm_spl_factor_curvature(prepared, u, n, np, u; reject_domain)
     result, _ = _rk_spl_cell_pass(first(prepared.cells).outer, u) do batch
-        _brm_spl_factor_curvature(prepared, u, n, np, batch)
+        _brm_spl_factor_curvature(prepared, u, n, np, batch; reject_domain)
     end
     result
 end
 
-function _brm_spl_factor_curvature(prepared, u, n, np, context)
+function _brm_spl_factor_curvature(prepared, u, n, np, context; reject_domain::Bool=false)
     gradient = zeros(n); population = zeros(np)
     di = Int[]; dj = Int[]; dv = Float64[]
     bi = Int[]; bj = Int[]; bv = Float64[]
     wi = Int[]; wj = Int[]; wv = Float64[]
     rowptr = [1]
     states = map(prepared.cells) do c
-        state = _brm_spl_factor_blocks(prepared, u, c; context)
+        evaluate = () -> _brm_spl_factor_blocks(prepared, u, c; context)
+        state = reject_domain ? _brm_spl_domain_eval(evaluate) : evaluate()
+        if state === nothing
+            # Nothing from this cell has been scattered yet. Its value and
+            # gradient invalidate its own blocks; unrelated cells still run.
+            gradient[c.lz] .= NaN
+            push!(rowptr, last(rowptr))
+            return (; value=-Inf)
+        end
         _brm_spl_factor_pullback!(gradient, population, c, state, state.gf)
         for reduction in state.terms, t in reduction
             for (b, j) in enumerate(t.lz), (a, i) in zip(t.lpos, t.lz)
