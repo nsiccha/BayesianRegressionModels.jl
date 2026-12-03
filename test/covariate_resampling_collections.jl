@@ -75,7 +75,7 @@ end
     end
     # Fresh-fit materialization still derives new constants; a covariate
     # population replay itself requires frozen constants.
-    changed = design([0., 5., 10., 20.])
+    changed = design([0., 1., 2., 4.])
     refit = reprocess(fitted, changed; freeze_constants=false)
     @test any(a.data != b.data for key in keys(cells(fitted))
         for (a, b) in zip(cells(fitted)[key].fits, cells(refit)[key].fits))
