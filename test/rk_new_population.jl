@@ -1,5 +1,5 @@
 # Seeded new levels through the same vectorized reader a consumer prepares.
-using Test, Random, LinearAlgebra
+using Test, Random, LinearAlgebra, Serialization
 include(joinpath(@__DIR__, "testset_filter.jl"))
 using BayesianRegressionModels, Distributions, ReactiveKernelsPPL
 import ReactiveKernels as RK
@@ -155,6 +155,50 @@ end
     free = RKBRMI(curves(d), state; resample_groups=groups)
     @test rk_new_population_effects(rk_design_binder(free; resample_groups=groups),d,U;seed) == e
     @test rk_new_population_effects(rk_design_binder(rk),training,U;seed) == (;)
+end
+
+# Opening a saved fit does not opt into resampling. A later binder may do so,
+# and must recover the grouping inputs behind the frozen level sets without
+# requiring training rows or binding each reporting design.
+@stestset "new populations from saved fits opened without resampling" begin
+    subset = map(v -> v[[6, 3, 5]], training)
+    for builder in (gaussian, student, curves)
+        groups = builder === curves ? (:series, :subject) : (:subject,)
+        rk = RKBRMI(builder(training))
+        buffer = IOBuffer()
+        serialize(buffer, brm_fitted_state(rk))
+        state = deserialize(seekstart(buffer))
+        saved = deepcopy(state.fitted.values)
+        free = RKBRMI(builder(subset), state)
+        U = randn(Xoshiro(67), rk.model.layout.total, 3) ./ 3
+        positions = [9, 2, 6]
+        reference = rk_design_binder(rk; resample_groups=groups)
+        binder = rk_design_binder(free; resample_groups=groups)
+        for n in (1, 5)
+            design = (; subject=collect(21:20+n), series=fill(11, n),
+                x=collect(range(0.1; step=0.1, length=n)), y=zeros(n))
+            expected = rk_new_population_effects(reference, design, U; seed,
+                draw_positions=positions)
+            grouping_only = NamedTuple{groups}(map(name -> design[name], groups))
+            actual = rk_new_population_effects(binder, grouping_only, U; seed,
+                draw_positions=positions)
+            @test actual == expected
+            @test isempty(binder.classes)
+            @test rk_new_population_effects(binder, grouping_only, U[:, [3, 1]]; seed,
+                draw_positions=positions[[3, 1]]) ==
+                map(x -> selectdim(x, ndims(x), [3, 1]), expected)
+            @test rk_new_population_effects(binder, grouping_only, U[:, 1:0]; seed) ==
+                map(x -> selectdim(x, ndims(x), 1:0), expected)
+        end
+        # Also evaluate the fitted graph with the new effects. Frozen
+        # coordinates and the new cohort's row count serve different roles.
+        design = (; subject=[21, 22], series=[11, 12], x=[0.2, 0.7], y=zeros(2))
+        expected = rk_new_population_effects(reference, design, U; seed)
+        actual = rk_new_population_effects(binder, design, U; seed)
+        @test read_mu(free, binder, design, U, actual) ==
+            read_mu(rk, reference, design, U, expected)
+        @test isequal(state.fitted.values, saved)
+    end
 end
 
 # The docstring's cost contract: one prepared draw per binder (snag

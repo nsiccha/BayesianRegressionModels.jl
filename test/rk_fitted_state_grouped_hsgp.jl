@@ -139,6 +139,10 @@ end
         @test binder.level_inputs == reference.level_inputs
         @test isequal(binder(design), reference(design))
         @test binder(design).site_fit_levels == ["east", "west"]
+        draws = reshape(draw, :, 1)
+        training_binder = rk_design_binder(fit; resample_groups=groups)
+        @test rk_new_population_effects(binder, design, draws; seed=37) ==
+            rk_new_population_effects(training_binder, design, draws; seed=37)
     end
     # Replay does not modify the caller's saved state.
     @test !haskey(old.fitted.values, :site_fit_levels)

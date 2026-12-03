@@ -136,13 +136,15 @@ function _rk_population_levels(binder, sites)
     # grouping columns size these blocks; RK selects their definitions.
     twins = BRM._rk_plan_fit_inputs(rk.plan)
     groups = Set(column for input in values(binder.level_inputs) for column in input.columns)
-    inputs = keys(BRM._rk_source_data_columns(rk, BRM._rk_retained_program(rk)))
+    # Saved fits omit frozen fit-role columns from their source data. This
+    # cut needs those inputs again to compute the new design's level sets.
+    inputs = union(keys(BRM._rk_source_data_columns(rk, BRM._rk_retained_program(rk))), keys(twins))
     # The binder also holds the fit's level sets for interpreting fitted
     # coordinates. This cut must compute the requested sets from the design.
     fixed = Tuple(name for name in keys(binder.fitted) if haskey(ports, name) && !(name in names))
     bound = NamedTuple{fixed}(map(name -> binder.fitted[name], fixed))
     have = Tuple(sort!([name for name in inputs
-        if get(twins, name, name) in groups && !haskey(bound, name)]; by=string))
+        if haskey(ports, name) && get(twins, name, name) in groups && !haskey(bound, name)]; by=string))
     columns = map(name -> get(twins, name, name), have)
     read = ReactiveKernels.prepare(rk.model.spec; have=(have..., fixed...), want=names, bound)
     # A site's extents beyond its rows are those of the backend's own layout,

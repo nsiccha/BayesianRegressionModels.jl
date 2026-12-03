@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.482
+
+- `rk_new_population_effects` supports saved fitted backends opened without
+  resampling when `resample_groups` is enabled later on `rk_design_binder`.
+  New group levels are computed from the reporting design's grouping columns,
+  including for archived grouped HSGP fits, without requiring training rows.
+
 ## 0.2.481
 
 - `brm_fitted_state` exports fitted preprocessing inside record collection
