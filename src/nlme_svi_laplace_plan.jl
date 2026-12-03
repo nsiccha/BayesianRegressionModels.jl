@@ -64,14 +64,101 @@ end
 _brm_svi_gaussian_kernel(kernel, predictors, parameters) =
     _brm_svi_gaussian_error("UncertifiedAssignment: only direct observation plates are certified")
 
-function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, parameters)
-    _brm_svi_gaussian_require(isempty(plan.completions), "UnsupportedCompletion: missing-value completion")
-    routes = Dict{Symbol,NamedTuple}()
-    for kernel in plan.assignments
+# Abstract dependence on the integrated coordinates: false is independent,
+# true is affine, and nothing is unknown/nonlinear. This reads the prepared
+# value graph; it neither runs a callable nor samples a density.
+_brm_svi_gaussian_affine(x::Real, values) = isfinite(x) ? false : nothing
+_brm_svi_gaussian_affine(x::Symbol, values) = get(values, x, nothing)
+_brm_svi_gaussian_affine(x::_BRMPreparedRef, values) = get(values, x.name, nothing)
+_brm_svi_gaussian_affine(x, values) = nothing
+function _brm_svi_gaussian_affine(x::_BRMPreparedExpr, values)
+    args = map(a -> _brm_svi_gaussian_affine(a, values), x.args)
+    kwargs = map(a -> _brm_svi_gaussian_affine(a, values), Base.values(x.kwargs))
+    any(isnothing, args) && return nothing
+    any(isnothing, kwargs) && return nothing
+    # A leaf with only independent inputs is a conditional offset, even when
+    # its computation is nonlinear. A model value hidden behind an unknown
+    # reference does not reach this branch.
+    !any(args) && !any(kwargs) && return false
+    isempty(kwargs) || return nothing
+    f = x.callable
+    (f === (+) || f === (-)) && return true
+    # Row-wise products preserve the unit factorization used by carry moments.
+    # A matrix product can mix units and needs a separate locality proof.
+    if f === (*) || f === _brm_dotted_product || f isa _BRMRowScale
+        return count(identity, args) == 1 ? true : nothing
+    elseif f === (/) && length(args) == 2
+        return args[2] ? nothing : args[1]
+    elseif f === getindex && !isempty(args)
+        return any(Base.tail(args)) ? nothing : first(args)
+    end
+    nothing
+end
+
+function _brm_svi_gaussian_values(plan::_RKValuePlan, predictors, parameters)
+    # Model bindings take precedence over a same-named data column.
+    assigned = Set(a.name for a in plan.assignments)
+    static = setdiff(union(Set(keys(plan.columns)), keys(plan.regression.inputs)),
+        predictors, parameters, assigned)
+    values = Dict{Symbol,Bool}(name => false for name in static)
+    merge!(values, Dict(name => false for name in parameters))
+    merge!(values, Dict(name => true for name in predictors))
+    values
+end
+
+# An entire cell may stay conditional, including its non-Gaussian priors.
+# Its prepared input/global edges cover both the member's law and its return.
+# A cell that reads any integrated predictor needs the observation-only proof
+# above instead. Do not adopt ordinary SVI's repartition of cell coordinates.
+function _brm_svi_gaussian_conditional(kernel::_RKPreparedKernelAssignment, values)
+    all(kernel.inputs) do input
+        input.kind in (:element, :gather) || return false
+        get(values, input.source, nothing) === false || return false
+        input.kind === :element && return true
+        rows = get(kernel.columns, input.rows, nothing)
+        rows isa AbstractVector &&
+            all(r -> r isa AbstractVector && all(i -> i isa Integer, r), rows)
+    end && all(name -> get(values, name, nothing) === false, kernel.globals)
+end
+
+function _brm_svi_gaussian_assignment!(values, conditional, routes,
+        assignment::_BRMPreparedAssignment, predictors, parameters, outputs)
+    affine = _brm_svi_gaussian_affine(assignment.expression, values)
+    _brm_svi_gaussian_require(affine !== nothing,
+        "UncertifiedAssignment: $(assignment.name) is not structurally affine")
+    values[assignment.name] = affine
+end
+function _brm_svi_gaussian_assignment!(values, conditional, routes,
+        kernel::_RKPreparedKernelAssignment, predictors, parameters, outputs)
+    if _brm_svi_gaussian_conditional(kernel, values)
+        push!(conditional, kernel.name)
+        for name in (kernel.name, kernel.cells, outputs[kernel.name]...)
+            values[name] = false
+        end
+        # These are the argument bindings emitted by this independent cell.
+        for o in kernel.observations, (name, arg) in zip(o.argument_names, o.arguments)
+            values[_rk_kernel_cell_argument(kernel, name, arg).ref] = false
+        end
+    else
         current = _brm_svi_gaussian_kernel(kernel, predictors, parameters)
         _brm_svi_gaussian_require(isempty(intersect(keys(routes), keys(current))),
             "AmbiguousObservation: multiple plate routes")
         merge!(routes, current)
+    end
+end
+_brm_svi_gaussian_assignment!(values, conditional, routes, assignment,
+    predictors, parameters, outputs) =
+    _brm_svi_gaussian_error("UncertifiedAssignment: $(assignment.name) has no dependency certificate")
+
+function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, parameters)
+    _brm_svi_gaussian_require(isempty(plan.completions), "UnsupportedCompletion: missing-value completion")
+    routes = Dict{Symbol,NamedTuple}()
+    values = _brm_svi_gaussian_values(plan, predictors, parameters)
+    conditional = Set{Symbol}()
+    outputs = _rk_kernel_output_names(plan)
+    for assignment in plan.assignments
+        _brm_svi_gaussian_assignment!(values, conditional, routes,
+            assignment, predictors, parameters, outputs)
     end
     used = Set{Symbol}()
     _brm_svi_gaussian_require(!isempty(plan.observations), "MissingObservation: no Gaussian observations")
@@ -96,13 +183,15 @@ function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, paramete
         else
             mean, scale = d.args
             _brm_svi_gaussian_require(!(o isa _RKNestedObservation) &&
-                mean isa _BRMPreparedRef && mean.name in predictors,
-                "UncertifiedMean: location must directly read a certified predictor")
-            _brm_svi_gaussian_require(_brm_svi_gaussian_scale(scale, parameters),
+                _brm_svi_gaussian_affine(mean, values) !== nothing,
+                "UncertifiedMean: location must be structurally affine in the integrated coordinates")
+            _brm_svi_gaussian_require(scale isa Real ? _brm_svi_gaussian_scale(scale, parameters) :
+                _brm_svi_gaussian_affine(scale, values) === false,
                 "UncertifiedScale: scale depends on an uncertified expression")
         end
     end
     _brm_svi_gaussian_require(used == Set(keys(routes)), "UncertifiedObservationRoute: unused plate observation")
+    conditional
 end
 function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, parameters)
     _brm_svi_gaussian_require(!isempty(plan.responses), "MissingObservation: no Gaussian observations")
@@ -114,6 +203,7 @@ function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, par
         _brm_svi_gaussian_require(_brm_svi_gaussian_scale(o.scale, parameters),
             "UncertifiedScale: scale depends on an uncertified expression")
     end
+    Set{Symbol}()
 end
 _brm_svi_gaussian_observations(plan, predictors, parameters) =
     _brm_svi_gaussian_error("UnsupportedPlan: held-out or unknown observation plan")
@@ -122,6 +212,8 @@ _brm_svi_gaussian_observations(plan, predictors, parameters) =
 
 `latent`, `globals`, `field`, and `unit_blocks` use full sampler indices.
 `prior_mean` and diagonal `prior_precision` are aligned with `latent`.
+Collection coordinates stay in `globals` when the member law and return are
+independent of the integrated block; their priors need not be Gaussian.
 The certificate covers initial whole-window inference, not streaming carry.
 """
 function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
@@ -167,17 +259,22 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
                 "UncertifiedUnitDesign: requires fixed intercept or continuous column")
         end
     end
-    _brm_svi_gaussian_observations(plan, predictors, parameters)
+    conditional = _brm_svi_gaussian_observations(plan, predictors, parameters)
     records = _rk_coordinate_records(plan)
     prior = Dict{Int,Tuple{Float64,Float64}}()
     field = Int[]
     for r in records
+        if r.kind in (:cell_component, :cell_latent)
+            _brm_svi_gaussian_require(r.kernel in conditional,
+                "UncertifiedConditionalPrior: $(r.declaration) reads an integrated coordinate")
+            continue
+        end
         _brm_svi_gaussian_record!(prior, field, r, reg, view)
     end
     units = sort!(unique(reduce(vcat, view.subject_coordinates; init=Int[])))
     _brm_svi_gaussian_require(all(i -> haskey(prior, i), units), "UncertifiedUnitPrior: uncovered unit coordinates")
-    _brm_svi_gaussian_require(!isempty(field), "MissingSharedField: requires a coordinate-multigroup HSGP")
     latent = sort!(collect(keys(prior)))
+    _brm_svi_gaussian_require(!isempty(latent), "MissingGaussianBlock: no certified Gaussian coordinates")
     globals = setdiff(collect(eachindex(view.coordinates)), latent)
     (; globals, latent, field=sort!(field), prior_mean=[prior[i][1] for i in latent],
         prior_precision=[prior[i][2] for i in latent], unit_blocks=deepcopy(view.subject_coordinates),

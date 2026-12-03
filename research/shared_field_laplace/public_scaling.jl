@@ -46,7 +46,7 @@ end
         method=GaussianBlockLaplace(),repetitions=5,trajectory_updates=64,
         point_shifts=([0.,0.,0.],[.2,-.4,.1]))
     directory=joinpath(joinpath(@__DIR__, "results"),
-        "public-scaling-v1",name)
+        "public-scaling-first-order-v2",name)
     ispath(directory) && error("preserve existing public scaling evidence: $name")
     mkpath(directory);serialize(joinpath(directory,"identity.jls"),identity)
     stage="construction"
@@ -66,8 +66,8 @@ end
                         v=randn(Xoshiro(710),length(c.latent))
                         stage="point$i primitives"
                         value_gradient=public_scaling_measure(()->BRM._brm_svi_laplace_value_gradient(t,point),t)
-                        hvp=public_scaling_measure(()->BRM._brm_svi_laplace_likelihood_hvp(t,point,v),t)
-                        third=public_scaling_measure(()->BRM._brm_svi_laplace_third(t,point,v),t)
+                        precision=public_scaling_measure(()->BRM._brm_svi_laplace_likelihood_precision(t,point,v),t)
+                        score_pair=public_scaling_measure(()->BRM._brm_svi_laplace_score_pair(t,point,v),t)
                         q=BRM._brm_svi_params(t,point[t.globals],LowRankGlobal(3);global_scale=.2,unit_scale=1.)
                         stage="point$i complete update"
                         update=public_scaling_measure(t) do
@@ -77,7 +77,7 @@ end
                         end
                         stage="point$i joint draw"
                         draw=public_scaling_measure(()->BRM._brm_svi_draws(Xoshiro(701),t,q,1),t)
-                        push!(results,(;shift,value_gradient,hvp,third,update,draw))
+                        push!(results,(;shift,value_gradient,precision,score_pair,update,draw))
                         serialize(joinpath(directory,"partial.jls"),(;identity,results))
                         update_progress!(node,i)
                     end

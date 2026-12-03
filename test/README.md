@@ -1965,9 +1965,20 @@ and a joint model with a second response, and how much of it is RK's partition c
 `nlme_svi_laplace_plan.jl` checks structural eligibility for
 `GaussianBlockLaplace`, including fixed HSGP fitting inputs, nonstandard
 Gaussian coefficient priors, and named refusals for nonlinear expressions.
+`nlme_svi_laplace_collections.jl` checks that outer Gaussian coefficients and
+unit effects can be certified without an HSGP field, while scalar and
+correlated Student-t collection members remain conditional. It compares
+value-only queries with a small dense Gaussian oracle and rejects nonlinear
+outer dependence or a member prior that reads an integrated predictor.
+Neither certificate file prepares derivatives or fits a model.
+`nlme_svi_laplace_collection_fit.jl` compares first-order precision actions and
+antithetic joint scores with an independent dense marginal, including a member
+that changes both the design and scale. Scalar and correlated Student-t cases
+exercise serialized fitted carries, reordered windows, and exact interrupted
+optimizer resume. These short fits check transport, not posterior accuracy.
 `nlme_svi_laplace_carry.jl` and `nlme_svi_laplace_prior.jl` compare the
 bounded common-factor carry and its conditional precision with small dense
-Gaussian controls. `nlme_svi_laplace.jl` checks native mode, curvature,
+Gaussian controls. `nlme_svi_laplace.jl` checks native mode, precision actions,
 marginal gradients, numerical budgets, and reproducible public fits.
 `nlme_svi_laplace_streaming.jl` adds frozen replay across new, absent and
 returning units, checkpoint serialization, and identity refusals. Its short

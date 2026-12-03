@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.484
+
+- `GaussianBlockLaplace()` automatically certifies Gaussian outer coefficients
+  and unit effects conditional on collection members, including correlated
+  Student-t members. A shared HSGP field is optional. Prepared dependencies must
+  establish that member laws and returns are independent of the integrated block;
+  unknown or nonlinear outer dependence remains refused.
+- The conditional Gaussian engine uses first derivatives: observation
+  pushforwards/pullbacks apply exact likelihood precision, and antithetic joint
+  scores estimate the marginal gradient through Fisher's identity. Method and
+  saved-state layouts are retained; numerical trajectories change from the earlier
+  estimator. `trace_krylovdim` now caps the score covariance root, and
+  `correction_krylovdim` its inner precision solves.
+- **Breaking:** `diagnostics.laplace.calls` reports `likelihood_precision` and
+  `score_pairs` in place of `likelihood_hvp` and `likelihood_third`. Projection counters
+  likewise use `likelihood_precision`.
+
 ## 0.2.483
 
 - `rk_new_population_effects` supports saved fitted backends opened without

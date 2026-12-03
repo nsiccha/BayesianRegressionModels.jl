@@ -241,8 +241,8 @@ function _brm_svi_laplace_drive(init,save,x,previous,method;caller,description,
                     fields=copy(m.view.coordinates[t.certificate.field]),
                     authored_prior_precision=copy(t.certificate.prior_precision),
                     spectral_lower_bound=_brm_svi_laplace_lower_bound(t.prior,t),
-                    calls=(;value_gradient=t.counts[1],likelihood_hvp=t.counts[2],
-                        likelihood_third=t.counts[3],modes=t.counts[4],draws=t.counts[5]),
+                    calls=(;value_gradient=t.counts[1],likelihood_precision=t.counts[2],
+                        score_pairs=t.counts[3],modes=t.counts[4],draws=t.counts[5]),
                     numerical=copy(t.numerical),projection=checkpoint.projection)))
         end
     end
