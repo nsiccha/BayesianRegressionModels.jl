@@ -64,6 +64,17 @@ end
 ranef_blocks(d::BRMDescriptor{<:Any,<:StanBlocks.ModelDescriptor}) =
     _ranef_blocks(d.plan, d.stan)
 
+_prediction_metadata(d::BRMDescriptor{<:Any,<:StanBlocks.ModelDescriptor}) =
+    (d.plan, _PredictionMetadata(d.stan, _output_kinds(d.stan), d))
+
+function _ranef_output_kinds(plan, metadata::_PredictionMetadata)
+    if isnothing(metadata.kinds)
+        metadata.stan = Base.invokelatest(StanBlocks.stan_descriptor, plan.model)
+        metadata.kinds = _output_kinds(metadata.stan)
+    end
+    metadata.kinds
+end
+
 # `stan` is `plan`'s traced program (StanBlocks' descriptor), or `nothing` to
 # trace it when the first block needs its carrier placement.
 function _ranef_blocks(plan, stan)

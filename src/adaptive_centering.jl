@@ -1266,7 +1266,7 @@ _adaptive_linear_scale_coordinates(b::R2D2AdaptiveCenteringBlock) =
 # before building accessors, rather than assuming every scale has lower=0.
 # A bounded scale belongs in the existing derived-scale representation; plain
 # log scales retain their block type, fast path and floating-point arithmetic.
-function _adaptive_resolve_scale_bounds(blocks, model, unc_names)
+function _adaptive_resolve_scale_bounds(blocks, model, unc_names; descriptor=nothing)
     wanted = Set{Int}(Iterators.flatten(_adaptive_linear_scale_coordinates(b)
                                       for b in blocks))
     isempty(wanted) && return blocks
@@ -1275,7 +1275,7 @@ function _adaptive_resolve_scale_bounds(blocks, model, unc_names)
         carrier = Symbol(first(split(String(name), '.'; limit=2)))
         push!(get!(Vector{Int}, carriers, carrier), i)
     end
-    descriptor = brm_descriptor(model)
+    isnothing(descriptor) && (descriptor = brm_descriptor(model))
     bounds = Dict{Int,Tuple{Float64,Float64}}()
     for output in descriptor.outputs
         output.kind === :parameter || continue

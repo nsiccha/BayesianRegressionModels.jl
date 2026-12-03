@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.486
+
+- `population_draws` and `transport_draws` accept `BRMDescriptor` inputs,
+  reusing their stored Stan trace. Model and plan inputs share one lazy
+  output-placement lookup per argument within each call, eliminating repeated
+  full-model tracing across ordinary effects, grouped smooths, record members
+  and total-coefficient blocks, including centered resampling's scale bounds.
+  Coordinate mapping and seeded randomness are
+  unchanged; descriptors can be mixed with model or plan transport inputs.
+
 ## 0.2.485
 
 - `GaussianBlockLaplace()` automatically certifies Gaussian outer coefficients
