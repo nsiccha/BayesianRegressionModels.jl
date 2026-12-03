@@ -46,12 +46,6 @@ function _brm_svi_laplace_prior_precision(prior::_BRMSVILaplaceCarryPrior,t,v)
     direction=_brm_svi_laplace_carry_direction(prior,t,v)
     _brm_svi_carry_precision(prior.carry,direction)[prior.latent]
 end
-function _brm_svi_laplace_joint_hvp(prior::_BRMSVILaplaceCarryPrior,t,u,v)
-    direction=_brm_svi_laplace_carry_direction(prior,t,v)
-    # Keep all output rows: the mixed global/latent prior curvature is needed
-    # by implicit differentiation. Gaussian prior third derivatives vanish.
-    _brm_svi_laplace_likelihood_hvp(t,u,v)-_brm_svi_carry_precision(prior.carry,direction)
-end
 _brm_svi_laplace_lower_bound(prior::_BRMSVILaplaceCarryPrior,t)=prior.lower_bound
 
 # Initial unit priors are the literal Gaussian sampler priors certified by the
@@ -95,7 +89,7 @@ function _brm_svi_laplace_unit_moments(t,u;priors=nothing,eta=nothing)
     length(priors) == length(units) || throw(DimensionMismatch("unit conditional prior count"))
     length(eta) <= 64 && all(isfinite,eta) || _brm_svi_carry_error("invalid auxiliary core value")
     isempty(units) && return (;means=copy(u),covariances=Matrix{Float64}[],
-        calls=(;likelihood_gradients=0,colored_likelihood_hvps=0))
+        calls=(;likelihood_gradients=0,colored_likelihood_precision=0))
     width=maximum(length,units)
     1 <= width <= 16 || _brm_svi_carry_error("unit block exceeds fixed cap")
     flat=reduce(vcat,units;init=Int[])
@@ -116,7 +110,7 @@ function _brm_svi_laplace_unit_moments(t,u;priors=nothing,eta=nothing)
             k <= length(indices) && (direction[indices[k]]=1.)
         end
         t.counts[2]+=1
-        hv=_rk_svi_laplace_hvp(t.ad,u,direction)
+        hv=-_rk_svi_laplace_likelihood_precision(t.ad,u,direction)
         for (indices,H) in zip(units,hessians)
             k <= length(indices) && (H[:,k]=hv[indices])
         end
@@ -132,5 +126,5 @@ function _brm_svi_laplace_unit_moments(t,u;priors=nothing,eta=nothing)
     end
     all(isfinite,means) && all(C->all(isfinite,C),covariances) ||
         _brm_svi_carry_error("nonfinite conditional unit moments")
-    (;means,covariances,calls=(;likelihood_gradients=1,colored_likelihood_hvps=width))
+    (;means,covariances,calls=(;likelihood_gradients=1,colored_likelihood_precision=width))
 end

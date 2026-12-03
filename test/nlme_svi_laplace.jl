@@ -4,19 +4,18 @@ include("nlme_svi_laplace_plan.jl")
 using Enzyme, DifferentiationInterface, LinearAlgebra, Random, LogDensityProblems
 import KrylovKit
 
-function laplace_test_conditional(full,u,latent)
-    length(u)<=32 || error("test-only dense Gaussian oracle cap")
-    point=copy(u);point[latent].=0
-    f,g=LogDensityProblems.logdensity_and_gradient(full,point)
-    h=g[latent];H=zeros(length(latent),length(latent))
-    for (k,j) in enumerate(latent)
-        point[j]=1
-        _,score=LogDensityProblems.logdensity_and_gradient(full,point)
-        H[:,k]=h-score[latent];point[j]=0
-    end
-    @test H≈H' atol=1e-10
-    F=cholesky(Symmetric(H));mu=F\h
-    (;H,F,mu,value=f+dot(h,mu)/2+length(latent)*log(2pi)/2-logdet(F)/2)
+include("nlme_svi_laplace_oracle.jl")
+
+@testset "observation broadcast cotangents" begin
+    ext=Base.get_extension(BRM,:BayesianRegressionModelsReactiveKernelsEnzymeExt)
+    seed=ext._rk_svi_laplace_location_seed
+    sizes=[2,1,3];weights=collect(1.:6.)
+    @test seed(0.,sizes,weights)==21.
+    @test seed(zeros(3),sizes,weights)==[3.,3.,15.]
+    @test seed([zeros(2),zeros(1),zeros(3)],sizes,weights)==[[1.,2.],[3.],[4.,5.,6.]]
+    @test seed(zeros(6),sizes,weights)==weights
+    @test seed(zeros(2,3),sizes,weights)==[1. 3. 5.;2. 4. 6.]
+    @test seed([zeros(0),zeros(2)],[0,2],[4.,5.])==[Float64[],[4.,5.]]
 end
 
 @testset "GaussianBlockLaplace bounded numerical kernels" begin
@@ -118,9 +117,10 @@ end
         # Complete orthogonal trace and logdet controls are bounded to this
         # <=32-coordinate test; the fit uses fixed-count random probes.
         root=exact.F.U\Matrix{Float64}(I,length(v),length(v))
-        trace=sum(BRM._brm_svi_laplace_third(t,state.mode,w) for w in eachcol(root))
-        @test norm(trace[cert.latent])<1e-8
-        gradient=state.gradient[t.globals]+trace[t.globals]/2
+        score=sum(BRM._brm_svi_laplace_score_pair(t,state.mode,sqrt(length(v))*w)
+            for w in eachcol(root))/length(v)
+        @test norm(score[cert.latent])<1e-8
+        gradient=score[t.globals]
         eps=1e-5
         difference=map(t.globals) do i
             plus,minus=copy(point),copy(point);plus[i]+=eps;minus[i]-=eps

@@ -24,7 +24,7 @@ function BRM._rk_svi_laplace_value_gradient(ad::CarryPriorQuadraticAD,u,part)
     part === :sampler && return value-sum(abs2,u)/2-length(u)*log(2pi)/2,gradient-u
     error("unknown quadratic test query")
 end
-BRM._rk_svi_laplace_hvp(ad::CarryPriorQuadraticAD,u,v)=-ad.A'*(ad.A*v)
+BRM._rk_svi_laplace_likelihood_precision(ad::CarryPriorQuadraticAD,u,v)=ad.A'*(ad.A*v)
 
 function carry_prior_test_fixture()
     n=6
@@ -60,9 +60,9 @@ end
     @test value≈expected
     @test gradient≈f.A'*residual-Q*delta
     v=[.2,-.3,.5,.7,-.1];embedded=vcat(0.,v)
-    joint=BRM._brm_svi_laplace_joint_hvp(t.prior,t,u,v)
-    @test joint≈-(f.A'*f.A+Q)*embedded
-    @test abs((Q*embedded)[1])>1e-4 # omitted mixed prior term is detectably wrong
+    # First-order paired scores retain the carried prior's mixed dependence.
+    @test BRM._brm_svi_laplace_score_pair(t,u,v)≈gradient
+    @test abs((Q*embedded)[1])>1e-4
     @test BRM._brm_svi_laplace_prior_precision(t.prior,t,v)≈Q[2:6,2:6]*v
     @test BRM._brm_svi_laplace_precision(t,u,v)≈(f.A'*f.A+Q)[2:6,2:6]*v
     @test 0<BRM._brm_svi_laplace_lower_bound(t.prior,t)<=minimum(eigvals(Q[2:6,2:6]))*(1+1e-12)
@@ -87,7 +87,7 @@ end
         @test C≈inv(Symmetric(Q))
     end
     @test initial.means[[1,2,6]]==u[[1,2,6]]
-    @test initial.calls==(;likelihood_gradients=1,colored_likelihood_hvps=2)
+    @test initial.calls==(;likelihood_gradients=1,colored_likelihood_precision=2)
 
     t=BRM._brm_svi_laplace_with_carry(f.t,f.carry)
     aux=BRM._brm_svi_carry_auxiliary(f.carry)
@@ -106,7 +106,7 @@ end
         @test result.means[indices]≈u[indices]+Q\(g[indices]+prior_score[aug])
         @test C≈inv(Symmetric(Q))
     end
-    @test result.calls==(;likelihood_gradients=1,colored_likelihood_hvps=2)
+    @test result.calls==(;likelihood_gradients=1,colored_likelihood_precision=2)
     # Marginal carry unit precision has cross-unit entries: coloring that
     # prior would mix columns from distinct units and change the target.
     Q=inv(Symmetric(f.C))

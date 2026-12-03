@@ -239,7 +239,10 @@ function _brm_svi_carry_project_active(core,blocks,means,H;
         cross=alpha*(Y*Z')
         B=Matrix((updated.F\cross')')
         E=Y-B*Z
-        D=alpha*(E*E')+shrinkage*(Matrix(b.F.L*b.F.L')+B*reference*B')
+        # Form the transformed reference as a Gram matrix. Evaluating B*C*B'
+        # as two separate products loses exact symmetry through rounding.
+        reference_root=B*core.F.L
+        D=alpha*(E*E')+shrinkage*(Matrix(b.F.L*b.F.L')+reference_root*reference_root')
         Dlocal === nothing || (D=D+alpha*Dlocal)
         touched[key]=_brm_svi_carry_block(mu-B*m,B,D;b.block_limit,b.rank_limit)
     end

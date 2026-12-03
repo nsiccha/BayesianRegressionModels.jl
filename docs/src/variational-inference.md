@@ -304,10 +304,15 @@ compilation, depend on run order, and are not a speed benchmark.
 population by SAEM and samples each unit's conditional posterior at those fixed
 estimates. It does not propagate population uncertainty.
 
-[`brm_svi_fit`](@ref) with `laplace=GaussianBlockLaplace()` integrates a shared
-Gaussian block jointly with Gaussian population coefficients and unit effects,
-conditional on the remaining variational globals. It requires affine Gaussian
-likelihoods and visits the whole window at each update.
+[`brm_svi_fit`](@ref) with `laplace=GaussianBlockLaplace()` jointly integrates
+certified Gaussian population coefficients, unit effects and any shared HSGP
+weights, conditional on the remaining variational globals. A shared field is
+optional. Collection members, including correlated Student-t members, can stay
+conditional when their laws and returns are independent of the integrated block.
+The model plan must establish an affine Gaussian likelihood whose scale does
+not depend on those integrated coordinates. Each update visits the whole window
+and uses first derivatives for precision actions and the conditional joint
+scores that estimate the marginal gradient.
 
 ```@raw html
 <details><summary>Reproduce</summary>

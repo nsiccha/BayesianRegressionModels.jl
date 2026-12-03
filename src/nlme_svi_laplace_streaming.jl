@@ -148,7 +148,7 @@ function _brm_svi_laplace_conditional_projection(rng,t,draws,layout,previous,act
     H=previous===nothing ? nothing : _brm_svi_carry_lift(rng,previous.core,active,
         Dict(key=>points[b,:] for (key,b) in zip(layout.order,layout.blocks)))
     priors=previous===nothing ? nothing : [active[key] for key in layout.unit_keys]
-    calls=(;value_gradient=0,likelihood_hvp=0)
+    calls=(;value_gradient=0,likelihood_precision=0)
     for j in 1:M
         moment=_brm_svi_laplace_unit_moments(t,points[:,j];priors,
             eta=H===nothing ? nothing : H[:,j])
@@ -157,7 +157,7 @@ function _brm_svi_laplace_conditional_projection(rng,t,draws,layout,previous,act
             conditional[pos].+=C/M
         end
         calls=(;value_gradient=calls.value_gradient+moment.calls.likelihood_gradients,
-            likelihood_hvp=calls.likelihood_hvp+moment.calls.colored_likelihood_hvps)
+            likelihood_precision=calls.likelihood_precision+moment.calls.colored_likelihood_precision)
     end
     if previous===nothing
         reference=[Matrix{Float64}(I,length(b),length(b)) for b in layout.blocks]

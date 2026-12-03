@@ -170,6 +170,32 @@ end
     @test actual[2,3]-C[2,3]≈-residual
 end
 
+@testset "active multivariate projection retains covariance symmetry" begin
+    # A correlated auxiliary core and a multivariate residual expose rounding
+    # asymmetry in the three-factor B*C*B' product (seed 2: 6.94e-18).
+    rng=Xoshiro(2);r=3;n=4;M=12;delta=.01;alpha=1-delta
+    A=randn(rng,r,r)
+    core=BRM._brm_svi_carry_core(zeros(r),Matrix(Symmetric(I+A*A')))
+    block=BRM._brm_svi_carry_block(zeros(n),randn(rng,n,r),Matrix{Float64}(I,n,n))
+    H=randn(rng,r,M);X=randn(rng,n,M)
+    local_cov=.2Matrix{Float64}(I,n,n)
+    projected=BRM._brm_svi_carry_project_active(core,Dict(:active=>block),
+        Dict(:active=>X),H;conditional=Dict(:active=>local_cov),shrinkage=delta)
+    actual=carry_test_augmented(projected.core,projected.touched,[:active])
+    # Independent joint moments: shrink the empirical core covariance toward
+    # its old value and the local covariance toward its old residual block.
+    Z=(H.-mean(H;dims=2))/sqrt(M);Y=(X.-mean(X;dims=2))/sqrt(M)
+    C=alpha*(Z*Z')+delta*Matrix(core.F.L*core.F.L')
+    cross=alpha*(Y*Z')
+    V=alpha*(Y*Y'+local_cov)+delta*Matrix(block.F.L*block.F.L')
+    @test actual.mean≈vcat(vec(mean(H;dims=2)),vec(mean(X;dims=2))) atol=2e-13
+    @test actual.covariance≈[C cross';cross V] atol=2e-13
+    @test isposdef(Symmetric(actual.covariance))
+    # The caller-input check stays exact; the producer must preserve symmetry.
+    @test_throws ArgumentError BRM._brm_svi_carry_block(zeros(2),zeros(2,0),
+        [1. .2;.2+eps() 1.])
+end
+
 @testset "fixed-rank carry storage" begin
     sizes=Int[]
     for n in (128,1024)

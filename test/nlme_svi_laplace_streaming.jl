@@ -66,8 +66,9 @@ function laplace_window_target_check(fit,previous)
     direction=randn(Xoshiro(734),length(t.certificate.latent))
     @test BRM._brm_svi_laplace_precision(carried,state.mode,direction)≈exact.H*direction atol=3e-8
     root=cholesky(Symmetric(exact.H)).U\Matrix{Float64}(I,length(direction),length(direction))
-    trace=sum(BRM._brm_svi_laplace_third(carried,state.mode,w) for w in eachcol(root))
-    gradient=state.gradient[t.globals]+trace[t.globals]/2
+    score=sum(BRM._brm_svi_laplace_score_pair(carried,state.mode,sqrt(length(direction))*w)
+        for w in eachcol(root))/length(direction)
+    gradient=score[t.globals]
     epsilon=1e-5
     difference=map(t.globals) do i
         plus,minus=copy(point),copy(point);plus[i]+=epsilon;minus[i]-=epsilon
