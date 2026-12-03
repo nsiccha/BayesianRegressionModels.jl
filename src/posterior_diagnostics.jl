@@ -393,6 +393,24 @@ function brm_pairplot end
 function brm_centerednessplot end
 function brm_centering_lossplot end
 function brm_gradientplot end
+"""
+    brm_predictionsplot(conditional; kwargs...)
+
+Plot conditional predictions. Requires `using TreeArrays, AlgebraOfVega`;
+intervals follow [`brm_summarize_draws`](@ref).
+"""
 function brm_predictionsplot end
+"""
+    brm_comparisonsplot(contrast; x_by, kwargs...)
+
+Plot conditional comparisons. Requires `using TreeArrays, AlgebraOfVega`;
+intervals follow [`brm_summarize_draws`](@ref).
+"""
 function brm_comparisonsplot end
+"""
+    brm_slopesplot(slope; kwargs...)
+
+Plot conditional slopes. Requires `using TreeArrays, AlgebraOfVega`;
+intervals follow [`brm_summarize_draws`](@ref).
+"""
 function brm_slopesplot end

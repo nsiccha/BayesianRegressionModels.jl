@@ -10,7 +10,7 @@
 #   4. contrasts        — layout exactness plus treatment-coefficient agreement
 #   5. predictive       — shape, seed determinism, Monte-Carlo agreement with
 #                         response means (model-implied per-cell 6-SE tolerance)
-#   6. summaries        — HDI/ETI values and error paths
+#   6. summaries        — tested separately in summarize_draws.jl
 #   7. error paths      — every fail-closed branch, all compile-free
 #
 # Run: julia --project=. test/conditional_effects.jl
@@ -156,43 +156,6 @@ end
     unc_mi = zeros(2, 1)
     @test_throws ErrorException brm_conditional_draws(
         dm, unc_mi, grid_mi; response=:y)
-end
-
-@testset "summaries — HDI/ETI values and error paths" begin
-    draws = repeat(reshape(collect(1.0:100.0), 100, 1), 1, 2)
-    rows = brm_summarize_draws(draws; probs=[0.9, 0.5], how=:eti)
-    @test length(rows) == 2
-    @test rows[1].element == 1
-    @test rows[1].mean ≈ 50.5
-    @test rows[1].q50 ≈ 50.5
-    @test rows[1].lower_1 ≈ quantile(1.0:100.0, 0.05)
-    @test rows[1].upper_1 ≈ quantile(1.0:100.0, 0.95)
-    @test rows[1].lower_2 ≈ quantile(1.0:100.0, 0.25)
-    @test rows[2].element == 2
-    @test (rows[2].mean, rows[2].sd, rows[2].q50, rows[2].lower_1) ==
-        (rows[1].mean, rows[1].sd, rows[1].q50, rows[1].lower_1)
-
-    hdi = brm_summarize_draws(draws; probs=[0.9], how=:hdi)
-    # Order-statistic window over 1..100: 91 consecutive integers, width 90.
-    # (Equal-tailed quantiles interpolate, so ETI can be a hair narrower
-    # on lattice data; the skewed case below shows the strict HDI win.)
-    @test hdi[1].upper_1 - hdi[1].lower_1 ≈ 90.0
-    @test count(v -> hdi[1].lower_1 <= v <= hdi[1].upper_1, 1.0:100.0) == 91
-    skewed = reshape(exp.(collect(range(-2.0, 2.0; length=200))), 200, 1)
-    hs = brm_summarize_draws(skewed; probs=[0.8], how=:hdi)
-    es = brm_summarize_draws(skewed; probs=[0.8], how=:eti)
-    @test hs[1].upper_1 - hs[1].lower_1 < es[1].upper_1 - es[1].lower_1
-    covered = count(v -> hs[1].lower_1 <= v <= hs[1].upper_1, vec(skewed))
-    @test covered / 200 >= 0.79 # window covers ~the mass
-
-    @test_throws ArgumentError brm_summarize_draws(draws; how=:nope)
-    @test_throws ErrorException brm_summarize_draws(draws; probs=Float64[])
-    @test_throws ErrorException brm_summarize_draws(draws; probs=[0.5, 0.9])
-    @test_throws ErrorException brm_summarize_draws(draws; probs=[1.0])
-    @test_throws ErrorException brm_summarize_draws(ones(1, 3))
-    bad = copy(draws)
-    bad[1, 2] = NaN
-    @test_throws ErrorException brm_summarize_draws(bad)
 end
 
 @testset "contrasts — layout math on synthetic draws" begin

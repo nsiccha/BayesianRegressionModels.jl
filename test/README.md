@@ -22,6 +22,16 @@ A warm `kb-julia-session` that loaded that commit and applied no source edit
 counts: its results stand for the commit, and a fresh-process rerun repeats
 them. After a source fix, rerun only the files the fix can affect.
 
+`summarize_draws.jl` checks the TreeArrays-backed matrix summary API with
+synthetic draws: row fields, Float64 statistics, equal-tailed quantiles,
+shortest-interval counts and ties, validation and read-only input behavior.
+`summary_loading.jl` runs alone to check the error before `using TreeArrays`
+and a successful summary after loading it. `plotting_diagnostics.jl` exercises
+the conditional plots with both TreeArrays and AlgebraOfVega loaded.
+`adaptive_softplus.jl` checks coordinate values and Enzyme first derivatives
+for stick-breaking shares, unit and bounded scales, and CAR shares;
+`adaptive_hsgp_scale_floor.jl` covers the smooth HSGP coordinate floor.
+
 `rk_fitted_state_collections.jl` checks data-free replay of record components
 whose formulas read each member's own covariates, including observations that
 select rows of a returned vector. Serialized states reopen with changed ragged
