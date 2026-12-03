@@ -184,6 +184,7 @@ Read fitted coordinates, predict responses and summarize conditional quantities.
 
 ```@docs
 BRMPowerscaleSensitivity
+brm_comparisonsplot
 brm_conditional_draws
 brm_conditional_tree
 brm_contrast_draws
@@ -194,11 +195,13 @@ brm_output_tree
 brm_powerscale_inputs
 brm_powerscale_sensitivity
 brm_prediction_grid
+brm_predictionsplot
 brm_predictive_draws
 brm_predictive_tree
 brm_ranef_draws
 brm_ranef_tree
 brm_slope_draws
+brm_slopesplot
 brm_summarize_draws
 linear_predictor_args
 linear_predictor_op
@@ -225,7 +228,7 @@ Additional exports in this task group:
 
 | Origin | Names |
 |:--|:--|
-| BayesianRegressionModels | `brm_centerednessplot`, `brm_centering_lossplot`, `brm_comparisonsplot`, `brm_gradientplot`, `brm_pairplot`, `brm_posteriorplot`, `brm_ppcplot`, `brm_predictionsplot`, `brm_slopesplot` |
+| BayesianRegressionModels | `brm_centerednessplot`, `brm_centering_lossplot`, `brm_gradientplot`, `brm_pairplot`, `brm_posteriorplot`, `brm_ppcplot` |
 
 ## Descriptions and export
 
