@@ -204,6 +204,13 @@ def _ppl_lkj_weights_np(K, P):
     return weights
 
 
+def _rk_broadcast_cell_axis(value, shape):
+    def widen(x):
+        rank = len(shape)
+        return x if x.shape[:rank] == shape else jnp.broadcast_to(x, shape + x.shape[rank:])
+    return jax.tree.map(widen, value)
+
+
 def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[str, ...]) -> dict:
     """Population-level effects: one coefficient per column of the design matrix `X`.
 
@@ -229,7 +236,8 @@ def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[
             checked_call = logpdf
             endpoint_value = checked_call
             return endpoint_value
-        ppl_pw_prior_beta_pop = (jnp.zeros(beta_pop.shape[:1], dtype=jnp.float64) if 0 in beta_pop.shape[:1] and ppl_parg_beta_pop_2.shape[:1] == beta_pop.shape[:1] else jax.vmap(ppl_pw_prior_beta_pop_cell, in_axes=(0, 0))(beta_pop, ppl_parg_beta_pop_2))
+        cell_shape = jnp.broadcast_shapes(beta_pop.shape[:1], ppl_parg_beta_pop_2.shape[:1])
+        ppl_pw_prior_beta_pop = (jnp.zeros(cell_shape, dtype=jnp.float64) if 0 in cell_shape else jax.vmap(ppl_pw_prior_beta_pop_cell, in_axes=(0, 0))(_rk_broadcast_cell_axis(beta_pop, cell_shape), _rk_broadcast_cell_axis(ppl_parg_beta_pop_2, cell_shape)))
     if any(name in outputs for name in ("ppl_prior_beta_pop",)):
         ppl_prior_beta_pop = jnp.sum(ppl_pw_prior_beta_pop)
     if "ppl_prior_beta_pop" in outputs:
@@ -697,7 +705,8 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
             branch = jax.lax.cond(sigma_2 > 0, then_arm, lambda: -jnp.inf)
             ppl_density = branch
             return ppl_density
-        ppl_pw_y_resp = (jnp.zeros(y.shape[:1], dtype=jnp.float64) if 0 in y.shape[:1] and mu.shape[:1] == y.shape[:1] else jax.vmap(ppl_pw_y_resp_cell, in_axes=(0, 0, None))(y, mu, sigma))
+        cell_shape = jnp.broadcast_shapes(y.shape[:1], mu.shape[:1])
+        ppl_pw_y_resp = (jnp.zeros(cell_shape, dtype=jnp.float64) if 0 in cell_shape else jax.vmap(ppl_pw_y_resp_cell, in_axes=(0, 0, None))(_rk_broadcast_cell_axis(y, cell_shape), _rk_broadcast_cell_axis(mu, cell_shape), sigma))
         ppl_lik_y_resp = jnp.sum(ppl_pw_y_resp)
     if _entry in ("log_density",):
         posterior = prior + ppl_lik_y_resp + log_jacobian_2
