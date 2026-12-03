@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.2.481"
+version = "0.2.482"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -87,7 +87,7 @@ DataStructures = "0.18, 0.19"
 HTMXObjects = "0.1.135"
 Markdown = "1"
 Bessels = "0.2"
-TreeArrays = "0.2.0"
+TreeArrays = "0.2.5"
 KLU = "0.6"
 MUMPS = "1.7"
 KrylovKit = "0.10"
@@ -119,7 +119,7 @@ TreeArrays = "5daaa025-ac78-4e9a-8805-78946e672e43"
 
 [sources.TreeArrays]
 url = "https://github.com/nsiccha/TreeArrays.jl"
-rev = "53cfd1b17ee4d1b726dcecfe151458ae41bd20a8"
+rev = "f0a52217ffb346f6d32ca8965eebb1b994905587"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"

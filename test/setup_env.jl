@@ -66,7 +66,7 @@ const PINS = [
     ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "c4e04937549881e7591bb1425fa5fe58c8ef1a02"), # 1.3.1: HTMXObjects 0.1.135 requires HTMX 1.3
     ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "fadb947a30617bfcb22d999fe1943507faffd6a6"), # 0.1.135: prose headings nest under their section; includes 0.1.65 plain-text views and 0.1.62 documentation projection
     ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "66772c9b3eced58a2d49ccee49af01d1f50ab47f"), # 0.5.21: HTMXObjects 0.1.135 requires DynamicObjects 0.5.19
-    ("TreeArrays", "https://github.com/nsiccha/TreeArrays.jl.git", "53cfd1b17ee4d1b726dcecfe151458ae41bd20a8"),
+    ("TreeArrays", "https://github.com/nsiccha/TreeArrays.jl.git", "f0a52217ffb346f6d32ca8965eebb1b994905587"),
     ("AlgebraOfVega", "https://github.com/nsiccha/AlgebraOfVega.jl.git", "4c3390492d4973423e9a25f7616393e686de2259"),
     # Fleet-only pivoted KLU selected inversion; registered 0.2.2 lacks it.
     ("SelectedInversion", "https://github.com/timweiland/SelectedInversion.jl.git", "8b1ee1077cea94c1aff746e182681ae39ce91526"),

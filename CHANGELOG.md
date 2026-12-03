@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.482
+
+- **Breaking:** `brm_summarize_draws` and the conditional prediction,
+  comparison and slope plots now require `using TreeArrays` (0.2.5 or later).
+  Summaries delegate to its named-axis reductions. Shortest intervals contain
+  `ceil(p * n)` draws instead of `floor(p * n) + 1`; for `1:100` at mass 0.9,
+  the interval is `(1, 90)` instead of `(1, 91)`. Row fields, corrected standard
+  deviations and equal-tailed quantiles are unchanged.
+- Adaptive centering uses the existing `LogExpFunctions.log1pexp` dependency
+  for softplus, including the smooth coordinate-only HSGP scale floor.
+
 ## 0.2.481
 
 - `brm_fitted_state` exports fitted preprocessing inside record collection

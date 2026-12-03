@@ -1,8 +1,30 @@
 module BayesianRegressionModelsTreeArraysExt
 
 using BayesianRegressionModels
-using TreeArrays: TreeData
+using TreeArrays: TreeData, TreeActualArray, mean, std, quantile, hdi
 const BRM = BayesianRegressionModels
+
+# Reduce the draw axis once per statistic; BRM owns validation and row formatting.
+function summary_columns(draws, levels, how, interval_names)
+    tree = TreeData(draws, :draw => axes(draws, 1), :element => axes(draws, 2))
+    probabilities = how === :eti ?
+        (0.5, Tuple(Iterators.flatten(((1-p)/2, (1+p)/2) for p in levels))...) :
+        (0.5,)
+    names = how === :eti ? (:q50, interval_names...) : (:q50,)
+    quantiles = quantile(tree, NamedTuple{names}(probabilities); dims=:draw)
+    quantile_columns = NamedTuple{names}(map(names) do name
+        TreeActualArray(getproperty(quantiles, name))
+    end)
+    moments = (; mean=TreeActualArray(mean(tree; dims=:draw)),
+                 sd=TreeActualArray(std(tree; dims=:draw, corrected=true)))
+    how === :eti && return merge(moments, quantile_columns)
+    intervals = map(levels) do p
+        bounds = hdi(tree; dims=:draw, mass=p)
+        (TreeActualArray(bounds.lower), TreeActualArray(bounds.upper))
+    end
+    merge(moments, quantile_columns,
+          NamedTuple{interval_names}(Tuple(Iterators.flatten(intervals))))
+end
 
 _output(d, logical::Symbol, role) = brm_output(d, logical; role)
 function _output(d, output::BRM.BRMOutput, role)

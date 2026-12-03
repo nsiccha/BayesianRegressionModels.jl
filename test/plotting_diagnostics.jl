@@ -1,5 +1,5 @@
 # Run with --project=research/adaptive_centering/plots: AoV remains optional.
-using Test, BayesianRegressionModels, AlgebraOfVega, JSON
+using Test, BayesianRegressionModels, TreeArrays, AlgebraOfVega, JSON
 
 function objects(value)
     if value isa AbstractDict
@@ -137,6 +137,13 @@ end
     @test !isempty(tables)
     @test all(d -> !haskey(d, "params"), objects(pred))
     @test any(d -> length(d["values"]) == 4, tables)
+    expected = brm_summarize_draws(draws; probs=[0.95, 0.8, 0.5])
+    plotted = filter(r -> haskey(r, "q50"), only(tables)["values"])
+    @test length(plotted) == length(expected)
+    for (row, summary) in zip(sort(plotted; by=r -> r["element"]), expected)
+        @test all(row[string(key)] == getproperty(summary, key)
+                  for key in keys(summary))
+    end
     @test any(d -> get(d, "field", nothing) == "q50", objects(pred))
     @test_throws ErrorException brm_predictionsplot((; grid=cond.grid))
     @test_throws ErrorException brm_predictionsplot(cond; by=:nope)

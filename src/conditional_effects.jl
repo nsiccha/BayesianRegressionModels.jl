@@ -977,20 +977,6 @@ function _brm_check_summary_probs(probs)
     collect(Float64, probs)
 end
 
-function _brm_hdi_interval(values::AbstractVector, prob::Real)
-    ordered = sort!(collect(Float64, values))
-    n = length(ordered)
-    width = min(n - 1, floor(Int, prob * n))
-    best, best_width = 1, Inf
-    for i in 1:n-width
-        gap = ordered[i+width] - ordered[i]
-        if gap < best_width
-            best, best_width = i, gap
-        end
-    end
-    ordered[best], ordered[best+width]
-end
-
 """
     brm_summarize_draws(draws::AbstractMatrix; probs=[0.95], how=:hdi)
         -> Vector{NamedTuple}
@@ -1003,7 +989,9 @@ per entry of `probs` (nonempty, strictly between zero and one,
 outermost first).
 
 `how=:hdi` (default, bambi's default) reports shortest-posterior-mass
-intervals; `how=:eti` reports equal-tailed quantiles. At least two
+intervals containing `ceil(p * n)` sorted draws for mass `p` and `n` draws;
+tied widths select the first (lowest) interval. `how=:eti` reports equal-tailed
+quantiles. Requires `using TreeArrays` (0.2.5 or later). At least two
 draws and finite values are required — a single draw has no interval
 and a non-finite value has no summary.
 """
@@ -1015,22 +1003,20 @@ function brm_summarize_draws(draws::AbstractMatrix;
     size(draws, 1) >= 2 || error(
         "BRM prediction: summaries need at least two draws (got " *
         "$(size(draws, 1))).")
-    interval_names = Tuple(Iterators.flatten(
-        (Symbol(:lower_, k), Symbol(:upper_, k)) for k in eachindex(levels)))
-    map(axes(draws, 2)) do element
-        values = collect(Float64, @view draws[:, element])
-        all(isfinite, values) || error(
+    ext = Base.get_extension(@__MODULE__, :BayesianRegressionModelsTreeArraysExt)
+    isnothing(ext) && error(
+        "BRM prediction: brm_summarize_draws requires `using TreeArrays`.")
+    values = eltype(draws) === Float64 ? draws : Float64.(draws)
+    for element in axes(values, 2)
+        all(isfinite, @view values[:, element]) || error(
             "BRM prediction: non-finite values at element $element have " *
             "no summary.")
-        bounds = Tuple(Iterators.flatten(
-            if how === :hdi
-                _brm_hdi_interval(values, p)
-            else
-                (quantile(values, (1-p)/2), quantile(values, (1+p)/2))
-            end for p in levels))
-        merge((; element, mean=sum(values) / length(values),
-                 sd=std(values; corrected=true), q50=quantile(values, 0.5)),
-              NamedTuple{interval_names}(bounds))
+    end
+    isempty(axes(draws, 2)) && return NamedTuple[]
+    interval_names = Tuple(Iterators.flatten(
+        (Symbol(:lower_, k), Symbol(:upper_, k)) for k in eachindex(levels)))
+    columns = Base.invokelatest(ext.summary_columns, values, levels, how, interval_names)
+    map(enumerate(axes(draws, 2))) do (i, element)
+        merge((; element), map(column -> column[i], columns))
     end
 end
-
