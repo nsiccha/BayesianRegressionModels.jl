@@ -417,9 +417,6 @@ Base.show(io::IO, b::R2D2AdaptiveCenteringBlock) = print(
     ", ", b.ranef.n_terms, "×", b.ranef.n_groups, ")",
 )
 
-# `log1p(exp(y))` without overflow on either side.
-_adaptive_softplus(y) = y > zero(y) ? y + log1p(exp(-y)) : log1p(exp(y))
-
 # Entry `j` of the isometric log-ratio sum-to-zero vector `z` of `y` in Stan's
 # (>= 2.37) `stan::math::simplex_constrain`, rebuilt with exactly the operations
 # that transform's loop applies to `z[j]`: `0 + sum(w[N:-1:j])`, then
@@ -470,10 +467,10 @@ function _adaptive_log_stick(x::AbstractVector, coordinate, offset, N, entry)
     1 <= entry <= K || throw(BoundsError(1:K, entry))
     acc = zero(T)
     for i in 1:entry - 1
-        acc -= _adaptive_softplus(x[coordinate[offset + i]] + log(T(K - i)))
+        acc -= log1pexp(x[coordinate[offset + i]] + log(T(K - i)))
     end
     entry <= N &&
-        (acc -= _adaptive_softplus(-(x[coordinate[offset + entry]] + log(T(K - entry)))))
+        (acc -= log1pexp(-(x[coordinate[offset + entry]] + log(T(K - entry)))))
     acc
 end
 
@@ -486,8 +483,8 @@ function _adaptive_log_scale(x::AbstractVector, t::_AdaptiveLogScaleTable, k::In
     for q in t.unit[k]:t.unit[k + 1] - 1
         # log(inv_logit(y)) = -softplus(-y); log(1 - inv_logit(y)) = -softplus(y)
         y = x[t.unit_index[q]]
-        acc -= t.unit_log[q] * _adaptive_softplus(-y) +
-            t.unit_log1m[q] * _adaptive_softplus(y)
+        acc -= t.unit_log[q] * log1pexp(-y) +
+            t.unit_log1m[q] * log1pexp(y)
     end
     for q in t.simplex[k]:t.simplex[k + 1] - 1
         first = t.simplex_coordinates[q]
@@ -1257,7 +1254,7 @@ _adaptive_constrain(x, lower, upper) =
 # Keep a zero-lower-bound log scale finite even when the physical value
 # underflows. The lower=0, upper=Inf case retains the historical arithmetic.
 _adaptive_log_constrain(x, lower, upper) = iszero(lower) ?
-    (isfinite(upper) ? log(upper) - _adaptive_softplus(-x) : x) :
+    (isfinite(upper) ? log(upper) - log1pexp(-x) : x) :
     log(_adaptive_constrain(x, lower, upper))
 
 _adaptive_linear_scale_coordinates(b::AdaptiveCenteringBlock) = b.log_scales
@@ -2098,7 +2095,7 @@ const _ADAPTIVE_HSGP_LOG_SCALE_EXACT = _ADAPTIVE_HSGP_LOG_SCALE_FLOOR + 40.0
 
 _adaptive_hsgp_floor(value) = value > _ADAPTIVE_HSGP_LOG_SCALE_EXACT ? value :
     _ADAPTIVE_HSGP_LOG_SCALE_FLOOR +
-    _adaptive_softplus(value - _ADAPTIVE_HSGP_LOG_SCALE_FLOOR)
+    log1pexp(value - _ADAPTIVE_HSGP_LOG_SCALE_FLOOR)
 
 function _adaptive_hsgp_log_scale(x::AbstractVector,
                                   block::_HSGPAdaptiveCenteringBlock,
@@ -2508,8 +2505,8 @@ _adaptive_car_index(block::_CARAdaptiveCenteringBlock, cell::Int) =
 # the share approaches that end.
 @inline function _adaptive_car_log_shares(x, lower, upper)
     rho = _adaptive_constrain(x, lower, upper)
-    log_rho = iszero(lower) ? log(upper) - _adaptive_softplus(-x) : log(rho)
-    log1m_rho = isone(upper) ? log(upper - lower) - _adaptive_softplus(x) :
+    log_rho = iszero(lower) ? log(upper) - log1pexp(-x) : log(rho)
+    log1m_rho = isone(upper) ? log(upper - lower) - log1pexp(x) :
         log1p(-rho)
     log_rho, log1m_rho
 end
