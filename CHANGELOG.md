@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.488
+
+- RK replay accepts authored record-field group selectors through joined
+  `parentblock` margins, member-own random effects and grouped HSGPs. Design
+  binders expose inputs for RE=0 and new-population effects while preserving
+  fitted coordinates and preprocessing, including saved fitted states.
+- Partial selections of joined blocks redraw conditionally on retained
+  margins at the fitted scales and correlation; Student-t rows preserve their
+  fitted mixing weight at retained labels. Record-member population draws
+  support unequal and empty level sets and stable draw-position streams.
+- Named record-member returns remain public RK graph ports when the parent
+  does not consume them. Earlier collection fitted-state programs are
+  recognized without changing their fitted coordinates.
+- Require ReactiveKernels 0.1.504 and ReactiveKernelsPPL 0.1.329 for nested
+  member batches and public per-cell HAVE inputs.
+
 ## 0.2.487
 
 - The parts of a component call now carry the same descriptor labels as the

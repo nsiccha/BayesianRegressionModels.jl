@@ -50,6 +50,16 @@ input names and order; additional values frozen for caching stay internal.
   the design's own columns size (`gr(g, by = s)`, or a multi-membership block of
   a data-free fit) is refused on a design that gives it other levels than the
   fit's.
+- Select record-member groups by their authored field name, for example
+  `resample_groups=[:subject, :reading_group]` for `entry.subject` joined to
+  a parent block and the member's own `entry.reading_group`. A selector
+  includes every matching member field and parent margin. Member inputs carry
+  `member` metadata and contain one array per fitted member, allowing different
+  level counts. Supply zeros at these same inputs for RE=0; unselected groups
+  retain their fitted effects and continue to reject unknown labels.
+- Selecting only some grouping columns of a joined block retains its other
+  margins. The population helper draws the selected margins conditionally on
+  those retained values at fitted labels, and jointly at wholly new labels.
 - `binder.fitted` holds the inputs no design changes (the training columns
   behind fitted anchors, a `car(...)` term's fitted graph, `constant(...)`
   values, a resampled grouping's fitted level set). Bind them once with
@@ -139,7 +149,7 @@ _rk_design_planned(class::_RKDesignClass) = !isempty(class.derived)
 Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
         @nospecialize(resample_groups=()), @nospecialize(held_out=_rk_held_out_names(rk.plan)))
     prefix = "RK design binder"
-    groups = _rk_resample_group_set(resample_groups; prefix)
+    groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
     training = _rk_fit_column_names(rk)
     unknown = setdiff(groups, training)
     isempty(unknown) || error(
@@ -162,6 +172,12 @@ order, ready for the corresponding batched inputs of a ReactiveKernels reader.
 Ordinary effects have shape levels × terms × draws. Grouped HSGP basis weights
 have shape levels × basis functions × draws, and scalar per-level effects
 have shape levels × draws. Level order is the design binder's.
+For record-member effects and grouped HSGPs, the outer array is members ×
+draws in fitted member order; each element is the member's levels × terms or
+basis-functions array (a vector for scalar per-level effects). Inner arrays
+can have different sizes, including zero rows. Zero draws retain all other
+axes. Reordering design records preserves these effect inputs; output rows
+follow the design's record order.
 
 Use the same integer seed and draw positions to pair subjects across designs
 with the same ordered levels. For chunks or permutations, pass the original
@@ -169,6 +185,12 @@ positive draw positions explicitly. Each stochastic declaration has its own
 stream. Student-t blocks share one fresh mixing weight across each level's
 terms, using that draw's degrees of freedom. The returned arrays can be kept
 and supplied to multiple readers.
+
+When a joined block retains some margins, fitted labels keep those margins
+exactly and draw the selected ones from their conditional Gaussian law at the
+posterior scales and correlation. A Student-t block also retains that fitted
+row's mixing weight. Wholly new labels draw every margin jointly, including a
+fresh mixing weight for Student-t blocks. These calculations are graph nodes.
 
 The binder prepares the draw once, at its first call. Later calls with any
 seed, draw count or draw positions only draw and transform the effects. The
@@ -251,8 +273,6 @@ Base.@nospecializeinfer function _rk_fit_coordinate_levels(@nospecialize(rk::RKB
             union!(get!(level_columns, name, Symbol[]), columns)
         end
     end
-    isempty(values) && isempty(uncovered) && return none
-    levels = NamedTuple{Tuple(first.(values))}(Tuple(last.(values)))
     # Each block a level set sizes: its value's name, and that level set.
     level_names = Symbol[first(value) for value in values]
     blocks = [_rk_record_root(s.args[2]) => s.args[3].args[2] for s in statements
@@ -270,11 +290,49 @@ Base.@nospecializeinfer function _rk_fit_coordinate_levels(@nospecialize(rk::RKB
             if r.kind === :hsgp && r.grouped)
     entries = Pair{Symbol,Any}[]
     for (block, level_set) in blocks
-        append!(entries, _rk_level_inputs(get(hsgp, block, nothing), block,
-            Tuple(level_columns[level_set])))
+        inputs = _rk_level_inputs(get(hsgp, block, nothing), block,
+            Tuple(level_columns[level_set]))
+        kept = _rk_joined_kept_margins(rk, block, groups)
+        append!(entries, isempty(kept) ? inputs :
+            [key => (; input..., kept) for (key, input) in inputs])
     end
+    # A repeated component owns one level table per member. Its emitted
+    # preparation already lifts those tables into parent graph inputs.
+    bound = rk_bound_data(rk)
+    frozen = rk.fitted === nothing ? bound : merge(bound, _rk_fitted_state(rk).fitted.values)
+    for r in _rk_coordinate_records(rk)
+        r.kind === :cell_component || continue
+        for member in r.member_levels
+            any(in(groups), member.columns) || continue
+            name = member.level_set
+            haskey(frozen, name) || error("RK design binder: no fitted member level table `$name`")
+            any(p -> first(p) === name, values) || push!(values, name => frozen[name])
+            block = Symbol(r.declaration, ".", member.block)
+            push!(blocks, block => name)
+            push!(sized, r.declaration)
+            record = findfirst(m -> m.kind === :hsgp && m.declaration === member.block, r.members)
+            descriptor = record === nothing ? nothing : r.members[record]
+            append!(entries, [key => (; input..., member=r.declaration)
+                for (key, input) in _rk_level_inputs(descriptor, block, member.columns)])
+        end
+    end
+    levels = NamedTuple{Tuple(first.(values))}(Tuple(last.(values)))
+    inputs = NamedTuple{Tuple(first.(entries))}(Tuple(last.(entries)))
+    levels = merge(levels, _rk_member_layout_inputs(rk, levels, inputs))
     _RKFitCoordinateLevels(levels, sized, Dict{Symbol,Symbol}(blocks), uncovered, fit_names,
-        NamedTuple{Tuple(first.(entries))}(Tuple(last.(entries))))
+        inputs)
+end
+
+function _rk_joined_kept_margins(rk, block, groups)
+    for r in _rk_coordinate_records(rk)
+        r.kind === :ranef && haskey(r, :joint_columns) &&
+            _rk_record_root(r.z) === block || continue
+        bucket = only(b for b in _rk_replay_buckets(rk.plan)
+            if b.id === r.id && b.group === r.group)
+        return Tuple(i for (i, margin) in enumerate(bucket.margins)
+            if !(_rk_target_group(bucket.grouping, margin.predictor) in groups))
+    end
+    ()
 end
 
 # The values a cut supplies for a sized block's new levels, one row per level
@@ -295,6 +353,30 @@ function _rk_level_inputs(record, block, columns)
             (; columns, kind=Symbol(:hsgp_, hyper, :_effects)))
     end
     inputs
+end
+
+# Keep the relationship between a member's blocks, fitted level summaries
+# and grouping inputs while its local names are still available. The plate
+# lifts the same summaries over members and qualifies the block's graph port.
+function _rk_member_level_records(plan, emitted, renames, columns)
+    statements = [_brm_undoc(s) for s in emitted.main.args if !(s isa LineNumberNode)]
+    definitions = Dict{Symbol,Any}(s.args[1] => s.args[2] for s in statements
+        if Meta.isexpr(s, :(=), 2) && s.args[1] isa Symbol)
+    twins = _rk_plan_fit_inputs(plan)
+    groups = Set{Symbol}(values(twins))
+    records = NamedTuple[]
+    for (_, selected, level) in _rk_resampled_level_sets(plan, groups, definitions, twins)
+        level === nothing && continue
+        for s in statements
+            Meta.isexpr(s, :call, 3) && s.args[1] === :~ || continue
+            rhs = s.args[3]
+            Meta.isexpr(rhs, :call) && length(rhs.args) >= 2 && rhs.args[2] === level || continue
+            push!(records, (; block=_rk_record_root(s.args[2]),
+                columns=Tuple(get(columns, c, c) for c in selected),
+                level_set=get(renames, level, get(columns, level, level))))
+        end
+    end
+    records
 end
 
 # Each block whose per-level rows a resampled grouping sizes, as
@@ -320,7 +402,8 @@ function _rk_resampled_level_sets(plan, groups, definitions, twins)
             !(get(options, :level_cor, nothing) isa _BRMMultigroupCoordinates) &&
             options.group_column in groups || continue
         fit = Expr(:call, :brm_fit_levels, options.group_fit_source)
-        name = findfirst(rhs -> isequal(rhs, fit), definitions)
+        name = get(options, :collection_levels,
+            findfirst(rhs -> isequal(rhs, fit), definitions))
         push!(sets, (string("the grouped `hsgp(...; by = ", options.group_column,
             ")` term `", options.id, "`"), Symbol[options.group_column], name))
     end
@@ -331,11 +414,12 @@ end
 # grouping's fitted level set (`brm_fit_levels` of its fit-role input), or a
 # multi-membership block's joint labels (`vcat` of its columns).
 function _rk_bucket_level_set(grouping, definitions, twins)
-    if grouping.form === :plain && !_rk_joins_columns(grouping)
-        column = only(grouping.columns)
+    if grouping.form === :plain
+        recipe = _rk_joins_columns(grouping) ? :brm_joint_fit_levels : :brm_fit_levels
         for (name, rhs) in definitions
-            Meta.isexpr(rhs, :call, 2) && rhs.args[1] === :brm_fit_levels &&
-                get(twins, rhs.args[2], nothing) === column && return name
+            Meta.isexpr(rhs, :call, length(grouping.columns) + 1) && rhs.args[1] === recipe &&
+                Tuple(get(twins, input, nothing) for input in rhs.args[2:end]) ==
+                    grouping.columns && return name
         end
     elseif grouping.form === :mm
         joint = Expr(:call, :vcat, grouping.columns...)
@@ -576,7 +660,10 @@ Base.@nospecializeinfer function _rk_design_fitted(@nospecialize(rk::RKBRMI), gr
     fitted = NamedTuple{Tuple(names)}(Tuple(columns[name] for name in names))
     frozen || return fitted
     state = _rk_fitted_state(rk)
-    merge(fitted, _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups)).values)
+    kept = _rk_kept_joint_groups(brm_source(rk), state, groups)
+    joint = (; (input => kept[column] for (input, column) in state.fit_twins
+        if haskey(kept, column))...)
+    merge(fitted, joint, _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups)).values)
 end
 
 Base.@nospecializeinfer function _rk_design_class(binder::RKDesignBinder,
@@ -675,6 +762,19 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
         else
             push!(checks.bound, check)
             union!(checks.columns, computed)
+        end
+    end
+    # A joined table also contains the selected column's new labels. Checking
+    # against that table alone would admit a new label on a retained margin.
+    # Replay validates it against the fitted table; cached bindings do too.
+    for (block, input) in pairs(binder.level_inputs)
+        haskey(input, :kept) || continue
+        fitted = binder.levels.values[binder.levels.level_sets[block]]
+        for column in input.columns
+            column in binder.resample_groups && continue
+            has(column) || continue
+            add(design -> _brm_apply_fitted_levels(fitted,
+                _brm_df_column(design, column); prefix="RK reprocess"), (column,))
         end
     end
     for predictor in _rk_replay_predictors(plan), term in predictor.terms
@@ -865,6 +965,7 @@ function _rk_design_frozen end
 function _rk_bind_design_plan end
 function _rk_design_check_values end
 function _rk_plan_columns end
+function _rk_member_layout_inputs end
 
 function Base.show(io::IO, binder::RKDesignBinder)
     classes = lock(() -> collect(values(binder.classes)), binder.lock)

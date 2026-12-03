@@ -356,6 +356,22 @@ member's formula can carry its own terms beside that margin, as in
 `effect(shift, Intercept) ~ Normal(0, 1)` then sets that member's intercept
 prior.
 
+For RK prediction, select these groupings by the authored field name:
+`rk_design_binder(fit; resample_groups=[:site])` includes both the parent's
+site effects and member margins joined through `parentblock(:p)`. A member's
+own grouping, including `hsgp(...; by=setting.group)`, can be selected with
+`:group`. `binder.level_inputs` names the values to supply as HAVE inputs;
+zeros give RE=0 and `rk_new_population_effects(binder, design, U; seed)` draws
+new effects at the fitted draws in `U`. Member inputs use an outer
+members × draws array of per-member arrays, so their level counts can differ.
+Frozen fitted states support the same replay.
+
+Named returns remain available as RK graph ports even when no parent
+expression consumes them. For example, `return (; curve, scale)` from
+`meters` exposes `:meters_curve` and `:meters_scale`, which can be requested
+with `ReactiveKernels.prepare(fit.model.spec; have, want, bound)` or composed
+with another kernel. These values follow the design's record order.
+
 Query a member's observation draws with
 `brm_output_coordinates(descriptor, :y, names; role=:posterior_predictive,
 submodel=(:meters, :left))`. For a member with a formula predictor, use

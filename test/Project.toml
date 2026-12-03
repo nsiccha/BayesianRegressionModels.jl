@@ -209,9 +209,8 @@ rev = "f971381f760e91986b3a728a719341e7e7761f55"
 
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
-# MutatingFunctions 0.1.2, ahead of ReactiveKernelsPPL's own `[sources]` revision:
-# `apply!!` compiles for its call's concrete types (setup_env.jl).
-rev = "be3971ba5b768208f36a9edf6ec9b150057fa35a"
+# MutatingFunctions 0.1.6: RK's dense arithmetic adapters and concrete-call apply!!.
+rev = "0a288a655832b7cd8fe45907cd5af6c8ba92c743"
 
 [sources.ReactiveKernels]
 # RKPPL 0.1.89: read-only constrained parameter metadata for brm_model_view.
@@ -509,4 +508,6 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # fresh-binding export of untranslated data-only definitions as JAX inputs.
 # 0718e05d9 (RKPPL 0.1.325) supports per-cell LKJ factors, including
 # correlated collection members with joint normal/Student-t laws.
-rev = "0718e05d9bd6f7235bf9985d0666eb8e622fd8a8"
+# RK 0.1.504 nested member batching and RKPPL 0.1.329 public per-cell HAVE cuts;
+# this pin also adopts MutatingFunctions 0.1.6.
+rev = "5c784591abb8810130289042ddd3377cf09b83fa"

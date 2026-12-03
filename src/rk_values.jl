@@ -1,6 +1,10 @@
 # Ordinary model values beside regression formulas. Regression geometry and
 # priors use the same planner/emitter as the GLM route; calls cross as values,
 # with their exact callable captured in the build's private module.
+const _RK_LEGACY_COLLECTION_REPLAY = gensym(:legacy_collection_replay)
+_rk_legacy_collection_replay() =
+    get(task_local_storage(), _RK_LEGACY_COLLECTION_REPLAY, false)::Bool
+
 struct _RKValuePlan
     regression::_RKStructuralPlan
     assignments::Tuple
@@ -335,6 +339,8 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
                 L=K == 1 || L_value !== nothing ? nothing : Symbol(draws, ".L"),
                 scale_priors=Tuple(priors)),
                 bucket.dist === nothing ? (;) : (; mixing=Symbol(draws, ".w")),
+                collection_cell && bucket.dist !== nothing ?
+                    (; mixing_shape=Symbol(draws, ".mixing_shape")) : (;),
                 # A level correlation's factor: its `LKJCholesky`
                 # declaration, or the known factor (`level_factor`).
                 bucket.level_cor === nothing ? (;) :
@@ -380,10 +386,24 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
             # Matrix rows are levels and columns are margins. Pair their
             # indices per observation, including repeated levels and margins.
             column = offsets[target] == 0 ? source : Expr(:call, :.+, source, offsets[target])
-            nlevels = Expr(:call, :length, Expr(:call, :brm_fit_levels, levels_of))
-            selection = Expr(:call, :.+, group_index,
-                Expr(:call, :.*, nlevels, Expr(:call, :.-, column, 1)))
-            push!(stmts, Expr(:(=), effect, Expr(:ref, gathered, selection)))
+            if _rk_legacy_collection_replay()
+                nlevels = Expr(:call, :length, Expr(:call, :brm_fit_levels, levels_of))
+                selection = Expr(:call, :.+, group_index,
+                    Expr(:call, :.*, nlevels, Expr(:call, :.-, column, 1)))
+                push!(stmts, Expr(:(=), effect, Expr(:ref, gathered, selection)))
+                continue
+            end
+            # Pair row and margin directly. A supplied effects matrix can
+            # have more rows than the fit's level table and coordinates.
+            helper = _rk_ast_fresh_name(string(effect, "_gather"), taken)
+            definition = :($helper(effects, rows, margins) = begin
+                selected = effects[rows .+ size(effects, 1) .* (margins .- 1)]
+                return selected
+            end)
+            push!(definitions, Expr(:macrocall,
+                Expr(:., :ReactiveKernels, QuoteNode(Symbol("@kernel"))),
+                LineNumberNode(0), definition))
+            push!(stmts, Expr(:(=), effect, Expr(:call, helper, gathered, group_index, column)))
             continue
         end
         summands = Any[]
@@ -1203,8 +1223,9 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     # Scalars read only by a random-effect block's scale priors or Student-t
     # law are planned as on the formula route.
     program = _rk_with_ranef_prior_dependencies(brmi, program, roots)
-    referenced = _rk_with_unread_assignments(program,
-        _brm_reachable_operations(program, roots))
+    reachable = _brm_reachable_operations(program, roots)
+    _rk_legacy_collection_replay() || union!(reachable, (route.name for route in routes))
+    referenced = _rk_with_unread_assignments(program, reachable)
     prepared = _BRMPreparedModel(program,
         Tuple(p for p in prepared.parameters if p.name in referenced),
         prepared.predictors, prepared.assignments, prepared.observations)
