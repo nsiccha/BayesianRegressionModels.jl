@@ -1978,7 +1978,9 @@ exercise serialized fitted carries, reordered windows, and exact interrupted
 optimizer resume. These short fits check transport, not posterior accuracy.
 `nlme_svi_laplace_carry.jl` and `nlme_svi_laplace_prior.jl` compare the
 bounded common-factor carry and its conditional precision with small dense
-Gaussian controls. `nlme_svi_laplace.jl` checks native mode, precision actions,
+Gaussian controls, including multivariate projection with a correlated
+auxiliary core and exact covariance-symmetry validation.
+`nlme_svi_laplace.jl` checks native mode, precision actions,
 marginal gradients, numerical budgets, and reproducible public fits.
 `nlme_svi_laplace_streaming.jl` adds frozen replay across new, absent and
 returning units, checkpoint serialization, and identity refusals. Its short

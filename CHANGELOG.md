@@ -28,6 +28,8 @@ instead of failing at run time.
 - **Breaking:** `diagnostics.laplace.calls` reports `likelihood_precision` and
   `score_pairs` in place of `likelihood_hvp` and `likelihood_third`. Projection counters
   likewise use `likelihood_precision`.
+- Active carry projection forms transformed reference covariances as Gram
+  products, preserving symmetry through rounding for multivariate blocks.
 
 ## 0.2.483
 
