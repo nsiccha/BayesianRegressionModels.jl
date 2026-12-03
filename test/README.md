@@ -22,6 +22,11 @@ A warm `kb-julia-session` that loaded that commit and applied no source edit
 counts: its results stand for the commit, and a fresh-process rerun repeats
 them. After a source fix, rerun only the files the fix can affect.
 
+`prediction_trace_reuse.jl` counts Stan traces in draw transport and population
+projection: one lazy trace per model or plan, none for stored descriptors.
+It checks mixed input types, ordinary and smooth effects, record members,
+total coefficients, generated targets and seeded centered resampling.
+
 `summarize_draws.jl` checks the TreeArrays-backed matrix summary API with
 synthetic draws: row fields, Float64 statistics, equal-tailed quantiles,
 shortest-interval counts and ties, validation and read-only input behavior.

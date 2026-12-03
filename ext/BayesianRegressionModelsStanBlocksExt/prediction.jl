@@ -64,6 +64,9 @@ end
 ranef_blocks(d::BRMDescriptor{<:Any,<:StanBlocks.ModelDescriptor}) =
     _ranef_blocks(d.plan, d.stan)
 
+_prediction_metadata(d::BRMDescriptor{<:Any,<:StanBlocks.ModelDescriptor}) =
+    (d.plan, _output_kinds(d.stan))
+
 # `stan` is `plan`'s traced program (StanBlocks' descriptor), or `nothing` to
 # trace it when the first block needs its carrier placement.
 function _ranef_blocks(plan, stan)

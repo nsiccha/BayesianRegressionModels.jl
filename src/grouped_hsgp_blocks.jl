@@ -218,11 +218,11 @@ end
 #   generated  — the weights are drawn in generated quantities
 #   hypers     — `(; hyper, z, generated)`, `z` the parent carrier
 # ------------------------------------------------------------------------------
-function _member_grouped_hsgp_blocks(plan)
+function _member_grouped_hsgp_blocks(plan, stan=nothing)
     out = NamedTuple[]
     axes = _brm_collection_axes(plan.parent)
     isempty(axes) && return out
-    kinds = _ranef_output_kinds(plan, nothing)
+    kinds = _ranef_output_kinds(plan, stan)
     for axis in axes
         isempty(axis.path) && continue
         fits = _brm_member_fits(plan.preproc, axis)
@@ -300,11 +300,11 @@ end
 # `parentblock`, whose margin the parent owns instead): its standardized draws
 # are the parent carrier `<plate>_<member>_<binding>_z_flat`, addressed by the
 # record field `g`. Non-centered, so zero draws are the population mean.
-function _member_ranef_blocks(plan)
+function _member_ranef_blocks(plan, stan=nothing)
     out = NamedTuple[]
     axes = _brm_collection_axes(plan.parent)
     isempty(axes) && return out
-    kinds = _ranef_output_kinds(plan, nothing)
+    kinds = _ranef_output_kinds(plan, stan)
     for axis in axes
         isempty(axis.path) && continue
         fits = _brm_member_fits(plan.preproc, axis)

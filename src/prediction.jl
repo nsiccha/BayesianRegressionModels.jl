@@ -533,13 +533,24 @@ _output_kinds(stan) = Dict(o.name => o.kind for o in stan.outputs)
 
 _ranef_output_kinds(plan, ::Nothing) = _traced_output_kinds(plan)
 _ranef_output_kinds(plan, stan) = _output_kinds(stan)
+_ranef_output_kinds(plan, kinds::AbstractDict) = kinds
+
+# Share a lazy placement lookup within one prediction call. Models without
+# grouped blocks never need a trace; descriptors supply their existing trace.
+_prediction_metadata(model) =
+    (_ranef_plan(model), Ref{Union{Nothing,Dict{Symbol,Symbol}}}(nothing))
+
+function _ranef_output_kinds(plan, kinds::Base.RefValue{Union{Nothing,Dict{Symbol,Symbol}}})
+    isnothing(kinds[]) && (kinds[] = _traced_output_kinds(plan))
+    kinds[]
+end
 
 # Whether each exact total-coefficient block's totals carrier is emitted in
 # generated quantities (for example, no observed likelihood reaches it). Such
 # a block has no unconstrained coordinate, like a generated `RanefBlock`.
-function _total_blocks_generated(model, blocks)
+function _total_blocks_generated(model, blocks, stan=nothing)
     isempty(blocks) && return Bool[]
-    kinds = _traced_output_kinds(model)
+    kinds = _ranef_output_kinds(model, stan)
     map(blocks) do b
         kind = get(kinds, b.binding, nothing)
         kind in (:parameter, :generated_quantity) || error(
@@ -554,8 +565,8 @@ end
 # `_total_coordinates`; Stan draws a `generated` block's totals, recovered
 # population coefficients and deviations when generated quantities are
 # evaluated.
-function _total_blocks_by_placement(model, blocks=total_effect_blocks(model))
-    generated = _total_blocks_generated(model, blocks)
+function _total_blocks_by_placement(model, blocks=total_effect_blocks(model), stan=nothing)
+    generated = _total_blocks_generated(model, blocks, stan)
     (; sampled=blocks[.!generated], generated=blocks[generated])
 end
 
@@ -843,12 +854,15 @@ Population-level ("no random effects") draws: a copy of `draws` with every
 random-effect coordinate of the named grouping factors set to zero, so the model
 evaluates at those factors' population mean.
 
-- `model` — the `SBBRMI` / `GenerativePlan` the draws were fitted under.
+- `model` — the `SBBRMI`, `GenerativePlan` or `BRMDescriptor` the draws were fitted under.
 - `draws` — draws × coordinates, in `unc_names` order (an unconstrained
   posterior draw matrix).
 - `unc_names` — that model's `param_unc_names`.
 - `groups` — a grouping-factor symbol or a collection of them. A factor naming
   no emitted block is an error.
+
+A descriptor reuses its stored trace. A model or plan traces at most once per
+call, sharing the resulting placement metadata across all grouped blocks.
 
 Every other coordinate — population coefficients, residual scales, and the
 random effects' own `L` / `tau` hyperparameters — is left untouched: only the
@@ -921,6 +935,7 @@ pop  = population_draws(sb, draws, unc; groups = :subject)
 function population_draws(model, draws::AbstractMatrix, unc_names; groups,
                           rng::Random.AbstractRNG=Random.default_rng())
     _ranef_check_draws(draws, unc_names)
+    model, stan = _prediction_metadata(model)
     selected = Set(groups isa Symbol ? (groups,) : groups)
     s2z_hit = filter(b -> b.group in selected, s2z_effect_blocks(model))
     isempty(s2z_hit) || throw(ArgumentError(
@@ -929,19 +944,18 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     remaining = setdiff(selected,Set(b.group for b in all_totals))
     # A grouped HSGP's per-level weights and hyper effects are the grouping's
     # effects too, though `ranef_blocks` does not list them.
-    hsgp_blocks = filter(b -> b.group in selected, _grouped_hsgp_blocks(model))
+    hsgp_blocks = filter(b -> b.group in selected, _grouped_hsgp_blocks(model, stan))
     # A record member's own grouped HSGP, addressed by the record field it
     # groups by (`hsgp(...; by = entry.g)` → `groups = :g`).
-    plan = _ranef_plan(model)
-    member_blocks = filter(b -> b.group in selected, _member_grouped_hsgp_blocks(plan))
-    member_ranef = filter(b -> b.group in selected, _member_ranef_blocks(plan))
+    member_blocks = filter(b -> b.group in selected, _member_grouped_hsgp_blocks(model, stan))
+    member_ranef = filter(b -> b.group in selected, _member_ranef_blocks(model, stan))
     all_blocks = isempty(remaining) ? RanefBlock[] :
-        _ranef_select(ranef_blocks(model), remaining;
+        _ranef_select(_ranef_blocks(model, stan), remaining;
                       grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef))
     # A generated block has no coordinate in `draws`; Stan draws its effects
     # when generated quantities are evaluated (see the docstring).
     blocks = filter(b -> !b.generated, all_blocks)
-    total_blocks = _total_blocks_by_placement(model, all_totals).sampled
+    total_blocks = _total_blocks_by_placement(model, all_totals, stan).sampled
     hsgp_sampled(b) = !b.generated || any(h -> !h.generated, b.hypers)
     for g in selected
         (any(b -> _ranef_group_matches(b, g), blocks) ||
@@ -996,13 +1010,15 @@ Transport fitted `draws` from model `from` onto model `to` — the same `@brm`
 declaration re-instantiated at new covariates and/or new group levels — so the
 fit can be evaluated on new data without refitting.
 
-- `from` / `to` — `SBBRMI` / `GenerativePlan` values. `to` is typically
+- `from` / `to` — `SBBRMI`, `GenerativePlan` or `BRMDescriptor` values, in any
+  combination. `to` is typically
   `generative_plan(plan, new_df)` (the builder form, which rebuilds the same
   declarations for genuinely new groups), `reprocess(sb, new_df)` when the
   groups are unchanged, or `reprocess(sb, new_df; resample_groups = [g])` — see
   the resample-target paragraph below.
 - `draws` — draws × coordinates in `unc_from` order; `unc_from` / `unc_to` are
   the two models' `param_unc_names`.
+
 - `resample` — grouping factors whose EXISTING levels should also be re-drawn
   rather than reused (leave-all-out / out-of-sample semantics). For
   conventional plain and `|ID|` blocks this is REFUSED — re-draw Stan-side via
@@ -1013,6 +1029,10 @@ fit can be evaluated on new data without refitting.
   recovery and the rule-2 exception kinds.
 
 Returns a draws × `length(unc_to)` matrix aligned to `to`.
+
+Pass descriptors when transporting repeatedly: each descriptor reuses its
+stored trace. A model or plan traces at most once per call, sharing placement
+metadata across ordinary, grouped HSGP and exact-total blocks.
 
 # The alignment contract
 
@@ -1103,9 +1123,11 @@ function transport_draws(from, to, draws::AbstractMatrix, unc_from, unc_to;
                          resample = (), rng::Random.AbstractRNG = Random.default_rng())
     _ranef_check_draws(draws, unc_from)
     resample_set = Set{Symbol}(resample isa Symbol ? (resample,) : resample)
-    plan_from = _ranef_plan(from)
-    blocks_from = ranef_blocks(plan_from)
-    blocks_to   = ranef_blocks(to)
+    plan_from, stan_from = _prediction_metadata(from)
+    plan_to, stan_to = from === to ? (plan_from, stan_from) : _prediction_metadata(to)
+    from, to = plan_from, plan_to
+    blocks_from = _ranef_blocks(from, stan_from)
+    blocks_to   = _ranef_blocks(to, stan_to)
     totals_from = total_effect_blocks(from)
     totals_to = total_effect_blocks(to)
     (isempty(s2z_effect_blocks(from)) && isempty(s2z_effect_blocks(to))) ||
@@ -1113,8 +1135,8 @@ function transport_draws(from, to, draws::AbstractMatrix, unc_from, unc_to;
             "transport_draws does not support S2Z blocks yet; recovery-aware draw transport is not implemented"))
     # A grouped HSGP's per-level weights are matched by level label too
     # (src/grouped_hsgp_blocks.jl); `ranef_blocks` does not list them.
-    hsgp_from = _grouped_hsgp_blocks(plan_from)
-    hsgp_to = _grouped_hsgp_blocks(to)
+    hsgp_from = _grouped_hsgp_blocks(from, stan_from)
+    hsgp_to = _grouped_hsgp_blocks(to, stan_to)
     known_groups = Set{Symbol}()
     union!(known_groups,(b.group for b in totals_from))
     union!(known_groups,(b.group for b in hsgp_from))
@@ -1145,8 +1167,8 @@ function transport_draws(from, to, draws::AbstractMatrix, unc_from, unc_to;
     centered_deferred = falses(length(unc_to))
     total_plans = NamedTuple[]
     matched_totals = 0
-    generated_from = _total_blocks_generated(from, totals_from)
-    for (bt, generated_to) in zip(totals_to, _total_blocks_generated(to, totals_to))
+    generated_from = _total_blocks_generated(from, totals_from, stan_from)
+    for (bt, generated_to) in zip(totals_to, _total_blocks_generated(to, totals_to, stan_to))
         matching = findall(b -> b.predictor === bt.predictor && b.group === bt.group,totals_from)
         length(matching) == 1 || throw(ArgumentError("total prediction target has no matching fitted block $(bt.binding)"))
         bf = totals_from[only(matching)]
