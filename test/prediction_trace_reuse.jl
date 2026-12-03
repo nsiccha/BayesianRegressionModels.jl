@@ -109,7 +109,9 @@ end
     end
     for total_groups in ((), (:g,))
         fit = SBBRMI(builder(DATA); mod=@__MODULE__, total_groups)
-        target = reprocess(fit, DATA; resample_groups=[:g])
+        target = isempty(total_groups) ? reprocess(fit, DATA; resample_groups=[:g]) :
+            SBBRMI(builder(Base.structdiff(DATA, (; y=nothing))); mod=@__MODULE__,
+                   total_groups)
         df, dt = brm_descriptor(fit), brm_descriptor(target)
         names, target_names = compiled_names(fit), compiled_names(target)
         draws = randn(MersenneTwister(7), 3, length(names)) .* 0.2
@@ -123,18 +125,20 @@ end
             expected, target_names; groups=:g)
     end
 
-    fit = SBBRMI(builder(DATA); mod=@__MODULE__, centered_groups=[:g])
-    d = brm_descriptor(fit)
-    names = compiled_names(fit)
-    draws = randn(MersenneTwister(7), 3, length(names)) .* 0.2
-    probe = counted(d)
-    r1, r2 = fresh_rng(), fresh_rng()
-    expected = transport_draws(fit, fit, draws, names, names; resample=:g, rng=r1)
-    @test transport_draws(probe.descriptor, probe.descriptor, draws, names,
-                          names; resample=:g, rng=r2) == expected
-    @test rand(r1) == rand(r2)
-    @test expected != draws
-    @test probe.calls[] == 0
+    for options in ((; centered_groups=[:g], total_groups=()), (; total_groups=(:g,)))
+        fit = SBBRMI(builder(DATA); mod=@__MODULE__, options...)
+        d = brm_descriptor(fit)
+        names = compiled_names(fit)
+        draws = randn(MersenneTwister(7), 3, length(names)) .* 0.2
+        probe = counted(d)
+        r1, r2 = fresh_rng(), fresh_rng()
+        expected = transport_draws(fit, fit, draws, names, names; resample=:g, rng=r1)
+        @test transport_draws(probe.descriptor, probe.descriptor, draws, names,
+                              names; resample=:g, rng=r2) == expected
+        @test rand(r1) == rand(r2)
+        @test expected != draws
+        @test probe.calls[] == 0
+    end
 end
 
 @brm function member_curve(entry)
