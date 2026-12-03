@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.482
+
+- `SBBRMI` covariate population replay preserves fitted preprocessing inside
+  record collection members. With `freeze_constants=true`, resampling modeled
+  covariates keeps each member's transform anchors, HSGP basis domain and
+  length-scale floor while evaluating the new rows. Previously this path
+  refitted member constants, changing predictions and potentially making a
+  bounded length-scale prior invalid on a wider replay grid.
+
 ## 0.2.481
 
 - `brm_fitted_state` exports fitted preprocessing inside record collection

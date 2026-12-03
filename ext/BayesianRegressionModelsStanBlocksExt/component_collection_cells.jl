@@ -10,13 +10,24 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     rhs = _brm_component_cell_ir(component, call, scope)
     calls = _brm_collection_cell_calls(component, rhs, columns, length(axis))
     isnothing(calls) && return body
+    # A frozen parent re-emission must also freeze each keyed member's
+    # preprocessing. Collection replay has already checked the member layout;
+    # the axis identifies the variant, and its fits follow the same key order.
+    frozen = _sb_frozen_preproc(data)
+    records = isnothing(frozen) ? _BRMCollectionCellReplay[] :
+        [e.const_ for e in values(frozen)
+            if e.kind === :collection_cells && e.raw_ref === first(axis.path)]
+    record = isempty(records) ? nothing : only(records)
+    isnothing(record) || length(record.fits) == length(calls) || error(
+        "sbimpl: frozen collection `$(first(axis.path))` changed its member count")
     # A resample re-emission sizes a member grouping by its replay levels when
     # `resample_groups` names the record field it groups by, so the levels'
     # effects are drawn in generated quantities (`_sb_reprocess_resample`).
     cv = _sb_member_cv_ports(axis, get(data, _SB_MEMBER_CV_KEY, nothing))
     fits = SBBRMI[SBBRMI(_brm_component_instance(component, rhs); mod=component.scope,
         total_groups=(), _component_output=_brm_component_results(component),
-        cv_groups=cv) for rhs in calls]
+        cv_groups=cv, _frozen_preproc=isnothing(record) ? nothing : record.fits[j].preproc)
+        for (j, rhs) in enumerate(calls)]
     model = first(fits).model
     syntax = _sb_cell_formula_syntax(model.model)
     all(fit -> _sb_cell_formula_syntax(fit.model.model) == syntax, fits) ||
