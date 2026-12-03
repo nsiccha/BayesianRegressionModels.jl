@@ -3361,6 +3361,14 @@ sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
 
+`laplace_domain_errors.jl` puts a logarithmic support boundary across a Newton
+trial in ordinary and sum cells, with exact and matrix-free solvers. It checks
+that the affected block backtracks while an independent block takes its full
+step, including the coloured fallback. Accepted curvature, conditional
+stationarity, marginal gradients, invalid starts and subsequent valid calls
+are checked too. A programming-error control must still throw. Run it with
+`julia --project=test test/laplace_domain_errors.jl`.
+
 `laplace_gradient_nonfinite.jl` evaluates a finite marginal whose gradient is
 not (an infinite third derivative at a converged mode) in an ordinary cell, a
 sum cell and under matrix-free algebra. It checks the `nonfinite_gradient`

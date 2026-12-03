@@ -155,7 +155,7 @@ function _brm_spl_assemble_sums!(fc, g, h, p, u; derivatives, third, fb, tv,
         group isa _BRMSumCellGroup || continue
         if derivatives
             part = _brm_spl_factor_curvature(group.prepared, u,
-                length(p.integrated), length(p.population))
+                length(p.integrated), length(p.population); reject_domain=true)
             g .+= weight .* part.gradient
             # Every local summand clique is already in the fixed D pattern.
             for j in axes(part.D, 2), k in nzrange(part.D, j)
@@ -169,12 +169,14 @@ function _brm_spl_assemble_sums!(fc, g, h, p, u; derivatives, third, fb, tv,
             [s.value for s in part.states]
         elseif group.prepared.q.cached
             result, _ = _rk_spl_cell_pass(first(group.cells).outer, u) do batch
-                [_brm_spl_factor_values(group.prepared, u, c; context=batch).value
+                [_brm_spl_domain_value(() ->
+                    _brm_spl_factor_values(group.prepared, u, c; context=batch).value)
                     for c in group.cells]
             end
             result
         else
-            [_brm_spl_factor_values(group.prepared, u, c).value for c in group.cells]
+            [_brm_spl_domain_value(() -> _brm_spl_factor_values(group.prepared, u, c).value)
+                for c in group.cells]
         end
         for (k, c) in enumerate(group.cells)
             comp = p.term_component[c.term]
