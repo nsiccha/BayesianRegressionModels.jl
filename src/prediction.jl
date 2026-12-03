@@ -537,12 +537,21 @@ _ranef_output_kinds(plan, kinds::AbstractDict) = kinds
 
 # Share a lazy placement lookup within one prediction call. Models without
 # grouped blocks never need a trace; descriptors supply their existing trace.
+mutable struct _PredictionMetadata
+    stan::Any
+    kinds::Union{Nothing,Dict{Symbol,Symbol}}
+    descriptor::Union{Nothing,BRMDescriptor}
+end
 _prediction_metadata(model) =
-    (_ranef_plan(model), Ref{Union{Nothing,Dict{Symbol,Symbol}}}(nothing))
+    (_ranef_plan(model), _PredictionMetadata(nothing, nothing, nothing))
 
-function _ranef_output_kinds(plan, kinds::Base.RefValue{Union{Nothing,Dict{Symbol,Symbol}}})
-    isnothing(kinds[]) && (kinds[] = _traced_output_kinds(plan))
-    kinds[]
+function _prediction_descriptor(plan, metadata::_PredictionMetadata)
+    if isnothing(metadata.descriptor)
+        _ranef_output_kinds(plan, metadata)
+        metadata.descriptor = _brm_descriptor(plan, metadata.stan,
+            Dict{Symbol,Any}(), Dict{Symbol,String}(), ())
+    end
+    metadata.descriptor
 end
 
 # Whether each exact total-coefficient block's totals carrier is emitted in
@@ -831,7 +840,7 @@ _ranef_check_draws(draws, unc_names) =
 # family's (same `tau` / `L` coordinates): the frame rebuilds
 # `C = diag(tau) * L`, and each level's `sqrt(w)` is applied where its weight is
 # known (`transport_draws`' centered phase).
-function _ranef_centered_frame(bf::RanefBlock, unc_from, plan)
+function _ranef_centered_frame(bf::RanefBlock, unc_from, plan, metadata=nothing)
     base = get(_RANEF_STUDENT_T_BASES, bf.family, nothing)
     gaussian = isnothing(base) ? bf : RanefBlock(
         (f === :family ? base : getfield(bf, f) for f in fieldnames(RanefBlock))...)
@@ -844,7 +853,8 @@ function _ranef_centered_frame(bf::RanefBlock, unc_from, plan)
         "fresh levels cannot be drawn from the fitted covariance. Cover ",
         "`$(bf.family)` in `_adaptive_block` (src/adaptive_centering.jl) in ",
         "the same change that tables it.")
-    only(_adaptive_resolve_scale_bounds([frame], plan, unc_from))
+    descriptor = isnothing(metadata) ? nothing : _prediction_descriptor(plan, metadata)
+    only(_adaptive_resolve_scale_bounds([frame], plan, unc_from; descriptor))
 end
 
 """
@@ -1244,7 +1254,7 @@ function transport_draws(from, to, draws::AbstractMatrix, unc_from, unc_to;
         # the centered variants are distinct families, so `bf` shares `bt`'s
         # emission here.
         centered = !bt.noncentered
-        frame = centered ? _ranef_centered_frame(bf, unc_from, plan_from) : nothing
+        frame = centered ? _ranef_centered_frame(bf, unc_from, plan_from, stan_from) : nothing
         coords_to = ranef_coordinates(bt, unc_to)
         coords_from = ranef_coordinates(bf, unc_from)
         level_pos = Dict(l => g for (g, l) in enumerate(bf.levels))

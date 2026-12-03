@@ -18,7 +18,8 @@ instead of failing at run time.
   reusing their stored Stan trace. Model and plan inputs share one lazy
   output-placement lookup per argument within each call, eliminating repeated
   full-model tracing across ordinary effects, grouped smooths, record members
-  and total-coefficient blocks. Coordinate mapping and seeded randomness are
+  and total-coefficient blocks, including centered resampling's scale bounds.
+  Coordinate mapping and seeded randomness are
   unchanged; descriptors can be mixed with model or plan transport inputs.
 
 ## 0.2.484

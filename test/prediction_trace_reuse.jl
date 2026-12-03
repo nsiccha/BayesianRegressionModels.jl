@@ -2,6 +2,7 @@
 # Count actual descriptor construction instead of asserting wall-clock limits.
 using Test, Random
 using BayesianRegressionModels, StanBlocks
+using Distributions: Uniform
 import BridgeStan
 
 const BRM = BayesianRegressionModels
@@ -11,6 +12,7 @@ const BRM = BayesianRegressionModels
 struct CountedProgram{M,B}
     original::M
     model::B
+    mod::Module
     calls::Base.RefValue{Int}
 end
 function StanBlocks.stan_descriptor(p::CountedProgram)
@@ -19,7 +21,7 @@ function StanBlocks.stan_descriptor(p::CountedProgram)
 end
 function counted(d)
     p = d.plan
-    model = CountedProgram(p.model, p.model.model, Ref(0))
+    model = CountedProgram(p.model, p.model.model, p.model.mod, Ref(0))
     plan = GenerativePlan(p.parent, model, p.data, p.preproc, p.declarations,
                          p.builder, p.cv_groups, p.held_out, p.bindings)
     descriptor = BRMDescriptor(d.id, d.name, d.formula, plan, d.stan,
@@ -125,14 +127,26 @@ end
             expected, target_names; groups=:g)
     end
 
-    for options in ((; centered_groups=[:g], total_groups=()), (; total_groups=(:g,)))
-        fit = SBBRMI(builder(DATA); mod=@__MODULE__, options...)
+    bounded_builder = @brm begin
+        mu ~ 1 + (1 | g)
+        sd(mu, g) ~ Uniform(0.3, 4.7)
+        y ~ Normal(mu, 1)
+    end
+    for (replay_builder, options) in (
+            (builder, (; centered_groups=[:g], total_groups=())),
+            (builder, (; total_groups=(:g,))),
+            (bounded_builder, (; centered_groups=[:g], total_groups=())))
+        fit = SBBRMI(replay_builder(DATA); mod=@__MODULE__, options...)
         d = brm_descriptor(fit)
         names = compiled_names(fit)
         draws = randn(MersenneTwister(7), 3, length(names)) .* 0.2
         probe = counted(d)
         r1, r2 = fresh_rng(), fresh_rng()
         expected = transport_draws(fit, fit, draws, names, names; resample=:g, rng=r1)
+        @test transport_draws(probe.plan, probe.plan, draws, names,
+                              names; resample=:g, rng=fresh_rng()) == expected
+        @test probe.calls[] == 1
+        probe.calls[] = 0
         @test transport_draws(probe.descriptor, probe.descriptor, draws, names,
                               names; resample=:g, rng=r2) == expected
         @test rand(r1) == rand(r2)
