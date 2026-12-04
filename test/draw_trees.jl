@@ -79,17 +79,20 @@ end
         include_tp=true, include_gq=true, rng) for s in 1:4]))
     contrasts = only(brm_outputs(d; component=:contrasts))
     cells = only(brm_outputs(d; component=:cell_means))
-    for (o, logical, levels) in ((contrasts, :sigma, ["east", "north"]),
+    for (o, logical, values) in ((contrasts, :sigma, ["east", "north"]),
                                  (cells, :mu, [1, 2, 3]))
-        # The consumer's workaround: values and levels from the resolver.
+        # The consumer's workaround: values and levels from the resolver,
+        # whose order (reference first for treatment coding) BRM owns.
         r = brm_population_effect_coordinates(d, logical, names; coefficient=o.term)
         @test r.output.name === o.name
+        levels = r.nonreference_levels
+        @test sort(levels) == values
         tree = brm_output_tree(d, C, names; logical=o)
         @test parent(tree) == C[:, r.coordinates]
         @test parent(parent(tree)) === C
         @test coords(tree, :draw) == 1:4
-        @test coords(tree, :coefficient) == r.nonreference_levels == levels
-        @test eltype(coords(tree, :coefficient)) === eltype(levels)
+        @test coords(tree, :coefficient) == levels
+        @test eltype(coords(tree, :coefficient)) === eltype(values)
         # A permuted name order moves each level with its value.
         perm = reverse(eachindex(names))
         moved = brm_output_tree(d, C[:, perm], names[perm]; logical=o)
