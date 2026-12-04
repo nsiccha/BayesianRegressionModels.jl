@@ -19,6 +19,11 @@ instead of failing at run time.
   says what an element is, labelled with the fitted values the model recorded
   for the term (the `brm_output_tree` docstring has the full table):
   - `mo`/`mo1` increments on `:step`, the fitted level each moves into.
+  - `hsgp` weights and spectral densities on `:basis`, per-axis length scales
+    on `:input` (the axis columns); grouped `hsgp(...; by = g)` weights,
+    scaled weights and per-level spectral densities on `:level × :basis`,
+    `cor = multigroup(...)` inducing-grid weights on `:point × :basis`, and
+    hyper-predictor level effects and values on `:level`.
 
 ## 0.2.495
 

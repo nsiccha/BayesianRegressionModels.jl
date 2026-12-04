@@ -189,6 +189,41 @@ term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row
         @test coords(moved, :step) == [4, 3, 2]
         @test parent(moved) == reverse(parent(tree); dims=2)
     end
+
+    @testset "hsgp: :basis positions and :input length scales" begin
+        for (term, n) in ((:hsgp_t, 5), (:hsgp_t_z, 6))
+            tree = term_tree(f, C, Symbol(term, :_beta_raw))
+            @test coords(tree, :basis) == 1:n
+            r = brm_term_coordinates(d, :mu, names; term, parameter=:basis_weights)
+            @test parent(tree) == C[:, r.coordinates]
+            @test coords(term_tree(f, C, Symbol(term, :_sqrt_spd)), :basis) == 1:n
+        end
+        @test coords(term_tree(f, C, :hsgp_t_rho), :input) == [:t]
+        @test coords(term_tree(f, C, :hsgp_t_z_rho), :input) == [:t, :z]
+    end
+
+    @testset "grouped hsgp: :level × :basis" begin
+        for name in (:zflat_hsgpw_x_g, :b_hsgpw_x_g, :hsgp_x_by_g_beta_scaled)
+            tree = term_tree(f, C, name)
+            @test coords(tree, :level) == ["u", "v", "w"]
+            @test coords(tree, :basis) == 1:4
+            @test size(parent(tree)) == (4, 3, 4)
+            @test Base.mightalias(parent(tree), C)
+        end
+        # The standardized draw and its levels × basis block agree cell by cell,
+        # though one is a flat vector (basis fastest) and one a matrix.
+        @test parent(term_tree(f, C, :zflat_hsgpw_x_g)) == parent(term_tree(f, C, :b_hsgpw_x_g))
+        # One standardized weight moves only its own level's rows.
+        for (; labels, C) in term_one_hot(f, :zflat_hsgpw_x_g, (:level, :basis))
+            rows = term_changed(f, C, f.constrain(zero_u), :hsgp_x_by_g)
+            @test !isempty(rows)
+            @test all(==(first(labels)), D.g[rows])
+        end
+        # Fitted coordinate order, whatever the name order.
+        perm = shuffle(Xoshiro(3), eachindex(names))
+        @test parent(brm_output_tree(d, C[:, perm], names[perm];
+            logical=term_output(f, :zflat_hsgpw_x_g))) == parent(term_tree(f, C, :zflat_hsgpw_x_g))
+    end
 end
 
 @testset "formula-term parameter variants are labelled too" begin
@@ -208,6 +243,52 @@ end
 
     @testset "mo1 increments: :step" begin
         @test coords(term_tree(f, C, :mo1_c_simplex_incr), :step) == [2, 3, 4]
+    end
+
+    @testset "hsgp: per-axis length scales and hyper-predictor levels" begin
+        @test coords(term_tree(f, C, :hsgp_t_z_rho), :input) == [:t, :z]
+        for name in (:hsgp_x_by_g_z_rho, :hsgp_x_by_g_z_sigma, :hsgp_x_by_g_rho_vec,
+                     :hsgp_x_by_g_sigma_vec, :hsgp_x_by_g_r_rho, :hsgp_x_by_g_eta_sigma)
+            @test coords(term_tree(f, C, name), :level) == ["u", "v", "w"]
+        end
+        # With a hyper-predictor every level has its own spectral densities.
+        spd = term_tree(f, C, :hsgp_x_by_g_sqrt_spd)
+        @test (coords(spd, :level), coords(spd, :basis)) == (["u", "v", "w"], 1:3)
+        # A level's hyper effect moves that level's rows only (weights held at one).
+        base = copy(zero_u)
+        base[findall(n -> startswith(n, "zflat_hsgpw_x_g."), f.unc)] .= 1.0
+        B0 = f.constrain(base)
+        for carrier in (:hsgp_x_by_g_z_rho, :hsgp_x_by_g_z_sigma)
+            for (; labels, C) in term_one_hot(f, carrier, (:level,); base)
+                rows = term_changed(f, C, B0, :hsgp_x_by_g)
+                @test !isempty(rows)
+                @test all(==(only(labels)), D.g[rows])
+            end
+        end
+    end
+end
+
+# `cor = multigroup(...)`: the weights live on an inducing grid every level
+# shares (rows numbered as coordinate transport's `point = r`), and the level
+# weights the grid interpolates are levels × basis.
+const TERM_MG_DATA = merge(TERM_DATA, (; sx=[0.1, 0.7, 0.4], sy=[0.3, 0.2, 0.9]))
+@testset "multigroup hsgp: inducing-grid points and level weights" begin
+    f = term_fixture(@brm TERM_MG_DATA begin
+        mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy); k=4))
+        y ~ Normal(mu, 1.0)
+    end)
+    (; d, names, C) = f
+    for name in (:zflat_hsgpw_t_g, :b_hsgpw_t_g)
+        tree = term_tree(f, C, name)
+        @test (coords(tree, :point), coords(tree, :basis)) == (1:16, 1:5)
+        @test Base.mightalias(parent(tree), C)
+    end
+    # The flat draw (basis fastest) and its points × basis block agree cell by
+    # cell; the block is 16 × 5, so a transposed layout could not.
+    @test parent(term_tree(f, C, :zflat_hsgpw_t_g)) == parent(term_tree(f, C, :b_hsgpw_t_g))
+    for name in (:hsgp_t_by_g_beta_level, :hsgp_t_by_g_beta_scaled)
+        tree = term_tree(f, C, name)
+        @test (coords(tree, :level), coords(tree, :basis)) == (["u", "v", "w"], 1:5)
     end
 end
 

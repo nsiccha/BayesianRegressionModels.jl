@@ -21,9 +21,16 @@ element is, labelled with the fitted values the model recorded for the term:
 | carrier | axes | labels |
 | --- | --- | --- |
 | `mo(c)` / `mo1(c)` increments (`:simplex`) | `:step` | the fitted level each increment moves into: levels 2..K of `c` |
+| `hsgp(x...)` weights (`:basis_weights`) and spectral densities | `:basis` | basis positions; for several axes the flat position, for a periodic basis a cosine and a sine per harmonic |
+| `hsgp(x...)` length scales, one per input axis (`iso = false`, or the per-axis copy of an isotropic one) | `:input` | the axis columns, as `Symbol`s |
+| grouped `hsgp(x...; by = g)` standardized weights, their levels × basis block and the scaled weights (`beta_scaled`; with a hyper-predictor also the spectral densities, one row per level) | `:level × :basis` | the fitted levels of `g` × basis positions |
+| `hsgp(x...; by = g, cor = multigroup(...))` standardized weights and their block, over the inducing grid every level shares | `:point × :basis` | grid point positions × basis positions |
+| `multigroup` level weights interpolated from the grid (`beta_level`) and scaled weights | `:level × :basis` | the fitted levels of `g` × basis positions |
+| grouped `hsgp` hyper-predictor level effects, per-level predictors and values (`log(sd(hsgp(x))) ~ 1 + (1 \\| g)`: `z_sigma`, `r_sigma`, `eta_sigma`, `sigma_vec`; likewise for `length_scale`) | `:level` | the fitted levels of `g` |
 
 Single-axis term carriers follow the supplied constrained-name order, as
-coefficients do.
+coefficients do. Matrix carriers use fitted coordinate order, as random-effect
+carriers do.
 
 Random-effect carriers use the fitted `:level` labels and `(predictor,
 coefficient)` addresses on `:margin`. Standardized draws and effects have
