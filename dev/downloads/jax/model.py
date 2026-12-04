@@ -204,7 +204,7 @@ def _ppl_lkj_weights_np(K, P):
     return weights
 
 
-def _rk_broadcast_cell_axis(value, shape):
+def _rk_broadcast_cell_axis(value: Any, shape: tuple) -> Any:
     def widen(x):
         rank = len(shape)
         return x if x.shape[:rank] == shape else jnp.broadcast_to(x, shape + x.shape[rank:])
@@ -249,12 +249,18 @@ def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[
     return results
 
 
-def _ppl_lkj_rows(z, K):
+def _rk_logcosh(x):
+    # log(cosh(x)) (LogExpFunctions.logcosh).
+    a = jnp.abs(x)
+    return a + jnp.log1p(jnp.exp(-2.0 * a)) - jnp.log(2.0)
+
+
+def _ppl_lkj_rows(u, K):
     row, col = np.tril_indices(K, -1)
-    grid = jnp.zeros((K, K - 1), dtype=z.dtype).at[row, col].set(z)
-    products = jnp.cumprod(jnp.concatenate([jnp.ones((K, 1), dtype=z.dtype),
-                                            jnp.sqrt(1 - grid ** 2)], axis=1), axis=1)
-    return products[:, -1], jnp.pad(products[:, :-1] * grid, ((0, 0), (0, 1)))
+    grid = jnp.zeros((K, K - 1), dtype=u.dtype).at[row, col].set(u)
+    remainders = jnp.cumsum(jnp.concatenate([jnp.zeros((K, 1), dtype=u.dtype),
+                                             -_rk_logcosh(grid)], axis=1), axis=1)
+    return remainders[:, -1], jnp.pad(jnp.exp(remainders[:, :-1]) * jnp.tanh(grid), ((0, 0), (0, 1)))
 
 
 def brm_correlated_group_effects_density(
@@ -273,12 +279,11 @@ def brm_correlated_group_effects_density(
     the model is written.
     """
     results = {}
-    if any(name in outputs for name in ("ppl_lkj_diagonal_L", "ppl_lkj_partials_L", "ppl_lkj_raw_L", "ppl_prior_L")):
+    if any(name in outputs for name in ("ppl_lkj_coordinates_L", "ppl_lkj_logdiagonal_L", "ppl_prior_L")):
         ppl_lkj_raw_L = unconstrained[3:4]
-    if any(name in outputs for name in ("ppl_lkj_diagonal_L", "ppl_lkj_partials_L", "ppl_prior_L")):
-        ppl_lkj_partials_L = jnp.tanh(ppl_lkj_raw_L)
-    if any(name in outputs for name in ("ppl_lkj_diagonal_L", "ppl_prior_L")):
-        ppl_lkj_diagonal_L = _ppl_lkj_rows(ppl_lkj_partials_L, 2)[0]
+        ppl_lkj_coordinates_L = ppl_lkj_raw_L
+    if any(name in outputs for name in ("ppl_lkj_logdiagonal_L", "ppl_prior_L")):
+        ppl_lkj_logdiagonal_L = _ppl_lkj_rows(ppl_lkj_coordinates_L, 2)[0]
     if any(name in outputs for name in ("ppl_prior_tau", "ppl_pw_prior_tau")):
         def ppl_pw_prior_tau_cell(tau_2):
             if not (jnp.asarray(1.0).ndim == 0 and (jnp.asarray(1.0).dtype == jnp.float64)):
@@ -297,7 +302,7 @@ def brm_correlated_group_effects_density(
         total = -0.6931471805599453
         def loop_body(i, carry):
             (total_2,) = carry
-            total_3 = total_2 + (2 - i) * jnp.log(ppl_lkj_diagonal_L[i - 1])
+            total_3 = total_2 + (2 - i) * ppl_lkj_logdiagonal_L[i - 1]
             return (total_3,)
         loop_carry = jax.lax.fori_loop(2, 3, loop_body, (jnp.asarray(total, dtype=jnp.float64),))
         ppl_prior_L = loop_carry[0]
@@ -319,12 +324,10 @@ def brm_correlated_group_effects_density(
         ppl_pw_prior_z = (jnp.zeros(z.shape[:2], dtype=jnp.float64) if 0 in z.shape[:2] else jax.vmap(jax.vmap(ppl_pw_prior_z_cell, in_axes=(0,)), in_axes=(0,))(z))
     if any(name in outputs for name in ("ppl_prior_z",)):
         ppl_prior_z = jnp.sum(ppl_pw_prior_z)
-    if "ppl_lkj_diagonal_L" in outputs:
-        results["ppl_lkj_diagonal_L"] = ppl_lkj_diagonal_L
-    if "ppl_lkj_partials_L" in outputs:
-        results["ppl_lkj_partials_L"] = ppl_lkj_partials_L
-    if "ppl_lkj_raw_L" in outputs:
-        results["ppl_lkj_raw_L"] = ppl_lkj_raw_L
+    if "ppl_lkj_coordinates_L" in outputs:
+        results["ppl_lkj_coordinates_L"] = ppl_lkj_coordinates_L
+    if "ppl_lkj_logdiagonal_L" in outputs:
+        results["ppl_lkj_logdiagonal_L"] = ppl_lkj_logdiagonal_L
     if "ppl_prior_L" in outputs:
         results["ppl_prior_L"] = ppl_prior_L
     if "ppl_prior_tau" in outputs:
@@ -339,7 +342,7 @@ def brm_correlated_group_effects_density(
 
 
 def _ppl_lkj_lower(z, diagonal, K, P):
-    lower = _ppl_lkj_rows(z, K)[1] + jnp.diag(jnp.asarray(diagonal).at[0].set(1.0))
+    lower = _ppl_lkj_rows(z, K)[1] + jnp.diag(jnp.exp(jnp.asarray(diagonal)).at[0].set(1.0))
     return lower
 
 
@@ -651,9 +654,8 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         z=(b_mu_g_g_z if _entry in ("log_density", "log_prior") else None),
         outputs=tuple(
             name for name, needed in (
-                ("ppl_lkj_diagonal_L", ("log_density", "log_prior", "log_likelihood", "constrain")),
-                ("ppl_lkj_partials_L", ("log_density", "log_prior", "log_likelihood", "log_jacobian", "constrain")),
-                ("ppl_lkj_raw_L", ("log_density", "log_prior", "log_likelihood", "log_jacobian", "constrain")),
+                ("ppl_lkj_coordinates_L", ("log_density", "log_prior", "log_likelihood", "log_jacobian", "constrain")),
+                ("ppl_lkj_logdiagonal_L", ("log_density", "log_prior", "log_likelihood", "constrain")),
                 ("ppl_prior_L", ("log_density", "log_prior")),
                 ("ppl_prior_tau", ("log_density", "log_prior")),
                 ("ppl_prior_z", ("log_density", "log_prior")),
@@ -664,9 +666,9 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         ),
     )
     if _entry in ("log_density", "log_likelihood", "constrain"):
-        b_mu_g_g_L = _ppl_lkj_lower(b_mu_g_g["ppl_lkj_partials_L"], b_mu_g_g["ppl_lkj_diagonal_L"], 2, 1)
+        b_mu_g_g_L = _ppl_lkj_lower(b_mu_g_g["ppl_lkj_coordinates_L"], b_mu_g_g["ppl_lkj_logdiagonal_L"], 2, 1)
     if _entry in ("log_density", "log_jacobian"):
-        ppl_lkj_logjac_b_mu_g_g_L = jnp.sum(ppl_lkj_weights_b_mu_g_g_L * jnp.log(1 - b_mu_g_g["ppl_lkj_partials_L"] ** 2))
+        ppl_lkj_logjac_b_mu_g_g_L = jnp.sum(-2 * ppl_lkj_weights_b_mu_g_g_L * _rk_logcosh(b_mu_g_g["ppl_lkj_coordinates_L"]))
     if _entry in ("log_density", "log_prior"):
         prior = ppl_prior_sigma + b_mu_g_g["ppl_prior_tau"] + b_mu_g_g["ppl_prior_L"] + b_mu_g_g["ppl_prior_z"] + pop_mu["ppl_prior_beta_pop"]
     if _entry in ("log_density", "log_jacobian"):
