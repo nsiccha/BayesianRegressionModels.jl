@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.496
+
+- `brm_output_tree` labels the vector and matrix parameters of formula terms,
+  which previously raised "descriptor cannot name the element axis". Each axis
+  says what an element is, labelled with the fitted values the model recorded
+  for the term (the `brm_output_tree` docstring has the full table):
+  - `mo`/`mo1` increments on `:step`, the fitted level each moves into.
+
 ## 0.2.495
 
 - `brm_output_tree` labels a categorical block's coefficient draws. A

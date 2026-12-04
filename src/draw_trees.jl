@@ -15,6 +15,16 @@ treatment contrast's non-reference level, or each cell mean's level. These are
 the `nonreference_levels` of [`brm_population_effect_coordinates`](@ref) for
 the block's `term`, with the same values and element types.
 
+A formula term's vector and matrix parameters use axes that say what each
+element is, labelled with the fitted values the model recorded for the term:
+
+| carrier | axes | labels |
+| --- | --- | --- |
+| `mo(c)` / `mo1(c)` increments (`:simplex`) | `:step` | the fitted level each increment moves into: levels 2..K of `c` |
+
+Single-axis term carriers follow the supplied constrained-name order, as
+coefficients do.
+
 Random-effect carriers use the fitted `:level` labels and `(predictor,
 coefficient)` addresses on `:margin`. Standardized draws and effects have
 `:draw × :level × :margin` (omit `:margin` for a one-margin block), scales

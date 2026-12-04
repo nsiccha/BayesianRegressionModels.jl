@@ -266,6 +266,7 @@ include("powerscale.jl")
 # quantities there.
 include("conditional_effects.jl")
 include("draw_trees.jl")
+include("draw_tree_axes.jl")
 include("model_view.jl")
 
 # Public surface. The macros and value types everything downstream

@@ -234,10 +234,14 @@ function BRM.brm_output_tree(d::BRMDescriptor, draws::AbstractMatrix, names;
         "brm_output_tree: $(output.name) needs $(prod(output.dims)) elements, got $(length(indices))"))
     ranef_axes = _ranef_output_axes(d, output)
     isnothing(ranef_axes) || return _ranef_output_tree(draws, ordered, ranef_axes)
-    axis = _output_axis(d, output, "brm_output_tree")
+    term = BRM._brm_term_output_axes(d, output)
+    axis = isnothing(term) ? _output_axis(d, output, "brm_output_tree") : only(term.axes)
     if isnothing(axis)
         return TreeData(view(draws, :, only(indices)), :draw => axes(draws, 1))
     end
+    length(last(axis)) == length(ordered) || throw(DimensionMismatch(
+        "brm_output_tree: $(length(last(axis))) $(first(axis)) coordinates do not " *
+        "match the $(length(ordered)) elements of $(output.name)"))
     position = Dict(index => i for (i, index) in enumerate(ordered))
     labels = last(axis)[[position[index] for index in indices]]
     TreeData(view(draws, :, indices), :draw => axes(draws, 1), first(axis) => labels)

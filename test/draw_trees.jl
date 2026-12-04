@@ -2,6 +2,8 @@ using Test, BayesianRegressionModels, StanBlocks, BridgeStan
 using TreeArrays, NaNStatistics, Tables, AlgebraOfVega
 using WarmupHMC, Random, Statistics, LinearAlgebra, LogDensityProblems, Treebars
 using ReactiveKernels, ReactiveKernelsPPL
+# A `car` term builds its graph with SelectedInversion.
+include(joinpath(@__DIR__, "fitting_packages.jl"))
 
 const BRM = BayesianRegressionModels
 const BS = BridgeStan
@@ -107,6 +109,105 @@ end
     # Every sampled output of this model now has a tree, as the report's loop asks.
     for o in brm_outputs(d; kind=:parameter)
         @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
+end
+
+# Todo 13s9ans (snag brm-output-tree-069896d6's remaining family): the vector
+# and matrix parameters of formula terms raised "descriptor cannot name the
+# element axis". Each label is checked against what the model computes from
+# that element, not only against the carrier's constrained names.
+const TERM_EDGES = (["a", "b", "c", "a", "d", "e"], ["b", "c", "d", "c", "h", "f"])
+const TERM_DATA = (; x=collect(range(-1, 1; length=12)),
+    z=collect(range(0.9, -0.8; length=12)) .^ 2,
+    c=[1, 3, 2, 4, 1, 2, 3, 4, 2, 1, 4, 3], t=collect(range(0, 2; length=12)),
+    g=repeat(["u", "v", "w"], 4), day=[1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6],
+    tt=collect(1.0:12), area=["a", "b", "c", "d", "e", "f", "g", "a", "e", "b", "c", "d"],
+    from=TERM_EDGES[1], to=TERM_EDGES[2], y=sin.(1:12) ./ 2)
+# Graph areas a..h sorted; {a, b, c, d, h} and {e, f} are components with
+# `phi` order a, b, c, d, h, e, f; "g" is an island; "h" has no rows.
+const TERM_PHI_AREAS = ["a", "b", "c", "d", "h", "e", "f"]
+
+function term_fixture(model)
+    sb = SBBRMI(model; mod=@__MODULE__)
+    d = brm_descriptor(sb)
+    m = stan_instantiate(sb).model
+    names = BS.param_names(m; include_tp=true, include_gq=true)
+    unc = BS.param_unc_names(m)
+    rng = BS.StanRNG(m, 5)
+    constrain(u) = permutedims(BS.param_constrain(m, u; include_tp=true, include_gq=true, rng))
+    C = reduce(vcat, [constrain(0.3 .* randn(Xoshiro(s), length(unc))) for s in 1:4])
+    (; d, names, unc, constrain, C)
+end
+term_output(f, name) = only(o for o in f.d.outputs if o.name === name)
+term_tree(f, C, name) = brm_output_tree(f.d, C, f.names; logical=term_output(f, name))
+term_row(f, C, name) = vec(parent(term_tree(f, C, name)))
+# Each unconstrained coordinate of `carrier` moved by one from `base`: the
+# labels of the one tree cell that changes, and the constrained draw.
+function term_one_hot(f, carrier, axes; base=zeros(length(f.unc)))
+    positions = findall(n -> startswith(n, string(carrier, ".")), f.unc)
+    @test !isempty(positions)
+    before = selectdim(parent(term_tree(f, f.constrain(base), carrier)), 1, 1)
+    map(positions) do k
+        u = copy(base)
+        u[k] += 1.0
+        C = f.constrain(u)
+        tree = term_tree(f, C, carrier)
+        cell = only(findall(selectdim(parent(tree), 1, 1) .!= before))
+        labels = map((a, i) -> coords(tree, a)[i], axes, Tuple(cell))
+        (; labels, C)
+    end
+end
+term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row(f, C0, value))
+
+@testset "formula-term parameters are labelled by what their elements mean" begin
+    D = TERM_DATA
+    f = term_fixture(@brm TERM_DATA begin
+        mu ~ 1 + s(x) + t2(x, z) + mo(c) + hsgp(t; k=5) + hsgp(t, z; k=(3, 2)) +
+             hsgp(x; k=4, by=g) + rw(day) + dar(tt) + cdar(day; by=g) +
+             car(area; edges=(from, to), type=:bym2)
+        y ~ Normal(mu, 1.0)
+    end)
+    (; d, names, C) = f
+    zero_u = zeros(length(f.unc))
+
+    @testset "mo increments: :step, the level each moves into" begin
+        o = term_output(f, :mo_c_simplex_incr)
+        tree = brm_output_tree(d, C, names; logical=o)
+        @test coords(tree, :step) == [2, 3, 4]
+        r = brm_term_coordinates(d, :mu, names; term=:mo_c, parameter=:simplex)
+        @test parent(tree) == C[:, r.coordinates]
+        @test Base.mightalias(parent(tree), C)
+        # The design column of a row at level c is the sum of the increments
+        # into levels 2..c.
+        design = parent(term_tree(f, C, :mo_c))
+        for i in eachindex(D.c)
+            @test design[:, i] ≈ vec(sum(parent(tree)[:, coords(tree, :step) .<= D.c[i]];
+                                         dims=2, init=0.0))
+        end
+        perm = reverse(eachindex(names))
+        moved = brm_output_tree(d, C[:, perm], names[perm]; logical=o)
+        @test coords(moved, :step) == [4, 3, 2]
+        @test parent(moved) == reverse(parent(tree); dims=2)
+    end
+end
+
+@testset "formula-term parameter variants are labelled too" begin
+    D = TERM_DATA
+    f = term_fixture(@brm TERM_DATA begin
+        mu ~ 1 + rw(day; sum_to_zero = true) + car(area; edges=(from, to), type=:icar, scaled=true) +
+             hsgp(x; k=3, by=g) + hsgp(t, z; k=(2, 2), iso=false) + mo1(c)
+        log(sd(hsgp(x))) ~ 1 + (1 | g)
+        log(length_scale(hsgp(x))) ~ 1 + (1 | g)
+        nu ~ 1 + rw(day; order = 2, sum_to_zero = true) + rw(tt; order = 2) +
+             car(area; edges=(from, to), type=:icar)
+        y ~ Normal(mu, exp(nu))
+    end)
+    (; d, names, C) = f
+    zero_u = zeros(length(f.unc))
+    C0 = f.constrain(zero_u)
+
+    @testset "mo1 increments: :step" begin
+        @test coords(term_tree(f, C, :mo1_c_simplex_incr), :step) == [2, 3, 4]
     end
 end
 
