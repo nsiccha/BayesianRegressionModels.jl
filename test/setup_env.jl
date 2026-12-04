@@ -567,10 +567,13 @@ const PINS = [
     # per-cell HAVE cuts. RKPPL 0.1.332 also preserves explicit plate axes and
     # frozen nested input shapes when replay omits training arrays. The pin
     # includes MutatingFunctions 0.1.6 adoption.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "bd52ab056287485712ebefc82db782273600c6c8"),
+    # RK 0.1.517 owns nested output arrays across reused cells, restoring
+    # keyed-member density and gradient parity with a shared site margin
+    # (test/component_keyed_readings.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "21ac82d7c6cb935626eb9593599a458c9b271cc2"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
-    ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main
+    ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "3bfb4c247fb349e0c209cad5e9af61da9d68a72d"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
     # consumed by RK, retaining concrete-call apply!! specialization.
     ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "0a288a655832b7cd8fe45907cd5af6c8ba92c743"),  # main

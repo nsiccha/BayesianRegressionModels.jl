@@ -205,7 +205,7 @@ rev = "d3a322394c7a1df07e3b5e941acc2960f4daf656"
 [sources.OutputSignatures]
 url = "https://github.com/nsiccha/OutputSignatures.jl"
 # ReactiveKernels' own `[sources]` revision (RK compat 0.1.6).
-rev = "f971381f760e91986b3a728a719341e7e7761f55"
+rev = "3bfb4c247fb349e0c209cad5e9af61da9d68a72d"
 
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
@@ -510,4 +510,6 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # correlated collection members with joint normal/Student-t laws.
 # RK 0.1.504 nested member batching and RKPPL 0.1.329 public per-cell HAVE cuts;
 # this pin also adopts MutatingFunctions 0.1.6.
-rev = "bd52ab056287485712ebefc82db782273600c6c8"
+# RK 0.1.517 owns nested output arrays across reused cells, restoring keyed
+# member density and gradient parity with a shared site margin.
+rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
