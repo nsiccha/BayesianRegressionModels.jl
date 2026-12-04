@@ -1306,6 +1306,16 @@ every address back to its own output through
 grouping by predictor reaches every sampled coordinate. Set
 `BRM_OUTPUT_PREDICTORS_RUNTIME=0` to skip the compiled half.
 
+`descriptor_component_parts.jl` checks that the parts of a component call
+carry the same `component`, `predictors` and `labels` as at model scope. It
+covers a record member's own `(1 | g)` block with an `sd(...)` prior, the same
+block present in only some members, a member with three blocks, and plain
+calls. Each is found through `brm_outputs(d; submodel=…, component=…)`. Its
+compiled half reads constrained draws through those labels alone and checks
+that a block's effects equal its scale times its standardized draws, and that
+each row's contribution is its level's draw times `exp(log_scale)`. Run it
+with `julia --project=test test/descriptor_component_parts.jl`.
+
 `descriptor_trace_reuse.jl` checks that `ranef_blocks(d)`,
 `brm_ranef_sd_coordinates` and `brm_ranef_draws` read the descriptor's own
 traced program: a copy of the descriptor whose plan holds no traceable program
