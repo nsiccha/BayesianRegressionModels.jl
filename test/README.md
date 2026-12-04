@@ -2442,6 +2442,19 @@ StanBlocks' `reshape(v, m, n)` as the column-major fill, and StatsFuns'
 julia --startup-file=no --project=test test/description_cell_functions.jl
 ```
 
+`description_link_callables.jl` describes the `logit` and `logistic` links as
+the fitted model evaluates them, in English and German: a formula's
+`logit(p) ~ 1 + x`, and a cell's `logistic(eta[i])`, `logistic.(u[i])` and
+`logit(w[i])`, bare or qualified through LogExpFunctions, and StanBlocks' own
+`logit` in an included SLIC model. A cell's value-position `logistic` is the sigmoid the Stan program
+evaluates as `inv_logit`. On the right of `~`, `logistic(location, scale)` stays
+Stan's logistic distribution and remains a reported gap. It runs under the test
+project:
+
+```sh
+julia --startup-file=no --project=test test/description_link_callables.jl
+```
+
 `description_comparisons.jl` describes comparisons: model-scope numeric
 indicators `1.0 * (vessel == 2)` with each of `==`, `!=`, `<`, `<=`, `>` and
 `>=` written as the indicator `\mathbf 1\{…\}`, in both languages, and `|`

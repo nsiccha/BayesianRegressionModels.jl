@@ -98,6 +98,26 @@ function _brmd_binding(x::Symbol, mod)
     x
 end
 
+# The callable a call evaluates, from its authored head and arguments. SLIC's
+# own calls resolve its builtin vocabulary first (`_brmd_binding`). A Julia
+# cell lowers a deterministic call by the callable the cell's module binds
+# wherever that has a Stan spelling of its own (`_sb_cell_value`,
+# `_sb_cell_broadcast_call`): `logistic(eta)` is LogExpFunctions' sigmoid,
+# emitted as `inv_logit`, never Stan's two-parameter logistic distribution, and
+# `ode_rk45`/`ode_bdf` with Julia times is BRM's solver. A call with keywords
+# keeps its authored spelling, and a family on the right of `~` stays SLIC's
+# (`_sb_cell_family`).
+function _brmd_call_binding(env, head, args, distribution; broadcast=false)
+    callable=_brmd_binding(head,env.mod)
+    (distribution || isnothing(get(env.provenance,:cell_owner,nothing))) && return callable
+    bound=_sb_cell_binding(env.mod,head)
+    if !broadcast
+        bound isa _BRMCellODE && return _brm_ode_stan_times(args) ? callable : bound
+        any(_sb_cell_keyword_argument,args) && return callable
+    end
+    isnothing(first(_sb_julia_stan_builtin(bound,args))) ? callable : bound
+end
+
 function _brmd_value(x::Expr, env, id)
     declaration=_brmd_documented(x)
     declaration===x || return _brmd_value(declaration,env,(id...,:documented))
@@ -128,7 +148,8 @@ function _brmd_value(x::Expr, env, id)
     if x.head === :. && length(x.args)==2 && x.args[2] isa Expr && x.args[2].head === :tuple
         args = Tuple(_brmd_value(a,env,(id...,:argument,i))
                      for (i,a) in enumerate(x.args[2].args))
-        return _brmd_component(env,id,:call,_brmd_binding(x.args[1],env.mod),args,(; broadcast=true))
+        callable=_brmd_call_binding(env,x.args[1],x.args[2].args,distribution;broadcast=true)
+        return _brmd_component(env,id,:call,callable,args,(; broadcast=true))
     end
     if x.head === :call
         rawargs = Any[]
@@ -191,11 +212,7 @@ function _brmd_value(x::Expr, env, id)
                 return _brmd_component(env,id,:call,bound,args,merge(kwargs,(;broadcast=true)))
             end
         end
-        callable=_brmd_binding(head, env.mod)
-        if get(env.provenance, :cell_owner, nothing) !== nothing &&
-                head in (:ode_rk45, :ode_bdf) && !_brm_ode_stan_times(x.args[2:end])
-            callable = _sb_cell_binding(env.mod, head)
-        end
+        callable=_brmd_call_binding(env, head, x.args[2:end], distribution)
         callable===vcat && !distribution &&
             (env=merge(env,(;provenance=merge(env.provenance,(;concatenation=true)))))
         return _brmd_call_component(env, id, callable, args, kwargs)

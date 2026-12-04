@@ -154,6 +154,8 @@ _brmd_call_math(::typeof(exp), args, _kwargs, _c) = "\\exp\\left(" * only(args) 
 _brmd_call_math(::typeof(log), args, _kwargs, _c) = "\\log\\left(" * only(args) * "\\right)"
 _brmd_call_math(::typeof(sqrt), args, _kwargs, _c) = "\\sqrt{" * only(args) * "}"
 _brmd_call_math(::typeof(logistic), args, _kwargs, _c) = "\\operatorname{logit}^{-1}\\left(" * only(args) * "\\right)"
+# The log-odds log(p/(1-p)), the inverse of the logistic sigmoid above.
+_brmd_call_math(::typeof(logit), args, _kwargs, _c) = "\\operatorname{logit}\\left(" * only(args) * "\\right)"
 
 # log1p(x) = log(1 + x), expm1(x) = exp(x) - 1: standard functions with their
 # standard names, elementwise when broadcast.
@@ -374,7 +376,7 @@ end
 _brmd_coordinatewise_fragment(c)=BRMDescriptionFragment(
     prose=(_brmd_text(c,:coordinatewise_prior),),
     covers=(c.id,))
-for f in (+,-,*,/,^,exp,log,sqrt,logistic,log1pexp,abs,sum,cumsum,maximum,minimum,
+for f in (+,-,*,/,^,exp,log,sqrt,logistic,logit,log1pexp,abs,sum,cumsum,maximum,minimum,
           getindex,getproperty,identity,|,doublepipe,&,gr,offset,protect,factor,ragged,
           center,zscale,standardize,==,!=,<,<=,>,>=)
     @eval _brmd_builtin_call(::$(typeof(f)),c) = BRMDescriptionFragment(covers=(c.id,))
