@@ -172,8 +172,8 @@ StanBlocks.@deffun begin
     # integrated over its own intercept.
     brm_joint_outer_state(z::real, lo::int, hi::int, members::int[groups], starts::int[groups],
                           stops::int[groups], level_rows::int[n], y::int[n], shift::vector[n],
-                          logphi::vector[n], scale::real, family::int, outer_scale::real,
-                          gh::matrix[q, 2])::vector[3] = begin
+                          logphi::vector[n], scale::vector[groups], family::int,
+                          outer_scale::vector[groups], gh::matrix[q, 2])::vector[3] = begin
         out::vector[3]
         out[1] = -0.5 * z * z
         out[2] = -z
@@ -181,24 +181,27 @@ StanBlocks.@deffun begin
         for k in lo:hi
             j = members[k]
             if stops[j] >= starts[j]
-                l = brm_count_integrated(outer_scale * z, starts[j], stops[j], level_rows, y, shift,
-                                         logphi, scale, family, gh)
+                l = brm_count_integrated(outer_scale[j] * z, starts[j], stops[j], level_rows, y,
+                                         shift, logphi, scale[j], family, gh)
                 out[1] += l[1]
-                out[2] += outer_scale * l[2]
-                out[3] += outer_scale * outer_scale * l[3]
+                out[2] += outer_scale[j] * l[2]
+                out[3] += outer_scale[j] * outer_scale[j] * l[3]
             end
         end
         out
     end
-    # `kind` 0: one conditioned level's conditional (level_rows `level_rows[lo:hi]`);
+    # `kind` 0: conditioned level `label`'s conditional (level_rows `level_rows[lo:hi]`);
     # `kind` 1: one redrawn level's marginal (conditioned levels `members[lo:hi]`).
-    brm_condition_state(kind::int, x::real, lo::int, hi::int, members::int[groups],
+    # `scale[j]` is level `j`'s fitted scale and `outer_scale[j]` the loading of
+    # the redrawn level on it.
+    brm_condition_state(kind::int, label::int, x::real, lo::int, hi::int, members::int[groups],
                         starts::int[groups], stops::int[groups], level_rows::int[n], y::int[n],
-                        shift::vector[n], logphi::vector[n], scale::real, family::int,
-                        outer_scale::real, gh::matrix[q, 2])::vector[3] = begin
+                        shift::vector[n], logphi::vector[n], scale::vector[groups], family::int,
+                        outer_scale::vector[groups], gh::matrix[q, 2])::vector[3] = begin
         out::vector[3]
         if kind == 0
-            out = brm_count_level_state(x, lo, hi, level_rows, y, shift, logphi, scale, family, 0.)
+            out = brm_count_level_state(x, lo, hi, level_rows, y, shift, logphi, scale[label],
+                                        family, 0.)
         else
             out = brm_joint_outer_state(x, lo, hi, members, starts, stops, level_rows, y, shift,
                                         logphi, scale, family, outer_scale, gh)
@@ -215,10 +218,10 @@ StanBlocks.@deffun begin
     # density, so the draw is exact however accurately the points were located.
     brm_log_concave_rng(kind::int, label::int, lo::int, hi::int, members::int[groups],
                         starts::int[groups], stops::int[groups], level_rows::int[n], y::int[n],
-                        shift::vector[n], logphi::vector[n], scale::real, family::int,
-                        outer_scale::real, gh::matrix[q, 2])::real = begin
+                        shift::vector[n], logphi::vector[n], scale::vector[groups], family::int,
+                        outer_scale::vector[groups], gh::matrix[q, 2])::real = begin
         m = 0.
-        s = brm_condition_state(kind, m, lo, hi, members, starts, stops, level_rows, y, shift, logphi,
+        s = brm_condition_state(kind, label, m, lo, hi, members, starts, stops, level_rows, y, shift, logphi,
                                 scale, family, outer_scale, gh)
         for it in 1:200
             delta = -s[2] / s[3]
@@ -226,7 +229,7 @@ StanBlocks.@deffun begin
                 break
             end
             trial = m + delta
-            st = brm_condition_state(kind, trial, lo, hi, members, starts, stops, level_rows, y, shift,
+            st = brm_condition_state(kind, label, trial, lo, hi, members, starts, stops, level_rows, y, shift,
                                      logphi, scale, family, outer_scale, gh)
             for k in 1:60
                 if st[1] >= s[1] - 1e-12 * (1. + abs(s[1]))
@@ -234,7 +237,7 @@ StanBlocks.@deffun begin
                 end
                 delta = 0.5 * delta
                 trial = m + delta
-                st = brm_condition_state(kind, trial, lo, hi, members, starts, stops, level_rows, y,
+                st = brm_condition_state(kind, label, trial, lo, hi, members, starts, stops, level_rows, y,
                                          shift, logphi, scale, family, outer_scale, gh)
             end
             m = trial
@@ -244,9 +247,9 @@ StanBlocks.@deffun begin
         left = m - 1.5 * width
         right = m + 1.5 * width
         for it in 1:12
-            sl = brm_condition_state(kind, left, lo, hi, members, starts, stops, level_rows, y, shift,
+            sl = brm_condition_state(kind, label, left, lo, hi, members, starts, stops, level_rows, y, shift,
                                      logphi, scale, family, outer_scale, gh)
-            sh = brm_condition_state(kind, right, lo, hi, members, starts, stops, level_rows, y, shift,
+            sh = brm_condition_state(kind, label, right, lo, hi, members, starts, stops, level_rows, y, shift,
                                      logphi, scale, family, outer_scale, gh)
             if sl[2] > 0.
                 left = fmax(left - (sl[1] - s[1] + 1.) / sl[2], left - 4. * width)
@@ -259,9 +262,9 @@ StanBlocks.@deffun begin
                 right = right + width
             end
         end
-        sl = brm_condition_state(kind, left, lo, hi, members, starts, stops, level_rows, y, shift,
+        sl = brm_condition_state(kind, label, left, lo, hi, members, starts, stops, level_rows, y, shift,
                                  logphi, scale, family, outer_scale, gh)
-        sh = brm_condition_state(kind, right, lo, hi, members, starts, stops, level_rows, y, shift,
+        sh = brm_condition_state(kind, label, right, lo, hi, members, starts, stops, level_rows, y, shift,
                                  logphi, scale, family, outer_scale, gh)
         if !(sl[2] > 0. && sh[2] < 0. && is_inf(sl[1]) == 0 && is_inf(sh[1]) == 0)
             reject("condition_groups: could not bracket the conditional mode of level ", label)
@@ -302,7 +305,7 @@ StanBlocks.@deffun begin
             end
             hull = fmin(fmin(sl[1] + sl[2] * (x - left), s[1] + s[2] * (x - m)),
                         sh[1] + sh[2] * (x - right))
-            sp = brm_condition_state(kind, x, lo, hi, members, starts, stops, level_rows, y, shift,
+            sp = brm_condition_state(kind, label, x, lo, hi, members, starts, stops, level_rows, y, shift,
                                      logphi, scale, family, outer_scale, gh)
             if log(uniform_rng(0., 1.)) <= sp[1] - hull
                 out = x
@@ -323,10 +326,11 @@ StanBlocks.@deffun begin
         stops = brm_level_stops(index, groups)
         level_rows = brm_level_rows(index, groups)
         gh = rep_matrix(0., 1, 2)
+        scales = rep_vector(scale, groups)
         out::vector[groups]
         for g in 1:groups
             out[g] = brm_log_concave_rng(0, g, starts[g], stops[g], starts, starts, stops, level_rows,
-                                         y, shift, logphi, scale, family, 1., gh)
+                                         y, shift, logphi, scales, family, scales, gh)
         end
         out
     end
@@ -355,8 +359,9 @@ StanBlocks.@deffun begin
     # (`_brm_joint_conditional_levels`). The conditioned levels are drawn given
     # these by `brm_count_conditional_rng`, in their own statement.
     brm_joint_outer_rng(y::int[n], shift::vector[n], logphi::vector[n], index::int[n],
-                        scale::real, groups::int, outer_index::int[n], outer_scale::real,
-                        outer_groups::int, family::int)::vector[outer_groups] = begin
+                        scale::vector[groups], groups::int, outer_index::int[n],
+                        outer_scale::vector[groups], outer_groups::int,
+                        family::int)::vector[outer_groups] = begin
         nest = brm_condition_nesting(index, outer_index, groups)
         starts = brm_level_starts(index, groups)
         stops = brm_level_stops(index, groups)
@@ -378,8 +383,9 @@ end
 # The same joint draw given Normal readings: each redrawn level's marginal is
 # Gaussian, its moments in closed form (`_brm_joint_conditional_levels`).
 StanBlocks.@deffun begin
-    brm_joint_outer_posterior(residual::vector[n], noise::vector[n], index::int[n], scale::real,
-                              groups::int, outer_index::int[n], outer_scale::real,
+    brm_joint_outer_posterior(residual::vector[n], noise::vector[n], index::int[n],
+                              scale::vector[groups], groups::int, outer_index::int[n],
+                              outer_scale::vector[groups],
                               outer_groups::int)::matrix[outer_groups, 2] = begin
         nest = brm_condition_nesting(index, outer_index, groups)
         # Each conditioned level's readings, as one Gaussian measurement.
@@ -396,9 +402,9 @@ StanBlocks.@deffun begin
         num = rep_vector(0., outer_groups)
         for j in 1:groups
             if P[j] > 0.
-                v = 1. / P[j] + scale * scale
-                precision[nest[j]] += outer_scale * outer_scale / v
-                num[nest[j]] += outer_scale * (Y[j] / P[j]) / v
+                v = 1. / P[j] + scale[j] * scale[j]
+                precision[nest[j]] += outer_scale[j] * outer_scale[j] / v
+                num[nest[j]] += outer_scale[j] * (Y[j] / P[j]) / v
             end
         end
         moments::matrix[outer_groups, 2]
@@ -410,14 +416,56 @@ StanBlocks.@deffun begin
     end
 end
 
+# Deviated readings (`_brm_deviated_conditional_levels`): each reading is a
+# level of its own in the slot's and its deviations' draws.
+StanBlocks.@deffun begin
+    # Rows `1:n`, after checking that each deviation level (`index`, levels
+    # `1:groups`) belongs to at most one reading.
+    brm_reading_rows(index::int[n], groups::int)::int[n] = begin
+        seen = rep_array(0, groups)
+        out = rep_array(0, n)
+        for i in 1:n
+            if seen[index[i]] != 0
+                reject("condition_groups: deviation level ", index[i], " is read by rows ",
+                       seen[index[i]], " and ", i, "; each deviation must belong to one reading")
+            end
+            seen[index[i]] = i
+            out[i] = i
+        end
+        out
+    end
+    # Each conditioned level's scale in a redrawn level's marginal with its
+    # readings' deviations (SDs `deviation`) integrated out: a level with one
+    # reading adds that reading's deviation variance to its own; one with
+    # several readings must have none deviated.
+    brm_deviated_level_scale(index::int[n], groups::int, deviation::vector[n],
+                             scale::real)::vector[groups] = begin
+        readings = rep_array(0, groups)
+        variance = rep_vector(0., groups)
+        for i in 1:n
+            readings[index[i]] += 1
+            variance[index[i]] += deviation[i] * deviation[i]
+        end
+        out = rep_vector(scale, groups)
+        for g in 1:groups
+            if readings[g] > 1 && variance[g] > 0.
+                reject("condition_groups: level ", g, " has a deviated count reading among ",
+                       readings[g], " readings, so it cannot be drawn jointly with a redrawn grouping")
+            end
+            out[g] = sqrt(scale * scale + variance[g])
+        end
+        out
+    end
+end
+
 # The block statement `stmt` with its standardized draw replaced by the
 # statements `draw(z, scale)` returns, and the keywords `extra` added to its
 # call. `intercept` is the block (`_sb_condition_intercept`): its configured
 # family, fitted scale prior, name, constraint and other inputs stay.
-function _sb_condition_rewrite(stmt, intercept, draw, extra)
+function _sb_condition_rewrite(stmt, intercept, draw, extra;
+        base=intercept.simple ? ranef_intercept : stmt.args[3].args[1],
+        z=intercept.simple ? :xi : :z_flat, scale=intercept.simple ? :(exp(log_scale)) : :(tau[1]))
     call = stmt.args[3]
-    base = intercept.simple ? ranef_intercept : call.args[1]
-    z, scale = intercept.simple ? (:xi, :(exp(log_scale))) : (:z_flat, :(tau[1]))
     stmts = Any[]
     drew = false
     for s in base.model.args
@@ -458,7 +506,8 @@ end
 # Conditioned draw of the selected intercept's standardized coordinate. A Normal
 # reading has a closed-form Gaussian conditional; a count reading draws from its
 # exact log-concave conditional by rejection (`brm_count_conditional_rng`).
-function _sb_condition_statement(stmt, site)
+function _sb_condition_statement(stmt, site, deviation_groups=nothing)
+    site.deviation === nothing || return _sb_condition_deviated_statement(stmt, site, deviation_groups)
     draw = (z, scale) -> site.kind === :normal ? Any[
         :(conditional_moments = $brm_intercept_posterior(
             measurement_residual, measurement_noise, group_idx, $scale, n_groups)),
@@ -468,6 +517,59 @@ function _sb_condition_statement(stmt, site)
     _sb_condition_rewrite(stmt, site, draw, _sb_condition_measurement(site, site.profile))
 end
 
+# A deviation block's rows' contributions and the reading's deviation SD per
+# row, the blocks' fitted scales read by their flattened names.
+_sb_condition_deviation_terms(deviation) =
+    Any[:($(b.loading) .* $(Symbol(b.target, :_tau))[1]) for b in deviation.blocks]
+_sb_condition_deviation_sd(terms, rows) = isempty(terms) ? :(rep_vector(0., num_elements($rows))) :
+    :(sqrt($(_sb_condition_sum(Any[:(square($t)) for t in terms]))))
+
+# The conditioned level with its readings' deviations integrated out: each
+# reading a level of its own whose fitted scale is its deviation SD
+# (`brm_joint_outer_rng`), or, for Normal readings, a measurement whose noise
+# adds it.
+function _sb_condition_deviated_statement(stmt, site, deviation_groups)
+    deviation = site.deviation
+    sd = _sb_condition_deviation_sd(_sb_condition_deviation_terms(deviation), site.response)
+    draw = (z, scale) -> site.kind === :normal ? Any[
+        :(conditional_moments = $brm_intercept_posterior(measurement_residual,
+            sqrt(square(measurement_noise) + square(deviation_sd)), group_idx, $scale, n_groups)),
+        :($z ~ normal(conditional_moments[:, 1], conditional_moments[:, 2]; n=n_groups))] :
+        Any[:($z = $brm_joint_outer_rng(measurement_count, measurement_shift,
+            measurement_log_shape, $brm_reading_rows(deviation_idx, deviation_groups),
+            deviation_sd, num_elements(measurement_count), group_idx,
+            rep_vector($scale, num_elements(measurement_count)), n_groups, measurement_family))]
+    _sb_condition_rewrite(stmt, site, draw, (_sb_condition_measurement(site, site.profile)...,
+        Expr(:kw, :deviation_idx, deviation.index), Expr(:kw, :deviation_groups, deviation_groups),
+        Expr(:kw, :deviation_sd, sd)))
+end
+
+# Deviation block `k` of a conditioned reading, drawn given the conditioned
+# level and the blocks before it, the later ones integrated out: the reading is
+# its block's level's only reading, whose loading on it is `deviation_loading`
+# times the block's scale.
+function _sb_condition_deviation_statement(stmt, site, k)
+    deviation = site.deviation
+    b = deviation.blocks[k]
+    terms = _sb_condition_deviation_terms(deviation)
+    earlier = Any[:($(a.loading) .* $(a.target)[$(deviation.index), 1]) for a in deviation.blocks[1:k-1]]
+    location = _sb_condition_sum(vcat(_sb_condition_summands(site.profile), Any[site.term], earlier))
+    later = _sb_condition_deviation_sd(terms[k+1:end], site.response)
+    draw = (z, scale) -> site.kind === :normal ? Any[
+        :(conditional_moments = $brm_joint_outer_posterior(measurement_residual, measurement_noise,
+            $brm_reading_rows(group_idx, n_groups), later_sd, num_elements(measurement_residual),
+            group_idx, deviation_loading .* $scale, n_groups)),
+        :($z ~ normal(conditional_moments[:, 1], conditional_moments[:, 2]; n=n_groups))] :
+        Any[:($z = $brm_joint_outer_rng(measurement_count, measurement_shift,
+            measurement_log_shape, $brm_reading_rows(group_idx, n_groups), later_sd,
+            num_elements(measurement_count), group_idx, deviation_loading .* $scale, n_groups,
+            measurement_family))]
+    slope = b.family === :ranef_slope
+    _sb_condition_rewrite(stmt, (; simple=false), draw, (_sb_condition_measurement(site, location)...,
+        Expr(:kw, :deviation_loading, b.loading), Expr(:kw, :later_sd, later));
+        base=slope ? ranef_slope : stmt.args[3].args[1], z=slope ? :xi : :z_flat)
+end
+
 # The redrawn intercept a conditioned one's reading also reads: its new levels
 # drawn from their marginal given the readings, jointly with the conditioned
 # levels inside them, whose own statement (`inner`, as emitted before
@@ -475,16 +577,27 @@ end
 function _sb_condition_outer_statement(stmt, site, inner)
     keywords = only(inner.args[3].args[2:end]).args
     keyword(name) = only(k.args[2] for k in keywords if Meta.isexpr(k, :kw) && k.args[1] === name)
+    deviation = site.deviation
+    noise = :measurement_noise
+    scales = :(rep_vector(inner_sd, inner_groups))
+    extra = ()
+    if deviation !== nothing
+        sd = _sb_condition_deviation_sd(_sb_condition_deviation_terms(deviation), site.response)
+        extra = (Expr(:kw, :deviation_sd, sd),)
+        site.kind === :normal ? (noise = :(sqrt(square(measurement_noise) + square(deviation_sd)))) :
+            (scales = :($brm_deviated_level_scale(inner_idx, inner_groups, deviation_sd, inner_sd)))
+    end
     joint = (Expr(:kw, :inner_idx, keyword(:group_idx)),
              Expr(:kw, :inner_groups, keyword(:n_groups)),
-             Expr(:kw, :inner_scale, _sb_condition_scale_outside(site)))
+             Expr(:kw, :inner_sd, _sb_condition_scale_outside(site)), extra...)
     draw = (z, scale) -> site.kind === :normal ? Any[
         :(conditional_moments = $brm_joint_outer_posterior(measurement_residual,
-            measurement_noise, inner_idx, inner_scale, inner_groups, group_idx, $scale, n_groups)),
+            $noise, inner_idx, $scales, inner_groups, group_idx,
+            rep_vector($scale, inner_groups), n_groups)),
         :($z ~ normal(conditional_moments[:, 1], conditional_moments[:, 2]; n=n_groups))] :
         Any[:($z = $brm_joint_outer_rng(measurement_count, measurement_shift,
-            measurement_log_shape, inner_idx, inner_scale, inner_groups, group_idx, $scale,
-            n_groups, measurement_family))]
+            measurement_log_shape, inner_idx, $scales, inner_groups, group_idx,
+            rep_vector($scale, inner_groups), n_groups, measurement_family))]
     _sb_condition_rewrite(stmt, site.outer, draw,
         (_sb_condition_measurement(site, site.outer.rest)..., joint...))
 end
@@ -512,10 +625,24 @@ function _sb_condition_groups(sb, conditions, redraw)
     original = copy(body)
     changed = BitSet()
     joint = BitSet()
+    deferred = BitSet()
+    keyword(stmt, name) = only(k.args[2] for k in only(stmt.args[3].args[2:end]).args
+        if Meta.isexpr(k, :kw) && k.args[1] === name)
     for site in sites
         key = site.block.target
         i = producers[key]
-        body[i] = _sb_condition_statement(original[i], site)
+        deviation = site.deviation
+        body[i] = _sb_condition_statement(original[i], site, deviation === nothing ? nothing :
+            keyword(original[producers[first(deviation.blocks).target]], :n_groups))
+        if deviation !== nothing
+            for (k, b) in enumerate(deviation.blocks)
+                j = producers[b.target]
+                body[j] = _sb_condition_deviation_statement(original[j], site, k)
+                push!(deferred, j)
+                bindings[b.target] = merge(bindings[b.target], (; family=b.family,
+                    condition_reading=site.kind))
+            end
+        end
         push!(changed, i)
         bindings[key] = merge(bindings[key], (; family=site.family,
             condition_response=site.response, condition_reading=site.kind,
@@ -530,7 +657,7 @@ function _sb_condition_groups(sb, conditions, redraw)
             condition_reading=site.kind))
     end
     ordered = _sb_condition_order(body, producers, changed,
-        Dict(producers[k] => g for (k, g) in redrawn), joint)
+        Dict(producers[k] => g for (k, g) in redrawn), joint, deferred)
     model = _sb_slic(ordered, sb.data, sb.model.mod, sb.model.observations)
     SBBRMI(sb.parent, model, sb.data, sb.preproc, copy(sb.held_out), bindings, sb.source)
 end

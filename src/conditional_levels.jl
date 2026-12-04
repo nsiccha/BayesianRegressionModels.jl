@@ -243,3 +243,175 @@ function _brm_joint_conditional_levels(rng::AbstractRNG, family::Integer, y, shi
     given = [shift[i] + outer_scale * ξ[outer[index[i]]] for i in eachindex(shift)]
     ξ, _brm_conditional_levels(rng, family, y, given, aux, index, scale, groups)
 end
+
+# One reading's log likelihood at location `eta` with a further independent
+# Normal effect of scale `R` integrated out (constants in `eta` dropped), and
+# its first two derivatives in `eta`.
+function _brm_reading_integrated(eta, i, R, family, y, aux)
+    if family == 0
+        _brm_check_reading_sd(aux[i])
+        v = aux[i]^2 + R^2
+        e = y[i] - eta
+        return (-e * e / (2v), e / v, -1 / v)
+    end
+    R == 0 && return _brm_count_reading_terms(y[i], eta, aux[i], family)
+    _brm_count_integrated(0.0, (1,), family, (y[i],), (eta,), (aux[i],), R)
+end
+
+# One draw of a standardized effect `z`, standard normal a priori, given the
+# readings `rows`: reading `i` sits at `base[i] + a[i] * z` plus a further
+# independent Normal effect of scale `R[i]`, integrated out. Closed form for
+# Normal readings; for counts the integrated likelihood is log-concave in `z`
+# (Prékopa), so the draw is the hull rejection.
+function _brm_stage_draw(rng::AbstractRNG, family, y, aux, rows, base, a, R, label)
+    if family == 0
+        precision, num = 1.0, 0.0
+        for i in rows
+            _brm_check_reading_sd(aux[i])
+            v = aux[i]^2 + R[i]^2
+            precision += a[i]^2 / v
+            num += a[i] * (y[i] - base[i]) / v
+        end
+        return num / precision + randn(rng) / sqrt(precision)
+    end
+    state = function (z)
+        lp, d1, d2 = -z * z / 2, -z, -1.0
+        for i in rows
+            a[i] == 0 && continue
+            l, g1, g2 = _brm_reading_integrated(base[i] + a[i] * z, i, R[i], family, y, aux)
+            lp += l
+            d1 += a[i] * g1
+            d2 += a[i] * a[i] * g2
+        end
+        (lp, d1, d2)
+    end
+    _brm_log_concave_draw(rng, state, label)
+end
+
+"""
+    _brm_deviated_conditional_levels(rng, family, y, shift, aux, index, scale, groups,
+        Z, tau, deviation, deviation_groups; outer=nothing, outer_scale=0.0,
+        outer_groups=0) -> (ξ, x, z)
+
+One exact draw of the conditioned levels `x` when readings carry deviations:
+row `i` reads at `shift[i] + scale * x[index[i]] + Σ_k Z[i, k] * tau[k] * z[k,
+deviation[i]]`, where `z[:, l]` (`K = size(Z, 2)` independent standard normal
+blocks, as `(0 + near | reading) + (0 + coarse | reading)` emits) is the
+standardized deviation of level `l in 1:deviation_groups` of the deviations'
+grouping. Each deviation level is read by at most one row; one without a row
+is drawn from its prior.
+
+Each nested level is drawn from its marginal given the levels drawn before it,
+the levels inside it integrated out:
+
+- with a redrawn grouping (`outer`, `outer_scale`, `outer_groups`, as for
+  `_brm_joint_conditional_levels`), each of its new levels `ξ` first, every
+  conditioned level in it integrated out;
+- each conditioned level `x[g]`, every deviation of its readings integrated out
+  (reading `i`'s deviation is Normal with SD `c_i = sqrt(Σ_k (Z[i, k] tau[k])²)`);
+- each reading's deviation blocks in turn, `z[k, l]` given the blocks before it,
+  the later ones integrated out.
+
+Normal readings are drawn in closed form. For counts, integrating a level out
+of its outer level's marginal uses 24-node Gauss–Hermite quadrature; a
+conditioned level with a deviated count reading among several readings cannot
+be integrated that way and is refused when a redrawn grouping is read.
+"""
+function _brm_deviated_conditional_levels(rng::AbstractRNG, family::Integer, y, shift, aux,
+        index, scale::Real, groups::Integer, Z::AbstractMatrix, tau::AbstractVector,
+        deviation::AbstractVector{<:Integer}, deviation_groups::Integer;
+        outer=nothing, outer_scale::Real=0.0, outer_groups::Integer=0)
+    n, K = size(Z)
+    length(tau) == K && length(deviation) == n || throw(DimensionMismatch(
+        "condition_groups: $K deviation blocks with $(length(tau)) scales, $n readings with $(length(deviation)) deviation levels"))
+    readers = _brm_level_rows(deviation, deviation_groups)
+    for (l, r) in pairs(readers)
+        length(r) <= 1 || throw(ArgumentError(
+            "condition_groups: deviation level $l is read by rows $(join(r, ", ")); each deviation must belong to one reading"))
+    end
+    rows = _brm_level_rows(index, groups)
+    loading = [Z[i, k] * tau[k] for i in 1:n, k in 1:K]
+    c = [sqrt(sum(abs2, view(loading, i, :); init=0.0)) for i in 1:n]
+    base = collect(Float64, shift)
+    ξ = Float64[]
+    if outer !== nothing
+        length(outer) == groups || throw(DimensionMismatch(
+            "condition_groups: $(length(outer)) outer levels for $groups conditioned levels"))
+        members = _brm_level_rows(outer, outer_groups)
+        if family != 0
+            for j in 1:groups
+                length(rows[j]) > 1 && any(i -> c[i] > 0, rows[j]) && throw(ArgumentError(
+                    "condition_groups: level $j has a deviated count reading among $(length(rows[j])) readings, so it cannot be drawn jointly with a redrawn grouping"))
+            end
+        end
+        ξ = Vector{Float64}(undef, outer_groups)
+        for k in 1:outer_groups
+            # A level with one reading, or only Normal or undeviated readings,
+            # integrates to independent per-reading effects; otherwise its
+            # readings share its intercept and it is integrated as a whole.
+            shared = family == 0 ? Int[] : [j for j in members[k] if length(rows[j]) > 1]
+            alone = [i for j in members[k] if length(rows[j]) == 1 for i in rows[j]]
+            if family == 0
+                # Each conditioned level's readings summarize to one Gaussian
+                # measurement of `outer_scale * ξ` with variance 1/P + scale².
+                precision, num = 1.0, 0.0
+                for j in members[k]
+                    P, Y = 0.0, 0.0
+                    for i in rows[j]
+                        _brm_check_reading_sd(aux[i])
+                        p = inv(aux[i]^2 + c[i]^2)
+                        P += p
+                        Y += p * (y[i] - shift[i])
+                    end
+                    P > 0 || continue
+                    v = inv(P) + scale * scale
+                    precision += outer_scale^2 / v
+                    num += outer_scale * (Y / P) / v
+                end
+                ξ[k] = num / precision + randn(rng) / sqrt(precision)
+            else
+                state = function (z)
+                    lp, d1, d2 = -z * z / 2, -z, -1.0
+                    for i in alone
+                        l, g1, g2 = _brm_reading_integrated(shift[i] + outer_scale * z, i,
+                            sqrt(scale^2 + c[i]^2), family, y, aux)
+                        lp += l
+                        d1 += outer_scale * g1
+                        d2 += outer_scale^2 * g2
+                    end
+                    for j in shared
+                        l, g1, g2 = _brm_count_integrated(outer_scale * z, rows[j], family, y,
+                            shift, aux, scale)
+                        lp += l
+                        d1 += outer_scale * g1
+                        d2 += outer_scale^2 * g2
+                    end
+                    (lp, d1, d2)
+                end
+                ξ[k] = _brm_log_concave_draw(rng, state, "redrawn level $k")
+            end
+        end
+        for i in 1:n
+            base[i] += outer_scale * ξ[outer[index[i]]]
+        end
+    end
+    a = fill(Float64(scale), n)
+    x = [_brm_stage_draw(rng, family, y, aux, rows[g], base, a, c, "level $g") for g in 1:groups]
+    for i in 1:n
+        base[i] += scale * x[index[i]]
+    end
+    z = randn(rng, K, deviation_groups)
+    for (l, r) in pairs(readers)
+        isempty(r) && continue
+        i = only(r)
+        rest = c[i]^2
+        for k in 1:K
+            rest = max(rest - loading[i, k]^2, 0.0)
+            loading[i, k] == 0 && continue
+            z[k, l] = _brm_stage_draw(rng, family, y, aux, (i,), base, view(loading, :, k),
+                fill(sqrt(rest), n), "deviation $k of level $l")
+            base[i] += loading[i, k] * z[k, l]
+        end
+    end
+    ξ, x, z
+end

@@ -165,4 +165,71 @@ end
     @test all(abs.(vec(mean(draws; dims=2)) .- μ) .< 4.5 .* sqrt.(diag(Σ)) ./ sqrt(N))
     @test cov(draws; dims=2) ≈ Σ rtol = 0.05 atol = 0.01
 end
+
+# Moments of every standardized latent `[ξ; x; vec(z)]` of a deviated reading's
+# draw, by self-normalized importance sampling from their standard normal prior.
+function deviated_reference(family, y, shift, aux, index, scale, groups, Z, tau, deviation,
+        deviation_groups; outer=nothing, outer_scale=0.0, outer_groups=0, n=1_000_000)
+    rng = Xoshiro(17)
+    K = size(Z, 2)
+    no = outer === nothing ? 0 : outer_groups
+    p = no + groups + K * deviation_groups
+    S = randn(rng, p, n)
+    lw = map(1:n) do s
+        ξ = view(S, 1:no, s)
+        x = view(S, no+1:no+groups, s)
+        z = reshape(view(S, no+groups+1:p, s), K, deviation_groups)
+        sum(eachindex(y)) do i
+            eta = scale * x[index[i]] + sum(Z[i, k] * tau[k] * z[k, deviation[i]] for k in 1:K) +
+                (outer === nothing ? 0.0 : outer_scale * ξ[outer[index[i]]])
+            loglik(family, y, shift, aux, (i,), eta)
+        end
+    end
+    w = exp.(lw .- maximum(lw))
+    w ./= sum(w)
+    m = S * w
+    C = (S .- m) * Diagonal(w) * (S .- m)'
+    m, C
+end
+
+@testset "deviated readings: each nested level from its marginal" begin
+    cases = [
+        # One Poisson reading, deviated through its first block only.
+        (1, [3], [0.2], [0.0], [1], 1.2, 1, [1.0 0.0], [0.7, 0.4], [1], 1, (;)),
+        # NB2: a plain reading and one deviated through both blocks, one level.
+        (3, [0, 4], [0.1, -0.3], log.([2.0, 2.0]), [1, 1], 0.9, 1, [0.0 0.0; 1.0 1.0], [0.6, 0.5],
+            [1, 2], 2, (;)),
+        # A redrawn level over two levels, each with one deviated Poisson reading.
+        (1, [2, 0], [0.3, -0.2], [0.0, 0.0], [1, 2], 0.8, 2, [1.0 0.0; 0.0 1.0], [0.5, 0.9],
+            [1, 2], 2, (; outer=[1, 1], outer_scale=0.6, outer_groups=1)),
+        # A redrawn level over a level read twice (undeviated) and one read once (deviated).
+        (1, [1, 3, 5], [0.0, 0.1, 0.2], zeros(3), [1, 1, 2], 0.7, 2,
+            [0.0 0.0; 0.0 0.0; 1.0 0.0], [0.6, 0.3], [1, 2, 3], 3,
+            (; outer=[1, 1], outer_scale=0.5, outer_groups=1)),
+        # Normal readings: several deviated readings of one level, in a redrawn level.
+        (0, [1.0, -0.5, 2.0], [0.0, 0.2, 0.1], [0.5, 0.8, 0.6], [1, 1, 2], 1.1, 2,
+            [1.0 0.0; 1.0 1.0; 0.0 1.0], [0.7, 0.4], [1, 2, 3], 3,
+            (; outer=[1, 1], outer_scale=0.9, outer_groups=1))]
+    for (c, (family, y, shift, aux, index, scale, groups, Z, tau, dev, dgroups, kw)) in enumerate(cases)
+        m, C = deviated_reference(family, y, shift, aux, index, scale, groups, Z, tau, dev, dgroups; kw...)
+        D = reduce(hcat, map(1:N) do d
+            ξ, x, z = BRM._brm_deviated_conditional_levels(Xoshiro(d), family, y, shift, aux, index,
+                scale, groups, Z, tau, dev, dgroups; kw...)
+            [ξ; x; vec(z)]
+        end)
+        sd = sqrt.(diag(C))
+        @test all(abs.(vec(mean(D; dims=2)) .- m) .<= 5 .* sd ./ sqrt(N))
+        @test all(isapprox.(vec(std(D; dims=2)), sd; rtol=.04))
+        @test maximum(abs, cor(D; dims=2) .- C ./ (sd * sd')) < .05
+    end
+    # A level with a deviated count reading among several cannot be integrated
+    # out of a redrawn level's marginal one reading at a time.
+    @test_throws "deviated count reading among 2" BRM._brm_deviated_conditional_levels(Xoshiro(1), 1,
+        [1, 2], [0.0, 0.0], [0.0, 0.0], [1, 1], 1.0, 1, [1.0 0.0; 0.0 0.0], [0.5, 0.5], [1, 2], 2;
+        outer=[1], outer_scale=0.5, outer_groups=1)
+    # A deviation belongs to one reading.
+    @test_throws "each deviation must belong to one reading" BRM._brm_deviated_conditional_levels(
+        Xoshiro(1), 1, [1, 2], [0.0, 0.0], [0.0, 0.0], [1, 2], 1.0, 2, [1.0 0.0; 1.0 0.0], [0.5, 0.5],
+        [1, 1], 1)
+end
 end

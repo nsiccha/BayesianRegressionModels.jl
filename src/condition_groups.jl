@@ -123,8 +123,19 @@ function _sb_condition_site(sb, body, producers, declarations, group, response,
     profile = _brm_condition_profile(reading, body, producers, intercept.term, fail)
     reads(x) = _brm_condition_reads(body, producers, x)
     target = intercept.block.target
-    name = _brm_condition_outer(reads, reading, something(reading.noise, reading.shape, 0.),
-        profile, target, redrawn, group, fail)
+    aux = something(reading.noise, reading.shape, 0.)
+    # Deviations of the reading from its level, drawn jointly with it: the
+    # location the level is read at is the profile without them.
+    deviation = _sb_condition_deviation(sb, body, producers, declarations, profile, redrawn, fail)
+    if deviation !== nothing
+        devs = Set(b.target for b in deviation.blocks)
+        for name in sort!(collect(intersect(reads(aux), devs)); by=string)
+            fail("the reading's $(reading.code == 0 ? "SD" : "shape") reads its deviation `$name`")
+        end
+        profile = deviation.rest
+        redrawn = filter(p -> !(first(p) in devs), redrawn)
+    end
+    name = _brm_condition_outer(reads, reading, aux, profile, target, redrawn, group, fail)
     outer = nothing
     if name !== nothing
         fail_outer = msg -> fail("the redrawn `$(redrawn[name])` it reads: $msg")
@@ -134,7 +145,64 @@ function _sb_condition_site(sb, body, producers, declarations, group, response,
             union(keys(redrawn), (target,)), group, redrawn[name], fail, fail_outer)
         outer = (; outer..., group=redrawn[name], rest)
     end
-    (; group, response, intercept..., reading..., profile, outer)
+    (; group, response, intercept..., reading..., profile, outer, deviation)
+end
+
+# The deviations a reading's location reads: one summand of redrawn
+# single-margin blocks of one grouping, entering through data loadings, as
+# `(0 + near | reading)` (one `ranef_slope`) or `(0 + near | reading) + (0 +
+# coarse | reading)` (single-margin correlated blocks gathered by
+# `rows_dot_product(Z, E[reading_idx, :])`, `E = hcat(b1[:, 1], b2[:, 1])`)
+# emits. Each block is `(; block, target, family, z, loading)`: its declaration,
+# standardized draw and the rows' loading on it (before its scale). `rest` is
+# the profile without them; `nothing` when the reading reads none.
+function _sb_condition_deviation(sb, body, producers, declarations, profile, redrawn, fail)
+    function block_of(name, slope)
+        haskey(redrawn, name) || return nothing
+        k = findfirst(d -> d.role === :prior && d.target === name, declarations)
+        k === nothing && return nothing
+        d = declarations[k]
+        family = _ranef_declared_family(d, sb.bindings)
+        ok = slope ? family === :ranef_slope :
+            family in (:ranef_correlated_draws, :ranef_correlated_draws_generic) &&
+            sb.data[d.keywords.n_terms] == 1
+        ok ? (; block=d, target=name, family, z=slope ? :xi : :z_flat) : nothing
+    end
+    found = Any[]
+    for t in _sb_condition_summands(profile)
+        t isa Symbol || continue
+        b = block_of(t, true)
+        if b !== nothing
+            push!(found, (; term=t, index=b.block.keywords.group_idx,
+                blocks=Any[(; b..., loading=:($(b.block.keywords.Z)[:, 1]))]))
+            continue
+        end
+        rhs = _sb_condition_rhs(body, producers, t)
+        Meta.isexpr(rhs, :call, 3) && rhs.args[1] === :rows_dot_product || continue
+        Z, gather = rhs.args[2], rhs.args[3]
+        Meta.isexpr(gather, :ref, 3) && gather.args[1] isa Symbol && gather.args[3] === :(:) ||
+            continue
+        E = _sb_condition_rhs(body, producers, gather.args[1])
+        Meta.isexpr(E, :call) && E.args[1] === :hcat || continue
+        blocks = Any[]
+        for (k, column) in enumerate(E.args[2:end])
+            b = Meta.isexpr(column, :ref, 3) && column.args[1] isa Symbol &&
+                column.args[2] === :(:) && column.args[3] == 1 ? block_of(column.args[1], false) :
+                nothing
+            b === nothing && (blocks = nothing; break)
+            push!(blocks, (; b..., loading=:($Z[:, $k])))
+        end
+        blocks === nothing || push!(found, (; term=t, index=gather.args[2], blocks))
+    end
+    isempty(found) && return nothing
+    length(found) == 1 || fail("the reading reads deviations of several groupings, " *
+        "$(join(("`$(f.term)`" for f in found), ", ")); at most one is drawn jointly with it")
+    deviation = only(found)
+    all(b -> b.block.keywords.group_idx == deviation.index, deviation.blocks) ||
+        fail("the deviations `$(deviation.term)` must share one grouping")
+    groups = unique(redrawn[b.target] for b in deviation.blocks)
+    (; group=only(groups), deviation...,
+     rest=_sb_condition_sum(filter(!=(deviation.term), _sb_condition_summands(profile))))
 end
 
 # Every name `x` reads, through the assignments that produce them.
@@ -223,9 +291,11 @@ end
 # `joint` are the redrawn blocks drawn jointly with a conditioned one: they and
 # their own inputs, computed values such as the conditioned block's level count
 # included, move ahead of it too (only a sampled parameter, its fitted scale,
-# may be read before its statement).
+# may be read before its statement). `deferred` are the deviations drawn given
+# a conditioned level: they, and every statement reading them, wait until what
+# they read has been emitted.
 function _sb_condition_order(body, producers, changed, redrawn=Dict{Int,Symbol}(),
-        joint=BitSet())
+        joint=BitSet(), deferred=BitSet())
     prerequisites(i) = sort!([producers[k] for k in
         _sb_read_symbols!(Set{Symbol}(), body[i].args[end]) if haskey(producers, k)])
     ordered = Any[]
@@ -253,9 +323,33 @@ function _sb_condition_order(body, producers, changed, redrawn=Dict{Int,Symbol}(
         foreach(prior_input, prerequisites(i))
         append_once(i)
     end
-    for i in eachindex(body)
-        (i in changed || i in joint) && foreach(prior_input, prerequisites(i))
-        append_once(i)
+    pending = Int[]
+    function flush()
+        progress = true
+        while progress
+            progress = false
+            for (n, i) in pairs(pending)
+                if all(k -> k == i || k in emitted, prerequisites(i))
+                    deleteat!(pending, n)
+                    append_once(i)
+                    progress = true
+                    break
+                end
+            end
+        end
     end
+    for i in eachindex(body)
+        i in emitted && continue
+        (i in changed || i in joint) && foreach(prior_input, prerequisites(i))
+        if i in deferred || any(k -> k != i && !(k in emitted) && (k in deferred || k in pending),
+                prerequisites(i))
+            push!(pending, i)
+        else
+            append_once(i)
+        end
+        flush()
+    end
+    isempty(pending) || throw(ArgumentError("condition_groups: could not order " *
+        "$(join((body[i].args[1] isa Symbol ? body[i].args[1] : body[i].args[2] for i in pending), ", "))"))
     Expr(:block, ordered...)
 end

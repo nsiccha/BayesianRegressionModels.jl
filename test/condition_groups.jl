@@ -300,6 +300,66 @@ end
     @test_throws "must nest it" mktempdir(dir -> replay_draws(crossed, dir, "crossed.stan", cols; n=1))
 end
 
+@testset "deviated count readings: the level, then each deviation given it" begin
+    deviated = @brm begin
+        level ~ 0 + factor(kind) + (1 | prof) + (1 | site)
+        log(m_prev) ~ 0 + offset(level) + offset(log_n_prev) + (0 + near | reading) +
+            (0 + coarse | reading)
+        prev_total ~ Poisson(m_prev)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end
+    sb = SBBRMI(deviated(merge(count_train, (; prof=[1,1,2,2], reading=1:4, near=[0.,1.,0.,0.],
+        coarse=[0.,0.,1.,0.]))); mod=@__MODULE__, total_groups=())
+    # Each reading's own deviation level; new profile 8 holds sites 41-43, 9 holds 44.
+    rows = (; kind=["a","b","a","a"], prof=[8,8,8,9], site=[41,42,43,44], reading=[51,52,53,54],
+            near=[0.,1.,0.,1.], coarse=[0.,0.,1.,1.], log_n_prev=[0., 1., log(3.), log(2.)],
+            prev_total=[0, 7, 2, 9])
+    at = ("cat_level_kind_beta.1" => .3, "cat_level_kind_beta.2" => -.2,
+          "r_level_site_log_scale" => log(1.5), "r_level_prof_log_scale" => log(.6),
+          "b_m_prev__reading_reading_tau.1" => log(.5),
+          "b_m_prev__reading__block__2_reading_tau.1" => log(.9))
+    cols = vcat(["level.$i" for i in 1:4], ["log_m_prev.$i" for i in 1:4])
+    kind = [.3, -.2, .3, .3]
+    n = 4000
+    Z = [rows.near rows.coarse]
+    split(D) = vcat(D[1:4, :], D[5:8, :] .- D[1:4, :] .- rows.log_n_prev)
+    function reference(rows, index, groups; kw...)
+        reduce(hcat, map(1:n) do d
+            ξ, x, z = BRM._brm_deviated_conditional_levels(Xoshiro(d), 1, rows.prev_total,
+                kind .+ rows.log_n_prev, zeros(4), index, 1.5, groups, Z, [.5, .9], 1:4, 4; kw...)
+            outer = isempty(ξ) ? zeros(4) : .6 .* ξ[[1, 1, 1, 2]]
+            vcat(kind .+ outer .+ 1.5 .* x[index], [.5 * Z[i, 1] * z[1, i] + .9 * Z[i, 2] * z[2, i] for i in 1:4])
+        end)
+    end
+    # With the profile redrawn: profile, then each site, then each deviation.
+    replay = reprocess(sb, rows; condition_groups=(site=:prev_total,), resample_groups=[:prof, :reading])
+    code = StanBlocks.stan_code(replay)
+    @test occursin("brm_deviated_level_scale", code) && occursin("brm_reading_rows", code)
+    stan = split(mktempdir(dir -> replay_at(sb, replay, dir, at, cols; n, seed=700)))
+    ref = reference(rows, 1:4, 4; outer=[1, 1, 1, 2], outer_scale=.6, outer_groups=2)
+    @test all(iszero, stan[5, :])
+    same_law(stan, ref, (1, 2, 3, 4, 6, 7, 8))
+    @test cor(stan[1, :], stan[3, :]) ≈ cor(ref[1, :], ref[3, :]) atol=.08
+    @test cor(stan[2, :], stan[6, :]) ≈ cor(ref[2, :], ref[6, :]) atol=.08
+    # Without it, a site read twice, once deviated, at the fitted profile 1.
+    twice = merge(rows, (; prof=[1,1,1,1], site=[41,41,42,43]))
+    replay = reprocess(sb, twice; condition_groups=(site=:prev_total,), resample_groups=[:reading])
+    stan = split(mktempdir(dir -> replay_at(sb, replay, dir, at, cols; n, seed=800)))
+    ref = reference(twice, [1, 1, 2, 3], 3)
+    same_law(stan, ref, (1, 3, 4, 6, 7, 8))
+    # A redrawn profile cannot integrate a site with a deviated reading among
+    # several one reading at a time; a deviation belongs to one reading.
+    crowded = reprocess(sb, merge(rows, (; site=[41,41,42,43])); condition_groups=(site=:prev_total,),
+                        resample_groups=[:prof, :reading])
+    @test_throws "deviated count reading among 2" mktempdir(dir ->
+        replay_draws(crowded, dir, "crowded.stan", cols; n=1))
+    shared = reprocess(sb, merge(rows, (; reading=[51,51,53,54])); condition_groups=(site=:prev_total,),
+                       resample_groups=[:prof, :reading])
+    @test_throws "each deviation must belong to one reading" mktempdir(dir ->
+        replay_draws(shared, dir, "shared.stan", cols; n=1))
+end
+
 @testset "a redrawn area read by Normal readings, drawn jointly with its sites" begin
     sb = SBBRMI(model(train); mod=@__MODULE__, total_groups=())
     # New area 5 holds site 17 (read twice) and site 39; new area 6, site 4.
