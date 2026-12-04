@@ -27,6 +27,8 @@ element is, labelled with the fitted values the model recorded for the term:
 | `hsgp(x...; by = g, cor = multigroup(...))` standardized weights and their block, over the inducing grid every level shares | `:point × :basis` | grid point positions × basis positions |
 | `multigroup` level weights interpolated from the grid (`beta_level`) and scaled weights | `:level × :basis` | the fitted levels of `g` × basis positions |
 | grouped `hsgp` hyper-predictor level effects, per-level predictors and values (`log(sd(hsgp(x))) ~ 1 + (1 \\| g)`: `z_sigma`, `r_sigma`, `eta_sigma`, `sigma_vec`; likewise for `length_scale`) | `:level` | the fitted levels of `g` |
+| `s(x)` / `t2(x, z)` fixed and penalized coefficients (`b_fixed`, `b_pen_raw`, `b_rr_raw`, …) | `:basis` | positions within the block |
+| `s(x)` / `t2(x, z)` penalty scales (`sd_pen`) | `:penalty` | `s`: positions; `t2`: `[:rr, :rn, :nr]`, the blocks `sd(lp, t2(x, z), block)` addresses |
 
 Single-axis term carriers follow the supplied constrained-name order, as
 coefficients do. Matrix carriers use fitted coordinate order, as random-effect

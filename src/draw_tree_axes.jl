@@ -63,6 +63,9 @@ _brm_term_carriers(_f, _t) = ()
 _brm_term_carriers(::Union{typeof(mo),typeof(mo1)}, _t) = (:simplex_incr,)
 _brm_term_carriers(::typeof(hsgp), _t) = (:beta_raw, :beta_partial, :sqrt_spd, :rho,
     :beta_scaled, :beta_level, :rho_vec, :sigma_vec, :r_rho, :eta_rho, :r_sigma, :eta_sigma)
+_brm_term_carriers(::typeof(s), _t) = (:b_fixed, :b_pen_raw, :b_pen, :sd_pen)
+_brm_term_carriers(::typeof(t2), _t) =
+    (:b_fixed, :b_rr_raw, :b_rn_raw, :b_nr_raw, :b_rr, :b_rn, :b_nr, :sd_pen)
 
 _brm_term_carrier_axes(_f, _t, _carrier, _d, _output) = nothing
 
@@ -104,6 +107,16 @@ function _brm_term_carrier_axes(::typeof(hsgp), t, ::Val{carrier}, d, output) wh
         return (:level => block.levels,)
     nothing
 end
+
+# `s(x)` and `t2(x, z)`: fixed (null-space) and penalized coefficients by
+# their position within the block; the penalty scales by position, or for
+# `t2` by the block each scales, the names `sd(lp, t2(x, z), block)` takes.
+_brm_term_carrier_axes(::Union{typeof(s),typeof(t2)}, _t, ::Val, _d, output) =
+    (:basis => Base.OneTo(prod(output.dims)),)
+_brm_term_carrier_axes(::typeof(s), _t, ::Val{:sd_pen}, _d, output) =
+    (:penalty => Base.OneTo(prod(output.dims)),)
+_brm_term_carrier_axes(::typeof(t2), _t, ::Val{:sd_pen}, _d, output) =
+    (:penalty => collect(_SB_T2_BLOCKS),)
 
 # A grouped `hsgp(...; by = g)`: its standardized weights `zflat_<suffix>`
 # (entry `(r - 1) * n_basis + j`, basis fastest), their rows × basis block

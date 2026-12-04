@@ -224,6 +224,30 @@ term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row
         @test parent(brm_output_tree(d, C[:, perm], names[perm];
             logical=term_output(f, :zflat_hsgpw_x_g))) == parent(term_tree(f, C, :zflat_hsgpw_x_g))
     end
+
+    @testset "s and t2: :basis and :penalty" begin
+        for (name, axis, labels) in ((:s_x_b_fixed, :basis, 1:1), (:s_x_b_pen_raw, :basis, 1:8),
+                                     (:s_x_b_pen, :basis, 1:8), (:s_x_sd_pen, :penalty, 1:1),
+                                     (:t2_mu_x_z_b_fixed, :basis, 1:3),
+                                     (:t2_mu_x_z_b_rr_raw, :basis, 1:9),
+                                     (:t2_mu_x_z_b_nr, :basis, 1:6),
+                                     (:t2_mu_x_z_sd_pen, :penalty, [:rr, :rn, :nr]))
+            o = term_output(f, name)
+            tree = brm_output_tree(d, C, names; logical=o)
+            @test coords(tree, axis) == labels
+            @test parent(tree) == C[:, brm_output_coordinates(o, names)]
+        end
+        # Each t2 penalty scale scales the block it is named for, and only it.
+        base = copy(zero_u)
+        base[findall(n -> occursin(r"^t2_mu_x_z_b_(rr|rn|nr)_raw\.", n), f.unc)] .= 1.0
+        C0 = f.constrain(base)
+        for (; labels, C) in term_one_hot(f, :t2_mu_x_z_sd_pen, (:penalty,); base)
+            moved = [block for block in (:rr, :rn, :nr)
+                     if term_row(f, C, Symbol(:t2_mu_x_z_b_, block)) !=
+                        term_row(f, C0, Symbol(:t2_mu_x_z_b_, block))]
+            @test moved == [only(labels)]
+        end
+    end
 end
 
 @testset "formula-term parameter variants are labelled too" begin

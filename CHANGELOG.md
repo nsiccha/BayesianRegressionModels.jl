@@ -24,6 +24,8 @@ instead of failing at run time.
     scaled weights and per-level spectral densities on `:level × :basis`,
     `cor = multigroup(...)` inducing-grid weights on `:point × :basis`, and
     hyper-predictor level effects and values on `:level`.
+  - `s`/`t2` coefficient blocks on `:basis` and their penalty scales on
+    `:penalty` (`[:rr, :rn, :nr]` for `t2`).
 
 ## 0.2.495
 
