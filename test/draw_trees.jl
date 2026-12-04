@@ -416,6 +416,38 @@ const TERM_MG_DATA = merge(TERM_DATA, (; sx=[0.1, 0.7, 0.4], sy=[0.3, 0.2, 0.9])
     end
 end
 
+# A spatial × periodic `hsgp` (`periodic = month`) samples one spatial length
+# scale its spatial axes share and one periodic one; a plain periodic basis has
+# a cosine and a sine column per harmonic.
+const TERM_SP_DATA = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
+    month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0], cell_pos=[1, 2, 3, 1, 2, 3, 2], y=zeros(7))
+@testset "spatial × periodic hsgp: :kernel length scales, :input copies, :basis weights" begin
+    f = term_fixture(@brm TERM_SP_DATA begin
+        mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
+                      k=(2, 3, 2), domain=((-2.0, 2.0), (-2.0, 2.0)),
+                      orthogonal_to=:intercept, at=cell_pos) +
+             hsgp(month; k=2, cov=:periodic, period=12.0)
+        y ~ Normal(mu, 1.0)
+    end)
+    (; d, names, C) = f
+    rho = term_tree(f, C, :hsgp_east_north_month_rho)
+    @test coords(rho, :kernel) == [:space, :period]
+    copies = term_tree(f, C, :hsgp_east_north_month_rho_space)
+    @test coords(copies, :input) == [:east, :north]
+    # Both spatial axes read the length scale labelled `:space`.
+    @test all(==(parent(rho)[:, 1]), eachcol(parent(copies)))
+    for (name, n) in ((:hsgp_east_north_month_beta_raw, 24), (:hsgp_east_north_month_space_scale, 6),
+                      (:hsgp_east_north_month_period_scale, 4), (:hsgp_month_beta_raw, 4),
+                      (:hsgp_month_sqrt_spd, 4))
+        @test coords(term_tree(f, C, name), :basis) == 1:n
+    end
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
+end
+
 @testset "RK values retain individual draw storage" begin
     rk = RKBRMI(@brm (; x=[0.2, -0.3, 0.4], y=[0.1, 0.2, -0.1]) begin
         theta ~ Normal(0, 1)

@@ -23,6 +23,7 @@ element is, labelled with the fitted values the model recorded for the term:
 | `mo(c)` / `mo1(c)` increments (`:simplex`) | `:step` | the fitted level each increment moves into: levels 2..K of `c` |
 | `hsgp(x...)` weights (`:basis_weights`) and spectral densities | `:basis` | basis positions; for several axes the flat position, for a periodic basis a cosine and a sine per harmonic |
 | `hsgp(x...)` length scales, one per input axis (`iso = false`, or the per-axis copy of an isotropic one) | `:input` | the axis columns, as `Symbol`s |
+| spatial × periodic `hsgp(x..., t; periodic = t)` length scales (`rho`); their spatial copy (`rho_space`); spatial and periodic spectral weights | `:kernel`; `:input`; `:basis` | `[:space, :period]`; the spatial axis columns; positions |
 | grouped `hsgp(x...; by = g)` standardized weights, their levels × basis block and the scaled weights (`beta_scaled`; with a hyper-predictor also the spectral densities, one row per level) | `:level × :basis` | the fitted levels of `g` × basis positions |
 | `hsgp(x...; by = g, cor = multigroup(...))` standardized weights and their block, over the inducing grid every level shares | `:point × :basis` | grid point positions × basis positions |
 | `multigroup` level weights interpolated from the grid (`beta_level`) and scaled weights | `:level × :basis` | the fitted levels of `g` × basis positions |

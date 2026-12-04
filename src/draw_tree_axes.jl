@@ -66,6 +66,7 @@ end
 _brm_term_carriers(_f, _t) = ()
 _brm_term_carriers(::Union{typeof(mo),typeof(mo1)}, _t) = (:simplex_incr,)
 _brm_term_carriers(::typeof(hsgp), _t) = (:beta_raw, :beta_partial, :sqrt_spd, :rho,
+    :rho_space, :space_scale, :period_scale,
     :beta_scaled, :beta_level, :rho_vec, :sigma_vec, :r_rho, :eta_rho, :r_sigma, :eta_sigma)
 _brm_term_carriers(::typeof(s), _t) = (:b_fixed, :b_pen_raw, :b_pen, :sd_pen)
 _brm_term_carriers(::typeof(t2), _t) =
@@ -100,16 +101,24 @@ end
 # `hsgp(x...)`: weights and spectral densities are one per basis function
 # (for several axes, the flat position `brm_coordinate_transport` pairs by; a
 # periodic basis holds a cosine and a sine per harmonic), and length scales
-# one per input axis, named by the axis column. A grouped term's
+# one per input axis, named by the axis column (a spatial × periodic term,
+# `periodic = t`, samples two: the spatial one its spatial axes share, then the
+# periodic one, on `:kernel`; its per-axis copy `rho_space` covers the spatial
+# columns, and its spatial and periodic spectral weights are per basis column).
+# A grouped term's
 # (`by = g`) scaled weights are levels × basis (with `cor = multigroup(...)`,
 # so are the level weights interpolated from its inducing grid), its spectral
 # densities too when a hyper-predictor gives each level its own, and a
 # hyper-predictor's per-level values are one per level of `g`.
 const _BRM_HSGP_LEVEL_CARRIERS = (:rho_vec, :sigma_vec, :r_rho, :eta_rho, :r_sigma, :eta_sigma)
 function _brm_term_carrier_axes(::typeof(hsgp), t, ::Val{carrier}, d, output) where {carrier}
-    if carrier === :rho
-        haskey(getkwargs(t), :periodic) && return nothing
+    if carrier in (:rho, :rho_space)
         inputs = Symbol[name(_sb_named_inner(:hsgp, a)) for a in getargs(t)]
+        if haskey(getkwargs(t), :periodic)
+            carrier === :rho &&
+                return prod(output.dims) == 2 ? (:kernel => [:space, :period],) : nothing
+            inputs = inputs[1:end-1]
+        end
         return length(inputs) == prod(output.dims) ? (:input => inputs,) : nothing
     end
     block = haskey(getkwargs(t), :by) ?
@@ -119,7 +128,7 @@ function _brm_term_carrier_axes(::typeof(hsgp), t, ::Val{carrier}, d, output) wh
             output.dims == (length(block.levels), block.n_basis) || return nothing
         return (:level => block.levels, :basis => Base.OneTo(block.n_basis))
     end
-    carrier in (:beta_raw, :beta_partial, :sqrt_spd) &&
+    carrier in (:beta_raw, :beta_partial, :sqrt_spd, :space_scale, :period_scale) &&
         return (:basis => Base.OneTo(prod(output.dims)),)
     carrier in _BRM_HSGP_LEVEL_CARRIERS && !isnothing(block) &&
         return (:level => block.levels,)
