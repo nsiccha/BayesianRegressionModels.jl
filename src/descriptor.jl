@@ -1791,15 +1791,25 @@ end
 _brm_published_dims(o) =
     hasproperty(o, :dims) ? Tuple(Int(x) for x in getproperty(o, :dims)) : nothing
 
-function _brm_categorical_carrier_dims(plan)
-    dims = Dict{Symbol,Tuple{Int}}()
+# The frozen levels a categorical carrier's elements stand for, by carrier
+# name, in element order: a treatment block's non-reference levels (one per
+# contrast), a cell-means block's every level. The fitted values themselves,
+# as `brm_population_effect_coordinates(...).nonreference_levels` gives them.
+# One source for the carrier's width (`_brm_categorical_carrier_dims`) and for
+# the labels of its draws (`brm_output_tree`).
+function _brm_categorical_carrier_levels(plan)
+    levels = Dict{Symbol,AbstractVector}()
     for entry in _brm_population_effect_entries(plan.parent),
             categorical in _brm_categorical_effect_entries(plan, entry.logical, entry.link)
-        dims[_brm_categorical_carrier(categorical.emitted)] =
-            (length(categorical.nonreference_levels),)
+        levels[_brm_categorical_carrier(categorical.emitted)] =
+            categorical.nonreference_levels
     end
-    dims
+    levels
 end
+
+_brm_categorical_carrier_dims(plan) =
+    Dict{Symbol,Tuple{Int}}(name => (length(levels),)
+                            for (name, levels) in _brm_categorical_carrier_levels(plan))
 
 # A carrier with no elements: BridgeStan lists it under no name, so an empty
 # coordinate vector is its complete answer rather than evidence of drift.

@@ -61,6 +61,55 @@ end
     @test coords(vector, :element) == 1:2
 end
 
+# Snag brm-output-tree-069896d6: a `factor(g; ref=...)` block on a
+# distributional predictor raised "descriptor cannot name the element axis".
+@testset "categorical contrast and cell-mean outputs are labelled by fitted level" begin
+    data = (; x=DATA.x, g=DATA.g, patch=[2, 1, 3, 2, 1, 3, 2], y=DATA.y)
+    sb = SBBRMI(@brm data begin
+        mu ~ 0 + factor(patch) + x
+        log(sigma) ~ 1 + factor(g; ref="west")
+        y ~ Normal(mu, sigma)
+    end; mod=@__MODULE__)
+    d = brm_descriptor(sb)
+    problem = stan_instantiate(sb)
+    n = LogDensityProblems.dimension(problem)
+    names = BS.param_names(problem.model; include_tp=true, include_gq=true)
+    rng = BS.StanRNG(problem.model, 5)
+    C = permutedims(reduce(hcat, [BS.param_constrain(problem.model, randn(Xoshiro(s), n);
+        include_tp=true, include_gq=true, rng) for s in 1:4]))
+    contrasts = only(brm_outputs(d; component=:contrasts))
+    cells = only(brm_outputs(d; component=:cell_means))
+    for (o, logical, values) in ((contrasts, :sigma, ["east", "north"]),
+                                 (cells, :mu, [1, 2, 3]))
+        # The consumer's workaround: values and levels from the resolver,
+        # whose order (reference first for treatment coding) BRM owns.
+        r = brm_population_effect_coordinates(d, logical, names; coefficient=o.term)
+        @test r.output.name === o.name
+        levels = r.nonreference_levels
+        @test sort(levels) == values
+        tree = brm_output_tree(d, C, names; logical=o)
+        @test parent(tree) == C[:, r.coordinates]
+        @test parent(parent(tree)) === C
+        @test coords(tree, :draw) == 1:4
+        @test coords(tree, :coefficient) == levels
+        @test eltype(coords(tree, :coefficient)) === eltype(values)
+        # A permuted name order moves each level with its value.
+        perm = reverse(eachindex(names))
+        moved = brm_output_tree(d, C[:, perm], names[perm]; logical=o)
+        @test coords(moved, :coefficient) == reverse(levels)
+        for (k, level) in enumerate(coords(moved, :coefficient))
+            @test parent(moved)[:, k] == C[:, r.coordinates[findfirst(==(level), levels)]]
+        end
+        chains = brm_output_tree(d, [C, C[1:2, :]], names; logical=o)
+        @test coords(chains, :chain) == 1:2
+        @test coords(parent(chains)[2], :coefficient) == levels
+    end
+    # Every sampled output of this model now has a tree, as the report's loop asks.
+    for o in brm_outputs(d; kind=:parameter)
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
+end
+
 @testset "RK values retain individual draw storage" begin
     rk = RKBRMI(@brm (; x=[0.2, -0.3, 0.4], y=[0.1, 0.2, -0.1]) begin
         theta ~ Normal(0, 1)
