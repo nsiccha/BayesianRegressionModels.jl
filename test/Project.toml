@@ -22,12 +22,14 @@ Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
+LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LimitedLDLFactorizations = "f5a24dde-3ab7-510b-b81b-6a72c6098d3b"
 MUMPS = "55d2b088-9f4e-11e9-26c0-150b02ea6a46"
 SparseMatrixColorings = "0a514795-09f3-496d-8182-132a7b665d35"
 Krylov = "ba0b0d4f-ebba-5204-a429-3ac8c609bfb7"
 KrylovKit = "0b1a1467-8014-51b9-945f-bf0ae24f4b77"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+LinearSolve = "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
 MutatingFunctions = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"
@@ -36,8 +38,10 @@ LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
 OutputSignatures = "86cfaae4-1704-4c69-ba62-d919d81ae5f8"
 Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
 PowerScaling = "ea5902b9-87b7-4ea4-9e46-f9c5bf9e0b31"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 QuadGK = "1fd47b50-473d-5c70-9696-f719f8f3bcdc"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
 ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
 ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 ReactiveKernelsDistributionKernels = "4b169cd9-fc12-43fd-ba39-43e54ed8db7a"
@@ -54,18 +58,25 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
+SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
 
 [compat]
-ReparametrizableDistributions = "0.3"
-TreeArrays = "0.2.5"
-AlgebraOfVega = "0.2.76"
-Distributions = "0.25.133"
+LinearSolve = "5.19.0"
+KLU = "0.6.2"
+ReparametrizableDistributions = "0.3.1"
+TreeArrays = "0.2.6"
+AlgebraOfVega = "0.2.108"
+Distributions = "0.25.136"
 BridgeStan = "2.9"
-Enzyme = "0.13"
+Enzyme = "0.13.222"
 # Enzyme_jll 0.0.302 (required by Enzyme 0.13.211) segfaults native Reverse
 # gathers on Julia 1.10 (EnzymeAD/Enzyme.jl#3776); see test/README.md.
-# The pinned Enzyme dogfood (test/setup_env.jl) requires 0.0.301 and runs
-# against its own libEnzyme build instead of the jll's library.
+# The pinned Enzyme dogfood (test/setup_env.jl) selects its compatible jll
+# and runs against its declared libEnzyme build instead of the jll's library.
 Enzyme_jll = "< 0.0.302, >= 0.0.303"
 # Enzyme dogfood from 0fa85df3 carries upstream Enzyme.jl #3898, which split
 # `has_easy_rule` into `has_readonly_rule` / `has_attribute_preserving_rule`.
@@ -73,49 +84,58 @@ Enzyme_jll = "< 0.0.302, >= 0.0.303"
 # fail to load (SciMLSensitivity ODE gradients, Pathfinder starts); these
 # releases guard it (skill enzyme-use, OptimizationBase extension section).
 DiffEqBase = "7.21.6"
-OptimizationBase = "5.10.1"
-PowerScaling = "0.1.0"
+OptimizationBase = "5.10.2"
+PowerScaling = "0.1.1"
 Revise = "3"
-SequentialMonteCarlo = "0.7"
-StanBlocks = "0.2.72"
+SequentialMonteCarlo = "0.7.0"
+StanBlocks = "0.2.82"
 StatsBase = "0.34"
-Treebars = "0.1.5"
-WarmupHMC = "0.3"
+Treebars = "0.1.12"
+WarmupHMC = "0.3.35"
 julia = "1.10"
+DocStringExtensions = "0.10.2"
+SciMLBase = "3.59.1"
+OptimizationOptimJL = "0.4.23"
+SciMLOperators = "1.30.4"
+SparseConnectivityTracer = "1.2.5"
+
+[sources.LinearSolve]
+url = "https://github.com/nsiccha/LinearSolve.jl.git"
+rev = "2b9a4378fecb5a7a938aba88b4e0f40a75b0781c"
 
 [sources.TreeArrays]
 url = "https://github.com/nsiccha/TreeArrays.jl"
-rev = "f0a52217ffb346f6d32ca8965eebb1b994905587"
+rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "8d27c83f6928781a39c99c31fd3d528b50ef2dad"
+rev = "125ea24d8f19fed66312a54174791e191d00629b"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
-rev = "8f7d382df700d3780ed31d093bc4983d3734a6c6"
+rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
 
 [sources.DynamicObjects]
 url = "https://github.com/nsiccha/DynamicObjects.jl"
-rev = "66772c9b3eced58a2d49ccee49af01d1f50ab47f"
+rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl"
-rev = "fadb947a30617bfcb22d999fe1943507faffd6a6"
+rev = "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl"
-rev = "c4e04937549881e7591bb1425fa5fe58c8ef1a02"
+rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
 
 [sources.AlgebraOfVega]
 url = "https://github.com/nsiccha/AlgebraOfVega.jl"
-rev = "4c3390492d4973423e9a25f7616393e686de2259"
+rev = "61735aecd76dc4a88f36cbe243627d92fbcff7ea"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"
 # One-sided LogNormal moments and tail-stable truncation mass, including the
 # DirichletMultinomial support correction; setup_env.jl also pins this on 1.10.
-rev = "63b968eaae73193f73d784529dc291253d62ee6f"
+rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl"
@@ -180,7 +200,7 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # plate cell's `Binomial(n[i], logistic(eta))` lowers to.
 # StanBlocks 0.2.72 (31238a0f) embeds a sub-model called through a `GlobalRef` head
 # like its name, which a caller-module SBBRMI body names BRM's submodels by.
-rev = "31238a0fbf1040ec765d93d8b2154e9cdd2f5c51"
+rev = "555f2d95036f165104305677a616396c35e02bf0"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl"
@@ -188,15 +208,15 @@ url = "https://github.com/nsiccha/Treebars.jl"
 # Treebars 0.1.5 also satisfies the pinned ReactiveKernelsPPL extension floor.
 # 0.1.5: nested progress used by recoverable adaptive SMC pilots.
 # 0.1.7: DynamicObjects 0.5.21 (required by HTMXObjects 0.1.135) requires Treebars 0.1.6.
-rev = "b11cf224c1d7f29bca67346829a3779c7801bdce"
+rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
 
 [sources.WarmupHMC]
-url = "https://github.com/nsiccha/WarmupHMC.jl"
+url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # 0.2.11: public covariance projection used by selective SMC carries.
 # 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
 # 0.3.0: accessors read earlier pairs at their model values, which BRM's
 # centering accessors require (todo 08c6jet).
-rev = "68a6cc24e9ab0dee76ca5f8ab3b27c2052be8aec"
+rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"
@@ -205,7 +225,7 @@ rev = "d3a322394c7a1df07e3b5e941acc2960f4daf656"
 [sources.OutputSignatures]
 url = "https://github.com/nsiccha/OutputSignatures.jl"
 # ReactiveKernels' own `[sources]` revision (RK compat 0.1.6).
-rev = "3bfb4c247fb349e0c209cad5e9af61da9d68a72d"
+rev = "fbb9bedbd8710d3284791ab52d1df0361443bbdf"
 
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
@@ -292,13 +312,13 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # vector per cell, so model-scope `sum(cnt)`, `sum(cnt[k])` and `cnt[g]` read
 # it; snag summing-a-plate-eba2648d).
 # The nested ReactiveKernelsPPL / ReactiveKernelsDistributionKernels
-# packages have no standalone repos, so they stay develop-path-only via
-# test/setup_env.jl.
+# packages have no standalone repos. Their sources name the monorepo subdir;
+# test/setup_env.jl develops them from the same exact checkout on Julia 1.10.
 # b31d672fa (ReactiveKernels 0.1.6) contains e32d442c6: a plate cell computes
 # a value it reads at several rows at those rows only (snag
 # compact-cell-sam-d85d96ae).
-# Enzyme and SelectedInversion have no `[sources]` entries: their pinned
-# fleet commits are in the KB host mirrors, which setup_env.jl clones from.
+# Enzyme and SelectedInversion use their public dogfood revisions. The bootstrap
+# prefers an exact host-mirror revision, falling back to the public source.
 # 2a6829265 (ReactiveKernels 0.1.7, ReactiveKernelsPPL 0.1.3) contains
 # b31d672fa: a location summand computed from `logistic` binds (snag
 # rkppl-leaf-colum-59c22941).
@@ -512,4 +532,94 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # this pin also adopts MutatingFunctions 0.1.6.
 # RK 0.1.517 owns nested output arrays across reused cells, restoring keyed
 # member density and gradient parity with a shared site margin.
+# 21ac82d7c (RK 0.1.517) contains bd52ab056 (RK 0.1.516, RKPPL 0.1.332), which
+# preserves explicit plate axes and frozen nested input shapes during binding,
+# and 889bf7315 (RK 0.1.515), whose gradients infer each slot's setup once.
 rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+
+[sources.SpecialFunctions]
+url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
+rev = "34ca7f6c7fd3698bd5db1642f9435124ea8996a1"
+
+[sources.StatsFuns]
+url = "https://github.com/nsiccha/StatsFuns.jl.git"
+rev = "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"
+
+[sources.BayesianRegressionModels]
+path = ".."
+
+[sources.Enzyme]
+url = "https://github.com/nsiccha/Enzyme.jl.git"
+rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
+
+[sources.EnzymeCore]
+url = "https://github.com/nsiccha/Enzyme.jl.git"
+rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
+subdir = "lib/EnzymeCore"
+
+# Current CompilerCaching and CEnum together, retaining Julia 1.10.
+[sources.LMDB]
+url = "https://github.com/nsiccha/LMDB.jl.git"
+rev = "029c338dab880bae326a35415a87c76984a2ed28"
+
+[sources.ReactiveKernelsDistributionKernels]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+subdir = "packages/ReactiveKernelsDistributionKernels"
+
+[sources.ReactiveKernelsPPL]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+subdir = "packages/ReactiveKernelsPPL"
+
+[sources.ReactiveKernelsPPLExamples]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+subdir = "packages/ReactiveKernelsPPLExamples"
+
+[sources.Pathfinder]
+url = "https://github.com/nsiccha/Pathfinder.jl.git"
+rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+
+[sources.SelectedInversion]
+url = "https://github.com/nsiccha/SelectedInversion.jl.git"
+rev = "664f4324a406be5a6bc2c559547e8ac9219f69ff"
+
+[sources.KLU]
+url = "https://github.com/nsiccha/KLU.jl.git"
+rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
+
+[sources.RecipesBase]
+url = "https://github.com/nsiccha/Plots.jl.git"
+rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
+subdir = "RecipesBase"
+
+[sources.PrecompileTools]
+url = "https://github.com/nsiccha/PrecompileTools.jl.git"
+rev = "e1198b45970f68eb507df5088696ce49684c7eff"
+
+[sources.DocStringExtensions]
+url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
+rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
+
+[sources.SciMLBase]
+url = "https://github.com/nsiccha/SciMLBase.jl"
+rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
+
+[sources.OptimizationBase]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationBase"
+
+[sources.OptimizationOptimJL]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationOptimJL"
+
+[sources.SciMLOperators]
+url = "https://github.com/SciML/SciMLOperators.jl"
+rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
+
+[sources.SparseConnectivityTracer]
+url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
+rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"

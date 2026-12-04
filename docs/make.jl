@@ -52,6 +52,38 @@ BRMDocsComparisons.validate_no_bypasses(DOCS_MARKDOWN_PAGES)
 const DOCS_DEVBRANCH = "ns/devibe"
 
 
+# Write generated downloads after examples expand and before VitePress renders.
+# Normal rendering then builds every version base and its siteinfo.js.
+abstract type WriteBRMAssets <: Documenter.Builder.DocumentPipeline end
+Documenter.Selectors.order(::Type{WriteBRMAssets}) = 5.5
+function Documenter.Selectors.runner(::Type{WriteBRMAssets}, doc::Documenter.Document)
+    build = isabspath(doc.user.build) ? doc.user.build : joinpath(doc.user.root, doc.user.build)
+    # The Monster page links its generated Stan program and data for download;
+    # write both from the same reproduction source the page renders.
+    let mod = Module(:MonsterDownloads)
+        Core.eval(mod, :(using BayesianRegressionModels, Distributions, StanBlocks))
+        Base.include(mod, joinpath(@__DIR__, "..", "research", "monster", "reproduce.jl"))
+        Base.invokelatest(getfield(mod, :write_monster_stan_files),
+            joinpath(build, "public", "downloads"))
+    end
+
+    # Documenter validates the JAX module in its build directory before VitePress
+    # publishes the same generated file at the site's download URL.
+    let source = joinpath(build, "downloads", "jax"),
+        destination = joinpath(build, "public", "downloads", "jax")
+        mkpath(dirname(destination))
+        cp(source, destination; force=true)
+    end
+
+    # Publish the pinned plotting runtime as build output, never as tracked assets.
+    let vendor = joinpath(build, "public", "vendor")
+        mkpath(dirname(vendor))
+        cp(BRMDocsComparisons.AlgebraOfVega.vega_vendor_dir(), vendor; force=true)
+    end
+
+    return nothing
+end
+
 makedocs(
     sitename = "BayesianRegressionModels.jl",
     repo = Documenter.Remotes.GitHub("nsiccha", "BayesianRegressionModels.jl"),
@@ -64,7 +96,6 @@ makedocs(
         repo = "github.com/nsiccha/BayesianRegressionModels.jl",
         devurl = "dev",
         devbranch = DOCS_DEVBRANCH,
-        build_vitepress = false,
     ),
     pages = DOCS_PAGES,
     checkdocs = :exports,
@@ -87,46 +118,6 @@ for (page, names) in (
 )
     BRMDocsComparisons.validate_required_stan_outputs(
         joinpath(@__DIR__, "build", ".documenter", page), names)
-end
-
-# Keep local version metadata beside the generated downloads and vendor files.
-let source = joinpath(@__DIR__, "src", "public"),
-    destination = joinpath(@__DIR__, "build", ".documenter", "public")
-    mkpath(destination)
-    for name in readdir(source)
-        cp(joinpath(source, name), joinpath(destination, name); force=true)
-    end
-end
-
-# The Monster page links its generated Stan program and data for download;
-# write both from the same reproduction source the page renders.
-let mod = Module(:MonsterDownloads)
-    Core.eval(mod, :(using BayesianRegressionModels, Distributions, StanBlocks))
-    Base.include(mod, joinpath(@__DIR__, "..", "research", "monster", "reproduce.jl"))
-    Base.invokelatest(getfield(mod, :write_monster_stan_files),
-        joinpath(@__DIR__, "build", ".documenter", "public", "downloads"))
-end
-
-# Documenter validates the JAX module in its build directory before VitePress
-# publishes the same generated file at the site's download URL.
-let source = joinpath(@__DIR__, "build", ".documenter", "downloads", "jax"),
-    destination = joinpath(@__DIR__, "build", ".documenter", "public", "downloads", "jax")
-    mkpath(dirname(destination))
-    cp(source, destination; force=true)
-end
-
-# Publish the pinned plotting runtime as build output, never as tracked assets.
-let vendor = joinpath(@__DIR__, "build", ".documenter", "public", "vendor")
-    mkpath(dirname(vendor))
-    cp(BRMDocsComparisons.AlgebraOfVega.vega_vendor_dir(), vendor; force=true)
-end
-
-DocumenterVitepress.build_docs(joinpath(@__DIR__, "build"))
-
-# The version picker requests this at the repository root. Deployment writes
-# its real version list; a local preview uses the empty list from public/.
-let versions = joinpath(@__DIR__, "build", "versions.js")
-    isfile(versions) || cp(joinpath(@__DIR__, "src", "public", "versions.js"), versions)
 end
 
 let redirect = joinpath(@__DIR__, "build", "index.html")

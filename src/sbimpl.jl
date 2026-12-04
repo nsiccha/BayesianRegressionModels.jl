@@ -844,7 +844,11 @@ function _sb_hsgp_replay_input(df, e; allow_empty::Bool)
     names = e.raw_ref isa Symbol ? (e.raw_ref,) : Tuple(e.raw_ref)
     mask = isnothing(source) ? nothing : _brm_hsgp_row_mask(
         _brm_df_column(df, source), length(_brm_df_column(df, first(names))), source)
-    (; axes=_sb_gp_axes_from_df(df, e.raw_ref, :hsgp; allow_empty, mask), mask)
+    bound = get(e.const_, :floor_upper, nothing)
+    upper = isnothing(bound) ? nothing : _brm_data_value(_brm_rebind_value(
+        get(bound, :source, bound.upper), df))
+    (; axes=_sb_gp_axes_from_df(df, e.raw_ref, :hsgp; allow_empty, mask), mask,
+       floor_upper=upper)
 end
 
 # GP input helpers. Both public terms accept one-or-more raw real-valued axes
@@ -11184,12 +11188,13 @@ end
 function _sb_hsgp_floor_check(term_overrides, t, floor, geometry, remedy)
     cfg = _sb_term_cfg(term_overrides, t, :length_scale)
     (isnothing(cfg) || _sb_known_cfg(cfg) || _sb_derived_cfg(cfg)) && return (;)
-    upper = _brm_floor_prior_upper(cfg.prior)
-    isnothing(upper) && return (;)
+    source = _brm_floor_prior_upper(cfg.prior)
+    upper = _brm_data_value(source)
+    upper isa Real || return (;)
     statement = "$(cfg.spelling) ~ $(cfg.prior)"
     _brm_check_hsgp_floor_below(floor, upper, statement, geometry, remedy;
                                 prefix="sbimpl")
-    (; floor_upper=(; upper, statement))
+    (; floor_upper=(; upper, statement, source))
 end
 
 # A raw HSGP axis as Float64; rows outside a `rows=` mask may be `missing`.
@@ -11633,14 +11638,14 @@ function _sb_hsgp_periodic_term!(stmts, data, t, names, raw, is_raw, K, kw,
     data[PHI_name] = basis.PHI
     data[harmonics_name] = basis.harmonics
     data[rho_lower_name] = basis.rho_lower
-    # The periodic floor depends on `k` alone, so replay never moves it.
-    _sb_hsgp_floor_check(term_overrides, t, basis.rho_lower,
+    # The periodic floor is fixed, but replay may supply a new data upper bound.
+    floor_const = _sb_hsgp_floor_check(term_overrides, t, basis.rho_lower,
         _brm_hsgp_periodic_floor_geometry(K1, period),
         _BRM_HSGP_PERIODIC_FLOOR_REMEDY)
     _sb_record_preproc!(data, PHI_name, PreprocEntry(:hsgp,
         (; cov=:periodic, period, K=K1, iso=true,
          harmonics_key=harmonics_name, rho_lower_key=rho_lower_name,
-         _sb_hsgp_option_const(options, nothing)...),
+         _sb_hsgp_option_const(options, nothing)..., floor_const...),
         names, false))
     submodel = _sb_gp_submodel_expr(:_sb_hsgp_periodic, term_overrides, t)
     push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(

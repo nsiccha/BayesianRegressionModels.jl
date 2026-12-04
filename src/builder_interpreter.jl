@@ -143,6 +143,8 @@ _brm_plumbing_macro(name) =
     name === Symbol("@n") ? _n :
     name === Symbol("@x") ? _x :
     name === Symbol("@getproperty") ? _getproperty : nothing
+_brm_plumbing_macro(name::GlobalRef) =
+    name.mod === (@__MODULE__) ? _brm_plumbing_macro(name.name) : nothing
 
 # ---- scopes --------------------------------------------------------------------
 
@@ -278,32 +280,38 @@ function _brm_bind!(scope::_BRMScope, lhs::Expr, value, statement)
     end
 end
 
-# Positional and keyword arguments of a call (or of a named tuple), with
-# splats expanded and `; a` meaning `a = a`.
+# Call arguments, with splats expanded and `; a` meaning `a = a`.
 function _brm_arguments(raw, scope::_BRMScope)
     args = Any[]
     kwargs = Pair{Symbol,Any}[]
     for arg in raw
         if Meta.isexpr(arg, :parameters)
-            foreach(p -> _brm_keyword!(kwargs, p, scope), arg.args)
+            # The AST puts semicolon keywords first, but Julia evaluates
+            # them after the arguments written before the semicolon.
+            continue
         elseif Meta.isexpr(arg, :kw)
             push!(kwargs, arg.args[1]::Symbol => _brm_interpret(arg.args[2], scope))
         elseif Meta.isexpr(arg, :...)
-            append!(args, _brm_interpret(only(arg.args), scope))
+            push!(args, _brm_interpret(only(arg.args), scope))
         else
-            push!(args, _brm_interpret(arg, scope))
+            push!(args, (_brm_interpret(arg, scope),))
         end
     end
-    args, kwargs
+    for arg in raw
+        Meta.isexpr(arg, :parameters) &&
+            foreach(p -> _brm_keyword!(kwargs, p, scope), arg.args)
+    end
+    # Evaluate a positional splat's expression in place, but consume its
+    # iterator only after all argument expressions, including keywords.
+    Core._apply_iterate(iterate, tuple, args...), kwargs
 end
 _brm_keyword!(kwargs, p::Symbol, scope) = push!(kwargs, p => _brm_lookup(scope, p))
 function _brm_keyword!(kwargs, p::Expr, scope)
     if Meta.isexpr(p, (:kw, :(=)))
         push!(kwargs, p.args[1]::Symbol => _brm_interpret(p.args[2], scope))
     elseif Meta.isexpr(p, :...)
-        for (k, v) in pairs(_brm_interpret(only(p.args), scope))
-            push!(kwargs, Symbol(k) => v)
-        end
+        # Julia accepts both named tuples and iterables of symbol/value pairs.
+        append!(kwargs, pairs((; _brm_interpret(only(p.args), scope)...)))
     elseif Meta.isexpr(p, :., 2) && p.args[2] isa QuoteNode
         push!(kwargs, p.args[2].value => _brm_interpret(p, scope))   # `; a.b` is `b = a.b`
     else

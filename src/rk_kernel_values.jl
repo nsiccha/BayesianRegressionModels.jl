@@ -1594,7 +1594,8 @@ end
 # in the same order, because RK prepares a cell's data-only work once only when
 # bound data fix the plate's domain (rkppl-use §13 "Arrays per index").
 function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
-        rendered=(), defs=nothing, coordinates=nothing, documentation=(), densities=Set{Symbol}())
+        rendered=(), defs=nothing, coordinates=nothing, documentation=(), densities=Set{Symbol}(),
+        scalar_parameters=Set{Symbol}())
     # `rendered` outputs are already emitted program expressions (hoisted
     # observation arguments): their calls are bound, not cell source.
     written = Any[outputs..., rendered...]
@@ -1603,11 +1604,11 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     # Nothing written or observed per subject (a cell without a collected
     # value whose observations read only shared values): there is no cell to
     # run.
-    observing = _rk_observing_cell_components(kernel)
+    observing = union(_rk_observing_cell_components(kernel), _rk_density_cell_latents(kernel))
     isempty(written) && isempty(scanned) && isempty(observing) && return
     slice = _rk_kernel_value_slice(kernel, Expr(:tuple, last.(written)..., scanned..., observing...))
-    # The cell latents the program reads. One nothing reads is a generated
-    # draw, absent from the fitted program as on SBBRMI.
+    # Ordinary unread priors are generated draws. Shares retain their joint
+    # density: integrating their coordinates leaves the total's evidence.
     latents = Symbol[first(statement.args) for statement in slice.body
         if _rk_is_cell_latent(statement)]
     components = Symbol[first(statement.args) for statement in slice.body
@@ -1677,9 +1678,8 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
             member_levels=members[component].levels))
     end
     # A latent through a bijection is one joint draw per cell whose length the
-    # cell's data decide: the first law argument that reads data and nothing
-    # sampled sizes it, `length(arg)` (RKPPL's built-in `length`; the law's
-    # density checks that its other array arguments have that length).
+    # cell's data decide. Broadcasts may read scalar parameters, but their
+    # extents must follow from data alone. The law checks compatible lengths.
     if any(statement -> _rk_is_cell_latent(statement) &&
             length(last(statement.args).args) == 4, cell)
         known = union(Set{Symbol}(slice.params), locals, slice.globals)
@@ -1705,13 +1705,17 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
                         Expr(:call, :length, law.args[2])
                     return Expr(:(=), lhs, Expr(:call, marker.args..., size))
                 end
-                sizers = Any[arg for arg in law.args[2:end] if sizes_cell(arg)]
-                isempty(sizers) && error(
+                sizers = Any[]
+                for arg in law.args[2:end]
+                    extent = _rk_cell_shares_extent(arg, sizes_cell, scalar_parameters)
+                    extent === nothing || push!(sizers, extent)
+                end
+                (isempty(sizers) || all(==(1), sizers)) && error(
                     "RK backend: kernel `$(kernel.name)` cell latent " *
                     "`$(_brm_cell_bijection_shown(lhs, marker.args[3].value))` takes its length from a law " *
-                    "argument computed from the cell's data alone, such as " *
+                    "argument with an extent determined by the cell's data, such as " *
                     "`LogNormal(log.(mu[i]), s)`; `$law` has none")
-                size = Expr(:call, :length, first(sizers))
+                size = length(sizers) == 1 ? only(sizers) : Expr(:call, :max, sizers...)
                 return Expr(:(=), lhs, Expr(:call, marker.args..., size))
             end
             reads_only_data(statement.args[2]) && push!(data, statement.args[1])
@@ -1785,6 +1789,21 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     push!(statements, Expr(:macrocall, Symbol("@plate"), LineNumberNode(0),
         Expr(:for, Expr(:(=), index, Expr(:call, :eachindex, range)),
             documented_body)))
+end
+
+# A broadcast's extent can follow from data even when its entries read a
+# scalar parameter, e.g. `log.(mu[i]) .+ s`. Emit only the data dimensions;
+# never evaluate a sampled value while constructing the joint geometry.
+function _rk_cell_shares_extent(x, sizes_cell, scalar_parameters)
+    (x isa Number || x isa Symbol && x in scalar_parameters) && return 1
+    sizes_cell(x) && return Expr(:call, :length, x)
+    arguments = _brm_is_broadcast_call(x) ? x.args[2].args :
+        Meta.isexpr(x, :call) && first(x.args) isa Symbol &&
+        startswith(string(first(x.args)), ".") ? x.args[2:end] : nothing
+    arguments === nothing && return nothing
+    extents = map(a -> _rk_cell_shares_extent(a, sizes_cell, scalar_parameters), arguments)
+    any(isnothing, extents) && return nothing
+    length(extents) == 1 ? only(extents) : Expr(:call, :max, extents...)
 end
 
 # `<rows> = brm_ragged_rows([x, group, cell, axes...], group, cell, (axes...,))`
@@ -2056,7 +2075,8 @@ _rk_kernel_scalar_response(kernel, observation) =
 # RKPPL runs it only in a query that reads it.
 function _rk_emit_value_assignment!(defs, statements, bindings, taken,
         kernel::_RKPreparedKernelAssignment; arguments=nothing, coordinates=nothing,
-        graph_outputs=(), cell_sources=Dict{Symbol,Symbol}(), documentation=(), densities=Set{Symbol}())
+        graph_outputs=(), cell_sources=Dict{Symbol,Symbol}(), documentation=(), densities=Set{Symbol}(),
+        scalar_parameters=Set{Symbol}())
     arguments === nothing || (kernel = _rk_kernel_with_arguments(kernel, arguments))
     kernel = _rk_kernel_input_cells(kernel, cell_sources)
     # A cell without a collected value writes only what its observations read.
@@ -2100,7 +2120,7 @@ function _rk_emit_value_assignment!(defs, statements, bindings, taken,
     end
     _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         rendered=arguments === nothing ? () : arguments.outputs, defs, coordinates,
-        documentation, densities)
+        documentation, densities, scalar_parameters)
     append!(statements, after)
 end
 
@@ -2215,9 +2235,24 @@ end
 _rk_observing_cell_components(kernel) = Symbol[first(statement.args) for statement in kernel.body
     if _rk_is_cell_component(statement) && !isempty(_rk_cell_component_observations(statement))]
 
+# Unlike a normalized prior (including a Dirichlet simplex), a shares law
+# integrates to the density of its given total, not one. Keep it even when
+# nothing reads the cell's values, both while slicing the cell and while
+# pruning the fitted program.
+function _rk_density_cell_latents(kernel)
+    names = Symbol[]
+    for statement in kernel.body
+        _rk_is_cell_latent(statement) || continue
+        spec = _brm_cell_bijection(only(last(statement.args).args[2:end]))
+        spec === nothing || spec.bijection !== :shares || push!(names, first(statement.args))
+    end
+    names
+end
+
 # The names a cell's observations read.
 function _rk_kernel_observation_reads!(reads, kernel::_RKPreparedKernelAssignment)
     union!(reads, _rk_observing_cell_components(kernel))
+    union!(reads, _rk_density_cell_latents(kernel))
     for observation in kernel.observations
         push!(reads, observation.param)
         foreach(argument -> _brm_cell_value_refs!(reads, argument), observation.arguments)

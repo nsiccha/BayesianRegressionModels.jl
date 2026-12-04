@@ -6,3 +6,18 @@ StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
 
 [compat]
 julia = "1.10"
+
+[sources.BayesianRegressionModels]
+path = "../.."
+
+[sources.PowerScaling]
+url = "https://github.com/nsiccha/PowerScaling.jl.git"
+rev = "125ea24d8f19fed66312a54174791e191d00629b"
+
+[sources.ReparametrizableDistributions]
+url = "https://github.com/nsiccha/ReparametrizableDistributions.jl.git"
+rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
+
+[sources.StanBlocks]
+url = "https://github.com/nsiccha/StanBlocks.jl.git"
+rev = "555f2d95036f165104305677a616396c35e02bf0"

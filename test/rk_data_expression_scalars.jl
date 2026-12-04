@@ -85,6 +85,11 @@ const OFFSET_ALONE = only(c for c in OFFSETS if c.label == "a scalar alone")
 
 # Models whose every coordinate the compiled Stan program is the oracle of.
 const COMPOSED = (
+    (label="an interaction operand", builder=@brm begin
+        mu ~ 1 + (slope * x) & x2
+        effect(mu, :) ~ Normal(0, 2)
+        y ~ Normal(mu, 0.8)
+    end),
     (label="a coefficient's column", builder=@brm begin
         mu ~ 1 + slope * x
         effect(mu, :) ~ Normal(0, 2)
@@ -286,19 +291,19 @@ end
     end
 end
 
-# The coordinate transport has no name for an `&` coefficient over a staged form,
-# scalar or not, so a precomputed column is this one's oracle. Neither model states
-# a prior: on RKBRMI `effect(mu, :)` does not reach such a coefficient, with or
-# without a scalar in the form (tracked on BRM's queue).
+# A precomputed column also provides an independent check of the staged operand,
+# with the same stated prior on both interaction coefficients.
 @stestset "an interaction operand equals a precomputed column" begin
     data = scalar_data()
     other = changed_scalars(data)
     scalar = @brm begin
         mu ~ 1 + (slope * x) & x2
+        effect(mu, :) ~ Normal(0, 2)
         y ~ Normal(mu, 0.8)
     end
     column = @brm begin
         mu ~ 1 + slope_x & x2
+        effect(mu, :) ~ Normal(0, 2)
         y ~ Normal(mu, 0.8)
     end
     for d in (data, other)

@@ -145,4 +145,37 @@ end
     @test BRM._brm_operation_order((op(:a, ()), op(:b, ()))) == (:a, :b)
     @test_throws "cyclic model declarations" BRM._brm_operation_order((
         op(:a, (:b,)), op(:b, (:a,))))
+
+    # A newly ready earlier declaration precedes an already ready later one.
+    operations = [op(:a, (:b, :b)), op(:b, ()), op(:c, ())]
+    original = copy(operations)
+    @test BRM._brm_operation_order(operations) == (:b, :a, :c)
+    @test operations == original
+    @test BRM._brm_operation_order(BRM._BRMPreparedOperation[]) == ()
+    @test_throws ErrorException("BRM preparation: cyclic model declarations: a, b, d") BRM._brm_operation_order((
+        op(:a, (:b,)), op(:b, (:a,)), op(:c, ()), op(:d, (:a,))))
+    @test_throws ErrorException("BRM preparation: cyclic model declarations: a") BRM._brm_operation_order((
+        op(:a, (:missing,)), op(:b, ())))
+
+    # Enumerate every directed graph on four distinct declarations. The first
+    # valid permutation is an independent oracle for the stable source order.
+    permutations = sort!([(a, b, c, d) for a in 1:4 for b in 1:4 for c in 1:4 for d in 1:4
+                          if length(Set((a, b, c, d))) == 4])
+    positions = [invperm(collect(p)) for p in permutations]
+    edges = [(i, j) for i in 1:4 for j in 1:4 if i != j]
+    names = (:a, :b, :c, :d)
+    for mask in 0:(2^length(edges) - 1)
+        selected = [edge for (k, edge) in enumerate(edges) if !iszero(mask & (1 << (k - 1)))]
+        graph = [op(names[i], Tuple(names[j] for (reader, j) in selected if reader == i)) for i in 1:4]
+        first_valid = findfirst(p -> all(p[j] < p[i] for (i, j) in selected), positions)
+        if isnothing(first_valid)
+            @test_throws "cyclic model declarations" BRM._brm_operation_order(graph)
+        else
+            @test BRM._brm_operation_order(graph) == Tuple(names[i] for i in permutations[first_valid])
+        end
+    end
+
+    names = [Symbol(:node_, i) for i in 1:4096]
+    chain = [op(names[i], i == 1 ? () : (names[i - 1],)) for i in reverse(eachindex(names))]
+    @test BRM._brm_operation_order(chain) == Tuple(names)
 end

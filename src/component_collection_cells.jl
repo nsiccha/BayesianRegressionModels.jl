@@ -1,5 +1,15 @@
 # Formulas and nested plates need each record's actual design, including
 # the subject counts and observed rows. The native submodel body is shared.
+function _brm_collection_member_context(f, axis, i)
+    try
+        f()
+    catch err
+        err isa ErrorException || rethrow()
+        error("BRM component: record member `($(repr(axis.collection)), ",
+              "$(repr(axis.keys[i])))`: ", err.msg)
+    end
+end
+
 function _brm_collection_cell_calls(component, symbolic, columns, count)
     if !any(_is_brm_plate, _brm_component_parts(component.source).body) &&
             isempty(linear_predictors(_brm_component_instance(component, symbolic)))
@@ -73,13 +83,14 @@ function _sb_member_address(source, raw_ref, i)
     nothing
 end
 
-# A member's frozen replay that meets a level of its own grouping the member
-# was not fitted on names the member and the call that draws it.
+# A replay failure names its member. An unseen grouping level also names the
+# call that draws it, rather than only the member's generated input port.
 function _sb_member_replay_error(err, source, raw_ref, i)
-    err isa ErrorException && occursin("has unseen level", err.msg) || rethrow(err)
+    err isa ErrorException || rethrow(err)
     address = _sb_member_address(source, raw_ref, i)
     isnothing(address) && rethrow(err)
-    m = match(r"grouping column `([^`]+)`", err.msg)
+    m = occursin("has unseen level", err.msg) ?
+        match(r"grouping column `([^`]+)`", err.msg) : nothing
     port = isnothing(m) ? nothing : Symbol(m.captures[1])
     field = isnothing(port) ? nothing : get(address.fields, port, nothing)
     collection, key = address.member

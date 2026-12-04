@@ -84,7 +84,16 @@ end
 # program, bound, source)`) compiles as `Core.kwcall` on the same type. Methods
 # owned by this test file are the harness, not BRM.
 const INHERENT_CONSTRUCTOR = r"^\"Tuple\{(typeof\(Core\.kwcall\), NamedTuple\{\([:\w, ]*\), .*?\}, )?Type\{(NamedTuple\{|BayesianRegressionModels\.(BRMI|RKBRMI)\{)"
-const HARNESS = r"^\"Tuple\{(typeof\(Main\.|Main\.var\")"
+# The shared runner gives each file its own module. Compile dumps may omit
+# the leading Main qualifier, so recognize both spellings of this module.
+const HARNESS_MODULE_NAMES = unique([
+    string(@__MODULE__), replace(string(@__MODULE__), r"^Main\." => "")])
+function harness_signature(line)
+    any(HARNESS_MODULE_NAMES) do mod
+        startswith(line, "\"Tuple{typeof($mod.") ||
+            startswith(line, "\"Tuple{$mod.var\"")
+    end
+end
 
 Base.@nospecializeinfer function compiled_during(@nospecialize(f))
     path, io = mktemp()
@@ -122,7 +131,7 @@ end
         # Positive control: the dump records this member's own construction.
         @test any(line -> occursin(INHERENT_CONSTRUCTOR, line), specialized)
         planning = filter(line -> occursin("BayesianRegressionModels", line) &&
-            !occursin(INHERENT_CONSTRUCTOR, line) && !occursin(HARNESS, line),
+            !occursin(INHERENT_CONSTRUCTOR, line) && !harness_signature(line),
             specialized)
         isempty(planning) || foreach(line -> println("SPECIALIZED ", line), planning)
         @test isempty(planning)
@@ -239,7 +248,7 @@ end
         # (its own values are constructed during the open).
         @test !isempty(specialized)
         per_model = filter(line -> occursin("BayesianRegressionModels", line) &&
-            !occursin(INHERENT_CONSTRUCTOR, line) && !occursin(HARNESS, line) &&
+            !occursin(INHERENT_CONSTRUCTOR, line) && !harness_signature(line) &&
             !occursin(DESIGN_VALUES, line), specialized)
         isempty(per_model) || foreach(line -> println("PER-MODEL ", first(line, 400)), per_model)
         @test isempty(per_model)

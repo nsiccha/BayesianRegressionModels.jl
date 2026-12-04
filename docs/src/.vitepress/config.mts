@@ -1,18 +1,15 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
-import footnote from "markdown-it-footnote";
 import path from 'path'
-import { stanLanguage } from './stan-language'
-
-function getBaseRepository(base: string): string {
-  if (!base || base === '/') return '/';
-  const parts = base.split('/').filter(Boolean);
-  return parts.length > 0 ? `/${parts[0]}/` : '/';
-}
+import { stanLanguage } from './stan-language.ts'
 
 const baseTemp = {
   base: 'REPLACE_ME_DOCUMENTER_VITEPRESS',// TODO: replace this in makedocs!
 }
+
+// Empty for standalone builds; deployment writes the shared list at this URL.
+const versionsJs = 'REPLACE_ME_DOCUMENTER_VITEPRESS_VERSIONS_JS'
+const versionsHead: HeadConfig[] = versionsJs ? [['script', { src: versionsJs }]] : []
 
 const navTemp = {
   nav: 'REPLACE_ME_DOCUMENTER_VITEPRESS',
@@ -35,7 +32,7 @@ export default defineConfig({
   outDir: 'REPLACE_ME_DOCUMENTER_VITEPRESS', // This is required for MarkdownVitepress to work correctly...
   head: [
     ['link', { rel: 'icon', href: 'REPLACE_ME_DOCUMENTER_VITEPRESS_FAVICON' }],
-    ['script', {src: `${getBaseRepository(baseTemp.base)}versions.js`}],
+    ...versionsHead,
     ['script', {src: `${baseTemp.base}siteinfo.js`}],
     // Copied from the pinned AlgebraOfVega package by make.jl.
     ['script', {src: `${baseTemp.base}vendor/vega.min.js`}],
@@ -47,9 +44,10 @@ export default defineConfig({
 
   markdown: {
     math: true,
+    // Documenter's explicit heading and API anchors are case-sensitive.
+    anchor: { slugify: (anchor) => anchor },
     config(md) {
       md.use(tabsMarkdownPlugin);
-      md.use(footnote);
     },
     theme: {
       light: "github-light",
@@ -69,7 +67,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '../components')
+        '@': path.resolve(import.meta.dirname, '../components')
       }
     },
   },

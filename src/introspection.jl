@@ -854,27 +854,58 @@ _gp_by_group_f(::Any, _s) = nothing
 _gp_by_group_kw(by::NamedColumn) = name(by)
 _gp_by_group_kw(_by) = nothing
 
+# A named formula term is an ordinary formula referenced through offset(...),
+# possibly indexed or scaled. Walk that representation rather than requiring
+# the whole RHS to be classifiable as population predictors: one named read
+# must not hide an ordinary RE sibling. Keep the existing RE classifier and
+# separate RE/GP collections so grouping order stays RE first, then HSGP.
+function _collect_grouping_terms!(re_terms, gp_groups, seen, s::NamedColumn)
+    name(s) in seen && return
+    push!(seen, name(s))
+    _collect_grouping_terms!(re_terms, gp_groups, seen, parent(s))
+end
+function _collect_grouping_terms!(re_terms, gp_groups, seen,
+                                  s::Union{ExprColumn{typeof(~)},ExprColumn{typeof(assign)}})
+    _, rhs = getargs(s, 2)
+    _collect_grouping_terms!(re_terms, gp_groups, seen, rhs)
+end
+function _collect_grouping_terms!(re_terms, _, _,
+                                  s::Union{ExprColumn{typeof(|)},ExprColumn{typeof(doublepipe)}})
+    _walk_pred_grouped!(re_terms, s)
+    nothing
+end
+function _collect_grouping_terms!(re_terms, gp_groups, seen, s::ExprColumn)
+    group = _gp_by_group(s)
+    isnothing(group) || push!(gp_groups, group)
+    for arg in getargs(s)
+        _collect_grouping_terms!(re_terms, gp_groups, seen, arg)
+    end
+    nothing
+end
+_collect_grouping_terms!(_, _, _, _) = nothing
+
 """
     grouping_factors(brmi::BRMI, lhs::Symbol) -> Vector{Symbol}
     grouping_factors(brmi::BRMI, entry) -> Vector{Symbol}
 
 The grouping-factor symbols in `<lhs> ~ ...`: the last arg of every
-`(... | g)` term plus the `by=` group of every `hsgp(x, by=g)` term. Empty if
-no grouping term or the LP isn't introspectable. An `entry` of
-`linear_predictors(brmi)` reads as its `name`.
+`(... | g)` term (all columns of `mm(...)`) plus the `by=` group of every
+`hsgp(x, by=g)` term. Follows referenced formulas, including named terms and
+their indexed or scaled reads. RE groups precede HSGP groups, each in
+first-visit order with duplicates removed. Empty if there is no grouping term
+or no LP. An `entry` of `linear_predictors(brmi)` reads as its `name`.
 """
 Base.@nospecializeinfer function grouping_factors(@nospecialize(brmi::BRMI), lhs::Symbol)
-    p = predictors(brmi, lhs)
-    re_groups = Symbol[]
-    if !isnothing(p)
-        for t in p.re_terms
-            append!(re_groups, hasproperty(t, :groups) ? collect(t.groups) : [t.group])
-        end
-    end
     op = linear_predictor_op(brmi, lhs)
-    isnothing(op) && return unique!(re_groups)
+    isnothing(op) && return Symbol[]
     _, rhs_expr = getargs(op, 2)
-    gp_groups = Symbol[g for g in (_gp_by_group(s) for s in _sum_summands(rhs_expr)) if !isnothing(g)]
+    re_terms = NamedTuple[]
+    gp_groups = Symbol[]
+    _collect_grouping_terms!(re_terms, gp_groups, Set([lhs]), rhs_expr)
+    re_groups = Symbol[]
+    for t in re_terms
+        append!(re_groups, hasproperty(t, :groups) ? collect(t.groups) : [t.group])
+    end
     unique!(vcat(re_groups, gp_groups))
 end
 Base.@nospecializeinfer grouping_factors(@nospecialize(brmi::BRMI), lp::_LinearPredictorEntry) =
@@ -894,8 +925,10 @@ Recursively walk the `~` body of `name`, collecting every data column
 For `y1 ~ Normal(loc, err)` with `loc ~ 1 + a + (1|g1)` and
 `log(err) ~ 1 + b`, `dependencies(brmi, :y1)` returns
 `(; data=[:a, :g1, :b], intermediates=[:loc, :err])`. RE grouping
-factors count as data deps. An `entry` of `linear_predictors(brmi)` reads as
-its `name`.
+factors count as data deps, including keyword values such as `hsgp(x; by=g)`.
+Each expression visits its positional arguments before its keyword values,
+in their stored order; repeated references appear only once. An `entry` of
+`linear_predictors(brmi)` reads as its `name`.
 """
 Base.@nospecializeinfer function dependencies(@nospecialize(brmi::BRMI), n::Symbol)
     data = OrderedSet{Symbol}()
@@ -947,14 +980,15 @@ Base.@nospecializeinfer _trace_named!(@nospecialize(brmi::BRMI), n::Symbol, op::
         push!(intermediates, n)
         _trace!(brmi, n, data, intermediates, seen)
     else
-        for a in getargs(op)
-            _trace_expr!(brmi, a, data, intermediates, seen)
-        end
+        _trace_expr!(brmi, op, data, intermediates, seen)
     end
 end
 _trace_named!(_, _, _, _, _, _) = nothing
 Base.@nospecializeinfer function _trace_expr!(@nospecialize(brmi::BRMI), expr::ExprColumn, data, intermediates, seen)
     for a in getargs(expr)
+        _trace_expr!(brmi, a, data, intermediates, seen)
+    end
+    for a in values(getkwargs(expr))
         _trace_expr!(brmi, a, data, intermediates, seen)
     end
 end
@@ -1048,8 +1082,8 @@ _push_if_data_inner!(_out, _k, _p) = nothing
 """
     hierarchical_outcomes(brmi::BRMI)
 
-`outcomes(brmi)` filtered to those whose linear predictor has any RE
-term.
+`outcomes(brmi)` filtered to those whose linear predictor has any grouping
+factor, including a grouped HSGP term.
 """
 Base.@nospecializeinfer function hierarchical_outcomes(@nospecialize(brmi::BRMI))
     [o for o in outcomes(brmi) if _has_re(brmi, o)]
@@ -1059,8 +1093,7 @@ Base.@nospecializeinfer function _has_re(@nospecialize(brmi::BRMI), o)
         names = arg.role === :linear_predictor ? (arg.link_lp,) :
                 arg.role === :joint_means ? arg.names : ()
         for lp_name in names
-            p = predictors(brmi, lp_name)
-            !isnothing(p) && !isempty(p.re_terms) && return true
+            !isempty(grouping_factors(brmi, lp_name)) && return true
         end
     end
     false

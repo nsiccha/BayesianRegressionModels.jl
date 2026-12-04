@@ -115,10 +115,12 @@ end
     rk = RKBRMI(plain(TRAIN))
     records = brm_transform_constants(rk)
     sb_records = brm_transform_constants(sb)
-    # The `&` operand is staged under an internal RK name.
-    @test Set(r.name for r in records) == setdiff(Set(r.name for r in sb_records), [:zscale_age])
-    err = try brm_transform_constants(rk, :zscale_age); nothing catch e; e end
-    @test err isa ErrorException && occursin("`&` interaction", err.msg)
+    # The `&` operand keeps its public transform label despite internal staging.
+    @test Set(r.name for r in records) == Set(r.name for r in sb_records)
+    z = brm_transform_constants(rk, :zscale_age)
+    @test z == brm_transform_constants(sb, :zscale_age)
+    staged = only(d.name for d in rk.plan.derived if d.label === z.name)
+    @test graph_value(rk, staged) ≈ (TRAIN.age .- z.center) ./ z.scale
 
     s = brm_transform_constants(rk, :standardize_age)
     sb_s = brm_transform_constants(sb, :standardize_age)

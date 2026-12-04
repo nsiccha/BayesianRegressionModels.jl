@@ -103,8 +103,11 @@ end
 # coordinate transport, and the printed RK source replays.
 function check_against_stan(brmi, name; points=3, scale=0.3)
     rk = RKBRMI(brmi)
+    # Density parity uses an explicit valid point; the sampled-total
+    # prior-median initialization inconsistency is tracked by BRM todo 0rg14fd.
     problem = rk_logdensity_problem(check_rk_source_roundtrip(rk);
-        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse),
+        u0=zeros(length(coordinate_names(rk.model.layout))))
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-total-shares", name * ".stan"))
     t = brm_coordinate_transport(rk, sb, String.(BridgeStan.param_unc_names(stan.model)))

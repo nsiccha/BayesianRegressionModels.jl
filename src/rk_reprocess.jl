@@ -216,6 +216,9 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
 end
 
 function _rk_prior_values(rk::RKBRMI)
+    if !(rk.plan isa _RKUnconditionedPlan) && !_rk_has_bound_observation(parent(rk))
+        _rk_check_prior_drawable(parent(rk))
+    end
     rk.plan isa _RKUnconditionedPlan || throw(ArgumentError(
         "RK prior replay requires an unconditioned fit. Keep the observation statements " *
         "and omit the response columns when constructing RKBRMI."))

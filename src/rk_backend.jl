@@ -3092,40 +3092,14 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
                     for (name, values, label) in nested]
         return atoms, isp
     end
-    if f === zscale || f === center || f === standardize
-        sargs = getargs(side)
-        length(sargs) == 1 || error(
-            "$prefix: predictor `$target` $origin `$(nameof(f))` needs " *
-            "exactly one argument")
-        vname = _rk_staged_transform(f, only(sargs), target, origin,
-            data, columns, derived, taken)
-        atoms = Any[(vname, _rk_eval_dotted(
-            vname, data, derived, Dict{Symbol,Any}()), vname, false)]
-        return atoms, (Any[(:expr, _rk_gate_derived_expr(
-            vname, derived, target))], 0)
-    end
-    lowered, isvec = _rk_lower_data_expr(
-        side, target, origin, data, columns, derived, taken)
-    isvec || error(
-        "$prefix: predictor `$target` $origin operand is scalar; " *
-        "slice 1 interactions take vector operands")
-    if lowered isa Symbol
-        haskey(data, lowered) || error(
-            "$prefix: internal: staged interaction operand `$lowered` " *
-            "is not bound")
-        return Any[(lowered, data[lowered], lowered, false)],
-            (Any[(:col, lowered)], 0)
-    end
-    lowered isa Expr || error(
-        "$prefix: internal: interaction operand lowered to " *
-        "`$(repr(lowered))`")
-    staged = _rk_mint_derived!(
-        derived, taken, columns, _rk_derived_hint(lowered))
-    _rk_push_derived!(derived, staged, lowered, staged, target)
-    _rk_cross_derived_refs!(lowered, data, columns)
-    Any[(staged, _rk_eval_dotted(
-        lowered, data, derived, Dict{Symbol,Any}()), staged, false)],
-        (Any[(:expr, lowered)], 0)
+    # Priors and coordinate transport address the shared population label, not
+    # an internal staging name. Use the same verified in-graph lowering as a
+    # standalone derived term, including fitted transforms and indexed reads.
+    dname, label = _rk_derived_column(side, target,
+        data, columns, derived, taken; staged=true)
+    Any[(dname, _rk_eval_dotted(
+        dname, data, derived, Dict{Symbol,Any}()), label, false)],
+        (Any[(:expr, _rk_gate_derived_expr(dname, derived, target))], 0)
 end
 
 # Shared `&` column builder used by top-level interaction terms and nested
@@ -3590,10 +3564,12 @@ end
 # (`x[g]`, `standardize(x)[g]`) or a pure numeric data expression as one derived
 # row column: its in-graph definition, verified against the shared column. The
 # population design and random-effect slopes read it alike. Returns the derived
-# name and the column label.
+# name and the column label. Interaction operands keep a separate staging
+# name: repeated uses can lower through different intermediate nodes while
+# retaining the same semantic label.
 function _rk_derived_column(term::ExprColumn, target::Symbol,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
-        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol})
+        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; staged::Bool=false)
     prefix = "RK backend"
     f = getf(term)
     definition = if isnothing(_brm_transform_kind(f))
@@ -3629,7 +3605,9 @@ function _rk_derived_column(term::ExprColumn, target::Symbol,
     scol = only(shared)
     _rk_verify_derived_values!(definition, scol.values, scol.label,
         target, data, derived)
-    dname = _rk_push_derived!(derived, scol.label, definition, scol.label, target)
+    name = staged ? _rk_mint_derived!(
+        derived, taken, columns, _rk_derived_hint(definition)) : scol.label
+    dname = _rk_push_derived!(derived, name, definition, scol.label, target)
     _rk_cross_derived_refs!(definition, data, columns)
     dname, scol.label
 end

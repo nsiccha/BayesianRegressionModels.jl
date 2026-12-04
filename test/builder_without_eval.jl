@@ -172,6 +172,137 @@ square_sum(v) = sum(abs2, v)
     end
 end
 
+# Observable Julia calls inside a constant must agree through the two public
+# builders, including when evaluating or expanding an argument throws.
+const ARGUMENT_EVENTS = Symbol[]
+argument_record(label, value) = (push!(ARGUMENT_EVENTS, label); value)
+argument_fail(label) = (push!(ARGUMENT_EVENTS, label); throw(ArgumentError("argument:$label")))
+function argument_sum(args...; kwargs...)
+    push!(ARGUMENT_EVENTS, :call)
+    sum(args; init=0.0) + sum(values(kwargs); init=0.0)
+end
+argument_do(f, args...; kwargs...) = f(argument_sum(args...; kwargs...))
+
+struct ArgumentItems{T}
+    label::Symbol
+    values::T
+    fail_at::Int
+end
+ArgumentItems(label, values) = ArgumentItems(label, values, 0)
+Base.IteratorSize(::Type{<:ArgumentItems}) = Base.SizeUnknown()
+function Base.iterate(items::ArgumentItems, state=1)
+    label = Symbol(items.label, :_, state)
+    items.fail_at == state && argument_fail(label)
+    push!(ARGUMENT_EVENTS, label)
+    iterate(items.values, state)
+end
+
+function argument_outcome(builder)
+    empty!(ARGUMENT_EVENTS)
+    result = try
+        model = sb(builder((; y=[0.0])))
+        (; value=BRM.stan_data(model)[:k], error=nothing)
+    catch err
+        (; value=nothing, error=sprint(showerror, err))
+    end
+    (; result..., events=copy(ARGUMENT_EVENTS))
+end
+
+@testset "public builders preserve Julia argument evaluation order" begin
+    cases = [
+        ("callee and semicolon keywords",
+         :(argument_record(:callee, argument_sum)(argument_record(:pos, 1.0);
+                                                  kw=argument_record(:kw, 2.0))),
+         3.0, [:callee, :pos, :kw, :call]),
+        ("comma keywords keep their written position",
+         :(argument_sum(kw=argument_record(:kw, 2.0), argument_record(:pos, 1.0))),
+         3.0, [:kw, :pos, :call]),
+        ("comma and semicolon keywords",
+         :(argument_sum(argument_record(:first, 1.0), a=argument_record(:a, 2.0),
+                        argument_record(:last, 3.0); b=argument_record(:b, 4.0))),
+         10.0, [:first, :a, :last, :b, :call]),
+        ("positional and keyword splats with rightmost precedence",
+         :(argument_sum(argument_record(:first, (1.0, 2.0))...,
+                        argument_record(:last, (3.0,))...;
+                        a=argument_record(:a, 4.0),
+                        argument_record(:kws, (; a=5.0, b=6.0))...,
+                        b=argument_record(:b, 7.0))),
+         18.0, [:first, :last, :a, :kws, :b, :call]),
+        ("empty splats",
+         :(argument_sum(argument_record(:pos, ())...; argument_record(:kws, (;))...)),
+         0.0, [:pos, :kws, :call]),
+        ("positional iterator consumed after keyword expressions",
+         :(argument_sum(argument_record(:splat, ArgumentItems(:iter, (1.0, 2.0)))...,
+                        argument_record(:pos, 3.0); kw=argument_record(:kw, 4.0))),
+         10.0, [:splat, :pos, :kw, :iter_1, :iter_2, :iter_3, :call]),
+        ("keyword iterator consumed before the following keyword",
+         :(argument_sum(argument_record(:pos, 1.0);
+                        argument_record(:kws, ArgumentItems(:iter, (:a => 2.0, :b => 3.0)))...,
+                        a=argument_record(:a, 4.0))),
+         8.0, [:pos, :kws, :iter_1, :iter_2, :iter_3, :a, :call]),
+        ("broadcast call",
+         :(sum(argument_sum.(argument_record(:pos, [1.0, 2.0]); kw=argument_record(:kw, 3.0)))),
+         9.0, [:pos, :kw, :call, :call]),
+        ("do block",
+         :(argument_do(argument_record(:pos, 1.0); kw=argument_record(:kw, 2.0)) do value
+               argument_record(:body, value)
+           end),
+         3.0, [:pos, :kw, :call, :body]),
+    ]
+    for (label, expr, value, events) in cases
+        @testset "$label" begin
+            source = quote
+                k = constant($expr)
+                y ~ Normal(k, 1)
+            end
+            # Use the public macro, not the internal builder-code generator.
+            reference = argument_outcome(Core.eval(@__MODULE__, :(@brm $source)))
+            actual = argument_outcome(brm(source; mod=@__MODULE__))
+            @test reference == (; value, error=nothing, events)
+            @test actual == reference
+        end
+    end
+
+    failures = [
+        ("callee fails first",
+         :(argument_fail(:callee)(argument_fail(:pos); kw=argument_fail(:kw))),
+         :callee, [:callee]),
+        ("positional expression fails before semicolon keywords",
+         :(argument_sum(argument_fail(:pos); kw=argument_fail(:kw))),
+         :pos, [:pos]),
+        ("comma keyword fails before later positional expression",
+         :(argument_sum(kw=argument_fail(:kw), argument_fail(:pos))),
+         :kw, [:kw]),
+        ("keyword fails before positional iterator is consumed",
+         :(argument_sum(argument_record(:splat, ArgumentItems(:iter, (1.0,), 1))...;
+                        kw=argument_fail(:kw))),
+         :kw, [:splat, :kw]),
+        ("positional iteration fails after keyword evaluation",
+         :(argument_sum(argument_record(:splat, ArgumentItems(:iter, (1.0,), 1))...;
+                        kw=argument_record(:kw, 2.0))),
+         :iter_1, [:splat, :kw, :iter_1]),
+        ("keyword iteration fails before the following keyword",
+         :(argument_sum(argument_record(:pos, 1.0);
+                        argument_record(:kws, ArgumentItems(:iter, (:a => 2.0,), 1))...,
+                        kw=argument_fail(:kw))),
+         :iter_1, [:pos, :kws, :iter_1]),
+    ]
+    for (label, expr, failure, events) in failures
+        @testset "$label" begin
+            source = quote
+                k = constant($expr)
+                y ~ Normal(k, 1)
+            end
+            reference = argument_outcome(Core.eval(@__MODULE__, :(@brm $source)))
+            actual = argument_outcome(brm(source; mod=@__MODULE__))
+            @test reference.value === nothing
+            @test reference.events == events
+            @test reference.error isa String && occursin("argument:$failure", reference.error)
+            @test actual == reference
+        end
+    end
+end
+
 @testset "definitions and mutation are refused" begin
     # Every name these read is a data field, so each reaches its evaluation.
     for (expr, refused) in ((:(begin global x = 1.0 end), "global x = 1.0"),

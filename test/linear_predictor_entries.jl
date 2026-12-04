@@ -1,7 +1,7 @@
 # test/linear_predictor_entries.jl — a `linear_predictors(brmi)` entry is a
 # predictor address.
 #
-# Run: julia --startup-file=no --project=. test/linear_predictor_entries.jl
+# Run: julia --startup-file=no --project=test test/run.jl linear_predictor_entries
 #
 # `linear_predictors(brmi)` returns `(; name, link_lhs_fn)` records, and it lists
 # declared parameters and `kernel(...)` bindings beside the population formulas.
@@ -29,6 +29,56 @@ lpe_model(data) = @brm data begin
     log(spread) ~ 1 + w
     y ~ Normal(mu, sigma)
     z ~ Normal(mu, spread)
+end
+
+@testset "named formula terms preserve grouping metadata" begin
+    data = merge(LPE_DATA, (; h=repeat(["u", "v"], 6),
+                            k=repeat(["p", "q", "r"], 4), pos=collect(1:12)))
+    for (unnamed, named) in (
+        ("1 + hsgp(x; by=g)", "1 + (curve = hsgp(x; by=g))"),
+        ("1 + (w + hsgp(x; by=g))", "1 + (w + (curve = hsgp(x; by=g)))"),
+        ("1 + (hsgp(x; by=g) + w)", "1 + (curve = hsgp(x; by=g) + w)"),
+        ("1 + hsgp(x; by=g, at=pos)", "1 + (curve = hsgp(x; by=g))[pos]"),
+        ("1 + hsgp(x; by=g, at=pos, multiply=w)",
+         "1 + (curve = hsgp(x; by=g, at=pos, multiply=w))"),
+    )
+        control = brm("mu ~ $unnamed; y ~ Normal(mu, 1)"; mod=@__MODULE__)(data)
+        model = brm("mu ~ $named; y ~ Normal(mu, 1)"; mod=@__MODULE__)(data)
+        entry = only(filter(lp -> lp.name === :mu, linear_predictors(model)))
+        @test grouping_factors(model, entry) == grouping_factors(control, :mu) == [:g]
+        @test grouping_factors(model, :curve) == [:g]
+        @test [o.response for o in hierarchical_outcomes(model)] ==
+            [o.response for o in hierarchical_outcomes(control)] == [:y]
+    end
+
+    mixed = @brm data begin
+        mu ~ 1 + (curve = hsgp(x; by=g)) + (1 | h)
+        y ~ Normal(mu, 1)
+    end
+    @test grouping_factors(mixed, :mu) == [:h, :g]
+    @test [o.response for o in hierarchical_outcomes(mixed)] == [:y]
+
+    repeated = @brm data begin
+        mu ~ 1 + (curve = hsgp(x; by=g) + (1 + w | mm(h, k; weights=(z, z)))) +
+            ((1 || h) + hsgp(w; by=k)) + offset(curve)
+        y ~ Normal(mu, 1)
+    end
+    # Named definitions, repeated reads and nested sums preserve the existing
+    # RE-before-HSGP order, including every membership column, without duplicates.
+    @test grouping_factors(repeated, :mu) == [:h, :k, :g]
+    @test grouping_factors(repeated, :curve) == [:h, :k, :g]
+    @test [o.response for o in hierarchical_outcomes(repeated)] == [:y]
+    membership = only(predictors(repeated, :curve).re_terms)
+    @test membership.group == :h
+    @test membership.groups == (:h, :k)
+    @test membership.inner.continuous == [:w]
+
+    ungrouped = @brm data begin
+        mu ~ 1 + (curve = hsgp(x))
+        y ~ Normal(mu, 1)
+    end
+    @test isempty(grouping_factors(ungrouped, :mu))
+    @test isempty(hierarchical_outcomes(ungrouped))
 end
 
 @testset "a linear_predictors entry is a predictor address" begin
@@ -80,4 +130,82 @@ end
         @test_throws MethodError popcoefnames(brmi, (; name = :mu))
         @test_throws MethodError predictors(brmi, (; name = :mu, link = identity))
     end
+end
+
+@testset "dependencies include keyword values in first-visit order" begin
+    positional = lpe_model(LPE_DATA)
+    @test dependencies(positional, :z) ==
+        (; data=[:x, :g, :w], intermediates=[:mu, :spread])
+
+    for rhs in ("hsgp(x; by=g)", "1 + hsgp(x; by=g)",
+                "1 + (x + hsgp(w; by=g))")
+        model = brm("mu ~ $rhs; y ~ Normal(mu, 1)"; mod=@__MODULE__)(LPE_DATA)
+        expected = rhs == "1 + (x + hsgp(w; by=g))" ? [:x, :w, :g] : [:x, :g]
+        entry = only(filter(lp -> lp.name === :mu, linear_predictors(model)))
+        @test dependencies(model, entry) == (; data=expected, intermediates=Symbol[])
+        @test dependencies(model, :y) == (; data=expected, intermediates=[:mu])
+    end
+
+    nested = @brm LPE_DATA begin
+        mu ~ 1 + x
+        y ~ truncated(Normal(mu, 1); lower=-exp(w), upper=exp(z) + mu)
+    end
+    # Positional reads come first, then keyword values in their authored order;
+    # repeated references to mu and its data column appear only once.
+    @test dependencies(nested, :y) ==
+        (; data=[:x, :w, :z], intermediates=[:mu])
+
+    predicted_bound = @brm LPE_DATA begin
+        mu ~ 1 + x
+        log(bound) ~ 1 + w
+        y ~ truncated(Normal(mu, 1); lower=-bound, upper=bound + mu)
+    end
+    @test dependencies(predicted_bound, :y) ==
+        (; data=[:x, :w], intermediates=[:mu, :bound])
+
+    assigned_law = @brm LPE_DATA begin
+        mu ~ 1 + x
+        log(bound) ~ 1 + w
+        law = truncated(Normal(mu, 1); lower=-bound, upper=bound + mu)
+        y ~ law
+    end
+    @test dependencies(assigned_law, :y) ==
+        (; data=[:x, :w], intermediates=[:mu, :bound])
+    @test dependencies(assigned_law, :law) ==
+        (; data=[:x, :w], intermediates=[:mu, :bound])
+end
+
+@testset "grouped HSGPs remain hierarchical inside nested sums" begin
+    data = merge(LPE_DATA, (; h=repeat(["u", "v"], 6)))
+    for rhs in ("hsgp(x; by=g)", "1 + hsgp(x; by=g)",
+                "1 + (x + hsgp(w; by=g))", "(hsgp(x; by=g) + w) + 1")
+        model = brm("mu ~ $rhs; y ~ Normal(mu, 1)"; mod=@__MODULE__)(data)
+        entry = only(filter(lp -> lp.name === :mu, linear_predictors(model)))
+        @test grouping_factors(model, :mu) == [:g]
+        @test grouping_factors(model, entry) == [:g]
+        @test [o.response for o in hierarchical_outcomes(model)] == [:y]
+    end
+
+    repeated = @brm data begin
+        mu ~ (hsgp(x; by=g) + hsgp(w; by=h)) + hsgp(x; by=g)
+        y ~ Normal(mu, 1)
+    end
+    @test grouping_factors(repeated, :mu) == [:g, :h]
+    @test dependencies(repeated, :mu).data == [:x, :g, :w, :h]
+
+    mixed = @brm data begin
+        mu ~ 1 + (hsgp(x; by=g) + (1 | h))
+        y ~ Normal(mu, 1)
+    end
+    # Keep the existing order: ordinary random-effect groups before HSGP groups.
+    @test grouping_factors(mixed, :mu) == [:h, :g]
+    @test [o.response for o in hierarchical_outcomes(mixed)] == [:y]
+
+    ungrouped = @brm data begin
+        mu ~ 1 + (x + hsgp(w))
+        y ~ Normal(mu, 1)
+    end
+    @test isempty(grouping_factors(ungrouped, :mu))
+    @test isempty(hierarchical_outcomes(ungrouped))
+    @test [o.response for o in hierarchical_outcomes(lpe_model(data))] == [:y, :z]
 end

@@ -84,6 +84,11 @@ Expands to `hasproperty(obj, :field) ? obj.field : :field` — used by the
 macro getproperty(x)
     esc(_getproperty(x))
 end
+# Generated plumbing belongs to BRM even when the caller only imports the
+# package or defines its own macros with these names.
+_brm_plumbing_call(name::Symbol, x) =
+    Expr(:macrocall, GlobalRef(@__MODULE__, name), LineNumberNode(0), x)
+
 _getproperty(x::Expr) = begin 
     @assert x.head == :(.)
     @assert length(x.args) == 2
@@ -911,7 +916,9 @@ function _brm_builder_code(x::Expr; df=nothing)
     body = Expr(:block,
         (isnothing(unread) ? () : (:($error($unread)),))...,
         :(__ddf__ = $data(__df__)),
-        [:($nonlocal = @getproperty __ddf__.$nonlocal) for nonlocal in nonlocals]...,
+        [Expr(:(=), nonlocal,
+            _brm_plumbing_call(Symbol("@getproperty"), :(__ddf__.$nonlocal)))
+            for nonlocal in nonlocals]...,
         :((;$(maybelocals...)) = $maybedata(__df__)),
         x,
         :(__caps__ = $capturedata(__df__, ($(map(QuoteNode, real_captures)...),))),
@@ -1006,7 +1013,8 @@ elseif x.head == :(=)
     lhs, rhs = x.args
     parselocals!(rhs; info, val=:nonlocal)
     parselocals!(lhs; info, val=:local)
-    :(@n $lhs = @x $assign($(xname(lhs)), $rhs))
+    value = _brm_plumbing_call(Symbol("@x"), :($assign($(xname(lhs)), $rhs)))
+    _brm_plumbing_call(Symbol("@n"), Expr(:(=), lhs, value))
 elseif isxcall(x, :~) && _is_optional_prior_lhs(x.args[2])
     _, lhs, rhs = x.args
     _parse_effect!(_optional_prior_address(lhs), rhs; info, optional=true)
@@ -1058,7 +1066,8 @@ elseif _brm_sampling_statement(x)
     hasproperty(info, :inventory) &&
         _brm_inventory_statement!(info.inventory, response, rhs, legacy_kernel_doblock, read_before)
     operation = head === :.~ ? _brm_broadcast_observation : :~
-    parsed = :(@n $lhs = @x $(Expr(:call, operation, lhs, rhs)))
+    value = _brm_plumbing_call(Symbol("@x"), Expr(:call, operation, lhs, rhs))
+    parsed = _brm_plumbing_call(Symbol("@n"), Expr(:(=), lhs, value))
     legacy_kernel_doblock ?
         Expr(:block, :($_brm_depwarn_kernel_doblock()), parsed) : parsed
 else
@@ -2663,7 +2672,8 @@ function _parse_effect!(lhs::Expr, rhs; info, known::Bool=false, optional::Bool=
         Expr(:call, :effect, Expr(:parameters, Expr(:kw, :optional, true)),
              map(QuoteNode, address)...) :
         Expr(:call, :effect, map(QuoteNode, address)...)
-    :(@n $key = @x $(Expr(:call, :~, quoted_lhs, rhs)))
+    value = _brm_plumbing_call(Symbol("@x"), Expr(:call, :~, quoted_lhs, rhs))
+    _brm_plumbing_call(Symbol("@n"), Expr(:(=), key, value))
 end
 
 # ---- hyper-predictor statements ---------------------------------------------
@@ -2716,7 +2726,8 @@ function _parse_hyper!(lhs, rhs; info)
     rhs = rewrite_ranef_ids(rhs)
     parselocals!(rhs; info, val=:nonlocal)
     quoted_lhs = Expr(:call, :log, Expr(:call, :effect, map(QuoteNode, address)...))
-    :(@n $key = @x $(Expr(:call, :~, quoted_lhs, rhs)))
+    value = _brm_plumbing_call(Symbol("@x"), Expr(:call, :~, quoted_lhs, rhs))
+    _brm_plumbing_call(Symbol("@n"), Expr(:(=), key, value))
 end
 rewrite_ranef_ids(x) = x
 rewrite_ranef_ids(x::Expr) = if isxcall(x, :|) && length(x.args) == 3 &&
@@ -2974,7 +2985,8 @@ function _parse_constant!(lhs, rhs; info)
     bound = [:($_brm_constant_input(__df__, $(QuoteNode(lhs)), $(QuoteNode(s)), () -> $s))
              for s in inputs]
     spec = :($_BRMConstantSpec($(QuoteNode(expr)), ($(map(QuoteNode, inputs)...),), $evaluate))
-    :(@n $lhs = $ExprColumn($assign, $(QuoteNode(lhs)), $ExprColumn($constant, $spec, $(bound...))))
+    value = :($ExprColumn($assign, $(QuoteNode(lhs)), $ExprColumn($constant, $spec, $(bound...))))
+    _brm_plumbing_call(Symbol("@n"), Expr(:(=), lhs, value))
 end
 
 _x(x, owner=nothing) = x

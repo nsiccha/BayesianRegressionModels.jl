@@ -297,8 +297,9 @@ function _sb_lower_cell_coordinates(lhs, spec, bounded, scope)
     coordinates = _brm_total_coordinates_name(lhs)
     lower_name = Symbol(lhs, :_lower)
     excess_name = Symbol(lhs, :_shares_excess)
-    Any[Expr(:call, :~, coordinates, Expr(:call, brm_lower_cell, family,
-            Int(bounded.normalized), total, lower, call.args[2:end]...)),
+    Any[_sb_shares_flat_coordinates(coordinates, Any[lower, call.args[2:end]...]),
+        _sb_shares_total_evidence(lhs, total, Expr(:call, brm_lower_cell_total,
+            coordinates, family, Int(bounded.normalized), lower, call.args[2:end]...)),
         Expr(:(=), lower_name, Expr(:call, brm_lower_vector, lower,
             Expr(:call, :+, Expr(:call, :num_elements, coordinates), 1))),
         Expr(:(=), excess_name, Expr(:call, :-,

@@ -146,6 +146,42 @@ end
     check_members(guarded_clock, one_guarded, [c, b, a], (a, c), 1, "member-floor-guarded")
 end
 
+@stestset "A member upper bound must exceed its own HSGP floor" begin
+    # Keep one valid member beside the invalid one, then reverse record order:
+    # the diagnostic must identify the authored key, not the variant position.
+    for component in (guarded_clock, plain_clock)
+        builder = clocks(component)
+        data = (; sensors=[c, a], input)
+        sb = SBBRMI(builder(data); mod=@__MODULE__, total_groups=())
+        floor = brm_length_scale_floor(brm_descriptor(sb), :trend;
+            term=:hsgp_config_time, submodel=(:channels, :c))
+        for span in (floor / 2, floor), sensors in
+                ([merge(c, (; span)), a], [a, merge(c, (; span))])
+            for backend in (SBBRMI, RKBRMI)
+                err = try
+                    backend(builder((; sensors, input)))
+                    nothing
+                catch e
+                    e
+                end
+                @test err isa Exception
+                message = sprint(showerror, err)
+                @test occursin(":c", message)
+                @test occursin("span", message)
+                @test occursin("is not below the upper bound", message)
+            end
+        end
+        for backend in (SBBRMI, RKBRMI)
+            fit = backend(builder(data))
+            @test fit isa backend
+            wider = (; sensors=[merge(c, (; time=10 .* c.time)), a], input)
+            @test_throws "is not below the upper bound" reprocess(fit, wider;
+                freeze_constants=false)
+            @test reprocess(fit, data) isa backend
+        end
+    end
+end
+
 @stestset "An unguarded member addresses hsgp(config.time) and names its floor" begin
     e = (; id=:e, smooth=true, time=[1.0, 2.0, 8.0], k=3, span=40.0, amplitude=0.5,
         pick=[Int[], [1, 3]], y=[Float64[], [0.1, -0.2]])

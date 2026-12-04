@@ -67,9 +67,17 @@ end
 end
 
 @stestset "native prior draws refuse parameter-dependent restricted mass" begin
-    model = @brm begin
+    moving_bounds = @brm begin
         center ~ Normal(0, 1)
         bounded ~ restricted(Normal(0.2, 0.7), center, center + 2)
+        y ~ Normal(bounded, 0.8)
+    end
+    # This prior needs sampled coordinates, whose moving declaration bounds
+    # the ordinary RK planner still explicitly refuses.
+    @test_throws "sampled or assigned live bounds are unsupported" RKBRMI(moving_bounds((;)))
+    model = @brm begin
+        center ~ Normal(0, 1)
+        bounded ~ restricted(Normal(center, 0.7), 0.0, 2.0)
         y ~ Normal(bounded, 0.8)
     end
     rk = RKBRMI(model((;)))

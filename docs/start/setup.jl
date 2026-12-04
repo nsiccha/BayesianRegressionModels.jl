@@ -7,8 +7,9 @@ function setup_start()
     release = TOML.parsefile(joinpath(root, "Project.toml"))["sources"]
     test = TOML.parsefile(joinpath(root, "test", "Project.toml"))["sources"]
     paths = [root]
-    for name in ("PowerScaling", "ReparametrizableDistributions", "StanBlocks")
-        source = name == "StanBlocks" ? test[name] : release[name]
+    for name in ("PowerScaling", "ReparametrizableDistributions", "Distributions",
+            "SpecialFunctions", "StatsFuns", "StanBlocks", "RecipesBase", "PrecompileTools")
+        source = haskey(release, name) ? release[name] : test[name]
         revision = source["rev"]
         path = joinpath(@__DIR__, ".sources", "$name-$revision")
         if !isdir(path)
@@ -18,11 +19,24 @@ function setup_start()
         end
         strip(read(`git -C $path rev-parse HEAD`, String)) == revision ||
             error("$name checkout differs from the declared revision: $path")
-        push!(paths, path)
+        push!(paths, joinpath(path, get(source, "subdir", "")))
     end
-    Pkg.activate(@__DIR__)
-    Pkg.develop([PackageSpec(path=path) for path in paths])
-    Pkg.instantiate()
+    project_file = joinpath(@__DIR__, "Project.toml")
+    project_bytes = read(project_file)
+    project = TOML.parse(String(copy(project_bytes)))
+    delete!(project, "sources")
+    try
+        # Exact local checkouts replace URL sources for this resolve on
+        # Julia 1.11+, which rejects both specifications for one package.
+        open(project_file, "w") do io
+            TOML.print(io, project)
+        end
+        Pkg.activate(@__DIR__)
+        Pkg.develop([PackageSpec(path=path) for path in paths])
+        Pkg.instantiate()
+    finally
+        write(project_file, project_bytes)
+    end
     return nothing
 end
 

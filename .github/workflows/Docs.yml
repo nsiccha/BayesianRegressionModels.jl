@@ -35,28 +35,22 @@ jobs:
     # Bound a wedged docs build well under GitHub's default six-hour timeout.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure git for private repos
         run: git config --global url."https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/".insteadOf "https://github.com/"
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@v3
         with:
-          # 1.11, not the 1.10 LTS: every official 1.10.x carries the union-split
-          # inlining miscompile JuliaLang/julia#52644 (fixed in 1.11), which makes
-          # `nameof` return a type variable's name under a `Type{<:Distribution}`
-          # guard once a few extra `nameof` methods are loaded. BRM then binds a
-          # prior constructor as `T` and ReactiveKernelsPPL refuses the program, so
-          # the pages that construct an RKBRMI fail. The fleet hosts run a patched
-          # 1.10.12; hosted runners only have official builds.
-          version: '1.11'
-      - uses: julia-actions/cache@v2
-      - uses: actions/setup-node@v4
+          # Current stable Julia includes the union-split fix missing from
+          # official 1.10 builds (JuliaLang/julia#52644).
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '26'
       - name: Install npm dependencies
-        # make.jl uses the split-build form (`build_vitepress=false` plus
-        # an explicit `DocumenterVitepress.build_docs`), which shells out
-        # to `npm run env -- vitepress build …` — vitepress must be
-        # installed via npm before the Julia build runs (see /ci §6g).
+        # Provision the declared frontend dependencies in a clean checkout.
+        # Generated assets are written before DocumenterVitepress renders
+        # each version base (docs/make.jl).
         run: cd docs && npm install
       - name: Install dependencies
         env:
@@ -83,24 +77,37 @@ jobs:
         run: |
           julia --project=docs -e '
             using Pkg, TOML
-            # The pins live in the three Project files; the docs ones are a
-            # plain table, not `[sources]`, so Pkg 1.11 does not also try to
-            # fetch them (a url source conflicts with developing the same
-            # package by path).
+            # Use the same reviewed pins as the package and test environment;
+            # docs_pins holds only deliberate docs-specific overrides.
             release = TOML.parsefile("Project.toml")["sources"]
             testenv = TOML.parsefile("test/Project.toml")["sources"]
             docenv = TOML.parsefile("docs/Project.toml")["docs_pins"]
+            docsources = TOML.parsefile("docs/Project.toml")["sources"]
+            # The batch below develops the exact source closure by path.
+            # Julia 1.11+ rejects a URL source for the same package in the
+            # active project, so remove that table in this CI checkout.
+            project = Base.active_project()
+            metadata = TOML.parsefile(project)
+            delete!(metadata, "sources")
+            open(project, "w") do io
+              TOML.print(io, metadata)
+            end
             function checkout(name, source)
               path = joinpath(ENV["RUNNER_TEMP"], name * ".jl")
               run(`git clone --no-checkout $(source["url"]) $path`)
               run(`git -C $path checkout --detach $(source["rev"])`)
-              path
+              joinpath(path, get(source, "subdir", ""))
             end
             pinned = [PackageSpec(path=checkout(name, release[name]))
-                      for name in ["PowerScaling", "ReparametrizableDistributions"]]
+                      for name in ["PowerScaling", "ReparametrizableDistributions",
+                                   "Distributions", "SpecialFunctions", "StatsFuns"]]
             for name in ["StanBlocks", "OutputSignatures", "MutatingFunctions", "AlgebraOfVega",
-                         "DynamicObjects", "HTMXObjects", "HTMX", "Treebars"]
+                         "DynamicObjects", "HTMXObjects", "HTMX", "Treebars",
+                         "SelectedInversion", "KLU", "RecipesBase", "PrecompileTools"]
               push!(pinned, PackageSpec(path=checkout(name, get(docenv, name, testenv[name]))))
+            end
+            for name in ["DocumenterVitepress", "NodeJS"]
+              push!(pinned, PackageSpec(path=checkout(name, docsources[name])))
             end
             rk = checkout("ReactiveKernels", testenv["ReactiveKernels"])
             for path in [rk,

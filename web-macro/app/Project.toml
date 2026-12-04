@@ -6,6 +6,52 @@ DynamicObjects = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
 HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
 StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
-TestModules = "63c02187-99fd-4e5c-aaf0-4d6bfebc181c"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
+
+[compat]
+HTMXObjects = "0.1.232"
+
+[extras]
+RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
+SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
+
+[sources.DocStringExtensions]
+rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
+url = "https://github.com/JuliaDocs/DocStringExtensions.jl.git"
+
+[sources.OptimizationBase]
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationBase"
+url = "https://github.com/nsiccha/Optimization.jl.git"
+
+[sources.OptimizationOptimJL]
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationOptimJL"
+url = "https://github.com/nsiccha/Optimization.jl.git"
+
+[sources.RecipesBase]
+rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
+subdir = "RecipesBase"
+url = "https://github.com/nsiccha/Plots.jl.git"
+
+[sources.SciMLBase]
+rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
+url = "https://github.com/nsiccha/SciMLBase.jl.git"
+
+[sources.SciMLOperators]
+rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
+url = "https://github.com/SciML/SciMLOperators.jl.git"
+
+[sources.SparseConnectivityTracer]
+rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"
+url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl.git"
+
+[sources.WarmupHMC]
+rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
+url = "https://github.com/nsiccha/WarmupHMC.jl.git"

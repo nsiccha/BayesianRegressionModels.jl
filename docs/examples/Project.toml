@@ -9,6 +9,7 @@ Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
@@ -22,10 +23,10 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
 BridgeStan = "2.9"
-Enzyme = "0.13"
+Enzyme = "0.13.222"
 PSIS = "0.9"
-PowerScaling = "0.1.0"
-WarmupHMC = "0.3"
+PowerScaling = "0.1.1"
+WarmupHMC = "0.3.35"
 julia = "1.10"
 
 [sources.BayesianRegressionModels]
@@ -33,16 +34,64 @@ path = "../.."
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "8d27c83f6928781a39c99c31fd3d528b50ef2dad"
+rev = "125ea24d8f19fed66312a54174791e191d00629b"
 
 [sources.StanBlocks]
-rev = "c9504e9911da428cec94389f98f9757455321ab7"
+rev = "555f2d95036f165104305677a616396c35e02bf0"
 url = "https://github.com/nsiccha/StanBlocks.jl"
 
 [sources.Treebars]
-rev = "44c37e60e22bab9e8a0d3ab88bd47b575dec6bb0"
+rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
 url = "https://github.com/nsiccha/Treebars.jl"
 
 [sources.WarmupHMC]
-rev = "68a6cc24e9ab0dee76ca5f8ab3b27c2052be8aec"
-url = "https://github.com/nsiccha/WarmupHMC.jl"
+rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
+url = "https://github.com/nsiccha/WarmupHMC.jl.git"
+
+[sources.Distributions]
+url = "https://github.com/nsiccha/Distributions.jl.git"
+rev = "7beed552589bfb593038b1055827724695c3b492"
+
+[sources.Enzyme]
+url = "https://github.com/nsiccha/Enzyme.jl.git"
+rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
+
+# Current CompilerCaching and CEnum together, retaining Julia 1.10.
+[sources.LMDB]
+url = "https://github.com/nsiccha/LMDB.jl.git"
+rev = "029c338dab880bae326a35415a87c76984a2ed28"
+
+[extras]
+Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
+SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
+
+[sources.DocStringExtensions]
+url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
+rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
+
+[sources.SciMLBase]
+url = "https://github.com/nsiccha/SciMLBase.jl"
+rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
+
+[sources.OptimizationBase]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationBase"
+
+[sources.OptimizationOptimJL]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationOptimJL"
+
+[sources.SciMLOperators]
+url = "https://github.com/SciML/SciMLOperators.jl"
+rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
+
+[sources.SparseConnectivityTracer]
+url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
+rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"

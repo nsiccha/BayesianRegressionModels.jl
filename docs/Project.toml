@@ -5,7 +5,9 @@ Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 DocumenterVitepress = "4710194d-e776-4893-9690-8d956a29c365"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
 LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
+NodeJS = "2bd173c7-0d6d-553b-b6af-13a54713934c"
 ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
@@ -13,24 +15,57 @@ StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [compat]
-AlgebraOfVega = "0.2.76"
+AlgebraOfVega = "0.2.108"
+DocumenterVitepress = "0.3.14"
 JSON = "1"
-StanBlocks = "0.2.40"
+KLU = "0.6.2"
+NodeJS = "2.0.2"
+StanBlocks = "0.2.82"
 ZipFile = "0.10"
 
 [sources.BayesianRegressionModels]
 path = ".."
 
-# Public commits the docs build develops for the figure runtime and its web
-# dependencies. They are not a `[sources]` table: Pkg 1.11 and later honour
-# `[sources]`, and a url pin there conflicts with the workflow developing the
-# same package from its public clone (`.github/workflows/Docs.yml` reads this
-# table and clones each pin). Julia 1.10 ignored `[sources]`, which is why the
-# pins used to live there.
-#
-# Only a package the docs need at a different commit than the test environment
-# belongs here; every other one (HTMXObjects, DynamicObjects, HTMX, Treebars,
-# StanBlocks, ...) comes from `test/Project.toml`'s `[sources]`, so a floor
-# raise moves the docs build with the tested pins.
+# Optional docs-specific overrides for the workflow's source closure.
+# Otherwise it uses the package/test pins. The workflow removes this active
+# project's URL sources before developing the exact cloned paths, since Pkg
+# 1.11+ rejects a URL source alongside a path develop of the same package.
 
 [docs_pins]
+
+[sources.AlgebraOfVega]
+url = "https://github.com/nsiccha/AlgebraOfVega.jl.git"
+rev = "61735aecd76dc4a88f36cbe243627d92fbcff7ea"
+
+[sources.Distributions]
+url = "https://github.com/nsiccha/Distributions.jl.git"
+rev = "7beed552589bfb593038b1055827724695c3b492"
+
+[sources.ReactiveKernels]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+
+[sources.ReactiveKernelsPPL]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+subdir = "packages/ReactiveKernelsPPL"
+
+[sources.StanBlocks]
+url = "https://github.com/nsiccha/StanBlocks.jl.git"
+rev = "555f2d95036f165104305677a616396c35e02bf0"
+
+[sources.SelectedInversion]
+url = "https://github.com/nsiccha/SelectedInversion.jl.git"
+rev = "664f4324a406be5a6bc2c559547e8ac9219f69ff"
+
+[sources.KLU]
+url = "https://github.com/nsiccha/KLU.jl.git"
+rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
+
+[sources.DocumenterVitepress]
+url = "https://github.com/nsiccha/DocumenterVitepress.jl.git"
+rev = "35f9df9da53662dfc20d7ee2f7dcc0d243e60073"
+
+[sources.NodeJS]
+url = "https://github.com/nsiccha/NodeJS.jl.git"
+rev = "0d6d10698fac72c61f7094bfbe4b65f67330d84c"

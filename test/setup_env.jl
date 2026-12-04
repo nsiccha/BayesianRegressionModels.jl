@@ -51,7 +51,7 @@
 #
 # It is idempotent — re-running it validates/reuses the exact cached checkouts —
 # so it is safe to run before any suite when unsure of the env's state.
-using Pkg
+using Pkg, TOML
 
 include("dependency_floors.jl")
 
@@ -61,20 +61,39 @@ const TESTENV = @__DIR__
 # name => (github url, pinned commit)   — comment records the branch the commit
 # is on, for humans; the pin itself is the full SHA and needs no branch.
 const PINS = [
-    ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "8f7d382df700d3780ed31d093bc4983d3734a6c6"),  # 0.3.0: WarmupHMC dependency; BRM no longer depends on this directly
-    ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "8d27c83f6928781a39c99c31fd3d528b50ef2dad"),  # 0.1.0: generic power-scaling sensitivity on PSIS.jl
-    ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "c4e04937549881e7591bb1425fa5fe58c8ef1a02"), # 1.3.1: HTMXObjects 0.1.135 requires HTMX 1.3
-    ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "fadb947a30617bfcb22d999fe1943507faffd6a6"), # 0.1.135: prose headings nest under their section; includes 0.1.65 plain-text views and 0.1.62 documentation projection
-    ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "66772c9b3eced58a2d49ccee49af01d1f50ab47f"), # 0.5.21: HTMXObjects 0.1.135 requires DynamicObjects 0.5.19
-    ("TreeArrays", "https://github.com/nsiccha/TreeArrays.jl.git", "f0a52217ffb346f6d32ca8965eebb1b994905587"),
-    ("AlgebraOfVega", "https://github.com/nsiccha/AlgebraOfVega.jl.git", "4c3390492d4973423e9a25f7616393e686de2259"),
-    # Fleet-only pivoted KLU selected inversion; registered 0.2.2 lacks it.
-    ("SelectedInversion", "https://github.com/timweiland/SelectedInversion.jl.git", "8b1ee1077cea94c1aff746e182681ae39ce91526"),
+    # DocStringExtensions 0.10 closure used by WarmupHMC; the Optimization
+    # repository contributes only its two subpackages, not the umbrella.
+    ("DocStringExtensions", "https://github.com/JuliaDocs/DocStringExtensions.jl", "7c7eb4eb364c26c3dbca3df57a46272aa5742377"),
+    # SciMLSensitivity in the RK example inventory needs LinearSolve 5;
+    # this published repair admits the same DocStringExtensions 0.10 closure.
+    ("LinearSolve", "https://github.com/nsiccha/LinearSolve.jl.git", "2b9a4378fecb5a7a938aba88b4e0f40a75b0781c"),
+    ("SciMLBase", "https://github.com/nsiccha/SciMLBase.jl", "2b957c12f4b7b48ab835bc1ce0f28435e146489f"),
+    ("SciMLOperators", "https://github.com/SciML/SciMLOperators.jl", "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"),
+    ("SparseConnectivityTracer", "https://github.com/JuliaDiff/SparseConnectivityTracer.jl", "5470bb186f9ea73efa2807a9fafd11b866d832f8"),
+    ("Optimization", "https://github.com/nsiccha/Optimization.jl", "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"),
+    ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"),  # 0.3.1: current scalar centering and stable simplex primitives
+    ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "125ea24d8f19fed66312a54174791e191d00629b"),  # 0.1.1: offset columns, small components and extreme-support corrections
+    ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"), # 1.4.7, dev
+    ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"), # 0.1.232, devibe
+    ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"), # 0.5.57, pre-inference
+    ("TreeArrays", "https://github.com/nsiccha/TreeArrays.jl.git", "e474d649249ab851ffef3e3aeff70f8f7d24533a"),
+    ("AlgebraOfVega", "https://github.com/nsiccha/AlgebraOfVega.jl.git", "61735aecd76dc4a88f36cbe243627d92fbcff7ea"),
+    # Public dogfood retains pivoted KLU inversion and its checked boundaries;
+    # registered 0.2.2 does not carry these repairs.
+    ("SelectedInversion", "https://github.com/nsiccha/SelectedInversion.jl.git", "664f4324a406be5a6bc2c559547e8ac9219f69ff"),
+    # Current KLU solver and locking, with eager/lazy SuiteSparse initialization
+    # repaired for Julia 1.10 as well as current stable Julia.
+    ("KLU", "https://github.com/nsiccha/KLU.jl.git", "e97a101932d2ab172289f9d6f25814cb5ef84a22"),
     # One-sided LogNormal moments and tail-stable truncation mass, plus the
     # public support correction: reject invalid DirichletMultinomial
     # counts/totals before gamma evaluation. An RK/RKPPL version floor alone
     # cannot select this Distributions revision (snag dirichlet-multin-457e95cf).
-    ("Distributions",     "https://github.com/nsiccha/Distributions.jl.git",     "63b968eaae73193f73d784529dc291253d62ee6f"),  # fix/truncated-lognormal-moments (also carries support correction)
+    ("Distributions",     "https://github.com/nsiccha/Distributions.jl.git",     "7beed552589bfb593038b1055827724695c3b492"),  # dogfood, retains the moments and support repairs
+    # Select both maintained dependencies explicitly on Julia 1.10.
+    ("SpecialFunctions", "https://github.com/nsiccha/SpecialFunctions.jl.git", "34ca7f6c7fd3698bd5db1642f9435124ea8996a1"),
+    ("StatsFuns", "https://github.com/nsiccha/StatsFuns.jl.git", "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"),
+    # Current CompilerCaching and CEnum together, retaining Julia 1.10.
+    ("LMDB", "https://github.com/nsiccha/LMDB.jl.git", "029c338dab880bae326a35415a87c76984a2ed28"),
     # 359a4fae (StanBlocks 0.2.8) adds the native explicit-total
     # Dirichlet-multinomial density, pointwise likelihood and predictive RNG.
     # StanBlocks 0.2.10 preserves infinite bound data through BridgeStan JSON.
@@ -107,17 +126,24 @@ const PINS = [
     # StanBlocks 0.2.72 embeds a sub-model called through a `GlobalRef` head like its
     # name, which a caller-module SBBRMI body names BRM's submodels by (snag
     # StanBlocks globalref-submod-4e508e79).
-    ("StanBlocks",        "https://github.com/nsiccha/StanBlocks.jl.git",        "31238a0fbf1040ec765d93d8b2154e9cdd2f5c51"),  # devibe: `restricted(family, args...; lower, upper)` declares the bounds and keeps the plain kernel (566bbc0f, StanBlocks 0.2.7, snag in-slic-declare-996328e0), which SBBRMI emits for every prior bound; a `truncated` draw succeeds whatever mass its window holds: after 100 misses it inverts the base CDF on the window (9a4fb3a6, StanBlocks 0.2.6, snag truncated-rng-re-bd555cae), which BRM's omitted truncated responses and `_gen` draws call; `rv[idx]` selects groups of a ragged value and `sum(rv)` adds its groups elementwise (ffbaff09, StanBlocks 0.2.2, snag selecting-severa-027a8191), which BRM's model-scope reads of a ragged plate output pass through; Stan's `sum_to_zero_constrain`/`_unconstrain`/`_jacobian` trace (8e57a83, snag sum-to-zero-cons-90a72024) and `head`/`tail`/`reverse` (359844e, snag stan-vector-buil-5792b9e5), which `T::shares(total)` cell latents call, both in f5e4650; a `Vector{Matrix}` data value ingests as a `RaggedMatrix` and `X[g]` reads the g-th matrix in a plate cell (c9504e99, snag ragged-matrix-da-163255e9); a plate cell may bind a matrix local of fixed or per-cell size (a57951eb, snag binding-a-per-ce-e16efa8d); a plate's Stan names follow from each value's own name, without the `__pl_mem_1` suffix (1d93a65), and `stan_interface` / `stan_data_json` describe the program (dc3f713), both in fd91d0c; tuple descriptor entries carry their components in `fields` (785edf4); ragged sizes are reported derived (9118764); a values-free `maybecv(:y)` marks an observation with no values as predicted given a fit (c4671eb, snag held-out-observa-58a2eb13); shared scan arguments read once per step, linear in series length (b97fc5a6); Stan's vectorised builtins (`fmax`, `fmin`, …) evaluate elementwise in the Julia layer, so a per-axis `fmax(0.0, lo)` bound reads one value per coordinate (c7293b88); descriptor inputs/outputs carry `constraint_values`, their bounds evaluated against the bound data (b233afbc); a `ValueFamily` as the base family of `weighted`/`truncated`/`censored`/`interval_censored` with `lcdf=`/`lccdf=` companions (94e414bb); descriptor outputs carry their value shape as `dims`; non-finite literals render as Stan infinity builtins; `weighted` over censored/truncated/interval_censored; an exchangeable ordered prior re-draws as the sorted iid draw; observed scans and per-cell scan lengths (82a954da), also through a do-cell parameter that shadows its data name (4ee6e0e8); integer step locals in nested scans (2f5b6203); a latent or observed `@scan` inside a called `@slic` submodel (e67bc314), observing a plate cell's group (d3483f11); `interval_censored`'s interval by keyword and unknown combinator keywords refused (897557c); typed `=` in `stan_descriptor` (204e5a7)
+    ("StanBlocks",        "https://github.com/nsiccha/StanBlocks.jl.git",        "555f2d95036f165104305677a616396c35e02bf0"),  # devibe: `restricted(family, args...; lower, upper)` declares the bounds and keeps the plain kernel (566bbc0f, StanBlocks 0.2.7, snag in-slic-declare-996328e0), which SBBRMI emits for every prior bound; a `truncated` draw succeeds whatever mass its window holds: after 100 misses it inverts the base CDF on the window (9a4fb3a6, StanBlocks 0.2.6, snag truncated-rng-re-bd555cae), which BRM's omitted truncated responses and `_gen` draws call; `rv[idx]` selects groups of a ragged value and `sum(rv)` adds its groups elementwise (ffbaff09, StanBlocks 0.2.2, snag selecting-severa-027a8191), which BRM's model-scope reads of a ragged plate output pass through; Stan's `sum_to_zero_constrain`/`_unconstrain`/`_jacobian` trace (8e57a83, snag sum-to-zero-cons-90a72024) and `head`/`tail`/`reverse` (359844e, snag stan-vector-buil-5792b9e5), which `T::shares(total)` cell latents call, both in f5e4650; a `Vector{Matrix}` data value ingests as a `RaggedMatrix` and `X[g]` reads the g-th matrix in a plate cell (c9504e99, snag ragged-matrix-da-163255e9); a plate cell may bind a matrix local of fixed or per-cell size (a57951eb, snag binding-a-per-ce-e16efa8d); a plate's Stan names follow from each value's own name, without the `__pl_mem_1` suffix (1d93a65), and `stan_interface` / `stan_data_json` describe the program (dc3f713), both in fd91d0c; tuple descriptor entries carry their components in `fields` (785edf4); ragged sizes are reported derived (9118764); a values-free `maybecv(:y)` marks an observation with no values as predicted given a fit (c4671eb, snag held-out-observa-58a2eb13); shared scan arguments read once per step, linear in series length (b97fc5a6); Stan's vectorised builtins (`fmax`, `fmin`, …) evaluate elementwise in the Julia layer, so a per-axis `fmax(0.0, lo)` bound reads one value per coordinate (c7293b88); descriptor inputs/outputs carry `constraint_values`, their bounds evaluated against the bound data (b233afbc); a `ValueFamily` as the base family of `weighted`/`truncated`/`censored`/`interval_censored` with `lcdf=`/`lccdf=` companions (94e414bb); descriptor outputs carry their value shape as `dims`; non-finite literals render as Stan infinity builtins; `weighted` over censored/truncated/interval_censored; an exchangeable ordered prior re-draws as the sorted iid draw; observed scans and per-cell scan lengths (82a954da), also through a do-cell parameter that shadows its data name (4ee6e0e8); integer step locals in nested scans (2f5b6203); a latent or observed `@scan` inside a called `@slic` submodel (e67bc314), observing a plate cell's group (d3483f11); `interval_censored`'s interval by keyword and unknown combinator keywords refused (897557c); typed `=` in `stan_descriptor` (204e5a7)
     # Cooperative interruption used by BRM's progress hooks.
     # Treebars 0.1.5 satisfies the pinned ReactiveKernelsPPL extension floor.
     # Treebars 0.1.5: nested progress used by recoverable adaptive SMC pilots.
     # Treebars 0.1.7: DynamicObjects 0.5.21 (required by HTMXObjects 0.1.135) requires Treebars 0.1.6.
-    ("Treebars",          "https://github.com/nsiccha/Treebars.jl.git",          "b11cf224c1d7f29bca67346829a3779c7801bdce"),
+    ("Treebars",          "https://github.com/nsiccha/Treebars.jl.git",          "1e52b7845eb8033697e6a3884210ceba47ddc5c2"),
     # 0.2.11: public covariance projection used by selective SMC carries.
     # 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
     # 0.3.0: accessors read earlier pairs at their model values, which BRM's
     # centering accessors require (todo 08c6jet).
-    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "68a6cc24e9ab0dee76ca5f8ab3b27c2052be8aec"),
+    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "f96b0abd53209a7031c114b879c922126fbbe76f"),
+    # Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
+    ("Pathfinder", "https://github.com/nsiccha/Pathfinder.jl.git", "2bca4aa6468290fb0e542da41faccc9f3039c46f"),
+    # RecipesBase 1.4 lives in this monorepo. Its public dogfood revision
+    # retains Julia 1.10 support; only the RecipesBase subdirectory is developed.
+    ("Plots", "https://github.com/nsiccha/Plots.jl.git", "27d626b6ee13fc89bac5a318dba45071931c311f"),
+    # Current PrecompileTools with the maintained Julia 1.10 compiler path.
+    ("PrecompileTools", "https://github.com/nsiccha/PrecompileTools.jl.git", "e1198b45970f68eb507df5088696ce49684c7eff"),
     ("SequentialMonteCarlo", "https://github.com/awllee/SequentialMonteCarlo.jl.git", "d3a322394c7a1df07e3b5e941acc2960f4daf656"),
     # Current plain-function/array PPL surface, with data-only declaration inputs
     # retained before predictor inlining (computed membership axes; 606d76d0),
@@ -566,14 +592,15 @@ const PINS = [
     # RK 0.1.504 batches nested member arrays; RKPPL 0.1.329 preserves public
     # per-cell HAVE cuts. RKPPL 0.1.332 also preserves explicit plate axes and
     # frozen nested input shapes when replay omits training arrays. The pin
-    # includes MutatingFunctions 0.1.6 adoption.
+    # includes MutatingFunctions 0.1.6 adoption and contains 889bf7315
+    # (RK 0.1.515), whose gradients infer each slot's setup once.
     # RK 0.1.517 owns nested output arrays across reused cells, restoring
     # keyed-member density and gradient parity with a shared site margin
     # (test/component_keyed_readings.jl).
     ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "21ac82d7c6cb935626eb9593599a458c9b271cc2"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
-    ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "3bfb4c247fb349e0c209cad5e9af61da9d68a72d"),  # main
+    ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
     # consumed by RK, retaining concrete-call apply!! specialization.
     ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "0a288a655832b7cd8fe45907cd5af6c8ba92c743"),  # main
@@ -688,7 +715,7 @@ const PINS = [
     # Hessian product. An `AR1Normal` plate cell's Laplace HVPs raised
     # EnzymeRuntimeActivityError there and fell back to reverse over forward
     # (BRM snag ar1normal-plate-a2960527, point 3).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "1da362410f3855f8179f0e0c013e8dcef6226256"),  # dogfood
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "fca125e295ceda35b2d7938128a0284fdc685a7a"),  # dogfood
 ]
 
 # Derive every host mirror from the pins so newly added dependencies also
@@ -738,6 +765,10 @@ function main()
     # Enzyme's EnzymeCore is its nested `lib/EnzymeCore` (Enzyme's
     # `[sources]`, which Pkg 1.10 ignores).
     paths["EnzymeCore"] = joinpath(paths["Enzyme"], "lib", "EnzymeCore")
+    paths["RecipesBase"] = joinpath(pop!(paths, "Plots"), "RecipesBase")
+    optimization_root = pop!(paths, "Optimization")
+    paths["OptimizationBase"] = joinpath(optimization_root, "lib", "OptimizationBase")
+    paths["OptimizationOptimJL"] = joinpath(optimization_root, "lib", "OptimizationOptimJL")
     # Nested monorepo packages develop from the pinned ReactiveKernels
     # checkout (same revision, no separate pins).
     rk_root = paths["ReactiveKernels"]
@@ -750,15 +781,29 @@ function main()
     paths["ReactiveKernelsPPLExamples"] =
         joinpath(rk_root, "packages", "ReactiveKernelsPPLExamples")
 
-    Pkg.activate(TESTENV)
-    Pkg.develop(PackageSpec[
-        PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
-    ])
-    Pkg.instantiate(; allow_autoprecomp=false)
-    # Before the first precompile, so Enzyme_jll builds against the declared
-    # libEnzyme.
-    apply_dogfood_libenzyme()
-    Pkg.precompile()
+    # Julia 1.11+ rejects a URL source alongside a path develop of the same
+    # package. The exact checkouts above are the sources for this resolve.
+    # Preserve the authored project, including comments, on success or failure.
+    project_file = joinpath(TESTENV, "Project.toml")
+    project_bytes = read(project_file)
+    project = TOML.parse(String(copy(project_bytes)))
+    delete!(project, "sources")
+    try
+        open(project_file, "w") do io
+            TOML.print(io, project)
+        end
+        Pkg.activate(TESTENV)
+        Pkg.develop(PackageSpec[
+            PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
+        ])
+        Pkg.instantiate(; allow_autoprecomp=false)
+        # Before the first precompile, so Enzyme_jll builds against the declared
+        # libEnzyme.
+        apply_dogfood_libenzyme()
+        Pkg.precompile()
+    finally
+        write(project_file, project_bytes)
+    end
     return nothing
 end
 

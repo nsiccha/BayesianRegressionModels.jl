@@ -53,8 +53,8 @@ floating-point roundoff. The SB `center` mean is `sum(x) / length(x)`, the RK
 graph's the streaming mean, so the two backends' `center` agree to roundoff.
 
 A name that is not a fitted `center`/`zscale`/`standardize` term errors,
-listing the fitted names. On an `RKBRMI`, a transform used only as an `&`
-interaction operand is staged under an internal name and is not listed.
+listing the fitted names. A transform used only as an `&` interaction operand
+is listed under its shared transform label on both backends.
 """
 function brm_transform_constants end
 
@@ -263,7 +263,9 @@ function _rk_transform_records(sites, derived)
     records = NamedTuple[]
     for name in sort!(collect(keys(sites)); by=string)
         index = findfirst(spec -> spec.name === name, derived)
-        # An `&` operand is staged under an internal `rkd_*` name.
+        # Interaction operands keep unique internal names, but their labels
+        # identify the same fitted transforms as standalone terms.
+        isnothing(index) && (index = findfirst(spec -> spec.label === name, derived))
         isnothing(index) && continue
         anchors = _rk_transform_anchors(
             _rk_indexed_definition(derived, derived[index].expression))
@@ -282,8 +284,3 @@ function _rk_transform_records(sites, derived)
     end
     Tuple(records)
 end
-
-_brm_transform_missing_reason(rk::RKBRMI, name::Symbol) =
-    haskey(_brm_transform_sites(parent(rk)), name) ?
-        " on the RK backend (it is used only inside an `&` interaction, which the " *
-        "RK program stages under an internal name)" : ""

@@ -133,4 +133,26 @@ end
         @test_throws "(k=3, c=1.5, L=2.625) is not below the upper bound 1.0" RKBRMI(
             builder(RK_HSGP_OPTION_DATA))
     end
+    for prior in (:(Uniform(length_scale_floor, span)),
+                  :(truncated(LogNormal(0, 1); lower=length_scale_floor, upper=span)))
+        builder = eval(:(@brm begin
+            location ~ 0 + hsgp(t; k=3)
+            length_scale(:, hsgp(t)) ~ $prior
+            y ~ Normal(location, 1)
+        end))
+        data = (; RK_HSGP_OPTION_DATA..., span=5.0)
+        sb = SBBRMI(builder(data); mod=@__MODULE__)
+        floor = brm_length_scale_floor(brm_descriptor(sb), :location; term=:hsgp_t)
+        for span in (1.0, floor)
+            @test_throws "is not below the upper bound" RKBRMI(builder((; data..., span)))
+        end
+        rk = RKBRMI(builder(data))
+        @test rk isa RKBRMI
+        @test_throws "is not below the upper bound" reprocess(rk, (; data..., span=1.0))
+        @test_throws "is not below the upper bound" reprocess(rk,
+            (; data..., t=3 .* data.t); freeze_constants=false)
+        @test reprocess(rk, (; data..., t=3 .* data.t, span=20.0);
+            freeze_constants=false) isa RKBRMI
+        @test reprocess(rk, data) isa RKBRMI
+    end
 end
