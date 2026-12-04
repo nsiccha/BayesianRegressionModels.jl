@@ -280,6 +280,24 @@ term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row
         @test coords(chains, :chain) == 1:2
         @test coords(parent(chains)[2], :level) == ["u", "v", "w"]
     end
+
+    @testset "car: :level by area" begin
+        areas = ["a", "b", "c", "d", "e", "f", "g", "h"]
+        @test coords(term_tree(f, C, :car_mu_area_effects), :level) == areas
+        @test coords(term_tree(f, C, :car_mu_area_theta), :level) == areas
+        @test coords(term_tree(f, C, :car_mu_area_phi), :level) == TERM_PHI_AREAS
+        # Each row reads its own area's effect.
+        effects = term_tree(f, C, :car_mu_area_effects)
+        @test parent(term_tree(f, C, :car_mu_area)) ==
+            parent(effects)[:, [findfirst(==(a), areas) for a in D.area]]
+        # A structured or unstructured coordinate moves only its own area.
+        for carrier in (:car_mu_area_phi, :car_mu_area_theta)
+            for (; labels, C) in term_one_hot(f, carrier, (:level,))
+                moved = term_tree(f, C, :car_mu_area_effects)
+                @test coords(moved, :level)[findall(!iszero, vec(parent(moved)))] == [only(labels)]
+            end
+        end
+    end
 end
 
 @testset "formula-term parameter variants are labelled too" begin
@@ -332,6 +350,16 @@ end
         end
         @test coords(term_tree(f, C, :rw_nu_day_basis), :basis) == 1:6
         @test coords(term_tree(f, C, :rw_nu_tt_z), :step) == D.tt[2:end]
+    end
+
+    @testset "ICAR fields: scaled islands and plain fields" begin
+        @test coords(term_tree(f, C, :car_mu_area_theta), :level) == ["g"]
+        @test coords(term_tree(f, C, :car_mu_area_phi), :level) == TERM_PHI_AREAS
+        @test coords(term_tree(f, C, :car_nu_area_phi), :level) == TERM_PHI_AREAS
+        for (; labels, C) in term_one_hot(f, :car_mu_area_theta, (:level,))
+            moved = term_tree(f, C, :car_mu_area_effects)
+            @test coords(moved, :level)[findall(!iszero, vec(parent(moved)))] == [only(labels)]
+        end
     end
 end
 

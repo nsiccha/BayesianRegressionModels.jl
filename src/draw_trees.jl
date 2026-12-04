@@ -34,6 +34,9 @@ element is, labelled with the fitted values the model recorded for the term:
 | `rw(t; sum_to_zero = true)` values (`:structured`, order 1) | `:step` | the sorted distinct times |
 | `rw(t; order = 2, sum_to_zero = true)` basis (`:structured`) | `:basis` | positions: the mean, the slope, then second-difference coordinates |
 | `cdar(t; by = g)` innovations (`:innovations`) | `:level × :step` | the fitted levels of `g` × the sorted distinct times |
+| `car(area; ...)` per-area field (`:effects`) and BYM2 noise (`:unstructured`) | `:level` | the areas of the fitted graph, sorted |
+| `car` ICAR field (`:structured`) | `:level` | the areas with neighbours, in the field's connected-component order |
+| scaled ICAR island effects (`:unstructured`) | `:level` | the island areas, sorted |
 
 Single-axis term carriers follow the supplied constrained-name order, as
 coefficients do. Matrix carriers use fitted coordinate order, as random-effect

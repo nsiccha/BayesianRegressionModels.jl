@@ -29,6 +29,8 @@ instead of failing at run time.
   - `dar`/`rw` innovations and order-1 sum-to-zero `rw` values on `:step`, the
     fitted times (an order-2 sum-to-zero basis on `:basis`), and `cdar`
     innovations on `:level × :step`.
+  - `car` fields on `:level`, the areas: the per-area field and BYM2 noise in
+    sorted order, the ICAR field in its component order, scaled-ICAR islands.
 
 ## 0.2.495
 

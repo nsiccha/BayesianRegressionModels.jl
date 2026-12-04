@@ -69,6 +69,7 @@ _brm_term_carriers(::typeof(t2), _t) =
 _brm_term_carriers(::typeof(dar), _t) = (:z,)
 _brm_term_carriers(::typeof(rw), _t) = (:z, :z_new, :phi, :basis)
 _brm_term_carriers(::typeof(cdar), _t) = (:eta, :eta_new, :eta_lev)
+_brm_term_carriers(::typeof(car), _t) = (:phi, :theta, :effects)
 
 _brm_term_carrier_axes(_f, _t, _carrier, _d, _output) = nothing
 
@@ -189,6 +190,45 @@ _brm_term_carrier_axes(::typeof(cdar), _t, ::Val{:eta_lev}, d, output) =
             (:level => Base.OneTo(0), :step => vcat(steps.fitted, steps.appended)) :
             nothing
     end
+
+# `car(area)` over its fitted graph (`nodes`, the sorted area labels): the
+# per-area field and BYM2's unstructured noise in node order, the ICAR field
+# `phi` over the areas with neighbours in its component order (`struct_idx[k]`
+# is area `k`'s position), and a scaled ICAR field's island effects in island
+# order (`island_idx[k]`).
+function _brm_car_graph(d, output)
+    record = _brm_walk_record(d, output, :row_idx, :car)
+    isnothing(record) ? nothing : (; record.type, record.scaled, record.graph)
+end
+function _brm_car_positions(nodes, index, n)
+    labels = Vector{eltype(nodes)}(undef, n)
+    filled = falses(n)
+    for (k, p) in enumerate(index)
+        p > 0 || continue
+        labels[p] = nodes[k]
+        filled[p] = true
+    end
+    all(filled) ? labels : nothing
+end
+function _brm_term_carrier_axes(::typeof(car), _t, ::Val{:effects}, d, output)
+    car_ = _brm_car_graph(d, output)
+    isnothing(car_) ? nothing : (:level => collect(car_.graph.nodes),)
+end
+function _brm_term_carrier_axes(::typeof(car), _t, ::Val{:phi}, d, output)
+    car_ = _brm_car_graph(d, output)
+    isnothing(car_) && return nothing
+    labels = _brm_car_positions(car_.graph.nodes, car_.graph.struct_idx,
+                                car_.graph.n_struct)
+    isnothing(labels) ? nothing : (:level => labels,)
+end
+function _brm_term_carrier_axes(::typeof(car), _t, ::Val{:theta}, d, output)
+    car_ = _brm_car_graph(d, output)
+    isnothing(car_) && return nothing
+    car_.type === :bym2 && return (:level => collect(car_.graph.nodes),)
+    labels = _brm_car_positions(car_.graph.nodes, car_.graph.island_idx,
+                                car_.graph.n_island)
+    isnothing(labels) ? nothing : (:level => labels,)
+end
 
 # A grouped `hsgp(...; by = g)`: its standardized weights `zflat_<suffix>`
 # (entry `(r - 1) * n_basis + j`, basis fastest), their rows × basis block
