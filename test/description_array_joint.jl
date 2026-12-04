@@ -31,7 +31,7 @@ const matrix_term=DescriptionArrayConversions.matrix_term
         y ~ Normal(mu,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-    before=stan_code(sb); frozen=deepcopy(sb.data)
+    before=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
     opaque=DescriptionArrayConversions.opaque_matrix
     root=c->BRMDescriptionFragment(covers=(c.id,))
     gap=brm_description(sb;hooks=(matrix_term=>root,))
@@ -48,7 +48,7 @@ const matrix_term=DescriptionArrayConversions.matrix_term
     @test any(e->occursin("\\operatorname{reshape}_{3\\times 2",e),r.equations)
     @test any(e->occursin("^{\\mathsf T}",e),r.equations)
     @test any(e->occursin("0.5\\,\\mathbf1_{3\\times 2}",e),r.equations)
-    @test stan_code(sb)==before && isequal(sb.data,frozen)
+    @test StanBlocks.stan_code(sb)==before && isequal(sb.data,frozen)
     context=only(filter(c->c.kind===:observation,r.components))
     record=(;columns=(BRMDescriptionReference(:left,:observation),BRMDescriptionReference(:right,:observation)),impute=true)
     @test brm_description_math(context,record)=="\\left[\\mathrm{left}, \\mathrm{right}\\right]"
@@ -79,7 +79,7 @@ end
         (builder(merge(data,(;x=[.2,.4,.5,.6],z=[1.,.7,.9,.8]))),:conditioned,8,0,true),
         (complete(merge(data,(;x=[.2,.4,.5,.6],z=[1.,.7,.9,.8]))),:conditioned,8,0,false))
         sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-        before=stan_code(sb)
+        before=StanBlocks.stan_code(sb)
         r=brm_description(sb)
         @test r.complete
         joint=only(filter(c->c.kind===:observation && c.provenance.observation_sources==(:x,:z),r.components))
@@ -100,6 +100,6 @@ end
         @test occursin("no additional density",brm_description_markdown(r))==allocation
         @test StanBlocks.stanc_check(before;warn_pedantic=false).ok
         @test all(v->!(v isa AbstractVector && eltype(v)===Union{}),values(sb.data))
-        @test stan_code(sb)==before
+        @test StanBlocks.stan_code(sb)==before
     end
 end

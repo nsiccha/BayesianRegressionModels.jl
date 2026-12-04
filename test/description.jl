@@ -42,7 +42,7 @@ const toy_term=DescriptionScientificComponent.toy_term
         y ~ Normal(mu,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-    code=stan_code(sb); frozen=deepcopy(sb.data)
+    code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
     @test StanBlocks.stanc_check(code;warn_pedantic=false).ok
     result=brm_description(sb)
     @test result.complete
@@ -54,7 +54,7 @@ const toy_term=DescriptionScientificComponent.toy_term
     @test Set(p.id for p in result.priors)==Set((:parameter,k) for k in (:b,:r,:s,:u,:z))
     @test any(e->occursin("\\frac{\\mathrm{s}}{\\mathrm{u}}",e) &&
         occursin("\\mathrm{r}",e) && occursin("\\mathrm{z}",e) && occursin("\\mathrm{x}",e),result.equations)
-    @test stan_code(sb)==code && isequal(sb.data,frozen)
+    @test StanBlocks.stan_code(sb)==code && isequal(sb.data,frozen)
 end
 
 @testset "public reference-valued keywords terminate alias cycles" begin
@@ -94,7 +94,7 @@ end
     end
     sb=SBBRMI(m;total_groups=())
     d=brm_descriptor(sb)
-    source=stan_code(sb)
+    source=StanBlocks.stan_code(sb)
     data=deepcopy(sb.data)
     r=brm_description(d;prior_anchors=Dict((:population,:mu,:x)=>"#slope-prior"))
     @test r isa BRMDescription
@@ -135,7 +135,7 @@ end
         (r.priors...,first(r.priors)),r.coverage,r.diagnostics,r.complete)
     # refused: two prior rows with one target leave their links ambiguous (decision 0qmdh75)
     @test_throws ArgumentError brm_description_markdown(repeated)
-    @test stan_code(sb)==source
+    @test StanBlocks.stan_code(sb)==source
     @test isequal(sb.data,data)
     @test brm_descriptor(sb).id==d.id
     @test brm_description(d).equations==r.equations

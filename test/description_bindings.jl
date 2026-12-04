@@ -74,7 +74,7 @@ const default_term=DescriptionKeywordDefault.default_term
     @test prior.source.dimension==(3,)
     @test any(e->startswith(e,"\\mathrm{dimension}=") && occursin("3 + 1",e),r.equations)
     @test !any(e->startswith(e,"\\mathrm{n\\_functions}="),r.equations)
-    @test StanBlocks.stanc_check(stan_code(sb);warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb);warn_pedantic=false).ok
 end
 
 @testset "nested authored bindings and identical formal aliases" begin
