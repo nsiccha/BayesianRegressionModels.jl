@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.489
+
+- Require ReactiveKernels 0.1.517 for correct RK density values and gradients
+  when keyed members return nested arrays, including a member whose own
+  formula reads a shared site margin. Earlier RK versions could reuse an
+  inner output buffer across members, overwriting an earlier member's values.
+
 ## 0.2.488
 
 - RK replay accepts authored record-field group selectors through joined
