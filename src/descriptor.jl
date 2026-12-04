@@ -1720,7 +1720,9 @@ function _brm_ranef_components(outputs, plan, stan)
         isnothing(spec) && continue
         mine = get!(carriers, d.target, Symbol[])
         parts = _ranef_component_carriers(d.target, spec, d.keywords)
-        if haskey(get(plan.bindings, d.target, (;)), :condition_response)
+        # A Normal reading's conditional is Gaussian and its moments are emitted;
+        # a count reading's draw has no such moments.
+        if get(get(plan.bindings, d.target, (;)), :condition_reading, nothing) === :normal
             push!(parts, Symbol(d.target, :_conditional_moments) => :conditional_moments)
         end
         for (name, component) in parts

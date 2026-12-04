@@ -172,6 +172,66 @@ end
     @test isempty(last(BRM._brm_spl_fixed_scale_rows(nonlinear, records)))
 end
 
+@stestset "a Poisson reading of an offset level shares sparse rows" begin
+    # A count reading of a latent level over a known effort, as in a forecast
+    # conditioned on a historical count: its mean reads the level through a
+    # unit offset, so it is a model-value observation, not a regression row.
+    d = (; site=["a", "b", "a", "c"], k=[0, 5, 2, 1], log_effort=log.([1.0, 4.0, 2.0, 3.0]),
+        y=[0, 3, 2, 1], exposure=[1, 2, 1, 3])
+    rk = RKBRMI(@brm d begin
+        level ~ 1 + (1 | site)
+        sd(level, site) = 0.7
+        log(m) ~ 0 + offset(level) + offset(log_effort)
+        k ~ Poisson(m)
+        log(mu) ~ 1 + offset(level)
+        a ~ LogNormal(0, 1)
+        shape = a .* exposure
+        y ~ NegativeBinomial2(mu, shape)
+    end)
+    records = BRM._brm_spl_records(rk, [:site])
+    @test :k in last(BRM._brm_spl_fixed_scale_rows(rk, records))
+    p = brm_laplace_problem(rk; integrate=:site, ad_backend=NLME_AD)
+    @test isempty(p.cells)
+    @test count(==(:k), p.response) == count(==(:y), p.response) == length(d.y)
+    @test BRM._brm_spl_concave(p)
+
+    # Both counts inform each site's draw: solve its scalar score equation
+    # and integrate the curvature against the authored joint density.
+    joint = rk_logdensity_problem(rk; ad_backend=NLME_AD)
+    reader = BRM._rk_value_reader(rk, (:m, :mu, :shape))
+    function oracle(x)
+        u = zeros(length(p.u))
+        u[p.population] .= x
+        law = reader(u)
+        correction = 0.0
+        for (j, site) in enumerate(sort(unique(d.site)))
+            rows = findall(==(site), d.site)
+            z = 0.0
+            for iter in 1:30
+                m = law.m[rows] .* exp(0.7z)
+                mu = law.mu[rows] .* exp(0.7z)
+                prob = mu ./ (law.shape[rows] .+ mu)
+                dispersion = law.shape[rows] .+ d.y[rows]
+                score = 0.7 * sum(d.k[rows] .- m .+ d.y[rows] .- dispersion .* prob) - z
+                h = 1 + 0.7^2 * sum(m .+ dispersion .* prob .* (1 .- prob))
+                if abs(score) < 1e-12
+                    correction += 0.5 * log(2pi / h)
+                    break
+                end
+                iter == 30 && error("reference conditional mode did not converge")
+                z += score / h
+            end
+            u[p.integrated[j]] = z
+        end
+        LogDensityProblems.logdensity(joint, u) + correction
+    end
+    for x in (zeros(length(p.names)), 0.3 .* randn(Xoshiro(88), length(p.names)))
+        v, g = LogDensityProblems.logdensity_and_gradient(p, x)
+        @test v ≈ oracle(x) atol=1e-8
+        @test g ≈ values_fd(oracle, x) rtol=2e-7 atol=2e-8
+    end
+end
+
 @stestset "non-centered shares retain completion density corrections" begin
     d = (; g=["a", "a", "b", "b"], ids=["a", "b"], total=[5.0, 4.0],
         x=Union{Missing,Float64}[missing, missing, missing, 1.0],

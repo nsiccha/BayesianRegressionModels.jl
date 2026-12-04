@@ -4646,11 +4646,16 @@ concurrent calls and keep mutable scratch private to the call.
 - `freeze_constants=false` (fresh-fit semantics): re-derive each constant from
   `new_df`, then apply.
 - `condition_groups=(slot=:reading,)` draws a fresh Gaussian intercept for each
-  `slot` in the replay, conditional on the observed Normal response `reading`.
-  The response's identity predictor must include the intercept with coefficient
-  one. All readings of a level inform its one shared draw. Location and
-  measurement SD are evaluated at each transported draw. Other groups may be
-  selected separately with `resample_groups`.
+  `slot` in the replay, conditional on the observed response `reading`. A
+  Normal reading's identity predictor must include the intercept with
+  coefficient one; its conditional is Gaussian. A Poisson or NegativeBinomial2
+  count reading must have a log link whose predictor includes the intercept
+  with coefficient one, directly or through one unit `offset(theta)` of a
+  predictor that does; its conditional is log-concave and each level is drawn
+  from it exactly by rejection. All readings of a level inform its one shared
+  draw. Location, measurement SD and count shape are evaluated at each
+  transported draw. Other groups may be selected separately with
+  `resample_groups`.
 - `resample_groups=()` (default): retain the fitted random-effect coordinates.
   Naming one or more ordinary grouping factors (for example `[:subject]`)
   re-emits the model with cv-contagious sizing for them (the fitted model; with

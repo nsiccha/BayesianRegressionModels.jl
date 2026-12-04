@@ -12,6 +12,42 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.490
+
+- `reprocess(sb, future; condition_groups = (slot = :prev_total,))` reads a
+  count. The reading may be a Poisson or NegativeBinomial2 response with a
+  log link. Its predictor must include the conditioned intercept with
+  coefficient one, either directly or through one unit `offset(theta)` of a
+  predictor that includes it:
+
+  ```julia
+  theta ~ 0 + factor(day_type) + (1 | slot)
+  log(m_prev) ~ 0 + offset(theta) + offset(log_n_prev)
+  prev_total ~ Poisson(m_prev)        # or NegativeBinomial2(m_prev, shape)
+  ```
+
+  Each new level's standardized intercept is drawn from its exact conditional
+  given all of that level's readings, at each transported draw. The
+  conditional is log-concave but not Gaussian. The draw finds the mode by
+  Newton steps, bounds the density by an exponential hull from three
+  tangents and accepts by rejection. A zero count needs no continuity
+  correction. Against the posterior by quadrature
+  (`research/condition_groups_count/exp1.jl`, 20,000 draws each), the draws'
+  means are within 0.003 and their SDs within 1%: Poisson at counts 0, 3
+  and 40, NegativeBinomial2 with shape 2 at counts 0 and 3.
+  A Normal reading is conditioned as before; only it emits
+  `conditional_moments`.
+- A reading whose location, SD or shape reads a grouping named in
+  `resample_groups` is refused. Before, a Normal reading's intercept was drawn
+  given that grouping's prior draw, which is not their joint conditional.
+- `brm_laplace_problem(rk; integrate = …)` makes a Poisson reading like
+  `prev_total` above into sparse regression rows, as it already did for a
+  NegativeBinomial2 or Normal reading. This covers a Poisson observation whose
+  mean is a log-link predictor that reads another predictor. Before, each one
+  was a generic per-observation factor. Values and gradients are unchanged,
+  but in a 300-row fit (`research/condition_groups_count/fit_probe.jl`) one
+  gradient took 0.08–0.11 s and now takes 0.002 s.
+
 ## 0.2.489
 
 - Require ReactiveKernels 0.1.517 for correct RK density values and gradients
