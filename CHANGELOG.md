@@ -26,6 +26,9 @@ instead of failing at run time.
     hyper-predictor level effects and values on `:level`.
   - `s`/`t2` coefficient blocks on `:basis` and their penalty scales on
     `:penalty` (`[:rr, :rn, :nr]` for `t2`).
+  - `dar`/`rw` innovations and order-1 sum-to-zero `rw` values on `:step`, the
+    fitted times (an order-2 sum-to-zero basis on `:basis`), and `cdar`
+    innovations on `:level × :step`.
 
 ## 0.2.495
 

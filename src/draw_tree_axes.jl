@@ -66,6 +66,9 @@ _brm_term_carriers(::typeof(hsgp), _t) = (:beta_raw, :beta_partial, :sqrt_spd, :
 _brm_term_carriers(::typeof(s), _t) = (:b_fixed, :b_pen_raw, :b_pen, :sd_pen)
 _brm_term_carriers(::typeof(t2), _t) =
     (:b_fixed, :b_rr_raw, :b_rn_raw, :b_nr_raw, :b_rr, :b_rn, :b_nr, :sd_pen)
+_brm_term_carriers(::typeof(dar), _t) = (:z,)
+_brm_term_carriers(::typeof(rw), _t) = (:z, :z_new, :phi, :basis)
+_brm_term_carriers(::typeof(cdar), _t) = (:eta, :eta_new, :eta_lev)
 
 _brm_term_carrier_axes(_f, _t, _carrier, _d, _output) = nothing
 
@@ -117,6 +120,75 @@ _brm_term_carrier_axes(::typeof(s), _t, ::Val{:sd_pen}, _d, output) =
     (:penalty => Base.OneTo(prod(output.dims)),)
 _brm_term_carrier_axes(::typeof(t2), _t, ::Val{:sd_pen}, _d, output) =
     (:penalty => collect(_SB_T2_BLOCKS),)
+
+# `dar(time)`: the path starts at zero on the first row, and innovation `t`
+# moves it to row `t + 1`, so each is labelled by the time it moves into.
+function _brm_term_carrier_axes(::typeof(dar), _t, ::Val{:z}, d, output)
+    time = get(d.plan.data, get(output.declaration.keywords, :time, nothing), nothing)
+    time isa AbstractVector || return nothing
+    (:step => time[2:end],)
+end
+
+# `rw(time)` over the sorted distinct times its preprocessing record holds:
+# a zero-start walk's innovation `t` moves it into step `t + 1`, a sum-to-zero
+# walk's standardized values are one per step at order 1, and at order 2 its
+# `basis` (mean, slope, second-difference coordinates) has positions only.
+function _brm_walk_record(d, output, key::Symbol, kind::Symbol)
+    entry = get(d.plan.preproc, get(output.declaration.keywords, key, nothing), nothing)
+    entry isa PreprocEntry && entry.kind === kind ? entry.const_ : nothing
+end
+# The fitted steps, and the steps a replay appends when its record holds them
+# (an unfrozen replay's). A frozen forecast's record keeps only the fitted
+# grid, so the values of its appended steps are not known here.
+function _brm_walk_steps(d, record)
+    n = get(d.plan.data, record.keys.n_steps, nothing)
+    n isa Integer || return nothing
+    (; fitted=record.steps[1:n], appended=record.steps[(n + 1):end])
+end
+function _brm_walk_axes(f, d, output, key, kind)
+    record = _brm_walk_record(d, output, key, kind)
+    isnothing(record) && return nothing
+    steps = _brm_walk_steps(d, record)
+    isnothing(steps) ? nothing : f(record, steps)
+end
+_brm_term_carrier_axes(::typeof(rw), _t, ::Val{:z}, d, output) =
+    _brm_walk_axes(d, output, :time_idx, :rw) do _, steps
+        (:step => steps.fitted[2:end],)
+    end
+_brm_term_carrier_axes(::typeof(rw), _t, ::Val{:phi}, d, output) =
+    _brm_walk_axes(d, output, :time_idx, :rw) do _, steps
+        (:step => steps.fitted,)
+    end
+_brm_term_carrier_axes(::typeof(rw), _t, ::Val{:basis}, _d, output) =
+    (:basis => Base.OneTo(prod(output.dims)),)
+# The innovations of a replay's appended steps (none in a fit).
+_brm_term_carrier_axes(::typeof(rw), _t, ::Val{:z_new}, d, output) =
+    _brm_walk_axes(d, output, :time_idx, :rw) do _, steps
+        length(steps.appended) == prod(output.dims) ?
+            (:step => steps.appended,) : nothing
+    end
+
+# `cdar(step; by = g)`: innovations column-major over fitted levels × steps
+# (`_sb_cdar`'s `eta`, entry `(w - 1) * P + g`), the layout
+# `brm_coordinate_transport` pairs them by. A replay's appended steps
+# (`eta_new`) extend every fitted level. The levels a resample replay redraws
+# (`eta_lev`) are not recorded by the plan, so that carrier is labelled only
+# when it is empty, as in a fit.
+_brm_term_carrier_axes(::typeof(cdar), _t, ::Val{:eta}, d, output) =
+    _brm_walk_axes(d, output, :step_idx, :cdar) do record, steps
+        (:level => record.groups, :step => steps.fitted)
+    end
+_brm_term_carrier_axes(::typeof(cdar), _t, ::Val{:eta_new}, d, output) =
+    _brm_walk_axes(d, output, :step_idx, :cdar) do record, steps
+        length(record.groups) * length(steps.appended) == prod(output.dims) ?
+            (:level => record.groups, :step => steps.appended) : nothing
+    end
+_brm_term_carrier_axes(::typeof(cdar), _t, ::Val{:eta_lev}, d, output) =
+    _brm_walk_axes(d, output, :step_idx, :cdar) do _, steps
+        prod(output.dims) == 0 ?
+            (:level => Base.OneTo(0), :step => vcat(steps.fitted, steps.appended)) :
+            nothing
+    end
 
 # A grouped `hsgp(...; by = g)`: its standardized weights `zflat_<suffix>`
 # (entry `(r - 1) * n_basis + j`, basis fastest), their rows × basis block

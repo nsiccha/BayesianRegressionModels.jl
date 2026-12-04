@@ -29,10 +29,18 @@ element is, labelled with the fitted values the model recorded for the term:
 | grouped `hsgp` hyper-predictor level effects, per-level predictors and values (`log(sd(hsgp(x))) ~ 1 + (1 \\| g)`: `z_sigma`, `r_sigma`, `eta_sigma`, `sigma_vec`; likewise for `length_scale`) | `:level` | the fitted levels of `g` |
 | `s(x)` / `t2(x, z)` fixed and penalized coefficients (`b_fixed`, `b_pen_raw`, `b_rr_raw`, …) | `:basis` | positions within the block |
 | `s(x)` / `t2(x, z)` penalty scales (`sd_pen`) | `:penalty` | `s`: positions; `t2`: `[:rr, :rn, :nr]`, the blocks `sd(lp, t2(x, z), block)` addresses |
+| `dar(t)` innovations (`:innovations`) | `:step` | the time each innovation moves the path into: `t[2:end]` |
+| `rw(t)` innovations (`:innovations`) | `:step` | the sorted distinct times each innovation moves into: all but the first |
+| `rw(t; sum_to_zero = true)` values (`:structured`, order 1) | `:step` | the sorted distinct times |
+| `rw(t; order = 2, sum_to_zero = true)` basis (`:structured`) | `:basis` | positions: the mean, the slope, then second-difference coordinates |
+| `cdar(t; by = g)` innovations (`:innovations`) | `:level × :step` | the fitted levels of `g` × the sorted distinct times |
 
 Single-axis term carriers follow the supplied constrained-name order, as
 coefficients do. Matrix carriers use fitted coordinate order, as random-effect
-carriers do.
+carriers do. The innovations a replay adds for appended steps (`rw`, `cdar`)
+are labelled when the replay's record holds those steps (an unfrozen
+replay), and are empty in a fit. The levels a `cdar` resample replay redraws
+are not recorded, so that carrier is labelled only while it is empty.
 
 Random-effect carriers use the fitted `:level` labels and `(predictor,
 coefficient)` addresses on `:margin`. Standardized draws and effects have

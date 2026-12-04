@@ -249,7 +249,7 @@ function BRM.brm_output_tree(d::BRMDescriptor, draws::AbstractMatrix, names;
     TreeData(view(draws, :, indices), :draw => axes(draws, 1), first(axis) => labels)
 end
 
-# A formula term's matrix carrier (grouped HSGP weights):
+# A formula term's matrix carrier (grouped HSGP weights, `cdar` innovations):
 # its elements in column-major `layout` order, presented as `axes`. Reorders
 # only a coordinate-sized index array; the values stay views into `draws`, in
 # fitted coordinate order whatever the supplied name order, as random-effect

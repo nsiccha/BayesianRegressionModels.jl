@@ -248,6 +248,38 @@ term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row
             @test moved == [only(labels)]
         end
     end
+
+    @testset "walks: :step on the fitted grid, cdar :level × :step" begin
+        @test coords(term_tree(f, C, :rw_mu_day_z), :step) == [2.0, 3.0, 4.0, 5.0, 6.0]
+        @test coords(term_tree(f, C, :dar_mu_tt_z), :step) == D.tt[2:end]
+        cdar_tree = term_tree(f, C, :cdar_mu_day_eta)
+        @test coords(cdar_tree, :level) == ["u", "v", "w"]
+        @test coords(cdar_tree, :step) == 1:6
+        # A fit appends no steps and redraws no level: empty, still named.
+        @test size(parent(term_tree(f, C, :rw_mu_day_z_new))) == (4, 0)
+        @test size(parent(term_tree(f, C, :cdar_mu_day_eta_new))) == (4, 3, 0)
+        @test size(parent(term_tree(f, C, :cdar_mu_day_eta_lev))) == (4, 0, 6)
+        C0 = f.constrain(zero_u)
+        # An innovation moves its walk from the step it is labelled with on.
+        for (carrier, value, time) in ((:rw_mu_day_z, :rw_mu_day, D.day),
+                                       (:dar_mu_tt_z, :dar_mu_tt, D.tt))
+            for (; labels, C) in term_one_hot(f, carrier, (:step,))
+                @test term_changed(f, C, C0, value) == findall(>=(only(labels)), time)
+            end
+        end
+        # A cdar innovation moves only its level's path, from its step on.
+        for (; labels, C) in term_one_hot(f, :cdar_mu_day_eta, (:level, :step))
+            level, step = labels
+            @test term_changed(f, C, C0, :cdar_mu_day) ==
+                findall(i -> D.g[i] == level && D.day[i] >= step, eachindex(D.g))
+        end
+        perm = reverse(eachindex(names))
+        @test parent(brm_output_tree(d, C[:, perm], names[perm];
+            logical=term_output(f, :cdar_mu_day_eta))) == parent(cdar_tree)
+        chains = brm_output_tree(d, [C, C[1:2, :]], names; logical=term_output(f, :cdar_mu_day_eta))
+        @test coords(chains, :chain) == 1:2
+        @test coords(parent(chains)[2], :level) == ["u", "v", "w"]
+    end
 end
 
 @testset "formula-term parameter variants are labelled too" begin
@@ -289,6 +321,17 @@ end
                 @test all(==(only(labels)), D.g[rows])
             end
         end
+    end
+
+    @testset "sum-to-zero and order-2 walks" begin
+        # An order-1 sum-to-zero walk's standardized value at a step is that
+        # step's own value.
+        @test coords(term_tree(f, C, :rw_mu_day_phi), :step) == 1.0:6.0
+        for (; labels, C) in term_one_hot(f, :rw_mu_day_phi, (:step,))
+            @test term_changed(f, C, C0, :rw_mu_day) == findall(==(only(labels)), D.day)
+        end
+        @test coords(term_tree(f, C, :rw_nu_day_basis), :basis) == 1:6
+        @test coords(term_tree(f, C, :rw_nu_tt_z), :step) == D.tt[2:end]
     end
 end
 
