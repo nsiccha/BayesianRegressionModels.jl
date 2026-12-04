@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.490
+## 0.2.492
 
 - `brm_description` describes the `logit` and `logistic` link functions as the
   fitted model evaluates them. `logit(p) ~ 1 + x` and a cell's `logit(w[i])`
