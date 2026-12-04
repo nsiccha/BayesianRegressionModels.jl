@@ -92,6 +92,11 @@ _brmd_call_math(::typeof(StanBlocks.stan.builtin.inv_logit),args,_kwargs,_c) =
 
 _brmd_builtin_call(::typeof(StanBlocks.stan.builtin.inv_logit),c)=BRMDescriptionFragment(covers=(c.id,))
 
+# Stan's `logit` is the same log-odds as LogExpFunctions' `logit`.
+_brmd_call_math(::typeof(StanBlocks.stan.builtin.logit),args,kwargs,c) =
+    _brmd_call_math(logit,args,kwargs,c)
+_brmd_builtin_call(::typeof(StanBlocks.stan.builtin.logit),c)=BRMDescriptionFragment(covers=(c.id,))
+
 # The standard normal CDF Phi and its inverse, by their StatsFuns and Stan names.
 for (fs,op) in (((StatsFuns.normcdf,StanBlocks.stan.builtin.Phi),"\\Phi"),
         ((StatsFuns.norminvcdf,StanBlocks.stan.builtin.inv_Phi),"\\Phi^{-1}"))
@@ -200,7 +205,8 @@ function _brmd_assignment_equation(c,lhs,rhs)
         rows=(lhs*"&=\\bigl[",("&\\quad "*a*(i==length(args) ? "\\bigr]" : ",") for (i,a) in enumerate(args))...)
         return "\\begin{aligned}"*join(rows,"\\\\\n")*"\\end{aligned}"
     end
-    rhs.kind===:call && !(rhs.callable in (+,-,*,/,^,exp,log,sqrt,logistic,
-        StanBlocks.stan.builtin.inv_logit)) && _brmd_law(rhs.callable)===nothing || return ordinary
+    rhs.kind===:call && !(rhs.callable in (+,-,*,/,^,exp,log,sqrt,logistic,logit,
+        StanBlocks.stan.builtin.inv_logit,StanBlocks.stan.builtin.logit)) &&
+        _brmd_law(rhs.callable)===nothing || return ordinary
     _brmd_call_equation(c,lhs,rhs,"=")
 end

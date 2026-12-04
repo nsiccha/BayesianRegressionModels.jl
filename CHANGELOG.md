@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.492
+
+- `brm_description` describes the `logit` and `logistic` link functions as the
+  fitted model evaluates them. `logit(p) ~ 1 + x` and a cell's `logit(w[i])`
+  render as the log-odds `\operatorname{logit}`, whether spelled through
+  LogExpFunctions or StanBlocks. A cell's value-position `logistic(eta[i])`,
+  or `logistic.(u)`, is LogExpFunctions' sigmoid, which the Stan program
+  evaluates as `inv_logit`, and renders as `\operatorname{logit}^{-1}`.
+  Before, both were reported as coverage gaps, and the cell's `logistic` was
+  identified as Stan's two-parameter logistic distribution. A cell's
+  `y[i] ~ logistic(location, scale)` keeps that distribution meaning and stays
+  a reported gap. Stan code, descriptors and priors are unchanged.
+
 ## 0.2.491
 
 - Refresh maintained source dependencies and app registry locks, including the
