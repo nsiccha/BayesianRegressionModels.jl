@@ -28,8 +28,9 @@ function _brm_term_output_axes(d::BRMDescriptor, output::BRMOutput)
     isnothing(grouped) || return grouped
     owner = _brm_output_term_owner(d, output)
     isnothing(owner) && return nothing
-    axes = _brm_term_carrier_axes(getf(owner.entry.value), owner.entry.value,
-                                  Val(owner.carrier), d, output)
+    axes = owner.carrier === :value ? _brm_term_value_axes(d, output) :
+        _brm_term_carrier_axes(getf(owner.entry.value), owner.entry.value,
+                               Val(owner.carrier), d, output)
     isnothing(axes) && return nothing
     (; axes, layout=ntuple(identity, length(axes)))
 end
@@ -47,6 +48,9 @@ function _brm_output_term_owner(d::BRMDescriptor, output::BRMOutput)
             declaration = only(owners).declaration
             declaration.target === output.declaration.target || continue
             stem = _brm_stan_name(declaration)
+            # The statement's own output: the term's per-row value (`:value`,
+            # or `mo`'s design column), which the linear predictor adds.
+            output.name === stem && return (; entry, carrier=:value)
             for carrier in _brm_term_carriers(getf(entry.value), entry.value)
                 Symbol(stem, :_, carrier) === output.name &&
                     return (; entry, carrier)
@@ -72,6 +76,16 @@ _brm_term_carriers(::typeof(cdar), _t) = (:eta, :eta_new, :eta_lev)
 _brm_term_carriers(::typeof(car), _t) = (:phi, :theta, :effects)
 
 _brm_term_carrier_axes(_f, _t, _carrier, _d, _output) = nothing
+
+# A term's per-row value adds to its linear predictor element by element, so it
+# has the predictor's observation positions.
+function _brm_term_value_axes(d, output)
+    rows = [o for o in d.outputs if o.role === :linear_predictor &&
+            o.logical in output.predictors && !isnothing(o.dims)]
+    length(output.dims) == 1 && !isempty(rows) &&
+        all(o -> o.dims == output.dims && isnothing(o.segments), rows) || return nothing
+    (:observation => Base.OneTo(only(output.dims)),)
+end
 
 # `mo(c)` / `mo1(c)`: increment `j` moves the effect from fitted level `j` into
 # level `j + 1`, so each is labelled by the level it moves into. Both emitters

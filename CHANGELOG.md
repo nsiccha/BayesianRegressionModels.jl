@@ -31,6 +31,8 @@ instead of failing at run time.
     innovations on `:level × :step`.
   - `car` fields on `:level`, the areas: the per-area field and BYM2 noise in
     sorted order, the ICAR field in its component order, scaled-ICAR islands.
+  - A term's per-row value (`s_x`, `hsgp_t`, a `mo` design column, …) on
+    `:observation`, as per-row block contributions are.
 
 ## 0.2.495
 

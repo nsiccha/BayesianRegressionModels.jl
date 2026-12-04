@@ -298,6 +298,21 @@ term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row
             end
         end
     end
+
+    @testset "term values: :observation" begin
+        for name in (:s_x, :t2_mu_x_z, :mo_c, :hsgp_t, :hsgp_x_by_g, :rw_mu_day, :dar_mu_tt,
+                     :cdar_mu_day, :car_mu_area)
+            @test coords(term_tree(f, C, name), :observation) == 1:12
+        end
+    end
+
+    # Every sampled output of this model has a tree, and so does every term
+    # carrier among its transformed parameters.
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
 end
 
 @testset "formula-term parameter variants are labelled too" begin
@@ -361,6 +376,14 @@ end
             @test coords(moved, :level)[findall(!iszero, vec(parent(moved)))] == [only(labels)]
         end
     end
+
+    # Every sampled output of this model has a tree, and so does every term
+    # carrier among its transformed parameters.
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
 end
 
 # `cor = multigroup(...)`: the weights live on an inducing grid every level
@@ -384,6 +407,12 @@ const TERM_MG_DATA = merge(TERM_DATA, (; sx=[0.1, 0.7, 0.4], sy=[0.3, 0.2, 0.9])
     for name in (:hsgp_t_by_g_beta_level, :hsgp_t_by_g_beta_scaled)
         tree = term_tree(f, C, name)
         @test (coords(tree, :level), coords(tree, :basis)) == (["u", "v", "w"], 1:5)
+    end
+    # Every output has a tree.
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
     end
 end
 

@@ -37,6 +37,7 @@ element is, labelled with the fitted values the model recorded for the term:
 | `car(area; ...)` per-area field (`:effects`) and BYM2 noise (`:unstructured`) | `:level` | the areas of the fitted graph, sorted |
 | `car` ICAR field (`:structured`) | `:level` | the areas with neighbours, in the field's connected-component order |
 | scaled ICAR island effects (`:unstructured`) | `:level` | the island areas, sorted |
+| a term's per-row value (`s_x`, `hsgp_t`, `rw_mu_day`, a `mo` design column, …) | `:observation` | the rows of its linear predictor |
 
 Single-axis term carriers follow the supplied constrained-name order, as
 coefficients do. Matrix carriers use fitted coordinate order, as random-effect
