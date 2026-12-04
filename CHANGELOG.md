@@ -40,6 +40,13 @@ instead of failing at run time.
 - A reading whose location, SD or shape reads a grouping named in
   `resample_groups` is refused. Before, a Normal reading's intercept was drawn
   given that grouping's prior draw, which is not their joint conditional.
+- `brm_laplace_problem(rk; integrate = …)` makes a Poisson reading like
+  `prev_total` above into sparse regression rows, as it already did for a
+  NegativeBinomial2 or Normal reading. This covers a Poisson observation whose
+  mean is a log-link predictor that reads another predictor. Before, each one
+  was a generic per-observation factor. Values and gradients are unchanged,
+  but in a 300-row fit (`research/condition_groups_count/fit_probe.jl`) one
+  gradient took 0.08–0.11 s and now takes 0.002 s.
 
 ## 0.2.489
 
