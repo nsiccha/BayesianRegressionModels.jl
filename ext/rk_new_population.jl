@@ -1,22 +1,40 @@
 # Sample the level-local declarations of the emitted model, then provide them
 # as HAVE to its own group-effect calculation. Thus known and inferred scales,
 # correlations and the Student-t row scaling follow exactly the fitted graph.
+function _rk_population_block(binder, site)
+    matches = [block for block in keys(binder.levels.level_sets)
+        if site === block || startswith(string(site), string(block, "."))]
+    isempty(matches) && return BRM._rk_record_root(site)
+    matches[argmax(length.(string.(matches)))]
+end
+
 function _rk_population_sites(binder)
     inputs = binder.level_inputs
     groups = Tuple(name for (name, input) in pairs(inputs) if input.kind === :group_effects)
     locals = Dict{Symbol,Tuple}()
+    member_args = Dict{Symbol,Tuple}()
     if !isempty(groups)
+        records = Any[]
         for r in BRM._rk_coordinate_records(binder.rk; adaptive=true)
+            if r.kind === :cell_component
+                append!(records, (BRM._brm_rk_scoped_record((r.declaration,), m) for m in r.members))
+            else
+                push!(records, r)
+            end
+        end
+        for r in records
             r.kind in (:ranef, :mm_ranef, :r2d2_ranef) || continue
-            block = BRM._rk_record_root(r.z)
+            block = _rk_population_block(binder, r.z)
             block in groups || continue
             locals[block] = haskey(r, :mixing) ? (r.z, r.mixing) : (r.z,)
+            haskey(r, :mixing_shape) &&
+                (member_args[r.mixing] = (r.mixing_shape, r.mixing_shape))
         end
     end
     declarations = Tuple(site => input.columns for (name, input) in pairs(inputs)
         for site in get(locals, name, (name,)))
     sites, columns = map(first, declarations), map(last, declarations)
-    (; groups, sites, columns, locals)
+    (; groups, sites, columns, locals, member_args)
 end
 
 # A fresh local generator makes the kernel a pure function of its inputs.
@@ -32,26 +50,49 @@ function _rk_level_sample(key, position, shape, law, a, b)
     rand(rng, law(a, b), shape)
 end
 
+function _rk_level_sample(key, position, shapes::AbstractVector, law, a, b)
+    # Each member gets its own stream, so changing another member's level
+    # count cannot advance this member's generator.
+    map(eachindex(shapes)) do i
+        member_key = _rk_population_key(key, (i,), :member)
+        _rk_level_sample(member_key, position, shapes[i], law,
+            a isa AbstractVector ? a[i] : a, b isa AbstractVector ? b[i] : b)
+    end
+end
+
 # The RHSs of the lowered array priors already carry the fitted scalar/data
 # names (and the emitted expressions for their arguments, e.g. nu / 2).
 # Author one RK fragment with distinct outputs so the fit's old z or w can
 # never be selected as the recipe for a fresh draw.
 function _rk_population_graph(binder)
     rk = binder.rk
-    (; groups, sites, columns, locals) = _rk_population_sites(binder)
+    (; groups, sites, columns, locals, member_args) = _rk_population_sites(binder)
     plan = BRM.rk_bound_plan(rk)
-    priors = Dict(p.name => p for declarations in
+    # RKPPL records the authored per-cell site beside its packed declaration.
+    # Read that mapping rather than infer a private name from a spelling.
+    cell_sites = Dict(internal => site for (internal, (site, _)) in plan.cell_latents)
+    priors = Dict(get(cell_sites, p.name, p.name) => p for declarations in
         (plan.array_parameters, plan.plate_parameters, plan.vector_parameters)
-        for p in declarations if p.name in sites)
+        for p in declarations if get(cell_sites, p.name, p.name) in sites)
     spec = rk.model.spec
     taken = Set{Symbol}(keys(spec.ports))
     fresh(stem) = BRM._rk_ast_fresh_name(stem, taken)
     position = fresh("brm_draw_position")
     keys_port = fresh("brm_stream_keys")
     shapes_port = fresh("brm_level_shapes")
+    sets_port = fresh("brm_new_level_sets")
     fresh_sites = Tuple(fresh("brm_new_" * string(site)) for site in sites)
     parents = Set{Symbol}()
     body = Expr(:block)
+    conditionals = map(_rk_population_conditionals(binder)) do info
+        positions = fresh("brm_retained_positions")
+        index = findfirst(==(first(locals[info.block])), sites)
+        push!(parents, info.level_set)
+        push!(body.args, Expr(:(=), positions,
+            Expr(:call, GlobalRef(@__MODULE__, :_rk_population_positions),
+                info.level_set, :($sets_port[$index]))))
+        (; info..., positions)
+    end
     for (i, (site, out)) in enumerate(zip(sites, fresh_sites))
         prior = priors[site]
         law = if prior.family === :normal
@@ -61,15 +102,21 @@ function _rk_population_graph(binder)
         else
             throw(ArgumentError("unsupported new-level law $(prior.family) for `$site`"))
         end
-        args = values(prior.args)
+        args = get(member_args, site, Tuple(values(prior.args)))
         for arg in args
             union!(parents, intersect(BRM._rk_source_symbols!(Set{Symbol}(), arg), keys(spec.ports)))
         end
         call = Expr(:call, GlobalRef(@__MODULE__, :_rk_level_sample),
             :($keys_port[$i]), position, :($shapes_port[$i]), law, args...)
+        conditional = findfirst(c -> c.mixing === site, conditionals)
+        if conditional !== nothing
+            push!(parents, site)
+            call = Expr(:call, GlobalRef(@__MODULE__, :_rk_population_keep_mixing),
+                call, site, conditionals[conditional].positions)
+        end
         push!(body.args, Expr(:(=), out, call))
     end
-    arguments = Any[position, keys_port, shapes_port]
+    arguments = Any[position, keys_port, shapes_port, sets_port]
     for name in sort!(collect(parents); by=string)
         push!(arguments, Expr(:(::), name, ReactiveKernels.valtype(spec.ports[name])))
     end
@@ -81,7 +128,7 @@ function _rk_population_graph(binder)
     noise = Core.eval(mod, Expr(:macrocall, GlobalRef(ReactiveKernels, Symbol("@kernel")),
         LineNumberNode(0), definition))
     (; spec=ReactiveKernels.compose(spec, noise), groups, sites, columns, locals,
-        position, keys_port, shapes_port, fresh_sites)
+        position, keys_port, shapes_port, sets_port, fresh_sites, conditionals)
 end
 
 # RK's single-output reader may return its array directly.
@@ -102,7 +149,8 @@ function _rk_population(binder)
     graph = _rk_population_graph(binder)
     bound = merge(BRM.rk_bound_data(binder.rk), binder.levels.values)
     sampling = ReactiveKernels.prepare(graph.spec;
-        have=(:unconstrained, graph.position, graph.keys_port, graph.shapes_port, keys(bound)...),
+        have=(:unconstrained, graph.position, graph.keys_port, graph.shapes_port,
+            graph.sets_port, keys(bound)...),
         want=graph.fresh_sites, bound)
     draw = ReactiveKernels.vectorize(sampling; batched=(:unconstrained, graph.position))
     innovations = Tuple(s for group in graph.groups for s in graph.locals[group])
@@ -110,7 +158,90 @@ function _rk_population(binder)
         ReactiveKernels.prepare(binder.rk.model.spec;
             have=(:unconstrained, innovations..., keys(bound)...), want=graph.groups, bound);
         batched=(:unconstrained, innovations...))
-    (; graph..., innovations, draw, read, levels=_rk_population_levels(binder, graph.sites))
+    (; graph..., innovations, draw, read, levels=_rk_population_levels(binder, graph.sites),
+        correction=_rk_population_correction(graph, bound))
+end
+
+# A partially selected joined block retains the other margins at fitted
+# labels. Both its Student-t mixing and conditional correction are graph
+# nodes, so the fitted values and the data-only label lookup stay in RK.
+function _rk_population_conditionals(binder)
+    records = BRM._rk_coordinate_records(binder.rk)
+    result = NamedTuple[]
+    for (block, input) in pairs(binder.level_inputs)
+        haskey(input, :kept) || continue
+        record = only(r for r in records if r.kind === :ranef && BRM._rk_record_root(r.z) === block)
+        mixing = get(record, :mixing, nothing)
+        push!(result, (; block, kept=collect(input.kept), record, mixing,
+            level_set=binder.levels.level_sets[block]))
+    end
+    result
+end
+
+function _rk_population_positions(fitted, requested)
+    lookup = Dict(label => i for (i, label) in enumerate(BRM.CA.levels(fitted)))
+    [get(lookup, label, 0) for label in BRM.CA.levels(requested)]
+end
+
+function _rk_population_keep_mixing(fresh, fitted, positions)
+    result = copy(fresh)
+    for (row, old) in enumerate(positions)
+        old == 0 || (result[row] = fitted[old])
+    end
+    result
+end
+
+function _rk_population_condition(fresh, fitted, tau, correlation, kept, positions)
+    result = copy(fresh)
+    redraw = setdiff(axes(fresh, 2), kept)
+    covariance = tau .* correlation .* transpose(tau)
+    regression = covariance[redraw, kept] / covariance[kept, kept]
+    for (row, old) in enumerate(positions)
+        old == 0 && continue
+        # The residual of an unconditional draw has the conditional
+        # covariance. Shift it to the mean given the retained margins.
+        result[row, redraw] .+= regression * (fitted[old, kept] - fresh[row, kept])
+        result[row, kept] .= fitted[old, kept]
+    end
+    result
+end
+
+function _rk_population_correction(graph, bound)
+    isempty(graph.conditionals) && return nothing
+    spec = graph.spec
+    taken = Set{Symbol}(keys(spec.ports))
+    fresh(stem) = BRM._rk_ast_fresh_name(stem, taken)
+    names = Tuple(c.block for c in graph.conditionals)
+    inputs = map(name -> fresh("brm_fresh_" * string(name)), names)
+    outputs = map(name -> fresh("brm_conditioned_" * string(name)), names)
+    parents = Set{Symbol}()
+    body = Expr(:block)
+    for (info, input, output) in zip(graph.conditionals, inputs, outputs)
+        record = info.record
+        union!(parents, (info.block, info.positions, record.scale))
+        correlation = if record.L === nothing
+            QuoteNode(record.known_cor)
+        else
+            push!(parents, record.L)
+            :($(record.L) * transpose($(record.L)))
+        end
+        push!(body.args, Expr(:(=), output,
+            Expr(:call, GlobalRef(@__MODULE__, :_rk_population_condition),
+                input, info.block, record.scale, correlation,
+                QuoteNode(info.kept), info.positions)))
+    end
+    arguments = Any[Expr(:(::), input, ReactiveKernels.valtype(spec.ports[name]))
+        for (input, name) in zip(inputs, names)]
+    append!(arguments, [Expr(:(::), name, ReactiveKernels.valtype(spec.ports[name]))
+        for name in sort!(collect(parents); by=string)])
+    definition = Expr(:(=), Expr(:call, :brm_conditional_levels, arguments...), body)
+    kernel = Core.eval(_rk_new_module(), Expr(:macrocall,
+        GlobalRef(ReactiveKernels, Symbol("@kernel")), LineNumberNode(0), definition))
+    read = ReactiveKernels.vectorize(ReactiveKernels.prepare(
+        ReactiveKernels.compose(spec, kernel);
+        have=(:unconstrained, inputs..., graph.sets_port, keys(bound)...), want=outputs, bound);
+        batched=(:unconstrained, inputs...))
+    (; names, read)
 end
 
 # The fresh draws' shapes on a design (snag `rk-new-populatio-249be1bc`: binding
@@ -125,11 +256,50 @@ end
 # from those columns alone: no other value of a design reaches the draw, and
 # a design's amounts, times or covariates cost nothing. That cut
 # does not check the design; `binder(design)` does.
+function _rk_member_population_levels(columns...)
+    map(columns...) do member_columns...
+        BRM._brm_label_union([Symbol(:column_, i) => c for (i, c) in enumerate(member_columns)];
+            id=:member, prefix="rk_new_population_effects")
+    end
+end
+
+function _rk_population_level_graph(binder, sets)
+    spec = binder.rk.model.spec
+    member_sets = Dict{Symbol,Tuple}()
+    for (name, input) in pairs(binder.level_inputs)
+        haskey(input, :member) || continue
+        member_sets[binder.levels.level_sets[_rk_population_block(binder, name)]] = input.columns
+    end
+    isempty(member_sets) && return spec, sets
+    # Grouped member smooths carry their fitted level tables as inputs. Emit
+    # the same label-union recipe over their raw per-member grouping columns
+    # for the population shape cut; no full design bind or basis evaluation.
+    taken = Set{Symbol}(keys(spec.ports))
+    aliases = Dict{Symbol,Symbol}()
+    columns = Symbol[]
+    body = Expr(:block)
+    for (name, sources) in sort!(collect(member_sets); by=first)
+        out = BRM._rk_ast_fresh_name(string("brm_new_", name), taken)
+        aliases[name] = out
+        union!(columns, sources)
+        push!(body.args, Expr(:(=), out,
+            Expr(:call, GlobalRef(@__MODULE__, :_rk_member_population_levels), sources...)))
+    end
+    arguments = [Expr(:(::), column, ReactiveKernels.valtype(spec.ports[column]))
+        for column in columns]
+    definition = Expr(:(=), Expr(:call, :brm_member_levels, arguments...), body)
+    mod = _rk_new_module()
+    kernel = Core.eval(mod, Expr(:macrocall, GlobalRef(ReactiveKernels, Symbol("@kernel")),
+        LineNumberNode(0), definition))
+    ReactiveKernels.compose(spec, kernel), map(name -> get(aliases, name, name), sets)
+end
+
 function _rk_population_levels(binder, sites)
     rk = binder.rk
     ports = rk.model.spec.ports
     levels = binder.levels
-    sets = Tuple(levels.level_sets[BRM._rk_record_root(site)] for site in sites)
+    sets = Tuple(levels.level_sets[_rk_population_block(binder, site)] for site in sites)
+    spec, sets = _rk_population_level_graph(binder, sets)
     names = Tuple(unique(sets))
     # A fixed input keeps the fit's value; any other is a column of the design,
     # or the column a fit-role copy twins. The binder already records which
@@ -146,24 +316,38 @@ function _rk_population_levels(binder, sites)
     have = Tuple(sort!([name for name in inputs
         if haskey(ports, name) && get(twins, name, name) in groups && !haskey(bound, name)]; by=string))
     columns = map(name -> get(twins, name, name), have)
-    read = ReactiveKernels.prepare(rk.model.spec; have=(have..., fixed...), want=names, bound)
+    read = ReactiveKernels.prepare(spec; have=(have..., fixed...), want=names, bound)
     # A site's extents beyond its rows are those of the backend's own layout,
     # which no level set changes. (Its rows are its own binding's levels: a
     # data-free backend of a design that resampled them has that design's.)
-    layout = Dict(Symbol(join(p.path, ".")) => p.shape
+    layout = Dict(Symbol(join(p.path, ".")) => p
         for p in parameter_metadata(assign_layout(BRM.rk_bound_plan(rk))))
-    extents = map(site -> Base.tail(layout[site]), sites)
+    extents = map(sites) do site
+        p = layout[site]
+        p.element_shapes === nothing ? Base.tail(p.shape) : Base.tail.(p.element_shapes)
+    end
     positions = map(set -> findfirst(==(set), names), sets)
-    (; read, columns, extents, positions)
+    (; read, columns, extents, positions, names)
 end
 
 # A block's rows: the levels of its level set, as its component's
 # `1:length(levels(g))` counts them (RKPPL reads `DataAPI.levels`).
 _rk_population_rows(set) = length(BRM.CA.levels(set))
+_rk_population_shape(set, extent::Tuple) = (_rk_population_rows(set), extent...)
+_rk_population_shape(sets, extents::AbstractVector) = map(_rk_population_shape, sets, extents)
+
+_rk_empty_population(shape::Tuple) = Array{Float64}(undef, shape..., 0)
+function _rk_empty_population(shapes::AbstractVector)
+    # RK batches member arrays on the outer member × position axes. Inner
+    # ranks are fixed by the declaration; their sizes may differ or be zero.
+    cell_type = isempty(shapes) ? Array{Float64} : Array{Float64,length(first(shapes))}
+    Matrix{cell_type}(undef, length(shapes), 0)
+end
 
 Base.@nospecializeinfer function _rk_population_shapes(binder, population, @nospecialize(design))
     (; read, columns, extents, positions) = population.levels
     # A loop, not a closure over `design`, whose type spells the model's columns.
+    design = BRM._brm_collection_replay_data(BRM.brm_source(binder.rk), design)
     values = Vector{Any}(undef, length(columns))
     for (i, column) in enumerate(columns)
         BRM._brm_df_has_column(design, column) || throw(ArgumentError(
@@ -173,7 +357,8 @@ Base.@nospecializeinfer function _rk_population_shapes(binder, population, @nosp
     end
     sets = Base.invokelatest(read, values...)
     sets = sets isa Tuple ? sets : (sets,)
-    map((p, extent) -> (_rk_population_rows(sets[p]), extent...), positions, extents)
+    map((p, extent) -> _rk_population_shape(sets[p], extent), positions, extents),
+        map(p -> sets[p], positions)
 end
 
 function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,
@@ -187,7 +372,7 @@ function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,
             "rk_new_population_effects: no new-level reader inputs for $(join(levels.uncovered, ", "))"))
     else
         population = BRM._rk_once!(_rk_population, binder, binder.population)
-        shapes = _rk_population_shapes(binder, population, design)
+        shapes, sets = _rk_population_shapes(binder, population, design)
     end
     positions = collect(draw_positions)
     positions isa AbstractVector || throw(ArgumentError("draw positions must form a vector"))
@@ -204,14 +389,21 @@ function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,
         sized = NamedTuple{population.sites}(shapes)
         return NamedTuple{names}(map(names) do name
             site = name in population.groups ? first(population.locals[name]) : name
-            Array{Float64}(undef, sized[site]..., 0)
+            _rk_empty_population(sized[site])
         end)
     end
     streams = map((cols, site) -> _rk_population_key(seed, cols, site),
         population.columns, population.sites)
     noise = _rk_population_outputs(population.sites,
-        Base.invokelatest(population.draw, U, UInt64.(positions), streams, shapes))
+        Base.invokelatest(population.draw, U, UInt64.(positions), streams, shapes, sets))
     effects = population.read === nothing ? (;) : _rk_population_outputs(population.groups,
         Base.invokelatest(population.read, U, (noise[s] for s in population.innovations)...))
+    if population.correction !== nothing
+        correction = population.correction
+        corrected = _rk_population_outputs(correction.names,
+            Base.invokelatest(correction.read, U,
+                (effects[name] for name in correction.names)..., sets))
+        effects = merge(effects, corrected)
+    end
     NamedTuple{names}(map(n -> haskey(effects, n) ? effects[n] : noise[n], names))
 end

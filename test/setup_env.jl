@@ -563,17 +563,17 @@ const PINS = [
     # so a fresh binding exports opaque calibration values as module inputs
     # (RK snag jax-source-raise-32cad379; test/rk_jax_inputs.jl).
     # RKPPL 0.1.325 supports per-cell LKJ factors for correlated collections.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "0718e05d9bd6f7235bf9985d0666eb8e622fd8a8"),
+    # RK 0.1.504 batches nested member arrays; RKPPL 0.1.329 preserves public
+    # per-cell HAVE cuts. RKPPL 0.1.332 also preserves explicit plate axes and
+    # frozen nested input shapes when replay omits training arrays. The pin
+    # includes MutatingFunctions 0.1.6 adoption.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "bd52ab056287485712ebefc82db782273600c6c8"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main
-    # ReactiveKernelsPPL's unregistered MutatingFunctions dependency (RKPPL >=
-    # 0.1.133). 0.1.2 is ahead of the pinned RKPPL's own `[sources]` revision:
-    # `apply!!` compiles for its call's concrete types, so a member returning its
-    # parent-block margin vector prepares under `type_stability = :error` (snag
-    # record-component-232b0853). Not 0.1.1: its per-arity methods made RK keep
-    # buffers for unregistered steps. Keep it at or after this when the RK pin moves.
-    ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "be3971ba5b768208f36a9edf6ec9b150057fa35a"),  # main
+    # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
+    # consumed by RK, retaining concrete-call apply!! specialization.
+    ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "0a288a655832b7cd8fe45907cd5af6c8ba92c743"),  # main
     # d37cb0b4 (Enzyme 0.13.216 dogfood, libEnzyme build 4be29b19): contains
     # 93c452bd, Base concatenation of views, reshapes and transposes of Arrays
     # beside dense or Const arrays in Reverse and Forward (snag

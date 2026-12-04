@@ -233,8 +233,11 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
     (; extrapolate, anchor) = options
     rows = _brm_hsgp_rows(kw, term, context)
     mask = isnothing(rows) ? nothing : rows.mask
+    # A frozen replay already has its basis interval, either from the training
+    # axes or from exported fits. No prediction rows are needed to reuse it.
     sources, axes = _brm_gp_axes(term, context, :hsgp;
-        allow_empty=cov === :periodic || haskey(kw, :domain), mask)
+        allow_empty=cov === :periodic || haskey(kw, :domain) ||
+            _brm_frozen_replay() !== nothing, mask)
     at = _brm_hsgp_at(kw, context, length(first(axes)))
     multiply = _brm_hsgp_multiply(kw, context,
         isnothing(at) ? length(first(axes)) : length(at.idx))

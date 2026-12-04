@@ -2329,6 +2329,27 @@ function _brm_fitted_joint_levels(id::Symbol, columns, data; prefix)
     joint(source) = _brm_joint_levels([c => source(c) for c in columns]; id, prefix)
     frozen = _brm_frozen_replay()
     frozen === nothing && return joint(c -> data[c])
+    if frozen.record !== nothing
+        for column in columns
+            key = (:levels, column)
+            if column in frozen.resample || frozen.fits === nothing
+                _brm_record_fit(frozen, key, _brm_fit_levels(_brm_fit_input_source(column, data[column])))
+            elseif haskey(frozen.fits, key)
+                _brm_record_fit(frozen, key, frozen.fits[key])
+            end
+        end
+    end
+    if any(in(frozen.resample), columns)
+        kept = filter(c -> !(c in frozen.resample), columns)
+        if !isempty(kept)
+            fitted = _brm_frozen_fit(frozen, (:joint_levels, id)) do
+                joint(c -> get(frozen.training, c, data[c]))
+            end
+            foreach(c -> _brm_apply_fitted_levels(fitted, data[c]; prefix), kept)
+        end
+        return _brm_record_fit(frozen, (:joint_levels, id), _brm_label_union(
+            [c => _brm_fit_input_source(c, data[c]) for c in columns]; id, prefix))
+    end
     _brm_frozen_fit(frozen, (:joint_levels, id)) do
         joint(c -> get(frozen.training, c, data[c]))
     end

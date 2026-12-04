@@ -511,9 +511,12 @@ end
     @test_throws "use the default `freeze_constants=true`" reprocess(fit,
         merge(SR.REDRAW, (; yb=[0.1, 0.2, 0.3])); resample_groups=[:kreis_b],
         freeze_constants=false)
-    # not built on RKBRMI yet
-    @test_throws "drawing new levels of a joined block is not implemented" reprocess(
-        RKBRMI(SR.cells(SR.CELLS)), SR.CELLS; resample_groups=[:kreis_b])
+    # RK supplies the new effects at a fitted-coordinate reader boundary.
+    rk = RKBRMI(SR.cells(SR.CELLS))
+    @test reprocess(rk, SR.CELLS; resample_groups=[:kreis_b]).model === rk.model
+    @test !isempty(rk_design_binder(rk; resample_groups=[:kreis_b]).level_inputs)
+    @test_throws "freeze_constants=true" reprocess(rk, SR.CELLS;
+        resample_groups=[:kreis_b], freeze_constants=false)
 end
 
 @stestset "the atlas's ETR hold-out: a joined block and a cdar walk on one column" begin

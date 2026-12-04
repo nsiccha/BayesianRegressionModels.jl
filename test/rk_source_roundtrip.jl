@@ -2,7 +2,7 @@
 # callable bindings and data. No translated-plan modifications are replayed.
 import ReactiveKernelsPPL
 
-function check_rk_source_roundtrip(backend; ad_backend=nothing)
+function check_rk_source_roundtrip(backend; ad_backend=nothing, want=())
     brm = BayesianRegressionModels
     ext = Base.get_extension(brm, :BayesianRegressionModelsReactiveKernelsExt)
     emitted = brm._rk_emit_ast(backend.plan)
@@ -29,6 +29,13 @@ function check_rk_source_roundtrip(backend; ad_backend=nothing)
             ReactiveKernelsPPL.prepare_query(rebuilt, translated, preset), u)
         @test isequal(a, b)
         @test isequal(u, before)
+    end
+    if !isempty(want)
+        qa = ReactiveKernelsPPL.prepare_query(backend.model, original, want)
+        qb = ReactiveKernelsPPL.prepare_query(rebuilt, translated, want)
+        for u in probes
+            @test isequal(Base.invokelatest(qa, u), Base.invokelatest(qb, u))
+        end
     end
     if ad_backend !== nothing
         qa = ReactiveKernelsPPL.prepare_sampler(backend.model, original, first(probes);

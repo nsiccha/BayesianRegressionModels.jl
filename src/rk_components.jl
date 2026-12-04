@@ -628,7 +628,7 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
         K > 1 ? "correlated_group_effects" : "group_effects")
     law = _rk_states_law(laws, base) && !fitted_levels
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
-        (:g, :K, :eta, :tau, :L, :z, :w, :nu, (law ? (:b,) : ())...,
+        (:g, :K, :eta, :tau, :L, :z, :w, :nu, :mixing_shape, (law ? (:b,) : ())...,
             (Symbol(:tau_, j) for j in 1:K)...))
     index = K > 1 ? Expr(:call, :(:), 1, :K) : Expr(:call, :(:), 1, 1)
     # A collection cell receives its precomputed level table. Its coefficient
@@ -645,6 +645,10 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
         Expr(:call, :.*, :z, Expr(:ref, :tau, 1))
     if nu !== nothing
         half = Expr(:call, :/, :nu, 2)
+        if fitted_levels && !_rk_legacy_collection_replay()
+            push!(body.args, Expr(:(=), :mixing_shape, half))
+            half = :mixing_shape
+        end
         push!(standardized, Expr(:call, :.~, Expr(:ref, :w, rows),
             _rk_ast_dotted(:InverseGamma, half, half)))
         value = Expr(:call, :.*, _rk_ast_dotted(:sqrt, :w), value)

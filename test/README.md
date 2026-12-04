@@ -620,6 +620,15 @@ and per-subject mixing law, and supplies the results to a batched reader.
 It also checks grouped HSGP weights and hyperparameter effects, pairing across
 designs, concurrent chunks and replay from a data-free fit. Run it with
 `julia --threads=2 --project=test test/rk_new_population.jl`.
+`rk_joined_resample.jl` checks partial joined-block redraws against Gaussian
+and Student-t conditional moments, including sampled correlations, retained
+labels, saved states and absolute draw positions. `rk_collection_resample.jl`
+checks authored record-field selectors, parentblock and member-own RE=0 and
+population inputs, grouped HSGPs, distinct member Student-t laws, unequal and
+empty member arrays, fitted coordinate metadata and public named returns.
+It also checks complete printed-source replay and a fitted-state fixture
+exported by BRM 0.2.486. Run both in one process with
+`julia --project=test test/run.jl rk_joined_resample rk_collection_resample`.
 `rk_grouped_anisotropic_hsgp.jl` checks per-axis length scales of grouped
 HSGPs: independent, sampled, known and multigroup correlations, default and
 explicit floor bounds, fixed scales, term starts, shared readers and frozen

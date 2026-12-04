@@ -4486,8 +4486,14 @@ function _rk_lower_ranef_bucket(context, id::Union{Nothing,Symbol},
     group_of = Pair{Symbol,Symbol}[target => name(d.descriptor) for (target, d) in targets]
     joined = unique(last.(group_of))
     if length(joined) > 1
-        _brm_joint_levels([g => _brm_fit_input_source(g, data[g]) for g in joined];
-                          id, prefix)
+        frozen = _brm_frozen_replay()
+        # The fitted declaration already established that these columns name
+        # one factor. New cohorts, or empty member schedules, need not overlap
+        # the retained levels of another margin in a replay.
+        if frozen === nothing || isdisjoint(joined, frozen.resample)
+            _brm_joint_levels([g => _brm_fit_input_source(g, data[g]) for g in joined];
+                              id, prefix)
+        end
         isnothing(_brm_block_level_cor([d for (_, d) in targets], what; prefix)) || error(
             "$prefix: `|$id|` joins the grouping columns " *
             join(("`$g`" for g in joined), ", ") * " by label and correlates its " *

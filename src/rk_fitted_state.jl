@@ -237,7 +237,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     declaration == _brm_stable_declaration(state.declaration) || error(
         "$prefix: the fitted state was exported from another model:\n" *
         "  fitted: $(state.declaration)\n  replay: $declaration")
-    groups = _rk_resample_group_set(resample_groups; prefix)
+    groups = _rk_resample_group_set(template, resample_groups; prefix)
     _rk_refuse_grouped_hsgp_resample(template, groups; prefix)
     unknown = setdiff(groups, keys(state.columns))
     isempty(unknown) || error(
@@ -251,7 +251,8 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     merge!(absent, _rk_omitted_scalars(state.scalars, new_data))
     rebound = _brm_rebind_brmi(_rk_declare_scalars(_brm_resolve_optional_priors(template),
         state.scalars), _BRMReplayData(new_data, absent))
-    frozen = _BRMFrozenReplay(state.scalars, groups, state.fits, record)
+    training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
+    frozen = _BRMFrozenReplay(training, groups, state.fits, record)
     # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
     planning = _RKFrozenPlanning(rebound, held_out, nothing, state.constants)
     # A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them
@@ -272,12 +273,14 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         plan = replan()
     end
     documentation = brm_documentation(template)
-    emitted = _rk_emit_ast(plan; documentation)
+    records = Any[]
+    emitted = _rk_emit_ast(plan; documentation, coordinates=records)
     state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan,
         older_plan)
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
     _rk_check_replay_terms(plan; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
+    _rk_check_member_replay_groups(template, records, state.fitted.values, new_data, groups; prefix)
     plan, emitted, state
 end
 
@@ -325,6 +328,22 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
         prefix)
     recognised === nothing || return recognised
+    # Earlier collection programs indexed parent margins with the fitted
+    # table's row stride and omitted unread named returns. Compare the entire
+    # former program before upgrading its spelling; its fit coordinates and
+    # stored summaries keep their meaning.
+    if replan !== nothing && !isempty(_rk_plan_kernels(plan))
+        legacy = task_local_storage(_RK_LEGACY_COLLECTION_REPLAY, true) do
+            previous = replan()
+            old = _rk_emit_ast(previous; documentation)
+            recognised, nearer = _rk_recognised_fitted_state(state, previous, old,
+                documentation; prefix)
+            closest = _rk_closer_program(closest, nearer)
+            recognised
+        end
+        legacy === nothing || return _rk_with_fitted_program(legacy,
+            _rk_replay_statements(emitted, plan))
+    end
     if replan !== nothing && _rk_has_smooth_terms(plan)
         older = _rk_with_legacy_smooth() do
             older_plan === nothing && (older_plan = replan())
@@ -512,6 +531,27 @@ Base.@nospecializeinfer _rk_fitted_state(@nospecialize(rk::RKBRMI)) =
 _rk_resampled_fit_inputs(state::BRMFittedState, groups) =
     Set{Symbol}(input for (input, column) in state.fit_twins if column in groups)
 
+# A partially redrawn joint table still reads the fitted labels of its kept
+# columns. Store labels, never training rows, and use them as the fit-role
+# inputs when recomputing that table from a data-free fit.
+function _rk_kept_joint_groups(template, state, groups)
+    values = Dict{Symbol,Any}()
+    isempty(groups) && return values
+    for (key, bucket) in _sb_collect_id_buckets(template)
+        _sb_bucket_joins_columns(bucket) || continue
+        columns = name.(_sb_bucket_group_columns(bucket))
+        any(in(groups), columns) || continue
+        for column in columns
+            column in groups && continue
+            haskey(state.fits, (:levels, column)) || error(
+                "RK data-free replay: partial resampling of joined block `|$(first(key))|` " *
+                "needs the fitted labels of `$column`; export the fitted state again from the training fit")
+            values[column] = state.fits[(:levels, column)]
+        end
+    end
+    values
+end
+
 # A data-free replay of `new_data`: planned from `state` alone
 # (`_rk_fitted_replay_plan`), bound with the fitted values frozen in place of the
 # fit-role inputs, on the graph of `previous` (a data-free backend this replays)
@@ -531,7 +571,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
         "$prefix: unsupported coordinate replay mode $coordinates"))
     coordinates === :growing && !isempty(resample_groups) && throw(ArgumentError(
         "$prefix: growing windows retain the fitted group levels"))
-    groups = _rk_resample_group_set(resample_groups; prefix)
+    groups = _rk_resample_group_set(template, resample_groups; prefix)
     plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
         resample_groups=groups, held_out, prefix)
     groups = Tuple(sort!(collect(groups)))

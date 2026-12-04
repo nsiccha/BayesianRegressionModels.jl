@@ -56,6 +56,11 @@ through [`rk_bound_plan`](@ref).
   values in `have` (`have=(:unconstrained, :b_p_g, ports...)`), bind the design
   with [`rk_design_binder`](@ref)`(rk; resample_groups)`, whose inputs keep the
   fit's level set; `binder.level_inputs` names those values.
+  Record fields use their authored names: `:site` selects `setting.site` in
+  each member, including margins joined through `parentblock`. Member-own
+  group effects and grouped HSGPs follow the same selection. A partial
+  selection of a joined block requires `freeze_constants=true` to retain the
+  other margins; use the binder and population helper for fitted-draw replay.
 - `held_out`: the response hold-outs of the replay, as in `RKBRMI`.
 - `resample_covariates=[:x], keep_observed=true`: forecast new rows of a fit
   with an `mi(x)` covariate. The design's observed `x` values are used as
@@ -103,6 +108,8 @@ Base.@nospecializeinfer function reprocess(@nospecialize(rk::RKBRMI), @nospecial
         "replay of a fitted state does not forecast `mi()` covariates yet"))
     car_units = _rk_fitted_car_units(rk.plan)
     if !freeze_constants
+        _rk_refuse_partial_joint_resample(parent(rk),
+            _rk_resample_group_set(brm_source(rk), resample_groups; prefix); prefix)
         axes = _brm_collection_axes(brm_source(rk))
         rebound = isempty(axes) ? _brm_rebind_brmi(parent(rk), new_data) :
             first(axes).builder(new_data)
@@ -126,16 +133,17 @@ end
 Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         @nospecialize(held_out), @nospecialize(resample_groups), @nospecialize(covariates),
         @nospecialize(car_units), prefix, @nospecialize(prior_responses=nothing))
-    _rk_refuse_level_correlated_resample(parent(rk),
-        _rk_resample_group_set(resample_groups; prefix); prefix)
-    _rk_refuse_grouped_hsgp_resample(parent(rk),
-        _rk_resample_group_set(resample_groups; prefix); prefix)
-    _brm_refuse_joint_resample(parent(rk),
-        _rk_resample_group_set(resample_groups; prefix); prefix)
+    groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
+    _rk_refuse_level_correlated_resample(parent(rk), groups; prefix)
+    _rk_refuse_grouped_hsgp_resample(parent(rk), groups; prefix)
+    if !isempty(_brm_collection_axes(brm_source(rk)))
+        fitted = rk.fitted === nothing ? rk_bound_data(rk) : _rk_fitted_state(rk).fitted.values
+        _rk_check_member_replay_groups(brm_source(rk), _rk_coordinate_records(rk),
+            fitted, new_data, groups; prefix)
+    end
     # A data-free backend (`RKBRMI(brmi, state)`) replays from its fitted state.
     rk.fitted === nothing || return _rk_fitted_replay_of(brm_source(rk), new_data,
         _rk_fitted_state(rk), resample_groups, held_out, rk, prefix, :fixed)
-    groups = _rk_resample_group_set(resample_groups; prefix)
     training = _rk_frozen_training(parent(rk))
     unknown = setdiff(groups, keys(training))
     isempty(unknown) || error(
@@ -563,6 +571,38 @@ function _rk_check_replay_groupings(plan, groups::Set{Symbol}; prefix)
     end
 end
 
+# Diagnose a member's unknown labels in the authored namespace before a
+# lifted graph lookup loses the collection key and the record-field spelling.
+function _rk_check_member_replay_groups(source, records, fitted, design, groups; prefix)
+    axes = _brm_collection_paths(source)
+    for r in records
+        r.kind === :cell_component || continue
+        axis = get(axes, (r.kernel, r.name), nothing)
+        axis === nothing && continue
+        fields = Dict(port.column => field for (field, port) in pairs(axis.ports))
+        for levels in r.member_levels
+            haskey(fitted, levels.level_set) || continue
+            tables = fitted[levels.level_set]
+            for column in levels.columns
+                column in groups && continue
+                _brm_df_has_column(design, column) || continue
+                cells = _brm_df_column(design, column)
+                field = get(fields, column, column)
+                for (i, key) in enumerate(axis.keys)
+                    labels = Set(tables[i])
+                    for label in cells[i]
+                        label in labels && continue
+                        error("$prefix: member $(repr((axis.collection, key))) grouping " *
+                            "`$field` contains unseen level $(repr(label)); name `:$field` " *
+                            "in `resample_groups` to draw its levels")
+                    end
+                end
+            end
+        end
+    end
+    nothing
+end
+
 # A replay value the backend could not compute from the replay rows. The
 # replay data lacks it, and reading it raises the cause.
 struct _BRMReplayFailure
@@ -658,6 +698,40 @@ function _rk_resample_group_set(groups; prefix)
     all(g -> g isa Symbol, names) || error(
         "$prefix: `resample_groups` expects a Symbol or a collection of Symbols")
     Set{Symbol}(names)
+end
+
+# Record selectors name authored fields. Project them to the same columns
+# replay binds, including every margin attached through parentblock(:id).
+Base.@nospecializeinfer function _rk_resample_group_set(@nospecialize(brmi::BRMI), groups; prefix)
+    requested = _rk_resample_group_set(groups; prefix)
+    isempty(requested) && return requested
+    selected = copy(requested)
+    training = nothing
+    for axis in _brm_collection_axes(brmi)
+        projections = [column => field for (column, field) in axis.parent_groups]
+        append!(projections, (port.column => field for (field, port) in pairs(axis.ports)))
+        for (column, field) in projections
+            field in requested || continue
+            push!(selected, column)
+            training === nothing && (training = _rk_training_columns(brmi))
+            haskey(training, field) || delete!(selected, field)
+        end
+    end
+    selected
+end
+
+# Full selection has the ordinary joint population law. Partial selection
+# needs a conditional redraw given the margins retained from the fitted draw.
+function _rk_refuse_partial_joint_resample(brmi, groups; prefix)
+    for (key, bucket) in _sb_collect_id_buckets(brmi)
+        _sb_bucket_joins_columns(bucket) || continue
+        columns = name.(_sb_bucket_group_columns(bucket))
+        hit = intersect(groups, columns)
+        isempty(hit) || all(in(groups), columns) || error(
+            "$prefix: resampling only $(collect(hit)) of joined block `|$(first(key))|` " *
+            "requires the fitted margins; keep `freeze_constants=true` for a conditional redraw")
+    end
+    nothing
 end
 
 # The training data a frozen fit reads, by column name: the materialized

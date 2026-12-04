@@ -526,9 +526,10 @@ end
 end
 # A shared `|ID|` block's fitted levels when its predictors group their rows by
 # different columns: the union of the columns' labels, in the order
-# `_brm_joint_levels` gives SBBRMI (the planner refused columns sharing none).
+# `_brm_joint_levels` gives SBBRMI. The planner checks overlap when fitting;
+# a replay can have new labels or an empty schedule in any joined column.
 function brm_joint_fit_levels(sources::AbstractVector...)
-    levels = _brm_joint_levels([Symbol(:column_, i) => source
+    levels = _brm_label_union([Symbol(:column_, i) => source
                                 for (i, source) in enumerate(sources)];
                                id=:joint, prefix="brm_joint_fit_levels")
     all(source -> source isa CA.CategoricalArray, sources) || return collect(levels)

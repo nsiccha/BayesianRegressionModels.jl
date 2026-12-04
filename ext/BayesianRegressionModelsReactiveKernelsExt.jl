@@ -528,7 +528,12 @@ function BRM._rk_frozen_subset(state::BRM.BRMFittedState, dropped::Set{Symbol})
     isempty(dropped) && return frozen
     keep = [name for name in keys(frozen.values)
         if isempty(intersect(state.fitted_reads[name], dropped))]
-    inputs = [name for name in keys(frozen.inputs) if !(name in dropped)]
+    # A joint summary can also read a kept column. That input is live again
+    # when the summary is recomputed; its unrelated summaries remain frozen.
+    live = Set{Symbol}(input for name in keys(frozen.values) if !(name in keep)
+        for input in state.fitted_reads[name])
+    union!(live, dropped)
+    inputs = [name for name in keys(frozen.inputs) if !(name in live)]
     FrozenValues(NamedTuple{Tuple(keep)}(Tuple(frozen.values[name] for name in keep)),
         NamedTuple{Tuple(inputs)}(Tuple(frozen.inputs[name] for name in inputs)))
 end
@@ -832,6 +837,52 @@ end
 BRM._rk_bind_design_plan(lowering, columns, frozen) = frozen === nothing ?
     bind_data(lowering, columns) : bind_data(lowering, columns; frozen)
 BRM._rk_plan_columns(plan) = _rk_bound_inputs(plan)
+
+# A cell latent is packed using data-only shapes, offsets and a total size.
+# A replay has already bound these at its new level counts; replacing its
+# fitted level tables alone leaves the packed-coordinate reader at that size.
+# RKPPL's cell_latents identifies the shape definitions. Follow their own
+# data-only descendants, without guessing compiler names, and evaluate them
+# in the fit graph with the fitted level tables as HAVE. Observation indices
+# still come from the design, and supplied effects keep their new shapes.
+Base.@nospecializeinfer function BRM._rk_member_layout_inputs(
+        @nospecialize(rk), @nospecialize(levels), @nospecialize(inputs))
+    members = Tuple(name for (name, input) in pairs(inputs) if haskey(input, :member))
+    isempty(members) && return (;)
+    plan = BRM.rk_bound_plan(rk)
+    names = Set{Symbol}(dims for (site, dims) in values(plan.cell_latents)
+        if any(block -> site === block || startswith(string(site), string(block, ".")), members))
+    isempty(names) && return (;)
+    definitions = Dict(a.name => a.expr for declarations in (plan.assignments, plan.derived)
+        for a in declarations)
+    known = union(keys(rk.model.spec.ports), keys(definitions), keys(plan.columns))
+    pending = Dict{Symbol,Int}()
+    followers = Dict{Symbol,Vector{Symbol}}()
+    for (name, expression) in definitions
+        reads = intersect(BRM._rk_source_symbols!(Set{Symbol}(), expression), known)
+        pending[name] = length(reads)
+        for source in reads
+            push!(get!(followers, source, Symbol[]), name)
+        end
+    end
+    queue = collect(names)
+    for source in queue
+        for name in get(followers, source, Symbol[])
+            name in names && continue
+            pending[name] -= 1
+            pending[name] == 0 || continue
+            push!(names, name)
+            push!(queue, name)
+        end
+    end
+    fitted = merge(BRM.rk_bound_data(rk), levels)
+    want = Tuple(sort!([name for name in names if haskey(fitted, name)]; by=string))
+    have = Tuple(name for name in keys(fitted) if !(name in names))
+    bound = NamedTuple{have}(map(name -> fitted[name], have))
+    read = ReactiveKernels.prepare(rk.model.spec; have, want, bound)
+    resolved = Base.invokelatest(read)
+    NamedTuple{want}(resolved isa Tuple ? resolved : (resolved,))
+end
 
 include("rk_new_population.jl")
 

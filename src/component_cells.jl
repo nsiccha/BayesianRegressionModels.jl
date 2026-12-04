@@ -106,6 +106,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     columns, bound = Dict{Symbol,Any}(), Pair{Symbol,Any}[]
     sliced = Set{Symbol}()
     fit_inputs = Dict{Symbol,Symbol}()
+    level_records = NamedTuple[]
     sources = Dict(param => input.source for (param, input) in zip(params, inputs)
         if haskey(kernel_columns, input.source))
     calls = nothing
@@ -128,7 +129,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
             member = _rk_submodel_rhs!(defs, body, data, bindings, lhs, component, calls[i];
                 cell=(; sources, position=i))
             (; defs, body, data, bindings, member.fits, member.coordinates, member.transforms,
-                member.observed, member.plan)
+                member.observed, member.plan, member.levels)
         end
         head = first(programs)
         all(p -> p.defs == head.defs && p.body == head.body &&
@@ -140,6 +141,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         merge!(fit_inputs, head.fits)
         # Every member runs one program, so one member's records describe all.
         records = head.coordinates
+        level_records = head.levels
         plans = Tuple(p.plan for p in programs)
         observed = head.observed
         transforms = map(p -> p.transforms, programs)
@@ -163,8 +165,11 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     fits = Dict{Symbol,Symbol}(fields[input] => get(fields, source, get(sources, source, source))
         for (input, source) in fit_inputs)
     responses = Tuple(get(fields, key, get(sources, key, key)) for key in observed)
+    levels = [(; r..., level_set=get(fields, r.level_set, r.level_set),
+        columns=Tuple(get(fields, c, get(sources, c, c)) for c in r.columns))
+        for r in level_records]
     (; defs, statement=last(statements), preparations, bound, fields, sliced, fits,
-        coordinates=records, plans, transforms, observed=responses)
+        coordinates=records, plans, transforms, observed=responses, levels)
 end
 
 # Lift the member's existing fitted recipes over its input cells. Each named

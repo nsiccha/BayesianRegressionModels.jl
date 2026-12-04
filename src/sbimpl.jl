@@ -8189,25 +8189,6 @@ _sb_bucket_group_columns(bucket) =
                              if desc isa NamedColumn])
 _sb_bucket_joins_columns(bucket) = length(_sb_bucket_group_columns(bucket)) > 1
 
-# `resample_groups` naming a grouping column of a joined `|ID|` block on RKBRMI.
-# New labels of one column draw their margins given the other columns' fitted
-# ones; SBBRMI builds that (`_sb_emit_joint_id_bucket!`), RKBRMI does not yet,
-# so it refuses rather than draws wrongly.
-Base.@nospecializeinfer function _brm_refuse_joint_resample(@nospecialize(brmi::BRMI), groups; prefix)
-    isempty(groups) && return nothing
-    for (key, bucket) in _sb_collect_id_buckets(brmi)
-        _sb_bucket_joins_columns(bucket) || continue
-        names = name.(_sb_bucket_group_columns(bucket))
-        hit = sort!(collect(intersect(Set{Symbol}(groups), names)))
-        isempty(hit) || error(
-            "$prefix: `resample_groups` names $(hit), a grouping column of the ",
-            "shared `|$(first(key))|` block, whose predictors join the columns ",
-            join(("`$c`" for c in names), ", "), " by label; drawing new levels ",
-            "of a joined block is not implemented")
-    end
-    nothing
-end
-
 # The key in `buckets` of the bucket that `key` (from another collection over
 # the same declarations) names. A plain `|ID|` names one bucket whatever column
 # its first declaration in a subset groups by, so collections over different

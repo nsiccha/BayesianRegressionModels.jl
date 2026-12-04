@@ -240,7 +240,7 @@ end
         grouping_only = NamedTuple{groups}(map(name -> design[name], groups))
         @test rk_new_population_effects(binder, grouping_only, U; seed) == e
         population = binder.population.value
-        shapes = ext._rk_population_shapes(binder, population, design)
+        shapes, _ = ext._rk_population_shapes(binder, population, design)
         @test shapes == bound_shapes(binder, design)
         sized = NamedTuple{population.sites}(shapes)
         for name in keys(e)

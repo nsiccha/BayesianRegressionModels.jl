@@ -449,7 +449,8 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # in the parent graph. Its caller supplies their per-member summaries.
     # Its coordinate records let transport pair declarations by meaning. Keep
     # each member's plan for the levels of its own random-effect blocks.
-    cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan)
+    cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan,
+        levels=_rk_member_level_records(plan, emitted, renames, column_names))
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells
         returned = output === cell_output ? component.result : output
