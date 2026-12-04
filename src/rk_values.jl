@@ -263,8 +263,11 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         haskey(level_sources, _rk_level_source_key(grouping))
     if grouping.form === :gr
         priors = _rk_ast_bucket_scale_priors(bucket, bindings, taken)
+        # Law era 9 states the block as its law, except in a collection cell,
+        # whose stratified blocks keep their non-centred body.
         _rk_ast_stratified_group_component!(definitions, stmts, taken, draws,
-            group, grouping.by, K, _rk_bucket_eta(bucket), priors)
+            group, grouping.by, K, _rk_bucket_eta(bucket), priors;
+            laws=collection_cell ? nothing : laws)
         # One scale row and factor per stratum of `by`: `tau[levels(by), 1:K]`,
         # or one `tau_k[levels(by)]` per margin when the margins' laws differ
         # (`_rk_ast_stratum_scales`), and `L[levels(by)]`, one `K × K ×

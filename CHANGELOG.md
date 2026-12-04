@@ -29,10 +29,30 @@ instead of failing at run time.
   shared and unit coordinates, reconstructs the field, and removes the sum
   factor already included in their density. This covers ICAR, scaled ICAR
   and BYM2 fields while preserving their sampled coordinates and exact target.
-- **Requires ReactiveKernelsPPL 0.1.325**, including per-cell LKJ factors
-  beside joint normal/Student-t slice laws and scoped overlays on submodels
-  called inside plate cells. The test environment pins ReactiveKernels
-  `0718e05d9`, which also includes exact dependency ordering and factor removal.
+- **Stratified group-level blocks are stated as their law** (law era 9).
+  `gr(g, by=st)` exposes each level's row `c[j, :]`, drawn with its stratum's
+  scales (and Cholesky factor), in `rkppl_model`. The overlay draws the
+  standardized `z`, defines `c` from them and writes each observation's row in
+  a scoped `@plate` edit, with the non-centred body's arithmetic, so the
+  sampled coordinates, density, native gradient and strict per-level
+  partitions are unchanged. This covers one-margin and correlated blocks,
+  distinct margin priors and blocks inside a component's submodel; stratified
+  blocks inside collection cells keep their non-centred body. Earlier programs,
+  fitted states and checkpoints remain recognizable as their era. Each level's
+  stratum is `sg = s[indexin(levels(g), g)]`: the RK emission module now
+  imports `levels` (`DataAPI.levels`, the level source of a `levels(g)` axis)
+  for such value calls, including RKPPL's own lowering of a row-by-level
+  definition. A component's body stated as its law now follows the law era
+  being emitted, so an earlier era's spelling of a component (a fitted state's
+  or checkpoint's) keeps a later era's block, such as a stratified one,
+  non-centred, as that era wrote it.
+- **Requires ReactiveKernelsPPL 0.1.334** (ReactiveKernels 0.1.522), which
+  routes a scoped `@plate` row edit into its owning submodel, besides the
+  per-cell LKJ factors, joint normal/Student-t slice laws and scoped overlays
+  on submodels called inside plate cells this draft already used. The test
+  environment pins ReactiveKernels `6c18c3d9f` and Enzyme dogfood `467eb25e`
+  (with its `union_payload_loads` repair), the pair ReactiveKernels verified
+  these overlays with.
 
 ## 0.2.505
 

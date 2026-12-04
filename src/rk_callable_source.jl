@@ -99,9 +99,13 @@ _rk_is_callable_placeholder(name::Symbol) =
     startswith(string(name), _RK_CALLABLE_PLACEHOLDER)
 
 # What the RK emission module imports beside `using ReactiveKernelsPPL`.
-# Emitted source spells these names directly.
+# Emitted source spells these names directly. `levels` is `DataAPI.levels`
+# (CategoricalArrays extends it), the level source RKPPL reads a `levels(g)`
+# axis with: a value call (a stratified block's `indexin(levels(g), g)`, and
+# RKPPL's own lowering of a row-by-level definition) names this function.
 const _RK_SOURCE_IMPORTS = (
     ReactiveKernels=(Symbol("@kernel"), :plate),
+    CategoricalArrays=(:levels,),
     BayesianRegressionModels=(:brm_tps_basis, :brm_t2_basis, :brm_hsgp_basis,
         :brm_hsgp_periodic_basis, :brm_hsgp_sqrt_spd, :brm_hsgp_periodic_sqrt_spd,
         :brm_hsgp_multigroup_weights, :brm_hsgp_multigroup_coordinate_weights,

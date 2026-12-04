@@ -740,48 +740,107 @@ function _rk_ast_stratum_scales(priors, index)
         for (j, prior) in enumerate(priors)]
 end
 
-# Row `i`'s scales, read at its stratum's label `s[i]`: a row of the shared-law
-# matrix, or each margin's own vector. Only a declaration over `levels(s)`
-# reads by label; a matrix collected from the per-margin vectors (`hcat`) has
-# positional rows `1:S`, which a String label cannot index.
-function _rk_ast_stratum_row_scales(priors)
-    row = Expr(:ref, :s, :i)
-    all(isequal(first(priors)), priors) && return Expr(:ref, :tau, row, :(:))
-    Expr(:vect, (Expr(:ref, Symbol(:tau_, j), row) for j in eachindex(priors))...)
+# The scales of the stratum labelled `stratum` (`s[i]`, `sg[j]`): a row of the
+# shared-law matrix, or each margin's own vector. Only a declaration over
+# `levels(s)` reads by label; a matrix collected from the per-margin vectors
+# (`hcat`) has positional rows `1:S`, which a String label cannot index.
+function _rk_ast_stratum_row_scales(priors, stratum=Expr(:ref, :s, :i))
+    all(isequal(first(priors)), priors) && return Expr(:ref, :tau, stratum, :(:))
+    Expr(:vect, (Expr(:ref, Symbol(:tau_, j), stratum) for j in eachindex(priors))...)
 end
+
+# One `@plate for <index> in <range>` statement whose cell is `cell`.
+_rk_ast_plate_cell(index, range, cell) = Expr(:macrocall, Symbol("@plate"),
+    LineNumberNode(0), Expr(:for, Expr(:(=), index, range), Expr(:block, cell)))
 
 # Stratified group-level effects: one scale vector (and factor) per stratum.
 # `priors` holds one positive prior per margin, shared by every stratum.
+# Every level of `g` lies in one stratum (`_brm_group_strata` refuses a level
+# that straddles two), so each level's effects have one law.
+#
+# With a law registry (`laws`, law era 9), the block is stated as its law: the
+# level-by-margin matrix `c[levels(g), 1:K]`, each level's row drawn with its
+# stratum's scales (and factor), `sg = s[indexin(levels(g), g)]` the stratum of
+# each level, in the order of the `levels(g)` axis: the emitted module imports
+# the `levels` RKPPL reads that axis with (`_RK_SOURCE_IMPORTS`). A one-margin
+# block reads
+# `c[levels(g), 1:1] .~ Normal.(0, tau[sg, 1])`, a correlated one
+# `c[j, 1:K] ~ MvNormalCholesky(zeros(K), tau[sg[j], :] .* L[sg[j]])` in a
+# plate over `levels(g)`. Each observation reads its level's row, `b[i, :] =
+# c[g[i], :]`. The standard overlay draws the standardized `z[levels(g), 1:K]`,
+# defines `c` from them and writes each observation's row as the non-centred
+# body computes it, with the same operations in the same order: the
+# coordinates, the density and the native gradient are the non-centred body's
+# exactly (computing `b` from `c` would round some gradients differently).
 function _rk_ast_stratified_group_component!(definitions, statements, taken, name,
-        group, stratum, K, eta, priors)
+        group, stratum, K, eta, priors; laws=nothing)
+    base = "brm_stratified_group_effects"
+    law = _rk_states_law(laws, base)
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
-        (:g, :s, :eta, :tau, :L, :k, :z, :b, :i, (Symbol(:tau_, j) for j in 1:K)...))
+        (:g, :s, :eta, :tau, :L, :k, :z, :b, :i, (law ? (:c, :sg, :j) : ())...,
+            (Symbol(:tau_, j) for j in 1:K)...))
     index = Expr(:call, :(:), 1, K)
+    strata, groups = Expr(:call, :levels, :s), Expr(:call, :levels, :g)
     body = Expr(:block, _rk_ast_stratum_scales(priors, index)...)
-    if K > 1
-        cell = Expr(:call, :~, Expr(:ref, :L, :k), Expr(:call, :LKJCholesky, K, :eta))
-        push!(body.args, Expr(:macrocall, Symbol("@plate"), LineNumberNode(0),
-            Expr(:for, Expr(:(=), :k, Expr(:call, :levels, :s)), Expr(:block, cell))))
+    K > 1 && push!(body.args, _rk_ast_plate_cell(:k, strata,
+        Expr(:call, :~, Expr(:ref, :L, :k), Expr(:call, :LKJCholesky, K, :eta))))
+    standardized = Expr(:call, :.~, Expr(:ref, :z, groups, index), _rk_ast_dotted(:Normal, 0, 1))
+    # The non-centred value of a row read at stratum `at` and level `level`
+    # (an index expression or a plate's loop variable):
+    # `tau[at, :] .* z[level, :]`, or `(tau[at, :] .* L[at]) * z[level, :]`.
+    fresh(x) = x isa Expr ? copy(x) : x
+    function noncentred(at, level)
+        raw = Expr(:ref, :z, fresh(level), :(:))
+        scale = _rk_ast_stratum_row_scales(priors, fresh(at))
+        K == 1 ? Expr(:call, :.*, scale, raw) :
+            Expr(:call, :*, Expr(:call, :.*, scale, Expr(:ref, :L, fresh(at))), raw)
     end
-    push!(body.args, Expr(:call, :.~, Expr(:ref, :z, Expr(:call, :levels, :g), index),
-        _rk_ast_dotted(:Normal, 0, 1)))
-    scale = _rk_ast_stratum_row_scales(priors)
-    raw = Expr(:ref, :z, Expr(:ref, :g, :i), :(:))
-    value = K == 1 ? Expr(:call, :.*, scale, raw) :
-        Expr(:call, :*, Expr(:call, :.*, scale, Expr(:ref, :L, Expr(:ref, :s, :i))), raw)
-    cell = Expr(:(=), Expr(:ref, :b, :i, index), value)
-    push!(body.args, Expr(:macrocall, Symbol("@plate"), LineNumberNode(0),
-        Expr(:for, Expr(:(=), :i, Expr(:call, :eachindex, :g)), Expr(:block, cell))))
+    rows(value) = _rk_ast_plate_cell(:i, Expr(:call, :eachindex, :g),
+        Expr(:(=), Expr(:ref, :b, :i, index), value))
+    observation_rows = rows(noncentred(Expr(:ref, :s, :i), Expr(:ref, :g, :i)))
+    if law
+        push!(body.args, Expr(:(=), :sg,
+            Expr(:ref, :s, Expr(:call, :indexin, copy(groups), :g))))
+        level_stratum = Expr(:ref, :sg, :j)
+        if K == 1
+            push!(body.args, Expr(:call, :.~, Expr(:ref, :c, groups, index),
+                _rk_ast_dotted(:Normal, 0, Expr(:ref, :tau, :sg, 1))))
+            levels_value = Expr(:(=), :c, Expr(:call, :.*, Expr(:ref, :tau, :sg, 1), :z))
+        else
+            push!(body.args, _rk_ast_plate_cell(:j, groups, Expr(:call, :~,
+                Expr(:ref, :c, :j, index), Expr(:call, :MvNormalCholesky,
+                    Expr(:call, :zeros, K), Expr(:call, :.*,
+                        _rk_ast_stratum_row_scales(priors, copy(level_stratum)),
+                        Expr(:ref, :L, copy(level_stratum)))))))
+            levels_value = _rk_ast_plate_cell(:j, groups,
+                Expr(:(=), Expr(:ref, :c, :j, index), noncentred(level_stratum, :j)))
+        end
+        push!(body.args, rows(Expr(:ref, :c, Expr(:ref, :g, :i), :(:))))
+        overlay = Any[standardized, levels_value, observation_rows]
+    else
+        push!(body.args, standardized, observation_rows)
+    end
     push!(body.args, Expr(:return, :b))
     correlation = K > 1 ? (:eta,) : ()
-    doc = @_rk_definition_doc """
+    factor = K > 1 ? ", a Cholesky factor `L[k] ~ LKJCholesky($K, eta)` per stratum" : ""
+    doc = law ? @_rk_definition_doc("""
+        Group-level effects of grouping `g` whose scales$(K > 1 ? " and correlation" : "") differ by stratum `s`.
+
+        Draws one scale per stratum and margin$factor, and the level-by-margin matrix
+        `c[levels(g), 1:$K]`: $(K > 1 ? "each row `c[j, :] ~ MvNormal(0, Diagonal(tau[sg[j], :]) * L[sg[j]] * L[sg[j]]' * Diagonal(tau[sg[j], :]))`" :
+            "each entry `c[j, 1] ~ Normal(0, tau[sg[j], 1])`"), where `sg[j]` is the stratum of
+        level `j`. Returns one row per observation `i`, its level's row `c[g[i], :]`. RKBRMI
+        samples it non-centred, from standardized effects `z[levels(g), 1:$K] ~ Normal(0, 1)`, a
+        reparametrization it merges in after the model is written.$(_rk_prior_inputs_doc(prior_inputs))""") :
+        @_rk_definition_doc """
         Group-level effects of grouping `g` whose scales$(K > 1 ? " and correlation" : "") differ by stratum `s`.
 
         Draws one scale per stratum and margin$(K > 1 ? ", a Cholesky factor `L[k] ~ LKJCholesky($K, eta)` per stratum" : "")
         and standardized effects `z[levels(g), 1:$K] ~ Normal(0, 1)`. Returns one row per
         observation `i`, its level's effects scaled by its stratum's scales$(K > 1 ? " and factor" : "").$(_rk_prior_inputs_doc(prior_inputs))"""
     callee = _rk_ast_shared_definition!(definitions, taken,
-        "brm_stratified_group_effects", (:g, :s, correlation..., prior_inputs...), body; doc)
+        base, (:g, :s, correlation..., prior_inputs...), body; doc)
+    law && _rk_record_law!(laws, callee, overlay)
     push!(statements, _rk_ast_component_call(name, callee, group, stratum,
         (K > 1 ? (eta,) : ())..., prior_values...))
     name

@@ -36,13 +36,14 @@ end
 # Student-t group-level blocks, era 5 the blocks inside a component's
 # submodel (`_rk_submodel_rhs!`), and era 6 non-centred completions with known
 # group totals (`mi(x)::shares(total, rows)`, `src/rk_missing_values.jl`), and
-# era 7 the blocks of component calls inside plate cells, and era 8
-# unit-separated CAR fields. A
+# era 7 the blocks of component calls inside plate cells, era 8
+# unit-separated CAR fields, and era 9 stratified group-level blocks
+# (`gr(g, by=s)`, outside collection cells). A
 # fitted state, checkpoint
 # or artifact stored in an earlier era is recognised by emitting it again in
 # that era (`_rk_with_law_era`), as `_rk_with_legacy_smooth` does for older
 # smooth terms.
-const _RK_LAW_ERA = 8
+const _RK_LAW_ERA = 9
 
 # The era that first stated a law definition's block as its law, read off the
 # base name its emitter gives the definition (`_rk_ast_group_component!`, an
@@ -55,7 +56,7 @@ const _RK_LAW_ERA = 8
 const _RK_LAW_ERA_NAMES = (2 => ("brm_scaled_", "brm_student_t_", "_known_cor_"),
     3 => ("hsgp",), 4 => ("student_t_correlated_", "student_t_known_cor_correlated_"),
     5 => ("_component",), 6 => ("brm_missing_totals", "brm_missing_shares"),
-    8 => ("brm_car_",))
+    8 => ("brm_car_",), 9 => ("brm_stratified_",))
 function _rk_law_era(callee)
     name = string(callee)
     maximum((era for (era, parts) in _RK_LAW_ERA_NAMES if any(part -> occursin(part, name), parts));
@@ -94,7 +95,8 @@ function _rk_program_law_era(program)
             end
         else
             callee = get(callees, _rk_overlay_root(statement), nothing)
-            era = max(era, _rk_overlay_has_cell(statement) ? 7 :
+            era = max(era, _rk_overlay_has_plate(statement) ? 9 :
+                _rk_overlay_has_cell(statement) ? 7 :
                 callee === nothing ? 1 : _rk_law_era(callee))
         end
     end
@@ -127,6 +129,12 @@ function _rk_overlay_has_cell(x::Expr)
     false
 end
 
+# Law era 9 is the first whose overlays edit rows in a plate (a stratified
+# block's observation rows, `@plate for i in …; b_g.b[i, 1:K] = … end`),
+# including inside a component's submodel, whose overlay statements belong to
+# the component's era-5 entry.
+_rk_overlay_has_plate(x) = _is_brm_plate(x)
+
 _rk_program_law_eras(laws::AbstractDict) = Set{Int}(_rk_law_era(name) for name in keys(laws))
 function _rk_program_law_eras(emitted::_RKEmittedProgram)
     eras = Set{Int}()
@@ -137,7 +145,8 @@ function _rk_program_law_eras(emitted::_RKEmittedProgram)
             push!(eras, 7)
         else
             any(_rk_overlay_has_cell, overlay.statements) && push!(eras, 7)
-            any(s -> !_rk_overlay_has_cell(s), overlay.statements) &&
+            any(_rk_overlay_has_plate, overlay.statements) && push!(eras, 9)
+            any(s -> !_rk_overlay_has_cell(s) && !_rk_overlay_has_plate(s), overlay.statements) &&
                 push!(eras, _rk_law_era(rhs.args[1]))
         end
     end
@@ -163,7 +172,37 @@ function _rk_law_call_overlay(lhs, call::Expr, parts, overlay::_RKLawOverlay)
     foreach(statement -> _rk_source_outputs!(locals, statement), parts.statements.args)
     foreach(statement -> _rk_source_outputs!(locals, statement), overlay.statements)
     setdiff!(locals, parts.parameters)
-    Any[_rk_law_path(statement, lhs, arguments, locals) for statement in overlay.statements]
+    passed = Set{Symbol}()
+    foreach(argument -> _rk_symbols!(passed, argument), call.args[2:end])
+    Any[_rk_law_path(_rk_unshadowed_plates(statement, passed), lhs, arguments, locals)
+        for statement in overlay.statements]
+end
+
+# Every symbol of `x`, a call's head included.
+_rk_symbols!(symbols, x) = symbols
+_rk_symbols!(symbols, x::Symbol) = push!(symbols, x)
+_rk_symbols!(symbols, x::Expr) = (foreach(arg -> _rk_symbols!(symbols, arg), x.args); symbols)
+
+# A plate's loop variable is bound by the plate. Substituting an argument the
+# call passes whose expression names that variable (a grouping column `i`
+# passed for `g` in `@plate for i in eachindex(g)`) would read the loop index
+# instead: such a loop variable takes a fresh name, its first free spelling
+# with trailing underscores.
+_rk_unshadowed_plates(x, passed) = x
+function _rk_unshadowed_plates(x::Expr, passed)
+    if _is_brm_plate(x) && Meta.isexpr(last(x.args), :for, 2) &&
+            Meta.isexpr(first(last(x.args).args), :(=), 2)
+        index = first(first(last(x.args).args).args)
+        if index isa Symbol && index in passed
+            used = _rk_symbols!(copy(passed), x)
+            fresh = Symbol(index, :_)
+            while fresh in used
+                fresh = Symbol(fresh, :_)
+            end
+            x = _rk_rename_symbols(x, Dict(index => fresh))
+        end
+    end
+    Expr(x.head, (_rk_unshadowed_plates(arg, passed) for arg in x.args)...)
 end
 
 _rk_law_path(x, lhs, arguments, locals) = x
@@ -298,7 +337,20 @@ location-scale completions, completions with known group totals (unless their
 free entries' law is not location-scale) and HSGP basis weights that are independent, also
 inside a component's submodel, where the overlay reaches them through the call
 (`mu.b_g.z`, `mu.inner.b_g.z` for a nested component), and inside collection
-cells (`member[i].b_g.z`). Other blocks keep their non-centred bodies in the model itself.
+cells (`member[i].b_g.z`). A stratified block `gr(g, by=st)` states each
+level's row `c[j, :]` with its stratum's scales (and factor) and gets the
+standardized `b_g__by__st.z`, the level matrix `b_g__by__st.c = …` and a plate
+writing each observation's row as the non-centred body computes it:
+
+```julia
+@plate for i = eachindex(g)
+    b_g__by__st.b[i, 1:1] = b_g__by__st.tau[st[i], :] .* b_g__by__st.z[g[i], :]
+end
+```
+
+A loop index that the call's arguments name is spelled with trailing
+underscores (`i_`). Stratified blocks inside collection cells keep their
+non-centred bodies. Other blocks keep their non-centred bodies in the model itself.
 Load ReactiveKernels and
 ReactiveKernelsPPL first; treat the block as read-only.
 """
