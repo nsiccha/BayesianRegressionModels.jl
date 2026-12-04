@@ -22,8 +22,8 @@
        The total sits in a slot as wide as its column's widest total (set by
        the runtime, `_cellAlign`), right-aligned with equal-width digits, so
        every chart of the column starts at the same x. */
-    td.aov-cells { white-space: nowrap; }
-    td.aov-cells > .aov-cell-total { display: inline-block; text-align: end; font-variant-numeric: tabular-nums; }
+    .aov-cells { white-space: nowrap; }
+    .aov-cells > .aov-cell-total { display: inline-block; text-align: end; font-variant-numeric: tabular-nums; }
     /* config(frame=…) player after a plot: play/pause, slider, frame label. */
     .aov-frame { display: flex; align-items: center; gap: 0.5em; margin: 0.25em 0; }
     .aov-frame > .aov-frame-play { width: auto; margin: 0; padding: 0.2em 0.7em; line-height: 1.2; }
@@ -91,6 +91,35 @@
     }
     div.aov-ribbon-view[role="group"] > button:not(:last-child) {
         border-top-right-radius: 0; border-bottom-right-radius: 0;
+    }
+    /* The "Show intervals" switch (`_intervalControls`): one button, pressed
+       while the intervals show. In a captioned figure it sits in the action
+       row and takes its look; elsewhere it is a compact text-colour outline
+       after the plot (and its ribbon switch), painted through Pico's button
+       variables as the frame player's ▶ is: never the theme's primary colour.
+       Pressed, it is tinted as the ribbon switch's pressed button, for the
+       same AA contrast. */
+    div.aov-intervals { display: inline-flex; width: auto; margin: 0.25em 0; }
+    div.aov-ribbon-view + div.aov-intervals { margin-left: 0.5em; }
+    div.aov-intervals > button,
+    div.aov-intervals > button:is(:hover, :active, :focus) {
+        --pico-background-color: transparent;
+        --pico-color: currentColor;
+        --pico-border-color: color-mix(in srgb, currentColor 40%, transparent);
+        --pico-box-shadow: none;
+    }
+    div.aov-intervals > button:hover { --pico-background-color: color-mix(in srgb, currentColor 10%, transparent); }
+    div.aov-intervals > button:focus-visible { --pico-box-shadow: 0 0 0 2px currentColor; }
+    div.aov-intervals > button {
+        flex: none; width: auto; margin: 0; padding: 0.1rem 0.6rem; font-size: 0.85em;
+        background-color: var(--pico-background-color); color: var(--pico-color);
+        border: 1px solid var(--pico-border-color); border-radius: 0.25rem;
+        box-shadow: var(--pico-box-shadow);
+    }
+    button[data-aov-intervals-for][aria-pressed="true"] {
+        color: color-mix(in srgb, var(--pico-color, currentColor) 70%, var(--pico-contrast, currentColor));
+        background-color: color-mix(in srgb, currentColor 15%, transparent);
+        font-weight: 600;
     }
     /* A caption's download menu (`with_plot_caption`). The runtime sets its
        top and right (`_downloadMenuToggle`). With a fixed left too, the auto
