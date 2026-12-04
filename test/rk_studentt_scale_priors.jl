@@ -40,7 +40,7 @@ const GROUP_PRIORS = (
         sd(mu, g) ~ truncated(LocationScale(prior_location, prior_scale, TDist(prior_df)), lo, hi)
     end),
     restricted=@brm(begin
-        sd(mu, g) ~ restricted(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=0.0, upper=Inf)
+        sd(mu, g) ~ restricted(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=lo, upper=hi)
     end),
     normal=@brm(begin
         sd(mu, g) ~ truncated(Normal(prior_location, prior_scale); lower=lo, upper=hi)
@@ -110,13 +110,67 @@ end
 
 @stestset "group Student-t scale priors preserve their law and bounds" begin
     check_scale_prior(GROUP, GROUP_PRIORS, ".tau.1", DATA)
-    # For an array scale, RKPPL currently refuses the max(0, lo) that BRM
-    # emits for a data-bound restriction, including with a Normal base law.
-    # Keep restriction bounds literal; truncation still reads data bounds.
-    window_restriction = @brm begin
-        sd(mu, g) ~ restricted(LocationScale(prior_location, prior_scale, TDist(prior_df)); lower=0.2, upper=2.7)
+    check_scale_prior(GROUP, Base.structdiff(GROUP_PRIORS, (; unbounded=nothing)),
+        ".tau.1", WINDOW_DATA)
+end
+
+# A group scale's data-bound restriction is the broadcast
+# `restricted.(D, max(0.0, lo), hi)`: the bounds are read from the data at
+# binding, and the lower bound is intersected with the positive support. Each
+# data case must agree, in density and gradient at every coordinate, with the
+# same law written with the literal bounds it should resolve to.
+const RESTRICTED_LAWS = (
+    normal=:(Normal(prior_location, prior_scale)),
+    student=:(LocationScale(prior_location, prior_scale, TDist(prior_df))))
+
+restricted_scale_prior(law, lower, upper) =
+    @eval @brm(begin
+        sd(mu, g) ~ restricted($law; lower=$lower, upper=$upper)
+    end)
+
+function restricted_data_bound_density(law, data, literal_lower)
+    original = deepcopy(data)
+    literal_upper = isfinite(data.hi) ? data.hi : :Inf
+    bound = RKBRMI(merge(GROUP, restricted_scale_prior(law, :lo, :hi))(data))
+    literal = RKBRMI(merge(GROUP,
+        restricted_scale_prior(law, literal_lower, literal_upper))(data))
+    names = coordinate_names(bound.model.layout)
+    @test coordinate_names(literal.model.layout) == names
+    problems = map(rk -> rk_logdensity_problem(rk;
+        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), (bound, literal))
+    probes = (fill(-0.4, length(names)), zeros(length(names)),
+        collect(range(-0.3, 0.5; length=length(names))))
+    values = map(probes) do u
+        before = copy(u)
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problems[1], u)
+        literal_value, literal_gradient =
+            LogDensityProblems.logdensity_and_gradient(problems[2], u)
+        @test isfinite(value)
+        @test all(isfinite, gradient)
+        @test value ≈ literal_value atol=2e-12 rtol=2e-12
+        @test gradient ≈ literal_gradient atol=2e-10 rtol=2e-10
+        @test isequal(u, before)
+        value
     end
-    window_priors = merge(Base.structdiff(GROUP_PRIORS, (; unbounded=nothing)),
-        (; restricted=window_restriction))
-    check_scale_prior(GROUP, window_priors, ".tau.1", WINDOW_DATA)
+    check_rk_source_roundtrip(bound)
+    @test isequal(data, original)
+    values
+end
+
+@stestset "group restricted scale priors read data bounds" begin
+    for law in RESTRICTED_LAWS
+        # A negative `lo` resolves to the positive floor, a positive one to
+        # itself; a finite and an infinite `hi` select their own transforms.
+        floored = restricted_data_bound_density(law,
+            merge(WINDOW_DATA, (; lo=-0.5)), 0.0)
+        window = restricted_data_bound_density(law, WINDOW_DATA, 0.2)
+        half = restricted_data_bound_density(law,
+            merge(DATA, (; lo=-0.5)), 0.0)
+        shifted = restricted_data_bound_density(law,
+            merge(DATA, (; lo=0.3)), 0.3)
+        # A changed `lo` reaches the density: the comparison above is not
+        # satisfied by a bound that ignores its data.
+        @test all(map((a, b) -> abs(a - b) > 1e-6, floored, window))
+        @test all(map((a, b) -> abs(a - b) > 1e-6, half, shifted))
+    end
 end

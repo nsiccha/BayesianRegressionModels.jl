@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.493
+
+- RKBRMI builds a group scale prior whose `restricted` bounds are scalar data,
+  `sd(mu, g) ~ restricted(D; lower=lo, upper=hi)` (tested with Normal and
+  Student-t laws). The bounds are read from the data when they are bound, and
+  a `lo` below 0 is raised to the positive floor there. Before, RKPPL refused
+  the emitted `restricted.(D, max(0.0, lo), hi)` with "truncation bounds must
+  be literals". Requires `ReactiveKernelsPPL = "0.1.335"`. A finite `hi` and
+  `hi = Inf` still select different transforms, so switching between them
+  builds another program.
+
 ## 0.2.492
 
 - `brm_description` describes the `logit` and `logistic` link functions as the

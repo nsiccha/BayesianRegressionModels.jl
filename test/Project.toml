@@ -535,7 +535,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # 21ac82d7c (RK 0.1.517) contains bd52ab056 (RK 0.1.516, RKPPL 0.1.332), which
 # preserves explicit plate axes and frozen nested input shapes during binding,
 # and 889bf7315 (RK 0.1.515), whose gradients infer each slot's setup once.
-rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+# 2a14a0e16 (RK 0.1.522, RKPPL 0.1.335) names a broadcast array prior's
+# computed bound as its definition, so a group scale's
+# `restricted.(D, max(0.0, lo), hi)` with data bounds lowers (snag
+# rkppl-broadcast-280b86f5; test/rk_studentt_scale_priors.jl).
+rev = "2a14a0e165731b18c8bb59a758afc4fe50e64eea"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -564,17 +568,17 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+rev = "2a14a0e165731b18c8bb59a758afc4fe50e64eea"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+rev = "2a14a0e165731b18c8bb59a758afc4fe50e64eea"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "21ac82d7c6cb935626eb9593599a458c9b271cc2"
+rev = "2a14a0e165731b18c8bb59a758afc4fe50e64eea"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
