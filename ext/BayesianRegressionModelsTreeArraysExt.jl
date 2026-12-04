@@ -109,11 +109,27 @@ function _row_extent(d, x::BRM.ExprColumn, seen)
     isempty(rows) ? 0 : length(rows) == 1 ? only(rows) : nothing
 end
 
+# A categorical block's coefficients are named by the fitted levels they stand
+# for (a treatment contrast by its non-reference level, a cell mean by its
+# level), from the same frozen level set that gives the carrier its width.
+function _categorical_axis(d, output, caller)
+    output.component in (:contrasts, :cell_means) || return nothing
+    isnothing(output.dims) && return nothing
+    levels = get(BRM._brm_categorical_carrier_levels(d.plan), output.name, nothing)
+    isnothing(levels) && return nothing
+    length(levels) == prod(output.dims) || throw(DimensionMismatch(
+        "$caller: $(length(levels)) fitted levels do not match the element axis " *
+        "of $(output.name) (shape=$(output.dims))"))
+    :coefficient => levels
+end
+
 function _output_axis(d, output, caller)
     if output.role === :stan_derived && !isnothing(output.dims) && length(output.dims) == 1
         extent = _row_extent(d, output.name, Set{Symbol}())
         isnothing(extent) || return :observation => Base.OneTo(extent)
     end
+    axis = _categorical_axis(d, output, caller)
+    isnothing(axis) || return axis
     _output_axis(output, caller)
 end
 

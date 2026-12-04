@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.492
+
+- `brm_output_tree` labels a categorical block's coefficient draws. A
+  treatment-contrast output (component `:contrasts`, for example from
+  `factor(g; ref = "a")`) and a cell-means output (`:cell_means`) are
+  `:draw × :coefficient` trees whose coordinates are the fitted levels:
+  each contrast's non-reference level, or each cell mean's level, in the
+  values and element type `brm_population_effect_coordinates(...).nonreference_levels`
+  returns. They previously raised "descriptor cannot name the element axis".
+  Labels follow a permuted constrained-name order with the values.
+
 ## 0.2.491
 
 - Refresh maintained source dependencies and app registry locks, including the

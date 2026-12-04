@@ -9,6 +9,12 @@ observation outputs use their element positions. Scalar outputs have only
 the `:draw` axis. Labels follow the supplied constrained-name order for these
 single-axis outputs.
 
+A categorical block's coefficients (component `:contrasts` or `:cell_means`)
+use `:coefficient` labelled with the fitted levels they stand for: each
+treatment contrast's non-reference level, or each cell mean's level. These are
+the `nonreference_levels` of [`brm_population_effect_coordinates`](@ref) for
+the block's `term`, with the same values and element types.
+
 Random-effect carriers use the fitted `:level` labels and `(predictor,
 coefficient)` addresses on `:margin`. Standardized draws and effects have
 `:draw × :level × :margin` (omit `:margin` for a one-margin block), scales
