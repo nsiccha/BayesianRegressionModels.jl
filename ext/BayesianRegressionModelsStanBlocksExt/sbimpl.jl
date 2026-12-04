@@ -4655,7 +4655,12 @@ concurrent calls and keep mutable scratch private to the call.
   from it exactly by rejection. All readings of a level inform its one shared
   draw. Location, measurement SD and count shape are evaluated at each
   transported draw. Other groups may be selected separately with
-  `resample_groups`.
+  `resample_groups`. The reading may also read one of those, an intercept
+  with unit loading whose levels nest `slot`'s (a new `profile` shared by new
+  slots): its new levels are then drawn jointly with the slots', each from
+  its marginal given every reading of the slots in it (closed form for a
+  Normal reading, Gauss–Hermite quadrature of each slot for a count), and
+  each slot given it. A slot read in two of its levels is refused when drawn.
 - `resample_groups=()` (default): retain the fitted random-effect coordinates.
   Naming one or more ordinary grouping factors (for example `[:subject]`)
   re-emits the model with cv-contagious sizing for them (the fitted model; with

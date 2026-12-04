@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.494
+
+- `rk_design_binder(rk; condition_groups=(g=:reading,))`: with it,
+  `rk_new_population_effects` draws the new levels of `g` from their
+  conditional given the design's readings at each fitted draw, as SBBRMI's
+  `reprocess(sb, design; condition_groups)` does. It supports a Normal
+  reading, and a Poisson or NegativeBinomial2 count with a log link: closed
+  form for a Normal reading, exact rejection for counts. Conditioning reads
+  the design, so this draw also binds and checks it. A reading may also read
+  one grouping of `resample_groups` that nests `g`, as an intercept with unit
+  loading. Its new levels are then drawn jointly with those of `g`, from the
+  exact joint conditional.
+- SBBRMI's `reprocess(sb, design; condition_groups, resample_groups)` draws the
+  same joint conditional when a conditioned reading also reads a grouping of
+  `resample_groups` that nests the conditioned one (a new profile shared by
+  new slots), where 0.2.490 refused it. Each new level of that grouping is
+  drawn from its marginal given the readings of the conditioned levels in it:
+  closed form for Normal readings, Gauss–Hermite quadrature of each
+  conditioned level for counts. Then each conditioned level is drawn given it.
+  This needs StanBlocks 0.2.83 (compat floor raised), whose statements read a
+  later submodel's parameter, the conditioned block's fitted scale.
+
 ## 0.2.493
 
 - RKBRMI builds a group scale prior whose `restricted` bounds are scalar data,

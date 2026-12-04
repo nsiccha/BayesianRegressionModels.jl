@@ -88,7 +88,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.82"
+StanBlocks = "0.2.83"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.35"
@@ -200,7 +200,9 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # plate cell's `Binomial(n[i], logistic(eta))` lowers to.
 # StanBlocks 0.2.72 (31238a0f) embeds a sub-model called through a `GlobalRef` head
 # like its name, which a caller-module SBBRMI body names BRM's submodels by.
-rev = "555f2d95036f165104305677a616396c35e02bf0"
+# StanBlocks 0.2.83 (76d956b3) resolves a sampled parameter before its first use:
+# a statement reads a later submodel's flattened parameter.
+rev = "76d956b3158d070442c492500ee77d2f58a6d159"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl"

@@ -10,7 +10,7 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 
 [sources]
 BayesianRegressionModels = {path = "../.."}
-StanBlocks = {url = "https://github.com/nsiccha/StanBlocks.jl", rev = "555f2d95036f165104305677a616396c35e02bf0"}
+StanBlocks = {url = "https://github.com/nsiccha/StanBlocks.jl", rev = "76d956b3158d070442c492500ee77d2f58a6d159"}
 
 [compat]
 julia = "1.10"
