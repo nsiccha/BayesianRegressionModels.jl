@@ -572,6 +572,10 @@ function _brm_spl_row_predictor(name, link, predictors, regression, static, data
     end
 end
 
+# Model-value observations that become regression rows: a `Normal`,
+# `NegativeBinomial2` or `Poisson` whose location is a row predictor with the
+# family's link, with a positive scale or shape fixed in the integrated block
+# (Poisson has none). The rest stay exact per-observation cells.
 function _brm_spl_fixed_scale_rows(backend, records)
     plan = backend.plan
     responses = _brm_slap_responses(plan)
@@ -582,9 +586,9 @@ function _brm_spl_fixed_scale_rows(backend, records)
         o isa _BRMPreparedObservation && o.modifier === nothing && o.weight === nothing &&
             o.missing_response === nothing || return false
         d = o.distribution
-        d isa _BRMPreparedExpr && isempty(d.kwargs) && length(d.args) == 2 || return false
+        d isa _BRMPreparedExpr && isempty(d.kwargs) || return false
         law = d.callable isa _BRMBroadcastCall ? d.callable.f : d.callable
-        law in (NegativeBinomial2, Normal)
+        (law, length(d.args)) in ((NegativeBinomial2, 2), (Normal, 2), (Poisson, 1))
     end
     isempty(candidates) && return backend, responses, promoted
     reg = plan.regression
@@ -607,7 +611,7 @@ function _brm_spl_fixed_scale_rows(backend, records)
         d = o.distribution
         law = d.callable isa _BRMBroadcastCall ? d.callable.f : d.callable
         gaussian = law === Normal
-        mu, shape = o.distribution.args
+        mu = first(d.args)
         y = get(data, o.name, nothing)
         y isa AbstractVector && !isempty(y) || continue
         nrows === nothing || nrows == length(y) || continue
@@ -615,6 +619,14 @@ function _brm_spl_fixed_scale_rows(backend, records)
             gaussian ? :identity : :log, predictors, reg, static, data, length(y),
             get!(Dict{Symbol,Bool}, row_checks, length(y))) || continue
         all(v -> v isa Real && isfinite(v) && (gaussian || (isinteger(v) && v >= 0)), y) || continue
+        if law === Poisson
+            push!(specs, (; family=:poisson_log, response=o.name, predictor=mu.name,
+                scale=nothing, scale_predictor=nothing, trials=nothing))
+            push!(promoted, o.name)
+            nrows = length(y)
+            continue
+        end
+        shape = d.args[2]
         expr = shape isa _BRMPreparedRef ? get(assignments, shape.name, shape) : shape
         _brm_spl_scale_sign(expr, scalars, static, data, length(y)) === :positive || continue
         scale = if shape isa _BRMPreparedRef
