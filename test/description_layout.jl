@@ -75,7 +75,7 @@ const category_law=DescriptionOpaqueLaw.category_law
             sqrt(2)*response_scale,.01)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-    code=stan_code(sb); frozen=deepcopy(sb.data)
+    code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
     gap=brm_description(sb)
     @test !gap.complete
     observations=filter(c->c.kind===:observation && last(c.arguments).callable===category_law,gap.components)
@@ -106,7 +106,7 @@ const category_law=DescriptionOpaqueLaw.category_law
     end
     @test !any(e->occursin("BRMDescription",e),r.equations)
     @test brm_description(sb;hooks=(category_law=>hook,)).equations==r.equations
-    @test stan_code(sb)==code && isequal(sb.data,frozen)
+    @test StanBlocks.stan_code(sb)==code && isequal(sb.data,frozen)
     @test StanBlocks.stanc_check(code;warn_pedantic=false).ok
 end
 
@@ -121,7 +121,7 @@ end
         y ~ Normal(wide_parameter,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-    code=stan_code(sb); frozen=deepcopy(sb.data)
+    code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
     id=(:parameter,:wide_parameter)
     r=brm_description(sb;prior_anchors=Dict(id=>"https://example.org/prior"))
     @test r.complete
@@ -144,7 +144,7 @@ end
         (:location_component,:scale_component))
     @test occursin("\\mathcal N\\left(\\xi_",md) && occursin("}^{2}",md)
     @test all(p->count("<span id=\""*brm_description_prior_anchor(p;prefix="wide prior law")*"\"",md)==1,r.priors)
-    @test stan_code(sb)==code && isequal(sb.data,frozen)
+    @test StanBlocks.stan_code(sb)==code && isequal(sb.data,frozen)
     explicit=brm_description(sb;labels=Dict(:y=>(;meaning="y",unit="mg/day")))
     @test occursin("Meaning: y\n",brm_description_markdown(explicit))
 end
@@ -179,7 +179,7 @@ const combine_state=DescriptionWideCell.combine_state
         end
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-    code=stan_code(sb); prepared=deepcopy(sb.data)
+    code=StanBlocks.stan_code(sb); prepared=deepcopy(sb.data)
     @test !brm_description(sb).complete
     @test !brm_description(sb;hooks=(kernel=>c->BRMDescriptionFragment(covers=(c.id,)),)).complete
     r=brm_description(sb;hooks=(combine_state=>c->BRMDescriptionFragment(
@@ -201,7 +201,7 @@ const combine_state=DescriptionWideCell.combine_state
     bindings=join(filter(p->startswith(p,"Cell input `"),r.prose),"\n\n")
     html=Markdown.html(Markdown.parse(bindings))
     @test all(k->occursin(string(k),html),(:times,:baseline,:amplitude,:lower,:upper,:decay,:onset,:norm))
-    @test stan_code(sb)==code && isequal(sb.data,prepared)
+    @test StanBlocks.stan_code(sb)==code && isequal(sb.data,prepared)
 end
 
 @testset "multivariate standardization has named fitted coordinates" begin
@@ -214,7 +214,7 @@ end
         y ~ Normal(mu,1.0)
     end
     sb=SBBRMI(model;total_groups=())
-    code=stan_code(sb); prepared=deepcopy(sb.data)
+    code=StanBlocks.stan_code(sb); prepared=deepcopy(sb.data)
     r=brm_description(sb)
     @test r.complete
     predictor=only(filter(c->c.kind===:predictor,r.components))
@@ -236,7 +236,7 @@ end
         end
         @test (:population,:mu,column.label) in Tuple(p.id for p in r.priors)
     end
-    @test stan_code(sb)==code && isequal(sb.data,prepared)
+    @test StanBlocks.stan_code(sb)==code && isequal(sb.data,prepared)
     @test brm_description(sb).equations==r.equations
 end
 
@@ -256,7 +256,7 @@ end
         end
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-    code=stan_code(sb); frozen=deepcopy(sb.data)
+    code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
     @test !brm_description(sb).complete
     hook=c->BRMDescriptionFragment(covers=(c.id,))
     r=brm_description(sb;hooks=(combine_state=>hook,))
@@ -272,7 +272,7 @@ end
     @test all(key->occursin(replace(string(key),"_"=>"\\_"),definitions),keys(data)[1:8])
     @test any(e->occursin("combine\\_state",e) && occursin("\\begin{aligned}",e),r.equations)
     @test !any(e->occursin("BRMDescription",e),r.equations)
-    @test stan_code(sb)==code && isequal(sb.data,frozen)
+    @test StanBlocks.stan_code(sb)==code && isequal(sb.data,frozen)
 end
 
 @testset "prior rows wrap support and retain complete long logical IDs" begin

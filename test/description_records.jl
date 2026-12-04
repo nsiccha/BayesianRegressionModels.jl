@@ -33,7 +33,7 @@ const record_term=DescriptionNamedRecords.record_term
         y ~ Normal(mu,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
-    code=stan_code(sb); frozen=deepcopy(sb.data)
+    code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
     simple=c->BRMDescriptionFragment(covers=(c.id,))
     gap=brm_description(sb;hooks=(record_term=>simple,))
     @test !gap.complete
@@ -63,7 +63,7 @@ const record_term=DescriptionNamedRecords.record_term
     @test occursin("\\begin{aligned}",record_definition)
     @test all(name->occursin(replace(string(name),"_"=>"\\_"),record_definition),keys(fields))
     @test !any(e->occursin("\\mathrm{parameters}\\left(",e) || occursin("\\mathrm{kw}",e),r.equations)
-    @test stan_code(sb)==code && isequal(sb.data,frozen)
+    @test StanBlocks.stan_code(sb)==code && isequal(sb.data,frozen)
     @test StanBlocks.stanc_check(code;warn_pedantic=false).ok
     cyclebindings=(
         (;name=:left,role=:alias,value=BRMDescriptionReference(:right,:local),prior_ids=()),
