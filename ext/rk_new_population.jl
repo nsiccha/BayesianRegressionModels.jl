@@ -159,7 +159,145 @@ function _rk_population(binder)
             have=(:unconstrained, innovations..., keys(bound)...), want=graph.groups, bound);
         batched=(:unconstrained, innovations...))
     (; graph..., innovations, draw, read, levels=_rk_population_levels(binder, graph.sites),
-        correction=_rk_population_correction(graph, bound))
+        correction=_rk_population_correction(graph, bound),
+        conditions=isempty(binder.conditions) ? nothing : _rk_condition_graph(binder))
+end
+
+# `condition_groups`: a conditioned grouping's new levels are drawn from their
+# conditional given the design's readings (`rk_design_binder`). One graph node
+# per reading reads, from the fitted program on the design, the reading's
+# location with the conditioned effects (and those of a redrawn grouping drawn
+# jointly with them) held at zero, its SD or shape, the rows' level positions
+# and the fitted scales, and returns the levels' standardized draws in place of
+# their prior draws. A draw is a pure function of its inputs: its generator is
+# keyed by the seed, the grouping and the draw's absolute position.
+function _rk_condition_graph(binder)
+    spec = binder.rk.model.spec
+    taken = Set{Symbol}(keys(spec.ports))
+    fresh(stem) = BRM._rk_ast_fresh_name(stem, taken)
+    position = fresh("brm_condition_position")
+    keys_port = fresh("brm_condition_keys")
+    body = Expr(:block)
+    parents = Set{Symbol}()
+    outputs = Pair{Symbol,Symbol}[]
+    blocks = Pair{Symbol,Symbol}[]
+    for (c, site) in enumerate(binder.conditions)
+        aux = something(site.aux, 0.0)
+        union!(parents, intersect(BRM._rk_source_symbols!(Set{Symbol}(), aux), keys(spec.ports)))
+        union!(parents, (site.response, site.location, site.index, site.scale, site.block))
+        push!(blocks, site.block => site.z)
+        arguments = Any[:($keys_port[$c]), position, site.code, site.response, site.location,
+            aux, site.index, site.scale, site.block]
+        inner = fresh("brm_conditioned_" * string(site.z))
+        if site.outer === nothing
+            push!(body.args, Expr(:(=), inner,
+                Expr(:call, GlobalRef(@__MODULE__, :_rk_condition_draw), arguments...)))
+        else
+            o = site.outer
+            union!(parents, (o.index, o.scale, o.block))
+            push!(blocks, o.block => o.z)
+            joint = fresh("brm_conditioned_" * string(site.block, "_", o.block))
+            outer = fresh("brm_conditioned_" * string(o.z))
+            push!(body.args, Expr(:(=), joint,
+                Expr(:call, GlobalRef(@__MODULE__, :_rk_condition_joint_draw), arguments...,
+                    o.index, o.scale, o.block, QuoteNode((site.group, o.group)))))
+            push!(body.args, Expr(:(=), inner, :($joint[1])), Expr(:(=), outer, :($joint[2])))
+            push!(outputs, o.z => outer)
+        end
+        push!(outputs, site.z => inner)
+    end
+    arguments = Any[position, keys_port]
+    for name in sort!(collect(parents); by=string)
+        push!(arguments, Expr(:(::), name, ReactiveKernels.valtype(spec.ports[name])))
+    end
+    definition = Expr(:(=), Expr(:call, :brm_condition_levels, arguments...), body)
+    mod = _rk_new_module()
+    for (name, value) in BRM._rk_retained_program(binder.rk).bindings
+        Core.eval(mod, Expr(:const, Expr(:(=), name, QuoteNode(value))))
+    end
+    kernel = Core.eval(mod, Expr(:macrocall, GlobalRef(ReactiveKernels, Symbol("@kernel")),
+        LineNumberNode(0), definition))
+    (; spec=ReactiveKernels.compose(spec, kernel), position, keys_port,
+        blocks=Tuple(first.(blocks)), block_sites=Tuple(last.(blocks)),
+        sites=Tuple(first.(outputs)), outputs=Tuple(last.(outputs)),
+        readers=Dict{Any,Any}(), lock=ReentrantLock())
+end
+
+_rk_condition_rng(key, position) = BRM.Random.Xoshiro(UInt128(key) << 64 | UInt128(position))
+_rk_condition_scalar(x) = x isa AbstractArray ? only(x) : x
+
+# Per row: a Normal reading's SD, a count's log shape (a Poisson has none).
+function _rk_condition_aux(code, aux, n)
+    code == 1 && return zeros(n)
+    values = aux isa AbstractArray ? vec(aux) : fill(aux, n)
+    length(values) == n || throw(DimensionMismatch(
+        "condition_groups: $(length(values)) reading SDs or shapes for $n readings"))
+    code == 3 ? log.(values) : values
+end
+
+# A conditioned block's standardized draws (levels × 1, as its prior's).
+function _rk_condition_draw(key, position, code, y, location, aux, index, scale, block)
+    rng = _rk_condition_rng(key, position)
+    x = BRM._brm_conditional_levels(rng, code, y, location,
+        _rk_condition_aux(code, aux, length(location)), index, _rk_condition_scalar(scale),
+        size(block, 1))
+    reshape(x, :, 1)
+end
+
+# Which level of the redrawn grouping holds each conditioned level: the one
+# its rows read, which must be the same for all of them.
+function _rk_condition_nesting(index, outer_index, groups, names)
+    outer = zeros(Int, groups)
+    for (i, j) in pairs(index)
+        k = outer_index[i]
+        outer[j] == 0 || outer[j] == k || throw(ArgumentError(
+            "condition_groups: level $j of `$(names[1])` has readings in levels $(outer[j]) " *
+            "and $k of the redrawn `$(names[2])`, which must nest it"))
+        outer[j] = k
+    end
+    # A level without readings is drawn from its prior, whatever it lies in.
+    replace!(outer, 0 => 1)
+end
+
+function _rk_condition_joint_draw(key, position, code, y, location, aux, index, scale, block,
+        outer_index, outer_scale, outer_block, names)
+    rng = _rk_condition_rng(key, position)
+    groups = size(block, 1)
+    ξ, x = BRM._brm_joint_conditional_levels(rng, code, y, location,
+        _rk_condition_aux(code, aux, length(location)), index, _rk_condition_scalar(scale),
+        groups, _rk_condition_nesting(index, outer_index, groups, names),
+        _rk_condition_scalar(outer_scale), size(outer_block, 1))
+    (reshape(x, :, 1), reshape(ξ, :, 1))
+end
+
+# The conditioned levels' standardized draws at the fitted draws `U`. The
+# readings are the design's, so this binds it (`binder(design)`); the reader
+# is prepared once per kind of design, with the inputs no design changes bound.
+function _rk_condition_noise(binder, population, design, U, positions, seed, sized)
+    graph = population.conditions
+    for site in binder.conditions
+        BRM._brm_df_has_column(design, site.response) || throw(ArgumentError(
+            "rk_new_population_effects: `condition_groups` reads `$(site.response)`, " *
+            "which the design does not supply"))
+    end
+    inputs = binder(design)
+    names = Tuple(k for k in keys(inputs) if !haskey(binder.fitted, k))
+    read = lock(graph.lock) do
+        get!(graph.readers, names) do
+            ReactiveKernels.vectorize(ReactiveKernels.prepare(graph.spec;
+                have=(:unconstrained, graph.position, graph.keys_port, graph.blocks..., names...,
+                    keys(binder.fitted)...),
+                want=graph.outputs, bound=binder.fitted);
+                batched=(:unconstrained, graph.position))
+        end
+    end
+    # The location is read at a zero effect of the levels drawn here: a
+    # block's effects have its standardized draws' shape (levels × 1).
+    zero_effects = map(z -> zeros(sized[z]...), graph.block_sites)
+    streams = map(site -> _rk_population_key(seed, (site.group,), Symbol(:condition_, site.z)),
+        binder.conditions)
+    _rk_population_outputs(graph.sites, Base.invokelatest(read, U, UInt64.(positions), streams,
+        zero_effects..., (inputs[k] for k in names)...))
 end
 
 # A partially selected joined block retains the other margins at fitted
@@ -396,6 +534,8 @@ function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,
         population.columns, population.sites)
     noise = _rk_population_outputs(population.sites,
         Base.invokelatest(population.draw, U, UInt64.(positions), streams, shapes, sets))
+    population.conditions === nothing || (noise = merge(noise, _rk_condition_noise(binder,
+        population, design, U, positions, seed, NamedTuple{population.sites}(shapes))))
     effects = population.read === nothing ? (;) : _rk_population_outputs(population.groups,
         Base.invokelatest(population.read, U, (noise[s] for s in population.innovations)...))
     if population.correction !== nothing

@@ -20,7 +20,8 @@
 # `show(binder)` names.
 
 """
-    rk_design_binder(rk::RKBRMI; resample_groups=(), held_out=<the fit's>) -> RKDesignBinder
+    rk_design_binder(rk::RKBRMI; resample_groups=(), condition_groups=(;),
+                     held_out=<the fit's>) -> RKDesignBinder
 
 The graph inputs of new designs (prediction scenarios) for the fitted model
 `rk`, built once, at a draw of the fit. `binder(design)` returns the inputs
@@ -50,6 +51,21 @@ input names and order; additional values frozen for caching stay internal.
   the design's own columns size (`gr(g, by = s)`, or a multi-membership block of
   a data-free fit) is refused on a design that gives it other levels than the
   fit's.
+- `condition_groups=(g=:reading,)`: the new levels of `g` (resampled, whether
+  or not `resample_groups` names it) are drawn by
+  [`rk_new_population_effects`](@ref) from their conditional given the
+  design's `reading` values, at each fitted draw, as SBBRMI's
+  `reprocess(sb, design; condition_groups)` draws them. The reading is a
+  Normal response whose mean contains `g`'s intercept, or a Poisson or
+  NegativeBinomial2 count with a log link whose log mean contains it with
+  unit loading, directly or through one unit `offset`. `g` must be one
+  independent Gaussian intercept. The reading may also read one grouping of
+  `resample_groups` that nests `g` (all rows of a level of `g` are in one of
+  its levels), as an intercept with unit loading: its new levels are then
+  drawn jointly with `g`'s, from their joint conditional. Refused, naming the
+  reading: other families, a slope on the intercept, an SD or shape that reads
+  a redrawn grouping, a location that reads two redrawn groupings, or one that
+  does not nest `g` (when drawing).
 - Select record-member groups by their authored field name, for example
   `resample_groups=[:subject, :reading_group]` for `entry.subject` joined to
   a parent block and the member's own `entry.reading_group`. A selector
@@ -94,6 +110,8 @@ function rk_design_binder end
 struct RKDesignBinder
     rk::RKBRMI
     resample_groups::Tuple{Vararg{Symbol}}
+    # Each conditioned grouping's reading in the program (`_rk_condition_sites`).
+    conditions::Tuple
     held_out::Tuple{Vararg{Symbol}}
     # The fit's data columns: what a design's kind is read from.
     columns::Vector{Symbol}
@@ -147,17 +165,27 @@ _RKDesignClass(derived::Vector{Symbol}, inputs) = _RKDesignClass(Pair{Symbol,Any
 _rk_design_planned(class::_RKDesignClass) = !isempty(class.derived)
 
 Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
-        @nospecialize(resample_groups=()), @nospecialize(held_out=_rk_held_out_names(rk.plan)))
+        @nospecialize(resample_groups=()), @nospecialize(condition_groups=(;)),
+        @nospecialize(held_out=_rk_held_out_names(rk.plan)))
     prefix = "RK design binder"
+    conditions = _rk_condition_pairs(condition_groups; prefix)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
     training = _rk_fit_column_names(rk)
+    for (group, _) in conditions
+        group in training || error("$prefix: `condition_groups` names `$group`, which " *
+            "is not a data column of the fitted model")
+        push!(groups, group)
+    end
     unknown = setdiff(groups, training)
     isempty(unknown) || error(
         "$prefix: `resample_groups` names $(sort!(collect(unknown))), which " *
         "is not a data column of the fitted model")
     groups = Tuple(sort!(collect(groups)))
     levels = _rk_fit_coordinate_levels(rk, groups)
-    RKDesignBinder(rk, groups, Tuple(held_out), sort!(collect(training)),
+    redrawn = Dict{Symbol,Any}(_rk_record_root(name) => input.columns
+        for (name, input) in pairs(levels.inputs))
+    sites = _rk_condition_sites(rk, conditions, redrawn, Tuple(held_out))
+    RKDesignBinder(rk, groups, sites, Tuple(held_out), sort!(collect(training)),
         merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
         _RKOnce(), Dict{Any,Any}(), ReentrantLock())
 end
@@ -192,15 +220,25 @@ posterior scales and correlation. A Student-t block also retains that fitted
 row's mixing weight. Wholly new labels draw every margin jointly, including a
 fresh mixing weight for Student-t blocks. These calculations are graph nodes.
 
+With `condition_groups`, a conditioned grouping's new levels, and those of a
+redrawn grouping its reading reads, are drawn from their conditional given the
+design's readings at each fitted draw. Normal readings use the closed form.
+Counts use exact rejection from the log-concave conditional density. A jointly
+drawn grouping's levels come from their marginal, which integrates each
+conditioned level by Gauss–Hermite quadrature. Each conditioned grouping has
+its own stream. This draw reads the readings, so it binds the design
+(`binder(design)`, which checks it) and prepares its reader once per kind of
+design.
+
 The binder prepares the draw once, at its first call. Later calls with any
-seed, draw count or draw positions only draw and transform the effects. The
-draw reads a design only through its columns of the resampled groupings: their
-level sets, computed by the program's own definitions of them, size the fresh
-levels. So a design that differs only in other values (amounts, times,
-covariates, the number of rows) costs what a repeated one does and draws the
-same effects. The
-draw does not bind or check the rest of the design: `binder(design)` does, and
-refuses a design there exactly as before.
+seed, draw count or draw positions only draw and transform the effects.
+Without `condition_groups`, the draw reads a design only through its columns
+of the resampled groupings: their level sets, computed by the program's own
+definitions of them, size the fresh levels. So a design that differs only in
+other values (amounts, times, covariates, the number of rows) costs what a
+repeated one does and draws the same effects. The draw does not bind or check
+the rest of the design: `binder(design)` does, and refuses a design there
+exactly as before.
 """
 function rk_new_population_effects end
 
@@ -975,6 +1013,9 @@ function Base.show(io::IO, binder::RKDesignBinder)
         length(binder.fitted) == 1 ? "" : "s")
     isempty(binder.resample_groups) ||
         print(io, ", resample_groups=", collect(binder.resample_groups))
+    isempty(binder.conditions) || print(io, ", condition_groups=",
+        NamedTuple{Tuple(c.group for c in binder.conditions)}(
+            Tuple(c.response for c in binder.conditions)))
     print(io, ")")
     isempty(planned) && return
     derived = sort!(unique!(reduce(vcat, (c.derived for c in planned))))

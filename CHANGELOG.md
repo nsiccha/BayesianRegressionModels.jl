@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.492
+
+- `rk_design_binder(rk; condition_groups=(g=:reading,))`: with it,
+  `rk_new_population_effects` draws the new levels of `g` from their
+  conditional given the design's readings at each fitted draw, as SBBRMI's
+  `reprocess(sb, design; condition_groups)` does. It supports a Normal
+  reading, and a Poisson or NegativeBinomial2 count with a log link: closed
+  form for a Normal reading, exact rejection for counts. Conditioning reads
+  the design, so this draw also binds and checks it. A reading may also read
+  one grouping of `resample_groups` that nests `g`, as an intercept with unit
+  loading. Its new levels are then drawn jointly with those of `g`, from the
+  exact joint conditional.
+
 ## 0.2.491
 
 - Refresh maintained source dependencies and app registry locks, including the

@@ -65,7 +65,12 @@ function _sb_condition_profile(body, producers, location, term, fail)
     rhs = _sb_condition_rhs(body, producers, location)
     isnothing(rhs) && fail("the reading's location `$location` must be a predictor " *
                            "containing the selected intercept")
-    outer = _sb_condition_summands(rhs)
+    _sb_condition_remove(body, producers, _sb_condition_summands(rhs), term, fail)
+end
+
+# The sum of the summands `outer` without `term`, which they contain once,
+# directly or through one summand that is an identity predictor containing it.
+function _sb_condition_remove(body, producers, outer, term, fail)
     count(==(term), outer) == 1 && return _sb_condition_sum(filter(!=(term), outer))
     count(==(term), outer) == 0 || fail("the reading's location must include the intercept exactly once")
     carriers = [x for x in outer if x isa Symbol &&
@@ -106,20 +111,24 @@ function _sb_condition_site(sb, body, producers, declarations, group, response)
         length(rows) == 1 || fail("the selected margin must be an intercept with unit loading")
         term = only(rows)
     end
-    if reading.kind === :normal
-        # A Normal reading's mean is the identity predictor holding the intercept.
-        # A slope, link or interaction involving the block cannot be treated as
-        # a unit-loading observation.
-        haskey(producers, reading.location) || fail("the Normal mean must be a row predictor")
-        rhs = _sb_condition_rhs(body, producers, reading.location)
-        isnothing(rhs) && fail("the Normal mean must be an identity predictor containing the selected intercept")
-        terms = _sb_condition_summands(rhs)
-        count(==(term), terms) == 1 || fail("the Normal mean must include the intercept exactly once")
-        profile = _sb_condition_sum(filter(!=(term), terms))
-    else
-        profile = _sb_condition_profile(body, producers, reading.location, term, fail)
-    end
+    profile = _brm_condition_profile(reading, body, producers, term, fail)
     (; block, family, simple, reading..., profile)
+end
+
+# The reading's location without the selected term, for either reading kind.
+# A Normal reading's mean is the identity predictor holding the intercept: a
+# slope, link or interaction involving the block cannot be treated as a
+# unit-loading observation. A count's log mean may also carry it through one
+# unit `offset` (`_sb_condition_profile`).
+function _brm_condition_profile(reading, body, producers, term, fail)
+    reading.kind === :normal ||
+        return _sb_condition_profile(body, producers, reading.location, term, fail)
+    haskey(producers, reading.location) || fail("the Normal mean must be a row predictor")
+    rhs = _sb_condition_rhs(body, producers, reading.location)
+    isnothing(rhs) && fail("the Normal mean must be an identity predictor containing the selected intercept")
+    terms = _sb_condition_summands(rhs)
+    count(==(term), terms) == 1 || fail("the Normal mean must include the intercept exactly once")
+    _sb_condition_sum(filter(!=(term), terms))
 end
 
 # Move just the required profile, noise and shape producers ahead of their intercept.
