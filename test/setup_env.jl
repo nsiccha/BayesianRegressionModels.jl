@@ -596,8 +596,11 @@ const PINS = [
     # (RK 0.1.515), whose gradients infer each slot's setup once.
     # RK 0.1.517 owns nested output arrays across reused cells, restoring
     # keyed-member density and gradient parity with a shared site margin
-    # (test/component_keyed_readings.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "21ac82d7c6cb935626eb9593599a458c9b271cc2"),
+    # (test/component_keyed_readings.jl). RKPPL 0.1.335 names a broadcast
+    # array prior's computed bound as its definition: a group scale's
+    # `restricted.(D, max(0.0, lo), hi)` with data bounds lowers
+    # (test/rk_studentt_scale_priors.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "2a14a0e165731b18c8bb59a758afc4fe50e64eea"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
