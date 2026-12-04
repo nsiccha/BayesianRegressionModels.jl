@@ -25,8 +25,9 @@ instead of failing at run time.
 - Named record-member returns remain public RK graph ports when the parent
   does not consume them. Earlier collection fitted-state programs are
   recognized without changing their fitted coordinates.
-- Require ReactiveKernels 0.1.504 and ReactiveKernelsPPL 0.1.329 for nested
-  member batches and public per-cell HAVE inputs.
+- Require ReactiveKernels 0.1.504 and ReactiveKernelsPPL 0.1.332 for nested
+  member batches, public per-cell HAVE inputs, independent plate axes and
+  frozen nested inputs that replay without their training arrays.
 
 ## 0.2.487
 

@@ -564,8 +564,10 @@ const PINS = [
     # (RK snag jax-source-raise-32cad379; test/rk_jax_inputs.jl).
     # RKPPL 0.1.325 supports per-cell LKJ factors for correlated collections.
     # RK 0.1.504 batches nested member arrays; RKPPL 0.1.329 preserves public
-    # per-cell HAVE cuts. The current pin also adopts MutatingFunctions 0.1.6.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "5c784591abb8810130289042ddd3377cf09b83fa"),
+    # per-cell HAVE cuts. RKPPL 0.1.332 also preserves explicit plate axes and
+    # frozen nested input shapes when replay omits training arrays. The pin
+    # includes MutatingFunctions 0.1.6 adoption.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "bd52ab056287485712ebefc82db782273600c6c8"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "f971381f760e91986b3a728a719341e7e7761f55"),  # main

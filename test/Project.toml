@@ -510,4 +510,4 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # correlated collection members with joint normal/Student-t laws.
 # RK 0.1.504 nested member batching and RKPPL 0.1.329 public per-cell HAVE cuts;
 # this pin also adopts MutatingFunctions 0.1.6.
-rev = "5c784591abb8810130289042ddd3377cf09b83fa"
+rev = "bd52ab056287485712ebefc82db782273600c6c8"
