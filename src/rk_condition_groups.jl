@@ -47,17 +47,6 @@ Base.@nospecializeinfer function _rk_condition_program(@nospecialize(rk::RKBRMI)
     (; original, body, producers)
 end
 
-# Every name `x` reads, through the assignments that produce them.
-function _rk_condition_reads(body, producers, x, seen=Set{Symbol}())
-    for name in _rk_source_symbols!(Set{Symbol}(), x)
-        name in seen && continue
-        push!(seen, name)
-        rhs = _sb_condition_rhs(body, producers, name)
-        rhs === nothing || _rk_condition_reads(body, producers, rhs, seen)
-    end
-    seen
-end
-
 # A block that is one independent Gaussian intercept per level, and the one
 # statement that gathers it for the rows (`term = b_g[g_level, 1]`).
 function _rk_condition_intercept(record, body, fail)
@@ -95,7 +84,7 @@ Base.@nospecializeinfer function _rk_condition_sites(@nospecialize(rk::RKBRMI), 
     (; original, body, producers) = _rk_condition_program(rk)
     records = [r for r in _rk_coordinate_records(rk; adaptive=true)
         if r.kind in (:ranef, :mm_ranef, :r2d2_ranef)]
-    reads(x) = _rk_condition_reads(body, producers, x)
+    reads(x) = _brm_condition_reads(body, producers, x)
     sites = map(conditions) do (group, response)
         fail(msg) = _condition_error(group, response, msg)
         observed = [i for (i, s) in pairs(body) if Meta.isexpr(s, :call, 3) &&
@@ -117,47 +106,23 @@ Base.@nospecializeinfer function _rk_condition_sites(@nospecialize(rk::RKBRMI), 
             fail("expected one independent Gaussian intercept grouped by `$group`")
         site = _rk_condition_intercept(only(blocks), body, fail)
         profile = _brm_condition_profile(reading, body, producers, site.term, fail)
-        watched = union(keys(redrawn), (site.block,))
-        for name in intersect(reads(something(aux, 0.)), watched)
-            fail("the reading's $(reading.code == 0 ? "SD" : "shape") reads the effects " *
-                 "of `$name`, whose new levels are drawn")
-        end
-        site.block in reads(profile) &&
-            fail("the reading reads `$(site.block)` other than through its intercept")
-        others = sort!(collect(setdiff(intersect(reads(profile), keys(redrawn)),
-            (site.block,))); by=string)
+        block = _brm_condition_outer(reads, reading, aux, profile, site.block, redrawn, group,
+            fail)
         outer = nothing
-        if length(others) > 1
-            fail("the reading reads the redrawn $(join(("`$o`" for o in others), ", ")); " *
-                 "at most one, nesting `$group`, is drawn jointly with it")
-        elseif length(others) == 1
-            block = only(others)
+        if block !== nothing
             candidates = [r for r in records if get(r, :z, nothing) isa Symbol &&
                 _rk_record_root(r.z) === block]
             fail_outer = msg -> fail("the redrawn `$block` it reads: $msg")
             length(candidates) == 1 ||
                 fail_outer("expected one independent Gaussian intercept")
             outer = _rk_condition_intercept(only(candidates), body, fail_outer)
-            rest = _sb_condition_remove(body, producers, _sb_condition_summands(profile),
-                outer.term, fail_outer)
-            hit = intersect(reads(rest), watched)
-            isempty(hit) || fail("the reading reads $(join(("`$h`" for h in hit), ", ")) " *
-                "other than through the intercepts of `$group` and `$(outer.group)`")
+            _brm_condition_rest(body, producers, reads, profile, outer.term,
+                union(keys(redrawn), (site.block,)), group, outer.group, fail, fail_outer)
         end
         (; group, response, code=reading.code, location=reading.location, aux,
             site.block, site.z, site.scale, site.index, outer)
     end
-    for (a, s) in enumerate(sites)
-        s.outer === nothing && continue
-        s.outer.group in first.(conditions) && _condition_error(s.group, s.response,
-            "it reads `$(s.outer.group)`, whose levels are conditioned on a reading of their own")
-        for t in sites[a+1:end]
-            t.outer !== nothing && t.outer.block === s.outer.block && _condition_error(
-                t.group, t.response, "`$(s.group)` is drawn jointly with the redrawn " *
-                "`$(s.outer.group)` too; one redrawn grouping nests one conditioned grouping")
-        end
-    end
-    Tuple(sites)
+    Tuple(_brm_condition_check_joint(sites))
 end
 
 # `condition_groups` as `group => response` pairs.

@@ -20,7 +20,7 @@ DocumenterVitepress = "0.3.14"
 JSON = "1"
 KLU = "0.6.2"
 NodeJS = "2.0.2"
-StanBlocks = "0.2.82"
+StanBlocks = "0.2.83"
 ZipFile = "0.10"
 
 [sources.BayesianRegressionModels]
@@ -52,7 +52,7 @@ subdir = "packages/ReactiveKernelsPPL"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
-rev = "555f2d95036f165104305677a616396c35e02bf0"
+rev = "76d956b3158d070442c492500ee77d2f58a6d159"
 
 [sources.SelectedInversion]
 url = "https://github.com/nsiccha/SelectedInversion.jl.git"

@@ -1,6 +1,6 @@
 # julia --project=test test/condition_groups.jl
 module TestConditionGroups
-using BayesianRegressionModels, StanBlocks, BridgeStan, Test, Statistics
+using BayesianRegressionModels, StanBlocks, BridgeStan, Random, Test, Statistics
 const BRM = BayesianRegressionModels
 
 const model = @brm begin
@@ -37,12 +37,16 @@ const future = (; kind=["a","b","b","a"], area=[1,2,2,1], site=[17,4,17,39], bat
     @test length(brm_outputs(brm_descriptor(replay); component=:conditional_moments)) == 1
     @test_throws ArgumentError reprocess(sb, future; condition_groups=selection, resample_groups=:site)
     @test_throws ArgumentError reprocess(sb, future; condition_groups=(site=:count,), resample_groups=:batch)
-    # `count`'s log mean reads the redrawn `batch` effect: a reading of two
-    # levels, one drawn from its prior, has no conditional of the site alone.
-    @test_throws "redrawn grouping `batch`" reprocess(sb, merge(future,(;count=ones(Int,4)));
-        condition_groups=(site=:count,), resample_groups=:batch)
+    # `count`'s log mean also reads the redrawn `batch` effect, whose new levels
+    # nest the sites: they are drawn jointly with them. With the redrawn `area`
+    # too, the sites' readings read two redrawn groupings.
+    @test occursin("brm_joint_outer_rng", StanBlocks.stan_code(reprocess(sb,
+        merge(future,(;count=ones(Int,4))); condition_groups=(site=:count,), resample_groups=:batch)))
+    @test_throws "at most one, nesting `site`" reprocess(sb, merge(future,(;count=ones(Int,4)));
+        condition_groups=(site=:count,), resample_groups=[:batch, :area])
     @test_throws ArgumentError reprocess(sb, future; condition_groups=(batch=:reading,), resample_groups=:site)
-    @test_throws "updates must be independent" reprocess(sb, future;
+    # The reading reads two conditioned groupings, neither drawn given the other.
+    @test_throws "conditioned on a reading of their own" reprocess(sb, future;
         condition_groups=(site=:reading, area=:reading), resample_groups=:batch)
 
     rebound = reprocess(replay, merge(future,(; reading=-future.reading)))
@@ -231,6 +235,101 @@ end
         @test std(effects[3, :]) ≈ site43.sd rtol=.06
         @test abs(cor(effects[1, :], effects[3, :])) < .06
     end
+end
+
+# Draws of `cols` from `replay` at the fitted point whose training coordinates
+# `at` sets (all others 0).
+function replay_at(sb, replay, dir, at, cols; kwargs...)
+    from = StanBlocks.stan_instantiate(sb; path=joinpath(dir, "training.stan")).model
+    to = StanBlocks.stan_instantiate(replay; path=joinpath(dir, "forecast.stan")).model
+    names = string.(BridgeStan.param_unc_names(from))
+    u = zeros(1, length(names))
+    for (name, value) in at
+        u[1, only(findall(==(name), names))] = value
+    end
+    v = vec(BRM.transport_draws(sb, replay, u, names, string.(BridgeStan.param_unc_names(to))))
+    replay_draws(replay, dir, "forecast.stan", cols; v, kwargs...)
+end
+
+# `stan` (rows × draws) against draws of the same law from the plain-Julia
+# reference, which test/conditional_levels.jl checks against quadrature.
+function same_law(stan, ref, rows)
+    n = size(stan, 2)
+    for i in rows
+        @test abs(mean(stan[i, :]) - mean(ref[i, :])) < 5 * std(ref[i, :]) * sqrt(2 / n)
+        @test std(stan[i, :]) ≈ std(ref[i, :]) rtol=.08
+    end
+end
+
+@testset "a redrawn profile read by count readings, drawn jointly with its sites" begin
+    profiled = @brm begin
+        level ~ 0 + factor(kind) + (1 | prof) + (1 | site)
+        log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
+        prev_total ~ Poisson(m_prev)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end
+    sb = SBBRMI(profiled(merge(count_train, (; prof=[1,1,2,2]))); mod=@__MODULE__,
+                total_groups=())
+    # New profile 8 holds site 41 (read twice) and site 42; new profile 9, site 43.
+    rows = (; kind=["a","b","a","a"], prof=[8,8,8,9], site=[41,41,42,43],
+            log_n_prev=[0., 1., log(3.), log(2.)], prev_total=[0, 7, 2, 9])
+    replay = reprocess(sb, rows; condition_groups=(site=:prev_total,), resample_groups=:prof)
+    @test occursin("brm_joint_outer_rng", StanBlocks.stan_code(replay))
+    at = ("cat_level_kind_beta.1" => .3, "cat_level_kind_beta.2" => -.2,
+          "r_level_site_log_scale" => log(1.5), "r_level_prof_log_scale" => log(.6))
+    cols = ["level.$i" for i in 1:4]
+    n = 4000
+    stan = mktempdir(dir -> replay_at(sb, replay, dir, at, cols; n, seed=700))
+    kind = [.3, -.2, .3, .3]
+    # Rows 1 and 2 read one site.
+    @test stan[1, :] .- kind[1] ≈ stan[2, :] .- kind[2]
+    index, outer = [1, 1, 2, 3], [1, 1, 2]
+    ref = reduce(hcat, map(1:n) do d
+        ξ, x = BRM._brm_joint_conditional_levels(Xoshiro(d), 1, rows.prev_total,
+            kind .+ rows.log_n_prev, zeros(4), index, 1.5, 3, outer, .6, 2)
+        kind .+ .6 .* ξ[outer[index]] .+ 1.5 .* x[index]
+    end)
+    same_law(stan, ref, (1, 3, 4))
+    # Sites 41 and 42 share their profile's draw; site 43 does not.
+    @test cor(stan[1, :], stan[3, :]) ≈ cor(ref[1, :], ref[3, :]) atol=.08
+    @test abs(cor(stan[1, :], stan[4, :])) < .06
+    # Site 41 is read in both profiles, which therefore do not nest it.
+    crossed = reprocess(sb, merge(rows, (; prof=[8,9,8,9])); condition_groups=(site=:prev_total,),
+                        resample_groups=:prof)
+    @test_throws "must nest it" mktempdir(dir -> replay_draws(crossed, dir, "crossed.stan", cols; n=1))
+end
+
+@testset "a redrawn area read by Normal readings, drawn jointly with its sites" begin
+    sb = SBBRMI(model(train); mod=@__MODULE__, total_groups=())
+    # New area 5 holds site 17 (read twice) and site 39; new area 6, site 4.
+    rows = merge(future, (; area=[5,6,5,5]))
+    replay = reprocess(sb, rows; condition_groups=(site=:reading,), resample_groups=[:area, :batch])
+    @test occursin("brm_joint_outer_posterior", StanBlocks.stan_code(replay))
+    # Both blocks' Gaussian moments are carriers.
+    @test length(brm_outputs(brm_descriptor(replay); component=:conditional_moments)) == 2
+    # The site block is a one-margin correlated block (`sd(level, site)`): its
+    # scale is `tau`, unconstrained on the log scale, as are `extra_sd`'s.
+    at = ("cat_level_kind_beta.1" => .3, "cat_level_kind_beta.2" => -.2,
+          "b_level__site_site_tau.1" => log(.8), "r_level_area_log_scale" => log(1.4),
+          "extra_sd" => log(.5))
+    cols = ["level.$i" for i in 1:4]
+    n = 4000
+    stan = mktempdir(dir -> replay_at(sb, replay, dir, at, cols; n, seed=900))
+    kind = [.3, -.2, -.2, .3]
+    # Rows 1 and 3 read one site.
+    @test stan[1, :] .- kind[1] ≈ stan[3, :] .- kind[3]
+    noise = sqrt.(rows.se .^ 2 .+ rows.coarse .* .5^2)
+    # Sites 4, 17, 39 are levels 1, 2, 3; areas 5 and 6 are 1 and 2.
+    index, outer = [2, 1, 2, 3], [2, 1, 1]
+    ref = reduce(hcat, map(1:n) do d
+        ξ, x = BRM._brm_joint_conditional_levels(Xoshiro(d), 0, rows.reading, kind, noise,
+            index, .8, 3, outer, 1.4, 2)
+        kind .+ 1.4 .* ξ[outer[index]] .+ .8 .* x[index]
+    end)
+    same_law(stan, ref, (1, 2, 4))
+    @test cor(stan[1, :], stan[4, :]) ≈ cor(ref[1, :], ref[4, :]) atol=.08
+    @test abs(cor(stan[1, :], stan[2, :])) < .06
 end
 
 @testset "in-trip: passed counts reweight count-conditioned draws" begin

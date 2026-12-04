@@ -37,7 +37,7 @@ url = "https://github.com/nsiccha/PowerScaling.jl"
 rev = "125ea24d8f19fed66312a54174791e191d00629b"
 
 [sources.StanBlocks]
-rev = "555f2d95036f165104305677a616396c35e02bf0"
+rev = "76d956b3158d070442c492500ee77d2f58a6d159"
 url = "https://github.com/nsiccha/StanBlocks.jl"
 
 [sources.Treebars]

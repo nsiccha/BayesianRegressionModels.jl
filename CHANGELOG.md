@@ -24,6 +24,15 @@ instead of failing at run time.
   one grouping of `resample_groups` that nests `g`, as an intercept with unit
   loading. Its new levels are then drawn jointly with those of `g`, from the
   exact joint conditional.
+- SBBRMI's `reprocess(sb, design; condition_groups, resample_groups)` draws the
+  same joint conditional when a conditioned reading also reads a grouping of
+  `resample_groups` that nests the conditioned one (a new profile shared by
+  new slots), where 0.2.490 refused it. Each new level of that grouping is
+  drawn from its marginal given the readings of the conditioned levels in it:
+  closed form for Normal readings, Gauss–Hermite quadrature of each
+  conditioned level for counts. Then each conditioned level is drawn given it.
+  This needs StanBlocks 0.2.83 (compat floor raised), whose statements read a
+  later submodel's parameter, the conditioned block's fitted scale.
 
 ## 0.2.491
 
