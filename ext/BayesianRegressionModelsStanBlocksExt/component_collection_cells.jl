@@ -24,10 +24,11 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     # `resample_groups` names the record field it groups by, so the levels'
     # effects are drawn in generated quantities (`_sb_reprocess_resample`).
     cv = _sb_member_cv_ports(axis, get(data, _SB_MEMBER_CV_KEY, nothing))
-    fits = SBBRMI[SBBRMI(_brm_component_instance(component, rhs); mod=component.scope,
-        total_groups=(), _component_output=_brm_component_results(component),
-        cv_groups=cv, _frozen_preproc=isnothing(record) ? nothing : record.fits[j].preproc)
-        for (j, rhs) in enumerate(calls)]
+    fits = SBBRMI[BayesianRegressionModels._brm_collection_member_context(axis, i) do
+        SBBRMI(_brm_component_instance(component, rhs); mod=component.scope,
+            total_groups=(), _component_output=_brm_component_results(component),
+            cv_groups=cv, _frozen_preproc=isnothing(record) ? nothing : record.fits[i].preproc)
+    end for (i, rhs) in enumerate(calls)]
     model = first(fits).model
     syntax = _sb_cell_formula_syntax(model.model)
     all(fit -> _sb_cell_formula_syntax(fit.model.model) == syntax, fits) ||

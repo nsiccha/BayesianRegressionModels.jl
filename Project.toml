@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.2.489"
+version = "0.2.490"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -84,47 +84,117 @@ BayesianRegressionModelsStanBlocksExt = "StanBlocks"
 FixedEffects = "3.5.2"
 MCMCDiagnosticTools = "0.3.19"
 DataStructures = "0.18, 0.19"
-HTMXObjects = "0.1.135"
-Markdown = "1"
+HTMXObjects = "0.1.232"
 Bessels = "0.2"
-TreeArrays = "0.2.5"
-KLU = "0.6"
+TreeArrays = "0.2.6"
+KLU = "0.6.2"
 MUMPS = "1.7"
 KrylovKit = "0.10"
 Krylov = "0.10"
 LimitedLDLFactorizations = "0.5"
 ADTypes = "1"
-AlgebraOfVega = "0.2"
+AlgebraOfVega = "0.2.108"
 DifferentiationInterface = "0.7"
-Enzyme = "0.13"
-NLMEEstimation = "0.2.5"
+Enzyme = "0.13.222"
+NLMEEstimation = "0.2.12"
 Optim = "2"
-Pathfinder = "0.9, 0.10"
-PowerScaling = "0.1.0"
+Pathfinder = "0.10.9"
+PowerScaling = "0.1.1"
 ReactiveKernels = "0.1.517"
-ReactiveKernelsDistributionKernels = "0.1.12"
+ReactiveKernelsDistributionKernels = "0.1.23"
 ReactiveKernelsPPL = "0.1.332"
-ReparametrizableDistributions = "0.3"
-SequentialMonteCarlo = "0.7"
+ReparametrizableDistributions = "0.3.1"
+SequentialMonteCarlo = "0.7.0"
 SelectedInversion = "0.2.2"
 SparseMatrixColorings = "0.4.25"
-StanBlocks = "0.2.72"
+StanBlocks = "0.2.82"
 StaticArrays = "1"
-Treebars = "0.1.1"
-WarmupHMC = "0.3"
+Treebars = "0.1.12"
+WarmupHMC = "0.3.35"
 julia = "1.10"
 
 [extras]
 TreeArrays = "5daaa025-ac78-4e9a-8805-78946e672e43"
+# Pkg validates source overrides against deps/extras, even for weak dependencies.
+# These optional development inputs remain weak at runtime; no test target installs them.
+KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
+NLMEEstimation = "93620da2-aa34-4028-9135-3a6a776ddbc2"
+Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
+SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
+WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
+SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
 
 [sources.TreeArrays]
 url = "https://github.com/nsiccha/TreeArrays.jl"
-rev = "f0a52217ffb346f6d32ca8965eebb1b994905587"
+rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "8d27c83f6928781a39c99c31fd3d528b50ef2dad"
+rev = "125ea24d8f19fed66312a54174791e191d00629b"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
-rev = "8f7d382df700d3780ed31d093bc4983d3734a6c6"
+rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
+
+[sources.Distributions]
+url = "https://github.com/nsiccha/Distributions.jl.git"
+rev = "7beed552589bfb593038b1055827724695c3b492"
+
+[sources.SpecialFunctions]
+url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
+rev = "34ca7f6c7fd3698bd5db1642f9435124ea8996a1"
+
+[sources.StatsFuns]
+url = "https://github.com/nsiccha/StatsFuns.jl.git"
+rev = "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"
+
+[sources.Pathfinder]
+url = "https://github.com/nsiccha/Pathfinder.jl.git"
+rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+
+[sources.NLMEEstimation]
+url = "https://github.com/nsiccha/NLMEEstimation.jl.git"
+rev = "08efe17cf3cb1fe218b7d00e73b850c045b3ea02"
+
+[sources.SelectedInversion]
+url = "https://github.com/nsiccha/SelectedInversion.jl.git"
+rev = "664f4324a406be5a6bc2c559547e8ac9219f69ff"
+
+[sources.KLU]
+url = "https://github.com/nsiccha/KLU.jl.git"
+rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
+
+[sources.WarmupHMC]
+url = "https://github.com/nsiccha/WarmupHMC.jl.git"
+rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
+
+[sources.DocStringExtensions]
+url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
+rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
+
+[sources.SciMLBase]
+url = "https://github.com/nsiccha/SciMLBase.jl"
+rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
+
+[sources.OptimizationBase]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationBase"
+
+[sources.OptimizationOptimJL]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
+subdir = "lib/OptimizationOptimJL"
+
+[sources.SciMLOperators]
+url = "https://github.com/SciML/SciMLOperators.jl"
+rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
+
+[sources.SparseConnectivityTracer]
+url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
+rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"

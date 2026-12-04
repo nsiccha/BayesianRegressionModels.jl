@@ -4,6 +4,7 @@ import type { Theme as ThemeConfig } from 'vitepress'
 import { onMounted } from 'vue'
 
 import { enhanceAppWithTabs } from 'vitepress-plugin-tabs/client'
+import VersionPicker from '../../components/VersionPicker.vue'
 
 import { setupBackendComparisons } from './backend-comparison'
 import { setupFigures } from './figures'
@@ -19,6 +20,7 @@ export const Theme: ThemeConfig = {
   },
   enhanceApp({ app }) {
     enhanceAppWithTabs(app);
+    app.component('VersionPicker', VersionPicker);
   }
 }
 export default Theme

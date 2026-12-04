@@ -149,7 +149,7 @@ _brm_has_floor_marker(value::ExprColumn) =
     any(_brm_has_floor_marker, values(getkwargs(value)))
 _brm_has_floor_marker(_value) = false
 
-# The numeric upper end of a length-scale prior whose lower end is the floor
+# The upper-end expression of a length-scale prior whose lower end is the floor
 # marker: `Uniform(length_scale_floor, b)` or
 # `truncated(D; lower=length_scale_floor, upper=b)`; `nothing` otherwise.
 _brm_floor_prior_upper(_prior) = nothing
@@ -157,11 +157,10 @@ _brm_floor_prior_upper(prior::ExprColumn) =
     _brm_floor_prior_upper(getf(prior), getargs(prior), getkwargs(prior))
 _brm_floor_prior_upper(_f, _args, _kwargs) = nothing
 _brm_floor_prior_upper(::Type{<:Uniform}, args, _kwargs) =
-    length(args) == 2 && first(args) isa _BRMLengthScaleFloor &&
-        last(args) isa Real ? Float64(last(args)) : nothing
+    length(args) == 2 && first(args) isa _BRMLengthScaleFloor ? last(args) : nothing
 _brm_floor_prior_upper(::typeof(truncated), _args, kwargs) =
-    get(kwargs, :lower, nothing) isa _BRMLengthScaleFloor &&
-        get(kwargs, :upper, nothing) isa Real ? Float64(kwargs.upper) : nothing
+    get(kwargs, :lower, nothing) isa _BRMLengthScaleFloor ?
+        get(kwargs, :upper, nothing) : nothing
 
 # A floor-marked prior with an upper bound at or below the fitted floor
 # declares `real<lower=floor, upper=b>` with no admissible value: Stan fails
@@ -170,8 +169,8 @@ _brm_floor_prior_upper(::typeof(truncated), _args, kwargs) =
 # like the literal `Uniform(a, b)` bounds `_sb_gp_scale_prior` already checks.
 function _brm_check_hsgp_floor_upper(prior, floor, spelling, geometry, remedy;
                                      prefix="BRM preparation")
-    upper = _brm_floor_prior_upper(prior)
-    isnothing(upper) || _brm_check_hsgp_floor_below(
+    upper = _brm_data_value(_brm_floor_prior_upper(prior))
+    upper isa Real && _brm_check_hsgp_floor_below(
         floor, upper, "$spelling ~ $prior", geometry, remedy; prefix)
     nothing
 end

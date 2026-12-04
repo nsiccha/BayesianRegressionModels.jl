@@ -3,10 +3,23 @@
 The site is built from the current package with Documenter and VitePress. Model
 views and AlgebraOfVega specifications execute during the build; posterior
 summaries come from deliberate, cached research runs. CI never samples.
-The hosted build runs Julia 1.11: every official 1.10.x miscompiles the prior
+The hosted build runs current stable Julia: every official 1.10.x miscompiles the prior
 constructor binding of the RK backend (JuliaLang/julia#52644), which the fleet
-hosts avoid with a patched build. The docs project's public pins live in its
-`[docs_pins]` table, read by the workflow, because Pkg 1.11 honours `[sources]`.
+hosts avoid with a patched build. The workflow develops the public package/test
+pins together, with any docs-specific overrides in `[docs_pins]`. It removes
+the active docs project's URL sources before developing their exact local
+checkouts, as required by Pkg 1.11 and later.
+
+Generated downloads and the plotting runtime enter `build/public/` after
+Documenter's examples expand and before VitePress renders. Normal rendering
+then builds each version base and its `siteinfo.js`; a separate call to
+`DocumenterVitepress.build_docs` would bypass that version setup.
+DocumenterVitepress owns version metadata: standalone output uses its generated
+`siteinfo.js` and omits the version catalogue; deployment writes the real
+`versions.js` at the deployment root. Do not add local metadata stubs.
+The built-in math plugin's exact Git backend is also declared in
+`package.json`, so the paired npm 12 runtime can install it with
+[`allow-git=root`](https://docs.npmjs.com/cli/using-npm/config/#allow-git).
 
 | Part | Page | Purpose |
 |:--|:--|:--|

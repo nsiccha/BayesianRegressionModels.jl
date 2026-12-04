@@ -317,22 +317,24 @@ function BRM.brm_conditional_tree(d::BRMDescriptor,
 end
 
 _rk_value_tree(values::AbstractVector{<:Number}, name) = TreeData(values, :draw => axes(values, 1))
+_rk_array_tree(value::AbstractVector{<:Number}) = TreeData(value, :element => axes(value, 1))
+_rk_array_tree(value::AbstractMatrix{<:Number}) =
+    TreeData(value, :row => axes(value, 1), :column => axes(value, 2))
 function _rk_value_tree(values::AbstractVector, name)
     all(v -> v isa Number, values) && return TreeData(values, :draw => axes(values, 1))
     leaves = map(values) do value
-        value isa AbstractVector{<:Number} || throw(ArgumentError(
+        value isa Union{AbstractVector{<:Number},AbstractMatrix{<:Number}} || throw(ArgumentError(
             "rk_draw_tree: cannot name the value axes of $name with type $(typeof(value)); " *
             "rk_draw_tree(rk, U, names) labels the cells of a @plate output"))
-        TreeData(value, :element => axes(value, 1))
+        _rk_array_tree(value)
     end
     TreeData(leaves, :draw => axes(values, 1))
 end
 
 # A plate output's draws, per cell: only the backend knows that a nested value
 # holds cells, so only the form that has it labels them.
-_rk_cell_tree(cell::AbstractVector{<:Number}, name) = TreeData(cell, :element => axes(cell, 1))
-_rk_cell_tree(cell::AbstractMatrix{<:Number}, name) =
-    TreeData(cell, :row => axes(cell, 1), :column => axes(cell, 2))
+_rk_cell_tree(cell::Union{AbstractVector{<:Number},AbstractMatrix{<:Number}}, name) =
+    _rk_array_tree(cell)
 _rk_cell_tree(cell, name) = throw(ArgumentError(
     "rk_draw_tree: cannot name the value axes of a cell of $name with type $(typeof(cell))"))
 _rk_cells_tree(cells::AbstractVector{<:Number}, name) = TreeData(cells, :cell => axes(cells, 1))

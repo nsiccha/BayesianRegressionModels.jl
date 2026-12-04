@@ -1,5 +1,7 @@
 # Source-level preparation is independent of any backend's supported term set.
 # Every operation survives this pass, including extension-owned formula nodes.
+using DataStructures: BinaryMinHeap
+
 # Operation metadata has one carrier type; storing the original expression as
 # a value still lets leaf dispatch specialize on that expression's actual type.
 struct _BRMPreparedOperation
@@ -132,18 +134,29 @@ function _brm_operation_dependencies(@nospecialize(op), names, key, role, output
 end
 
 function _brm_operation_order(operations)
-    available = Set{Symbol}()
-    remaining = collect(operations)
-    order = Symbol[]
-    while !isempty(remaining)
-        index = findfirst(op -> all(in(available), op.dependencies), remaining)
-        isnothing(index) && error(
-            "BRM preparation: cyclic model declarations: " *
-            join((string(op.name) for op in remaining), ", "))
-        op = popat!(remaining, index)
-        push!(order, op.name)
-        push!(available, op.name)
+    pending = Int[length(op.dependencies) for op in operations]
+    readers = Dict{Symbol,Vector{Int}}()
+    for (index, op) in enumerate(operations), dependency in op.dependencies
+        push!(get!(Vector{Int}, readers, dependency), index)
     end
+    # Always take the first ready declaration in source order, including one
+    # just released by its final dependency. A FIFO would change that order.
+    # Each edge is visited once, without rescanning or deleting remaining nodes.
+    ready = BinaryMinHeap(findall(iszero, pending))
+    order = Symbol[]
+    sizehint!(order, length(operations))
+    while !isempty(ready)
+        op = operations[pop!(ready)]
+        push!(order, op.name)
+        for index in pop!(readers, op.name, ())
+            pending[index] -= 1
+            iszero(pending[index]) && push!(ready, index)
+        end
+    end
+    length(order) == length(operations) || error(
+        "BRM preparation: cyclic model declarations: " *
+        join((string(op.name) for (index, op) in enumerate(operations)
+              if pending[index] > 0), ", "))
     Tuple(order)
 end
 

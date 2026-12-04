@@ -22,6 +22,14 @@ A warm `kb-julia-session` that loaded that commit and applied no source edit
 counts: its results stand for the commit, and a fresh-process rerun repeats
 them. After a source fix, rerun only the files the fix can affect.
 
+The bootstrap also selects WarmupHMC's DocStringExtensions 0.10 source
+closure. OptimizationBase and OptimizationOptimJL come from the same pinned
+Optimization repository; the umbrella Optimization package is not developed.
+The pinned LinearSolve repair admits that same DocStringExtensions version
+for SciMLSensitivity, which the RK example inventory brings into this environment.
+All source revisions are mirrored in `test/Project.toml` for newer Julia
+versions and resolved together by `setup_env.jl` on Julia 1.10.
+
 `prediction_trace_reuse.jl` counts Stan traces in draw transport and population
 projection: one lazy trace per model or plan, none for stored descriptors.
 It checks mixed input types, ordinary and smooth effects, record members,
@@ -539,6 +547,11 @@ also check the labelled wrappers against their existing independent oracles.
 Use `julia --project=test test/setup_env.jl` first; it pins the optional
 plotting dependencies as well as the fitting stack.
 
+`rk_draw_tree_matrices.jl` checks ordinary RK matrix readouts against explicit
+array calculations, including singleton and non-square shapes, saved matrix views,
+unequal synthetic draw batches, and existing scalar/vector/matrix plate cells.
+It checks backing identity without fitting or compiling a Stan model.
+
 `draw_tree_coordinates.jl` checks random-effect parameter trees for known scales,
 correlated and centered effects, stratified blocks, Student-t mixing weights
 and shared predictors. Distinct supplied values and shuffled constrained names
@@ -665,9 +678,11 @@ rule and bounded covariance square-root action, and that outer curvature up to
 blocks. The end-to-end scaling
 driver is `research/sparse_laplace_factors/fitting_scaling.jl`.
 
-Sum-cell tests require the fleet SelectedInversion revision recorded in
-`setup_env.jl`; registered 0.2.2 does not include its KLU API. The bootstrap
-reads that revision from the host mirror, as it does the Enzyme dogfood pin.
+Sum-cell tests require the public SelectedInversion revision recorded in
+`setup_env.jl`; registered 0.2.2 does not include its KLU API. The paired KLU
+0.6.2 fork retains the current solver and locking while supporting Julia 1.10's
+eager SuiteSparse initialization. The bootstrap selects both exact revisions
+from host mirrors, falling back to their public origins when needed.
 
 Run any one of them with:
 
@@ -3419,6 +3434,11 @@ developed paths enter one resolve on Julia 1.10, where `[sources]` in
 source of truth: an exact revision is checked out deliberately, so the
 environment does not drift with local branches.
 
+On Julia 1.11 and later, setup temporarily removes the active project's URL
+sources before developing those exact paths, then restores the authored
+`Project.toml` on success or failure. This avoids a URL/path source conflict
+without losing the project's comments or recorded pins.
+
 Every pin first checks `~/.local/state/kb-agents/git-mirrors/<Name>.jl.git`.
 When that mirror contains the exact revision, materialization uses it without
 contacting GitHub. An absent mirror or missing revision falls back to the pin's
@@ -3467,25 +3487,28 @@ at an older dependency checkout.
 
 Every one of these was paid for by a failed resolve; none is stylistic.
 
-- **`WarmupHMC` must be a develop path, never a registry resolve.** The
-  registry only carries WarmupHMC 0.1.x, and the root `Project.toml` bounds it
-  at `WarmupHMC = "0.2.8"` — so a registry resolve is unsatisfiable, not merely
-  stale. `[sources]` cannot fix this either: it is a Julia 1.11+ feature and is
-  silently ignored on 1.10, which is this package's compat floor. The pinned
-  revision must contain WarmupHMC `9c642178720d5c294b9cead86fc8c82da5a5db09`:
-  that floor retains Pathfinder's use of the target's own
-  `logdensity_and_gradient` and admits Pathfinder 0.10.7, the first registered
-  release admitted by that dependency floor. Older and newer
-  checkouts all report version 0.2.1, so the version number cannot express
-  this. `setup_env.jl` resolves an exact published revision rather than a
-  shared checkout's possibly stale local branch.
+- **`WarmupHMC` uses an exact published source revision.** The required
+  maintained line is newer than its registered releases. `setup_env.jl`
+  supplies that checkout together with the maintained Pathfinder revision,
+  retaining the target's own `logdensity_and_gradient` and bounded
+  `save_trace=false` diagnostics. Julia 1.10 ignores `[sources]`, so both
+  checkouts must enter the bootstrap's batched resolve explicitly.
+- **`RecipesBase` comes from the maintained Plots monorepo.** The bootstrap
+  materializes that repository's exact public revision and develops only its
+  `RecipesBase` subdirectory. This retains current RecipesBase 1.4 with
+  Julia 1.10 support; it does not add Plots to the test environment.
+- **`PrecompileTools` uses the matching maintained current line.** Its exact
+  source retains the Julia 1.10 compiler interfaces alongside the current
+  runtime path. Supplying it explicitly keeps the RecipesBase closure current
+  on the package's supported Julia versions.
 - **`StanBlocks` must be a checkout, not a release.** BRM does not precompile
   against registered StanBlocks; it fails inside a `@deffun` in `src/sbimpl.jl`.
   Configured `gp` / `hsgp` term priors additionally require StanBlocks
   `10529af04d42a330df383864059c2b61a11d9480` or later. Older checkouts trace
   the spliced term model before its keyword data are bound and fail on an
-  unresolved `omega2`. StanBlocks is unregistered and both sides of this floor
-  report version `0.1.5`, so verify the checkout SHA rather than its version.
+  unresolved `omega2`. StanBlocks is unregistered; both sides of that historical
+  fix reported version `0.1.5`. The bootstrap records the current exact source
+  revision as well as the package's compatibility floor.
   `hsgp(x; cov=:periodic, period=…)` additionally needs StanBlocks
   `bec23bc3c52303ebde60a026af48c435e4c81330` or later, which registers the
   `log_modified_bessel_first_kind` builtin its spectral weights call (older
@@ -3495,7 +3518,7 @@ Every one of these was paid for by a failed resolve; none is stylistic.
   `67767349bb1e9b05a50fdd1c05e0a8cf878e43e5` or later (landed in
   `e2b2fa952ebbd550016ff6cb85d11b0f4482aba1`). Earlier activity analysis drops
   those dependencies; `test/hierarchical_prior_bounds.jl` exercises this case.
-- **`Treebars` is here even though no test uses it.** It is an unregistered
+- **`Treebars` belongs in the resolved source closure.** It is an unregistered
   *transitive* dependency of WarmupHMC, which pins it with a `[sources]` entry —
   ignored on 1.10, same as above. Without a path the resolve fails outright with
   `Treebars [e1e568c4] has no known versions!`. `Pkg.develop` can only fix a path
@@ -3512,10 +3535,9 @@ Every one of these was paid for by a failed resolve; none is stylistic.
   `rk_retained_transport.jl`, `rk_modeled_random_slopes.jl` and five
   `rk_values.jl` testsets, all of which pass on 0.0.301. `Enzyme_jll` is a
   direct dependency here only to carry `Enzyme_jll = "< 0.0.302, >= 0.0.303"`,
-  which resolves Enzyme 0.13.210 with `Enzyme_jll` 0.0.301 and admits the next
-  binary without another edit; like Treebars, it is resolution plumbing, not a
-  test dependency. A manifest resolved before this entry still holds 0.0.302:
-  re-run `setup_env.jl`.
+  which excludes that historical failing binary. The current dogfood setup
+  additionally selects the native build declared by the pinned Enzyme source;
+  an allowed stock JLL alone does not establish that the required repairs load.
 - **Enzyme is the ecosystem's `dogfood` line and needs its declared
   libEnzyme build.** BRM's RK cell gradients need repairs no registered Enzyme carries:
   a nested-NLME totals cell reads an `hcat` design built from views at its
@@ -3540,15 +3562,15 @@ Every one of these was paid for by a failed resolve; none is stylistic.
   1.10 with default bounds (Enzyme snag `enzyme-type-anal-b401ef8f`).
   `setup_env.jl` materializes the pinned dogfood commit from the KB host's
   Enzyme mirror when available, develops its nested `lib/EnzymeCore`
-  0.8.27 beside it (Pkg 1.10 ignores Enzyme's `[sources]`; registered
+  from the same commit beside it (Pkg 1.10 ignores Enzyme's `[sources]`; registered
   EnzymeCore lacks `set_atomic_add`), and runs the KB resolver's
-  dogfood-libEnzyme step: it points `Enzyme_jll` 0.0.301 at the declared
+  dogfood-libEnzyme step: it points the selected `Enzyme_jll` at the declared
   libEnzyme build through the ignored `test/LocalPreferences.toml` and
   prints `KB-DOGFOOD-LIBENZYME <commit> llvm<M> <dir>`. The resolver checks
   that the build is available for the host and Julia version;
   otherwise setup refuses rather than load the stock library, whose Reverse
   gradients the build fixes (skill `enzyme-use`). Check a running process with
-  `Enzyme.Compiler.Enzyme_jll.libEnzyme_path`.
+  `Enzyme.dogfood_libenzyme().matches`.
 - **All `develop` paths go in ONE `Pkg.develop` call.** Resolution has to
   satisfy them together: the unregistered BRM root, the external source
   pins, the nested ReactiveKernels packages and Enzyme's EnzymeCore. Developing
@@ -3562,16 +3584,18 @@ Every one of these was paid for by a failed resolve; none is stylistic.
 
 ## Why not `Pkg.test`
 
-`Pkg.test()` cannot work here, so there is deliberately no `test/runtests.jl`
-and no `[extras]`/`[targets]` in the root `Project.toml`:
+Use the explicit bootstrap and `test/run.jl` runner. There is deliberately no
+`test/runtests.jl` or root `[targets]` test declaration:
 
-- `Enzyme` and `WarmupHMC` are root `[weakdeps]`. `Pkg.test`'s sandbox resolves
-  them from the registry, which lands on WarmupHMC 0.1.x and violates the
-  `"0.2"` bound above. The only fixes are a committed absolute develop path or
-  `[sources]`, and neither is available.
+- `Enzyme` and `WarmupHMC` are root `[weakdeps]`. The tests need their exact
+  maintained source closure and Enzyme's declared native build, which the
+  bootstrap prepares together. A registry-only sandbox does not supply these
+  inputs, and Julia 1.10 ignores `[sources]`.
 - A `test/Project.toml` already takes precedence over `[extras]`/`[targets]` on
-  every supported Julia version, so carrying both would be two declarations of
-  one dependency list.
+  every supported Julia version, so the test dependency list lives there.
+  The root's optional source overrides also appear in `[extras]` because Pkg
+  validates `[sources]` against `[deps]` or `[extras]`, not `[weakdeps]` alone.
+  Those entries have no test target and retain their weak runtime status.
 
 These files illustrate why this environment exists — they fail at their own
 `using` line under `julia --project=.`, before any BRM code runs:
@@ -3584,16 +3608,24 @@ These files illustrate why this environment exists — they fail at their own
 
 There is no CI workflow for these on purpose: they need `stanc` and a BridgeStan
 toolchain, so a GitHub Actions job would be red by construction.
-# Prior-regime fitted geometry: `rk_prior_regimes.jl` retains the authoritative
-# generative snapshot for omitted responses while native fitted execution has
-# zero coordinates. Bound baseline observations keep their inference ancestors.
-# Controls cover normalized compiled same-BRMI Stan, ordinary native Reverse,
-# full source/artifact replay and input ownership. `rk_prior_draws.jl` covers
-# joint prior laws, seeded replay across designs and Stan at fixed physical
-# parameters. Both backends start such a program at the empty point
-# (`brm_start` with and without initial values, `base=:prior_median`, the start
-# from the data), the coordinate transport pairs the two empty layouts, and an
-# initial value is refused by name.
+## Prior-regime fitted geometry
+
+`rk_prior_regimes.jl` checks omitted responses with fully generative priors:
+native fitted execution has zero coordinates, while bound baseline observations
+keep their inference ancestors. Controls cover normalized compiled same-BRMI
+Stan, ordinary native Reverse, full source/artifact replay and input ownership.
+Both backends start a fully generative program at the empty point, transport
+pairs the empty layouts, and an initial value is refused by name.
+
+`rk_restricted_prior_regimes.jl` checks the exception: a restriction whose mass
+varies with a sampled argument keeps that parameter and its direct or transitive
+sampled dependencies. It compares normalized density and Reverse gradients with
+independent oracles and compiled same-BRMI Stan after coordinate transport.
+Unrelated priors and omitted responses stay out of the fitted target. Fixed
+restrictions, variable-scale half-Normal restrictions and normalized `truncated`
+laws remain generative. `rk_prior_draws.jl` covers joint prior laws, seeded replay
+across designs, Stan at fixed physical parameters and the explicit refusal of
+native draws for moving-mass restrictions or sampled declaration bounds.
 
 ## Bounded sparse Laplace acceptance
 

@@ -12,6 +12,51 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.490
+
+- Refresh maintained source dependencies and app registry locks, including the
+  published OrderedCollections 2 and DocStringExtensions 0.10 compatibility
+  repairs. Test setup selects OptimizationBase and OptimizationOptimJL from
+  one pinned repository alongside the matching Enzyme and EnzymeCore sources.
+
+- Example cards use HTMXObjects' Julia Markdown adapter, retaining their
+  Markdown dialect, table spans, sorting and companion rows.
+- Runtime `brm` builders preserve Julia's evaluation order for positional and
+  keyword arguments, including splats, matching `@brm` for observable effects
+  and errors in user callables.
+- `dependencies` follows keyword values as well as positional arguments,
+  including grouping columns and intermediate predictors used only in keywords.
+  It preserves first-visit ordering and deduplicates repeated references.
+- `grouping_factors` retains grouped HSGP terms inside nested sums, and
+  `hierarchical_outcomes` includes outcomes with those grouped predictors.
+- `rk_draw_tree` accepts ordinary matrix-valued draws on `:row` and `:column`
+  axes, preserving their backing arrays and views. Matrix plate cells retain
+  their existing `:cell` axis.
+- Prior-only `RKBRMI` targets retain a restricted prior and its sampled
+  dependencies when its probability inside fixed bounds varies with a sampled
+  argument. Their density, gradients and coordinate transport agree with Stan.
+  Constant-mass restrictions and normalized `truncated` laws still support
+  native forward draws; sampled declaration bounds remain unsupported.
+- Qualified `BayesianRegressionModels.@brm` works in modules that only import
+  BRM. Generated helper macros resolve in BRM, while caller-defined families
+  and macros inside constant expressions retain their caller bindings.
+- Model descriptions decompose bounded native vector-prior blocks into their
+  scalar families and retain each coordinate's lower and upper limits.
+- Grouping introspection follows named formula terms and their indexed or
+  scaled reads, retaining ordinary random-effect and grouped-HSGP metadata.
+- HSGP priors that keep `length_scale_floor` reject data-supplied upper bounds
+  at or below the fitted floor, including record-member fields. Replay checks
+  the new bound against its fitted or freshly recomputed floor, and member
+  failures identify the record key.
+- Unread `shares(total)` cell latents retain the exact total's evidence on
+  both backends, including one-entry cells. RK resolves their data-sized
+  broadcasts with scalar parameters; ordinary normalized unread priors are
+  still generated draws.
+- Staged `&` interaction operands keep the shared coefficient labels, so
+  wildcard and named priors reach their RK coefficients and coordinate
+  transport agrees with Stan. `brm_transform_constants` lists fitted
+  transforms used only by those interaction operands on RK too.
+
 ## 0.2.489
 
 - Require ReactiveKernels 0.1.517 for correct RK density values and gradients

@@ -1535,6 +1535,8 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
             _rk_emit_value_assignment!(defs, stmts, bindings, taken, assignment;
                 arguments=get(hoisted.kernels, assignment.name, nothing), coordinates,
                 graph_outputs=kernel_outputs[assignment.name], cell_sources=cells, densities,
+                scalar_parameters=Set(p.name for p in plan.regression.parameters
+                    if p.dimension === nothing && p.family !== :LKJCovarianceFactor),
                 documentation=get(documentation_owners, assignment.name, ()))
             _rk_plate_output_cells!(cells, stmts, assignment, kernel_outputs[assignment.name])
         else

@@ -9,7 +9,7 @@ _rk_extent_bindings(plan::_RKHeldOutPlan) = _rk_extent_bindings(plan.parent)
 _rk_input_bindings(plan::_RKHeldOutPlan) = _rk_input_bindings(plan.parent)
 _rk_generated_input_entries(plan::_RKHeldOutPlan) = _rk_generated_input_entries(plan.parent)
 
-# An unconditioned BRM program (one that binds no observation) forward-
+# An unconditioned BRM program whose prior mass is constant forward-
 # simulates. Its declarations belong to generation, not to an HMC coordinate
 # pack: the fitted density is empty, and the parameter and readout graph is
 # prepared when requested. `responses` are its omitted top-level responses
@@ -136,7 +136,8 @@ Base.@nospecializeinfer function _rk_prior_kept_sampled(@nospecialize(brmi::BRMI
 end
 
 _rk_bounded_law(@nospecialize(law)) =
-    law isa ExprColumn && any(in((:lower, :upper)), keys(getkwargs(law)))
+    law isa ExprColumn && getf(law) !== truncated &&
+        any(in((:lower, :upper)), keys(getkwargs(law)))
 function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
     bounds = getkwargs(law)
     getf(law) === Normal && length(getargs(law)) == 2 && _rk_literal(first(getargs(law)), 0) &&
@@ -145,15 +146,15 @@ function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
 end
 
 Base.@nospecializeinfer function _rk_prior_value_plan(@nospecialize(brmi::BRMI),
-        response_names)
+        response_names; @nospecialize(value_roots=nothing))
     entries = filter(p -> first(p) ∉ response_names, _brm_operation_entries(brmi))
     source = BRMI((; entries...), brmi.documentation)
     program = _brm_prepare_program(source;
         context=_brm_backend_context(source; retain_mm_sources=true))
     kernels = _rk_prepare_kernel_values(program)
     submodels = _rk_prepare_submodel_values(program)
-    roots = Tuple(op.name for op in program.operations
-        if op.role in (:parameter, :assignment, :predictor))
+    roots = value_roots === nothing ? Tuple(op.name for op in program.operations
+        if op.role in (:parameter, :assignment, :predictor)) : value_roots
     values = _brm_rk_value_plan(source, program, (); kernels, submodels, value_roots=roots)
     isempty(kernels) ? values : _rk_with_kernel_observations(values, kernels, program)
 end
@@ -231,21 +232,31 @@ _rk_lhs_root(x::Expr) = x.head in (:ref, :.) && !isempty(x.args) ? _rk_lhs_root(
 _rk_lhs_root(_) = nothing
 Base.@nospecializeinfer function _rk_unconditioned_plan(@nospecialize(brmi::BRMI))
     _rk_has_bound_observation(brmi) && return nothing
-    _RKUnconditionedPlan(_rk_omitted_responses(brmi), _rk_training_columns(brmi), nothing)
+    responses = _rk_omitted_responses(brmi)
+    kept = _rk_moving_restrictions(brmi)
+    # A moving restriction tilts the joint prior. Keep that declaration and
+    # its dependency closure sampled; unrelated normalized priors and omitted
+    # responses still contribute no fitted coordinates or density.
+    isempty(kept) || return _rk_prior_value_plan(brmi, responses; value_roots=kept)
+    _RKUnconditionedPlan(responses, _rk_training_columns(brmi), nothing)
 end
 function Base.getproperty(plan::_RKHeldOutPlan, field::Symbol)
     field in (:parent, :held_out) ? getfield(plan, field) :
         getproperty(getfield(plan, :parent), field)
 end
 
-function _rk_prior_value_backend(rk::RKBRMI)
-    brmi = parent(rk)
+function _rk_check_prior_drawable(@nospecialize(brmi::BRMI))
     # With moving mass a restricted prior stays sampled, as does a measured
     # covariate's latent. Forward sampling them would change the joint law.
     sampled = _rk_prior_kept_sampled(brmi)
     isempty(sampled) || throw(ArgumentError(
         "RK prior draws require a fully generative prior. The model keeps sampled parameters: " *
         join(sampled, ", ") * "."))
+    nothing
+end
+function _rk_prior_value_backend(rk::RKBRMI)
+    brmi = parent(rk)
+    _rk_check_prior_drawable(brmi)
     prior_responses = _rk_prior_response_names(rk.model_plan)
     plan = _brm_rk_plan(brmi; prior_responses)
     _rk_backend_from_plan(brmi, plan, brm_source(rk))

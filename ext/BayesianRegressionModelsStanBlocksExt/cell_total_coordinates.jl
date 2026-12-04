@@ -7,6 +7,10 @@
 # arguments may be scalars or vectors of that length), as the authored law
 # broadcasts over them.
 StanBlocks.@deffun begin
+    # Sizes are data even when an argument's entries read parameters.
+    @inline brm_shares_count(a::vector[n], args...)::int = n
+    @inline brm_shares_count(a::real, args...)::int = brm_shares_count(args...)
+
     # `log.(T)` from the coordinates and the total; a one-entry cell has no
     # coordinate (`sum_to_zero_constrain` of an empty vector is `[0.0]`).
     brm_shares_log_values(y::vector[m], total::real)::vector[m + 1] = begin
@@ -40,6 +44,15 @@ StanBlocks.@deffun begin
         @stan_assert false "brm_shares_rng: a draw of a `shares(total)` cell latent is not built"
         rep_vector(0.0, n - 1)
     end
+
+    # The total supplies evidence even when nobody reads the latent. Flat
+    # coordinates plus this observation carry exactly the old joint density.
+    @lpxf brm_shares_total_lpdf(residual::real, total::real, y::vector[m], family, args...)::real =
+        brm_shares_lpdf(y, family, total + residual, args...)
+    brm_shares_total_lpdfs(residual::real, total::real, y::vector[m], family, args...)::real =
+        brm_shares_total_lpdf(residual, total, y, family, args...)
+    brm_shares_total_rng(total::real, y::vector[m], family, args...)::real =
+        sum(predictive(family, vector[m + 1], args...)) - total
 end
 
 StanBlocks.@deffun begin
@@ -56,6 +69,8 @@ StanBlocks.@deffun begin
         eta = log(dirichlet_rng(alpha))
         sum_to_zero_unconstrain(eta - mean(eta))
     end
+    brm_cell_dirichlet_rng(vector[m], alpha::vector[n])::vector[m] =
+        brm_cell_dirichlet_rng(alpha)
 end
 
 # ---- StanBlocks families of the grouped entries ---------------------------------
@@ -143,4 +158,19 @@ _sb_mi_shares_response = StanBlocks.@slic begin
     y_obs ~ dummy()
     y_mis = append_row(y_free, brm_grouped_shares_values(y_shares, ends, residuals))
     return mi_merge(y_obs, y_mis, Jobs, Jmis, num_elements(Jobs) + num_elements(Jmis))
+end
+
+# Observe the exact residual sum(T) - total at zero. This is a translation
+# with unit Jacobian, so the density is the same at the authored total,
+# including when that total depends on parameters. The predictive residual
+# is the sum of new base-law draws minus the total, not a conditional T draw.
+# Keep the coordinates outside this submodel so their public names stay fixed.
+function BayesianRegressionModels._sb_shares_total_evidence(lhs, total, law)
+    arguments = [Symbol(:argument, i) for i in 1:length(law.args)-1]
+    body = Expr(:block, Expr(:call, :~, :residual,
+        Expr(:call, first(law.args), :total, arguments...)))
+    model = _sb_slic(body, NamedTuple(), @__MODULE__)
+    bindings = Any[Expr(:kw, :residual, 0.0), Expr(:kw, :total, total)]
+    append!(bindings, [Expr(:kw, name, value) for (name, value) in zip(arguments, law.args[2:end])])
+    Expr(:call, :~, Symbol(lhs, :_evidence), Expr(:call, model, Expr(:parameters, bindings...)))
 end

@@ -223,12 +223,48 @@ end
         end), df)
     # A floor exactly equal to the bound leaves no interior either.
     exact = options_data(options_model(plain_builder, df))[:rho_lower_hsgp_t]
+    # Data bounds obey the same empty-support rule as literal bounds,
+    # including after replay.
+    for prior in (:(Uniform(length_scale_floor, span)),
+                  :(truncated(LogNormal(0, 1); lower=length_scale_floor, upper=span)))
+        builder = eval(:(@brm begin
+            mu ~ 1 + hsgp(t; k=5)
+            length_scale(:, hsgp(t)) ~ $prior
+            sigma ~ Exponential(1)
+            y ~ Normal(mu, sigma)
+        end))
+        for span in (3.0, exact)
+            @test_throws "is not below the upper bound" options_model(builder, (; df..., span))
+        end
+        valid = options_model(builder, (; df..., span=6.0))
+        @test options_data(valid)[:rho_lower_hsgp_t] == exact
+        @test_throws "is not below the upper bound 6.0" reprocess(valid,
+            (; t=2 .* df.t, y=df.y, span=6.0); freeze_constants=false)
+        # A changed bound is read from the new data, not cached from the fit.
+        @test_throws "is not below the upper bound 3.0" reprocess(valid,
+            (; df..., span=3.0); freeze_constants=false)
+        @test_throws "is not below the upper bound 3.0" reprocess(valid,
+            (; df..., span=3.0))
+        enlarged = reprocess(valid, (; t=2 .* df.t, y=df.y, span=12.0);
+            freeze_constants=false)
+        @test options_data(enlarged)[:rho_lower_hsgp_t] ≈ 2exact
+        @test StanBlocks.stan_code(enlarged) == StanBlocks.stan_code(valid)
+        @test options_data(reprocess(valid, (; df..., span=6.0)))[:rho_lower_hsgp_t] == exact
+    end
     @test_throws "is not below the upper bound" options_model(eval(:(@brm begin
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, $exact)
         sigma ~ Exponential(1)
         y ~ Normal(mu, sigma)
     end)), df)
+    periodic_data = options_model(@brm(begin
+        mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0)
+        length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, span)
+        y ~ Normal(mu, 1)
+    end), (; df..., span=5.0))
+    @test_throws "is not below the upper bound 1.0" reprocess(
+        periodic_data, (; df..., span=1.0))
+    @test reprocess(periodic_data, (; df..., span=6.0)) isa SBBRMI
     # Each anisotropic axis is checked: `u`'s floor is about 94.
     @test_throws "floor of axis 2" options_model(@brm(begin
         mu ~ 1 + hsgp(t, u; k=3, iso=false)

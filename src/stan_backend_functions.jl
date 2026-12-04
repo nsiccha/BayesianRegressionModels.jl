@@ -74,6 +74,7 @@ function _sb_reprocess_covariates end
 function _sb_reprocess_resample end
 function _sb_restricted_prior! end
 function _sb_rw_submodel_expr end
+function _sb_shares_total_evidence end
 function _sb_single_margin_family end
 function _sb_single_margin_ranef end
 function _sb_stratified_ranef_submodel end
@@ -157,6 +158,10 @@ function brm_lower_cell_from_excess end
 function brm_lower_cell_lpdf end
 function brm_lower_cell_lpdfs end
 function brm_lower_cell_rng end
+function brm_lower_cell_total end
+function brm_lower_cell_total_lpdf end
+function brm_lower_cell_total_lpdfs end
+function brm_lower_cell_total_rng end
 function brm_lower_cell_values end
 function brm_lower_vector end
 function brm_member_effects end
@@ -216,9 +221,14 @@ function brm_s2z_theta_rng end
 function brm_scale_matrix_rows end
 function brm_scatter_margins end
 function brm_shares end
+function brm_shares_count end
 function brm_shares_lpdf end
 function brm_shares_lpdfs end
 function brm_shares_rng end
+function brm_shares_total end
+function brm_shares_total_lpdf end
+function brm_shares_total_lpdfs end
+function brm_shares_total_rng end
 function brm_shares_values end
 function brm_total end
 function brm_total_deviations end

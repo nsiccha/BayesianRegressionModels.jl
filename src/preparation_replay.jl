@@ -186,7 +186,7 @@ function _brm_replay_preprocess(::Val{:hsgp}, entry, input::NamedTuple,
     group = get(input, :group, nothing)
     covariance = get(entry.const_, :cov, :exp_quad)
     covariance === :periodic && return _brm_replay_periodic_hsgp(
-        entry, axes, mask, prefix)
+        entry, input, prefix)
     K = entry.const_.K
     anchor = get(entry.const_, :anchor, nothing)
     extrapolate = get(entry.const_, :extrapolate, :error)
@@ -212,10 +212,10 @@ function _brm_replay_preprocess(::Val{:hsgp}, entry, input::NamedTuple,
     basis = _brm_hsgp_basis_state(evaluated, K, :exp_quad, iso, nothing;
         fits, orthogonal=orthogonal_to, anchor, mask, projection, group,
         projection_groups=get(input, :projection_groups, ()))
-    # A re-derived floor must stay below a floor-marked prior's upper bound.
+    # The retained or re-derived floor must stay below the replay's upper bound.
     floor_upper = get(entry.const_, :floor_upper, nothing)
     isnothing(floor_upper) || _brm_check_hsgp_floor_below(
-        basis.rho_lower, floor_upper.upper, floor_upper.statement,
+        basis.rho_lower, get(input, :floor_upper, floor_upper.upper), floor_upper.statement,
         _brm_hsgp_floor_geometry(K, entry.const_.c, fits, !isnothing(domain_fits)),
         _brm_hsgp_floor_remedy(!isnothing(domain_fits)); prefix)
     # Only a clamping record keeps its support; others stay as they were fitted.
@@ -227,12 +227,18 @@ function _brm_replay_preprocess(::Val{:hsgp}, entry, input::NamedTuple,
         _BRMPreprocEntry(:hsgp, updated, entry.raw_ref, false))
 end
 
-function _brm_replay_periodic_hsgp(entry, axes::Tuple, mask, prefix)
+function _brm_replay_periodic_hsgp(entry, input, prefix)
+    (; axes, mask) = input
     length(axes) == 1 || error(
         "$prefix: periodic `hsgp` expects exactly one axis")
     K = entry.const_.K
     basis = _brm_hsgp_basis_state(axes, (K,), :periodic, true,
         entry.const_.period; anchor=get(entry.const_, :anchor, nothing), mask)
+    floor_upper = get(entry.const_, :floor_upper, nothing)
+    isnothing(floor_upper) || _brm_check_hsgp_floor_below(
+        basis.rho_lower, get(input, :floor_upper, floor_upper.upper), floor_upper.statement,
+        _brm_hsgp_periodic_floor_geometry((K,), entry.const_.period),
+        _BRM_HSGP_PERIODIC_FLOOR_REMEDY; prefix)
     values = (primary=basis.PHI, harmonics=basis.harmonics,
               rho_lower=basis.rho_lower)
     _BRMPreprocessResult(values,

@@ -304,7 +304,7 @@
         # on first view — so `/examples/<slug>?stage=<name>` shows the card with
         # that stage's output already running/rendered (no click needed).
         with_preload(preload_stage::AbstractString=""; force_open::Bool=false) = begin
-            children = Any[HTMXObjects.md_to_node(body)]
+            children = Any[HTMXObjects.render_markdown(Markdown.parse(body))]
             if formula !== nothing
                 # Push URL on stage-button clicks only in the detail view
                 # (`force_open=true`); list view keeps URL at `/examples`.

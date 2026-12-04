@@ -1,8 +1,9 @@
 {
+  "type": "module",
   "devDependencies": {
-    "@types/markdown-it-footnote": "^3.0.4",
-    "@types/node": "^22.13.9",
-    "markdown-it-mathjax3": "^4.3.2"
+    "@types/node": "^26.6.11",
+    "markdown-it-mathjax3": "git+https://github.com/nsiccha/markdown-it-mathjax3.git#131f7d800ea8eda99a2702028a3ad8c6d0e53281",
+    "mathxyjax3": "github:nsiccha/mathxyjax3#859b7b214f9838d3a7a318a805acf75bc4845503"
   },
   "scripts": {
     "docs:dev": "vitepress dev build/.documenter",
@@ -10,9 +11,8 @@
     "docs:preview": "vitepress preview build/.documenter"
   },
   "dependencies": {
-    "markdown-it": "^14.1.0",
-    "markdown-it-footnote": "^4.0.0",
-    "vitepress": "^1.6.3",
-    "vitepress-plugin-tabs": "^0.6.0"
+    "vitepress": "git+https://github.com/nsiccha/vitepress.git#53a9ed7a6cd3b5e9b493bce186c028e8b9f62ad4",
+    "vitepress-plugin-tabs": "^0.9.1",
+    "vue": "^3.5.46"
   }
 }

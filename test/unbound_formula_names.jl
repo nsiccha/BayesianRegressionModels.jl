@@ -4,9 +4,9 @@
 # Run: julia --startup-file=no --project=test test/unbound_formula_names.jl
 #
 # Julia leaves a name undefined in a module that `using`s two packages that
-# export it. ReactiveKernelsPPL exports `LogitLink`, `ProbitLink` and
-# `CloglogLink` (values of its `LinkFunction` enum), and GLM.jl exports link
-# types of the same names. With brm-use's RK setup, `using
+# export it. ReactiveKernelsPPL formerly exported `LogitLink`, `ProbitLink`
+# and `CloglogLink` (values of its `LinkFunction` enum), and GLM.jl exports
+# link types of the same names. With brm-use's RK setup, `using
 # BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL`, a block
 # reading `Ordinal(Cumulative(), ProbitLink(), eta)` failed: the builder with
 # `UndefVarError: ProbitLink not defined`, an in-cell observation at RKBRMI
@@ -57,6 +57,22 @@ using BayesianRegressionModels, ..OtherFamilies
 end
 module ImportOnly
 import BayesianRegressionModels
+end
+module ImportOwnBindings
+import BayesianRegressionModels
+Normal(args...) = BayesianRegressionModels.Normal(args...)
+macro keep(x)
+    esc(x)
+end
+macro n(x)
+    error("caller @n must not receive BRM plumbing")
+end
+macro x(x)
+    error("caller @x must not receive BRM plumbing")
+end
+macro getproperty(x)
+    error("caller @getproperty must not receive BRM plumbing")
+end
 end
 module OwnBinding
 using BayesianRegressionModels
@@ -112,10 +128,15 @@ end
 
 @testset "unbound formula names" begin
 
-    @testset "the module binds the ordinal names to nothing" begin
-        # The precondition, in each module: Julia gives the name no binding.
-        @test !isdefined(WithRKPPL, :ProbitLink) && !isdefined(WithRKPPL, :LogitLink) &&
-              !isdefined(WithRKPPL, :CloglogLink)
+    @testset "module bindings and controlled name conflicts" begin
+        # RKPPL no longer exports these names. Keep this integration control
+        # compatible with older pins; OtherLinks supplies a stable conflict.
+        for name in (:ProbitLink, :LogitLink, :CloglogLink)
+            conflict = name in names(ReactiveKernelsPPL) &&
+                getfield(ReactiveKernelsPPL, name) !== getfield(BRM, name)
+            @test conflict ? !isdefined(WithRKPPL, name) :
+                isdefined(WithRKPPL, name) && getfield(WithRKPPL, name) === getfield(BRM, name)
+        end
         @test !isdefined(WithOther, :ProbitLink) && !isdefined(WithOther, :StoppingRatio)
         @test !isdefined(ImportOnly, :ProbitLink) && !isdefined(ImportOnly, :Ordinal)
         @test !isdefined(WithOtherFamilies, :Normal) && !isdefined(WithOtherFamilies, :groups)
@@ -126,17 +147,46 @@ end
         reference = brm(body; mod=Clean)(DATA)
         reference_stan = stan(Clean, reference)
         reference_rk = rk_source(reference)
-        # `@brm` compiled in a module that only `import`s BRM is not checked here:
-        # its body calls `@getproperty` and the other plumbing macros by name.
         for (mod, builders) in ((WithRKPPL, (:interpreted, :compiled)),
                                 (WithOther, (:interpreted, :compiled)),
-                                (ImportOnly, (:interpreted,)))
+                                (ImportOnly, (:interpreted, :compiled)))
             @testset "$(nameof(mod)), $(builder)" for builder in builders
                 brmi = builder === :interpreted ? brm(body; mod)(DATA) : compiled(mod, body)(DATA)
                 @test brmi isa BRMI
                 @test stan(mod, brmi) == reference_stan
                 @test rk_source(brmi) == reference_rk
             end
+        end
+    end
+
+    @testset "import-only baked and reusable builders share the formula body" begin
+        body = quote
+            width = constant(2.0)
+            eta ~ 1 + hsgp(x; k=3)
+            effect(eta, :) ~ Normal(0, 2)
+            log(length_scale(hsgp(x))) ~ 1
+            shift = 2 * x
+            y ~ Normal(eta + shift, width)
+        end
+        reference = brm(body; mod=ImportOnly)(DATA)
+        baked = Core.eval(ImportOnly, Expr(:macrocall, macro_head(ImportOnly),
+            LineNumberNode(1), QuoteNode(DATA), body))
+        @test string(baked) == string(reference)
+        @test string(compiled(ImportOnly, body)(DATA)) == string(reference)
+    end
+
+    @testset "import-only callers keep their family and constant macros" begin
+        body = quote
+            width = constant(@keep 2.0)
+            eta = 2 * x
+            y ~ Normal(eta, width)
+        end
+        for build in (body -> brm(body; mod=ImportOwnBindings),
+                body -> compiled(ImportOwnBindings, body))
+            brmi = build(body)(DATA)
+            @test brmi isa BRMI
+            law = last(getargs(parent(brmi.operations.y), 2))
+            @test getf(law) === ImportOwnBindings.Normal
         end
     end
 
@@ -176,7 +226,7 @@ end
         value = LogDensityProblems.logdensity(reference_problem, u)
         @test isfinite(value)
         for (mod, builder) in ((WithOtherFamilies, :interpreted), (WithOtherFamilies, :compiled),
-                               (ImportOnly, :interpreted))
+                               (ImportOnly, :interpreted), (ImportOnly, :compiled))
             @testset "$(nameof(mod)), $(builder)" begin
                 brmi = builder === :interpreted ? brm(CELL_BODY; mod)(DATA) :
                     compiled(mod, CELL_BODY)(DATA)

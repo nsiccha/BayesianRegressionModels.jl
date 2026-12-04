@@ -88,6 +88,14 @@ StanBlocks.@deffun begin
     end
     brm_lower_cell_lpdfs(y::vector[m], family, args...)::vector[m] =
         rep_vector(brm_lower_cell_lpdf(y, family, args...) / max(m, 1), m)
+    @lpxf brm_lower_cell_total_lpdf(residual::real, total::real, y::vector[m], family,
+            normalized::int, lo, args...)::real =
+        brm_lower_cell_lpdf(y, family, normalized, total + residual, lo, args...)
+    brm_lower_cell_total_lpdfs(residual::real, total::real, y::vector[m], family,
+            normalized::int, lo, args...)::real =
+        brm_lower_cell_total_lpdf(residual, total, y, family, normalized, lo, args...)
+    brm_lower_cell_total_rng(total::real, y::vector[m], family, normalized::int, lo, args...)::real =
+        sum(brm_lower_rng(vector[m + 1], family, normalized, lo, args...)) - total
     brm_lower_cell_rng(family, normalized::int, total::real, lo::vector[n], args...)::vector[n-1] = begin
         @stan_assert false "shares: a conditional cell draw is not available"
         rep_vector(0., n-1)

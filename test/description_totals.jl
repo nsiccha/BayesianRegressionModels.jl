@@ -174,6 +174,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
     coordinates = sd_pen_coordinates(totals_prior(r, (:parameter, :t2_mu_x_z, :sd_pen)))
     @test [c.callable for c in coordinates] == [StanBlocks.stan.builtin.exponential,
         StanBlocks.stan.builtin.normal, StanBlocks.stan.builtin.exponential]
+    @test all(c -> c.keywords == (; lower=0.0), coordinates)
     md = brm_description_markdown(r)
     @test occursin("coordinatewise `exponential`, `normal`", md)
     @test !occursin("\\mathrm{brm\\_vector\\_prior", md)
@@ -232,6 +233,34 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
         "No scientific description for consumer_positive at (:prior, :parameter, :s_x, :sd_pen, :coordinate, 1)"
     hooked = brm_description(sb; hooks=(consumer_positive => c -> BRMDescriptionFragment(covers=(c.id,)),))
     @test hooked.complete
+end
+
+@testset "bounded vector blocks retain each coordinate's limits" begin
+    bounded = @brm TENSOR_DATA begin
+        mu ~ 1 + t2(x, z)
+        sd(:, t2(x, z), rr) ~ restricted(Normal(0.0, 1.0); lower=0.25, upper=2.5)
+        sd(:, t2(x, z), rn) ~ restricted(Normal(0.5, 1.0); lower=0.25, upper=2.5)
+        sd(:, t2(x, z), nr) ~ Exponential(0.5)
+        y ~ Normal(mu, 1.0)
+    end
+    sb = SBBRMI(bounded; mod=@__MODULE__, total_groups=())
+    code = StanBlocks.stan_code(sb)
+    descriptor = brm_descriptor(sb)
+    for locale in (:en, :de)
+        report = brm_description(descriptor; texts=description_texts(locale))
+        @test report.complete
+        @test isempty(report.diagnostics)
+        coordinates = sd_pen_coordinates(totals_prior(report, (:parameter, :t2_mu_x_z, :sd_pen)))
+        @test [c.callable for c in coordinates] == [StanBlocks.stan.builtin.normal,
+            StanBlocks.stan.builtin.normal, StanBlocks.stan.builtin.exponential]
+        @test [c.arguments for c in coordinates] == [(0.0, 1.0), (0.5, 1.0), (2.0,)]
+        @test [c.keywords for c in coordinates] ==
+            [(; lower=0.25, upper=2.5), (; lower=0.25, upper=2.5), (; lower=0.0)]
+        markdown = brm_description_markdown(report)
+        @test occursin("[0.25,2.5]", markdown)
+        @test !occursin("restricted", markdown)
+        @test StanBlocks.stan_code(sb) == code
+    end
 end
 
 @testset "sum-to-zero blocks retain their explicit gap" begin

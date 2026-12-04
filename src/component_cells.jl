@@ -114,10 +114,12 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     plans = ()
     transforms = ()
     observed = ()
+    member_axis = nothing
     for axis in values(kernel_columns)
         axis isa _BRMCollectionAxis && !isempty(axis.path) && last(axis.path) === lhs || continue
         raw = Dict(param => kernel_columns[source] for (param, source) in sources)
         calls = _brm_collection_cell_calls(component, rhs, raw, length(axis))
+        member_axis = axis
         break
     end
     if isnothing(calls)
@@ -126,8 +128,10 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         programs = map(eachindex(calls)) do i
             defs, body = Expr[], Expr[]
             data, bindings = Dict{Symbol,Any}(), Pair{Symbol,Any}[]
-            member = _rk_submodel_rhs!(defs, body, data, bindings, lhs, component, calls[i];
-                cell=(; sources, position=i))
+            member = _brm_collection_member_context(member_axis, i) do
+                _rk_submodel_rhs!(defs, body, data, bindings, lhs, component, calls[i];
+                    cell=(; sources, position=i))
+            end
             (; defs, body, data, bindings, member.fits, member.coordinates, member.transforms,
                 member.observed, member.plan, member.levels)
         end

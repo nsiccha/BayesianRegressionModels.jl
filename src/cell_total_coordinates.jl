@@ -20,9 +20,9 @@
 #
 # The typed left-hand side is rewritten, before the formula is parsed, into
 # internal law keywords `_brm_bijection = :shares, _brm_total = total` that the
-# backends read. SBBRMI declares `y` as an ordinary per-cell latent
-# `<name>_coordinates` (K − 1 per cell) whose law is the BRM family below (the
-# authored law as its argument) and binds `<name>` to the mapped values, the
+# backends read. SBBRMI declares `y` as flat per-cell coordinates
+# `<name>_coordinates` (K − 1 per cell) and observes the total through the
+# joint density below. It binds `<name>` to the mapped values, the
 # cell local the rest of the cell reads. RKBRMI declares `<name>` as one joint
 # latent per cell whose law, `_BRMShares`, carries this geometry (the
 # ReactiveKernels extension).
@@ -209,7 +209,8 @@ end
 # `name ~ Family(args…; _brm_bijection = :shares, _brm_total = total)`
 # becomes, in StanBlocks spelling,
 #
-#     name_coordinates ~ brm_shares(family, total, args…)
+#     name_coordinates::vector[brm_shares_count(args…) - 1] ~ flat()
+#     name_evidence ~ observation_submodel(; total, name_coordinates, family, args…)
 #     name = brm_shares_values(name_coordinates, total)
 #
 # `nothing` for any other statement.
@@ -232,8 +233,15 @@ function _sb_cell_total_coordinates(x, scope)
     # The total in the cell's StanBlocks spelling.
     total = _sb_cell_value(spec.total, scope)
     coordinates = _brm_total_coordinates_name(lhs)
-    Any[Expr(:call, :~, coordinates, Expr(:call, brm_shares, family, total, call.args[2:end]...)),
+    Any[_sb_shares_flat_coordinates(coordinates, call.args[2:end]),
+        _sb_shares_total_evidence(lhs, total,
+            Expr(:call, brm_shares_total, coordinates, family, call.args[2:end]...)),
         Expr(:(=), lhs, Expr(:call, brm_shares_values, coordinates, total))]
+end
+
+function _sb_shares_flat_coordinates(coordinates, arguments)
+    count = Expr(:call, :-, Expr(:call, brm_shares_count, arguments...), 1)
+    Expr(:call, :~, Expr(:(::), coordinates, Expr(:ref, :vector, count)), Expr(:call, :flat))
 end
 
 # `theta ~ Dirichlet(K, a)` (or `Dirichlet(alpha)`) in a cell becomes

@@ -64,9 +64,16 @@ end
 function _brmd_vector_prior_coordinates(env,::typeof(StanBlocks.stan.builtin.vcat),args,id)
     blocks=map(args) do block
         block isa BRMDescriptionComponent && block.kind===:call || return nothing
-        coordinates=_brmd_coordinate_arguments(block.callable,block.arguments,get(block.keywords,:n,1))
+        family, arguments = block.callable, block.arguments
+        # Native bounded blocks keep the scalar family's unnormalized kernel
+        # inside restricted(...). Its bounds belong to every block coordinate.
+        if family === StanBlocks.restricted
+            isempty(arguments) && return nothing
+            family, arguments = first(arguments), Base.tail(arguments)
+        end
+        coordinates=_brmd_coordinate_arguments(family,arguments,get(block.keywords,:n,1))
         bounds=(; (k=>block.keywords[k] for k in (:lower,:upper) if haskey(block.keywords,k))...)
-        isnothing(coordinates) ? nothing : (;family=block.callable,coordinates,bounds)
+        isnothing(coordinates) ? nothing : (;family,coordinates,bounds)
     end
     any(isnothing,blocks) && return ()
     Tuple(_brmd_component(env,(id...,:coordinate,i),:call,c.family,c.arguments,c.bounds)
