@@ -67,21 +67,22 @@ end
 # The scoped program can read a parameter, predictor or trajectory computed
 # by its caller. Its fitted data alone cannot trace that program. Reflect the
 # outputs and their aliases from the trace in which the call actually ran.
-function _brmd_member_trace(d, path)
+_brmd_member_trace(d, path) = _brm_call_trace(d.stan, path)
+function _brm_call_trace(stan, path)
     prefix = string(join(path, "_"), "_")
     localname(k) = Symbol(chopprefix(String(k), prefix))
-    names = Dict(o.name => localname(o.name) for o in d.stan.outputs
+    names = Dict(o.name => localname(o.name) for o in stan.outputs
                  if startswith(String(o.name), prefix))
     outputs = [(; name=names[o.name], o.kind, o.type, o.size, o.constraints,
                   o.generative, o.segments, source=isnothing(o.source) ? nothing : localname(o.source))
-               for o in d.stan.outputs if haskey(names, o.name)]
+               for o in stan.outputs if haskey(names, o.name)]
     # A named value may be a view of several emitted outputs. Keep the
     # links the descriptor follows, expressed in the member's namespace.
     model = Dict{Symbol,Tuple}()
-    for key in keys(d.stan.model)
+    for key in keys(stan.model)
         startswith(String(key), prefix) && !haskey(names, key) || continue
         leaves = Set{Symbol}()
-        _brm_output_leaves!(leaves, d.stan.model[key], keys(names))
+        _brm_output_leaves!(leaves, stan.model[key], keys(names))
         model[localname(key)] = Tuple(names[leaf] for leaf in leaves)
     end
     (; outputs, model, names=Dict(local_name => name for (name, local_name) in names))

@@ -811,7 +811,99 @@ function _brm_submodels(plan, outputs, stan)
     native = Tuple(BRMSubmodel(e.name, e.model, e.target, Tuple(e.path), e.parent, e.trigger,
                       e.declaration, e.inputs, e.declarations, Tuple(owned[i]), e.source)
           for (i, e) in enumerate(entries))
-    _brm_collection_submodels(native, _brm_collection_paths(brmi), plan.preproc, outputs, stan)
+    calls = _brm_call_parts(plan, stan)
+    _brm_collection_submodels(native, _brm_collection_paths(brmi), plan.preproc, outputs, stan,
+                              calls)
+end
+
+# ---- the parts of a component call ------------------------------------------
+#
+# A BRM component call is a model of its own: its formula's population block,
+# random-effect blocks and terms emit the same carriers as at model scope,
+# inlined under the call's prefix. Each call keeps its own fitted SB plan (one
+# per member of a record collection), so its parts are labelled by the passes
+# that label the model's, run on that plan against the outputs the parent's
+# trace emits under the prefix (snag `brm-descriptor-r-4216e0b0`). A call with
+# no recorded fit (an `@slic` submodel, a component inside a `@plate` cell)
+# keeps its unlabelled outputs.
+
+# Every component call's fitted SB model, keyed by the call's native path and
+# the member's position in its record collection (0 outside a collection).
+function _brm_call_fits(plan)
+    fits = Dict{Tuple{Tuple,Int},Any}()
+    function visit!(preproc, path, member)
+        for entry in values(preproc)
+            entry.kind === :brm_component || continue
+            record = entry.const_
+            inner = (path..., record.target)
+            fits[(inner, member)] = record.fitted
+            visit!(record.fitted.preproc, inner, member)
+        end
+    end
+    visit!(plan.preproc, (), 0)
+    for (path, axis) in _brm_collection_paths(plan.parent)
+        member_fits = _brm_member_fits(plan.preproc, axis)
+        isnothing(member_fits) && continue
+        for (member, fit) in enumerate(member_fits)
+            fits[(path, member)] = fit
+            visit!(fit.preproc, path, member)
+        end
+    end
+    fits
+end
+
+# Each call's outputs as the model-scope passes address them in the call's own
+# plan, by their emitted name in the parent.
+function _brm_call_parts(plan, stan)
+    parts = Dict{Tuple{Tuple,Int},Dict{Symbol,BRMOutput}}()
+    traces = Dict{Tuple,Any}()
+    for ((path, member), fit) in _brm_call_fits(plan)
+        trace = get!(() -> _brm_call_trace(stan, path), traces, path)
+        isempty(trace.outputs) && continue
+        call_plan = _brm_plan_of(fit)
+        semantics = _brm_descriptor_semantics(call_plan.parent)
+        by_name = Dict(_brm_stan_name(d) => d for d in call_plan.declarations)
+        outputs = _brm_declaration_outputs(call_plan, trace, semantics, by_name)
+        outputs = _brm_ranef_components(outputs, call_plan, trace)
+        outputs = _brm_output_addresses(outputs, call_plan, trace)
+        outputs = _brm_cell_formula_output_addresses(outputs, call_plan, trace)
+        prefix = string(join(path, "_"), "_")
+        parts[(path, member)] = Dict(Symbol(prefix, o.name) => o for o in outputs)
+    end
+    parts
+end
+
+# An output a call owns, with the part its own plan gives it: its `component`
+# and, in the call's own names, its `predictors`, `term` and coefficient
+# `labels`. The role stays the one the parent gives it.
+function _brm_call_part(o::BRMOutput, parts)
+    p = isnothing(parts) ? nothing : get(parts, o.name, nothing)
+    isnothing(p) && return o
+    BRMOutput(o.name, o.kind, o.type, o.size, o.constraints, o.generative, o.source,
+              o.role, o.declaration, o.logical,
+              isnothing(o.labels) ? p.labels : o.labels, o.segments,
+              isnothing(o.component) ? p.component : o.component, o.dims,
+              isempty(o.predictors) ? p.predictors : o.predictors,
+              isnothing(o.term) ? p.term : o.term, o.member)
+end
+
+# The model-wide outputs carry the component of every part a call owns. Its
+# predictors, term and labels name the call's own formula, so they stay on the
+# call's `d.submodels` entry, where `submodel=` reads them.
+function _brm_call_components(outputs, submodels)
+    found = Dict{Symbol,Symbol}()
+    for s in submodels, o in s.outputs
+        isnothing(o.component) && continue
+        get!(found, o.name, o.component) === o.component || error(
+            "brm_descriptor: carrier `$(o.name)` is a `$(found[o.name])` in one ",
+            "member of its collection and a `$(o.component)` in another.")
+    end
+    isempty(found) && return outputs
+    BRMOutput[isnothing(o.component) && haskey(found, o.name) ?
+                  BRMOutput(o.name, o.kind, o.type, o.size, o.constraints, o.generative,
+                      o.source, o.role, o.declaration, o.logical, o.labels, o.segments,
+                      found[o.name], o.dims, o.predictors, o.term, o.member) : o
+              for o in outputs]
 end
 
 function _brm_member_predictions(preproc, outputs)
@@ -838,8 +930,11 @@ function _brm_member_predictions(preproc, outputs)
     predictions
 end
 
-function _brm_collection_submodels(native, axes, preproc, all_outputs, stan)
-    isempty(axes) && return native
+function _brm_collection_submodels(native, axes, preproc, all_outputs, stan, calls=Dict())
+    isempty(axes) && return Tuple(BRMSubmodel(e.name, e.model, e.target, e.path, e.parent,
+        e.trigger, e.declaration, e.inputs, e.declarations,
+        Tuple(_brm_call_part(o, get(calls, (e.native_path, 0), nothing)) for o in e.outputs),
+        e.source, e.native_path) for e in native)
     entries = BRMSubmodel[]
     indices = Dict{Tuple,Int}()
     predictions = _brm_member_predictions(preproc, all_outputs)
@@ -852,19 +947,22 @@ function _brm_collection_submodels(native, axes, preproc, all_outputs, stan)
         axis = length(path) < 2 ? nothing : get(axes, path[1:2], nothing)
         if isnothing(axis)
             parent = isnothing(entry.parent) ? nothing : indices[(entry.parent, nothing)]
+            parts = get(calls, (path, 0), nothing)
             push!(entries, BRMSubmodel(entry.name, entry.model, entry.target, entry.path, parent,
-                entry.trigger, entry.declaration, entry.inputs, entry.declarations, entry.outputs,
-                entry.source, path))
+                entry.trigger, entry.declaration, entry.inputs, entry.declarations,
+                Tuple(_brm_call_part(o, parts) for o in entry.outputs), entry.source, path))
             indices[(i, nothing)] = length(entries)
         else
             for (j, key) in enumerate(axis.keys)
                 address = (axis.collection, key, path[3:end]...)
                 parent = isnothing(entry.parent) ? nothing : indices[(entry.parent, key)]
+                parts = get(calls, (path, j), nothing)
                 outputs = BRMOutput[
-                    BRMOutput(o.name, o.kind, o.type, o.size, o.constraints, o.generative,
-                        o.source, o.role, o.declaration, o.logical, o.labels, o.segments,
-                        o.component, o.dims, o.predictors, o.term,
-                        haskey(reading_ends, o.name) ? _brm_member_segment(reading_ends[o.name], j) : j)
+                    _brm_call_part(BRMOutput(o.name, o.kind, o.type, o.size, o.constraints,
+                        o.generative, o.source, o.role, o.declaration, o.logical, o.labels,
+                        o.segments, o.component, o.dims, o.predictors, o.term,
+                        haskey(reading_ends, o.name) ? _brm_member_segment(reading_ends[o.name], j) : j),
+                        parts)
                     for o in entry.outputs]
                 append!(outputs, get(predictions, address, ()))
                 push!(entries, BRMSubmodel(entry.name, entry.model, last(address), Base.front(address),
@@ -1434,14 +1532,17 @@ function _brm_descriptor(plan, stan, operations, titles, highlight_specs)
     # --- schema -------------------------------------------------------------
     columns = Tuple(sort!(collect(df_columns)))
 
+    # --- consumer submodel calls, and the parts of component calls ----------
+    submodels = _brm_submodels(plan, outputs, stan)
+    outputs = _brm_call_components(outputs, submodels)
+
     # --- operations ---------------------------------------------------------
     ops = _brm_derive_operations(plan, stan, outputs, columns)
     ops = _brm_apply_overrides(ops, operations, titles)
 
     BRMDescriptor(stan.id, stan.name, _brm_descriptor_formula(brmi), plan, stan, highlights,
                   Tuple(inputs), Tuple(outputs), Tuple(ops), columns,
-                  Tuple(unpredictable), _brm_submodels(plan, outputs, stan),
-                  requested_highlights)
+                  Tuple(unpredictable), submodels, requested_highlights)
 end
 
 # Attribute the traced outputs to the declarations that emitted them. A

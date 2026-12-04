@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.487
+
+- The parts of a component call now carry the same descriptor labels as the
+  same statements at model scope. This covers plain calls (`left ~ f(x)`) and
+  each member of a record collection (`blocks[entry.id] ~ f(entry)`). For
+  example, a member's own `(1 | g)` block, with or without an `sd(...)` prior,
+  now has an output with `component=:scale` or `:log_scale`. So
+  `brm_outputs(d; submodel=(:blocks, :a), component=(:scale, :log_scale))`
+  finds it, and `predictor=` tells several blocks of one member apart.
+  Population blocks inside a call get `:coefficients` (with their labels) and
+  `:contribution` the same way.
+  - On `d.submodels`, these outputs also get the call's own `predictors`,
+    `term` and coefficient `labels`. These name the call's formula, so on
+    the model-wide `d.outputs` only `component` is filled in.
+  - `role` does not change: it still says where the output lives in the
+    parent (for example `:group_block` for a collection member).
+  - Calls with no fitted model of their own keep their outputs unlabelled.
+    These are `@slic` submodels and components inside a `@plate` cell.
+
 ## 0.2.486
 
 - `population_draws` and `transport_draws` accept `BRMDescriptor` inputs,
