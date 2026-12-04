@@ -289,7 +289,9 @@ end
         catch err
             sprint(showerror, err)
         end
-        println("MOVING ", occursin("keeps sampled parameters: bounded", message))
+        # A moving bound is refused where the RK program is built (0be6ca56),
+        # before any prior draw, still without StanBlocks.
+        println("MOVING ", occursin("sampled or assigned live bounds are unsupported", message))
         two = @brm begin
             mu ~ 1 + x
             y1 ~ Normal(mu, 1.0)

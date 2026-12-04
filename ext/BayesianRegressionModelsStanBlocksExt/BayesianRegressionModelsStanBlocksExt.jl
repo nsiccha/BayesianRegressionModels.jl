@@ -38,6 +38,7 @@ using StatsFuns: normcdf, norminvcdf
 using Serialization
 using SHA: sha256
 using DataStructures: IntDisjointSets, find_root
+using DataStructures: BinaryMinHeap
 using ReparametrizableDistributions: PartiallyCentered, reparam
 
 for name in names(BayesianRegressionModels; all=true, imported=true)
