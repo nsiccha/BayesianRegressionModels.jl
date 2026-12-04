@@ -41,18 +41,19 @@ instead of failing at run time.
   fitted states and checkpoints remain recognizable as their era. Each level's
   stratum is `sg = s[indexin(levels(g), g)]`: the RK emission module now
   imports `levels` (`DataAPI.levels`, the level source of a `levels(g)` axis)
-  for such value calls, including RKPPL's own lowering of a row-by-level
-  definition. A component's body stated as its law now follows the law era
+  for such value calls; before ReactiveKernelsPPL 0.1.339, RKPPL's own
+  lowering of a row-by-level definition also called it. A component's body stated as its law now follows the law era
   being emitted, so an earlier era's spelling of a component (a fitted state's
   or checkpoint's) keeps a later era's block, such as a stratified one,
   non-centred, as that era wrote it.
-- **Requires ReactiveKernelsPPL 0.1.334** (ReactiveKernels 0.1.522), which
-  routes a scoped `@plate` row edit into its owning submodel, besides the
-  per-cell LKJ factors, joint normal/Student-t slice laws and scoped overlays
-  on submodels called inside plate cells this draft already used. The test
-  environment pins ReactiveKernels `6c18c3d9f` and Enzyme dogfood `467eb25e`
-  (with its `union_payload_loads` repair), the pair ReactiveKernels verified
-  these overlays with.
+- **Requires ReactiveKernels 0.1.522** (compat floor raised; ReactiveKernelsPPL
+  stays at 0.1.335). ReactiveKernelsPPL 0.1.334 routes a scoped `@plate` row
+  edit into its owning submodel, besides the per-cell LKJ factors, joint
+  normal/Student-t slice laws and scoped overlays on submodels called inside
+  plate cells this draft already used. The test environment pins
+  ReactiveKernels `2a14a0e16` and Enzyme dogfood `467eb25e` (with its
+  `union_payload_loads` repair, which the correlated stratified law's
+  gradients need).
 
 ## 0.2.505
 
