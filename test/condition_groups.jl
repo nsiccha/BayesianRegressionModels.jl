@@ -360,6 +360,64 @@ end
         replay_draws(shared, dir, "shared.stan", cols; n=1))
 end
 
+@testset "deviated NB2 readings whose shape grows with the effort" begin
+    # A total over `n_prev` trips with a fitted per-trip shape, and two deviation
+    # blocks with their own priors (block IDs), as in a forecast that reads last
+    # year's total from the nearest trip or a coarser level.
+    nb2dev = @brm begin
+        level ~ 0 + factor(kind) + (1 | prof) + (1 | site)
+        log(m_prev) ~ 0 + offset(level) + offset(log_n_prev) + (0 + near | n | reading) +
+            (0 + coarse | c | reading)
+        sd(m_prev, n) ~ Gamma(2, 0.15)
+        sd(m_prev, c) ~ Gamma(2, 0.5)
+        phi ~ Exponential(1.)
+        prev_total ~ NegativeBinomial2(m_prev, phi .* n_prev)
+        log(mu) ~ 0 + offset(level)
+        count ~ NegativeBinomial2(mu, 3.)
+    end
+    sb = SBBRMI(nb2dev((; kind=["a","b","a","b"], prof=[1,1,2,2], site=1:4, reading=1:4,
+        near=[0.,1.,0.,0.], coarse=[0.,0.,1.,0.], n_prev=[3.,4.,5.,6.],
+        log_n_prev=log.([3.,4.,5.,6.]), prev_total=[30,0,70,20], count=[3,2,4,1]));
+        mod=@__MODULE__, total_groups=())
+    n_prev = [4., 10., 3., 6.]
+    rows = (; kind=["a","b","a","a"], site=[41,42,43,44], reading=[51,52,53,54],
+            near=[0.,1.,0.,1.], coarse=[0.,0.,1.,1.], n_prev, log_n_prev=log.(n_prev),
+            prev_total=[40, 210, 15, 90])
+    at = ("cat_level_kind_beta.1" => 2.1, "cat_level_kind_beta.2" => 2.6,
+          "r_level_site_log_scale" => log(1.2), "r_level_prof_log_scale" => log(.6),
+          "b_n_reading_tau.1" => log(.3), "b_c_reading_tau.1" => log(.7), "phi" => log(2.5))
+    cols = vcat(["level.$i" for i in 1:4], ["log_m_prev.$i" for i in 1:4], ["phi"])
+    kind = [2.1, 2.6, 2.1, 2.1]
+    n = 4000
+    Z = [rows.near rows.coarse]
+    split(D) = vcat(D[1:4, :], D[5:8, :] .- D[1:4, :] .- rows.log_n_prev)
+    function reference(rows, phi; kw...)
+        aux = log.(phi .* rows.n_prev)
+        reduce(hcat, map(1:n) do d
+            ξ, x, z = BRM._brm_deviated_conditional_levels(Xoshiro(d), 3, rows.prev_total,
+                kind .+ rows.log_n_prev, aux, 1:4, 1.2, 4, Z, [.3, .7], 1:4, 4; kw...)
+            outer = isempty(ξ) ? zeros(4) : .6 .* ξ[[1, 1, 1, 2]]
+            vcat(kind .+ outer .+ 1.2 .* x,
+                 [.3 * Z[i, 1] * z[1, i] + .7 * Z[i, 2] * z[2, i] for i in 1:4])
+        end)
+    end
+    # New profiles 8 (sites 41-43) and 9 (site 44) redrawn; then the fitted
+    # profiles 1 and 2, which are 0 at this point.
+    for (prof, resample, kw) in (([8,8,8,9], [:prof, :reading],
+                                  (; outer=[1, 1, 1, 2], outer_scale=.6, outer_groups=2)),
+                                 ([1,1,2,2], [:reading], (;)))
+        r = merge(rows, (; prof))
+        replay = reprocess(sb, r; condition_groups=(site=:prev_total,), resample_groups=resample)
+        raw = mktempdir(dir -> replay_at(sb, replay, dir, at, cols; n, seed=900))
+        # The shape is evaluated at the transported draw.
+        phi = only(unique(raw[9, :]))
+        @test phi ≈ 2.5
+        stan = split(raw[1:8, :])
+        @test all(d -> abs(d) < 1e-10, stan[5, :])
+        same_law(stan, reference(r, phi; kw...), (1, 2, 3, 4, 6, 7, 8))
+    end
+end
+
 @testset "a redrawn area read by Normal readings, drawn jointly with its sites" begin
     sb = SBBRMI(model(train); mod=@__MODULE__, total_groups=())
     # New area 5 holds site 17 (read twice) and site 39; new area 6, site 4.
