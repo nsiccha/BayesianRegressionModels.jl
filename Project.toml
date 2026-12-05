@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.2.497"
+version = "0.2.498"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -145,13 +145,16 @@ rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
 url = "https://github.com/nsiccha/Distributions.jl.git"
 rev = "7beed552589bfb593038b1055827724695c3b492"
 
+# The Distributions commit above declares these two in its own [sources] as
+# `rev = "dogfood"`. A consumer's resolver reads both tables, so they must name
+# the same url and rev, or it stops with `[sources] conflict`.
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
-rev = "34ca7f6c7fd3698bd5db1642f9435124ea8996a1"
+rev = "dogfood"
 
 [sources.StatsFuns]
 url = "https://github.com/nsiccha/StatsFuns.jl.git"
-rev = "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"
+rev = "dogfood"
 
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl.git"

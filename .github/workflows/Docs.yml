@@ -69,11 +69,13 @@ jobs:
         # a newer ReactiveKernels than the matching test environment provides.
         #
         # The pins come from BRM itself: the release sources in Project.toml
-        # (PowerScaling, ReparametrizableDistributions) and the test
-        # environment's ReactiveKernels pin with the two unregistered packages
-        # it needs (OutputSignatures, MutatingFunctions). The docs' JAX panes
-        # call ReactiveKernelsPPL.jax_source, so ReactiveKernels contributes
-        # three packages from one checkout.
+        # (PowerScaling, ReparametrizableDistributions, Distributions) and the
+        # test environment's exact commits for the rest: SpecialFunctions and
+        # StatsFuns (the release table names their `dogfood` branch, as the
+        # pinned Distributions does), and ReactiveKernels with the two
+        # unregistered packages it needs (OutputSignatures, MutatingFunctions).
+        # The docs' JAX panes call ReactiveKernelsPPL.jax_source, so
+        # ReactiveKernels contributes three packages from one checkout.
         run: |
           julia --project=docs -e '
             using Pkg, TOML
@@ -100,8 +102,9 @@ jobs:
             end
             pinned = [PackageSpec(path=checkout(name, release[name]))
                       for name in ["PowerScaling", "ReparametrizableDistributions",
-                                   "Distributions", "SpecialFunctions", "StatsFuns"]]
-            for name in ["StanBlocks", "OutputSignatures", "MutatingFunctions", "AlgebraOfVega",
+                                   "Distributions"]]
+            for name in ["SpecialFunctions", "StatsFuns",
+                         "StanBlocks", "OutputSignatures", "MutatingFunctions", "AlgebraOfVega",
                          "DynamicObjects", "HTMXObjects", "HTMX", "Treebars",
                          "SelectedInversion", "KLU", "RecipesBase", "PrecompileTools"]
               push!(pinned, PackageSpec(path=checkout(name, get(docenv, name, testenv[name]))))
