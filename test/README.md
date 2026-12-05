@@ -2696,7 +2696,12 @@ source. Those pages find the declaration and the helper prelude by text markers
 such as `StanBlocks.@deffun @juliacompat begin`, so a changed marker fails here
 and not only in the Docs workflow. It also checks the Stan pane with `stanc`.
 On ReactiveKernels 0.1.180 or later it checks that the JAX pane holds the
-emitted module rather than the emission error.
+emitted module rather than the emission error. Its first testset renders the
+joint grouping-projection example of `docs/src/terms-reference.md`. While the
+exporter refuses that model (ReactiveKernels todo `0lmbc0a`), the test
+requires the JAX pane to read "This model has no JAX module yet." followed by
+the exporter's own `JAXEmissionError`, not a particular message. Once the
+model translates, it requires the emitted module.
 
 ## Chunking heavy suites
 

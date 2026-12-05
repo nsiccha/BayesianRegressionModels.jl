@@ -31,13 +31,16 @@ end
     @test getfield.(panes[1:6], :language) ==
         ["brm-comparison", "julia", "julia", "julia", "stan", "julia"]
     @test StanBlocks.stanc_check(panes[5].code; warn_pedantic=false).ok
-    # The exporter currently refuses the data-only projection's composite
-    # fitted state. Show that measured boundary, and accept a real module
-    # once the upstream export supports it (RK snag jax-data-only-hs-ce4e43d3).
+    # The exporter currently refuses the joint grouping projection: its basis
+    # reads `brm_level_indices(projection_groups[j], levels[j])` over a tuple
+    # whose fields differ in type (ReactiveKernels todo
+    # ReactiveKernels:jax-device/todos/2026-11-29T16-25-41-285-0lmbc0a; the
+    # earlier fitted-state gap, RK snag jax-data-only-hs-ce4e43d3, is fixed).
+    # The page shows that measured boundary as the exporter's own refusal, not
+    # a particular message, and switches to the real module once it translates.
     if last(panes).language == "text"
         @test length(panes) == 7
-        @test occursin("This model has no JAX module yet.", last(panes).code)
-        @test occursin("brm_hsgp_group_projection_fit", last(panes).code)
+        @test startswith(last(panes).code, "This model has no JAX module yet.\n\nJAXEmissionError")
     else
         @test getfield.(panes[7:8], :language) == ["python", "python"]
         @test occursin("def log_density", panes[8].code)
