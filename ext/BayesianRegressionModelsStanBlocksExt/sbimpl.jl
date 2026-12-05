@@ -4661,6 +4661,12 @@ concurrent calls and keep mutable scratch private to the call.
   its marginal given every reading of the slots in it (closed form for a
   Normal reading, Gauss–Hermite quadrature of each slot for a count), and
   each slot given it. A slot read in two of its levels is refused when drawn.
+  A reading taken somewhere else than its slot carries deviation terms on its
+  location, `(0 + near | reading) + (0 + coarse | reading)` with `reading` in
+  `resample_groups`. Each slot is then drawn with its readings' deviations
+  integrated out, and each deviation given the slot. A deviation level belongs
+  to one reading, and with a redrawn profile a slot with a deviated count
+  reading has no other reading; both are refused when drawn.
 - `resample_groups=()` (default): retain the fitted random-effect coordinates.
   Naming one or more ordinary grouping factors (for example `[:subject]`)
   re-emits the model with cv-contagious sizing for them (the fitted model; with

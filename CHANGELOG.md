@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.499
+
+- SBBRMI's `reprocess(sb, design; condition_groups, resample_groups)` accepts a
+  reading taken somewhere else than its level, such as last year's count from
+  the nearest trip or a coarser one, spelled as deviation terms on the
+  reading's location: `log(m_prev) ~ 0 + offset(level) + offset(log_n_prev) +
+  (0 + near | reading) + (0 + coarse | reading)`, with `reading` in
+  `resample_groups`. The level is drawn from its conditional given its readings
+  with their deviations integrated out. Each deviation is then drawn given the
+  level: the joint draw is exact for Normal readings and exact up to 24-node
+  Gauss–Hermite quadrature for Poisson and NegativeBinomial2 counts.
+  A level may have several readings, deviated or not, and each deviation level
+  belongs to one reading. With a redrawn grouping that nests the level (a new
+  profile), a level with a deviated count reading must have no other reading,
+  and the replay refuses it when drawing otherwise. Earlier versions
+  refused these readings.
+
 ## 0.2.498
 
 - A package or app that depends on BRM resolves again with the KB resolver.
