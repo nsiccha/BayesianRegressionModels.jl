@@ -147,9 +147,47 @@ end
     @test expanded_entry.const_.levels == ["a", "b", "c", "new"]
     @test expanded.data[expanded_entry.const_.n_groups_key] == 4
 
+    # Raw weights are used as given, so replay accepts a row with no
+    # membership; it still refuses what it refuses at fit.
     raw_sb = SBBRMI(raw_builder(df); mod=@__MODULE__)
-    @test_throws ErrorException reprocess(raw_sb,
+    _, raw_entry = mm_preproc(raw_sb)
+    raw_replay = reprocess(raw_sb,
         merge(df, (; w1=[0.0, 1.0, 1.0], w2=[0.0, 1.0, 1.0])))
+    @test raw_replay.data[raw_entry.const_.weight_key] == [0, 0, 1, 1, 1, 1]
+    @test_throws ErrorException reprocess(raw_sb, merge(df, (; w1=[-1.0, 1.0, 1.0])))
+    @test_throws ErrorException reprocess(raw_sb, merge(df, (; w1=[NaN, 1.0, 1.0])))
+end
+
+# Exposure weights: most rows have weight zero in every slot (snag
+# mm-normalize-fal-d416a914). Only normalization divides by a row's total.
+exposure_df = (;
+    y = [1.0, 2.0, 0.5, 1.5, 2.5, 0.0],
+    g1 = ["a", "b", "none", "a", "none", "b"],
+    g2 = ["b", "none", "none", "none", "none", "a"],
+    w1 = [1.0, 0.5, 0.0, 1.0, 0.0, 1.0],
+    w2 = [0.3, 0.0, 0.0, 0.0, 0.0, 1.0],
+)
+
+@testset "raw weights accept rows with no membership" begin
+    sb = SBBRMI(raw_builder(exposure_df); mod=@__MODULE__)
+    idx_key, entry = mm_preproc(sb)
+    @test entry.const_.levels == ["a", "b", "none"]
+    @test sb.data[idx_key] == [1, 2, 2, 3, 3, 3, 1, 3, 3, 3, 2, 1]
+    @test sb.data[entry.const_.weight_key] ==
+        [1.0, 0.3, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb);
+                                 warn_pedantic=false).ok
+
+    # Normalizing divides by the total, so the default still needs one.
+    err = try
+        SBBRMI(weighted_builder(exposure_df); mod=@__MODULE__)
+        nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException
+    @test occursin("positive total at row 3 to be normalized", err.msg)
+    @test occursin("normalize=false", err.msg)
 end
 
 mixed_builder = @brm begin

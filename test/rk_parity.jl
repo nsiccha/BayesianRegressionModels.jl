@@ -3257,6 +3257,46 @@ end
     _check_parity_gradient(backend, u)
 end
 
+# Exposure weights with rows that have no membership (snag
+# mm-normalize-fal-d416a914): raw weights are used as given, so an all-zero
+# row gets no contribution. Union [a, b, none].
+@stestset "rk parity mm intercept (raw weights, all-zero rows)" begin
+    cols = (;
+        y = [1.0, 2.0, 0.5, 1.5, 2.5, 0.0],
+        g1 = ["a", "b", "none", "a", "none", "b"],
+        g2 = ["b", "none", "none", "none", "none", "a"],
+        w1 = [1.0, 0.5, 0.0, 1.0, 0.0, 1.0],
+        w2 = [0.3, 0.0, 0.0, 0.0, 0.0, 1.0],
+    )
+    brmi = @brm cols begin
+        loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2), normalize = false))
+        y ~ Normal(loc, sigma)
+        effect(loc, Intercept) ~ Normal(0, 5)
+        sigma ~ Exponential(1)
+    end
+    backend = _parity_backend(brmi)
+    layout = backend.model.layout
+    @test layout.total == 6
+    u = collect(range(-0.4, 0.4; length = layout.total))
+    nt = constrain(layout, u)
+    beta, sigma = _parity_population(nt, backend, :loc)[1], nt.sigma
+    b = only(_parity_ranef(nt, backend).sd) .*
+        _parity_ranef(nt, backend).zflat
+    gidx = [1, 2, 2, 3, 3, 3, 1, 3, 3, 3, 2, 1]
+    w = [1.0, 0.3, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    r = _ref_mm_gather(b, gidx, w)
+    @test r[3] == 0 && r[5] == 0
+    ll = sum(logpdf(Normal(beta + r[i], sigma), cols.y[i]) for i in 1:6)
+    pr = logpdf(Normal(0, 5), beta) + logpdf(Exponential(1), sigma) +
+        logpdf(LogNormal(), only(_parity_ranef(nt, backend).sd)) +
+        sum(logpdf(Normal(0, 1), v)
+            for v in _parity_ranef(nt, backend).zflat)
+    @test _rk_query(backend, :likelihood, u) ≈ ll
+    @test _rk_query(backend, :prior, u) ≈ pr
+    @test _rk_query(backend, :posterior, u) ≈ ll + pr + logjac(layout, u)
+    _check_parity_gradient(backend, u)
+end
+
 @stestset "rk parity mm correlated" begin
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (1 + x | mm(g1, g2; weights = (w1, w2)))
