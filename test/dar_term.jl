@@ -5,7 +5,7 @@ using Test
 using BayesianRegressionModels
 using StanBlocks
 using LogDensityProblems
-using Distributions: Cauchy, Normal
+using Distributions: Beta, Cauchy, Normal
 import StanBlocks.stan: transpiles
 
 const DAR_RUNTIME = get(ENV, "BRM_DAR_RUNTIME", "1") != "0"
@@ -33,6 +33,24 @@ stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__).model)
     code = stan(configured)
     @test occursin("real<lower=0.0, upper=1.0> dar_mu_t_beta", code)
     @test occursin("dar_mu_t_beta ~ cauchy(0.5, 0.2)", code)
+    @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
+end
+
+# `dar`'s SLIC submodel names its persistence `beta`, the same name as the
+# Stan `beta` family. A `Beta` prior therefore emits
+# `beta ~ restricted(beta, …)`, which StanBlocks 0.2.83 rejected as a cyclic
+# parameter dependency (StanBlocks snag parameter-named-c73ee917). It is the
+# documented `ar(mu, dar(t)) ~ Beta(2, 2)` row of docs/terms_reference.jl.
+@testset "dar persistence accepts a Beta prior despite the shared name" begin
+    df = dar_df()
+    configured = @brm df begin
+        mu ~ 1 + dar(t)
+        ar(:, dar(t)) ~ Beta(2, 2)
+        y ~ Normal(mu, 1.0)
+    end
+    code = stan(configured)
+    @test occursin("real<lower=0.0, upper=1.0> dar_mu_t_beta", code)
+    @test occursin(r"dar_mu_t_beta ~ beta\(2(\.0)?, 2(\.0)?\)", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end
 

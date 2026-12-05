@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.500
+
+- A `Beta` prior on `dar`'s persistence, `ar(:, dar(t)) ~ Beta(2, 2)`, works
+  again. StanBlocks 0.2.83 refused it as a "Cyclic parameter dependency while
+  resolving `beta`". `dar`'s persistence is named `beta`, like the `Beta`
+  family, and 0.2.83 resolved the family to the parameter itself. StanBlocks
+  0.2.84 resolves a call head and a distribution's family slot to the function,
+  so BRM now requires `StanBlocks = "0.2.84"`. This also fixes the
+  "Differenced AR(1)" row of the terms reference, which stopped the docs build.
+
 ## 0.2.499
 
 - SBBRMI's `reprocess(sb, design; condition_groups, resample_groups)` accepts a
