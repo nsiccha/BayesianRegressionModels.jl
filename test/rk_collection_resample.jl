@@ -131,6 +131,55 @@ end
     @test read_locations(saved, saved_binder, design, U, saved_population) == locations
 end
 
+# The same model with an `optional(...)` prior pair whose address it lacks:
+# no linear predictor has an `hsgp(dose)` term, so the backend drops both.
+const optional_collection_model = @brm begin
+    mu ~ 0 + (1 | p | subject)
+    y ~ Normal(mu, 1)
+    optional(length_scale(:, hsgp(dose))) ~ Uniform(0.1, 2.0)
+    optional(sd(:, hsgp(dose))) ~ Normal(0, 1)
+    for entry in records
+        sensors[entry.id] ~ replay_sensor(entry)
+    end
+end
+
+@stestset "Record-field resampling ignores an optional prior the model lacks" begin
+    # Projecting a record field reads the fit's columns. They come from the
+    # model the backend lowers, not the authored one that still carries the
+    # absent address (snag `rk-design-binder-b56cdaa0`).
+    fit = RKBRMI(optional_collection_model(collection_train))
+    plain = RKBRMI(collection_model(collection_train))
+    total = fit.model.layout.total
+    @test total == plain.model.layout.total
+    U = repeat(collect(range(-0.2, 0.3; length=total)), 1, 3)
+    design = merge(collection_design, (; records=[
+        merge(collection_design.records[1], (; reading_group=[1, 2, 1, 2])),
+        merge(collection_design.records[2], (; reading_group=[1, 1, 1]))]))
+    binder = rk_design_binder(fit; resample_groups=[:subject])
+    plain_binder = rk_design_binder(plain; resample_groups=[:subject])
+    @test binder.resample_groups == plain_binder.resample_groups
+    @test keys(binder.level_inputs) == keys(plain_binder.level_inputs)
+    population = rk_new_population_effects(binder, design, U; seed=23)
+    @test population == rk_new_population_effects(plain_binder, design, U; seed=23)
+    @test read_locations(fit, binder, design, U, population) ==
+        read_locations(plain, plain_binder, design, U, population)
+    both = rk_design_binder(fit; resample_groups=[:subject, :reading_group])
+    @test keys(both.level_inputs) ==
+        keys(rk_design_binder(plain; resample_groups=[:subject, :reading_group]).level_inputs)
+    # A frozen reprocess and a data-free replay select through the same projection.
+    replay = reprocess(fit, collection_design; resample_groups=[:subject, :reading_group])
+    plain_replay = reprocess(plain, collection_design; resample_groups=[:subject, :reading_group])
+    @test assign_layout(rk_bound_plan(replay)).total ==
+        assign_layout(rk_bound_plan(plain_replay)).total
+    # A data-free backend is declared on rows of training levels.
+    subset = (; subject=[2], y=zeros(1), records=[
+        (; id=:a, subject=[2], reading_group=[2], width=0.4, y=zeros(1)),
+        (; id=:b, subject=[1], reading_group=[1], width=0.7, y=zeros(1))])
+    saved = RKBRMI(optional_collection_model(subset), brm_fitted_state(fit))
+    saved_binder = rk_design_binder(saved; resample_groups=[:subject])
+    @test rk_new_population_effects(saved_binder, design, U; seed=23) == population
+end
+
 @stestset "An unselected member group reports its record field and collection" begin
     fit = RKBRMI(collection_model(collection_train))
     err = try

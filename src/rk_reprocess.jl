@@ -705,6 +705,10 @@ end
 
 # Record selectors name authored fields. Project them to the same columns
 # replay binds, including every margin attached through parentblock(:id).
+# `brmi` is the authored model (`brm_source`), whose collection axes these
+# are. Its columns are read from the model a backend lowers, with relative
+# prior addresses resolved as in `parent(rk)`: an `optional(...)` prior the
+# model lacks would otherwise fail preparation here.
 Base.@nospecializeinfer function _rk_resample_group_set(@nospecialize(brmi::BRMI), groups; prefix)
     requested = _rk_resample_group_set(groups; prefix)
     isempty(requested) && return requested
@@ -716,7 +720,8 @@ Base.@nospecializeinfer function _rk_resample_group_set(@nospecialize(brmi::BRMI
         for (column, field) in projections
             field in requested || continue
             push!(selected, column)
-            training === nothing && (training = _rk_training_columns(brmi))
+            training === nothing &&
+                (training = _rk_training_columns(_brm_resolve_prior_addresses(brmi)))
             haskey(training, field) || delete!(selected, field)
         end
     end

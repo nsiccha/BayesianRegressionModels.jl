@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.497
+
+- `rk_design_binder`, `reprocess` and a data-free replay
+  (`RKBRMI(brmi, state)`) accept `resample_groups` naming a record field
+  (a field a collection member reads, such as `entry.subject` under
+  `parentblock(:p)`) on a model that also carries an `optional(...)` prior
+  whose address it lacks. Projecting the field previously prepared the
+  authored model with that prior still in place and raised "matches no
+  `hsgp(...)` term in any linear predictor". The projection now reads the
+  model the backend lowers, where the prior is dropped.
+
 ## 0.2.496
 
 - `brm_output_tree` labels the vector and matrix parameters of formula terms,
