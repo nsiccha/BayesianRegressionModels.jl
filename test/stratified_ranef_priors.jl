@@ -114,7 +114,9 @@ end
 @stestset "per-margin scales and the correlation of every stratum" begin
     sb = build(slope)
     c = code(sb)
-    @test samples(c, "b_mu__g__by__b_g__by__b_L_s_L", raw"lkj_corr_cholesky\(3\.0\);")
+    # The block's LKJ eta is named Stan data (`<prefix>_lkj_eta`) since 02a4780b.
+    @test samples(c, "b_mu__g__by__b_g__by__b_L_s_L", raw"lkj_corr_cholesky\(b_mu__g__by__b_g__by__b_lkj_eta\);")
+    @test BRM.stan_data(sb)[:b_mu__g__by__b_g__by__b_lkj_eta] == 3.0
     @test occursin("builtin.lkj_corr_cholesky, (3.0,)", sprint(show, brm_description(sb).priors))
     # Mixed families take one generated per-coordinate family in the stratum
     # cell (a plate cell cannot hold StanBlocks' `vcat` prior family yet).
@@ -125,7 +127,8 @@ end
     sb = build(shared)
     @test only(ranef_blocks(sb)).family === :ranef_correlated_by_draws_generic
     @test samples(code(sb), "b_p_g__by__b_tau_s_tau", raw"exponential\(\(1\.0 \./ 1\.5\)\);")
-    @test samples(code(sb), "b_p_g__by__b_L_s_L", raw"lkj_corr_cholesky\(2\.0\);")
+    @test samples(code(sb), "b_p_g__by__b_L_s_L", raw"lkj_corr_cholesky\(b_p_g__by__b_lkj_eta\);")
+    @test BRM.stan_data(sb)[:b_p_g__by__b_lkj_eta] == 2.0
     @test stanc_ok(sb)
 end
 
