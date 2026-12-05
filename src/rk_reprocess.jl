@@ -922,8 +922,7 @@ end
 
 # A statement stored with its macro calls' places (a fitted state exported
 # before 0.2.228), as `_rk_program_statements` now writes it.
-_rk_unlocated_statement(statement::AbstractString) =
-    replace(statement, r"#= (?:line \d+|[^\n]*?:\d+) =#" => "#= line 0 =#")
+_rk_unlocated_statement(statement::AbstractString) = _brm_unlocated_text(statement)
 
 # A statement a fitted state stored, as this BRM writes it. Each emission change
 # that only rewrote how a statement reads, not what the program computes, adds

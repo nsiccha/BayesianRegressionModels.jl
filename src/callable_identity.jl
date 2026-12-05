@@ -79,11 +79,22 @@ end
 _brm_stable_bindings(bindings::Vector{Pair{Symbol,Any}}) =
     Pair{Symbol,Any}[name => _brm_stable_value(value) for (name, value) in bindings]
 
+# Where a line or a macro call was written, as `show` prints a `LineNumberNode`:
+# `#= file:line =#`, or `#= line n =#` without a file. The same model loaded from
+# another checkout, depot or host prints another place, so an identity text
+# reads every place as `#= line 0 =#`.
+_brm_unlocated_text(text::AbstractString) =
+    replace(text, r"#= (?:line \d+|[^\n]*?:\d+) =#" => "#= line 0 =#")
+
 # A model's declaration as source text. Outside a plate cell a callable prints as
 # what names it in this process (`Normal(#3(mu), 0.8)`), which a rebuilt model
 # does not reproduce. What it computes is the bindings' part of an identity.
+# A function cell prints its statements as written, so a macro call or block in
+# one (`@plate for …`) prints its place: read without it, a declaration that a
+# fitted state stored in one checkout matches the model in another (snag
+# `fitted-state-dec-45b5893b`).
 _brm_stable_declaration(text::AbstractString) =
-    replace(text, r"#[^\s()\[\],;.\"]*\d" => "#generated")
+    replace(_brm_unlocated_text(text), r"#[^\s()\[\],;.\"]*\d" => "#generated")
 # `sprint(show, x; context)` written out: `sprint` compiles once per model's
 # type, this once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function _brm_declaration_text(@nospecialize(x))
