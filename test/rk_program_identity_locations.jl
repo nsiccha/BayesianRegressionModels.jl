@@ -124,3 +124,71 @@ end
     replay = RKBRMI(LK.model(DATA), exported)
     @test statements(replay) == statements(a)
 end
+
+# A function cell prints its statements as written, so a `@plate` inside one
+# prints the file and line it was loaded from, and a fitted state stores that
+# declaration (snag `fitted-state-dec-45b5893b`). The same models are loaded
+# here from two files.
+const CELL_MODELS = """
+@brm function located_sensor(entry)
+    base ~ 1 + (1 | parentblock(:p) | entry.subject)
+    reading_effect ~ 0 + (1 | entry.reading_group)
+    sd(reading_effect, entry.reading_group) ~ Normal(0, entry.width)
+    loc = base .+ reading_effect
+    @plate for i in eachindex(entry.y)
+        entry.y[i] ~ Normal(loc[i], 1)
+    end
+    return (; loc)
+end
+const located_model = @brm begin
+    mu ~ 0 + (1 | p | subject)
+    y ~ Normal(mu, 1)
+    for entry in records
+        sensors[entry.id] ~ located_sensor(entry)
+    end
+end
+"""
+const CELL_DATA = (; subject=[1, 2], y=[0.1, 0.2], records=[
+    (; id=:a, subject=[1, 2, 1], reading_group=[1, 2, 1], width=0.4, y=[0.1, 0.2, 0.3]),
+    (; id=:b, subject=[2, 1], reading_group=[1, 1], width=0.7, y=[0.1, 0.2])])
+const CELL_HERE = "/fleet/job-a/checkout/test/cell_models.jl"
+const CELL_ELSEWHERE = "/home/user/BRM/test/cell_models.jl"
+function cell_model_at(file)
+    m = Module()
+    Core.eval(m, :(using BayesianRegressionModels, Distributions))
+    Base.include_string(m, CELL_MODELS, file)
+    Base.invokelatest(getglobal(m, :located_model), CELL_DATA)
+end
+# Loaded before the testset, so its body runs in a world that has them.
+const CELL_A, CELL_B = cell_model_at(CELL_HERE), cell_model_at(CELL_ELSEWHERE)
+declaration_listing(x) = sprint(show, x; context=:brm_documentation => false)
+
+@stestset "a function cell's place is not part of the declaration identity" begin
+    a, b = CELL_A, CELL_B
+    # Positive control: the model's listing names the place each was loaded at.
+    @test occursin(CELL_HERE, declaration_listing(a))
+    @test occursin(CELL_ELSEWHERE, declaration_listing(b))
+    # Its declaration names neither, and reads the same.
+    @test BRM._brm_declaration_text(a) == BRM._brm_declaration_text(b)
+    @test !occursin("cell_models.jl", BRM._brm_declaration_text(a))
+    @test occursin("#= line 0 =# @plate", BRM._brm_declaration_text(a))
+    fit_a, fit_b = RKBRMI(a), RKBRMI(b)
+    @test BRM._brm_svi_source_id(fit_a) == BRM._brm_svi_source_id(fit_b)
+    # A state exported at one place replays the model loaded at the other.
+    state = brm_fitted_state(fit_a)
+    @test !occursin("cell_models.jl", state.declaration)
+    replay = RKBRMI(b, state)
+    @test brm_fitted_state(replay).program == state.program
+    # As an earlier version exported it: the declaration with its places.
+    located = declaration_listing(a)
+    fields = map(f -> f === :declaration ? located : getfield(state, f),
+        fieldnames(typeof(state)))
+    replay = RKBRMI(b, typeof(state)(fields...))
+    @test brm_fitted_state(replay).program == state.program
+    # A changed model is still refused.
+    changed = replace(located, "y ~ Normal(mu, 1)" => "y ~ Normal(mu, 2)")
+    @test changed != located
+    fields = map(f -> f === :declaration ? changed : getfield(state, f),
+        fieldnames(typeof(state)))
+    @test_throws "exported from another model" RKBRMI(b, typeof(state)(fields...))
+end

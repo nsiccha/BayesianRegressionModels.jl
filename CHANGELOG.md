@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.501
+
+- Fixed: `RKBRMI(brmi, state)` refused a fitted state (`brm_fitted_state`) as
+  "exported from another model" when the model was loaded from another file
+  path than the one that exported it, if a function cell (`@brm function`)
+  holds a macro call such as `@plate for …`. The state's declaration printed
+  that call's `#= file:line =#`, and the replay compared it literally. A
+  declaration now reads every such place as `#= line 0 =#`, as a model's
+  program has since 0.2.228, so a state exported in one checkout replays in
+  another, a moved repository or a deployed app. A state exported earlier,
+  with the places, replays too. A model without such a call keeps its
+  declaration unchanged.
+- An SVI or SMC streaming carry, slice or checkpoint of such a model holds a
+  digest of the declaration with its places. It differs from what this version
+  computes, as it already did from any other path.
+
 ## 0.2.500
 
 - A `Beta` prior on `dar`'s persistence, `ar(:, dar(t)) ~ Beta(2, 2)`, works
