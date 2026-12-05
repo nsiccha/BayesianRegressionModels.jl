@@ -33,8 +33,8 @@ from jax.typing import ArrayLike
 jax.config.update("jax_enable_x64", True)
 
 DATA = {"g": {"dtype": "object", "ndim": 1, "ragged": False}, "g_fit": {"dtype": "object", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
-INPUTS = ("unconstrained", "ppl_last_b_mu_g_g_z", "ppl_axis1_b_mu_g_g_z", "ppl_first_pop_mu_beta_pop", "ppl_last_pop_mu_beta_pop", "X_mu", "g_level", "x", "y")
-PREPARED = {"ppl_last_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_axis1_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_first_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_last_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "X_mu": {"dtype": "float64", "ndim": 2, "ragged": False}, "g_level": {"dtype": "int64", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
+INPUTS = ("unconstrained", "ppl_last_b_mu_g_g_z", "ppl_axis1_b_mu_g_g_z", "ppl_first_pop_mu_beta_pop", "ppl_last_pop_mu_beta_pop", "g_level", "x", "X_mu", "y")
+PREPARED = {"ppl_last_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_axis1_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_first_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_last_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "g_level": {"dtype": "int64", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "X_mu": {"dtype": "float64", "ndim": 2, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
 UNTRANSLATED = {}
 
 
@@ -555,7 +555,7 @@ def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> PreparedData
     ppl_first_pop_mu_beta_pop = ppl_last_b_mu_g_g_z + 1
     ppl_last_pop_mu_beta_pop = ppl_first_pop_mu_beta_pop + 1
     X_mu = np.concatenate([np.ones((len(g),), dtype=np.float64)[:, None], x[:, None]], axis=1)
-    return PreparedData({"ppl_last_b_mu_g_g_z": StaticInt(ppl_last_b_mu_g_g_z), "ppl_axis1_b_mu_g_g_z": StaticInt(ppl_axis1_b_mu_g_g_z), "ppl_first_pop_mu_beta_pop": StaticInt(ppl_first_pop_mu_beta_pop), "ppl_last_pop_mu_beta_pop": StaticInt(ppl_last_pop_mu_beta_pop), "X_mu": np.asarray(X_mu, dtype=np.float64), "g_level": np.asarray(g_level, dtype=np.int64), "x": np.asarray(x, dtype=np.float64), "y": np.asarray(y, dtype=np.float64)})
+    return PreparedData({"ppl_last_b_mu_g_g_z": StaticInt(ppl_last_b_mu_g_g_z), "ppl_axis1_b_mu_g_g_z": StaticInt(ppl_axis1_b_mu_g_g_z), "ppl_first_pop_mu_beta_pop": StaticInt(ppl_first_pop_mu_beta_pop), "ppl_last_pop_mu_beta_pop": StaticInt(ppl_last_pop_mu_beta_pop), "g_level": np.asarray(g_level, dtype=np.int64), "x": np.asarray(x, dtype=np.float64), "X_mu": np.asarray(X_mu, dtype=np.float64), "y": np.asarray(y, dtype=np.float64)})
 
 
 def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
@@ -564,9 +564,9 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     ppl_axis1_b_mu_g_g_z = prepared["ppl_axis1_b_mu_g_g_z"]
     ppl_first_pop_mu_beta_pop = prepared["ppl_first_pop_mu_beta_pop"]
     ppl_last_pop_mu_beta_pop = prepared["ppl_last_pop_mu_beta_pop"]
-    X_mu = prepared["X_mu"]
     g_level = prepared["g_level"]
     x = prepared["x"]
+    X_mu = prepared["X_mu"]
     y = prepared["y"]
     if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
         raise ValueError("authored argument requires AbstractVector{Float64}")
@@ -579,13 +579,13 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         raise ValueError("authored argument requires Int64")
     if not (jnp.asarray(ppl_last_pop_mu_beta_pop).ndim == 0 and (jnp.asarray(ppl_last_pop_mu_beta_pop).dtype == jnp.int64)):
         raise ValueError("authored argument requires Int64")
-    X_mu = jnp.asarray(X_mu)
     if not (jnp.asarray(g_level).ndim == 1 and (jnp.asarray(g_level).dtype == jnp.int64)):
         raise ValueError("authored argument requires AbstractVector{Int64}")
     g_level = jnp.asarray(g_level)
     if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
         raise ValueError("authored argument requires AbstractVector{Float64}")
     x = jnp.asarray(x)
+    X_mu = jnp.asarray(X_mu)
     if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
         raise ValueError("authored argument requires AbstractVector{Float64}")
     y = jnp.asarray(y)
@@ -686,11 +686,11 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
             ),
         )
         ranef_mu_mu_g_g = b_mu_g_g_2["b"][g_level - 1, 0] + b_mu_g_g_2["b"][g_level - 1, 1] * x
-        mu = ranef_mu_mu_g_g + pop_mu["value"]
+        ppl_offset_mu = pop_mu["value"] + ranef_mu_mu_g_g
     if _entry in ("log_density", "log_likelihood"):
-        def ppl_pw_y_resp_cell(y_2, mu_2, sigma_2):
+        def ppl_pw_y_resp_cell(y_2, mu, sigma_2):
             def then_arm():
-                location = 1.0 * mu_2
+                location = 1.0 * mu
                 scale = 1.0 * sigma_2
                 x_2 = 1.0 * y_2
                 if not (jnp.asarray(location).ndim == 0 and (jnp.asarray(location).dtype == jnp.float64)):
@@ -707,8 +707,8 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
             branch = jax.lax.cond(sigma_2 > 0, then_arm, lambda: -jnp.inf)
             ppl_density = branch
             return ppl_density
-        cell_shape = jnp.broadcast_shapes(y.shape[:1], mu.shape[:1])
-        ppl_pw_y_resp = (jnp.zeros(cell_shape, dtype=jnp.float64) if 0 in cell_shape else jax.vmap(ppl_pw_y_resp_cell, in_axes=(0, 0, None))(_rk_broadcast_cell_axis(y, cell_shape), _rk_broadcast_cell_axis(mu, cell_shape), sigma))
+        cell_shape = jnp.broadcast_shapes(y.shape[:1], ppl_offset_mu.shape[:1])
+        ppl_pw_y_resp = (jnp.zeros(cell_shape, dtype=jnp.float64) if 0 in cell_shape else jax.vmap(ppl_pw_y_resp_cell, in_axes=(0, 0, None))(_rk_broadcast_cell_axis(y, cell_shape), _rk_broadcast_cell_axis(ppl_offset_mu, cell_shape), sigma))
         ppl_lik_y_resp = jnp.sum(ppl_pw_y_resp)
     if _entry in ("log_density",):
         posterior = prior + ppl_lik_y_resp + log_jacobian_2
@@ -731,7 +731,7 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     if _entry == "constrain":
         if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
             raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
-        return {"sigma": jnp.asarray(sigma, dtype=jnp.float64), "b_mu__g_g": {"tau": jnp.asarray(b_mu_g_g_tau), "L": jnp.asarray(b_mu_g_g_L), "z": jnp.asarray(b_mu_g_g_z)}, "pop_mu": {"beta_pop": jnp.asarray(pop_mu_beta_pop)}, "mu": jnp.asarray(mu)}
+        return {"sigma": jnp.asarray(sigma, dtype=jnp.float64), "b_mu__g_g": {"tau": jnp.asarray(b_mu_g_g_tau), "L": jnp.asarray(b_mu_g_g_L), "z": jnp.asarray(b_mu_g_g_z)}, "pop_mu": {"beta_pop": jnp.asarray(pop_mu_beta_pop)}, "mu": jnp.asarray(ppl_offset_mu)}
 
 
 def log_density(unconstrained: ArrayLike, **prepared: ArrayLike) -> jax.Array:
