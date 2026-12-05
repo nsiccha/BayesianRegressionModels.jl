@@ -1511,16 +1511,22 @@ function _brm_prepare_mm(raw_groups::Tuple, raw_weights, normalize::Bool;
                     converted
             end
         end
+        # Only normalization divides by a row's total, so only it needs a
+        # positive one. Raw weights are used as given: a row whose weights
+        # are all zero (an exposure no member has) gets no contribution.
         for observation in 1:n_obs
             row = ((observation - 1) * n_memberships + 1):(observation * n_memberships)
             total = sum(@view weights[row])
             isfinite(total) || error(
                 "$prefix: `mm(...)` weights have a non-finite total at row " *
                 "$observation")
+            normalize || continue
             total > 0 || error(
                 "$prefix: `mm(...)` weights must have a positive total at " *
-                "row $observation")
-            normalize && (@views weights[row] ./= total)
+                "row $observation to be normalized; with " *
+                "`normalize=false` they are used as given, and a row whose " *
+                "weights are all zero gets no contribution from the block")
+            @views weights[row] ./= total
         end
     end
     (; levels=fitted_levels, group_idx, weights, n_obs, n_memberships)

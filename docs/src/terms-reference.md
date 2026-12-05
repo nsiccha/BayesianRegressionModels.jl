@@ -258,8 +258,11 @@ Student-t/R2D2, `by`, S2Z, adaptive centering and group resampling do not
 combine with level correlation.
 
 Multiple membership needs at least two group columns. Supplied weights must
-be finite, nonnegative and have positive row sums. It does not combine with
-a shared block ID, `cv_groups` or `centered_groups`.
+be finite and nonnegative. The default `normalize=true` divides each row by
+its sum, so every row sum must be positive. With `normalize=false` the
+weights are used as given, such as exposures, and a row whose weights are all
+zero gets no contribution from the block. It does not combine with a shared
+block ID, `cv_groups` or `centered_groups`.
 
 ```@eval
 Main.BRMTermsReference.table(:groups)

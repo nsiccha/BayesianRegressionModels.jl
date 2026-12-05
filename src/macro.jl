@@ -424,9 +424,11 @@ function gr end
 Multi-membership grouping marker for random effects. Each observation belongs
 to two or more grouping levels and receives the weighted sum of their shared
 random-effect coefficients. `weights` is either omitted (equal `1/M` weights)
-or a tuple of one data column per group. Supplied weights must be finite,
-nonnegative, and have a positive row total; by default each row is normalized
-to sum to one. Set `normalize=false` to preserve valid supplied magnitudes.
+or a tuple of one data column per group. Supplied weights must be finite and
+nonnegative. By default each row is normalized to sum to one, so every row
+needs a positive total. Set `normalize=false` to use the weights as given,
+such as exposures: a row may then have weight zero in every slot, and it gets
+no contribution from the block.
 
 `@brm` lowers this surface immediately to a typed
 `MultiMembershipTerm`; the Stan backend validates and materializes it, including

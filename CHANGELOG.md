@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.502
+
+- Changed: `mm(...; weights=(...), normalize=false)` accepts a row whose
+  weights are all zero, on SBBRMI and RKBRMI, at fit and on replay
+  (`reprocess`, new data). The weights are used as given, so that row gets no
+  contribution from the block. This is the exposure form of multiple
+  membership, where most rows belong to no level, such as cells that no rule
+  change touched. Before, every row needed a positive total under both
+  settings, although only `normalize=true` divides by it. The default
+  `normalize=true` still refuses a zero total, and its error now names
+  `normalize=false`. Negative, missing and non-finite weights are refused as
+  before.
+
 ## 0.2.501
 
 - Fixed: `RKBRMI(brmi, state)` refused a fitted state (`brm_fitted_state`) as
