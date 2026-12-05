@@ -9,7 +9,13 @@ function setup_start()
     paths = [root]
     for name in ("PowerScaling", "ReparametrizableDistributions", "Distributions",
             "SpecialFunctions", "StatsFuns", "StanBlocks", "RecipesBase", "PrecompileTools")
-        source = haskey(release, name) ? release[name] : test[name]
+        # The release table names a branch for SpecialFunctions and StatsFuns
+        # (`dogfood`, as the pinned Distributions declares them); this
+        # environment takes the test environment's exact commit instead.
+        source = get(release, name, nothing)
+        if source === nothing || !occursin(r"^[0-9a-f]{40}$", source["rev"])
+            source = test[name]
+        end
         revision = source["rev"]
         path = joinpath(@__DIR__, ".sources", "$name-$revision")
         if !isdir(path)

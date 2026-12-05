@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.497
+
+- A package or app that depends on BRM resolves again with the KB resolver.
+  Since 0.2.490, BRM's `[sources]` pinned SpecialFunctions and StatsFuns at
+  exact commits, while the Distributions fork commit it pins declares both at
+  their `dogfood` branch. A consumer's resolver reads both tables, and stopped
+  with `[sources] conflict for 'SpecialFunctions'` before compiling anything.
+  BRM now declares `rev = "dogfood"` for both, as Distributions does. Today
+  both branches are at the commits BRM pinned before, so the code a consumer
+  loads is unchanged. BRM's test environment, the docs build and
+  `docs/start/setup.jl` keep those exact commits.
+
 ## 0.2.496
 
 - `brm_output_tree` labels the vector and matrix parameters of formula terms,
