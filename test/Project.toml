@@ -88,7 +88,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.83"
+StanBlocks = "0.2.84"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.35"
@@ -202,7 +202,9 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # like its name, which a caller-module SBBRMI body names BRM's submodels by.
 # StanBlocks 0.2.83 (76d956b3) resolves a sampled parameter before its first use:
 # a statement reads a later submodel's flattened parameter.
-rev = "76d956b3158d070442c492500ee77d2f58a6d159"
+# StanBlocks 0.2.84 (a0cd9304) resolves a call head or HOF family slot to a
+# callee, so a parameter named like its family (`dar`'s `beta`) is no cycle.
+rev = "a0cd93043813e67a6cbd19ccc88248008f35b6e4"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl"
