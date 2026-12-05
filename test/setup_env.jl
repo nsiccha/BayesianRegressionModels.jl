@@ -750,7 +750,13 @@ const PINS = [
     # (3d12cdf5): a boxed union load keeps its payload layout, which buffered
     # gradients of a runtime-sized LKJ factor need (Enzyme snag
     # union-ref-fill-o-cf1748eb; the stratified K > 1 law, test/rk_law_overlay.jl).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "467eb25ea9afa43464079fd0a145d58c56cf9c9f"),  # dogfood
+    # 8d569e33 (0.13.223) contains 467eb25e and f79a726c, which declares
+    # libEnzyme 9b12ed29 with `dynamic_entry_reserve_split`: only a split
+    # derivative's forward pass reserves a bounded loop's caches, so a row
+    # gather `M[idx, :]` no longer fails with "Illegal replace ficticious phi"
+    # (Enzyme snag bruno-qtcf-rk-re-2f0e4cdf; grouped `hsgp(x; by=g)` in
+    # test/rk_law_overlay.jl, time smooths in test/component_collections.jl).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "8d569e3360f5c2cd52d46cfac862eeab67d16931"),  # dogfood
 ]
 
 # Derive every host mirror from the pins so newly added dependencies also

@@ -51,9 +51,11 @@ instead of failing at run time.
   edit into its owning submodel, besides the per-cell LKJ factors, joint
   normal/Student-t slice laws and scoped overlays on submodels called inside
   plate cells this draft already used. The test environment pins
-  ReactiveKernels `2a14a0e16` and Enzyme dogfood `467eb25e` (with its
-  `union_payload_loads` repair, which the correlated stratified law's
-  gradients need).
+  ReactiveKernels `2a14a0e16` and Enzyme dogfood `8d569e33` (0.13.223,
+  libEnzyme `9b12ed29`). It carries the `union_payload_loads` repair, which
+  the correlated stratified law's gradients need, and
+  `dynamic_entry_reserve_split`, which lets the gradient of a row gather
+  `M[idx, :]`, as in grouped `hsgp(x; by=g)` terms, compile.
 
 ## 0.2.505
 
