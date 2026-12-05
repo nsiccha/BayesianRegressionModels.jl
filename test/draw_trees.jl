@@ -2,6 +2,8 @@ using Test, BayesianRegressionModels, StanBlocks, BridgeStan
 using TreeArrays, NaNStatistics, Tables, AlgebraOfVega
 using WarmupHMC, Random, Statistics, LinearAlgebra, LogDensityProblems, Treebars
 using ReactiveKernels, ReactiveKernelsPPL
+# A `car` term builds its graph with SelectedInversion.
+include(joinpath(@__DIR__, "fitting_packages.jl"))
 
 const BRM = BayesianRegressionModels
 const BS = BridgeStan
@@ -106,6 +108,342 @@ end
     end
     # Every sampled output of this model now has a tree, as the report's loop asks.
     for o in brm_outputs(d; kind=:parameter)
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
+end
+
+# Todo 13s9ans (snag brm-output-tree-069896d6's remaining family): the vector
+# and matrix parameters of formula terms raised "descriptor cannot name the
+# element axis". Each label is checked against what the model computes from
+# that element, not only against the carrier's constrained names.
+const TERM_EDGES = (["a", "b", "c", "a", "d", "e"], ["b", "c", "d", "c", "h", "f"])
+const TERM_DATA = (; x=collect(range(-1, 1; length=12)),
+    z=collect(range(0.9, -0.8; length=12)) .^ 2,
+    c=[1, 3, 2, 4, 1, 2, 3, 4, 2, 1, 4, 3], t=collect(range(0, 2; length=12)),
+    g=repeat(["u", "v", "w"], 4), day=[1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6],
+    tt=collect(1.0:12), area=["a", "b", "c", "d", "e", "f", "g", "a", "e", "b", "c", "d"],
+    from=TERM_EDGES[1], to=TERM_EDGES[2], y=sin.(1:12) ./ 2)
+# Graph areas a..h sorted; {a, b, c, d, h} and {e, f} are components with
+# `phi` order a, b, c, d, h, e, f; "g" is an island; "h" has no rows.
+const TERM_PHI_AREAS = ["a", "b", "c", "d", "h", "e", "f"]
+
+function term_fixture(model)
+    sb = SBBRMI(model; mod=@__MODULE__)
+    d = brm_descriptor(sb)
+    m = stan_instantiate(sb).model
+    names = BS.param_names(m; include_tp=true, include_gq=true)
+    unc = BS.param_unc_names(m)
+    rng = BS.StanRNG(m, 5)
+    constrain(u) = permutedims(BS.param_constrain(m, u; include_tp=true, include_gq=true, rng))
+    C = reduce(vcat, [constrain(0.3 .* randn(Xoshiro(s), length(unc))) for s in 1:4])
+    (; d, names, unc, constrain, C)
+end
+term_output(f, name) = only(o for o in f.d.outputs if o.name === name)
+term_tree(f, C, name) = brm_output_tree(f.d, C, f.names; logical=term_output(f, name))
+term_row(f, C, name) = vec(parent(term_tree(f, C, name)))
+# Each unconstrained coordinate of `carrier` moved by one from `base`: the
+# labels of the one tree cell that changes, and the constrained draw.
+function term_one_hot(f, carrier, axes; base=zeros(length(f.unc)))
+    positions = findall(n -> startswith(n, string(carrier, ".")), f.unc)
+    @test !isempty(positions)
+    before = selectdim(parent(term_tree(f, f.constrain(base), carrier)), 1, 1)
+    map(positions) do k
+        u = copy(base)
+        u[k] += 1.0
+        C = f.constrain(u)
+        tree = term_tree(f, C, carrier)
+        cell = only(findall(selectdim(parent(tree), 1, 1) .!= before))
+        labels = map((a, i) -> coords(tree, a)[i], axes, Tuple(cell))
+        (; labels, C)
+    end
+end
+term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row(f, C0, value))
+
+@testset "formula-term parameters are labelled by what their elements mean" begin
+    D = TERM_DATA
+    f = term_fixture(@brm TERM_DATA begin
+        mu ~ 1 + s(x) + t2(x, z) + mo(c) + hsgp(t; k=5) + hsgp(t, z; k=(3, 2)) +
+             hsgp(x; k=4, by=g) + rw(day) + dar(tt) + cdar(day; by=g) +
+             car(area; edges=(from, to), type=:bym2)
+        y ~ Normal(mu, 1.0)
+    end)
+    (; d, names, C) = f
+    zero_u = zeros(length(f.unc))
+
+    @testset "mo increments: :step, the level each moves into" begin
+        o = term_output(f, :mo_c_simplex_incr)
+        tree = brm_output_tree(d, C, names; logical=o)
+        @test coords(tree, :step) == [2, 3, 4]
+        r = brm_term_coordinates(d, :mu, names; term=:mo_c, parameter=:simplex)
+        @test parent(tree) == C[:, r.coordinates]
+        @test Base.mightalias(parent(tree), C)
+        # The design column of a row at level c is the sum of the increments
+        # into levels 2..c.
+        design = parent(term_tree(f, C, :mo_c))
+        for i in eachindex(D.c)
+            @test design[:, i] ≈ vec(sum(parent(tree)[:, coords(tree, :step) .<= D.c[i]];
+                                         dims=2, init=0.0))
+        end
+        perm = reverse(eachindex(names))
+        moved = brm_output_tree(d, C[:, perm], names[perm]; logical=o)
+        @test coords(moved, :step) == [4, 3, 2]
+        @test parent(moved) == reverse(parent(tree); dims=2)
+    end
+
+    @testset "hsgp: :basis positions and :input length scales" begin
+        for (term, n) in ((:hsgp_t, 5), (:hsgp_t_z, 6))
+            tree = term_tree(f, C, Symbol(term, :_beta_raw))
+            @test coords(tree, :basis) == 1:n
+            r = brm_term_coordinates(d, :mu, names; term, parameter=:basis_weights)
+            @test parent(tree) == C[:, r.coordinates]
+            @test coords(term_tree(f, C, Symbol(term, :_sqrt_spd)), :basis) == 1:n
+        end
+        @test coords(term_tree(f, C, :hsgp_t_rho), :input) == [:t]
+        @test coords(term_tree(f, C, :hsgp_t_z_rho), :input) == [:t, :z]
+    end
+
+    @testset "grouped hsgp: :level × :basis" begin
+        for name in (:zflat_hsgpw_x_g, :b_hsgpw_x_g, :hsgp_x_by_g_beta_scaled)
+            tree = term_tree(f, C, name)
+            @test coords(tree, :level) == ["u", "v", "w"]
+            @test coords(tree, :basis) == 1:4
+            @test size(parent(tree)) == (4, 3, 4)
+            @test Base.mightalias(parent(tree), C)
+        end
+        # The standardized draw and its levels × basis block agree cell by cell,
+        # though one is a flat vector (basis fastest) and one a matrix.
+        @test parent(term_tree(f, C, :zflat_hsgpw_x_g)) == parent(term_tree(f, C, :b_hsgpw_x_g))
+        # One standardized weight moves only its own level's rows.
+        for (; labels, C) in term_one_hot(f, :zflat_hsgpw_x_g, (:level, :basis))
+            rows = term_changed(f, C, f.constrain(zero_u), :hsgp_x_by_g)
+            @test !isempty(rows)
+            @test all(==(first(labels)), D.g[rows])
+        end
+        # Fitted coordinate order, whatever the name order.
+        perm = shuffle(Xoshiro(3), eachindex(names))
+        @test parent(brm_output_tree(d, C[:, perm], names[perm];
+            logical=term_output(f, :zflat_hsgpw_x_g))) == parent(term_tree(f, C, :zflat_hsgpw_x_g))
+    end
+
+    @testset "s and t2: :basis and :penalty" begin
+        for (name, axis, labels) in ((:s_x_b_fixed, :basis, 1:1), (:s_x_b_pen_raw, :basis, 1:8),
+                                     (:s_x_b_pen, :basis, 1:8), (:s_x_sd_pen, :penalty, 1:1),
+                                     (:t2_mu_x_z_b_fixed, :basis, 1:3),
+                                     (:t2_mu_x_z_b_rr_raw, :basis, 1:9),
+                                     (:t2_mu_x_z_b_nr, :basis, 1:6),
+                                     (:t2_mu_x_z_sd_pen, :penalty, [:rr, :rn, :nr]))
+            o = term_output(f, name)
+            tree = brm_output_tree(d, C, names; logical=o)
+            @test coords(tree, axis) == labels
+            @test parent(tree) == C[:, brm_output_coordinates(o, names)]
+        end
+        # Each t2 penalty scale scales the block it is named for, and only it.
+        base = copy(zero_u)
+        base[findall(n -> occursin(r"^t2_mu_x_z_b_(rr|rn|nr)_raw\.", n), f.unc)] .= 1.0
+        C0 = f.constrain(base)
+        for (; labels, C) in term_one_hot(f, :t2_mu_x_z_sd_pen, (:penalty,); base)
+            moved = [block for block in (:rr, :rn, :nr)
+                     if term_row(f, C, Symbol(:t2_mu_x_z_b_, block)) !=
+                        term_row(f, C0, Symbol(:t2_mu_x_z_b_, block))]
+            @test moved == [only(labels)]
+        end
+    end
+
+    @testset "walks: :step on the fitted grid, cdar :level × :step" begin
+        @test coords(term_tree(f, C, :rw_mu_day_z), :step) == [2.0, 3.0, 4.0, 5.0, 6.0]
+        @test coords(term_tree(f, C, :dar_mu_tt_z), :step) == D.tt[2:end]
+        cdar_tree = term_tree(f, C, :cdar_mu_day_eta)
+        @test coords(cdar_tree, :level) == ["u", "v", "w"]
+        @test coords(cdar_tree, :step) == 1:6
+        # A fit appends no steps and redraws no level: empty, still named.
+        @test size(parent(term_tree(f, C, :rw_mu_day_z_new))) == (4, 0)
+        @test size(parent(term_tree(f, C, :cdar_mu_day_eta_new))) == (4, 3, 0)
+        @test size(parent(term_tree(f, C, :cdar_mu_day_eta_lev))) == (4, 0, 6)
+        C0 = f.constrain(zero_u)
+        # An innovation moves its walk from the step it is labelled with on.
+        for (carrier, value, time) in ((:rw_mu_day_z, :rw_mu_day, D.day),
+                                       (:dar_mu_tt_z, :dar_mu_tt, D.tt))
+            for (; labels, C) in term_one_hot(f, carrier, (:step,))
+                @test term_changed(f, C, C0, value) == findall(>=(only(labels)), time)
+            end
+        end
+        # A cdar innovation moves only its level's path, from its step on.
+        for (; labels, C) in term_one_hot(f, :cdar_mu_day_eta, (:level, :step))
+            level, step = labels
+            @test term_changed(f, C, C0, :cdar_mu_day) ==
+                findall(i -> D.g[i] == level && D.day[i] >= step, eachindex(D.g))
+        end
+        perm = reverse(eachindex(names))
+        @test parent(brm_output_tree(d, C[:, perm], names[perm];
+            logical=term_output(f, :cdar_mu_day_eta))) == parent(cdar_tree)
+        chains = brm_output_tree(d, [C, C[1:2, :]], names; logical=term_output(f, :cdar_mu_day_eta))
+        @test coords(chains, :chain) == 1:2
+        @test coords(parent(chains)[2], :level) == ["u", "v", "w"]
+    end
+
+    @testset "car: :level by area" begin
+        areas = ["a", "b", "c", "d", "e", "f", "g", "h"]
+        @test coords(term_tree(f, C, :car_mu_area_effects), :level) == areas
+        @test coords(term_tree(f, C, :car_mu_area_theta), :level) == areas
+        @test coords(term_tree(f, C, :car_mu_area_phi), :level) == TERM_PHI_AREAS
+        # Each row reads its own area's effect.
+        effects = term_tree(f, C, :car_mu_area_effects)
+        @test parent(term_tree(f, C, :car_mu_area)) ==
+            parent(effects)[:, [findfirst(==(a), areas) for a in D.area]]
+        # A structured or unstructured coordinate moves only its own area.
+        for carrier in (:car_mu_area_phi, :car_mu_area_theta)
+            for (; labels, C) in term_one_hot(f, carrier, (:level,))
+                moved = term_tree(f, C, :car_mu_area_effects)
+                @test coords(moved, :level)[findall(!iszero, vec(parent(moved)))] == [only(labels)]
+            end
+        end
+    end
+
+    @testset "term values: :observation" begin
+        for name in (:s_x, :t2_mu_x_z, :mo_c, :hsgp_t, :hsgp_x_by_g, :rw_mu_day, :dar_mu_tt,
+                     :cdar_mu_day, :car_mu_area)
+            @test coords(term_tree(f, C, name), :observation) == 1:12
+        end
+    end
+
+    # Every sampled output of this model has a tree, and so does every term
+    # carrier among its transformed parameters.
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
+end
+
+@testset "formula-term parameter variants are labelled too" begin
+    D = TERM_DATA
+    f = term_fixture(@brm TERM_DATA begin
+        mu ~ 1 + rw(day; sum_to_zero = true) + car(area; edges=(from, to), type=:icar, scaled=true) +
+             hsgp(x; k=3, by=g) + hsgp(t, z; k=(2, 2), iso=false) + mo1(c)
+        log(sd(hsgp(x))) ~ 1 + (1 | g)
+        log(length_scale(hsgp(x))) ~ 1 + (1 | g)
+        nu ~ 1 + rw(day; order = 2, sum_to_zero = true) + rw(tt; order = 2) +
+             car(area; edges=(from, to), type=:icar)
+        y ~ Normal(mu, exp(nu))
+    end)
+    (; d, names, C) = f
+    zero_u = zeros(length(f.unc))
+    C0 = f.constrain(zero_u)
+
+    @testset "mo1 increments: :step" begin
+        @test coords(term_tree(f, C, :mo1_c_simplex_incr), :step) == [2, 3, 4]
+    end
+
+    @testset "hsgp: per-axis length scales and hyper-predictor levels" begin
+        @test coords(term_tree(f, C, :hsgp_t_z_rho), :input) == [:t, :z]
+        for name in (:hsgp_x_by_g_z_rho, :hsgp_x_by_g_z_sigma, :hsgp_x_by_g_rho_vec,
+                     :hsgp_x_by_g_sigma_vec, :hsgp_x_by_g_r_rho, :hsgp_x_by_g_eta_sigma)
+            @test coords(term_tree(f, C, name), :level) == ["u", "v", "w"]
+        end
+        # With a hyper-predictor every level has its own spectral densities.
+        spd = term_tree(f, C, :hsgp_x_by_g_sqrt_spd)
+        @test (coords(spd, :level), coords(spd, :basis)) == (["u", "v", "w"], 1:3)
+        # A level's hyper effect moves that level's rows only (weights held at one).
+        base = copy(zero_u)
+        base[findall(n -> startswith(n, "zflat_hsgpw_x_g."), f.unc)] .= 1.0
+        B0 = f.constrain(base)
+        for carrier in (:hsgp_x_by_g_z_rho, :hsgp_x_by_g_z_sigma)
+            for (; labels, C) in term_one_hot(f, carrier, (:level,); base)
+                rows = term_changed(f, C, B0, :hsgp_x_by_g)
+                @test !isempty(rows)
+                @test all(==(only(labels)), D.g[rows])
+            end
+        end
+    end
+
+    @testset "sum-to-zero and order-2 walks" begin
+        # An order-1 sum-to-zero walk's standardized value at a step is that
+        # step's own value.
+        @test coords(term_tree(f, C, :rw_mu_day_phi), :step) == 1.0:6.0
+        for (; labels, C) in term_one_hot(f, :rw_mu_day_phi, (:step,))
+            @test term_changed(f, C, C0, :rw_mu_day) == findall(==(only(labels)), D.day)
+        end
+        @test coords(term_tree(f, C, :rw_nu_day_basis), :basis) == 1:6
+        @test coords(term_tree(f, C, :rw_nu_tt_z), :step) == D.tt[2:end]
+    end
+
+    @testset "ICAR fields: scaled islands and plain fields" begin
+        @test coords(term_tree(f, C, :car_mu_area_theta), :level) == ["g"]
+        @test coords(term_tree(f, C, :car_mu_area_phi), :level) == TERM_PHI_AREAS
+        @test coords(term_tree(f, C, :car_nu_area_phi), :level) == TERM_PHI_AREAS
+        for (; labels, C) in term_one_hot(f, :car_mu_area_theta, (:level,))
+            moved = term_tree(f, C, :car_mu_area_effects)
+            @test coords(moved, :level)[findall(!iszero, vec(parent(moved)))] == [only(labels)]
+        end
+    end
+
+    # Every sampled output of this model has a tree, and so does every term
+    # carrier among its transformed parameters.
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
+end
+
+# `cor = multigroup(...)`: the weights live on an inducing grid every level
+# shares (rows numbered as coordinate transport's `point = r`), and the level
+# weights the grid interpolates are levels × basis.
+const TERM_MG_DATA = merge(TERM_DATA, (; sx=[0.1, 0.7, 0.4], sy=[0.3, 0.2, 0.9]))
+@testset "multigroup hsgp: inducing-grid points and level weights" begin
+    f = term_fixture(@brm TERM_MG_DATA begin
+        mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy); k=4))
+        y ~ Normal(mu, 1.0)
+    end)
+    (; d, names, C) = f
+    for name in (:zflat_hsgpw_t_g, :b_hsgpw_t_g)
+        tree = term_tree(f, C, name)
+        @test (coords(tree, :point), coords(tree, :basis)) == (1:16, 1:5)
+        @test Base.mightalias(parent(tree), C)
+    end
+    # The flat draw (basis fastest) and its points × basis block agree cell by
+    # cell; the block is 16 × 5, so a transposed layout could not.
+    @test parent(term_tree(f, C, :zflat_hsgpw_t_g)) == parent(term_tree(f, C, :b_hsgpw_t_g))
+    for name in (:hsgp_t_by_g_beta_level, :hsgp_t_by_g_beta_scaled)
+        tree = term_tree(f, C, name)
+        @test (coords(tree, :level), coords(tree, :basis)) == (["u", "v", "w"], 1:5)
+    end
+    # Every output has a tree.
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
+        @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
+    end
+end
+
+# A spatial × periodic `hsgp` (`periodic = month`) samples one spatial length
+# scale its spatial axes share and one periodic one; a plain periodic basis has
+# a cosine and a sine column per harmonic.
+const TERM_SP_DATA = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
+    month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0], cell_pos=[1, 2, 3, 1, 2, 3, 2], y=zeros(7))
+@testset "spatial × periodic hsgp: :kernel length scales, :input copies, :basis weights" begin
+    f = term_fixture(@brm TERM_SP_DATA begin
+        mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
+                      k=(2, 3, 2), domain=((-2.0, 2.0), (-2.0, 2.0)),
+                      orthogonal_to=:intercept, at=cell_pos) +
+             hsgp(month; k=2, cov=:periodic, period=12.0)
+        y ~ Normal(mu, 1.0)
+    end)
+    (; d, names, C) = f
+    rho = term_tree(f, C, :hsgp_east_north_month_rho)
+    @test coords(rho, :kernel) == [:space, :period]
+    copies = term_tree(f, C, :hsgp_east_north_month_rho_space)
+    @test coords(copies, :input) == [:east, :north]
+    # Both spatial axes read the length scale labelled `:space`.
+    @test all(==(parent(rho)[:, 1]), eachcol(parent(copies)))
+    for (name, n) in ((:hsgp_east_north_month_beta_raw, 24), (:hsgp_east_north_month_space_scale, 6),
+                      (:hsgp_east_north_month_period_scale, 4), (:hsgp_month_beta_raw, 4),
+                      (:hsgp_month_sqrt_spd, 4))
+        @test coords(term_tree(f, C, name), :basis) == 1:n
+    end
+    for o in d.outputs
+        o.kind === :parameter || (o.kind === :transformed_parameter && !isempty(o.predictors)) ||
+            continue
         @test coords(brm_output_tree(d, C, names; logical=o), :draw) == 1:4
     end
 end

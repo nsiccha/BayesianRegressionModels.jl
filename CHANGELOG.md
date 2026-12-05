@@ -12,6 +12,30 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.496
+
+- `brm_output_tree` labels the vector and matrix parameters of formula terms,
+  which previously raised "descriptor cannot name the element axis". Each axis
+  says what an element is, labelled with the fitted values the model recorded
+  for the term (the `brm_output_tree` docstring has the full table):
+  - `mo`/`mo1` increments on `:step`, the fitted level each moves into.
+  - `hsgp` weights and spectral densities on `:basis`, per-axis length scales
+    on `:input` (the axis columns; a spatial × periodic term's spatial and
+    periodic length scales on `:kernel`, `[:space, :period]`); grouped
+    `hsgp(...; by = g)` weights, scaled weights and per-level spectral
+    densities on `:level × :basis`,
+    `cor = multigroup(...)` inducing-grid weights on `:point × :basis`, and
+    hyper-predictor level effects and values on `:level`.
+  - `s`/`t2` coefficient blocks on `:basis` and their penalty scales on
+    `:penalty` (`[:rr, :rn, :nr]` for `t2`).
+  - `dar`/`rw` innovations and order-1 sum-to-zero `rw` values on `:step`, the
+    fitted times (an order-2 sum-to-zero basis on `:basis`), and `cdar`
+    innovations on `:level × :step`.
+  - `car` fields on `:level`, the areas: the per-area field and BYM2 noise in
+    sorted order, the ICAR field in its component order, scaled-ICAR islands.
+  - A term's per-row value (`s_x`, `hsgp_t`, a `mo` design column, …) on
+    `:observation`, as per-row block contributions are.
+
 ## 0.2.495
 
 - `brm_output_tree` labels a categorical block's coefficient draws. A

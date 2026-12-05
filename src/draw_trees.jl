@@ -15,6 +15,38 @@ treatment contrast's non-reference level, or each cell mean's level. These are
 the `nonreference_levels` of [`brm_population_effect_coordinates`](@ref) for
 the block's `term`, with the same values and element types.
 
+A formula term's vector and matrix parameters use axes that say what each
+element is, labelled with the fitted values the model recorded for the term:
+
+| carrier | axes | labels |
+| --- | --- | --- |
+| `mo(c)` / `mo1(c)` increments (`:simplex`) | `:step` | the fitted level each increment moves into: levels 2..K of `c` |
+| `hsgp(x...)` weights (`:basis_weights`) and spectral densities | `:basis` | basis positions; for several axes the flat position, for a periodic basis a cosine and a sine per harmonic |
+| `hsgp(x...)` length scales, one per input axis (`iso = false`, or the per-axis copy of an isotropic one) | `:input` | the axis columns, as `Symbol`s |
+| spatial × periodic `hsgp(x..., t; periodic = t)` length scales (`rho`); their spatial copy (`rho_space`); spatial and periodic spectral weights | `:kernel`; `:input`; `:basis` | `[:space, :period]`; the spatial axis columns; positions |
+| grouped `hsgp(x...; by = g)` standardized weights, their levels × basis block and the scaled weights (`beta_scaled`; with a hyper-predictor also the spectral densities, one row per level) | `:level × :basis` | the fitted levels of `g` × basis positions |
+| `hsgp(x...; by = g, cor = multigroup(...))` standardized weights and their block, over the inducing grid every level shares | `:point × :basis` | grid point positions × basis positions |
+| `multigroup` level weights interpolated from the grid (`beta_level`) and scaled weights | `:level × :basis` | the fitted levels of `g` × basis positions |
+| grouped `hsgp` hyper-predictor level effects, per-level predictors and values (`log(sd(hsgp(x))) ~ 1 + (1 \\| g)`: `z_sigma`, `r_sigma`, `eta_sigma`, `sigma_vec`; likewise for `length_scale`) | `:level` | the fitted levels of `g` |
+| `s(x)` / `t2(x, z)` fixed and penalized coefficients (`b_fixed`, `b_pen_raw`, `b_rr_raw`, …) | `:basis` | positions within the block |
+| `s(x)` / `t2(x, z)` penalty scales (`sd_pen`) | `:penalty` | `s`: positions; `t2`: `[:rr, :rn, :nr]`, the blocks `sd(lp, t2(x, z), block)` addresses |
+| `dar(t)` innovations (`:innovations`) | `:step` | the time each innovation moves the path into: `t[2:end]` |
+| `rw(t)` innovations (`:innovations`) | `:step` | the sorted distinct times each innovation moves into: all but the first |
+| `rw(t; sum_to_zero = true)` values (`:structured`, order 1) | `:step` | the sorted distinct times |
+| `rw(t; order = 2, sum_to_zero = true)` basis (`:structured`) | `:basis` | positions: the mean, the slope, then second-difference coordinates |
+| `cdar(t; by = g)` innovations (`:innovations`) | `:level × :step` | the fitted levels of `g` × the sorted distinct times |
+| `car(area; ...)` per-area field (`:effects`) and BYM2 noise (`:unstructured`) | `:level` | the areas of the fitted graph, sorted |
+| `car` ICAR field (`:structured`) | `:level` | the areas with neighbours, in the field's connected-component order |
+| scaled ICAR island effects (`:unstructured`) | `:level` | the island areas, sorted |
+| a term's per-row value (`s_x`, `hsgp_t`, `rw_mu_day`, a `mo` design column, …) | `:observation` | the rows of its linear predictor |
+
+Single-axis term carriers follow the supplied constrained-name order, as
+coefficients do. Matrix carriers use fitted coordinate order, as random-effect
+carriers do. The innovations a replay adds for appended steps (`rw`, `cdar`)
+are labelled when the replay's record holds those steps (an unfrozen
+replay), and are empty in a fit. The levels a `cdar` resample replay redraws
+are not recorded, so that carrier is labelled only while it is empty.
+
 Random-effect carriers use the fitted `:level` labels and `(predictor,
 coefficient)` addresses on `:margin`. Standardized draws and effects have
 `:draw × :level × :margin` (omit `:margin` for a one-margin block), scales

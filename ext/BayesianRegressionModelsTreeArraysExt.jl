@@ -234,13 +234,35 @@ function BRM.brm_output_tree(d::BRMDescriptor, draws::AbstractMatrix, names;
         "brm_output_tree: $(output.name) needs $(prod(output.dims)) elements, got $(length(indices))"))
     ranef_axes = _ranef_output_axes(d, output)
     isnothing(ranef_axes) || return _ranef_output_tree(draws, ordered, ranef_axes)
-    axis = _output_axis(d, output, "brm_output_tree")
+    term = BRM._brm_term_output_axes(d, output)
+    isnothing(term) || length(term.axes) == 1 ||
+        return _term_output_tree(draws, ordered, term, output)
+    axis = isnothing(term) ? _output_axis(d, output, "brm_output_tree") : only(term.axes)
     if isnothing(axis)
         return TreeData(view(draws, :, only(indices)), :draw => axes(draws, 1))
     end
+    length(last(axis)) == length(ordered) || throw(DimensionMismatch(
+        "brm_output_tree: $(length(last(axis))) $(first(axis)) coordinates do not " *
+        "match the $(length(ordered)) elements of $(output.name)"))
     position = Dict(index => i for (i, index) in enumerate(ordered))
     labels = last(axis)[[position[index] for index in indices]]
     TreeData(view(draws, :, indices), :draw => axes(draws, 1), first(axis) => labels)
+end
+
+# A formula term's matrix carrier (grouped HSGP weights, `cdar` innovations):
+# its elements in column-major `layout` order, presented as `axes`. Reorders
+# only a coordinate-sized index array; the values stay views into `draws`, in
+# fitted coordinate order whatever the supplied name order, as random-effect
+# carriers are.
+function _term_output_tree(draws, ordered, term, output)
+    lengths = map(axis -> length(last(axis)), term.axes)
+    prod(lengths) == length(ordered) || throw(DimensionMismatch(
+        "brm_output_tree: term coordinates $(map(first, term.axes)) of shape " *
+        "$lengths do not match the $(length(ordered)) elements of $(output.name)"))
+    layout = collect(term.layout)
+    indices = permutedims(reshape(ordered, lengths[layout]...), invperm(layout))
+    values = reshape(view(draws, :, vec(indices)), size(draws, 1), lengths...)
+    TreeData(values, :draw => Base.axes(draws, 1), term.axes...)
 end
 
 function _chains(f, chains::AbstractVector{<:AbstractMatrix})
