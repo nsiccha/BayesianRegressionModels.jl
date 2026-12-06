@@ -3335,10 +3335,10 @@ end
     backend = _parity_backend(weighted(_parity_cols_mm_absent))
     _check_parity_mm_intercept(backend, _parity_cols_mm_absent,
         _ref_mm_absent_gidx(), w)
-    # A fit with every member present replays rows with absent members: its
-    # program reads them, with the fit's level set.
+    # A fit with every member present replays rows with absent members when
+    # its mm groupings are resampled. This design retains the same level set.
     fit = _parity_backend(weighted(_parity_cols_mm))
-    replay = reprocess(fit, _parity_cols_mm_absent)
+    replay = reprocess(fit, _parity_cols_mm_absent; resample_groups=[:g1, :g2])
     _check_parity_mm_intercept(replay, _parity_cols_mm_absent,
         _ref_mm_absent_gidx(), w)
     # Membership-only missing values still obey the joint label/weight rule.
