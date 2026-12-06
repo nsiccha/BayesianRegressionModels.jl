@@ -1249,12 +1249,17 @@ Base.@nospecializeinfer function _brm_backend_context(@nospecialize(brmi::BRMI);
         _brm_collect_mm_sources!(mm_sources, payload)
         _brm_collect_non_mm_sources!(non_mm_sources, payload)
     end
-    retain_mm_sources || union!(skip_data, setdiff(mm_sources, non_mm_sources))
+    mm_only = setdiff(mm_sources, non_mm_sources)
+    retain_mm_sources || union!(skip_data, mm_only)
     prepass[:skip_data] = skip_data
 
     masked = _brm_masked_axis_rows(brmi)
     for op in _brm_operation_values(brmi)
-        _brm_collect_data!(data, op; skip=skip_data, masked)
+        # A retained column only `mm(...)` reads may hold `missing`, which
+        # marks an absent member there (`_brm_collect_member_data!`).
+        op isa NamedColumn && name(op) in mm_only ?
+            _brm_collect_member_data!(data, op; skip=skip_data, masked) :
+            _brm_collect_data!(data, op; skip=skip_data, masked)
     end
 
     _BRMBackendContext(brmi, data, prepass, _brm_collect_target_obs(brmi),
