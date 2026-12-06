@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.504
+
+- Fixed: `reprocess(fit, design)` and `rk_design_binder(fit)(design)` accept
+  a design that omits a response observed per index through a caller-owned
+  law, such as a `kernel(...)` cell whose response follows an
+  `_rk_observation_source!` family (`y[i] .~ LogDensity.(f, ...)`). The
+  omitted response binds as one array per index, as a built-in family's
+  does, so new subjects can be predicted from such a fit. Before this, both
+  refused the design with `response_cell_ranks key y must name a dotted plate
+  likelihood`. The fix is in ReactiveKernelsPPL 0.1.347, which is now the
+  `[compat]` floor; BRM's own code is unchanged.
+
 ## 0.2.503
 
 - Added: an `mm(...)` multi-membership block takes an `|ID|`,

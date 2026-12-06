@@ -464,7 +464,9 @@ function _rk_bind_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=noth
     #   supplied. Its rank follows from the BRM gather.
     # - A response the graph's binding observed in cells keeps their rank: the
     #   graph declares its port from those cells, and RK checks every bound
-    #   value against that declaration, so a flat stand-in is refused.
+    #   value against that declaration, so a flat stand-in is refused. A cell
+    #   observed through a caller-owned law (`y[i] .~ LogDensity.(f, ...)`)
+    #   takes the declared rank too, from RKPPL 0.1.347.
     ranks = Dict{Symbol,Any}(pairs(response_cell_ranks))
     for kernel in BRM._rk_plan_kernels(plan), obs in kernel.observations
         obs.nested && !haskey(columns, obs.source) || continue
