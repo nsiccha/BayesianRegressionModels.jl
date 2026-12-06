@@ -48,12 +48,13 @@ instead of failing at run time.
   being emitted, so an earlier era's spelling of a component (a fitted state's
   or checkpoint's) keeps a later era's block, such as a stratified one,
   non-centred, as that era wrote it.
-- **Requires ReactiveKernels 0.1.522** (compat floor raised; ReactiveKernelsPPL
-  stays at 0.1.335). ReactiveKernelsPPL 0.1.334 routes a scoped `@plate` row
-  edit into its owning submodel, besides the per-cell LKJ factors, joint
-  normal/Student-t slice laws and scoped overlays on submodels called inside
-  plate cells this draft already used. The test environment pins
-  ReactiveKernels `2a14a0e16` and Enzyme dogfood `8d569e33` (0.13.223,
+- **Requires ReactiveKernels 0.1.522** (compat floor raised; the
+  ReactiveKernelsPPL floor stays at 0.2.504's 0.1.347). ReactiveKernelsPPL
+  0.1.334 routes a scoped `@plate` row edit into its owning submodel, besides
+  the per-cell LKJ factors, joint normal/Student-t slice laws and scoped
+  overlays on submodels called inside plate cells this draft already used.
+  The test environment keeps 0.2.504's ReactiveKernels pin `b9b4bb63d`, which
+  contains them, and pins Enzyme dogfood `8d569e33` (0.13.223,
   libEnzyme `9b12ed29`). It carries the `union_payload_loads` repair, which
   the correlated stratified law's gradients need, and
   `dynamic_entry_reserve_split`, which lets the gradient of a row gather
