@@ -334,26 +334,31 @@ end
 
 # RKBRMI lowers a shared `|ID|` mm block as one component whose draws every
 # predictor naming the ID reads through its rows' members, equally weighted.
+# Without statements its scales are half-normal (Stan's unnormalized
+# `std_normal()` on a positive value) and its correlation `LKJ(1)`, as SBBRMI's
+# `ranef_correlated_draws` block is.
 MM_RUNTIME && @stestset "RKBRMI: a shared `|ID|` mm block, by hand" begin
-    rk, problem = consumer_problem(shared)
-    layout = rk.model.layout
-    level = Dict(l => i for (i, l) in enumerate(LEVELS))
-    rows = eachindex(DF.y)
-    for u in (zeros(layout.total), collect(range(-0.43, 0.51; length=layout.total)))
-        nt = constrain(layout, u)
-        block = nt.b_p_mm__g1__g2
-        beta, log_sigma = nt.pop_mu.beta_pop, nt.sigma_Intercept
-        # diag(tau) * L * z_g for each level g
-        b = [(block.tau .* block.L) * block.z[g, :] for g in eachindex(LEVELS)]
-        member(i, k) = (b[level[DF.g1[i]]][k] + b[level[DF.g2[i]]][k]) / 2
-        mu = [beta[1] + beta[2] * DF.x[i] + member(i, 1) for i in rows]
-        sigma = [exp(log_sigma + member(i, 2)) for i in rows]
-        likelihood = sum(logpdf(Normal(mu[i], sigma[i]), DF.y[i]) for i in rows)
-        prior = sum(logpdf(Normal(), v) for v in beta) + logpdf(Normal(), log_sigma) +
-            sum(logpdf(Exponential(1.5), t) for t in block.tau) +
-            logpdf(LKJCholesky(2, 2.0), Cholesky(block.L, 'L', 0)) +
-            sum(logpdf(Normal(), v) for v in block.z)
-        @test LogDensityProblems.logdensity(problem, u) ≈
-              likelihood + prior + ReactiveKernelsPPL.logjac(layout, u) atol=1e-10 rtol=1e-10
+    for (model, scale, eta) in ((shared, Exponential(1.5), 2.0), (shared_default, Normal(), 1.0))
+        rk, problem = consumer_problem(model)
+        layout = rk.model.layout
+        level = Dict(l => i for (i, l) in enumerate(LEVELS))
+        rows = eachindex(DF.y)
+        for u in (zeros(layout.total), collect(range(-0.43, 0.51; length=layout.total)))
+            nt = constrain(layout, u)
+            block = nt.b_p_mm__g1__g2
+            beta, log_sigma = nt.pop_mu.beta_pop, nt.sigma_Intercept
+            # diag(tau) * L * z_g for each level g
+            b = [(block.tau .* block.L) * block.z[g, :] for g in eachindex(LEVELS)]
+            member(i, k) = (b[level[DF.g1[i]]][k] + b[level[DF.g2[i]]][k]) / 2
+            mu = [beta[1] + beta[2] * DF.x[i] + member(i, 1) for i in rows]
+            sigma = [exp(log_sigma + member(i, 2)) for i in rows]
+            likelihood = sum(logpdf(Normal(mu[i], sigma[i]), DF.y[i]) for i in rows)
+            prior = sum(logpdf(Normal(), v) for v in beta) + logpdf(Normal(), log_sigma) +
+                sum(logpdf(scale, t) for t in block.tau) +
+                logpdf(LKJCholesky(2, eta), Cholesky(block.L, 'L', 0)) +
+                sum(logpdf(Normal(), v) for v in block.z)
+            @test LogDensityProblems.logdensity(problem, u) ≈
+                  likelihood + prior + ReactiveKernelsPPL.logjac(layout, u) atol=1e-10 rtol=1e-10
+        end
     end
 end
