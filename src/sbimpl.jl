@@ -7772,9 +7772,6 @@ function _sb_ranef_parts(rt::ExprColumn)
         id_sym = _as_symbol(id_sym_raw)
         isnothing(id_sym) && error("sbimpl: `(e | ID | g)` middle must be a Symbol, got $(typeof(id_sym_raw))")
         desc, gr_id_sym = _sb_normalize_group(raw_group)
-        desc isa MultiMembershipTerm && error(
-            "sbimpl: `(e | ID | mm(...))` is not supported; `mm(...)` already ",
-            "defines one shared coefficient block across its membership columns")
         gr_id_sym === nothing ||
             error("sbimpl: `(e | ID | g)` cannot also carry `gr(g, id=...)` (got `$gr_id_sym`)")
         (id_sym, lhs, desc)
@@ -7976,7 +7973,6 @@ function _sb_emit_ranef_block!(stmts, data, target::Symbol,
         "sbimpl: `r2d2` decompositions over typed `mm(...)` multi-membership " *
         "random effects are not yet supported")
     group_names = _brm_mm_group_names(term)
-    weight_names = _brm_mm_weight_names(term)
     cv_hit = intersect(Set(group_names), cv_groups)
     isempty(cv_hit) || error(
         "sbimpl: cv-contagious sizing for `mm(...)` is not yet supported ",
@@ -7987,6 +7983,58 @@ function _sb_emit_ranef_block!(stmts, data, target::Symbol,
         "(requested membership columns: $(collect(centered_hit))); leave this ",
         "shared block non-centered")
 
+    (; suffix, idx_name, weight_name, n_name, n_obs_name, n_memberships_name) =
+        _sb_ensure_group_data!(data, term)
+
+    b_name = Symbol(:b_, target, :_, suffix)
+    # An `|ID|` block over the same `mm(...)` call is `b_<id>_<suffix>`
+    # (`_sb_id_bucket_suffix`); one whose ID spells this predictor's name
+    # would take this block's name.
+    _sb_mm_name_taken(data, b_name) && error(
+        "sbimpl: predictor `$target` has an ID-less `mm(...)` block and an ",
+        "`|$target|` block over the same `mm(...)` call; both would be named ",
+        "`$b_name`. Give the `|ID|` a name other than the predictor's")
+    r_name = Symbol(:r_, target, :_, suffix)
+    single_margin_family = nothing
+    if length(gterms) == 1 && gterms[1] === 1
+        push!(stmts, :($b_name ~ ranef_intercept_draws(;
+            group_idx=$idx_name, n_groups=$n_name)))
+        push!(stmts, :($r_name = multi_membership_intercept(
+            $b_name, $idx_name, $weight_name, $n_obs_name, $n_memberships_name)))
+    else
+        col_exprs = Any[]
+        for t in gterms
+            _sb_ranef_cols!(col_exprs, data, stmts, t, gterms;
+                            term_overrides, target)
+        end
+        Z_name = Symbol(:Z_, target, :_, suffix)
+        k_name = Symbol(:n_terms_, target, :_, suffix)
+        K = length(col_exprs)
+        data[k_name] = K
+        push!(stmts, :($Z_name = $(Expr(:call, :hcat, col_exprs...))))
+        push!(stmts, _sb_ranef_statement(b_name, :ranef_correlated_draws,
+            Any[Expr(:kw, :Z, Z_name), Expr(:kw, :group_idx, idx_name),
+                Expr(:kw, :n_groups, n_name), Expr(:kw, :n_terms, k_name)], K))
+        # A one-margin block calls its family's single-margin form.
+        K == 1 && (single_margin_family = :ranef_correlated_draws)
+        push!(stmts, :($r_name = multi_membership_correlated(
+            $Z_name, $b_name, $idx_name, $weight_name,
+            $n_obs_name, $n_memberships_name)))
+    end
+    _sb_record_binding!(data,b_name,:random_effect,suffix;predictor=description_predictor,
+        family=single_margin_family,
+        columns=length(gterms)==1 && gterms[1]===1 ? (:Intercept,) :
+            Tuple(c isa Symbol ? c : :Intercept for c in col_exprs))
+    push!(summands, r_name)
+end
+
+# The data of one `mm(...)` call: each row's member level codes and weights
+# (row-major, `_sb_prepare_mm`), the joint level count, and the
+# `:multi_membership` preprocessing record replay reads. Every block over the
+# same call (an ID-less one per predictor, an `|ID|` one) shares these keys.
+function _sb_ensure_group_data!(data, term::MultiMembershipTerm)
+    group_names = _brm_mm_group_names(term)
+    weight_names = _brm_mm_weight_names(term)
     raw_groups = Tuple(begin
         backing = _as_data_column(parent(g))
         isnothing(backing) && error(
@@ -8024,40 +8072,16 @@ function _sb_emit_ranef_block!(stmts, data, target::Symbol,
     raw_ref = (; groups=group_names, weights=weight_names)
     _sb_record_preproc!(data, idx_name,
         PreprocEntry(:multi_membership, const_, raw_ref, true))
+    (; suffix, idx_name, weight_name, n_name, n_obs_name, n_memberships_name)
+end
 
-    b_name = Symbol(:b_, target, :_, suffix)
-    r_name = Symbol(:r_, target, :_, suffix)
-    single_margin_family = nothing
-    if length(gterms) == 1 && gterms[1] === 1
-        push!(stmts, :($b_name ~ ranef_intercept_draws(;
-            group_idx=$idx_name, n_groups=$n_name)))
-        push!(stmts, :($r_name = multi_membership_intercept(
-            $b_name, $idx_name, $weight_name, $n_obs_name, $n_memberships_name)))
-    else
-        col_exprs = Any[]
-        for t in gterms
-            _sb_ranef_cols!(col_exprs, data, stmts, t, gterms;
-                            term_overrides, target)
-        end
-        Z_name = Symbol(:Z_, target, :_, suffix)
-        k_name = Symbol(:n_terms_, target, :_, suffix)
-        K = length(col_exprs)
-        data[k_name] = K
-        push!(stmts, :($Z_name = $(Expr(:call, :hcat, col_exprs...))))
-        push!(stmts, _sb_ranef_statement(b_name, :ranef_correlated_draws,
-            Any[Expr(:kw, :Z, Z_name), Expr(:kw, :group_idx, idx_name),
-                Expr(:kw, :n_groups, n_name), Expr(:kw, :n_terms, k_name)], K))
-        # A one-margin block calls its family's single-margin form.
-        K == 1 && (single_margin_family = :ranef_correlated_draws)
-        push!(stmts, :($r_name = multi_membership_correlated(
-            $Z_name, $b_name, $idx_name, $weight_name,
-            $n_obs_name, $n_memberships_name)))
-    end
-    _sb_record_binding!(data,b_name,:random_effect,suffix;predictor=description_predictor,
-        family=single_margin_family,
-        columns=length(gterms)==1 && gterms[1]===1 ? (:Intercept,) :
-            Tuple(c isa Symbol ? c : :Intercept for c in col_exprs))
-    push!(summands, r_name)
+# Whether an `|ID|` block already holds the name `b_name` (its binding carries
+# the ID).
+function _sb_mm_name_taken(data, b_name)
+    bindings = get(data, _SB_BINDINGS_KEY, nothing)
+    isnothing(bindings) && return false
+    binding = get(bindings, b_name, nothing)
+    !isnothing(binding) && !isnothing(get(binding, :id, nothing))
 end
 
 function _sb_emit_ranef_block!(stmts, data, target::Symbol, group::Tuple{NamedColumn,NamedColumn}, gterms, summands;
@@ -8143,10 +8167,6 @@ function _sb_collect_id_buckets(declarations)
         id_sym = declaration.id
         id_sym === nothing && continue
         desc = declaration.descriptor
-        desc isa MultiMembershipTerm && error(
-            "sbimpl: `(e | ID | mm(...))` is not supported; `mm(...)` " *
-            "already defines one shared coefficient block across its " *
-            "membership columns")
         level_cor = _brm_declaration_level_cor(declaration)
         k = get(keys_by_id, id_sym, nothing)
         if isnothing(k)
@@ -8183,6 +8203,7 @@ end
 _sb_group_label(g::NamedColumn) = "`$(name(g))`"
 _sb_group_label(g::Tuple{NamedColumn,NamedColumn}) =
     "`gr($(name(g[1])), by=$(name(g[2])))`"
+_sb_group_label(g::MultiMembershipTerm) = "`$(_brm_mm_spelling(g))`"
 _sb_group_label(g) = repr(g)
 
 # The distinct grouping columns of a collected `|ID|` bucket, in appearance
@@ -8580,6 +8601,9 @@ Base.@nospecializeinfer function _sb_ranef_r2d2_overrides(@nospecialize(brmi::BR
         bucket.group_desc isa Tuple && error(
             "sbimpl: `sd(...) ~ r2d2(...)` for stratified `|$id| " *
             "gr(..., by=...)` buckets is not yet supported")
+        bucket.group_desc isa MultiMembershipTerm && error(
+            "sbimpl: `sd(...) ~ r2d2(...)` for the multi-membership `|$id|` " *
+            "block $(_sb_group_label(bucket.group_desc)) is not yet supported")
         margins = _sb_id_bucket_margins(bucket; frozen_preproc)
         id_specs = [spec for spec in specs if spec.id === id]
         direct_sd = [spec for spec in all_specs
@@ -9361,6 +9385,9 @@ end
 _sb_group_desc_matches(a::NamedColumn, b::NamedColumn) = name(a) === name(b)
 _sb_group_desc_matches(a::Tuple{NamedColumn,NamedColumn}, b::Tuple{NamedColumn,NamedColumn}) =
     name(a[1]) === name(b[1]) && name(a[2]) === name(b[2])
+# One `mm(...)` call: the same members, weights and normalization.
+_sb_group_desc_matches(a::MultiMembershipTerm, b::MultiMembershipTerm) =
+    _sb_group_key(a) == _sb_group_key(b)
 _sb_group_desc_matches(_, _) = false
 
 # Column count for a ranef term (without emitting). `1` -> 1 (intercept);
@@ -9518,6 +9545,14 @@ function _sb_emit_id_buckets!(stmts, data, buckets;
         isnothing(level_cor) || _sb_apply_level_correlation!(stmts, data,
             bucket_name, desc, level_cor; id_sym, cv_groups, centered_groups,
             ranef_effect, r2d2_tau)
+        if desc isa MultiMembershipTerm
+            # `idx_name` is the call's data: its member codes and weights.
+            for (brmi_key, cols) in per_target_ranges
+                lookup[(brmi_key, k)] = (; bucket_name, cols, idx_name.idx_name,
+                                         suffix, mm=idx_name)
+            end
+            continue
+        end
         for (brmi_key, cols) in per_target_ranges
             lookup[(brmi_key, k)] = (; bucket_name, cols, idx_name, suffix)
         end
@@ -9858,6 +9893,8 @@ end
 _sb_id_bucket_suffix(id_sym, g::NamedColumn) = Symbol(id_sym, :_, name(g))
 _sb_id_bucket_suffix(id_sym, g::Tuple{NamedColumn,NamedColumn}) =
     Symbol(id_sym, :_, name(g[1]), :__by__, name(g[2]))
+_sb_id_bucket_suffix(id_sym, g::MultiMembershipTerm) =
+    Symbol(id_sym, :_, _brm_mm_suffix(g))
 
 # Emit the shared `b_<suffix> ~ …_draws(...)` statement for one ID bucket.
 # Plain group -> `ranef_correlated_draws` (or its `_cv` / `_centered` variant
@@ -10030,6 +10067,58 @@ function _sb_emit_id_bucket_sampling!(stmts, data, bucket_name, n_terms_name,
                 (Expr(:kw, k, v) for (k, v) in config.inputs)...], K))
     end
     info.idx_name
+end
+
+# `(… | ID | mm(...))`: one shared draws block over the call's joint member
+# levels, which every predictor naming the ID reads as a weighted sum over its
+# rows' members (`_sb_emit_id_mm_ranef_block!`). Its `sd(...)`/`cor(...)`
+# statements take the sampled-scale family an ordinary `|ID|` block takes.
+# Returns the call's data keys (`_sb_ensure_group_data!`).
+function _sb_emit_id_bucket_sampling!(stmts, data, bucket_name, n_terms_name,
+                                       g::MultiMembershipTerm;
+                                       cv_groups=Set{Symbol}(), centered_groups=Set{Symbol}(),
+                                       id_sym=nothing, ranef_effect=nothing, r2d2_tau=nothing,
+                                       mod::Module=@__MODULE__, r2d2_lkj_eta=1.0)
+    block = "the multi-membership `|$id_sym|` block $(_sb_group_label(g))"
+    isnothing(r2d2_tau) || error(
+        "sbimpl: `r2d2` decompositions over $block are not yet supported")
+    _brm_ranef_has_known(ranef_effect) && error(
+        "sbimpl: known scales or correlations (`sd(...) = value`, ",
+        "`cor(...) = R`) for $block are not yet supported")
+    isnothing(ranef_effect) || isnothing(ranef_effect.dist) || error(
+        "sbimpl: Student-t random-effect laws for $block are not yet supported")
+    members = _brm_mm_group_names(g)
+    cv_hit = intersect(Set(members), cv_groups)
+    isempty(cv_hit) || error(
+        "sbimpl: cv-contagious sizing for `mm(...)` is not yet supported ",
+        "(requested membership columns: $(collect(cv_hit)))")
+    centered_hit = intersect(Set(members), centered_groups)
+    isempty(centered_hit) || error(
+        "sbimpl: centered parameterization for `mm(...)` is not supported ",
+        "(requested membership columns: $(collect(centered_hit))); leave ",
+        "$block non-centered")
+    info = _sb_ensure_group_data!(data, g)
+    K = data[n_terms_name]
+    kwargs = Any[Expr(:kw, :group_idx, info.idx_name), Expr(:kw, :n_groups, info.n_name),
+                 Expr(:kw, :n_terms, n_terms_name)]
+    # An explicit `ranef(:, ID) ~ Normal()` with no SD or correlation statement
+    # is the default law and keeps the default emission byte for byte.
+    family = if isnothing(ranef_effect) || !(ranef_effect.has_sd || ranef_effect.has_cor)
+        push!(stmts, _sb_ranef_statement(bucket_name, :ranef_correlated_draws, kwargs, K))
+        K == 1 ? :ranef_correlated_draws : nothing
+    else
+        config = _sb_generic_ranef_submodel(ranef_effect.sd_prior, false; mod)
+        push!(stmts, _sb_ranef_statement(bucket_name, config.model,
+            Any[kwargs..., Expr(:kw, :lkj_eta,
+                    _sb_lkj_eta_input!(data, bucket_name, ranef_effect.lkj_eta, K)),
+                (Expr(:kw, k, v) for (k, v) in config.inputs)...], K))
+        :ranef_correlated_draws_generic
+    end
+    # The ID marks this block for `_ranef_blocks`, whose ID-less `mm(...)`
+    # blocks are `b_<predictor>_<suffix>`, and for `_sb_mm_name_taken`.
+    _sb_record_binding!(data, bucket_name, :random_effect, info.suffix;
+                        family, id=id_sym)
+    info
 end
 
 # A ranef grouping column reaches Stan only through its dense integer index
@@ -10291,6 +10380,36 @@ function _sb_emit_id_ranef_block!(stmts, data, target::Symbol, info, gterms, sum
     push!(summands, r_name)
 end
 
+# One predictor's slice of an `|ID|` `mm(...)` block: each row sums its
+# members' effects at this predictor's columns, weighted as the call states, as
+# the ID-less block's `multi_membership_*` gather does.
+function _sb_emit_id_mm_ranef_block!(stmts, data, target::Symbol, info, gterms, summands;
+                                     term_overrides=Dict{Symbol,Any}())
+    (; bucket_name, cols, suffix, mm) = info
+    r_name = Symbol(:r_, target, :_, suffix)
+    rows = (mm.idx_name, mm.weight_name, mm.n_obs_name, mm.n_memberships_name)
+    if length(cols) == 1 && length(gterms) == 1 && only(gterms) === 1
+        push!(stmts, :($r_name = multi_membership_intercept(
+            $bucket_name[:, $(only(cols))], $(rows...))))
+        push!(summands, r_name)
+        return
+    end
+    col_exprs = Any[]
+    for t in gterms
+        _sb_ranef_cols!(col_exprs, data, stmts, t, gterms; term_overrides, target)
+    end
+    length(col_exprs) == length(cols) ||
+        error("sbimpl: id-bucket `$suffix` for target `$target`: expanded $(length(col_exprs)) columns but reserved $(length(cols)) — internal mismatch")
+    Z_name = Symbol(:Z_, target, :_, suffix)
+    col_idx_name = Symbol(:col_idx_, target, :_, suffix)
+    data[col_idx_name] = collect(Int, cols)
+    _sb_record_static!(data, col_idx_name)
+    push!(stmts, :($Z_name = $(Expr(:call, :hcat, col_exprs...))))
+    push!(stmts, :($r_name = multi_membership_correlated(
+        $Z_name, $bucket_name[:, $col_idx_name], $(rows...))))
+    push!(summands, r_name)
+end
+
 # Several `|ID|` slices one sub-formula reads through the SAME grouping index
 # add up as ONE product per row. Each term of an addressed `(… || g)` is its own
 # one-margin bucket, and `(1 | a | g) + (x | b | g)` reads two:
@@ -10306,6 +10425,13 @@ end
 # the separate slices; only the order of the per-row sum changes.
 function _sb_emit_id_ranef_slices!(stmts, data, target::Symbol, slices, summands;
                                    term_overrides=Dict{Symbol,Any}())
+    if haskey(first(first(slices)), :mm)
+        for (info, gterms) in slices
+            _sb_emit_id_mm_ranef_block!(stmts, data, target, info, gterms, summands;
+                                        term_overrides)
+        end
+        return
+    end
     if length(slices) == 1
         info, gterms = only(slices)
         return _sb_emit_id_ranef_block!(stmts, data, target, info, gterms, summands;
