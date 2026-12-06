@@ -103,6 +103,21 @@ function build_relative(data)
     end
 end
 
+# `build_relative` with the same law written as a built-in family: the control
+# for an omitted response's binding.
+function build_relative_standard(data)
+    @brm data begin
+        a ~ Normal(0, 0.7)
+        sigma ~ Exponential(0.9)
+        locations ~ kernel(x, reference, y) do xs, refs, ys
+            loc = xs * a
+            retained_reference = refs * (1 + a)
+            ys ~ Normal(loc - retained_reference, sigma)
+            loc
+        end
+    end
+end
+
 function build_relative_direct(data)
     @brm data begin
         a ~ Normal(0, 0.7)
@@ -353,4 +368,50 @@ end
     end
     @test isequal(data,saved)
   end
+end
+
+# A design that omits a response observed per subject through a caller-owned
+# law (`y[i] .~ LogDensity.(f, ...)` in a plate cell) binds it as one array per
+# subject, as the built-in family's control does, so `reprocess` and
+# `rk_design_binder` predict new subjects from the fit (RKPPL 0.1.347; snags
+# rk-design-binder-0943444b and RK rkppl-response-c-db276459).
+@stestset "a design omitting a caller-owned-law cell response replays and binds" begin
+    train = (; x=[[0.2, 0.5], [0.1], [0.7, -0.3, 0.4]],
+        reference=[[0.1, 0.4], [0.0], [-0.2, 0.3, 0.1]],
+        y=[[0.1, 0.4], [-0.1], [-0.2, 0.2, 0.5]])
+    design = (; x=[[0.3, 0.6, 0.9], [0.2]], reference=[[0.0, 0.1, 0.2], [0.3]])
+    saved = deepcopy(design)
+    for (law, build) in (:standard => PublicKernelObservationFamilies.build_relative_standard,
+            :caller => PublicKernelObservationFamilies.build_relative)
+        fit = RKBRMI(build(train))
+        main = sprint(Base.show_unquoted, BRM._rk_emit_ast(fit.plan).main)
+        @test occursin("y[i] .~ LogDensity.(", main) == (law === :caller)
+        names = coordinate_names(fit.model.layout)
+        @test sort(names) == [:a, :sigma]
+        u = zeros(length(names)); u[coordinate(names, :a)] = 0.3
+        u[coordinate(names, :sigma)] = -0.2
+        oracle = [xs .* 0.3 for xs in design.x]
+
+        replay = reprocess(fit, design)
+        bound = rk_bound_data(replay)
+        @test bound.y isa AbstractVector{Vector{Float64}}
+        # RKPPL 0.1.348 gives an omitted caller-law cell one stand-in cell
+        # whatever the subject count (RK snag rkppl-caller-law-f0096ff4).
+        if law === :caller
+            @test_broken length(bound.y) == length(design.x)
+        else
+            @test length(bound.y) == length(design.x)
+        end
+        @test only(rk_draw_values(replay, reshape(u, :, 1), (:locations,)).locations) ≈ oracle
+
+        inputs = rk_design_binder(fit)(design)
+        @test Set(keys(inputs)) == Set(keys(bound))
+        @test typeof(inputs.y) == typeof(bound.y)
+        query = ReactiveKernels.prepare(fit.model.spec;
+            have=(:unconstrained, keys(inputs)...), want=(:locations,), bound=inputs)
+        value = Base.invokelatest(query, u)
+        # The graph port holds every subject's entries in one array.
+        @test reduce(vcat, value isa Tuple ? only(value) : value) ≈ reduce(vcat, oracle)
+        @test isequal(design, saved)
+    end
 end
