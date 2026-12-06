@@ -64,10 +64,17 @@ main_statements(brmi) = filter(s -> !(s isa LineNumberNode), emitted_main(brmi).
     @test occursin("b_subject[subject_level, 1]", main)
     @test !occursin("brm_ranef_column", main)
     @test !occursin("_index_", main)
-    # A multi-membership column's positions are into its bucket's joint levels.
+    # A multi-membership column's positions are into its bucket's joint levels,
+    # and a `missing` label there marks an absent member, weighted 0: with
+    # omitted weights each member weighs its presence, and the normalized row
+    # divides by their total.
     groups = :b_mm__g1__g2_groups
-    @test :(b_mm__g1__g2_groups_g1_level = brm_level_indices(g1, $groups)) in stmts
-    @test :(b_mm__g1__g2_groups_g2_level = brm_level_indices(g2, $groups)) in stmts
+    @test :(b_mm__g1__g2_groups_g1_level = brm_member_level_indices(g1, $groups)) in stmts
+    @test :(b_mm__g1__g2_groups_g2_level = brm_member_level_indices(g2, $groups)) in stmts
+    @test :(b_mm__g1__g2_groups_g1_weight = brm_member_presence(g1)) in stmts
+    @test :(b_mm__g1__g2_groups_g2_weight = brm_member_presence(g2)) in stmts
+    @test :(b_mm__g1__g2_groups_total = brm_member_total(
+        b_mm__g1__g2_groups_g1_weight .+ b_mm__g1__g2_groups_g2_weight)) in stmts
     # `mo(rank)` in three predictors is one joint block, `mo_rank`: a simplex
     # column and a coefficient per predictor, one small level table. Each
     # predictor gathers its own column under its own name. The concentration,

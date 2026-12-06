@@ -12,6 +12,36 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.504
+
+- Added: a `missing` group label in `mm(g1, g2, ...)` marks an absent member,
+  on SBBRMI and RKBRMI, at fit and on replay (`reprocess`, new data). A row
+  then belongs to fewer than `M` members, such as a patient seen by two
+  physicians in a model that allows three. An absent member has weight 0
+  under every weight form, and `missing` is never a level. With supplied
+  `weights`, an absent member's weight must be 0 or `missing`. A `missing`
+  weight on a present member is refused, and so is a positive weight on an
+  absent one. With omitted weights, the members present in a row share it
+  equally under the default `normalize=true` (`1/M_j` for `M_j` members) and
+  each keep `1/M` under `normalize=false`. A row without any member gets no
+  contribution under `normalize=false` and is refused under `normalize=true`,
+  which has no total to divide it by. A design bound through
+  `rk_design_binder` is refused there in the same way. Before, every `missing`
+  group label was refused. Data without `missing` fit as before.
+- `brm_description` of an `mm(...)` term states that a missing label marks an
+  absent member. With omitted weights and `normalize=true` it writes the
+  weight as `1/M_j`, the share of the row's `M_j` present members. Under
+  `normalize=false` it calls the omitted weights unscaled (`1/M`), because a
+  row with an absent member no longer sums to one.
+- **Breaking:** the RK program of every `mm(...)` block changes. Each member's
+  level positions, weights and, when normalized, the row totals are now
+  computed by statements that read absent members (`brm_member_level_indices`,
+  `brm_member_weights` or `brm_member_presence`, `brm_member_total`). Such a
+  model's program identity (SVI and SMC checkpoint and streaming-carry tags)
+  therefore changes. Finish existing checkpointed runs of such models on their
+  original BRM version, or start fresh checkpoints. Densities are unchanged
+  for data without `missing` labels.
+
 ## 0.2.503
 
 - Fixed: on RKBRMI, `mm(g1, g2, ...; normalize=false)` without `weights` gave

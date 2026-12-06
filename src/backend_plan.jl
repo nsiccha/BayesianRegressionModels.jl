@@ -553,9 +553,28 @@ _brm_collect_data!(_data, @nospecialize(_x::ExprColumn{typeof(constant)});
                    skip=Set{Symbol}(), masked=_BRM_NO_MASKED_AXES) = nothing
 function _brm_collect_data!(data, @nospecialize(x::MultiMembershipTerm); skip=Set{Symbol}(),
                             masked=_BRM_NO_MASKED_AXES)
-    foreach(a -> _brm_collect_data!(data, a; skip, masked), getargs(x))
+    foreach(a -> _brm_collect_member_data!(data, a; skip, masked), getargs(x))
     weights = getfield(x, :weights)
-    isnothing(weights) || foreach(a -> _brm_collect_data!(data, a; skip, masked), weights)
+    isnothing(weights) || foreach(a -> _brm_collect_member_data!(data, a; skip, masked), weights)
+end
+# An `mm(...)` column may hold `missing`: it marks an absent member, which
+# `_brm_prepare_mm` validates and weights 0. Any other read of the same column
+# keeps the never-drop-a-row refusal (`_brm_data_vec`), whichever is collected
+# first.
+_brm_collect_member_data!(data, @nospecialize(x); skip=Set{Symbol}(),
+                          masked=_BRM_NO_MASKED_AXES) =
+    _brm_collect_data!(data, x; skip, masked)
+function _brm_collect_member_data!(data, @nospecialize(x::NamedColumn); skip=Set{Symbol}(),
+                                   masked=_BRM_NO_MASKED_AXES)
+    backing = parent(x)
+    backing isa DataColumn && !(name(x) in skip) && !haskey(masked, name(x)) ||
+        return _brm_collect_data!(data, x; skip, masked)
+    raw = parent(backing)
+    get!(data, name(x)) do
+        raw isa AbstractVector && eltype(raw) >: Missing && !any(ismissing, raw) ?
+            collect(nonmissingtype(eltype(raw)), raw) : raw
+    end
+    _brm_collect_data!(data, backing; skip, masked)
 end
 function _brm_joint_response_values(x::JointResponseColumn;
                                     prefix="BRM backend lowering", allow_imputation=false)
@@ -1412,8 +1431,9 @@ end
 
 _brm_mm_values(raw::CA.CategoricalVector) = CA.unwrap.(raw)
 _brm_mm_values(raw::AbstractVector) = raw
+# A `missing` label marks an absent member, never a level.
 _brm_mm_level_pool(raw::CA.CategoricalVector) = collect(CA.levels(raw))
-_brm_mm_level_pool(raw::AbstractVector) = collect(unique(raw))
+_brm_mm_level_pool(raw::AbstractVector) = collect(skipmissing(unique(raw)))
 
 function _brm_mm_fit_levels(raw_groups; prefix="BRM backend lowering")
     pooled = Any[]
@@ -1450,10 +1470,13 @@ function _brm_prepare_mm(raw_groups::Tuple, raw_weights, normalize::Bool;
             "$prefix: `mm(...)` group column `$(group_names[membership])` " *
             "has $(length(values)) rows; expected $n_obs to match " *
             "`$(group_names[1])`")
-        missing_row = findfirst(ismissing, values)
-        isnothing(missing_row) || error(
-            "$prefix: `mm(...)` group column `$(group_names[membership])` " *
-            "is missing at row $missing_row")
+    end
+    # A `missing` label marks an absent member: the row has no member in that
+    # slot, so the slot's weight is 0 (decision 0wliplh).
+    present = BitMatrix(undef, n_obs, n_memberships)
+    for membership in 1:n_memberships, observation in 1:n_obs
+        present[observation, membership] =
+            !ismissing(group_values[membership][observation])
     end
 
     fitted_levels = isnothing(levels) ?
@@ -1464,6 +1487,12 @@ function _brm_prepare_mm(raw_groups::Tuple, raw_weights, normalize::Bool;
                      for (index, level) in enumerate(fitted_levels))
     group_idx = Vector{Int}(undef, n_obs * n_memberships)
     for observation in 1:n_obs, membership in 1:n_memberships
+        slot = (observation - 1) * n_memberships + membership
+        # An absent member's weight is 0, so any valid level index serves.
+        if !present[observation, membership]
+            group_idx[slot] = 1
+            continue
+        end
         level = group_values[membership][observation]
         haskey(level_map, level) || error(
             "$prefix: replay: `mm(...)` group column " *
@@ -1471,13 +1500,27 @@ function _brm_prepare_mm(raw_groups::Tuple, raw_weights, normalize::Bool;
             "$observation (training levels: $(fitted_levels)). Re-fit with " *
             "`freeze_constants=false` or resample every membership column " *
             "to derive a new shared level set.")
-        group_idx[(observation - 1) * n_memberships + membership] =
-            level_map[level]
+        group_idx[slot] = level_map[level]
     end
 
     weights = Vector{Float64}(undef, n_obs * n_memberships)
     if isnothing(raw_weights)
-        fill!(weights, inv(Float64(n_memberships)))
+        # Equal `1/M` weights per slot. Normalization divides a row by its
+        # total, so the row's present members share it equally.
+        for observation in 1:n_obs
+            n_present = count(@view present[observation, :])
+            normalize && n_present == 0 && error(
+                "$prefix: every `mm(...)` member is missing at row " *
+                "$observation, so its equal weights have no total to be " *
+                "normalized; with `normalize=false` a row whose members are " *
+                "all missing gets no contribution from the block")
+            share = normalize ? inv(Float64(n_present)) :
+                inv(Float64(n_memberships))
+            for membership in 1:n_memberships
+                weights[(observation - 1) * n_memberships + membership] =
+                    present[observation, membership] ? share : 0.0
+            end
+        end
     else
         length(raw_weights) == n_memberships || error(
             "$prefix: internal — `mm(...)` has $n_memberships groups but " *
@@ -1494,6 +1537,23 @@ function _brm_prepare_mm(raw_groups::Tuple, raw_weights, normalize::Bool;
                 "has $(length(values)) rows; expected $n_obs")
             for observation in 1:n_obs
                 value = values[observation]
+                slot = (observation - 1) * n_memberships + membership
+                if !present[observation, membership]
+                    ismissing(value) || value isa Real && iszero(value) || error(
+                        "$prefix: `mm(...)` group column " *
+                        "`$(group_names[membership])` is missing at row " *
+                        "$observation, which marks no member in that slot, " *
+                        "but its weight `$(names[membership])` is " *
+                        "$(repr(value)); an absent member's weight must be 0 " *
+                        "or `missing`")
+                    weights[slot] = 0.0
+                    continue
+                end
+                ismissing(value) && error(
+                    "$prefix: `mm(...)` weight `$(names[membership])` is " *
+                    "missing at row $observation, where group column " *
+                    "`$(group_names[membership])` names a member; a weight " *
+                    "may be missing only where its member is")
                 value isa Real || error(
                     "$prefix: `mm(...)` weight `$(names[membership])` at row " *
                     "$observation must be real; got $(repr(value))")
@@ -1507,13 +1567,13 @@ function _brm_prepare_mm(raw_groups::Tuple, raw_weights, normalize::Bool;
                 isfinite(converted) || error(
                     "$prefix: `mm(...)` weight `$(names[membership])` at row " *
                     "$observation cannot be represented as finite Float64")
-                weights[(observation - 1) * n_memberships + membership] =
-                    converted
+                weights[slot] = converted
             end
         end
         # Only normalization divides by a row's total, so only it needs a
         # positive one. Raw weights are used as given: a row whose weights
-        # are all zero (an exposure no member has) gets no contribution.
+        # are all zero (an exposure no member has, or no member at all) gets
+        # no contribution.
         for observation in 1:n_obs
             row = ((observation - 1) * n_memberships + 1):(observation * n_memberships)
             total = sum(@view weights[row])

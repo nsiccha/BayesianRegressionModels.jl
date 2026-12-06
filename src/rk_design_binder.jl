@@ -95,8 +95,11 @@ input names and order; additional values frozen for caching stay internal.
   interval or fixed domain, non-finite HSGP axis values, a `rows=` column
   that is not 0/1 or not as long as the axis, a `missing` axis value in a row
   the mask carries, a `car` area outside the fitted graph, ragged labels that
-  name no cell, and per-cell inputs whose cell counts disagree, and a numeric
-  scalar a prior reads or the program holds as a literal, at another value.
+  name no cell, per-cell inputs whose cell counts disagree, an `mm(...)`
+  weight that is negative, non-finite, `missing` on a present member or
+  nonzero on an absent one, a normalized `mm(...)` row without a positive
+  total, and a numeric scalar a prior reads or the program holds as a literal,
+  at another value.
 - Checks of data-only model assignments read their values from the bound
   program, so derived axes, grouping keys and masks use the same cached path.
 - A model whose inputs include a value BRM derives from the design in Julia

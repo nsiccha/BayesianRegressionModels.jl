@@ -151,6 +151,17 @@ end
         design = (; g1, g2, y=zeros(length(g1)))
         @test cut_value(rk, binder(design), :mu, u, :b_mm__g1__g2, b) ≈ expected atol=1e-12
     end
+    # A `missing` label marks an absent member (decision 0wliplh): the row's
+    # present members share it, and `missing` is no level. A row without any
+    # member has nothing to normalize; the design is refused, as on `reprocess`.
+    g1 = Union{Missing,String}["x", missing, "y"]
+    g2 = Union{Missing,String}["y", "x", missing]
+    b = reshape([0.5, -1.5], :, 1)
+    @test cut_value(rk, binder((; g1, g2, y=zeros(3))), :mu, u, :b_mm__g1__g2, b) ≈
+        intercept .+ [-0.5, 0.5, -1.5] atol=1e-12
+    @test_throws "has no positive weight total" cut_value(rk,
+        binder((; g1=Union{Missing,String}["x", missing], g2=Union{Missing,String}["y", missing],
+            y=zeros(2))), :mu, u, :b_mm__g1__g2, b)
 end
 
 @stestset "a data-free fit's binder takes the fitted state's level set" begin

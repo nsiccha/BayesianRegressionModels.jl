@@ -25,7 +25,9 @@ import Markdown
     rr=brm_description(SBBRMI(raw;mod=@__MODULE__,total_groups=()))
     @test rr.complete
     @test "\\widetilde w_{jm}=w_{jm}" in rr.equations
-    # Omitted weights are equal 1/M weights under either `normalize`.
+    # Omitted weights are equal: a normalized row's `M_j` present members
+    # share it, and each member keeps 1/M without normalization (decision
+    # 0wliplh: a `missing` label marks an absent member, weighted 0).
     equal=@brm data begin
         mu ~ 1+(1|mm(g1,g2))
         y ~ Normal(mu,1.0)
@@ -34,10 +36,27 @@ import Markdown
         mu ~ 1+(1|mm(g1,g2;normalize=false))
         y ~ Normal(mu,1.0)
     end
-    for model in (equal, equal_raw)
-        re=brm_description(SBBRMI(model;mod=@__MODULE__,total_groups=()))
-        @test re.complete
-        @test "\\widetilde w_{jm}=1/2" in re.equations
-        @test any(p->occursin("row-normalized weights",p),re.prose)
+    re=brm_description(SBBRMI(equal;mod=@__MODULE__,total_groups=()))
+    @test re.complete
+    @test "\\widetilde w_{jm}=1/M_j" in re.equations
+    @test any(p->occursin("row-normalized weights",p),re.prose)
+    @test any(p->occursin("M_j counts the memberships present in row j.",p),re.prose)
+    rer=brm_description(SBBRMI(equal_raw;mod=@__MODULE__,total_groups=()))
+    @test rer.complete
+    @test "\\widetilde w_{jm}=1/2" in rer.equations
+    @test any(p->occursin("unscaled weights",p),rer.prose)
+    @test !any(p->occursin("M_j",p),rer.prose)
+    for d in (r, rr, re, rer)
+        @test any(p->occursin("A missing group label marks an absent membership, whose weight is zero.",p),d.prose)
     end
+    # So do data whose members are absent.
+    absent=(;g1=["a","a","b"],g2=Union{Missing,String}["b",missing,"c"],
+        w1=[2.,1.,0.],w2=Union{Missing,Float64}[1.,missing,3.],y=[.2,.5,.7])
+    absent_model=@brm absent begin
+        mu ~ 1+(1|mm(g1,g2;weights=(w1,w2)))
+        y ~ Normal(mu,1.0)
+    end
+    ra=brm_description(SBBRMI(absent_model;mod=@__MODULE__,total_groups=()))
+    @test ra.complete
+    @test only(filter(c->c.kind===:random_effect,ra.components)).keywords.n_groups==3
 end

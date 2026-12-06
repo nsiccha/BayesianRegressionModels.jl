@@ -4589,8 +4589,7 @@ function _rk_lower_ranef_mm_bucket(context, term::MultiMembershipTerm,
             "memberships' DECLARED levels while the thin layer fits " *
             "observed levels — recode to plain values or await " *
             "declared-pooling support)")
-        any(ismissing, raw) && error(
-            "$prefix: $what grouping `$gname` has missing values")
+        # A `missing` label marks an absent member (`_brm_prepare_mm`).
         _rk_ranef_group_column!(columns, taken, gname, raw, what)
     end
     if !isnothing(weight_names)

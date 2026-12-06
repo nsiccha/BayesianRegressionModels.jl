@@ -210,6 +210,12 @@ untranslated(src) = something(match(r"^UNTRANSLATED = (.*)$"m, src.text), (; cap
         g2=["d", "a", "a", "c", "b", "d"], y))); anchors=false)
     @test prepare_inputs(src) == Set([:g, :g2, :y])
     @test untranslated(src) == "{}"
+    # So are absent members, `missing` labels weighted 0 (decision 0wliplh).
+    src = check_module(RKBRMI(JM.member((;
+        g=Union{Missing,String}["b", "a", missing, "a", "b", "b"],
+        g2=Union{Missing,String}["d", missing, "a", "c", "b", "d"], y))); anchors=false)
+    @test prepare_inputs(src) == Set([:g, :g2, :y])
+    @test untranslated(src) == "{}"
     g = CategoricalArrays.categorical(["b", "a", "c", "a", "b", "b"];
         levels=["c", "b", "a", "z"])
     src = check_module(RKBRMI(JM.toy((; g, y))); anchors=false)

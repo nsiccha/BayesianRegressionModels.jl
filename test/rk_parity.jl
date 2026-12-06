@@ -3285,6 +3285,111 @@ end
     _check_parity_gradient(backend, u)
 end
 
+# A `missing` level marks an absent member (decision 0wliplh): weight 0 under
+# every weight form, never a level; it reads level 1. Row 4's `g1` and row 5's
+# `g2` are absent, with `missing` weights; row 2's `g2` with weight 0.
+# Union [a, b, c].
+_parity_cols_mm_absent = (;
+    y = [0.1, 0.2, 0.3, -0.2, 0.15, 0.05],
+    g1 = Union{Missing,String}["a", "a", "b", missing, "b", "c"],
+    g2 = Union{Missing,String}["b", missing, "c", "a", missing, "b"],
+    w1 = Union{Missing,Float64}[2.0, 1.0, 1.0, missing, 0.5, 1.0],
+    w2 = Union{Missing,Float64}[1.0, 0.0, 3.0, 2.0, missing, 1.0],
+)
+_ref_mm_absent_gidx() = [1, 2, 1, 1, 2, 3, 1, 1, 2, 1, 3, 2]
+# Row 2 without any member as well.
+_parity_cols_mm_none = merge(_parity_cols_mm_absent, (;
+    g1 = Union{Missing,String}["a", missing, "b", missing, "b", "c"],
+    w1 = Union{Missing,Float64}[2.0, missing, 1.0, missing, 0.5, 1.0]))
+_ref_mm_none_gidx() = [1, 2, 1, 1, 2, 3, 1, 1, 2, 1, 3, 2]
+
+# One intercept-only mm block's likelihood, prior, posterior and gradient
+# against the hand oracle at the reference point.
+function _check_parity_mm_intercept(backend, cols, gidx, w)
+    layout = backend.model.layout
+    @test layout.total == 6
+    u = collect(range(-0.4, 0.4; length = layout.total))
+    nt = constrain(layout, u)
+    beta, sigma = _parity_population(nt, backend, :loc)[1], nt.sigma
+    b = only(_parity_ranef(nt, backend).sd) .* _parity_ranef(nt, backend).zflat
+    r = _ref_mm_gather(b, gidx, w)
+    ll = sum(logpdf(Normal(beta + r[i], sigma), cols.y[i]) for i in 1:6)
+    pr = logpdf(Normal(0, 5), beta) + logpdf(Exponential(1), sigma) +
+        logpdf(LogNormal(), only(_parity_ranef(nt, backend).sd)) +
+        sum(logpdf(Normal(0, 1), v) for v in _parity_ranef(nt, backend).zflat)
+    @test _rk_query(backend, :likelihood, u) ≈ ll
+    @test _rk_query(backend, :prior, u) ≈ pr
+    @test _rk_query(backend, :posterior, u) ≈ ll + pr + logjac(layout, u)
+    _check_parity_gradient(backend, u)
+    r
+end
+
+@stestset "rk parity mm intercept (weighted, absent members)" begin
+    weighted(cols) = @brm cols begin
+        loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2)))
+        y ~ Normal(loc, sigma)
+        effect(loc, Intercept) ~ Normal(0, 5)
+        sigma ~ Exponential(1)
+    end
+    w = [2 / 3, 1 / 3, 1.0, 0.0, 1 / 4, 3 / 4, 0.0, 1.0, 1.0, 0.0, 1 / 2, 1 / 2]
+    backend = _parity_backend(weighted(_parity_cols_mm_absent))
+    _check_parity_mm_intercept(backend, _parity_cols_mm_absent,
+        _ref_mm_absent_gidx(), w)
+    # A fit with every member present replays rows with absent members: its
+    # program reads them, with the fit's level set.
+    fit = _parity_backend(weighted(_parity_cols_mm))
+    replay = reprocess(fit, _parity_cols_mm_absent)
+    _check_parity_mm_intercept(replay, _parity_cols_mm_absent,
+        _ref_mm_absent_gidx(), w)
+end
+
+@stestset "rk parity mm intercept (raw weights, absent members)" begin
+    backend = _parity_backend(@brm _parity_cols_mm_none begin
+        loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2), normalize = false))
+        y ~ Normal(loc, sigma)
+        effect(loc, Intercept) ~ Normal(0, 5)
+        sigma ~ Exponential(1)
+    end)
+    w = [2.0, 1.0, 0.0, 0.0, 1.0, 3.0, 0.0, 2.0, 0.5, 0.0, 1.0, 1.0]
+    r = _check_parity_mm_intercept(backend, _parity_cols_mm_none,
+        _ref_mm_none_gidx(), w)
+    @test r[2] == 0
+end
+
+@stestset "rk parity mm intercept (equal weights, absent members)" begin
+    # Normalized: present members share the row equally.
+    backend = _parity_backend(@brm _parity_cols_mm_absent begin
+        loc ~ 1 + (1 | mm(g1, g2))
+        y ~ Normal(loc, sigma)
+        effect(loc, Intercept) ~ Normal(0, 5)
+        sigma ~ Exponential(1)
+    end)
+    _check_parity_mm_intercept(backend, _parity_cols_mm_absent,
+        _ref_mm_absent_gidx(),
+        [0.5, 0.5, 1.0, 0.0, 0.5, 0.5, 0.0, 1.0, 1.0, 0.0, 0.5, 0.5])
+    # Unnormalized: each present member keeps 1/M; a row without members
+    # gets no contribution.
+    raw = _parity_backend(@brm _parity_cols_mm_none begin
+        loc ~ 1 + (1 | mm(g1, g2; normalize = false))
+        y ~ Normal(loc, sigma)
+        effect(loc, Intercept) ~ Normal(0, 5)
+        sigma ~ Exponential(1)
+    end)
+    r = _check_parity_mm_intercept(raw, _parity_cols_mm_none,
+        _ref_mm_none_gidx(),
+        [0.5, 0.5, 0.0, 0.0, 0.5, 0.5, 0.0, 0.5, 0.5, 0.0, 0.5, 0.5])
+    @test r[2] == 0
+    # Normalizing a row without members is refused, at fit and on replay.
+    @test_throws "every `mm(...)` member is missing at row 2" BRM.RKBRMI(
+        @brm _parity_cols_mm_none begin
+            loc ~ 1 + (1 | mm(g1, g2))
+            y ~ Normal(loc, sigma)
+            sigma ~ Exponential(1)
+        end)
+    @test_throws "every `mm(...)` member is missing at row 2" reprocess(
+        backend, _parity_cols_mm_none)
+end
+
 # Exposure weights with rows that have no membership (snag
 # mm-normalize-fal-d416a914): raw weights are used as given, so an all-zero
 # row gets no contribution. Union [a, b, none].

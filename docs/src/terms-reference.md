@@ -264,6 +264,17 @@ weights are used as given, such as exposures, and a row whose weights are all
 zero gets no contribution from the block. It does not combine with a shared
 block ID, `cv_groups` or `centered_groups`.
 
+A `missing` group label marks an absent member, so rows may have different
+numbers of members: `mm(g1, g2, g3)` reads a row with two members from
+`g3 = missing`. An absent member has weight 0 under every weight form and is
+never a level, at fit and on replay. Its supplied weight must be 0 or
+`missing`; a `missing` weight on a present member is refused. Omitted weights
+are equal: under `normalize=true` the row's present members share it, each
+with `1/M_j` for `M_j` present members. Under `normalize=false` each present
+member keeps `1/M`. A row without any member is refused under
+`normalize=true`, as it has no total to divide by, and gets no contribution
+under `normalize=false`.
+
 ```@eval
 Main.BRMTermsReference.table(:groups)
 ```
