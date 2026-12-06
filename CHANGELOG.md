@@ -48,6 +48,15 @@ instead of failing at run time.
   being emitted, so an earlier era's spelling of a component (a fitted state's
   or checkpoint's) keeps a later era's block, such as a stratified one,
   non-centred, as that era wrote it.
+- **A GaussianBlockLaplace carry no longer depends on the CPU's BLAS
+  kernels.** Converting, projecting or narrowing a carry rebuilds each small
+  block's covariance from its Cholesky factor as `F.L*F.L'`, a triangular
+  product that some OpenBLAS kernels round asymmetrically, and the carry
+  refused it: "covariance must be finite and symmetric" (a correlated
+  Student-t collection fit on one fleet host, `test/rk_law_cell_carries.jl`).
+  The rebuilt covariance is now its upper triangle mirrored, the triangle the
+  factorization reads, so a host whose product was already symmetric computes
+  every carry exactly as before.
 - **Requires ReactiveKernels 0.1.522** (compat floor raised; the
   ReactiveKernelsPPL floor stays at 0.2.504's 0.1.347). ReactiveKernelsPPL
   0.1.334 routes a scoped `@plate` row edit into its owning submodel, besides

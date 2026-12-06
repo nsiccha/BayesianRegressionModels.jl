@@ -1,6 +1,9 @@
 # Requires the collection fitted-state export repair (collection-fitte-0303fcc6).
 # An earlier spelling supplies the independent continuation oracle throughout.
 include(joinpath(@__DIR__, "rk_law_cell_fixture.jl"))
+# Each testset is selectable through `BRM_TEST_FILTER`: the streaming one
+# alone runs for about an hour.
+include(joinpath(@__DIR__, "testset_filter.jl"))
 using LogDensityProblems
 
 const CELL_WINDOW = (; subject=reverse(CELL_DATA.subject), y=[-0.15, 0.05, 0.25],
@@ -14,7 +17,7 @@ function cell_state_bytes(state)
 end
 cell_saved(state) = Serialization.deserialize(IOBuffer(cell_state_bytes(state)))
 
-@testset "collection fitted states replay across their law overlays" begin
+@stestset "collection fitted states replay across their law overlays" begin
     for (label, model) in CELL_MODELS
         @testset "$label" begin
             old = older_cells(() -> RKBRMI(model(CELL_DATA)))
@@ -42,7 +45,7 @@ cell_saved(state) = Serialization.deserialize(IOBuffer(cell_state_bytes(state)))
     end
 end
 
-@testset "collection streaming carries continue across their law overlays" begin
+@stestset "collection streaming carries continue across their law overlays" begin
     for (label, model) in CELL_MODELS
         @testset "$label" begin
             initial = older_cells(() -> brm_svi_fit(model(CELL_DATA);
@@ -69,7 +72,7 @@ end
     end
 end
 
-@testset "collection GaussianBlockLaplace carries continue across their law overlays" begin
+@stestset "collection GaussianBlockLaplace carries continue across their law overlays" begin
     for (label, model) in CELL_MODELS
         @testset "$label" begin
             method = GaussianBlockLaplace(averaging_window=2, carry_draws=8, carry_rank=2)

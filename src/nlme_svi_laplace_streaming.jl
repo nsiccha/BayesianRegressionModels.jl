@@ -122,7 +122,7 @@ function _brm_svi_laplace_active(t,previous,layout)
             if first(key)===:unit
                 old=previous.units[last(key)].keys;current=layout.units[last(key)].keys
                 p=[only(findall(==(k),old)) for k in current]
-                b=_brm_svi_carry_block(b.a[p],b.B[p,:],Matrix(b.F.L*b.F.L')[p,p])
+                b=_brm_svi_carry_block(b.a[p],b.B[p,:],_brm_svi_carry_factor_covariance(b.F)[p,p])
             end
             active[key]=b
         else
