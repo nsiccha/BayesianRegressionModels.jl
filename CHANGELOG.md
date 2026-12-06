@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.503
+
+- Fixed: on RKBRMI, `mm(g1, g2, ...; normalize=false)` without `weights` gave
+  each member weight 1 instead of the documented equal `1/M`. SBBRMI, the
+  `mm` docstring and brms (`weights = NULL` gives `1/M` whatever `scale`
+  says) all use `1/M`. An RK fit of that spelling now matches SBBRMI: the
+  block's contribution per row is divided by `M`, so a fitted scale of such a
+  block was `M` times smaller than its SBBRMI counterpart. `brm_description`
+  now also states `1/M` there, not `1`. Supplied weights and the default
+  `normalize=true` are unchanged.
+
 ## 0.2.502
 
 - Changed: `mm(...; weights=(...), normalize=false)` accepts a row whose

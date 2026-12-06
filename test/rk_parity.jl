@@ -3202,6 +3202,34 @@ _ref_mm_gather(b, gidx, w) =
     _check_parity_gradient(backend, u)
 end
 
+# Omitted weights are equal `1/M` weights whatever `normalize` says: the SB
+# data are `fill(1/M)` (`_brm_prepare_mm`) and the `mm` docstring states it.
+@stestset "rk parity mm intercept (equal weights, normalize=false)" begin
+    brmi = @brm _parity_cols_mm begin
+        loc ~ 1 + (1 | mm(g1, g2; normalize = false))
+        y ~ Normal(loc, sigma)
+        effect(loc, Intercept) ~ Normal(0, 5)
+        sigma ~ Exponential(1)
+    end
+    backend = _parity_backend(brmi)
+    layout = backend.model.layout
+    @test layout.total == 6
+    u = collect(range(-0.4, 0.4; length = layout.total))
+    nt = constrain(layout, u)
+    beta, sigma = _parity_population(nt, backend, :loc)[1], nt.sigma
+    b = only(_parity_ranef(nt, backend).sd) .* _parity_ranef(nt, backend).zflat
+    r = _ref_mm_gather(b, _ref_mm_gidx(), fill(0.5, 12))
+    ll = sum(logpdf(Normal(beta + r[i], sigma), _parity_cols_mm.y[i])
+        for i in 1:6)
+    pr = logpdf(Normal(0, 5), beta) + logpdf(Exponential(1), sigma) +
+        logpdf(LogNormal(), only(_parity_ranef(nt, backend).sd)) +
+        sum(logpdf(Normal(0, 1), v) for v in _parity_ranef(nt, backend).zflat)
+    @test _rk_query(backend, :likelihood, u) ≈ ll
+    @test _rk_query(backend, :prior, u) ≈ pr
+    @test _rk_query(backend, :posterior, u) ≈ ll + pr + logjac(layout, u)
+    _check_parity_gradient(backend, u)
+end
+
 @stestset "rk parity mm intercept (weighted)" begin
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2)))

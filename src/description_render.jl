@@ -422,10 +422,12 @@ _brmd_builtin_call(::typeof(vcat),c)=!isempty(_brmd_coordinates(c)) ? _brmd_coor
         prose=(_brmd_text(c,:concatenation),),
         covers=(c.id,)) : nothing
 function _brmd_builtin_call(::typeof(mm),c)
-    normalized=c.keywords.normalize
     weights=c.keywords.weights
+    # Omitted weights are equal `1/M` weights, which sum to one per row
+    # whatever `normalize` says (`_brm_prepare_mm`).
+    normalized=c.keywords.normalize || isnothing(weights)
     n=length(c.arguments)
-    definition=isnothing(weights) ? (normalized ? "\\widetilde w_{jm}=1/"*string(n) : "\\widetilde w_{jm}=1") :
+    definition=isnothing(weights) ? "\\widetilde w_{jm}=1/"*string(n) :
         normalized ? "\\widetilde w_{jm}=w_{jm}/\\sum_h w_{jh}" : "\\widetilde w_{jm}=w_{jm}"
     prose=join((_brmd_text(c,:multi_membership;groups=join((_brmd_path_markdown(a.name) for a in c.arguments),", ")),
         _brmd_text(c,normalized ? :multi_membership_normalized : :multi_membership_unscaled),

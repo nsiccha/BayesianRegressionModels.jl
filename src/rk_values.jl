@@ -419,10 +419,14 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
                     push!(members, gather)
                 end
                 result = Expr(:call, :.+, members...)
-                if grouping.normalize
-                    denom = grouping.weights === nothing ? length(members) :
-                        Expr(:call, :.+, grouping.weights...)
-                    result = Expr(:call, :./, result, denom)
+                # Omitted weights are equal `1/M` weights whatever `normalize`
+                # says, as SBBRMI's data (`_brm_prepare_mm`) and brms have them;
+                # `normalize` divides supplied weights by their row total.
+                if grouping.weights === nothing
+                    result = Expr(:call, :./, result, length(members))
+                elseif grouping.normalize
+                    result = Expr(:call, :./, result,
+                        Expr(:call, :.+, grouping.weights...))
                 end
                 result
             else

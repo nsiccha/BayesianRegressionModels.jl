@@ -25,4 +25,19 @@ import Markdown
     rr=brm_description(SBBRMI(raw;mod=@__MODULE__,total_groups=()))
     @test rr.complete
     @test "\\widetilde w_{jm}=w_{jm}" in rr.equations
+    # Omitted weights are equal 1/M weights under either `normalize`.
+    equal=@brm data begin
+        mu ~ 1+(1|mm(g1,g2))
+        y ~ Normal(mu,1.0)
+    end
+    equal_raw=@brm data begin
+        mu ~ 1+(1|mm(g1,g2;normalize=false))
+        y ~ Normal(mu,1.0)
+    end
+    for model in (equal, equal_raw)
+        re=brm_description(SBBRMI(model;mod=@__MODULE__,total_groups=()))
+        @test re.complete
+        @test "\\widetilde w_{jm}=1/2" in re.equations
+        @test any(p->occursin("row-normalized weights",p),re.prose)
+    end
 end
