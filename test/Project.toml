@@ -549,8 +549,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # 56602aadb (RK 0.1.547, RKPPL 0.1.348) translates host `unique` of a
 # `Union{Missing,…}` column and `nonmissingtype` in a JAX module's
 # `prepare_data`: an `mm(...)` block with absent members codes its levels
-# there (snag jax-host-unique-03e7e47b; test/rk_jax.jl).
-rev = "56602aadbc14dae8b24258294eca6c4e1534c24b"
+# there (snag jax-host-unique-03e7e47b; test/rk_jax.jl). 2e350fa83 (RK 0.1.552,
+# RKPPL 0.1.351) contains d5f94d979 (RKPPL 0.1.350): a binding with real scalar
+# data reuses a retained model's construction (snag rkppl-scalar-abs-b09ae6d0;
+# test/runtime_numeric_settings.jl).
+rev = "2e350fa83b0cd95d6a414ee3610a78082930e137"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -579,17 +582,17 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "56602aadbc14dae8b24258294eca6c4e1534c24b"
+rev = "2e350fa83b0cd95d6a414ee3610a78082930e137"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "56602aadbc14dae8b24258294eca6c4e1534c24b"
+rev = "2e350fa83b0cd95d6a414ee3610a78082930e137"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "56602aadbc14dae8b24258294eca6c4e1534c24b"
+rev = "2e350fa83b0cd95d6a414ee3610a78082930e137"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

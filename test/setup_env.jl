@@ -617,8 +617,11 @@ const PINS = [
     # and translates host `unique` of a `Union{Missing,…}` column and
     # `nonmissingtype` in a JAX module's `prepare_data`, so an `mm(...)` block
     # with absent members codes its levels there (snag jax-host-unique-03e7e47b;
-    # test/rk_jax.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "56602aadbc14dae8b24258294eca6c4e1534c24b"),
+    # test/rk_jax.jl). 2e350fa83 (RK 0.1.552, RKPPL 0.1.351) contains d5f94d979
+    # (RKPPL 0.1.350): a binding with real scalar data reuses a retained model's
+    # construction, so a prior's data scalars keep one prepared query type
+    # (snag rkppl-scalar-abs-b09ae6d0; test/runtime_numeric_settings.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "2e350fa83b0cd95d6a414ee3610a78082930e137"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
