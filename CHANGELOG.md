@@ -40,6 +40,11 @@ instead of failing at run time.
   own kernel instead of sharing the fit's, which ReactiveKernels refused at
   every density or value query as "a different program". A replay with the
   fit's column types still shares the fit's kernel.
+- Requires ReactiveKernels 0.1.547 (`[compat]` floor raised from 0.1.517).
+  Its JAX host code translates `unique` of a column holding `missing` and
+  `nonmissingtype`, so a `jax_source` module of an `mm(...)` block with absent
+  members codes the block's levels in its `prepare_data` from the raw labels
+  alone, as for any other grouping.
 - `brm_description` of an `mm(...)` term states that a missing label marks an
   absent member. With omitted weights and `normalize=true` it writes the
   weight as `1/M_j`, the share of the row's `M_j` present members. Under

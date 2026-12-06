@@ -607,8 +607,12 @@ const PINS = [
     # (test/component_keyed_readings.jl). RKPPL 0.1.335 names a broadcast
     # array prior's computed bound as its definition: a group scale's
     # `restricted.(D, max(0.0, lo), hi)` with data bounds lowers
-    # (test/rk_studentt_scale_priors.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "2a14a0e165731b18c8bb59a758afc4fe50e64eea"),
+    # (test/rk_studentt_scale_priors.jl). 56602aadb (RK 0.1.547, RKPPL 0.1.348)
+    # translates host `unique` of a `Union{Missing,…}` column and
+    # `nonmissingtype` in a JAX module's `prepare_data`, so an `mm(...)` block
+    # with absent members codes its levels there (snag jax-host-unique-03e7e47b;
+    # test/rk_jax.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "56602aadbc14dae8b24258294eca6c4e1534c24b"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
