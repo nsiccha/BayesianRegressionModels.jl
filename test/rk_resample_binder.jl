@@ -159,7 +159,7 @@ end
     b = reshape([0.5, -1.5], :, 1)
     @test cut_value(rk, binder((; g1, g2, y=zeros(3))), :mu, u, :b_mm__g1__g2, b) ≈
         intercept .+ [-0.5, 0.5, -1.5] atol=1e-12
-    @test_throws "has no positive weight total" cut_value(rk,
+    @test_throws "every `mm(...)` member is missing at row 2" cut_value(rk,
         binder((; g1=Union{Missing,String}["x", missing], g2=Union{Missing,String}["y", missing],
             y=zeros(2))), :mu, u, :b_mm__g1__g2, b)
 end

@@ -1250,6 +1250,7 @@ Base.@nospecializeinfer function _brm_backend_context(@nospecialize(brmi::BRMI);
         _brm_collect_non_mm_sources!(non_mm_sources, payload)
     end
     mm_only = setdiff(mm_sources, non_mm_sources)
+    prepass[:mm_only] = mm_only
     retain_mm_sources || union!(skip_data, mm_only)
     prepass[:skip_data] = skip_data
 

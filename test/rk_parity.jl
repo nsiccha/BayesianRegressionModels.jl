@@ -3341,6 +3341,20 @@ end
     replay = reprocess(fit, _parity_cols_mm_absent)
     _check_parity_mm_intercept(replay, _parity_cols_mm_absent,
         _ref_mm_absent_gidx(), w)
+    # Membership-only missing values still obey the joint label/weight rule.
+    @test_throws "an absent member's weight must be 0 or `missing`" BRM.RKBRMI(
+        weighted(merge(_parity_cols_mm_absent,
+            (; w1=[2.0, 1.0, 1.0, 0.5, 0.5, 1.0]))))
+    @test_throws "a weight may be missing only where its member is" BRM.RKBRMI(
+        weighted(merge(_parity_cols_mm_absent,
+            (; w1=Union{Missing,Float64}[missing, 1.0, 1.0, missing, 0.5, 1.0]))))
+    # The exemption does not extend to an ordinary predictor sharing a column.
+    @test_throws "data column `w1` contains `missing` values" BRM.RKBRMI(
+        @brm _parity_cols_mm_absent begin
+            loc ~ 1 + w1 + (1 | mm(g1, g2; weights=(w1, w2)))
+            y ~ Normal(loc, sigma)
+            sigma ~ Exponential(1)
+        end)
 end
 
 @stestset "rk parity mm intercept (raw weights, absent members)" begin
