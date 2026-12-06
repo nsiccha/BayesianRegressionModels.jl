@@ -39,7 +39,9 @@ instead of failing at run time.
   distinct margin priors and blocks inside a component's submodel; stratified
   blocks inside collection cells keep their non-centred body. Earlier programs,
   fitted states and checkpoints remain recognizable as their era. Each level's
-  stratum is `sg = s[indexin(levels(g), g)]`: the RK emission module now
+  stratum is `sg = s[something.(indexin(levels(g), g))]`, integer positions,
+  so a stratum column the model computes (`side = f(h)`) is gathered too
+  (`test/derived_columns.jl`): the RK emission module now
   imports `levels` (`DataAPI.levels`, the level source of a `levels(g)` axis)
   for such value calls; before ReactiveKernelsPPL 0.1.339, RKPPL's own
   lowering of a row-by-level definition also called it. A component's body stated as its law now follows the law era

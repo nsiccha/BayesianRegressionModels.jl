@@ -760,10 +760,13 @@ _rk_ast_plate_cell(index, range, cell) = Expr(:macrocall, Symbol("@plate"),
 #
 # With a law registry (`laws`, law era 9), the block is stated as its law: the
 # level-by-margin matrix `c[levels(g), 1:K]`, each level's row drawn with its
-# stratum's scales (and factor), `sg = s[indexin(levels(g), g)]` the stratum of
-# each level, in the order of the `levels(g)` axis: the emitted module imports
-# the `levels` RKPPL reads that axis with (`_RK_SOURCE_IMPORTS`). A one-margin
-# block reads
+# stratum's scales (and factor), `sg = s[something.(indexin(levels(g), g))]`
+# the stratum of each level, in the order of the `levels(g)` axis: the emitted
+# module imports the `levels` RKPPL reads that axis with
+# (`_RK_SOURCE_IMPORTS`). `something.` makes the positions integers (every
+# level occurs in `g`): RKPPL names a data-only index of a stratum the graph
+# computes (`side = f(h)`) as an index column of its own and gathers only by
+# an integer one. A one-margin block reads
 # `c[levels(g), 1:1] .~ Normal.(0, tau[sg, 1])`, a correlated one
 # `c[j, 1:K] ~ MvNormalCholesky(zeros(K), tau[sg[j], :] .* L[sg[j]])` in a
 # plate over `levels(g)`. Each observation reads its level's row, `b[i, :] =
@@ -800,7 +803,8 @@ function _rk_ast_stratified_group_component!(definitions, statements, taken, nam
     observation_rows = rows(noncentred(Expr(:ref, :s, :i), Expr(:ref, :g, :i)))
     if law
         push!(body.args, Expr(:(=), :sg,
-            Expr(:ref, :s, Expr(:call, :indexin, copy(groups), :g))))
+            Expr(:ref, :s, Expr(:., :something,
+                Expr(:tuple, Expr(:call, :indexin, copy(groups), :g))))))
         level_stratum = Expr(:ref, :sg, :j)
         if K == 1
             push!(body.args, Expr(:call, :.~, Expr(:ref, :c, groups, index),

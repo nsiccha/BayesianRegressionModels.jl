@@ -534,7 +534,7 @@ end
     @test printed(definitions(emitted)[:brm_stratified_group_effects]) == printed(:(
         brm_stratified_group_effects(g, s) = begin
             tau[levels(s), 1:1] .~ restricted.(Normal(0, 1), 0.0, Inf)
-            sg = s[indexin(levels(g), g)]
+            sg = s[something.(indexin(levels(g), g))]
             c[levels(g), 1:1] .~ Normal.(0, tau[sg, 1])
             @plate for i = eachindex(g)
                 b[i, 1:1] = c[g[i], :]
@@ -557,7 +557,7 @@ end
             @plate for k = levels(s)
                 L[k] ~ LKJCholesky(2, eta)
             end
-            sg = s[indexin(levels(g), g)]
+            sg = s[something.(indexin(levels(g), g))]
             @plate for j = levels(g)
                 c[j, 1:2] ~ MvNormalCholesky(zeros(2), tau[sg[j], :] .* L[sg[j]])
             end
