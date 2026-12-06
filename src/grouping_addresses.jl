@@ -254,6 +254,23 @@ function _brm_validate_grouping_specs(keys, specs, reaches, blocks;
     laws
 end
 
+# A multi-membership block is addressed by its `|ID|` alone (user decision
+# `0v9yjl3`): no single member column names it. A statement naming a member of
+# an ID-less `mm(...)` block, and nothing else, says how to give it one.
+function _brm_refuse_mm_member_address(spec, declarations; prefix)
+    for d in declarations
+        d.raw_group isa MultiMembershipTerm && isnothing(d.id) || continue
+        spec.id in _brm_mm_group_names(d.raw_group) || continue
+        call = _brm_mm_spelling(d.raw_group)
+        error("$prefix: `$(_brm_ranef_spelling(spec))` names `$(spec.id)`, a ",
+              "membership column of predictor `$(d.predictor)`'s `$call` block, ",
+              "which carries no `|ID|`. A multi-membership block is addressed by ",
+              "an ID alone: write it `(… | ID | $call)` and address `ID` in its ",
+              "`sd(...)`/`cor(...)` statements.")
+    end
+    nothing
+end
+
 """
     _brm_resolve_grouping_addresses(brmi::BRMI) -> BRMI
 
@@ -299,6 +316,8 @@ Base.@nospecializeinfer function _brm_resolve_grouping_addresses(@nospecialize(b
                          if isnothing(d.id) && !isnothing(_brm_grouping_column(d)))
     groups = unique(vcat(correlated, zerocorr, repeated_groups))
     for spec in specs
+        spec.id in ids || spec.id in idless ||
+            _brm_refuse_mm_member_address(spec, declarations; prefix)
         spec.id in idless || continue
         spec.id in ids && error(
             "$prefix: `$(_brm_ranef_spelling(spec))` is ambiguous: `$(spec.id)` " *

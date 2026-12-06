@@ -1434,6 +1434,15 @@ function _brm_mm_suffix(term::MultiMembershipTerm)
     raw = getfield(term, :normalize) ? "" : "__raw"
     Symbol("mm__", groups, weighted, raw)
 end
+# The `mm(...)` call as a formula writes it, for messages.
+function _brm_mm_spelling(term::MultiMembershipTerm)
+    groups = join(String.(_brm_mm_group_names(term)), ", ")
+    weights = _brm_mm_weight_names(term)
+    options = String[]
+    isnothing(weights) || push!(options, "weights=($(join(String.(weights), ", ")))")
+    getfield(term, :normalize) || push!(options, "normalize=false")
+    isempty(options) ? "mm($groups)" : "mm($groups; $(join(options, ", ")))"
+end
 
 _brm_mm_values(raw::CA.CategoricalVector) = CA.unwrap.(raw)
 _brm_mm_values(raw::AbstractVector) = raw
@@ -1627,7 +1636,7 @@ struct _BRMMultiMembershipPlan{L<:AbstractVector,I<:AbstractVector{Int},
                                C<:Tuple,M<:AbstractMatrix,
                                W<:AbstractVector{Float64}}
     predictor::Symbol
-    id::Nothing
+    id::Union{Nothing,Symbol}
     group::Symbol
     by::Nothing
     levels::L
@@ -1852,16 +1861,17 @@ Base.@nospecializeinfer function _brm_simple_random_effect_plans(
         weight_sources = nothing
         normalize = true
         if multi_membership
-            isnothing(declaration.id) || error(
-                "BRM backend lowering: `mm(...)` cannot carry a shared " *
-                "random-effect ID")
             zero_correlation && error(
                 "BRM backend lowering: `mm(...)` is one shared correlated " *
                 "membership block and does not support `||`")
             groups = _brm_mm_group_names(group_raw)
             weight_sources = _brm_mm_weight_names(group_raw)
             normalize = getfield(group_raw, :normalize)
-            key = (:mm, groups, weight_sources, normalize)
+            id = declaration.id
+            key = (:mm, id, groups, weight_sources, normalize)
+            # As below, one predictor may spell a shared-ID block in several
+            # terms, prepared at its first declaration.
+            key in seen && !isnothing(id) && continue
             key in seen && error(
                 "BRM backend lowering: predictor `$target` repeats " *
                 "multi-membership block `mm($(join(groups, ", ")))`")
@@ -1873,7 +1883,6 @@ Base.@nospecializeinfer function _brm_simple_random_effect_plans(
             prepared_mm = _brm_prepare_mm(
                 raw_groups, raw_weights, normalize;
                 group_names=groups, weight_names=weight_sources)
-            id = nothing
             group = _brm_mm_suffix(group_raw)
             by = nothing
             levels = prepared_mm.levels
@@ -1992,7 +2001,7 @@ Base.@nospecializeinfer function _brm_simple_random_effect_plans(
         n_terms = length(columns)
         if multi_membership
             plans = (plans..., _BRMMultiMembershipPlan(
-                target, nothing, group, nothing, levels, Any[], indices,
+                target, id, group, nothing, levels, Any[], indices,
                 Int[], Int[], Tuple(columns), matrix, intercept_only, false,
                 false, Any[nothing for _ in 1:n_terms], zeros(Int, n_terms),
                 ones(Float64, n_terms), 1.0,

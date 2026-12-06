@@ -212,7 +212,11 @@ function _ranef_blocks(plan, stan)
         push!(seen, d.target)
         binding = get(plan.bindings, d.target, nothing)
         population = !isnothing(binding) && get(binding, :population, false) === true
-        id = d.target in group_blocks ? nothing : _ranef_id_of_binding(d.target, raw_group, by)
+        # An `|ID|` `mm(...)` block's binding names its ID; an ID-less one,
+        # `b_<predictor>_<suffix>`, has none to parse.
+        id = d.target in group_blocks ? nothing :
+            raw_group isa Tuple ? (isnothing(binding) ? nothing : get(binding, :id, nothing)) :
+            _ranef_id_of_binding(d.target, raw_group, by)
         push!(out, RanefBlock(d.target, fam, raw_group, id, by,
                               levels, n_terms, n_groups,
                               z, spec.noncentered, kind === :generated_quantity,
