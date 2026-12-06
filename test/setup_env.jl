@@ -607,8 +607,14 @@ const PINS = [
     # (test/component_keyed_readings.jl). RKPPL 0.1.335 names a broadcast
     # array prior's computed bound as its definition: a group scale's
     # `restricted.(D, max(0.0, lo), hi)` with data bounds lowers
-    # (test/rk_studentt_scale_priors.jl). 56602aadb (RK 0.1.547, RKPPL 0.1.348)
-    # translates host `unique` of a `Union{Missing,…}` column and
+    # (test/rk_studentt_scale_priors.jl). de76b1ce0 (RK 0.1.545, RKPPL
+    # 0.1.347) binds an omitted response observed through a caller-owned law
+    # in a dotted plate cell (`y[i] .~ LogDensity.(f, ...)`) as one array per
+    # index, so `reprocess(fit, design)` and `rk_design_binder(fit)` accept a
+    # design without it (RK snag rkppl-response-c-db276459;
+    # test/rk_kernel_observation_families.jl). b9b4bb63d (RKPPL 0.1.348) is
+    # RK main containing it. 56602aadb (RK 0.1.547, RKPPL 0.1.348) contains it
+    # and translates host `unique` of a `Union{Missing,…}` column and
     # `nonmissingtype` in a JAX module's `prepare_data`, so an `mm(...)` block
     # with absent members codes its levels there (snag jax-host-unique-03e7e47b;
     # test/rk_jax.jl).

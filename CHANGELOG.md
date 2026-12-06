@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.505
+## 0.2.506
 
 - Added: a `missing` group label in `mm(g1, g2, ...)` marks an absent member,
   on SBBRMI and RKBRMI, at fit and on replay (`reprocess`, new data). A row
@@ -59,7 +59,7 @@ instead of failing at run time.
   original BRM version, or start fresh checkpoints. Densities are unchanged
   for data without `missing` labels.
 
-## 0.2.504
+## 0.2.505
 
 - Fixed: on RKBRMI, `mm(g1, g2, ...; normalize=false)` without `weights` gave
   each member weight 1 instead of the documented equal `1/M`. SBBRMI, the
@@ -69,6 +69,22 @@ instead of failing at run time.
   block was `M` times smaller than its SBBRMI counterpart. `brm_description`
   now also states `1/M` there, not `1`. Supplied weights and the default
   `normalize=true` are unchanged.
+
+## 0.2.504
+
+- Fixed: `reprocess(fit, design)` and `rk_design_binder(fit)(design)` accept
+  a design that omits a response observed per index through a caller-owned
+  law, such as a `kernel(...)` cell whose response follows an
+  `_rk_observation_source!` family (`y[i] .~ LogDensity.(f, ...)`). The
+  omitted response binds as arrays per index (an absent stand-in of the
+  fit's cell type), so the graph values of new subjects, such as a kernel's
+  returned `locations`, evaluate from such a fit. Before this, both refused
+  the design with `response_cell_ranks key y must name a dotted plate
+  likelihood`. The fix is in ReactiveKernelsPPL 0.1.347, which is now the
+  `[compat]` floor; BRM's own code is unchanged. Known gap: the stand-in
+  has one cell whatever the design's subject count, where a built-in
+  family's has one per subject (RK snag `rkppl-caller-law-f0096ff4`). A
+  graph value that does not read the response is unaffected.
 
 ## 0.2.503
 
