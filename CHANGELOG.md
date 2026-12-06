@@ -18,11 +18,15 @@ instead of failing at run time.
   a design that omits a response observed per index through a caller-owned
   law, such as a `kernel(...)` cell whose response follows an
   `_rk_observation_source!` family (`y[i] .~ LogDensity.(f, ...)`). The
-  omitted response binds as one array per index, as a built-in family's
-  does, so new subjects can be predicted from such a fit. Before this, both
-  refused the design with `response_cell_ranks key y must name a dotted plate
+  omitted response binds as arrays per index (an absent stand-in of the
+  fit's cell type), so the graph values of new subjects, such as a kernel's
+  returned `locations`, evaluate from such a fit. Before this, both refused
+  the design with `response_cell_ranks key y must name a dotted plate
   likelihood`. The fix is in ReactiveKernelsPPL 0.1.347, which is now the
-  `[compat]` floor; BRM's own code is unchanged.
+  `[compat]` floor; BRM's own code is unchanged. Known gap: the stand-in
+  has one cell whatever the design's subject count, where a built-in
+  family's has one per subject (RK snag `rkppl-caller-law-f0096ff4`). A
+  graph value that does not read the response is unaffected.
 
 ## 0.2.503
 
