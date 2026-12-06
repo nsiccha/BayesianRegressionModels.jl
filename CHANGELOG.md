@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.503
+
+- Added: an `mm(...)` multi-membership block takes an `|ID|`,
+  `(effects | ID | mm(g1, g2; ...))`, on SBBRMI and RKBRMI. The ID is how
+  `sd(...)` and `cor(...)` statements address the block: `sd(eta, ID) ~ …`,
+  `sd(eta, ID, x) ~ …` and `cor(:, ID) ~ LKJCholesky(K, eta)`. Several
+  predictors that name one ID share one correlated block, as with any `|ID|`,
+  and each predictor reads it as the weighted sum over its rows' members.
+  One ID names one `mm(...)` call: the same members, weights and
+  `normalize`. An `|ID|` block takes the shared-block default priors
+  (half-normal scales, `LKJ(1)`), as `(1 | ID | g)` does for an ordinary
+  grouping. So an intercept-only `(1 | ID | mm(...))` block has a
+  half-normal scale where `(1 | mm(...))` keeps its `LogNormal(0, 1)` scale.
+  Known values (`sd(...) = value`), Student-t laws, `r2d2` decompositions,
+  `cv_groups` and `centered_groups` are refused for such a block, each by
+  name.
+- Changed: a statement whose address names only a membership column of an
+  ID-less `mm(...)` block, such as `sd(eta, g1)` for
+  `(1 | mm(g1, g2))`, now errors with that column's block and how to give it
+  an ID. Before, the error said only that no `|g1|` block matched. A member
+  column does not name the block, which spans all of its member columns.
+
 ## 0.2.502
 
 - Changed: `mm(...; weights=(...), normalize=false)` accepts a row whose

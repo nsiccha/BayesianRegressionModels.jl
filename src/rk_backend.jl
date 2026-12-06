@@ -4537,6 +4537,9 @@ _rk_sb_bucket_key(bucket::_RKRanefBucket) = _rk_sb_bucket_key(bucket, Val(bucket
 _rk_sb_bucket_key(bucket, ::Val) = (bucket.id, bucket.group)
 _rk_sb_bucket_key(bucket, ::Val{:gr}) =
     (bucket.id, (first(bucket.grouping.columns), bucket.grouping.by))
+_rk_sb_bucket_key(bucket, ::Val{:mm}) =
+    (bucket.id, (:mm, Tuple(bucket.grouping.columns), bucket.grouping.weights,
+                 bucket.grouping.normalize))
 
 # Lookup name shared by bucket planning and gather attach: the bound
 # column for plain blocks, the synthetic block symbol for mm/gr.
@@ -4572,13 +4575,16 @@ end
 
 function _rk_lower_ranef_mm_bucket(context, term::MultiMembershipTerm,
         targets::Vector{Any}, columns::Dict{Symbol,AbstractVector},
-        taken::Set{Symbol}, derived::Vector{_RKDerivedSpec})
+        taken::Set{Symbol}, derived::Vector{_RKDerivedSpec};
+        id::Union{Nothing,Symbol}=nothing)
     prefix = "RK backend"
     data = context.data
     sym = _rk_mm_block_symbol(term)
     group_names = _brm_mm_group_names(term)
     weight_names = _brm_mm_weight_names(term)
-    what = "predictor `$(first(targets)[1])` `mm(...)` random effect"
+    what = id === nothing ?
+        "predictor `$(first(targets)[1])` `mm(...)` random effect" :
+        "`|$id|` `mm(...)` random-effect block"
     for gname in group_names
         raw = get(data, gname, nothing)
         raw isa AbstractVector || error(
@@ -4612,13 +4618,15 @@ function _rk_lower_ranef_mm_bucket(context, term::MultiMembershipTerm,
         group_names, weight_names, prefix)
     margins = _RKRanefMargin[]
     slices = Tuple{Symbol,Vector{Int}}[]
-    _rk_bucket_margins!(margins, slices, context, targets, nothing, columns,
+    _rk_bucket_margins!(margins, slices, context, targets, id, columns,
         taken, derived, "`mm(...)` random effect")
     isempty(margins) && return nothing
     # SB asymmetry mirror: intercept-only takes the scalar geometry;
     # EVERYTHING else (including a lone slope) takes the correlated path
     # with the vacuous 1x1 LKJ at K = 1 — never the plain slope geometry.
-    kind = if length(margins) == 1 && margins[1].z.kind === :ones
+    # An `|ID|` block is the shared correlated block at any K, as SB's
+    # `ranef_correlated_draws` bucket is.
+    kind = if id === nothing && length(margins) == 1 && margins[1].z.kind === :ones
         :intercept1
     else
         :correlated
@@ -4626,8 +4634,8 @@ function _rk_lower_ranef_mm_bucket(context, term::MultiMembershipTerm,
     eta = kind === :correlated ? 1.0 : NaN
     grouping = _RKRanefGrouping(:mm, group_names, weight_names,
         getfield(term, :normalize), nothing)
-    _RKRanefBucket(nothing, sym, kind, margins, slices, eta,
-        _rk_ranef_bucket_label(nothing, sym), grouping)
+    _RKRanefBucket(id, sym, kind, margins, slices, eta,
+        _rk_ranef_bucket_label(id, sym), grouping)
 end
 
 function _rk_level_codes(col::AbstractVector)
@@ -4696,10 +4704,6 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
             "`(effects | mm(...))`, `(effects | gr(...; by=...))`)")
         if d.descriptor isa MultiMembershipTerm
             what_mm = "predictor `$(d.predictor)` `mm(...)` random effect"
-            isnothing(d.id) || error(
-                "$prefix: $what_mm with `|$(d.id)|` is not in the draws " *
-                "regime (mirrors SB: `mm(...)` already defines one " *
-                "shared coefficient block)")
             _rk_gate_ranef_r2d2!(brmi, d.predictor, what_mm)
         elseif d.descriptor isa Tuple
             what_gr = "predictor `$(d.predictor)` `gr(...; by=...)` " *
@@ -4721,11 +4725,25 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
     gr_decls = Dict{Tuple{Symbol,Symbol},Any}()
     gr_id_keys = Tuple{Symbol,Symbol}[]
     gr_id_decls = Dict{Tuple{Symbol,Symbol},Vector{Any}}()
+    mm_id_keys = Tuple{Symbol,Symbol}[]
+    mm_id_decls = Dict{Tuple{Symbol,Symbol},Vector{Any}}()
     for d in declarations
         desc = d.descriptor
         if desc isa MultiMembershipTerm
-            # ID'd + r2d2-gated above; one bucket per (target, block).
-            key = (d.predictor, _rk_mm_block_symbol(desc))
+            # r2d2-gated above; one bucket per (target, block), or one per
+            # `|ID|` shared by every predictor naming it over the same call.
+            sym = _rk_mm_block_symbol(desc)
+            if d.id !== nothing
+                haskey(id_groups, d.id) && (d.id in plain_ids || id_groups[d.id] != sym) && error(
+                    "$prefix: `|$(d.id)|` sees conflicting grouping factors " *
+                    "(`$(id_groups[d.id])` vs `$sym`) (mirrors SB)")
+                id_groups[d.id] = sym
+                key = (d.id, sym)
+                haskey(mm_id_decls, key) || push!(mm_id_keys, key)
+                push!(get!(mm_id_decls, key, Any[]), d)
+                continue
+            end
+            key = (d.predictor, sym)
             haskey(mm_decls, key) && error(
                 "$prefix: predictor `$(d.predictor)` repeats " *
                 "multi-membership block `mm($(join(_brm_mm_group_names(desc), ", ")))` " *
@@ -4837,6 +4855,16 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
         bucket = _rk_lower_ranef_gr_bucket(context, gcol, bcol,
             Any[(target, d)], columns, taken, derived)
         lookup[(target, sym, nothing)] = bucket
+        isnothing(bucket) || push!(buckets, bucket)
+    end
+    for key in mm_id_keys
+        id, sym = key
+        decls = mm_id_decls[key]
+        bucket = _rk_lower_ranef_mm_bucket(context, first(decls).descriptor,
+            Any[(d.predictor, d) for d in decls], columns, taken, derived; id)
+        for d in decls
+            lookup[(d.predictor, sym, id)] = bucket
+        end
         isnothing(bucket) || push!(buckets, bucket)
     end
     for key in gr_id_keys

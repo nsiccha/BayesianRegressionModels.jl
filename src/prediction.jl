@@ -318,7 +318,8 @@ address its draws without reading the generated Stan.
   columns for a typed `mm(...)` block. Selecting any member names that shared
   block.
 - `id` — the brms-style `|ID|` bucket symbol, or `nothing` for a plain ranef.
-  A bucket is shared across sub-formulas, so it is addressed as ONE block.
+  A bucket is shared across sub-formulas, so it is addressed as ONE block. An
+  `mm(...)` block has one when written `(… | ID | mm(...))`.
 - `by` — the `gr(g, by=b)` stratifying column, or `nothing`.
 - `levels` — the level labels the block's group index was coded through, in
   index order: the training labels fitted by the emitter (`sort(unique(raw))`,
