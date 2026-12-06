@@ -39,7 +39,10 @@ build(b; kwargs...) = SBBRMI(b; mod=@__MODULE__, total_groups=(), kwargs...)
 stanc_ok(sb) = StanBlocks.stanc_check(code(sb); warn_pedantic=false).ok
 # Whether program `c` samples `name` (or an element slice of it) from `law`.
 samples(c, name, law) = occursin(Regex(name * raw"(\[[^\]]*\])?\s*~ " * law), c)
-described(sb) = sprint(show, brm_description(sb).priors)
+# Printed relative to this file's module, so a law reads `Normal` both when the
+# file runs alone and in `test/run.jl`'s fresh module, where `Main` holds no
+# `Normal` and `show` would print `Distributions.Normal`.
+described(sb) = sprint(show, brm_description(sb).priors; context=:module => @__MODULE__)
 error_message(f) = try
     f()
     nothing
