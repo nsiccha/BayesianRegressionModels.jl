@@ -395,7 +395,13 @@ end
         replay = reprocess(fit, design)
         bound = rk_bound_data(replay)
         @test bound.y isa AbstractVector{Vector{Float64}}
-        @test length(bound.y) == length(design.x)
+        # RKPPL 0.1.348 gives an omitted caller-law cell one stand-in cell
+        # whatever the subject count (RK snag rkppl-caller-law-f0096ff4).
+        if law === :caller
+            @test_broken length(bound.y) == length(design.x)
+        else
+            @test length(bound.y) == length(design.x)
+        end
         @test only(rk_draw_values(replay, reshape(u, :, 1), (:locations,)).locations) ≈ oracle
 
         inputs = rk_design_binder(fit)(design)
@@ -404,7 +410,8 @@ end
         query = ReactiveKernels.prepare(fit.model.spec;
             have=(:unconstrained, keys(inputs)...), want=(:locations,), bound=inputs)
         value = Base.invokelatest(query, u)
-        @test (value isa Tuple ? only(value) : value) ≈ oracle
+        # The graph port holds every subject's entries in one array.
+        @test reduce(vcat, value isa Tuple ? only(value) : value) ≈ reduce(vcat, oracle)
         @test isequal(design, saved)
     end
 end
