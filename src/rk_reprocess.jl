@@ -94,10 +94,21 @@ reads through an assignment. A scalar only a `@plate` cell's values or
 observations read (a dose, a known observation scale) is a design input, and
 takes the design's value.
 """
-Base.@nospecializeinfer function reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
+Base.@nospecializeinfer reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         freeze_constants::Bool=true, @nospecialize(resample_groups=()),
         @nospecialize(resample_covariates=()), keep_observed::Bool=false,
-        @nospecialize(held_out=_rk_held_out_names(rk.plan)))
+        @nospecialize(held_out=_rk_held_out_names(rk.plan))) =
+    _rk_reprocess(rk, new_data; freeze_constants, resample_groups, resample_covariates,
+        keep_observed, held_out, own_kernel=true)
+
+# `own_kernel=false` is the design binder's replay: it cuts the fit's graph and
+# never reads a replay's own, so a replay whose inputs the fit's graph does not
+# declare keeps sharing that graph instead of building its own
+# (`_rk_same_input_types`).
+Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
+        freeze_constants::Bool, @nospecialize(resample_groups),
+        @nospecialize(resample_covariates), keep_observed::Bool,
+        @nospecialize(held_out), own_kernel::Bool)
     prefix = "RK reprocess"
     covariates = _rk_forecast_covariates(rk.plan, resample_covariates, keep_observed; prefix)
     isempty(covariates) || freeze_constants || throw(ArgumentError("$prefix: " *
@@ -124,7 +135,8 @@ Base.@nospecializeinfer function reprocess(@nospecialize(rk::RKBRMI), @nospecial
             for name in keys(_rk_training_columns(parent(rk)))
             if _brm_df_has_column(new_data, name))...)
     end
-    _rk_frozen_reprocess(rk, new_data; held_out, resample_groups, covariates, car_units, prefix)
+    _rk_frozen_reprocess(rk, new_data; held_out, resample_groups, covariates, car_units, prefix,
+        own_kernel)
 end
 
 # Once per design. Neither this nor the helpers below specialize on the fit or
@@ -132,7 +144,8 @@ end
 # once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         @nospecialize(held_out), @nospecialize(resample_groups), @nospecialize(covariates),
-        @nospecialize(car_units), prefix, @nospecialize(prior_responses=nothing))
+        @nospecialize(car_units), prefix, @nospecialize(prior_responses=nothing),
+        own_kernel::Bool=true)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
     _rk_refuse_level_correlated_resample(parent(rk), groups; prefix)
     _rk_refuse_grouped_hsgp_resample(parent(rk), groups; prefix)
@@ -205,7 +218,20 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         fitted_names == replay_names || _rk_refuse_replay_coordinates(plan,
             fitted_names, replay_names; prefix)
     end
-    isempty(covariates) && return replay
+    if isempty(covariates)
+        own_kernel && !_rk_same_input_types(rk, replay) || return replay
+        # A design whose array inputs have other element types or ranks than
+        # the fit's binding (an `mm(...)` member column that holds `missing`
+        # for absent members) generates another program, which the fit's graph
+        # refuses (rkppl-use §1, "Rebinding one lowering"; snag
+        # `rkppl-fitted-gra-9f428b0c`). Build the kernel for this binding,
+        # sharing the fit's translated program. Its coordinates are the ones
+        # checked above, so the fit's draws keep their meaning where they did.
+        return _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan,
+            _rk_rebuild_model(replay); program=replay.program, bound=replay.bound,
+            source=brm_source(rk), model_plan=plan, generated_design,
+            draw_binding=compatible ? rk.prepared.draw_binding : Ref(nothing)), records)
+    end
     # A forecast replay's coordinates are its own (the design's missing
     # entries in place of the fit's), and a reused build describes its
     # original binding only: build the kernel for this binding, sharing the
@@ -340,6 +366,24 @@ end
 
 # The kernel of a backend's own binding (ReactiveKernels package extension).
 function _rk_rebuild_model end
+
+# Whether every array input `replay` binds has the element type and rank it
+# has in `fit`'s binding. RKPPL declares a data input by those two (and a
+# scalar by its type), so a replay that keeps them generates the program the
+# fit's graph was built from (rkppl-use §1). Scalars are not compared: an
+# omitted scalar binds as RKPPL's absent value, which the fit's declaration
+# admits, and RKPPL still refuses a scalar of another type when it is read.
+Base.@nospecializeinfer function _rk_same_input_types(@nospecialize(fit::RKBRMI),
+        @nospecialize(replay::RKBRMI))
+    fitted = rk_bound_data(fit)
+    for (name, value) in pairs(rk_bound_data(replay))
+        haskey(fitted, name) || continue
+        _rk_array_input_type(value) == _rk_array_input_type(fitted[name]) || return false
+    end
+    true
+end
+_rk_array_input_type(::AbstractArray{T,N}) where {T,N} = AbstractArray{T,N}
+_rk_array_input_type(_) = nothing
 
 # The `mi()` covariates a forecast replay takes the design's missing entries of
 # (`resample_covariates` with `keep_observed=true`). Each must be a

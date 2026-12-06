@@ -28,6 +28,18 @@ instead of failing at run time.
   which has no total to divide it by. A design bound through
   `rk_design_binder` is refused there in the same way. Before, every `missing`
   group label was refused. Data without `missing` fit as before.
+- Changed: `rk_design_binder(rk)(design)` no longer returns an `mm(...)`
+  block's raw member columns (its labels, and its supplied weights) when the
+  fit's graph reads them only through the members' level positions and
+  weights, which the inputs hold. A design with absent members, whose
+  member columns hold `missing`, then binds to the fit's graph, which declares
+  them without `missing`, under the same input names as a design without. A
+  cut that takes `keys(binder(design))` as its inputs needs no change.
+- Fixed: a `reprocess` replay whose array columns have other element types
+  or ranks than the fit's (member columns holding `missing`, say) builds its
+  own kernel instead of sharing the fit's, which ReactiveKernels refused at
+  every density or value query as "a different program". A replay with the
+  fit's column types still shares the fit's kernel.
 - `brm_description` of an `mm(...)` term states that a missing label marks an
   absent member. With omitted weights and `normalize=true` it writes the
   weight as `1/M_j`, the share of the row's `M_j` present members. Under

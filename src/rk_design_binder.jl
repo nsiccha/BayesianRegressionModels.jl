@@ -76,6 +76,12 @@ input names and order; additional values frozen for caching stay internal.
 - Selecting only some grouping columns of a joined block retains its other
   margins. The population helper draws the selected margins conditionally on
   those retained values at fitted labels, and jointly at wholly new labels.
+- An `mm(...)` block's raw member columns (its labels, and its supplied
+  weights) are not among `binder(design)`'s inputs when the fit's graph reads
+  them only through values the inputs hold: each member's level positions and
+  weights and the rows' totals. A design with absent members (`missing`
+  labels) then binds to the fit's graph, which declares those columns without
+  `missing`, under the same input names as one without.
 - `binder.fitted` holds the inputs no design changes (the training columns
   behind fitted anchors, a `car(...)` term's fitted graph, `constant(...)`
   values, a resampled grouping's fitted level set). Bind them once with
@@ -118,6 +124,9 @@ struct RKDesignBinder
     held_out::Tuple{Vararg{Symbol}}
     # The fit's data columns: what a design's kind is read from.
     columns::Vector{Symbol}
+    # Raw `mm(...)` member columns no cut of the fit's graph reads
+    # (`_rk_unread_member_columns`), left out of `binder(design)`.
+    unread::Vector{Symbol}
     fitted::NamedTuple
     # The values a cut supplies for the resampled groupings' new levels, by
     # name (`_rk_level_inputs`).
@@ -189,7 +198,7 @@ Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
         for (name, input) in pairs(levels.inputs))
     sites = _rk_condition_sites(rk, conditions, redrawn, Tuple(held_out))
     RKDesignBinder(rk, groups, sites, Tuple(held_out), sort!(collect(training)),
-        merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
+        _rk_unread_member_columns(rk), merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
         _RKOnce(), Dict{Any,Any}(), ReentrantLock())
 end
 
@@ -257,7 +266,47 @@ Base.@nospecializeinfer _rk_fit_constant_names(@nospecialize(rk::RKBRMI)) = rk.f
 Base.@nospecializeinfer function (binder::RKDesignBinder)(@nospecialize(design))
     plan, inputs = _rk_design_binding(binder, design)
     _rk_check_fit_coordinates(binder.levels, plan; prefix="RK design binder")
-    merge(NamedTuple{inputs}(_rk_plan_columns(plan)), binder.levels.values)
+    kept = isempty(binder.unread) ? inputs : Tuple(n for n in inputs if !(n in binder.unread))
+    merge(NamedTuple{kept}(_rk_plan_columns(plan)), binder.levels.values)
+end
+
+# The raw `mm(...)` member columns (labels and supplied weights) that no cut of
+# the fit's graph reads: each statement reading one is a data-only definition
+# among the fit's bound inputs (the members' level positions, their weights and
+# the rows' totals, `src/rk_values.jl`, and the block's joint level set), whose
+# values a design's inputs hold. A `missing` label or weight (an absent member,
+# decision 0wliplh) makes such a column `Union{Missing,…}`, an element type the
+# fit's graph does not declare, and ReactiveKernels checks every bound input
+# against its declaration (rkppl-use §1), so `binder(design)` leaves these
+# columns out, for every design, so its names do not depend on whether one has
+# absent members (snag `rkppl-fitted-gra-9f428b0c`).
+Base.@nospecializeinfer function _rk_unread_member_columns(@nospecialize(rk::RKBRMI))
+    candidates = Set{Symbol}()
+    for bucket in _rk_replay_buckets(rk.plan)
+        grouping = bucket.grouping
+        grouping.form === :mm || continue
+        for column in grouping.columns
+            column isa Symbol && push!(candidates, column)
+        end
+        grouping.weights === nothing && continue
+        for column in grouping.weights
+            column isa Symbol && push!(candidates, column)
+        end
+    end
+    isempty(candidates) && return Symbol[]
+    inputs = Set{Symbol}(keys(rk_bound_data(rk)))
+    statements = [_brm_undoc(s) for s in _rk_retained_program(rk).main.args
+        if !(s isa LineNumberNode)]
+    unread = Symbol[]
+    for column in sort!(collect(candidates))
+        column in inputs || continue
+        held = all(statements) do s
+            column in _rk_source_symbols!(Set{Symbol}(), s) || return true
+            Meta.isexpr(s, :(=), 2) && s.args[1] isa Symbol && s.args[1] in inputs
+        end
+        held && push!(unread, column)
+    end
+    unread
 end
 
 # A draw of the fit on a design that resamples groupings. The design's binding
@@ -590,9 +639,11 @@ Base.@nospecializeinfer function _rk_design_replay_binding(binder::RKDesignBinde
     plan, keys(_rk_plan_columns(plan))
 end
 
+# The binder cuts the fit's graph, so its replay builds no graph of its own.
 Base.@nospecializeinfer _rk_design_replay(binder::RKDesignBinder, @nospecialize(design)) =
-    reprocess(binder.rk, design;
-    resample_groups=binder.resample_groups, held_out=binder.held_out)
+    _rk_reprocess(binder.rk, design; freeze_constants=true,
+        resample_groups=binder.resample_groups, resample_covariates=(), keep_observed=false,
+        held_out=binder.held_out, own_kernel=false)
 
 _rk_design_input(source::_RKFixedInput, _design) = source.value
 _rk_design_input(source::_RKDesignInput, design) = _brm_df_column(design, source.column)

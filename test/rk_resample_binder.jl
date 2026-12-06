@@ -38,6 +38,11 @@ membership(d) = @brm d begin
     mu ~ 1 + (1 | mm(g1, g2))
     y ~ Normal(mu, sigma)
 end
+weighted_membership(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + (1 | mm(g1, g2; weights = (w1, w2)))
+    y ~ Normal(mu, sigma)
+end
 stratified(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | gr(g, by = s))
@@ -162,6 +167,38 @@ end
     @test_throws "has no positive weight total" cut_value(rk,
         binder((; g1=Union{Missing,String}["x", missing], g2=Union{Missing,String}["y", missing],
             y=zeros(2))), :mu, u, :b_mm__g1__g2, b)
+    # The fit's graph declares the member columns `String`, and reads them only
+    # through the members' level positions and weights, which the inputs hold:
+    # the raw labels are left out, so designs with and without absent members
+    # share the input names, and one prepared cut (the brm-use recipe) serves
+    # both (snag rkppl-fitted-gra-9f428b0c).
+    complete = binder((; g1=["x", "y"], g2=["y", "x"], y=zeros(2)))
+    absent = binder((; g1, g2, y=zeros(3)))
+    @test !haskey(complete, :g1) && !haskey(complete, :g2)
+    @test keys(complete) == keys(absent)
+    @test binder_value(rk, binder, (; g1, g2, y=zeros(3)), :mu, u, :b_mm__g1__g2, b) ≈
+        intercept .+ [-0.5, 0.5, -1.5] atol=1e-12
+end
+
+@stestset "a weighted multi-membership block with absent members" begin
+    rk = RKBRMI(RM.weighted_membership(merge(MEMBERS,
+        (; w1=[2.0, 1.0, 1.0, 3.0, 1.0], w2=[1.0, 1.0, 3.0, 1.0, 1.0]))))
+    u = distinct(rk)
+    intercept = ReactiveKernelsPPL.constrain(rk.model.layout, u).mu_Intercept
+    binder = rk_design_binder(rk; resample_groups=[:g1, :g2])
+    # Levels [x, y]: row 1 weighs x 2:1 against y; row 2's g1 is absent (its
+    # weight `missing`), row 3's g2 with weight 0; normalized per row.
+    design = (; g1=Union{Missing,String}["x", missing, "y"],
+        g2=Union{Missing,String}["y", "x", missing],
+        w1=Union{Missing,Float64}[2.0, missing, 1.0], w2=Union{Missing,Float64}[1.0, 4.0, 0.0],
+        y=zeros(3))
+    b = reshape([0.5, -1.5], :, 1)
+    expected = intercept .+ [(2 * 0.5 + 1 * -1.5) / 3, 0.5, -1.5]
+    inputs = binder(design)
+    @test !any(in(keys(inputs)), (:g1, :g2, :w1, :w2))
+    @test cut_value(rk, inputs, :mu, u, :b_mm__g1__g2__w__w1__w2, b) ≈ expected atol=1e-12
+    @test binder_value(rk, binder, design, :mu, u, :b_mm__g1__g2__w__w1__w2, b) ≈
+        expected atol=1e-12
 end
 
 @stestset "a data-free fit's binder takes the fitted state's level set" begin

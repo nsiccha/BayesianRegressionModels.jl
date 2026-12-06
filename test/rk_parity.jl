@@ -3404,6 +3404,12 @@ end
     # its mm groupings are resampled. This design retains the same level set.
     fit = _parity_backend(_parity_mm_weighted(_parity_cols_mm))
     replay = reprocess(fit, _parity_cols_mm_absent; resample_groups=[:g1, :g2])
+    # Its `Union{Missing,…}` member columns generate another program than the
+    # fit's `String`/`Float64` ones, so the replay builds its own graph; a
+    # design with the fit's column types shares the fit's (snag
+    # rkppl-fitted-gra-9f428b0c).
+    @test replay.model !== fit.model
+    @test reprocess(fit, _parity_cols_mm; resample_groups=[:g1, :g2]).model === fit.model
     w = [2 / 3, 1 / 3, 1.0, 0.0, 1 / 4, 3 / 4, 0.0, 1.0, 1.0, 0.0, 1 / 2, 1 / 2]
     _check_parity_mm_intercept(replay, _parity_cols_mm_absent,
         _ref_mm_absent_gidx(), w)
