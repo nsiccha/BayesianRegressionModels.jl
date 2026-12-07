@@ -12,8 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.506
+## 0.2.505
 
+- Fixed: on RKBRMI, `mm(g1, g2, ...; normalize=false)` without `weights` gave
+  each member weight 1 instead of the documented equal `1/M`. SBBRMI, the
+  `mm` docstring and brms (`weights = NULL` gives `1/M` whatever `scale`
+  says) all use `1/M`. An RK fit of that spelling now matches SBBRMI: the
+  block's contribution per row is divided by `M`, so a fitted scale of such a
+  block was `M` times smaller than its SBBRMI counterpart. `brm_description`
+  now also states `1/M` there, not `1`. Supplied weights and the default
+  `normalize=true` are unchanged.
 - Added: a `missing` group label in `mm(g1, g2, ...)` marks an absent member,
   on SBBRMI and RKBRMI, at fit and on replay (`reprocess`, new data). A row
   then belongs to fewer than `M` members, such as a patient seen by two
@@ -70,17 +78,6 @@ instead of failing at run time.
   therefore changes. Finish existing checkpointed runs of such models on their
   original BRM version, or start fresh checkpoints. Densities are unchanged
   for data without `missing` labels.
-
-## 0.2.505
-
-- Fixed: on RKBRMI, `mm(g1, g2, ...; normalize=false)` without `weights` gave
-  each member weight 1 instead of the documented equal `1/M`. SBBRMI, the
-  `mm` docstring and brms (`weights = NULL` gives `1/M` whatever `scale`
-  says) all use `1/M`. An RK fit of that spelling now matches SBBRMI: the
-  block's contribution per row is divided by `M`, so a fitted scale of such a
-  block was `M` times smaller than its SBBRMI counterpart. `brm_description`
-  now also states `1/M` there, not `1`. Supplied weights and the default
-  `normalize=true` are unchanged.
 
 ## 0.2.504
 
