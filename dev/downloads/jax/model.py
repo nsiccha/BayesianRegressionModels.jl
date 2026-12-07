@@ -546,6 +546,7 @@ def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> PreparedData
     g_fit = np.asarray(g_fit, dtype=object)
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
+    X_mu = np.asarray(np.concatenate([np.ones((len(g),), dtype=np.float64)[:, None], x[:, None]], axis=1), dtype=np.float64)
     value = _brm_fit_levels_np(g_fit)
     g_fit_levels = value
     value_2 = _brm_level_indices_np(g, g_fit_levels)
@@ -554,7 +555,6 @@ def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> PreparedData
     ppl_last_b_mu_g_g_z = 4 + 2 * ppl_axis1_b_mu_g_g_z
     ppl_first_pop_mu_beta_pop = ppl_last_b_mu_g_g_z + 1
     ppl_last_pop_mu_beta_pop = ppl_first_pop_mu_beta_pop + 1
-    X_mu = np.concatenate([np.ones((len(g),), dtype=np.float64)[:, None], x[:, None]], axis=1)
     return PreparedData({"ppl_last_b_mu_g_g_z": StaticInt(ppl_last_b_mu_g_g_z), "ppl_axis1_b_mu_g_g_z": StaticInt(ppl_axis1_b_mu_g_g_z), "ppl_first_pop_mu_beta_pop": StaticInt(ppl_first_pop_mu_beta_pop), "ppl_last_pop_mu_beta_pop": StaticInt(ppl_last_pop_mu_beta_pop), "g_level": np.asarray(g_level, dtype=np.int64), "x": np.asarray(x, dtype=np.float64), "X_mu": np.asarray(X_mu, dtype=np.float64), "y": np.asarray(y, dtype=np.float64)})
 
 
@@ -585,6 +585,8 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     if not (jnp.asarray(x).ndim == 1 and (jnp.asarray(x).dtype == jnp.float64)):
         raise ValueError("authored argument requires AbstractVector{Float64}")
     x = jnp.asarray(x)
+    if not (jnp.asarray(X_mu).ndim == 2 and (jnp.asarray(X_mu).dtype == jnp.float64)):
+        raise ValueError("authored argument requires AbstractMatrix{Float64}")
     X_mu = jnp.asarray(X_mu)
     if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
         raise ValueError("authored argument requires AbstractVector{Float64}")
