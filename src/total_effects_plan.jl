@@ -480,34 +480,45 @@ function _sb_total_plan(brmi, prepared, predictor, overrides, buckets, sd_overri
     for (prior,id) in zip(scale_priors,column_ids)
         isnothing(prior) || _sb_total_scale_prior(prior) || return ineligible(
             "its $(isnothing(id) ? "random-effect" : "`sd(:, $id)`") prior `$prior` is not supported " *
-            "(supported: Normal, LogNormal, Cauchy, Exponential, TDist, LocationScale or Gamma, " *
-            "or one of them truncated at zero with no upper bound)")
+            "(supported: $_SB_TOTAL_SCALE_SUPPORTED)")
     end
     (; target,group,columns,design,A,W,group_records,prior_info,scale_priors,column_ids,scale_configured,
        claimed,absorbed,remaining,remaining_priors=all_priors[remaining],passthrough=Tuple(direct),indices,levels)
 end
 
-# A random-effect scale prior exact totals support: a family on the positive
-# half-line, or one truncated at zero with no upper bound. On the `lower=0`
-# scale the truncation only renormalizes by a constant, so the emitted support
-# stays the ordinary positive half-line. Its arguments are read by the emitted
-# program (`_sb_merge_bound_vector_prior`), so they may be data.
+# A random-effect scale prior exact totals and S2Z support: a family on the
+# positive half-line, alone, truncated at zero with no upper bound, or
+# restricted there. `restricted(F; lower = 0)` and `restricted(F, 0, Inf)` reach
+# the plan as the declaration bound `F(args...; lower = 0)`
+# (`_brm_restricted_law`): `F`'s density on the scale's own support, the law a
+# plain `F` already states. On the `lower=0` scale the truncation only
+# renormalizes by a constant. Either way the emitted support stays the ordinary
+# positive half-line. Its arguments are read by the emitted program
+# (`_sb_merge_bound_vector_prior`), so they may be data.
+const _SB_TOTAL_SCALE_FAMILIES = (Normal,LogNormal,Cauchy,Exponential,TDist,LocationScale,Gamma)
+const _SB_TOTAL_SCALE_SUPPORTED =
+    "Normal, LogNormal, Cauchy, Exponential, TDist, LocationScale or Gamma, alone, " *
+    "truncated at zero (`truncated(F; lower = 0)`) or restricted there " *
+    "(`restricted(F; lower = 0)`), with no upper bound"
 _sb_total_scale_prior(_prior) = false
 _sb_total_scale_prior(prior::ExprColumn) =
     _sb_total_scale_prior(getf(prior), getargs(prior), getkwargs(prior))
 _sb_total_scale_prior(f, _args, kwargs) =
-    isempty(kwargs) && f in (Normal,LogNormal,Cauchy,Exponential,TDist,LocationScale,Gamma)
+    f in _SB_TOTAL_SCALE_FAMILIES && (isempty(kwargs) || _sb_total_zero_bound(kwargs))
 _sb_total_scale_prior(::typeof(truncated), args, kwargs) =
-    _sb_total_zero_truncation(args, kwargs) && _sb_total_scale_prior(first(args))
+    _sb_total_zero_truncation(args, kwargs) && _sb_total_scale_family(first(args))
+# A supported family with no bound of its own.
+_sb_total_scale_family(prior) = prior isa ExprColumn && isempty(getkwargs(prior)) &&
+    getf(prior) in _SB_TOTAL_SCALE_FAMILIES
 # `truncated(F; lower = 0)` or `truncated(F, 0, Inf)`: a zero lower bound, no upper.
-function _sb_total_zero_truncation(args, kwargs)
-    if length(args) == 3 && isempty(kwargs)
-        lower, upper = args[2], args[3]
-    elseif length(args) == 1 && haskey(kwargs, :lower) && issubset(keys(kwargs), (:lower, :upper))
-        lower, upper = kwargs.lower, get(kwargs, :upper, Inf)
-    else
-        return false
-    end
+_sb_total_zero_truncation(args, kwargs) =
+    length(args) == 3 && isempty(kwargs) ? _sb_total_zero_bounds(args[2], args[3]) :
+        length(args) == 1 && _sb_total_zero_bound(kwargs)
+# The keywords `lower = 0` and, if present, `upper = Inf`.
+_sb_total_zero_bound(kwargs) = haskey(kwargs, :lower) &&
+    issubset(keys(kwargs), (:lower, :upper)) &&
+    _sb_total_zero_bounds(kwargs.lower, get(kwargs, :upper, Inf))
+function _sb_total_zero_bounds(lower, upper)
     lower, upper = _sb_effect_prior_arg(lower), _sb_effect_prior_arg(upper)
     lower isa Real && iszero(lower) && upper isa Real && upper == Inf
 end
