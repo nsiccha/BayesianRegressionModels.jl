@@ -524,6 +524,87 @@ end
     end
     indices
 end
+# An `mm(...)` member column's positions among its block's joint levels
+# (`vcat(g1, g2)`): `brm_level_indices`, except that a `missing` label marks an
+# absent member (decision 0wliplh). Its weight is 0 (`brm_member_weights`), so
+# it reads level 1, which every block has.
+@_brm_traceable function brm_member_level_indices(labels::AbstractVector, source::AbstractVector)
+    levels = brm_fit_levels(source)
+    lookup = Dict{eltype(levels),Int}()
+    for k in 1:length(levels)
+        lookup[levels[k]] = k
+    end
+    indices = zeros(Int, length(labels))
+    for r in 1:length(labels)
+        position = 1
+        if !ismissing(labels[r])
+            position = get(lookup, labels[r], 0)
+            if position == 0
+                throw(ErrorException("RK backend: group label `$(labels[r])` is not one of \
+                    the $(length(levels)) fitted levels. A replay keeps the fitted levels of \
+                    every grouping it does not resample; name the grouping in \
+                    `resample_groups` to take the new data's own levels."))
+            end
+        end
+        indices[r] = position
+    end
+    indices
+end
+# An `mm(...)` member's weight in each row: its supplied weight, and 0 where the
+# member is absent (a `missing` label, whose supplied weight may be `missing`).
+# It refuses what `_brm_prepare_mm` refuses, so a design bound without that
+# preparation (`rk_design_binder`, a `jax_source` module) is refused as a
+# replay is.
+@_brm_traceable function brm_member_weights(labels::AbstractVector, weights::AbstractVector)
+    out = zeros(Float64, length(labels))
+    for r in 1:length(labels)
+        if ismissing(labels[r])
+            if !ismissing(weights[r])
+                if weights[r] != 0
+                    throw(ErrorException("RK backend: an `mm(...)` member is missing \
+                        at row $r, which marks no member in that slot, but its weight is \
+                        $(weights[r]); an absent member's weight must be 0 or `missing`"))
+                end
+            end
+        else
+            if ismissing(weights[r])
+                throw(ErrorException("RK backend: an `mm(...)` weight is missing at \
+                    row $r, where its group column names a member; a weight may be \
+                    missing only where its member is"))
+            end
+            if !(isfinite(weights[r]) && weights[r] >= 0)
+                throw(ErrorException("RK backend: an `mm(...)` weight at row $r is \
+                    $(weights[r]); weights must be finite and nonnegative"))
+            end
+            out[r] = weights[r]
+        end
+    end
+    out
+end
+# With omitted weights: 1 where the member is present, 0 where it is absent.
+@_brm_traceable function brm_member_presence(labels::AbstractVector)
+    out = zeros(Float64, length(labels))
+    for r in 1:length(labels)
+        if !ismissing(labels[r])
+            out[r] = 1.0
+        end
+    end
+    out
+end
+# The row totals a normalized `mm(...)` block divides by. A row needs a positive
+# one; the planner refuses a zero total before binding, and a bound design is
+# refused here instead of dividing by zero.
+@_brm_traceable function brm_member_total(total::AbstractVector)
+    for r in 1:length(total)
+        if !(total[r] > 0)
+            throw(ErrorException("RK backend: an `mm(...)` row has no positive \
+                weight total to be normalized: its members are all missing or \
+                all weighted 0. With `normalize=false` such a row gets no \
+                contribution from the block."))
+        end
+    end
+    total
+end
 # A shared `|ID|` block's fitted levels when its predictors group their rows by
 # different columns: the union of the columns' labels, in the order
 # `_brm_joint_levels` gives SBBRMI. The planner checks overlap when fitting;

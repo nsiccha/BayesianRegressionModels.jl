@@ -4595,8 +4595,7 @@ function _rk_lower_ranef_mm_bucket(context, term::MultiMembershipTerm,
             "memberships' DECLARED levels while the thin layer fits " *
             "observed levels — recode to plain values or await " *
             "declared-pooling support)")
-        any(ismissing, raw) && error(
-            "$prefix: $what grouping `$gname` has missing values")
+        # A `missing` label marks an absent member (`_brm_prepare_mm`).
         _rk_ranef_group_column!(columns, taken, gname, raw, what)
     end
     if !isnothing(weight_names)
@@ -8863,6 +8862,7 @@ function _rk_gate_crossed_columns!(columns::Dict{Symbol,AbstractVector},
         n_obs::Int, mi_packed::Set{Symbol}=Set{Symbol}();
         statistical_inputs::Set{Symbol}=Set{Symbol}(),
         masked_axes::Set{Symbol}=Set{Symbol}(),
+        member_sources::Set{Symbol}=Set{Symbol}(),
         bound_columns::AbstractDict=Dict{Symbol,Any}())
     prefix = "RK backend"
     for key in sort!(collect(keys(columns)))
@@ -8880,7 +8880,10 @@ function _rk_gate_crossed_columns!(columns::Dict{Symbol,AbstractVector},
             "$n_obs (one observation axis in slice 1)")
         # A masked-only HSGP axis may hold `missing` in the rows no mask
         # carries; preparation refuses it in a carried row.
-        (key in mi_packed || key in masked_axes) && any(ismissing, values) && continue
+        # A membership-only source may mark absent members with `missing`;
+        # the member preparation checks its labels and weights together.
+        (key in mi_packed || key in masked_axes || key in member_sources) &&
+            any(ismissing, values) && continue
         any(ismissing, values) && error(
             "$prefix: column `$key` has missing values; v1 models " *
             "missingness for `mi()` responses only")
@@ -9741,8 +9744,9 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         _rk_plan_reads!(readers, component)
     end
     bound_columns = _rk_bound_columns(response_specs, readers)
+    member_sources = get(context.prepass, :mm_only, Set{Symbol}())
     _rk_gate_crossed_columns!(columns, n_obs, mi_packed; statistical_inputs,
-        masked_axes, bound_columns)
+        masked_axes, member_sources, bound_columns)
     _rk_gate_trials_values!(response_specs, columns, n_obs)
     _rk_gate_multinomial_trials!(response_specs, columns, n_obs)
     _rk_gate_evidence_values!(response_specs, columns, n_obs)

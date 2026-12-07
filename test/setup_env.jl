@@ -613,8 +613,19 @@ const PINS = [
     # index, so `reprocess(fit, design)` and `rk_design_binder(fit)` accept a
     # design without it (RK snag rkppl-response-c-db276459;
     # test/rk_kernel_observation_families.jl). b9b4bb63d (RKPPL 0.1.348) is
-    # RK main containing it.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "b9b4bb63d1062400b07ecb905996eedbbe85c8b8"),
+    # RK main containing it. 56602aadb (RK 0.1.547, RKPPL 0.1.348) contains it
+    # and translates host `unique` of a `Union{Missing,…}` column and
+    # `nonmissingtype` in a JAX module's `prepare_data`, so an `mm(...)` block
+    # with absent members codes its levels there (snag jax-host-unique-03e7e47b;
+    # test/rk_jax.jl). 2e350fa83 (RK 0.1.552, RKPPL 0.1.351) contains d5f94d979
+    # (RKPPL 0.1.350): a binding with real scalar data reuses a retained model's
+    # construction, so a prior's data scalars keep one prepared query type
+    # (snag rkppl-scalar-abs-b09ae6d0; test/runtime_numeric_settings.jl).
+    # 4f23b536c (RK 0.1.553, RKPPL 0.1.354) gives an omitted response observed
+    # in a plate over its own indices one cell per index of the values that
+    # plate gathers, a caller-owned law's included (snag
+    # rkppl-caller-law-f0096ff4; test/rk_kernel_observation_families.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "4f23b536cfca9c95d9b02b68782596502b5063bc"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main

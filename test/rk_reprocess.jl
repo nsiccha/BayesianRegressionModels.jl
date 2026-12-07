@@ -727,7 +727,21 @@ end
             @test replay.program === rk.program
             @test ext._rk_program(replay).mod === ext._rk_program(rk).mod
             bound = rk_bound_data(replay)
-            @test isequal(Dict(pairs(bound)), fresh(replay))
+            columns = fresh(replay)
+            # An omitted response binds as RKPPL's absent stand-in, whose
+            # values nothing can read, so it is compared by its cells: from
+            # RKPPL 0.1.354 it holds one vector cell per subject (rkppl-use
+            # §14, "Arrays per index"), where the translation holds one flat
+            # absent column. This cell is not dotted (`y[i] ~`), so RKPPL
+            # sizes its cells from no data: only their count and rank count.
+            omitted = haskey(design, :y) ? () : (:y,)
+            @test Set(keys(bound)) == Set(keys(columns))
+            @test isequal(Dict(k => v for (k, v) in pairs(bound) if !(k in omitted)),
+                Dict(k => v for (k, v) in columns if !(k in omitted)))
+            for name in omitted
+                @test length(bound[name]) == length(design.subject)
+                @test all(cell -> ndims(cell) == 1, bound[name])
+            end
             @test rk_bound_data(replay) === bound
         end
         replay = reprocess(rk, rows_of(PK, [4, 1]))

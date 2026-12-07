@@ -353,16 +353,37 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
     end
     # One level position per row of a grouping, named for that grouping and
     # read by every bucket over it. A multi-membership column's positions are
-    # into its bucket's joint levels, so they are named for those as well.
+    # into its bucket's joint levels, so they are named for those as well, and
+    # a `missing` label there marks an absent member (decision 0wliplh).
     indices = Dict{Symbol,Symbol}()
     if grouping.form !== :gr
         for col in grouping.columns
             indices[col] = get!(level_indices, (col, levels_of)) do
                 idx = _rk_ast_fresh_name(grouping.form === :mm ?
                     string(group, "_", col, "_level") : string(col, "_level"), taken)
-                push!(stmts, Expr(:(=), idx, Expr(:call, :brm_level_indices, col, levels_of)))
+                push!(stmts, Expr(:(=), idx, Expr(:call, grouping.form === :mm ?
+                    :brm_member_level_indices : :brm_level_indices, col, levels_of)))
                 idx
             end
+        end
+    end
+    # Each `mm(...)` member's weight per row, 0 where the member is absent: its
+    # supplied weight, or with omitted weights its presence. A normalized block
+    # divides by the rows' totals of these, which must be positive.
+    member_weights = Symbol[]
+    member_total = nothing
+    if grouping.form === :mm
+        for (j, col) in enumerate(grouping.columns)
+            weight = _rk_ast_fresh_name(string(group, "_", col, "_weight"), taken)
+            push!(stmts, Expr(:(=), weight, grouping.weights === nothing ?
+                Expr(:call, :brm_member_presence, col) :
+                Expr(:call, :brm_member_weights, col, grouping.weights[j])))
+            push!(member_weights, weight)
+        end
+        if grouping.normalize
+            member_total = _rk_ast_fresh_name(string(group, "_total"), taken)
+            push!(stmts, Expr(:(=), member_total, Expr(:call, :brm_member_total,
+                Expr(:call, :.+, member_weights...))))
         end
     end
     # `gr(g; cor=...)`: the levels of every margin are correlated by the
@@ -411,18 +432,17 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
             coef = if grouping.form === :gr
                 Expr(:ref, draws, :(:), margin)
             elseif grouping.form === :mm
-                members = Any[]
-                for (j, col) in enumerate(grouping.columns)
-                    gather = gather_margin(col, margin)
-                    grouping.weights === nothing ||
-                        (gather = Expr(:call, :.*, grouping.weights[j], gather))
-                    push!(members, gather)
-                end
+                members = Any[Expr(:call, :.*, member_weights[j], gather_margin(col, margin))
+                              for (j, col) in enumerate(grouping.columns)]
                 result = Expr(:call, :.+, members...)
+                # `normalize` divides a row by its total, so with omitted
+                # weights its present members share it equally. Without it,
+                # omitted weights are equal `1/M` weights, as SBBRMI's data
+                # (`_brm_prepare_mm`) and brms have them.
                 if grouping.normalize
-                    denom = grouping.weights === nothing ? length(members) :
-                        Expr(:call, :.+, grouping.weights...)
-                    result = Expr(:call, :./, result, denom)
+                    result = Expr(:call, :./, result, member_total)
+                elseif grouping.weights === nothing
+                    result = Expr(:call, :./, result, length(members))
                 end
                 result
             else

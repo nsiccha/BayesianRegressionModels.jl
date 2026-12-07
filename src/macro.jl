@@ -423,12 +423,20 @@ function gr end
 
 Multi-membership grouping marker for random effects. Each observation belongs
 to two or more grouping levels and receives the weighted sum of their shared
-random-effect coefficients. `weights` is either omitted (equal `1/M` weights)
-or a tuple of one data column per group. Supplied weights must be finite and
+random-effect coefficients. `weights` is either omitted (equal weights) or a
+tuple of one data column per group. Supplied weights must be finite and
 nonnegative. By default each row is normalized to sum to one, so every row
 needs a positive total. Set `normalize=false` to use the weights as given,
 such as exposures: a row may then have weight zero in every slot, and it gets
 no contribution from the block.
+
+A `missing` group label marks an absent member: a row with fewer than `M`
+members leaves its other slots `missing`. An absent member has weight 0 and
+is never a level. Its supplied weight must be 0 or `missing`, and a present
+member's weight must not be `missing`. With omitted weights, the members
+present in a row share it equally under `normalize=true`, and each keeps
+`1/M` under `normalize=false`. A row without any member is refused under
+`normalize=true` and gets no contribution under `normalize=false`.
 
 `@brm` lowers this surface immediately to a typed
 `MultiMembershipTerm`; the Stan backend validates and materializes it, including

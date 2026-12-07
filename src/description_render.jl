@@ -422,15 +422,23 @@ _brmd_builtin_call(::typeof(vcat),c)=!isempty(_brmd_coordinates(c)) ? _brmd_coor
         prose=(_brmd_text(c,:concatenation),),
         covers=(c.id,)) : nothing
 function _brmd_builtin_call(::typeof(mm),c)
-    normalized=c.keywords.normalize
     weights=c.keywords.weights
+    # A member whose label is missing is absent and weighs 0 (`_brm_prepare_mm`).
+    # Omitted weights are equal: the `M_j` present members share a normalized
+    # row, and keep `1/M` without normalization, so such a row sums to one only
+    # when every member is present.
+    normalized=c.keywords.normalize
+    shared=isnothing(weights) && normalized
     n=length(c.arguments)
-    definition=isnothing(weights) ? (normalized ? "\\widetilde w_{jm}=1/"*string(n) : "\\widetilde w_{jm}=1") :
+    definition=shared ? "\\widetilde w_{jm}=1/M_j" :
+        isnothing(weights) ? "\\widetilde w_{jm}=1/"*string(n) :
         normalized ? "\\widetilde w_{jm}=w_{jm}/\\sum_h w_{jh}" : "\\widetilde w_{jm}=w_{jm}"
     prose=join((_brmd_text(c,:multi_membership;groups=join((_brmd_path_markdown(a.name) for a in c.arguments),", ")),
         _brmd_text(c,normalized ? :multi_membership_normalized : :multi_membership_unscaled),
         _brmd_text(c,:multi_membership_weights;weights=isnothing(weights) ? _brmd_text(c,:equal_weights) :
-            "\$"*brm_description_math(c,weights)*"\$"))," ")
+            "\$"*brm_description_math(c,weights)*"\$"),
+        _brmd_text(c,:multi_membership_absent),
+        (shared ? (_brmd_text(c,:multi_membership_present),) : ())...)," ")
     BRMDescriptionFragment(prose=(prose,),
         equations=(definition,),covers=(c.id,))
 end
