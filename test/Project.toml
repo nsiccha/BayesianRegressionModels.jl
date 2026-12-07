@@ -555,8 +555,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # test/runtime_numeric_settings.jl). 4f23b536c (RK 0.1.553, RKPPL 0.1.354)
 # gives an omitted response observed in a plate over its own indices one cell
 # per index, a caller-owned law's included (snag rkppl-caller-law-f0096ff4;
-# test/rk_kernel_observation_families.jl).
-rev = "4f23b536cfca9c95d9b02b68782596502b5063bc"
+# test/rk_kernel_observation_families.jl). 0fbaddf0b (RK 0.1.553, RKPPL
+# 0.1.356) checks a computed probability vector shared by every row once,
+# before the rows (snag rk-mixture-invar-9c758315;
+# test/heterogeneous_mixtures.jl).
+rev = "0fbaddf0b5b23dc83824d02d15e57a387c48e7fe"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -585,17 +588,17 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4f23b536cfca9c95d9b02b68782596502b5063bc"
+rev = "0fbaddf0b5b23dc83824d02d15e57a387c48e7fe"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4f23b536cfca9c95d9b02b68782596502b5063bc"
+rev = "0fbaddf0b5b23dc83824d02d15e57a387c48e7fe"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4f23b536cfca9c95d9b02b68782596502b5063bc"
+rev = "0fbaddf0b5b23dc83824d02d15e57a387c48e7fe"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.506
+
+- Fixed: on RKBRMI, a mixture whose components have different families
+  (`MixtureModel` responses with a shared mixing weight) again computes each
+  component's row-invariant work, such as a shared shape or scale, once per
+  evaluation, not once per row. Values and gradients are unchanged. The repair
+  is in ReactiveKernelsPPL 0.1.356, which now checks a computed probability
+  vector shared by every row once, before the rows; the compat floor is raised
+  to `ReactiveKernelsPPL = "0.1.356"`.
+
 ## 0.2.505
 
 - Fixed: on RKBRMI, `mm(g1, g2, ...; normalize=false)` without `weights` gave
