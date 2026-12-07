@@ -625,7 +625,16 @@ const PINS = [
     # in a plate over its own indices one cell per index of the values that
     # plate gathers, a caller-owned law's included (snag
     # rkppl-caller-law-f0096ff4; test/rk_kernel_observation_families.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "4f23b536cfca9c95d9b02b68782596502b5063bc"),
+    # 0fbaddf0b (RK 0.1.553, RKPPL 0.1.356) checks a computed probability
+    # vector shared by every row (`Ref([1 .- w, w])`) once, before the rows, so
+    # a mixture component's row-invariant work runs once per evaluation (snag
+    # rk-mixture-invar-9c758315; test/heterogeneous_mixtures.jl).
+    # 45ce698b2 (RK 0.1.559, RKPPL 0.1.362) contains 45b2e58f0 (RKPPL
+    # 0.1.358): a design that omits the response sizes it by the rows of a
+    # matrix-product law argument, so `y .~ Normal.(X * b, s)` predicts on a
+    # design without `y` (snag rkppl-absent-res-61909bf1;
+    # test/matrix_vector_assignment.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "45ce698b25327a97910e6b37440f696b46404b0f"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main

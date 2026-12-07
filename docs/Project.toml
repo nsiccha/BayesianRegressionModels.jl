@@ -43,11 +43,11 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4f23b536cfca9c95d9b02b68782596502b5063bc"
+rev = "45ce698b25327a97910e6b37440f696b46404b0f"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4f23b536cfca9c95d9b02b68782596502b5063bc"
+rev = "45ce698b25327a97910e6b37440f696b46404b0f"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.StanBlocks]
