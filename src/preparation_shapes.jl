@@ -80,6 +80,15 @@ function _brm_operand_shape(x::NamedColumn)
     backing isa _BRMComponentInput && return _brm_operand_shape(backing.value)
     backing isa ExprColumn{typeof(assign)} && return _brm_operand_shape(last(getargs(backing)))
     backing isa ExprColumn{typeof(~)} || return nothing
+    if _brm_operation_role(backing) === :predictor && !_brm_kernel_value_input(x)
+        # A formula returns one value per row of its terms, not one per
+        # distinct grouping level. Reuse the row-axis reader so gathers and
+        # term settings on other axes keep the same meaning in both backends.
+        lengths = _brm_kernel_lp_data_lengths(x)
+        isempty(lengths) && return nothing
+        n = last(first(lengths))
+        return all(pair -> last(pair) == n, lengths) ? (n,) : nothing
+    end
     lhs, prior = getargs(backing, 2)
     lhs isa NamedColumn && parent(lhs) isa MissingColumn && prior isa ExprColumn ||
         return nothing
@@ -99,7 +108,8 @@ function _brm_operand_shape(x::ExprColumn)
         end
         return nothing
     end
-    (_brm_is_elementwise_builtin(f) || f isa _BRMRowScale || f === _brm_dotted_product) ||
+    scalar_f = f isa _BRMBroadcastCall ? f.f : f
+    (_brm_is_elementwise_builtin(scalar_f) || f isa _BRMRowScale || f === _brm_dotted_product) ||
         return nothing
     shapes = map(_brm_operand_shape, getargs(x))
     any(isnothing, shapes) && return nothing
