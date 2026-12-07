@@ -57,17 +57,17 @@ instead of failing at run time.
   The rebuilt covariance is now its upper triangle mirrored, the triangle the
   factorization reads, so a host whose product was already symmetric computes
   every carry exactly as before.
-- **Requires ReactiveKernels 0.1.522** (compat floor raised; the
-  ReactiveKernelsPPL floor stays at 0.2.504's 0.1.347). ReactiveKernelsPPL
-  0.1.334 routes a scoped `@plate` row edit into its owning submodel, besides
-  the per-cell LKJ factors, joint normal/Student-t slice laws and scoped
-  overlays on submodels called inside plate cells this draft already used.
-  The test environment keeps 0.2.504's ReactiveKernels pin `b9b4bb63d`, which
-  contains them, and pins Enzyme dogfood `8d569e33` (0.13.223,
-  libEnzyme `9b12ed29`). It carries the `union_payload_loads` repair, which
-  the correlated stratified law's gradients need, and
-  `dynamic_entry_reserve_split`, which lets the gradient of a row gather
-  `M[idx, :]`, as in grouped `hsgp(x; by=g)` terms, compile.
+- **Compat floors unchanged.** ReactiveKernelsPPL 0.1.334 routes a scoped
+  `@plate` row edit into its owning submodel, besides the per-cell LKJ
+  factors, joint normal/Student-t slice laws and scoped overlays on submodels
+  called inside plate cells these laws also use. 0.2.505's floors,
+  ReactiveKernels 0.1.547 and ReactiveKernelsPPL 0.1.354, and its
+  ReactiveKernels test pin `4f23b536c` contain them. The test environment
+  pins Enzyme dogfood `8d569e33` (0.13.223, libEnzyme `9b12ed29`). It
+  carries the `union_payload_loads` repair, which the correlated stratified
+  law's gradients need, and `dynamic_entry_reserve_split`, which lets the
+  gradient of a row gather `M[idx, :]`, as in grouped `hsgp(x; by=g)` terms,
+  compile.
 
 ## 0.2.505
 
