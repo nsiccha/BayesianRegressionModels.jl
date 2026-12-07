@@ -2363,6 +2363,20 @@ the totals beside the group's conventional blocks:
 julia --project=test test/total_effects_selection.jl
 ```
 
+## Zero-bounded scale priors on S2Z and exact totals
+
+`s2z_scale_prior_bounds.jl` checks that an S2Z block's `sd(...)` prior
+written `restricted(F; lower = 0)` or `restricted(F, 0, Inf)` emits the same
+Stan program as plain `F`, for an `(1 | g)` block addressed `sd(lp, g)` and for
+one-margin `|ID|` buckets. A `truncated(F; lower = 0)` scale gives a BridgeStan
+density that differs from plain `F`'s by one constant. Other bounds and
+families stay refused, and the error lists the supported laws. The shared
+scale-prior rule is checked directly, and on an exact-total block:
+
+```sh
+julia --project=test test/s2z_scale_prior_bounds.jl
+```
+
 ## Exact-total descriptions
 
 `description_totals.jl` describes each synthetic model under the default

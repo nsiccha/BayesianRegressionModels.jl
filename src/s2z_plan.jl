@@ -245,12 +245,12 @@ function _sb_s2z_plan(brmi, prepared, predictor, overrides, rho, requested;
             append!(scale_priors, isnothing(sd) ? fill(nothing, length(plan.columns)) : sd.sd_prior)
             push!(claimed, key)
         end
-        for prior in scale_priors
-            isnothing(prior) && continue
-            prior isa ExprColumn || throw(ArgumentError("unsupported scale prior"))
-            isempty(getkwargs(prior)) || throw(ArgumentError("unsupported scale prior"))
-            getf(prior) in (Normal, LogNormal, Cauchy, Exponential, TDist, LocationScale, Gamma) ||
-                throw(ArgumentError("unsupported scale prior"))
+        # The scale priors exact totals take (`_sb_total_scale_prior`): both
+        # emit `tau` through the same positive vector prior.
+        for (prior, id) in zip(scale_priors, column_ids)
+            isnothing(prior) || _sb_total_scale_prior(prior) || throw(ArgumentError(
+                "its $(isnothing(id) ? "random-effect" : "`sd(:, $id)`") scale prior " *
+                "`$prior` is not supported (supported: $_SB_TOTAL_SCALE_SUPPORTED)"))
         end
         weights = _s2z_resolve_rho(rho, J, K, group; coordinates)
         return (; target, group, columns, design, B, prior_info, scale_priors,
