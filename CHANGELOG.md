@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.507
+
+- SBBRMI sum-to-zero blocks (`s2z_groups`) now take a scale prior bounded at
+  zero: `sd(...) ~ restricted(F; lower = 0)`, `restricted(F, 0, Inf)` and
+  `truncated(F; lower = 0)` (or `truncated(F, 0, Inf)`), for `F` one of Normal,
+  LogNormal, Cauchy, Exponential, TDist, LocationScale or Gamma. Before, S2Z
+  refused them with "unsupported scale prior" although the conventional block
+  took them. The `restricted` forms are `F`'s own law on the positive scale, so
+  they emit the same program as plain `F`; the truncated forms differ from it
+  by a constant. Exact totals (`total_groups`) follow the same rule and now take
+  the `restricted` forms too. A refused scale prior now names its address and
+  the supported laws.
+
 ## 0.2.506
 
 - A data matrix now contracts with a formula predictor in model-scope
