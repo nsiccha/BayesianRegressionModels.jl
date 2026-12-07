@@ -19,8 +19,19 @@ instead of failing at run time.
   component's row-invariant work, such as a shared shape or scale, once per
   evaluation, not once per row. Values and gradients are unchanged. The repair
   is in ReactiveKernelsPPL 0.1.356, which now checks a computed probability
-  vector shared by every row once, before the rows; the compat floor is raised
-  to `ReactiveKernelsPPL = "0.1.356"`.
+  vector shared by every row once, before the rows.
+- Fixed: on RKBRMI, predictive laws and draws on a replay whose design omits
+  the response work when the response's law reads a matrix product, such as
+  `y ~ Normal(X * b, 1)` with a declared `b[1:K]`. For example,
+  `reprocess(rk, (; X, K))` followed by `ReactiveKernelsPPL.prepare_predictive`
+  now gives one predictive law per row of the design's `X`. Before, preparing
+  it raised a `ContractValidationError` ("this binding generates a different
+  program"), or for `eta = X * b; y .~ Normal.(eta, 1)` a `DimensionMismatch`,
+  because the absent `y` was sized as one entry. The repair is in
+  ReactiveKernelsPPL 0.1.358. A literal number beside the product, as in
+  `Normal(0.5 .+ X * b, 1)`, is still refused on such a design (an open
+  ReactiveKernels todo).
+- The compat floor is raised to `ReactiveKernelsPPL = "0.1.358"`.
 
 ## 0.2.506
 

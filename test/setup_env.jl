@@ -629,7 +629,12 @@ const PINS = [
     # vector shared by every row (`Ref([1 .- w, w])`) once, before the rows, so
     # a mixture component's row-invariant work runs once per evaluation (snag
     # rk-mixture-invar-9c758315; test/heterogeneous_mixtures.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "0fbaddf0b5b23dc83824d02d15e57a387c48e7fe"),
+    # 45ce698b2 (RK 0.1.559, RKPPL 0.1.362) contains 45b2e58f0 (RKPPL
+    # 0.1.358): a design that omits the response sizes it by the rows of a
+    # matrix-product law argument, so `y .~ Normal.(X * b, s)` predicts on a
+    # design without `y` (snag rkppl-absent-res-61909bf1;
+    # test/matrix_vector_assignment.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "45ce698b25327a97910e6b37440f696b46404b0f"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
