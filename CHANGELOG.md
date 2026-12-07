@@ -45,12 +45,18 @@ instead of failing at run time.
   `nonmissingtype`, so a `jax_source` module of an `mm(...)` block with absent
   members codes the block's levels in its `prepare_data` from the raw labels
   alone, as for any other grouping.
-- Requires ReactiveKernelsPPL 0.1.350 (`[compat]` floor raised from 0.1.347).
+- Requires ReactiveKernelsPPL 0.1.354 (`[compat]` floor raised from 0.1.347).
   From RKPPL 0.1.291 to 0.1.349, every RK binding whose data held a real
   scalar, such as a prior argument read from data, built the model anew, so
   each binding prepared another query type. RKPPL 0.1.350 reuses the retained
   model's construction again: a prior's data scalars give one program and one
   query type, as `test/runtime_numeric_settings.jl` checks.
+- Fixed: a design that omits a kernel cell's response observed through a
+  caller-owned law (0.2.504) binds one stand-in cell per subject of the
+  design, as a built-in family's does, in `reprocess` and
+  `rk_design_binder`. Before, the stand-in had one cell whatever the subject
+  count. This closes 0.2.504's known gap and comes from ReactiveKernelsPPL
+  0.1.354 (RK snag `rkppl-caller-law-f0096ff4`); BRM's code is unchanged.
 - `brm_description` of an `mm(...)` term states that a missing label marks an
   absent member. With omitted weights and `normalize=true` it writes the
   weight as `1/M_j`, the share of the row's `M_j` present members. Under

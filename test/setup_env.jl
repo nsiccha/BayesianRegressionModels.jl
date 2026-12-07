@@ -621,7 +621,11 @@ const PINS = [
     # (RKPPL 0.1.350): a binding with real scalar data reuses a retained model's
     # construction, so a prior's data scalars keep one prepared query type
     # (snag rkppl-scalar-abs-b09ae6d0; test/runtime_numeric_settings.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "2e350fa83b0cd95d6a414ee3610a78082930e137"),
+    # 4f23b536c (RK 0.1.553, RKPPL 0.1.354) gives an omitted response observed
+    # in a plate over its own indices one cell per index of the values that
+    # plate gathers, a caller-owned law's included (snag
+    # rkppl-caller-law-f0096ff4; test/rk_kernel_observation_families.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "4f23b536cfca9c95d9b02b68782596502b5063bc"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
