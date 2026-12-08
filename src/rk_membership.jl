@@ -95,14 +95,12 @@ end
     brm_output_draws(rk::RKBRMI, unconstrained_draws, unconstrained_names;
                      logical, role=:membership)
 
-Pass `role=:membership`: it is the only role answered on an `RKBRMI`.
-
 Each draw's per-row component-membership probabilities of the `MixtureModel`
 response `logical`, as a draws × n·K matrix: row `s` holds draw `s`'s `n x K`
 matrix in column-major order (row `i`, component `k`), the column order of
 SBBRMI's `y_membership.i.k`, so `reshape(M[s, :], n, K)` reads draw `s` on
 both backends. Entry `(i, k)` is `w_ik f_k(y_i) / sum_j w_ij f_j(y_i)`; each
-row sums to 1.
+row sums to 1. Pass `role=:membership`, the only role answered on an `RKBRMI`.
 
 Input rows are draws of `rk`'s unconstrained coordinates, the only thing an
 RK fit writes; `unconstrained_names` names the columns (any order; the
