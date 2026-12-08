@@ -206,7 +206,9 @@ warfarin_turnover_prediction(
 # The observation family on RKBRMI: the log density of one observation, a gamma
 # law with mean `mu` and variance `sigma² + mu² / kappa`. Stan's `gamma_lpdf`
 # rejects a shape or rate that is not positive and finite; here such a point has
-# density zero, so an optimiser that steps there reads -Inf and not an error.
+# density zero and the call returns -Inf. BRM's NLME preparation evaluates the
+# model at the zero unconstrained point, where a 70 kg subject has `ka == ke`
+# and the closed-form concentration is 0 / 0.
 function warfarin_gamma2_overdisp_logpdf(y::Real, mu::Real, sigma::Real, kappa::Real)
     variance = sigma^2 + mu^2 / kappa
     shape, rate = mu^2 / variance, mu / variance
