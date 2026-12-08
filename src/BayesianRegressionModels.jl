@@ -249,6 +249,9 @@ include("rk_adaptive_centering.jl")
 include("adaptive_centering_cells.jl")
 include("rk_centering_cells.jl")
 include("posterior_diagnostics.jl")
+# A `MixtureModel` response's component membership on RKBRMI, replayed from
+# unconstrained draws through the RK graph (role `:membership`).
+include("rk_membership.jl")
 # Per-draw random-effect SDs, correlations and per-level effects, read from
 # the emitted carriers through the descriptor and the description metadata.
 include("ranef_draws.jl")
