@@ -607,13 +607,16 @@ const PINS = [
     # (test/component_keyed_readings.jl). RKPPL 0.1.335 names a broadcast
     # array prior's computed bound as its definition: a group scale's
     # `restricted.(D, max(0.0, lo), hi)` with data bounds lowers
-    # (test/rk_studentt_scale_priors.jl). de76b1ce0 (RK 0.1.545, RKPPL
+    # (test/rk_studentt_scale_priors.jl). It contains 6c18c3d9f (RKPPL 0.1.334),
+    # which routes an overlay's scoped `@plate` row edit into its owning
+    # submodel, as BRM's stratified law overlay (law era 9) writes (RK snag
+    # rkppl-stratified-c6ac425d). de76b1ce0 (RK 0.1.545, RKPPL
     # 0.1.347) binds an omitted response observed through a caller-owned law
     # in a dotted plate cell (`y[i] .~ LogDensity.(f, ...)`) as one array per
     # index, so `reprocess(fit, design)` and `rk_design_binder(fit)` accept a
     # design without it (RK snag rkppl-response-c-db276459;
     # test/rk_kernel_observation_families.jl). b9b4bb63d (RKPPL 0.1.348) is
-    # RK main containing it. 56602aadb (RK 0.1.547, RKPPL 0.1.348) contains it
+    # RK main containing both. 56602aadb (RK 0.1.547, RKPPL 0.1.348) contains both
     # and translates host `unique` of a `Union{Missing,…}` column and
     # `nonmissingtype` in a JAX module's `prepare_data`, so an `mm(...)` block
     # with absent members codes its levels there (snag jax-host-unique-03e7e47b;
@@ -752,7 +755,17 @@ const PINS = [
     # Hessian product. An `AR1Normal` plate cell's Laplace HVPs raised
     # EnzymeRuntimeActivityError there and fell back to reverse over forward
     # (BRM snag ar1normal-plate-a2960527, point 3).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "fca125e295ceda35b2d7938128a0284fdc685a7a"),  # dogfood
+    # 467eb25e / libEnzyme 8778f07b contains fca125e2 and `union_payload_loads`
+    # (3d12cdf5): a boxed union load keeps its payload layout, which buffered
+    # gradients of a runtime-sized LKJ factor need (Enzyme snag
+    # union-ref-fill-o-cf1748eb; the stratified K > 1 law, test/rk_law_overlay.jl).
+    # 8d569e33 (0.13.223) contains 467eb25e and f79a726c, which declares
+    # libEnzyme 9b12ed29 with `dynamic_entry_reserve_split`: only a split
+    # derivative's forward pass reserves a bounded loop's caches, so a row
+    # gather `M[idx, :]` no longer fails with "Illegal replace ficticious phi"
+    # (Enzyme snag bruno-qtcf-rk-re-2f0e4cdf; grouped `hsgp(x; by=g)` in
+    # test/rk_law_overlay.jl, time smooths in test/component_collections.jl).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "8d569e3360f5c2cd52d46cfac862eeab67d16931"),  # dogfood
 ]
 
 # Derive every host mirror from the pins so newly added dependencies also

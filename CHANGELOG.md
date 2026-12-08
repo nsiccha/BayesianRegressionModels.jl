@@ -12,6 +12,63 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.509
+
+- **Collection-cell blocks are stated as their law** (decision `16n6qjf`,
+  law era 7). A component called once per record now exposes its Gaussian or
+  Student-t group-level blocks and independent HSGP weights in the model
+  returned by `rkppl_model`. The standard `rkppl_overlay` reaches each cell
+  through its indexed call path, such as `member[i].b_g.z` and
+  `member[i].b_g.b = …`, including nested component calls. The sampled
+  coordinates, prior, likelihood, density and gradient equal the former
+  non-centred program exactly. Earlier program spellings remain recognizable;
+  replay on a training backend still uses `reprocess`.
+- **Separated CAR fields are stated as their law** (law era 8).
+  `RKBRMI(model; car_units=...)` exposes the ICAR field and its component
+  sum-to-zero factors in `rkppl_model`. The overlay supplies the separated
+  shared and unit coordinates, reconstructs the field, and removes the sum
+  factor already included in their density. This covers ICAR, scaled ICAR
+  and BYM2 fields while preserving their sampled coordinates and exact target.
+- **Stratified group-level blocks are stated as their law** (law era 9).
+  `gr(g, by=st)` exposes each level's row `c[j, :]`, drawn with its stratum's
+  scales (and Cholesky factor), in `rkppl_model`. The overlay draws the
+  standardized `z`, defines `c` from them and writes each observation's row in
+  a scoped `@plate` edit, with the non-centred body's arithmetic, so the
+  sampled coordinates, density, native gradient and strict per-level
+  partitions are unchanged. This covers one-margin and correlated blocks,
+  distinct margin priors and blocks inside a component's submodel; stratified
+  blocks inside collection cells keep their non-centred body. Earlier programs,
+  fitted states and checkpoints remain recognizable as their era. Each level's
+  stratum is `sg = s[something.(indexin(levels(g), g))]`, integer positions,
+  so a stratum column the model computes (`side = f(h)`) is gathered too
+  (`test/derived_columns.jl`): the RK emission module now
+  imports `levels` (`DataAPI.levels`, the level source of a `levels(g)` axis)
+  for such value calls; before ReactiveKernelsPPL 0.1.339, RKPPL's own
+  lowering of a row-by-level definition also called it. A component's body stated as its law now follows the law era
+  being emitted, so an earlier era's spelling of a component (a fitted state's
+  or checkpoint's) keeps a later era's block, such as a stratified one,
+  non-centred, as that era wrote it.
+- **A GaussianBlockLaplace carry no longer depends on the CPU's BLAS
+  kernels.** Converting, projecting or narrowing a carry rebuilds each small
+  block's covariance from its Cholesky factor as `F.L*F.L'`, a triangular
+  product that some OpenBLAS kernels round asymmetrically, and the carry
+  refused it: "covariance must be finite and symmetric" (a correlated
+  Student-t collection fit on one fleet host, `test/rk_law_cell_carries.jl`).
+  The rebuilt covariance is now its upper triangle mirrored, the triangle the
+  factorization reads, so a host whose product was already symmetric computes
+  every carry exactly as before.
+- **Compat floors unchanged.** ReactiveKernelsPPL 0.1.334 routes a scoped
+  `@plate` row edit into its owning submodel, besides the per-cell LKJ
+  factors, joint normal/Student-t slice laws and scoped overlays on submodels
+  called inside plate cells these laws also use. 0.2.505's floors,
+  ReactiveKernels 0.1.547 and ReactiveKernelsPPL 0.1.354, and its
+  ReactiveKernels test pin `4f23b536c` contain them. The test environment
+  pins Enzyme dogfood `8d569e33` (0.13.223, libEnzyme `9b12ed29`). It
+  carries the `union_payload_loads` repair, which the correlated stratified
+  law's gradients need, and `dynamic_entry_reserve_split`, which lets the
+  gradient of a row gather `M[idx, :]`, as in grouped `hsgp(x; by=g)` terms,
+  compile.
+
 ## 0.2.508
 
 - Fixed: on RKBRMI, a mixture whose components have different families

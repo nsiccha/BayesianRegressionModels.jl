@@ -273,7 +273,7 @@ end
 # the smooth-term spelling only when it has a smooth term.
 function _rk_older_spellings(rk::RKBRMI)
     spellings = Function[]
-    eras = _rk_program_law_eras(_rk_retained_program(rk).laws)
+    eras = _rk_program_law_eras(_rk_retained_program(rk))
     if !isempty(eras)
         for era in sort!(collect(setdiff(push!(copy(eras), 0), (maximum(eras),))); rev=true)
             push!(spellings, _RKLawEra(era))

@@ -9,6 +9,14 @@ function _brm_svi_carry_factor(C, n)
     cholesky(Symmetric(Matrix{Float64}(C)))
 end
 
+# A factor's covariance `F.L*F.L'`, exactly symmetric. `F.L` is triangular, so
+# the product is a BLAS triangular multiply, not the `syrk` of a Gram product
+# `E*E'`: which rounding each off-diagonal pair gets depends on the host CPU's
+# kernels, and `_brm_svi_carry_factor` refuses any asymmetry. Mirroring the
+# upper triangle, the one its `cholesky(Symmetric(C))` reads, leaves every
+# product that was already symmetric bit for bit as before.
+_brm_svi_carry_factor_covariance(F) = Matrix(Symmetric(F.L*F.L', :U))
+
 function _brm_svi_carry_gaussian(mu, blocks, covariances, B; block_limit=16, rank_limit=64)
     1 <= block_limit <= 16 && 0 <= rank_limit <= 64 || _brm_svi_carry_error("invalid fixed block/rank cap")
     length(blocks) == length(covariances) || throw(DimensionMismatch("carry blocks"))
@@ -62,7 +70,7 @@ function _brm_svi_carry_marginal(c,keep)
         selected = findall(i -> haskey(positions,i),indices)
         isempty(selected) && continue
         push!(blocks,[positions[i] for i in indices[selected]])
-        push!(covariances,(F.L*F.L')[selected,selected])
+        push!(covariances,_brm_svi_carry_factor_covariance(F)[selected,selected])
     end
     _brm_svi_carry_gaussian(c.mu[keep],blocks,covariances,c.B[keep,:];c.block_limit,c.rank_limit)
 end
@@ -79,7 +87,7 @@ function _brm_svi_carry_conditional(c,field,outer)
     Bf = c.B[field,:]
     conditional_factor = Bf/marginal.R.U
     field_state = _brm_svi_carry_gaussian(base.mu,base.blocks,
-        [F.L*F.L' for F in base.factors],conditional_factor;c.block_limit,c.rank_limit)
+        [_brm_svi_carry_factor_covariance(F) for F in base.factors],conditional_factor;c.block_limit,c.rank_limit)
     (;marginal,field_state,Bf)
 end
 function _brm_svi_carry_conditional_density_gradient(c,outer,field)
@@ -165,7 +173,7 @@ function _brm_svi_carry_auxiliary(c,labels=collect(eachindex(c.blocks)))
         _brm_svi_carry_error("auxiliary labels must name every block once")
     r=size(c.B,2)
     core=_brm_svi_carry_core(zeros(r),Matrix{Float64}(I,r,r);rank_limit=c.rank_limit)
-    blocks=Dict(key=>_brm_svi_carry_block(c.mu[b],c.B[b,:],Matrix(F.L*F.L');
+    blocks=Dict(key=>_brm_svi_carry_block(c.mu[b],c.B[b,:],_brm_svi_carry_factor_covariance(F);
         c.block_limit,c.rank_limit) for (key,b,F) in zip(labels,c.blocks,c.factors))
     (;core,blocks,order=copy(labels))
 end
@@ -182,7 +190,7 @@ function _brm_svi_carry_active_marginal(core,blocks,order)
         b=blocks[key]
         size(b.B,2) == length(core.m) || throw(DimensionMismatch("auxiliary core rank"))
         push!(means,b.a+b.B*core.m);push!(loadings,b.B*core.F.L)
-        push!(covariances,Matrix(b.F.L*b.F.L'))
+        push!(covariances,_brm_svi_carry_factor_covariance(b.F))
         push!(indices,collect(offset+1:offset+length(b.a)));offset+=length(b.a)
     end
     _brm_svi_carry_gaussian(vcat(means...),indices,covariances,vcat(loadings...);rank_limit=core.rank_limit)
@@ -225,7 +233,7 @@ function _brm_svi_carry_project_active(core,blocks,means,H;
     all(isfinite,H) || _brm_svi_carry_error("nonfinite auxiliary draws")
     alpha=1-shrinkage
     m=vec(mean(H;dims=2));Z=(H.-m)/sqrt(M)
-    reference=Matrix(core.F.L*core.F.L')
+    reference=_brm_svi_carry_factor_covariance(core.F)
     C=alpha*(Z*Z')+shrinkage*reference
     updated=_brm_svi_carry_core(m,C;rank_limit=core.rank_limit)
     touched=Dict{keytype(blocks),NamedTuple}()
@@ -242,7 +250,7 @@ function _brm_svi_carry_project_active(core,blocks,means,H;
         # Form the transformed reference as a Gram matrix. Evaluating B*C*B'
         # as two separate products loses exact symmetry through rounding.
         reference_root=B*core.F.L
-        D=alpha*(E*E')+shrinkage*(Matrix(b.F.L*b.F.L')+reference_root*reference_root')
+        D=alpha*(E*E')+shrinkage*(_brm_svi_carry_factor_covariance(b.F)+reference_root*reference_root')
         Dlocal === nothing || (D=D+alpha*Dlocal)
         touched[key]=_brm_svi_carry_block(mu-B*m,B,D;b.block_limit,b.rank_limit)
     end

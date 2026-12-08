@@ -994,9 +994,9 @@ end
 # `AR1Normal` observation calling the AR(1) submodel, added to the program's
 # definitions once. A cell latent keeps its marker, with its family named and
 # its arguments' calls bound, for `_rk_emit_kernel_plate!` to declare.
-function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken, statements)
+function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken, statements; laws=nothing)
     _rk_is_cell_component(statement) &&
-        return _rk_component_cell_statement(statement, kernel, defs, bindings, taken, statements)
+        return _rk_component_cell_statement(statement, kernel, defs, bindings, taken, statements; laws)
     _is_brm_ar1_normal(statement) &&
         return _rk_kernel_ar1_normal_call!(statement, kernel, defs, bindings, taken)
     _rk_is_cell_latent(statement) || return _rk_kernel_bind_calls(statement,
@@ -1595,7 +1595,7 @@ end
 # bound data fix the plate's domain (rkppl-use §13 "Arrays per index").
 function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         rendered=(), defs=nothing, coordinates=nothing, documentation=(), densities=Set{Symbol}(),
-        scalar_parameters=Set{Symbol}())
+        scalar_parameters=Set{Symbol}(), laws=nothing)
     # `rendered` outputs are already emitted program expressions (hoisted
     # observation arguments): their calls are bound, not cell source.
     written = Any[outputs..., rendered...]
@@ -1617,7 +1617,7 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         "RK backend: kernel `$(kernel.name)` reads an unbound in-cell response outside its observation")
     # Cell fields fit their supports at model scope, before the plate.
     selected = _rk_emit_cell_gmrf_supports!(statements, bindings, taken, slice.body)
-    cell = Any[[_rk_kernel_cell_statement(statement, slice, defs, bindings, taken, statements)
+    cell = Any[[_rk_kernel_cell_statement(statement, slice, defs, bindings, taken, statements; laws)
         for statement in slice.body];
         [Expr(:(=), cells, _rk_kernel_bind_calls(value, kernel.scope, bindings, taken; defs))
             for (cells, value) in outputs];
@@ -2076,7 +2076,7 @@ _rk_kernel_scalar_response(kernel, observation) =
 function _rk_emit_value_assignment!(defs, statements, bindings, taken,
         kernel::_RKPreparedKernelAssignment; arguments=nothing, coordinates=nothing,
         graph_outputs=(), cell_sources=Dict{Symbol,Symbol}(), documentation=(), densities=Set{Symbol}(),
-        scalar_parameters=Set{Symbol}())
+        scalar_parameters=Set{Symbol}(), laws=nothing)
     arguments === nothing || (kernel = _rk_kernel_with_arguments(kernel, arguments))
     kernel = _rk_kernel_input_cells(kernel, cell_sources)
     # A cell without a collected value writes only what its observations read.
@@ -2120,7 +2120,7 @@ function _rk_emit_value_assignment!(defs, statements, bindings, taken,
     end
     _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         rendered=arguments === nothing ? () : arguments.outputs, defs, coordinates,
-        documentation, densities, scalar_parameters)
+        documentation, densities, scalar_parameters, laws)
     append!(statements, after)
 end
 
