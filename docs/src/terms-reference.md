@@ -471,9 +471,14 @@ must have full-real continuous support. Binomial components share their
 trial count. Weights are finite, nonnegative and sum to one; they may be
 fixed, a standalone simplex, or a valid per-row expression. Wrappers apply
 to the entire mixture. Stan supplies density, prediction and membership
-probabilities; RK supplies density, gradient and pointwise likelihood but
-not mixture prediction. `brm_output(d,:y; role=:membership)` identifies the
-row-by-component output; draw vectors reshape in Julia column-major order.
+probabilities; RK supplies density, gradient, pointwise likelihood and
+membership probabilities but not mixture prediction. `brm_output(d,:y;
+role=:membership)` identifies the row-by-component output, and
+`brm_output(rk,:y; role=:membership)` its RK form. RK computes it from
+unconstrained draws with `brm_output_draws(rk, draws, names; logical=:y,
+role=:membership)`, except for censored, truncated, interval-censored or
+weighted mixtures. Draw vectors reshape in Julia column-major order on both
+backends.
 
 ```@eval
 Main.BRMTermsReference.table(:observation)

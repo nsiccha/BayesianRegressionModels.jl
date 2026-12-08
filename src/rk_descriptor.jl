@@ -58,7 +58,10 @@ RK program:
 
 No Stan program is built, so the Stan-only readers (`brm_output`,
 `brm_operation`, the coordinate resolvers) have no method for it. The RK
-parameters are the backend's ([`rk_restore_draws`](@ref)).
+parameters are the backend's ([`rk_restore_draws`](@ref)). A `MixtureModel`
+response's membership is read from the backend itself:
+`brm_output(rk, :y; role=:membership)` and `brm_output_draws(rk, draws, names;
+logical=:y, role=:membership)`.
 """
 struct BRMRKDescriptor{P}
     id::String

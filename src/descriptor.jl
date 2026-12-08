@@ -106,7 +106,7 @@ BRM adds:
   | `:replicate` | the whole new draw (`<y>_gen`) of a response whose `:posterior_predictive` carrier is its completed series |
   | `:covariate_draw` | the selected modeled covariate value consumed by later operations |
   | `:pointwise_loglik` | an observation's per-element log-likelihood |
-  | `:membership` | a `MixtureModel` response's `n x K` matrix of per-row component-membership probabilities (`<response>_membership`); `source` and `logical` name the response, `labels` the components, so it is addressed as `logical=<response>, role=:membership` |
+  | `:membership` | a `MixtureModel` response's `n x K` matrix of per-row component-membership probabilities (`<response>_membership`); `source` and `logical` name the response, `labels` the components, so it is addressed as `logical=<response>, role=:membership`. On an RKBRMI, `brm_output(rk, <response>; role=:membership)` describes the same matrix with `kind = :replayed`: no fit writes it, and `brm_output_draws(rk, draws, names; …)` computes it from unconstrained draws |
   | `:stan_derived` | a Stan-level output no BRM declaration owns |
 
 - `declaration` — the `GenerativeDeclaration` this output came from, or

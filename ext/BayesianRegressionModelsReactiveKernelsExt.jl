@@ -1313,6 +1313,18 @@ function BRM._rk_likelihood_reader(rk::BRM.RKBRMI)
     u -> Base.invokelatest(query, Vector{Float64}(u))
 end
 
+# A mixture response's `n x K` component-membership probabilities at an
+# unconstrained point (`src/rk_membership.jl`): RKPPL's discrete-latent
+# posterior of the component each row of the response sums out, computed in
+# the graph (rkppl-use §14, "Discrete latents").
+function BRM._rk_membership_reader(rk::BRM.RKBRMI, response::Symbol)
+    query = prepare_discrete_latents(rk.model, _rk_translated(rk))
+    function read(u)
+        latents = Base.invokelatest(query, Vector{Float64}(u))
+        getproperty(latents, response).probabilities
+    end
+end
+
 # One row of the emitted Vecchia law, read through RKPPL's indexed plate query
 # (0.1.244). The row depends on the field's lengths and channel parameters
 # alone, so those packed positions are the query's only active coordinates and

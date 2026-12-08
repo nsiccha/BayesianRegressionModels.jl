@@ -3205,6 +3205,13 @@ reprocessing. It also covers weight-only predictors, more than two components,
 named and tuple expressions, computed shared weights, shared and row-valued
 probability data, invalid rows and logistic endpoints.
 Run it directly with `julia --project=test test/rk_mixture_weights.jl`.
+`rk_mixture_membership.jl` checks RKBRMI's mixture membership
+(`brm_output_draws(rk, …; role=:membership)`, computed from unconstrained
+draws in the RK graph) against Distributions' component posteriors and
+SBBRMI's `y_membership` at the same transported point, for complementary,
+per-row, simplex, expression and heterogeneous weights. Its last testset pins
+ReactiveKernelsPPL's refusal of censored and weighted mixtures
+(ReactiveKernels snag `discrete-latents-65a2747e`).
 `rk_stan_priors.jl` compares explicit shared scale/LKJ priors with emitted Stan
 using a complete named coordinate map. `rk_gaussian.jl` checks the actual
 ordinary Gaussian emission against analytic and mapped Stan densities and

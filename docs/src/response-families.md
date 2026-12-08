@@ -143,8 +143,11 @@ separate meaning: it imputes a censored covariate.
 component membership. Weights may be fixed, a declared Dirichlet simplex,
 or a valid row-dependent expression. The reference describes allowed
 component families. Stan can return membership probabilities as well as
-predictive draws; RK currently supplies the density, gradient and pointwise
-likelihood for this surface, but not mixture prediction.
+predictive draws. RK supplies the density, gradient, pointwise likelihood and
+membership probabilities, which it computes from a fit's unconstrained draws
+(`brm_output_draws(rk, draws, names; logical=:y, role=:membership)`), but not
+mixture prediction. RK membership does not yet cover censored, truncated,
+interval-censored or weighted mixtures.
 
 For residual correlation, declare
 `L ~ LKJCovarianceFactor(2; scale_prior=Exponential(1), shape=2)` and observe
