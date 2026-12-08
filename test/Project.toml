@@ -238,7 +238,7 @@ rev = "0a288a655832b7cd8fe45907cd5af6c8ba92c743"
 
 [sources.ReactiveKernels]
 # RKPPL 0.1.89: read-only constrained parameter metadata for brm_model_view.
-url = "https://github.com/nsiccha/ReactiveKernels.jl"
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK main: contains db4f16aa (lower Cholesky, graph allocation bounds,
 # native prepared-callback Reverse), e0930dcd (a declared-array element is a
 # scalar location summand), 712c227b (vector-of-vectors nested-plate
@@ -539,7 +539,10 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl"
 # 21ac82d7c (RK 0.1.517) contains bd52ab056 (RK 0.1.516, RKPPL 0.1.332), which
 # preserves explicit plate axes and frozen nested input shapes during binding,
 # and 889bf7315 (RK 0.1.515), whose gradients infer each slot's setup once.
-# 2a14a0e16 (RK 0.1.522, RKPPL 0.1.335) names a broadcast array prior's
+# 2a14a0e16 (RK 0.1.522, RKPPL 0.1.335) contains 6c18c3d9f (RK 0.1.522,
+# RKPPL 0.1.334), which routes an overlay's scoped `@plate` row edit into
+# its owning submodel, as BRM's stratified law overlay (law era 9) writes
+# (RK snag rkppl-stratified-c6ac425d), and names a broadcast array prior's
 # computed bound as its definition, so a group scale's
 # `restricted.(D, max(0.0, lo), hi)` with data bounds lowers (snag
 # rkppl-broadcast-280b86f5; test/rk_studentt_scale_priors.jl).
@@ -581,11 +584,11 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
+rev = "8d569e3360f5c2cd52d46cfac862eeab67d16931"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
+rev = "8d569e3360f5c2cd52d46cfac862eeab67d16931"
 subdir = "lib/EnzymeCore"
 
 # Current CompilerCaching and CEnum together, retaining Julia 1.10.

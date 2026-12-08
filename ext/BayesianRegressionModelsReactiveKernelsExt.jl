@@ -278,7 +278,7 @@ end
 # library that depends on BRM, ReactiveKernels and ReactiveKernelsPPL builds
 # `RKBRMI` for an application that declares only the library.
 const _RK_SOURCE_PACKAGES = (; ReactiveKernelsPPL, ReactiveKernels,
-    BayesianRegressionModels)
+    BayesianRegressionModels, CategoricalArrays=BayesianRegressionModels.CA)
 
 # Evaluate native functions and explicit `@kernel`/`@rkppl` definitions in a fresh module
 # per lowering. Each build owns its definition namespace even when different

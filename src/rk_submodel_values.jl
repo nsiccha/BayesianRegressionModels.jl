@@ -46,7 +46,7 @@ struct _RKPreparedSubmodelAssignment
     law::Any
 end
 
-function _rk_prepare_submodel_values(program)
+function _rk_prepare_submodel_values(program; collection_cell=false)
     submodels = Any[]
     available = Set(op.name for op in program.operations)
     for operation in program.operations
@@ -58,7 +58,7 @@ function _rk_prepare_submodel_values(program)
         columns, bindings = Dict{Symbol,Any}(), Pair{Symbol,Any}[]
         claimed = getf(rhs) isa BRMComponent ?
             _rk_submodel_rhs!(definitions, statements, columns, bindings,
-                operation.name, getf(rhs), rhs; reserved=available) :
+                operation.name, getf(rhs), rhs; reserved=available, collection_cell) :
             _rk_submodel_rhs!(definitions, statements, columns, bindings,
                 operation.name, getf(rhs), rhs)
         claimed === nothing && continue

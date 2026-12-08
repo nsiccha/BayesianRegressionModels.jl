@@ -50,6 +50,58 @@ end
     return level
 end
 
+# Ragged record members, including a nested component and a Student-t block.
+@brm function collection_level(record)
+    level ~ 0 + (1 | q | record.g)
+    return sum(level)
+end
+@brm function collection_nested(record)
+    inner ~ wrapped_rates(record.g)
+    return sum(inner)
+end
+@brm function collection_correlated(record)
+    a ~ 0 + (1 | q | record.g)
+    b ~ 0 + (1 | q | record.g)
+    return sum(a + b)
+end
+@brm function collection_correlated_student(record)
+    a ~ 0 + (1 | q | record.g)
+    b ~ 0 + (1 | q | record.g)
+    ranef(:, q) ~ TDist(4)
+    return sum(a + b)
+end
+@brm function collection_student(record)
+    level ~ 0 + (1 | q | record.g)
+    ranef(:, q) ~ TDist(4)
+    return sum(level)
+end
+@brm function scalar_level(g)
+    level ~ 0 + (1 | g)
+    return sum(level)
+end
+@brm function collection_nested_scalar(record)
+    inner ~ scalar_level(record.g)
+    return inner
+end
+@brm function collection_smooth(record)
+    level ~ 0 + hsgp(record.x; k=3)
+    return sum(level)
+end
+const RECORDS = (; records=[(id=:a, g=["b", "a", "b"], x=[-0.8, 0.1, 0.7]),
+    (id=:b, g=["a", "c", "b", "c"], x=[-0.6, -0.2, 0.3, 0.9])], g=["a", "b"], y=[0.1, -0.2])
+
+# Law era 9: stratified blocks `gr(g, by=st)`. Levels a-c lie in stratum u,
+# d-f in v. The column `i` repeats `g`, so a plate's loop index `i` in the
+# overlay would capture it.
+const STRATA = let rng = Xoshiro(3), n = 24
+    g = repeat(["a", "b", "c", "d", "e", "f"], 4)
+    (; y=randn(rng, n), x=randn(rng, n), g, i=g, st=repeat(["u", "u", "u", "v", "v", "v"], 4))
+end
+@brm function stratified_level(g, st, x)
+    level ~ 1 + x + (1 + x | gr(g, by=st))
+    return level
+end
+
 # Law era 6: completions with known group totals (`mi(x)::shares(total, rows)`),
 # as test/mi_group_totals.jl writes them. Groups 1, 2 and 4 miss entries; group
 # 6 has no total, so its missing row is free.
@@ -249,6 +301,84 @@ const MODELS = [
         sigma ~ Exponential(1)
         y ~ Normal(mu + a, sigma)
     end),
+    "collection scalar block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_level(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection nested correlated block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_nested(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection Student-t block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_student(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection nested scalar block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_nested_scalar(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection HSGP block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_smooth(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "ordinary component beside collection blocks" => () -> @brm(RECORDS, begin
+        shift ~ t_levels(g)
+        for record in records
+            blocks[record.id] ~ collection_level(record)
+        end
+        y ~ Normal(blocks + shift, 1)
+    end),
+    "collection correlated block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_correlated(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    "collection correlated Student-t block" => () -> @brm(RECORDS, begin
+        for record in records
+            blocks[record.id] ~ collection_correlated_student(record)
+        end
+        y ~ Normal(blocks, 1)
+    end),
+    # Law era 9: stratified blocks.
+    "(1 | gr(g, by=st)) stratified" => () -> @brm(STRATA, begin
+        mu ~ 1 + x + (1 | gr(g, by=st))
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | gr(g, by=st)) stratified" => () -> @brm(STRATA, begin
+        mu ~ 1 + x + (1 + x | gr(g, by=st))
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 + x | gr(g, by=st)) stratified, distinct margin priors" => () -> @brm(STRATA, begin
+        mu ~ 1 + x + (1 + x | gr(g, by=st))
+        sd(mu, g, Intercept) ~ Exponential(2.0)
+        sd(mu, g, x) ~ LogNormal(0, 0.5)
+        cor(mu, g) ~ LKJCholesky(2, 3.0)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "(1 | gr(i, by=st)) stratified, grouping column i" => () -> @brm(STRATA, begin
+        mu ~ 1 + x + (1 | gr(i, by=st))
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
+    "component with a stratified block" => () -> @brm(STRATA, begin
+        mu ~ stratified_level(g, st, x)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end),
 ]
 
 # The plan emitted as BRM wrote it before: no law registry, non-centred bodies.
@@ -342,6 +472,172 @@ function written_coordinates(backend)
     coordinate_names(Base.invokelatest(build_kernel, Base.invokelatest(bind_data,
         lower_rkppl(rkppl_model(backend), columns;
             conditioned=BRM._rk_observed_names(backend.plan)), columns)).layout)
+end
+
+@stestset "law era 8: unit-separated CAR fields" begin
+    # Two connected components, an island, and unit borders within a component.
+    data = (; area=repeat(1:9, 2), subject=repeat([1, 1, 1, 2, 2, 2, 3, 3, 3], 2),
+        from=[1, 2, 3, 4, 5, 7], to=[2, 3, 4, 5, 6, 8],
+        y=collect(range(-0.2, 0.3; length=18)))
+    models = [
+        "icar" => @brm(data, begin
+            mu ~ 1 + car(area; edges=(from, to), type=:icar)
+            y ~ Normal(mu, 1)
+        end),
+        "scaled icar" => @brm(data, begin
+            mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=true)
+            y ~ Normal(mu, 1)
+        end),
+        "bym2" => @brm(data, begin
+            mu ~ 1 + car(area; edges=(from, to), type=:bym2)
+            y ~ Normal(mu, 1)
+        end),
+    ]
+    for (label, model) in models
+        @testset "$label" begin
+            backend = RKBRMI(model; car_units=data.subject)
+            emitted = EXT._rk_program(backend).emitted
+            @test all(name -> BRM._rk_law_era(name) == 8, keys(emitted.laws))
+            @test length(emitted.laws) == 1
+            source = rkppl_source(backend)
+            @test occursin("ICAR(", source)
+            @test occursin("phi_sums", source)
+            @test !occursin("z_1[", source)
+            overlay = rkppl_overlay(backend)
+            @test count(s -> Meta.isexpr(s, :macrocall) &&
+                s.args[1] === Symbol("@remove_factor"), overlay.args) == 1
+            @test BRM._rk_program_law_era(BRM._rk_program_statements(
+                BRM._rk_retained_program(backend))) == 8
+            @test any(n -> occursin(".phi.", string(n)), written_coordinates(backend))
+            @test !any(n -> occursin(".phi.", string(n)), coordinate_names(backend.model.layout))
+            exact_against_noncentred(backend)
+            check_rk_source_roundtrip(backend; ad_backend=AD)
+            legacy = BRM._RKLawEra(7)(() -> RKBRMI(model; car_units=data.subject))
+            @test isempty(law_names(legacy))
+            @test isempty(law_names(RKBRMI(model)))
+            @test BRM._rk_program_statements(BRM._rk_retained_program(
+                BRM._rk_older_spelling(backend, BRM._RKLawEra(7)))) ==
+                BRM._rk_program_statements(BRM._rk_retained_program(legacy))
+            replay = reprocess(backend, data)
+            @test coordinate_names(replay.model.layout) == coordinate_names(backend.model.layout)
+            exact_against_noncentred(replay)
+        end
+    end
+end
+
+@stestset "law era 9: stratified blocks" begin
+    @test BRM._rk_law_era(:brm_stratified_group_effects) == 9
+    scalar = RKBRMI(model_named("(1 | gr(g, by=st)) stratified"))
+    emitted = EXT._rk_program(scalar).emitted
+    @test collect(law_names(scalar)) == [:brm_stratified_group_effects]
+    # Compared as printed text: the emitted bound is the number `Inf`.
+    @test printed(definitions(emitted)[:brm_stratified_group_effects]) == printed(:(
+        brm_stratified_group_effects(g, s) = begin
+            tau[levels(s), 1:1] .~ restricted.(Normal(0, 1), 0.0, Inf)
+            sg = s[something.(indexin(levels(g), g))]
+            c[levels(g), 1:1] .~ Normal.(0, tau[sg, 1])
+            @plate for i = eachindex(g)
+                b[i, 1:1] = c[g[i], :]
+            end
+            return b
+        end))
+    # The overlay defines the level matrix and writes each observation's row
+    # in the non-centred body's own arithmetic.
+    @test printed(rkppl_overlay(scalar)) == printed(quote
+        b_g__by__st.z[levels(g), 1:1] .~ Normal.(0, 1)
+        b_g__by__st.c = b_g__by__st.tau[b_g__by__st.sg, 1] .* b_g__by__st.z
+        @plate for i = eachindex(g)
+            b_g__by__st.b[i, 1:1] = b_g__by__st.tau[st[i], :] .* b_g__by__st.z[g[i], :]
+        end
+    end)
+    correlated = RKBRMI(model_named("(1 + x | gr(g, by=st)) stratified"))
+    @test printed(definitions(EXT._rk_program(correlated).emitted)[:brm_stratified_group_effects]) ==
+        printed(:(brm_stratified_group_effects(g, s, eta) = begin
+            tau[levels(s), 1:2] .~ restricted.(Normal(0, 1), 0.0, Inf)
+            @plate for k = levels(s)
+                L[k] ~ LKJCholesky(2, eta)
+            end
+            sg = s[something.(indexin(levels(g), g))]
+            @plate for j = levels(g)
+                c[j, 1:2] ~ MvNormalCholesky(zeros(2), tau[sg[j], :] .* L[sg[j]])
+            end
+            @plate for i = eachindex(g)
+                b[i, 1:2] = c[g[i], :]
+            end
+            return b
+        end))
+    @test printed(rkppl_overlay(correlated)) == printed(quote
+        b_g__by__st.z[levels(g), 1:2] .~ Normal.(0, 1)
+        @plate for j = levels(g)
+            b_g__by__st.c[j, 1:2] = (b_g__by__st.tau[b_g__by__st.sg[j], :] .*
+                b_g__by__st.L[b_g__by__st.sg[j]]) * b_g__by__st.z[j, :]
+        end
+        @plate for i = eachindex(g)
+            b_g__by__st.b[i, 1:2] = (b_g__by__st.tau[st[i], :] .* b_g__by__st.L[st[i]]) *
+                b_g__by__st.z[g[i], :]
+        end
+    end)
+    # A loop index the call's arguments name takes a fresh spelling.
+    captured = rkppl_overlay(RKBRMI(model_named("(1 | gr(i, by=st)) stratified, grouping column i")))
+    plate = last(strip_lines(captured).args)
+    @test first(last(plate.args).args) == :(i_ = eachindex(i))
+    for label in ("(1 | gr(g, by=st)) stratified", "(1 + x | gr(g, by=st)) stratified",
+            "(1 + x | gr(g, by=st)) stratified, distinct margin priors",
+            "(1 | gr(i, by=st)) stratified, grouping column i",
+            "component with a stratified block")
+        @testset "$label" begin
+            model = model_named(label)
+            backend = RKBRMI(model)
+            emitted = EXT._rk_program(backend).emitted
+            @test 9 in BRM._rk_program_law_eras(emitted)
+            @test BRM._rk_program_law_era(BRM._rk_program_statements(emitted)) == 9
+            # The bare model draws the levels' law, the backend its
+            # standardized coordinates, in the non-centred body's order.
+            written = string.(written_coordinates(backend))
+            @test any(n -> occursin(".c.", n), written)
+            @test !any(n -> occursin(".z.", n), written)
+            @test any(n -> occursin(".z.", string(n)), coordinate_names(backend.model.layout))
+            @test !any(n -> occursin(".c.", string(n)), coordinate_names(backend.model.layout))
+            # Era 8 wrote the stratified block non-centred.
+            previous = BRM._RKLawEra(8)(() -> RKBRMI(model))
+            @test !(:brm_stratified_group_effects in law_names(previous))
+            stored = BRM._rk_program_statements(BRM._rk_retained_program(previous))
+            own = BRM._rk_program_statements(emitted)
+            @test stored != own
+            @test BRM._rk_older_program(backend, stored)
+            @test BRM._rk_program_statements(BRM._rk_retained_program(
+                BRM._rk_older_spelling(backend, BRM._RKLawEra(8)))) == stored
+            # A level's rows are one partition: strict locality, and the
+            # partition's value, gradient and footprint equal the
+            # non-centred body's.
+            reference = noncentred_build(backend)
+            target = EXT._rk_translated(backend)
+            u = 0.4 .* randn(Xoshiro(11), backend.model.layout.total)
+            by = (; y=STRATA.g)
+            a = prepare_partition(backend.model, target, :y; by, locality=:error)
+            b = prepare_partition(reference.model, reference.translated, :y; by, locality=:error)
+            qa = prepare_partition_sampler(backend.model, target, :y, u; by, locality=:error,
+                compact=false, backend=AD)
+            qb = prepare_partition_sampler(reference.model, reference.translated, :y, u; by,
+                locality=:error, compact=false, backend=AD)
+            ga, gb = similar(u), similar(u)
+            for label in unique(STRATA.g)
+                @test isequal(a(u, label), b(u, label))
+                va, _ = partition_value_and_gradient!(qa, ga, u, label)
+                vb, _ = partition_value_and_gradient!(qb, gb, u, label)
+                @test isequal(va, vb)
+                @test isequal(ga, gb)
+                @test ReactiveKernels.partition_footprint(a.kernel, u, label, nothing).unconstrained ==
+                    ReactiveKernels.partition_footprint(b.kernel, u, label, nothing).unconstrained
+            end
+            # A `gr(...)` block does not freeze its group levels yet
+            # (`_rk_check_replay_groupings`): the replay rebuilds.
+            replay = reprocess(backend, STRATA; freeze_constants=false)
+            @test BRM._rk_program_statements(BRM._rk_retained_program(replay)) == own
+            @test coordinate_names(replay.model.layout) == coordinate_names(backend.model.layout)
+            exact_against_noncentred(replay)
+        end
+    end
 end
 
 @stestset "law era 2: Student-t, known-correlation and supplied-scale blocks" begin
@@ -559,6 +855,50 @@ end
     @test BRM._rk_program_law_era(BRM._rk_program_statements(BRM._rk_retained_program(backend))) == 6
 end
 
+@stestset "law era 7: collection cells and their earlier spelling" begin
+    @testset "$label" for label in ("collection scalar block", "collection nested correlated block",
+            "collection Student-t block", "collection nested scalar block", "collection HSGP block",
+            "ordinary component beside collection blocks", "collection correlated block",
+            "collection correlated Student-t block")
+        model = model_named(label)
+        backend = RKBRMI(model)
+        emitted = EXT._rk_program(backend).emitted
+        overlay = rkppl_overlay(backend)
+        @test overlay !== nothing
+        mixed = label == "ordinary component beside collection blocks"
+        @test any(BRM._rk_overlay_has_cell, overlay.args)
+        @test all(BRM._rk_overlay_has_cell, overlay.args) == !mixed
+        @test 7 in BRM._rk_program_law_eras(emitted)
+        @test BRM._rk_program_law_era(BRM._rk_program_statements(emitted)) == 7
+        # The bare model draws its law's value, the backend its standardized
+        # coordinates. No label count is fixed across these ragged records.
+        written = string.(written_coordinates(backend))
+        value, raw = label == "collection HSGP block" ? (".beta.", ".beta_raw.") : (".b.", ".z.")
+        @test any(n -> occursin(value, n), written)
+        @test !any(n -> occursin(raw, n), written)
+        @test !any(n -> occursin(".z.", n), written)
+        @test any(n -> occursin(raw, string(n)), coordinate_names(backend.model.layout))
+        previous = BRM._RKLawEra(6)(() -> RKBRMI(model))
+        @test isempty(law_names(previous)) == !mixed
+        stored = BRM._rk_program_statements(BRM._rk_retained_program(previous))
+        own = BRM._rk_program_statements(emitted)
+        @test BRM._rk_program_law_era(stored) == (mixed ? 5 : 0)
+        @test BRM._rk_program_law_eras(emitted) == (mixed ? Set([5, 7]) : Set([7]))
+        @test stored != own
+        @test BRM._rk_older_program(backend, stored)
+        older = BRM._RKLawEra(6)(() -> BRM._rk_emit_ast(backend.plan))
+        @test BRM._rk_program_statements(older) == stored
+        # A collection's fitted group inputs are not exported by
+        # brm_fitted_state; replay uses the training backend.
+        replay = reprocess(backend, (; RECORDS..., records=reverse(RECORDS.records)))
+        @test BRM._rk_program_statements(BRM._rk_retained_program(replay)) == own
+        @test coordinate_names(replay.model.layout) == coordinate_names(previous.model.layout)
+    end
+    # An index on the declaration alone is not a cell scope.
+    @test !BRM._rk_overlay_has_cell(:(b_g.z[1:3, 1:1] .~ Normal.(0, 1)))
+    @test BRM._rk_overlay_has_cell(:(outer.v[i].z[1:3] .~ Normal.(0, 1)))
+end
+
 @stestset "law eras: an earlier era keeps a later era's blocks non-centred" begin
     model = model_named("(1 | p | g) Student-t, sampled nu, beside (1 | h)")
     current = RKBRMI(model)
@@ -610,8 +950,8 @@ end
 @stestset "a law callee read outside an overlayable call is refused" begin
     emitted = EXT._rk_program(RKBRMI(last(MODELS[1])())).emitted
     callee = only(keys(emitted.laws))
-    # Scoped merge does not reach plate/scan cells, including generated ones.
-    for extra in (:(extra = $callee), :(@plate for i in 1:2
+    # Scan and generated-plate calls remain outside the overlay contract.
+    for extra in (:(extra = $callee), :(@scan for i in 1:2
             extra[i] ~ $callee()
         end), :(@generate @plate for i in 1:2
             extra[i] ~ $callee()
