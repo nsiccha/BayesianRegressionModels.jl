@@ -43,7 +43,8 @@ shortest-interval counts and ties, validation and read-only input behavior.
 and a successful summary after loading it. `plotting_diagnostics.jl` exercises
 the conditional plots with both TreeArrays and AlgebraOfVega loaded.
 `adaptive_softplus.jl` checks coordinate values and Enzyme first derivatives
-for stick-breaking shares, unit and bounded scales, and CAR shares;
+for simplex shares (Stan's transform on both backends), unit and bounded
+scales, and CAR shares;
 `adaptive_hsgp_scale_floor.jl` covers the smooth HSGP coordinate floor.
 
 `rk_fitted_state_collections.jl` checks data-free replay of record components
@@ -2863,6 +2864,8 @@ their separate active sampled reference scales.
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
 cell-mean coding, grouping levels, random-effect scales and standardized draws,
+simplexes by name (RK samples Stan's simplex transform since
+ReactiveKernelsPPL 0.1.377, which the file re-derives independently),
 and whole correlation factors, including independent predictor blocks on the
 same grouping column, and centered SBBRMI blocks (intercept, correlated, single
 slope, shared `|ID|` and configured-scale families) through their exact

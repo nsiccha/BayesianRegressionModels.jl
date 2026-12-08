@@ -6039,7 +6039,7 @@ end
 # its frozen literal concentration, and the raw ordinal column. A
 # `:monotonic_summand` (`mo1`) carries the same and is beta-free
 # (self-addressed: no population prior). The thin layer owns the
-# stick-breaking geometry + Dirichlet density + level-gather recipe;
+# simplex geometry + Dirichlet density + level-gather recipe;
 # BRM ships the bound `<c>_idx` codes (SB's `<c>_idx`) + the declaration.
 # One increments name per monotonic occurrence (exactly-one-use linkage),
 # minted with numeric stems on collision. SB suffixes `mo`/`mo1` contrasts

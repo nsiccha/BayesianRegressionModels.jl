@@ -213,7 +213,8 @@ end
 # variance), so its log is linear in log-atoms of RK coordinates:
 # `log(reference)` (a constant, a data scalar, or a sampled positive scale's
 # coordinate), `(log R2 - log(1 - R2)) / 2` (`R2` sampled on `(0, 1)`) and
-# `log(phi[entry]) / 2` (RK's stick-breaking simplex). A margin a partial ICC
+# `log(phi[entry]) / 2` (RK's simplex, Stan's transform since ReactiveKernelsPPL
+# 0.1.377). A margin a partial ICC
 # statement leaves unaddressed samples its own scale (`free`).
 function _rk_adaptive_r2d2_block(rk::RKBRMI, record, levels, effects, pos, transforms,
                                  bounds, names)
@@ -260,7 +261,7 @@ function _rk_adaptive_r2d2_block(rk::RKBRMI, record, levels, effects, pos, trans
                 all(i -> transforms[i] === :simplex, phi) || _rk_adaptive_refuse(record,
                     "samples its shares `$(spec.phi)` under a transform other than " *
                     "RK's simplex.")
-                push!(simplex, _AdaptiveSimplexLog(0.5, phi, spec.entry, true))
+                push!(simplex, _AdaptiveSimplexLog(0.5, phi, spec.entry))
             end
         end
         _AdaptiveLogScale(constant, linear, unit, simplex, bounded)

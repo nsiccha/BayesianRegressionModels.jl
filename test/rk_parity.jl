@@ -373,20 +373,18 @@ function _ref_mo_contrast(incr, idx)
     return [cum[i] for i in idx]
 end
 
-# Stick-breaking log-Jacobian over the packed increments (the
-# thin-layer-owned parameterization, NOT Stan's ILR — `Σ [log(r) +
-# log(z) + log1p(-z)]` with `z[j] = σ(u[j] + log(d-j))`, per the layout
-# docs; re-derived here, not imported).
+# Simplex log-Jacobian over the packed free coordinates. ReactiveKernelsPPL
+# 0.1.377 and later sample Stan's (2.37+) simplex transform: the softmax `x` of
+# the isometric sum-to-zero vector
+# `z[j] = Σ_{i ≥ j} u[i] / sqrt(i(i+1)) - (j-1) u[j-1] / sqrt((j-1)j)`, with
+# log-Jacobian `Σ log(x) + log(d) / 2` (re-derived here, not imported).
 function _ref_simplex_logjac(u)
     d = length(u) + 1
-    jac = 0.0
-    remaining = 1.0
-    for j in 1:(d - 1)
-        z = 1 / (1 + exp(-(u[j] + log(d - j))))
-        jac += log(remaining) + log(z) + log1p(-z)
-        remaining *= 1 - z
-    end
-    return jac
+    z = [sum((u[i] / sqrt(i * (i + 1)) for i in j:(d - 1)); init = 0.0) -
+         (j > 1 ? (j - 1) * u[j - 1] / sqrt((j - 1) * j) : 0.0) for j in 1:d]
+    m = maximum(z)
+    logx = z .- (m + log(sum(exp.(z .- m))))
+    return sum(logx) + log(d) / 2
 end
 
 # Per-row MvNormalCholesky log-density by forward substitution, full

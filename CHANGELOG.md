@@ -12,6 +12,30 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.509
+
+- **Breaking:** on RKBRMI, every simplex (an authored `Dirichlet` parameter,
+  `mo`/`mo1` increments, R2D2 allocation shares) samples Stan's simplex
+  coordinates, because ReactiveKernelsPPL 0.1.377 replaced its stick-breaking
+  simplex with Stan's transform (Stan 2.37 and later): the softmax of the
+  isometric sum-to-zero map of the `K - 1` free coordinates, with log-Jacobian
+  `sum(log, p) + log(K) / 2`. Physical values and densities are unchanged, but
+  an RKBRMI unconstrained point, draw or checkpoint saved before this version
+  names a different simplex: unconstrain it again from its constrained values,
+  for example with `ReactiveKernelsPPL.simplex_unconstrain`.
+- `brm_coordinate_transport` pairs RK and Stan simplex coordinates by name. A
+  `:simplex` pair's unconstrained values are equal on both backends, so a
+  simplex block moves by the transport's permutation like every other paired
+  coordinate: `logdensity_offset` no longer includes `-log(K) / 2` per simplex,
+  and `brm_rk_to_stan` / `brm_stan_to_rk` accept a transport with simplex
+  blocks instead of refusing it. `transport.simplexes` still lists each block
+  for the whole-simplex comparison of `brm_check_coordinate_transport`.
+- RKBRMI adaptive centring reads an R2D2 share through Stan's simplex, as
+  SBBRMI's does, and `adaptive_centering_cells` names `transform = :stan` for
+  every simplex atom; `:stick_breaking` is no longer emitted.
+- The compat floor is raised to `ReactiveKernelsPPL = "0.1.377"`, so this
+  version refuses a ReactiveKernelsPPL with the old simplex transform.
+
 ## 0.2.508
 
 - Fixed: on RKBRMI, a mixture whose components have different families

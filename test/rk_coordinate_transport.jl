@@ -484,7 +484,9 @@ function check_coordinate_transport(fixture)
         saved = copy(u)
         stan_u = brm_rk_point_to_stan(transport, u)
         back = brm_stan_point_to_rk(transport, stan_u)
-        if isempty(transport.simplexes) && isempty(transport.centered)
+        # Simplex blocks move by the permutation too: both backends sample
+        # Stan's simplex transform (ReactiveKernelsPPL 0.1.377 and later).
+        if isempty(transport.centered)
             @test transport.logdensity_offset == 0
             @test isequal(brm_rk_to_stan(transport, u), stan_u)
             @test isequal(brm_stan_to_rk(transport, stan_u), u)
@@ -493,8 +495,8 @@ function check_coordinate_transport(fixture)
         else
             @test back ≈ u atol=1e-12 rtol=1e-12
             @test brm_rk_point_to_stan(transport, back) ≈ stan_u atol=1e-12 rtol=1e-12
-            # refused: simplex and centered blocks move by nonlinear maps, so
-            # the point permutation would silently mis-map a gradient.
+            # refused: centered blocks move by nonlinear maps, so the point
+            # permutation would silently mis-map a gradient.
             @test_throws "do not move by one permutation" brm_rk_to_stan(transport, u)
             @test_throws "do not move by one permutation" brm_stan_to_rk(transport, stan_u)
         end
@@ -950,29 +952,22 @@ end
     @test occursin("loc_offset", sprint(showerror, err))
 end
 
-@stestset "simplex maps match both backends' transforms exactly" begin
+# The transport pairs simplex coordinates by name, which holds only while RK's
+# simplex is Stan's (2.37+) transform: the softmax `x` of the isometric
+# sum-to-zero vector `z[j] = Σ_{i ≥ j} u[i] / sqrt(i(i+1)) - (j-1) u[j-1] /
+# sqrt((j-1)j)`, with log-Jacobian `Σ log(x) + log(K) / 2`. Derived here, not
+# imported, so a change of RK's transform fails this test by name.
+@stestset "RK's simplex is Stan's transform" begin
     for K in (2, 3, 5)
         for u in (zeros(K - 1), [-0.8 + 0.47j for j in 1:(K - 1)],
                 [0.6cos(3j) for j in 1:(K - 1)])
             saved = copy(u)
-            logx, z = BRM._brm_rk_simplex_log(u)
-            @test exp.(logx) ≈ ReactiveKernelsPPL.simplex_constrain(u) atol=1e-14
-            @test BRM._brm_rk_simplex_free(logx) ≈ u atol=1e-12
-            y = BRM._brm_stan_simplex_free(logx)
-            @test BRM._brm_stan_simplex_log(y) ≈ logx atol=1e-12
-            # Both log-Jacobians reduce to `sum(log.(x))`, up to Stan's
-            # constant `log(K) / 2`: the transport's density offset.
-            @test ReactiveKernelsPPL.simplex_logjac(u) ≈ sum(logx) atol=1e-12
-            # Independent central differences of the composed map.
-            g = [0.3, -1.2, 0.7, 0.25][1:(K - 1)]
-            step = 1e-6
-            jacobian = reduce(hcat, map(1:(K - 1)) do i
-                plus, minus = copy(u), copy(u)
-                plus[i] += step; minus[i] -= step
-                (BRM._brm_stan_simplex_free(first(BRM._brm_rk_simplex_log(plus))) .-
-                 BRM._brm_stan_simplex_free(first(BRM._brm_rk_simplex_log(minus)))) ./ (2step)
-            end)
-            @test BRM._brm_simplex_pullback(u, g) ≈ transpose(jacobian) * g atol=1e-8
+            z = [sum((u[i] / sqrt(i * (i + 1)) for i in j:(K - 1)); init=0.0) -
+                 (j > 1 ? (j - 1) * u[j - 1] / sqrt((j - 1) * j) : 0.0) for j in 1:K]
+            x = exp.(z) ./ sum(exp.(z))
+            @test ReactiveKernelsPPL.simplex_constrain(u) ≈ x atol=1e-14
+            @test ReactiveKernelsPPL.simplex_unconstrain(x) ≈ u atol=1e-12
+            @test ReactiveKernelsPPL.simplex_logjac(u) ≈ sum(log, x) + log(K) / 2 atol=1e-12
             @test isequal(u, saved)
         end
     end
@@ -1176,7 +1171,9 @@ end
     block = only(transport.simplexes)
     @test block.address == (; kind=:vector, declaration=:s)
     @test block.K == 3
-    @test transport.logdensity_offset ≈ -log(3) / 2
+    @test transport.logdensity_offset == 0
+    # The simplex pairs by name: RK `s.<j>` with Stan `s.<j>`.
+    @test all(p -> p.relation !== :simplex || p.rk === Symbol(p.stan), transport.pairs)
     check_coordinate_transport(fixture)
     @test isequal(data, saved)
 end

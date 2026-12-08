@@ -55,7 +55,9 @@ end
     phi = [sin(sqrt(w)*(x+L))/sqrt(L) for x in centered, w in frequencies]
     floor = (4L/pi)*sqrt(log(100)/(3^2-1))
     function components(u)
-        q = 1/(1+exp(-u[simplex]))
+        # Stan's two-element simplex (RK's since ReactiveKernelsPPL 0.1.377):
+        # the softmax of `(u, -u) / sqrt(2)`.
+        q = 1/(1+exp(-sqrt(2)*u[simplex]))
         increments = [q, 1-q]
         contrast = [sum(increments[1:(rank-1)]) for rank in data.rank]
         r, s, tau = floor+exp(u[rho]), exp(u[sigma]), exp(u[sd])
@@ -65,7 +67,7 @@ end
         locations = reduce(vcat, [theta[j] .+ data.t[j] .*
             sum(score[findall(==(subject), data.row_group)])
             for (j, subject) in enumerate(data.subject)])
-        jac = u[rho]+u[sigma]+u[sd]+log(q)+log1p(-q)
+        jac = u[rho]+u[sigma]+u[sd]+log(q)+log1p(-q)+log(2)/2
         # The default HSGP length-scale retains the base LogNormal kernel
         # above its fitted floor, exactly as stated by both emitted backends.
         prior = logpdf(Normal(0,0.4),u[a])+logpdf(Normal(),u[b])+
@@ -98,8 +100,8 @@ end
         @test Set(keys(values)) == Set(stan_names)
         [values[n] for n in stan_names]
     end
-    # Compare the same physical parameters: native stick-breaking and Stan's
-    # simplex coordinates differ, so an unconstrained permutation is invalid.
+    # Compare the same physical parameters through Stan's own unconstraining,
+    # an independent check of the whole map rather than a coordinate permutation.
     function stan_oracle(u)
         su = BridgeStan.param_unconstrain(stan.model, physical(u))
         sg = similar(su)
