@@ -5,7 +5,7 @@
 # the fit maximises the marginal posterior of the population parameters under
 # the declaration's own priors.
 #
-#   julia --startup-file=no --project=<env> research/warfarin/saem.jl [iterations]
+#   julia --startup-file=no --project=<env> research/warfarin/saem.jl [iterations] [pk] [joint]
 #
 # <env> is a copy of the test environment that adds NLMEEstimation and the ODE
 # solver packages (docs/src/warfarin.md, "Reproduce").
@@ -72,6 +72,8 @@ function saem_into(tag, brmi, quantities; model_source, seed, options)
          "seed" => seed])
     seconds = @elapsed fit = brm_nlme_fit(RKBRMI(brmi), saem; rng=Random.Xoshiro(seed), options)
     point = fit.estimates.point
+    println("SAEM ", tag, " point: ", point)
+    println("SAEM ", tag, " subject effects: ", fit.estimates.eta.names)
     write_tsv(joinpath(dir, "population.tsv"), ["quantity", "unit", "description", "estimate"],
               [(q.name, q.unit, q.description, fmt(population_estimate(point, q))) for q in quantities])
     write_tsv(joinpath(dir, "fits.tsv"),
@@ -90,30 +92,37 @@ computes it.
 """
 function subject_rows(fit, data)
     point, eta = fit.estimates.point, fit.estimates.eta
-    eta.subjects == data.subject || error("the EBEs are not in the data's subject order")
-    effect(name) = eta.values[findfirst(==(name), eta.names), :]
-    lag_logit = point.lag_logit.Intercept .+ effect(:tlag_bsv)
-    log_ka = point.log_ka.Intercept .+ effect(:ka_bsv)
-    log_cl = point.log_cl0.Intercept .+ 0.75 .* data.log_weight_ratio .+ effect(:cl_bsv)
-    log_v = point.log_v0.Intercept .+ data.log_weight_ratio .+ effect(:v_bsv)
-    return [(s, data.source_subject[s], -log1pexp(-lag_logit[s]), log_ka[s], log_cl[s], log_v[s])
-            for s in data.subject]
+    column = Dict(subject => j for (j, subject) in enumerate(eta.subjects))
+    # `eta.names` are "<predictor>:<coefficient>"; `eta.values` has one column per subject.
+    effect(predictor, s) = eta.values[only(findall(==("$predictor:Intercept"), eta.names)), column[s]]
+    return map(data.subject) do s
+        lag_logit = point.lag_logit.Intercept + effect(:lag_logit, s)
+        log_ka = point.log_ka.Intercept + effect(:log_ka, s)
+        log_cl = point.log_cl0.Intercept + 0.75 * data.log_weight_ratio[s] + effect(:log_cl0, s)
+        log_v = point.log_v0.Intercept + data.log_weight_ratio[s] + effect(:log_v0, s)
+        (s, data.source_subject[s], -log1pexp(-lag_logit), log_ka, log_cl, log_v)
+    end
 end
 
-function saem_all(; iterations=300, seed=20261208)
+function saem_all(; iterations=300, seed=20261208, models=("pk", "joint"))
     data = warfarin_data()
     options = SAEMOptions(; iterations, burnin=iterations ÷ 2)
-    pk = saem_into("pk", warfarin_pk_brmi(data), PK_QUANTITIES;
-                   model_source="research/warfarin/reproduce.jl (warfarin_pk_brmi)", seed, options)
-    write_tsv(joinpath(SAEM_RESULTS, "pk", "subjects.tsv"),
-              ["subject", "source_subject", "pk_log_tlag", "pk_log_ka", "pk_log_cl", "pk_log_v"],
-              subject_rows(pk, data))
-    joint = saem_into("joint", warfarin_joint_brmi(data), vcat(PK_QUANTITIES, PD_QUANTITIES);
-                      model_source="research/warfarin/joint_reproduce.jl (warfarin_joint_brmi)",
-                      seed=seed + 1, options)
-    return (; pk, joint)
+    if "pk" in models
+        pk = saem_into("pk", warfarin_pk_brmi(data), PK_QUANTITIES;
+                       model_source="research/warfarin/reproduce.jl (warfarin_pk_brmi)", seed, options)
+        write_tsv(joinpath(SAEM_RESULTS, "pk", "subjects.tsv"),
+                  ["subject", "source_subject", "pk_log_tlag", "pk_log_ka", "pk_log_cl", "pk_log_v"],
+                  subject_rows(pk, data))
+    end
+    if "joint" in models
+        saem_into("joint", warfarin_joint_brmi(data), vcat(PK_QUANTITIES, PD_QUANTITIES);
+                  model_source="research/warfarin/joint_reproduce.jl (warfarin_joint_brmi)",
+                  seed=seed + 1, options)
+    end
+    return nothing
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    saem_all(; iterations = length(ARGS) > 0 ? parse(Int, ARGS[1]) : 300)
+    saem_all(; iterations = length(ARGS) > 0 ? parse(Int, ARGS[1]) : 300,
+               models = length(ARGS) > 1 ? Tuple(ARGS[2:end]) : ("pk", "joint"))
 end
