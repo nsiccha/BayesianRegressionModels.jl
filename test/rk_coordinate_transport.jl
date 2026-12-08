@@ -836,7 +836,8 @@ end
     # Three monotonic simplexes: `mo(r)` on each predictor (4 levels, 3
     # increments) and `mo1(q)` (3 levels, 2 increments).
     @test sort([b.K for b in transport.simplexes]) == [2, 3, 3]
-    @test transport.logdensity_offset ≈ -(log(2) + 2log(3)) / 2
+    # Both backends sample Stan's simplex, so the simplexes add no offset.
+    @test transport.logdensity_offset == 0
     @test Set(b.address.predictor for b in transport.simplexes) == Set([:mu, :rate])
     @test count(p -> p.address.kind === :population &&
         p.address.coefficient === :mo_r, transport.pairs) == 2
