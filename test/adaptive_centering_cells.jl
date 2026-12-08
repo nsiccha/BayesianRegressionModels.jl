@@ -18,7 +18,7 @@
 # bounded scales, stratified blocks, factor-level locations, and a Student-t
 # unit nested in an ordinary band through the joint wrapper), and those of
 # 0.2.313 (multi-membership blocks; R2D2-scaled blocks, whose shares are
-# stick-breaking simplex atoms); on
+# simplex atoms under Stan's transform since ReactiveKernelsPPL 0.1.377); on
 # SBBRMI, factor levels and crossed containing groupings, a Student-t block
 # nested in an ordinary one beside a centred block with known SDs and
 # correlation (the joint derived-scale wrapper), and an R2D2 block whose scales
@@ -59,16 +59,6 @@ function log_simplex(y, entry)
     z[entry] - (m + log(sum(exp.(z .- m))))
 end
 
-# `log(simplex[entry])` of ReactiveKernelsPPL's stick-breaking simplex of the
-# `N` free values `u`: break fractions `z_i = σ(u_i + log(N + 1 - i))`, entry
-# `j <= N` is `z_j * prod(1 - z_i for i < j)`, entry `N + 1` the remaining stick.
-function log_stick(u, entry)
-    N = length(u)
-    z = [logistic(u[i] + log(N + 1 - i)) for i in 1:N]
-    rest = sum(log1p(-z[i]) for i in 1:entry-1; init=zero(eltype(u)))
-    entry <= N ? rest + log(z[entry]) : rest
-end
-
 function log_scale(spec, x)
     acc = spec.constant
     for a in spec.linear
@@ -79,8 +69,8 @@ function log_scale(spec, x)
         acc -= a.log_weight * softplus(-v) + a.log1m_weight * softplus(v)
     end
     for a in spec.simplex
-        acc += a.weight * (a.transform === :stick_breaking ?
-            log_stick(x[a.coordinates], a.entry) : log_simplex(x[a.coordinates], a.entry))
+        a.transform === :stan || error("unexpected simplex transform $(a.transform)")
+        acc += a.weight * log_simplex(x[a.coordinates], a.entry)
     end
     for a in spec.bounded
         v = x[a.coordinate]
@@ -638,7 +628,7 @@ end
               plan.cells)
 end
 
-@stestset "RKBRMI: R2D2-scaled blocks read stick-breaking shares" begin
+@stestset "RKBRMI: R2D2-scaled blocks read Stan-transform simplex shares" begin
     df = panel(; seed=27)
     data = merge(df, (; x=0.5 .* df.t))
     _, plan, names = rk_parity(@brm data begin
@@ -652,7 +642,7 @@ end
     for s in b.log_scales
         @test names[only(s.linear).coordinate] == "sigma"
         @test only(s.unit).log_weight == 0.5 && only(s.unit).log1m_weight == -0.5
-        @test only(s.simplex).transform === :stick_breaking
+        @test only(s.simplex).transform === :stan
     end
 end
 

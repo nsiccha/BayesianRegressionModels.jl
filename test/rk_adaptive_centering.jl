@@ -888,8 +888,11 @@ end
         @test b isa R2D2AdaptiveCenteringBlock && b.ranef.n_terms == 2
         @test b.ranef.family in BRM._ADAPTIVE_R2D2_FAMILIES
         @test !any(r -> r.kind === :r2d2_ranef, BRM._rk_coordinate_records(rk.plan))
-        # Every R2D2 margin reads one stick-breaking share.
-        @test all(s -> all(a -> a.stick, s.simplex), b.scales)
+        # A budget split over both margins reads their shares as simplex atoms
+        # (Stan's transform on RK since ReactiveKernelsPPL 0.1.377). A partial
+        # ICC statement gives its one margin the whole budget, so no share, and
+        # the other margin samples its own scale.
+        @test any(s -> !isempty(s.simplex), b.scales) == (label != "partial ICC")
         locations = BRM._adaptive_ranef_locations(rk, [b], names)
         problem = rk_logdensity_problem(rk; ad_backend=AD)
         loc(x, y, b, k, g) = locations[b].coefficient[k] == 0 ? 0.0 :

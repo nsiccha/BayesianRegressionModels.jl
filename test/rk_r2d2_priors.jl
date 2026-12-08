@@ -46,14 +46,18 @@ function r2d2_components(u, names; nphi, latent=false, partial=false)
     iscales = index.(["scale_a", "scale_b"])
     rho = tanh(u[index("b_shared_subject.L.1")])
     r2 = 1 / (1 + exp(-u[ir2]))
-    phi, remaining, jac = Float64[], 1.0, 0.0
-    for j in 1:nphi-1
-        fraction = 1 / (1 + exp(-(u[iphi[j]] + log(nphi-j))))
-        push!(phi, remaining * fraction)
-        jac += log(remaining) + log(fraction) + log1p(-fraction)
-        remaining *= 1-fraction
-    end
-    push!(phi, remaining)
+    # Stan's (2.37+) simplex transform, which RK samples since
+    # ReactiveKernelsPPL 0.1.377, re-derived here: the softmax `phi` of the
+    # isometric sum-to-zero vector
+    # `z[j] = Σ_{i ≥ j} v[i] / sqrt(i(i+1)) - (j-1) v[j-1] / sqrt((j-1)j)` of the
+    # `nphi - 1` free coordinates `v`, with log-Jacobian
+    # `Σ log(phi) + log(nphi) / 2`.
+    v = u[iphi]
+    zs = [sum((v[i] / sqrt(i * (i + 1)) for i in j:nphi-1); init=0.0) -
+          (j > 1 ? (j - 1) * v[j - 1] / sqrt((j - 1) * j) : 0.0) for j in 1:nphi]
+    logphi = zs .- (maximum(zs) + log(sum(exp.(zs .- maximum(zs)))))
+    phi = exp.(logphi)
+    jac = sum(logphi) + log(nphi) / 2
     scales = exp.(u[iscales])
     reference = latent ? exp.(u[index.([
         "b_shared_subject_r2d2_1_ref_$j" for j in 1:2])]) : scales

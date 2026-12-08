@@ -76,8 +76,7 @@ _adaptive_cell_log_scale(s::_AdaptiveLogScale) = (;
     unit = _AdaptiveCellUnit[(; log_weight=a, log1m_weight=b, coordinate=i)
                              for (a, b, i) in s.unit],
     simplex = _AdaptiveCellSimplex[(; weight=a.weight, coordinates=copy(a.coordinates),
-                                     entry=a.entry,
-                                     transform=a.stick ? :stick_breaking : :stan)
+                                     entry=a.entry, transform=:stan)
                                    for a in s.simplex],
     bounded = _AdaptiveCellBounded[(; weight=w, coordinate=i, lower, upper)
                                    for (w, i, lower, upper) in s.bounded])
@@ -511,11 +510,9 @@ term `k`, level `g`, control `c`, target `t`):
 - `log τ_i = constant + Σ weight * x[coordinate]` (linear atoms)
   `+ Σ (log_weight * log σ(x[i]) + log1m_weight * log(1 - σ(x[i])))` (unit;
   `σ` the logistic) `+ Σ weight * log(simplex_constrain(x[coordinates])[entry])`
-  (simplex; `transform` names the simplex transform: `:stan`, Stan's isometric
-  log-ratio and softmax, for an SBBRMI; `:stick_breaking`, ReactiveKernelsPPL's,
-  for an RKBRMI's R2D2 shares, whose `N` coordinates `u` give break fractions
-  `z_i = σ(u_i + log(N + 1 - i))`, entry `j ≤ N` the value
-  `z_j * Π_{i<j} (1 - z_i)` and entry `N + 1` the remaining stick)
+  (simplex; `transform` names the simplex transform, always `:stan`: Stan's
+  isometric log-ratio and softmax, which an SBBRMI and, since
+  ReactiveKernelsPPL 0.1.377, an RKBRMI both sample)
   `+ Σ weight * log(lower + (upper - lower) * σ(x[i]))`
   (bounded; `log(exp(x[i]) + lower)` when `upper` is infinite);
 - `L` is Stan's `cholesky_factor_corr` of the canonical partial correlations

@@ -198,14 +198,14 @@ of the same [`BRMI`](@ref):
   while `param_unc_names` lists the same block first-index-fastest, so the
   name at a position can belong to another element.
 
-In the `:identity`, `:exp`, `:cholesky`, `:shares`, `:grouped_shares` and
-`:bounded_completion` relations the two
-UNCONSTRAINED values are equal, so those coordinates move by a permutation. A `:simplex`
-block has the same physical simplex on both sides but different free
-coordinates: RK samples stick-breaking fractions `σ(u[j] + log(K-j))`, while
-Stan samples the inverse isometric log-ratio transform. Its `j`-th RK and Stan
-coordinates are paired only as block positions; the block moves through the
-nonlinear map recorded in [`BRMCoordinateTransport`](@ref)`.simplexes`.
+In the `:identity`, `:exp`, `:cholesky`, `:simplex`, `:shares`,
+`:grouped_shares` and `:bounded_completion` relations the two
+UNCONSTRAINED values are equal, so those coordinates move by a permutation. A
+`:simplex` block samples Stan's simplex transform on both sides (ReactiveKernelsPPL
+0.1.377 and later; Stan 2.37 and later): the softmax of the isometric
+sum-to-zero map of its `K-1` free coordinates. Its `j`-th RK and Stan
+coordinates are equal, and the whole simplex is compared through
+[`BRMCoordinateTransport`](@ref)`.simplexes`.
 A `:centered` pair joins RK's standardized draw `z` of one (level, margin) with
 the effect `b` of the same (level, margin) that a centered SB block
 (`centered_groups`) samples. At each point `b = diag(tau) * L * z` per level
@@ -279,14 +279,13 @@ its slice `rk_index` of the RK declaration and its index `stan_index` into the
 Stan carrier's array. A factor declared by a submodel provider carries its
 `target` and `declaration`.
 
-`simplexes` lists each `:simplex` block: its semantic `address`,
-`rk_declaration`, `stan_carrier`, simplex length `K`, and the block's
-`rk_positions` / `stan_positions` (the `K-1` free coordinates, in element
-order). `logdensity_offset` is the constant
-`-sum(log(K) / 2 for each simplex)`: at transported points the RK log density
-equals Stan's normalized log density with Jacobian
-(`propto=false, jacobian=true`) plus this offset, because the two simplex
-transforms' log-Jacobians are `sum(log, x)` and `sum(log, x) + log(K)/2`.
+`simplexes` lists each `:simplex` block for the whole-simplex physical check:
+its semantic `address`, `rk_declaration` (and `column`, for one simplex column
+of a two-axis RK declaration), `stan_carrier`, simplex length `K`, and its
+`K-1` free coordinates `rk` / `stan` with their `rk_positions` /
+`stan_positions`, in element order. Both backends sample
+the same simplex transform, with the same log-Jacobian
+`sum(log, x) + log(K) / 2`, so a simplex adds nothing to `logdensity_offset`.
 
 `centered` lists each centered SB random-effect block: its `group`, `id`,
 ordered `margins`, SB `binding` and effect carrier `stan_carrier`, margin
@@ -333,7 +332,7 @@ separator (RK's draws and component totals are standard normals whose unit
 terms cancel the differences' densities, Stan's field the unnormalized ICAR
 with a normalized `Normal(0, 0.001 n_c)` per component sum).
 
-With no simplex, centered block, standardized completion or separated field,
+With no centered block, standardized completion or separated field,
 `stan_u == rk_u[permutation]` for points and gradients alike
 ([`brm_rk_to_stan`](@ref), [`brm_stan_to_rk`](@ref)) and
 `logdensity_offset == 0`. Otherwise points and gradients move differently:
@@ -354,7 +353,8 @@ struct BRMCoordinateTransport
     fields::Vector{NamedTuple}
 end
 
-# A transport without simplex, centered or completion blocks is a pure permutation.
+# A transport without centered, completion or separated-field blocks is a pure
+# permutation.
 BRMCoordinateTransport(rk_names, stan_names, pairs, permutation, correlations) =
     BRMCoordinateTransport(rk_names, stan_names, pairs, permutation, correlations,
         NamedTuple[], 0.0)
@@ -485,10 +485,11 @@ weights pair by level label as for a non-centered one, and its map is
 `b = sqrt(w) * diag(tau) * L * z` per level. Its SB margins must be in RK's
 margin order.
 
-Every non-simplex, non-centered, non-completion pair has equal unconstrained
-values on both sides, and the log-Jacobian of each backend's transform is
-evaluated at the same physical point. Without simplex, centered or completion
-blocks, points and gradients move by the same permutation
+Every non-centered, non-completion pair has equal unconstrained values on both
+sides (a simplex's included: both backends sample Stan's simplex transform),
+and the log-Jacobian of each backend's transform is evaluated at the same
+physical point. Without centered, completion or separated-field blocks, points
+and gradients move by the same permutation
 ([`brm_rk_to_stan`](@ref), [`brm_stan_to_rk`](@ref)). With them, use
 [`brm_rk_point_to_stan`](@ref),
 [`brm_stan_point_to_rk`](@ref) and [`brm_stan_gradient_to_rk`](@ref), and move
@@ -635,8 +636,7 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
             rk_positions=[rk_pos[n] for n in block.rk],
             stan_positions=[stan_pos[n] for n in block.stan])
         for block in fields]
-    offset = -sum((log(block.K) / 2 for block in blocks); init=0.0) +
-        sum((block.logdensity_offset for block in field_blocks); init=0.0)
+    offset = sum((block.logdensity_offset for block in field_blocks); init=0.0)
     centered_blocks = NamedTuple[(; block...,
             scale_positions=[rk_pos[n] for n in block.rk_scales],
             cholesky_positions=[rk_pos[n] for n in block.rk_cholesky],
@@ -2404,10 +2404,12 @@ end
     brm_stan_to_rk(t::BRMCoordinateTransport, v) -> Vector
 
 Move an unconstrained point, or a gradient with respect to it, between the RK
-and Stan coordinate orders of a transport without simplex or centered blocks.
-Both are the same permutation: each pair has equal unconstrained values, so a
-Stan gradient maps back to RK order exactly as the point does. A transport with
-simplex or centered blocks refuses both, since its points and gradients move
+and Stan coordinate orders of a transport without centered blocks,
+standardized completions or separated fields (simplexes, whose coordinates are
+equal on both sides, are fine). Both are the same permutation: each pair has
+equal unconstrained values, so a Stan gradient maps back to RK order exactly as
+the point does. A transport with centered blocks, standardized completions or
+separated fields refuses both, since its points and gradients move
 differently; use [`brm_rk_point_to_stan`](@ref), [`brm_stan_point_to_rk`](@ref)
 and [`brm_stan_gradient_to_rk`](@ref). Neither function mutates `v`.
 """
@@ -2422,9 +2424,8 @@ function brm_stan_to_rk(t::BRMCoordinateTransport, v::AbstractVector)
 end
 
 _brm_transport_permutation_only(t, caller) =
-    isempty(t.simplexes) && isempty(t.centered) && isempty(t.completions) &&
-        isempty(t.fields) || error(
-    "$caller: this transport pairs $(length(t.simplexes)) simplex block(s), " *
+    isempty(t.centered) && isempty(t.completions) && isempty(t.fields) || error(
+    "$caller: this transport pairs " *
     "$(length(t.centered)) centered block(s), $(length(t.completions)) " *
     "standardized completion(s) and $(length(t.fields)) separated car field(s), " *
     "whose points and gradients do not " *
@@ -2446,80 +2447,6 @@ function _brm_stan_order_to_rk(t, v)
     out = similar(v)
     for (stan_i, rk_i) in enumerate(t.permutation)
         out[rk_i] = v[stan_i]
-    end
-    out
-end
-
-# RK's stick-breaking simplex (ReactiveKernelsPPL `simplex_constrain`):
-# `z[j] = σ(u[j] + log(K-j))`, `x[j] = z[j] * prod(1 - z[1:j-1])`. Returns
-# `log.(x)` and the break fractions `z`, in log space throughout.
-function _brm_rk_simplex_log(u::AbstractVector)
-    K = length(u) + 1
-    T = float(eltype(u))
-    logx = Vector{T}(undef, K)
-    z = Vector{T}(undef, K - 1)
-    remaining = zero(T)
-    for j in 1:(K - 1)
-        a = u[j] + log(K - j)
-        z[j] = logistic(a)
-        logx[j] = remaining - log1pexp(-a)
-        remaining -= log1pexp(a)
-    end
-    logx[K] = remaining
-    logx, z
-end
-
-# The inverse: `u[j] = log(x[j]) - log(sum(x[j+1:K])) - log(K-j)`.
-_brm_rk_simplex_free(logx::AbstractVector) =
-    [logx[j] - logsumexp(view(logx, (j + 1):length(logx))) - log(length(logx) - j)
-     for j in 1:(length(logx) - 1)]
-
-# Stan's simplex (Stan 2.37+ `simplex_free`, the isometric log-ratio):
-# `y[i] = (sum(log.(x[1:i])) - i * log(x[i+1])) / sqrt(i * (i + 1))`.
-function _brm_stan_simplex_free(logx::AbstractVector)
-    cumulative = zero(eltype(logx))
-    map(1:(length(logx) - 1)) do i
-        cumulative += logx[i]
-        (cumulative - i * logx[i + 1]) / sqrt(i * (i + 1))
-    end
-end
-
-# Its inverse (`simplex_constrain`, `softmax(sum_to_zero_constrain(y))`), as
-# `log.(x)`.
-function _brm_stan_simplex_log(y::AbstractVector)
-    N = length(y)
-    z = zeros(float(eltype(y)), N + 1)
-    total = zero(eltype(z))
-    for i in N:-1:1
-        w = y[i] / sqrt(i * (i + 1))
-        total += w
-        z[i] += total
-        z[i + 1] -= w * i
-    end
-    z .- logsumexp(z)
-end
-
-# `J' * g` for `J = d(stan free) / d(RK free)` at RK free coordinates `u`.
-# With `v = B' * g` for the isometric log-ratio rows `B`, and
-# `d log(x[k]) / d u[i]` equal to `1 - z[i]` (`k == i`), `-z[i]` (`k > i`) and
-# `0` (`k < i`): `(J' * g)[i] = v[i] - z[i] * sum(v[i:K])`.
-function _brm_simplex_pullback(u::AbstractVector, g::AbstractVector)
-    K = length(u) + 1
-    _, z = _brm_rk_simplex_log(u)
-    v = zeros(promote_type(float(eltype(u)), eltype(g)), K)
-    for i in 1:(K - 1)
-        scale = g[i] / sqrt(i * (i + 1))
-        for j in 1:i
-            v[j] += scale
-        end
-        v[i + 1] -= i * scale
-    end
-    tail = zero(eltype(v))
-    out = similar(v, K - 1)
-    for i in (K - 1):-1:1
-        tail += v[i]
-        i == K - 1 && (tail += v[K])
-        out[i] = v[i] - z[i] * tail
     end
     out
 end
@@ -2657,9 +2584,8 @@ end
     brm_stan_point_to_rk(t::BRMCoordinateTransport, u_stan) -> Vector
 
 Move an unconstrained POINT between the RK and Stan coordinate frames. Paired
-coordinates move by `t.permutation`; each `t.simplexes` block goes through the
-physical simplex, from RK's stick-breaking coordinates to Stan's isometric
-log-ratio coordinates or back; each `t.centered` block's standardized draws
+coordinates, a simplex's included, move by `t.permutation`; each `t.centered`
+block's standardized draws
 `z` become the effects `b = diag(tau) * L * z` per level, or back, with the
 point's own scales `tau` and correlation factor `L`; each `t.completions`
 part's standardized draws `z` become Stan's entries
@@ -2667,17 +2593,13 @@ part's standardized draws `z` become Stan's entries
 computes at that point; each `t.fields` field's draws become Stan's field
 through its separation's linear map, or back through its inverse. The two
 functions are inverses and both describe the same physical parameter point. They equal [`brm_rk_to_stan`](@ref) /
-[`brm_stan_to_rk`](@ref) for a transport without simplex, centered or
-completion blocks. Neither mutates its input. Use
+[`brm_stan_to_rk`](@ref) for a transport without centered, completion or
+separated-field blocks. Neither mutates its input. Use
 [`brm_stan_gradient_to_rk`](@ref) for gradients and
 [`brm_stan_logdensity_to_rk`](@ref) for log densities.
 """
 function brm_rk_point_to_stan(t::BRMCoordinateTransport, u::AbstractVector)
     out = _brm_rk_order_to_stan(t, u)
-    for block in t.simplexes
-        logx, _ = _brm_rk_simplex_log(u[block.rk_positions])
-        out[block.stan_positions] = _brm_stan_simplex_free(logx)
-    end
     for block in t.centered
         out[block.stan_positions] =
             first(_brm_centered_factor(block, u)) * u[block.rk_positions] .*
@@ -2697,10 +2619,6 @@ end
 
 function brm_stan_point_to_rk(t::BRMCoordinateTransport, y::AbstractVector)
     out = _brm_stan_order_to_rk(t, y)
-    for block in t.simplexes
-        out[block.rk_positions] =
-            _brm_rk_simplex_free(_brm_stan_simplex_log(y[block.stan_positions]))
-    end
     # A block's scales, correlation factor and mixing weights are already in
     # RK order.
     for block in t.centered
@@ -2719,9 +2637,7 @@ end
 Pull back the gradient of Stan's normalized log density with Jacobian
 (`propto=false, jacobian=true`), taken at `brm_rk_point_to_stan(t, u_rk)`, to
 RK's coordinates at `u_rk`; the result is RK's log-density gradient. Paired
-coordinates move by `t.permutation`; a simplex block multiplies by the
-transpose of the exact Jacobian of its stick-breaking-to-log-ratio map, whose
-log-Jacobian difference is the constant `t.logdensity_offset`. A centered
+coordinates, a simplex's included, move by `t.permutation`. A centered
 block multiplies by the transpose of the Jacobian of `z -> b`, which also
 moves its scale and correlation coordinates, and adds the gradient of that
 map's log-Jacobian (see [`brm_stan_logdensity_to_rk`](@ref)). A standardized
@@ -2739,10 +2655,6 @@ function brm_stan_gradient_to_rk(t::BRMCoordinateTransport, u::AbstractVector,
         "brm_stan_gradient_to_rk: got $(length(u)) point values for " *
         "$(length(t.rk_names)) RK coordinates")
     out = _brm_stan_order_to_rk(t, g)
-    for block in t.simplexes
-        out[block.rk_positions] =
-            _brm_simplex_pullback(u[block.rk_positions], g[block.stan_positions])
-    end
     for block in t.centered
         _brm_centered_pullback!(out, block, u, g)
     end
@@ -2779,7 +2691,7 @@ end
 RK's log density at `u_rk`, from Stan's normalized log density with Jacobian
 (`propto=false, jacobian=true`) `stan_value` at
 `brm_rk_point_to_stan(t, u_rk)`: `stan_value + t.logdensity_offset` (the
-constant simplex offset) plus, for each centered block, the log-Jacobian
+constant offset of separated `car(...)` fields) plus, for each centered block, the log-Jacobian
 `G * log(det(diag(tau) * L))` of its map `z -> b` over its `G` levels at
 `u_rk` (plus `K/2 * sum(log, w)` over a Student-t block's mixing weights), and,
 for each standardized completion, the log-Jacobian `sum(log, scale)` of its

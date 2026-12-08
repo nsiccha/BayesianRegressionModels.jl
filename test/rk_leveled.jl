@@ -54,12 +54,13 @@ end
         y ~ Multinomial(n, p)
     end
     function oracle(u)
-        # Independent stick breaking in the existing RK coordinate frame,
-        # including its positive log(K-i) offset and full Jacobian.
-        v1 = 1 / (1 + exp(-(u[1] + log(2))))
-        v2 = 1 / (1 + exp(-u[2]))
-        p = [v1, (1-v1)*v2, (1-v1)*(1-v2)]
-        jac = log(v1) + 2log1p(-v1) + log(v2) + log1p(-v2)
+        # Stan's simplex transform, which RK samples since ReactiveKernelsPPL
+        # 0.1.377, derived independently: the softmax of the isometric
+        # sum-to-zero vector of the two free coordinates, with log-Jacobian
+        # `sum(log, p) + log(3) / 2`.
+        z = [u[1]/sqrt(2) + u[2]/sqrt(6), -u[1]/sqrt(2) + u[2]/sqrt(6), -2u[2]/sqrt(6)]
+        p = exp.(z) ./ sum(exp.(z))
+        jac = sum(log, p) + log(3) / 2
         sum(logpdf(Multinomial(data.n[i], p), vec(data.y[i, :]))
             for i in axes(data.y, 1)) + logpdf(Dirichlet(3, 1.0), p) + jac
     end

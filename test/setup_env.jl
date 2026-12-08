@@ -637,7 +637,11 @@ const PINS = [
     # matrix-product law argument, so `y .~ Normal.(X * b, s)` predicts on a
     # design without `y` (snag rkppl-absent-res-61909bf1;
     # test/matrix_vector_assignment.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "45ce698b25327a97910e6b37440f696b46404b0f"),
+    # d0b534247 (RK 0.1.574, RKPPL 0.1.377) contains 73e7e1d88 (RKPPL
+    # 0.1.377): every simplex samples Stan's coordinates, which BRM's
+    # coordinate transport pairs by name (snag rkppl-simplex-co-e8d1963b;
+    # test/rk_coordinate_transport.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "d0b534247966f69faf0b44c81fab7e7f777d5279"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
