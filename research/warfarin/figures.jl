@@ -1,13 +1,13 @@
 # Figures of docs/src/warfarin.md: AlgebraOfVega specs over the tables fit.jl
-# writes to results/<fit>/. The docs build renders them in the page through
+# and saem.jl write to results/. The docs build renders them in the page through
 # Main.BRMDocsComparisons.figure (Vega-Lite, light and dark); no rendered file
 # is written to the repository. Colours are the reference palette of the
-# dataviz skill: blue for a fit, orange for the joint model beside it, the
-# page's ink for the observations.
+# dataviz skill: blue for a fit, orange for what stands beside it (the joint
+# model, a SAEM estimate), the page's ink for the observations.
 #
 #   julia --project=research/adaptive_centering/plots research/warfarin/figures.jl [outdir]
 #
-# writes PNG previews of the four figures with vsave (vl-convert) for a look
+# writes PNG previews of the figures with vsave (vl-convert) for a look
 # before a docs build; outdir defaults to a scratch directory, never the repo.
 
 using AlgebraOfVega
@@ -65,7 +65,63 @@ function population_spec()
         scales=scales(Color=(; categories=["two-stage", "joint"], palette=[BLUE, ORANGE])))
 end
 
-"The four figures of the page, in page order, with their captions."
+"""
+The population quantities of one model (`"pk"` or `"joint"`), each in its own
+panel on its own scale: the MCMC posterior (blue: median and 95 % interval, and
+the 50 % interval where the table holds the quartiles) beside the SAEM estimate
+(orange diamond).
+"""
+function saem_population_spec(model)
+    posterior = [(; r..., method="MCMC") for r in table(model, "population.tsv")]
+    saem = table(joinpath("saem", model), "population.tsv")
+    quantities = [r.quantity for r in posterior]
+    [r.quantity for r in saem] == quantities ||
+        error("results/saem/$model/population.tsv does not list the quantities of results/$model/population.tsv")
+    estimates = [(; r.quantity, r.estimate, method="SAEM") for r in saem]
+    methods = ["MCMC", "SAEM"]
+    facet = :quantity => sorter(quantities) => ""
+    x = :method => sorter(methods) => ""
+    colour = :method => ""
+    layers = data(posterior) * mapping(x, :q025 => "", :q975 => ""; color=colour, layout=facet) *
+             visual(Rangebars; linewidth=2)
+    if all(r -> haskey(r, :q25) && haskey(r, :q75), posterior)
+        layers += data(posterior) * mapping(x, :q25 => "", :q75 => ""; color=colour, layout=facet) *
+                  visual(Rangebars; linewidth=5)
+    end
+    layers += data(posterior) * mapping(x, :median => ""; color=colour, layout=facet) *
+              visual(Scatter; markersize=9)
+    layers += data(estimates) * mapping(x, :estimate => ""; color=colour, layout=facet) *
+              visual(Scatter; markersize=10, marker=:diamond)
+    layers * config(width=80, height=110, facet=(; linkyaxes=:none),
+        scales=scales(Color=(; categories=methods, palette=[BLUE, ORANGE])))
+end
+
+"""
+Each subject's PK parameters in the PK model, one panel per parameter: the SAEM
+conditional mode against the MCMC posterior median, with the line on which the
+two are equal.
+"""
+function saem_subject_spec()
+    mcmc = table(".", "pk_subject_medians.tsv")
+    saem = table(joinpath("saem", "pk"), "subjects.tsv")
+    [r.source_subject for r in saem] == [r.source_subject for r in mcmc] ||
+        error("results/saem/pk/subjects.tsv does not list the subjects of results/pk_subject_medians.tsv")
+    parameters = [:pk_log_tlag => "lag time (h)", :pk_log_ka => "absorption rate (1/h)",
+                  :pk_log_cl => "clearance (L/h)", :pk_log_v => "volume (L)"]
+    rows = [(; panel, subject=m.source_subject, mcmc=exp(getproperty(m, column)), saem=exp(getproperty(e, column)))
+            for (column, panel) in parameters for (m, e) in zip(mcmc, saem)]
+    equal = [(; panel, mcmc=value, saem=value) for (_, panel) in parameters
+             for value in extrema(vcat([[r.mcmc, r.saem] for r in rows if r.panel == panel]...))]
+    xlabel, ylabel = "MCMC posterior median", "SAEM conditional mode"
+    facet = :panel => sorter(last.(parameters)) => ""
+    line = data(equal) * mapping(:mcmc => xlabel, :saem => ylabel; layout=facet) *
+           visual(Lines; color=:ink, alpha=0.4, linewidth=1)
+    points = data(rows) * mapping(:mcmc => xlabel, :saem => ylabel; layout=facet) *
+             visual(Scatter; markersize=7, color=BLUE)
+    (line + points) * config(width=150, height=150, facet=(; linkxaxes=:none, linkyaxes=:none))
+end
+
+"The figures of the page, in page order, with their captions."
 function figures()
     joint_subjects = unique(r.source_subject for r in table("joint", "ppc.tsv"))[1:8]
     [
@@ -79,6 +135,12 @@ function figures()
                            "Joint model, PD channel, the same eight subjects: posterior predictive bands and the observed activity, from the same posterior."),
         "population" => (population_spec(),
                          "Population estimates of the two-stage fits (blue) and the joint model (orange): median and 95 % interval, one panel per quantity."),
+        "saem-pk" => (saem_population_spec("pk"),
+                      "PK model: the MCMC posterior (blue, median and 95 % interval) and the SAEM estimate (orange diamond), one panel per quantity."),
+        "saem-joint" => (saem_population_spec("joint"),
+                         "Joint model: the MCMC posterior (blue, median and 95 % interval) and the SAEM estimate (orange diamond), one panel per quantity."),
+        "saem-subjects" => (saem_subject_spec(),
+                            "PK model, 32 subjects: each subject's SAEM conditional mode against its MCMC posterior median, with the line of equality."),
     ]
 end
 

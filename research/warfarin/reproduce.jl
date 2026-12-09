@@ -1,5 +1,5 @@
 using BayesianRegressionModels
-using Distributions: Gamma, Normal
+using Distributions: Gamma, Normal, logpdf
 using LogDensityProblems
 using StanBlocks
 using Test
@@ -132,6 +132,104 @@ StanBlocks.@deffun begin
             return draw
         end
     end
+end
+
+# The same helpers as Julia methods. SBBRMI traces the StanBlocks definitions
+# above; RKBRMI runs a plate cell as Julia and calls each helper by its name,
+# so every name a cell reaches has one Julia method here. They follow the Stan
+# bodies statement by statement.
+using LogExpFunctions: log1mexp, logaddexp, loglogistic, logsubexp
+
+warfarin_log_diff_exp_abs(log_a::Real, log_b::Real) =
+    0.5 * logsubexp(logaddexp(2.0 * log_a, 2.0 * log_b), log(2.0) + log_a + log_b)
+
+function warfarin_pk_logconcentration(
+    tad::AbstractVector, log_dose::Real, log_ka::Real, log_cl::Real,
+    log_v::Real, log_tlag::Real,
+)
+    log_ke = log_cl - log_v
+    log_scale = log_dose - log_v + log_ka - warfarin_log_diff_exp_abs(log_ka, log_ke)
+    tlag = exp(log_tlag)
+    value = fill(oftype(log_scale + tlag, -Inf), length(tad))
+    for i in eachindex(tad)
+        tad[i] <= tlag && continue
+        log_tad = log(tad[i] - tlag)
+        value[i] = log_scale + warfarin_log_diff_exp_abs(
+            -exp(log_ke + log_tad), -exp(log_ka + log_tad),
+        )
+    end
+    return value
+end
+
+function warfarin_pk_logconcentration_one(
+    time::Real, log_dose::Real, log_ka::Real, log_cl::Real,
+    log_v::Real, log_tlag::Real,
+)
+    log_ke = log_cl - log_v
+    log_scale = log_dose - log_v + log_ka - warfarin_log_diff_exp_abs(log_ka, log_ke)
+    tlag = exp(log_tlag)
+    time < tlag && return oftype(log_scale + tlag + time, -25.0)
+    log_tad = log(time - tlag)
+    return log_scale + warfarin_log_diff_exp_abs(
+        -exp(log_ke + log_tad), -exp(log_ka + log_tad),
+    )
+end
+
+# The solver differentiates the right-hand side with dual numbers, so the
+# state it returns takes the element type of what it computes.
+function warfarin_turnover_rhs(
+    time::Real, state::AbstractVector, log_dose::Real, log_ka::Real,
+    log_cl::Real, log_v::Real, log_tlag::Real, log_r0::Real,
+    log_inv_kout::Real, log_ec50::Real,
+)
+    log_conc = warfarin_pk_logconcentration_one(
+        time, log_dose, log_ka, log_cl, log_v, log_tlag,
+    )
+    log_kout = -log_inv_kout
+    log_kin = log_r0 + log_kout
+    log_inhibition = loglogistic(log_conc - log_ec50)
+    return [exp(log_kin + log1mexp(log_inhibition)) - state[1] * exp(log_kout)]
+end
+
+# BRM's `ode_rk45` is the Julia counterpart of Stan's `ode_rk45_tol`: the same
+# Dormand-Prince method with the same start time, tolerances and step limit.
+# It needs OrdinaryDiffEqLowOrderRK, SciMLBase and SciMLSensitivity loaded.
+warfarin_turnover_prediction(
+    times::AbstractVector, log_dose::Real, log_ka::Real, log_cl::Real,
+    log_v::Real, log_tlag::Real, log_r0::Real, log_inv_kout::Real, log_ec50::Real,
+) = ode_rk45(
+    warfarin_turnover_rhs, [exp(log_r0)], -1e-4, times,
+    log_dose, log_ka, log_cl, log_v, log_tlag, log_r0, log_inv_kout, log_ec50;
+    reltol=1e-5, abstol=1e-3, maxsteps=500,
+)[:, 1]
+
+# The observation family on RKBRMI: the log density of one observation, a gamma
+# law with mean `mu` and variance `sigma² + mu² / kappa`. Stan's `gamma_lpdf`
+# rejects a shape or rate that is not positive and finite; here such a point has
+# density zero and the call returns -Inf. BRM's NLME preparation evaluates the
+# model at the zero unconstrained point, where a 70 kg subject has `ka == ke`
+# and the closed-form concentration is 0 / 0.
+function warfarin_gamma2_overdisp_logpdf(y::Real, mu::Real, sigma::Real, kappa::Real)
+    variance = sigma^2 + mu^2 / kappa
+    shape, rate = mu^2 / variance, mu / variance
+    0 < shape < Inf && 0 < rate < Inf || return oftype(shape * rate, -Inf)
+    return logpdf(Gamma(shape, inv(rate)), y)
+end
+
+warfarin_gamma2_overdisp_lpdfs(
+    y::AbstractVector, mu::AbstractVector, sigma::Real, kappa::Real,
+) = warfarin_gamma2_overdisp_logpdf.(y, mu, sigma, kappa)
+
+function BayesianRegressionModels._rk_observation_source!(
+    definitions, bindings, entry, ::typeof(warfarin_gamma2_overdisp),
+)
+    logdensity = Symbol(entry, :_gamma2_overdisp)
+    push!(bindings, logdensity => warfarin_gamma2_overdisp_logpdf)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(y, mu, sigma, kappa) = begin
+        lp = $logdensity(y, mu, sigma, kappa)
+        return lp
+    end))
+    :done
 end
 
 # The public 32-subject data, and the PD stage's data with the first stage's

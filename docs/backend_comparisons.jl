@@ -161,6 +161,40 @@ function results_tables(labelled::Vector{<:Pair{<:AbstractString,<:AbstractStrin
     return Markdown.MD([Markdown.Table(inline_cells, fill(:l, length(cells[1])))])
 end
 
+"""
+Several tables that share the key column `on`, side by side: one row per row of
+the first file, each file contributing the columns listed for it. Every file
+must hold each key of the first exactly once.
+"""
+function joined_results_table(
+        tables::Vector{<:Pair{<:AbstractString,<:Vector{<:Pair{Symbol,<:AbstractString}}}};
+        on::Symbol)
+    function read_rows(relative_path)
+        lines = readlines(normpath(joinpath(REPOSITORY_ROOT, relative_path)))
+        length(lines) > 1 || error("$relative_path: no result rows")
+        header = Symbol.(split(lines[1], '\t'))
+        on in header || error("$relative_path has no column $on")
+        header, [NamedTuple{Tuple(header)}(Tuple(String.(split(line, '\t')))) for line in lines[2:end]]
+    end
+    sources = [(path, columns, read_rows(path)...) for (path, columns) in tables]
+    for (path, columns, header, _) in sources, (column, _) in columns
+        column in header || error("$path has no column $column")
+    end
+    cells = [[String(label) for (_, columns, _, _) in sources for (_, label) in columns]]
+    for first_row in sources[1][4]
+        key = getproperty(first_row, on)
+        row = String[]
+        for (path, columns, _, rows) in sources
+            matches = Base.filter(r -> getproperty(r, on) == key, rows)
+            length(matches) == 1 || error("$path holds $(length(matches)) rows with $on = $key")
+            append!(row, [getproperty(only(matches), column) for (column, _) in columns])
+        end
+        push!(cells, row)
+    end
+    inline_cells = [[Any[String(cell)] for cell in row] for row in cells]
+    return Markdown.MD([Markdown.Table(inline_cells, fill(:l, length(cells[1])))])
+end
+
 "The receipts of several fits side by side: one row per key, one column per fit."
 function receipts_table(labelled::Vector{<:Pair{<:AbstractString,<:AbstractString}})
     function read_receipt(relative_path)

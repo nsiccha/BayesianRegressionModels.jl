@@ -1580,7 +1580,10 @@ against independent oracles. Both joins keep one subject's work flat at 81 and
 plate, so its cell does not run the kernel for every subject. A completed
 covariate's observed entries join their subject's cell.
 Flat-row grouped models retain lockstep evaluation and refuse
-the single-subject method by name. It runs in the test environment above.
+the single-subject method by name. A model whose closed form has no value at
+the zero unconstrained point is prepared: `brm_nlme_model` runs it at the unit
+point with θ and σ at their prior medians (`m.prepared`), and its subjects'
+likelihoods equal a written-out oracle. It runs in the test environment above.
 
 `nlme_component_blocks.jl` checks that `brm_nlme_view` reads a random-effect
 block declared inside a function-style component call (`kin ~ kinetics(subject)`
@@ -2180,6 +2183,9 @@ its whole likelihood in the test environment, so a landing that runs only that
 environment still reaches them. The NLME extension test checks the batched
 population gradient's Enzyme mode selection, preservation of explicit modes,
 and agreement with an explicitly plain-mode derivative on a plate PK fixture.
+A `ReactiveKernels.NumericalFailure` thrown by a model function leaves every
+conditional protocol method as a `DomainError`, the signal on which an
+estimator rejects a trial point, and the evaluations after it are unchanged.
 NLMEEstimation.jl is not part of `test/Project.toml`. Run the file from a
 copy of this environment that develops a local NLMEEstimation checkout:
 

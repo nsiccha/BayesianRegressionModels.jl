@@ -17,7 +17,7 @@ import DifferentiationInterface as DI
 using LinearAlgebra
 import Enzyme
 import NLMEEstimation as NE
-import ReactiveKernels: PartitionLocalityError
+import ReactiveKernels: NumericalFailure, PartitionLocalityError
 import ReactiveKernelsPPL as RKPPL
 const BRM = BayesianRegressionModels
 
@@ -30,6 +30,24 @@ NE.nlme_layout(m::BRM.BRMNLMEModel) = BRM._brm_nlme_ragged(m.view) ?
         eta_blocks=m.eta_blocks)
 
 NE.evaluation_style(::BRM.BRMNLMEModel) = NE.BatchedEvaluation()
+
+# A point where a numerical method cannot evaluate the model, such as an ODE
+# solve that exceeds its step limit (`ReactiveKernels.NumericalFailure`), lies
+# outside the model's support on RKBRMI: compiled Stan rejects it with a
+# `domain_error`, and RKBRMI's sampler density is -Inf there
+# (test/rk_ode_solve_failure.jl). NLMEEstimation takes that signal from a model
+# as a `DomainError`: an estimator rejects such a trial point like one with a
+# non-finite density, and at the point a search starts from it stays an error.
+# Every other exception propagates unchanged.
+function _in_support(evaluate)
+    try
+        return evaluate()
+    catch err
+        err isa NumericalFailure || rethrow()
+        throw(DomainError(err, "BRMNLMEModel: this point lies outside the model's " *
+            "support: " * sprint(showerror, err)))
+    end
+end
 
 # Families whose covariance the model fixes (a non-centered completion's unit
 # variance) or whose margins' SDs it holds (a block with known scales under a
@@ -416,10 +434,12 @@ function NE._saem_population_value_gradient(::NE.BatchedEvaluation,
     length(σ) == length(m.sigma) || throw(DimensionMismatch(
         "σ has length $(length(σ)), expected $(length(m.sigma))"))
     full = _batch_eta(m, subjects, H)
-    DI.value_and_gradient(_population_objective,
-        _owned_shadow_backend(NE.ad_backend(m)), vcat(θ, σ),
-        DI.Constant(_population_context(m)), DI.Constant(subjects),
-        DI.Constant(full), DI.Constant(length(θ)))
+    _in_support() do
+        DI.value_and_gradient(_population_objective,
+            _owned_shadow_backend(NE.ad_backend(m)), vcat(θ, σ),
+            DI.Constant(_population_context(m)), DI.Constant(subjects),
+            DI.Constant(full), DI.Constant(length(θ)))
+    end
 end
 
 # Gaussian moments and Jacobians still evaluate all requested subjects in one
@@ -440,7 +460,9 @@ function NE.observation_moments(m::BRM.BRMNLMEModel,
     NE.observation_model(m) isa NE.GaussianObservations || throw(ArgumentError(
         "BRMNLMEModel has no prepared Gaussian observation model"))
     u = BRM._brm_nlme_point(m, θ, σ, _batch_eta(m, subjects, H))
-    moments = BRM._brm_nlme_moments(m, BRM._rk_observation_values(m.observations_query, u))
+    moments = _in_support() do
+        BRM._brm_nlme_moments(m, BRM._rk_observation_values(m.observations_query, u))
+    end
     moments[subjects]
 end
 
@@ -449,8 +471,9 @@ function NE.observation_moments_and_jacobians(m::BRM.BRMNLMEModel,
     NE.observation_model(m) isa NE.GaussianObservations || throw(ArgumentError(
         "BRMNLMEModel has no prepared Gaussian observation model"))
     u = BRM._brm_nlme_point(m, θ, σ, _batch_eta(m, subjects, H))
-    values, tangents = BRM._rk_observation_value_and_pushforward(
-        m.observations_pushforward, u)
+    values, tangents = _in_support() do
+        BRM._rk_observation_value_and_pushforward(m.observations_pushforward, u)
+    end
     moments = BRM._brm_nlme_moments(m, values, tangents)
     moments[subjects]
 end
@@ -493,26 +516,29 @@ end
 
 function NE.conditional_loglikelihoods(m::BRM.BRMNLMEModel, subjects, θ, σ, H)
     units = _partition_batch(m, subjects, θ, σ, H)
-    units === nothing || return Float64[BRM.brm_nlme_loglikelihood(m, i, θ, σ, η)
-        for (i, η) in units]
-    values = BRM.brm_nlme_loglikelihoods(m, θ, σ, _batch_eta(m, subjects, H))
+    units === nothing || return _in_support() do
+        Float64[BRM.brm_nlme_loglikelihood(m, i, θ, σ, η) for (i, η) in units]
+    end
+    full = _batch_eta(m, subjects, H)
+    values = _in_support(() -> BRM.brm_nlme_loglikelihoods(m, θ, σ, full))
     values[subjects]
 end
 
 NE.conditional_loglikelihood(m::BRM.BRMNLMEModel, i::Integer, θ, σ, η) =
-    BRM.brm_nlme_loglikelihood(m, i, θ, σ, η)
+    _in_support(() -> BRM.brm_nlme_loglikelihood(m, i, θ, σ, η))
 
 NE.conditional_loglikelihood_and_gradient(m::BRM.BRMNLMEModel,
         i::Integer, θ, σ, η) =
-    BRM.brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, η)
+    _in_support(() -> BRM.brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, η))
 
 # The same prepared unit-partition sampler also differentiates the population
 # coordinates. SAEM can use this protocol method without compiling a reverse
 # derivative of the entire batched RK evaluation.
 function NE.conditional_loglikelihood_and_population_gradient(m::BRM.BRMNLMEModel,
         i::Integer, θ, σ, η)
-    value, indices, selected_gradient, _ =
+    value, indices, selected_gradient, _ = _in_support() do
         BRM._brm_nlme_cell_value_and_selected_gradient(m, i, θ, σ, η)
+    end
     gθ = [selected_gradient[searchsortedfirst(indices, j)] for j in m.theta]
     gσ = [selected_gradient[searchsortedfirst(indices, j)] for j in m.sigma]
     value, gθ, gσ
@@ -521,20 +547,23 @@ end
 function NE.conditional_loglikelihoods_and_gradients(m::BRM.BRMNLMEModel, subjects, θ, σ, H)
     units = _partition_batch(m, subjects, θ, σ, H)
     if units !== nothing
-        result = [BRM.brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, η)
-            for (i, η) in units]
+        result = _in_support() do
+            [BRM.brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, η) for (i, η) in units]
+        end
         values = Float64[first(r) for r in result]
         gradients = Vector{Float64}[last(r) for r in result]
         G = H isa AbstractMatrix ? (isempty(gradients) ? zeros(size(H, 1), 0) :
             hcat(gradients...)) : gradients
         return values, G
     end
-    values, G = BRM.brm_nlme_loglikelihoods_and_gradients(m, θ, σ, _batch_eta(m, subjects, H))
+    full = _batch_eta(m, subjects, H)
+    values, G = _in_support(() -> BRM.brm_nlme_loglikelihoods_and_gradients(m, θ, σ, full))
     values[subjects], G isa AbstractMatrix ? G[:, subjects] : G[subjects]
 end
 
 function NE.conditional_loglikelihood_hessian_blocks(m::BRM.BRMNLMEModel, subjects, θ, σ, H)
-    blocks = BRM._brm_nlme_hessian_blocks(m, θ, σ, _batch_eta(m, subjects, H))
+    full = _batch_eta(m, subjects, H)
+    blocks = _in_support(() -> BRM._brm_nlme_hessian_blocks(m, θ, σ, full))
     blocks[subjects]
 end
 
@@ -719,12 +748,12 @@ _laplace_values(m, L, state, subjects) =
 
 function NE.laplace_conditionals_and_gradients(m::BRM.BRMNLMEModel, integrated, subjects,
         θ, σ, ω, H)
-    L, state, _ = _laplace_state(m, integrated, subjects, θ, σ, ω, H)
+    L, state, _ = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
     G = H isa AbstractMatrix ? zeros(Float64, size(H)) :
         [zeros(Float64, length(h)) for h in H]
     state === nothing && return fill(-Inf, length(subjects)), G
     ℓ = _laplace_values(m, L, state, subjects)
-    _, g = BRM._brm_spl_value_and_gradient(L.p, state; prior=false)
+    _, g = _in_support(() -> BRM._brm_spl_value_and_gradient(L.p, state; prior=false))
     for (k, i) in enumerate(subjects)
         fam, pos = _eta_entries(m, i)
         for (e, (f, q)) in enumerate(zip(fam, pos))
@@ -737,7 +766,7 @@ function NE.laplace_conditionals_and_gradients(m::BRM.BRMNLMEModel, integrated, 
 end
 
 function NE.laplace_conditional_moments(m::BRM.BRMNLMEModel, integrated, subjects, θ, σ, ω, H)
-    L, state, _ = _laplace_state(m, integrated, subjects, θ, σ, ω, H)
+    L, state, _ = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
     M = H isa AbstractMatrix ? Matrix{Float64}(H) : [Vector{Float64}(h) for h in H]
     state === nothing && return fill(-Inf, length(subjects)), M,
         [Matrix{Float64}[] for _ in subjects]
@@ -757,7 +786,7 @@ function NE.laplace_conditional_moments(m::BRM.BRMNLMEModel, integrated, subject
             offset += K
         end
     end
-    blocks = BRM._brm_spl_inverse_blocks(L.p, state, sets)
+    blocks = _in_support(() -> BRM._brm_spl_inverse_blocks(L.p, state, sets))
     C = [Matrix{Float64}[] for _ in subjects]
     for ((k, f, r), set, S) in zip(owners, sets, blocks)
         Lf = LowerTriangular(chol[f])
@@ -770,13 +799,14 @@ end
 
 function NE.laplace_conditionals_and_population_gradient(m::BRM.BRMNLMEModel, integrated,
         subjects, θ, σ, ω, H)
-    L, state, mapping = _laplace_state(m, integrated, subjects, θ, σ, ω, H)
+    L, state, mapping = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
     state === nothing && return fill(-Inf, length(subjects)), fill(NaN, length(θ)),
         fill(NaN, length(σ)), fill(NaN, length(ω))
     ℓ = _laplace_values(m, L, state, subjects)
     chosen = falses(length(m.view.levels)); chosen[subjects] .= true
-    _, g = BRM._brm_spl_value_and_gradient(L.p, state; prior=false,
-        active=chosen[L.owners])
+    _, g = _in_support() do
+        BRM._brm_spl_value_and_gradient(L.p, state; prior=false, active=chosen[L.owners])
+    end
     packed = zeros(length(m.unit))
     packed[L.p.population] .= g
     # ω moves only the integrated families' scale and correlation coordinates

@@ -1,0 +1,14 @@
+key	value
+commit	e854d1d1e24c92b11c0d2629f596fcbae29ff222
+uncommitted_changes	none
+started	2026-12-09 02:46 local time
+host	a Linux fleet host, 1 Julia threads
+julia	1.10.12
+BayesianRegressionModels	0.2.511
+NLMEEstimation	0.2.12
+model	research/warfarin/joint_reproduce.jl (warfarin_joint_brmi)
+data	research/warfarin/data/warfarin_data.txt (32 subjects) through data.jl
+estimator	brm_nlme_fit(RKBRMI(model), NLMEEstimation.saem; ebes=(; require_convergence=false)): empirical_bayes at the estimate, kept where it finds no mode
+start	prior medians (brm_nlme_start)
+options	SAEMOptions(iterations=300, burnin=150, mcmc_burnin=20)
+seed	20261209

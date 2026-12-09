@@ -1,0 +1,11 @@
+quantity	unit	description	estimate
+tlag	h	population lag time	0.876
+ka	1/h	population absorption rate	1.093
+CL	L/h	population clearance at 70 kg	0.1338
+V	L	population volume at 70 kg	8.039
+sd(logit tlag)		between-subject SD of the lag logit	0.7603
+sd(log ka)		between-subject SD of log ka	0.9336
+sd(log CL)		between-subject SD of log CL	0.2701
+sd(log V)		between-subject SD of log V	0.1358
+sigma_pk	mg/L	additive PK noise scale	0.3292
+kappa_pk		PK overdispersion (times 25)	3.836
