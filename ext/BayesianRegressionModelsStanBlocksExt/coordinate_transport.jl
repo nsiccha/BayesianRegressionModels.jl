@@ -32,7 +32,9 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
         stan_model, u_rk::AbstractVector; atol::Real=1e-10, rtol::Real=1e-10)
     Vector{Symbol}(_rk_layout_coordinate_names(rk)) == t.rk_names || error(
         "brm_check_coordinate_transport: the RK layout no longer matches the transport")
-    String.(BridgeStan.param_unc_names(stan_model)) == t.stan_names || error(
+    # BridgeStan names no coordinate as `[""]`, which `brm_coordinate_transport`
+    # reads as none.
+    _brm_stan_coordinate_names(BridgeStan.param_unc_names(stan_model)) == t.stan_names || error(
         "brm_check_coordinate_transport: the Stan model's unconstrained names " *
         "do not match the transport")
     u = Vector{Float64}(u_rk)
