@@ -1407,6 +1407,17 @@ _rk_value_expr!(bindings, value, taken) = value
 _rk_value_expr!(bindings, value::Function, taken) =
     _rk_value_callee!(bindings, value, taken)
 _rk_value_expr!(bindings, value::_BRMPreparedRef, taken) = value.name
+# A `do` body passed to a call (`delay(I, past, 15) do d ... end`) stays a
+# lambda in the program. Its calls are bound as in a `kernel(...) do` cell, so a
+# callable it calls keeps its native source; the names it reads are the
+# model's own values and the lambda's parameters.
+function _rk_value_expr!(bindings, body::_BRMInlineBody, taken)
+    lambda = _brm_inline_expr(body)
+    Meta.isexpr(lambda, :->, 2) && isempty(_brm_inline_outputs(body)) || error(
+        "RK backend: a function argument must be one `do` body or lambda; got $(body)")
+    Expr(:->, lambda.args[1], _rk_kernel_bind_calls(lambda.args[2],
+        _brm_inline_scope(body), bindings, taken))
+end
 _rk_value_expr!(bindings, values::Tuple, taken) =
     Expr(:tuple, (_rk_value_expr!(bindings, value, taken) for value in values)...)
 function _rk_broadcast_expr!(bindings, call::_BRMBroadcastCall, args, kwargs, taken)

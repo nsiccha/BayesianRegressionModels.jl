@@ -159,6 +159,14 @@ _rk_rename_laws(laws, renames) = isempty(renames) || isempty(laws) ? laws :
         Any[_rk_rename_symbols(statement, renames) for statement in overlay.statements])
         for (name, overlay) in laws)
 
+# A law's statements read and call names like the rest of the program
+# (`_rk_resolve_callable_sources`).
+_rk_call_arities!(arities, name, x::_RKLawOverlay) =
+    _rk_call_arities!(arities, name, Expr(:block, x.statements...))
+_rk_rename_calls(x::_RKLawOverlay, name, arity, to) =
+    _RKLawOverlay(Any[_rk_rename_calls(statement, name, arity, to)
+        for statement in x.statements])
+
 # The overlay statements of one call `lhs ~ callee(args...)`, in the calling
 # program's names: a local of the call is the path `lhs.<local>`, an argument
 # the expression the call passes. Property names, quoted symbols and free names
