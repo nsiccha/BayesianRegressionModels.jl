@@ -26,9 +26,11 @@ instead of failing at run time.
   coordinate; bounds apply to the whole `family_by` law or to each of its
   laws (`family_by(k, restricted(Normal(m, s), 0, Inf), Gamma(a, b))`). A
   response's `weighted`, `truncated`, `censored` and `interval_censored`
-  apply to the selected law. A code outside `1:K`, a
-  non-integer code, one of the wrong length or one that is not data is
-  refused when the model is bound. In plain Julia `family_by` returns a
+  apply to the selected law. A cell latent's law is one family per cell, so
+  a cell latent chosen by `family_by` is refused, naming the same model's
+  spelling: the latents as one vector outside the cell, read per cell. A
+  code outside `1:K`, a non-integer code, one of the wrong length or one
+  that is not data is refused when the model is bound. In plain Julia `family_by` returns a
   `FamilyBy` distribution that delegates to the selected law.
 - On SBBRMI, a scalar parameter whose bound the code chooses
   (`family_by(k, LogNormal(…), Normal(…))`) waits for StanBlocks'
