@@ -33,9 +33,12 @@ instead of failing at run time.
   that is not data is refused when the model is bound. In plain Julia `family_by` returns a
   `FamilyBy` distribution that delegates to the selected law.
 - On SBBRMI, a scalar parameter whose bound the code chooses
-  (`family_by(k, LogNormal(…), Normal(…))`) waits for StanBlocks'
-  `restricted` to take a value family (snag StanBlocks
-  `restricted-over-6703b50a`); scalars whose laws share their bounds work.
+  (`family_by(k, LogNormal(…), Normal(…))`) is declared through StanBlocks'
+  `restricted` over the generated value family, which StanBlocks 0.2.94
+  accepts (snag StanBlocks `restricted-over-6703b50a`); an older StanBlocks,
+  including the 0.2.84 BRM's tests pin, refuses it, and BRM tests this case
+  on RKBRMI only until that pin moves. Scalars whose laws share their bounds
+  work on every supported StanBlocks.
 - RKBRMI declares a `family_by` parameter by its law: one statement whose
   law builds and scores only each entry's selected law on that entry's
   support, so `rk_prior_draws` draws it forward. A law restricted to bounds
