@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.523
+
+- Multi-threaded `brm_svi_fit` and `brm_svi_resume` (`threads > 1`) retain the
+  partition's `prepared` point on the SVI target alongside `context`, so
+  `_brm_svi_with_workers` prepares worker partition samplers without erroring
+  `type NamedTuple has no field prepared` (regression introduced by prior-median
+  NLME preparation in 0.2.511 / `7ee1a469`; snag `brm-svi-workers-680ec8d1`).
+
 ## 0.2.522
 
 - `censored_pmf` and `double_interval_censored` (for `interval > 0`) now
