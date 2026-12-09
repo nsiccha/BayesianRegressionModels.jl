@@ -119,8 +119,11 @@ function tight_deviation(build, tag, tolerance)
     return Base.invokelatest(rk_stan_deviation, Base.invokelatest(build), "$(tag)_$(tolerance)")
 end
 
-"1.4e-4 for 0.00014: two significant digits."
-scientific(x) = replace(@sprintf("%.1e", x), r"e([+-])0*(\d)" => s"e\1\2")
+"Two significant digits: 1.4e-4 for 0.00014, 1.3 for 1.32."
+function scientific(x)
+    0.1 <= abs(x) < 1000 && return string(round(x; sigdigits=2))
+    return replace(@sprintf("%.1e", x), r"e([+-])0*(\d)" => s"e\1\2")
+end
 
 deviation_row(model, tolerances, d) = (model, tolerances, d.parameters, d.points,
     scientific(d.value), scientific(d.value_relative), scientific(d.gradient))
@@ -150,7 +153,7 @@ function check_models!(rows, data = warfarin_data())
         for tolerance in (1e-6, 1e-7, 1e-8)
             @testset "PD, both ODE tolerances $tolerance" begin
                 d = tight_deviation(pd_model, "warfarin_pd", tolerance)
-                push!(rows, deviation_row("PD", "both $(scientific(tolerance))", d))
+                push!(rows, deviation_row("PD", "both 1e-$(round(Int, -log10(tolerance)))", d))
                 @test d.value_relative < tolerance
                 @test d.gradient < tolerance
             end
@@ -158,10 +161,13 @@ function check_models!(rows, data = warfarin_data())
     end
 end
 
-"Write the table of deviations and its receipt into `dir`."
-function write_rk_check(dir, rows)
+"""
+Write the table of deviations and its receipt into `dir`. `provenance` are the
+receipt's opening rows, read when the run started.
+"""
+function write_rk_check(dir, provenance, rows)
     mkpath(dir)
-    write_tsv(joinpath(dir, "receipt.tsv"), ["key", "value"], vcat(provenance_rows(), [
+    write_tsv(joinpath(dir, "receipt.tsv"), ["key", "value"], vcat(provenance, [
         ("StanBlocks", string(pkgversion(StanBlocks))),
         ("ReactiveKernels", string(pkgversion(ReactiveKernels))),
         ("BridgeStan", string(pkgversion(BridgeStan))),
@@ -179,9 +185,10 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     rows = Tuple[]
+    provenance = provenance_rows()
     try
         check_models!(rows)
     finally
-        write_rk_check(RK_CHECK_RESULTS, rows)    # the comparisons that finished
+        write_rk_check(RK_CHECK_RESULTS, provenance, rows)    # the comparisons that finished
     end
 end
