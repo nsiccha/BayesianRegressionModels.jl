@@ -9,7 +9,7 @@
 
 using Test, Random
 using BayesianRegressionModels, StanBlocks
-using Distributions: Normal, LogNormal, Gamma
+using Distributions: Normal, LogNormal, Gamma, Exponential
 import LogDensityProblems, BridgeStan
 
 include(joinpath(@__DIR__, "..", "src", "EpiRenewal.jl"))
@@ -39,12 +39,19 @@ const page = Page
 include(joinpath(@__DIR__, "..", "models.jl"))
 
 @testset "censored_pmf" begin
+    # BayesianRegressionModels' closed form, re-exported; the page computes the
+    # same masses by a 400-point quadrature.
+    @test censored_pmf === BayesianRegressionModels.censored_pmf
     pmf = censored_pmf(LogNormal(1.5, 0.5); D=15)
     @test length(pmf) == 15 && sum(pmf) ≈ 1
-    @test pmf == Page.reporting_pmf()
+    @test pmf ≈ Page.reporting_pmf() rtol = 1e-5
     gen = censored_pmf(Gamma(6.5, 0.62); D=14, drop_zero=true)
     @test length(gen) == 13 && sum(gen) ≈ 1
-    @test gen == Page.generation_pmf()
+    @test gen ≈ Page.generation_pmf() rtol = 1e-5
+    # A delay without a closed form takes this package's quadrature method.
+    exponential = censored_pmf(Exponential(3.0); D=10)
+    @test length(exponential) == 10 && sum(exponential) ≈ 1
+    @test exponential ≈ censored_pmf(Gamma(1.0, 3.0); D=10) rtol = 1e-5
     @test_throws ArgumentError censored_pmf(LogNormal(1.5, 0.5); D=0)
 end
 
@@ -116,4 +123,139 @@ end
     Y_function, Y_vector = expected(problem, q), expected(reference, q_reference)
     @test length(Y_function) == 56
     @test isapprox(Y_function, Y_vector; rtol=1e-4)
+end
+
+# ── the same operators and families on ReactiveKernels (RKBRMI) ──────────────────
+# src/rk.jl reimplements every Stan function above as a ReactiveKernels graph. The reference is
+# the same BRMI compiled to Stan: equal log density and gradient at the same coordinates
+# (`brm_coordinate_transport` maps RK's onto Stan's). The JAX module of each program
+# (`jax_source`) must equal the native RK program; `RK_JAX_PYTHON` names a Python with jax.
+using ReactiveKernels, ReactiveKernelsPPL, Enzyme
+using DifferentiationInterface: AutoEnzyme
+import Libdl
+const BRM = BayesianRegressionModels
+include(joinpath(@__DIR__, "..", "..", "..", "test", "jax_module_driver.jl"))
+
+function same_posterior_rk(brmi; seeds=1:3)
+    sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
+    stan = StanBlocks.stan_instantiate(sb.model)
+    rk = RKBRMI(brmi)
+    problem = BRM.rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    transport = BRM.brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
+    n = length(transport)
+    @test LogDensityProblems.dimension(problem) == n == LogDensityProblems.dimension(stan)
+    for seed in seeds
+        u = 0.1 .* randn(Xoshiro(seed), n)
+        lp, grad = LogDensityProblems.logdensity_and_gradient(problem, u)
+        stan_lp, stan_grad = BridgeStan.log_density_gradient!(stan.model,
+            BRM.brm_rk_point_to_stan(transport, u), zeros(n); propto=false, jacobian=true)
+        @test lp ≈ stan_lp + transport.logdensity_offset rtol=1e-12
+        @test grad ≈ BRM.brm_stan_gradient_to_rk(transport, u, stan_grad) rtol=1e-10 atol=1e-10
+    end
+    rk, problem
+end
+
+function same_jax_module(rk, problem; seeds=1:2)
+    src = jax_source(rk.model, BRM.rk_bound_plan(rk))
+    @test src isa JAXSource
+    brm_jax_require_python() || return
+    n = LogDensityProblems.dimension(problem)
+    us = [0.1 .* randn(Xoshiro(seed), n) for seed in seeds]
+    run = brm_jax_run(src, [BRM.rk_bound_data(rk, src)], [us])
+    for (j, u) in enumerate(us)
+        lp, grad = LogDensityProblems.logdensity_and_gradient(problem, u)
+        point = run.datasets[1]["points"][j]
+        @test point["log_density"]["eager"] ≈ lp rtol=1e-12
+        @test point["log_density"]["jit"] ≈ lp rtol=1e-12
+        @test vec(collect(point["grad"])) ≈ grad rtol=1e-10 atol=1e-10
+    end
+end
+
+@testset "RKBRMI: the reporting-delay family" begin
+    same_jax_module(same_posterior_rk(epirenewal_delay_model(Page.reporting_delay_data()))...)
+end
+
+@testset "RKBRMI: one population (growth-rate seeding, renewal, delay, counts)" begin
+    same_jax_module(same_posterior_rk(epirenewal_single_model(Page.renewal_single_data()))...)
+end
+
+@testset "RKBRMI: six coupled patches" begin
+    same_jax_module(same_posterior_rk(epirenewal_patch_model(Page.renewal_patch_data()))...; seeds=1:1)
+end
+
+@testset "RKBRMI: kernels given as `do` bodies" begin
+    # BRM passes each `do` body to its operator as a lambda. RKPPL reads a lambda argument's
+    # parameter (`s`) as a model name, `ContractValidationError: assignment references unknown
+    # name s`; with that fixed, both models equal Stan (1e-15 density, 2e-13 gradient).
+    data = Page.renewal_single_data()
+    for model in (epirenewal_single_model_functions, epirenewal_estimated_delay_model)
+        built = try
+            RKBRMI(model(data))
+            true
+        catch
+            false
+        end
+        @test_broken built
+    end
+end
+
+# One population, operator by operator, as the RK C++ emitter sees it: the providers' own graphs
+# composed into one kernel, translated, compiled, and evaluated against the native kernel.
+module RKChain
+using ReactiveKernels
+import ReactiveKernels: plate
+end
+@testset "the one-population operators translate to C++" begin
+    definitions, bindings = Expr[], Pair{Symbol,Any}[]
+    EpiRenewal._rk_observation_source!(definitions, bindings, :nb_law, EpiRenewal.nb_cases)
+    for (name, value) in bindings
+        Core.eval(RKChain, :(const $name = $value))
+    end
+    for definition in (EpiRenewal.RK_SEEDED_HISTORY, EpiRenewal.RK_RENEWAL..., EpiRenewal.RK_DELAY...,
+                       definitions...)
+        Core.eval(RKChain, definition)
+    end
+    Core.eval(RKChain, :(ReactiveKernels.@kernel chain(log_I0::Float64, log_R::Vector{Float64},
+            gen_pmf::Vector{Float64}, delay_pmf::Vector{Float64}, cases::Vector{Float64},
+            observed::Vector{Float64}, cluster::Float64, H::Int64) = begin
+        R = exp.(log_R)
+        past = epirenewal_seeded_history(fill(log_I0, 1), R, gen_pmf, H)
+        I = epirenewal_renewal_one(gen_pmf, R, past)
+        Y = epirenewal_delay_one(delay_pmf, I, past)
+        lp = sum(nb_law(cases[t], Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
+        return lp
+    end))
+    data = Page.renewal_single_data()
+    log_R = log(1.3) .+ 0.05 .* randn(Xoshiro(3), length(data.cases))
+    args = (3.9, log_R, Float64.(data.gen_pmf), Float64.(data.delay_pmf), Float64.(data.cases),
+            Float64.(data.observed), 0.1, 14)
+    native = ReactiveKernels.prepare(Base.invokelatest(getfield, RKChain, :chain))(args...)
+    @test isfinite(native)
+    source = ReactiveKernels.cpp_source(Base.invokelatest(getfield, RKChain, :chain);
+        want=:lp, runtime=:portable, name=:epi_chain)
+    clang = Sys.which("clang++")
+    if clang === nothing
+        @test_skip "clang++ compiles the translated chain"
+    else
+        mktempdir() do dir
+            file, library = joinpath(dir, "chain.cpp"), joinpath(dir, "chain." * Libdl.dlext)
+            write(file, source)
+            run(`$clang -std=c++17 -O2 -fPIC -fno-exceptions -shared $file -o $library`)
+            handle = Libdl.dlopen(library)
+            try
+                log_I0, log_R, gen, delay_pmf, cases, observed, cluster, H = args
+                value = Ref(0.0)
+                status = GC.@preserve log_R gen delay_pmf cases observed ccall(
+                    Libdl.dlsym(handle, :epi_chain), Cint,
+                    (Float64, Ptr{Float64}, Int64, Ptr{Float64}, Int64, Ptr{Float64}, Int64,
+                     Ptr{Float64}, Int64, Ptr{Float64}, Int64, Float64, Int64, Ref{Float64}),
+                    log_I0, log_R, length(log_R), gen, length(gen), delay_pmf, length(delay_pmf),
+                    cases, length(cases), observed, length(observed), cluster, H, value)
+                @test status == 0
+                @test value[] ≈ native rtol=1e-12
+            finally
+                Libdl.dlclose(handle)
+            end
+        end
+    end
 end

@@ -208,9 +208,10 @@ _rk_input_bindings(plan::_RKStructuralPlan) = plan.inputs
 # Each generated input with the kind of value it holds: `:prior_constant` (a
 # number a prior reads, `lkj_eta`, a known scale, a monotonic term's Dirichlet
 # concentration), `:known_correlation` (the Cholesky factor of a known
-# correlation), `:levels` (a factor's or monotonic term's fitted level table) or
-# `:level_count`. `brm_descriptor(::RKBRMI)` reports the kind; everything else
-# reads the values (`_rk_generated_inputs`).
+# correlation), `:levels` (a factor's or monotonic term's fitted level table),
+# `:level_count` or `:kernel_constant` (a Matérn `hsgp` term's smoothness, log
+# constant and floor factor). `brm_descriptor(::RKBRMI)` reports the kind;
+# everything else reads the values (`_rk_generated_inputs`).
 const _RKGeneratedInput = @NamedTuple{kind::Symbol, value::Any}
 _rk_generated_input_entries(_plan) = Dict{Symbol,_RKGeneratedInput}()
 function _rk_generated_input_entries(plan::_RKStructuralPlan)
@@ -234,6 +235,8 @@ function _rk_generated_input_entries(plan::_RKStructuralPlan)
             generate!(term.options.alpha_input, :prior_constant, term.options.alpha)
             generate!(term.options.nincr_input, :level_count, length(term.options.alpha))
         end
+        term.kind === :hsgp && haskey(term.options, :spectrum_input) &&
+            generate!(term.options.spectrum_input, :kernel_constant, term.options.spectrum)
         term.kind === :factor && haskey(term.options, :level_input) || continue
         generate!(term.options.level_input, :levels, collect(term.options.index_levels))
         generate!(term.options.extent_input, :level_count, length(term.options.labels))

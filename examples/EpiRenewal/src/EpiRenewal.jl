@@ -21,7 +21,8 @@ Every operator takes its kernel FIRST, as a data vector or as a function, so a
 
 The operators are Stan functions (`StanBlocks.@deffun`); a model that uses them
 is built with `SBBRMI(model; mod=@__MODULE__)` from a module that has
-`using EpiRenewal`.
+`using EpiRenewal`. `RKBRMI(model)` builds the same model on ReactiveKernels:
+`src/rk.jl` supplies each operator and family as an RK graph.
 
 ## The row-order contract
 
@@ -34,6 +35,7 @@ into that order and refuses one that cannot satisfy it. With several groups
 module EpiRenewal
 
 using StanBlocks
+using BayesianRegressionModels: BayesianRegressionModels, censored_pmf
 using Distributions: UnivariateDistribution, cdf
 using Statistics: mean
 
@@ -43,16 +45,24 @@ export censored_lognormal_mass, nb_cases, censored_delay
 
 # ── Julia side ────────────────────────────────────────────────────────────────
 
+# `censored_pmf` is BayesianRegressionModels' (re-exported above): the closed
+# form for a LogNormal, Gamma or Weibull delay, with sampled parameters too.
+# For any other continuous delay this method computes the same masses by a
+# midpoint quadrature of the primary event over its day.
 """
     censored_pmf(dist; D, drop_zero=false, nq=400)
 
-Daily probability masses of a continuous delay `dist` when both ends are only
+Daily probability masses of a continuous delay `dist` that has no closed form
+in BayesianRegressionModels' [`censored_pmf`](@ref BayesianRegressionModels.censored_pmf)
+(which serves `LogNormal`, `Gamma` and `Weibull`), when both ends are only
 known to the day: `p_d = P(d <= P + T < d + 1 | P + T < D)` for `d = 0, …, D - 1`,
 with `P ~ Uniform(0, 1)` the time of the first event within its day and
-`T ~ dist`. `drop_zero=true` removes lag 0 and renormalises (a generation
-interval: nobody infects on the day of their own infection).
+`T ~ dist`, by an `nq`-point midpoint quadrature over `P`. `drop_zero=true`
+removes lag 0 and renormalises (a generation interval: nobody infects on the
+day of their own infection).
 """
-function censored_pmf(dist::UnivariateDistribution; D::Integer, drop_zero::Bool=false, nq::Integer=400)
+function BayesianRegressionModels.censored_pmf(dist::UnivariateDistribution; D::Integer,
+                                               drop_zero::Bool=false, nq::Integer=400)
     D >= 1 || throw(ArgumentError("censored_pmf: `D` must be at least 1, got $D"))
     midpoints = ((1:nq) .- 0.5) ./ nq
     F(x) = mean(cdf(dist, max(x - p, 0.0)) for p in midpoints)        # P(P + T < x)
@@ -139,7 +149,7 @@ StanBlocks.@deffun begin
     end
     # several patches: one seed per patch, R read as T × P (rows ordered by patch, then day)
     seeded_history(log_I0::vector[P], R::vector[N], gen_pmf::vector[G], H::int)::matrix[H, P] = begin
-        T = N / P
+        T = N ÷ P
         past::matrix[H, P]
         for g in 1:P
             r = growth_rate(R[(g - 1) * T + 1], gen_pmf)
@@ -176,7 +186,7 @@ StanBlocks.@deffun begin
     end
     # coupled patches: I[t, g] = R[t, g] * sum_h K[g, h] * sum_s gen[s] * I[t - s, h]
     renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], K::matrix[P, P])::vector[N] = begin
-        T = N / P
+        T = N ÷ P
         Rm = to_matrix(R, T, P)
         I::matrix[T, P]
         force::vector[P]
@@ -224,7 +234,7 @@ StanBlocks.@deffun begin
     end
     # several patches, each delayed on its own
     delay(pmf::vector[D], I::vector[N], past::matrix[H, P])::vector[N] = begin
-        T = N / P
+        T = N ÷ P
         Im = to_matrix(I, T, P)
         Y::matrix[T, P]
         for g in 1:P
@@ -239,7 +249,7 @@ StanBlocks.@deffun begin
         to_vector(Y)
     end
     delay(pmf, I::vector[N], past::matrix[H, P], D::int)::vector[N] = begin
-        T = N / P
+        T = N ÷ P
         Im = to_matrix(I, T, P)
         Y::matrix[T, P]
         for g in 1:P
@@ -275,7 +285,7 @@ StanBlocks.@deffun begin
     # a per-row predictor that is constant within a patch, as one value per patch
     # (`like` only supplies the number of patches)
     per_patch(x::vector[N], like::vector[P])::vector[P] = begin
-        T = N / P
+        T = N ÷ P
         out::vector[P]
         for g in 1:P
             out[g] = x[(g - 1) * T + 1]
@@ -347,5 +357,7 @@ StanBlocks.@deffun begin
         out
     end
 end
+
+include("rk.jl")
 
 end # module

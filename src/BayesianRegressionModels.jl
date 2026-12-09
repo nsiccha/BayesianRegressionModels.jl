@@ -43,6 +43,7 @@ import StatsFuns
 using StatsFuns: normcdf, norminvcdf
 include("likelihood_distributions.jl")
 include("hidden_markov.jl")
+include("traceable_definitions.jl")
 include("censored_delays.jl")
 include("preparation_basis.jl")
 include("preparation_hsgp.jl")
@@ -316,7 +317,8 @@ export brm_multinomial, brm_multinomial_lpmf, brm_multinomial_lpmfs, brm_multino
 export truncated, censored, interval_censored, coarsened
 # Delays with a censored primary event, truncation and a censored secondary
 # event (epidist's marginal model); the CensoredDistributions.jl spellings.
-export primary_censored, double_interval_censored, PrimaryCensored, DoubleIntervalCensored
+export primary_censored, double_interval_censored, PrimaryCensored, DoubleIntervalCensored,
+    censored_pmf
 # Fusion append API (cross-package: the RK reporter resolves this by name).
 export rk_translate_artifact
 export rk_artifact_inputs

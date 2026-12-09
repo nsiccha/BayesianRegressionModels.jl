@@ -104,6 +104,7 @@ function brm_censored_delay end
 function brm_censored_delay_lpdf end
 function brm_censored_delay_lpdfs end
 function brm_censored_delay_rng end
+function brm_censored_pmf end
 function brm_check_coordinate_transport end
 function brm_col_variances end
 function brm_cols_matrix end
@@ -136,6 +137,9 @@ function brm_hsgp_by_level_rows end
 function brm_hsgp_center_columns end
 function brm_hsgp_centered_log_scale end
 function brm_hsgp_log_sqrt_spd end
+function brm_hsgp_matern_by_hyper_sqrt_spd end
+function brm_hsgp_matern_log_sqrt_spd end
+function brm_hsgp_matern_sqrt_spd end
 function brm_hsgp_orthogonalize_linear end
 function brm_hsgp_remaining_log_scale end
 function brm_hsgp_remaining_scale_fraction end

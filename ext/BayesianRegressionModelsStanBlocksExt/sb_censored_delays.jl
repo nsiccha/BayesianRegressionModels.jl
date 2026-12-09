@@ -88,6 +88,19 @@ StanBlocks.@deffun begin
     brm_censored_delay_lpdfs(y::anything[n], fam::int, p_lo, p_hi, trunc_lo, trunc_hi, interval,
                              a, b)::vector[n] =
         jbroadcasted(brm_cd_logpdf, y, fam, p_lo, p_hi, trunc_lo, trunc_hi, interval, a, b)
+    # The `n` daily masses of `censored_pmf`, lags first_lag:first_lag + n - 1,
+    # each P(lag <= D < lag + 1), divided by their total when normalise == 1.
+    brm_censored_pmf(fam::int, a::real, b::real, n::int, first_lag::int, w::real,
+                     normalise::int)::vector[n] = begin
+        total = normalise == 1 ?
+            brm_cd_mass(1.0 * first_lag, 1.0 * (first_lag + n), w, fam, a, b) : 1.0
+        masses::vector[n]
+        for k in 1:n
+            masses[k] = brm_cd_mass(1.0 * (first_lag + k - 1), 1.0 * (first_lag + k), w,
+                                    fam, a, b) / total
+        end
+        masses
+    end
     # A draw of the truncated primary-censored delay (rejection), reported as
     # the start of its secondary window on the grid of width `interval`.
     brm_censored_delay_rng(fam::int, p_lo::real, p_hi::real, trunc_lo::real, trunc_hi::real,

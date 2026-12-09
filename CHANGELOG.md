@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.513
+## 0.2.520
 
 - `family_by(code, D1, …, DK)` chooses a law by integer data (snag
   `prior-family-cho-6d86788a`, user pick `0isrc0g`): `code` in `1:K` selects
@@ -39,6 +39,143 @@ instead of failing at run time.
   support, so `rk_prior_draws` draws it forward. A law restricted to bounds
   whose mass moves with a sampled argument keeps the parameter sampled, as
   for any `restricted` prior.
+
+## 0.2.519
+
+- `hsgp(...; cov=:matern12 | :matern32 | :matern52)` approximates the Matérn
+  kernels of smoothness 1/2, 3/2 and 5/2 on SBBRMI and RKBRMI (decision
+  `0l5dowx`; `:exponential`, brms's other name, is `:matern12`). The term keeps
+  the squared-exponential sine basis and every option of it (anisotropic axes,
+  `domain`, `by=` with `cor=Omega` or a known correlation, hyper-predictors,
+  model-derived axes, `orthogonal_to`, `at`, `multiply`, `rows`, `anchor`).
+  Each basis function's weight is the square root of the Matérn spectral
+  density at its frequency, `StatisticalPreparation.hsgp_matern_sqrt_spd`; in
+  one dimension these are Stan's `diagSPD_Matern12/32/52`. The smoothness is a
+  data input, so the three kernels share one Stan program and one RK program.
+  The default length-scale floor is the squared-exponential floor times the
+  ratio of the kernels' basis-size constants in Riutort-Mayol et al. (2023):
+  2.65/1.75 (Matérn 5/2), 3.42/1.75 (Matérn 3/2) and 8.88/1.75 (Matérn 1/2,
+  whose constant BRM derives by the paper's criterion; `test/hsgp_matern.jl`
+  re-derives all four). Adaptive centering reads the Matérn spectrum, and its
+  cell rows report `spectrum = :matern` with `nu` and `matern_log_constant`;
+  ReactiveKernelMethods' centring kernels raise on that spectrum until they
+  support it. `hsgp_population_curve` weights a Matérn term by its own
+  spectrum. A Matérn kernel refuses partial centering (`centeredness=`) and
+  `cor=multigroup(...)`, and the exact `gp(...)` refuses the Matérn kernels with
+  an error naming `hsgp`. RKBRMI's descriptor reports a Matérn term's constants
+  as a generated input of kind `:kernel_constant`.
+
+## 0.2.518
+
+- RKBRMI places a model-scope reduction and a dotted call on rows as SBBRMI
+  does, so a value that subtracts a reduction from a value on data rows, such
+  as `gp_rt = gp_path .- sum(window .* gp_path)`, can be an `offset(...)` or a
+  formula term. A whole-value `sum`, `mean`, `std`, `var`, `minimum`, `maximum`
+  or `length` of a value whose rows RKBRMI knows is one scalar, and a dotted
+  call `f.(x, y)` lies on its arguments' rows whatever `f` is, as in
+  `gp_level[min.(day, n_gp + 1)]`. Before, RKBRMI refused both as "neither a
+  scalar nor a value on data rows". A reduction of a value whose rows it cannot
+  place, such as a `vcat`, is still refused: its entries could be vectors.
+  With it, EpiNow2's non-stationary GP, an `hsgp` on a series' daily changes
+  cumulated from zero, held after the last change and centred over a window,
+  is four model-scope lines on both backends (`test/cumulated_hsgp.jl`).
+
+## 0.2.517
+
+- `censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true)`
+  (exported) returns the daily probability masses of a `LogNormal`, `Gamma` or
+  `Weibull` delay whose primary event is uniform within a window of width
+  `primary_window`: the masses of lags `0:D-1`, divided by their total
+  `P(delay < D)`. They are R primarycensored's
+  `dpcens(0:(D - 1), …, pwindow = primary_window, swindow = 1, D = D)` and the
+  masses `double_interval_censored(dist; upper = D, interval = 1)` observes,
+  from the same closed forms, so a renewal model convolves with the same delay
+  law a line list observes. `drop_zero = true` leaves out lag 0 and
+  renormalises (a generation interval); `normalise = false` returns the
+  unconditional masses. The parameters may be sampled values: it is
+  differentiable with Enzyme, and it runs in a `@brm` assignment on both
+  backends. SBBRMI emits the Stan function `brm_censored_pmf`. RKBRMI calls
+  the family's daily masses (`_cd_pmf_lognormal`, `_cd_pmf_gamma`,
+  `_cd_pmf_weibull`), whose source BRM's ReactiveKernels extension hands to
+  `jax_source` and, from ReactiveKernels 0.1.601, to `cpp_source` through a
+  source provider, so the program's JAX module and C++ entries translate it.
+  For JAX, `D` is a literal or a data integer (`D = nlags`): `D = delay_max + 1`
+  is computed elementwise, which `jax_source` does not yet keep a static
+  length. In a hand-written `@rkppl` model the call runs natively; RK's
+  emitters do not yet translate a keyword call or a distribution constructed
+  in the program (ReactiveKernels snag `rkppl-keyword-di-acd8dcb2`).
+- EpiRenewal's `censored_pmf` is now this function, re-exported; its
+  quadrature remains as the method for delays without a closed form. Its
+  LogNormal and Gamma masses therefore change by the quadrature's error (below
+  1e-6).
+- The censored-delay law computes the normal CDF as `erfc(-z / √2) / 2` and
+  Γ(a) as `exp(loggamma(a))`, which RK's emitters translate; values are
+  unchanged up to rounding. Its functions (`_cd_*`) are recorded with the new
+  internal `@_brm_source`, whose source BRM's ReactiveKernels extension serves
+  through `register_source_provider!` for the method a call selects; unlike
+  `@_brm_traceable` it adds no untyped method, which `cpp_source` refuses.
+## 0.2.516
+
+- `StatisticalPreparation.hsgp_periodic_basis` infers a concrete result:
+  `(Matrix{Float64}, Vector{Int})` for one axis and
+  `(Matrix{Float64}, Matrix{Int})` for several, with or without `by`. A
+  `ReactiveKernels` kernel that calls it now prepares under RK's strictest
+  type-stability check (`type_stability = :error`, `type_stability_level = :all`).
+  Before, the one-axis basis was `hcat` over splatted generators, which inferred
+  `Any`, and the several-axis products indexed a `CartesianIndices` of a run-time
+  tuple; RK warned that a kernel calling either was not type stable, and native
+  Enzyme reverse mode through the splat failed with `MethodError: no method
+  matching getindex(::Base.Generator, ::Int64)` in Enzyme's run-time `iterate`
+  rule. It now differentiates, also for `hsgp_periodic_basis(zeros(0); k,
+  period)[2]`, the harmonic indices alone. The values are unchanged bit for bit. The one-axis basis is now the formula term's own
+  (`hsgp(x; cov = :periodic)`), which evaluates a repeated value once.
+
+## 0.2.515
+
+- A callable-source provider can serve an operator with Stan overloads of
+  several argument counts. RKBRMI asks `_rk_callable_source!(definitions,
+  bindings, entry, f, ::Val{N})` when the program calls `f` with `N` positional
+  arguments; its default forwards to the four-argument form, so existing
+  providers are unchanged. An RK graph entry takes exactly the arguments its
+  call passes, so a provider defines one `::Val{N}` method per count. A program
+  calling `f` with several counts, one of them with its own method, gets one
+  entry per count: `f` for the first, a fresh name (`f_3`) for each other, and
+  each call site calls the entry of its count. A function with no such method
+  keeps its one binding.
+- On RKBRMI a `do` body passed to a call (`delay(I, past, 15) do d ... end`) is a
+  lambda in the emitted program, its calls bound as in a `kernel(...) do` cell,
+  instead of an object RKPPL refused. RKPPL does not yet accept a lambda
+  argument; examples/EpiRenewal records it as `@test_broken`.
+- examples/EpiRenewal runs on RKBRMI: each operator and family is also a
+  ReactiveKernels graph (`examples/EpiRenewal/src/rk.jl`), with the Stan
+  program's log density and gradient, a JAX module equal to the RK program,
+  and a one-population chain that translates to C++.
+- examples/EpiRenewal and the renewal page's patch model divide sizes with `÷`:
+  StanBlocks reads `/` on two integers as real division (its decision
+  `12ehvh9`), so `T = N / P` no longer typed as an index.
+
+## 0.2.514
+
+- RKBRMI mixture membership (`brm_output_draws(rk, draws, names; logical=:y,
+  role=:membership)`) now covers mixtures under `censored`, `truncated`,
+  `interval_censored` and `weighted(…, fweights)`, which ReactiveKernelsPPL
+  refused before 0.1.386. A censored row weighs each component by its CDF at
+  or below the lower limit, or by `P(Y >= upper)` at or above the upper one;
+  an interval-censored row by its interval mass. Truncation and frequency
+  weights leave the membership unchanged. The values match SBBRMI's
+  `<response>_membership`.
+- Requires ReactiveKernelsPPL 0.1.386 (`[compat]` floor raised from 0.1.377);
+  the test and docs environments pin ReactiveKernels main `47591a0f4`
+  (RK 0.1.590).
+
+## 0.2.513
+
+- `brm_check_coordinate_transport` accepts a model with no unconstrained
+  coordinate, such as one whose only parameter is a one-element simplex
+  (`week_simplex ~ Dirichlet(week_effect, 1.0)` with `week_effect = 1`).
+  BridgeStan names such a model's coordinates `[""]`. `brm_coordinate_transport`
+  already read that as no coordinate, but the check compared the raw names and
+  refused the transport it had just built.
 
 ## 0.2.512
 

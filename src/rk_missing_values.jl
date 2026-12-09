@@ -104,15 +104,17 @@ function _rk_plate_offset_axis(value, rhs, context)
     # emission proves one real scalar per cell before using it as formula rows.
     (; axis..., scalar_cells=(name(value),))
 end
-# A dotted call `cos.(x)` (`_BRMBroadcastCall`) is the elementwise call
-# `cos(x)` and lies on the same rows.
-_rk_elementwise_callable(callable) = callable
-_rk_elementwise_callable(call::_BRMBroadcastCall) = call.f
+# An undotted call is elementwise for the arithmetic, math and comparison heads.
+# A dotted call `f.(x, y)` (`_BRMBroadcastCall`) applies `f` to each entry,
+# whatever `f` is (`min.(day, n + 1)`, a caller's function), so it lies on its
+# arguments' broadcast rows too; an `offset(...)` that writes one inline still
+# checks its callables when it is emitted (`_rk_model_offset_expr`).
+_rk_elementwise_call(callable) = haskey(_RK_DERIVED_BINOPS, callable) ||
+    haskey(_RK_DERIVED_MATH, callable) || haskey(_RK_DERIVED_CMP, callable)
+_rk_elementwise_call(::_BRMBroadcastCall) = true
 function _rk_model_value_axis(value::ExprColumn, context)
-    callable = _rk_elementwise_callable(getf(value))
-    (haskey(_RK_DERIVED_BINOPS, callable) ||
-     haskey(_RK_DERIVED_MATH, callable) ||
-     haskey(_RK_DERIVED_CMP, callable)) && isempty(getkwargs(value)) || return nothing
+    getf(value) in _RK_ASSIGNMENT_REDUCTIONS && return _rk_reduction_axis(value, context)
+    _rk_elementwise_call(getf(value)) && isempty(getkwargs(value)) || return nothing
     axes = map(argument -> _rk_model_value_axis(argument, context), getargs(value))
     any(isnothing, axes) && return nothing
     rows = filter(!isempty, axes)
@@ -121,6 +123,25 @@ function _rk_model_value_axis(value::ExprColumn, context)
     axis = rows[findfirst(row -> row.nrows == only(shape), rows)]
     scalar_cells = Tuple(unique(Iterators.flatten(get(row, :scalar_cells, ()) for row in rows)))
     isempty(scalar_cells) ? axis : (; axis..., scalar_cells)
+end
+# A whole-value reduction `sum(x)` (any `_RK_ASSIGNMENT_REDUCTIONS` callable:
+# `mean`, `std`, `var`, `minimum`, `maximum`, `length`) is one scalar and adds
+# no row axis, so `path .- sum(window .* path)` lies on `path`'s rows, as it
+# does on SBBRMI. That holds when `x`'s axis is known: a scalar, data, a
+# predictor, a gather or elementwise arithmetic over them. Plate cells not yet
+# proven scalar (`scalar_cells`, `_rk_offset_scalar_cells!`) or a value of
+# unknown provenance could hold vector-valued entries, whose reduction is a
+# vector, so those stay unknown, as a scalar index into an unknown array does
+# below. `length(x)` is a scalar whatever `x` holds. A keyword (`dims=`) keeps
+# an axis, and a dotted `sum.(x)` reduces each entry: neither is this rule.
+function _rk_reduction_axis(value::ExprColumn, context)
+    args = getargs(value)
+    length(args) == 1 && isempty(getkwargs(value)) || return nothing
+    getf(value) === length && return ()
+    axis = _rk_model_value_axis(only(args), context)
+    axis === nothing && return nothing
+    isempty(axis) || isempty(get(axis, :scalar_cells, ())) || return nothing
+    ()
 end
 # An explicit gather `x[idx]` lies on its index's rows, even when an opaque
 # helper produced `x`. The authored index establishes the axis; neither the

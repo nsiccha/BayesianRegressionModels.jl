@@ -938,6 +938,10 @@ struct _HSGPLevelTerm
     # Basis `b`'s frequency on axis `a` is `omega2[omega2_offset + (b-1)*n_axes + a]`.
     n_axes::Int
     omega2_offset::Int
+    # The kernel (`BRM._HSGPLevelAdaptiveCenteringBlock`'s): `nu = Inf` the
+    # squared-exponential one, a finite `nu` the Matérn one with that log constant.
+    nu::Float64
+    matern_log_constant::Float64
 end
 
 mutable struct BRMHSGPLevelCenteringState{N}
@@ -980,7 +984,7 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
             s.intercept, s.sd, s.sd_lower, s.sd_upper,
             r.predicted, length(rho_index), length(r.coordinates),
             r.intercept, r.sd, r.sd_lower, r.sd_upper, block.rho_floor,
-            size(block.omega2, 2), length(omega2)))
+            size(block.omega2, 2), length(omega2), block.nu, block.matern_log_constant))
         append!(cpc_index, block.cholesky_free)
         append!(cpc_value, block.cholesky_cpc)
         append!(rho_index, r.coordinates)
@@ -1018,6 +1022,8 @@ BRMHSGPLevelCenteringState(blocks) =
             term.sigma_sd_lower, term.sigma_sd_upper, state.pair_sigma_z[q]) :
         log(BRM._adaptive_hsgp_hyper(x, term.sigma, term.sigma_lower, term.sigma_upper))
     base = term.omega2_offset + (b - 1) * term.n_axes
+    matern = isfinite(term.nu)
+    log_rho, spread = zero(value), 2 * term.nu + zero(value)
     for axis in 1:term.n_axes
         rho = if term.rho_predicted
             max(exp(BRM._adaptive_hsgp_predicted_log(x, term.rho_intercept, term.rho_sd,
@@ -1027,8 +1033,15 @@ BRMHSGPLevelCenteringState(blocks) =
             BRM._adaptive_hsgp_hyper(x, state.rho_index[j], state.rho_lower[j],
                                      state.rho_upper[j])
         end
-        value = BRM._adaptive_hsgp_axis_log_scale(value, rho, state.omega2[base + axis])
+        if matern
+            log_rho += log(rho)
+            spread += rho * rho * state.omega2[base + axis]
+        else
+            value = BRM._adaptive_hsgp_axis_log_scale(value, rho, state.omega2[base + axis])
+        end
     end
+    matern && (value = BRM._adaptive_hsgp_matern_log_scale(value,
+        term.matern_log_constant, log_rho, term.nu, term.n_axes, spread))
     BRM._adaptive_hsgp_floor(value)
 end
 

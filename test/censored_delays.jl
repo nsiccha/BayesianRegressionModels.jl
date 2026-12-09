@@ -125,6 +125,85 @@ oracle_mass(dist, l, u, w) =
         end
     end
 
+    @testset "censored_pmf: daily masses" begin
+        # R primarycensored 1.6.0, `dpcens(0:14, pdist, pwindow = 1, swindow = 1,
+        # D = 15)`: the masses EpiNow2 computes at delay_max = 14.
+        reference = [
+            (LogNormal(1.6, 0.4), [2.6396061748009038e-06, 0.0028637103647599889,
+                0.045962792518219171, 0.14727620254378507, 0.20985404913869274,
+                0.19736244785069437, 0.14892357970605818, 0.099516874601724634,
+                0.062091161984877699, 0.037271383781535904, 0.021910730696072286,
+                0.01275332360063298, 0.007400698639805906, 0.0043006035005514172,
+                0.0025098014664148532]),
+            (Gamma(2.5, 1 / 0.6), [0.017384808692935714, 0.10965797898979246,
+                0.17414653868205093, 0.17846762683575285, 0.1522438516631559,
+                0.11748987019431373, 0.085123784953128612, 0.059054774921623324,
+                0.039692253015694998, 0.026042190521112417, 0.016764853594155523,
+                0.010628179906918731, 0.0066530967823283157, 0.0041207923648299821,
+                0.0025293988822065105]),
+            (Weibull(1.5, 5.0), [0.035052102154140181, 0.11858173694853322,
+                0.14627911797967216, 0.14595117754268785, 0.13165490804556274,
+                0.11107045012112531, 0.089050443968960016, 0.068475174694977547,
+                0.050799594590516882, 0.036510069852755025, 0.02549866320919859,
+                0.017345945691565268, 0.011515165639852597, 0.0074713923865235609,
+                0.0047440571739290503]),
+        ]
+        for (dist, want) in reference
+            pmf = censored_pmf(dist; D=15)
+            @test length(pmf) == 15
+            @test all(isapprox.(pmf, want; rtol=1e-10, atol=1e-13))
+            @test sum(pmf) ≈ 1 rtol = 1e-14
+            # The masses `double_interval_censored` observes, lag by lag.
+            law = double_interval_censored(dist; upper=15, interval=1)
+            @test all(isapprox.(pmf, pdf.(law, 0:14); rtol=1e-13))
+        end
+
+        # A wider primary window, the unconditional masses and the deep tail,
+        # against the 256-bit quadrature of the convolution. The quadrature is
+        # split at the window width, where the density's derivative jumps
+        # (unboundedly, for a shape below 1).
+        split_mass(dist, l, u, w) = l < w < u ?
+            oracle_mass(dist, l, w, w) + oracle_mass(dist, w, u, w) : oracle_mass(dist, l, u, w)
+        setprecision(BigFloat, 256) do
+            for (dist, w, D) in ((LogNormal(1.8, 0.5), 2.5, 12), (Weibull(3.0, 8.0), 1.0, 26),
+                                 (Weibull(0.6, 2.0), 1.5, 10))
+                big = typeof(dist).name.wrapper(BigFloat.(params(dist))...)
+                want = [split_mass(big, BigFloat(k), BigFloat(k + 1), BigFloat(w)) for k in 0:D-1]
+                got = censored_pmf(dist; D, primary_window=w, normalise=false)
+                @test all(isapprox.(got, Float64.(want); rtol=1e-11))
+            end
+        end
+
+        # drop_zero: lags 1:D-1, renormalised; normalise = false keeps P(lag).
+        dist = Gamma(6.5, 0.62)
+        full = censored_pmf(dist; D=14, normalise=false)
+        @test sum(full) ≈ cdf(primary_censored(dist, Uniform(0, 1)), 14.0) rtol = 1e-14
+        gen = censored_pmf(dist; D=14, drop_zero=true)
+        @test length(gen) == 13
+        @test gen ≈ full[2:end] ./ sum(full[2:end]) rtol = 1e-13
+        @test censored_pmf(dist; D=14, drop_zero=true, normalise=false) ≈ full[2:end] rtol = 1e-14
+        @test censored_pmf(dist; D=1) == [1.0]
+
+        @test_throws r"`D = 0` leaves no lag" censored_pmf(dist; D=0)
+        @test_throws r"`drop_zero = true` needs `D >= 2`" censored_pmf(dist; D=1, drop_zero=true)
+        @test_throws r"integer number of days" censored_pmf(dist; D=14.0)
+        @test_throws r"`primary_window` must be positive" censored_pmf(dist; D=14, primary_window=0)
+        @test_throws r"LogNormal, Gamma or Weibull" censored_pmf(Exponential(2.0); D=14)
+    end
+
+    @testset "censored_pmf: Enzyme Reverse gradients" begin
+        fd(f, x; h=1e-6) = (f(x + h) - f(x - h)) / 2h
+        weights = collect(range(0.3, 2.0; length=15))
+        for (law, a, b) in ((LogNormal, 1.6, 0.4), (Gamma, 2.5, 1 / 0.6), (Weibull, 1.5, 5.0))
+            f(a, b, w) = sum(weights .* log.(censored_pmf(law(a, b); D=15, primary_window=w)))
+            grad = Enzyme.autodiff(Enzyme.Reverse, f, Enzyme.Active,
+                Enzyme.Active(a), Enzyme.Active(b), Enzyme.Active(1.3))[1]
+            @test grad[1] ≈ fd(x -> f(x, b, 1.3), a) rtol = 1e-6
+            @test grad[2] ≈ fd(x -> f(a, x, 1.3), b) rtol = 1e-6
+            @test grad[3] ≈ fd(x -> f(a, b, x), 1.3) rtol = 1e-6
+        end
+    end
+
     @testset "both backends observe the same law" begin
         df = (; delay=[3.0, 4.0, 4.0, 9.0, 7.0, 5.0, 2.0, 0.0, 12.0],
                 pwindow=[1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0],
@@ -210,6 +289,84 @@ oracle_mass(dist, l, u, w) =
                     @test g[order] ≈ [fd(collect(x), 1), fd(collect(x), 2)] rtol = 1e-6
                 end
             end
+        end
+    end
+
+    @testset "censored_pmf in an @brm assignment" begin
+        # The daily masses of a sampled delay, observed with noise, as a
+        # renewal model's delay kernel enters it: both backends against the
+        # Julia function at (mu, log sigma).
+        y = censored_pmf(LogNormal(1.6, 0.4); D=15) .+ 0.002 .* sin.(1:15)
+        builder = @brm begin
+            mu ~ Normal(1.5, 0.5)
+            sigma ~ LogNormal(-0.9, 0.3)
+            pmf = censored_pmf(LogNormal(mu, sigma); D = 15)
+            y .~ Normal.(pmf, 0.01)
+        end
+        brmi = builder((; y))
+        # sigma's LogNormal prior with its log Jacobian is Normal(-0.9, 0.3) at log sigma.
+        oracle(x) = sum(logpdf.(Normal.(censored_pmf(LogNormal(x[1], exp(x[2])); D=15), 0.01), y)) +
+            logpdf(Normal(1.5, 0.5), x[1]) + logpdf(Normal(-0.9, 0.3), x[2])
+        fd(x, i; h=1e-6) = (oracle(setindex!(copy(x), x[i] + h, i)) -
+                            oracle(setindex!(copy(x), x[i] - h, i))) / 2h
+        points = [[1.6, log(0.4)], [1.3, -0.7], [1.9, -1.2]]
+        @testset "SBBRMI" begin
+            sb = SBBRMI(brmi; mod=@__MODULE__)
+            @test occursin("brm_censored_pmf", string(StanBlocks.stan_code(sb)))
+            problem = stan_instantiate(sb)
+            @test BridgeStan.param_unc_names(problem.model) == ["mu", "sigma"]
+            offsets = Float64[]
+            for x in points
+                v, g = LogDensityProblems.logdensity_and_gradient(problem, x)
+                push!(offsets, v - oracle(x))
+                @test g ≈ [fd(x, 1), fd(x, 2)] rtol = 1e-6
+            end
+            # `~` drops the normal densities' normalising constants.
+            @test maximum(offsets) - minimum(offsets) < 1e-9
+        end
+        @testset "RKBRMI" begin
+            rk = RKBRMI(brmi)
+            # The program calls the family's positional masses, whose source
+            # BRM hands to RK's JAX and C++ emitters.
+            @test occursin("_cd_pmf_lognormal", string(rkppl_model(rk)))
+            problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+            @test string.(coordinate_names(build_kernel(rk_bound_plan(rk)).layout)) == ["mu", "sigma"]
+            for x in points
+                v, g = LogDensityProblems.logdensity_and_gradient(problem, x)
+                @test v ≈ oracle(x) rtol = 1e-10
+                @test g ≈ [fd(x, 1), fd(x, 2)] rtol = 1e-6
+            end
+            # `cpp_source` asks source providers from ReactiveKernels 0.1.601
+            # on (the JAX module's parity: test/rk_jax_models.jl).
+            plan = rk_bound_plan(rk)
+            @test jax_source(rk.model, plan) isa ReactiveKernels.JAXSource
+            if pkgversion(ReactiveKernels) >= v"0.1.601"
+                @test occursin("log_density", string(cpp_source(rk.model, plan; name = :log_density)))
+            end
+        end
+        @testset "a truncation point from data, lag 0 dropped" begin
+            g = censored_pmf(Gamma(2.5, 1.6); D=12, drop_zero=true, primary_window=2.0) .+
+                0.002 .* cos.(1:11)
+            data_builder = @brm begin
+                shape ~ LogNormal(1.0, 0.3)
+                scale ~ LogNormal(0.5, 0.3)
+                pmf = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true,
+                    primary_window = 2.0)
+                g .~ Normal.(pmf, 0.01)
+            end
+            data_brmi = data_builder((; g, nlags=12))
+            # At (log shape, log scale), the priors with their log Jacobians. The
+            # names differ from the enclosing testset's: a local function of the
+            # same name would redefine its `oracle`.
+            data_oracle(x) = sum(logpdf.(Normal.(censored_pmf(Gamma(exp(x[1]), exp(x[2])); D=12,
+                    drop_zero=true, primary_window=2.0), 0.01), g)) +
+                logpdf(Normal(1.0, 0.3), x[1]) + logpdf(Normal(0.5, 0.3), x[2])
+            xs = [[log(2.5), log(1.6)], [0.7, 0.2], [1.2, 0.7]]
+            sb = stan_instantiate(SBBRMI(data_brmi; mod=@__MODULE__))
+            offsets = [LogDensityProblems.logdensity(sb, x) - data_oracle(x) for x in xs]
+            @test maximum(offsets) - minimum(offsets) < 1e-9
+            rk = rk_logdensity_problem(RKBRMI(data_brmi); ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+            @test [LogDensityProblems.logdensity(rk, x) for x in xs] ≈ data_oracle.(xs) rtol = 1e-10
         end
     end
 

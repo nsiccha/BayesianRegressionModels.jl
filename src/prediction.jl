@@ -1832,13 +1832,16 @@ function _hsgp_population_curve_basis(PHI_grid_raw::AbstractMatrix,
 end
 
 function _hsgp_population_curve_sqrt_spd(omega2::AbstractMatrix,
-                                         sigma::Real, rho::Real)
+                                         sigma::Real, rho::Real, cov::Symbol=:exp_quad)
     isfinite(rho) && rho > 0 || error(
         "BRM prediction: an HSGP length-scale draw is not finite and positive " *
         "(got $rho).")
     isfinite(sigma) && sigma >= 0 || error(
         "BRM prediction: an HSGP marginal-SD draw is not finite and " *
         "nonnegative (got $sigma).")
+    # A Matérn term weights the same basis by its own spectral density.
+    _brm_hsgp_matern(cov) && return StatisticalPreparation.hsgp_matern_sqrt_spd(
+        omega2, sigma, rho, _brm_hsgp_matern_nu(cov))
     scale = sigma * sqrt(rho * 2.5066282746310002)
     [scale * exp(-0.25 * rho * rho * omega2[b, 1])
      for b in axes(omega2, 1)]
@@ -1897,6 +1900,7 @@ function hsgp_population_curve(d::BRMDescriptor, draws::AbstractMatrix,
         "training coordinates.")
     entry = only(e for e in _brm_term_coordinate_entries(d.plan.parent, predictor)
                  if e.term === term)
+    cov = _brm_gp_cov(getkwargs(entry.value), :hsgp)
     # A length scale or marginal SD held at a known value is that value in
     # every draw.
     rho_draws = _brm_term_hyper_draws(d, draws, constrained_names, predictor,
@@ -1935,7 +1939,7 @@ function hsgp_population_curve(d::BRMDescriptor, draws::AbstractMatrix,
         isfinite(beta) && all(isfinite, weights) || error(
             "BRM prediction: population slope or HSGP basis weights contain a " *
             "non-finite value in constrained draw $draw.")
-        sqrt_spd = _hsgp_population_curve_sqrt_spd(omega, sigma, rho)
+        sqrt_spd = _hsgp_population_curve_sqrt_spd(omega, sigma, rho, cov)
         @views linear[draw, :] .= beta .* grid_values
         @views nonlinear[draw, :] .= PHI * (sqrt_spd .* weights)
     end

@@ -160,8 +160,42 @@ end
 
 const _BRM_GP_COVARIANCES = (:exp_quad, :periodic)
 
+# The Matérn kernels of the Hilbert-space term and their smoothness `nu`, under
+# brms's names (decision 0l5dowx). They share the exp-quad sine basis; only the
+# spectral weight of each basis function differs
+# (`StatisticalPreparation.hsgp_matern_sqrt_spd`). brms also spells Matérn 1/2
+# `:exponential`, which names the same kernel here.
+const _BRM_HSGP_MATERN_NU = (; matern12=0.5, matern32=1.5, matern52=2.5)
+const _BRM_HSGP_COVARIANCE_ALIASES = (; exponential=:matern12)
+const _BRM_HSGP_COVARIANCES = (_BRM_GP_COVARIANCES..., keys(_BRM_HSGP_MATERN_NU)...)
+
+_brm_hsgp_matern(cov) = cov isa Symbol && haskey(_BRM_HSGP_MATERN_NU, cov)
+_brm_hsgp_matern_nu(cov::Symbol) = _BRM_HSGP_MATERN_NU[cov]
+
+# The log of the d-dimensional Matérn spectral density's constant factor:
+# `S(omega) = sigma^2 * exp(c) * prod(rho) * (2nu + sum_j rho_j^2 omega_j^2)^-(nu + d/2)`
+# with `c = d log 2 + (d/2) log pi + log Gamma(nu + d/2) - log Gamma(nu) + nu log(2nu)`
+# (Solin & Särkkä 2020; `StatisticalPreparation.hsgp_matern_sqrt_spd`).
+_brm_hsgp_matern_log_constant(nu::Real, d::Integer) =
+    d * log(2.0) + (d / 2) * log(pi) + SpecialFunctions.loggamma(nu + d / 2) -
+    SpecialFunctions.loggamma(nu) + nu * log(2nu)
+_brm_hsgp_cov_name(cov) = cov isa Symbol && haskey(_BRM_HSGP_COVARIANCE_ALIASES, cov) ?
+    _BRM_HSGP_COVARIANCE_ALIASES[cov] : cov
+
 _brm_gp_cov(kw, label::Symbol) = begin
     cov = get(kw, :cov, :exp_quad)
+    if label === :hsgp
+        cov = _brm_hsgp_cov_name(cov)
+        cov in _BRM_HSGP_COVARIANCES || error(
+            "sbimpl: `hsgp(...; cov=...)` supports " *
+            join(("`$(repr(c))`" for c in _BRM_HSGP_COVARIANCES), ", ") *
+            " (and `:exponential`, brms's name for `:matern12`), got $(repr(cov))")
+        return cov
+    end
+    _brm_hsgp_matern(_brm_hsgp_cov_name(cov)) && error(
+        "sbimpl: `$label(...; cov=$(repr(cov)))`: the exact GP supports " *
+        "`:exp_quad` and `:periodic`; the Matérn kernels are available on the " *
+        "Hilbert-space approximation, `hsgp(...; cov=$(repr(cov)))`")
     cov in _BRM_GP_COVARIANCES || error(
         "sbimpl: `$label(...; cov=...)` supports " *
         join(("`$(repr(c))`" for c in _BRM_GP_COVARIANCES), " and ") *
@@ -434,13 +468,29 @@ _brm_hsgp_rho_lower(fit::Tuple, K::Integer) = begin
     (4 * L / pi) * sqrt(log(_BRM_HSGP_WEIGHT_THRESHOLD) / (K^2 - 1))
 end
 
+# A Matérn kernel's floor is the exp-quad floor above times the ratio of the
+# kernels' basis-size constants in Riutort-Mayol et al. (2023, eqs. 22, 24 and
+# 26: the length scale `const * L / k` below which `k` functions miss the
+# covariance by more than 1% in total variation): 1.75 for exp-quad, 2.65 for
+# Matérn 5/2, 3.42 for Matérn 3/2 (decision 0l5dowx). The rule above stays the
+# exp-quad calibration, and a rougher kernel needs proportionally longer length
+# scales. The paper has no Matérn 1/2 constant; 8.88 is its own criterion
+# (eq. 21, lags within the half-range) evaluated for nu = 1/2 and scaled by
+# the factor (1.02) by which that evaluation falls short of the published
+# three. `test/hsgp_matern.jl` re-derives all four.
+const _BRM_HSGP_FLOOR_CONSTANTS = (; exp_quad=1.75, matern52=2.65, matern32=3.42,
+                                   matern12=8.88)
+_brm_hsgp_floor_factor(cov::Symbol) =
+    _BRM_HSGP_FLOOR_CONSTANTS[cov] / _BRM_HSGP_FLOOR_CONSTANTS.exp_quad
+
 # Per-axis bounds for the anisotropic spelling; the isotropic one shares a
 # single `rho` across every axis, so it must satisfy the STRICTEST of them.
-_brm_hsgp_rho_lowers(fits::Tuple, K::Tuple) =
-    [_brm_hsgp_rho_lower(fits[j], K[j]) for j in eachindex(fits)]
+_brm_hsgp_rho_lowers(fits::Tuple, K::Tuple, cov::Symbol=:exp_quad) =
+    [_brm_hsgp_floor_factor(cov) * _brm_hsgp_rho_lower(fits[j], K[j])
+     for j in eachindex(fits)]
 
-_brm_hsgp_rho_lower_data(fits::Tuple, K::Tuple, iso::Bool) =
-    iso ? maximum(_brm_hsgp_rho_lowers(fits, K)) : _brm_hsgp_rho_lowers(fits, K)
+_brm_hsgp_rho_lower_data(fits::Tuple, K::Tuple, iso::Bool, cov::Symbol=:exp_quad) =
+    iso ? maximum(_brm_hsgp_rho_lowers(fits, K, cov)) : _brm_hsgp_rho_lowers(fits, K, cov)
 
 # One axis is its own basis; a tensor basis multiplies each row's per-axis
 # entries, read from the bases of the distinct values of each axis.

@@ -74,6 +74,14 @@ function _check_term_kwargs(::typeof(hsgp), kw)
         "hsgp: `cor=` correlates the levels of the `by=` grouping; give " *
         "`hsgp(x...; by=g, cor=Omega)` a `by=`")
     cov = _brm_gp_cov(kw, :hsgp)
+    # The multigroup coherence is the squared-exponential kernel's
+    # (src/level_correlation.jl); a Matérn term's levels take `cor=Omega` or a
+    # known correlation matrix.
+    _brm_hsgp_matern(cov) && get(kw, :cor, nothing) isa ExprColumn{typeof(multigroup)} &&
+        error("hsgp: `cov=$(repr(cov))` with `cor=multigroup(...)` is not " *
+              "supported: the multigroup coherence is derived for the " *
+              "squared-exponential kernel; correlate a Matérn term's levels with " *
+              "`cor=Omega` or a known correlation matrix")
     if haskey(kw, :periodic)
         cov === :exp_quad || error(
             "hsgp: `periodic=` combines spatial squared-exponential axes " *

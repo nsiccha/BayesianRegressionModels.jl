@@ -80,7 +80,7 @@ function _rk_emit_density_source!(defs, bindings, taken, name, distribution)
         if label !== nothing ||
                 (callable isa Function && isempty(methods(callable)) &&
                  _rk_callable_source!(Expr[], Pair{Symbol,Any}[], nameof(callable),
-                                      callable) === nothing)
+                                      callable, Val(arity)) === nothing)
             family = label !== nothing ? label : nameof(callable)
             error("RK source: `$name ~ $family(...)` needs a scalar " *
                 "`_rk_observation_source!` provider on the RK backend; " *

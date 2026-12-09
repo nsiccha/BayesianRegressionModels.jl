@@ -19,7 +19,8 @@ model = @brm data begin
     Y       = delay(delay_pmf, I, past)                       # Y[t] = Σ_d pmf[d] I[t-d]
     cases   ~ nb_cases(Y, cluster, observed)                  # masked negative binomial
 end
-sb = SBBRMI(model; mod=@__MODULE__)                           # the operators are Stan functions
+sb = SBBRMI(model; mod=@__MODULE__)                           # Stan: the operators are Stan functions
+rk = RKBRMI(model)                                            # ReactiveKernels: the same operators as RK graphs
 ```
 
 It is the package form of the documentation page
@@ -40,7 +41,7 @@ page's fits and figures are this package's fits and figures.
 | reporting delay | `delay(pmf, I, past)` |
 | negative-binomial counts with a row mask (a forecast is a mask) | `cases ~ nb_cases(Y, cluster, observed)` |
 | linelist delays, doubly interval-censored and right-truncated | `delay ~ censored_delay(mu, sigma, window)` |
-| daily masses of a continuous delay, in Julia | `censored_pmf(dist; D, drop_zero)` |
+| daily masses of a continuous delay (BayesianRegressionModels' closed form for LogNormal, Gamma and Weibull, with sampled parameters too; a quadrature for other laws) | `censored_pmf(dist; D, drop_zero)` |
 | sort and validate a frame | `epi_frame(rows; time, by)` |
 
 ## The kernel comes first, as a vector or as a function
@@ -80,7 +81,19 @@ data = merge(rows, (; gen_pmf, delay_pmf, pop, dist_flat, C))   # shared fields 
   Latent (sampled) infections need a sequential sampling primitive
   (StanBlocks `@scan`) that the StanBlocks version pinned by this repository's
   test environment does not have.
-- StanBlocks backend only. The operators are Stan functions.
+- Both backends. On StanBlocks the operators are Stan functions; on RKBRMI
+  (`src/rk.jl`) each is the same computation written as a ReactiveKernels
+  graph, reached through BRM's `_rk_callable_source!` and
+  `_rk_observation_source!` hooks. The test requires the RK program to have the
+  Stan program's log density and gradient, and its JAX module (`jax_source`)
+  the RK program's. Each graph is a scan, plate or sum RK's emitters
+  translate: the one-population chain also translates to C++ (`cpp_source`)
+  and agrees with the native kernel.
+- On RKBRMI the `do` forms (`renewal(R, past, G) do s … end`, `delay(I, past,
+  D) do d … end`) wait on ReactiveKernelsPPL, which does not yet accept a
+  lambda as a function argument; the data-vector forms work.
+- A whole RKBRMI program does not translate to C++ yet: its `rw`/`cdar` terms
+  pass row lists (`Vector{Vector{Int}}`) the C++ ABI has no form for.
 - The history before day 1 is the exponential seeding of the documentation page.
   A lag that reaches further back than `H` days counts as zero, so choose `H` at
   least as long as the longest kernel.
