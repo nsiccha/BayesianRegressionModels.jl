@@ -461,6 +461,7 @@ function gp end
 """
     hsgp(x...; k=20, c=1.5, cov=:exp_quad, iso=true, by=nothing,
          domain=nothing, orthogonal_to=nothing, at=nothing, multiply=nothing)
+    hsgp(x...; cov=:matern12 | :matern32 | :matern52, ...)
     hsgp(x; k=20, cov=:periodic, period)
 
 Hilbert-space approximate Gaussian-process predictor. The StanBlocks backend
@@ -510,6 +511,20 @@ ReactiveKernelsPPL lowers that program once across them too, and across a moved
 fitted length-scale floor (ReactiveKernels snag `rkppl-sized-vect-69604d32`, from
 ReactiveKernelsPPL 0.1.108, which BRM's floor exceeds). A frozen replay keeps the
 fitted values and refuses data that holds others.
+
+`cov=:matern12`, `:matern32` and `:matern52` select the Matérn kernels of
+smoothness 1/2, 3/2 and 5/2 (brms's names; `:exponential` is `:matern12`).
+They use the squared-exponential term's sine basis and options, with each
+basis function weighted by the square root of the Matérn spectral density,
+`sigma * exp((c + sum(log, rho) - (nu + d/2) * log(2nu + sum(rho.^2 .* omega2))) / 2)`
+over the `d` axes (`StatisticalPreparation.hsgp_matern_sqrt_spd`; in one
+dimension Stan's `diagSPD_Matern12/32/52`). A Matérn spectrum decays
+polynomially, so the default length-scale floor is the squared-exponential
+floor times the ratio of the kernels' basis-size constants in Riutort-Mayol et
+al. (2023): 2.65/1.75 for Matérn 5/2, 3.42/1.75 for Matérn 3/2, and 8.88/1.75
+for Matérn 1/2, whose constant BRM derives by the paper's criterion. A
+Matérn kernel refuses partial centering (`centeredness=`) and
+`cor=multigroup(...)`; the exact `gp(...)` refuses it.
 
 `cov=:periodic` selects the periodic-kernel approximation of Riutort-Mayol et
 al. (2023) over exactly one raw-data axis: `k` harmonics of `2pi / period`

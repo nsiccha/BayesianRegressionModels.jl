@@ -1108,13 +1108,32 @@ struct _HSGPAdaptiveCenteringBlock
     # together, and `_adaptive_hsgp_log_scale` selects the spectrum on this
     # field.
     harmonics::Vector{Float64}
+    # The kernel of an `omega2` block: `nu = Inf` is the squared-exponential
+    # one; a finite `nu` is the Matérn kernel of that smoothness (decision
+    # 0l5dowx), whose spectral density has the log constant
+    # `matern_log_constant` (`_brm_hsgp_matern_log_constant`).
+    nu::Float64
+    matern_log_constant::Float64
 end
+
+# A block without a kernel is squared-exponential (or periodic, by `harmonics`).
+_HSGPAdaptiveCenteringBlock(logical, term, target_c, effects, length_scales,
+        length_scale_lower, length_scale_upper, sd, sd_lower, sd_upper, omega2,
+        harmonics) =
+    _HSGPAdaptiveCenteringBlock(logical, term, target_c, effects, length_scales,
+        length_scale_lower, length_scale_upper, sd, sd_lower, sd_upper, omega2,
+        harmonics, _adaptive_hsgp_kernel(:exp_quad, 0)...)
+
+# `(nu, matern_log_constant)` of a term's kernel over `d` axes.
+_adaptive_hsgp_kernel(cov::Symbol, d::Integer) = _brm_hsgp_matern(cov) ?
+    (_brm_hsgp_matern_nu(cov), _brm_hsgp_matern_log_constant(_brm_hsgp_matern_nu(cov), d)) :
+    (Inf, 0.0)
 
 Base.show(io::IO, b::_HSGPAdaptiveCenteringBlock) = print(
     io,
     "HSGPAdaptiveCenteringBlock(", b.logical, ", ", b.term,
     ", target_c=", b.target_c, ", ", length(b.effects), " basis weights",
-    isempty(b.harmonics) ? ")" : ", periodic)",
+    !isempty(b.harmonics) ? ", periodic)" : isfinite(b.nu) ? ", Matérn nu=$(b.nu))" : ")",
 )
 
 
@@ -1436,10 +1455,10 @@ function _adaptive_hsgp_centering_blocks(model, unc_names)
                     out, descriptor, plan, unc_names, logical, entry, kw)
                 continue
             end
-            covariance === :exp_quad || error(
+            covariance === :exp_quad || _brm_hsgp_matern(covariance) || error(
                 "BRM adaptive centering: HSGP `$(entry.term)` on predictor " *
                 "`$logical` uses covariance `$covariance`; this contract " *
-                "supports the squared-exponential and periodic geometries.",
+                "supports the squared-exponential, Matérn and periodic geometries.",
             )
             if haskey(kw, :by)
                 _adaptive_grouped_hsgp_blocks!(
@@ -1461,6 +1480,8 @@ function _adaptive_hsgp_centering_blocks(model, unc_names)
                     :_sb_hsgp, :_sb_hsgp_aniso,
                     :_sb_hsgp_partial, :_sb_hsgp_partial_aniso,
                     :_sb_hsgp_latent, :_sb_hsgp_latent_orthogonal, :_sb_hsgp_latent_centered,
+                    :_sb_hsgp_matern, :_sb_hsgp_aniso_matern, :_sb_hsgp_latent_matern,
+                    :_sb_hsgp_latent_orthogonal_matern, :_sb_hsgp_latent_centered_matern,
                 ) || error(
                     "BRM adaptive centering: HSGP `$(entry.term)` resolved to " *
                     "unsupported emitted family `$(owner.family)`.",
@@ -1484,7 +1505,7 @@ function _adaptive_hsgp_centering_blocks(model, unc_names)
                 collect(weights.coordinates),
                 rho.coordinates, rho.lower, rho.upper,
                 only(sigma.coordinates), only(sigma.lower), only(sigma.upper),
-                omega2, Float64[],
+                omega2, Float64[], _adaptive_hsgp_kernel(covariance, size(omega2, 2))...,
             ))
         end
     end
@@ -1682,7 +1703,8 @@ function _adaptive_grouped_hsgp_blocks!(
 
     owner = _brm_term_owner_output(descriptor, logical, entry).declaration
     if owner.family isa Symbol
-        owner.family in (:_sb_hsgp_by, :_sb_hsgp_by_aniso) || error(
+        owner.family in (:_sb_hsgp_by, :_sb_hsgp_by_aniso,
+                         :_sb_hsgp_by_matern, :_sb_hsgp_by_aniso_matern) || error(
             "BRM adaptive centering: grouped HSGP `$(entry.term)` resolved to " *
             "unsupported emitted family `$(owner.family)`.",
         )
@@ -1697,13 +1719,14 @@ function _adaptive_grouped_hsgp_blocks!(
         "BRM adaptive centering: grouped HSGP `$(entry.term)`",
         B, length(rho.coordinates))
     target_c = _brm_hsgp_centeredness(kw, B)
+    kernel = _adaptive_hsgp_kernel(_brm_gp_cov(kw, :hsgp), size(omega2, 2))
     for g in 1:G
         push!(out, _HSGPAdaptiveCenteringBlock(
             logical, entry.term, target_c,
             flat[(g-1)*B+1:g*B],
             rho.coordinates, rho.lower, rho.upper,
             only(sigma.coordinates), only(sigma.lower), only(sigma.upper),
-            omega2, Float64[],
+            omega2, Float64[], kernel...,
         ))
     end
     out
@@ -1768,7 +1791,16 @@ struct _HSGPLevelAdaptiveCenteringBlock
     # the compiled spectrum; unused for a shared one, whose bound carries it.
     rho_floor::Float64
     omega2::Matrix{Float64}
+    # The kernel, as `_HSGPAdaptiveCenteringBlock`'s.
+    nu::Float64
+    matern_log_constant::Float64
 end
+
+_HSGPLevelAdaptiveCenteringBlock(logical, term, group, levels, effects, correlation,
+        cholesky_free, cholesky_cpc, sigma, rho, rho_floor, omega2) =
+    _HSGPLevelAdaptiveCenteringBlock(logical, term, group, levels, effects, correlation,
+        cholesky_free, cholesky_cpc, sigma, rho, rho_floor, omega2,
+        _adaptive_hsgp_kernel(:exp_quad, 0)...)
 
 Base.show(io::IO, b::_HSGPLevelAdaptiveCenteringBlock) = print(
     io,
@@ -1826,7 +1858,7 @@ function _adaptive_hsgp_level_centering_blocks(model, unc_names)
             getf(entry.value) === hsgp || continue
             _adaptive_term_generated(hsgp, descriptor, logical, entry) && continue
             kw = getkwargs(entry.value)
-            _brm_gp_cov(kw, :hsgp) === :exp_quad || continue
+            _brm_gp_cov(kw, :hsgp) === :periodic && continue
             _adaptive_hsgp_level_mapped(plan, logical, entry, kw) || continue
             push!(out, _adaptive_hsgp_level_block(
                 descriptor, plan, pos, unc_names, logical, entry, kw))
@@ -1916,7 +1948,8 @@ function _adaptive_hsgp_level_block(descriptor, plan, pos, unc_names, logical,
     _HSGPLevelAdaptiveCenteringBlock(logical, entry.term, gname,
         _grouped_hsgp_levels(plan, plan.parent, gname),
         permutedims(reshape(flat, B, G)), correlation, cholesky_free, cholesky_cpc,
-        sigma, rho, rho_floor, omega2)
+        sigma, rho, rho_floor, omega2,
+        _adaptive_hsgp_kernel(_brm_gp_cov(kw, :hsgp), size(omega2, 2))...)
 end
 
 # A hyper-predicted SD or length scale: level `g`'s log value is
@@ -1989,6 +2022,16 @@ end
 function _adaptive_hsgp_level_log_scale(x::AbstractVector,
                                         block::_HSGPLevelAdaptiveCenteringBlock, g, b)
     value = _adaptive_hsgp_level_log_sigma(x, block, g)
+    if isfinite(block.nu)
+        log_rho, spread = zero(value), 2 * block.nu + zero(value)
+        for axis in axes(block.omega2, 2)
+            rho = _adaptive_hsgp_level_rho(x, block, g, axis)
+            log_rho += log(rho)
+            spread += rho * rho * block.omega2[b, axis]
+        end
+        return _adaptive_hsgp_floor(_adaptive_hsgp_matern_log_scale(value,
+            block.matern_log_constant, log_rho, block.nu, size(block.omega2, 2), spread))
+    end
     for axis in axes(block.omega2, 2)
         value = _adaptive_hsgp_axis_log_scale(value,
             _adaptive_hsgp_level_rho(x, block, g, axis), block.omega2[b, axis])
@@ -2105,6 +2148,18 @@ function _adaptive_hsgp_log_scale(x::AbstractVector,
     sigma = _adaptive_hsgp_hyper(x, block.sd, block.sd_lower, block.sd_upper)
     value = log(sigma)
     iso = length(block.length_scales) == 1
+    if isfinite(block.nu)
+        log_rho, spread = zero(value), 2 * block.nu + zero(value)
+        for axis in axes(block.omega2, 2)
+            j = iso ? 1 : axis
+            rho = _adaptive_hsgp_hyper(x, block.length_scales[j],
+                block.length_scale_lower[j], block.length_scale_upper[j])
+            log_rho += log(rho)
+            spread += rho * rho * block.omega2[basis, axis]
+        end
+        return _adaptive_hsgp_floor(_adaptive_hsgp_matern_log_scale(value,
+            block.matern_log_constant, log_rho, block.nu, size(block.omega2, 2), spread))
+    end
     for axis in axes(block.omega2, 2)
         j = iso ? 1 : axis
         rho = _adaptive_hsgp_hyper(x, block.length_scales[j],
@@ -2113,6 +2168,13 @@ function _adaptive_hsgp_log_scale(x::AbstractVector,
     end
     _adaptive_hsgp_floor(value)
 end
+
+# A Matérn HSGP's log spectral scale (`brm_hsgp_matern_log_sqrt_spd`) from the
+# log marginal SD, the kernel's log constant `c`, the summed log length scales
+# and `spread = 2nu + sum_j rho_j^2 omega2[b, j]` over the `d` axes. Shared by
+# the per-basis and the per-level HSGP cells.
+@inline _adaptive_hsgp_matern_log_scale(log_sigma, c, log_rho, nu, d, spread) =
+    log_sigma + 0.5 * ((c + log_rho) - (nu + 0.5 * d) * log(spread))
 
 # One axis's term of an exp-quad HSGP's log spectral scale, `log(sqrt(2 pi) *
 # rho) / 2 - rho^2 * omega2 / 4` (`brm_hsgp_log_sqrt_spd`), added to `value`

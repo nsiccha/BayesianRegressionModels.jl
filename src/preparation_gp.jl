@@ -71,7 +71,7 @@ function _brm_hsgp_basis_geometry(axes, K, cov, iso, period;
         harmonics=_brm_hsgp_periodic_harmonics(only(K)),
         rho_lower=_brm_hsgp_periodic_rho_lower(only(K)), fits=nothing)
     isnothing(fits) && error("BRM term preparation: HSGP domain fit is missing")
-    (; axes, harmonics=nothing, rho_lower=_brm_hsgp_rho_lower_data(fits, K, iso), fits)
+    (; axes, harmonics=nothing, rho_lower=_brm_hsgp_rho_lower_data(fits, K, iso, cov), fits)
 end
 
 # `anchor` subtracts the basis row at the anchor from every row, so the term is
@@ -216,7 +216,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         source = name(only(latent_args))
         rho_lower = _brm_hsgp_declared_rho_lower(
             term, target, context,
-            _brm_hsgp_rho_lower_data(fits, K, true),
+            _brm_hsgp_rho_lower_data(fits, K, true, cov),
             _brm_hsgp_floor_geometry(K, c, fits, true),
             _brm_hsgp_floor_remedy(true),
         )
@@ -263,7 +263,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
     if any(!iszero, centeredness)
         cov === :exp_quad || error(
             "BRM term preparation: partial centering currently supports the " *
-            "exp_quad HSGP spectrum")
+            "exp_quad HSGP spectrum, not `cov=$(repr(cov))`")
         isnothing(by_state) || error(
             "BRM term preparation: partial centering is an ungrouped HSGP " *
             "weight geometry and cannot be combined with `by=`")
@@ -395,7 +395,7 @@ function _brm_replay_term(::typeof(hsgp), training,
             prefix="BRM term replay", names=training.source,
             fixed_domain=get(st, :explicit_domain, false))
         orthogonal = get(st, :orthogonal, nothing)
-        basis = _brm_hsgp_basis_state(evaluated, st.K, :exp_quad, st.iso, nothing;
+        basis = _brm_hsgp_basis_state(evaluated, st.K, st.cov, st.iso, nothing;
             fits=st.fits, orthogonal, anchor, mask,
             projection=_brm_hsgp_frozen_projection(st, orthogonal;
                                                    prefix="BRM term replay"),

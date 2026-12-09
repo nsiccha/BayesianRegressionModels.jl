@@ -428,8 +428,7 @@ function hsgp_matern_sqrt_spd(lambda::AbstractMatrix, sigma::Number, rho, nu::Re
     nu > 0 && isfinite(nu) || throw(ArgumentError("Matérn nu must be finite and positive"))
     d = size(lambda, 2)
     r = _matern_rho(rho, d)
-    c = d * log(2.0) + (d/2) * log(pi) +
-        SpecialFunctions.loggamma(nu + d/2) - SpecialFunctions.loggamma(nu) + nu * log(2nu)
+    c = BRM._brm_hsgp_matern_log_constant(nu, d)
     return sigma .* exp.(0.5 .* (c + sum(log.(r)) .-
         (nu + d/2) .* log.(2nu .+ lambda * (r .* r))))
 end

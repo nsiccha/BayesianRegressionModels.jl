@@ -104,8 +104,10 @@ end
             y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=-24.0) end)),
         ("finite positive numeric", () -> sbb(@brm df begin
             y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=0) end)),
-        ("supports `:exp_quad` and `:periodic`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:matern32) end)),
+        # `hsgp` also takes the Matérn kernels (decision 0l5dowx); another
+        # kernel is refused with the list.
+        ("supports `:exp_quad`, `:periodic`, `:matern12`", () -> sbb(@brm df begin
+            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:rational_quadratic) end)),
         ("supports exactly one axis", () -> sbb(@brm df begin
             y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x, z; k=5, cov=:periodic, period=24.0) end)),
         ("does not accept `c=`", () -> sbb(@brm df begin

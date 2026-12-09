@@ -88,7 +88,28 @@ const multigroup_tau = @brm begin
     y ~ Normal(mu, 0.5)
 end
 
-const MODELS = (; icm_sd, icm, icm_both, icm_aniso, known_sd, hyper_only, joint)
+# The Matérn kernels (decision 0l5dowx): the level map reads their spectrum, for
+# a shared, a per-level predicted and a per-axis length scale.
+const icm_matern = @brm begin
+    Omega ~ LKJCholesky(3, 2.0)
+    mu ~ 1 + hsgp(t; k=5, by=g, cor=Omega, cov=:matern32)
+    y ~ Normal(mu, 0.5)
+end
+const icm_both_matern = @brm begin
+    Omega ~ LKJCholesky(3, 2.0)
+    mu ~ 1 + hsgp(t; k=5, by=g, cor=Omega, cov=:matern52)
+    log(sd(hsgp(t))) ~ 1 + (1 | g)
+    log(length_scale(hsgp(t))) ~ 1 + (1 | g)
+    y ~ Normal(mu, 0.5)
+end
+const icm_aniso_matern = @brm begin
+    Omega ~ LKJCholesky(3, 2.0)
+    mu ~ 1 + hsgp(t, u; k=(3, 4), iso=false, by=g, cor=Omega, cov=:matern12)
+    y ~ Normal(mu, 0.5)
+end
+
+const MODELS = (; icm_sd, icm, icm_both, icm_aniso, known_sd, hyper_only, joint,
+                icm_matern, icm_both_matern, icm_aniso_matern)
 
 function compiled(sb, tag)
     mkpath(CACHE)
@@ -215,6 +236,14 @@ end
     end
     @test size(only(BRM._adaptive_hsgp_level_centering_blocks(built(:icm_aniso).sb,
         built(:icm_aniso).names)).omega2) == (12, 2)
+    # A squared-exponential block has no smoothness; a Matérn block its own.
+    for (tag, nu) in ((:icm, Inf), (:icm_matern, 1.5), (:icm_both_matern, 2.5),
+                      (:icm_aniso_matern, 0.5))
+        block = only(BRM._adaptive_hsgp_level_centering_blocks(built(tag).sb, built(tag).names))
+        @test block.nu == nu
+        @test block.matern_log_constant ==
+            (isinf(nu) ? 0.0 : BRM._brm_hsgp_matern_log_constant(nu, size(block.omega2, 2)))
+    end
 
     # A multigroup coherence correlates the levels per frequency: refused.
     sb = SBBRMI(multigroup_tau(level_df()); mod=@__MODULE__)

@@ -209,7 +209,8 @@ function _brm_replay_preprocess(::Val{:hsgp}, entry, input::NamedTuple,
     projection = freeze ? _brm_hsgp_frozen_projection(entry.const_, orthogonal_to;
                                                       prefix) : nothing
     iso = entry.const_.iso
-    basis = _brm_hsgp_basis_state(evaluated, K, :exp_quad, iso, nothing;
+    # A Matérn term shares the exp-quad basis; its recorded kernel sets the floor.
+    basis = _brm_hsgp_basis_state(evaluated, K, covariance, iso, nothing;
         fits, orthogonal=orthogonal_to, anchor, mask, projection, group,
         projection_groups=get(input, :projection_groups, ()))
     # The retained or re-derived floor must stay below the replay's upper bound.
