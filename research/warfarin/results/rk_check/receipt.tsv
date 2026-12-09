@@ -1,0 +1,14 @@
+key	value
+commit	966390b4e9d8183f465f34296015e88e822da90d
+uncommitted_changes	none
+started	2026-12-09 02:53 local time
+host	a Linux fleet host, 1 Julia threads
+julia	1.10.12
+BayesianRegressionModels	0.2.511
+StanBlocks	0.2.84
+ReactiveKernels	0.1.574
+BridgeStan	2.9.0
+models	research/warfarin/reproduce.jl and joint_reproduce.jl
+data	research/warfarin/data/warfarin_data.txt (32 subjects) through data.jl
+points	5 per model, uniform in [-0.5, 0.5] in RKBRMI's unconstrained coordinates
+seed	20261208
