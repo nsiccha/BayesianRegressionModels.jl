@@ -139,7 +139,7 @@ StanBlocks.@deffun begin
     end
     # several patches: one seed per patch, R read as T × P (rows ordered by patch, then day)
     seeded_history(log_I0::vector[P], R::vector[N], gen_pmf::vector[G], H::int)::matrix[H, P] = begin
-        T = N / P
+        T = N ÷ P
         past::matrix[H, P]
         for g in 1:P
             r = growth_rate(R[(g - 1) * T + 1], gen_pmf)
@@ -176,7 +176,7 @@ StanBlocks.@deffun begin
     end
     # coupled patches: I[t, g] = R[t, g] * sum_h K[g, h] * sum_s gen[s] * I[t - s, h]
     renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], K::matrix[P, P])::vector[N] = begin
-        T = N / P
+        T = N ÷ P
         Rm = to_matrix(R, T, P)
         I::matrix[T, P]
         force::vector[P]
@@ -224,7 +224,7 @@ StanBlocks.@deffun begin
     end
     # several patches, each delayed on its own
     delay(pmf::vector[D], I::vector[N], past::matrix[H, P])::vector[N] = begin
-        T = N / P
+        T = N ÷ P
         Im = to_matrix(I, T, P)
         Y::matrix[T, P]
         for g in 1:P
@@ -239,7 +239,7 @@ StanBlocks.@deffun begin
         to_vector(Y)
     end
     delay(pmf, I::vector[N], past::matrix[H, P], D::int)::vector[N] = begin
-        T = N / P
+        T = N ÷ P
         Im = to_matrix(I, T, P)
         Y::matrix[T, P]
         for g in 1:P
@@ -275,7 +275,7 @@ StanBlocks.@deffun begin
     # a per-row predictor that is constant within a patch, as one value per patch
     # (`like` only supplies the number of patches)
     per_patch(x::vector[N], like::vector[P])::vector[P] = begin
-        T = N / P
+        T = N ÷ P
         out::vector[P]
         for g in 1:P
             out[g] = x[(g - 1) * T + 1]
