@@ -207,8 +207,10 @@ function _rk_kernel_observation_law(scope, expression, kernel)
     else
         error("RK backend: kernel `$kernel` `$kind` needs a family call or token")
     end
-    _rk_kernel_observation_family(scope, base, kernel) === Normal || error(
-        "RK backend: kernel `$kernel` in-cell `$kind` currently supports Normal only")
+    # A `family_by` bounds the law each row selects (rk_family_by.jl).
+    _rk_kernel_observation_family(scope, base, kernel) in (Normal, family_by) || error(
+        "RK backend: kernel `$kernel` in-cell `$kind` currently supports Normal " *
+        "and `family_by` only")
     lower = get(bounds, :lower, nothing)
     upper = get(bounds, :upper, nothing)
     lower === :nothing && (lower = nothing)
@@ -311,6 +313,8 @@ function _rk_kernel_observation_distribution(observation, names=observation.argu
         return _BRMPreparedExpr(LocationScale,
             (location, scale, _BRMPreparedExpr(TDist, (nu,), (;))), (;))
     end
+    shape = get(observation, :family_by, nothing)
+    shape === nothing || return _rk_kernel_family_by_distribution(shape, arguments)
     # A cell's `Ordinal` is the explicit-threshold record a formula response
     # prepares (`_brm_prepare_explicit_ordinal`): its tags, then the eta and
     # thresholds the cell computes, and its discrimination.
@@ -685,6 +689,10 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
             ordinal = callable === Ordinal ?
                 _rk_kernel_ordinal_values(scope, values, name) : nothing
             ordinal === nothing || (values = ordinal.values)
+            # A `family_by`'s laws are its shape; their arguments are cell values.
+            selected = callable === family_by ?
+                _rk_kernel_family_by_values(scope, values, name) : nothing
+            selected === nothing || (values = selected.values)
             any(value -> Meta.isexpr(value, :parameters), values) && error(
                 "RK backend: kernel `$name` observation constructor keywords need explicit argument lowering")
             callable === LocationScale &&
@@ -705,7 +713,8 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
             push!(observations, (; source, param=lhs, callable,
                 arguments=values, argument_names, weight, weight_name, nested,
                 modifier, bounds, input,
-                ordinal=ordinal === nothing ? nothing : ordinal.tags))
+                ordinal=ordinal === nothing ? nothing : ordinal.tags,
+                family_by=selected === nothing ? nothing : selected.shape))
             push!(observed, statement)
             continue
         end

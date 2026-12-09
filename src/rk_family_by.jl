@@ -246,13 +246,22 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     wrap = kind === :truncated ? bound!(Distributions.truncated, "truncated") :
         kind === :censored ? bound!(Distributions.censored, "censored") :
         kind === :interval_censored ? bound!(Distributions.logdiffcdf, "logdiffcdf") : nothing
+    # A law's argument that is itself a law (the `TDist(nu)` of
+    # `LocationScale(m, s, TDist(nu))`, the `Normal(m, s)` of
+    # `truncated(Normal(m, s), lo, hi)`) is built in the function too; every
+    # other argument is a port of the row.
+    function law!(law, stem)
+        isempty(law.kwargs) || error(
+            "RK backend: response `$name ~ family_by(…)`: write `$(law.callable)`'s " *
+            "arguments positionally")
+        Expr(:call, _rk_value_callee!(bindings, law.callable, taken),
+            (_rk_family_by_nested_law(arg) ? law!(arg, "$(stem)_$j") : port!("$(stem)_$j", arg)
+             for (j, arg) in enumerate(law.args))...)
+    end
     terms = map(enumerate(laws)) do (k, law)
-        law isa _BRMPreparedExpr && isempty(law.kwargs) || error(
-            "RK backend: law $k of response `$name ~ family_by(…)` must be a distribution " *
-            "call with positional arguments")
-        constructor = _rk_value_callee!(bindings, law.callable, taken)
-        args = [port!("law_$(k)_$j", arg) for (j, arg) in enumerate(law.args)]
-        law_call = Expr(:call, constructor, args...)
+        law isa _BRMPreparedExpr || error(
+            "RK backend: law $k of response `$name ~ family_by(…)` must be a distribution call")
+        law_call = law!(law, "law_$k")
         density = if kind === :interval_censored
             # The response is the interval's lower end: the mass on (value, upper].
             Expr(:call, wrap, law_call, upper, :value)
@@ -270,6 +279,57 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     # (`function`: a `name(…) = …` definition is an `@rkppl` submodel).
     push!(defs, Expr(:function, Expr(:call, density, :value, ports...), Expr(:block, body)))
     _rk_ast_dotted(:LogDensity, density, actuals...)
+end
+
+_rk_family_by_nested_law(arg) = arg isa _BRMPreparedExpr && (arg.callable isa Type &&
+    arg.callable <: Distribution || arg.callable in (truncated, censored))
+
+# In a `@plate` cell, `y[i] ~ family_by(code[i], D1(…), …, DK(…))` observes
+# the response the same way. The cell computes the code and each law's
+# argument values, as it computes any law's (`_rk_kernel_observation_distribution`
+# reads them back); `shape` keeps the laws, each a constructor and its
+# arguments, `nothing` for a value the cell computes.
+function _rk_kernel_family_by_values(scope, values, kernel)
+    length(values) >= 2 && !any(v -> Meta.isexpr(v, (:parameters, :kw)), values) || error(
+        "RK backend: kernel `$kernel` `family_by(code, D1, D2, …)` takes a code and " *
+        "its laws, positionally")
+    leaves = Any[first(values)]
+    function node(law, top)
+        Meta.isexpr(law, :call) && !any(v -> Meta.isexpr(v, (:parameters, :kw)), law.args) ||
+            error("RK backend: kernel `$kernel` `family_by` law `$law` must be a " *
+                  "distribution call with positional arguments")
+        callable = top ? _rk_kernel_observation_family(scope, law, kernel) :
+            _rk_kernel_binding(scope, first(law.args))
+        callable === family_by && error(
+            "RK backend: kernel `$kernel` `family_by` laws cannot themselves be `family_by`")
+        (callable, Tuple(_rk_kernel_family_by_law(scope, arg) ? node(arg, false) :
+            (push!(leaves, arg); nothing) for arg in law.args[2:end]))
+    end
+    shape = Tuple(node(law, true) for law in values[2:end])
+    (; values=Tuple(leaves), shape)
+end
+
+# A cell value written as a law call (`TDist(nu)`): its head binds a
+# distribution type. Anything else is a value the cell computes.
+function _rk_kernel_family_by_law(scope, arg)
+    Meta.isexpr(arg, :call) || return false
+    head = first(arg.args)
+    head isa Symbol || head isa GlobalRef || Meta.isexpr(head, :.) || return false
+    bound = _sb_cell_binding(scope, head)
+    bound isa Type && bound <: Distribution
+end
+
+# The observation a cell's `family_by` reads, from its computed values.
+function _rk_kernel_family_by_distribution(shape, arguments)
+    position = 0
+    take() = arguments[position += 1]
+    build(node) = node === nothing ? take() :
+        _BRMPreparedExpr(first(node), Tuple(build(child) for child in last(node)), (;))
+    code = take()
+    laws = Tuple(build(law) for law in shape)
+    position == length(arguments) || error(
+        "RK backend: a cell's `family_by` read $position of its $(length(arguments)) values")
+    _BRMPreparedExpr(family_by, (code, laws...), (;))
 end
 
 # The code of a response, where binding knows it: one integer, or one per row
