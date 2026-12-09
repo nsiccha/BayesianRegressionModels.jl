@@ -83,3 +83,31 @@ function epirenewal_patch_model(data = page.renewal_patch_data())
         cases   ~ nb_cases(Y, cluster, observed)
     end
 end
+
+# One declaration for line lists and counts that share a sampled reporting delay
+# (`shared_delay.jl` simulates the data and fits it). The line list observes the
+# delay through BRM's censored-delay family; the same LogNormal's daily masses
+# (`censored_pmf`) convolve each zone's infections into its expected reports.
+# Zones renew on their own (`mixing` is the identity) and pool their reproduction
+# numbers: `(1 | zone)` around one shared walk.
+function epirenewal_shared_delay_model(data = shared_delay_data())
+    @brm data begin
+        mu_delay    ~ Normal(1.5, 0.5)
+        sigma_delay ~ truncated(Normal(0.5, 0.25); lower=0.05)
+        report_delay ~ weighted(double_interval_censored(LogNormal(mu_delay, sigma_delay);
+            primary_event=Uniform(0, 1), upper=obs_time, interval=1), fweights(n))
+        delay_pmf = censored_pmf(LogNormal(mu_delay, sigma_delay); D=15)   # lags 0 … 14
+        cluster ~ truncated(Normal(0.0, 0.1); lower=0.0)
+        log_R   ~ 1 + rw(time) + (1 | zone)
+        effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+        sd(:, rw(time)) ~ Normal(0.0, 0.05)
+        sd(log_R, zone) ~ truncated(Normal(0.0, 0.2); lower=0.0)
+        log_I0  ~ 0 + offset(seed_mean) + factor(zone)
+        effect(log_I0, zone) ~ Normal(0.0, 0.5)
+        seeds   = per_patch(log_I0, pop)                              # one seed per zone
+        past    = seeded_history(seeds, exp(log_R), gen_pmf, 14)      # 14 × zones
+        I       = renewal(gen_pmf, exp(log_R), past, mixing)
+        Y       = delay(delay_pmf, I, past)
+        cases   ~ nb_cases(Y, cluster, observed)
+    end
+end
