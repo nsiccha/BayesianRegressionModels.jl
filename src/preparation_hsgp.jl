@@ -579,18 +579,60 @@ function _brm_hsgp_periodic_rho_lower(K::Integer)
     1 / sqrt(exp((lo + hi) / 2))
 end
 
+# `log(besselix(nu, x)) = log(I_nu(x)) - x` for an order `nu >= 0` and `x > 0`,
+# finite where `besselix` itself underflows: the log-space counterpart of Stan's
+# `log_modified_bessel_first_kind(nu, x) - x`. Where `besselix` is a normal
+# float this is `log(besselix(nu, x))` exactly, so its value and its derivative
+# (Enzyme's `besselix` rule) are those of the plain form. `besselix` reaches
+# zero once `log(I_nu(x)) - x` falls below about -700.9 (AMOS's underflow
+# limit), which happens only at an order large against `x`: the periodic HSGP
+# harmonics at a long length scale (a small `x = 1 / rho^2`). There the plain
+# form's value is still right (`exp(log(0)) = 0`), but its derivative is
+# `besselix' / besselix = 0 / 0`, a NaN that reaches every gradient
+# coordinate the weight depends on (snag `hsgp-periodic-sq-692127c8`). The power
+# series `I_nu(x) = (x/2)^nu / Gamma(nu + 1) * sum_m (x^2/4)^m / (m! (nu + 1)_m)`
+# (DLMF 10.25.2) is then summed with its leading factor taken out in log
+# space; every term is positive, so the sum is accurate to rounding. The sum
+# is rescaled into `shift` before it can overflow, which it would near the
+# underflow boundary at orders of a few thousand. Against a 512-bit series
+# oracle this branch is within 5e-15 (relative, of the log) at orders 1 to
+# 3000 and `x` from 1e-12 to 1e5, and continuous with the plain branch at
+# the switch.
+function _brm_log_besselix(nu::Real, x::Real)
+    b = SpecialFunctions.besselix(nu, x)
+    b >= floatmin(Float64) && return log(b)
+    q = x * x / 4
+    term = one(q)
+    total = term
+    shift = zero(q)
+    m = 0
+    while term > eps(Float64) * total
+        m += 1
+        term *= q / (m * (nu + m))
+        total += term
+        if total > 1e200
+            shift += log(total)
+            term /= total
+            total = one(total)
+        end
+    end
+    return nu * log(x / 2) - x - SpecialFunctions.loggamma(nu + 1) + shift + log(total)
+end
+
 # Periodic HSGP spectral scale in log domain: `s_j = sigma * sqrt(2 *
 # exp(-a) * I_j(a))` with `a = 1 / rho^2` (Riutort-Mayol et al. 2023,
 # "periodic kernel"). `besselix` IS the exponentially scaled `exp(-a) *
 # I_j(a)`, so the Stan emission's `-a/2 + log(I_j(a))/2` pair collapses to
-# `log(besselix(j, a))/2` with no overflow at small `rho` (large `a`); the
-# BridgeStan gate in `test/gp_hsgp_periodic.jl` pins the Stan side to this
-# value at 1e-9. The online adaptive-centering path differentiates through
-# this (Enzyme 0.13 ships the `besselix` recurrence rule): one formula,
-# every consumer.
+# `log(besselix(j, a))/2` with no overflow at small `rho` (large `a`), and
+# `_brm_log_besselix` keeps it finite where `besselix` underflows at large
+# `rho`; the BridgeStan gate in `test/gp_hsgp_periodic.jl` pins the Stan side
+# to this value at 1e-9. The online adaptive-centering path differentiates
+# through this (Enzyme 0.13 ships the `besselix` recurrence rule): one
+# formula, every consumer, including `StatisticalPreparation`'s periodic
+# weights.
 function _brm_hsgp_periodic_log_scale(harmonic::Real, sigma::Real, rho::Real)
     a = inv(rho^2)
-    log(sigma) + (log(2) + log(SpecialFunctions.besselix(harmonic, a))) / 2
+    log(sigma) + (log(2) + _brm_log_besselix(harmonic, a)) / 2
 end
 
 # `orthogonal_to=` constrains an exp-quad basis `PHI` by a projection fitted on

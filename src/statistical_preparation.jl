@@ -521,19 +521,22 @@ end
 
 Coefficient weights of an [`hsgp_periodic_basis`](@ref): for harmonic `j`,
 `sigma * sqrt(2 * exp(-a) * besseli(j, a))` with `a = 1 / rho^2`, evaluated
-through the exponentially scaled `besselix` so it never overflows.
+in log space through the exponentially scaled `besselix`, so it never
+overflows. A high harmonic at a long length scale, where `besselix` underflows
+to zero, keeps its tiny positive weight and a finite derivative in `sigma` and
+`rho` (BRM's `_brm_log_besselix`).
 """
 function hsgp_periodic_sqrt_spd(harmonics::AbstractVector, sigma::Number,
         rho::Number)
     a = 1.0 / (rho * rho)
     return sigma .* exp.(0.5 .* (0.6931471805599453 .+
-        log.(SpecialFunctions.besselix.(harmonics, a))))
+        BRM._brm_log_besselix.(harmonics, a)))
 end
 
 function hsgp_periodic_sqrt_spd(harmonics::AbstractMatrix, sigma::Number, rho)
     r = _matern_rho(rho, size(harmonics, 2))
     a = permutedims(1.0 ./ (r .* r))
-    logweights = log.(SpecialFunctions.besselix.(harmonics, a)) .+
+    logweights = BRM._brm_log_besselix.(harmonics, a) .+
         log(2.0) .* (harmonics .!= 0)
     return sigma .* exp.(0.5 .* vec(sum(logweights; dims=2)))
 end
@@ -546,12 +549,13 @@ group (or shared scalars), flattened in group-fastest basis order.
 """
 function hsgp_periodic_grouped_sqrt_spd(harmonics::AbstractVector, sigma, rho)
     a = 1.0 ./ (rho .* rho)
-    return vec(sigma .* sqrt.(2.0 .* SpecialFunctions.besselix.(permutedims(harmonics), a)))
+    return vec(sigma .* exp.(0.5 .* (0.6931471805599453 .+
+        BRM._brm_log_besselix.(permutedims(harmonics), a))))
 end
 function hsgp_periodic_grouped_sqrt_spd(harmonics::AbstractMatrix, sigma, rho)
     a = reshape(1.0 ./ (_group_vector(rho) .* _group_vector(rho)), :, 1, 1)
     h = reshape(harmonics, 1, size(harmonics)...)
-    logweights = log.(SpecialFunctions.besselix.(h, a)) .+ log(2.0) .* (h .!= 0)
+    logweights = BRM._brm_log_besselix.(h, a) .+ log(2.0) .* (h .!= 0)
     return vec(_group_vector(sigma) .* exp.(0.5 .* dropdims(sum(logweights; dims=3); dims=3)))
 end
 _group_vector(x::Number) = [x]
