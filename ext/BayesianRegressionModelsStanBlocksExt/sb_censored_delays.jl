@@ -347,18 +347,29 @@ StanBlocks.@deffun begin
                              a, b)::vector[n] =
         jbroadcasted(brm_cd_logpdf, y, fam, p_lo, p_hi, trunc_lo, trunc_hi, interval, a, b)
     # The `n` daily masses of `censored_pmf`, lags first_lag:first_lag + n - 1,
-    # each P(lag <= D < lag + 1), normalised in log space when normalise == 1.
+    # each P(lag <= D + shift < lag + 1), normalised in log space when
+    # normalise == 1.
     brm_censored_pmf(fam::int, a::real, b::real, n::int, first_lag::int, w::real,
-                     normalise::int)::vector[n] = begin
+                     normalise::int, shift::int)::vector[n] = begin
         log_m::vector[n]
         for k in 1:n
-            log_m[k] = brm_cd_logmass(1.0 * (first_lag + k - 1), 1.0 * (first_lag + k),
-                                      w, fam, a, b)
+            log_m[k] = brm_cd_logmass(1.0 * (first_lag + k - 1 - shift),
+                                      1.0 * (first_lag + k - shift), w, fam, a, b)
         end
         if normalise == 1
             return softmax(log_m)
         end
         return exp(log_m)
+    end
+    # `censored_pmf(family_by(code, D1, …, DK); …)` (src/sb_censored_delays.jl):
+    # one function for any K >= 1, indexing only the selected law's family id
+    # and parameters. BRM's plan has refused a code outside 1:K.
+    brm_censored_pmf_by(code::int, fams::vector[K], as::vector[K], bs::vector[K],
+                        n::int, first_lag::int, w::real, normalise::int,
+                        shift::int)::vector[n] = begin
+        f = fams[code]
+        fam = f == 1 ? 1 : f == 2 ? 2 : 3
+        brm_censored_pmf(fam, as[code], bs[code], n, first_lag, w, normalise, shift)
     end
     # A draw of the truncated primary-censored delay (rejection), reported as
     # the start of its secondary window on the grid of width `interval`.

@@ -12,6 +12,63 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.525
+
+- `censored_pmf` accepts `family_by(code, D1, …, DK)` of `LogNormal`, `Gamma`
+  and `Weibull` delays, choosing the delay family by integer data so one
+  compiled program serves every family choice on both backends (todo
+  `0zs9a7j`).
+  - Natively in Julia, `censored_pmf(::FamilyBy; D, primary_window, drop_zero,
+    normalise, shift)` dispatches type-stably over any `K >= 1` laws and
+    differentiates only the selected branch under Enzyme Reverse.
+  - In a `@brm` assignment, `code` may be an integer literal, integer data, or
+    an integer expression over data only (such as EpiNow2's `delay_dist + 1`,
+    with `Gamma(shape, inv(rate))` or `Gamma(shape, 1 / rate)` for its rate
+    parameterisation); codes outside `1:K`, non-integers, vectors and model
+    parameters are refused at binding.
+  - SBBRMI calls the Stan function `brm_censored_pmf_by` (one function for any
+    `K >= 1`, indexing only the selected law's family id and parameters).
+  - RKBRMI lowers the selection to a nested lazy conditional over only the `K`
+    authored `_cd_pmf_<family>` calls, so `jax_source` and `cpp_source` emit
+    only those families and evaluate only the selected branch (including when a
+    shared parameter is negative for `LogNormal` while an unselected `Gamma`
+    branch requires positive shape).
+- `censored_pmf` takes `shift`, a whole number of days added to the delay:
+  entry `k` is `P(k - 1 <= U + X + shift < k)`. A generation time fitted as
+  "serial interval + 6 days" is
+  `censored_pmf(Gamma(shape, 1 / rate); D = 52, drop_zero = true, shift = -6)`,
+  the unshifted law's masses at lags 7:57, renormalised in log space, as lags
+  1:51. `D` and `drop_zero` count the shifted lags, so `shift < D`; masses
+  below a positive shift are zero. It defaults to 0, which leaves every mass
+  unchanged. Both backends take it in a `@brm` assignment, as an integer
+  literal or integer data: SBBRMI's Stan function `brm_censored_pmf` gains a
+  trailing `shift` argument, and RKBRMI's positional `_cd_pmf_lognormal`,
+  `_cd_pmf_gamma` and `_cd_pmf_weibull` take it after `normalise`.
+- An observed `@scan` in a `@plate for` cell may observe a response whose
+  entries are vectors, one law per margin:
+  `y[i][1] .~ Normal.(mu .+ shift[i], 1)`, then
+  `y[i][t] .~ Normal.(mu .+ 0.2 .* y[i][t - 1], 1)`, with
+  `y::Vector{Vector{Vector{Float64}}}` (subjects, times, margins). Both
+  backends give the analytic density and gradient. SBBRMI's `y_likelihood`
+  holds one term per subject and time, its margins summed, and `y_gen`
+  replays every observed value. RKBRMI's pointwise `y` nests subject, time and
+  margin. RKBRMI emits every seed and step of such a response dotted, which
+  ReactiveKernelsPPL needs to observe each margin, and refuses a joint law per
+  step (`MvNormal`), which SBBRMI takes.
+- A cell may observe one entry of its response outside a `@scan`,
+  `y[i][1] .~ Normal.(mu .+ shift[i], 1)` or `y[i][1] ~ Normal(mu, 1)`, and
+  leave the other entries unread. Both backends give the analytic density and
+  gradient. SBBRMI's `y_likelihood` holds one term per subject, a vector
+  entry's margins summed (StanBlocks 0.2.92); RKBRMI's pointwise `y` holds one
+  entry per subject (ReactiveKernelsPPL 0.1.391). RKBRMI used to misread the
+  entry as a cell latent and refuse the model.
+- With the response omitted, SBBRMI draws each subject's whole trajectory,
+  each entry a vector sized like its law's arguments (StanBlocks 0.2.93).
+  RKBRMI does not yet replay an absent observed scan, for number entries too.
+- Floors: StanBlocks 0.2.93 and ReactiveKernelsPPL 0.1.391. The test and docs
+  environments pin StanBlocks `373fc627` and ReactiveKernels `d6e42ccd0`
+  (RK 0.1.601).
+
 ## 0.2.524
 
 - The periodic HSGP spectral weights keep a finite gradient at long length

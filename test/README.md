@@ -1181,6 +1181,29 @@ given it. It checks:
 - the unit-level spelling against district sums precomputed as data;
 - the RKBRMI density and native Enzyme gradient against the same Stan program.
 
+`scan_vector_steps.jl` checks an observed `@scan` in a `@plate for` cell whose
+response holds a vector at each time, `y[i][t] .~ Normal.(…)` over
+`y::Vector{Vector{Vector{Float64}}}`, with subjects of different lengths. It
+checks:
+
+- the density and gradient on both backends against the analytic Normal
+  oracle at three points, `mu` the only coordinate, and RKBRMI against the
+  compiled Stan program;
+- RKBRMI's emitted source: every seed and step dotted for vector entries,
+  undotted for number entries;
+- the pointwise terms: RKBRMI's `y` nested by subject, time and margin,
+  SBBRMI's `y_likelihood` one term per subject and time, and `y_gen` one draw
+  per observed value;
+- RKBRMI's refusal of a joint law per step;
+- one entry observed outside a `@scan` (`y[i][1] .~ …`, `y[i][1] ~ …`): the
+  density and gradient on both backends, RKBRMI's emitted source, SBBRMI's
+  `y_likelihood` one term per subject (margins summed) and RKBRMI's pointwise
+  `y` one entry per subject;
+- SBBRMI with the response omitted: a finite draw of every entry of every
+  subject's trajectory.
+
+Run it with `julia --project=test test/scan_vector_steps.jl`.
+
 `hidden_markov.jl` checks `y[s] ~ HiddenMarkov(initial, transition, emissions)`
 in a plate cell. The Julia law is checked against the sum over every state path
 (per-step emissions and transitions, log weights, mixed families). The four

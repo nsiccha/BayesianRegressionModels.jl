@@ -125,30 +125,31 @@ oracle_mass(dist, l, u, w) =
         end
     end
 
+    # R primarycensored 1.6.0, `dpcens(0:14, pdist, pwindow = 1, swindow = 1,
+    # D = 15)`: the masses EpiNow2 computes at delay_max = 14.
+    primarycensored_ref = [
+        (LogNormal(1.6, 0.4), [2.6396061748009038e-06, 0.0028637103647599889,
+            0.045962792518219171, 0.14727620254378507, 0.20985404913869274,
+            0.19736244785069437, 0.14892357970605818, 0.099516874601724634,
+            0.062091161984877699, 0.037271383781535904, 0.021910730696072286,
+            0.01275332360063298, 0.007400698639805906, 0.0043006035005514172,
+            0.0025098014664148532]),
+        (Gamma(2.5, 1 / 0.6), [0.017384808692935714, 0.10965797898979246,
+            0.17414653868205093, 0.17846762683575285, 0.1522438516631559,
+            0.11748987019431373, 0.085123784953128612, 0.059054774921623324,
+            0.039692253015694998, 0.026042190521112417, 0.016764853594155523,
+            0.010628179906918731, 0.0066530967823283157, 0.0041207923648299821,
+            0.0025293988822065105]),
+        (Weibull(1.5, 5.0), [0.035052102154140181, 0.11858173694853322,
+            0.14627911797967216, 0.14595117754268785, 0.13165490804556274,
+            0.11107045012112531, 0.089050443968960016, 0.068475174694977547,
+            0.050799594590516882, 0.036510069852755025, 0.02549866320919859,
+            0.017345945691565268, 0.011515165639852597, 0.0074713923865235609,
+            0.0047440571739290503]),
+    ]
+
     @testset "censored_pmf: daily masses" begin
-        # R primarycensored 1.6.0, `dpcens(0:14, pdist, pwindow = 1, swindow = 1,
-        # D = 15)`: the masses EpiNow2 computes at delay_max = 14.
-        reference = [
-            (LogNormal(1.6, 0.4), [2.6396061748009038e-06, 0.0028637103647599889,
-                0.045962792518219171, 0.14727620254378507, 0.20985404913869274,
-                0.19736244785069437, 0.14892357970605818, 0.099516874601724634,
-                0.062091161984877699, 0.037271383781535904, 0.021910730696072286,
-                0.01275332360063298, 0.007400698639805906, 0.0043006035005514172,
-                0.0025098014664148532]),
-            (Gamma(2.5, 1 / 0.6), [0.017384808692935714, 0.10965797898979246,
-                0.17414653868205093, 0.17846762683575285, 0.1522438516631559,
-                0.11748987019431373, 0.085123784953128612, 0.059054774921623324,
-                0.039692253015694998, 0.026042190521112417, 0.016764853594155523,
-                0.010628179906918731, 0.0066530967823283157, 0.0041207923648299821,
-                0.0025293988822065105]),
-            (Weibull(1.5, 5.0), [0.035052102154140181, 0.11858173694853322,
-                0.14627911797967216, 0.14595117754268785, 0.13165490804556274,
-                0.11107045012112531, 0.089050443968960016, 0.068475174694977547,
-                0.050799594590516882, 0.036510069852755025, 0.02549866320919859,
-                0.017345945691565268, 0.011515165639852597, 0.0074713923865235609,
-                0.0047440571739290503]),
-        ]
-        for (dist, want) in reference
+        for (dist, want) in primarycensored_ref
             pmf = censored_pmf(dist; D=15)
             @test length(pmf) == 15
             @test all(isapprox.(pmf, want; rtol=1e-10, atol=1e-13))
@@ -334,6 +335,46 @@ oracle_mass(dist, l, u, w) =
                 @test g[3] ≈ gw rtol = 1e-8 atol = 1e-14
             end
         end
+    end
+
+    @testset "censored_pmf: a whole-day shift" begin
+        # A generation time fitted as "serial interval + 6 days": a gamma X of
+        # the interval plus 6, the generation time Y = U + X - 6 on lags 1:51.
+        # With lag 0 dropped, entry k is lag k, P(k <= U + X - 6 < k + 1) over
+        # the kept lags, against a quadrature of the convolution's density
+        # (F(t) - F(t - 1)) over the unshifted day [k + 6, k + 7), past the
+        # window width.
+        dist = Gamma(2.262, 1 / 0.126)
+        gt = censored_pmf(dist; D=52, drop_zero=true, shift=-6)
+        @test length(gt) == 51
+        want = [oracle_mass(dist, Float64(k + 6), Float64(k + 7), 1.0) for k in 1:51]
+        @test maximum(abs.(gt .- want ./ sum(want))) < 1e-10
+        @test sum(gt) ≈ 1 rtol = 1e-14
+        # The unshifted law's lags 7:57, renormalised; normalise = false keeps them.
+        raw = censored_pmf(dist; D=58, normalise=false)
+        @test gt ≈ raw[8:58] ./ sum(raw[8:58]) rtol = 1e-13
+        @test censored_pmf(dist; D=52, drop_zero=true, shift=-6, normalise=false) ≈
+              raw[8:58] rtol = 1e-14
+        # A positive shift: no mass below it, the unshifted masses above.
+        law = LogNormal(1.6, 0.4)
+        moved = censored_pmf(law; D=15, shift=3, primary_window=2.0)
+        @test moved[1:3] == zeros(3)
+        @test moved[4:15] ≈ censored_pmf(law; D=12, primary_window=2.0) rtol = 1e-14
+        @test censored_pmf(law; D=15, shift=0) == censored_pmf(law; D=15)
+        @test_throws r"`shift` must be an integer number of days" censored_pmf(law; D=15,
+            shift=-6.0)
+        @test_throws r"`shift = 15` leaves no mass below `D = 15`" censored_pmf(law; D=15,
+            shift=15)
+        # Enzyme Reverse through the shifted masses.
+        fd(f, x; h=1e-6) = (f(x + h) - f(x - h)) / 2h
+        weights = collect(range(0.3, 2.0; length=51))
+        f(a, b, w) = sum(weights .* log.(censored_pmf(Gamma(a, b); D=52, drop_zero=true,
+            shift=-6, primary_window=w)))
+        grad = Enzyme.autodiff(Enzyme.Reverse, f, Enzyme.Active,
+            Enzyme.Active(2.262), Enzyme.Active(1 / 0.126), Enzyme.Active(1.3))[1]
+        @test grad[1] ≈ fd(x -> f(x, 1 / 0.126, 1.3), 2.262) rtol = 1e-6
+        @test grad[2] ≈ fd(x -> f(2.262, x, 1.3), 1 / 0.126) rtol = 1e-6
+        @test grad[3] ≈ fd(x -> f(2.262, 1 / 0.126, x), 1.3) rtol = 1e-6
     end
 
     @testset "censored_pmf: Enzyme Reverse gradients" begin
@@ -553,6 +594,252 @@ oracle_mass(dist, l, u, w) =
             if pkgversion(ReactiveKernels) >= v"0.1.601"
                 @test occursin("log_density", string(cpp_source(rk_wb_obj.model, plan_wb; name = :log_density)))
             end
+        end
+        @testset "a whole-day shift, as a literal and from data" begin
+            # A generation time fitted as "serial interval + 6 days", lags 1:51.
+            s = censored_pmf(Gamma(2.262, 1 / 0.126); D=52, drop_zero=true, shift=-6) .+
+                0.0005 .* sin.(1:51)
+            shift_oracle(x) = sum(logpdf.(Normal.(censored_pmf(Gamma(exp(x[1]), exp(x[2]));
+                    D=52, drop_zero=true, shift=-6), 0.002), s)) +
+                logpdf(Normal(0.8, 0.2), x[1]) + logpdf(Normal(2.1, 0.2), x[2])
+            shift_fd(x, i; h=1e-6) = (shift_oracle(setindex!(copy(x), x[i] + h, i)) -
+                                      shift_oracle(setindex!(copy(x), x[i] - h, i))) / 2h
+            xs = [[log(2.262), log(1 / 0.126)], [0.7, 2.0], [0.95, 2.3]]
+            literal = @brm begin
+                shape ~ LogNormal(0.8, 0.2)
+                scale ~ LogNormal(2.1, 0.2)
+                gt = censored_pmf(Gamma(shape, scale); D = 52, drop_zero = true, shift = -6)
+                s .~ Normal.(gt, 0.002)
+            end
+            from_data = @brm begin
+                shape ~ LogNormal(0.8, 0.2)
+                scale ~ LogNormal(2.1, 0.2)
+                gt = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true,
+                    shift = gt_shift)
+                s .~ Normal.(gt, 0.002)
+            end
+            for (name, shifted) in (("literal", literal((; s))),
+                                    ("data", from_data((; s, nlags=52, gt_shift=-6))))
+                @testset "$name" begin
+                    sb_model = SBBRMI(shifted; mod=@__MODULE__)
+                    code = string(StanBlocks.stan_code(sb_model))
+                    @test occursin("brm_censored_pmf", code)
+                    sb = stan_instantiate(sb_model)
+                    offsets = Float64[]
+                    for x in xs
+                        v, g = LogDensityProblems.logdensity_and_gradient(sb, x)
+                        push!(offsets, v - shift_oracle(x))
+                        @test g ≈ [shift_fd(x, 1), shift_fd(x, 2)] rtol = 1e-6
+                    end
+                    @test maximum(offsets) - minimum(offsets) < 1e-9
+                    rk = rk_logdensity_problem(RKBRMI(shifted);
+                        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+                    for x in xs
+                        v, g = LogDensityProblems.logdensity_and_gradient(rk, x)
+                        @test v ≈ shift_oracle(x) rtol = 1e-10
+                        @test g ≈ [shift_fd(x, 1), shift_fd(x, 2)] rtol = 1e-6
+                    end
+                end
+            end
+            # A fractional shift is refused when the program is lowered.
+            fractional = @brm begin
+                shape ~ LogNormal(0.8, 0.2)
+                gt = censored_pmf(Gamma(shape, 8.0); D = 52, drop_zero = true, shift = -6.5)
+                s .~ Normal.(gt, 0.002)
+            end
+            @test_throws r"`shift` must be an integer number of days" StanBlocks.stan_code(
+                SBBRMI(fractional((; s)); mod=@__MODULE__))
+        end
+        @testset "a delay family chosen by integer data (family_by)" begin
+            # R primarycensored 1.6.0 values (lags 0:14) via family_by, including
+            # EpiNow2's Gamma rate -> scale (`inv(rate)` / `1 / rate`).
+            ref_laws = (LogNormal(1.6, 0.4), Gamma(2.5, inv(0.6)), Weibull(1.5, 5.0))
+            for code in 1:3
+                got = censored_pmf(family_by(code, ref_laws...); D=15)
+                @test got == censored_pmf(ref_laws[code]; D=15)
+                @test all(isapprox.(got, primarycensored_ref[code][2]; rtol=1e-10, atol=1e-13))
+                got_shifted = censored_pmf(family_by(code, ref_laws...); D=15,
+                    drop_zero=true, shift=-1, primary_window=2.0, normalise=false)
+                @test got_shifted == censored_pmf(ref_laws[code]; D=15,
+                    drop_zero=true, shift=-1, primary_window=2.0, normalise=false)
+            end
+            # EpiNow2 `delay_dist` mapping (0 lognormal, 1 gamma with rate):
+            for (delay_dist, want) in ((0, primarycensored_ref[1][2]),
+                                       (1, primarycensored_ref[2][2]))
+                got = censored_pmf(
+                    family_by(delay_dist + 1, LogNormal(1.6, 0.4), Gamma(2.5, 1 / 0.6));
+                    D=15)
+                @test all(isapprox.(got, want; rtol=1e-10, atol=1e-13))
+            end
+            # Works for any K >= 1 without a small arity cap.
+            @test censored_pmf(family_by(1, ref_laws[1]); D=12) ==
+                  censored_pmf(ref_laws[1]; D=12)
+            five_laws = (ref_laws..., LogNormal(1.1, 0.3), Gamma(3.0, 2.0))
+            @test censored_pmf(family_by(5, five_laws...); D=12) ==
+                  censored_pmf(five_laws[5]; D=12)
+            # Native Enzyme Reverse differentiates only the selected law.
+            fd_native(f, x; h=1e-6) = (f(x + h) - f(x - h)) / 2h
+            weights = collect(range(0.3, 2.0; length=12))
+            for code in 1:3
+                fn(a, b, w) = sum(weights .* log.(censored_pmf(
+                    family_by(code, LogNormal(a, b), Gamma(a, inv(b)), Weibull(a, b));
+                    D=12, primary_window=w)))
+                grad = Enzyme.autodiff(Enzyme.Reverse, fn, Enzyme.Active,
+                    Enzyme.Active(1.8), Enzyme.Active(0.5), Enzyme.Active(1.4))[1]
+                @test grad[1] ≈ fd_native(x -> fn(x, 0.5, 1.4), 1.8) rtol = 1e-6
+                @test grad[2] ≈ fd_native(x -> fn(1.8, x, 1.4), 0.5) rtol = 1e-6
+                @test grad[3] ≈ fd_native(x -> fn(1.8, 0.5, x), 1.4) rtol = 1e-6
+            end
+            @test_throws r"LogNormal, Gamma or Weibull" censored_pmf(
+                family_by(1, LogNormal(1.0, 0.4), Normal(0.0, 1.0)); D=10)
+
+            # Three-law @brm assignment with shift and drop_zero: one Stan program
+            # and one RK program serve every code choice.
+            y3 = censored_pmf(Gamma(2.0, inv(0.5)); D=12, drop_zero=true, shift=-1) .+
+                0.002 .* sin.(1:11)
+            three_builder = @brm begin
+                a ~ LogNormal(0.5, 0.3)
+                b ~ LogNormal(0.0, 0.8)
+                pmf = censored_pmf(family_by(dist, LogNormal(a, b), Gamma(a, inv(b)),
+                    Weibull(a, b)); D = nlags, drop_zero = true, shift = gt_shift)
+                y3 .~ Normal.(pmf, 0.01)
+            end
+            function three_oracle(x, code)
+                a, b = exp(x[1]), exp(x[2])
+                d = code == 1 ? LogNormal(a, b) : code == 2 ? Gamma(a, inv(b)) : Weibull(a, b)
+                sum(logpdf.(Normal.(censored_pmf(d; D=12, drop_zero=true, shift=-1), 0.01), y3)) +
+                    logpdf(Normal(0.5, 0.3), x[1]) + logpdf(Normal(0.0, 0.8), x[2])
+            end
+            three_fd(x, code, i; h=1e-6) =
+                (three_oracle(setindex!(copy(x), x[i] + h, i), code) -
+                 three_oracle(setindex!(copy(x), x[i] - h, i), code)) / 2h
+            three_points = (
+                1 => [[0.4, -0.8], [0.6, -0.6]],
+                2 => [[0.8, -0.5], [0.6, -0.7]],
+                3 => [[0.4, 1.6], [0.5, 1.4]],
+            )
+            stan_codes, rk_asts = String[], String[]
+            for (code, pts) in three_points
+                brmi3 = three_builder((; y3, dist=code, nlags=12, gt_shift=-1))
+                sb3 = SBBRMI(brmi3; mod=@__MODULE__)
+                sc = string(StanBlocks.stan_code(sb3))
+                @test occursin("brm_censored_pmf_by", sc)
+                push!(stan_codes, sc)
+                p3 = stan_instantiate(sb3)
+                offs = Float64[]
+                for x in pts
+                    v, g = LogDensityProblems.logdensity_and_gradient(p3, x)
+                    push!(offs, v - three_oracle(x, code))
+                    @test g ≈ [three_fd(x, code, 1), three_fd(x, code, 2)] rtol = 1e-6
+                end
+                @test maximum(offs) - minimum(offs) < 1e-9
+
+                rk3 = RKBRMI(brmi3)
+                push!(rk_asts, sprint(Base.show_unquoted,
+                    BayesianRegressionModels._rk_emit_ast(rk3.plan).main))
+                rp3 = rk_logdensity_problem(rk3; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+                for x in pts
+                    v, g = LogDensityProblems.logdensity_and_gradient(rp3, x)
+                    @test v ≈ three_oracle(x, code) rtol = 1e-10
+                    @test g ≈ [three_fd(x, code, 1), three_fd(x, code, 2)] rtol = 1e-6
+                end
+                plan3 = rk_bound_plan(rk3)
+                @test jax_source(rk3.model, plan3) isa ReactiveKernels.JAXSource
+                if pkgversion(ReactiveKernels) >= v"0.1.601"
+                    @test occursin("log_density",
+                        string(cpp_source(rk3.model, plan3; name=:log_density)))
+                end
+            end
+            @test allequal(stan_codes)
+            @test allequal(rk_asts)
+
+            # EpiNow2 spelling (`delay_dist + 1`, 0 = LogNormal, 1 = Gamma with rate):
+            # negative `p1` under LogNormal must not leak NaN from unselected Gamma,
+            # and the 2-law JAX source must not emit unused Weibull kernels.
+            y_epi = censored_pmf(LogNormal(-0.3, 0.5); D=15) .+ 0.001 .* sin.(1:15)
+            epi_builder = @brm begin
+                p1 ~ Normal(0.0, 2.0)
+                p2 ~ LogNormal(-0.5, 0.4)
+                pmf = censored_pmf(family_by(delay_dist + 1, LogNormal(p1, p2),
+                    Gamma(p1, 1 / p2)); D = nlags)
+                y_epi .~ Normal.(pmf, 0.01)
+            end
+            function epi_oracle(x, delay_dist)
+                p1, p2 = x[1], exp(x[2])
+                d = delay_dist == 0 ? LogNormal(p1, p2) : Gamma(p1, 1 / p2)
+                sum(logpdf.(Normal.(censored_pmf(d; D=15), 0.01), y_epi)) +
+                    logpdf(Normal(0.0, 2.0), x[1]) + logpdf(Normal(-0.5, 0.4), x[2])
+            end
+            epi_fd(x, delay_dist, i; h=1e-6) =
+                (epi_oracle(setindex!(copy(x), x[i] + h, i), delay_dist) -
+                 epi_oracle(setindex!(copy(x), x[i] - h, i), delay_dist)) / 2h
+            epi_stan, epi_rk = String[], String[]
+            for (delay_dist, pts) in (0 => [[-0.3, log(0.5)], [1.6, log(0.4)]],
+                                      1 => [[2.5, log(0.6)], [1.4, log(0.4)]])
+                brmi_e = epi_builder((; y_epi, delay_dist, nlags=15))
+                sb_e = SBBRMI(brmi_e; mod=@__MODULE__)
+                push!(epi_stan, string(StanBlocks.stan_code(sb_e)))
+                p_e = stan_instantiate(sb_e)
+                offs = Float64[]
+                for x in pts
+                    v, g = LogDensityProblems.logdensity_and_gradient(p_e, x)
+                    @test isfinite(v) && all(isfinite, g)
+                    push!(offs, v - epi_oracle(x, delay_dist))
+                    @test g ≈ [epi_fd(x, delay_dist, 1), epi_fd(x, delay_dist, 2)] rtol = 1e-6
+                end
+                @test maximum(offs) - minimum(offs) < 1e-9
+
+                rk_e = RKBRMI(brmi_e)
+                push!(epi_rk, sprint(Base.show_unquoted,
+                    BayesianRegressionModels._rk_emit_ast(rk_e.plan).main))
+                rp_e = rk_logdensity_problem(rk_e; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+                for x in pts
+                    v, g = LogDensityProblems.logdensity_and_gradient(rp_e, x)
+                    @test isfinite(v) && all(isfinite, g)
+                    @test v ≈ epi_oracle(x, delay_dist) rtol = 1e-10
+                    @test g ≈ [epi_fd(x, delay_dist, 1), epi_fd(x, delay_dist, 2)] rtol = 1e-6
+                end
+                plan_e = rk_bound_plan(rk_e)
+                jsrc_e = string(jax_source(rk_e.model, plan_e))
+                @test !occursin("_cd_pmf_weibull", jsrc_e)
+                if pkgversion(ReactiveKernels) >= v"0.1.601"
+                    @test occursin("log_density",
+                        string(cpp_source(rk_e.model, plan_e; name=:log_density)))
+                end
+            end
+            @test allequal(epi_stan)
+            @test allequal(epi_rk)
+
+            # Refusals on both backends and literal-code acceptance.
+            y_ref = fill(0.1, 10)
+            b_ref = @brm begin
+                a ~ LogNormal(0.5, 0.3)
+                b ~ LogNormal(-0.5, 0.3)
+                pmf = censored_pmf(family_by(code, LogNormal(a, b), Gamma(a, 1 / b)); D = 10)
+                y_ref .~ Normal.(pmf, 0.01)
+            end
+            for bad in (0, 3, 1.5, true, [1, 2])
+                @test_throws Exception RKBRMI(b_ref((; y_ref, code=bad)))
+                @test_throws Exception SBBRMI(b_ref((; y_ref, code=bad)); mod=@__MODULE__)
+            end
+            b_param = @brm begin
+                k ~ Normal(1.0, 0.5)
+                a ~ LogNormal(0.5, 0.3)
+                b ~ LogNormal(-0.5, 0.3)
+                pmf = censored_pmf(family_by(k, LogNormal(a, b), Gamma(a, 1 / b)); D = 10)
+                y_ref .~ Normal.(pmf, 0.01)
+            end
+            @test_throws r"integer, integer data, or an expression over data only" RKBRMI(b_param((; y_ref)))
+            @test_throws r"integer, integer data, or an expression over data only" SBBRMI(b_param((; y_ref)); mod=@__MODULE__)
+            b_lit = @brm begin
+                a ~ LogNormal(0.5, 0.3)
+                b ~ LogNormal(-0.5, 0.3)
+                pmf = censored_pmf(family_by(2, LogNormal(a, b), Gamma(a, 1 / b)); D = 10)
+                y_ref .~ Normal.(pmf, 0.01)
+            end
+            @test RKBRMI(b_lit((; y_ref))) isa RKBRMI
+            @test occursin("brm_censored_pmf_by",
+                string(StanBlocks.stan_code(SBBRMI(b_lit((; y_ref)); mod=@__MODULE__))))
         end
     end
 
