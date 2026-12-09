@@ -479,6 +479,85 @@ oracle_mass(dist, l, u, w) =
         end
     end
 
+    # Delay parameters with group-level terms, `mu ~ 1 + (1 | zone)` as in
+    # epidist's `bf(mu ~ 1 + (1 | zone), sigma ~ 1 + (1 | zone))`: each row
+    # reads its own zone's parameters. Checked on RKBRMI against the Julia law
+    # at the rows' own parameter values, and on SBBRMI against RKBRMI through
+    # the coordinate transport. `research/epidist/epidist_zones.jl` checks the
+    # same model against epidist's own program and fit.
+    @testset "delay parameters that vary by zone, on both backends" begin
+        rng = Xoshiro(11)
+        truth = (; zone=["A", "B", "C", "D"], meanlog=[1.5, 1.7, 1.9, 2.1],
+                   sdlog=[0.4, 0.5, 0.6, 0.45])
+        zone, delay, pwindow, obs_time, swindow = String[], Float64[], Float64[], Float64[], Float64[]
+        for (k, z) in enumerate(truth.zone), _ in 1:15
+            w, T, s = rand(rng, (1.0, 2.0)), rand(rng, (12.0, 18.0, Inf)), rand(rng, (1.0, 2.0))
+            law = double_interval_censored(LogNormal(truth.meanlog[k], truth.sdlog[k]);
+                primary_event=Uniform(0, w), upper=T, interval=s)
+            push!(zone, z); push!(delay, rand(rng, law)); push!(pwindow, w)
+            push!(obs_time, T); push!(swindow, s)
+        end
+        df = (; zone, delay, pwindow, obs_time, swindow, n=rand(rng, 1:3, length(delay)))
+        windows = (; primary=Uniform.(0, df.pwindow), upper=df.obs_time, interval=df.swindow)
+        lognormal = @brm begin
+            mu ~ 1 + (1 | zone)
+            log(sigma) ~ 1 + (1 | zone)
+            delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
+                primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow),
+                fweights(n))
+        end
+        gamma = @brm begin
+            log(shape) ~ 1 + (1 | zone)
+            log(scale) ~ 1
+            delay ~ weighted(double_interval_censored(Gamma(shape, scale);
+                primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow),
+                fweights(n))
+        end
+        ad = AutoEnzyme(; mode=Enzyme.Reverse)
+        for (label, builder, law, names) in (("LogNormal", lognormal, LogNormal, (:mu, :sigma)),
+                                             ("Gamma", gamma, Gamma, (:shape, :scale)))
+            brmi = builder(df)
+            rk = RKBRMI(brmi)
+            problem = rk_logdensity_problem(rk; ad_backend=ad)
+            built, plan = rk.model, rk_bound_plan(rk)
+            likelihood = prepare_query(built, plan, :likelihood)
+            values = prepare_query(built, plan, names)
+            dim = LogDensityProblems.dimension(problem)
+            us = [0.4 .* randn(Xoshiro(20 + k), dim) for k in 1:3]
+            @testset "$label on RKBRMI" begin
+                for u in us
+                    a, b = Base.invokelatest(values, u)
+                    a, b = a .+ zero(df.delay), b .+ zero(df.delay)   # a row-constant value may be a number
+                    @test length(unique(a)) == length(truth.zone)   # one value per zone
+                    oracle = sum(df.n[i] * logpdf(double_interval_censored(law(a[i], b[i]);
+                        primary_event=windows.primary[i], upper=windows.upper[i],
+                        interval=windows.interval[i]), df.delay[i]) for i in eachindex(df.delay))
+                    @test Base.invokelatest(likelihood, u) ≈ oracle rtol = 1e-10
+                    v, g = LogDensityProblems.logdensity_and_gradient(problem, u)
+                    h = 1e-6
+                    fd = [(LogDensityProblems.logdensity(problem, setindex!(copy(u), u[i] + h, i)) -
+                           LogDensityProblems.logdensity(problem, setindex!(copy(u), u[i] - h, i))) / 2h
+                          for i in eachindex(u)]
+                    @test g ≈ fd rtol = 1e-6 atol = 1e-7
+                end
+            end
+            @testset "$label on SBBRMI, through the coordinate transport" begin
+                sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
+                stan = stan_instantiate(sb)
+                transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
+                offsets = Float64[]
+                for u in us
+                    v, g = LogDensityProblems.logdensity_and_gradient(problem, u)
+                    stan_value, stan_grad = BridgeStan.log_density_gradient(stan.model,
+                        brm_rk_point_to_stan(transport, u); propto=false)
+                    push!(offsets, v - brm_stan_logdensity_to_rk(transport, u, stan_value))
+                    @test brm_stan_gradient_to_rk(transport, u, stan_grad) ≈ g rtol = 1e-6 atol = 1e-8
+                end
+                @test maximum(offsets) - minimum(offsets) < 1e-9
+            end
+        end
+    end
+
     @testset "censored_pmf in an @brm assignment" begin
         # The daily masses of a sampled delay, observed with noise, as a
         # renewal model's delay kernel enters it: both backends against the

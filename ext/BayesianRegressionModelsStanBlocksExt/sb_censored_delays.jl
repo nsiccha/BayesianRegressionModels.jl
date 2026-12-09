@@ -11,22 +11,82 @@
 # for a delay whose primary event lies in [p_lo, p_hi], truncated to
 # [trunc_lo, trunc_hi]; all positions on the response's time axis.
 #
-# Gamma and Weibull bulk survival terms use `1 - gamma_p`, not `gamma_q`: Stan
-# Math differentiates `gamma_q` in its shape argument only to about 1e-6, which
-# window differences amplify to ~1e-3 relative gradient error (measured in
-# `test/censored_delays.jl`); `gamma_p`'s shape derivative is accurate to ~1e-10.
-# In deep tails (`p < 1e-20` or `1 - gamma_p < 1e-6`), and whenever `z > 5 * a`
-# (avoiding Stan Math's `gamma_p` reverse-mode cutoff that zeroes derivatives
-# for `z / a > 10`), the log-space helpers switch to the same exact series /
-# Legendre continued fractions as the Julia law, which Stan differentiates in
-# pure arithmetic to full precision without Float64 underflow.
+# The regularized incomplete gamma functions P(a, x) and Q(a, x) = 1 - P(a, x)
+# (Gamma CDF and survival, the Gamma and Weibull partial moments) are written
+# out below: P's power series where x <= a + 1, Q's Legendre continued fraction
+# where x > a + 1, the other as one minus it, as in Numerical Recipes. Every
+# Gamma and Weibull term calls them. Stan autodiff through them is accurate to
+# rounding, as Enzyme through SpecialFunctions' `gamma_inc` is for RKBRMI. Stan
+# Math's `gamma_p`/`gamma_q` are not, in their shape argument: `gamma_p`'s
+# derivative is exactly zero over part of the upper tail (a = 0.85, x = 9:
+# d log P/da = -2.5e-4, Stan Math gives 0; its reverse mode cuts off for
+# x / a > 10) and off by 1.7% in the lower tail of a peaked delay (a = 20,
+# x = 2); `gamma_q`'s is right only to about 1e-5 relative, which window
+# differences amplify (measured against BigFloat; `test/censored_delays.jl`,
+# delays that vary by zone). In deep tails (P < 1e-20, Q < 1e-6, or x > 5 a)
+# the log-space helpers switch to series and continued fractions evaluated in
+# log space, as the Julia law does, so no value underflows Float64.
 StanBlocks.@deffun begin
+    # Q(a, x) for x > a + 1: the Legendre continued fraction by modified Lentz
+    # (Numerical Recipes' gcf). Each step's derivative in `a` is carried along
+    # (`d_`), and the loop stops only once the step and its derivative have both
+    # converged: at an integer `a` the partial numerator -i (i - a) is zero at
+    # i = a, which ends the value's fraction but not its derivative's.
+    brm_cd_gamma_q_cf(a::real, x::real)::real = begin
+        f = x + 1 - a
+        c = 1e300
+        d = 1 / f
+        h = d
+        d_c = 0.0
+        d_d = d * d
+        for i in 1:2000
+            an = -i * (i - a)
+            f = f + 2
+            den = an * d + f
+            d_den = i * d + an * d_d - 1
+            if abs(den) < 1e-300
+                den = 1e-300
+                d_den = 0.0
+            end
+            d_c = -1 + i / c - an * d_c / (c * c)
+            c = f + an / c
+            if abs(c) < 1e-300
+                c = 1e-300
+                d_c = 0.0
+            end
+            d = 1 / den
+            d_d = -d_den * d * d
+            ratio = d * c
+            h = h * ratio
+            if abs(ratio - 1) < 3e-16 && abs(d_d * c + d * d_c) < 3e-16
+                break
+            end
+        end
+        exp(a * log(x) - x - lgamma(a)) * h
+    end
+    # P(a, x) for 0 < x <= a + 1: the power series (Numerical Recipes' gser).
+    brm_cd_gamma_p_series(a::real, x::real)::real = begin
+        term = 1 / a
+        total = term
+        for n in 1:2000
+            term = term * x / (a + n)
+            total = total + term
+            if abs(term) < abs(total) * 1e-17
+                break
+            end
+        end
+        exp(a * log(x) - x - lgamma(a)) * total
+    end
+    brm_cd_gamma_P(a::real, x::real)::real =
+        x <= 0 ? 0.0 : x > a + 1 ? 1 - brm_cd_gamma_q_cf(a, x) : brm_cd_gamma_p_series(a, x)
+    brm_cd_gamma_Q(a::real, x::real)::real =
+        x <= 0 ? 1.0 : x > a + 1 ? brm_cd_gamma_q_cf(a, x) : 1 - brm_cd_gamma_p_series(a, x)
     brm_cd_F_base(q::real, fam::int, a::real, b::real)::real =
         fam == 1 ? 0.5 * erfc(-((log(q) - a) / b) / sqrt(2.0)) :
-        fam == 2 ? gamma_p(a, q / b) : -expm1(-((q / b) ^ a))
+        fam == 2 ? brm_cd_gamma_P(a, q / b) : -expm1(-((q / b) ^ a))
     brm_cd_S_base(q::real, fam::int, a::real, b::real)::real =
         fam == 1 ? 0.5 * erfc(((log(q) - a) / b) / sqrt(2.0)) :
-        fam == 2 ? 1.0 - gamma_p(a, q / b) : exp(-((q / b) ^ a))
+        fam == 2 ? brm_cd_gamma_Q(a, q / b) : exp(-((q / b) ^ a))
     brm_cd_density(d::real, w::real, fam::int, a::real, b::real)::real =
         d <= 0.0 ? 0.0 :
         brm_cd_F_base(d, fam, a, b) <= 0.5 ?
@@ -176,11 +236,11 @@ StanBlocks.@deffun begin
         if z > a + 1.0 && z > 5.0 * a
             return log_sum_exp(log(q - a * b), brm_cd_gamma_log_H_cf(q, a, b))
         end
-        p = gamma_p(a, z)
+        p = brm_cd_gamma_P(a, z)
         if p < 1e-20 && z < a + 1.0
             return brm_cd_gamma_log_G_series(q, a, b)
         end
-        g = q * p - a * b * gamma_p(a + 1.0, z)
+        g = q * p - a * b * brm_cd_gamma_P(a + 1.0, z)
         return (g <= 0.0 && z < a + 1.0) ? brm_cd_gamma_log_G_series(q, a, b) : log(g)
     end
     brm_cd_log_G_weibull_small(logq::real, logx::real, a::real)::real = begin
@@ -210,7 +270,7 @@ StanBlocks.@deffun begin
         log_qF = x > 40.0 ? logq : logq + log(-expm1(-x))
         log_p1 = x > 5.0 * a1 ?
             log1m_exp(brm_cd_gamma_upper_cf_log(a1, x) - lg1) :
-            log(gamma_p(a1, x))
+            log(brm_cd_gamma_P(a1, x))
         return brm_cd_logsubexp(log_qF, log_mean + log_p1)
     end
     brm_cd_log_G(q::real, fam::int, a::real, b::real)::real =
@@ -240,11 +300,11 @@ StanBlocks.@deffun begin
         if z > 5.0 * a && z > 0.5
             return brm_cd_gamma_log_H_cf(q, a, b)
         end
-        c = 1.0 - gamma_p(a, z)
+        c = brm_cd_gamma_Q(a, z)
         if c < 1e-6 && z > a + 1.0
             return brm_cd_gamma_log_H_cf(q, a, b)
         end
-        h = a * b * (1.0 - gamma_p(a + 1.0, z)) - q * c
+        h = a * b * brm_cd_gamma_Q(a + 1.0, z) - q * c
         return (h <= 0.0 && z > a + 1.0) ? brm_cd_gamma_log_H_cf(q, a, b) : log(h)
     end
     brm_cd_log_H_weibull(q::real, a::real, b::real)::real = begin
@@ -262,7 +322,7 @@ StanBlocks.@deffun begin
         if x > 5.0 * alpha
             return logb - log(a) + brm_cd_gamma_upper_cf_log(alpha, x)
         end
-        q_inc = 1.0 - gamma_p(alpha, x)
+        q_inc = brm_cd_gamma_Q(alpha, x)
         return (x > alpha + 1.0 && q_inc < 1e-6) ?
             logb - log(a) + brm_cd_gamma_upper_cf_log(alpha, x) : log_mean + log(q_inc)
     end
