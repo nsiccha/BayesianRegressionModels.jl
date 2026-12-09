@@ -418,6 +418,11 @@ Main.BRMDocsComparisons.receipts_table(
 )
 ```
 
+The joint fit and the comparison with Stan ran on the commit their receipt
+names. That commit carried the changes to `brm_nlme_model` under the number
+0.2.511, and they are released as
+BRM 0.2.512.
+
 ## Sampling
 
 ```@eval
