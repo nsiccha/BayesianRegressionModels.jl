@@ -370,6 +370,7 @@ SkewDoubleExponential
 StoppingRatio
 TruncatedNormal
 ZeroInflatedPoisson
+censored_pmf
 coarsened
 double_interval_censored
 interval_censored
