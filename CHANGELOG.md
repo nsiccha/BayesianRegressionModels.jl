@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.524
+
+- The periodic HSGP spectral weights keep a finite gradient at long length
+  scales (snag `hsgp-periodic-sq-692127c8`). `besselix(j, 1/rho^2)` underflows
+  to zero at a high harmonic and a long length scale (from harmonic 71 at
+  `rho = 20`, 59 at `rho = 58`), and the weights took `log` of it, whose
+  derivative there is 0/0: the value stayed right, but every gradient
+  coordinate the weights depend on was NaN. They are now computed in log space,
+  as Stan's `log_modified_bessel_first_kind` does: `log(besselix)` where
+  `besselix` is a normal float (unchanged values and derivatives), and the
+  Bessel power series with its leading factor in log space where it
+  underflows. An underflowed harmonic's weight is now its tiny value (below
+  1e-150, and 0 only once it is below the smallest double) with a finite
+  derivative, where it was 0 with a NaN one. This covers
+  `StatisticalPreparation.hsgp_periodic_sqrt_spd` (vector and matrix
+  harmonics), `hsgp_periodic_grouped_sqrt_spd` (both),
+  `brm_hsgp_periodic_sqrt_spd` and the periodic log scale that adaptive
+  centering reads. RKBRMI's emitted RK graphs for `hsgp(x; cov=:periodic)` and
+  the space-by-periodic field still take `log`/`sqrt` of RK's `besselix`
+  there.
+
 ## 0.2.523
 
 - Multi-threaded `brm_svi_fit` and `brm_svi_resume` (`threads > 1`) retain the
