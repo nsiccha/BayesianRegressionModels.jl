@@ -21,7 +21,8 @@ Every operator takes its kernel FIRST, as a data vector or as a function, so a
 
 The operators are Stan functions (`StanBlocks.@deffun`); a model that uses them
 is built with `SBBRMI(model; mod=@__MODULE__)` from a module that has
-`using EpiRenewal`.
+`using EpiRenewal`. `RKBRMI(model)` builds the same model on ReactiveKernels:
+`src/rk.jl` supplies each operator and family as an RK graph.
 
 ## The row-order contract
 
@@ -347,5 +348,7 @@ StanBlocks.@deffun begin
         out
     end
 end
+
+include("rk.jl")
 
 end # module
