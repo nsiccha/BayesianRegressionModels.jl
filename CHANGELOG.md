@@ -14,6 +14,17 @@ instead of failing at run time.
 
 ## 0.2.525
 
+- `censored_pmf` takes `shift`, a whole number of days added to the delay:
+  entry `k` is `P(k - 1 <= U + X + shift < k)`. A generation time fitted as
+  "serial interval + 6 days" is
+  `censored_pmf(Gamma(shape, 1 / rate); D = 52, drop_zero = true, shift = -6)`,
+  the unshifted law's masses at lags 7:57, renormalised in log space, as lags
+  1:51. `D` and `drop_zero` count the shifted lags, so `shift < D`; masses
+  below a positive shift are zero. It defaults to 0, which leaves every mass
+  unchanged. Both backends take it in a `@brm` assignment, as an integer
+  literal or integer data: SBBRMI's Stan function `brm_censored_pmf` gains a
+  trailing `shift` argument, and RKBRMI's positional `_cd_pmf_lognormal`,
+  `_cd_pmf_gamma` and `_cd_pmf_weibull` take it after `normalise`.
 - An observed `@scan` in a `@plate for` cell may observe a response whose
   entries are vectors, one law per margin:
   `y[i][1] .~ Normal.(mu .+ shift[i], 1)`, then

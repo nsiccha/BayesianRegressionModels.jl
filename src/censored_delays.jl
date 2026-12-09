@@ -629,13 +629,15 @@ _cd_params(d::Distributions.Weibull) = Distributions.params(d)       # (shape, s
 
 # ---- daily masses ------------------------------------------------------------
 #
-# The masses of whole-day lags, P(lag <= D < lag + 1) for lags first:last,
-# normalised in log space (shifted softmax over the lag log-masses) when
-# normalising: what a renewal model convolves with. Evaluating the log CDF and
-# log survival once per lag boundary `d = first_lag:D` keeps the same closed
-# forms as `double_interval_censored`, avoids redundant boundary evaluations and
-# keeps the emitted JAX/C++ graphs compact. Stamped once per family, like the
-# law above.
+# The masses of whole-day lags, P(lag <= D + shift < lag + 1) for lags
+# first:last, normalised in log space (shifted softmax over the lag log-masses)
+# when normalising: what a renewal model convolves with. A whole-day `shift`
+# reads the unshifted law at `lag - shift`; the law has no mass below 0, so
+# lags below `shift` get log-mass `-Inf` (zero probability). Evaluating the log
+# CDF and log survival once per lag boundary `d = (first_lag - shift):(D - shift)`
+# keeps the same closed forms as `double_interval_censored`, avoids redundant
+# boundary evaluations and keeps the emitted JAX/C++ graphs compact. Stamped
+# once per family, like the law above.
 #
 # `@_brm_source`, like the law it calls: RK's JAX and C++ emitters translate
 # the loops from this source.
@@ -643,7 +645,7 @@ for family in (:lognormal, :gamma, :weibull)
     pmf = Symbol(:_cd_pmf_, family)
     logG, logH = Symbol(:_cd_log_G_, family), Symbol(:_cd_log_H_, family)
     above = Symbol(:_cd_above_median_, family)
-    @eval @_brm_source function $pmf(D, w, drop_zero, normalise, a, b)
+    @eval @_brm_source function $pmf(D, w, drop_zero, normalise, shift, a, b)
         first_lag = drop_zero ? 1 : 0
         n = D - first_lag
         proto = zero(w * a * b)
@@ -652,7 +654,7 @@ for family in (:lognormal, :gamma, :weibull)
         logS = fill(proto, n + 1)
         upper = fill(false, n + 1)
         for j in 1:(n + 1)
-            d = 1.0 * (first_lag + j - 1)
+            d = 1.0 * (first_lag + j - 1 - shift)
             if d <= 0.0
                 logF[j] = proto - Inf
                 logS[j] = proto
@@ -706,7 +708,7 @@ _cd_pmf(::typeof(_cd_gamma_parts), args...) = _cd_pmf_gamma(args...)
 _cd_pmf(::typeof(_cd_weibull_parts), args...) = _cd_pmf_weibull(args...)
 
 """
-    censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true)
+    censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true, shift = 0)
 
 The daily probability masses of a delay `X ~ dist` whose primary event
 happened at an unknown time within a window of width `primary_window`: entry
@@ -723,6 +725,12 @@ from the start of the primary window, `P(k - 1 <= U + X < k)` with
   vector then has `D - 1` entries, for lags `1:D-1`.
 - `normalise = false` returns the masses without that division: the
   unconditional probabilities of the lags kept.
+- `shift` moves the delay by a whole number of days: entry `k` is then
+  `P(k - 1 <= U + X + shift < k)`. A generation time fitted as "serial
+  interval + 6 days" (a gamma `X` of the interval plus 6) is `shift = -6`.
+  Masses below `shift` are zero, since the delay is never negative, so a
+  positive shift is a delay of at least `shift` days. `D` and `drop_zero`
+  refer to the shifted lags.
 
 The masses are those of R primarycensored's
 `dpcens(0:(D - 1), pdist, pwindow = primary_window, swindow = 1, D = D)` and of
@@ -737,11 +745,13 @@ underflows `Float64`. It is differentiable in the parameters of `dist` and in
 ```julia
 pmf = censored_pmf(LogNormal(1.6, 0.4); D = 15)                  # lags 0:14
 gen = censored_pmf(Gamma(2.5, 1 / 0.6); D = 15, drop_zero = true) # lags 1:14
+# a gamma fitted to "serial interval + 6 days", as a generation time on lags 1:51
+gt = censored_pmf(Gamma(2.262, 1 / 0.126); D = 52, drop_zero = true, shift = -6)
 ```
 """
 function censored_pmf(dist::Union{Distributions.LogNormal,Distributions.Gamma,
                                   Distributions.Weibull};
-                      D, primary_window=1, drop_zero=false, normalise=true)
+                      D, primary_window=1, drop_zero=false, normalise=true, shift=0)
     D isa Integer || throw(ArgumentError(
         "censored_pmf: the truncation point `D` must be an integer number of days, got $(repr(D))"))
     D >= (drop_zero ? 2 : 1) || throw(ArgumentError(
@@ -749,7 +759,12 @@ function censored_pmf(dist::Union{Distributions.LogNormal,Distributions.Gamma,
         "`drop_zero = true` needs `D >= 2`" : "; it needs `D >= 1`")))
     primary_window > 0 || throw(ArgumentError(
         "censored_pmf: `primary_window` must be positive, got $primary_window"))
-    _cd_pmf(_cd_parts(dist), D, float(primary_window), drop_zero, normalise,
+    shift isa Integer || throw(ArgumentError(
+        "censored_pmf: `shift` must be an integer number of days, got $(repr(shift))"))
+    shift < D || throw(ArgumentError(
+        "censored_pmf: `shift = $shift` leaves no mass below `D = $D`: the shifted delay " *
+        "is at least `shift` days; it needs `shift < D`"))
+    _cd_pmf(_cd_parts(dist), D, float(primary_window), drop_zero, normalise, shift,
             _cd_params(dist)...)
 end
 censored_pmf(dist; kwargs...) = throw(ArgumentError(
@@ -934,10 +949,11 @@ function _brm_censored_delay_observation_plan(x; prefix="BRM preparation")
     _brm_censored_delay_plan(getf(x), getargs(x), getkwargs(x); prefix)
 end
 
-# `censored_pmf(Base(a, b); D, primary_window, drop_zero, normalise)` in a
-# `@brm` assignment, as the arguments of SBBRMI's Stan function
-# `brm_censored_pmf(fam, a, b, n, first_lag, w, normalise)` (the `n` masses of
-# lags `first_lag:first_lag + n - 1`). RKBRMI runs the assignment as Julia.
+# `censored_pmf(Base(a, b); D, primary_window, drop_zero, normalise, shift)` in
+# a `@brm` assignment, as the arguments of SBBRMI's Stan function
+# `brm_censored_pmf(fam, a, b, n, first_lag, w, normalise, shift)` (the `n`
+# masses of lags `first_lag:first_lag + n - 1`). RKBRMI runs the assignment as
+# Julia.
 function _brm_censored_pmf_plan(x; prefix="BRM backend lowering")
     args, kwargs = getargs(x), getkwargs(x)
     length(args) == 1 || error(
@@ -952,10 +968,11 @@ function _brm_censored_pmf_plan(x; prefix="BRM backend lowering")
     isempty(getkwargs(base)) && length(getargs(base)) == 2 || error(
         "$prefix: `censored_pmf` needs the delay's two positional parameters, " *
         "e.g. `LogNormal(mu, sigma)`, `Gamma(shape, scale)`, `Weibull(shape, scale)`")
-    unknown = setdiff(collect(keys(kwargs)), [:D, :primary_window, :drop_zero, :normalise])
+    unknown = setdiff(collect(keys(kwargs)),
+        [:D, :primary_window, :drop_zero, :normalise, :shift])
     isempty(unknown) || error(
-        "$prefix: `censored_pmf` accepts the keywords `D`, `primary_window`, `drop_zero` " *
-        "and `normalise`; got $unknown")
+        "$prefix: `censored_pmf` accepts the keywords `D`, `primary_window`, `drop_zero`, " *
+        "`normalise` and `shift`; got $unknown")
     haskey(kwargs, :D) || error(
         "$prefix: `censored_pmf` needs the truncation point `D` (the masses are those " *
         "of lags `0:D-1`), e.g. `D = delay_max + 1`")
@@ -971,9 +988,15 @@ function _brm_censored_pmf_plan(x; prefix="BRM backend lowering")
     D isa Integer && D < (drop_zero ? 2 : 1) && error(
         "$prefix: `censored_pmf(…; D = $D)` leaves no lag" *
         (drop_zero ? " once lag 0 is dropped" : ""))
+    shift = get(kwargs, :shift, 0)
+    shift isa Real && !(shift isa Integer) && error(
+        "$prefix: `censored_pmf`'s `shift` must be an integer number of days, got $shift")
+    D isa Integer && shift isa Integer && shift >= D && error(
+        "$prefix: `censored_pmf(…; D = $D, shift = $shift)` leaves no mass below `D`; " *
+        "it needs `shift < D`")
     a, b = getargs(base)
     (; family, a, b, D, primary_window=get(kwargs, :primary_window, 1.0),
-       first_lag=Int(drop_zero), normalise)
+       first_lag=Int(drop_zero), normalise, shift)
 end
 
 # The RKBRMI observation law: the Julia closed forms, selected by family id.

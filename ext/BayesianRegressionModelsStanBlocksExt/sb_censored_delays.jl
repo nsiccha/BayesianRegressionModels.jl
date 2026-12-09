@@ -347,13 +347,14 @@ StanBlocks.@deffun begin
                              a, b)::vector[n] =
         jbroadcasted(brm_cd_logpdf, y, fam, p_lo, p_hi, trunc_lo, trunc_hi, interval, a, b)
     # The `n` daily masses of `censored_pmf`, lags first_lag:first_lag + n - 1,
-    # each P(lag <= D < lag + 1), normalised in log space when normalise == 1.
+    # each P(lag <= D + shift < lag + 1), normalised in log space when
+    # normalise == 1.
     brm_censored_pmf(fam::int, a::real, b::real, n::int, first_lag::int, w::real,
-                     normalise::int)::vector[n] = begin
+                     normalise::int, shift::int)::vector[n] = begin
         log_m::vector[n]
         for k in 1:n
-            log_m[k] = brm_cd_logmass(1.0 * (first_lag + k - 1), 1.0 * (first_lag + k),
-                                      w, fam, a, b)
+            log_m[k] = brm_cd_logmass(1.0 * (first_lag + k - 1 - shift),
+                                      1.0 * (first_lag + k - shift), w, fam, a, b)
         end
         if normalise == 1
             return softmax(log_m)

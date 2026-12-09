@@ -336,6 +336,46 @@ oracle_mass(dist, l, u, w) =
         end
     end
 
+    @testset "censored_pmf: a whole-day shift" begin
+        # A generation time fitted as "serial interval + 6 days": a gamma X of
+        # the interval plus 6, the generation time Y = U + X - 6 on lags 1:51.
+        # With lag 0 dropped, entry k is lag k, P(k <= U + X - 6 < k + 1) over
+        # the kept lags, against a quadrature of the convolution's density
+        # (F(t) - F(t - 1)) over the unshifted day [k + 6, k + 7), past the
+        # window width.
+        dist = Gamma(2.262, 1 / 0.126)
+        gt = censored_pmf(dist; D=52, drop_zero=true, shift=-6)
+        @test length(gt) == 51
+        want = [oracle_mass(dist, Float64(k + 6), Float64(k + 7), 1.0) for k in 1:51]
+        @test maximum(abs.(gt .- want ./ sum(want))) < 1e-10
+        @test sum(gt) ≈ 1 rtol = 1e-14
+        # The unshifted law's lags 7:57, renormalised; normalise = false keeps them.
+        raw = censored_pmf(dist; D=58, normalise=false)
+        @test gt ≈ raw[8:58] ./ sum(raw[8:58]) rtol = 1e-13
+        @test censored_pmf(dist; D=52, drop_zero=true, shift=-6, normalise=false) ≈
+              raw[8:58] rtol = 1e-14
+        # A positive shift: no mass below it, the unshifted masses above.
+        law = LogNormal(1.6, 0.4)
+        moved = censored_pmf(law; D=15, shift=3, primary_window=2.0)
+        @test moved[1:3] == zeros(3)
+        @test moved[4:15] ≈ censored_pmf(law; D=12, primary_window=2.0) rtol = 1e-14
+        @test censored_pmf(law; D=15, shift=0) == censored_pmf(law; D=15)
+        @test_throws r"`shift` must be an integer number of days" censored_pmf(law; D=15,
+            shift=-6.0)
+        @test_throws r"`shift = 15` leaves no mass below `D = 15`" censored_pmf(law; D=15,
+            shift=15)
+        # Enzyme Reverse through the shifted masses.
+        fd(f, x; h=1e-6) = (f(x + h) - f(x - h)) / 2h
+        weights = collect(range(0.3, 2.0; length=51))
+        f(a, b, w) = sum(weights .* log.(censored_pmf(Gamma(a, b); D=52, drop_zero=true,
+            shift=-6, primary_window=w)))
+        grad = Enzyme.autodiff(Enzyme.Reverse, f, Enzyme.Active,
+            Enzyme.Active(2.262), Enzyme.Active(1 / 0.126), Enzyme.Active(1.3))[1]
+        @test grad[1] ≈ fd(x -> f(x, 1 / 0.126, 1.3), 2.262) rtol = 1e-6
+        @test grad[2] ≈ fd(x -> f(2.262, x, 1.3), 1 / 0.126) rtol = 1e-6
+        @test grad[3] ≈ fd(x -> f(2.262, 1 / 0.126, x), 1.3) rtol = 1e-6
+    end
+
     @testset "censored_pmf: Enzyme Reverse gradients" begin
         fd(f, x; h=1e-6) = (f(x + h) - f(x - h)) / 2h
         weights = collect(range(0.3, 2.0; length=15))
@@ -553,6 +593,61 @@ oracle_mass(dist, l, u, w) =
             if pkgversion(ReactiveKernels) >= v"0.1.601"
                 @test occursin("log_density", string(cpp_source(rk_wb_obj.model, plan_wb; name = :log_density)))
             end
+        end
+        @testset "a whole-day shift, as a literal and from data" begin
+            # A generation time fitted as "serial interval + 6 days", lags 1:51.
+            s = censored_pmf(Gamma(2.262, 1 / 0.126); D=52, drop_zero=true, shift=-6) .+
+                0.0005 .* sin.(1:51)
+            shift_oracle(x) = sum(logpdf.(Normal.(censored_pmf(Gamma(exp(x[1]), exp(x[2]));
+                    D=52, drop_zero=true, shift=-6), 0.002), s)) +
+                logpdf(Normal(0.8, 0.2), x[1]) + logpdf(Normal(2.1, 0.2), x[2])
+            shift_fd(x, i; h=1e-6) = (shift_oracle(setindex!(copy(x), x[i] + h, i)) -
+                                      shift_oracle(setindex!(copy(x), x[i] - h, i))) / 2h
+            xs = [[log(2.262), log(1 / 0.126)], [0.7, 2.0], [0.95, 2.3]]
+            literal = @brm begin
+                shape ~ LogNormal(0.8, 0.2)
+                scale ~ LogNormal(2.1, 0.2)
+                gt = censored_pmf(Gamma(shape, scale); D = 52, drop_zero = true, shift = -6)
+                s .~ Normal.(gt, 0.002)
+            end
+            from_data = @brm begin
+                shape ~ LogNormal(0.8, 0.2)
+                scale ~ LogNormal(2.1, 0.2)
+                gt = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true,
+                    shift = gt_shift)
+                s .~ Normal.(gt, 0.002)
+            end
+            for (name, shifted) in (("literal", literal((; s))),
+                                    ("data", from_data((; s, nlags=52, gt_shift=-6))))
+                @testset "$name" begin
+                    sb_model = SBBRMI(shifted; mod=@__MODULE__)
+                    code = string(StanBlocks.stan_code(sb_model))
+                    @test occursin("brm_censored_pmf", code)
+                    sb = stan_instantiate(sb_model)
+                    offsets = Float64[]
+                    for x in xs
+                        v, g = LogDensityProblems.logdensity_and_gradient(sb, x)
+                        push!(offsets, v - shift_oracle(x))
+                        @test g ≈ [shift_fd(x, 1), shift_fd(x, 2)] rtol = 1e-6
+                    end
+                    @test maximum(offsets) - minimum(offsets) < 1e-9
+                    rk = rk_logdensity_problem(RKBRMI(shifted);
+                        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+                    for x in xs
+                        v, g = LogDensityProblems.logdensity_and_gradient(rk, x)
+                        @test v ≈ shift_oracle(x) rtol = 1e-10
+                        @test g ≈ [shift_fd(x, 1), shift_fd(x, 2)] rtol = 1e-6
+                    end
+                end
+            end
+            # A fractional shift is refused when the program is lowered.
+            fractional = @brm begin
+                shape ~ LogNormal(0.8, 0.2)
+                gt = censored_pmf(Gamma(shape, 8.0); D = 52, drop_zero = true, shift = -6.5)
+                s .~ Normal.(gt, 0.002)
+            end
+            @test_throws r"`shift` must be an integer number of days" StanBlocks.stan_code(
+                SBBRMI(fractional((; s)); mod=@__MODULE__))
         end
     end
 

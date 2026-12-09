@@ -612,4 +612,20 @@ end
     end)
     check_model(rk_wb; values = (:pmf,),
         us = [[log(200.0), log(1000.0)], [log(2.0), log(0.1)]])
+    # A whole-day shift: a gamma fitted as "serial interval + 6 days", as a
+    # generation time on lags 1:51; the shift is a literal and from data.
+    s = censored_pmf(Gamma(2.262, 1 / 0.126); D = 52, drop_zero = true, shift = -6) .+
+        0.0005 .* sin.(1:51)
+    check_model(RKBRMI(@brm (; s) begin
+        shape ~ LogNormal(0.8, 0.2)
+        scale ~ LogNormal(2.1, 0.2)
+        gt = censored_pmf(Gamma(shape, scale); D = 52, drop_zero = true, shift = -6)
+        s .~ Normal.(gt, 0.002)
+    end); values = (:gt,))
+    check_model(RKBRMI(@brm (; s, nlags = 52, gt_shift = -6) begin
+        shape ~ LogNormal(0.8, 0.2)
+        scale ~ LogNormal(2.1, 0.2)
+        gt = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true, shift = gt_shift)
+        s .~ Normal.(gt, 0.002)
+    end); values = (:gt,))
 end
