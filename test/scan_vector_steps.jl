@@ -225,9 +225,8 @@ end
     names = BridgeStan.param_names(stan.model; include_tp=true, include_gq=true)
     draws = BridgeStan.param_constrain(stan.model, zeros(BridgeStan.param_unc_num(stan.model));
         include_tp=true, include_gq=true, rng=BridgeStan.StanRNG(stan.model, 1))
-    generated = [v for (n, v) in zip(names, draws) if occursin(r"^y(_gen)?\.", n)]
-    println("omitted names = ", names); flush(stdout)
-    # Two subjects, three times, two margins.
-    @test length(generated) == 2 * 3 * 2
-    @test all(isfinite, generated)
+    # `mu`, then two subjects, three times, two margins, each a separate draw.
+    @test names == ["mu"; ["y.$k" for k in 1:2 * 3 * 2]]
+    @test all(isfinite, draws)
+    @test allunique(draws[2:end])
 end
