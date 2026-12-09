@@ -641,7 +641,11 @@ const PINS = [
     # 0.1.377): every simplex samples Stan's coordinates, which BRM's
     # coordinate transport pairs by name (snag rkppl-simplex-co-e8d1963b;
     # test/rk_coordinate_transport.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "d0b534247966f69faf0b44c81fab7e7f777d5279"),
+    # 47591a0f4 (RK 0.1.590, RKPPL 0.1.386) contains 9390d3487 (RKPPL
+    # 0.1.386): discrete-latent memberships of censored, truncated,
+    # interval-censored and weighted mixtures (snag discrete-latents-65a2747e;
+    # test/rk_mixture_membership.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "47591a0f4e1c2e38965633388801bcaf6499d54c"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main

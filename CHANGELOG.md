@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.514
+
+- RKBRMI mixture membership (`brm_output_draws(rk, draws, names; logical=:y,
+  role=:membership)`) now covers mixtures under `censored`, `truncated`,
+  `interval_censored` and `weighted(…, fweights)`, which ReactiveKernelsPPL
+  refused before 0.1.386. A censored row weighs each component by its CDF at
+  or below the lower limit, or by `P(Y >= upper)` at or above the upper one;
+  an interval-censored row by its interval mass. Truncation and frequency
+  weights leave the membership unchanged. The values match SBBRMI's
+  `<response>_membership`.
+- Requires ReactiveKernelsPPL 0.1.386 (`[compat]` floor raised from 0.1.377);
+  the test and docs environments pin ReactiveKernels main `47591a0f4`
+  (RK 0.1.590).
+
 ## 0.2.513
 
 - `brm_check_coordinate_transport` accepts a model with no unconstrained

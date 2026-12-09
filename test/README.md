@@ -3215,9 +3215,11 @@ Run it directly with `julia --project=test test/rk_mixture_weights.jl`.
 (`brm_output_draws(rk, …; role=:membership)`, computed from unconstrained
 draws in the RK graph) against Distributions' component posteriors and
 SBBRMI's `y_membership` at the same transported point, for complementary,
-per-row, simplex, expression and heterogeneous weights. Its last testset pins
-ReactiveKernelsPPL's refusal of censored and weighted mixtures
-(ReactiveKernels snag `discrete-latents-65a2747e`).
+per-row, simplex, expression, literal and heterogeneous weights. Under
+`censored` (Gaussian and Poisson) and `interval_censored` it checks each
+component's CDF, CCDF or interval mass; under `truncated` and `fweights` it
+checks that the density's membership is unchanged (ReactiveKernelsPPL
+0.1.386).
 `rk_stan_priors.jl` compares explicit shared scale/LKJ priors with emitted Stan
 using a complete named coordinate map. `rk_gaussian.jl` checks the actual
 ordinary Gaussian emission against analytic and mapped Stan densities and

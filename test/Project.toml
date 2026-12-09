@@ -568,8 +568,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # test/matrix_vector_assignment.jl). d0b534247 (RK 0.1.574, RKPPL 0.1.377)
 # contains 73e7e1d88 (RKPPL 0.1.377): every simplex samples Stan's coordinates,
 # which BRM's coordinate transport pairs by name (snag rkppl-simplex-co-e8d1963b;
-# test/rk_coordinate_transport.jl).
-rev = "d0b534247966f69faf0b44c81fab7e7f777d5279"
+# test/rk_coordinate_transport.jl). 47591a0f4 (RK 0.1.590, RKPPL 0.1.386)
+# contains 9390d3487 (RKPPL 0.1.386): discrete-latent memberships of censored,
+# truncated, interval-censored and weighted mixtures (snag
+# discrete-latents-65a2747e; test/rk_mixture_membership.jl).
+rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -598,17 +601,17 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "d0b534247966f69faf0b44c81fab7e7f777d5279"
+rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "d0b534247966f69faf0b44c81fab7e7f777d5279"
+rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "d0b534247966f69faf0b44c81fab7e7f777d5279"
+rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
