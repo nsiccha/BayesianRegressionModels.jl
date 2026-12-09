@@ -23,10 +23,15 @@ built, plan = rk.model, rk_bound_plan(rk)
 values = prepare_query(built, plan, (:mu_delay, :sigma_delay, :log_R))
 dim = LogDensityProblems.dimension(problem)
 inits = [0.1 .* randn(Xoshiro(70 + c), dim) for c in 1:4]
-run_fit(seed) = completion_warmup_mcmc([Xoshiro(seed + c) for c in 1:4], problem;
-                                       init=inits, min_completed=4, n_draws=1000)
-first_secs = @elapsed run_fit(2000)
-secs = @elapsed out = run_fit(1000)
+# The first gradient compiles the model; time it apart from the sampling.
+compile_secs = @elapsed LogDensityProblems.logdensity_and_gradient(problem, inits[1])
+# Each chain picks its own metric. A chain with a diagonal one, which cannot
+# follow the zone effects' scale against their offsets, diverged on 6.5% of its
+# draws, near the 10% at which completion leaves a finished chain out. With
+# `divergence_tolerance`, a chain past 5% halves its step size and draws again.
+secs = @elapsed out = completion_warmup_mcmc([Xoshiro(1000 + c) for c in 1:4], problem;
+                                             init=inits, min_completed=4, n_draws=1000,
+                                             divergence_tolerance=0.05)
 chains = [r.posterior_position for r in out.results]
 arr = permutedims(cat([permutedims(c) for c in chains]...; dims=3), (1, 3, 2))
 ess, rhat = MCMCDiagnosticTools.ess(arr), MCMCDiagnosticTools.rhat(arr)
@@ -51,9 +56,16 @@ result = Dict(
     "R" => R_rows, "linelist_cases" => length(sim.linelist), "linelist_rows" => length(data.report_delay),
     "count_rows" => length(data.cases), "dimension" => dim,
     "min_ess" => minimum(ess), "max_rhat" => maximum(rhat),
-    "wall_s" => secs, "first_wall_s" => first_secs, "threads" => Threads.nthreads())
+    "chains" => [Dict("chain" => r.chain_index, "metric" => r.active_transformation, "stepsize" => r.stepsize,
+                      "stepsize_halvings" => r.stepsize_halvings, "divergent_draws" => r.n_divergent_samples,
+                      "nonfinite_leaves" => r.n_nonfinite_leaves, "draws" => r.n_samples,
+                      "gradients_per_draw" => r.sampling_evaluation_counter / r.n_samples) for r in out.results],
+    "wall_s" => secs, "compile_s" => compile_secs, "threads" => Threads.nthreads())
 mkpath(joinpath(@__DIR__, "results"))
 open(io -> JSON.print(io, result, 2), joinpath(@__DIR__, "results", "shared_delay.json"), "w")
 @printf "delay: mu %.3f [%.3f, %.3f] (truth %.2f), sigma %.3f [%.3f, %.3f] (truth %.2f)\n" mean(mu) quantile(mu, 0.05) quantile(mu, 0.95) truth.mu_delay mean(sigma) quantile(sigma, 0.05) quantile(sigma, 0.95) truth.sigma_delay
 @printf "R(t, zone): 90%% bands cover the truth on %.1f%% of %d zone-days; mean |median - truth| %.3f\n" 100R_coverage sim.T * sim.P R_abs_error
-@printf "fit: %.1f s (first %.1f s), dimension %d, min ESS %.0f, max R-hat %.3f\n" secs first_secs dim minimum(ess) maximum(rhat)
+@printf "fit: %.1f s (compile %.1f s), dimension %d, min ESS %.0f, max R-hat %.3f\n" secs compile_secs dim minimum(ess) maximum(rhat)
+for r in out.results
+    @printf "chain %d: %s metric, step size %.4f (%d halvings), %d divergent of %d draws\n" r.chain_index r.active_transformation r.stepsize r.stepsize_halvings r.n_divergent_samples r.n_samples
+end
