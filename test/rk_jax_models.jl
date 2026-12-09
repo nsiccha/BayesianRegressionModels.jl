@@ -255,11 +255,10 @@ function check_parity(rk, run, k, us; values = (), constrain_gaps = ())
     end
 end
 
-function check_model(rk; values = (), constrain_gaps = ())
+function check_model(rk; values = (), constrain_gaps = (), us = points(rk))
     src = jax_source(rk.model, rk_bound_plan(rk); values)
     @test src isa JAXSource
     brm_jax_require_python() || return src
-    us = points(rk)
     run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [us])
     @test run.x64_after_import   # the module enables float64 itself
     check_parity(rk, run, 1, us; values, constrain_gaps)
@@ -568,26 +567,33 @@ end
 # delay kernel: a formula prepares the call to the family's positional masses,
 # whose source (a loop over the lags) BRM hands to `jax_source`.
 @testset "censored_pmf: daily masses in an assignment" begin
+    # Include deep-tail parameter points where linear P(D < D_max) underflows
+    # Float64 so eager JAX, jax.jit, jit_args and jax.grad exercise the
+    # log-space series, continued fractions and softmax normalisation.
     y = censored_pmf(LogNormal(1.6, 0.4); D = 15) .+ 0.002 .* sin.(1:15)
-    check_model(RKBRMI(@brm (; y) begin
+    rk_ln = RKBRMI(@brm (; y) begin
         mu ~ Normal(1.5, 0.5)
         sigma ~ LogNormal(-0.9, 0.3)
         pmf = censored_pmf(LogNormal(mu, sigma); D = 15)
         y .~ Normal.(pmf, 0.01)
-    end); values = (:pmf,))
+    end)
+    check_model(rk_ln; values = (:pmf,),
+        us = [points(rk_ln)[1], [3.5, log(0.0182)], [1.0, log(50.0)]])
     # The truncation point from data, lag 0 dropped, a two-day primary window.
     # A data integer passed as `D` is a static length in the module; arithmetic
     # on it (`D = delay_max + 1`) is not yet: BRM emits it elementwise, and
     # `jax_source` keeps a broadcast of static scalars dynamic.
     g = censored_pmf(Gamma(2.5, 1.6); D = 12, drop_zero = true, primary_window = 2.0) .+
         0.002 .* cos.(1:11)
-    check_model(RKBRMI(@brm (; g, nlags = 12) begin
+    rk_gm = RKBRMI(@brm (; g, nlags = 12) begin
         shape ~ LogNormal(1.0, 0.3)
         scale ~ LogNormal(0.5, 0.3)
         pmf = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true,
             primary_window = 2.0)
         g .~ Normal.(pmf, 0.01)
-    end); values = (:pmf,))
+    end)
+    check_model(rk_gm; values = (:pmf,),
+        us = [points(rk_gm)[1], [log(200.0), log(20.0)], [log(20.0), log(0.02)]])
     # Unnormalised masses of a Weibull delay (its CDF's incomplete gamma).
     v = censored_pmf(Weibull(1.5, 5.0); D = 10, normalise = false) .+ 0.002 .* sin.(1:10)
     check_model(RKBRMI(@brm (; v) begin
@@ -596,4 +602,14 @@ end
         pmf = censored_pmf(Weibull(shape, scale); D = 10, normalise = false)
         v .~ Normal.(pmf, 0.01)
     end); values = (:pmf,))
+    # Normalised Weibull masses (`drop_zero = true`) at deep left and right tails.
+    w = censored_pmf(Weibull(1.5, 5.0); D = 15, drop_zero = true) .+ 0.002 .* sin.(1:14)
+    rk_wb = RKBRMI(@brm (; w) begin
+        shape ~ LogNormal(0.4, 1.0)
+        scale ~ LogNormal(1.6, 1.0)
+        pmf = censored_pmf(Weibull(shape, scale); D = 15, drop_zero = true)
+        w .~ Normal.(pmf, 0.01)
+    end)
+    check_model(rk_wb; values = (:pmf,),
+        us = [[log(200.0), log(1000.0)], [log(2.0), log(0.1)]])
 end

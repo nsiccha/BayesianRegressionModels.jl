@@ -26,11 +26,13 @@
 # secondary window the observation contributes the density f_pc(y) =
 # (F(y) - F(y - w_P)) / w_P instead.
 #
-# Accuracy: every interval probability is the difference of the two CDF values
-# when the lower end sits below the median of D, and the difference of the two
-# survival values otherwise, so the upper tail never subtracts two numbers close
-# to one. The survival forms use complementary CDFs (`normccdf`, the upper
-# regularised incomplete gamma) directly.
+# Accuracy: every interval probability is computed in log space — from the
+# lower-tail integral log G(q) below the median and the upper-tail integral
+# log H(q) above it — with cancellation-free asymptotic/series/continued-
+# fraction tail forms so deep left and right tails never underflow Float64
+# before normalisation. The daily masses (`censored_pmf`) normalise in log
+# space (shifted softmax over the lag log-masses), so conditioning on a window
+# deep in a tail stays finite, sums to one and keeps accurate gradients.
 #
 # The same mathematics is the observation law of both backends: SBBRMI emits
 # the Stan functions in `sb_censored_delays.jl`, RKBRMI calls these Julia
@@ -183,6 +185,306 @@ end
 @_brm_source _cd_mean_weibull(shape, scale) =
     scale * exp(SpecialFunctions.loggamma(1 + 1 / shape))
 
+# ---- log-space tail-safe partial integrals -----------------------------------
+#
+# Deep in either tail, G(q) = ∫_0^q F(t) dt and H(q) = ∫_q^∞ S(t) dt underflow
+# Float64 well before the log-probability does (e.g. Gamma(200, 20) at D = 15,
+# where P(D < 15) ≈ 10^-339). Evaluating log G(q) and log H(q) directly with
+# cancellation-free tail forms keeps `censored_pmf` and
+# `double_interval_censored` finite and differentiable across the full
+# parameter space.
+#
+# All helpers below are `@_brm_source` and use only primitives translated by
+# ReactiveKernels' JAX and C++ emitters (`exp`, `log`, `log1p`, `expm1`, `erf`,
+# `erfc`, `loggamma`, `gamma_inc`, `LogExpFunctions.log1mexp`,
+# `LogExpFunctions.logaddexp`, `isinf`, fixed-bound `for` loops without
+# `break`).
+
+# log(exp(a) - exp(b)) for a >= b, returning -Inf when a <= b.
+@_brm_source function _cd_logsubexp(a, b)
+    if isinf(b) && b < 0.0
+        return a
+    elseif a <= b
+        return zero(a + b) - Inf
+    end
+    return a + LogExpFunctions.log1mexp(b - a)
+end
+
+# Tail of Laplace's continued fraction for erfcx(x) at x >= 4:
+# erfcx(x) = (1 / √π) / (x + 0.5 / (x + C_2(x))),
+# -erfcx'(x) = (1 / √π) / (x * (x + C_2(x)) + 0.5) (strictly positive, zero
+# cancellation).
+@_brm_source function _cd_erfcx_c2(x)
+    r = zero(x)
+    for j in 0:30
+        k = 32 - j
+        r = (0.5 * k) / (x + r)
+    end
+    return r
+end
+
+# Scaled complementary error function erfcx(x) = exp(x^2) * erfc(x) for x >= 0,
+# written from `erfc` and arithmetic alone so RK's C++ emitter translates it.
+@_brm_source function _cd_erfcx(x)
+    if x < 4.0
+        return exp(x * x) * SpecialFunctions.erfc(x)
+    elseif x < 10.0
+        r = _cd_erfcx_c2(x)
+        return 0.5641895835477563 / (x + 0.5 / (x + r))
+    end
+    r = inv(x)
+    w = 0.5 * r * r
+    s = 1.0 + w * (-1.0 + w * (3.0 + w * (-15.0 + w * (105.0 + w * (-945.0 +
+        w * (10395.0 + w * (-135135.0 + w * (2027025.0 +
+        w * (-34459425.0 + w * 654729075.0)))))))))
+    return 0.5641895835477563 * r * s
+end
+
+# -d/dt erfcx(t) = 2/√π - 2 t erfcx(t) > 0 for t >= 0.
+@_brm_source function _cd_neg_erfcx_deriv(t)
+    if t < 4.0
+        return 1.1283791670955126 - 2.0 * t * exp(t * t) * SpecialFunctions.erfc(t)
+    end
+    r = _cd_erfcx_c2(t)
+    return 0.5641895835477563 / (t * (t + r) + 0.5)
+end
+
+# log(erfcx(a) - erfcx(a + delta)) for a >= 0, delta > 0 without cancellation:
+# factored asymptotic difference for a >= 10, 3-point Gauss-Legendre on
+# -erfcx'(t) for narrow delta < 0.05, direct difference otherwise.
+@_brm_source function _cd_log_erfcx_diff(a, delta)
+    b = a + delta
+    if a >= 10.0
+        ra = inv(a)
+        rb = inv(b)
+        ra2 = ra * ra
+        rb2 = rb * rb
+        rsum = ra + rb
+        d = one(ra)
+        rb_odd = rb
+        coeff = one(ra)
+        s = one(ra)
+        for k in 1:11
+            d = ra2 * d + rb_odd * rsum
+            rb_odd = rb_odd * rb2
+            coeff = -coeff * (2 * k - 1) * 0.5
+            s = s + coeff * d
+        end
+        return log(delta) - log(a) - log(b) - 0.5723649429247001 + log(s)
+    elseif delta < 0.05
+        m = a + 0.5 * delta
+        h = 0.3872983346207417 * delta
+        acc = zero(m)
+        for i in -1:1
+            wt = i == 0 ? 8.0 : 5.0
+            acc = acc + wt * _cd_neg_erfcx_deriv(m + i * h)
+        end
+        return log(delta) + log(acc / 18.0)
+    end
+    return log(_cd_erfcx(a) - _cd_erfcx(b))
+end
+
+# log Φ(z) without underflow in the left tail.
+@_brm_source function _cd_log_normcdf(z)
+    if z >= 0.0
+        return log1p(-0.5 * SpecialFunctions.erfc(z * 0.7071067811865476))
+    end
+    return -0.5 * z * z - 0.6931471805599453 + log(_cd_erfcx(-z * 0.7071067811865476))
+end
+
+# LogNormal: q * Φ(z) - exp(μ + σ²/2) * Φ(z - σ), using q * φ(z) = exp(μ + σ²/2) * φ(z - σ)
+# to factor exp(-z²/2) out in both tails so exp(μ + σ²/2) never overflows.
+@_brm_source function _cd_log_G_lognormal(q, mu, sigma)
+    q <= 0.0 && return zero(q * mu * sigma) - Inf
+    logq = log(q)
+    z = (logq - mu) / sigma
+    if z <= 0.0
+        return logq - 0.5 * z * z - 0.6931471805599453 +
+               _cd_log_erfcx_diff(-z * 0.7071067811865476, sigma * 0.7071067811865476)
+    elseif z <= sigma
+        u = z * 0.7071067811865476
+        v = (sigma - z) * 0.7071067811865476
+        if sigma < 1.0
+            d2 = v * v - u * u
+            val = 0.5 * (SpecialFunctions.erf(u) + exp(d2) * SpecialFunctions.erf(v) - expm1(d2))
+            return logq + log(val)
+        end
+        val = 1.0 - 0.5 * SpecialFunctions.erfc(u) - 0.5 * exp(-u * u) * _cd_erfcx(v)
+        return logq + log(val)
+    end
+    log_qF = logq + log1p(-0.5 * SpecialFunctions.erfc(z * 0.7071067811865476))
+    log_M = mu + 0.5 * sigma * sigma + log1p(-0.5 * SpecialFunctions.erfc((z - sigma) * 0.7071067811865476))
+    return _cd_logsubexp(log_qF, log_M)
+end
+
+@_brm_source function _cd_log_H_lognormal(q, mu, sigma)
+    log_mean = mu + 0.5 * sigma * sigma
+    if q <= 0.0
+        return q == 0.0 ? log_mean : LogExpFunctions.logaddexp(log_mean, log(-q))
+    end
+    logq = log(q)
+    z = (logq - mu) / sigma
+    if z >= sigma
+        return logq - 0.5 * z * z - 0.6931471805599453 +
+               _cd_log_erfcx_diff((z - sigma) * 0.7071067811865476, sigma * 0.7071067811865476)
+    end
+    log_Mc = log_mean + log1p(-0.5 * SpecialFunctions.erfc((sigma - z) * 0.7071067811865476))
+    log_qS = logq + _cd_log_normcdf(-z)
+    return _cd_logsubexp(log_Mc, log_qS)
+end
+
+# Stay on the G side until z > sigma - 3 when sigma is large so log_H never
+# subtracts two numbers dominated by exp(mu + sigma^2/2).
+@_brm_source _cd_above_median_lognormal(d, mu, sigma) =
+    d > 0.0 && (log(d) - mu) / sigma > max(0.0, sigma - 3.0)
+
+# Gamma lower tail: G(q) = b * z^(a+1) * e^(-z) / Γ(a+2) * Σ_{n>=0} (n+1) z^n / (a+2)_n,
+# strictly positive with zero cancellation.
+@_brm_source function _cd_gamma_log_G_series(q, a, b)
+    z = q / b
+    term = one(z)
+    total = term
+    for n in 1:512
+        term = term * ((n + 1.0) / n) * (z / (a + 1.0 + n))
+        total = total + term
+    end
+    return log(b) + (a + 1.0) * log(z) - z - SpecialFunctions.loggamma(a + 2.0) + log(total)
+end
+
+# Gamma upper tail via Legendre's continued fraction for Q(a, z) and Q(a+1, z):
+# H(q) / b = z^a * e^(-z) / Γ(a) * (1 + C_1) / (z - a + 1 + C_1), C_1 = (a - 1) h_2.
+@_brm_source function _cd_gamma_log_H_cf(q, a, b)
+    z = q / b
+    f = z + 3.0 - a
+    cc = 1e300 * one(z)
+    dd = inv(f)
+    h2 = dd
+    for k in 2:256
+        num = k * (a - k)
+        f = f + 2.0
+        dd = f + num * dd
+        dd = abs(dd) < 1e-300 ? 1e-300 * one(dd) : dd
+        cc = f + num / cc
+        cc = abs(cc) < 1e-300 ? 1e-300 * one(cc) : cc
+        dd = inv(dd)
+        h2 = h2 * (dd * cc)
+    end
+    c1 = (a - 1.0) * h2
+    return log(b) + a * log(z) - z - SpecialFunctions.loggamma(a) +
+           log((1.0 + c1) / (z - a + 1.0 + c1))
+end
+
+@_brm_source function _cd_log_G_gamma(q, a, b)
+    q <= 0.0 && return zero(q * a * b) - Inf
+    z = q / b
+    p, _ = SpecialFunctions.gamma_inc(a, z)
+    if p < 1e-20 && z < a + 1.0
+        return _cd_gamma_log_G_series(q, a, b)
+    end
+    p1, _ = SpecialFunctions.gamma_inc(a + 1.0, z)
+    g = q * p - a * b * p1
+    if g <= 0.0 && z < a + 1.0
+        return _cd_gamma_log_G_series(q, a, b)
+    end
+    return log(g)
+end
+
+@_brm_source function _cd_log_H_gamma(q, a, b)
+    if q <= 0.0
+        return log(a * b - q)
+    end
+    z = q / b
+    _, c = SpecialFunctions.gamma_inc(a, z)
+    if c < 1e-20 && z > a + 1.0
+        return _cd_gamma_log_H_cf(q, a, b)
+    end
+    _, c1 = SpecialFunctions.gamma_inc(a + 1.0, z)
+    h = a * b * c1 - q * c
+    if h <= 0.0 && z > a + 1.0
+        return _cd_gamma_log_H_cf(q, a, b)
+    end
+    return log(h)
+end
+
+# Mean a*b sits just above the Gamma median (P(a, a) ∈ (0.5, 1)), avoiding an
+# extra gamma_inc call per evaluation while keeping both tails well conditioned.
+@_brm_source _cd_above_median_gamma(d, a, b) = d > a * b
+
+# log Γ(alpha, x) = alpha*log(x) - x + log(h(alpha, x)) via Legendre's continued
+# fraction for x > alpha + 1.
+@_brm_source function _cd_gamma_upper_cf_log(alpha, x)
+    f = x + 1.0 - alpha
+    cc = 1e300 * one(x)
+    dd = inv(f)
+    h = dd
+    for k in 1:256
+        num = k * (alpha - k)
+        f = f + 2.0
+        dd = f + num * dd
+        dd = abs(dd) < 1e-300 ? 1e-300 * one(dd) : dd
+        cc = f + num / cc
+        cc = abs(cc) < 1e-300 ? 1e-300 * one(cc) : cc
+        dd = inv(dd)
+        h = h * (dd * cc)
+    end
+    return alpha * log(x) - x + log(h)
+end
+
+# Weibull lower tail: for x = (q/b)^a <= 1, integrating 1 - exp(-(t/b)^a)
+# term-by-term gives log G(q) = log(q) + log(x) - log(a+1) + log(1 + Σ (-x)^n/((n+1)!) * (a+1)/((n+1)a+1)),
+# exact to < 2e-20 with zero cancellation for any shape a > 0.
+@_brm_source function _cd_log_G_weibull(q, a, b)
+    q <= 0.0 && return zero(q * a * b) - Inf
+    logq = log(q)
+    logb = log(b)
+    logx = a * (logq - logb)
+    if logx <= 0.0
+        x = exp(logx)
+        s = one(x)
+        p = one(x)
+        for n in 1:19
+            p = -p * x / (n + 1.0)
+            s = s + p * (a + 1.0) / ((n + 1.0) * a + 1.0)
+        end
+        return logq + logx - log(a + 1.0) + log(s)
+    end
+    log_mean = logb + SpecialFunctions.loggamma(1.0 + inv(a))
+    if logx >= 700.0
+        return _cd_logsubexp(logq, log_mean)
+    end
+    x = exp(logx)
+    log_qF = x > 40.0 ? logq : logq + log(-expm1(-x))
+    p1, _ = SpecialFunctions.gamma_inc(1.0 + inv(a), x)
+    log_M = log_mean + log(p1)
+    return _cd_logsubexp(log_qF, log_M)
+end
+
+# Weibull upper tail: H(q) = ∫_q^∞ exp(-(t/b)^a) dt = (b/a) Γ(1/a, x) = b Γ(1 + 1/a) Q(1/a, x),
+# a single strictly-positive term with no subtraction.
+@_brm_source function _cd_log_H_weibull(q, a, b)
+    alpha = inv(a)
+    logb = log(b)
+    log_mean = logb + SpecialFunctions.loggamma(1.0 + alpha)
+    if q <= 0.0
+        return q == 0.0 ? log_mean : LogExpFunctions.logaddexp(log_mean, log(-q))
+    end
+    logq = log(q)
+    logx = a * (logq - logb)
+    if logx >= 700.0
+        return zero(logx) - Inf
+    end
+    x = exp(logx)
+    _, q_inc = SpecialFunctions.gamma_inc(alpha, x)
+    if x > alpha + 1.0 && q_inc < 1e-20
+        return logb - log(a) + _cd_gamma_upper_cf_log(alpha, x)
+    end
+    return log_mean + log(q_inc)
+end
+
+# Median of Weibull(a, b) is b * (log 2)^(1/a); log(log 2) = -0.36651292058166435.
+@_brm_source _cd_above_median_weibull(d, a, b) =
+    d > 0.0 && a * (log(d) - log(b)) > -0.36651292058166435
+
 # The law, stamped out once per family with its parts and mean called
 # directly: ReactiveKernels traces these bodies into the RKBRMI program, and a
 # call through a function-valued argument (or a `typeof`/`promote_type`
@@ -198,9 +500,13 @@ end
 for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_parts),
                         (:weibull, :_cd_weibull_parts))
     G, H = Symbol(:_cd_G_, family), Symbol(:_cd_H_, family)
+    logG, logH = Symbol(:_cd_log_G_, family), Symbol(:_cd_log_H_, family)
+    above = Symbol(:_cd_above_median_, family)
     mean_ = Symbol(:_cd_mean_, family)
     cdf_, ccdf_ = Symbol(:_cd_cdf_, family), Symbol(:_cd_ccdf_, family)
-    mass, density = Symbol(:_cd_mass_, family), Symbol(:_cd_density_, family)
+    logcdf_, logccdf_ = Symbol(:_cd_logcdf_, family), Symbol(:_cd_logccdf_, family)
+    mass, logmass = Symbol(:_cd_mass_, family), Symbol(:_cd_logmass_, family)
+    density = Symbol(:_cd_density_, family)
     logpdf_ = Symbol(:_cd_logpdf_, family)
     @eval begin
         # G(q) = ∫_0^q F and H(q) = ∫_q^∞ S.
@@ -231,6 +537,40 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             lower <= 0.5 && return $cdf_(u, w, a, b) - lower
             $ccdf_(l, w, a, b) - $ccdf_(u, w, a, b)
         end
+        # Log primary-censored CDF, survival and interval probability, staying
+        # finite even when linear probabilities underflow Float64.
+        @_brm_source function $logcdf_(d, w, a, b)
+            d <= 0.0 && return zero(d * w * a * b) - Inf
+            isinf(d) && return zero(d * w * a * b)
+            if d >= w && $above(d, a, b)
+                logS = _cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w)
+                return LogExpFunctions.log1mexp(logS)
+            end
+            return _cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w)
+        end
+        @_brm_source function $logccdf_(d, w, a, b)
+            d <= 0.0 && return zero(d * w * a * b)
+            isinf(d) && return zero(d * w * a * b) - Inf
+            if d >= w && $above(d, a, b)
+                return _cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w)
+            end
+            logF = _cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w)
+            return LogExpFunctions.log1mexp(logF)
+        end
+        @_brm_source function $logmass(l, u, w, a, b)
+            if u <= 0.0 || u <= l
+                return zero(l * u * w * a * b) - Inf
+            end
+            lo = max(l, zero(l))
+            if lo <= 0.0
+                return isinf(u) ? zero(l * u * w * a * b) : $logcdf_(u, w, a, b)
+            elseif isinf(u)
+                return $logccdf_(lo, w, a, b)
+            elseif lo >= w && $above(lo, a, b)
+                return _cd_logsubexp($logccdf_(lo, w, a, b), $logccdf_(u, w, a, b))
+            end
+            return _cd_logsubexp($logcdf_(u, w, a, b), $logcdf_(lo, w, a, b))
+        end
         # Density of D at d: (F(d) - F(d - w)) / w, or the survival form above the median.
         function $density(d, w, a, b)
             d <= 0 && return zero(d * w * a * b)
@@ -246,18 +586,25 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
         function $logpdf_(y, w, lower, upper, interval, a, b)
             hi = interval > 0 ? y + interval : y
             (lower <= y && hi <= upper) || return oftype(y * w * a * b, -Inf)
-            numerator = interval > 0 ? $mass(y, hi, w, a, b) : $density(y, w, a, b)
-            normaliser = lower <= 0 && isinf(upper) ? one(numerator) :
-                $mass(max(lower, zero(lower)), upper, w, a, b)
-            (numerator > 0 && normaliser > 0) || return oftype(numerator, -Inf)
-            log(numerator) - log(normaliser)
+            log_num = interval > 0 ? $logmass(1.0 * y, 1.0 * hi, w, a, b) :
+                begin
+                    dens = $density(y, w, a, b)
+                    dens > 0 ? log(dens) : oftype(dens, -Inf)
+                end
+            log_norm = lower <= 0 && isinf(upper) ? zero(log_num) :
+                $logmass(1.0 * max(lower, zero(lower)), 1.0 * upper, w, a, b)
+            (isfinite(log_num) && isfinite(log_norm)) || return oftype(log_num, -Inf)
+            log_num - log_norm
         end
         _cd_mean(::typeof($parts), a, b) = $mean_(a, b)
         _cd_G(::typeof($parts), q, a, b) = $G(q, a, b)
         _cd_H(::typeof($parts), q, a, b) = $H(q, a, b)
         _cd_cdf(::typeof($parts), d, w, a, b) = $cdf_(d, w, a, b)
         _cd_ccdf(::typeof($parts), d, w, a, b) = $ccdf_(d, w, a, b)
+        _cd_logcdf(::typeof($parts), d, w, a, b) = $logcdf_(1.0 * d, w, a, b)
+        _cd_logccdf(::typeof($parts), d, w, a, b) = $logccdf_(1.0 * d, w, a, b)
         _cd_mass(::typeof($parts), l, u, w, a, b) = $mass(l, u, w, a, b)
+        _cd_logmass(::typeof($parts), l, u, w, a, b) = $logmass(1.0 * l, 1.0 * u, w, a, b)
         _cd_density(::typeof($parts), d, w, a, b) = $density(d, w, a, b)
         censored_delay_logpdf(::typeof($parts), y, w, lower, upper, interval, a, b) =
             $logpdf_(y, w, lower, upper, interval, a, b)
@@ -283,22 +630,73 @@ _cd_params(d::Distributions.Weibull) = Distributions.params(d)       # (shape, s
 # ---- daily masses ------------------------------------------------------------
 #
 # The masses of whole-day lags, P(lag <= D < lag + 1) for lags first:last,
-# divided by the mass of those lags when normalising: what a renewal model
-# convolves with. Each is `_cd_mass_*`, the interval probability the
-# `double_interval_censored` law observes, so the two agree and keep the same
-# tail accuracy. Stamped once per family, like the law above.
+# normalised in log space (shifted softmax over the lag log-masses) when
+# normalising: what a renewal model convolves with. Evaluating the log CDF and
+# log survival once per lag boundary `d = first_lag:D` keeps the same closed
+# forms as `double_interval_censored`, avoids redundant boundary evaluations and
+# keeps the emitted JAX/C++ graphs compact. Stamped once per family, like the
+# law above.
 #
 # `@_brm_source`, like the law it calls: RK's JAX and C++ emitters translate
-# the loop from this source.
+# the loops from this source.
 for family in (:lognormal, :gamma, :weibull)
-    pmf, mass = Symbol(:_cd_pmf_, family), Symbol(:_cd_mass_, family)
+    pmf = Symbol(:_cd_pmf_, family)
+    logG, logH = Symbol(:_cd_log_G_, family), Symbol(:_cd_log_H_, family)
+    above = Symbol(:_cd_above_median_, family)
     @eval @_brm_source function $pmf(D, w, drop_zero, normalise, a, b)
         first_lag = drop_zero ? 1 : 0
-        total = normalise ? $mass(first_lag, D, w, a, b) : one(w * a * b)
-        masses = fill(zero(total), D - first_lag)
-        for k in 1:(D - first_lag)
-            lag = first_lag + k - 1
-            masses[k] = $mass(lag, lag + 1, w, a, b) / total
+        n = D - first_lag
+        proto = zero(w * a * b)
+        logw = log(w)
+        logF = fill(proto, n + 1)
+        logS = fill(proto, n + 1)
+        upper = fill(false, n + 1)
+        for j in 1:(n + 1)
+            d = 1.0 * (first_lag + j - 1)
+            if d <= 0.0
+                logF[j] = proto - Inf
+                logS[j] = proto
+                upper[j] = false
+            elseif d >= w && $above(d, a, b)
+                ls = _cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - logw
+                logS[j] = ls
+                logF[j] = LogExpFunctions.log1mexp(ls)
+                upper[j] = true
+            else
+                lf = _cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - logw
+                logF[j] = lf
+                logS[j] = LogExpFunctions.log1mexp(lf)
+                upper[j] = false
+            end
+        end
+        masses = fill(proto, n)
+        if !normalise
+            for k in 1:n
+                lm = upper[k] ? _cd_logsubexp(logS[k], logS[k + 1]) :
+                                _cd_logsubexp(logF[k + 1], logF[k])
+                masses[k] = exp(lm)
+            end
+            return masses
+        end
+        log_m = fill(proto, n)
+        m_max = proto - Inf
+        for k in 1:n
+            lm = upper[k] ? _cd_logsubexp(logS[k], logS[k + 1]) :
+                            _cd_logsubexp(logF[k + 1], logF[k])
+            log_m[k] = lm
+            if lm > m_max
+                m_max = lm
+            end
+        end
+        unnorm = fill(proto, n)
+        total = proto
+        for k in 1:n
+            u = exp(log_m[k] - m_max)
+            unnorm[k] = u
+            total = total + u
+        end
+        for k in 1:n
+            masses[k] = unnorm[k] / total
         end
         return masses
     end
@@ -329,10 +727,12 @@ from the start of the primary window, `P(k - 1 <= U + X < k)` with
 The masses are those of R primarycensored's
 `dpcens(0:(D - 1), pdist, pwindow = primary_window, swindow = 1, D = D)` and of
 [`double_interval_censored`](@ref)`(dist; primary_event = Uniform(0, primary_window),
-upper = D, interval = 1)` at each lag, from the same closed forms: below the
-median each mass is a difference of two CDF values and above it a difference
-of two survival values, so the tail masses keep their relative accuracy. It is
-differentiable in the parameters of `dist` and in `primary_window`.
+upper = D, interval = 1)` at each lag, from the same closed forms evaluated in
+log space: below the median each mass uses the log lower-tail integral and above
+it the log upper-tail integral, and normalisation happens in log space so tail
+masses stay finite and keep their relative accuracy even when `P(U + X < D)`
+underflows `Float64`. It is differentiable in the parameters of `dist` and in
+`primary_window`.
 
 ```julia
 pmf = censored_pmf(LogNormal(1.6, 0.4); D = 15)                  # lags 0:14
@@ -366,8 +766,10 @@ Distributions.cdf(d::PrimaryCensored, x::Real) =
     _cd_cdf(_cd_parts(d.dist), x - _cd_shift(d), _cd_width(d), _cd_params(d.dist)...)
 Distributions.ccdf(d::PrimaryCensored, x::Real) =
     _cd_ccdf(_cd_parts(d.dist), x - _cd_shift(d), _cd_width(d), _cd_params(d.dist)...)
-Distributions.logcdf(d::PrimaryCensored, x::Real) = log(Distributions.cdf(d, x))
-Distributions.logccdf(d::PrimaryCensored, x::Real) = log(Distributions.ccdf(d, x))
+Distributions.logcdf(d::PrimaryCensored, x::Real) =
+    _cd_logcdf(_cd_parts(d.dist), x - _cd_shift(d), _cd_width(d), _cd_params(d.dist)...)
+Distributions.logccdf(d::PrimaryCensored, x::Real) =
+    _cd_logccdf(_cd_parts(d.dist), x - _cd_shift(d), _cd_width(d), _cd_params(d.dist)...)
 Distributions.pdf(d::PrimaryCensored, x::Real) =
     _cd_density(_cd_parts(d.dist), x - _cd_shift(d), _cd_width(d), _cd_params(d.dist)...)
 Distributions.logpdf(d::PrimaryCensored, x::Real) = log(Distributions.pdf(d, x))

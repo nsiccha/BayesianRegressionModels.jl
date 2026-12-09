@@ -8,7 +8,7 @@ using BayesianRegressionModels
 using BayesianRegressionModels: censored_delay_logpdf, _cd_lognormal_parts,
     _cd_gamma_parts, _cd_weibull_parts
 using Distributions
-import Enzyme
+import Enzyme, SpecialFunctions
 using StanBlocks, BridgeStan, LogDensityProblems, ReactiveKernels, ReactiveKernelsPPL, ADTypes
 using DifferentiationInterface: AutoEnzyme
 
@@ -191,6 +191,151 @@ oracle_mass(dist, l, u, w) =
         @test_throws r"LogNormal, Gamma or Weibull" censored_pmf(Exponential(2.0); D=14)
     end
 
+    @testset "censored_pmf: deep tails (underflowing total mass)" begin
+        # 512-bit BigFloat closed-form oracles (no Float64 underflow) for deep
+        # left and right tails across all three families.
+        big_norm_cdf(x::BigFloat) = SpecialFunctions.erfc(-x / sqrt(BigFloat(2))) / 2
+        big_ln_G(x::BigFloat, m::BigFloat, s::BigFloat) = x <= 0 ? zero(x) :
+            x * big_norm_cdf((log(x) - m) / s) - exp(m + s^2 / 2) * big_norm_cdf((log(x) - m - s^2) / s)
+        big_ln_H(x::BigFloat, m::BigFloat, s::BigFloat) = x <= 0 ? exp(m + s^2 / 2) - x :
+            exp(m + s^2 / 2) * big_norm_cdf((m + s^2 - log(x)) / s) - x * big_norm_cdf((m - log(x)) / s)
+        function big_gamma_p(a::BigFloat, z::BigFloat)
+            term = inv(a); s = term
+            for n in 1:2000
+                term *= z / (a + n); s += term
+                abs(term) <= abs(s) * eps(BigFloat) * 4 && break
+            end
+            exp(a * log(z) - z - SpecialFunctions.loggamma(a)) * s
+        end
+        function big_gamma_q(a::BigFloat, z::BigFloat)
+            z <= a + 1 && return 1 - big_gamma_p(a, z)
+            f = z + 1 - a; c = BigFloat(1e300); d = inv(f); h = d
+            for k in 1:400
+                num = k * (a - k); f += 2
+                d = inv(f + num * d); c = f + num / c
+                delta = d * c; h *= delta
+                k > a + 2 && abs(delta - 1) < eps(BigFloat) * 100 && break
+            end
+            exp(a * log(z) - z - SpecialFunctions.loggamma(a)) * h
+        end
+        big_gamma_G(x::BigFloat, a::BigFloat, b::BigFloat) = x <= 0 ? zero(x) :
+            x * big_gamma_p(a, x / b) - a * b * big_gamma_p(a + 1, x / b)
+        big_gamma_H(x::BigFloat, a::BigFloat, b::BigFloat) = x <= 0 ? a * b - x :
+            b * (a * big_gamma_q(a + 1, x / b) - (x / b) * big_gamma_q(a, x / b))
+        big_weibull_G(x::BigFloat, k::BigFloat, lam::BigFloat) = x <= 0 ? zero(x) : begin
+            u = (x / lam)^k
+            x * (1 - exp(-u)) - lam * exp(SpecialFunctions.loggamma(1 + 1 / k)) * big_gamma_p(1 + 1 / k, u)
+        end
+        big_weibull_H(x::BigFloat, k::BigFloat, lam::BigFloat) = x <= 0 ?
+            lam * exp(SpecialFunctions.loggamma(1 + 1 / k)) - x :
+            lam * exp(SpecialFunctions.loggamma(1 + 1 / k)) * big_gamma_q(1 / k, (x / lam)^k)
+
+        function big_pmf_left(Gfn, a, b, D, w, dz)
+            first_lag = dz ? 1 : 0
+            F(d) = d <= 0 ? zero(BigFloat) : (Gfn(d, a, b) - Gfn(d - w, a, b)) / w
+            raw = [F(BigFloat(lag + 1)) - F(BigFloat(lag)) for lag in first_lag:(D - 1)]
+            raw ./ sum(raw)
+        end
+        function big_pmf_right(Hfn, a, b, D, w, dz)
+            first_lag = dz ? 1 : 0
+            S(d) = (Hfn(d - w, a, b) - Hfn(d, a, b)) / w
+            raw = [S(BigFloat(lag)) - S(BigFloat(lag + 1)) for lag in first_lag:(D - 1)]
+            raw ./ sum(raw)
+        end
+
+        # Far left tail where P(D < D_max) underflows Float64 (< 1e-308) on all
+        # three families (including the EpiNow2 snag reproducer cases).
+        left_cases = [
+            (Gamma(200.0, 1 / 0.05), big_gamma_G, 15, 1.0),
+            (Gamma(200.0, 1 / 0.05), big_gamma_G, 31, 1.0),
+            (Gamma(200.0, 1 / 0.09369087114301923), big_gamma_G, 15, 1.0),
+            (LogNormal(3.1785714285714284, 0.01), big_ln_G, 15, 1.0),
+            (LogNormal(3.5, 0.01), big_ln_G, 15, 1.0),
+            (LogNormal(3.5, 0.0182), big_ln_G, 15, 1.0),
+            (LogNormal(1.0, 50.0), big_ln_G, 15, 1.3),
+            (Weibull(200.0, 1000.0), big_weibull_G, 15, 1.0),
+            (Gamma(200.0, 1 / 0.05), big_gamma_G, 15, 2.5),
+            (LogNormal(3.5, 0.01), big_ln_G, 15, 2.5),
+            (Weibull(200.0, 1000.0), big_weibull_G, 15, 2.5),
+        ]
+        setprecision(BigFloat, 512) do
+            for (dist, Gfn, D, w) in left_cases
+                a, b = params(dist)
+                got = censored_pmf(dist; D, primary_window=w)
+                ref = Float64.(big_pmf_left(Gfn, BigFloat(a), BigFloat(b), D, BigFloat(w), false))
+                @test all(isfinite, got)
+                @test sum(got) ≈ 1.0 rtol = 1e-13
+                @test all(isapprox.(got, ref; rtol=1e-11, atol=1e-12))
+                # Consistent with double_interval_censored at every lag.
+                law = double_interval_censored(dist; primary_event=Uniform(0, w), upper=D, interval=1)
+                @test all(isapprox.(got, pdf.(law, 0:D-1); rtol=1e-11, atol=1e-12))
+            end
+
+            # Far right tail with drop_zero = true where P(D >= 1) underflows Float64.
+            right_cases = [
+                (LogNormal(-5.0, 0.05), big_ln_H, 15, 1.0),
+                (Gamma(20.0, 0.02), big_gamma_H, 15, 1.0),
+                (Gamma(2.5, 0.05), big_gamma_H, 15, 1.0),
+                (Gamma(1.0, 0.05), big_gamma_H, 15, 1.0),
+                (Weibull(2.0, 0.1), big_weibull_H, 15, 1.0),
+                (Weibull(5.0, 0.05), big_weibull_H, 15, 1.0),
+            ]
+            for (dist, Hfn, D, w) in right_cases
+                a, b = params(dist)
+                got = censored_pmf(dist; D, primary_window=w, drop_zero=true)
+                ref = Float64.(big_pmf_right(Hfn, BigFloat(a), BigFloat(b), D, BigFloat(w), true))
+                @test all(isfinite, got)
+                @test sum(got) ≈ 1.0 rtol = 1e-13
+                @test all(isapprox.(got, ref; rtol=1e-11, atol=1e-12))
+                law = double_interval_censored(dist; primary_event=Uniform(0, w),
+                    lower=1, upper=D, interval=1)
+                @test all(isapprox.(got, pdf.(law, 1:D-1); rtol=1e-11, atol=1e-12))
+            end
+
+            # D = 1 and normalise = false in deep left tail, plus PrimaryCensored logcdf/logccdf.
+            for dist in (Gamma(200.0, 1 / 0.05), LogNormal(3.5, 0.01), Weibull(200.0, 1000.0))
+                @test censored_pmf(dist; D=1) == [1.0]
+                unnorm = censored_pmf(dist; D=15, normalise=false)
+                @test all(isfinite, unnorm) && all(>=(0.0), unnorm)
+                pc = primary_censored(dist, Uniform(0, 1))
+                @test isfinite(logcdf(pc, 15.0)) && logcdf(pc, 15.0) < -700.0
+            end
+            @test isfinite(logccdf(primary_censored(Gamma(20.0, 0.02), Uniform(0, 1)), 10.0))
+            @test isfinite(logccdf(primary_censored(Weibull(2.0, 0.1), Uniform(0, 1)), 5.0))
+            @test isfinite(logccdf(primary_censored(LogNormal(-5.0, 0.05), Uniform(0, 1)), 1.0))
+
+            # Enzyme Reverse gradients in deep left and right tails against 512-bit BigFloat FD.
+            grad_cases = [
+                (LogNormal, big_ln_G, true, 3.5, 0.05, 15, 1.3, false),
+                (LogNormal, big_ln_G, true, 1.0, 50.0, 15, 1.3, false),
+                (Gamma, big_gamma_G, true, 200.0, 20.0, 31, 1.0, false),
+                (Weibull, big_weibull_G, true, 50.0, 100.0, 15, 1.3, false),
+                (LogNormal, big_ln_H, false, -5.0, 0.05, 15, 1.0, true),
+                (Gamma, big_gamma_H, false, 20.0, 0.02, 15, 1.0, true),
+                (Gamma, big_gamma_H, false, 2.0, 0.05, 15, 1.0, true),
+                (Weibull, big_weibull_H, false, 2.0, 0.1, 15, 1.0, true),
+            ]
+            h = BigFloat(1e-16)
+            for (law, fn, is_left, a, b, D, w, dz) in grad_cases
+                n = D - (dz ? 1 : 0)
+                wts = collect(range(0.3, 2.0; length=n))
+                f(aa, bb, ww) = sum(wts .* censored_pmf(law(aa, bb); D, primary_window=ww, drop_zero=dz))
+                g = Enzyme.autodiff(Enzyme.Reverse, f, Enzyme.Active,
+                    Enzyme.Active(a), Enzyme.Active(b), Enzyme.Active(w))[1]
+                bf(A, B, W) = sum(BigFloat.(wts) .* (is_left ?
+                    big_pmf_left(fn, A, B, D, W, dz) : big_pmf_right(fn, A, B, D, W, dz)))
+                A, B, W = BigFloat(a), BigFloat(b), BigFloat(w)
+                ga = Float64((bf(A + h, B, W) - bf(A - h, B, W)) / 2h)
+                gb = Float64((bf(A, B + h, W) - bf(A, B - h, W)) / 2h)
+                gw = Float64((bf(A, B, W + h) - bf(A, B, W - h)) / 2h)
+                @test all(isfinite, g)
+                @test g[1] ≈ ga rtol = 1e-8 atol = 1e-14
+                @test g[2] ≈ gb rtol = 1e-8 atol = 1e-14
+                @test g[3] ≈ gw rtol = 1e-8 atol = 1e-14
+            end
+        end
+    end
+
     @testset "censored_pmf: Enzyme Reverse gradients" begin
         fd(f, x; h=1e-6) = (f(x + h) - f(x - h)) / 2h
         weights = collect(range(0.3, 2.0; length=15))
@@ -310,14 +455,16 @@ oracle_mass(dist, l, u, w) =
         fd(x, i; h=1e-6) = (oracle(setindex!(copy(x), x[i] + h, i)) -
                             oracle(setindex!(copy(x), x[i] - h, i))) / 2h
         points = [[1.6, log(0.4)], [1.3, -0.7], [1.9, -1.2]]
+        sb_ln_obj = SBBRMI(brmi; mod=@__MODULE__)
+        sb_ln = stan_instantiate(sb_ln_obj)
+        rk_ln_obj = RKBRMI(brmi)
+        rk_ln = rk_logdensity_problem(rk_ln_obj; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         @testset "SBBRMI" begin
-            sb = SBBRMI(brmi; mod=@__MODULE__)
-            @test occursin("brm_censored_pmf", string(StanBlocks.stan_code(sb)))
-            problem = stan_instantiate(sb)
-            @test BridgeStan.param_unc_names(problem.model) == ["mu", "sigma"]
+            @test occursin("brm_censored_pmf", string(StanBlocks.stan_code(sb_ln_obj)))
+            @test BridgeStan.param_unc_names(sb_ln.model) == ["mu", "sigma"]
             offsets = Float64[]
             for x in points
-                v, g = LogDensityProblems.logdensity_and_gradient(problem, x)
+                v, g = LogDensityProblems.logdensity_and_gradient(sb_ln, x)
                 push!(offsets, v - oracle(x))
                 @test g ≈ [fd(x, 1), fd(x, 2)] rtol = 1e-6
             end
@@ -325,36 +472,36 @@ oracle_mass(dist, l, u, w) =
             @test maximum(offsets) - minimum(offsets) < 1e-9
         end
         @testset "RKBRMI" begin
-            rk = RKBRMI(brmi)
             # The program calls the family's positional masses, whose source
             # BRM hands to RK's JAX and C++ emitters.
-            @test occursin("_cd_pmf_lognormal", string(rkppl_model(rk)))
-            problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-            @test string.(coordinate_names(build_kernel(rk_bound_plan(rk)).layout)) == ["mu", "sigma"]
+            @test occursin("_cd_pmf_lognormal", string(rkppl_model(rk_ln_obj)))
+            @test string.(coordinate_names(build_kernel(rk_bound_plan(rk_ln_obj)).layout)) == ["mu", "sigma"]
             for x in points
-                v, g = LogDensityProblems.logdensity_and_gradient(problem, x)
+                v, g = LogDensityProblems.logdensity_and_gradient(rk_ln, x)
                 @test v ≈ oracle(x) rtol = 1e-10
                 @test g ≈ [fd(x, 1), fd(x, 2)] rtol = 1e-6
             end
             # `cpp_source` asks source providers from ReactiveKernels 0.1.601
             # on (the JAX module's parity: test/rk_jax_models.jl).
-            plan = rk_bound_plan(rk)
-            @test jax_source(rk.model, plan) isa ReactiveKernels.JAXSource
+            plan = rk_bound_plan(rk_ln_obj)
+            @test jax_source(rk_ln_obj.model, plan) isa ReactiveKernels.JAXSource
             if pkgversion(ReactiveKernels) >= v"0.1.601"
-                @test occursin("log_density", string(cpp_source(rk.model, plan; name = :log_density)))
+                @test occursin("log_density", string(cpp_source(rk_ln_obj.model, plan; name = :log_density)))
             end
         end
+        g = censored_pmf(Gamma(2.5, 1.6); D=12, drop_zero=true, primary_window=2.0) .+
+            0.002 .* cos.(1:11)
+        data_builder = @brm begin
+            shape ~ LogNormal(1.0, 0.3)
+            scale ~ LogNormal(0.5, 0.3)
+            pmf = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true,
+                primary_window = 2.0)
+            g .~ Normal.(pmf, 0.01)
+        end
+        data_brmi = data_builder((; g, nlags=12))
+        sb_gamma = stan_instantiate(SBBRMI(data_brmi; mod=@__MODULE__))
+        rk_gamma = rk_logdensity_problem(RKBRMI(data_brmi); ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         @testset "a truncation point from data, lag 0 dropped" begin
-            g = censored_pmf(Gamma(2.5, 1.6); D=12, drop_zero=true, primary_window=2.0) .+
-                0.002 .* cos.(1:11)
-            data_builder = @brm begin
-                shape ~ LogNormal(1.0, 0.3)
-                scale ~ LogNormal(0.5, 0.3)
-                pmf = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true,
-                    primary_window = 2.0)
-                g .~ Normal.(pmf, 0.01)
-            end
-            data_brmi = data_builder((; g, nlags=12))
             # At (log shape, log scale), the priors with their log Jacobians. The
             # names differ from the enclosing testset's: a local function of the
             # same name would redefine its `oracle`.
@@ -362,11 +509,50 @@ oracle_mass(dist, l, u, w) =
                     drop_zero=true, primary_window=2.0), 0.01), g)) +
                 logpdf(Normal(1.0, 0.3), x[1]) + logpdf(Normal(0.5, 0.3), x[2])
             xs = [[log(2.5), log(1.6)], [0.7, 0.2], [1.2, 0.7]]
-            sb = stan_instantiate(SBBRMI(data_brmi; mod=@__MODULE__))
-            offsets = [LogDensityProblems.logdensity(sb, x) - data_oracle(x) for x in xs]
+            offsets = [LogDensityProblems.logdensity(sb_gamma, x) - data_oracle(x) for x in xs]
             @test maximum(offsets) - minimum(offsets) < 1e-9
-            rk = rk_logdensity_problem(RKBRMI(data_brmi); ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-            @test [LogDensityProblems.logdensity(rk, x) for x in xs] ≈ data_oracle.(xs) rtol = 1e-10
+            @test [LogDensityProblems.logdensity(rk_gamma, x) for x in xs] ≈ data_oracle.(xs) rtol = 1e-10
+        end
+        @testset "deep tails on both backends" begin
+            # Reuse the compiled LogNormal and Gamma models at deep-tail
+            # parameters where linear P(D < D_max) underflows Float64, plus
+            # one Weibull model covering both deep left and right tails.
+            for x in ([3.5, log(0.05)], [3.5, log(0.0182)], [1.0, log(50.0)])
+                vs, gs = LogDensityProblems.logdensity_and_gradient(sb_ln, x)
+                vr, gr = LogDensityProblems.logdensity_and_gradient(rk_ln, x)
+                @test isfinite(vs) && isfinite(vr)
+                @test all(isfinite, gs) && all(isfinite, gr)
+                @test gs ≈ gr rtol = 1e-6 atol = 1e-12
+            end
+            for x in ([log(200.0), log(20.0)], [log(20.0), log(0.02)])
+                vs, gs = LogDensityProblems.logdensity_and_gradient(sb_gamma, x)
+                vr, gr = LogDensityProblems.logdensity_and_gradient(rk_gamma, x)
+                @test isfinite(vs) && isfinite(vr)
+                @test all(isfinite, gs) && all(isfinite, gr)
+                @test gs ≈ gr rtol = 1e-6 atol = 1e-12
+            end
+            wb_y = censored_pmf(Weibull(1.5, 5.0); D=15, drop_zero=true) .+ 0.002 .* sin.(1:14)
+            wb_brmi = (@brm begin
+                shape ~ LogNormal(0.4, 1.0)
+                scale ~ LogNormal(1.6, 1.0)
+                pmf = censored_pmf(Weibull(shape, scale); D = 15, drop_zero = true)
+                wb_y .~ Normal.(pmf, 0.01)
+            end)((; wb_y))
+            sb_wb = stan_instantiate(SBBRMI(wb_brmi; mod=@__MODULE__))
+            rk_wb_obj = RKBRMI(wb_brmi)
+            rk_wb = rk_logdensity_problem(rk_wb_obj; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+            for x in ([log(50.0), log(100.0)], [log(2.0), log(0.1)])
+                vs, gs = LogDensityProblems.logdensity_and_gradient(sb_wb, x)
+                vr, gr = LogDensityProblems.logdensity_and_gradient(rk_wb, x)
+                @test isfinite(vs) && isfinite(vr)
+                @test all(isfinite, gs) && all(isfinite, gr)
+                @test gs ≈ gr rtol = 1e-6 atol = 1e-12
+            end
+            plan_wb = rk_bound_plan(rk_wb_obj)
+            @test jax_source(rk_wb_obj.model, plan_wb) isa ReactiveKernels.JAXSource
+            if pkgversion(ReactiveKernels) >= v"0.1.601"
+                @test occursin("log_density", string(cpp_source(rk_wb_obj.model, plan_wb; name = :log_density)))
+            end
         end
     end
 
