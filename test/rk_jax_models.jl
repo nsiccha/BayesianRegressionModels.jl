@@ -563,3 +563,37 @@ end
     check_model(RKBRMI(JaxKeyedMembers.gathered_scaled(joined([vector_b,
         (; id = :a, series = false, grid = [1.1, -0.2, 0.7, 0.4], level = 0.0)]))))
 end
+
+# The daily masses of a sampled delay (`censored_pmf`), as a renewal model's
+# delay kernel: a formula prepares the call to the family's positional masses,
+# whose source (a loop over the lags) BRM hands to `jax_source`.
+@testset "censored_pmf: daily masses in an assignment" begin
+    y = censored_pmf(LogNormal(1.6, 0.4); D = 15) .+ 0.002 .* sin.(1:15)
+    check_model(RKBRMI(@brm (; y) begin
+        mu ~ Normal(1.5, 0.5)
+        sigma ~ LogNormal(-0.9, 0.3)
+        pmf = censored_pmf(LogNormal(mu, sigma); D = 15)
+        y .~ Normal.(pmf, 0.01)
+    end); values = (:pmf,))
+    # The truncation point from data, lag 0 dropped, a two-day primary window.
+    # A data integer passed as `D` is a static length in the module; arithmetic
+    # on it (`D = delay_max + 1`) is not yet: BRM emits it elementwise, and
+    # `jax_source` keeps a broadcast of static scalars dynamic.
+    g = censored_pmf(Gamma(2.5, 1.6); D = 12, drop_zero = true, primary_window = 2.0) .+
+        0.002 .* cos.(1:11)
+    check_model(RKBRMI(@brm (; g, nlags = 12) begin
+        shape ~ LogNormal(1.0, 0.3)
+        scale ~ LogNormal(0.5, 0.3)
+        pmf = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true,
+            primary_window = 2.0)
+        g .~ Normal.(pmf, 0.01)
+    end); values = (:pmf,))
+    # Unnormalised masses of a Weibull delay (its CDF's incomplete gamma).
+    v = censored_pmf(Weibull(1.5, 5.0); D = 10, normalise = false) .+ 0.002 .* sin.(1:10)
+    check_model(RKBRMI(@brm (; v) begin
+        shape ~ LogNormal(0.4, 0.3)
+        scale ~ LogNormal(1.6, 0.3)
+        pmf = censored_pmf(Weibull(shape, scale); D = 10, normalise = false)
+        v .~ Normal.(pmf, 0.01)
+    end); values = (:pmf,))
+end

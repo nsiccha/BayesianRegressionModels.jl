@@ -26,6 +26,29 @@ for def in BRM._BRM_TRACEABLE_DEFINITIONS
     @eval ReactiveKernels.@traceable $(BRM._brm_untyped_definition(def))
 end
 
+# The `@_brm_source` definitions (src/traceable_definitions.jl), by function:
+# each method's signature and its source. The provider hands a source to RK's
+# `jax_source` and `cpp_source` (0.1.601 and later) when the call's argument
+# types select that method natively, and answers `nothing` otherwise.
+const _BRM_SOURCES = IdDict{Any,Vector{Pair{Any,ReactiveKernels.TraceableSource}}}()
+for (def, signature) in BRM._BRM_SOURCE_DEFINITIONS
+    names = Tuple(f isa Symbol ? f : f.args[1] for f in BRM._brm_traceable_formals(def))
+    push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
+               signature.parameters[1].instance),
+          signature => ReactiveKernels.TraceableSource(names, def.args[2], BRM))
+end
+function _brm_source_provider(f, argument_types)
+    entries = get(_BRM_SOURCES, f, nothing)
+    entries === nothing && return nothing
+    hasmethod(f, argument_types) || return nothing
+    method = which(f, argument_types)
+    for (signature, source) in entries
+        method.sig == signature && return source
+    end
+    nothing
+end
+__init__() = ReactiveKernels.register_source_provider!(_brm_source_provider)
+
 # Stan builtins a kernel cell calls, bound to their Julia equivalents. Stan's
 # conversions between vectors and one-dimensional arrays flatten column-major,
 # as `vec` does. Its ODE solvers run RK's native bridges, which return the

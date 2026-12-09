@@ -34,6 +34,7 @@ into that order and refuses one that cannot satisfy it. With several groups
 module EpiRenewal
 
 using StanBlocks
+using BayesianRegressionModels: BayesianRegressionModels, censored_pmf
 using Distributions: UnivariateDistribution, cdf
 using Statistics: mean
 
@@ -43,16 +44,24 @@ export censored_lognormal_mass, nb_cases, censored_delay
 
 # ── Julia side ────────────────────────────────────────────────────────────────
 
+# `censored_pmf` is BayesianRegressionModels' (re-exported above): the closed
+# form for a LogNormal, Gamma or Weibull delay, with sampled parameters too.
+# For any other continuous delay this method computes the same masses by a
+# midpoint quadrature of the primary event over its day.
 """
     censored_pmf(dist; D, drop_zero=false, nq=400)
 
-Daily probability masses of a continuous delay `dist` when both ends are only
+Daily probability masses of a continuous delay `dist` that has no closed form
+in BayesianRegressionModels' [`censored_pmf`](@ref BayesianRegressionModels.censored_pmf)
+(which serves `LogNormal`, `Gamma` and `Weibull`), when both ends are only
 known to the day: `p_d = P(d <= P + T < d + 1 | P + T < D)` for `d = 0, …, D - 1`,
 with `P ~ Uniform(0, 1)` the time of the first event within its day and
-`T ~ dist`. `drop_zero=true` removes lag 0 and renormalises (a generation
-interval: nobody infects on the day of their own infection).
+`T ~ dist`, by an `nq`-point midpoint quadrature over `P`. `drop_zero=true`
+removes lag 0 and renormalises (a generation interval: nobody infects on the
+day of their own infection).
 """
-function censored_pmf(dist::UnivariateDistribution; D::Integer, drop_zero::Bool=false, nq::Integer=400)
+function BayesianRegressionModels.censored_pmf(dist::UnivariateDistribution; D::Integer,
+                                               drop_zero::Bool=false, nq::Integer=400)
     D >= 1 || throw(ArgumentError("censored_pmf: `D` must be at least 1, got $D"))
     midpoints = ((1:nq) .- 0.5) ./ nq
     F(x) = mean(cdf(dist, max(x - p, 0.0)) for p in midpoints)        # P(P + T < x)

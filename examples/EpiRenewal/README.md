@@ -40,7 +40,7 @@ page's fits and figures are this package's fits and figures.
 | reporting delay | `delay(pmf, I, past)` |
 | negative-binomial counts with a row mask (a forecast is a mask) | `cases ~ nb_cases(Y, cluster, observed)` |
 | linelist delays, doubly interval-censored and right-truncated | `delay ~ censored_delay(mu, sigma, window)` |
-| daily masses of a continuous delay, in Julia | `censored_pmf(dist; D, drop_zero)` |
+| daily masses of a continuous delay (BayesianRegressionModels' closed form for LogNormal, Gamma and Weibull, with sampled parameters too; a quadrature for other laws) | `censored_pmf(dist; D, drop_zero)` |
 | sort and validate a frame | `epi_frame(rows; time, by)` |
 
 ## The kernel comes first, as a vector or as a function

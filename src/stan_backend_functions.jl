@@ -102,6 +102,7 @@ function brm_censored_delay end
 function brm_censored_delay_lpdf end
 function brm_censored_delay_lpdfs end
 function brm_censored_delay_rng end
+function brm_censored_pmf end
 function brm_check_coordinate_transport end
 function brm_col_variances end
 function brm_cols_matrix end
