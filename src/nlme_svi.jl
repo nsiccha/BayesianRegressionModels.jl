@@ -1672,7 +1672,7 @@ function _brm_svi_controls(N; batch_size, max_iterations, lr_global, unit_step,
         sd_bound=_BRM_SVI_SD_BOUND, trend_windows=_brm_svi_default_trend_windows(patience),
         stationarity=true, coupling_baseline=true, coupling_warmup=true,
         exploration_drift=stationarity, restore_best=true, unit_reoptimize=0,
-        reoptimize_newton=true, sparse_globals=:sites)
+        reoptimize_newton=true, sparse_globals=:sites, settle_ladder=stationarity)
     B = min(batch_size, N)
     W = window === nothing ? max(cld(N, B), 100) : window
     # A default iterate-gated run may need more than 100 windows, especially
@@ -1686,7 +1686,7 @@ function _brm_svi_controls(N; batch_size, max_iterations, lr_global, unit_step,
        structured_rank_step, unit_positive_part, sd_bound, trend_windows,
        trend_skip=patience, stationarity, budget_polish=stationarity,
        coupling_baseline, coupling_warmup, exploration_drift, restore_best,
-       unit_reoptimize, reoptimize_newton, sparse_globals)
+       unit_reoptimize, reoptimize_newton, sparse_globals, settle_ladder)
 end
 
 # The windows exploration's trend test reads when the caller names none
@@ -1809,11 +1809,15 @@ end
 
 function _brm_svi_iteration_controls(run, c, phase, it)
     polishing, settling = phase === :polishing, phase === :settling
-    scale = polishing ? 1 / sqrt(1 + (it - run.polish_start) / c.window) : 1.0
+    decay = polishing ? 1 / sqrt(1 + (it - run.polish_start) / c.window) : 1.0
+    # Settling's ladder halves the unit-side steps per stage, and polishing decays from
+    # the last stage's; the global step stays at `polish_lr`
+    # (src/nlme_svi_stationarity.jl).
+    scale = decay * (polishing || settling ? _brm_svi_ladder_factor(run) : 1.0)
     # Establish the independent factors before learning their dependence. Older
     # checkpoints lack this control and retain their immediate coupling updates.
     coupling_scale = get(c, :coupling_warmup, false) && !(polishing || settling) ? 0.0 : scale
-    (; lr=scale * (polishing || settling ? c.polish_lr : c.lr_global), β=scale * c.unit_step,
+    (; lr=decay * (polishing || settling ? c.polish_lr : c.lr_global), β=scale * c.unit_step,
        whiten=polishing || settling, site_scale=scale, curvature=_brm_svi_unit_curvature_mode(c),
        positive_part=_brm_svi_unit_positive_part(c), site_step=scale * _brm_svi_site_step(c),
        structured_step=scale * _brm_svi_structured_unit_step(c),
@@ -1907,11 +1911,15 @@ function _brm_svi_finish_interval!(run, t, c, phase, synchronize! = identity)
     recovered = _brm_svi_recover!(run, t, c, synchronize!)
     if phase === :settling
         explored = _brm_svi_explored(run, c)
-        # A restore starts polishing at the saved factor with fresh moments.
-        settled = !recovered && _brm_svi_settled(windows, explored, c)
+        # A restore starts polishing at the saved factor with fresh moments. Each stage
+        # of settling's ladder reads its own windows.
+        settled = !recovered && _brm_svi_settled(windows,
+            _brm_svi_ladder_enabled(c) ? _brm_svi_stage_start(run) : explored, c)
         if settled && _brm_svi_stationarity_enabled(c)
             synchronize!(:histories)
             settled = _brm_svi_stationary!(run, c)
+            settled && _brm_svi_ladder_enabled(c) &&
+                (settled = _brm_svi_ladder_step!(run, c; names=_brm_svi_ladder_names(t)))
         end
         _brm_svi_stationarity_enabled(c) && (_brm_svi_stationarity_state(run).settled = settled)
         if settled || recovered || _brm_svi_budget_polish_due(it, c) ||
@@ -1996,7 +2004,8 @@ _brm_svi_phase_text(run, c) =
     _brm_svi_polishing(run) && run.polish_start < run.iteration ?
         "polishing $(run.iteration - run.polish_start)/$(_brm_svi_polish_iterations(run, c))" :
     _brm_svi_settling(run, c) ?
-        "settling, window $(length(run.windows) - _brm_svi_explored(run, c))" :
+        string("settling", _brm_svi_ladder_stage(run) > 0 ? ", step ladder stage $(_brm_svi_ladder_stage(run))" : "",
+            ", window $(length(run.windows) - _brm_svi_explored(run, c))") :
         "exploring, window $(length(run.windows))"
 
 _brm_svi_phase(run, c) = _brm_svi_polishing(run) ? :polishing :
@@ -2585,7 +2594,19 @@ The minibatch controls and per-subject factors below describe `laplace=nothing`.
   log sd, plus learned centering controls and linear coupling coefficients.
   Unit marginal scales include the coupling's variance. Each block needs at least 200 actual
   updates and rank-normalized/folded split-Rhat at most 1.1 in one of up to five
-  recent windows. Bulk effective sample size is reported separately; it does
+  recent windows. Units that fail that limit still pass together when none reads
+  a steady drift (Rhat above 1.5) and their recent drift is negligible on the
+  factor's own scale: each unit's last half history is split in two, and the
+  averages of every unit mean and marginal log sd are compared as settling's
+  ladder compares stage averages (`settle_ladder`), pooled over all units. Split-
+  Rhat alone holds a stationary fit of many slowly wandering units, since every
+  unit must pass and some fail by chance. Such units report `reason =
+  :negligible_drift`, and the pooled comparison is `unit_drift` on the check.
+  In the ladder's later stages, globals that fail split-Rhat over the last half
+  of the stage's history still pass when every iterate there stays within 0.2 of
+  the factor's sd (`reason = :within_tolerance`, the widest range as `band`): a
+  global whose iterates barely move has no jitter for Rhat to weigh a drift
+  against. Bulk effective sample size is reported separately; it does
   not gate the phase change. These are diagnostics of the
   optimizer iterates, not posterior draws. Histories retain at most 512 samples
   per moment by doubling their thinning interval; unit clocks advance only when
@@ -2608,6 +2629,34 @@ The minibatch controls and per-subject factors below describe `laplace=nothing`.
   `stationarity=false` uses the ELBO-only rule, as does a resumed checkpoint
   written before this control existed. Stability does not establish global
   optimality or posterior accuracy, and can miss drift below its resolution.
+- `settle_ladder` (default: on whenever `stationarity=true`) settles in stages,
+  because a constant step is stationary around a point the step itself biases. The
+  whole unit step is the main case: each unit's mean follows that iteration's draw
+  of the globals, and the globals read the jitter as unit variance. A stage ends
+  where settling's two tests pass on its own windows and history; after the first
+  stage the iterate check reads the globals alone, since the units passed theirs
+  there and a smaller unit step only moves them less. A stage's summary is the
+  average of every global mean and marginal log sd over the window the iterate
+  check passed on, with each average's Monte Carlo error. The next stage halves
+  the unit-side steps (unit, sites, structured, coupling) and starts its tests
+  afresh; the global step stays at `polish_lr`. Settling ends when two successive
+  stage averages agree. No coordinate may differ by more than 0.2 of its sd (a log
+  sd by 0.2/√2) beyond a noise allowance: a squared t quantile, at the averages'
+  effective sample sizes, sized for the number of coordinates compared. The mean
+  square difference over all coordinates, less its noise, must be at most 0.01.
+  That mean square must also be precise enough to fail a change of 0.2 in every
+  coordinate; a comparison too noisy for that moves on to the next stage instead of
+  ending settling. A single coordinate is resolved only to its allowance, so where
+  the global step's own noise dominates the stage averages, a step bias below that
+  noise can pass. Under a bias proportional to the step, the
+  difference between stages estimates what remains (Welandawe et al. 2024, RABVI),
+  and so does half the difference before it: each coordinate reads the larger.
+  Polishing then decays from the last stage's steps. A fit whose budget ends first
+  returns `converged=false`, and its warning says so. `diagnostics.stationarity.ladder` reports the stage, the step
+  factor reached and each comparison: its worst coordinate, mean excess and
+  limits. `settle_ladder=false` keeps one constant-step settling stage, as do
+  `settle_windows=0`, `stationarity=false` and checkpoints written before the
+  control existed. It needs `stationarity=true`.
 - `sd_bound` (default `2`), **a stopgap**: after every global step,
   a global whose prior reads no other coordinate has its marginal sd under q held
   at most `sd_bound` times the sd of its prior's Gaussian projection, so a global
@@ -2752,8 +2801,15 @@ function _brm_svi_fit(save, x, previous; rng=Random.default_rng(), batch_size=32
         patience=10, min_windows=40, polish_windows=20,
         settle_windows=nothing, centering=missing, coupling=missing,
         sd_bound=_BRM_SVI_SD_BOUND, trend_windows=nothing, stationarity=true,
-        restore_best=true, unit_reoptimize=0, sparse_globals=:sites, kwargs...)
+        restore_best=true, unit_reoptimize=0, sparse_globals=:sites, settle_ladder=nothing,
+        kwargs...)
     stationarity isa Bool || throw(ArgumentError("brm_svi_fit: stationarity must be a Bool"))
+    settle_ladder === nothing || settle_ladder isa Bool || throw(ArgumentError(
+        "brm_svi_fit: settle_ladder must be nothing (on with stationarity) or a Bool"))
+    settle_ladder === true && !stationarity && throw(ArgumentError(
+        "brm_svi_fit: settle_ladder compares stage averages of the iterate histories " *
+        "that stationarity=true keeps; it needs stationarity=true"))
+    settle_ladder = something(settle_ladder, stationarity)
     restore_best isa Bool || throw(ArgumentError("brm_svi_fit: restore_best must be a Bool"))
     sparse_globals in (:sites, :collapsed) || throw(ArgumentError(
         "brm_svi_fit: sparse_globals must be :sites or :collapsed, got $(repr(sparse_globals))"))
@@ -2796,7 +2852,7 @@ function _brm_svi_fit(save, x, previous; rng=Random.default_rng(), batch_size=32
         c = _brm_svi_controls(length(t.units); batch_size, max_iterations, lr_global,
             steps..., polish_lr, window, patience, min_windows, polish_windows,
             settle_windows, unit_curvature, sd_bound, trend_windows, stationarity,
-            restore_best, unit_reoptimize=Int(unit_reoptimize), sparse_globals,
+            restore_best, unit_reoptimize=Int(unit_reoptimize), sparse_globals, settle_ladder,
             unit_sampling=something(unit_sampling,
                 t.m.view.unit_partition === :connected ? :work : :uniform))
         t, _brm_svi_optimizer_state(t, previous, c, _brm_svi_run(rng, q, c, t))

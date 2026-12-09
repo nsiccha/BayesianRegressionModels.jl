@@ -10,14 +10,15 @@ import csv
 import sys
 from pathlib import Path
 
-output_dir = Path(sys.argv[1])
 import numpy as np
 
 labels=[f's{i}' for i in range(1,9)]
-stats=np.zeros((6,8,3))
-with open(output_dir / 'panel-stats.tsv') as f:
-    for w,label,n,s,ss in csv.reader(f,delimiter='\t'):
-        stats[int(w)-1,labels.index(label)]=[float(n),float(s),float(ss)]
+def read_stats(output_dir):
+    stats=np.zeros((6,8,3))
+    with open(output_dir / 'panel-stats.tsv') as f:
+        for w,label,n,s,ss in csv.reader(f,delimiter='\t'):
+            stats[int(w)-1,labels.index(label)]=[float(n),float(s),float(ss)]
+    return stats
 
 def loss_gradient(x, data, prior):
     m,r=x[:10],x[10:]
@@ -45,13 +46,14 @@ def loss_gradient(x, data, prior):
     return value,np.r_[dm,dr]
 
 initial=(np.r_[0.,np.log(.7),np.zeros(8)],np.r_[4.,.16,np.ones(8)])
-probe=np.r_[initial[0]+np.linspace(-.1,.1,10),.5*np.log(initial[1])-.2]
-val,grad=loss_gradient(probe,stats[0],initial)
-h=1e-5
-numeric=np.array([(loss_gradient(probe+h*np.eye(20)[i],stats[0],initial)[0]-loss_gradient(probe-h*np.eye(20)[i],stats[0],initial)[0])/(2*h) for i in range(20)])
-error=np.max(np.abs(grad-numeric))
-print('ORACLE_GRADIENT max_error=',error)
-assert error<1e-5
+def check_gradient(stats):
+    probe=np.r_[initial[0]+np.linspace(-.1,.1,10),.5*np.log(initial[1])-.2]
+    val,grad=loss_gradient(probe,stats[0],initial)
+    h=1e-5
+    numeric=np.array([(loss_gradient(probe+h*np.eye(20)[i],stats[0],initial)[0]-loss_gradient(probe-h*np.eye(20)[i],stats[0],initial)[0])/(2*h) for i in range(20)])
+    error=np.max(np.abs(grad-numeric))
+    print('ORACLE_GRADIENT max_error=',error)
+    assert error<1e-5
 
 def optimize(data, prior):
     x=np.r_[prior[0],.5*np.log(prior[1])]
@@ -92,34 +94,40 @@ def optimize(data, prior):
     assert np.max(np.abs(g))<1e-4
     return x[:10],np.exp(2*x[10:])
 
-oracle=[]
-prior=initial
-for i in range(6):
-    prior=optimize(stats[i],prior)
-    oracle.append(prior)
-    print('ORACLE_WINDOW',i+1,'globals=',prior[0][:2],'sd=',np.sqrt(prior[1][:2]))
-batch=optimize(stats.sum(axis=0),initial)
-print('ORACLE_BATCH globals=',batch[0][:2],'sd=',np.sqrt(batch[1][:2]))
-print('ORACLE_STREAM_BATCH mean_error=',np.abs(prior[0]-batch[0]),'sd_ratio=',np.sqrt(prior[1]/batch[1]))
+def main(output_dir):
+    stats=read_stats(output_dir)
+    check_gradient(stats)
+    oracle=[]
+    prior=initial
+    for i in range(6):
+        prior=optimize(stats[i],prior)
+        oracle.append(prior)
+        print('ORACLE_WINDOW',i+1,'globals=',prior[0][:2],'sd=',np.sqrt(prior[1][:2]))
+    batch=optimize(stats.sum(axis=0),initial)
+    print('ORACLE_BATCH globals=',batch[0][:2],'sd=',np.sqrt(batch[1][:2]))
+    print('ORACLE_STREAM_BATCH mean_error=',np.abs(prior[0]-batch[0]),'sd_ratio=',np.sqrt(prior[1]/batch[1]))
 
-factors={}
-with open(output_dir / 'panel-factors.tsv') as f:
-    for mode,w,name,m,v in csv.reader(f,delimiter='\t'):
-        factors.setdefault((mode,int(w)),{})[name]=(float(m),float(v))
-def factor(mode,i):
-    fs=factors[mode,i]
-    globals_=[k for k in fs if k not in labels]
-    assert 'a' in globals_ and len(globals_)==2,globals_
-    scale=next(k for k in globals_ if k!='a')
-    return np.array([fs[k] for k in ['a',scale]+labels]).T
-for mode in ['short','long']:
-    for i in [1,6,0]:
-        q=factor(mode,i)
-        ref=batch if i==0 else oracle[i-1]
-        print('SVI_ORACLE',mode,i,'max_mean_error=',np.max(np.abs(q[0]-ref[0])),
-            'global_mean_error=',q[0][:2]-ref[0][:2],
-            'sd_ratios=',np.sqrt(q[1]/ref[1]))
-    q=factor(mode,6)
-    direct=optimize(stats[5],factor(mode,5))
-    print('SVI_LAST_WINDOW_TARGET',mode,'max_mean_error=',np.max(np.abs(q[0]-direct[0])),
-        'sd_ratios=',np.sqrt(q[1]/direct[1]))
+    factors={}
+    with open(output_dir / 'panel-factors.tsv') as f:
+        for mode,w,name,m,v in csv.reader(f,delimiter='\t'):
+            factors.setdefault((mode,int(w)),{})[name]=(float(m),float(v))
+    def factor(mode,i):
+        fs=factors[mode,i]
+        globals_=[k for k in fs if k not in labels]
+        assert 'a' in globals_ and len(globals_)==2,globals_
+        scale=next(k for k in globals_ if k!='a')
+        return np.array([fs[k] for k in ['a',scale]+labels]).T
+    for mode in ['short','long']:
+        for i in [1,6,0]:
+            q=factor(mode,i)
+            ref=batch if i==0 else oracle[i-1]
+            print('SVI_ORACLE',mode,i,'max_mean_error=',np.max(np.abs(q[0]-ref[0])),
+                'global_mean_error=',q[0][:2]-ref[0][:2],
+                'sd_ratios=',np.sqrt(q[1]/ref[1]))
+        q=factor(mode,6)
+        direct=optimize(stats[5],factor(mode,5))
+        print('SVI_LAST_WINDOW_TARGET',mode,'max_mean_error=',np.max(np.abs(q[0]-direct[0])),
+            'sd_ratios=',np.sqrt(q[1]/direct[1]))
+
+if __name__=='__main__':
+    main(Path(sys.argv[1]))
