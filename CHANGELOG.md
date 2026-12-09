@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.514
+
+- `StatisticalPreparation.hsgp_periodic_basis` infers a concrete result:
+  `(Matrix{Float64}, Vector{Int})` for one axis and
+  `(Matrix{Float64}, Matrix{Int})` for several, with or without `by`. A
+  `ReactiveKernels` kernel that calls it now prepares under RK's strictest
+  type-stability check (`type_stability = :error`, `type_stability_level = :all`).
+  Before, the one-axis basis was `hcat` over splatted generators, which inferred
+  `Any`, and the several-axis products indexed a `CartesianIndices` of a run-time
+  tuple; RK warned that a kernel calling either was not type stable. The values
+  are unchanged bit for bit. The one-axis basis is now the formula term's own
+  (`hsgp(x; cov = :periodic)`), which evaluates a repeated value once.
+
 ## 0.2.513
 
 - `brm_check_coordinate_transport` accepts a model with no unconstrained

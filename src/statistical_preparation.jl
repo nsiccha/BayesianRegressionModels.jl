@@ -363,6 +363,11 @@ Hilbert-space approximate GP basis for the periodic kernel with the given
 (length `2k`) is the harmonic index of each column (`1..k, 1..k`).
 [`hsgp_periodic_sqrt_spd`](@ref) turns it into the coefficient weights. Use
 them with [`hsgp_periodic_effect`](@ref).
+
+`hsgp_periodic_basis` infers a concrete `(Matrix{Float64}, Vector{Int})`, with or
+without `by`, so a `ReactiveKernels` kernel that calls it prepares under RK's
+strictest type-stability check. The basis is the formula term's
+(`hsgp(x; cov = :periodic)`): a repeated value of `x` is evaluated once.
 """
 function hsgp_periodic_basis(x::AbstractVector{<:Real}; k::Integer = 20,
         period::Real, by = nothing)
@@ -371,12 +376,12 @@ function hsgp_periodic_basis(x::AbstractVector{<:Real}; k::Integer = 20,
         "hsgp_periodic_basis: `period` must be finite and positive"))
     all(isfinite, x) || throw(ArgumentError(
         "hsgp_periodic_basis: x must be finite"))
-    xs = Float64.(x)
-    w0 = 2.0 * pi / Float64(period)
-    PHI = hcat((cos.((w0 * j) .* xs) for j in 1:k)...,
-        (sin.((w0 * j) .* xs) for j in 1:k)...)
-    basis = by === nothing ? Matrix{Float64}(PHI) : _grouped_basis(PHI, by)
-    return (basis, vcat(collect(1:Int(k)), collect(1:Int(k))))
+    K = Int(k)
+    # The formula term's own periodic basis (`hsgp(x; cov = :periodic)`), filled
+    # column by column into a `Matrix{Float64}`: no splat, so it infers.
+    PHI = BRM._brm_apply_hsgp_periodic(Float64(period), Float64.(x), K)
+    basis = by === nothing ? PHI : _grouped_basis(PHI, by)
+    return (basis, repeat(1:K, 2))
 end
 
 """
@@ -387,30 +392,63 @@ scalar or per-axis. Includes constant, cosine and sine factors on each
 axis and omits only the all-constant product, leaving `prod(2k .+ 1)-1`
 columns. The returned harmonic matrix has one row per column and one
 column per axis, including zero for a constant factor. `by` uses the
-same group-fastest ordering as [`hsgp_basis`](@ref).
+same group-fastest ordering as [`hsgp_basis`](@ref). It infers a concrete
+`(Matrix{Float64}, Matrix{Int})`.
 """
 function hsgp_periodic_basis(x::AbstractVector{<:Real},
         z::AbstractVector{<:Real}, rest::AbstractVector{<:Real}...;
         k = 20, period, by = nothing)
-    axes_ = (x, z, rest...)
+    # One concrete vector type for every axis, so `axes_[j]` infers.
+    axes_ = map(a -> Float64.(a), (x, z, rest...))
     d, n = length(axes_), length(x)
     all(a -> length(a) == n, axes_) || throw(DimensionMismatch("periodic axes must have equal lengths"))
     K = Int.(_per_axis(k, d, :k))
-    periods = _per_axis(period, d, :period)
-    margins = map(1:d) do j
-        P, h = hsgp_periodic_basis(axes_[j]; k=K[j], period=periods[j])
-        (hcat(ones(n), P), vcat(0, h))
+    periods = Float64.(_per_axis(period, d, :period))
+    # Each axis's factors: a constant column, then its `2K[j]` cosines and
+    # sines. Factor `f` of axis `j` is column `offsets[j] + f` of `F`, and
+    # `H` holds its harmonic (0 for the constant).
+    widths = 2 .* K .+ 1
+    offsets = Vector{Int}(undef, d)
+    total = 0
+    for j in 1:d
+        offsets[j] = total
+        total += widths[j]
     end
-    indices = vec(collect(CartesianIndices(Tuple(2 .* K .+ 1))))[2:end]
-    PHI = Matrix{Float64}(undef, n, length(indices))
-    harmonics = Matrix{Int}(undef, length(indices), d)
-    for (m, I) in enumerate(indices)
-        col = copy(margins[1][1][:, I[1]])
-        for j in 2:d
-            col .*= margins[j][1][:, I[j]]
+    F = Matrix{Float64}(undef, n, total)
+    H = Vector{Int}(undef, total)
+    for j in 1:d
+        P, h = hsgp_periodic_basis(axes_[j]; k = K[j], period = periods[j])
+        H[offsets[j] + 1] = 0
+        for i in 1:n
+            F[i, offsets[j] + 1] = 1.0
         end
-        PHI[:, m] = col
-        harmonics[m, :] = [margins[j][2][I[j]] for j in 1:d]
+        for f in 1:(2 * K[j])
+            H[offsets[j] + 1 + f] = h[f]
+            for i in 1:n
+                F[i, offsets[j] + 1 + f] = P[i, f]
+            end
+        end
+    end
+    # Products in `CartesianIndices(widths)` order (the first axis fastest),
+    # without the first, all-constant one, multiplied axis by axis.
+    M = prod(widths) - 1
+    PHI = Matrix{Float64}(undef, n, M)
+    harmonics = Matrix{Int}(undef, M, d)
+    modes = Vector{Int}(undef, d)
+    for m in 1:M
+        r = m
+        for j in 1:d
+            modes[j] = r % widths[j] + 1
+            r = r ÷ widths[j]
+            harmonics[m, j] = H[offsets[j] + modes[j]]
+        end
+        for i in 1:n
+            v = F[i, offsets[1] + modes[1]]
+            for j in 2:d
+                v *= F[i, offsets[j] + modes[j]]
+            end
+            PHI[i, m] = v
+        end
     end
     return (by === nothing ? PHI : _grouped_basis(PHI, by), harmonics)
 end
