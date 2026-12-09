@@ -7,11 +7,14 @@ behind `docs/src/warfarin.md`.
 | --- | --- |
 | `data/warfarin_data.txt`, `data/README.md` | the 32-subject data and their provenance |
 | `data.jl` | `warfarin_data()`: the data in the per-subject form the models take; `warfarin_pd_data()`: the same plus each subject's PK medians from `results/` |
-| `reproduce.jl` | Weber's two-stage models: the StanBlocks helpers (closed-form PK, turnover ODE, the `gamma2_overdisp` family), `warfarin_pk_brmi` and `warfarin_pd_brmi`, and their lowering, `stanc` and BridgeStan checks |
+| `reproduce.jl` | Weber's two-stage models: the helpers (closed-form PK, turnover ODE, the `gamma2_overdisp` family) as StanBlocks definitions for SBBRMI and as Julia methods for RKBRMI, `warfarin_pk_brmi` and `warfarin_pd_brmi`, and their lowering, `stanc` and BridgeStan checks |
 | `joint_reproduce.jl` | `warfarin_joint_brmi`, one posterior over both channels (`JOINT.md`), with its checks |
+| `quantities.jl` | the population quantities the tables report, read by `fit.jl` and `saem.jl` |
 | `fit.jl` | the WarmupHMC fits of the three models; writes `results/` |
+| `rk_check.jl` | the three models on RKBRMI against the compiled Stan programs: log density and gradient at random points, at the declared ODE tolerances and at tighter ones; writes `results/rk_check/` |
+| `saem.jl` | the SAEM fits of the PK and the joint model (`brm_nlme_fit` with NLMEEstimation's `saem`); writes `results/saem/` |
 | `figures.jl` | the figures of the docs page from `results/` |
-| `results/` | one directory per fit (`pk/`, `pd/`, `joint/`), each with `population.tsv` (estimates and diagnostics), `fits.tsv` (sampler report), `ppc.tsv` (posterior predictive quantiles per observation) and `receipt.tsv` (what the numbers are the numbers of); `pk_subject_medians.tsv` (the second stage's inputs) |
+| `results/` | one directory per fit (`pk/`, `pd/`, `joint/`), each with `population.tsv` (estimates and diagnostics), `fits.tsv` (sampler report), `ppc.tsv` (posterior predictive quantiles per observation) and `receipt.tsv` (what the numbers are the numbers of); `pk_subject_medians.tsv` (the second stage's inputs); `saem/pk/` and `saem/joint/` with `population.tsv` (the SAEM estimates), `fits.tsv` and `receipt.tsv`, and `saem/pk/subjects.tsv` (each subject's conditional modes); `rk_check/deviations.tsv` (the largest deviation per model and ODE tolerance) with its `receipt.tsv` |
 
 ## What is reproduced
 
@@ -63,3 +66,22 @@ BRM_WARFARIN_JOINT_RUNTIME=0 julia --startup-file=no --project=test research/war
 4). The last two commands check lowering and `stanc` without a fit; with the
 variable at `1` they also instantiate BridgeStan and check a finite density
 and gradient.
+
+The SAEM fits and the RKBRMI check need NLMEEstimation.jl and the ODE solver
+packages, which `test/Project.toml` does not carry. Run them from a copy of
+the test environment that adds them:
+
+```sh
+cp test/Project.toml test/Manifest.toml test/LocalPreferences.toml <scratch-env>/
+julia --project=<scratch-env> -e 'using Pkg
+    Pkg.develop(path="<NLMEEstimation checkout>")
+    Pkg.add(["OrdinaryDiffEqLowOrderRK", "SciMLBase", "SciMLSensitivity"])'
+julia --startup-file=no --project=<scratch-env> research/warfarin/saem.jl       # results/saem/
+julia --startup-file=no --project=<scratch-env> research/warfarin/rk_check.jl   # results/rk_check/
+```
+
+`saem.jl` takes the iteration count and the models to fit as arguments
+(default 300, `pk` and `joint`). `rk_check.jl` compiles the three Stan
+programs and compares their log density and gradient with RKBRMI's at five
+random points; it then redefines the ODE prediction with tighter solver
+tolerances and compares the PD model again.

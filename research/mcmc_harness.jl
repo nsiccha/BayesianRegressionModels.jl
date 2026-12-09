@@ -179,6 +179,26 @@ function write_tsv(path, header, rows)
 end
 
 """
+The opening rows of the receipt of a run that is not an MCMC fit: the commit it
+started from, whether the tree had uncommitted changes, when and where it ran,
+and the Julia and BRM versions.
+"""
+function provenance_rows()
+    repo = dirname(@__DIR__)
+    git(args...) = try
+        strip(read(`git -C $repo $args`, String))
+    catch
+        "unavailable"
+    end
+    return [("commit", git("rev-parse", "HEAD")),
+            ("uncommitted_changes", isempty(git("status", "--porcelain")) ? "none" : "yes"),
+            ("started", Dates.format(now(), "yyyy-mm-dd HH:MM") * " local time"),
+            ("host", "a Linux fleet host, $(Threads.nthreads()) Julia threads"),
+            ("julia", string(VERSION)),
+            ("BayesianRegressionModels", string(pkgversion(BayesianRegressionModels)))]
+end
+
+"""
 Write `receipt.tsv`: what a results directory's numbers are the numbers of.
 `entries` are further `key => value` pairs (models, data, seeds, ...).
 """

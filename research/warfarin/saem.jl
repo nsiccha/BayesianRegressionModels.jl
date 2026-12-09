@@ -37,21 +37,9 @@ end
 
 "What a results directory's numbers are the numbers of."
 function write_saem_receipt(path, entries)
-    repo = dirname(dirname(@__DIR__))
-    git(args...) = try
-        strip(read(`git -C $repo $args`, String))
-    catch
-        "unavailable"
-    end
-    rows = vcat(
-        [("commit", git("rev-parse", "HEAD")),
-         ("uncommitted_changes", isempty(git("status", "--porcelain")) ? "none" : "yes"),
-         ("started", Dates.format(now(), "yyyy-mm-dd HH:MM") * " local time"),
-         ("host", "a Linux fleet host, $(Threads.nthreads()) Julia threads"),
-         ("julia", string(VERSION)),
-         ("BayesianRegressionModels", string(pkgversion(BayesianRegressionModels))),
-         ("NLMEEstimation", string(pkgversion(NLMEEstimation)))],
-        [(String(k), string(v)) for (k, v) in entries])
+    rows = vcat(provenance_rows(),
+                [("NLMEEstimation", string(pkgversion(NLMEEstimation)))],
+                [(String(k), string(v)) for (k, v) in entries])
     write_tsv(path, ["key", "value"], rows)
 end
 
