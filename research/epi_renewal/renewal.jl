@@ -243,7 +243,7 @@ StanBlocks.@deffun begin
     end
     # the seed predictor is per row and constant within a patch: read each patch's first row
     patch_seeds(log_I0_row::vector[N], pop::vector[P])::vector[P] = begin
-        T = N / P
+        T = N ÷ P
         out::vector[P]
         for g in 1:P
             out[g] = log_I0_row[(g - 1) * T + 1]
@@ -252,7 +252,7 @@ StanBlocks.@deffun begin
     end
     patch_expected_cases(log_R::vector[N], log_I0::vector[P], gamma::real, pop::vector[P], dist_flat::vector[PP],
                          gen_pmf::vector[G], delay_pmf::vector[D])::vector[N] = begin
-        T = N / P
+        T = N ÷ P
         R = to_matrix(exp(log_R), T, P)
         I = patch_infections(R, gravity_K(pop, dist_flat, gamma), log_I0, gen_pmf)
         I0 = exp(log_I0)
