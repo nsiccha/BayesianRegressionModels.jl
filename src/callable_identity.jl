@@ -56,14 +56,59 @@ function Serialization.serialize_type_data(s::_BRMCallableSerializer, @nospecial
     serialize(s, t.parameters)
 end
 
-# Lowered code reaches a nested generated function through its generated global.
+# Lowered code names imported bindings through the enclosing module's scope
+# (`GlobalRef(Main, :+)` vs `GlobalRef(MyDriver, :+)`). Resolve a defined
+# binding to its defining module whenever that module holds the identical
+# binding under the same name, so two modules calling the same imported function
+# or type produce the same digest while shadowed definitions and aliased imports
+# (`import Base: sin as cos`) stay distinct.
+function _brm_canonical_globalref(g::GlobalRef, @nospecialize(value))
+    owner = which(g.mod, g.name)
+    if owner !== g.mod && isdefined(owner, g.name) && getglobal(owner, g.name) === value
+        return GlobalRef(owner, g.name)
+    end
+    # A module's own constant binding for a module (`Main.Base` vs `Driver.Base`)
+    # names that module itself; canonicalize to its self-binding when it has one.
+    if value isa Module && isconst(g.mod, g.name)
+        mname = nameof(value)
+        if isdefined(value, mname) && getglobal(value, mname) === value
+            return GlobalRef(value, mname)
+        end
+    end
+    g
+end
+
+# Lowered code reaches a nested generated function through its generated global,
+# and other bindings through the enclosing module's `GlobalRef`.
 function Serialization.serialize(s::_BRMCallableSerializer, g::GlobalRef)
-    if startswith(String(g.name), '#') && isdefined(g.mod, g.name)
+    if isdefined(g.mod, g.name)
         value = getglobal(g.mod, g.name)
-        t = value isa Type ? Base.unwrap_unionall(value) : typeof(value)
-        t isa DataType && _brm_generated_function_type(t) && return serialize(s, value)
+        if startswith(String(g.name), '#')
+            t = value isa Type ? Base.unwrap_unionall(value) : typeof(value)
+            t isa DataType && _brm_generated_function_type(t) && return serialize(s, value)
+        end
+        g = _brm_canonical_globalref(g, value)
     end
     invoke(serialize, Tuple{Serialization.AbstractSerializer,GlobalRef}, s, g)
+end
+
+# In `Main`, Julia lowers `Base.exp` directly to `GlobalRef(Base, :exp)`; in
+# another module it emits `Base.getproperty(GlobalRef(mod, :Base), :exp)`.
+# Fold a `getproperty` on a constant module binding to that `GlobalRef` so a
+# qualified call hashes identically from `Main` and from any module.
+function Serialization.serialize(s::_BRMCallableSerializer, ex::Expr)
+    if ex.head === :call && length(ex.args) == 3 &&
+            ex.args[1] isa GlobalRef && ex.args[2] isa GlobalRef &&
+            ex.args[3] isa QuoteNode && ex.args[3].value isa Symbol
+        callee, target = ex.args[1], ex.args[2]
+        if isdefined(callee.mod, callee.name) && isconst(callee.mod, callee.name) &&
+                getglobal(callee.mod, callee.name) === Base.getproperty &&
+                isdefined(target.mod, target.name) && isconst(target.mod, target.name)
+            mod = getglobal(target.mod, target.name)
+            mod isa Module && return serialize(s, GlobalRef(mod, ex.args[3].value))
+        end
+    end
+    invoke(serialize, Tuple{Serialization.AbstractSerializer,Expr}, s, ex)
 end
 
 _brm_value_digest(x) = (io = IOBuffer(); serialize(io, x); bytes2hex(sha256(take!(io))))

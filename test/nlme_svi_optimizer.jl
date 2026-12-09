@@ -240,6 +240,34 @@ end
     # A body in a module enters too, where serialization writes only its name.
     inner = Module(:SviIdentityProbe)
     @test stable(Core.eval(inner, :(x -> x + 1))) != stable(Core.eval(inner, :(x -> x + 2)))
+    # Imported bindings resolve to their defining module, so identical anonymous
+    # callables defined in Main and in separate modules (such as test/run.jl's
+    # per-file wrapper) share one identity, including qualified module calls,
+    # while shadowed definitions and aliased imports stay distinct.
+    driver_a, driver_b = Module(:SviDriverA), Module(:SviDriverB)
+    @test stable(a) == stable(Core.eval(driver_a, :(x -> exp.(x) .+ 1)))
+    @test stable(Core.eval(driver_a, :(x -> exp.(x) .+ 1))) ==
+        stable(Core.eval(driver_b, :(x -> exp.(x) .+ 1)))
+    @test stable(eval(:(x -> Base.exp.(x) .+ 1))) ==
+        stable(Core.eval(driver_a, :(x -> Base.exp.(x) .+ 1)))
+    @test stable(eval(:(x -> Base.Math.exp.(x) .+ 1))) ==
+        stable(Core.eval(driver_a, :(x -> Base.Math.exp.(x) .+ 1)))
+    shared_holder = Module(:SviSharedHolder)
+    Core.eval(shared_holder, :(module Shared; export helper; helper(x) = x + 1; end))
+    Core.eval(shared_holder, :(module UserA; using ..Shared; f = x -> helper(x); end))
+    Core.eval(shared_holder, :(module UserB; using ..Shared; f = x -> helper(x); end))
+    @test stable(shared_holder.UserA.f) == stable(shared_holder.UserB.f)
+    shadow = Module(:SviShadow)
+    Core.eval(shadow, :(exp(x) = 2x))
+    @test stable(a) != stable(Core.eval(shadow, :(x -> exp.(x) .+ 1)))
+    alias_shadow = Module(:SviAliasShadow)
+    Core.eval(alias_shadow, :(import Base: sin as cos))
+    @test stable(Core.eval(alias_shadow, :(x -> cos(x)))) != stable(eval(:(x -> cos(x))))
+    alias_a, alias_b = Module(:SviAliasA), Module(:SviAliasB)
+    Core.eval(alias_a, :(import Base: sin as my_fn))
+    Core.eval(alias_b, :(import Base: cos as my_fn))
+    @test stable(Core.eval(alias_a, :(x -> my_fn(x)))) !=
+        stable(Core.eval(alias_b, :(x -> my_fn(x))))
     # Everything without a generated function stays itself, so its bytes do too.
     for value in (sin, Float64, [1.0, 2.0], [[1.0], [2.0]], (; a=1), "s", :s,
             Base.Fix1(sin, 1), sum ∘ abs, Any[sin, Int])
@@ -265,6 +293,18 @@ end
     @test a_identity == B._brm_rk_binding_identity(slot_b, tag)
     @test a_source == B._brm_svi_source_id(slot_b)
     @test a_identity == B._brm_rk_binding_identity(rk, tag)
+    # The same model evaluated in another module (as `test/run.jl` wraps a file)
+    # keeps the same binding identity, parts and streaming source id.
+    other_mod = Module(:SviDriverResume)
+    setglobal!(other_mod, :include, path -> Base.include(other_mod, path))
+    setglobal!(other_mod, :eval, x -> Core.eval(other_mod, x))
+    Base.include(other_mod, joinpath(@__DIR__, "nlme_svi_fixture.jl"))
+    Core.eval(other_mod, :(const svi_shift = eta -> eta .+ 0.1))
+    other_rk = Base.invokelatest(getglobal(other_mod, :RKBRMI),
+        Base.invokelatest(getglobal(other_mod, :svi_callable_model), data))
+    @test a_identity == B._brm_rk_binding_identity(other_rk, tag)
+    @test B._brm_svi_source_id(rk) == B._brm_svi_source_id(other_rk)
+    @test B._brm_svi_check_binding(other_rk, (; binding_parts=B._brm_rk_binding_parts(rk))) === nothing
     # A model with no generated function keeps its identity, so its old checkpoints do.
     plain = RKBRMI(svi_gauss_model(data))
     @test B._brm_rk_binding_identity(plain, tag) ==
