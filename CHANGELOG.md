@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.511
+## 0.2.512
 
 - `brm_nlme_model` runs the model, while it prepares it, at the unit point with
   the population coefficients and sampled scalars at their prior medians. That
@@ -34,6 +34,25 @@ instead of failing at run time.
   Stan rejects it and RKBRMI's sampler density is `-Inf` there. Before, the
   failure ended the fit. At the point a search starts from it is still an
   error. BRM's own Laplace mode search still raises the failure.
+
+## 0.2.511
+
+- RKBRMI reads a `MixtureModel` response's per-row component membership, the
+  RK form of SBBRMI's `<response>_membership`, at the same address.
+  `brm_output(rk, :y; role=:membership)` describes it: name `y_membership`,
+  `dims` `(n, K)`, labels `component_1 … component_K`, and `kind = :replayed`,
+  because an RK fit writes only its unconstrained draws.
+  `brm_output_draws(rk, draws, names; logical=:y, role=:membership)` returns
+  draws × n·K from those draws, in SBBRMI's column order (row `i`, component
+  `k`, column-major). Rows of `draws` are draws, and `names` are the backend's
+  unconstrained coordinate names, in any order. ReactiveKernelsPPL computes
+  each row's `w_k f_k(y) / sum_j w_j f_j(y)` in the RK graph as the
+  discrete-latent posterior of the row's component.
+- Covered: literal, simplex, complementary, expression and per-row weights,
+  and heterogeneous components. ReactiveKernelsPPL still refuses a mixture
+  under `censored`, `truncated`, `interval_censored` or `weighted`, with an
+  error naming the response (ReactiveKernels snag
+  `discrete-latents-65a2747e`).
 
 ## 0.2.510
 
