@@ -2,28 +2,27 @@
 # prior-family-cho-6d86788a, decision 0isrc0g).
 #
 # The program reads the code by its data name, so one program serves every
-# assignment of families. The parameter is declared once, with each entry's
-# support chosen from the code (`restricted(Flat(), lower, upper)`, whose
-# Jacobian is the one the selected law's own declaration would have), and
-# each law then scores the entries its code selects, `p[rows_k] .~ Dk.(…)`,
-# as a hand-written RKPPL program does. A law is never evaluated at an entry
-# it does not own, so an argument invalid there (a Gamma shape for an entry
-# that is Normal) does not reach it, and no unselected branch enters a
-# gradient.
+# assignment of families. The parameter is declared once, by its law: each
+# entry follows the law its code selects, on that law's support met with the
+# entry's bounds,
 #
 #     p_lower = ifelse.(code .== 2, -Inf, 0.0)
-#     p[1:n] .~ restricted.(Flat.(), p_lower, Inf)
-#     p_rows_1 = brm_family_by_rows(code, 1)
-#     p_family_1 = p[p_rows_1]
-#     p_family_1 .~ LogNormal.(m[p_rows_1], s[p_rows_1])
-#     …
+#     p[1:n] .~ p_family_by.(code, p_lower, Inf, m, s, m, s)
+#
+# where `p_family_by` binds `_BRMFamilyByLaw{Tuple{LogNormal,Normal},(2,2),
+# (false,false)}`, an RKPPL caller-owned law (rkppl-use §2, "Caller-owned
+# sampling RHS definitions"; the RK extension gives its geometry, density and
+# draw). An entry builds and scores only the law its code selects, so an
+# argument invalid at another law's entry (a Gamma shape at a Normal entry)
+# never reaches that law, and no unselected branch enters a gradient. Because
+# the declaration is the law, RKPPL draws the prior forward (`rk_prior_draws`).
 
 # The planned law of one scalar parameter or of one declared vector's element.
 struct _RKFamilyByLaw
     code::Any                  # how the program reads the code
     per_element::Bool          # whether the code holds one entry per element
     components::Vector{_RKSampledParameter}
-    per_element_args::Set{Any} # argument spellings with one entry per element
+    families::Vector{Any}      # each law's Distributions family
     lower::Any                 # each entry's support, as the program reads it
     upper::Any
 end
@@ -38,25 +37,24 @@ function _rk_family_by_parameter(name::Symbol, prior::_BRMPreparedExpr, data,
     code, value = _rk_family_by_code(name, parts.code, data)
     value = _brm_family_by_check_code(name, value, K, elements; prefix)
     components = _RKSampledParameter[]
-    per_element_args = Set{Any}()
+    families = Any[]
     lowers, uppers = Any[], Any[]
     for law in parts.laws
         component = _rk_sampled_parameter(name, law, data, consts, aliases,
             parameters, assign_names; elements)
         push!(components, component)
         base, bounds = _rk_family_by_bounds(law)
+        base.callable isa Type && base.callable <: Distributions.UnivariateDistribution ||
+            error("RK backend: every law of `$name ~ family_by(…)` is a univariate " *
+                "Distributions family, got `$(base.callable)`")
+        push!(families, base.callable)
         if elements !== nothing
-            for arg in base.args
-                spelling = _rk_vector_prior_arg(arg, name, data, elements)
-                spelling === nothing || push!(per_element_args, spelling)
-            end
+            # Each argument and bound is a number or reads one entry per element.
+            foreach(arg -> _rk_vector_prior_arg(arg, name, data, elements), base.args)
             for (side, bound) in pairs(bounds)
                 bound === nothing && continue
-                number = (law.callable === truncated ? _rk_truncation_bound :
-                    _rk_parameter_bound)(bound, name, side, data, consts, aliases,
-                    parameters, assign_names; elements)
-                number isa AbstractArray && push!(per_element_args,
-                    _rk_bound_spelling(bound, number, data, name))
+                (law.callable === truncated ? _rk_truncation_bound : _rk_parameter_bound)(
+                    bound, name, side, data, consts, aliases, parameters, assign_names; elements)
             end
         end
         natural = _brm_family_by_natural_support(base, name; prefix)
@@ -67,7 +65,7 @@ function _rk_family_by_parameter(name::Symbol, prior::_BRMPreparedExpr, data,
         push!(uppers, hi)
     end
     per_element = value isa AbstractVector
-    law = _RKFamilyByLaw(code, per_element, components, per_element_args,
+    law = _RKFamilyByLaw(code, per_element, components, families,
         _rk_family_by_select(code, per_element, lowers),
         _rk_family_by_select(code, per_element, uppers))
     _RKSampledParameter(name, :family_by, (law,), nothing, name)
@@ -138,60 +136,114 @@ function _rk_family_by_spelled_law(law::_RKFamilyByLaw)
         (last(_rk_ast_sampled(c).args) for c in law.components)...)
 end
 
-# The statements of a `family_by` parameter: `extent` is a declared vector's
+# The declaration of a `family_by` parameter: `extent` is a declared vector's
 # length as the program reads it, `nothing` a scalar parameter.
-function _rk_ast_family_by!(defs, stmts, taken, parameter::_RKSampledParameter;
+function _rk_ast_family_by!(stmts, bindings, taken, parameter::_RKSampledParameter;
         extent=nothing)
     name, law = parameter.name, only(parameter.args)
-    fresh(stem) = _rk_ast_fresh_name(string(name, "_", stem), taken)
     function named(value, stem)
         value isa Real && return value
-        binding = fresh(stem)
+        binding = _rk_ast_fresh_name(string(name, "_", stem), taken)
         push!(stmts, Expr(:(=), binding, value))
         binding
     end
     lower, upper = named(law.lower, "lower"), named(law.upper, "upper")
-    declaration = isequal(lower, -Inf) && isequal(upper, Inf) ? Expr(:call, :Flat) :
-        Expr(:call, :restricted, Expr(:call, :Flat), lower, upper)
-    if extent === nothing
-        push!(stmts, Expr(:call, :~, name, declaration))
-        values = fresh("value")
-        push!(stmts, Expr(:(=), values, Expr(:call, :fill, name, 1)))
-        count = 1
-    else
-        push!(stmts, Expr(:call, :.~, Expr(:ref, name, Expr(:call, :(:), 1, extent)),
-            _rk_ast_broadcast_law(declaration)))
-        values, count = name, extent
-    end
-    for (k, component) in enumerate(law.components)
-        rows = fresh("rows_$k")
-        call = law.per_element ?
-            _rk_ast_statistical_call!(defs, taken, :brm_family_by_rows, law.code, k; kernel=true) :
-            _rk_ast_statistical_call!(defs, taken, :brm_family_by_all_rows, law.code, k, count;
-                kernel=true)
-        push!(stmts, Expr(:(=), rows, call))
-        selected = fresh("family_$k")
-        push!(stmts, Expr(:(=), selected, Expr(:ref, values, rows)))
-        push!(stmts, Expr(:call, :.~, selected,
-            _rk_ast_broadcast_law(_rk_family_by_scored(component, law, rows))))
-    end
+    # A declared vector's law reads one code per element, so its draw knows
+    # the vector's length.
+    code = extent === nothing || law.per_element ? law.code :
+        named(Expr(:call, :fill, law.code, extent), "code")
+    # The law is bound under the parameter's name, as the program reads it.
+    callee = _rk_ast_fresh_name(string(name, "_family_by"), taken)
+    push!(bindings, callee => _rk_family_by_law_type(law))
+    arguments = Any[code, lower, upper]
+    foreach(c -> append!(arguments, c.args), law.components)
+    push!(stmts, extent === nothing ?
+        Expr(:call, :~, name, Expr(:call, callee, arguments...)) :
+        Expr(:call, :.~, Expr(:ref, name, Expr(:call, :(:), 1, extent)),
+            Expr(:., callee, Expr(:tuple, arguments...))))
     stmts
 end
 
-# One law as it scores its own entries: its per-element arguments read at those
-# entries. A declaration bound (`restricted`) only narrows the support, which the
-# declaration already holds, so the law scores its own density there; a
-# `truncated` law keeps its normalization.
-function _rk_family_by_scored(component::_RKSampledParameter, law::_RKFamilyByLaw, rows)
-    at(x) = x in law.per_element_args ? Expr(:ref, x, rows) : x
-    call = last(_rk_ast_sampled(component).args)
-    Meta.isexpr(call, :call) && call.args[1] === :restricted && (call = call.args[2])
-    indexed(ex) = Meta.isexpr(ex, :call) ? Expr(:call, ex.args[1], map(at, ex.args[2:end])...) : ex
-    if Meta.isexpr(call, :call) && call.args[1] === :truncated
-        return Expr(:call, :truncated, indexed(call.args[2]), map(at, call.args[3:end])...)
-    end
-    indexed(call)
+# The law type of a planned `family_by` law: its families, their arities and
+# whether each is normalized over its bounds (`truncated`, and the half and
+# unit-interval laws `_rk_ast_sampled` writes for one) or restricted to them.
+function _rk_family_by_law_type(law::_RKFamilyByLaw)
+    normalized(c) = c.support_override in (:positive, :interval) ||
+        c.support_override isa Tuple && first(c.support_override) === :truncated
+    _BRMFamilyByLaw{Tuple{law.families...}, Tuple(length(c.args) for c in law.components),
+        Tuple(normalized(c) for c in law.components)}
 end
+
+# `_BRMFamilyByLaw{Fs,Ar,Nm}(code, lower, upper, args...)`: the law of one
+# entry, or of a declared vector's entries when an argument holds one value per
+# entry. Law `k` is `Fs.parameters[k]` of the next `Ar[k]` arguments, on the
+# entry's support `[lower, upper]`, normalized there when `Nm[k]`. A support is
+# the selected law's own met with its bounds, and a law takes bounds either
+# from the whole `family_by` or from itself (`_brm_family_by_parts`), so
+# normalizing over the entry's support is normalizing over the law's bounds.
+struct _BRMFamilyByLaw{Fs<:Tuple,Ar,Nm,A<:Tuple} <: Distributions.ContinuousUnivariateDistribution
+    args::A
+end
+(::Type{_BRMFamilyByLaw{Fs,Ar,Nm}})(args...) where {Fs,Ar,Nm} =
+    _BRMFamilyByLaw{Fs,Ar,Nm,typeof(args)}(args)
+
+# `f(law, normalized)` for the law `code` selects; no other law is built.
+@generated function _brm_family_by_apply(f, ::Type{Fs}, ::Val{Ar}, ::Val{Nm}, code,
+        args...) where {Fs,Ar,Nm}
+    offsets = cumsum((0, Ar...))
+    K = length(Fs.parameters)
+    branch = :(throw(ArgumentError(string("family_by: the code is ", code, ", outside 1:", $K))))
+    for k in K:-1:1
+        law = Expr(:call, Fs.parameters[k], (:(args[$(offsets[k] + j)]) for j in 1:Ar[k])...)
+        branch = :(code == $k ? f($law, $(Nm[k])) : $branch)
+    end
+    branch
+end
+
+function _brm_family_by_logpdf(::Type{_BRMFamilyByLaw{Fs,Ar,Nm}}, x::Real, code, lower, upper,
+        args...) where {Fs,Ar,Nm}
+    lower <= x <= upper || return oftype(float(x), -Inf)
+    _brm_family_by_apply(Fs, Val(Ar), Val(Nm), code, args...) do law, normalized
+        normalized ? logpdf(truncated(law, lower, upper), x) : logpdf(law, x)
+    end
+end
+_brm_family_by_rand(rng, ::Type{_BRMFamilyByLaw{Fs,Ar,Nm}}, code, lower, upper,
+        args...) where {Fs,Ar,Nm} =
+    _brm_family_by_apply((law, _) -> rand(rng, truncated(law, lower, upper)),
+        Fs, Val(Ar), Val(Nm), code, args...)
+
+_brm_family_by_kind(::_BRMFamilyByLaw{Fs,Ar,Nm}) where {Fs,Ar,Nm} = _BRMFamilyByLaw{Fs,Ar,Nm}
+Distributions.logpdf(d::_BRMFamilyByLaw, x::Real) =
+    _brm_family_by_logpdf(_brm_family_by_kind(d), x, d.args...)
+# The log density of a declared vector's entries, each read at its own index.
+function _brm_family_by_logpdf(d::_BRMFamilyByLaw, x::AbstractArray)
+    _brm_shares_check_lengths(d.args, x)
+    kind, result = _brm_family_by_kind(d), zero(eltype(x))
+    for j in eachindex(x)
+        result += _brm_family_by_logpdf(kind, x[j], _brm_shares_entries(d.args, j)...)
+    end
+    result
+end
+# One entry, or a declared vector's entries when an argument holds one per entry.
+function _brm_family_by_draw(rng, d::_BRMFamilyByLaw)
+    kind = _brm_family_by_kind(d)
+    n = maximum(a -> a isa AbstractArray ? length(a) : 0, d.args)
+    n == 0 && return _brm_family_by_rand(rng, kind, d.args...)
+    [_brm_family_by_rand(rng, kind, _brm_shares_entries(d.args, j)...) for j in 1:n]
+end
+Base.rand(rng::Random.AbstractRNG, d::_BRMFamilyByLaw) = _brm_family_by_draw(rng, d)
+
+# An entry's value from its unconstrained coordinate on the support
+# `[lower, upper]`, read at run time: Stan's transform for those bounds.
+_brm_family_by_value(u, lower, upper) = isfinite(lower) ?
+    (isfinite(upper) ? lower + (upper - lower) * logistic(u) : lower + exp(u)) :
+    (isfinite(upper) ? upper - exp(u) : u)
+_brm_family_by_free(x, lower, upper) = isfinite(lower) ?
+    (isfinite(upper) ? logit((x - lower) / (upper - lower)) : log(x - lower)) :
+    (isfinite(upper) ? log(upper - x) : x)
+_brm_family_by_logjac(u, lower, upper) = isfinite(lower) ?
+    (isfinite(upper) ? log(upper - lower) - log1pexp(-u) - log1pexp(u) : u) :
+    (isfinite(upper) ? u : zero(u))
 
 # ---- Responses ----------------------------------------------------------------
 
@@ -339,9 +391,10 @@ function _rk_family_by_check_response_code(name, code, K, columns)
     # that reads a parameter is refused, since it would not be data.
     value = code isa _BRMPreparedRef ? get(columns, code.name, nothing) :
         code isa _BRMPreparedExpr ? _rk_data_only_value(code, columns) : code
-    code isa _BRMPreparedExpr && value === nothing && error(
-        "RK backend: the `family_by` code of `$name` must be data or an expression over data only")
-    value === nothing && return nothing
+    value === nothing && error(
+        "RK backend: the `family_by` code of `$name` must be integer data: a data name, " *
+        "an expression over data only, or in a `@plate` cell a data column read per " *
+        "cell (`code[i]`); got `$(code isa _BRMPreparedRef ? code.name : code)`")
     response = get(columns, name, nothing)
     if value isa AbstractVector && !isempty(value) && first(value) isa AbstractVector
         response isa AbstractVector && length(response) == length(value) &&

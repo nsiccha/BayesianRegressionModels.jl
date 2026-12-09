@@ -1398,8 +1398,8 @@ function _rk_ast_sampled(parameter::_RKSampledParameter)
                 lower, upper))
     end
     family === :Flat && return Expr(:call, :~, name, Expr(:call, :Flat))
-    # A `family_by` law is several statements (`_rk_ast_family_by!`), which
-    # only a parameter's own declaration emits.
+    # A `family_by` law is declared with its support (`_rk_ast_family_by!`),
+    # which only a parameter's own declaration emits.
     family === :family_by && error(
         "RK backend: `$name ~ family_by(…)` is a parameter's own prior; a term's " *
         "hyperparameter cannot take one")
@@ -2863,8 +2863,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 declaration=parameter.name,
                 K=something(parameter.dimension, first(parameter.args))))
         elseif _rk_is_family_by(parameter)
-            # One declaration, then each law over the entries its code selects.
-            _rk_ast_family_by!(defs, stmts, taken, parameter)
+            # One declaration by the law each entry's code selects.
+            _rk_ast_family_by!(stmts, bindings, taken, parameter)
             _rk_coordinate_record!(coordinates, (; kind=:scalar, declaration=parameter.name,
                 prior=_rk_family_by_spelled_law(only(parameter.args))))
         else
@@ -2896,7 +2896,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         end
         vector_parameter.name in owned_vectors && continue
         if _rk_is_family_by(vector_parameter)
-            _rk_ast_family_by!(defs, stmts, taken, only(vector_parameter.args);
+            _rk_ast_family_by!(stmts, bindings, taken, only(vector_parameter.args);
                 extent=something(vector_parameter.extent, vector_parameter.size))
             _rk_coordinate_record!(coordinates, (; kind=:vector,
                 declaration=vector_parameter.name, family=vector_parameter.family,

@@ -4727,6 +4727,8 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     # so the plate is count-form over `outer` for them while bound positionals
     # keep slicing; the dropped cell parameter becomes a fresh per-cell `~`.
     kept_params = slice_params[kept]
+    _sb_check_cell_family_by_codes(body_stmts, data, kept_names, kept_params,
+        _brm_inline_scope(lam))
     body_stmts = _sb_cell_formulas!(body_stmts, data, target, kept_names, kept_params,
         _brm_inline_scope(lam);
         labels=isempty(grouped) && isempty(ragged_specs) ? (nsub === nothing ? () : 1:nsub) : g_vals,
@@ -5448,6 +5450,8 @@ end
 function _sb_family_by_component(component, target)
     component isa ExprColumn || error(
         "sbimpl: every law of `$target ~ family_by(…)` is a distribution call, got `$component`")
+    # A law takes `restricted(D, lower, upper)` as a prior does.
+    getf(component) === restricted && (component = _brm_restricted_law(component))
     if getf(component) === truncated
         spec = _brm_response_modifier_plan(component; prefix="sbimpl: `$target`")
         spec.base isa ExprColumn || error(
@@ -5484,6 +5488,65 @@ function _sb_family_by_code!(data, target, code, value)
     key
 end
 
+# A cell's `family_by` codes, checked when the model is bound as a top-level
+# code is (`_brm_family_by_check_code`): the generated family scores any code
+# past `K - 1` by the last law, so a code outside `1:K` must never reach it.
+# The code is an integer or a data column the cell reads (`code[i]`, one per
+# row of the cell or one per cell): `names[j]` is the data key of the cell's
+# input `params[j]`, holding one value per cell.
+function _sb_check_cell_family_by_codes(body, data, names, params, scope)
+    columns = Dict(zip(params, names))
+    wrappers = (weighted, truncated, censored, interval_censored)
+    head(law) = Meta.isexpr(law, :call) ? _sb_cell_family_binding(scope, first(law.args)) : nothing
+    function visit(x)
+        x isa Expr || return
+        if Meta.isexpr(x, :call, 3) && x.args[1] in (:~, :.~)
+            target, law = x.args[2], x.args[3]
+            while head(law) in wrappers && length(law.args) >= 2
+                law = law.args[2]
+            end
+            head(law) === family_by && length(law.args) >= 3 &&
+                _sb_check_cell_family_by_code(target, law.args[2], length(law.args) - 2,
+                    data, columns)
+        end
+        foreach(visit, x.args)
+    end
+    foreach(visit, body)
+end
+function _sb_check_cell_family_by_code(target, code, K, data, columns)
+    code isa Integer && return _brm_family_by_check_code(target, code, K, nothing; prefix="sbimpl")
+    key = code isa Symbol ? get(columns, code, nothing) : nothing
+    key !== nothing && haskey(data, key) || error(
+        "sbimpl: the `family_by` code of `$target` must be integer data: in a `@plate` " *
+        "cell, a data column the cell reads (`code[i]`); got `$code`")
+    values = Any[v for cell in data[key] for v in (cell isa AbstractArray ? vec(cell) : (cell,))]
+    _brm_family_by_check_code(target, values, K, length(values); prefix="sbimpl")
+end
+
+# A law's bounds met with its own support, as an entry's support is: a bound
+# below a LogNormal's zero is that zero. Stan declares the vector's entries on
+# these bounds (StanBlocks folds the slices' supports per coordinate), so an
+# entry never leaves its law's support. A data vector of bounds is met entry by
+# entry and shipped as data `<target>_<side>_<k>`.
+function _sb_family_by_met_bounds(data, target, k, c, n)
+    natural = _brm_family_by_natural_support(c.base, target; prefix="sbimpl")
+    natural === nothing && return c   # `Uniform(a, b)` declares its own support
+    function meet(side, f, edge, bound)
+        (bound === nothing || isinf(edge)) && return bound
+        value = _brm_data_value(bound)
+        value isa Real && return f(edge, Float64(value))
+        value isa AbstractVector{<:Real} || return _sb_bound_intersection(f, edge, bound)
+        key = Symbol(target, :_, side, :_, k)
+        haskey(data, key) && error(
+            "sbimpl: `$target[1:n] .~ family_by.(…)` reserves data key `$key`, but that " *
+            "name is already used. Rename the parameter.")
+        data[key] = f.(edge, collect(Float64, value))
+        NamedColumn(key, DataColumn(data[key]))
+    end
+    merge(c, (; lower=meet(:lower, max, natural[1], c.lower),
+                upper=meet(:upper, min, natural[2], c.upper)))
+end
+
 # Read the arguments with one entry per element at the slice's entries.
 function _sb_family_by_slice_args(x::Expr, rows, data, n)
     x.head === :call || x.head === :parameters || x.head === :kw || return x
@@ -5506,7 +5569,8 @@ function _sb_emit_family_by_vector!(stmts, data, target, law, n, n_key)
     code = _sb_family_by_code!(data, target, parts.code, value)
     push!(stmts, Expr(:(::), target, Expr(:ref, :vector, n_key)))
     counter = Ref(0)
-    for (k, component) in enumerate(parts.laws)
+    for (k, c) in enumerate(parts.components)
+        component = _sb_family_by_law(_sb_family_by_met_bounds(data, target, k, c, n))
         rows = Symbol(target, :_rows_, k)
         haskey(data, rows) && error(
             "sbimpl: `$target[1:n] .~ family_by.(…)` reserves the name `$rows`, but that " *

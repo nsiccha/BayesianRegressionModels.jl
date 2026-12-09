@@ -17,7 +17,7 @@ change of `code` rebinds data instead of compiling a new program:
 ```julia
 p ~ family_by(k, LogNormal(a, b), Gamma(c, d), Normal(e, f))
 params[1:n] .~ restricted.(family_by.(code, LogNormal.(m, s), Gamma.(m, s),
-                                      Normal.(m, s)), lower, upper)
+                                      Normal.(m, s)), lo, hi)
 y ~ family_by(model, Poisson(mu), NegativeBinomial2(mu, phi))
 ```
 
@@ -132,7 +132,7 @@ function _brm_family_by_parts(prior::_BRMPreparedExpr, target; prefix)
         "$prefix: `$target ~ family_by(…)` takes no keywords besides bounds")
     length(inner.args) >= 2 || error(
         "$prefix: `$target ~ family_by(code, D1, D2, …)` needs a code and at least one law")
-    code, laws = first(inner.args), inner.args[2:end]
+    code, laws = first(inner.args), map(_brm_family_by_restricted_law, inner.args[2:end])
     for law in laws
         law isa _BRMPreparedExpr && law.callable isa Union{Type,typeof(truncated)} ||
             error("$prefix: every law of `$target ~ family_by(…)` is a distribution " *
@@ -144,6 +144,24 @@ function _brm_family_by_parts(prior::_BRMPreparedExpr, target; prefix)
         end
     end
     (; code, laws=map(wrap, laws))
+end
+# A law of `family_by` takes `restricted(D, lower, upper)` as a prior does: the
+# declaration-bound form `D(…; lower, upper)` (`_brm_restricted_law`), an
+# infinite end left open.
+_brm_family_by_restricted_law(law) = law
+function _brm_family_by_restricted_law(law::_BRMPreparedExpr)
+    law.callable === restricted || return law
+    base, bounds = length(law.args) == 3 && isempty(law.kwargs) ?
+        (law.args[1], (; lower=law.args[2], upper=law.args[3])) :
+        length(law.args) == 1 && all(in((:lower, :upper)), keys(law.kwargs)) ?
+        (only(law.args), law.kwargs) : error("BRM preparation: `restricted` takes a " *
+            "distribution and its bounds, `restricted(D, lower, upper)` or `restricted(D; lower, upper)`")
+    base isa _BRMPreparedExpr && !any(in((:lower, :upper)), keys(base.kwargs)) || error(
+        "BRM preparation: `restricted(D, ...)` needs a distribution call `D(args...)` " *
+        "without `lower`/`upper` keywords of its own")
+    open = (; (k => v for (k, v) in pairs(bounds)
+        if !(v isa Real && v == (k === :lower ? -Inf : Inf)))...)
+    _BRMPreparedExpr(base.callable, base.args, merge(base.kwargs, open))
 end
 _brm_family_by_text(x::_BRMPreparedExpr) = string(x.callable, "(…)")
 _brm_family_by_text(x::_BRMPreparedRef) = string(x.name)

@@ -866,16 +866,6 @@ function _rk_order_value_statements(statements, data_names, definitions=(); obse
         setdiff!(names, data_names)
         setdiff!(names, _rk_source_loop_indices!(Set{Symbol}(), statement))
     end
-    # A `~` on a value an assignment defines is a density factor on that value
-    # (rkppl-use §9), such as a `family_by` law scoring the entries its code
-    # selects (src/rk_family_by.jl): it reads the value rather than defining it.
-    assigned = Set{Symbol}()
-    for (statement, names) in zip(statements, outputs)
-        _rk_observation_source_statement(statement) || union!(assigned, names)
-    end
-    for (statement, names) in zip(statements, outputs)
-        _rk_observation_source_statement(statement) && setdiff!(names, assigned)
-    end
     producers = Dict{Symbol,Int}()
     for (index, names) in enumerate(outputs), name in names
         haskey(producers, name) && error("RK backend: multiple emitted definitions of `$name`")

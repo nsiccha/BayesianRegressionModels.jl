@@ -732,7 +732,7 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
             family = first(getargs(family))
         end
         head = family isa ExprColumn ? getf(family) : nothing
-        # `family_by`: one ordinary value observation per law (rk_family_by.jl).
+        # `family_by`: one value observation through its density (rk_family_by.jl).
         head === family_by && return true
         head === MixtureModel && _rk_mixture_value_weights(program, family) &&
             return true
