@@ -67,7 +67,10 @@ counts to the fitted observation vector.
 A continuous delay is not rounded independently of the primary event time.
 An infection occurs somewhere within its calendar day. The data preparation
 integrates over a uniform within-day offset before assigning probability to
-successive report days, then normalizes over the chosen support. The
+successive report days, then normalizes over the chosen support.
+[`censored_pmf`](@ref) returns these masses for a LogNormal, Gamma or Weibull
+delay, from the same law as the `double_interval_censored` family, and also
+computes them from sampled parameters inside a model. The
 probability vectors enter the model as data, so another generation interval
 or reporting-delay distribution changes the fit without changing the model
 body. This example conditions on those distributions; their uncertainty is
