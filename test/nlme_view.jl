@@ -459,6 +459,68 @@ end
     @test moved[2] != values[2]
 end
 
+# A closed form with no value where its two rates are equal. At the zero
+# unconstrained point every subject has log_ka == log_ke == 0; at the prior
+# medians the two differ.
+function two_rate_curve(t::AbstractVector, dose::Real, log_ka::Real, log_ke::Real)
+    log_ka == log_ke && error("two_rate_curve has no value where its rates are equal")
+    ka, ke = exp(log_ka), exp(log_ke)
+    dose * ka / (ka - ke) .* (exp.(-ke .* t) .- exp.(-ka .* t))
+end
+
+function nlme_two_rate(data)
+    @brm data begin
+        sigma ~ Exponential(1)
+        log_ka ~ 1 + (1 | pk | subject)
+        log_ke ~ 1 + (1 | pk | subject)
+        effect(log_ka, Intercept) ~ Normal(0.5, 1)
+        effect(log_ke, Intercept) ~ Normal(-2, 1)
+        @plate for i in eachindex(log_ka)
+            pred[i] = two_rate_curve(t[i], dose[i], log_ka[i], log_ke[i])
+            dv[i] ~ normal(pred[i], sigma)
+        end
+    end
+end
+
+@stestset "a model with no density at the zero unconstrained point is prepared at its prior medians" begin
+    backend = RKBRMI(nlme_two_rate(NLME_PLATE_DATA))
+    zero_point = zeros(length(coordinate_names(backend.model.layout)))
+    @test_throws "no value where its rates are equal" Base.invokelatest(
+        pointwise_query(backend), zero_point)
+    m = brm_nlme_model(backend; ad_backend=NLME_AD)
+    @test m.unit == zero_point
+    # The preparation point: θ and σ at their prior medians (an Exponential(1)
+    # scale has median log 2, on the log scale), every scale and η as at the
+    # unit point.
+    medians = Dict(:log_ka_Intercept => 0.5, :log_ke_Intercept => -2.0)
+    expected = copy(zero_point)
+    expected[m.theta] = [medians[c] for c in m.view.coordinates[m.theta]]
+    expected[m.sigma] = [log(log(2))]
+    @test m.prepared ≈ expected atol=1e-12
+    @test m.prepared[setdiff(eachindex(zero_point), m.theta, m.sigma)] ==
+        zero_point[setdiff(eachindex(zero_point), m.theta, m.sigma)]
+    named = Dict(:log_ka_Intercept => 0.3, :log_ke_Intercept => -1.9)
+    θ = [named[c] for c in m.view.coordinates[m.theta]]
+    σ = [log(0.8)]
+    H = [0.15 -0.2 0.05; -0.1 0.25 0.3]
+    margin(predictor) = findfirst(b -> b.predictor === predictor, m.view.block_margins)
+    d = NLME_PLATE_DATA
+    # Every subject's conditional log-likelihood, written out from the equations.
+    oracle = map(eachindex(m.view.levels)) do i
+        r = only(m.view.rows[i])
+        ka = exp(named[:log_ka_Intercept] + H[margin(:log_ka), i])
+        ke = exp(named[:log_ke_Intercept] + H[margin(:log_ke), i])
+        pred = d.dose[r] * ka / (ka - ke) .* (exp.(-ke .* d.t[r]) .- exp.(-ka .* d.t[r]))
+        sum(logpdf.(Normal.(pred, exp(only(σ))), d.dv[r]))
+    end
+    values, G = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
+    @test values ≈ oracle rtol=1e-12
+    @test size(G) == size(H) && all(isfinite, G)
+    for i in eachindex(m.view.levels)
+        @test brm_nlme_loglikelihood(m, i, θ, σ, H[:, i]) ≈ oracle[i] rtol=1e-12
+    end
+end
+
 @stestset "a subject plate cell gives one subject value and η gradient" begin
     m = brm_nlme_model(RKBRMI(nlme_plate_pk(NLME_PLATE_DATA)); ad_backend=NLME_AD)
     named = Dict(Symbol("pop_log_CL.beta_pop.1") => 0.2,

@@ -1512,6 +1512,25 @@ function _brm_nlme_unit_point(backend::RKBRMI, view::BRMNLMEView;
     u
 end
 
+# The packed point at which `brm_nlme_model` runs the model while it prepares
+# it: the pointwise densities it attributes, the footprints it checks and the
+# run with which RK prepares each native derivative. It is the unit point with
+# the population coordinates (`population`: θ and σ) at their prior medians,
+# where a fit started from `brm_nlme_start(m)` first evaluates the model. The
+# unit point itself need not be a point of the model, since its population
+# coordinates are all zero: there a closed form with two rates is 0 / 0 for a
+# subject whose rates are equal, and an ODE can be unstable. A coordinate whose
+# prior has no median keeps its unit-point value. No prepared value depends on
+# the point.
+function _brm_nlme_preparation_point(backend::RKBRMI, view::BRMNLMEView, unit, population)
+    start, chosen = _brm_nlme_prior_median_point(backend, view, unit)
+    point = copy(unit)
+    for j in intersect(chosen, population)
+        point[j] = start[j]
+    end
+    point
+end
+
 # A block's factor, or a stratified block's `K × K × levels(by)` factors.
 _brm_nlme_identity_factor(L::AbstractMatrix) = L == I
 _brm_nlme_identity_factor(L::AbstractArray{<:Any,3}) =
@@ -1854,10 +1873,11 @@ end
 
 # Each pointwise density's subject, and the observations whose subjects were
 # measured (`_brm_nlme_measured_subjects`) rather than read from their rows.
-function _brm_nlme_attribution(backend::RKBRMI, view::BRMNLMEView, query, unit)
+# `point` is the model's preparation point (`_brm_nlme_preparation_point`).
+function _brm_nlme_attribution(backend::RKBRMI, view::BRMNLMEView, query, point)
     view.unit_partition === :connected && return _brm_nlme_connected_attribution(
-        view, keys(_rk_pointwise_values(query, unit)))
-    fields = _rk_pointwise_values(query, unit)
+        view, keys(_rk_pointwise_values(query, point)))
+    fields = _rk_pointwise_values(query, point)
     L = sum(length, view.rows)
     row_subject = zeros(Int, L)
     for (i, rows) in enumerate(view.rows), r in rows
@@ -1938,7 +1958,7 @@ function _brm_nlme_attribution(backend::RKBRMI, view::BRMNLMEView, query, unit)
         end
         # Densities on rows of their own (a fragment's rows, read through an
         # index or joined by its own plate): measured.
-        probe === nothing && (probe = _brm_nlme_dependence_probe(query, unit, view))
+        probe === nothing && (probe = _brm_nlme_dependence_probe(query, point, view))
         push!(attribution, name => _brm_nlme_measured_subjects(probe, view, name))
         push!(measured, name)
     end
@@ -1951,14 +1971,15 @@ end
 # that reads one subject's η changes in exactly the evaluation that moved that
 # subject, so its changes over the bits spell the subject's index: 2⌈log₂ n⌉
 # evaluations for every density at once. The probe's base point moves every
-# coordinate of the unit point too, by fixed random amounts, so that no
-# coefficient sits at zero there and hides a dependence (the unit point's
-# unconstrained coordinates are all zero); the η moves are fixed random
-# amounts as well, so that two η a density reads do not cancel.
-function _brm_nlme_dependence_probe(query, unit, view::BRMNLMEView)
+# coordinate of the preparation point too, by fixed random amounts, so that no
+# coefficient sits at zero there and hides a dependence (every η, and every
+# coordinate without a prior median, is zero at the preparation point); the η
+# moves are fixed random amounts as well, so that two η a density reads do not
+# cancel.
+function _brm_nlme_dependence_probe(query, point, view::BRMNLMEView)
     rng = Random.Xoshiro(20261029)
-    amounts(lo) = (lo .+ lo .* rand(rng, length(unit))) .* rand(rng, (-1, 1), length(unit))
-    base = unit .+ amounts(0.1)
+    amounts(lo) = (lo .+ lo .* rand(rng, length(point))) .* rand(rng, (-1, 1), length(point))
+    base = point .+ amounts(0.1)
     shift = amounts(0.2)
     n = length(view.levels)
     moved(subjects) = _brm_nlme_moved_values(query, base, shift, view, subjects)
@@ -2257,10 +2278,10 @@ _rk_nlme_cell_footprint_query(q::_BRMNLMECellQuery) =
 _rk_nlme_cell_value(q::_BRMNLMECellQuery, point, row) =
     _rk_nlme_cell_value(_brm_nlme_cell_query(q), point, row)
 
-_brm_nlme_cell_queries(backend::RKBRMI, cells, partitioned, unit, progress=nothing) =
+_brm_nlme_cell_queries(backend::RKBRMI, cells, partitioned, prepared, progress=nothing) =
     map(cells) do cell
         query = _BRMNLMECellQuery(() -> _rk_nlme_cell_query(backend, cell.names,
-            partitioned, unit))
+            partitioned, prepared))
         (; cell.names, cell.positions, cell.elementwise, query)
     end
 
@@ -2381,8 +2402,8 @@ function _brm_nlme_new_evaluator(m)
         "gradients run beside other threads, and this Enzyme lacks the " *
         "concurrent-GC repair, so a gradient can use freed memory; use Enzyme's " *
         "dogfood line (from 72d5d25) or call the model from one task at a time")
-    _BRMNLMEEvaluator(false, _rk_nlme_partition_query(m.cell_gradient.context, m.unit),
-        copy(m.unit), nothing)
+    _BRMNLMEEvaluator(false, _rk_nlme_partition_query(m.cell_gradient.context,
+        m.cell_gradient.prepared), copy(m.unit), nothing)
 end
 
 # The evaluator's gradient plan: the model's own for the first evaluator, a
@@ -2406,7 +2427,11 @@ function _brm_nlme_on_plan!(evaluate!, gradient, plan, m, i, θ, σ, η)
     end
 end
 
-function _brm_nlme_partition_queries(backend, cells, view, unit, partitioned, progress=nothing)
+# `prepared` is the point at which the partition's kernels are prepared and its
+# footprints read (the model's preparation point for the model's own
+# partition); `unit` is the base of the point they are evaluated at.
+function _brm_nlme_partition_queries(backend, cells, view, unit, partitioned, progress=nothing;
+        prepared=unit)
     _brm_with_phases(progress, (context="Bind partition keys",
             query="Prepare partition kernel", footprints="Check coordinate ownership")) do phases
         context = _brm_run_phase(phases.context) do _
@@ -2414,13 +2439,13 @@ function _brm_nlme_partition_queries(backend, cells, view, unit, partitioned, pr
         end
         query = _brm_run_phase(phases.query) do _
             try
-                _rk_nlme_partition_query(context, unit)
+                _rk_nlme_partition_query(context, prepared)
             catch error
                 _rk_nlme_is_partition_separability_error(error) || rethrow()
                 # RK reports packed positions. On refusal only, use the same
                 # structural cell reads as sparse curvature to name BRM's
                 # foreign coordinates, including dormant branches.
-                _brm_nlme_structural_reads(cells, unit, view)
+                _brm_nlme_structural_reads(cells, prepared, view)
                 _brm_nlme_error("brm_nlme_model: observation partition reads effect " *
                     "coordinates owned by another subject: " * sprint(showerror, error))
             end
@@ -2431,7 +2456,7 @@ function _brm_nlme_partition_queries(backend, cells, view, unit, partitioned, pr
                     description="Unit footprints") do node
                 map(eachindex(view.subject_coordinates)) do i
                     footprint = if i in labels
-                        read = _rk_nlme_partition_query_footprint(query, unit, i)
+                        read = _rk_nlme_partition_query_footprint(query, prepared, i)
                         _brm_nlme_check_partition_ownership(view, i, read)
                         read
                     else
@@ -2444,7 +2469,8 @@ function _brm_nlme_partition_queries(backend, cells, view, unit, partitioned, pr
         end
         point = copy(unit)
         (; context, query, labels, footprints, state=Ref{Any}(nothing),
-            lock=ReentrantLock(), point, evaluators=_brm_nlme_evaluator_pool(query, point))
+            lock=ReentrantLock(), point, prepared,
+            evaluators=_brm_nlme_evaluator_pool(query, point))
     end
 end
 
@@ -2487,7 +2513,7 @@ end
 # slots maps only the globals and unit effects requested by this consumer.
 function _brm_nlme_partition_plan(partition, unit, globals, view;
         units=view.subject_coordinates)
-    sampler = _rk_nlme_partition_sampler(partition.context, unit)
+    sampler = _rk_nlme_partition_sampler(partition.context, partition.prepared)
     indices = [_brm_nlme_unit_selection(globals, block) for block in units]
     footprints = map(eachindex(indices)) do i
         i in partition.labels || return Int[]
@@ -2530,7 +2556,7 @@ end
 # one-per-caller contract), sharing the read-only tables, which scale with the
 # units.
 function _brm_nlme_worker_plan(plan, partition, unit)
-    merge(plan, (; sampler=_rk_nlme_partition_sampler(partition.context, unit),
+    merge(plan, (; sampler=_rk_nlme_partition_sampler(partition.context, partition.prepared),
         gradients=[zeros(length(g)) for g in plan.gradients],
         local_gradients=[zeros(length(g)) for g in plan.local_gradients],
         point=copy(unit)))
@@ -2566,10 +2592,10 @@ end
 # Individual cell supports preserve the sparse eta-Hessian pattern. One
 # footprint kernel per observation group is reused for all its cells, without
 # AD, numeric probes or a retained partition plan per cell. Keep block order.
-function _brm_nlme_structural_reads(cells, unit, view; progress=nothing)
+function _brm_nlme_structural_reads(cells, point, view; progress=nothing)
     queries = view.unit_partition === :connected ? nothing :
         map(cell -> _rk_nlme_cell_footprint_query(cell.query), cells)
-    place = zeros(Int, length(unit))
+    place = zeros(Int, length(point))
     map(eachindex(view.subject_coordinates)) do i
         block = view.subject_coordinates[i]
         place[block] .= eachindex(block)
@@ -2577,9 +2603,9 @@ function _brm_nlme_structural_reads(cells, unit, view; progress=nothing)
             group = map(cell.positions[i]) do p
                 footprint = if view.unit_partition === :connected
                     support = view.factor_supports[only(cell.names)][p]
-                    support === :whole ? eachindex(unit) : support
+                    support === :whole ? eachindex(point) : support
                 else
-                    _rk_nlme_cell_footprint(queries[g], unit, p)
+                    _rk_nlme_cell_footprint(queries[g], point, p)
                 end
                 _brm_nlme_check_partition_ownership(view, i, footprint)
                 block[sort!([place[j] for j in footprint if place[j] != 0])]
@@ -2653,6 +2679,8 @@ mutable struct BRMNLMEModel{B<:RKBRMI,S,Q,V,O,J,C,G,P}
     const sigma::Vector{Int}
     const eta_blocks::Vector{Int}
     const unit::Vector{Float64}
+    # Where preparation runs the model (`_brm_nlme_preparation_point`).
+    const prepared::Vector{Float64}
     const observations_query::O
     const observations_pushforward::J
     const observed::Vector{Vector{Float64}}
@@ -2761,6 +2789,16 @@ computes them. Overlapping calls need Enzyme's concurrent-GC repair (Enzyme
 dogfood from `72d5d25`). Without it the first call that would need a second
 evaluator raises a `BRMNLMEViewError`. Batched calls run on the calling task.
 
+**Where the model is run.** Preparing runs the model: to read the pointwise
+densities it attributes and the coordinates each unit reads, and once for
+each native derivative RK prepares. It runs at the unit point with the
+population coefficients and sampled scalars at their prior medians, which is
+where a fit started from [`brm_nlme_start`](@ref)`(m)` first evaluates it, so
+the model needs a density there. It needs none at the zero unconstrained
+point, where a closed form with two rates is 0 / 0 for a subject whose rates
+are equal. A coordinate whose prior has no median stays at zero. No prepared
+value depends on the point.
+
 `progress` reports the preparation through Treebars: pass a Treebars node and
 the call builds a `Prepare NLME model` node under it, with one phase per step
 (subject partition, pointwise sampler, observation attribution, η
@@ -2810,15 +2848,19 @@ function _brm_nlme_model(backend::RKBRMI, node; ad_backend, observation_ad_backe
                 "estimators own a Gaussian random-effect prior")
             v, _brm_nlme_unit_point(backend, v; shared_point)
         end
+        theta = findall(r -> r === :population ||
+            (shared_point === nothing && r === :shared_latent), view.role)
+        sigma = findall(==(:scalar), view.role)
+        prepared = _brm_nlme_preparation_point(backend, view, unit, vcat(theta, sigma))
         sampler = _brm_run_phase(phases.sampler) do _
-            _rk_retained_pointwise_sampler(backend; ad_backend)
+            _rk_retained_pointwise_sampler(backend; ad_backend, u0=prepared)
         end
         pointwise, attribution, measured = _brm_run_phase(phases.attribution) do _
             query = _rk_pointwise_query(backend)
-            query, _brm_nlme_attribution(backend, view, query, unit)...
+            query, _brm_nlme_attribution(backend, view, query, prepared)...
         end
         eta_hvp = _brm_run_phase(phases.eta_hvp) do _
-            _rk_eta_hvp_query(backend, unit, ad_backend)
+            _rk_eta_hvp_query(backend, prepared, ad_backend)
         end
         eta_blocks = Int[]
         previous = nothing
@@ -2838,28 +2880,26 @@ function _brm_nlme_model(backend::RKBRMI, node; ad_backend, observation_ad_backe
                 # no direction to push forward.
                 (_rk_observation_query(backend),
                  forward_backend === nothing || all(isempty, view.subject_coordinates) ? nothing :
-                    _rk_observation_pushforward(backend, view, unit, forward_backend),
+                    _rk_observation_pushforward(backend, view, prepared, forward_backend),
                  _brm_nlme_observed(backend, attribution, length(view.levels))...)
             end : (nothing, nothing, Vector{Vector{Float64}}(), Pair{Symbol,Vector{Int}}[])
-        theta = findall(r -> r === :population ||
-            (shared_point === nothing && r === :shared_latent), view.role)
-        sigma = findall(==(:scalar), view.role)
         cells = _brm_nlme_subject_cells(backend, view, attribution, measured)
         cell_query, cell_gradient = cells === nothing ? (nothing, nothing) :
             _brm_run_phase(phases.cells) do phase
                 partitioned = _rk_nlme_partitioned(backend, view)
-                queries = _brm_nlme_cell_queries(backend, cells, partitioned, unit, phase)
+                queries = _brm_nlme_cell_queries(backend, cells, partitioned, prepared, phase)
                 partition = _brm_with_progress(phase; description="Value partition") do node
-                    _brm_nlme_partition_queries(backend, queries, view, unit, partitioned, node)
+                    _brm_nlme_partition_queries(backend, queries, view, unit, partitioned, node;
+                        prepared)
                 end
                 queries, partition
             end
         population_prior = _brm_run_phase(phases.prior) do _
-            _rk_nlme_population_prior(backend, unit, ad_backend)
+            _rk_nlme_population_prior(backend, prepared, ad_backend)
         end
         BRMNLMEModel(view, backend, sampler, pointwise, eta_hvp, attribution,
             theta, sigma,
-            eta_blocks, unit, observations_query, observations_pushforward,
+            eta_blocks, unit, prepared, observations_query, observations_pushforward,
             observed, observation_attribution, cell_query, cell_gradient,
             population_prior, Ref{Any}(nothing), Dict{Vector{Int},Any}(), _BRMSVITargetSlot())
     end
@@ -2937,7 +2977,7 @@ function _brm_nlme_cell_state(m::BRMNLMEModel)
             reads = if _brm_nlme_ragged(m.view)
                 steps = length(m.view.subject_coordinates) * length(m.cell_query)
                 _brm_with_counter(node, steps; description="Cell structural footprints") do c
-                    _brm_nlme_structural_reads(m.cell_query, m.unit, m.view; progress=c)
+                    _brm_nlme_structural_reads(m.cell_query, m.prepared, m.view; progress=c)
                 end
             else
                 nothing

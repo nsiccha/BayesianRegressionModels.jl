@@ -12,6 +12,29 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.511
+
+- `brm_nlme_model` runs the model, while it prepares it, at the unit point with
+  the population coefficients and sampled scalars at their prior medians. That
+  is where a fit started from `brm_nlme_start(m)` first evaluates the model.
+  Before, it ran the model at the zero unconstrained point, so a model with no
+  density there could not be prepared: a closed form with two rates is 0 / 0
+  where they are equal (a 70 kg subject of an allometric PK model whose
+  coefficients are all zero), and an ODE can be unstable at unit rates. The
+  model's new `prepared` field holds the point; `unit` is unchanged, and no
+  prepared value depends on the point. A coordinate whose prior has no median
+  stays at zero. `brm_svi_fit`'s target and the sparse Laplace problems still
+  prepare their own queries at the unit point.
+- With NLMEEstimation loaded, a point where a numerical method cannot evaluate
+  the model (`ReactiveKernels.NumericalFailure`, for example an ODE solve that
+  exceeds `maxsteps`) reaches an estimator as a `DomainError` from the
+  conditional log-likelihood, gradient, Hessian, Gaussian-moment and Laplace
+  protocol methods, with RK's message. `saem`, `focei` and `empirical_bayes`
+  then reject that trial point like one with a non-finite density, as compiled
+  Stan rejects it and RKBRMI's sampler density is `-Inf` there. Before, the
+  failure ended the fit. At the point a search starts from it is still an
+  error. BRM's own Laplace mode search still raises the failure.
+
 ## 0.2.510
 
 - **Breaking:** on RKBRMI, every simplex (an authored `Dirichlet` parameter,

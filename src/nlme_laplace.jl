@@ -281,7 +281,7 @@ function _rk_laplace_third end
 
 function _brm_laplace_third_query(p::BRMLaplaceProblem)
     p.third[] === nothing || return p.third[]
-    p.third[] = _rk_laplace_third_query(p.model.backend, p.model.unit, p.ad_backend)
+    p.third[] = _rk_laplace_third_query(p.model.backend, p.model.prepared, p.ad_backend)
 end
 
 # Each unit's share of the sampler density, up to constants: its attributed

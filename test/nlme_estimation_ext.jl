@@ -891,3 +891,69 @@ end
     @test all(isfinite, fit.draws)
     @test_throws "needs at least one random effect" brm_nlme_fit(m, focei)
 end
+
+# A numerical method that cannot evaluate a model function throws a
+# `ReactiveKernels.NumericalFailure`, as RK's ODE solvers do when a solve exceeds
+# its step limit. Here a decay curve stands in for one: it refuses rates above
+# `exp(2)`.
+struct RateLimitFailure <: ReactiveKernels.NumericalFailure end
+function limited_decay(t::AbstractVector, dose::Real, log_k::Real)
+    log_k > 2 && throw(RateLimitFailure())
+    dose .* exp.(-exp(log_k) .* t)
+end
+
+# Compiled Stan rejects such a point and RKBRMI's sampler density is -Inf there
+# (test/rk_ode_solve_failure.jl). An NLME estimator takes the same signal from
+# its model as a `DomainError`, and then rejects the trial point. Before, the
+# failure left the protocol method as it was thrown and ended the fit.
+@stestset "a numerical failure in the model is a DomainError to the NLME estimators" begin
+    model = @brm NLME_PLATE_DATA begin
+        sigma ~ Exponential(1)
+        log_k ~ 1 + (1 | subject)
+        @plate for i in eachindex(log_k)
+            pred[i] = limited_decay(t[i], dose[i], log_k[i])
+            dv[i] ~ normal(pred[i], sigma)
+        end
+    end
+    m = brm_nlme_model(RKBRMI(model); ad_backend=NLME_AD)
+    n = NLMEEstimation.nsubjects(m)
+    everyone = collect(1:n)
+    θ, σ = [-1.0], [log(0.8)]
+    H = reshape([0.1, -0.2, 0.3], 1, n)
+    values = NLMEEstimation.conditional_loglikelihoods(m, everyone, θ, σ, H)
+    @test all(isfinite, values)
+    _, gradients = NLMEEstimation.conditional_loglikelihoods_and_gradients(m, everyone, θ, σ, H)
+    @test all(isfinite, gradients)
+
+    # Subject 2's rate is exp(-1 + 4): beyond the limit.
+    outside = copy(H)
+    outside[1, 2] = 4.0
+    failure = try
+        NLMEEstimation.conditional_loglikelihood(m, 2, θ, σ, outside[:, 2])
+        nothing
+    catch err
+        err
+    end
+    @test failure isa DomainError
+    @test failure.val isa RateLimitFailure
+    @test occursin("outside the model's support", failure.msg)
+    @test occursin("RateLimitFailure", failure.msg)    # RK's own message is kept
+    @test_throws DomainError NLMEEstimation.conditional_loglikelihoods(m, everyone, θ, σ, outside)
+    @test_throws DomainError NLMEEstimation.conditional_loglikelihoods(m, [2], θ, σ, outside[:, [2]])
+    @test_throws DomainError NLMEEstimation.conditional_loglikelihood_and_gradient(
+        m, 2, θ, σ, outside[:, 2])
+    @test_throws DomainError NLMEEstimation.conditional_loglikelihood_and_population_gradient(
+        m, 2, θ, σ, outside[:, 2])
+    @test_throws DomainError NLMEEstimation.conditional_loglikelihoods_and_gradients(
+        m, everyone, θ, σ, outside)
+    @test_throws DomainError NLMEEstimation.conditional_loglikelihood_hessian_blocks(
+        m, everyone, θ, σ, outside)
+
+    # The other subjects' values at that point are the ones they had, and the
+    # refused evaluations leave nothing behind.
+    @test NLMEEstimation.conditional_loglikelihoods(m, [1, 3], θ, σ, outside[:, [1, 3]]) ≈
+        values[[1, 3]] rtol=1e-12
+    @test NLMEEstimation.conditional_loglikelihoods(m, everyone, θ, σ, H) == values
+    _, again = NLMEEstimation.conditional_loglikelihoods_and_gradients(m, everyone, θ, σ, H)
+    @test again == gradients
+end

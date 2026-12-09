@@ -95,15 +95,17 @@ end
 # and retained branches. Gaussian subject priors remain independent family
 # instances and are never used to merge or deduplicate those instances.
 function _brm_nlme_connected_view(backend, view)
-    unit = _brm_nlme_unit_point(backend, view)
-    fields = _rk_pointwise_values(_rk_pointwise_query(backend), unit)
+    # The model is run where `brm_nlme_model` runs it (`_brm_nlme_preparation_point`).
+    point = _brm_nlme_preparation_point(backend, view, _brm_nlme_unit_point(backend, view),
+        findall(in((:population, :scalar, :shared_latent)), view.role))
+    fields = _rk_pointwise_values(_rk_pointwise_query(backend), point)
     partitioned = _rk_nlme_partitioned(backend, view)
     supports = Dict{Symbol,Vector{Union{Symbol,Vector{Int}}}}()
     for (name, values) in pairs(fields)
-        query = _rk_nlme_cell_query(backend, (name,), partitioned, unit)
+        query = _rk_nlme_cell_query(backend, (name,), partitioned, point)
         footprint = _rk_nlme_cell_footprint_query(query)
         supports[name] = Union{Symbol,Vector{Int}}[
-            let read = _rk_nlme_raw_cell_footprint(footprint, unit, i)
+            let read = _rk_nlme_raw_cell_footprint(footprint, point, i)
                 read === :whole ? :whole : copy(read)
             end for i in eachindex(values)]
     end
