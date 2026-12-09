@@ -23,7 +23,7 @@ built, plan = rk.model, rk_bound_plan(rk)
 values = prepare_query(built, plan, (:mu_delay, :sigma_delay, :log_R))
 dim = LogDensityProblems.dimension(problem)
 inits = [0.1 .* randn(Xoshiro(70 + c), dim) for c in 1:4]
-# The first gradient compiles the model; time it apart from the sampling.
+# The first gradient, timed apart from the sampling (`compile_s`).
 compile_secs = @elapsed LogDensityProblems.logdensity_and_gradient(problem, inits[1])
 # Each chain picks its own metric. A chain with a diagonal one, which cannot
 # follow the zone effects' scale against their offsets, diverged on 6.5% of its

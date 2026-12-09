@@ -41,8 +41,10 @@ instead of failing at run time.
   `examples/EpiRenewal/shared_delay.jl`): the line list observes it through
   `double_interval_censored` and its `censored_pmf` masses convolve each zone's
   infections, with reproduction numbers pooled across zones. It is one
-  posterior on SBBRMI and RKBRMI, translates to JAX, and a fit recovers the
-  delay and every zone's reproduction number.
+  posterior on SBBRMI and RKBRMI and translates to JAX. A fit on RKBRMI of its
+  simulation, 56 days and a 300-case line list, recovers the delay: both
+  parameters lie inside their 90% bands. Its R(t, zone) bands cover 84% of the
+  224 zone-days (`examples/EpiRenewal/results/shared_delay.json`).
 
 ## 0.2.527
 

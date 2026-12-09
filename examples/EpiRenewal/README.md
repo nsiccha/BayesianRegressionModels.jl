@@ -75,6 +75,37 @@ rows = epi_frame((; day, patch, cases, observed, seed_mean); time=:day, by=:patc
 data = merge(rows, (; gen_pmf, delay_pmf, pop, dist_flat, C))   # shared fields go in after
 ```
 
+## Line lists and counts that share one delay
+
+`epirenewal_shared_delay_model` (`models.jl`) samples one LogNormal reporting
+delay and reads it twice. A line list observes each case's delay through BRM's
+`double_interval_censored` family, right-truncated at the analysis day. The
+delay's daily masses (`censored_pmf`) convolve each zone's infections into its
+expected case counts. The zones' reproduction numbers share an intercept and a
+daily walk, and each zone adds its own effect.
+
+`shared_delay.jl` simulates four zones for 56 days and a line list of 300
+cases (91 distinct delay and observation-time rows). `shared_delay_fit.jl` fits
+it on RKBRMI with WarmupHMC's `completion_warmup_mcmc` (4 chains of 1000 draws,
+Enzyme reverse mode) and writes `results/shared_delay.json`. Its last run took
+1849 s on one thread, on a host loaded above its CPU count:
+
+| | truth | posterior mean | 90% band |
+|---|---|---|---|
+| `mu_delay` | 1.60 | 1.622 | [1.553, 1.694] |
+| `sigma_delay` | 0.45 | 0.410 | [0.371, 0.453] |
+
+- R(t, zone): the 90% bands cover the truth on 84.4% of the 224 zone-days
+  (84–86% in each zone). The posterior median is 0.060 from the truth on
+  average, and the posterior mean is 1.3% below it. A zone's days share the walk
+  and the intercept, so their misses are not independent.
+- 69 coordinates; the smallest ESS is 442 and the largest R-hat 1.006.
+- Each chain picks its own metric: pathfinder, adaptive, diagonal and
+  pathfinder here. They diverged on 4, 0, 4 and 11 of their 1000 draws; the
+  adaptive one halved its step size once (`divergence_tolerance=0.05`). An
+  earlier run without that keyword lost a chain at completion's admission
+  checks.
+
 ## Scope
 
 - Deterministic renewal only: infections are a function of `R` and the seeds.
