@@ -1,0 +1,19 @@
+quantity	unit	description	estimate
+tlag	h	population lag time	0.8451
+ka	1/h	population absorption rate	0.9474
+CL	L/h	population clearance at 70 kg	0.1348
+V	L	population volume at 70 kg	7.996
+sd(logit tlag)		between-subject SD of the lag logit	0.7721
+sd(log ka)		between-subject SD of log ka	0.8248
+sd(log CL)		between-subject SD of log CL	0.264
+sd(log V)		between-subject SD of log V	0.1457
+sigma_pk	mg/L	additive PK noise scale	0.365
+kappa_pk		PK overdispersion (times 25)	3.854
+R0	%	population baseline prothrombin complex activity	97.58
+1/kout	h	population turnover time	18.49
+EC50	mg/L	population concentration of half-maximal inhibition	1.14
+sd(log R0)		between-subject SD of log R0	0.03603
+sd(log 1/kout)		between-subject SD of log turnover time	0.1098
+sd(log EC50)		between-subject SD of log EC50	0.4319
+sigma_pd	%	additive PD noise scale	0.6419
+kappa_pd		PD overdispersion (times 625)	0.1071
