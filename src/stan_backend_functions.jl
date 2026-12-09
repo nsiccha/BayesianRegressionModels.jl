@@ -83,6 +83,8 @@ function _sb_term_sd_submodel end
 function _sb_unmarked_value end
 function _sb_vector_positive_priors end
 function _sb_vector_prior_family end
+function _sb_family_by_family end
+function _sb_family_by_restricted end
 function _sb_vector_priors end
 function _sb_walk_new_steps! end
 function _traced_output_kinds end
@@ -166,6 +168,10 @@ function brm_lower_cell_values end
 function brm_lower_vector end
 function brm_member_effects end
 function brm_mixture_rows_int end
+function brm_family_by_count end
+function brm_family_by_rows end
+function brm_family_by_all_rows end
+function brm_family_by_pick end
 function brm_multinomial end
 function brm_multinomial_lpmf end
 function brm_multinomial_lpmfs end

@@ -1398,6 +1398,11 @@ function _rk_ast_sampled(parameter::_RKSampledParameter)
                 lower, upper))
     end
     family === :Flat && return Expr(:call, :~, name, Expr(:call, :Flat))
+    # A `family_by` law is several statements (`_rk_ast_family_by!`), which
+    # only a parameter's own declaration emits.
+    family === :family_by && error(
+        "RK backend: `$name ~ family_by(…)` is a parameter's own prior; a term's " *
+        "hyperparameter cannot take one")
     family === :LKJCovarianceFactor && error(
         "RK backend: covariance factors require explicit scale and LKJ statements")
     Expr(:call, :~, name, Expr(:call, family, parameter.args...))
@@ -2857,6 +2862,11 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             _rk_coordinate_record!(coordinates, (; kind=:lkj_cholesky,
                 declaration=parameter.name,
                 K=something(parameter.dimension, first(parameter.args))))
+        elseif _rk_is_family_by(parameter)
+            # One declaration, then each law over the entries its code selects.
+            _rk_ast_family_by!(defs, stmts, taken, parameter)
+            _rk_coordinate_record!(coordinates, (; kind=:scalar, declaration=parameter.name,
+                prior=_rk_family_by_spelled_law(only(parameter.args))))
         else
             sampled = _rk_ast_sampled(parameter)
             push!(stmts, sampled)
@@ -2885,6 +2895,14 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             continue
         end
         vector_parameter.name in owned_vectors && continue
+        if _rk_is_family_by(vector_parameter)
+            _rk_ast_family_by!(defs, stmts, taken, only(vector_parameter.args);
+                extent=something(vector_parameter.extent, vector_parameter.size))
+            _rk_coordinate_record!(coordinates, (; kind=:vector,
+                declaration=vector_parameter.name, family=vector_parameter.family,
+                gaussian=nothing))
+            continue
+        end
         stmt = _rk_ast_vector_parameter(vector_parameter)
         stmt === nothing && continue
         # Name the independent Gaussian law's arguments so inference can read

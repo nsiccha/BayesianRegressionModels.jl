@@ -732,6 +732,8 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
             family = first(getargs(family))
         end
         head = family isa ExprColumn ? getf(family) : nothing
+        # `family_by`: one ordinary value observation per law (rk_family_by.jl).
+        head === family_by && return true
         head === MixtureModel && _rk_mixture_value_weights(program, family) &&
             return true
         # A censored delay observes through its BRM-owned law
@@ -1621,6 +1623,13 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
         observation = _rk_observation_input_cells(observation, cells)
         distribution = _rk_align_kernel_observation_arguments!(defs, stmts, bindings, taken,
             plan, observation, distribution)
+        # `family_by`: each row observed by the law its code selects (rk_family_by.jl).
+        if distribution.callable === family_by
+            push!(stmts, _rk_observation_statement(observation,
+                _rk_family_by_observation!(defs, bindings, taken, observation, distribution,
+                    modifier, plan.columns), taken))
+            continue
+        end
         _rk_emit_observation_source!(defs, stmts, bindings, taken,
             observation, distribution, plan.columns[observation.name]) && continue
         joint = observation isa _RKNestedObservation &&

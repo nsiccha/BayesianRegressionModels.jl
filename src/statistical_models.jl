@@ -373,6 +373,21 @@ function brm_structured_inputs(prepared_inputs, indices)
         prepared.source, state, prepared.dependencies)]
 end
     ),
+    # `family_by(code, D1, D2, …)` (src/family_by.jl): the entries whose
+    # family is the `k`-th, read from the code at run time, so one program
+    # serves every assignment of families.
+    brm_family_by_rows = :(
+brm_family_by_rows(code, k) = begin
+    rows = findall(code .== k)
+    return rows
+end
+    ),
+    brm_family_by_all_rows = :(
+brm_family_by_all_rows(code, k, n) = begin
+    rows = findall(fill(code == k, n))
+    return rows
+end
+    ),
     brm_factor_dummy = :(
 brm_factor_dummy(values, level) = begin
     dummy = ReactiveKernels.plate(values) do value
@@ -607,6 +622,11 @@ const _BRM_STATISTICAL_VALUE_DOCS = (
         covariate: `K - 1` coordinates for a group of `K` entries."""),
     brm_structured_inputs = @_rk_definition_doc("""
         A structured term's prepared input with each field's row indices set to `indices`."""),
+    brm_family_by_rows = @_rk_definition_doc("""
+        The entries whose `family_by` code is `k`: the positions at which `code` equals `k`."""),
+    brm_family_by_all_rows = @_rk_definition_doc("""
+        The entries of a `family_by` law with one shared code: all `n` entries when `code`
+        is `k`, else none."""),
     brm_factor_dummy = @_rk_definition_doc("""
         The indicator column of one factor level: `1.0` where `values` equals `level`, else `0.0`."""),
     brm_prepared_indices = @_rk_definition_doc("""

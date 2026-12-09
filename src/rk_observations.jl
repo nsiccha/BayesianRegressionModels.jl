@@ -614,6 +614,7 @@ function _rk_fitted_source(emitted, conditioned; retained=(), coordinates=nothin
             changed = true
         end
     end
+    _rk_keep_density_factors!(kept, needed, statements, outputs, references)
     for i in eachindex(statements)
         (kept[i] || isdisjoint(outputs[i], retained)) && continue
         closure, reads = Set([i]), copy(references[i])
@@ -633,6 +634,38 @@ function _rk_fitted_source(emitted, conditioned; retained=(), coordinates=nothin
     _rk_drop_unfitted_records!(coordinates, outputs, kept)
     _rk_with_main(emitted, Expr(:block, statements[kept]...))
 end
+# A density factor, a `~` on a value an assignment defines (rkppl-use §9),
+# has no reader of its own: it is part of the prior of the parameters that
+# value reads, such as a `family_by` law scoring the entries its code selects
+# (src/rk_family_by.jl). It is kept, with what it reads, whenever one of those
+# parameters is.
+function _rk_keep_density_factors!(kept, needed, statements, outputs, references)
+    sampling = [_rk_observation_source_statement(s) for s in statements]
+    assigned = Set{Symbol}()
+    foreach(i -> sampling[i] || union!(assigned, outputs[i]), eachindex(statements))
+    factor = [sampling[i] && !isempty(outputs[i]) && issubset(outputs[i], assigned)
+              for i in eachindex(statements)]
+    for i in eachindex(statements)
+        (kept[i] || !factor[i]) && continue
+        closure, reads = Set([i]), copy(references[i])
+        changed = true
+        while changed
+            changed = false
+            for j in eachindex(statements)
+                (j in closure || factor[j] || isdisjoint(outputs[j], reads)) && continue
+                push!(closure, j)
+                union!(reads, references[j])
+                changed = true
+            end
+        end
+        any(j -> kept[j] && _rk_source_samples(statements[j]), closure) || continue
+        for j in closure
+            kept[j] || (kept[j] = true; union!(needed, references[j]))
+        end
+    end
+    kept
+end
+
 # Withholding changes the observation likelihood. Authored priors and their
 # coordinates stay in the program, including priors used only by that response.
 function _rk_active_observation_source(emitted, conditioned, held_out)

@@ -7086,6 +7086,9 @@ function _rk_sampled_parameter(name::Symbol, prior::_BRMPreparedExpr,
         assign_names::Set{Symbol}; elements::Union{Nothing,Int}=nothing)
     prefix = "RK backend"
     callable = prior.callable
+    # `family_by(code, D1, …)`, bare or in a bounds wrapper (src/rk_family_by.jl).
+    _brm_is_family_by(prior) && return _rk_family_by_parameter(name, prior, data,
+        consts, aliases, parameters, assign_names; elements)
     declaration_bounds = callable !== truncated &&
         any(key -> key in (:lower, :upper), keys(prior.kwargs))
     family_prior = declaration_bounds ? _BRMPreparedExpr(callable,
@@ -7096,7 +7099,7 @@ function _rk_sampled_parameter(name::Symbol, prior::_BRMPreparedExpr,
         # Keyword bounds are validated inside the truncated gate.
         _rk_truncated_prior(prior, name, (bound, side) ->
             _rk_truncation_bound(bound, name, side, data,
-                consts, aliases, parameters, assign_names), spell)
+                consts, aliases, parameters, assign_names; elements), spell)
     elseif callable === LocationScale
         _rk_locationscale_studentt(family_prior, name)
     else
@@ -7116,13 +7119,10 @@ function _rk_sampled_parameter(name::Symbol, prior::_BRMPreparedExpr,
     end
     if declaration_bounds
         lower = _rk_parameter_bound(get(prior.kwargs, :lower, -Inf),
-            name, :lower, data, consts, aliases, parameters, assign_names)
+            name, :lower, data, consts, aliases, parameters, assign_names; elements)
         upper = _rk_parameter_bound(get(prior.kwargs, :upper, Inf),
-            name, :upper, data, consts, aliases, parameters, assign_names)
-        if lower isa Number && upper isa Number
-            lower < upper || error("$prefix: parameter `$name` " *
-                "declaration bounds require lower < upper")
-        end
+            name, :upper, data, consts, aliases, parameters, assign_names; elements)
+        _rk_check_bound_order(name, lower, upper, "declaration bounds")
         support_override = (:restricted, spell(get(prior.kwargs, :lower, nothing), lower),
             spell(get(prior.kwargs, :upper, nothing), upper))
     end
@@ -7241,25 +7241,48 @@ end
 # the data scalars it reads, so the emitted program serves every value, and from
 # RKPPL 0.1.108 (below BRM's floor) so does the lowered one: the constrain transform
 # reads the bound at run time (ReactiveKernels snag `rkppl-sized-vect-69604d32`).
-_rk_bound_spelling(_bound, value, _data, _name) = value
+# A declared vector's bound with one entry per element is a data vector, read
+# by its name or its data expression in the same way.
+_rk_bound_spelling(_bound, value, _data, _name) = _rk_literal_bound(value)
 _rk_bound_spelling(bound::_BRMPreparedRef, value, data, _name) =
-    value isa Real && _rk_data_scalar(bound.name, data) ? bound.name : value
+    value isa Real && _rk_data_scalar(bound.name, data) ? bound.name :
+    value isa AbstractArray && _rk_data_array(bound.name, data) ? bound.name :
+    _rk_literal_bound(value)
 function _rk_bound_spelling(bound::_BRMPreparedExpr, value, data, name)
-    value isa Real || return value
+    value isa Real || value isa AbstractArray || return value
     refs = _brm_prepared_references(bound)
     !isempty(refs) && all(ref -> _rk_data_scalar(ref, data) || _rk_data_array(ref, data), refs) ?
-        _rk_lower_assignment_expr(_rk_prior_read_expr(bound, data), name) : value
+        _rk_lower_assignment_expr(_rk_prior_read_expr(bound, data), name) :
+        _rk_literal_bound(value)
 end
+# A bound written with literals only is its value; an array of them is spelled
+# as the vector literal the model wrote.
+_rk_literal_bound(value) = value
+_rk_literal_bound(value::AbstractVector{<:Real}) = Expr(:vect, Float64.(value)...)
+
+# `lower < upper`, for numbers and for one bound per element alike; a live
+# bound is checked by the program.
+function _rk_check_bound_order(name, lower, upper, what)
+    lower isa Union{Real,AbstractArray{<:Real}} &&
+        upper isa Union{Real,AbstractArray{<:Real}} || return nothing
+    all(lower .< upper) || error("RK backend: parameter `$name` $what require " *
+        "lower < upper" * (lower isa Real && upper isa Real ? "" :
+        " for every element, got lower $(_rk_bound_text(lower)) and upper $(_rk_bound_text(upper))"))
+    nothing
+end
+_rk_bound_text(b) = b isa AbstractArray ? repr(collect(b)) : string(b)
 
 # A `truncated` bound: a frozen number (as a declaration bound), or a live
 # scalar expression over sampled values, which RKPPL's normalized truncation
 # reads at every evaluation, as SBBRMI's `truncated` does.
 function _rk_truncation_bound(bound, name, side, data, consts, aliases,
-        parameters, assign_names)
+        parameters, assign_names; elements=nothing)
     frozen = bound === nothing ? nothing : _rk_frozen_bound(bound, name, side,
         data, consts, aliases, parameters, assign_names)
-    (bound === nothing || frozen isa Real) && return _rk_parameter_bound(bound,
-        name, side, data, consts, aliases, parameters, assign_names)
+    (bound === nothing || frozen isa Real ||
+        (elements !== nothing && frozen isa AbstractVector{<:Real})) &&
+        return _rk_parameter_bound(bound, name, side, data, consts, aliases,
+            parameters, assign_names; elements)
     _rk_prior_argument_expr(bound, name, data, consts, aliases, parameters,
         assign_names; origin="parameter `$name` truncation $side bound")
 end
@@ -7268,13 +7291,27 @@ end
 # Data scalars and constant assignments keep the existing frozen-bound
 # contract. Live coordinate bounds need separate BRM preparation acceptance.
 function _rk_parameter_bound(bound, name, side, data, consts, aliases,
-        parameters, assign_names)
+        parameters, assign_names; elements=nothing)
     bound === nothing && return side === :lower ? -Inf : Inf
     bound = _rk_frozen_bound(bound, name, side, data, consts, aliases,
         parameters, assign_names)
+    # A declared vector `name[1:n]` takes one bound per element from data,
+    # as Stan's `vector<lower=L, upper=U>[n]`; infinite entries leave that
+    # side of their element open.
+    if elements !== nothing && bound isa AbstractVector{<:Real}
+        length(bound) == elements || error(
+            "RK backend: `$name[1:$elements]` $side bound has $(length(bound)) " *
+            "entries, not one per element ($elements)")
+        all(x -> !(x isa Bool) && !isnan(x) &&
+            (side === :lower ? x < Inf : x > -Inf), bound) || error(
+            "RK backend: `$name[1:$elements]` $side bound entries must be numbers, " *
+            "with no `$(side === :lower ? "Inf" : "-Inf")` and no NaN, got $(repr(collect(bound)))")
+        return Float64.(bound)
+    end
     bound isa Real && !(bound isa Bool) && !isnan(bound) || error(
-        "RK backend: parameter `$name` $side bound must be a numeric scalar " *
-        "or a frozen scalar reference (sampled or assigned live bounds are unsupported)")
+        "RK backend: parameter `$name` $side bound must be a numeric scalar, " *
+        "a frozen scalar reference, or for a declared vector `$name[1:n]` a data " *
+        "vector with one bound per element (sampled or assigned live bounds are unsupported)")
     value = Float64(bound)
     (side === :lower ? value < Inf : value > -Inf) || error(
         "RK backend: parameter `$name` $side bound has the wrong infinity")
@@ -7722,6 +7759,7 @@ function _rk_truncated_prior(prior::_BRMPreparedExpr, name::Symbol, bound,
     !(lo isa Real && hi isa Real) || lo < hi || error(
         "$prefix: parameter `$name` truncated prior bounds require " *
         "lower < upper, got [$lo, $hi]")
+    _rk_check_bound_order(name, lo, hi, "truncated prior bounds")
     (family, base_args, (:truncated, spell(lower, lo), spell(upper, hi)))
 end
 
