@@ -385,9 +385,10 @@ function _brmd_declared_prior(d,logical,declaration,anchors,notation,texts;cell=
 end
 
 # A `family_by` prior is described as written, `family_by(code, D1, …, DK)`
-# with its wrappers (`_brm_vector_prior`, `restricted`, `truncated`): what a
-# backend emits for it (one slice of the vector per law, a generated family
-# for a scalar) is its lowering, not the model.
+# with its bounds: what a backend emits for it (one slice of the vector per
+# law, a generated family for a scalar) is its lowering, not the model. A
+# declared vector's prior is its coordinates' law with vector arguments, as
+# every declared vector's is (`_brm_vector_prior(n, law)` is BRM's marker).
 function _brmd_family_by_law(d,declaration)
     isempty(declaration.context) || return nothing
     brmi,target = d.plan.parent,declaration.target
@@ -395,6 +396,7 @@ function _brmd_family_by_law(d,declaration)
     op = _named_op(_brm_operation(brmi,target))
     op isa ExprColumn{typeof(~)} || return nothing
     law = last(getargs(op,2))
+    law isa ExprColumn && getf(law) === _brm_vector_prior && (law = last(getargs(law)))
     _brmd_has_family_by(law) ? law : nothing
 end
 _brmd_has_family_by(x::ExprColumn) = getf(x) === family_by || any(_brmd_has_family_by,getargs(x))

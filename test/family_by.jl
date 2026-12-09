@@ -257,6 +257,31 @@ end
     end
 end
 
+@stestset "descriptions" begin
+    # A family_by prior is described by its authored law, not by the slices
+    # or the generated family SBBRMI emits for it (`_brmd_family_by_law`).
+    model = @brm begin
+        p[1:n] .~ family_by.(code, LogNormal.(mu, sd), Gamma.(mu, sd))
+        q ~ family_by(k, LogNormal(0.2, 0.5), Gamma(2.0, 1.0))
+        z ~ Normal(p .+ q, 1.0)
+        y ~ family_by(ycode, Normal(q, 1.0), Normal(q, 2.0))
+    end
+    data = (; n=3, mu=[0.5, 0.2, 2.0], sd=[1.0, 0.7, 1.3], code=[1, 2, 1], k=2,
+        z=[0.4, 1.0, -0.5], y=[0.3, -0.2], ycode=[2, 1])
+    sbm = SBBRMI(model(data); mod=@__MODULE__)
+    for (language, complete) in ((:en, "Complete model description."),
+                                 (:de, "Vollständige Modellbeschreibung."))
+        page = brm_description_markdown(brm_description(sbm;
+            texts=BayesianRegressionModels.description_texts(language)))
+        @test startswith(page, complete)
+        @test !occursin("brm_family_by", page)
+        @test occursin(raw"\mathrm{family\_by}\left(\mathrm{code}, \mathrm{LogNormal}" *
+            raw"\left(\mathrm{mu}, \mathrm{sd}\right), \mathrm{Gamma}", page)
+        @test occursin(raw"\mathrm{family\_by}\left(\mathrm{k}, \mathrm{LogNormal}" *
+            raw"\left(0.2, 0.5\right)", page)
+    end
+end
+
 @stestset "RK prior draws" begin
     # The response omitted: each element is drawn from the law its code
     # selects, on that law's support met with its own bound.
