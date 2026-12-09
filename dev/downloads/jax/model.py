@@ -230,11 +230,12 @@ def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[
             if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
             log_scale = jnp.log(scale)
-            standardized = (beta_pop_2 - 0.0) / jnp.where(jnp.logical_and(scale == 0, beta_pop_2 == 0.0), 1.0, scale)
-            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
-            logpdf = standard_logpdf - jnp.where(jnp.logical_and(scale == 0, beta_pop_2 != 0.0), 0.0, log_scale)
-            checked_call = logpdf
-            endpoint_value = checked_call
+            standardized_z = (beta_pop_2 - 0.0) / jnp.where(jnp.logical_and(scale == 0, beta_pop_2 == 0.0), 1.0, scale)
+            logpdf_z = standardized_z
+            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (logpdf_z * logpdf_z)
+            logpdf_log_density = standard_logpdf - jnp.where(jnp.logical_and(scale == 0, beta_pop_2 != 0.0), 0.0, log_scale)
+            endpoint_value_checked_call = logpdf_log_density
+            endpoint_value = endpoint_value_checked_call
             return endpoint_value
         cell_shape = jnp.broadcast_shapes(beta_pop.shape[:1], ppl_parg_beta_pop_2.shape[:1])
         ppl_pw_prior_beta_pop = (jnp.zeros(cell_shape, dtype=jnp.float64) if 0 in cell_shape else jax.vmap(ppl_pw_prior_beta_pop_cell, in_axes=(0, 0))(_rk_broadcast_cell_axis(beta_pop, cell_shape), _rk_broadcast_cell_axis(ppl_parg_beta_pop_2, cell_shape)))
@@ -291,9 +292,9 @@ def brm_correlated_group_effects_density(
             if not (jnp.asarray(tau_2).ndim == 0 and (jnp.asarray(tau_2).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
             log_scale = np.log(1.0)
-            logpdf = jax.lax.cond(tau_2 < 0, lambda: -jnp.inf, lambda: -log_scale - tau_2 / 1.0)
-            checked_call = logpdf
-            endpoint_value = checked_call
+            logpdf_log_density = jax.lax.cond(tau_2 < 0, lambda: -jnp.inf, lambda: -log_scale - tau_2 / 1.0)
+            endpoint_value_checked_call = logpdf_log_density
+            endpoint_value = endpoint_value_checked_call
             return endpoint_value
         ppl_pw_prior_tau = (jnp.zeros(tau.shape[:1], dtype=jnp.float64) if 0 in tau.shape[:1] else jax.vmap(ppl_pw_prior_tau_cell, in_axes=(0,))(tau))
     if any(name in outputs for name in ("ppl_prior_tau",)):
@@ -315,11 +316,12 @@ def brm_correlated_group_effects_density(
             if not (jnp.asarray(z_2).ndim == 0 and (jnp.asarray(z_2).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
             log_scale = np.log(1.0)
-            standardized = (z_2 - 0.0) / jnp.where((z_2 == 0.0 if 1.0 == 0 else False), 1.0, 1.0)
-            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
-            logpdf = standard_logpdf - jnp.where((z_2 != 0.0 if 1.0 == 0 else False), 0.0, log_scale)
-            checked_call = logpdf
-            endpoint_value = checked_call
+            standardized_z = (z_2 - 0.0) / jnp.where((z_2 == 0.0 if 1.0 == 0 else False), 1.0, 1.0)
+            logpdf_z = standardized_z
+            standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (logpdf_z * logpdf_z)
+            logpdf_log_density = standard_logpdf - jnp.where((z_2 != 0.0 if 1.0 == 0 else False), 0.0, log_scale)
+            endpoint_value_checked_call = logpdf_log_density
+            endpoint_value = endpoint_value_checked_call
             return endpoint_value
         ppl_pw_prior_z = (jnp.zeros(z.shape[:2], dtype=jnp.float64) if 0 in z.shape[:2] else jax.vmap(jax.vmap(ppl_pw_prior_z_cell, in_axes=(0,)), in_axes=(0,))(z))
     if any(name in outputs for name in ("ppl_prior_z",)):
@@ -595,16 +597,16 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         u_argument = unconstrained[0]
         if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
-        constrain_2 = jnp.exp(u_argument)
-        checked_call = constrain_2
-        sigma = checked_call
+        sigma_constrain = jnp.exp(u_argument)
+        sigma_checked_call = sigma_constrain
+        sigma = sigma_checked_call
         plate_argument = unconstrained[1:3]
         def b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
             if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
-            constrain_3 = jnp.exp(ppl_cell_b_mu_g_g_tau)
-            checked_call_2 = constrain_3
-            endpoint_value = checked_call_2
+            constrain_2 = jnp.exp(ppl_cell_b_mu_g_g_tau)
+            endpoint_value_checked_call = constrain_2
+            endpoint_value = endpoint_value_checked_call
             return endpoint_value
         b_mu_g_g_tau = (jnp.zeros(plate_argument.shape[:1], dtype=jnp.float64) if 0 in plate_argument.shape[:1] else jax.vmap(b_mu_g_g_tau_cell, in_axes=(0,))(plate_argument))
     if _entry in ("log_density", "log_jacobian"):
@@ -612,8 +614,8 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         def ppl_ljcells_b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
             if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
-            checked_call_2 = ppl_cell_b_mu_g_g_tau
-            endpoint_value = checked_call_2
+            endpoint_value_checked_call = ppl_cell_b_mu_g_g_tau
+            endpoint_value = endpoint_value_checked_call
             return endpoint_value
         ppl_ljcells_b_mu_g_g_tau = (jnp.zeros(plate_argument_2.shape[:1], dtype=jnp.float64) if 0 in plate_argument_2.shape[:1] else jax.vmap(ppl_ljcells_b_mu_g_g_tau_cell, in_axes=(0,))(plate_argument_2))
         value = _ppl_lkj_weights_np(2, 1)
@@ -640,15 +642,15 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         if not (jnp.asarray(sigma).ndim == 0 and (jnp.asarray(sigma).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
         ppl_prior_sigma_log_scale = np.log(1.0)
-        logpdf = jax.lax.cond(sigma < 0, lambda: -jnp.inf, lambda: -ppl_prior_sigma_log_scale - sigma / 1.0)
-        checked_call_2 = logpdf
-        ppl_prior_sigma = checked_call_2
+        ppl_prior_sigma_logpdf_log_density = jax.lax.cond(sigma < 0, lambda: -jnp.inf, lambda: -ppl_prior_sigma_log_scale - sigma / 1.0)
+        ppl_prior_sigma_checked_call = ppl_prior_sigma_logpdf_log_density
+        ppl_prior_sigma = ppl_prior_sigma_checked_call
     if _entry in ("log_density", "log_jacobian"):
         u_argument_2 = unconstrained[0]
         if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
-        checked_call_3 = u_argument_2
-        sigma_logjac = checked_call_3
+        sigma_logjac_checked_call = u_argument_2
+        sigma_logjac = sigma_logjac_checked_call
         plate_fold = jnp.sum(ppl_ljcells_b_mu_g_g_tau)
     b_mu_g_g = brm_correlated_group_effects_density(
         tau=(b_mu_g_g_tau if _entry in ("log_density", "log_prior") else None),
@@ -702,10 +704,11 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
                 if not (jnp.asarray(x_2).ndim == 0 and (jnp.asarray(x_2).dtype == jnp.float64)):
                     _rk_check(jnp.logical_not(sigma_2 > 0), "authored argument requires Float64")
                 log_scale = jnp.log(scale)
-                standardized = (x_2 - location) / jnp.where(jnp.logical_and(scale == 0, x_2 == location), 1.0, scale)
-                standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (standardized * standardized)
-                logpdf_2 = standard_logpdf - jnp.where(jnp.logical_and(scale == 0, x_2 != location), 0.0, log_scale)
-                return logpdf_2
+                standardized_z = (x_2 - location) / jnp.where(jnp.logical_and(scale == 0, x_2 == location), 1.0, scale)
+                logpdf_z = standardized_z
+                standard_logpdf = -0.5 * np.log(2 * np.pi) - 0.5 * (logpdf_z * logpdf_z)
+                logpdf_log_density = standard_logpdf - jnp.where(jnp.logical_and(scale == 0, x_2 != location), 0.0, log_scale)
+                return logpdf_log_density
             branch = jax.lax.cond(sigma_2 > 0, then_arm, lambda: -jnp.inf)
             ppl_density = branch
             return ppl_density
