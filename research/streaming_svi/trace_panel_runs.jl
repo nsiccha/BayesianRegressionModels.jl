@@ -39,9 +39,10 @@ function panel_runs(out, set; seeds=90:91)
         st.enabled && println("PANEL_LADDER ", label, " seed=", seed, " ",
             (; st.ladder.stage, st.ladder.step_factor,
                comparisons=[(; c.stage, c.iteration, c.start_window, c.agreed, c.precise, c.mean_excess,
-                   c.rms_error, c.allowance,
+                   c.rms_error, c.mean_limit,
                    worst=c.worst === nothing ? nothing :
-                       (c.worst.coordinate, c.worst.moment, c.worst.z2, c.worst.noise))
+                       (c.worst.coordinate, c.worst.moment, c.worst.z2, c.worst.noise,
+                        c.worst.allowance, c.worst.dof))
                    for c in st.ladder.comparisons]))
         flush(stdout)
     end
