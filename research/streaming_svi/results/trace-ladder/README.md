@@ -14,7 +14,7 @@ The mean-field optimum is the reference only for mean-field runs (`centering=not
 coupling=nothing`). The default family's runs learn a centering, which changes the
 coordinates its factor is stored in. So their rows are not scored here.
 
-- `bisect/` (trace kept, gzipped): the ladder off (`settle_ladder=false`). This
+- `bisect/` (scores only): the ladder off (`settle_ladder=false`). This
   reproduces canonical 0.2.510 to the digit. The runs compare canonical's default unit
   step with `unit_step=0.1` and `unit_curvature=:pair`, under the long and default
   controls. The regression from 0.2.110 is the default whole unit step.
@@ -39,7 +39,7 @@ The pooled unit drift test is part of it too, and so is the later-stage toleranc
 band: a global that fails split-R̂ in a stage after the first still passes when its
 iterates over the stage's last half stay within 0.2 of its sd.
 
-- `calibrate-final/` (trace kept, gzipped): the default controls in both families,
+- `calibrate-final/` (scores only): the default controls in both families,
   seeds 90–94 (set `:calibrate`). Mean-field (`default_ladder`) converged at
   13,800–23,200 iterations, with max mean error 0.009–0.020 and ELBO shortfall
   0.0007–0.0032 nats. BRM 0.2.510 had 0.12–0.14 and 0.085 at about 9,000 iterations.
