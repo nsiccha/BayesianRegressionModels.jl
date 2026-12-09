@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.514
+
+- RKBRMI places a model-scope reduction and a dotted call on rows as SBBRMI
+  does, so a value that subtracts a reduction from a value on data rows, such
+  as `gp_rt = gp_path .- sum(window .* gp_path)`, can be an `offset(...)` or a
+  formula term. A whole-value `sum`, `mean`, `std`, `var`, `minimum`, `maximum`
+  or `length` of a value whose rows RKBRMI knows is one scalar, and a dotted
+  call `f.(x, y)` lies on its arguments' rows whatever `f` is, as in
+  `gp_level[min.(day, n_gp + 1)]`. Before, RKBRMI refused both as "neither a
+  scalar nor a value on data rows". A reduction of a value whose rows it cannot
+  place, such as a `vcat`, is still refused: its entries could be vectors.
+  With it, EpiNow2's non-stationary GP, an `hsgp` on a series' daily changes
+  cumulated from zero, held after the last change and centred over a window,
+  is four model-scope lines on both backends (`test/cumulated_hsgp.jl`).
+
 ## 0.2.513
 
 - `brm_check_coordinate_transport` accepts a model with no unconstrained
