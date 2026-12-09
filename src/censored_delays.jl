@@ -763,6 +763,13 @@ or an integer expression over data only, so one program serves every choice.
 EpiNow2's `delay_dist` (0 lognormal, 1 gamma; its gamma takes a rate) is
 `family_by(delay_dist + 1, LogNormal(meanlog, sdlog), Gamma(shape, inv(rate)))`.
 
+In a hand-written `@rkppl` model (with ReactiveKernels ≥ 0.1.610 and
+ReactiveKernelsPPL ≥ 0.1.393 loaded), `LogNormal`, `Gamma` and `Weibull` pass
+ReactiveKernels' own law values (`KernelObjectValue` for `lognormal`, `gamma`
+with `(shape, scale)` or `(shape, rate)`, and `weibull`), which `censored_pmf`
+dispatches natively (including Enzyme Reverse) as well as in `jax_source` and
+`cpp_source`.
+
 The masses are those of R primarycensored's
 `dpcens(0:(D - 1), pdist, pwindow = primary_window, swindow = 1, D = D)` and of
 [`double_interval_censored`](@ref)`(dist; primary_event = Uniform(0, primary_window),
