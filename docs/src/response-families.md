@@ -149,6 +149,27 @@ membership probabilities, which it computes from a fit's unconstrained draws
 mixture prediction. RK membership does not yet cover censored, truncated,
 interval-censored or weighted mixtures.
 
+## A family chosen by data
+
+`y ~ family_by(code, D1(...), ..., DK(...))` observes each row by the law its
+integer code selects, `code` in `1:K` in the order written. The code is data:
+one compiled program serves every assignment of codes, so switching a row's
+family rebinds data instead of building a new program.
+
+```julia
+y ~ weighted(family_by(model_type, Poisson(mu), NegativeBinomial2(mu, phi)),
+             weights(w))
+```
+
+The code is one integer for every row or one per row, a data name or an
+expression over data; a code outside `1:K` is refused when the model is bound.
+The laws are scalar and share one value support. Each row evaluates only the
+law its code selects, so an argument another law cannot take there is never
+read. `weighted`, `truncated`, `censored` and `interval_censored` apply to the
+selected law, and a `@plate` cell observes `y[i] ~ family_by(code[i], ...)`
+the same way. Unlike a mixture, every row has one known law. RK supplies the
+density, gradient and pointwise likelihood; Stan also supplies predictive draws.
+
 For residual correlation, declare
 `L ~ LKJCovarianceFactor(2; scale_prior=Exponential(1), shape=2)` and observe
 `[y1, y2] ~ MvNormalCholesky([mu1, mu2], L)`. This is a joint Gaussian

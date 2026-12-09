@@ -107,6 +107,19 @@ when that location is sampled would change its prior.
 | `x ~ MvNormal(mean, covariance)` | A joint Gaussian vector; `Diagonal(v)` contains variances |
 | `share ~ Dirichlet(K, a)` | A simplex with concentration `a` per component |
 | `share ~ Dirichlet(alpha)` | A simplex with a data-valued concentration vector |
+| `x[1:n] .~ family_by.(code, D1.(...), D2.(...))` | Each element's law chosen by integer data |
+
+`family_by(code, D1, ..., DK)` chooses each element's law by integer data,
+`code` in `1:K`. A declared vector reads one code per element or one for all,
+and a scalar one integer; the program reads the code, so one program serves
+every assignment. Each element keeps its selected law's support, met with any
+`restricted` or `truncated` bounds:
+
+```julia
+p[1:n] .~ restricted.(family_by.(prior_dist, LogNormal.(m, s), Gamma.(m, s),
+                                 Normal.(m, s)), lo, Inf)
+q ~ family_by(k, LogNormal(0.2, 0.5), Gamma(2.0, 1.0))
+```
 
 The length of a declared vector comes from an integer or data expression.
 An undeclared `x ~ Normal(0, scales)` with vector data has omitted-response

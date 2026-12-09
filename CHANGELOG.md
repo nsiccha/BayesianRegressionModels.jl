@@ -12,6 +12,34 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.513
+
+- `family_by(code, D1, …, DK)` chooses a law by integer data (snag
+  `prior-family-cho-6d86788a`, user pick `0isrc0g`): `code` in `1:K` selects
+  `Dk`, one code per entry or one integer for all of them. The program reads
+  the code as data, so one compiled program serves every assignment of
+  codes on SBBRMI and RKBRMI. It is a declared vector's or a scalar
+  parameter's prior (`p[1:n] .~ family_by.(code, LogNormal.(m, s), Gamma.(m, s))`)
+  and a response's family (`y ~ family_by(model_type, Poisson(mu),
+  NegativeBinomial2(mu, phi))`), also in a `@plate` cell. Each entry keeps
+  its selected law's support, met with `restricted`/`truncated` bounds, per
+  coordinate; bounds apply to the whole `family_by` law or to each of its
+  laws (`family_by(k, restricted(Normal(m, s), 0, Inf), Gamma(a, b))`). A
+  response's `weighted`, `truncated`, `censored` and `interval_censored`
+  apply to the selected law. A code outside `1:K`, a
+  non-integer code, one of the wrong length or one that is not data is
+  refused when the model is bound. In plain Julia `family_by` returns a
+  `FamilyBy` distribution that delegates to the selected law.
+- On SBBRMI, a scalar parameter whose bound the code chooses
+  (`family_by(k, LogNormal(…), Normal(…))`) waits for StanBlocks'
+  `restricted` to take a value family (snag StanBlocks
+  `restricted-over-6703b50a`); scalars whose laws share their bounds work.
+- RKBRMI declares a `family_by` parameter by its law: one statement whose
+  law builds and scores only each entry's selected law on that entry's
+  support, so `rk_prior_draws` draws it forward. A law restricted to bounds
+  whose mass moves with a sampled argument keeps the parameter sampled, as
+  for any `restricted` prior.
+
 ## 0.2.512
 
 - `brm_nlme_model` runs the model, while it prepares it, at the unit point with
