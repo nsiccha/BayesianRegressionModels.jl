@@ -628,4 +628,52 @@ end
         gt = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true, shift = gt_shift)
         s .~ Normal.(gt, 0.002)
     end); values = (:gt,))
+    # A delay family chosen by integer data (`family_by`): one JAX module serves
+    # every choice. EpiNow2's `delay_dist + 1` (0 LogNormal, 1 Gamma with rate),
+    # including a negative LogNormal meanlog where the unselected Gamma branch
+    # would have a negative shape if evaluated; unused Weibull is not emitted.
+    y_epi = censored_pmf(LogNormal(-0.3, 0.5); D = 15) .+ 0.001 .* sin.(1:15)
+    epi_delay = @brm begin
+        p1 ~ Normal(0.0, 2.0)
+        p2 ~ LogNormal(-0.5, 0.4)
+        pmf = censored_pmf(family_by(delay_dist + 1, LogNormal(p1, p2), Gamma(p1, 1 / p2));
+            D = nlags)
+        y_epi .~ Normal.(pmf, 0.01)
+    end
+    rk_ln = RKBRMI(epi_delay((; y_epi, delay_dist = 0, nlags = 15)))
+    rk_ga = RKBRMI(epi_delay((; y_epi, delay_dist = 1, nlags = 15)))
+    src_epi = jax_source(rk_ln.model, rk_bound_plan(rk_ln); values = (:pmf,))
+    @test src_epi isa JAXSource
+    @test !occursin("_cd_pmf_weibull", src_epi.text)
+    if brm_jax_require_python()
+        us_ln = [[-0.3, log(0.5)], [1.6, log(0.4)]]
+        us_ga = [[2.5, log(0.6)], [1.4, log(0.4)]]
+        run_epi = brm_jax_run(src_epi,
+            [brm_jax_inputs(rk_ln, src_epi), brm_jax_inputs(rk_ga, src_epi)],
+            [us_ln, us_ga])
+        @test run_epi.x64_after_import
+        check_parity(rk_ln, run_epi, 1, us_ln; values = (:pmf,))
+        check_parity(rk_ga, run_epi, 2, us_ga; values = (:pmf,))
+    end
+    # Three-law `family_by` with shift and drop_zero on one JAX module.
+    y3 = censored_pmf(Gamma(2.0, inv(0.5)); D = 12, drop_zero = true, shift = -1) .+
+        0.002 .* sin.(1:11)
+    three_delay = @brm begin
+        a ~ LogNormal(0.5, 0.3)
+        b ~ LogNormal(0.0, 0.8)
+        pmf = censored_pmf(family_by(dist, LogNormal(a, b), Gamma(a, inv(b)), Weibull(a, b));
+            D = nlags, drop_zero = true, shift = gt_shift)
+        y3 .~ Normal.(pmf, 0.01)
+    end
+    rk3 = [RKBRMI(three_delay((; y3, dist = c, nlags = 12, gt_shift = -1))) for c in 1:3]
+    src3 = jax_source(rk3[1].model, rk_bound_plan(rk3[1]); values = (:pmf,))
+    @test src3 isa JAXSource
+    if brm_jax_require_python()
+        us3 = [[[0.4, -0.8]], [[0.8, -0.5]], [[0.4, 1.6]]]
+        run3 = brm_jax_run(src3, [brm_jax_inputs(r, src3) for r in rk3], us3)
+        @test run3.x64_after_import
+        for c in 1:3
+            check_parity(rk3[c], run3, c, us3[c]; values = (:pmf,))
+        end
+    end
 end

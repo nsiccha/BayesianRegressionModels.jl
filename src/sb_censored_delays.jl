@@ -30,23 +30,77 @@ _sb_lik_family!(stmts, target, f::typeof(double_interval_censored), args,
 # emitters (neither translates a keyword call or a distribution constructed in
 # the program). `D` passes unchanged, so a literal or a data integer stays a
 # static length in a JAX module; so does `shift`.
+#
+# A family chosen by integer data, `censored_pmf(family_by(code, D1, …, DK); …)`,
+# prepares `_brm_censored_pmf_select(code, branch1, …, branchK)`, which RKBRMI
+# lowers to a lazy conditional over only those K `_cd_pmf_<family>` calls
+# (`src/rk_values.jl`), so `jax_source` and `cpp_source` emit only the authored
+# families and evaluate only the selected branch. SBBRMI calls
+# `brm_censored_pmf_by(code, fams, as, bs, …)`, one Stan function for any K >= 1
+# that indexes only `(fams[code], as[code], bs[code])`.
 function _brm_prepare_call_expr(::typeof(censored_pmf), expression, axes)
     plan = _brm_censored_pmf_plan(expression; prefix="BRM backend lowering")
     prepare(x) = _brm_prepare_expr(x, axes)
     w = plan.primary_window isa Real ? float(plan.primary_window) : prepare(plan.primary_window)
-    pmf = (_cd_pmf_lognormal, _cd_pmf_gamma, _cd_pmf_weibull)[plan.family]
-    _BRMPreparedExpr(pmf, (prepare(plan.D), w, plan.first_lag == 1, plan.normalise,
-                           prepare(plan.shift), prepare(plan.a), prepare(plan.b)), (;))
+    keywords = (prepare(plan.D), w, plan.first_lag == 1, plan.normalise, prepare(plan.shift))
+    branch(law) = _BRMPreparedExpr(
+        (_cd_pmf_lognormal, _cd_pmf_gamma, _cd_pmf_weibull)[law.family],
+        (keywords..., prepare(law.a), prepare(law.b)), (;))
+    plan.code === nothing && return branch(only(plan.laws))
+    _BRMPreparedExpr(_brm_censored_pmf_select,
+        (prepare(plan.code), map(branch, plan.laws)...), (;))
+end
+function _brm_eval_prepared_expr(x::_BRMPreparedExpr{typeof(_brm_censored_pmf_select)},
+                                 values, row=nothing)
+    code = _brm_eval_prepared_expr(first(x.args), values, row)
+    _brm_eval_prepared_expr(x.args[code + 1], values, row)
 end
 
 function _sb_scalar_expr(x::ExprColumn{typeof(censored_pmf)}, data)
     plan = _brm_censored_pmf_plan(x; prefix="sbimpl")
     n = plan.D isa Integer ? plan.D - plan.first_lag :
         Expr(:call, -, _sb_scalar_expr(plan.D, data), plan.first_lag)
-    Expr(:call, brm_censored_pmf, plan.family, _sb_scalar_expr(plan.a, data),
-        _sb_scalar_expr(plan.b, data), n, plan.first_lag,
-        _sb_scalar_expr(plan.primary_window, data), Int(plan.normalise),
-        _sb_scalar_expr(plan.shift, data))
+    if plan.code === nothing
+        law = only(plan.laws)
+        return Expr(:call, brm_censored_pmf, law.family, _sb_scalar_expr(law.a, data),
+            _sb_scalar_expr(law.b, data), n, plan.first_lag,
+            _sb_scalar_expr(plan.primary_window, data), Int(plan.normalise),
+            _sb_scalar_expr(plan.shift, data))
+    end
+    real_arg(v) = (e = _sb_scalar_expr(v, data); e isa Integer ? float(e) : e)
+    Expr(:call, brm_censored_pmf_by, _sb_scalar_expr(plan.code, data),
+        Expr(:vect, (float(law.family) for law in plan.laws)...),
+        Expr(:vect, (real_arg(law.a) for law in plan.laws)...),
+        Expr(:vect, (real_arg(law.b) for law in plan.laws)...),
+        n, plan.first_lag, _sb_scalar_expr(plan.primary_window, data),
+        Int(plan.normalise), _sb_scalar_expr(plan.shift, data))
+end
+
+# Type-stable selection over any K >= 1 delay laws in plain Julia, so Enzyme
+# differentiates only the selected branch.
+@generated function _cd_pmf_select(code, laws::Tuple, D, w, drop_zero, normalise, shift)
+    K = length(laws.parameters)
+    call(k) = :(_cd_pmf(_cd_parts(laws[$k]), D, w, drop_zero, normalise, shift,
+                        _cd_params(laws[$k])...))
+    expr = call(K)
+    for k in K-1:-1:1
+        expr = :(code == $k ? $(call(k)) : $expr)
+    end
+    expr
+end
+
+# Natively, the masses of the law a `FamilyBy` selects. Here rather than in
+# `censored_delays.jl`, which is included before `family_by.jl`.
+function censored_pmf(dist::FamilyBy; D, primary_window=1, drop_zero=false,
+                      normalise=true, shift=0)
+    laws = dist.components
+    all(law -> law isa Union{Distributions.LogNormal,Distributions.Gamma,
+                             Distributions.Weibull}, laws) || throw(ArgumentError(
+        "censored_pmf: every law of `family_by` must be a LogNormal, Gamma or Weibull " *
+        "delay (the closed-form primary censoring); got " *
+        join(map(law -> string(typeof(law)), laws), ", ")))
+    _cd_pmf_check(D, primary_window, drop_zero, shift)
+    _cd_pmf_select(dist.code, laws, D, float(primary_window), drop_zero, normalise, shift)
 end
 
 # RKBRMI: the observation law of `brm_censored_delay`, the Julia methods of

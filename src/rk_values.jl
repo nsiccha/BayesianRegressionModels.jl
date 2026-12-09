@@ -1442,6 +1442,13 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
     statistic === nothing || return statistic
     args = map(arg -> _rk_value_expr!(bindings, arg, taken), expression.args)
     expression.callable === getindex && return Expr(:ref, args...)
+    # `censored_pmf(family_by(code, D1, …, DK); …)`: lazy conditional over only
+    # the K authored `_cd_pmf_<family>` branches (`src/sb_censored_delays.jl`).
+    if expression.callable === _brm_censored_pmf_select
+        code, branches = first(args), args[2:end]
+        return foldr(((k, branch), rest) -> Expr(:if, Expr(:call, :(==), code, k), branch, rest),
+            collect(enumerate(branches))[1:end-1]; init=last(branches))
+    end
     # A component's returned field is a local of its call (`kin.label`).
     expression.callable === _brm_component_field && return Expr(:., args...)
     if expression.callable === Base.vect

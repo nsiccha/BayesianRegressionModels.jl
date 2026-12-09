@@ -707,6 +707,30 @@ _cd_pmf(::typeof(_cd_lognormal_parts), args...) = _cd_pmf_lognormal(args...)
 _cd_pmf(::typeof(_cd_gamma_parts), args...) = _cd_pmf_gamma(args...)
 _cd_pmf(::typeof(_cd_weibull_parts), args...) = _cd_pmf_weibull(args...)
 
+# Marker for `censored_pmf(family_by(code, D1, …, DK); …)` in a prepared
+# expression (`src/sb_censored_delays.jl`, `src/rk_values.jl`). RKBRMI lowers
+# it directly to a nested lazy conditional over only the K authored
+# `_cd_pmf_<family>` calls, so `jax_source` and `cpp_source` emit only those
+# families and evaluate only the selected branch, for any K >= 1.
+function _brm_censored_pmf_select end
+
+# The checks every `censored_pmf` method makes of its keywords.
+function _cd_pmf_check(D, primary_window, drop_zero, shift)
+    D isa Integer || throw(ArgumentError(
+        "censored_pmf: the truncation point `D` must be an integer number of days, got $(repr(D))"))
+    D >= (drop_zero ? 2 : 1) || throw(ArgumentError(
+        "censored_pmf: `D = $D` leaves no lag" * (drop_zero ? " once lag 0 is dropped; " *
+        "`drop_zero = true` needs `D >= 2`" : "; it needs `D >= 1`")))
+    primary_window > 0 || throw(ArgumentError(
+        "censored_pmf: `primary_window` must be positive, got $primary_window"))
+    shift isa Integer || throw(ArgumentError(
+        "censored_pmf: `shift` must be an integer number of days, got $(repr(shift))"))
+    shift < D || throw(ArgumentError(
+        "censored_pmf: `shift = $shift` leaves no mass below `D = $D`: the shifted delay " *
+        "is at least `shift` days; it needs `shift < D`"))
+    nothing
+end
+
 """
     censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true, shift = 0)
 
@@ -732,6 +756,13 @@ from the start of the primary window, `P(k - 1 <= U + X < k)` with
   positive shift is a delay of at least `shift` days. `D` and `drop_zero`
   refer to the shifted lags.
 
+`dist` may also be [`family_by`](@ref)`(code, D1, …, DK)` of such delays, a
+family chosen by integer data: the masses are those of the law `code` selects,
+with the same keywords. In a `@brm` program `code` is an integer, integer data,
+or an integer expression over data only, so one program serves every choice.
+EpiNow2's `delay_dist` (0 lognormal, 1 gamma; its gamma takes a rate) is
+`family_by(delay_dist + 1, LogNormal(meanlog, sdlog), Gamma(shape, inv(rate)))`.
+
 The masses are those of R primarycensored's
 `dpcens(0:(D - 1), pdist, pwindow = primary_window, swindow = 1, D = D)` and of
 [`double_interval_censored`](@ref)`(dist; primary_event = Uniform(0, primary_window),
@@ -752,24 +783,13 @@ gt = censored_pmf(Gamma(2.262, 1 / 0.126); D = 52, drop_zero = true, shift = -6)
 function censored_pmf(dist::Union{Distributions.LogNormal,Distributions.Gamma,
                                   Distributions.Weibull};
                       D, primary_window=1, drop_zero=false, normalise=true, shift=0)
-    D isa Integer || throw(ArgumentError(
-        "censored_pmf: the truncation point `D` must be an integer number of days, got $(repr(D))"))
-    D >= (drop_zero ? 2 : 1) || throw(ArgumentError(
-        "censored_pmf: `D = $D` leaves no lag" * (drop_zero ? " once lag 0 is dropped; " *
-        "`drop_zero = true` needs `D >= 2`" : "; it needs `D >= 1`")))
-    primary_window > 0 || throw(ArgumentError(
-        "censored_pmf: `primary_window` must be positive, got $primary_window"))
-    shift isa Integer || throw(ArgumentError(
-        "censored_pmf: `shift` must be an integer number of days, got $(repr(shift))"))
-    shift < D || throw(ArgumentError(
-        "censored_pmf: `shift = $shift` leaves no mass below `D = $D`: the shifted delay " *
-        "is at least `shift` days; it needs `shift < D`"))
+    _cd_pmf_check(D, primary_window, drop_zero, shift)
     _cd_pmf(_cd_parts(dist), D, float(primary_window), drop_zero, normalise, shift,
             _cd_params(dist)...)
 end
 censored_pmf(dist; kwargs...) = throw(ArgumentError(
-    "censored_pmf: the delay must be a LogNormal, Gamma or Weibull distribution " *
-    "(the closed-form primary censoring); got $(typeof(dist))"))
+    "censored_pmf: the delay must be a LogNormal, Gamma or Weibull distribution, " *
+    "or a `family_by` of them (the closed-form primary censoring); got $(typeof(dist))"))
 
 _cd_shift(d::PrimaryCensored) = Distributions.minimum(d.primary_event)
 _cd_width(d::PrimaryCensored) = Distributions.maximum(d.primary_event) - _cd_shift(d)
@@ -960,14 +980,9 @@ function _brm_censored_pmf_plan(x; prefix="BRM backend lowering")
         "$prefix: `censored_pmf` takes one delay distribution and keywords: " *
         "`censored_pmf(LogNormal(mu, sigma); D = delay_max + 1)`")
     base = _as_expr_column(only(args))
-    family = isnothing(base) ? nothing : _brm_censored_delay_family_id(getf(base))
-    isnothing(family) && error(
-        "$prefix: `censored_pmf` needs a `LogNormal`, `Gamma` or `Weibull` delay as its " *
-        "argument (the closed-form primary censoring); got " *
-        "$(isnothing(base) ? typeof(only(args)) : getf(base))")
-    isempty(getkwargs(base)) && length(getargs(base)) == 2 || error(
-        "$prefix: `censored_pmf` needs the delay's two positional parameters, " *
-        "e.g. `LogNormal(mu, sigma)`, `Gamma(shape, scale)`, `Weibull(shape, scale)`")
+    code, laws = !isnothing(base) && getf(base) === family_by ?
+        _brm_censored_pmf_family_by(base; prefix) :
+        (nothing, [_brm_censored_pmf_law(only(args); prefix)])
     unknown = setdiff(collect(keys(kwargs)),
         [:D, :primary_window, :drop_zero, :normalise, :shift])
     isempty(unknown) || error(
@@ -994,9 +1009,42 @@ function _brm_censored_pmf_plan(x; prefix="BRM backend lowering")
     D isa Integer && shift isa Integer && shift >= D && error(
         "$prefix: `censored_pmf(…; D = $D, shift = $shift)` leaves no mass below `D`; " *
         "it needs `shift < D`")
-    a, b = getargs(base)
-    (; family, a, b, D, primary_window=get(kwargs, :primary_window, 1.0),
+    (; code, laws, D, primary_window=get(kwargs, :primary_window, 1.0),
        first_lag=Int(drop_zero), normalise, shift)
+end
+
+# One delay law of `censored_pmf`: its family id and two positional parameters.
+function _brm_censored_pmf_law(law; prefix)
+    base = _as_expr_column(law)
+    family = isnothing(base) ? nothing : _brm_censored_delay_family_id(getf(base))
+    isnothing(family) && error(
+        "$prefix: `censored_pmf` needs a `LogNormal`, `Gamma` or `Weibull` delay, or a " *
+        "`family_by` of them (the closed-form primary censoring); got " *
+        "$(isnothing(base) ? typeof(law) : getf(base))")
+    isempty(getkwargs(base)) && length(getargs(base)) == 2 || error(
+        "$prefix: `censored_pmf` needs the delay's two positional parameters, " *
+        "e.g. `LogNormal(mu, sigma)`, `Gamma(shape, scale)`, `Weibull(shape, scale)`")
+    a, b = getargs(base)
+    (; family, a, b)
+end
+
+# `censored_pmf(family_by(code, D1, …, DK); …)`: the code, which must be an
+# integer or integer data (read here from the bound data, as `family_by`'s
+# priors are), and each law.
+function _brm_censored_pmf_family_by(base; prefix)
+    args = getargs(base)
+    isempty(getkwargs(base)) && length(args) >= 2 || error(
+        "$prefix: `censored_pmf(family_by(code, D1, D2, …); …)` needs a code and at " *
+        "least one delay law")
+    K = length(args) - 1
+    code = first(args)
+    value = _brm_data_value(code)
+    value === nothing && error(
+        "$prefix: the code of `censored_pmf(family_by(code, …))` must be an " *
+        "integer, integer data, or an expression over data only, so one program " *
+        "serves every choice; got `$code`")
+    _brm_family_by_check_code(:censored_pmf, value, K, nothing; prefix)
+    (code, [_brm_censored_pmf_law(law; prefix) for law in args[2:end]])
 end
 
 # The RKBRMI observation law: the Julia closed forms, selected by family id.

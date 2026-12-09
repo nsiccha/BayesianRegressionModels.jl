@@ -14,6 +14,25 @@ instead of failing at run time.
 
 ## 0.2.525
 
+- `censored_pmf` accepts `family_by(code, D1, …, DK)` of `LogNormal`, `Gamma`
+  and `Weibull` delays, choosing the delay family by integer data so one
+  compiled program serves every family choice on both backends (todo
+  `0zs9a7j`).
+  - Natively in Julia, `censored_pmf(::FamilyBy; D, primary_window, drop_zero,
+    normalise, shift)` dispatches type-stably over any `K >= 1` laws and
+    differentiates only the selected branch under Enzyme Reverse.
+  - In a `@brm` assignment, `code` may be an integer literal, integer data, or
+    an integer expression over data only (such as EpiNow2's `delay_dist + 1`,
+    with `Gamma(shape, inv(rate))` or `Gamma(shape, 1 / rate)` for its rate
+    parameterisation); codes outside `1:K`, non-integers, vectors and model
+    parameters are refused at binding.
+  - SBBRMI calls the Stan function `brm_censored_pmf_by` (one function for any
+    `K >= 1`, indexing only the selected law's family id and parameters).
+  - RKBRMI lowers the selection to a nested lazy conditional over only the `K`
+    authored `_cd_pmf_<family>` calls, so `jax_source` and `cpp_source` emit
+    only those families and evaluate only the selected branch (including when a
+    shared parameter is negative for `LogNormal` while an unselected `Gamma`
+    branch requires positive shape).
 - `censored_pmf` takes `shift`, a whole number of days added to the delay:
   entry `k` is `P(k - 1 <= U + X + shift < k)`. A generation time fitted as
   "serial interval + 6 days" is

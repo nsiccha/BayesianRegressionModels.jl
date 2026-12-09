@@ -361,6 +361,16 @@ StanBlocks.@deffun begin
         end
         return exp(log_m)
     end
+    # `censored_pmf(family_by(code, D1, …, DK); …)` (src/sb_censored_delays.jl):
+    # one function for any K >= 1, indexing only the selected law's family id
+    # and parameters. BRM's plan has refused a code outside 1:K.
+    brm_censored_pmf_by(code::int, fams::vector[K], as::vector[K], bs::vector[K],
+                        n::int, first_lag::int, w::real, normalise::int,
+                        shift::int)::vector[n] = begin
+        f = fams[code]
+        fam = f == 1 ? 1 : f == 2 ? 2 : 3
+        brm_censored_pmf(fam, as[code], bs[code], n, first_lag, w, normalise, shift)
+    end
     # A draw of the truncated primary-censored delay (rejection), reported as
     # the start of its secondary window on the grid of width `interval`.
     brm_censored_delay_rng(fam::int, p_lo::real, p_hi::real, trunc_lo::real, trunc_hi::real,
