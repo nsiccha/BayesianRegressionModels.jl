@@ -476,8 +476,8 @@ membership probabilities but not mixture prediction. `brm_output(d,:y;
 role=:membership)` identifies the row-by-component output, and
 `brm_output(rk,:y; role=:membership)` its RK form. RK computes it from
 unconstrained draws with `brm_output_draws(rk, draws, names; logical=:y,
-role=:membership)`, except for censored, truncated, interval-censored or
-weighted mixtures. Draw vectors reshape in Julia column-major order on both
+role=:membership)`, censored, truncated, interval-censored and weighted
+mixtures included. Draw vectors reshape in Julia column-major order on both
 backends.
 
 ```@eval

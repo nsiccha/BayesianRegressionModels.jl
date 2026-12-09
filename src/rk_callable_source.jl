@@ -1,5 +1,6 @@
 """
     _rk_callable_source!(definitions, bindings, entry, f)
+    _rk_callable_source!(definitions, bindings, entry, f, ::Val{N})
 
 Source provider for an exact ordinary callable identity used by an emitted
 expression, including calls nested inside an anonymous kernel. Return
@@ -30,26 +31,120 @@ also be bound, and rebinding the original callable as its own leaf is refused.
 Providers sharing a helper may each append it: an equal definition (source
 locations aside) under one name is emitted once, at its first position, while
 different definitions under one name are refused.
+
+BRM asks through the second form whenever the program calls the callable with
+`N` positional arguments (`f(args...)` or `f.(args...)`, keywords not counted)
+and reads it nowhere else. Its default forwards to the first form, so a callable
+called with one argument count needs only that. An RK graph entry takes exactly
+the ports a nested call passes, so a callable with several argument counts (Stan
+overloads of one `@deffun` name) defines one `::Val{N}` method per count, each
+emitting an entry with `N` ports. A program calling it with several counts asks
+once per count, each time with its own fresh `entry`, and its call sites with
+that count call that entry. A callable the program also reads as a value
+(passed on as an argument) is asked through the first form only.
 Extend with `import BayesianRegressionModels: _rk_callable_source!`.
 """
 _rk_callable_source!(definitions, bindings, entry, f) = nothing
+_rk_callable_source!(definitions, bindings, entry, f, ::Val) =
+    _rk_callable_source!(definitions, bindings, entry, f)
 
 # The RK extension recognizes package-owned kernel graphs supplied as leaves.
 _rk_record_provider_binding!(code, name, value, provider_args) = nothing
 
+_rk_positional_count(args) = count(arg -> !Meta.isexpr(arg, (:parameters, :kw)), args)
+
+# The positional argument counts at which `x` calls `name`, as `name(args...)`
+# or `name.(args...)`; `nothing` once `x` also reads `name` as a value.
+_rk_call_arities!(arities, name, x) = x === name ? nothing : arities
+function _rk_call_arities!(arities, name, x::Expr)
+    args = x.args
+    if x.head === :call && first(args) === name
+        args = args[2:end]
+        push!(arities, _rk_positional_count(args))
+    elseif x.head === :. && length(args) == 2 && first(args) === name &&
+            Meta.isexpr(args[2], :tuple)
+        args = args[2].args
+        push!(arities, _rk_positional_count(args))
+    end
+    for arg in args
+        _rk_call_arities!(arities, name, arg) === nothing && return nothing
+    end
+    arities
+end
+
+# `x` with its calls of `name` with `arity` positional arguments calling `to`.
+_rk_rename_calls(x, name, arity, to) = x
+function _rk_rename_calls(x::Expr, name, arity, to)
+    args = Any[_rk_rename_calls(arg, name, arity, to) for arg in x.args]
+    if x.head === :call && first(args) === name
+        _rk_positional_count(args[2:end]) == arity && (args[1] = to)
+    elseif x.head === :. && length(args) == 2 && first(args) === name &&
+            Meta.isexpr(args[2], :tuple)
+        _rk_positional_count(args[2].args) == arity && (args[1] = to)
+    end
+    Expr(x.head, args...)
+end
+
+# Whether `callable` has a provider method for `arity` arguments of its own,
+# rather than the default that forwards to the first form.
+_rk_callable_counts_arity(callable, arity) =
+    which(_rk_callable_source!, Tuple{Any,Any,Any,Core.Typeof(callable),Val{arity}}) !==
+        which(_rk_callable_source!, Tuple{Any,Any,Any,Any,Val})
+
+# The provider arguments naming the method that answered, for the extension's
+# reusable-code check: a first-form provider also answers a `::Val{N}` question.
+_rk_callable_provider_args(args) = length(args) == 5 &&
+    !_rk_callable_counts_arity(args[4], typeof(args[5]).parameters[1]) ? args[1:4] : args
+
 function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
     definitions = copy(emitted.defs)
-    pending = copy(emitted.bindings)
+    main = emitted.main
+    laws = emitted.laws
+    pending = Tuple{Symbol,Any,Union{Nothing,Int}}[(entry, callable, nothing)
+        for (entry, callable) in emitted.bindings]
     bindings = Pair{Symbol,Any}[]
     claimed = IdDict{Any,Symbol}()
     reusable_code = copy(emitted.reusable_code)
+    used = _rk_source_symbols!(Set{Symbol}(first.(emitted.bindings)), main)
+    _rk_source_symbols!(used, definitions)
     while !isempty(pending)
-        entry, callable = popfirst!(pending)
-        haskey(claimed, callable) && error(
-            "RK source: provider for `$(claimed[callable])` rebound its original callable as `$entry`")
+        entry, callable, arity = popfirst!(pending)
+        if arity === nothing
+            haskey(claimed, callable) && error(
+                "RK source: provider for `$(claimed[callable])` rebound its original callable as `$entry`")
+            arities = Set{Int}()
+            for source in (main, definitions..., values(laws)...)
+                arities = _rk_call_arities!(arities, entry, source)
+                arities === nothing && break
+            end
+            counts = arities === nothing ? Int[] : sort!(collect(arities))
+            if length(counts) > 1 && any(count -> _rk_callable_counts_arity(callable, count), counts)
+                # One entry per argument count; that count's calls read it.
+                names = Symbol[entry]
+                for count in counts[2:end]
+                    name = Symbol(entry, "_", count)
+                    while name in used
+                        name = Symbol(name, "_")
+                    end
+                    push!(used, name)
+                    push!(names, name)
+                    main = _rk_rename_calls(main, entry, count, name)
+                    definitions = Expr[_rk_rename_calls(definition, entry, count, name)
+                        for definition in definitions]
+                    laws = Dict{Symbol,Any}(key => _rk_rename_calls(law, entry, count, name)
+                        for (key, law) in laws)
+                end
+                prepend!(pending, [(name, callable, count) for (name, count) in zip(names, counts)])
+                continue
+            end
+            length(counts) == 1 && (arity = only(counts))
+        end
         provider_definitions = Expr[]
         provider_bindings = Pair{Symbol,Any}[]
-        result = _rk_callable_source!(provider_definitions, provider_bindings, entry, callable)
+        question = arity === nothing ?
+            (provider_definitions, provider_bindings, entry, callable) :
+            (provider_definitions, provider_bindings, entry, callable, Val(arity))
+        result = _rk_callable_source!(question...)
         if result === nothing
             isempty(provider_definitions) && isempty(provider_bindings) || error(
                 "RK source: unclaimed provider for `$entry` changed its source collections")
@@ -70,17 +165,19 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
                 value isa Union{Module,Type} && (reusable_code[name] = value)
             end
         else
+            provider_args = _rk_callable_provider_args(question)
             for (name, value) in provider_bindings
-                _rk_record_provider_binding!(reusable_code, name, value,
-                    (provider_definitions, provider_bindings, entry, callable))
+                _rk_record_provider_binding!(reusable_code, name, value, provider_args)
             end
         end
         claimed[callable] = entry
         prepend!(definitions, provider_definitions)
-        append!(pending, provider_bindings)
+        _rk_source_symbols!(used, provider_definitions)
+        union!(used, first.(provider_bindings))
+        append!(pending, ((name, value, nothing) for (name, value) in provider_bindings))
     end
     resolved = _RKEmittedProgram(_rk_unique_source_definitions(definitions),
-        emitted.main, bindings, reusable_code, emitted.laws)
+        main, bindings, reusable_code, laws)
     _rk_validate_source_definitions(resolved)
     resolved
 end

@@ -5,7 +5,10 @@
 # them through the RK graph, where RKPPL's discrete-latent posterior gives each
 # row's component probabilities. At each point the values must equal
 # Distributions.jl's `w_k f_k(y_i) / sum_j w_j f_j(y_i)` and SBBRMI's generated
-# `y_membership` at the same physical point (`brm_rk_point_to_stan`).
+# `y_membership` at the same physical point (`brm_rk_point_to_stan`). Under
+# `censored` and `interval_censored` the density gives way to each component's
+# mass of the row's evidence; `truncated` and `weighted` leave the membership
+# as it is (`test/mixture_evidence.jl`).
 #
 #     julia --project=test test/rk_mixture_membership.jl
 using Test, BayesianRegressionModels, Distributions, BridgeStan, LogDensityProblems
@@ -162,16 +165,36 @@ end
             [1 - v["w"], v["w"]]), data.y[i]))
 end
 
-# Membership under response evidence or weights is not covered by RKPPL's
-# discrete-latent posterior at the pinned ReactiveKernels (rkppl-use §14:
-# "mixture responses with evidence (censoring, truncation), weights ..."). The
-# general fix is upstream, ReactiveKernels snag `discrete-latents-65a2747e`;
-# until it lands, BRM surfaces RKPPL's refusal, which names the response. When
-# it lands, replace these with value checks against `test/mixture_evidence.jl`'s
-# evidence-specific terms.
-@testset "evidence and weights: refused upstream, naming the response" begin
-    censored_data = (; y=[-2.0, -1.7, 0.3, 2.2, 3.0], lloq=fill(-2.0, 5), uloq=fill(3.0, 5))
-    censored_builder = @brm begin
+@testset "literal weights with a location predictor" begin
+    data = (; y=[-2.1, -1.9, 2.0, 2.2, 0.1], x=[-1.0, -0.5, 0.0, 0.5, 1.0])
+    builder = @brm begin
+        mu ~ 1 + x
+        sigma ~ Exponential(1)
+        y ~ MixtureModel([Normal(mu, sigma), Normal(0, 2)], [0.3, 0.7])
+    end
+    b = membership_backends(builder, data)
+    @test brm_output(b.rk, :y; role=:membership).dims == (5, 2)
+    check_membership(b, points(length(b.names)), 5, 2, (v, i) -> reference_membership(
+        MixtureModel([Normal(v["mu.$i"], v["sigma"]), Normal(0, 2)], [0.3, 0.7]),
+        data.y[i]))
+end
+
+# Under response evidence a row's membership weighs each component by its
+# likelihood of the evidence (`test/mixture_evidence.jl`): the CDF at or below
+# a lower limit, `P(Y >= upper)` at or above an upper one, the interval mass of
+# an interval-censored row, the density otherwise. Truncation divides every
+# component of a row by the same normalizer, and a frequency weight scales the
+# row's likelihood, so neither changes the membership (ReactiveKernelsPPL
+# 0.1.386, snag `discrete-latents-65a2747e`).
+
+# Posterior component probabilities from each component's log weight plus its
+# log likelihood of the row's evidence.
+evidence_membership(terms) = (m = exp.(terms .- maximum(terms)); m ./ sum(m))
+
+@testset "censored Gaussian mixture: CDF and CCDF masses at the limits" begin
+    data = (; y=[-2.0, -1.7, 0.3, 2.2, 3.0, 3.0, -2.0],
+              lloq=fill(-2.0, 7), uloq=fill(3.0, 7))
+    builder = @brm begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.5)
         sigma ~ Exponential(1)
@@ -179,8 +202,86 @@ end
         y ~ censored(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w]);
                      lower=lloq, upper=uloq)
     end
-    weighted_data = (; y=[-2.1, -1.9, 2.0, 2.2], x=[-1.0, -0.5, 0.0, 0.5], n=[1, 2, 1, 3])
-    weighted_builder = @brm begin
+    b = membership_backends(builder, data)
+    @test brm_output(b.rk, :y; role=:membership).dims == (7, 2)
+    parts(v) = [Normal(v["mu1"], v["sigma"]), Normal(v["mu2"], v["sigma"])]
+    shares(v) = [1 - v["w"], v["w"]]
+    # A fourth draw with overlapping components (mu1 = -0.5, mu2 = 0.5,
+    # sigma = 1, w = 0.5), where a censored row's evidence and the density
+    # give clearly different memberships; the first two of `points` have
+    # mu1 == mu2, where every row's membership is the weights.
+    u = zeros(length(b.names))
+    u[findfirst(name -> String(name) == "mu1", b.names)] = -0.5
+    u[findfirst(name -> String(name) == "mu2", b.names)] = 0.5
+    U = vcat(points(length(b.names)), permutedims(u))
+    M = check_membership(b, U, 7, 2, function (v, i)
+        y = data.y[i]
+        mass(c) = y <= -2.0 ? logcdf(c, -2.0) : y >= 3.0 ? logccdf(c, 3.0) : logpdf(c, y)
+        evidence_membership(log.(shares(v)) .+ mass.(parts(v)))
+    end)
+    v = mixture_values(b.stan, brm_rk_point_to_stan(b.transport, u))
+    rows = reshape(M[end, :], 7, 2)
+    for i in (1, 5)
+        @test !isapprox(rows[i, :], reference_membership(
+            MixtureModel(parts(v), shares(v)), data.y[i]); atol=5e-3)
+    end
+end
+
+@testset "censored Poisson mixture: a row at the upper limit means at least it" begin
+    data = (; y=[1, 2, 3, 6, 6, 1, 4], lo=fill(1, 7), hi=fill(6, 7))
+    builder = @brm begin
+        lambda1 ~ Exponential(1)
+        lambda2 ~ Exponential(5)
+        y ~ censored(MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7]);
+                     lower=lo, upper=hi)
+    end
+    b = membership_backends(builder, data)
+    check_membership(b, points(length(b.names)), 7, 2, function (v, i)
+        y = data.y[i]
+        # P(Y <= lo) at lo, P(Y >= hi) = 1 - P(Y <= hi - 1) at hi.
+        mass(c) = y <= 1 ? logcdf(c, 1) : y >= 6 ? logccdf(c, 5) : logpdf(c, y)
+        evidence_membership(log.([0.3, 0.7]) .+
+            mass.([Poisson(v["lambda1"]), Poisson(v["lambda2"])]))
+    end)
+end
+
+@testset "truncated Gaussian mixture keeps the density's membership" begin
+    data = (; y=[-2.4, -1.7, 0.3, 2.2, 2.9])
+    builder = @brm begin
+        mu1 ~ Normal(-1, 0.5)
+        mu2 ~ Normal(2, 0.5)
+        y ~ truncated(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)], [0.4, 0.6]);
+                      lower=-2.5)
+    end
+    b = membership_backends(builder, data)
+    check_membership(b, points(length(b.names)), 5, 2, (v, i) -> reference_membership(
+        MixtureModel([Normal(v["mu1"], 0.8), Normal(v["mu2"], 0.8)], [0.4, 0.6]),
+        data.y[i]))
+end
+
+@testset "interval-censored Gaussian mixture: each component's interval mass" begin
+    data = (; y=[-2.4, -1.7, 0.3, 2.2], hi=[-1.9, -1.0, 1.0, 2.5])
+    builder = @brm begin
+        mu1 ~ Normal(-1, 0.5)
+        mu2 ~ Normal(2, 0.5)
+        y ~ interval_censored(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)],
+                                           [0.4, 0.6]); upper=hi)
+    end
+    b = membership_backends(builder, data)
+    # Row `i` lies in (y_i, hi_i].
+    check_membership(b, points(length(b.names)), 4, 2, function (v, i)
+        components = [Normal(v["mu1"], 0.8), Normal(v["mu2"], 0.8)]
+        evidence_membership(log.([0.4, 0.6]) .+
+            log.(cdf.(components, data.hi[i]) .- cdf.(components, data.y[i])))
+    end)
+end
+
+@testset "frequency weights leave the membership unchanged" begin
+    # Per-row weights under `fweights`: the density's membership. (RKBRMI takes
+    # response weights on a mixture whose component weights are computed per
+    # row; with fixed weights it refuses them, "out of mixture v1".)
+    data = (; y=[-2.1, -1.9, 2.0, 2.2], x=[-1.0, -0.5, 0.0, 0.5], n=[1, 2, 1, 3])
+    builder = @brm begin
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         sigma ~ Exponential(1)
@@ -188,11 +289,8 @@ end
         y ~ weighted(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w]),
                      fweights(n))
     end
-    for (builder, data) in ((censored_builder, censored_data), (weighted_builder, weighted_data))
-        rk = RKBRMI(builder(data))
-        names = coordinate_names(rk.model.layout)
-        @test brm_output(rk, :y; role=:membership).dims == (length(data.y), 2)
-        @test_throws "mixture responses with evidence (censoring, truncation), weights" brm_output_draws(
-            rk, zeros(1, length(names)), names; logical=:y, role=:membership)
-    end
+    b = membership_backends(builder, data)
+    check_membership(b, points(length(b.names)), 4, 2, (v, i) -> reference_membership(
+        MixtureModel([Normal(v["mu1"], v["sigma"]), Normal(v["mu2"], v["sigma"])],
+            [1 - v["w.$i"], v["w.$i"]]), data.y[i]))
 end

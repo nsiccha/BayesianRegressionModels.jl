@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.513
+## 0.2.516
 
 - `censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true)`
   (exported) returns the daily probability masses of a `LogNormal`, `Gamma` or
@@ -46,6 +46,52 @@ instead of failing at run time.
   internal `@_brm_source`, whose source BRM's ReactiveKernels extension serves
   through `register_source_provider!` for the method a call selects; unlike
   `@_brm_traceable` it adds no untyped method, which `cpp_source` refuses.
+## 0.2.515
+
+- A callable-source provider can serve an operator with Stan overloads of
+  several argument counts. RKBRMI asks `_rk_callable_source!(definitions,
+  bindings, entry, f, ::Val{N})` when the program calls `f` with `N` positional
+  arguments; its default forwards to the four-argument form, so existing
+  providers are unchanged. An RK graph entry takes exactly the arguments its
+  call passes, so a provider defines one `::Val{N}` method per count. A program
+  calling `f` with several counts, one of them with its own method, gets one
+  entry per count: `f` for the first, a fresh name (`f_3`) for each other, and
+  each call site calls the entry of its count. A function with no such method
+  keeps its one binding.
+- On RKBRMI a `do` body passed to a call (`delay(I, past, 15) do d ... end`) is a
+  lambda in the emitted program, its calls bound as in a `kernel(...) do` cell,
+  instead of an object RKPPL refused. RKPPL does not yet accept a lambda
+  argument; examples/EpiRenewal records it as `@test_broken`.
+- examples/EpiRenewal runs on RKBRMI: each operator and family is also a
+  ReactiveKernels graph (`examples/EpiRenewal/src/rk.jl`), with the Stan
+  program's log density and gradient, a JAX module equal to the RK program,
+  and a one-population chain that translates to C++.
+- examples/EpiRenewal and the renewal page's patch model divide sizes with `÷`:
+  StanBlocks reads `/` on two integers as real division (its decision
+  `12ehvh9`), so `T = N / P` no longer typed as an index.
+
+## 0.2.514
+
+- RKBRMI mixture membership (`brm_output_draws(rk, draws, names; logical=:y,
+  role=:membership)`) now covers mixtures under `censored`, `truncated`,
+  `interval_censored` and `weighted(…, fweights)`, which ReactiveKernelsPPL
+  refused before 0.1.386. A censored row weighs each component by its CDF at
+  or below the lower limit, or by `P(Y >= upper)` at or above the upper one;
+  an interval-censored row by its interval mass. Truncation and frequency
+  weights leave the membership unchanged. The values match SBBRMI's
+  `<response>_membership`.
+- Requires ReactiveKernelsPPL 0.1.386 (`[compat]` floor raised from 0.1.377);
+  the test and docs environments pin ReactiveKernels main `47591a0f4`
+  (RK 0.1.590).
+
+## 0.2.513
+
+- `brm_check_coordinate_transport` accepts a model with no unconstrained
+  coordinate, such as one whose only parameter is a one-element simplex
+  (`week_simplex ~ Dirichlet(week_effect, 1.0)` with `week_effect = 1`).
+  BridgeStan names such a model's coordinates `[""]`. `brm_coordinate_transport`
+  already read that as no coordinate, but the check compared the raw names and
+  refused the transport it had just built.
 
 ## 0.2.512
 

@@ -146,8 +146,10 @@ component families. Stan can return membership probabilities as well as
 predictive draws. RK supplies the density, gradient, pointwise likelihood and
 membership probabilities, which it computes from a fit's unconstrained draws
 (`brm_output_draws(rk, draws, names; logical=:y, role=:membership)`), but not
-mixture prediction. RK membership does not yet cover censored, truncated,
-interval-censored or weighted mixtures.
+mixture prediction. Under `censored` and `interval_censored`, both backends
+weigh each component by its probability mass of the row's evidence (the CDF at
+or below a lower limit, `P(Y >= upper)` at or above an upper one, the interval
+mass); `truncated` and frequency weights leave membership unchanged.
 
 For residual correlation, declare
 `L ~ LKJCovarianceFactor(2; scale_prior=Exponential(1), shape=2)` and observe

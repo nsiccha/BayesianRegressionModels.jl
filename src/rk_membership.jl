@@ -109,10 +109,12 @@ The probabilities are computed in the RK graph, by RKPPL's discrete-latent
 posterior of the component each row sums out (rkppl-use §14), not stored by
 the fit. Requires the ReactiveKernels extension.
 
-Covered: plain mixtures with literal, simplex, complementary, expression and
-per-row weights, and heterogeneous components. A mixture under `censored`,
-`truncated`, `interval_censored` or `weighted` is refused by RKPPL, naming the
-response (ReactiveKernels snag `discrete-latents-65a2747e`).
+Covered: literal, simplex, complementary, expression and per-row weights,
+heterogeneous components, and mixtures under `censored`, `truncated`,
+`interval_censored` or `weighted`. A censored row weighs each component by its
+CDF at or below the lower limit, or by `P(Y >= upper)` at or above the upper
+one; an interval-censored row by its interval mass. Truncation and frequency
+weights leave the membership unchanged.
 """
 function brm_output_draws(rk::RKBRMI, draws::AbstractMatrix, names;
                           logical::Symbol, role=nothing)
