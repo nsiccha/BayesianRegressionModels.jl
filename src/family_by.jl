@@ -170,6 +170,17 @@ _brm_family_by_text(x) = repr(x)
 # The code's value checked against `K` laws: one integer in `1:K`, or for a
 # declared vector of `n` elements one per element. `n === nothing` is a scalar
 # parameter or a response row, which takes one integer.
+# In a `@plate` cell, `family_by` is an observation's law. A cell latent's
+# law is one family per cell: its declaration (support, transform) is that
+# family's, which a code cannot choose there. The same model declares the
+# latents as one vector outside the cell, whose law family_by chooses per
+# entry, and reads an entry in each cell.
+_brm_cell_latent_family_by_error(prefix, kernel, lhs) = error(
+    "$prefix: kernel `$kernel` cell latent `$lhs`: in a `@plate` cell `family_by` chooses " *
+    "an observation's law (`y[i] ~ family_by(code[i], …)`), not a cell latent's. Declare " *
+    "the latents as a vector outside the cell, `$(lhs)[1:n] .~ family_by.(code, D1.(…), " *
+    "D2.(…))`, and read `$(lhs)[i]` in the cell")
+
 function _brm_family_by_check_code(target, value, K, n; prefix)
     integer(x) = x isa Integer && !(x isa Bool)
     if integer(value)

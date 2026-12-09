@@ -229,6 +229,32 @@ end
             for (ys, ws, k) in zip(d.y, d.w, d.kind) for (y, w) in zip(ys, ws))
     check_family_by(counts, (merge(kd, (; kind=[2, 1])), merge(kd, (; kind=[1, 1]))), kind_oracle;
         label="cell_counts")
+
+    # A cell latent's law is one family per cell, so `family_by` does not
+    # choose it (`_brm_cell_latent_family_by_error`): the latents are one
+    # vector outside the cell, whose entries `family_by` chooses, read per cell.
+    route = @brm begin
+        a[1:n] .~ family_by.(cc, Normal.(0.0, 1.0), Gamma.(2.0, 1.0))
+        @plate for j in eachindex(w)
+            w[j] ~ Normal(a[j], 0.5)
+        end
+    end
+    rd = (; w=[0.2, 1.4, 0.7], n=3)
+    route_oracle(d) = nt -> sum(logpdf(c == 1 ? Normal(0.0, 1.0) : Gamma(2.0, 1.0), a)
+            for (a, c) in zip(nt.a, d.cc)) +
+        sum(logpdf(Normal(a, 0.5), w) for (a, w) in zip(nt.a, d.w))
+    check_family_by(route, (merge(rd, (; cc=[1, 2, 2])), merge(rd, (; cc=[2, 1, 2]))),
+        route_oracle; label="cell_route")
+    latent = @brm begin
+        @plate for j in eachindex(w)
+            a ~ family_by(cc[j], Normal(0.0, 1.0), Gamma(2.0, 1.0))
+            w[j] ~ Normal(a, 0.5)
+        end
+    end
+    for backend in (RKBRMI, brmi -> StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__)))
+        @test occursin("not a cell latent's",
+            refusal(() -> backend(latent(merge(rd, (; cc=[1, 2, 2]))))))
+    end
 end
 
 @stestset "RK prior draws" begin

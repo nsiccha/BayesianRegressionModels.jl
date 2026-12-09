@@ -984,6 +984,7 @@ function _rk_kernel_latent_family(scope, law, kernel, lhs)
         return _BRMLowerLaw{F,bounded.normalized}
     end
     callable = _rk_kernel_observation_callee(scope, law, kernel)
+    callable === family_by && _brm_cell_latent_family_by_error("RK backend", kernel, lhs)
     _brm_stan_family(callable) === :normal && (callable = Normal)
     # A simplex per cell (`theta ~ Dirichlet(K, a)`, cell_total_coordinates.jl).
     if spec !== nothing && spec.bijection === :simplex

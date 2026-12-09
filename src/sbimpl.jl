@@ -4728,7 +4728,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     # keep slicing; the dropped cell parameter becomes a fresh per-cell `~`.
     kept_params = slice_params[kept]
     _sb_check_cell_family_by_codes(body_stmts, data, kept_names, kept_params,
-        _brm_inline_scope(lam))
+        _brm_inline_scope(lam); kernel=target)
     body_stmts = _sb_cell_formulas!(body_stmts, data, target, kept_names, kept_params,
         _brm_inline_scope(lam);
         labels=isempty(grouped) && isempty(ragged_specs) ? (nsub === nothing ? () : 1:nsub) : g_vals,
@@ -5494,8 +5494,20 @@ end
 # The code is an integer or a data column the cell reads (`code[i]`, one per
 # row of the cell or one per cell): `names[j]` is the data key of the cell's
 # input `params[j]`, holding one value per cell.
-function _sb_check_cell_family_by_codes(body, data, names, params, scope)
+# A `~` whose target is a bare name the cell neither reads nor assigns
+# declares a cell latent (`_sb_cell_prior_order`), whose law `family_by`
+# does not choose (`_brm_cell_latent_family_by_error`).
+function _sb_check_cell_family_by_codes(body, data, names, params, scope; kernel)
     columns = Dict(zip(params, names))
+    assigned = Set{Symbol}()
+    function assignments(x)
+        x isa Expr || return
+        x = _sb_cell_unwrap_local(x)
+        Meta.isexpr(x, :(=), 2) && (name = _sb_bound_name(x.args[1])) !== nothing &&
+            push!(assigned, name)
+        x isa Expr && foreach(assignments, x.args)
+    end
+    foreach(assignments, body)
     wrappers = (weighted, truncated, censored, interval_censored)
     head(law) = Meta.isexpr(law, :call) ? _sb_cell_family_binding(scope, first(law.args)) : nothing
     function visit(x)
@@ -5505,9 +5517,13 @@ function _sb_check_cell_family_by_codes(body, data, names, params, scope)
             while head(law) in wrappers && length(law.args) >= 2
                 law = law.args[2]
             end
-            head(law) === family_by && length(law.args) >= 3 &&
-                _sb_check_cell_family_by_code(target, law.args[2], length(law.args) - 2,
-                    data, columns)
+            if head(law) === family_by
+                target isa Symbol && !haskey(columns, target) && !(target in assigned) &&
+                    _brm_cell_latent_family_by_error("sbimpl", kernel, target)
+                length(law.args) >= 3 &&
+                    _sb_check_cell_family_by_code(target, law.args[2], length(law.args) - 2,
+                        data, columns)
+            end
         end
         foreach(visit, x.args)
     end
