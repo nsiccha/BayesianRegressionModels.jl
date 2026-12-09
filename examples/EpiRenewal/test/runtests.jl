@@ -195,9 +195,14 @@ end
         catch err
             err
         end
-        # the one refusal expected: no JAX form of the lambda (`ArgumentError: jax_source: the
-        # HAVE value … has type …_HostLambda…`)
-        @test jax isa JAXSource || (jax isa ArgumentError && occursin("_HostLambda", jax.msg))
+        # The refusals expected, both of todo 1dk6yhj: a lambda reading only data (`s -> gen_pmf[s]`)
+        # becomes a host lambda that cannot be passed to the kernel (`ArgumentError: jax_source: the
+        # HAVE value … has type …_HostLambda…`); one reading parameters (`d -> …mu_delay…`) is model
+        # code (`JAXEmissionError: the anonymous function … has no JAX translation …`).
+        @test jax isa JAXSource ||
+              (jax isa ArgumentError && occursin("_HostLambda", jax.msg)) ||
+              (jax isa JAXEmissionError && occursin("the anonymous function", jax.message) &&
+               occursin("has no JAX translation", jax.message))
         @test_broken jax isa JAXSource
     end
 end
