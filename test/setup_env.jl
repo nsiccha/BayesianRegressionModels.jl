@@ -645,7 +645,10 @@ const PINS = [
     # 0.1.386): discrete-latent memberships of censored, truncated,
     # interval-censored and weighted mixtures (snag discrete-latents-65a2747e;
     # test/rk_mixture_membership.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "47591a0f4e1c2e38965633388801bcaf6499d54c"),
+    # 1164cf096 (RK 0.1.604, RKPPL 0.1.392): a lambda or `do` body passed to a
+    # model call binds its own names (snag rkppl-bind-data-d74c4966;
+    # examples/EpiRenewal/test/runtests.jl, test/rk_callable_source_arity.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "1164cf0969fa760e5821de3daf17015557dbdd48"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main

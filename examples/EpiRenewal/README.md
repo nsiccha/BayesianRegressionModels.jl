@@ -90,8 +90,10 @@ data = merge(rows, (; gen_pmf, delay_pmf, pop, dist_flat, C))   # shared fields 
   translate: the one-population chain also translates to C++ (`cpp_source`)
   and agrees with the native kernel.
 - On RKBRMI the `do` forms (`renewal(R, past, G) do s … end`, `delay(I, past,
-  D) do d … end`) wait on ReactiveKernelsPPL, which does not yet accept a
-  lambda as a function argument; the data-vector forms work.
+  D) do d … end`) have the Stan program's log density and gradient
+  (ReactiveKernelsPPL 0.1.392 or later). Their JAX module waits on `jax_source`,
+  which does not yet translate a lambda passed to a kernel; the data-vector
+  forms translate.
 - A whole RKBRMI program does not translate to C++ yet: its `rw`/`cdar` terms
   pass row lists (`Vector{Vector{Int}}`) the C++ ABI has no form for.
 - The history before day 1 is the exponential seeding of the documentation page.

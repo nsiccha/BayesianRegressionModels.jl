@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.520
+
+- On RKBRMI a `do` body passed to a call (`delay(I, past, 15) do d ... end`)
+  now builds: ReactiveKernelsPPL 0.1.392 binds the lambda's own parameter
+  instead of refusing it as an unknown model name. examples/EpiRenewal's two
+  `do`-form models (generation interval and delay as functions of the lag, and
+  the delay estimated inside the renewal model) have the Stan program's log
+  density and gradient. `jax_source` does not yet translate such a lambda.
+- Requires ReactiveKernelsPPL 0.1.392 (`[compat]` floor raised from 0.1.386);
+  the test and docs environments pin ReactiveKernels main `1164cf096`
+  (RK 0.1.604).
+
 ## 0.2.519
 
 - `hsgp(...; cov=:matern12 | :matern32 | :matern52)` approximates the Matérn

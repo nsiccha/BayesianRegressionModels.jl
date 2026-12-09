@@ -184,22 +184,26 @@ end
 end
 
 @testset "RKBRMI: kernels given as `do` bodies" begin
-    # BRM passes each `do` body to its operator as a lambda. RKPPL reads a lambda argument's
-    # parameter (`s`) as a model name, `ContractValidationError: assignment references unknown
-    # name s`; with that fixed, both models equal Stan (1e-15 density, 2e-13 gradient).
+    # BRM passes each `do` body to its operator as a lambda, whose own parameter (`s`, `d`)
+    # ReactiveKernelsPPL binds from 0.1.392 on: both models equal Stan. `jax_source` does not yet
+    # translate a lambda passed to a module kernel (ReactiveKernels todo 1dk6yhj).
     data = Page.renewal_single_data()
     for model in (epirenewal_single_model_functions, epirenewal_estimated_delay_model)
-        built = try
-            RKBRMI(model(data))
-            true
-        catch
-            false
+        rk, _ = same_posterior_rk(model(data))
+        jax = try
+            jax_source(rk.model, BRM.rk_bound_plan(rk))
+        catch err
+            err
         end
-        @test_broken built
+        # the one refusal expected: no JAX form of the lambda (`ArgumentError: jax_source: the
+        # HAVE value … has type …_HostLambda…`)
+        @test jax isa JAXSource || (jax isa ArgumentError && occursin("_HostLambda", jax.msg))
+        @test_broken jax isa JAXSource
     end
 end
 
-# One population, operator by operator, as the RK C++ emitter sees it: the providers' own graphs
+# One population, operator by operator, as the RK C++ emitter sees it: the providers' entries, as
+# BRM calls them (each deciding its shape by the argument types, the seeding through `vcat`),
 # composed into one kernel, translated, compiled, and evaluated against the native kernel.
 module RKChain
 using ReactiveKernels
@@ -207,21 +211,23 @@ import ReactiveKernels: plate
 end
 @testset "the one-population operators translate to C++" begin
     definitions, bindings = Expr[], Pair{Symbol,Any}[]
+    EpiRenewal._rk_callable_source!(definitions, bindings, :seed_entry, EpiRenewal.seeded_history)
+    EpiRenewal._rk_callable_source!(definitions, bindings, :renewal_entry, EpiRenewal.renewal, Val(3))
+    EpiRenewal._rk_callable_source!(definitions, bindings, :delay_entry, EpiRenewal.delay, Val(3))
     EpiRenewal._rk_observation_source!(definitions, bindings, :nb_law, EpiRenewal.nb_cases)
     for (name, value) in bindings
         Core.eval(RKChain, :(const $name = $value))
     end
-    for definition in (EpiRenewal.RK_SEEDED_HISTORY, EpiRenewal.RK_RENEWAL..., EpiRenewal.RK_DELAY...,
-                       definitions...)
+    for definition in definitions
         Core.eval(RKChain, definition)
     end
     Core.eval(RKChain, :(ReactiveKernels.@kernel chain(log_I0::Float64, log_R::Vector{Float64},
             gen_pmf::Vector{Float64}, delay_pmf::Vector{Float64}, cases::Vector{Float64},
             observed::Vector{Float64}, cluster::Float64, H::Int64) = begin
         R = exp.(log_R)
-        past = epirenewal_seeded_history(fill(log_I0, 1), R, gen_pmf, H)
-        I = epirenewal_renewal_one(gen_pmf, R, past)
-        Y = epirenewal_delay_one(delay_pmf, I, past)
+        past = seed_entry(log_I0, R, gen_pmf, H)
+        I = renewal_entry(gen_pmf, R, past)
+        Y = delay_entry(delay_pmf, I, past)
         lp = sum(nb_law(cases[t], Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
         return lp
     end))

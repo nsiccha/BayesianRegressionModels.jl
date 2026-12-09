@@ -571,8 +571,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # test/rk_coordinate_transport.jl). 47591a0f4 (RK 0.1.590, RKPPL 0.1.386)
 # contains 9390d3487 (RKPPL 0.1.386): discrete-latent memberships of censored,
 # truncated, interval-censored and weighted mixtures (snag
-# discrete-latents-65a2747e; test/rk_mixture_membership.jl).
-rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
+# discrete-latents-65a2747e; test/rk_mixture_membership.jl). 1164cf096
+# (RK 0.1.604, RKPPL 0.1.392): a lambda or `do` body passed to a model call
+# binds its own names (snag rkppl-bind-data-d74c4966;
+# examples/EpiRenewal/test/runtests.jl, test/rk_callable_source_arity.jl).
+rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -601,17 +604,17 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
+rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
+rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "47591a0f4e1c2e38965633388801bcaf6499d54c"
+rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

@@ -162,14 +162,23 @@ end
     @test Meta.isexpr(lowered, :->)
     @test lowered.args[1] == :((i,))
     @test any(p -> last(p) === OverloadedCallable.twice, bindings)
-    # ReactiveKernelsPPL reads the lambda's parameter `i` as a model name
-    # (`assignment references unknown name i`); with that read scoped, the
-    # model builds and equals Stan (examples/EpiRenewal's `do` forms).
-    built = try
-        consumer_problem(OverloadedCallable.weighed((; x=ARITY_DATA.x, y1=ARITY_DATA.y1)))
-        true
-    catch
-        false
+    # ReactiveKernelsPPL 0.1.392 binds the lambda's own parameter `i` (before,
+    # `assignment references unknown name i`): the model is its hand-written
+    # density. (`twice` is a plain Julia function, which Stan cannot call;
+    # examples/EpiRenewal's `do`-form models check a `do` body against Stan.)
+    data = (; x=ARITY_DATA.x, y1=ARITY_DATA.y1)
+    brmi = OverloadedCallable.weighed(data)
+    backend, problem = consumer_problem(brmi)
+    names = coordinate_names(backend.model.layout)
+    @test sort(names) == [:a, :sigma]
+    ia, iσ = findfirst(==(:a), names), findfirst(==(:sigma), names)
+    oracle(u) = begin
+        a, sigma = u[ia], exp(u[iσ])
+        m1 = [2.0 * i * a * x for (i, x) in enumerate(data.x)]
+        logpdf(Normal(0, 1), a) + logpdf(Exponential(1), sigma) + u[iσ] +
+            sum(logpdf.(Normal.(m1, sigma), data.y1))
     end
-    @test_broken built
+    for u in ([0.0, 0.0], [0.3, -0.2], [-0.4, 0.25])
+        check_consumer_point(problem, u, oracle)
+    end
 end
