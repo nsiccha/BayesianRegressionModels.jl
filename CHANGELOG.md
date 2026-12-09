@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.516
+## 0.2.517
 
 - `censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true)`
   (exported) returns the daily probability masses of a `LogNormal`, `Gamma` or
@@ -46,6 +46,22 @@ instead of failing at run time.
   internal `@_brm_source`, whose source BRM's ReactiveKernels extension serves
   through `register_source_provider!` for the method a call selects; unlike
   `@_brm_traceable` it adds no untyped method, which `cpp_source` refuses.
+## 0.2.516
+
+- `StatisticalPreparation.hsgp_periodic_basis` infers a concrete result:
+  `(Matrix{Float64}, Vector{Int})` for one axis and
+  `(Matrix{Float64}, Matrix{Int})` for several, with or without `by`. A
+  `ReactiveKernels` kernel that calls it now prepares under RK's strictest
+  type-stability check (`type_stability = :error`, `type_stability_level = :all`).
+  Before, the one-axis basis was `hcat` over splatted generators, which inferred
+  `Any`, and the several-axis products indexed a `CartesianIndices` of a run-time
+  tuple; RK warned that a kernel calling either was not type stable, and native
+  Enzyme reverse mode through the splat failed with `MethodError: no method
+  matching getindex(::Base.Generator, ::Int64)` in Enzyme's run-time `iterate`
+  rule. It now differentiates, also for `hsgp_periodic_basis(zeros(0); k,
+  period)[2]`, the harmonic indices alone. The values are unchanged bit for bit. The one-axis basis is now the formula term's own
+  (`hsgp(x; cov = :periodic)`), which evaluates a repeated value once.
+
 ## 0.2.515
 
 - A callable-source provider can serve an operator with Stan overloads of

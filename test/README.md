@@ -161,6 +161,27 @@ during the call. A test that fits, or builds a `car` term, includes
   `js_run`. This includes a moved slice and the errors native raises: a value
   outside the domain, axes of different lengths and `lo > hi`.
 
+It also checks `StatisticalPreparation.hsgp_periodic_basis` and the spectral
+weights:
+- **Exactness.** One to three axes, integer and repeated values, `k` as an
+  integer, vector or tuple and `period` scalar or per axis equal bit for bit an
+  oracle evaluating each column's law entry by entry, the several-axis products
+  in `CartesianIndices(2 .* k .+ 1)` order. `by` keeps `hsgp_basis`'s grouped
+  layout.
+- **Type stability.** Every shape, with and without `by`, infers a concrete
+  result with concrete keyword-body slots. An empty axis, which a weights-only
+  kernel calls for the harmonic indices, is one of the shapes.
+- **Enzyme.** Native Enzyme reverse mode differentiates a weights-only and a
+  field function through the basis, against central differences. The removed
+  `hcat` splat failed there in Enzyme's run-time `iterate` rule.
+- **Strict kernels.** Kernels with typed inputs that call the periodic and
+  exp-quad bases with `hsgp_sqrt_spd`, `hsgp_matern_sqrt_spd`,
+  `hsgp_grouped_sqrt_spd`, `hsgp_periodic_sqrt_spd`,
+  `hsgp_periodic_grouped_sqrt_spd`, `hsgp_rho_floors` and
+  `hsgp_periodic_rho_floor` prepare under `type_stability = :error`,
+  `type_stability_level = :all` and match direct calls. A negative control
+  checks that the removed `hcat` splat is still refused.
+
 Run it with `julia --startup-file=no --project=test test/hsgp_basis_js.jl`.
 
 `rk_jax_inputs.jl` checks `rk_bound_data(rk, source)` on macro and runtime-source
