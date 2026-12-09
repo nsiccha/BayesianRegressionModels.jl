@@ -150,30 +150,38 @@ _cd_check_delay(dist) = throw(ArgumentError(
 # four (not a lower and an upper pair): measured faster on RKBRMI, where the
 # unused values are dropped after inlining (64 against 109 µs per gradient on
 # epidist's 94 rows).
-function _cd_lognormal_parts(q, mu, sigma)
+#
+# The bodies use only functions ReactiveKernels' JAX and C++ emitters
+# translate: `erfc`, `loggamma` and the two-argument `gamma_inc`. The normal
+# CDF is StatsFuns' own definition `erfc(-z / √2) / 2` (0.7071067811865476 is
+# Float64(1 / √2), the constant StatsFuns multiplies by), and Γ(a) for a > 1
+# is `exp(loggamma(a))`.
+@_brm_source function _cd_lognormal_parts(q, mu, sigma)
     z = (log(q) - mu) / sigma
     m = exp(mu + sigma^2 / 2)
-    (StatsFuns.normcdf(z), StatsFuns.normccdf(z),
-     m * StatsFuns.normcdf(z - sigma), m * StatsFuns.normccdf(z - sigma))
+    (SpecialFunctions.erfc(-z * 0.7071067811865476) / 2,
+     SpecialFunctions.erfc(z * 0.7071067811865476) / 2,
+     m * SpecialFunctions.erfc(-(z - sigma) * 0.7071067811865476) / 2,
+     m * SpecialFunctions.erfc((z - sigma) * 0.7071067811865476) / 2)
 end
-function _cd_gamma_parts(q, shape, scale)
+@_brm_source function _cd_gamma_parts(q, shape, scale)
     x = q / scale
-    p, c = SpecialFunctions.gamma_inc(shape, x, 0)
-    p1, c1 = SpecialFunctions.gamma_inc(shape + 1, x, 0)
+    p, c = SpecialFunctions.gamma_inc(shape, x)
+    p1, c1 = SpecialFunctions.gamma_inc(shape + 1, x)
     (p, c, shape * scale * p1, shape * scale * c1)
 end
-function _cd_weibull_parts(q, shape, scale)
+@_brm_source function _cd_weibull_parts(q, shape, scale)
     x = (q / scale)^shape
     s = exp(-x)
     a = 1 + 1 / shape
-    p1, c1 = SpecialFunctions.gamma_inc(a, x, 0)
-    m = scale * SpecialFunctions.gamma(a)
+    p1, c1 = SpecialFunctions.gamma_inc(a, x)
+    m = scale * exp(SpecialFunctions.loggamma(a))
     (-expm1(-x), s, m * p1, m * c1)
 end
-_cd_mean(::typeof(_cd_lognormal_parts), mu, sigma) = exp(mu + sigma^2 / 2)
-_cd_mean(::typeof(_cd_gamma_parts), shape, scale) = shape * scale
-_cd_mean(::typeof(_cd_weibull_parts), shape, scale) =
-    scale * SpecialFunctions.gamma(1 + 1 / shape)
+@_brm_source _cd_mean_lognormal(mu, sigma) = exp(mu + sigma^2 / 2)
+@_brm_source _cd_mean_gamma(shape, scale) = shape * scale
+@_brm_source _cd_mean_weibull(shape, scale) =
+    scale * exp(SpecialFunctions.loggamma(1 + 1 / shape))
 
 # The law, stamped out once per family with its parts and mean called
 # directly: ReactiveKernels traces these bodies into the RKBRMI program, and a
@@ -182,37 +190,43 @@ _cd_mean(::typeof(_cd_weibull_parts), shape, scale) =
 # row into a dynamically dispatched call (measured 45x slower). The generic
 # names below (`_cd_cdf(parts, ...)`, `censored_delay_logpdf(parts, ...)`)
 # dispatch to these by the parts function's type.
+#
+# The functions the daily masses (`censored_pmf`, below) call are
+# `@_brm_source` definitions (`traceable_definitions.jl`): BRM's
+# ReactiveKernels extension hands their source to RK's JAX and C++ emitters,
+# which translate the loops and branches from it.
 for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_parts),
                         (:weibull, :_cd_weibull_parts))
     G, H = Symbol(:_cd_G_, family), Symbol(:_cd_H_, family)
+    mean_ = Symbol(:_cd_mean_, family)
     cdf_, ccdf_ = Symbol(:_cd_cdf_, family), Symbol(:_cd_ccdf_, family)
     mass, density = Symbol(:_cd_mass_, family), Symbol(:_cd_density_, family)
     logpdf_ = Symbol(:_cd_logpdf_, family)
     @eval begin
         # G(q) = ∫_0^q F and H(q) = ∫_q^∞ S.
-        function $G(q, a, b)
+        @_brm_source function $G(q, a, b)
             q <= 0 && return zero(q * a * b)
             F, _, M, _ = $parts(q, a, b)
             q * F - M
         end
-        function $H(q, a, b)
-            q <= 0 && return _cd_mean($parts, a, b) - q
+        @_brm_source function $H(q, a, b)
+            q <= 0 && return $mean_(a, b) - q
             _, S, _, Mc = $parts(q, a, b)
             Mc - q * S
         end
         # Primary-censored CDF and survival at d (measured from the window start).
-        function $cdf_(d, w, a, b)
+        @_brm_source function $cdf_(d, w, a, b)
             d <= 0 && return zero(d * w * a * b)
             isinf(d) && return one(d * w * a * b)
             ($G(d, a, b) - $G(d - w, a, b)) / w
         end
-        function $ccdf_(d, w, a, b)
+        @_brm_source function $ccdf_(d, w, a, b)
             d <= 0 && return one(d * w * a * b)
             isinf(d) && return zero(d * w * a * b)
             ($H(d - w, a, b) - $H(d, a, b)) / w
         end
         # P(l <= D <= u), l <= u, from whichever side subtracts small numbers.
-        function $mass(l, u, w, a, b)
+        @_brm_source function $mass(l, u, w, a, b)
             lower = $cdf_(l, w, a, b)
             lower <= 0.5 && return $cdf_(u, w, a, b) - lower
             $ccdf_(l, w, a, b) - $ccdf_(u, w, a, b)
@@ -238,6 +252,7 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             (numerator > 0 && normaliser > 0) || return oftype(numerator, -Inf)
             log(numerator) - log(normaliser)
         end
+        _cd_mean(::typeof($parts), a, b) = $mean_(a, b)
         _cd_G(::typeof($parts), q, a, b) = $G(q, a, b)
         _cd_H(::typeof($parts), q, a, b) = $H(q, a, b)
         _cd_cdf(::typeof($parts), d, w, a, b) = $cdf_(d, w, a, b)
@@ -264,6 +279,82 @@ _cd_parts(::Distributions.Weibull) = _cd_weibull_parts
 _cd_params(d::Distributions.LogNormal) = Distributions.params(d)
 _cd_params(d::Distributions.Gamma) = Distributions.params(d)         # (shape, scale)
 _cd_params(d::Distributions.Weibull) = Distributions.params(d)       # (shape, scale)
+
+# ---- daily masses ------------------------------------------------------------
+#
+# The masses of whole-day lags, P(lag <= D < lag + 1) for lags first:last,
+# divided by the mass of those lags when normalising: what a renewal model
+# convolves with. Each is `_cd_mass_*`, the interval probability the
+# `double_interval_censored` law observes, so the two agree and keep the same
+# tail accuracy. Stamped once per family, like the law above.
+#
+# `@_brm_source`, like the law it calls: RK's JAX and C++ emitters translate
+# the loop from this source.
+for family in (:lognormal, :gamma, :weibull)
+    pmf, mass = Symbol(:_cd_pmf_, family), Symbol(:_cd_mass_, family)
+    @eval @_brm_source function $pmf(D, w, drop_zero, normalise, a, b)
+        first_lag = drop_zero ? 1 : 0
+        total = normalise ? $mass(first_lag, D, w, a, b) : one(w * a * b)
+        masses = fill(zero(total), D - first_lag)
+        for k in 1:(D - first_lag)
+            lag = first_lag + k - 1
+            masses[k] = $mass(lag, lag + 1, w, a, b) / total
+        end
+        return masses
+    end
+end
+_cd_pmf(::typeof(_cd_lognormal_parts), args...) = _cd_pmf_lognormal(args...)
+_cd_pmf(::typeof(_cd_gamma_parts), args...) = _cd_pmf_gamma(args...)
+_cd_pmf(::typeof(_cd_weibull_parts), args...) = _cd_pmf_weibull(args...)
+
+"""
+    censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true)
+
+The daily probability masses of a delay `X ~ dist` whose primary event
+happened at an unknown time within a window of width `primary_window`: entry
+`k` is the probability that the secondary event falls on day `k - 1` counted
+from the start of the primary window, `P(k - 1 <= U + X < k)` with
+`U ~ Uniform(0, primary_window)`, for the lags `0, 1, …, D - 1`. `dist` is a
+`LogNormal`, `Gamma` or `Weibull`, whose parameters may be sampled values.
+
+- `D` is the truncation point: only delays below `D` count, and the masses are
+  divided by their total `P(U + X < D)`, so they sum to one. A model that
+  considers delays up to `delay_max` days passes `D = delay_max + 1`.
+- `drop_zero = true` leaves out lag 0 and divides by the mass of lags
+  `1:D-1` instead: a generation interval, which is at least one day. The
+  vector then has `D - 1` entries, for lags `1:D-1`.
+- `normalise = false` returns the masses without that division: the
+  unconditional probabilities of the lags kept.
+
+The masses are those of R primarycensored's
+`dpcens(0:(D - 1), pdist, pwindow = primary_window, swindow = 1, D = D)` and of
+[`double_interval_censored`](@ref)`(dist; primary_event = Uniform(0, primary_window),
+upper = D, interval = 1)` at each lag, from the same closed forms: below the
+median each mass is a difference of two CDF values and above it a difference
+of two survival values, so the tail masses keep their relative accuracy. It is
+differentiable in the parameters of `dist` and in `primary_window`.
+
+```julia
+pmf = censored_pmf(LogNormal(1.6, 0.4); D = 15)                  # lags 0:14
+gen = censored_pmf(Gamma(2.5, 1 / 0.6); D = 15, drop_zero = true) # lags 1:14
+```
+"""
+function censored_pmf(dist::Union{Distributions.LogNormal,Distributions.Gamma,
+                                  Distributions.Weibull};
+                      D, primary_window=1, drop_zero=false, normalise=true)
+    D isa Integer || throw(ArgumentError(
+        "censored_pmf: the truncation point `D` must be an integer number of days, got $(repr(D))"))
+    D >= (drop_zero ? 2 : 1) || throw(ArgumentError(
+        "censored_pmf: `D = $D` leaves no lag" * (drop_zero ? " once lag 0 is dropped; " *
+        "`drop_zero = true` needs `D >= 2`" : "; it needs `D >= 1`")))
+    primary_window > 0 || throw(ArgumentError(
+        "censored_pmf: `primary_window` must be positive, got $primary_window"))
+    _cd_pmf(_cd_parts(dist), D, float(primary_window), drop_zero, normalise,
+            _cd_params(dist)...)
+end
+censored_pmf(dist; kwargs...) = throw(ArgumentError(
+    "censored_pmf: the delay must be a LogNormal, Gamma or Weibull distribution " *
+    "(the closed-form primary censoring); got $(typeof(dist))"))
 
 _cd_shift(d::PrimaryCensored) = Distributions.minimum(d.primary_event)
 _cd_width(d::PrimaryCensored) = Distributions.maximum(d.primary_event) - _cd_shift(d)
@@ -439,6 +530,48 @@ function _brm_censored_delay_observation_plan(x; prefix="BRM preparation")
         return _brm_censored_delay_observation_plan(first(getargs(x)); prefix)
     _brm_is_censored_delay(getf(x)) || return nothing
     _brm_censored_delay_plan(getf(x), getargs(x), getkwargs(x); prefix)
+end
+
+# `censored_pmf(Base(a, b); D, primary_window, drop_zero, normalise)` in a
+# `@brm` assignment, as the arguments of SBBRMI's Stan function
+# `brm_censored_pmf(fam, a, b, n, first_lag, w, normalise)` (the `n` masses of
+# lags `first_lag:first_lag + n - 1`). RKBRMI runs the assignment as Julia.
+function _brm_censored_pmf_plan(x; prefix="BRM backend lowering")
+    args, kwargs = getargs(x), getkwargs(x)
+    length(args) == 1 || error(
+        "$prefix: `censored_pmf` takes one delay distribution and keywords: " *
+        "`censored_pmf(LogNormal(mu, sigma); D = delay_max + 1)`")
+    base = _as_expr_column(only(args))
+    family = isnothing(base) ? nothing : _brm_censored_delay_family_id(getf(base))
+    isnothing(family) && error(
+        "$prefix: `censored_pmf` needs a `LogNormal`, `Gamma` or `Weibull` delay as its " *
+        "argument (the closed-form primary censoring); got " *
+        "$(isnothing(base) ? typeof(only(args)) : getf(base))")
+    isempty(getkwargs(base)) && length(getargs(base)) == 2 || error(
+        "$prefix: `censored_pmf` needs the delay's two positional parameters, " *
+        "e.g. `LogNormal(mu, sigma)`, `Gamma(shape, scale)`, `Weibull(shape, scale)`")
+    unknown = setdiff(collect(keys(kwargs)), [:D, :primary_window, :drop_zero, :normalise])
+    isempty(unknown) || error(
+        "$prefix: `censored_pmf` accepts the keywords `D`, `primary_window`, `drop_zero` " *
+        "and `normalise`; got $unknown")
+    haskey(kwargs, :D) || error(
+        "$prefix: `censored_pmf` needs the truncation point `D` (the masses are those " *
+        "of lags `0:D-1`), e.g. `D = delay_max + 1`")
+    drop_zero = get(kwargs, :drop_zero, false)
+    normalise = get(kwargs, :normalise, true)
+    drop_zero isa Bool && normalise isa Bool || error(
+        "$prefix: `censored_pmf`'s `drop_zero` and `normalise` choose the program's " *
+        "shape, so they are written as `true` or `false`")
+    D = kwargs.D
+    D isa Real && !(D isa Integer) && error(
+        "$prefix: `censored_pmf`'s truncation point `D` must be an integer number of " *
+        "days, got $D")
+    D isa Integer && D < (drop_zero ? 2 : 1) && error(
+        "$prefix: `censored_pmf(…; D = $D)` leaves no lag" *
+        (drop_zero ? " once lag 0 is dropped" : ""))
+    a, b = getargs(base)
+    (; family, a, b, D, primary_window=get(kwargs, :primary_window, 1.0),
+       first_lag=Int(drop_zero), normalise)
 end
 
 # The RKBRMI observation law: the Julia closed forms, selected by family id.

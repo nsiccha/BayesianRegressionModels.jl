@@ -6,11 +6,12 @@
 # BRM's preparation (SBBRMI, the RK design binder) and the RK graph
 # (`brm_ragged_rows` and its two variants, emitted by
 # `_rk_emit_kernel_partition!`) compute that partition with the definitions
-# below. Each is a `@_brm_traceable` definition: this file defines it for
-# Julia, and BRM's ReactiveKernels extension defines the same source once more
-# under `ReactiveKernels.@traceable`, with untyped formals. Julia keeps calling
-# the typed method defined here, and `jax_source` translates the RK program's
-# partition from the recorded source into the module's `prepare_data`
+# below. Each is a `@_brm_traceable` definition (`traceable_definitions.jl`):
+# this file defines it for Julia, and BRM's ReactiveKernels extension defines
+# the same source once more under `ReactiveKernels.@traceable`, with untyped
+# formals. Julia keeps calling the typed method defined here, and
+# `jax_source` translates the RK program's partition from the recorded source
+# into the module's `prepare_data`
 # (reactivekernels-use §4j). So the bodies keep to what RK translates on the
 # host: positional formals, at least one of them typed; loops and `if`
 # statements; `throw` guards whose messages are single string literals; `Dict`
@@ -18,56 +19,6 @@
 # `isa`), which are decided while emitting; values the untaken arm of such a
 # test could not compute kept out of reach; and no closures, keyword
 # arguments, `break` or early `return`.
-
-# The `@_brm_traceable` definitions, in definition order, for the RK extension.
-const _BRM_TRACEABLE_DEFINITIONS = Expr[]
-
-macro _brm_traceable(def)
-    formals = _brm_traceable_formals(def)
-    any(f -> Meta.isexpr(f, :(::)), formals) || throw(ArgumentError(
-        "@_brm_traceable: `$(_brm_traceable_name(def))` needs a typed formal, so \
-        that its Julia method stays more specific than the untyped one BRM's RK \
-        extension defines from the same source"))
-    esc(Expr(:block, def, :(push!(_BRM_TRACEABLE_DEFINITIONS, $(QuoteNode(def)))), nothing))
-end
-
-function _brm_traceable_call(def)
-    Meta.isexpr(def, (:function, :(=)), 2) || throw(ArgumentError(
-        "@_brm_traceable expects a method definition; got `$def`"))
-    signature = def.args[1]
-    Meta.isexpr(signature, :where) && throw(ArgumentError(
-        "@_brm_traceable: `$signature` has a `where` clause, which the untyped \
-        definition cannot keep"))
-    Meta.isexpr(signature, :call) && signature.args[1] isa Symbol || throw(ArgumentError(
-        "@_brm_traceable expects `f(args...)`; got `$signature`"))
-    signature
-end
-_brm_traceable_name(def) = _brm_traceable_call(def).args[1]
-function _brm_traceable_formals(def)
-    formals = _brm_traceable_call(def).args[2:end]
-    for f in formals
-        f isa Symbol || Meta.isexpr(f, :(::), 2) && f.args[1] isa Symbol || throw(ArgumentError(
-            "@_brm_traceable: `$f` is not a plain positional formal"))
-    end
-    formals
-end
-# The definition with its formals untyped: the method BRM's RK extension
-# defines under `ReactiveKernels.@traceable`.
-_brm_untyped_definition(def) = Expr(def.head,
-    Expr(:call, _brm_traceable_name(def),
-        (f isa Symbol ? f : f.args[1] for f in _brm_traceable_formals(def))...),
-    def.args[2])
-
-# The BRM functions the recorded bodies call, which the RK extension imports
-# so that the bodies read the same names there.
-function _brm_traceable_callees()
-    names = Set{Symbol}()
-    walk(ex) = ex isa Symbol ? (isdefined(@__MODULE__, ex) &&
-        (startswith(string(ex), "_brm") || startswith(string(ex), "brm_")) &&
-        push!(names, ex)) : ex isa Expr ? foreach(walk, ex.args) : nothing
-    foreach(walk, _BRM_TRACEABLE_DEFINITIONS)
-    sort!(collect(names))
-end
 
 # Refusals whose message names a type. Out of line, so the `@_brm_traceable`
 # bodies hold no `typeof`: RK translates a call that never returns as a raise.

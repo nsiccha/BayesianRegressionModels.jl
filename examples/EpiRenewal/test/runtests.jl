@@ -9,7 +9,7 @@
 
 using Test, Random
 using BayesianRegressionModels, StanBlocks
-using Distributions: Normal, LogNormal, Gamma
+using Distributions: Normal, LogNormal, Gamma, Exponential
 import LogDensityProblems, BridgeStan
 
 include(joinpath(@__DIR__, "..", "src", "EpiRenewal.jl"))
@@ -39,12 +39,19 @@ const page = Page
 include(joinpath(@__DIR__, "..", "models.jl"))
 
 @testset "censored_pmf" begin
+    # BayesianRegressionModels' closed form, re-exported; the page computes the
+    # same masses by a 400-point quadrature.
+    @test censored_pmf === BayesianRegressionModels.censored_pmf
     pmf = censored_pmf(LogNormal(1.5, 0.5); D=15)
     @test length(pmf) == 15 && sum(pmf) ≈ 1
-    @test pmf == Page.reporting_pmf()
+    @test pmf ≈ Page.reporting_pmf() rtol = 1e-5
     gen = censored_pmf(Gamma(6.5, 0.62); D=14, drop_zero=true)
     @test length(gen) == 13 && sum(gen) ≈ 1
-    @test gen == Page.generation_pmf()
+    @test gen ≈ Page.generation_pmf() rtol = 1e-5
+    # A delay without a closed form takes this package's quadrature method.
+    exponential = censored_pmf(Exponential(3.0); D=10)
+    @test length(exponential) == 10 && sum(exponential) ≈ 1
+    @test exponential ≈ censored_pmf(Gamma(1.0, 3.0); D=10) rtol = 1e-5
     @test_throws ArgumentError censored_pmf(LogNormal(1.5, 0.5); D=0)
 end
 

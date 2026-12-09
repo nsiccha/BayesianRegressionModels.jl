@@ -12,6 +12,40 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.517
+
+- `censored_pmf(dist; D, primary_window = 1, drop_zero = false, normalise = true)`
+  (exported) returns the daily probability masses of a `LogNormal`, `Gamma` or
+  `Weibull` delay whose primary event is uniform within a window of width
+  `primary_window`: the masses of lags `0:D-1`, divided by their total
+  `P(delay < D)`. They are R primarycensored's
+  `dpcens(0:(D - 1), …, pwindow = primary_window, swindow = 1, D = D)` and the
+  masses `double_interval_censored(dist; upper = D, interval = 1)` observes,
+  from the same closed forms, so a renewal model convolves with the same delay
+  law a line list observes. `drop_zero = true` leaves out lag 0 and
+  renormalises (a generation interval); `normalise = false` returns the
+  unconditional masses. The parameters may be sampled values: it is
+  differentiable with Enzyme, and it runs in a `@brm` assignment on both
+  backends. SBBRMI emits the Stan function `brm_censored_pmf`. RKBRMI calls
+  the family's daily masses (`_cd_pmf_lognormal`, `_cd_pmf_gamma`,
+  `_cd_pmf_weibull`), whose source BRM's ReactiveKernels extension hands to
+  `jax_source` and, from ReactiveKernels 0.1.601, to `cpp_source` through a
+  source provider, so the program's JAX module and C++ entries translate it.
+  For JAX, `D` is a literal or a data integer (`D = nlags`): `D = delay_max + 1`
+  is computed elementwise, which `jax_source` does not yet keep a static
+  length. In a hand-written `@rkppl` model the call runs natively; RK's
+  emitters do not yet translate a keyword call or a distribution constructed
+  in the program (ReactiveKernels snag `rkppl-keyword-di-acd8dcb2`).
+- EpiRenewal's `censored_pmf` is now this function, re-exported; its
+  quadrature remains as the method for delays without a closed form. Its
+  LogNormal and Gamma masses therefore change by the quadrature's error (below
+  1e-6).
+- The censored-delay law computes the normal CDF as `erfc(-z / √2) / 2` and
+  Γ(a) as `exp(loggamma(a))`, which RK's emitters translate; values are
+  unchanged up to rounding. Its functions (`_cd_*`) are recorded with the new
+  internal `@_brm_source`, whose source BRM's ReactiveKernels extension serves
+  through `register_source_provider!` for the method a call selects; unlike
+  `@_brm_traceable` it adds no untyped method, which `cpp_source` refuses.
 ## 0.2.516
 
 - `StatisticalPreparation.hsgp_periodic_basis` infers a concrete result:
