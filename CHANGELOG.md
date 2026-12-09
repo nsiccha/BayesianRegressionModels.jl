@@ -12,6 +12,31 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.519
+
+- `hsgp(...; cov=:matern12 | :matern32 | :matern52)` approximates the Matérn
+  kernels of smoothness 1/2, 3/2 and 5/2 on SBBRMI and RKBRMI (decision
+  `0l5dowx`; `:exponential`, brms's other name, is `:matern12`). The term keeps
+  the squared-exponential sine basis and every option of it (anisotropic axes,
+  `domain`, `by=` with `cor=Omega` or a known correlation, hyper-predictors,
+  model-derived axes, `orthogonal_to`, `at`, `multiply`, `rows`, `anchor`).
+  Each basis function's weight is the square root of the Matérn spectral
+  density at its frequency, `StatisticalPreparation.hsgp_matern_sqrt_spd`; in
+  one dimension these are Stan's `diagSPD_Matern12/32/52`. The smoothness is a
+  data input, so the three kernels share one Stan program and one RK program.
+  The default length-scale floor is the squared-exponential floor times the
+  ratio of the kernels' basis-size constants in Riutort-Mayol et al. (2023):
+  2.65/1.75 (Matérn 5/2), 3.42/1.75 (Matérn 3/2) and 8.88/1.75 (Matérn 1/2,
+  whose constant BRM derives by the paper's criterion; `test/hsgp_matern.jl`
+  re-derives all four). Adaptive centering reads the Matérn spectrum, and its
+  cell rows report `spectrum = :matern` with `nu` and `matern_log_constant`;
+  ReactiveKernelMethods' centring kernels raise on that spectrum until they
+  support it. `hsgp_population_curve` weights a Matérn term by its own
+  spectrum. A Matérn kernel refuses partial centering (`centeredness=`) and
+  `cor=multigroup(...)`, and the exact `gp(...)` refuses the Matérn kernels with
+  an error naming `hsgp`. RKBRMI's descriptor reports a Matérn term's constants
+  as a generated input of kind `:kernel_constant`.
+
 ## 0.2.518
 
 - RKBRMI places a model-scope reduction and a dotted call on rows as SBBRMI

@@ -812,10 +812,11 @@ function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
         else
             _rk_adaptive_hsgp_omega2(modes, _rk_adaptive_hsgp_widths(rk, r, o)), Float64[]
         end
+        kernel = _adaptive_hsgp_kernel(covariance, size(omega2, 2))
         for g in 1:G
             push!(out, _HSGPAdaptiveCenteringBlock(r.predictor, r.declaration, zeros(B),
                 weights[:, g], [first(h) for h in rhos], [h[2] for h in rhos],
-                [h[3] for h in rhos], sigma..., omega2, harmonics))
+                [h[3] for h in rhos], sigma..., omega2, harmonics, kernel...))
         end
     end
     out
@@ -920,7 +921,8 @@ function _rk_adaptive_hsgp_level_blocks(rk::RKBRMI,
             "with one correlation factor does not describe it. Adaptive centering of ",
             "such a term is not implemented; pass `hsgp_levels = false` (the default) ",
             "to keep its weights in their emitted frame.")
-        get(o, :cov, :exp_quad) === :exp_quad || error(
+        covariance = get(o, :cov, :exp_quad)
+        covariance === :exp_quad || _brm_hsgp_matern(covariance) || error(
             "$what is periodic with correlated or predicted levels; its level cells ",
             "are not built. Pass `hsgp_levels = false` (the default) to keep its ",
             "weights in their emitted frame.")
@@ -943,8 +945,9 @@ function _rk_adaptive_hsgp_level_blocks(rk::RKBRMI,
         sigma.predicted || length(sigma.coordinates) == 1 || error(
             "$what must have one marginal SD.")
         widths = _rk_adaptive_hsgp_widths(rk, r, o)
-        # A predicted length scale is iso: one floor, the strictest axis's.
-        rho_floor = rho.predicted ?
+        # A predicted length scale is iso: one floor, the strictest axis's,
+        # scaled by a Matérn kernel's factor as the program's floor is.
+        rho_floor = rho.predicted ? _brm_hsgp_floor_factor(covariance) *
             maximum(_brm_hsgp_rho_lower((0.0, widths[j]), modes[j]) for j in eachindex(widths)) :
             0.0
         correlation, cholesky_free, cholesky_cpc = :none, Int[], Float64[]
@@ -966,7 +969,8 @@ function _rk_adaptive_hsgp_level_blocks(rk::RKBRMI,
         end
         push!(out, _HSGPLevelAdaptiveCenteringBlock(r.predictor, decl, r.group,
             collect(Any, r.levels), effects, correlation, cholesky_free, cholesky_cpc,
-            sigma, rho, rho_floor, _rk_adaptive_hsgp_omega2(modes, widths)))
+            sigma, rho, rho_floor, _rk_adaptive_hsgp_omega2(modes, widths),
+            _adaptive_hsgp_kernel(covariance, length(widths))...))
     end
     claimed = reduce(vcat, (vec(b.effects) for b in out); init=Int[])
     allunique(claimed) || error(

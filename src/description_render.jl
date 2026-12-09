@@ -587,11 +587,17 @@ function _brmd_gp_fragment(c,approximate)
         push!(equations,"f(x)=\\sum_{k=1}^{M}q_k\\left[z_{k,c}\\cos(2\\pi kx/"*period*")+z_{k,s}\\sin(2\\pi kx/"*period*")\\right]")
         push!(equations,"q_k=\\tau\\sqrt{2e^{-a}I_k(a)},\\quad a=\\ell^{-2},\\quad z_{k,c},z_{k,s}\\sim\\mathcal N(0,1)")
         push!(prose,_brmd_text(c,:periodic_harmonics))
-    elseif covname===:exp_quad
+    elseif covname===:exp_quad || _brm_hsgp_matern(_brm_hsgp_cov_name(covname))
         grouped=haskey(c.keywords,:by)
         z=grouped ? "z_{g(j),k}" : "z_k"
         push!(equations,"f(x_j)=\\sum_{k=1}^{M}\\phi_k(x_j)q_k"*z*",\\quad "*z*"\\sim\\mathcal N(0,1)")
-        push!(equations,"q_k=\\tau\\prod_r(\\sqrt{2\\pi}\\ell_r)^{1/2}\\exp\\left(-\\frac14\\sum_r\\ell_r^2\\omega_{kr}^2\\right)")
+        if covname===:exp_quad
+            push!(equations,"q_k=\\tau\\prod_r(\\sqrt{2\\pi}\\ell_r)^{1/2}\\exp\\left(-\\frac14\\sum_r\\ell_r^2\\omega_{kr}^2\\right)")
+        else
+            # The Matérn spectral density over the term's `d` axes (decision 0l5dowx).
+            nu=Dict(0.5=>"1/2",1.5=>"3/2",2.5=>"5/2")[_brm_hsgp_matern_nu(_brm_hsgp_cov_name(covname))]
+            push!(equations,"q_k=\\tau\\left(\\frac{2^d\\pi^{d/2}\\Gamma(\\nu+d/2)(2\\nu)^{\\nu}}{\\Gamma(\\nu)}\\prod_r\\ell_r\\right)^{1/2}\\left(2\\nu+\\sum_r\\ell_r^2\\omega_{kr}^2\\right)^{-(\\nu+d/2)/2},\\quad\\nu="*nu)
+        end
         push!(equations,"\\phi_k(x)=\\prod_r L_r^{-1/2}\\sin[\\omega_{kr}(x_r-c_r+L_r)],\\quad\\omega_{kr}=\\frac{k_r\\pi}{2L_r}")
         sources=Tuple(a.name for a in c.arguments if a isa BRMDescriptionReference)
         fitted=filter(e->e.kind===:hsgp && e.source isa Tuple &&

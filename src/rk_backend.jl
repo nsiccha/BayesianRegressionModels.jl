@@ -5637,9 +5637,15 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     state.latent && !isempty(hyper_plans) && error(
         "$prefix: hyper-predictors on a model-derived `hsgp(...)` axis " *
         "are not supported")
-    state.cov === :exp_quad || state.cov === :periodic || error(
-        "$prefix: predictor `$target` `hsgp(...; cov=$(repr(state.cov)))` " *
-        "is out of slice 1 (the thin-layer surface is exp_quad + periodic)")
+    state.cov === :exp_quad || state.cov === :periodic || _brm_hsgp_matern(state.cov) ||
+        error("$prefix: predictor `$target` `hsgp(...; cov=$(repr(state.cov)))` " *
+              "is out of slice 1 (the thin-layer surface is exp_quad, periodic " *
+              "and the Matérn kernels)")
+    # A Matérn term postdates the smooth-program spelling through 0.2.440, so no
+    # stored program of that spelling holds one.
+    _brm_hsgp_matern(state.cov) && _rk_legacy_smooth() && error(
+        "$prefix: predictor `$target` `hsgp(...; cov=$(repr(state.cov)))` has " *
+        "no program in the smooth-term spelling through BRM 0.2.440")
     if state.cov === :periodic
         (state.iso && length(prepared.source) == 1) || error(
             "$prefix: predictor `$target` periodic `hsgp(...)` needs one " *
@@ -5705,7 +5711,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     # mask, so a frozen `reprocess` keeps the training fits while the basis
     # reads the new rows.
     fit_axes, fit_mask = nothing, nothing
-    if !state.latent && state.cov === :exp_quad &&
+    if !state.latent && state.cov !== :periodic &&
             (!state.explicit_domain || orthogonal !== nothing)
         fit_axes = Tuple(_rk_fit_twin!(derived, columns, taken, data, axis)
             for axis in axes)
@@ -5794,7 +5800,24 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     _RKTermSpec(:hsgp, collect(axes),
         (; id, k, c, iso=state.iso, fits=state.fits,
             fixed_fits=state.explicit_domain ? state.fits : nothing,
-            latent=state.latent, orthogonal, common..., grouped...), id, id)
+            latent=state.latent, orthogonal, common..., grouped...,
+            _rk_plan_hsgp_spectrum!(columns, taken, id, state.cov, length(axes))...), id, id)
+end
+
+# A Matérn term's kernel (decision 0l5dowx): `cov`, and the generated input
+# `spectrum_input` holding `spectrum = [nu, c, floor factor]`: its smoothness,
+# the log constant of its `d`-dimensional spectral density
+# (`_brm_hsgp_matern_log_constant`) and the ratio of its length-scale floor to
+# the squared-exponential one (`_brm_hsgp_floor_factor`). They are inputs, so
+# the three Matérn kernels share one program (user principle `0ikeidi`); the
+# formula fixes them, so they are no fit-role input a replay could refit. A
+# squared-exponential term adds nothing, so its spec and program are as before.
+function _rk_plan_hsgp_spectrum!(columns, taken, id, cov::Symbol, d::Integer)
+    _brm_hsgp_matern(cov) || return (;)
+    nu = _brm_hsgp_matern_nu(cov)
+    (; cov, spectrum_input=_rk_mint_generated!(taken, columns, string(id, "_spectrum")),
+       spectrum=Float64[nu, _brm_hsgp_matern_log_constant(nu, d),
+                        _brm_hsgp_floor_factor(cov)])
 end
 
 # A term's settings as fit-role inputs, one per kind, each a vector over the

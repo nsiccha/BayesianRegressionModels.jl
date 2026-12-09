@@ -50,8 +50,9 @@ RK program:
   preprocessing. It holds the column's own values on a first build and the
   training column on a frozen `reprocess` replay. An input BRM generates names
   what it holds: `:levels` (the level table of a factor or `mo()` term, fitted
-  when BRM plans the model), `:level_count`, `:prior_constant` or
-  `:known_correlation`. A value the program computes from its data (a design
+  when BRM plans the model), `:level_count`, `:prior_constant`,
+  `:known_correlation` or `:kernel_constant` (a Matérn `hsgp` term's
+  smoothness, spectral log constant and floor factor). A value the program computes from its data (a design
   matrix, a grouping's level table `<g>_fit_levels`, each row's level
   `<g>_level`), which RK preparation evaluates once and binds in place of its
   definition, is `:computed`; on a frozen replay that is the fit's value.
