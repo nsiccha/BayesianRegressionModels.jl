@@ -45,6 +45,7 @@ Main.BRMTermsReference.table(:columns)
 | `t2(x,z; k=(5,5), basis=(:cr,:cr), full=false)` | Two cubic regression margins; each `k > 2`, with at least `k` distinct values; default has 3 null columns and `rr`, `rn`, `nr` penalty blocks | `sd(lp, t2(x,z), rr)` and the other penalty components |
 | `gp(x...; cov=:exp_quad, iso=true, jitter=1e-9)` | Exact noncentered latent GP; a direct predictor contribution | `sd`, `length_scale` |
 | `hsgp(x...; k=20, c=1.5, iso=true)` | Hilbert basis with `prod(k)` weights; approximate squared-exponential covariance | `sd`, `length_scale` |
+| `hsgp(x...; k=20, c=1.5, cov=:matern32)` | The same basis weighted by the Matérn spectral density: `cov=:matern12`, `:matern32` or `:matern52` (smoothness 1/2, 3/2, 5/2; `:exponential` is `:matern12`). Default length-scale floor: the squared-exponential floor times 3.42/1.75 (Matérn 3/2), 2.65/1.75 (5/2) or 8.88/1.75 (1/2). Refuses partial centering and `cor=multigroup(...)` | `sd`, `length_scale` |
 | `gp(x; cov=:periodic, period, jitter=1e-9)` | Exact one-axis periodic covariance | `sd`, `length_scale` |
 | `hsgp(x; k=20, cov=:periodic, period)` | `k` harmonics, `2k` sine/cosine weights; excludes the constant | `sd`, `length_scale` |
 | `hsgp(east, north, month; periodic=:month, period=12, k=(8,12,3), domain=box, at=cell_pos)` | Separable spatial squared-exponential × periodic-season basis; `2prod(k)` weights | Default priors only |

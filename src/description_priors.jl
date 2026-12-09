@@ -373,6 +373,9 @@ end
 
 # A top-level declaration's own family and keywords, with data substituted.
 function _brmd_declared_prior(d,logical,declaration,anchors,notation,texts;cell=nothing)
+    law = _brmd_family_by_law(d,declaration)
+    isnothing(law) || return _brmd_prior(d,logical,law,declaration.constraints,
+        (; kind=:declaration, family=family_by),anchors,notation,texts;cell)
     f = _brmd_binding(declaration.family,d.plan.model.mod)
     raw = Expr(:call,declaration.family,Expr(:parameters,
         (Expr(:kw,k,_brmd_substitute(v,d.plan.data)) for (k,v) in pairs(declaration.keywords))...),
@@ -380,3 +383,21 @@ function _brmd_declared_prior(d,logical,declaration,anchors,notation,texts;cell=
     _brmd_prior(d,logical,raw,merge(_brmd_support(f),declaration.constraints),
         (; kind=:declaration, family=f),anchors,notation,texts;cell)
 end
+
+# A `family_by` prior is described as written, `family_by(code, D1, …, DK)`
+# with its bounds: what a backend emits for it (one slice of the vector per
+# law, a generated family for a scalar) is its lowering, not the model. A
+# declared vector's prior is its coordinates' law with vector arguments, as
+# every declared vector's is (`_brm_vector_prior(n, law)` is BRM's marker).
+function _brmd_family_by_law(d,declaration)
+    isempty(declaration.context) || return nothing
+    brmi,target = d.plan.parent,declaration.target
+    target isa Symbol && _brm_has_operation(brmi,target) || return nothing
+    op = _named_op(_brm_operation(brmi,target))
+    op isa ExprColumn{typeof(~)} || return nothing
+    law = last(getargs(op,2))
+    law isa ExprColumn && getf(law) === _brm_vector_prior && (law = last(getargs(law)))
+    _brmd_has_family_by(law) ? law : nothing
+end
+_brmd_has_family_by(x::ExprColumn) = getf(x) === family_by || any(_brmd_has_family_by,getargs(x))
+_brmd_has_family_by(_) = false

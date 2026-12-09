@@ -353,6 +353,7 @@ CircularVonMises
 CloglogLink
 Cumulative
 DoubleIntervalCensored
+FamilyBy
 Flat
 HiddenMarkov
 Horseshoe
@@ -373,6 +374,7 @@ ZeroInflatedPoisson
 censored_pmf
 coarsened
 double_interval_censored
+family_by
 interval_censored
 primary_censored
 ```

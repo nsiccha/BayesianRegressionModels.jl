@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.520
+## 0.2.522
 
 - On RKBRMI a `do` body passed to a call (`delay(I, past, 15) do d ... end`)
   now builds: ReactiveKernelsPPL 0.1.392 binds the lambda's own parameter
@@ -23,6 +23,80 @@ instead of failing at run time.
 - Requires ReactiveKernelsPPL 0.1.392 (`[compat]` floor raised from 0.1.386);
   the test and docs environments pin ReactiveKernels main `1164cf096`
   (RK 0.1.604).
+## 0.2.521
+
+- `brm_svi_fit` settles in a step ladder (`settle_ladder`, on whenever
+  `stationarity=true`). A constant step is stationary around a point the step
+  itself biases. The whole unit natural-gradient step is the main case: on a
+  synthetic panel it left `log τ` 0.10 low at `converged=true`.
+  - Each stage ends where settling's tests pass on its own windows. After the
+    first stage the iterate check reads the globals alone.
+  - The next stage halves the unit-side steps (unit, sites, structured,
+    coupling); the global step stays at `polish_lr`.
+  - Settling ends when two successive stages' averages of every global mean and
+    marginal log sd agree. No coordinate may differ by more than 0.2 of its sd
+    beyond a multiplicity-aware t allowance. The mean square, beyond its noise,
+    must be at most 0.01, and half the previous stage's difference counts too.
+  - Polishing decays from the last stage's steps.
+  - On that panel's mean-field fits at default controls, the largest mean error
+    fell from 0.12–0.14 to 0.009–0.020 and the ELBO shortfall from 0.085 to
+    0.0007–0.0032 nats, at 13,800–23,200 iterations instead of about 9,000.
+  - In stages after the first, a global that fails split-Rhat over the last half
+    of the stage still passes when every iterate there stays within 0.2 of its
+    factor's sd (`reason = :within_tolerance`, its range as `band`). Rhat weighs
+    a drift against a global's own jitter, and one that barely moves has none.
+    That is the case for a `LowRankGlobal` mean whose diagonal scale has
+    collapsed into the rank part.
+  - `diagnostics.stationarity.ladder` reports the stages and comparisons. A
+    budget that ends first returns `converged=false`, and its warning says the
+    ladder had not agreed.
+  - `settle_ladder=false`, `settle_windows=0`, `stationarity=false` and earlier
+    checkpoints keep one constant-step settling stage.
+  - **Behaviour change:** default fits can take more iterations, and a fit whose
+    budget runs out during the ladder now returns `converged=false` where it used
+    to converge.
+- The parameter-iterate check passes units together when split-Rhat fails some
+  of them, none reads a steady drift (split-Rhat above 1.5), and their drift is
+  negligible on the factor's scale.
+  - The drift is read as the difference between the halves of each unit's last
+    half history, pooled over all units.
+  - Before, every unit had to pass split-Rhat, and a stationary exact-Gaussian
+    fit of 1,000 units was held to its budget.
+  - Such units report `reason = :negligible_drift`; the pooled comparison is
+    the check's `unit_drift`.
+
+## 0.2.520
+
+- `family_by(code, D1, …, DK)` chooses a law by integer data (snag
+  `prior-family-cho-6d86788a`, user pick `0isrc0g`): `code` in `1:K` selects
+  `Dk`, one code per entry or one integer for all of them. The program reads
+  the code as data, so one compiled program serves every assignment of
+  codes on SBBRMI and RKBRMI. It is a declared vector's or a scalar
+  parameter's prior (`p[1:n] .~ family_by.(code, LogNormal.(m, s), Gamma.(m, s))`)
+  and a response's family (`y ~ family_by(model_type, Poisson(mu),
+  NegativeBinomial2(mu, phi))`), also in a `@plate` cell. Each entry keeps
+  its selected law's support, met with `restricted`/`truncated` bounds, per
+  coordinate; bounds apply to the whole `family_by` law or to each of its
+  laws (`family_by(k, restricted(Normal(m, s), 0, Inf), Gamma(a, b))`). A
+  response's `weighted`, `truncated`, `censored` and `interval_censored`
+  apply to the selected law. A cell latent's law is one family per cell, so
+  a cell latent chosen by `family_by` is refused, naming the same model's
+  spelling: the latents as one vector outside the cell, read per cell. A
+  code outside `1:K`, a non-integer code, one of the wrong length or one
+  that is not data is refused when the model is bound. In plain Julia `family_by` returns a
+  `FamilyBy` distribution that delegates to the selected law.
+- On SBBRMI, a scalar parameter whose bound the code chooses
+  (`family_by(k, LogNormal(…), Normal(…))`) is declared through StanBlocks'
+  `restricted` over the generated value family, which StanBlocks 0.2.94
+  accepts (snag StanBlocks `restricted-over-6703b50a`); an older StanBlocks,
+  including the 0.2.84 BRM's tests pin, refuses it, and BRM tests this case
+  on RKBRMI only until that pin moves. Scalars whose laws share their bounds
+  work on every supported StanBlocks.
+- RKBRMI declares a `family_by` parameter by its law: one statement whose
+  law builds and scores only each entry's selected law on that entry's
+  support, so `rk_prior_draws` draws it forward. A law restricted to bounds
+  whose mass moves with a sampled argument keeps the parameter sampled, as
+  for any `restricted` prior.
 
 ## 0.2.519
 

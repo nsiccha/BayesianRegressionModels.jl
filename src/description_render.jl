@@ -392,6 +392,10 @@ _brmd_builtin_call(::typeof(brm_cell_dirichlet),c)=BRMDescriptionFragment(
 # itself a described component, shared by every coordinate.
 _brmd_builtin_call(::typeof(_brm_vector_prior),c)=BRMDescriptionFragment(
     prose=(_brmd_text(c,:vector_prior),),covers=(c.id,))
+# `family_by(code, D1, …)` (family_by.jl): each listed law is itself a
+# described component; the code chooses among them.
+_brmd_builtin_call(::typeof(family_by),c)=BRMDescriptionFragment(
+    prose=(_brmd_text(c,:family_by),),covers=(c.id,))
 # A declared matrix (`W[1:m, 1:n] .~ ...`, `eachrow(G[1:m, 1:n]) .~ ...`):
 # one element or slice law, itself a described component, shared by every
 # entry, row or column.

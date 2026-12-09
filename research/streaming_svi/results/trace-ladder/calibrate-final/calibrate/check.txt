@@ -1,0 +1,42 @@
+ORACLE_OPT iterations= 266 max_gradient= 9.806758294317319e-08
+MEANFIELD_OPT globals= [ 0.8982 -0.9314] sd= [0.0208 0.0692]
+RUN default_family_default_ladder seed=90
+   it=  9000 exploring  raw_iterate      shortfall=1.0470 log_tau_err=-0.1626 max_mean_err=0.2343 grad_log_tau=-13.788
+   it= 27500 settling   raw_iterate      shortfall=0.1385 log_tau_err=-0.0030 max_mean_err=0.0413 grad_log_tau=-5.332
+   it= 29600 polishing  polished_average shortfall=0.0048 log_tau_err=-0.0125 max_mean_err=0.0191 grad_log_tau=+1.057
+RUN default_family_default_ladder seed=91
+   it=  9200 exploring  raw_iterate      shortfall=0.9867 log_tau_err=-0.1547 max_mean_err=0.2497 grad_log_tau=-13.902
+   it= 18900 settling   raw_iterate      shortfall=0.0183 log_tau_err=-0.0249 max_mean_err=0.0278 grad_log_tau=+0.472
+   it= 21000 polishing  polished_average shortfall=0.0048 log_tau_err=-0.0137 max_mean_err=0.0137 grad_log_tau=+1.242
+RUN default_family_default_ladder seed=92
+   it=  9200 exploring  raw_iterate      shortfall=1.2518 log_tau_err=-0.1895 max_mean_err=0.2899 grad_log_tau=-9.956
+   it= 19700 settling   raw_iterate      shortfall=0.2757 log_tau_err=-0.0244 max_mean_err=0.0264 grad_log_tau=+1.053
+   it= 21800 polishing  polished_average shortfall=0.0071 log_tau_err=-0.0166 max_mean_err=0.0193 grad_log_tau=+1.467
+RUN default_family_default_ladder seed=93
+   it=  8900 exploring  raw_iterate      shortfall=1.5962 log_tau_err=-0.1665 max_mean_err=0.1665 grad_log_tau=+15.908
+   it= 19900 settling   raw_iterate      shortfall=4.5935 log_tau_err=-0.0263 max_mean_err=0.2600 grad_log_tau=+32.465
+   it= 22000 polishing  polished_average shortfall=3.8003 log_tau_err=-0.0056 max_mean_err=0.2563 grad_log_tau=+29.593
+RUN default_family_default_ladder seed=94
+   it=  9200 exploring  raw_iterate      shortfall=2.1405 log_tau_err=-0.1832 max_mean_err=0.3494 grad_log_tau=-11.032
+   it= 19700 settling   raw_iterate      shortfall=0.0394 log_tau_err=-0.0110 max_mean_err=0.0110 grad_log_tau=+2.184
+   it= 21800 polishing  polished_average shortfall=0.0037 log_tau_err=-0.0089 max_mean_err=0.0089 grad_log_tau=+0.788
+RUN default_ladder seed=90
+   it=  5000 exploring  raw_iterate      shortfall=0.6256 log_tau_err=-0.1862 max_mean_err=0.2935 grad_log_tau=-8.984
+   it= 21100 settling   raw_iterate      shortfall=0.0368 log_tau_err=-0.0274 max_mean_err=0.0274 grad_log_tau=+3.196
+   it= 23200 polishing  polished_average shortfall=0.0032 log_tau_err=-0.0090 max_mean_err=0.0194 grad_log_tau=+0.100
+RUN default_ladder seed=91
+   it=  5200 exploring  raw_iterate      shortfall=0.1945 log_tau_err=-0.1535 max_mean_err=0.1966 grad_log_tau=+1.658
+   it= 11700 settling   raw_iterate      shortfall=0.0321 log_tau_err=-0.0171 max_mean_err=0.0265 grad_log_tau=+0.915
+   it= 13800 polishing  polished_average shortfall=0.0024 log_tau_err=-0.0123 max_mean_err=0.0199 grad_log_tau=+0.022
+RUN default_ladder seed=92
+   it=  5200 exploring  raw_iterate      shortfall=0.7681 log_tau_err=-0.1744 max_mean_err=0.2648 grad_log_tau=-10.711
+   it= 16000 settling   raw_iterate      shortfall=0.0981 log_tau_err=-0.0040 max_mean_err=0.0351 grad_log_tau=-3.389
+   it= 18100 polishing  polished_average shortfall=0.0013 log_tau_err=-0.0087 max_mean_err=0.0161 grad_log_tau=-0.083
+RUN default_ladder seed=93
+   it=  5200 exploring  raw_iterate      shortfall=2.1040 log_tau_err=-0.1927 max_mean_err=0.2734 grad_log_tau=+10.077
+   it= 17800 settling   raw_iterate      shortfall=0.0638 log_tau_err=-0.0147 max_mean_err=0.0207 grad_log_tau=-0.189
+   it= 19900 polishing  polished_average shortfall=0.0007 log_tau_err=-0.0092 max_mean_err=0.0108 grad_log_tau=+0.223
+RUN default_ladder seed=94
+   it=  5700 exploring  raw_iterate      shortfall=2.6852 log_tau_err=-0.1816 max_mean_err=0.2556 grad_log_tau=+4.664
+   it= 16700 settling   raw_iterate      shortfall=0.0313 log_tau_err=-0.0053 max_mean_err=0.0159 grad_log_tau=-1.261
+   it= 18800 polishing  polished_average shortfall=0.0032 log_tau_err=-0.0092 max_mean_err=0.0092 grad_log_tau=+0.263

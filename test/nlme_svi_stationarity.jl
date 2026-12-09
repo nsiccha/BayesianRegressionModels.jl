@@ -171,7 +171,7 @@ end
     q = (; μ=[0.0], ρ=[0.0], Β=zeros(1,0), M=[[0.0]], Λ=[ones(1,1)])
     h = BRM._brm_svi_stationarity_state(q, c)
     h.globals = svi_iterate_history(randn(Xoshiro(3), 2, 512))
-    run = (; iteration=512, sampling=(; stationarity=h))
+    run = (; iteration=512, q, sampling=(; stationarity=h))
     @test !BRM._brm_svi_stationary!(run, c)
     @test h.report.units[1].reason == :insufficient_history
     h.units[1] = svi_iterate_history(vcat(reshape(collect(1.0:512),1,:), zeros(1,512)))
@@ -187,6 +187,48 @@ end
     @test h.report.units[1].passed
     # New observations are required before another check can pass.
     @test !BRM._brm_svi_stationary!(run, c)
+end
+
+@stestset "stationarity passes many slowly wandering units together, not drifting ones" begin
+    # 300 one-coordinate units whose iterates wander about 2% of the factor's sd with
+    # autocorrelation 0.95: split-R̂ fails some units by chance, but the pooled drift
+    # test finds nothing on the factor's scale, so the units pass.
+    c = (; stationarity=true, window=1, min_windows=1, patience=1, settle_windows=10)
+    N = 300
+    q = (; μ=[0.0], ρ=[0.0], Β=zeros(1, 0), M=[[0.0] for _ in 1:N], Λ=[ones(1, 1) for _ in 1:N])
+    rng = Xoshiro(11)
+    centres = randn(rng, N)
+    unit(i; trend=0.0) = vcat(
+        reshape(centres[i] .+ 0.02 .* vec(svi_stationary_ar(rng, 1, 512, 0.95)) .+
+            trend .* range(0, 1; length=512), 1, :),
+        0.005 .* svi_stationary_ar(rng, 1, 512, 0.95))
+    function check(units)
+        h = BRM._brm_svi_stationarity_state(q, c)
+        h.globals = svi_iterate_history(randn(Xoshiro(3), 2, 512))
+        h.units .= svi_iterate_history.(units)
+        BRM._brm_svi_stationary!((; iteration=512, q, sampling=(; stationarity=h)), c), h.report
+    end
+    units = [unit(i) for i in 1:N]
+    @test !all(u -> BRM._brm_svi_stationarity_check(u).passed, svi_iterate_history.(units))
+    passed, report = check(units)
+    @test passed && report.unit_drift.agree && report.unit_drift.precise
+    @test any(u -> u.reason === :negligible_drift, report.units)
+    # One unit whose mean climbs 2 sds over its history reads a steady drift, which the
+    # pooled test cannot rescue.
+    passed, report = check([unit(i; trend=i == 7 ? 2.0 : 0.0) for i in 1:N])
+    @test !passed && !report.units[7].passed && report.units[7].rhat > BRM._BRM_SVI_DRIFT_RHAT
+    @test report.unit_drift === nothing
+    # Noisier units that all moved 0.3 sds within their last half history: within the
+    # per-coordinate tolerance, but not the mean square's, the signature of the units
+    # moving along a ridge together.
+    step(i) = vcat(reshape(centres[i] .+ 0.5 .* vec(svi_stationary_ar(rng, 1, 512, 0.95)) .+
+            0.3 .* ((1:512) .> 384), 1, :),
+        0.005 .* svi_stationary_ar(rng, 1, 512, 0.95))
+    passed, report = check([step(i) for i in 1:N])
+    @test !passed
+    report.unit_drift === nothing ||
+        @test !report.unit_drift.agree && report.unit_drift.mean_excess > report.unit_drift.mean_limit
+    @info "units moving together" unit_drift=report.unit_drift
 end
 
 @stestset "stationarity detects changing coupling at constant marginal widths" begin
@@ -218,4 +260,221 @@ end
     BRM._brm_svi_record_unit!(empty, uncoupled, 1)
     @test empty.values[3:4, 1] ≈ log.([1/4, 1/9]) ./ 2
     @test size(empty.values, 1) == 6
+end
+
+# Settling's step ladder (src/nlme_svi_stationarity.jl, todo 03rfuds of
+# BayesianRegressionModels:scaling-svi). A stage summary of the globals: each mean
+# jitters around `mean` by `jitter` of its sd `exp(logsd)` as an AR(1) of correlation
+# `rho`, each log sd by `jitter / 4` around `logsd`.
+function svi_ladder_stage(rng, mean; logsd=0.0, n=512, rho=0.95, jitter=0.3)
+    d = length(mean)
+    logsd = fill(logsd, d)
+    x = vcat(mean .+ jitter .* exp.(logsd) .* svi_stationary_ar(rng, d, n, rho),
+        logsd .+ (jitter / 4) .* svi_stationary_ar(rng, d, n, rho))
+    (; iteration=0, globals=BRM._brm_svi_history_summary(svi_iterate_history(x), n, 2d))
+end
+
+@stestset "the step ladder compares stage averages in sds, beyond their noise" begin
+    # No bias, precise averages of autocorrelated iterates, up to 2,000 compared
+    # coordinates: two stages agree, as often as the multiplicity-aware allowance
+    # intends (70 realizations each; a disagreement would hold a stationary run for
+    # another stage).
+    for (d, rho, jitter) in ((2, 0.95, 0.1), (1000, 0.95, 0.1), (1000, 0.0, 0.3))
+        agreed = map(vcat(1:20, 101:150)) do seed
+            rng = Xoshiro(seed)
+            g = randn(rng, d)
+            BRM._brm_svi_ladder_compare(svi_ladder_stage(rng, g; rho, jitter),
+                svi_ladder_stage(rng, g; rho, jitter)).agree
+        end
+        @info "ladder calibration" d rho jitter agreed=sum(agreed) trials=length(agreed)
+        @test mean(agreed) >= 0.95
+    end
+    rng = Xoshiro(7)
+    g = randn(rng, 1000)
+    stage(g) = svi_ladder_stage(rng, g; jitter=0.1)
+    a = stage(g)
+    # One mean 0.7 sds away cannot hide among 2,000 stable coordinates. (At this noise,
+    # an effective sample size of about 13 a stage, the t allowance is about 0.2 sd²,
+    # so 0.5 sds sits at the detection limit.)
+    r = BRM._brm_svi_ladder_compare(a, stage(g .+ ((1:1000) .== 2) .* 0.7))
+    @test r.precise && !r.agree
+    @test r.worst.coordinate == 2 && r.worst.moment === :mean
+    # So neither can a log sd 0.3 away (0.42 of its 1/√2 scale).
+    shifted = stage(g)
+    shifted.globals.mean[1002] += 0.3
+    r = BRM._brm_svi_ladder_compare(a, shifted)
+    @test !r.agree && r.worst.coordinate == 2 && r.worst.moment === :log_sd
+    # Names label the worst coordinate.
+    @test BRM._brm_svi_ladder_compare(a, shifted; names=j -> Symbol(:g, j)).worst.coordinate === :g2
+    # A bias of 0.12 sds in every mean and log sd passes the per-coordinate tolerance
+    # but not the mean square's. Quieter stages keep the worst of 2,000 coordinates'
+    # noise inside the tolerance: the noise adds to the bias, so at jitter 0.1 the
+    # worst coordinate of a 0.18-sd bias already reads beyond it.
+    quiet(g) = svi_ladder_stage(rng, g; jitter=0.05)
+    biased = quiet(g .+ 0.12)
+    biased.globals.mean[1001:2000] .+= 0.12 / sqrt(2)
+    r = BRM._brm_svi_ladder_compare(quiet(g), biased)
+    @test r.precise && r.worst.excess <= r.worst_limit
+    @test r.mean_excess > r.mean_limit && !r.agree
+    # Within tolerance: 0.05 sds everywhere.
+    near = stage(g .+ 0.05)
+    @test BRM._brm_svi_ladder_compare(a, near).agree
+    # Unless the change before it was large: under a bias linear in the step, half the
+    # previous change remains too. A previous change of 0.6 sds in the second mean
+    # leaves 0.3, beyond the tolerance; one of 0.3 leaves 0.15, within it.
+    r = BRM._brm_svi_ladder_compare(a, near)
+    big = merge(r.change, (; z2=[(1:1000) .== 2; falses(1000)] .* 0.36))
+    r = BRM._brm_svi_ladder_compare(a, near; previous=big)
+    @test !r.agree && r.worst.coordinate == 2 && r.worst.z2 ≈ 0.09
+    @test BRM._brm_svi_ladder_compare(a, near; previous=merge(big, (; z2=big.z2 ./ 4))).agree
+    @test length(r.change.z2) == 2000 && r.change.z2[2] < 0.03
+    # Each coordinate's allowance is a squared t quantile at the averages' effective
+    # sample sizes, larger than the normal's, at one pooled degrees of freedom per
+    # stage: a single coordinate's estimate ranges widely.
+    @test all(>(BRM._brm_svi_chisq1_upper(0.01 / 2000)), r.change.allowance)
+    @test all(d -> 1 <= d < 512, a.globals.dof[1:1000])
+    @test 5 < BRM._brm_svi_pooled_dof(a.globals) < 40
+    @test maximum(r.change.allowance) < 1.5minimum(r.change.allowance)
+    # At the calibration runs' noise (rms standard error 0.12 sds of 2,000 coordinates)
+    # a single coordinate is resolved only to its allowance, 0.6 sds or more, but the
+    # mean square over 2,000 coordinates is precise enough to fail a change of 0.2 sds
+    # in every one: the stages agree.
+    r = BRM._brm_svi_ladder_compare(svi_ladder_stage(rng, g), svi_ladder_stage(rng, g))
+    @test r.precise && r.agree
+    @test r.worst.allowance * r.rms_error^2 > r.worst_limit
+    # Two coordinates at that noise are not precise enough: the next stage starts.
+    g2 = randn(rng, 2)
+    r = BRM._brm_svi_ladder_compare(svi_ladder_stage(rng, g2; jitter=0.5),
+        svi_ladder_stage(rng, g2; jitter=0.5))
+    @test !r.precise && !r.agree && r.mean_limit >= r.worst_limit
+    # A run with no globals agrees.
+    empty = (; globals=(; mean=Float64[], se2=Float64[], dof=Float64[]))
+    @test BRM._brm_svi_ladder_compare(empty, empty).agree
+    @test BRM._brm_svi_chisq1_upper(0.05) ≈ 3.841458820694124
+    @test BRM._brm_svi_t2_upper(10, 0.05) ≈ 2.2281388519649385^2
+    @test BRM._brm_svi_t2_upper(Inf, 0.05) ≈ 3.841458820694124
+    @test BRM._brm_svi_welch_dof(1.0, 10.0, 1.0, 10.0) ≈ 20.0
+end
+
+mutable struct SVILadderRun
+    iteration::Int
+    windows::Vector{Int}
+    q::NamedTuple
+    sampling::NamedTuple
+    polish_start::Int
+end
+SVILadderRun(iteration, windows, q, sampling) = SVILadderRun(iteration, windows, q, sampling, 0)
+
+@stestset "the step ladder halves the unit-side steps per stage and ends on agreement" begin
+    options = (; batch_size=4, max_iterations=100_000, lr_global=0.01,
+        unit_step=1.0, polish_lr=0.05, window=100, patience=2,
+        min_windows=2, polish_windows=20)
+    c = BRM._brm_svi_controls(10; options...)
+    @test c.settle_ladder && BRM._brm_svi_ladder_enabled(c)
+    @test !BRM._brm_svi_ladder_enabled(BRM._brm_svi_controls(10; options..., stationarity=false))
+    @test !BRM._brm_svi_ladder_enabled(BRM._brm_svi_controls(10; options..., settle_windows=0))
+    @test !BRM._brm_svi_ladder_enabled(BRM._brm_svi_controls(10; options..., settle_ladder=false))
+    # Controls written before the ladder existed (a resumed checkpoint) settle in one stage.
+    @test !BRM._brm_svi_ladder_enabled(Base.structdiff(c, NamedTuple{(:settle_ladder,)}))
+
+    # A stand-in for `_BRMSVIRun` with what the ladder reads and writes.
+    q = (; μ=[0.5, -1.0], ρ=zeros(2), Β=zeros(2, 0), M=[[0.2], [-0.3]],
+        Λ=[ones(1, 1), ones(1, 1)])
+    h = BRM._brm_svi_stationarity_state(q, c)
+    h.explored = 5
+    run = SVILadderRun(1000, collect(1:10), q, (; stationarity=h))
+    @test BRM._brm_svi_ladder_factor(run) == 1 && BRM._brm_svi_stage_start(run) == 5
+    report0 = (; passed=true, reason=:stationary, rhat=1.01, ess=100.0, samples=512,
+        updates=512, stride=1)
+    function stage!(run, shift; seed)
+        rng = Xoshiro(seed)
+        x = vcat(q.μ .+ shift .+ 0.01 .* randn(rng, 2, 512), 0.01 .* randn(rng, 2, 512))
+        h.globals = svi_iterate_history(x)
+        h.units = [svi_iterate_history(vcat(m .+ 0.01 .* randn(rng, 1, 512),
+            0.01 .* randn(rng, 1, 512))) for m in q.M]
+        h.report = (; passed=true, globals=report0, units=[report0, report0])
+        BRM._brm_svi_ladder_step!(run, c)
+    end
+    # The first stage that passes its tests is only a summary: the next one halves
+    # the unit-side steps and restarts the global history and its check schedule.
+    # The units keep theirs: they passed their check in the first stage.
+    @test !stage!(run, 0.0; seed=1)
+    l = BRM._brm_svi_ladder(run)
+    @test l.stage == 1 && l.start == 10 && isempty(l.comparisons)
+    @test BRM._brm_svi_ladder_factor(run) == 0.5 && BRM._brm_svi_stage_start(run) == 10
+    @test length(l.previous.globals.mean) == 4
+    @test h.globals.count == 0 && all(u -> u.count == 512, h.units)
+    @test h.next_check == run.iteration + c.window * (c.patience + 1)
+    # A later stage's iterate check reads the globals alone and keeps the first
+    # stage's unit reports, even where a unit's history would now fail its check.
+    h.units[1] = svi_iterate_history(vcat(range(0.0, 10.0; length=512)', zeros(1, 512)))
+    @test !BRM._brm_svi_stationarity_check(h.units[1]).passed
+    h.globals = svi_iterate_history(vcat(q.μ .+ 0.01 .* randn(Xoshiro(9), 2, 512),
+        0.01 .* randn(Xoshiro(10), 2, 512)))
+    h.next_check = run.iteration
+    @test BRM._brm_svi_stationary!(run, c)
+    @test h.report.units == [report0, report0]
+    controls = BRM._brm_svi_iteration_controls(run, c, :settling, 1001)
+    @test controls.lr == c.polish_lr && controls.β == 0.5 * c.unit_step
+    @test controls.site_step == 0.5 * BRM._brm_svi_site_step(c)
+    @test BRM._brm_svi_iteration_controls(run, c, :exploring, 1001).lr == c.lr_global
+    # A stage whose average moved 0.25 sds: another halving, which remembers the change.
+    run.iteration, run.windows = 2000, collect(1:20)
+    @test !stage!(run, 0.25; seed=2)
+    l = BRM._brm_svi_ladder(run)
+    @test l.stage == 2 && BRM._brm_svi_ladder_factor(run) == 0.25
+    @test length(l.comparisons) == 1 && !only(l.comparisons).agreed
+    @test only(l.comparisons).worst.moment === :mean
+    @test l.change.z2[1:2] ≈ [0.0625, 0.0625] rtol=0.2
+    @test !hasproperty(only(l.comparisons), :change)
+    # The next stage agrees with it, half the previous change (0.125 sds) being within
+    # both tolerances: settling ends there, at the same steps.
+    run.iteration, run.windows = 3000, collect(1:30)
+    @test stage!(run, 0.25; seed=3)
+    l = BRM._brm_svi_ladder(run)
+    @test l.stage == 2 && length(l.comparisons) == 2 && l.comparisons[end].agreed
+    report = BRM._brm_svi_ladder_report(run)
+    @test report.stage == 2 && report.step_factor == 0.25 && length(report.comparisons) == 2
+    # Polishing decays from the last stage's steps.
+    run.polish_start = 3000
+    polish = BRM._brm_svi_iteration_controls(run, c, :polishing, 3001)
+    @test polish.β ≈ 0.25 * c.unit_step / sqrt(1 + 1 / c.window)
+    @test polish.lr ≈ c.polish_lr / sqrt(1 + 1 / c.window)
+end
+
+@stestset "a later ladder stage passes globals that barely move, not ones that wander" begin
+    # Two globals: means, then marginal log sds (factor sd 0.1 for the first).
+    rng = Xoshiro(17)
+    n = 400
+    function history(first_mean; second=0.5 .+ 0.05 .* randn(rng, n))
+        logsd = fill(log(0.1), n) .+ 1e-5 .* randn(rng, n)
+        svi_iterate_history(permutedims(hcat(first_mean, second, logsd,
+            fill(log(0.05), n) .+ 0.01 .* randn(rng, n))))
+    end
+    # A mean that holds still between jumps of 0.005 (0.05 of its sd), with almost no
+    # jitter: split-Rhat reads the steps as a drift.
+    steps = 0.005 .* ((1:n) .÷ 100) .+ 1e-5 .* randn(rng, n)
+    still = history(steps)
+    report = BRM._brm_svi_stationarity_check(still)
+    @test !report.passed && report.reason === :not_stationary
+    band = BRM._brm_svi_global_band(still, report)
+    @test band.passed && band.reason === :within_tolerance
+    @test band.band.coordinate == 1 && band.band.moment === :mean
+    @test 0.09 < band.band.range < 0.2
+    @test band.samples == n ÷ 2
+    # Jumps of 0.05 (half its sd) leave the band.
+    jumps = history(0.05 .* ((1:n) .÷ 100) .+ 1e-5 .* randn(rng, n))
+    report = BRM._brm_svi_stationarity_check(jumps)
+    @test !BRM._brm_svi_global_band(jumps, report).passed
+    # A noisy global drifting by 0.3 of its sd fails R̂ and the band both.
+    drift = history(0.03 .* randn(rng, n) .+ range(0, 0.03; length=n);
+        second=0.5 .+ 0.05 .* randn(rng, n) .+ range(0, 0.4; length=n))
+    report = BRM._brm_svi_stationarity_check(drift)
+    @test !report.passed
+    @test BRM._brm_svi_global_band(drift, report) === report
+    # A report that passed, or lacks samples, is left alone.
+    passed = merge(report, (; passed=true, reason=:stationary))
+    @test BRM._brm_svi_global_band(drift, passed) === passed
+    @test BRM._brm_svi_global_band(BRM._BRMSVIIterates(4),
+        BRM._brm_svi_stationarity_check(BRM._BRMSVIIterates(4))).reason !== :within_tolerance
 end

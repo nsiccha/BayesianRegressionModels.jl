@@ -192,11 +192,14 @@ end
 # becomes its Stan family call, and a combinator spells its family argument.
 # Any other family head is a StanBlocks family token and stays as written
 # (Stan's `logistic` family is not the Julia `logistic` function).
-function _sb_cell_family(x, scope)
+# `lhs` is the value the law observes, which a `family_by` law reads its rows
+# by; `nothing` where the law is not an observation's.
+function _sb_cell_family(x, scope; lhs=nothing)
     Meta.isexpr(x, :call) || return _sb_cell_value(x, scope)
     head = first(x.args)
     callable = _sb_cell_binding(scope, head)
     callable isa BRMComponent && return _sb_component_cell_call(callable, x, scope)
+    callable === family_by && return _sb_cell_family_by(x, scope, lhs)
     callable === LocationScale && return _sb_cell_location_scale(x, scope)
     callable === Ordinal && return _sb_cell_ordinal(x, scope)
     callable === coarsened && return _sb_cell_coarsened(x, scope)
@@ -208,9 +211,59 @@ function _sb_cell_family(x, scope)
         return _sb_cell_distribution_call(callable, positional, NamedTuple(keywords))
     elseif head isa Symbol && _sb_cell_combinator(head)
         family = findfirst(!_sb_cell_keyword_argument, x.args[2:end])
-        family === nothing || (args[family] = _sb_cell_family(x.args[1 + family], scope))
+        family === nothing || (args[family] = _sb_cell_family(x.args[1 + family], scope; lhs))
     end
     Expr(:call, head, args...)
+end
+
+# `y[i] ~ family_by(code[i], D1(…), …, DK(…))` in a cell observes the generated
+# family a formula response does (`_sb_family_by_family`): each row by the law
+# its code selects. The cell observes one value or a vector of them;
+# `brm_family_by_at` / `brm_family_by_int_at` read the code and every law
+# argument at the observed values, repeating one given for all of them.
+function _sb_cell_family_by(x, scope, lhs)
+    usage = "write `y[i] ~ family_by(code[i], D1(…), …, DK(…))`"
+    lhs === nothing && error(
+        "sbimpl: an in-cell `family_by` law reads the rows of the value it observes; $usage")
+    raw = x.args[2:end]
+    length(raw) >= 2 && !any(_sb_cell_keyword_argument, raw) || error(
+        "sbimpl: an in-cell `family_by` takes a code and its laws, positionally; $usage")
+    code, laws = raw[1], raw[2:end]
+    supports = Set{Any}()
+    descriptions = Any[]
+    actuals = Any[Expr(:call, brm_family_by_int_at, lhs, _sb_cell_value(code, scope))]
+    for (k, law) in enumerate(laws)
+        constructor = Meta.isexpr(law, :call) ?
+            _sb_cell_family_binding(scope, first(law.args)) : nothing
+        constructor === LocationScale || constructor isa Type && constructor <: Distribution ||
+            error("sbimpl: law $k `$law` of an in-cell `family_by` must be a " *
+                  "Distributions constructor call; $usage")
+        shape = constructor === LocationScale ?
+            (Distributions.Univariate, Distributions.Continuous) :
+            _brm_distribution_shape(constructor, ())
+        first(shape) === Distributions.Univariate || error(
+            "sbimpl: law $k `$law` of an in-cell `family_by` must be a scalar law")
+        push!(supports, last(shape))
+        call = _sb_cell_family(law, scope)
+        Meta.isexpr(call, :call) && !any(_sb_cell_keyword_argument, call.args[2:end]) ||
+            error("sbimpl: law $k `$law` of an in-cell `family_by` translates to `$call`, " *
+                  "not a family call with positional arguments")
+        name, args = first(call.args), call.args[2:end]
+        int_positions = _sb_mixture_int_positions(constructor)
+        push!(descriptions, (; family=_sb_vector_prior_selector(name, parentmodule(constructor)),
+                               n_args=length(args), int_positions))
+        for (j, arg) in enumerate(args)
+            integer = j in int_positions
+            integer || !(arg isa Integer) || (arg = Float64(arg))
+            push!(actuals, Expr(:call, integer ? brm_family_by_int_at : brm_family_by_at,
+                lhs, arg))
+        end
+    end
+    length(supports) == 1 || error(
+        "sbimpl: the laws of an in-cell `family_by` must share one value support " *
+        "(all continuous or all discrete)")
+    Expr(:call, _sb_family_by_family(Tuple(descriptions), only(supports) === Distributions.Discrete),
+        actuals...)
 end
 
 # `LocationScale(location, scale, base)` observes its base law shifted and

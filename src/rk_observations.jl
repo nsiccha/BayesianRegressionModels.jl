@@ -137,7 +137,14 @@ end
 
 _rk_bounded_law(@nospecialize(law)) =
     law isa ExprColumn && getf(law) !== truncated &&
-        any(in((:lower, :upper)), keys(getkwargs(law)))
+        (any(in((:lower, :upper)), keys(getkwargs(law))) || _rk_bounded_family_by(law))
+# A `family_by` law whose own laws are restricted: an entry drawn from its law
+# conditional on those bounds is that law's only when its arguments are fixed.
+_rk_bounded_family_by(@nospecialize(law::ExprColumn)) = getf(law) === family_by &&
+    any(getargs(law)[2:end]) do l
+        l isa ExprColumn && getf(l) === restricted && (l = _brm_restricted_law(l))
+        _rk_bounded_law(l) && !_rk_half_normal_restriction(l)
+    end
 function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
     bounds = getkwargs(law)
     getf(law) === Normal && length(getargs(law)) == 2 && _rk_literal(first(getargs(law)), 0) &&

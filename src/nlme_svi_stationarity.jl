@@ -170,13 +170,23 @@ function _brm_svi_stationary!(run, c)
     _brm_svi_stationarity_enabled(c) || return true
     h = _brm_svi_stationarity_state(run)
     run.iteration >= h.next_check || return false
-    # As in RABVI, space checks out as the phase length grows. Checking diagnostics
-    # does not consume gradients or random numbers. A skipped check never passes.
-    elapsed = run.iteration - h.explored * c.window
+    # As in RABVI, space checks out as the phase (or ladder stage) grows. Checking
+    # diagnostics does not consume gradients or random numbers. A skipped check never
+    # passes.
+    elapsed = run.iteration - _brm_svi_stage_start(run, h) * c.window
     h.next_check = run.iteration + max(c.window, cld(elapsed, 10))
     h.checks += 1
     global_report = _brm_svi_stationarity_check(h.globals)
-    unit_reports = _brm_svi_stationarity_check.(h.units)
+    _brm_svi_ladder_stage(run) > 0 && (global_report = _brm_svi_global_band(h.globals, global_report))
+    # A later stage of settling's ladder reads the globals alone, and keeps the
+    # first stage's unit reports (see the ladder's section below).
+    unit_drift = get(h.report, :unit_drift, nothing)
+    unit_reports = if _brm_svi_ladder_stage(run) == 0
+        unit_reports, unit_drift = _brm_svi_unit_reports(run, h)
+        unit_reports
+    else
+        h.report.units
+    end
     reports = vcat([global_report], unit_reports)
     passed = all(r -> r.passed, reports)
     rhats = [r.rhat for r in reports if r.rhat !== nothing]
@@ -184,8 +194,101 @@ function _brm_svi_stationary!(run, c)
     h.report = (; passed, reason=passed ? :stationary : :not_stationary,
         rhat=isempty(rhats) ? nothing : maximum(rhats),
         ess=isempty(esses) ? nothing : minimum(esses),
-        globals=global_report, units=unit_reports, iteration=run.iteration)
+        globals=global_report, units=unit_reports, unit_drift, iteration=run.iteration)
     passed
+end
+
+# In a later stage of settling's ladder, a global whose iterates barely move can fail
+# split-R̂ on a movement far below anything the ladder resolves: R̂ weighs a drift
+# against the iterates' own jitter, and such a global has almost none. On a Poisson
+# fit's `LowRankGlobal(2)` factor (test/nlme_svi.jl) the population scale's variance
+# moved into the rank part: the diagonal sd its mean steps in fell to 0.0003 against
+# a marginal sd of 0.115. Its mean then held still for thousands of iterations
+# between jumps of a few hundredths of an sd, reading split-R̂ 1.85 to 2.1, and the
+# first stage after halving ran to the budget. So in a later stage, the globals
+# that fail split-R̂ over the last half of the stage's history still pass when
+# every iterate there stays within `_BRM_SVI_LADDER_TOLERANCE` of the factor's sd
+# (a mean in units of its sd, a log sd in units of 1/√2, as the ladder compares
+# them; `reason = :within_tolerance`, the widest such range as `band`). The stage's
+# average is then read over that half. A global with jitter of its own still faces
+# R̂, and the first stage, which settles from exploration's step, is unchanged.
+function _brm_svi_global_band(h::_BRMSVIIterates, report)
+    report.reason === :not_stationary || return report
+    D = size(h.values, 1) ÷ 2
+    n = min(h.count, max(_BRM_SVI_STATIONARITY_MIN, h.count ÷ 2))
+    x = view(h.values, :, h.count-n+1:h.count)
+    rhats = _brm_svi_iterate_rhats(x)
+    band = (; range=0.0, coordinate=0, moment=:mean)
+    for j in axes(x, 1)
+        rhats[j] <= _BRM_SVI_STATIONARITY_RHAT && continue
+        row = view(x, j, :)
+        all(isfinite, row) || return report
+        lo, hi = extrema(row)
+        mean_row = j <= D
+        s = mean_row ? exp(Statistics.mean(view(x, D + j, :))) : inv(sqrt(2))
+        z = (hi - lo) / s
+        isfinite(z) || return report
+        z > band.range && (band = (; range=z, coordinate=mean_row ? j : j - D,
+            moment=mean_row ? :mean : :log_sd))
+    end
+    band.range <= _BRM_SVI_LADDER_TOLERANCE || return report
+    merge(report, (; passed=true, reason=:within_tolerance, samples=n, band))
+end
+
+# Each unit's split-R̂ alone cannot certify many units: a stationary unit whose
+# iterates wander slowly reads above the limit by chance, and every unit must pass.
+# On the exact-Gaussian probe of 1,000 two-coordinate units (todo 1507e0u's
+# `floor.jl`) 557 failed at 60,000 iterations, though none trended: a failing unit's
+# second mean moved 0.0002 against its factor's sd of 0.02. That held a stationary
+# fit to its budget. So where some units fail, every unit has a full history and no
+# failing unit reads a steady drift (split-R̂ above `_BRM_SVI_DRIFT_RHAT`, as the
+# drift gate reads a global; a line reads about 2.1), the units also pass together
+# when their recent drift is negligible on the factor's own scale. The R̂ bound
+# carries the per-unit test: within a trending half the trend reads as
+# autocorrelation, so its effective sample size, and with it the allowance's
+# degrees of freedom, collapse. Each unit's last half history is split into halves, and the
+# averages of every unit mean and marginal log sd are compared as the ladder
+# compares stage averages (`_brm_svi_ladder_compare`), pooled over all units. The
+# allowance is sized for every coordinate of every unit, and the mean square over
+# all of them, which a coherent drift of the units along a ridge moves, is precise
+# however few samples each unit has. A unit's other rows (centering controls,
+# coupling coefficients) have no scale of the factor's to read them in: they must
+# still pass split-R̂ on that window. Returns the unit reports and the pooled test.
+function _brm_svi_unit_reports(run, h)
+    reports = _brm_svi_stationarity_check.(h.units)
+    failed = findall(r -> !r.passed, reports)
+    isempty(failed) && return reports, nothing
+    all(i -> reports[i].reason === :not_stationary &&
+        something(reports[i].rhat, Inf) <= _BRM_SVI_DRIFT_RHAT, failed) || return reports, nothing
+    dims = [length(m) for m in run.q.M]
+    tails = [max(_BRM_SVI_STATIONARITY_MIN, u.count ÷ 2) ÷ 2 for u in h.units]
+    # A unit without coordinates has nothing to compare.
+    active = filter(i -> dims[i] > 0, eachindex(h.units))
+    halves = map((true, false)) do early
+        parts = [_brm_svi_history_summary(h.units[i], tails[i], 2dims[i];
+            last=early ? tails[i] : 0) for i in active]
+        moments(f) = vcat([f(p)[1:dims[i]] for (p, i) in zip(parts, active)]...,
+            [f(p)[dims[i]+1:2dims[i]] for (p, i) in zip(parts, active)]...)
+        (; globals=(; mean=moments(p -> p.mean), se2=moments(p -> p.se2),
+            dof=moments(p -> p.dof)))
+    end
+    owners = vcat([fill(i, dims[i]) for i in active]...)
+    offsets = Dict(zip(active, cumsum([0; dims[active][1:end-1]])))
+    r = _brm_svi_ladder_compare(halves...;
+        names=j -> (owners[j], j - offsets[owners[j]]))
+    drift = Base.structdiff(r, NamedTuple{(:change,)})
+    r.agree || return reports, drift
+    passing = map(failed) do i
+        u, d, n = h.units[i], dims[i], 2tails[i]
+        size(u.values, 1) == 2d && return true
+        rows = view(u.values, 2d+1:size(u.values, 1), u.count-n+1:u.count)
+        all(<=(_BRM_SVI_STATIONARITY_RHAT), _brm_svi_iterate_rhats(rows))
+    end
+    reports = copy(reports)
+    for (i, ok) in zip(failed, passing)
+        ok && (reports[i] = merge(reports[i], (; passed=true, reason=:negligible_drift)))
+    end
+    reports, drift
 end
 
 function _brm_svi_stationarity_explored!(run, c)
@@ -303,6 +406,224 @@ function _brm_svi_note_drift!(run, drift, previous=get(_brm_svi_stationarity_sta
     nothing
 end
 
+# ── Settling's step ladder ───────────────────────────────────────────────────
+#
+# A constant step is stationary around a point that the step itself biases, so an
+# iterate test passes there and cannot see the bias. The unit step is the clear case.
+# At the whole natural-gradient step (`unit_step` 1 on the orthogonal design), each
+# visit moves a unit's mean to its conditional optimum under that iteration's draw of
+# the globals, so the mean jitters with the draw. The globals' gradient reads that
+# jitter as unit variance. Take a random effect `a + τ z_i` with an estimated `log τ`,
+# fitted mean-field on 8 subjects with 72 rows each. There `log τ` settled 0.10 below
+# the exact mean-field optimum and the fit reported convergence. Its ELBO was 0.085
+# nats short, while the exact gradient still read +1. The model of that iteration in
+# research/streaming_svi/sim_panel_svi.py puts the bias linear in the unit step
+# (-0.16 at 1, -0.008 at 1/16) and independent of the global step. Settling lowers
+# only the global step, so it keeps the bias (todo 03rfuds of
+# BayesianRegressionModels:scaling-svi).
+#
+# So settling runs in stages, as RABVI does (Welandawe et al. 2024, JMLR 25(219),
+# Algorithm 2). A stage ends where the two-window ELBO test and the iterate check
+# pass on that stage's own history. Its summary is the average of each global mean
+# and marginal log sd over the window the check passed on, with the squared Monte
+# Carlo error of each average (variance / ESS). The next stage then halves the
+# unit-side steps: unit, sites, structured and coupling. The global step stays at
+# `polish_lr`. Halving it too left that panel's stage averages where they were, and
+# each stage then took about twice as long as the last to reach its new stationary
+# point: 80,000-90,000 settling iterations against 8,400-17,000. Polishing's decay
+# and average still act on the global step. Under a bias linear in the step
+# (κ = 1), the change between two successive stage averages estimates what remains
+# at the later one (ρ / (1 - ρ) = 1 at ρ = ½; their Eq. A.17).
+#
+# The ladder reads the globals alone. The units pass their own iterate check in the
+# first stage, which is settling as it was before the ladder. A unit's history gains
+# one observation per visit, so refilling it for every later stage would cost about
+# 200 N / B iterations a stage; on a 1,000-unit toy at batch 8 the fit never
+# finished its second stage. A later stage halves the unit step, so the units only
+# move less. Their bias reaches the globals, through the jitter they read as unit
+# variance, and that is what each stage compares; on the panel every disagreeing
+# comparison was led by `log τ`.
+#
+# Settling ends when that change is small in units of the factor's own scale. A mean
+# reads in its marginal sd, a log sd in 1/√2, so the squares sum to the symmetric KL
+# to second order. Under the same linear bias, each change is half the one before,
+# so half the previous change estimates what remains as well. Each coordinate reads
+# the larger of the two. A stage cut short at its minimum length (patience + 1
+# windows) can end before its average has relaxed: on the panel, seed 90's third
+# stage moved 0.17 sd where the halving predicted 0.31, and stopping there left
+# `log τ` 0.29 sd off. Two conditions must hold:
+# - no single coordinate moved more than `_BRM_SVI_LADDER_TOLERANCE` beyond its
+#   noise, and
+# - the mean square over all coordinates, less its noise, is at most
+#   `_BRM_SVI_LADDER_MEAN_TOLERANCE`².
+# The noise allowance is multiplicity-aware: its quantile is that of the largest of
+# D squared t statistics at level `_BRM_SVI_LADDER_ALPHA`, so a run with no bias
+# passes at its first comparison however many globals it has. Each t has the
+# Welch–Satterthwaite degrees of freedom of the two averages' effective sample sizes,
+# each the median over its coordinates (`_brm_svi_pooled_dof`):
+# a stage's iterate check passes at an ESS of tens, and against normal quantiles the
+# test-suite fixture of tight globals (test/nlme_svi_settling.jl) read single
+# coordinates 4.2 noise sds off in 2 of 8 comparisons, a different coordinate each
+# time and none in the comparison after.
+#
+# The averages must also be precise enough for the tolerances to mean anything: the
+# mean square's limit, noise included, must stay below the per-coordinate tolerance's
+# square, so that a change of the tolerance in every coordinate would fail it, or the
+# next stage starts. That is RABVI's own criterion, the symmetric KL summed over the
+# globals. A single coordinate is resolved only to its allowance: on that fixture the
+# stage averages carry 0.1 to 0.13 sds of noise, from the global step's minibatch
+# gradients, which no unit-step halving reduces (8 halvings left it there and the gap
+# unchanged); demanding 0.2 sds per coordinate there held every fit to its budget.
+# The ladder is not an optimality certificate either: a step-size bias is the only
+# one it measures.
+const _BRM_SVI_LADDER_RATIO = 0.5
+const _BRM_SVI_LADDER_TOLERANCE = 0.2
+const _BRM_SVI_LADDER_MEAN_TOLERANCE = 0.1
+const _BRM_SVI_LADDER_ALPHA = 0.01
+
+_brm_svi_ladder_enabled(c) = _brm_svi_stationarity_enabled(c) &&
+    get(c, :settle_ladder, false) && _brm_svi_settle_windows(c) > 0
+_brm_svi_ladder(run) = get(run.sampling, :ladder, nothing)
+_brm_svi_ladder_stage(run) = (l = _brm_svi_ladder(run); l === nothing ? 0 : l.stage)
+_brm_svi_ladder_factor(run) = _BRM_SVI_LADDER_RATIO^_brm_svi_ladder_stage(run)
+# The window at which the current phase or ladder stage began.
+_brm_svi_stage_start(run, h=_brm_svi_stationarity_state(run)) =
+    (l = _brm_svi_ladder(run); l === nothing ? h.explored : l.start)
+
+# The average and squared Monte Carlo error of the first `rows` moments of `h` over
+# the `n` observations that end `last` observations from its end (by default its last
+# `n`), with the error's degrees of freedom: the effective sample size less one.
+function _brm_svi_history_summary(h::_BRMSVIIterates, n, rows; last=0)
+    n = min(n, h.count - last)
+    x = view(h.values, 1:rows, h.count-last-n+1:h.count-last)
+    mean = vec(Statistics.mean(x; dims=2))
+    se2 = zeros(rows)
+    dof = fill(Inf, rows)
+    for first in 1:256:rows
+        chunk = first:min(first + 255, rows)
+        active = filter(j -> !allequal(view(x, j, :)), chunk)
+        isempty(active) && continue
+        stats = _brm_rank_ess_rhat(reshape(permutedims(x[active, :]), n, 1, length(active)))
+        for (k, j) in enumerate(active)
+            ess = stats.ess[k]
+            se2[j] = isfinite(ess) && ess > 0 ? Statistics.var(view(x, j, :)) / ess : Inf
+            dof[j] = isfinite(ess) ? max(ess - 1, 1.0) : 1.0
+        end
+    end
+    (; mean, se2, dof)
+end
+
+# A stage's summary, read on the window its passing iterate check found
+# (`_brm_svi_stationary!`): the globals' means, then their marginal log sds.
+function _brm_svi_ladder_summary(run)
+    h = _brm_svi_stationarity_state(run)
+    (; iteration=run.iteration,
+       globals=_brm_svi_history_summary(h.globals, h.report.globals.samples, 2length(run.q.μ)))
+end
+
+# The χ²₁ quantile at upper tail `p`: the square of the normal's at `p / 2`.
+_brm_svi_chisq1_upper(p) = 2erfcinv(p)^2
+# The square of Student's t with `ν` degrees of freedom at two-sided tail `p`: F(1, ν).
+_brm_svi_t2_upper(ν, p) = ν >= 1e7 ? _brm_svi_chisq1_upper(p) : StatsFuns.fdistinvccdf(1, ν, p)
+# A summary's degrees of freedom: the median over its coordinates. One coordinate's
+# own effective sample size is too noisy an estimate to size its quantile: on 512
+# iterates of autocorrelation 0.95 (ESS about 13) single coordinates read 1 to 26,
+# and at 1 the allowance blinds that coordinate entirely.
+function _brm_svi_pooled_dof(s)
+    hasproperty(s, :dof) || return Inf
+    ν = filter(isfinite, s.dof)
+    isempty(ν) ? Inf : Statistics.median(ν)
+end
+# Welch–Satterthwaite degrees of freedom of the difference of two averages.
+function _brm_svi_welch_dof(sa, νa, sb, νb)
+    s = sa + sb
+    s > 0 && isfinite(s) || return Inf
+    s^2 / (sa^2 / νa + sb^2 / νb)
+end
+
+# Whether stage summaries `a` and `b` agree within the ladder's tolerances (above),
+# with the statistics that decide it. `previous` holds the per-coordinate changes of
+# the comparison before this one (its `change`): half of each bounds this one's from
+# below. `names(j)` labels the worst global.
+function _brm_svi_ladder_compare(a, b; previous=nothing, names=identity)
+    x, y = a.globals, b.globals
+    D = length(y.mean)
+    d = D ÷ 2
+    p = _BRM_SVI_LADDER_ALPHA / max(D, 1)
+    νx, νy = _brm_svi_pooled_dof(x), _brm_svi_pooled_dof(y)
+    excess = noise = noise2 = 0.0
+    worst = (; z2=0.0, noise=0.0, allowance=0.0, dof=Inf, excess=-Inf, coordinate=nothing,
+        moment=:mean)
+    z2s, n2s, allowances = zeros(D), zeros(D), zeros(D)
+    for j in 1:D
+        s2 = j <= d ? exp(2y.mean[d+j]) : 0.5
+        z2s[j] = (y.mean[j] - x.mean[j])^2 / s2
+        n2s[j] = (x.se2[j] + y.se2[j]) / s2
+        ν = _brm_svi_welch_dof(x.se2[j], νx, y.se2[j], νy)
+        allowances[j] = _brm_svi_t2_upper(ν, p)
+        # Half the previous change, in squares a quarter, with its noise.
+        z2, n2, A = previous === nothing || previous.z2[j] / 4 <= z2s[j] ?
+            (z2s[j], n2s[j], allowances[j]) :
+            (previous.z2[j] / 4, previous.n2[j] / 4, previous.allowance[j])
+        excess += z2 - n2
+        noise += n2
+        noise2 += n2^2
+        e = z2 - A * n2
+        e > worst.excess && (worst = (; z2, noise=n2, allowance=A, dof=ν, excess=e,
+            coordinate=names(j <= d ? j : j - d), moment=j <= d ? :mean : :log_sd))
+    end
+    mean_excess = D == 0 ? 0.0 : excess / D
+    # The mean excess's own noise: Var(z²) ≈ 2 n² for a coordinate with no bias.
+    slack = D == 0 ? 0.0 : 3sqrt(2noise2) / D
+    mean_limit = _BRM_SVI_LADDER_MEAN_TOLERANCE^2 + slack
+    worst_limit = _BRM_SVI_LADDER_TOLERANCE^2
+    rms_error = D == 0 ? 0.0 : sqrt(noise / D)
+    precise = mean_limit < worst_limit
+    agree = precise && worst.excess <= worst_limit && mean_excess <= mean_limit
+    (; agree, precise, coordinates=D, mean_excess, mean_limit,
+       worst=worst.coordinate === nothing ? nothing : worst, worst_limit, rms_error,
+       change=(; z2=z2s, n2=n2s, allowance=allowances))
+end
+
+# Called where a ladder stage has passed its ELBO test and iterate check. Returns
+# whether settling ends here. Otherwise the next stage starts: its unit-side steps are
+# halved, and its global history, check schedule and ELBO test begin afresh. A
+# comparison whose averages are too imprecise to read starts the next stage too. A
+# history holds at most `_BRM_SVI_STATIONARITY_CAPACITY` observations, so waiting
+# gains little, while a smaller step shrinks the jitter the averages carry.
+function _brm_svi_ladder_step!(run, c; names=identity)
+    h = _brm_svi_stationarity_state(run)
+    summary = _brm_svi_ladder_summary(run)
+    l = _brm_svi_ladder(run)
+    comparisons = l === nothing ? NamedTuple[] : l.comparisons
+    change = nothing
+    if l !== nothing && l.previous !== nothing
+        r = _brm_svi_ladder_compare(l.previous, summary; previous=get(l, :change, nothing), names)
+        record = merge((; stage=l.stage, step_factor=_brm_svi_ladder_factor(run),
+            iteration=run.iteration, start_window=l.start),
+            Base.structdiff(r, NamedTuple{(:agree, :change)}), (; agreed=r.agree))
+        push!(comparisons, record)
+        r.agree && return true
+        change = r.change
+    end
+    stage = l === nothing ? 1 : l.stage + 1
+    run.sampling = merge(run.sampling, (; ladder=(; stage, start=length(run.windows),
+        previous=summary, change, comparisons)))
+    h.globals = _BRMSVIIterates(size(h.globals.values, 1))
+    h.next_check = run.iteration + c.window * (c.patience + 1)
+    false
+end
+
+# The name of the `j`th global, as a ladder comparison reports it.
+_brm_svi_ladder_names(t) = j -> j <= length(t.globals) ? t.m.view.coordinates[t.globals[j]] : (:global, j)
+
+# What the ladder reports: its stage, the step factor it reached and each comparison.
+function _brm_svi_ladder_report(run)
+    l = _brm_svi_ladder(run)
+    l === nothing && return (; stage=0, step_factor=1.0, comparisons=NamedTuple[])
+    (; l.stage, step_factor=_brm_svi_ladder_factor(run), comparisons=copy(l.comparisons))
+end
+
 # The warning of a fit that ended without converging: its end status, the iterate
 # check's reading and the globals it reads as still moving, named.
 function _brm_svi_unconverged_message(run, c, names; caller)
@@ -311,12 +632,26 @@ function _brm_svi_unconverged_message(run, c, names; caller)
     detail = if _brm_svi_stationarity_enabled(c) && h isa _BRMSVIStationarity
         rhat = get(h.report, :rhat, nothing)
         moving = _brm_svi_moving_globals(h.globals)
-        string("its parameter-iterate check did not pass",
-            rhat === nothing ? "" : " (split-Rhat $(round(rhat; sigdigits=3)), limit " *
-                "$(_BRM_SVI_STATIONARITY_RHAT))",
-            isempty(moving) ? "" : "; globals still moving: " * join(
-                ["$(names[g.index]) ($(g.moment === :mean ? "mean" : "log sd"), Rhat " *
-                    "$(round(g.rhat; sigdigits=3)))" for g in moving], ", "))
+        l = _brm_svi_ladder(run)
+        last = l === nothing || isempty(l.comparisons) ? nothing : l.comparisons[end]
+        if last !== nothing && h.report.passed
+            string("its iterates were stable, but settling's step ladder (stage ", l.stage,
+                ", steps × ", _brm_svi_ladder_factor(run), ") had not found two successive ",
+                "stage averages that agree: ", !last.precise ?
+                    "the last two were not yet precise enough to compare" :
+                last.worst === nothing ? "the last two differed" :
+                    "the last two differed most in $(last.worst.coordinate) " *
+                    "($(last.worst.moment === :mean ? "mean" : "log sd"), " *
+                    "$(round(sqrt(max(last.worst.z2, 0)); sigdigits=2)) of its sds)",
+                ", so the step may still bias the factor (`fit.diagnostics.stationarity.ladder`)")
+        else
+            string("its parameter-iterate check did not pass",
+                rhat === nothing ? "" : " (split-Rhat $(round(rhat; sigdigits=3)), limit " *
+                    "$(_BRM_SVI_STATIONARITY_RHAT))",
+                isempty(moving) ? "" : "; globals still moving: " * join(
+                    ["$(names[g.index]) ($(g.moment === :mean ? "mean" : "log sd"), Rhat " *
+                        "$(round(g.rhat; sigdigits=3)))" for g in moving], ", "))
+        end
     else
         "its ELBO had not stopped rising"
     end
@@ -337,10 +672,11 @@ function _brm_svi_stationarity_report(run)
     h === nothing && return (; enabled=false)
     deepcopy((; enabled=true, rhat_limit=_BRM_SVI_STATIONARITY_RHAT,
        capacity=_BRM_SVI_STATIONARITY_CAPACITY,
-       checks=h.checks, exploration=h.exploration, current=h.report, settled=h.settled))
+       checks=h.checks, exploration=h.exploration, current=h.report, settled=h.settled,
+       ladder=_brm_svi_ladder_report(run)))
 end
 
-_brm_svi_sampling_report(run) = Base.structdiff(run.sampling, NamedTuple{(:stationarity, :reference, :score_checks)})
+_brm_svi_sampling_report(run) = Base.structdiff(run.sampling, NamedTuple{(:stationarity, :reference, :score_checks, :ladder)})
 
 function _brm_svi_stationarity_consistent(run, c)
     _brm_svi_stationarity_enabled(c) || return true

@@ -228,6 +228,34 @@ function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerLaw}, args, 
         logjac=(u, shape, rest...) -> sum(u))
 end
 
+# A `family_by` prior (src/rk_family_by.jl): each entry on its selected law's
+# support met with its bounds, read at run time from the law's `lower` and
+# `upper` arguments, under Stan's transform for that support.
+ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMFamilyByLaw, x::Real) =
+    BRM.Distributions.logpdf(d, x)
+ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMFamilyByLaw, x::AbstractArray) =
+    BRM._brm_family_by_logpdf(d, x)
+ReactiveKernelsPPL.sampling_draw(rng::Random.AbstractRNG, d::BRM._BRMFamilyByLaw) =
+    BRM._brm_family_by_draw(rng, d)
+_family_by_at(x::AbstractArray, j) = x[j]
+_family_by_at(x, j) = x
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMFamilyByLaw}, args, shape)
+    value(u, lo, hi) = [BRM._brm_family_by_value(u[j], _family_by_at(lo, j), _family_by_at(hi, j))
+        for j in eachindex(u)]
+    ReactiveKernelsPPL.ParameterGeometry(shape, isempty(shape) ? 1 : Expr(:call, :*, shape...);
+        support=:real,
+        constrain=(u, shape, code, lo, hi, rest...) -> isempty(shape) ?
+            BRM._brm_family_by_value(only(u), lo, hi) : reshape(value(u, lo, hi), shape),
+        unconstrain=(x, shape, code, lo, hi, rest...) -> isempty(shape) ?
+            [BRM._brm_family_by_free(x, lo, hi)] :
+            [BRM._brm_family_by_free(x[j], _family_by_at(lo, j), _family_by_at(hi, j))
+                for j in eachindex(x)],
+        logjac=(u, shape, code, lo, hi, rest...) -> isempty(shape) ?
+            BRM._brm_family_by_logjac(only(u), lo, hi) :
+            sum(j -> BRM._brm_family_by_logjac(u[j], _family_by_at(lo, j), _family_by_at(hi, j)),
+                eachindex(u); init=zero(eltype(u))))
+end
+
 ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerShares}, args, shape) =
     ReactiveKernelsPPL.ParameterGeometry((args[1],), :($(args[1]) - 1); support=:real,
         constrain=(u, shape, n, total, lo, rest...) -> BRM._brm_shares_values(u, total, lo),
