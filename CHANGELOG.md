@@ -21,8 +21,11 @@ instead of failing at run time.
   type-stability check (`type_stability = :error`, `type_stability_level = :all`).
   Before, the one-axis basis was `hcat` over splatted generators, which inferred
   `Any`, and the several-axis products indexed a `CartesianIndices` of a run-time
-  tuple; RK warned that a kernel calling either was not type stable. The values
-  are unchanged bit for bit. The one-axis basis is now the formula term's own
+  tuple; RK warned that a kernel calling either was not type stable, and native
+  Enzyme reverse mode through the splat failed with `MethodError: no method
+  matching getindex(::Base.Generator, ::Int64)` in Enzyme's run-time `iterate`
+  rule. It now differentiates, also for `hsgp_periodic_basis(zeros(0); k,
+  period)[2]`, the harmonic indices alone. The values are unchanged bit for bit. The one-axis basis is now the formula term's own
   (`hsgp(x; cov = :periodic)`), which evaluates a repeated value once.
 
 ## 0.2.515

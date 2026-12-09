@@ -169,7 +169,11 @@ weights:
   in `CartesianIndices(2 .* k .+ 1)` order. `by` keeps `hsgp_basis`'s grouped
   layout.
 - **Type stability.** Every shape, with and without `by`, infers a concrete
-  result with concrete keyword-body slots.
+  result with concrete keyword-body slots. An empty axis, which a weights-only
+  kernel calls for the harmonic indices, is one of the shapes.
+- **Enzyme.** Native Enzyme reverse mode differentiates a weights-only and a
+  field function through the basis, against central differences. The removed
+  `hcat` splat failed there in Enzyme's run-time `iterate` rule.
 - **Strict kernels.** Kernels with typed inputs that call the periodic and
   exp-quad bases with `hsgp_sqrt_spd`, `hsgp_matern_sqrt_spd`,
   `hsgp_grouped_sqrt_spd`, `hsgp_periodic_sqrt_spd`,
