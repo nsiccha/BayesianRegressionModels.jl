@@ -166,9 +166,11 @@ const PERIODIC_SHAPES = [
     ("integer axis", (xi,), (; k = 4, period = 7), [4], [7]),
     ("repeated values", (xr,), (; k = 6, period = 3.3), [6], [3.3]),
     ("two axes, one k and period", (x, y), (; k = 2, period = 7.0), [2, 2], [7.0, 7.0]),
-    ("two axes, k vector, period tuple", (x, y), (; k = [2, 3], period = (7.0, 3)), [2, 3], [7.0, 3]),
+    # A mixed tuple collects to a `Vector{Real}`; `periods` must still infer.
+    ("two axes, k vector, mixed period tuple", (x, y), (; k = [2, 3], period = (7.0, 3)), [2, 3], [7.0, 3]),
     ("axes of different element types", (x, xi), (; k = 2, period = 5.0), [2, 2], [5.0, 5.0]),
-    ("three axes", (x, y, z), (; k = (1, 2, 1), period = [7.0, 3.0, 1.0]), [1, 2, 1], [7.0, 3.0, 1.0]),
+    ("three axes, mixed k tuple", (x, y, z), (; k = (1, Int32(2), 1), period = [7.0, 3.0, 1.0]),
+     [1, 2, 1], [7.0, 3.0, 1.0]),
 ]
 const PERIODIC_DEFAULTS = (; k = 20, period = 1.0, by = nothing)
 
@@ -201,7 +203,7 @@ end
     g = repeat(["a", "b", "c"], 10)
     for (label, axes_, kw, _, _) in PERIODIC_SHAPES
         H = length(axes_) == 1 ? Vector{Int} : Matrix{Int}
-        for kw in (kw, merge(kw, (; by = g)))
+        @testset "$label" for kw in (kw, merge(kw, (; by = g)))
             @test (@inferred Prep.hsgp_periodic_basis(axes_...; kw...)) isa Tuple{Matrix{Float64},H}
             @test isempty(unstable_kw_types(Prep.hsgp_periodic_basis, PERIODIC_DEFAULTS, axes_, kw))
         end

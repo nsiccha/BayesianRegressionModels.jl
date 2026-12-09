@@ -402,8 +402,10 @@ function hsgp_periodic_basis(x::AbstractVector{<:Real},
     axes_ = map(a -> Float64.(a), (x, z, rest...))
     d, n = length(axes_), length(x)
     all(a -> length(a) == n, axes_) || throw(DimensionMismatch("periodic axes must have equal lengths"))
-    K = Int.(_per_axis(k, d, :k))
-    periods = Float64.(_per_axis(period, d, :period))
+    # The constructors, not broadcasts: a mixed tuple such as `(7.0, 3)`
+    # collects to a `Vector{Real}`, over which a broadcast need not infer.
+    K = Vector{Int}(_per_axis(k, d, :k))
+    periods = Vector{Float64}(_per_axis(period, d, :period))
     # Each axis's factors: a constant column, then its `2K[j]` cosines and
     # sines. Factor `f` of axis `j` is column `offsets[j] + f` of `F`, and
     # `H` holds its harmonic (0 for the constant).
