@@ -70,6 +70,7 @@ include("observation_selection.jl")
 include("preparation_program.jl")
 include("preparation_priors.jl")
 include("prepared_model.jl")
+include("family_by.jl")
 include("ragged_rows.jl")
 include("rw2_walk.jl")
 include("preparation_kernel.jl")
@@ -88,6 +89,7 @@ include("preparation_cell_formulas.jl")
 include("preparation_structured.jl")
 include("rk_backend.jl")
 include("rk_ast.jl")
+include("rk_family_by.jl")
 include("image_programs.jl")
 include("rk_callable_source.jl")
 include("rk_law_overlay.jl")
@@ -280,6 +282,7 @@ export BRMComponent, brm_components
 export brm_subject_value
 export assign, effect, r2d2, doublepipe, gr, mm, gp, offset, zscale, center, standardize, constant, protect, factor
 export restricted
+export family_by, FamilyBy
 export LKJCovarianceFactor, MvNormalCholesky
 export Flat, TotalEffectBlock, total_effect_blocks, recover_population_draws, select_total_centeredness
 export S2ZEffectBlock, s2z_effect_blocks, recover_s2z_draws, select_s2z_rho,

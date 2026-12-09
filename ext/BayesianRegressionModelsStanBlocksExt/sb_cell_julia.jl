@@ -57,7 +57,8 @@ function _sb_cell_statement(x::Expr, scope)
         law = _brm_cell_typed_weight(head -> _sb_cell_family_binding(scope, head),
             law, "sbimpl"; normal=c -> c === Normal || c === StanBlocks.normal)
     end
-    Expr(:call, :~, x.args[2], _sb_cell_logit_law(_sb_cell_family(law, scope)))
+    Expr(:call, :~, x.args[2],
+        _sb_cell_logit_law(_sb_cell_family(law, scope; lhs=x.args[2])))
 end
 
 # One submodel per pattern of which of `mu`, `sigma`, `phi` vary along the

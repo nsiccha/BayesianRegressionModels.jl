@@ -35,6 +35,9 @@ _brm_prior_law(::Val{:truncated}, d::UnivariateDistribution, lo::Real, hi::Real)
     truncated(d, lo, hi)
 # RKPPL's three-argument Student t is located and scaled.
 _brm_prior_law(::Val{:StudentT}, nu::Real, mu::Real, s::Real) = mu + s * TDist(nu)
+# `family_by(code, D1, …)`: the law its code selects (src/family_by.jl).
+_brm_prior_law(::Val{:family_by}, code::Integer, laws::UnivariateDistribution...) =
+    family_by(code, laws...)
 for op in (:+, :-, :*, :/, :^, :sqrt, :exp, :log, :abs)
     @eval _brm_prior_law(::Val{$(QuoteNode(op))}, args::Real...) = $op(args...)
 end
@@ -70,9 +73,10 @@ function _brm_start_law(x::ExprColumn, value, floor=nothing)
     any(isnothing, args) && return nothing
     any(isnothing, kwargs) && return nothing
     f = getf(x)
-    # BRM also accepts Family(args...; lower, upper), a restricted kernel.
-    # Distribution constructors themselves do not accept those keywords.
-    if f isa Type && f <: UnivariateDistribution &&
+    # BRM also accepts Family(args...; lower, upper), a restricted kernel, and
+    # `family_by(code, …; lower, upper)` (src/family_by.jl). Distribution
+    # constructors themselves do not accept those keywords.
+    if (f isa Type && f <: UnivariateDistribution || f === family_by) &&
             any(k -> k in (:lower, :upper), keys(kwargs))
         rest = (; (k => v for (k, v) in pairs(kwargs) if !(k in (:lower, :upper)))...)
         return truncated(f(args...; rest...), get(kwargs, :lower, -Inf), get(kwargs, :upper, Inf))
