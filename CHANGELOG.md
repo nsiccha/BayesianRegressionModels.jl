@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.513
+
+- `brm_check_coordinate_transport` accepts a model with no unconstrained
+  coordinate, such as one whose only parameter is a one-element simplex
+  (`week_simplex ~ Dirichlet(week_effect, 1.0)` with `week_effect = 1`).
+  BridgeStan names such a model's coordinates `[""]`. `brm_coordinate_transport`
+  already read that as no coordinate, but the check compared the raw names and
+  refused the transport it had just built.
+
 ## 0.2.512
 
 - `brm_nlme_model` runs the model, while it prepares it, at the unit point with

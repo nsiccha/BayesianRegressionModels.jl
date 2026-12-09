@@ -226,6 +226,36 @@ function authored_simplex(data)
     end
 end
 
+# A share effect over a cyclic factor, as EpiNow2's day of the week (snag
+# day-of-week-effe-b5c8a901): `week_effect` levels whose shares form a simplex,
+# times `week_effect` so the factor averages one. `week_effect` is data, and 1
+# switches the effect off (`simplex[1] == [1]`). Once at model scope, once
+# inside an indexed `@plate` cell.
+function weekly_shares(data)
+    @brm data begin
+        week_simplex ~ Dirichlet(week_effect, 1.0)
+        log(rate) ~ 1 + x
+        mu = rate .* (week_effect .* week_simplex[day_of_week])
+        n ~ Poisson(mu)
+    end
+end
+function weekly_shares_alone(data)
+    @brm data begin
+        week_simplex ~ Dirichlet(week_effect, 1.0)
+        mu = base .* (week_effect .* week_simplex[day_of_week])
+        n ~ Poisson(mu)
+    end
+end
+function weekly_shares_plate(data)
+    @brm data begin
+        week_simplex ~ Dirichlet(week_effect, 1.0)
+        log(rate) ~ 1 + x
+        @plate for i in eachindex(rate)
+            n[i] ~ Poisson(rate[i] * week_effect * week_simplex[day_of_week[i]])
+        end
+    end
+end
+
 # Under `centered_groups=[:subject, :cohort, :site]`: a centered scalar
 # intercept, correlated block, single slope and shared `|p|` block, beside a
 # monotonic simplex block.
@@ -1177,6 +1207,76 @@ end
     @test all(p -> p.relation !== :simplex || p.rk === Symbol(p.stan), transport.pairs)
     check_coordinate_transport(fixture)
     @test isequal(data, saved)
+end
+
+@stestset "coordinate transport day-of-week share effect" begin
+    x = collect(range(-1.0, 1.0; length=14))
+    n = [12, 9, 8, 7, 6, 5, 8, 13, 10, 9, 8, 7, 6, 9]
+    for build in (PublicCoordinateTransport.weekly_shares,
+            PublicCoordinateTransport.weekly_shares_plate)
+        programs = map((7, 1)) do K
+            day_of_week = K == 1 ? fill(1, length(n)) : mod1.(eachindex(n), K)
+            data = (; x, n, day_of_week, week_effect=K)
+            saved = deepcopy(data)
+            name = "$(nameof(build))-$K"
+            fixture = coordinate_transport_fixture(build(data), name)
+            (; rk, stan, transport) = fixture
+            # K - 1 free simplex coordinates, the same on both backends;
+            # none at K = 1.
+            if K == 1
+                @test isempty(transport.simplexes)
+            else
+                block = only(transport.simplexes)
+                @test block.address == (; kind=:vector, declaration=:week_simplex)
+                @test block.K == K
+            end
+            @test length(transport) == K - 1 + 2
+            check_coordinate_transport(fixture)
+            # Stan's density without the Jacobian is the Poisson likelihood
+            # with mean rate * week_effect * share[day], plus the Dirichlet and
+            # the coefficients' standard-normal priors; at K = 1 the factor is
+            # exactly one.
+            u = [0.37sin(i) for i in 1:length(transport)]
+            stan_u = brm_rk_point_to_stan(transport, u)
+            values = Dict(zip(BridgeStan.param_names(stan.model),
+                BridgeStan.param_constrain(stan.model, stan_u)))
+            share = [values["week_simplex.$j"] for j in 1:K]
+            beta = [values["pop_log_rate_beta_pop.$j"] for j in 1:2]
+            mu = exp.(beta[1] .+ beta[2] .* x) .* (K .* share[day_of_week])
+            K == 1 && @test share == [1.0]
+            reference = sum(logpdf.(Poisson.(mu), n)) + sum(logpdf.(Normal(), beta)) +
+                (K == 1 ? 0.0 : logpdf(Dirichlet(K, 1.0), share))
+            @test BridgeStan.log_density(stan.model, stan_u;
+                propto=false, jacobian=false) ≈ reference atol=1e-11 rtol=1e-12
+            @test isequal(data, saved)
+            (; rk=rkppl_source(rk),
+                stan=read(joinpath(tempdir(), "brm-coordinate-transport", name * ".stan"), String))
+        end
+        # `week_effect` is a run-time input: one program serves 7 levels and 1.
+        @test programs[1].rk == programs[2].rk
+        @test occursin("Dirichlet(fill(1.0, week_effect))", programs[1].rk)
+        @test programs[1].stan == programs[2].stan
+    end
+    # Switched off and alone, the simplex leaves no coordinate. BridgeStan then
+    # names its unconstrained coordinates `[""]`; the transport and its check
+    # both read that as none.
+    base = [10.0, 8.0, 12.0, 9.0]
+    data = (; n=[11, 7, 12, 10], base, day_of_week=fill(1, 4), week_effect=1)
+    rk, problem = consumer_problem(PublicCoordinateTransport.weekly_shares_alone(data))
+    sb = SBBRMI(PublicCoordinateTransport.weekly_shares_alone(data);
+        mod=PublicCoordinateTransport, total_groups=())
+    path = joinpath(tempdir(), "brm-coordinate-transport", "weekly-shares-alone.stan")
+    stan = StanBlocks.stan_instantiate(sb; path)
+    @test BridgeStan.param_unc_names(stan.model) == [""]
+    transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
+    @test length(transport) == 0
+    @test isempty(transport.stan_names) && isempty(transport.rk_names)
+    checked = brm_check_coordinate_transport(transport, rk, stan.model, Float64[])
+    @test checked.simplexes == 0 && checked.max_error == 0
+    reference = sum(logpdf.(Poisson.(base), data.n))
+    @test BridgeStan.log_density(stan.model, Float64[]; propto=false, jacobian=true) ≈
+        reference atol=1e-11 rtol=1e-12
+    @test LogDensityProblems.logdensity(problem, Float64[]) ≈ reference atol=1e-11 rtol=1e-12
 end
 
 @stestset "coordinate transport omits a prior only a generated cell response reads" begin
