@@ -12,6 +12,33 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.525
+
+- An observed `@scan` in a `@plate for` cell may observe a response whose
+  entries are vectors, one law per margin:
+  `y[i][1] .~ Normal.(mu .+ shift[i], 1)`, then
+  `y[i][t] .~ Normal.(mu .+ 0.2 .* y[i][t - 1], 1)`, with
+  `y::Vector{Vector{Vector{Float64}}}` (subjects, times, margins). Both
+  backends give the analytic density and gradient. SBBRMI's `y_likelihood`
+  holds one term per subject and time, its margins summed, and `y_gen`
+  replays every observed value. RKBRMI's pointwise `y` nests subject, time and
+  margin. RKBRMI emits every seed and step of such a response dotted, which
+  ReactiveKernelsPPL needs to observe each margin, and refuses a joint law per
+  step (`MvNormal`), which SBBRMI takes.
+- A cell may observe one entry of its response outside a `@scan`,
+  `y[i][1] .~ Normal.(mu .+ shift[i], 1)` or `y[i][1] ~ Normal(mu, 1)`, and
+  leave the other entries unread. Both backends give the analytic density and
+  gradient. SBBRMI's `y_likelihood` holds one term per subject, a vector
+  entry's margins summed (StanBlocks 0.2.92); RKBRMI's pointwise `y` holds one
+  entry per subject (ReactiveKernelsPPL 0.1.391). RKBRMI used to misread the
+  entry as a cell latent and refuse the model.
+- With the response omitted, SBBRMI draws each subject's whole trajectory,
+  each entry a vector sized like its law's arguments (StanBlocks 0.2.93).
+  RKBRMI does not yet replay an absent observed scan, for number entries too.
+- Floors: StanBlocks 0.2.93 and ReactiveKernelsPPL 0.1.391. The test and docs
+  environments pin StanBlocks `373fc627` and ReactiveKernels `d6e42ccd0`
+  (RK 0.1.601).
+
 ## 0.2.524
 
 - The periodic HSGP spectral weights keep a finite gradient at long length
