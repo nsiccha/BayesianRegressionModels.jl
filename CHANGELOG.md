@@ -23,8 +23,9 @@ instead of failing at run time.
   as Stan's `log_modified_bessel_first_kind` does: `log(besselix)` where
   `besselix` is a normal float (unchanged values and derivatives), and the
   Bessel power series with its leading factor in log space where it
-  underflows. An underflowed harmonic's weight is now its tiny positive value
-  (below 1e-150) instead of 0, with a finite derivative. This covers
+  underflows. An underflowed harmonic's weight is now its tiny value (below
+  1e-150, and 0 only once it is below the smallest double) with a finite
+  derivative, where it was 0 with a NaN one. This covers
   `StatisticalPreparation.hsgp_periodic_sqrt_spd` (vector and matrix
   harmonics), `hsgp_periodic_grouped_sqrt_spd` (both),
   `brm_hsgp_periodic_sqrt_spd` and the periodic log scale that adaptive

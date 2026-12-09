@@ -181,9 +181,11 @@ weights:
   `log(besselix)`, and it is continuous at the switch. Every periodic weight
   function (both `hsgp_periodic_sqrt_spd` methods, both grouped methods,
   `_brm_hsgp_periodic_log_scale` and `brm_hsgp_periodic_sqrt_spd`) keeps
-  positive weights and a finite Enzyme `d/drho` that matches central
+  finite weights and a finite Enzyme `d/drho` that matches central
   differences, for harmonics 0 to 127 at `rho` 20 and 58 (snag
-  `hsgp-periodic-sq-692127c8`; the plain `log(besselix)` gave NaN).
+  `hsgp-periodic-sq-692127c8`; the plain `log(besselix)` gave NaN). At
+  `rho = 20` every weight is positive, the smallest about 1e-291; a weight
+  below the smallest double is 0, with derivative 0.
 - **Strict kernels.** Kernels with typed inputs that call the periodic and
   exp-quad bases with `hsgp_sqrt_spd`, `hsgp_matern_sqrt_spd`,
   `hsgp_grouped_sqrt_spd`, `hsgp_periodic_sqrt_spd`,

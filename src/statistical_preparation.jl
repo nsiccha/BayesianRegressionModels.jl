@@ -523,8 +523,8 @@ Coefficient weights of an [`hsgp_periodic_basis`](@ref): for harmonic `j`,
 `sigma * sqrt(2 * exp(-a) * besseli(j, a))` with `a = 1 / rho^2`, evaluated
 in log space through the exponentially scaled `besselix`, so it never
 overflows. A high harmonic at a long length scale, where `besselix` underflows
-to zero, keeps its tiny positive weight and a finite derivative in `sigma` and
-`rho` (BRM's `_brm_log_besselix`).
+to zero, keeps its tiny weight (0 only once that is below the smallest double)
+and a finite derivative in `sigma` and `rho` (BRM's `_brm_log_besselix`).
 """
 function hsgp_periodic_sqrt_spd(harmonics::AbstractVector, sigma::Number,
         rho::Number)

@@ -295,7 +295,9 @@ end
     @testset "$label" for (label, weights) in cases, rho in (20.0, 58.0)
         w = weights(rho)
         @test all(isfinite, w)
-        label == "log scale" || @test all(>(0), w)
+        # A weight below the smallest double (`exp(-805)` for harmonic 127 at
+        # rho = 58) is 0; its derivative is still 0, not NaN.
+        label == "log scale" || @test all(>=(0), w)
         f(r) = sum(weights(r))
         d = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(f), Enzyme.Active, Enzyme.Active(rho))[1][1]
         @test isfinite(d)
@@ -306,7 +308,10 @@ end
     normal = SpecialFunctions.besselix.(h, 1 / 20^2) .>= floatmin(Float64)
     @test count(!, normal) == 57
     @test w[normal] ≈ sqrt.(2 .* SpecialFunctions.besselix.(h[normal], 1 / 20^2)) rtol = 1e-13
+    # The underflowed harmonics keep their tiny weights (the smallest, harmonic
+    # 127, is about 1e-291), where the plain form gave 0.
     @test all(<(1e-150), w[.!normal])
+    @test all(>(0), w)
 end
 
 # The check the consumer's kernel met, at its strictest: RK refuses a value or
