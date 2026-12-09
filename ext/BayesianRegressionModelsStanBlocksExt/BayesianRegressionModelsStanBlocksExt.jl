@@ -53,6 +53,7 @@ end
 
 include("sb_vocabulary.jl")
 include("sbimpl.jl")
+include("sb_family_by.jl")
 include("condition_groups.jl")
 include("sb_gmrf.jl")
 include("sb_gmrf_multiresolution.jl")

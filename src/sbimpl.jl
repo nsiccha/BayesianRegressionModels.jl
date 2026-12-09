@@ -2382,7 +2382,46 @@ function _sb_plan_declarations(body, data, @nospecialize(brmi), mod::Module)
     _sb_plan_collect!(declarations, body, data_scope, (),
                       _sb_plan_observation_keys(body, data, brmi, mod),
                       Set{Symbol}(), _sb_unbound_cell_observations(brmi))
-    declarations
+    _sb_plan_family_by_declarations(declarations, body)
+end
+
+# A declared vector's `family_by` prior (`_sb_emit_family_by_vector!`) is one
+# slice statement per law, `p[p_rows_k] ~ law_k(…)`, each over the rows the
+# code gives that law (`brm_family_by_rows`). It is one declaration of `p`,
+# as a `@scan`'s array is: family `:family_by`, the code its argument, its
+# slice statements its expression, and its size the vector's declaration.
+function _sb_plan_family_by_declarations(declarations, body)
+    rows = Dict{Symbol,Any}()
+    annotations = Dict{Symbol,Any}()
+    for statement in _sb_plan_statements(body)
+        if Meta.isexpr(statement, :(=), 2) && first(statement.args) isa Symbol &&
+                Meta.isexpr(last(statement.args), :call) &&
+                first(last(statement.args).args) in (brm_family_by_rows, brm_family_by_all_rows)
+            rows[first(statement.args)] = last(statement.args)
+        elseif Meta.isexpr(statement, :(::), 2) && first(statement.args) isa Symbol
+            annotations[first(statement.args)] = last(statement.args)
+        end
+    end
+    isempty(rows) && return declarations
+    selected(d) = d.role === :prior && Meta.isexpr(d.expression, :call, 3) &&
+        Meta.isexpr(d.expression.args[2], :ref, 2) &&
+        get(rows, d.expression.args[2].args[2], nothing) !== nothing
+    merged = GenerativeDeclaration[]
+    for d in declarations
+        selected(d) || (push!(merged, d); continue)
+        index = findfirst(m -> m.family === :family_by && m.target === d.target &&
+            m.context == d.context, merged)
+        if index === nothing
+            annotation = _sb_plan_copy(get(annotations, d.target, nothing))
+            code = _sb_plan_copy(rows[d.expression.args[2].args[2]].args[2])
+            push!(merged, GenerativeDeclaration(:prior, d.target, :family_by, nothing,
+                nothing, d.context, Expr(:block, d.expression), (code,), (;), annotation,
+                _sb_plan_dimension(annotation, (;)), (;)))
+        else
+            push!(merged[index].expression.args, d.expression)
+        end
+    end
+    merged
 end
 
 function _sb_plan_collect!(declarations, x, data_scope, context, obs_keys, plate_params,
@@ -3789,6 +3828,7 @@ function _sb_emit_sampled_declaration!(stmts, data, key, callable, rhs)
     (_sb_reads_grouped_value(rhs) || _sb_observation_only_law(callable, rhs)) &&
         return _sb_likelihood!(stmts, key, rhs, data)
     _sb_emit_vector_prior!(stmts, data, key, callable, rhs) && return
+    _sb_is_family_by(rhs) && return _sb_emit_family_by_scalar!(stmts, data, key, rhs)
     _sb_emit_prior!(stmts, key, callable, rhs) && (_sb_restricted_prior!(stmts[end]); return)
     error("sbimpl: sampled declaration `$key` has no Stan prior translation for `$callable`")
 end
@@ -5343,6 +5383,8 @@ function _sb_emit_vector_prior!(stmts, data, target, ::typeof(_brm_vector_prior)
     data[n_key] = n
     law isa ExprColumn || error(
         "sbimpl: `$target[1:n] .~ ...` needs a scalar distribution, got `$law`.")
+    _sb_is_family_by(law) &&
+        return _sb_emit_family_by_vector!(stmts, data, target, law, n, n_key)
     element = _sb_vector_prior_element(data, target, law, n, Ref(0))
     f = getf(element)
     scalar = Any[]
@@ -5354,6 +5396,212 @@ function _sb_emit_vector_prior!(stmts, data, target, ::typeof(_brm_vector_prior)
     push!(stmts, _sb_restricted_prior!(statement))
     true
 end
+
+# `x[1:n] .~ family_by.(code, D1.(…), …)` (src/family_by.jl): a bare
+# `vector[n]` declaration and one slice statement per law over the entries its
+# code selects, `x[x_rows_k] ~ Dk(args[x_rows_k]…)`. The index arrays are
+# transformed data computed from the code, so one Stan program serves every
+# assignment of families; StanBlocks folds each slice's support (its family's,
+# narrowed by any bounds) into the one declaration, and prior-only programs
+# draw each slice from its own law. Every law goes through the scalar prior
+# seam, so bounds, `truncated` and affine laws keep their scalar meaning.
+_sb_is_family_by(law::ExprColumn) = getf(law) === family_by ||
+    (getf(law) === truncated && !isempty(getargs(law)) &&
+     first(getargs(law)) isa ExprColumn && getf(first(getargs(law))) === family_by)
+_sb_is_family_by(_) = false
+
+# The code and laws of a `family_by` prior, with its bounds moved into every
+# law, as `_brm_family_by_parts` does for a prepared prior. `components` keeps
+# each law's base, how it is bounded (`:plain`, `:restricted` for declaration
+# bounds with the plain kernel, `:truncated`) and its bounds; `laws` spells
+# each as the scalar prior seam reads it.
+function _sb_family_by_parts(law::ExprColumn, target)
+    prefix = "sbimpl"
+    if getf(law) === truncated
+        spec = _brm_response_modifier_plan(law; prefix="$prefix: `$target`")
+        inner = spec.base
+        outer = (; kind=:truncated, lower=spec.lower, upper=spec.upper)
+    else
+        kwargs = getkwargs(law)
+        all(in((:lower, :upper)), keys(kwargs)) || error(
+            "$prefix: `$target ~ family_by(…)` takes no keywords besides bounds")
+        inner = isempty(kwargs) ? law : ExprColumn(family_by, getargs(law)...)
+        outer = (; kind=isempty(kwargs) ? :plain : :restricted,
+                   lower=get(kwargs, :lower, nothing), upper=get(kwargs, :upper, nothing))
+    end
+    inner isa ExprColumn && getf(inner) === family_by && isempty(getkwargs(inner)) || error(
+        "$prefix: `$target` takes `family_by(code, D1, …)`, bounded by keywords or " *
+        "wrapped in `truncated`")
+    length(getargs(inner)) >= 2 || error(
+        "$prefix: `$target ~ family_by(code, D1, D2, …)` needs a code and at least one law")
+    code, laws = first(getargs(inner)), getargs(inner)[2:end]
+    components = map(laws) do component
+        own = _sb_family_by_component(component, target)
+        outer.kind === :plain && return own
+        own.kind === :plain || error(
+            "$prefix: `$target`: bound either the whole `family_by` law or each of its laws, not both")
+        (; base=own.base, outer...)
+    end
+    (; code, components, laws=map(_sb_family_by_law, components))
+end
+
+function _sb_family_by_component(component, target)
+    component isa ExprColumn || error(
+        "sbimpl: every law of `$target ~ family_by(…)` is a distribution call, got `$component`")
+    if getf(component) === truncated
+        spec = _brm_response_modifier_plan(component; prefix="sbimpl: `$target`")
+        spec.base isa ExprColumn || error(
+            "sbimpl: `$target`: a truncated `family_by` law needs a distribution call")
+        return (; base=spec.base, kind=:truncated, lower=spec.lower, upper=spec.upper)
+    end
+    kwargs = getkwargs(component)
+    any(in((:lower, :upper)), keys(kwargs)) || return (; base=component, kind=:plain,
+        lower=nothing, upper=nothing)
+    rest = (; (k => v for (k, v) in pairs(kwargs) if !(k in (:lower, :upper)))...)
+    (; base=ExprColumn(getf(component), getargs(component)...; rest...), kind=:restricted,
+       lower=get(kwargs, :lower, nothing), upper=get(kwargs, :upper, nothing))
+end
+
+function _sb_family_by_law(c)
+    c.kind === :plain && return c.base
+    bounds = (; (k => v for (k, v) in ((:lower, c.lower), (:upper, c.upper)) if !isnothing(v))...)
+    c.kind === :truncated && return ExprColumn(truncated, c.base; bounds...)
+    ExprColumn(getf(c.base), getargs(c.base)...; getkwargs(c.base)..., bounds...)
+end
+
+# The code as the Stan program reads it: a data column by its own name, an
+# integer literal as written, a data-only expression evaluated at build and
+# shipped as integer data `<target>_code`, so the program text never holds the
+# assignment of families.
+function _sb_family_by_code!(data, target, code, value)
+    code isa Integer && return code
+    code isa NamedColumn && return name(code)
+    key = Symbol(target, :_code)
+    haskey(data, key) && error(
+        "sbimpl: `$target ~ family_by(…)` reserves data key `$key`, but that name is " *
+        "already used. Rename the parameter.")
+    data[key] = value isa AbstractVector ? collect(Int, value) : Int(value)
+    key
+end
+
+# Read the arguments with one entry per element at the slice's entries.
+function _sb_family_by_slice_args(x::Expr, rows, data, n)
+    x.head === :call || x.head === :parameters || x.head === :kw || return x
+    head_end = x.head === :call ? 1 : x.head === :kw ? 1 : 0
+    Expr(x.head, x.args[1:head_end]...,
+        (_sb_family_by_slice_args(a, rows, data, n) for a in x.args[head_end+1:end])...)
+end
+_sb_family_by_slice_args(x::Symbol, rows, data, n) =
+    (value = get(data, x, nothing); value isa AbstractVector && length(value) == n) ?
+        Expr(:ref, x, rows) : x
+_sb_family_by_slice_args(x, _rows, _data, _n) = x
+
+function _sb_emit_family_by_vector!(stmts, data, target, law, n, n_key)
+    parts = _sb_family_by_parts(law, target)
+    K = length(parts.laws)
+    value = _brm_data_value(parts.code)
+    value === nothing && error(
+        "sbimpl: the `family_by` code of `$target` must be data or an expression over data only")
+    value = _brm_family_by_check_code(target, value, K, n; prefix="sbimpl")
+    code = _sb_family_by_code!(data, target, parts.code, value)
+    push!(stmts, Expr(:(::), target, Expr(:ref, :vector, n_key)))
+    counter = Ref(0)
+    for (k, component) in enumerate(parts.laws)
+        rows = Symbol(target, :_rows_, k)
+        haskey(data, rows) && error(
+            "sbimpl: `$target[1:n] .~ family_by.(…)` reserves the name `$rows`, but that " *
+            "name is already used. Rename the parameter.")
+        push!(stmts, Expr(:(=), rows, value isa AbstractVector ?
+            Expr(:call, brm_family_by_rows, code, k) :
+            Expr(:call, brm_family_by_all_rows, code, k, n_key)))
+        element = _sb_vector_prior_element(data, target, component, n, counter)
+        f = getf(element)
+        scalar = Any[]
+        _sb_emit_prior!(scalar, target, f, element) ||
+            _sb_emit_custom_family_prior!(scalar, target, f, element) || error(
+                "sbimpl: `$target[1:n] .~ family_by.(…)`: law $k `$f` has no Stan translation.")
+        statement = only(scalar)
+        statement.args[2] = Expr(:ref, target, rows)
+        statement.args[3] = _sb_family_by_slice_args(statement.args[3], rows, data, n)
+        push!(stmts, _sb_restricted_prior!(statement))
+    end
+    true
+end
+
+# `x ~ family_by(code, D1(…), …)` for one value: a `real` has no slices, so
+# the program declares `x` once, inside the support of the law its code
+# selects (narrowed by that law's bounds, picked from the code by
+# `brm_family_by_pick`), and scores it with a generated family that branches on
+# the code (`_sb_family_by_family`): `x ~ restricted(fam(code, args…); lower,
+# upper)`, the plain kernel on the declared support. A truncated law carries
+# its bounds as arguments and subtracts its mass there; a restricted law keeps
+# its plain kernel (user pick 0q18o98).
+function _sb_emit_family_by_scalar!(stmts, data, target, law)
+    parts = _sb_family_by_parts(law, target)
+    K = length(parts.components)
+    value = _brm_data_value(parts.code)
+    value === nothing && error(
+        "sbimpl: the `family_by` code of `$target` must be data or an expression over data only")
+    value = _brm_family_by_check_code(target, value, K, nothing; prefix="sbimpl")
+    code = _sb_family_by_code!(data, target, parts.code, value)
+    descriptions, actuals, lowers, uppers = Any[], Any[code], Any[], Any[]
+    for (k, c) in enumerate(parts.components)
+        f = getf(c.base)
+        _brm_distribution_shape(c.base) == (Distributions.Univariate, Distributions.Continuous) ||
+            error("sbimpl: law $k of `$target ~ family_by(…)` must be a continuous scalar law")
+        translated = Any[]
+        _sb_emit_prior!(translated, target, f, c.base) ||
+            _sb_emit_custom_family_prior!(translated, target, f, c.base) || error(
+                "sbimpl: law $k `$f` of `$target ~ family_by(…)` has no Stan translation")
+        rhs = only(translated).args[3]
+        Meta.isexpr(rhs, :call) && !any(a -> Meta.isexpr(a, :parameters), rhs.args[2:end]) ||
+            error("sbimpl: law $k `$f` of `$target ~ family_by(…)` translates to `$rhs`, " *
+                  "not a family call with positional arguments")
+        call = (; name=rhs.args[1], args=rhs.args[2:end])
+        lower = isnothing(c.lower) ? nothing : _sb_effect_prior_arg(c.lower)
+        upper = isnothing(c.upper) ? nothing : _sb_effect_prior_arg(c.upper)
+        # An infinite bound is an open end, as in `Distributions.truncated`.
+        lower isa Real && lower == -Inf && (lower = nothing)
+        upper isa Real && upper == Inf && (upper = nothing)
+        truncation = c.kind === :truncated ? (!isnothing(lower), !isnothing(upper)) :
+            (false, false)
+        push!(descriptions, (; family=_sb_mixture_component_selector(c.base, call),
+                               n_args=length(call.args), int_positions=(), truncation))
+        append!(actuals, call.args)
+        truncation[1] && push!(actuals, lower)
+        truncation[2] && push!(actuals, upper)
+        natural = _brm_family_by_natural_support(c.base, target; prefix="sbimpl")
+        natural === nothing && (natural = (call.args[1], call.args[2]))   # Uniform(a, b)
+        push!(lowers, isnothing(lower) ? natural[1] : natural[1] == -Inf ? lower :
+            _sb_bound_intersection(max, natural[1], lower))
+        push!(uppers, isnothing(upper) ? natural[2] : natural[2] == Inf ? upper :
+            _sb_bound_intersection(min, natural[2], upper))
+    end
+    pick(values) = allequal(values) ? first(values) :
+        foldr(((k, v), rest) -> Expr(:call, brm_family_by_pick, code, k, v, rest),
+              collect(enumerate(values))[1:end-1]; init=last(values))
+    lower, upper = pick(lowers), pick(uppers)
+    bounds = (; (key => (v isa Real ? float(v) : v)
+                 for (key, v) in ((:lower, lower), (:upper, upper))
+                 if !(v isa Real && isinf(v)))...)
+    # Bounds every law shares as numbers are the family's own support; bounds
+    # the code chooses, or that read data or parameters, bound the declaration.
+    shared = lower isa Real && upper isa Real
+    family = _sb_family_by_family(Tuple(descriptions), false;
+        support=shared ? bounds : (;))
+    call = Expr(:call, family, actuals...)
+    push!(stmts, Expr(:call, :~, target,
+        shared || isempty(bounds) ? call : _sb_family_by_restricted(call, bounds)))
+    true
+end
+
+# A `family_by` law outside a declared parameter (`x ~ …`, `x[1:n] .~ …`) or a
+# response, such as a term's hyperparameter prior: a code chooses the law of
+# a whole value, which those priors do not declare.
+_sb_emit_prior!(stmts, target, ::typeof(family_by), op) = error(
+    "sbimpl: `$target`: `family_by` chooses the law of a declared parameter " *
+    "(`x ~ family_by(…)`, `x[1:n] .~ family_by.(…)`) or of a response; declare the " *
+    "value as its own parameter and read it here")
 
 function _sb_matrix_extent_keys!(data, target, op)
     m, n = _brm_declared_matrix_size(target, op; prefix="sbimpl")
@@ -14115,6 +14363,68 @@ function _sb_lik_family!(stmts, target, ::Type{<:MixtureModel}, args, data)
         Expr(:call, _sb_mixture_membership(family).membership, target, actuals...)))
     push!(get!(() -> Pair{Symbol,Symbol}[], data, _SB_MIXTURE_MEMBERSHIPS_KEY),
           key => target)
+    nothing
+end
+
+# `y ~ family_by(code, D1(…), …, DK(…))` (src/family_by.jl): each row is
+# scored, drawn and bounded by the one law its code selects, through a
+# generated family (`_sb_family_by_family`) whose arguments are the code and
+# every law's arguments, row by row, as for a mixture. Its CDF companions let
+# `weighted`, `censored`, `truncated` and `interval_censored` compose over it.
+function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
+    length(args) >= 2 || error(
+        "sbimpl: `$target ~ family_by(code, D1, D2, …)` takes a code and its laws")
+    code, components = first(args), args[2:end]
+    K = length(components)
+    shapes = map(enumerate(components)) do (k, comp)
+        comp isa ExprColumn || error(
+            "sbimpl: law $k of `$target ~ family_by(…)` must be a distribution call")
+        isempty(getkwargs(comp)) || error(
+            "sbimpl: law $k of `$target ~ family_by(…)` takes no constructor keywords")
+        shape = _brm_mixture_component_shape(comp)
+        isnothing(shape) || first(shape) === Distributions.Univariate || error(
+            "sbimpl: law $k of `$target ~ family_by(…)` must be a scalar law")
+        shape
+    end
+    allequal(shapes) && !isnothing(first(shapes)) || error(
+        "sbimpl: the laws of `$target ~ family_by(…)` must share one value support " *
+        "(all continuous or all discrete)")
+    response = get(data, target, nothing)
+    response isa AbstractVector || error(
+        "sbimpl: `$target ~ family_by(…)` expects an observed vector, got $(typeof(response))")
+    n_obs = length(response)
+    value = _brm_data_value(code)
+    value === nothing && error(
+        "sbimpl: the `family_by` code of `$target` must be data or an expression over data only")
+    _brm_family_by_check_code(target, value, K, value isa AbstractVector ? n_obs : nothing;
+        prefix="sbimpl")
+    code = _sb_family_by_code!(data, target, code, value)
+    discrete = last(first(shapes)) === Distributions.Discrete
+    if discrete
+        _sb_mixture_coerce_discrete!(data, target)
+    else
+        all(v -> v isa Real && !(v isa Bool), response) || error(
+            "sbimpl: `$target ~ family_by(…)` continuous response must contain only real values")
+        response isa AbstractVector{<:AbstractFloat} || (data[target] = Float64.(response))
+    end
+    calls = map(comp -> _sb_composed_stan_call!(stmts, target, (; distribution=comp), data),
+        components)
+    descriptions = Tuple((; family=_sb_mixture_component_selector(comp, call),
+                            n_args=length(call.args),
+                            int_positions=_sb_mixture_int_positions(getf(comp)))
+        for (comp, call) in zip(components, calls))
+    family = _sb_family_by_family(descriptions, discrete)
+    rows = Expr(:call, :num_elements, target)
+    actuals = Any[Expr(:call, brm_mixture_rows_int, code, rows)]
+    for (description, call) in zip(descriptions, calls), (j, arg) in enumerate(call.args)
+        arg isa Bool && error(
+            "sbimpl: `$target ~ family_by(…)` law arguments must be numeric, got a Boolean")
+        arg isa Integer && !(j in description.int_positions) && (arg = Float64(arg))
+        push!(actuals, j in description.int_positions ?
+              Expr(:call, :brm_mixture_rows_int, arg, rows) :
+              Expr(:call, :brm_joint_mean_rows, arg, rows))
+    end
+    push!(stmts, Expr(:call, :~, target, Expr(:call, family, actuals...)))
     nothing
 end
 
