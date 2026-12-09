@@ -73,13 +73,17 @@ function unstable_local_types(f, args)
     ci, result = only(code_typed(f, args; optimize = false))
     [t for t in vcat(ci.slottypes, [result]) if !stable_type(t)]
 end
-function unstable_types(axes_, kw)
-    m = which(Prep.hsgp_basis, Tuple{map(typeof, axes_)...})
+# The keyword body of `f`'s method for these axes, with `kw` over `defaults`
+# (every keyword, in declaration order).
+function unstable_kw_types(f, defaults, axes_, kw)
+    m = which(f, Tuple{map(typeof, axes_)...})
     body = Base.bodyfunction(m)
-    full = merge((; k = 20, c = 1.5, domain = nothing, by = nothing), kw)
-    args = Tuple{map(typeof, values(full))..., typeof(Prep.hsgp_basis), map(typeof, axes_)...}
+    full = merge(defaults, kw)
+    args = Tuple{map(typeof, values(full))..., typeof(f), map(typeof, axes_)...}
     unstable_local_types(body, args)
 end
+unstable_types(axes_, kw) = unstable_kw_types(Prep.hsgp_basis,
+    (; k = 20, c = 1.5, domain = nothing, by = nothing), axes_, kw)
 
 # This is the removed runtime-rank construction. The local-storage check must
 # still detect its abstract index array even though the returned count is Int.
@@ -120,6 +124,205 @@ end
     @test_throws r"one \(lo, hi\) pair per axis \(2\), got 3" Prep.hsgp_basis(x, y;
         domain = ((-2.0, 2.0), (-1.0, 2.0), (0.0, 1.0)))
     @test_throws ArgumentError Prep.hsgp_basis(; k = 3)
+end
+
+# --- hsgp_periodic_basis and the spectral weights in a strict kernel --------
+# A consumer's kernel calling `hsgp_periodic_basis` warned that its entry call
+# was not type stable: the basis was `hcat` over splatted generators, which
+# infers `Any` (snag hsgp-periodic-ba-5f35f108).
+
+# The independent oracle: each column's law entry by entry, and the several-axis
+# products in `CartesianIndices(2 .* k .+ 1)` order, multiplied axis by axis.
+function periodic_oracle(x, K, period)
+    w0 = 2.0 * pi / Float64(period)
+    PHI = [j <= K ? cos((w0 * j) * Float64(v)) : sin((w0 * (j - K)) * Float64(v))
+           for v in x, j in 1:2K]
+    PHI, vcat(1:K, 1:K)
+end
+function periodic_tensor_oracle(axes_, K, periods)
+    margins = map(axes_, K, periods) do a, kk, p
+        P, h = periodic_oracle(a, kk, p)
+        (hcat(ones(length(a)), P), vcat(0, h))
+    end
+    idx = vec(collect(CartesianIndices(Tuple(2 .* K .+ 1))))[2:end]
+    PHI = Matrix{Float64}(undef, length(first(axes_)), length(idx))
+    harmonics = Matrix{Int}(undef, length(idx), length(axes_))
+    for (m, I) in enumerate(idx)
+        col = copy(margins[1][1][:, I[1]])
+        for j in 2:length(axes_)
+            col .*= margins[j][1][:, I[j]]
+        end
+        PHI[:, m] = col
+        harmonics[m, :] = [margins[j][2][I[j]] for j in eachindex(axes_)]
+    end
+    PHI, harmonics
+end
+fbits(A::AbstractArray) = reinterpret(UInt64, Float64.(vec(A)))
+
+xr = repeat(x[1:10], 3)   # repeated values: each evaluated once, same bits
+const PERIODIC_SHAPES = [
+    ("one axis", (x,), (; k = 5, period = 7.0), [5], [7.0]),
+    ("one axis, k = 1, integer period", (x,), (; k = 1, period = 2), [1], [2]),
+    ("integer axis", (xi,), (; k = 4, period = 7), [4], [7]),
+    ("repeated values", (xr,), (; k = 6, period = 3.3), [6], [3.3]),
+    ("two axes, one k and period", (x, y), (; k = 2, period = 7.0), [2, 2], [7.0, 7.0]),
+    # A mixed tuple collects to a `Vector{Real}`; `periods` must still infer.
+    ("two axes, k vector, mixed period tuple", (x, y), (; k = [2, 3], period = (7.0, 3)), [2, 3], [7.0, 3]),
+    ("axes of different element types", (x, xi), (; k = 2, period = 5.0), [2, 2], [5.0, 5.0]),
+    ("three axes, mixed k tuple", (x, y, z), (; k = (1, Int32(2), 1), period = [7.0, 3.0, 1.0]),
+     [1, 2, 1], [7.0, 3.0, 1.0]),
+]
+const PERIODIC_DEFAULTS = (; k = 20, period = 1.0, by = nothing)
+
+@stestset "hsgp_periodic_basis equals the per-entry oracle bit for bit, every shape" begin
+    for (label, axes_, kw, K, periods) in PERIODIC_SHAPES
+        PHI, harmonics = Prep.hsgp_periodic_basis(axes_...; kw...)
+        oPHI, oharmonics = length(axes_) == 1 ?
+            periodic_oracle(only(axes_), only(K), only(periods)) :
+            periodic_tensor_oracle(axes_, K, periods)
+        @test size(PHI) == size(oPHI)
+        @test fbits(PHI) == fbits(oPHI)
+        @test harmonics == oharmonics
+        @test eltype(harmonics) == Int
+    end
+    # `by`: `hsgp_basis`'s grouped layout, the harmonics unchanged.
+    g = repeat(["a", "b", "c"], 10)
+    codes = [findfirst(==(v), ["a", "b", "c"]) for v in g]
+    for (axes_, kw) in (((x,), (; k = 3, period = 7.0)), ((x, y), (; k = 1, period = 7.0)))
+        PHI, h = Prep.hsgp_periodic_basis(axes_...; kw...)
+        GPHI, gh = Prep.hsgp_periodic_basis(axes_...; kw..., by = g)
+        M = size(PHI, 2)
+        @test size(GPHI) == (length(x), 3M)
+        @test gh == h
+        @test all(GPHI[i, (m - 1) * 3 + codes[i]] == PHI[i, m] for i in eachindex(x), m in 1:M)
+        @test count(!iszero, GPHI) == count(!iszero, PHI)
+    end
+end
+
+@stestset "hsgp_periodic_basis is type-stable on every shape, with and without by" begin
+    g = repeat(["a", "b", "c"], 10)
+    for (label, axes_, kw, _, _) in PERIODIC_SHAPES
+        H = length(axes_) == 1 ? Vector{Int} : Matrix{Int}
+        @testset "$label" for kw in (kw, merge(kw, (; by = g)))
+            @test (@inferred Prep.hsgp_periodic_basis(axes_...; kw...)) isa Tuple{Matrix{Float64},H}
+            @test isempty(unstable_kw_types(Prep.hsgp_periodic_basis, PERIODIC_DEFAULTS, axes_, kw))
+        end
+    end
+end
+
+# The check the consumer's kernel met, at its strictest: RK refuses a value or
+# callee that infers non-concretely or dispatches at run time. `prepare` checks
+# a kernel's code against its inputs' declared types, so every input is typed:
+# an untyped input is `Any`, and the check then refuses nothing.
+strict_prepare(k, have, want) =
+    prepare(k; have, want, type_stability = :error, type_stability_level = :all)
+
+@kernel strict_periodic(x::Vector{Float64}, period::Float64, sigma::Float64, rho::Float64) = begin
+    basis = Prep.hsgp_periodic_basis(x; k = 5, period = period)
+    PHI = basis[1]
+    harmonics = basis[2]
+    rho_floor = Prep.hsgp_periodic_rho_floor(harmonics)
+    field = PHI * Prep.hsgp_periodic_sqrt_spd(harmonics, sigma, rho)
+    return field
+end
+@kernel strict_periodic_by(x::Vector{Float64}, period::Float64, g::Vector{String}, sigma::Vector{Float64}, rho::Vector{Float64}) = begin
+    basis = Prep.hsgp_periodic_basis(x; k = 3, period = period, by = g)
+    PHI = basis[1]
+    harmonics = basis[2]
+    field = PHI * Prep.hsgp_periodic_grouped_sqrt_spd(harmonics, sigma, rho)
+    return field
+end
+@kernel strict_periodic_2(x::Vector{Float64}, y::Vector{Float64}, period::Float64, sigma::Float64, rho::Float64) = begin
+    basis = Prep.hsgp_periodic_basis(x, y; k = 2, period = period)
+    PHI = basis[1]
+    harmonics = basis[2]
+    rho_floor = Prep.hsgp_periodic_rho_floor(harmonics)
+    field = PHI * Prep.hsgp_periodic_sqrt_spd(harmonics, sigma, rho)
+    return field
+end
+@kernel strict_periodic_2_by(x::Vector{Float64}, y::Vector{Float64}, period::Float64, g::Vector{String}, sigma::Vector{Float64}, rho::Vector{Float64}) = begin
+    basis = Prep.hsgp_periodic_basis(x, y; k = 1, period = period, by = g)
+    PHI = basis[1]
+    harmonics = basis[2]
+    field = PHI * Prep.hsgp_periodic_grouped_sqrt_spd(harmonics, sigma, rho)
+    return field
+end
+@kernel strict_exp_quad(x::Vector{Float64}, y::Vector{Float64}, sigma::Float64, rho::Float64, nu::Float64) = begin
+    basis = Prep.hsgp_basis(x, y; k = [3, 4])
+    PHI = basis[1]
+    lambda = basis[2]
+    floors = Prep.hsgp_rho_floors(lambda)
+    field = PHI * Prep.hsgp_sqrt_spd(lambda, sigma, rho)
+    matern = PHI * Prep.hsgp_matern_sqrt_spd(lambda, sigma, rho, nu)
+    return field
+end
+@kernel strict_exp_quad_by(x::Vector{Float64}, g::Vector{String}, sigma::Vector{Float64}, rho::Vector{Float64}) = begin
+    basis = Prep.hsgp_basis(x; k = 4, by = g)
+    PHI = basis[1]
+    lambda = basis[2]
+    field = PHI * Prep.hsgp_grouped_sqrt_spd(lambda, sigma, rho)
+    return field
+end
+# One length scale per axis.
+@kernel strict_periodic_2_rho(x::Vector{Float64}, y::Vector{Float64}, period::Float64, sigma::Float64, rho::Vector{Float64}) = begin
+    basis = Prep.hsgp_periodic_basis(x, y; k = (2, 1), period = (period, 2.5))
+    PHI = basis[1]
+    harmonics = basis[2]
+    field = PHI * Prep.hsgp_periodic_sqrt_spd(harmonics, sigma, rho)
+    return field
+end
+@kernel strict_exp_quad_rho(x::Vector{Float64}, y::Vector{Float64}, sigma::Float64, rho::Vector{Float64}, nu::Float64) = begin
+    basis = Prep.hsgp_basis(x, y; k = [3, 4])
+    PHI = basis[1]
+    lambda = basis[2]
+    field = PHI * Prep.hsgp_sqrt_spd(lambda, sigma, rho)
+    matern = PHI * Prep.hsgp_matern_sqrt_spd(lambda, sigma, rho, nu)
+    return field
+end
+# Negative control: the removed splat, which the check must still refuse.
+splat_basis(x, k) = Matrix{Float64}(hcat((cos.(j .* x) for j in 1:k)...))
+@kernel strict_splat(x::Vector{Float64}) = begin
+    PHI = splat_basis(x, 3)
+    return PHI
+end
+
+@stestset "a kernel calling the HSGP helpers prepares under RK's strictest type-stability check" begin
+    g = repeat(["a", "b", "c"], 10)
+    s3, r3 = [1.0, 0.5, 2.0], [0.8, 0.4, 1.2]
+    P1, h1 = Prep.hsgp_periodic_basis(x; k = 5, period = 7.0)
+    G1, gh1 = Prep.hsgp_periodic_basis(x; k = 3, period = 7.0, by = g)
+    P2, h2 = Prep.hsgp_periodic_basis(x, y; k = 2, period = 7.0)
+    Pr, hr = Prep.hsgp_periodic_basis(x, y; k = (2, 1), period = (7.0, 2.5))
+    G2, gh2 = Prep.hsgp_periodic_basis(x, y; k = 1, period = 7.0, by = g)
+    E, lam = Prep.hsgp_basis(x, y; k = [3, 4])
+    GE, glam = Prep.hsgp_basis(x; k = 4, by = g)
+    cases = [
+        (strict_periodic, (:x, :period, :sigma, :rho), (:rho_floor, :field), (x, 7.0, 1.2, 0.8),
+         (Prep.hsgp_periodic_rho_floor(h1), P1 * Prep.hsgp_periodic_sqrt_spd(h1, 1.2, 0.8))),
+        (strict_periodic_by, (:x, :period, :g, :sigma, :rho), (:field,), (x, 7.0, g, s3, r3),
+         (G1 * Prep.hsgp_periodic_grouped_sqrt_spd(gh1, s3, r3),)),
+        (strict_periodic_2, (:x, :y, :period, :sigma, :rho), (:rho_floor, :field), (x, y, 7.0, 1.2, 0.8),
+         (Prep.hsgp_periodic_rho_floor(h2), P2 * Prep.hsgp_periodic_sqrt_spd(h2, 1.2, 0.8))),
+        (strict_periodic_2_rho, (:x, :y, :period, :sigma, :rho), (:field,), (x, y, 7.0, 1.2, [0.8, 0.5]),
+         (Pr * Prep.hsgp_periodic_sqrt_spd(hr, 1.2, [0.8, 0.5]),)),
+        (strict_periodic_2_by, (:x, :y, :period, :g, :sigma, :rho), (:field,), (x, y, 7.0, g, s3, r3),
+         (G2 * Prep.hsgp_periodic_grouped_sqrt_spd(gh2, s3, r3),)),
+        (strict_exp_quad, (:x, :y, :sigma, :rho, :nu), (:floors, :field, :matern), (x, y, 1.2, 0.7, 1.5),
+         (Prep.hsgp_rho_floors(lam), E * Prep.hsgp_sqrt_spd(lam, 1.2, 0.7),
+          E * Prep.hsgp_matern_sqrt_spd(lam, 1.2, 0.7, 1.5))),
+        (strict_exp_quad_rho, (:x, :y, :sigma, :rho, :nu), (:field, :matern), (x, y, 1.2, [0.7, 0.4], 2.5),
+         (E * Prep.hsgp_sqrt_spd(lam, 1.2, [0.7, 0.4]), E * Prep.hsgp_matern_sqrt_spd(lam, 1.2, [0.7, 0.4], 2.5))),
+        (strict_exp_quad_by, (:x, :g, :sigma, :rho), (:field,), (x, g, s3, r3),
+         (GE * Prep.hsgp_grouped_sqrt_spd(glam, s3, r3),)),
+    ]
+    for (k, have, want, args, expected) in cases
+        got = Base.invokelatest(strict_prepare(k, have, want), args...)
+        got = got isa Union{Tuple,NamedTuple} ? Tuple(got) : (got,)
+        @test length(got) == length(expected)
+        @test all(isapprox(a, b; rtol = 1e-13) for (a, b) in zip(got, expected))
+    end
+    @test_throws ReactiveKernels.TypeInstabilityError Base.invokelatest(
+        strict_prepare(strict_splat, (:x,), (:PHI,)), x)
 end
 
 # --- js_source: the browser picture's kernels, against native `prepare` ------
