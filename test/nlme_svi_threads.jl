@@ -205,10 +205,20 @@ end
     @test svi_same_result(a, b)
 end
 
+function svi_two_rate_curve(t_vec::AbstractVector, dose::Real, log_ka::Real, log_ke::Real)
+    log_ka == log_ke && error("svi_two_rate_curve has no value where its rates are equal")
+    ka, ke = exp(log_ka), exp(log_ke)
+    dose * ka / (ka - ke) .* (exp.(-ke .* t_vec) .- exp.(-ka .* t_vec))
+end
+
 @stestset "workers own their samplers and share the cells' read-only tables" begin
     m = gauss_model_prepared(251, 8)
     t = BRM._brm_svi_target(m)
     @test only(t.plans) === t.plan
+    # Worker samplers prepare at the partition's preparation point (prior medians
+    # on m.cell_gradient, distinct from the zero unit point).
+    @test m.prepared != m.unit
+    @test t.partition.prepared === m.prepared
     w = BRM._brm_svi_with_workers(t, 3)
     @test length(w.plans) == 3 && first(w.plans) === t.plan
     for plan in w.plans[2:end]
@@ -228,6 +238,30 @@ end
         BRM._brm_svi_unit_term!(gg, gz, t, 2, g, z, plan), gg, gz
     end
     @test allequal(values)
+    # A model with no density at the zero unit point still builds worker samplers
+    # at its prior-median preparation point.
+    two_rate_model = @brm NLME_PLATE_DATA begin
+        sigma ~ Exponential(1)
+        log_ka ~ 1 + (1 | pk | subject)
+        log_ke ~ 1 + (1 | pk | subject)
+        effect(log_ka, Intercept) ~ Normal(0.5, 1)
+        effect(log_ke, Intercept) ~ Normal(-2, 1)
+        @plate for i in eachindex(log_ka)
+            pred[i] = svi_two_rate_curve(t[i], dose[i], log_ka[i], log_ke[i])
+            dv[i] ~ normal(pred[i], sigma)
+        end
+    end
+    m_rate = brm_nlme_model(RKBRMI(two_rate_model); ad_backend=NLME_AD)
+    t_rate = BRM._brm_svi_target(m_rate)
+    @test t_rate.partition.prepared === m_rate.prepared
+    w_rate = BRM._brm_svi_with_workers(t_rate, 2)
+    g_rate, z_rate = m_rate.prepared[t_rate.globals], m_rate.prepared[t_rate.units[1]]
+    rate_values = map(w_rate.plans) do plan
+        gg, gz = zeros(length(g_rate)), zeros(length(z_rate))
+        BRM._brm_svi_unit_term!(gg, gz, t_rate, 1, g_rate, z_rate, plan), gg, gz
+    end
+    @test allequal(rate_values)
+    @test isfinite(first(first(rate_values)))
 end
 
 @stestset "a model keeps its workers for later calls, at any number of tasks" begin
