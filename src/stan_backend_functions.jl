@@ -172,6 +172,8 @@ function brm_family_by_count end
 function brm_family_by_rows end
 function brm_family_by_all_rows end
 function brm_family_by_pick end
+function brm_family_by_at end
+function brm_family_by_int_at end
 function brm_multinomial end
 function brm_multinomial_lpmf end
 function brm_multinomial_lpmfs end

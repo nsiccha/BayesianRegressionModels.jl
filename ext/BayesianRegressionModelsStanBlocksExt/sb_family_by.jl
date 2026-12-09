@@ -52,6 +52,24 @@ StanBlocks.@deffun begin
     end
 end
 
+# A cell's `family_by` observation (`_sb_cell_family_by`): the code and each
+# law argument at the values the cell observes, one value or a vector of them.
+# A value given once is repeated for every observed value.
+StanBlocks.@deffun begin
+    brm_family_by_at(y::real, x::real)::real = x
+    brm_family_by_at(y::vector[n], x::real)::vector[n] = rep_vector(x, n)
+    brm_family_by_at(y::vector[n], x::vector[n])::vector[n] = x
+    brm_family_by_at(y::int, x::real)::real = x
+    brm_family_by_at(y::int[n], x::real)::vector[n] = rep_vector(x, n)
+    brm_family_by_at(y::int[n], x::vector[n])::vector[n] = x
+    brm_family_by_int_at(y::real, x::int)::int = x
+    brm_family_by_int_at(y::vector[n], x::int)::int[n] = rep_array(x, n)
+    brm_family_by_int_at(y::vector[n], x::int[n])::int[n] = x
+    brm_family_by_int_at(y::int, x::int)::int = x
+    brm_family_by_int_at(y::int[n], x::int)::int[n] = rep_array(x, n)
+    brm_family_by_int_at(y::int[n], x::int[n])::int[n] = x
+end
+
 const _SB_FAMILY_BY_CACHE = Dict{Tuple{String,Tuple},StanBlocks.ValueFamily}()
 
 # The bound of a scalar parameter whose law its code selects: `a` where the
