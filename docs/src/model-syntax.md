@@ -114,6 +114,13 @@ each unit's ordered row indices. An `@scan` within the cell states a recurrence;
 that accounts for gaps. [Response families](response-families.md) distinguishes
 residual dependence from a latent `rw`, `dar` or `cdar` term.
 
+A recurrence may observe the cell's response entry by entry. When each entry
+is a vector, one value per margin, observe every margin under its own law:
+`y[i][1] .~ Normal.(mu .+ shift[i], 1)`, then
+`y[i][t] .~ Normal.(mu .+ 0.2 .* y[i][t - 1], 1)` for later times. Outside a
+`@scan`, `y[i][1] ~ Normal(mu, 1)` observes one entry of each cell's series
+and leaves the rest unread.
+
 ## Reusable components
 
 A function-style component gives each call its own parameters. Shared values

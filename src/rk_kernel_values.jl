@@ -15,8 +15,9 @@ struct _RKPreparedKernelAssignment
     # The graph value holding the collected value of each subject, which a
     # per-subject observation reads entry by entry.
     cells::Symbol
-    # Responses the cell's `@scan` blocks observe entry by entry, as
-    # `(; param, source)`: the plate observes them in place (`y[i][t] ~ …`).
+    # Responses the cell observes entry by entry, in a `@scan` block or by an
+    # indexed statement of its own, as `(; param, source)`: the plate observes
+    # them in place (`y[i][t] ~ …`, `y[i][1] ~ …`).
     scan_observed::Tuple
     # The raw column whose rows label the cells (a random-effect grouping or a
     # `ragged(x, group => cells)` label column), or `nothing`.
@@ -646,6 +647,14 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
             lhs, distribution = statement.args[2:end]
             index = findfirst(==(lhs), params)
             if index === nothing
+                # An entry of a cell input observed outside a `@scan`
+                # (`y[1] ~ …`) is an observation, not a cell latent: RKPPL
+                # observes it in the cell, the response in place
+                # (rkppl-use §13 "Some entries").
+                if Meta.isexpr(lhs, :ref) && first(lhs.args) in scanned
+                    push!(body, statement)
+                    continue
+                end
                 if _brm_component_cell_head(distribution, scope) !== nothing
                     lhs isa Symbol || error("RK backend: a component cell binding needs a local name")
                     reserved = union!(Set{Symbol}(keys(columns)), keys(program.context.data),
@@ -858,26 +867,60 @@ _rk_rowwise_callable(callable) = haskey(_RK_DERIVED_BINOPS, callable) ||
 
 # The data columns observed by a likelihood: every authored response, and
 # every kernel input this cell observes. Each is flattened under its own name.
-# The cell parameters whose entries a `@scan` block observes (`y[1] ~ …`,
-# `y[t] ~ …` with `y` a cell slice): RKPPL observes such a carried array in
-# place, one series per subject (rkppl-use §5 "Observing a carried array").
+# The cell parameters whose entries the cell observes, `y[1] ~ …` with `y` a
+# cell slice: in a `@scan` block (`y[t] ~ …` too) or as a cell statement of its
+# own. RKPPL observes such an array in place, one per subject (rkppl-use §5
+# "Observing a carried array", §13 "Some entries").
 function _rk_scan_observed_params(raw_body, params)
     observed = Symbol[]
+    entry!(s) = if isxcall(s, :~) && Meta.isexpr(s.args[2], :ref)
+        param = first(s.args[2].args)
+        param in params && !(param in observed) && push!(observed, param)
+    end
     for statement in raw_body
         # `y ~ AR1Normal(...)` observes `y` through the AR(1) submodel's scan.
         if _is_brm_ar1_normal(statement)
             param = statement.args[2]
             param in params && !(param in observed) && push!(observed, param)
-            continue
-        end
-        _is_brm_scan(statement) || continue
-        for s in _brm_plate_flat_statements(Any[statement])
-            isxcall(s, :~) && Meta.isexpr(s.args[2], :ref) || continue
-            param = first(s.args[2].args)
-            param in params && !(param in observed) && push!(observed, param)
+        elseif _is_brm_scan(statement)
+            foreach(entry!, _brm_plate_flat_statements(Any[statement]))
+        else
+            entry!(statement)
         end
     end
     observed
+end
+
+# Whether a response's entries hold one value per margin: each subject's series
+# holds vectors (`y::Vector{Vector{Vector{Float64}}}`, `y[i][t]` a vector).
+_rk_margin_entries(values) = values isa AbstractVector && any(values) do series
+    series isa AbstractVector && any(entry -> entry isa AbstractArray, series)
+end
+
+# A cell observes the entries of `margins` one law per margin. BRM's cell
+# draws keep the law undotted (`_brm_cell_draw` strips the outer broadcast);
+# RKPPL observes a vector entry per margin only when every seed and step is
+# dotted, `y[i][t] .~ Normal.(…)`, and reads an undotted constructor as one law
+# all margins share (rkppl-use §5 "Margins").
+function _rk_margin_observations(statement, margins, scope, kernel)
+    statement isa Expr && !isempty(margins) || return statement
+    if isxcall(statement, :~)
+        lhs, law = statement.args[2:3]
+        Meta.isexpr(lhs, :ref) && first(lhs.args) in margins || return statement
+        response = first(lhs.args)
+        Meta.isexpr(law, :call) || error("RK backend: kernel `$kernel` observes the vector " *
+            "entries of `$response` with `$law`; observe each margin under its own law, " *
+            "`.~ Family.(…)`")
+        family = first(law.args)
+        _rk_joint_observation(_rk_kernel_binding(scope, family)) && error(
+            "RK backend: kernel `$kernel` observes the vector entries of `$response` under " *
+            "the joint law `$family`; RKBRMI observes each margin of a vector entry under " *
+            "its own law, `.~ Family.(…)` (SBBRMI takes a joint law per step)")
+        return Expr(:call, :.~, lhs, Expr(:., family, Expr(:tuple, law.args[2:end]...)))
+    end
+    _is_brm_scan(statement) || Meta.isexpr(statement, (:block, :for)) || return statement
+    Expr(statement.head, (_rk_margin_observations(arg, margins, scope, kernel)
+        for arg in statement.args)...)
 end
 
 # The `@rkppl` submodels `AR1Normal` calls in a cell (`ar1_normal.jl`): the
@@ -1627,7 +1670,13 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         "RK backend: kernel `$(kernel.name)` reads an unbound in-cell response outside its observation")
     # Cell fields fit their supports at model scope, before the plate.
     selected = _rk_emit_cell_gmrf_supports!(statements, bindings, taken, slice.body)
-    cell = Any[[_rk_kernel_cell_statement(statement, slice, defs, bindings, taken, statements; laws)
+    # A response observed in place whose entries are vectors is observed one
+    # law per margin.
+    margins = Set(entry.param for entry in kernel.scan_observed
+        if _rk_margin_entries(kernel.columns[entry.source]))
+    cell = Any[[_rk_kernel_cell_statement(
+            _rk_margin_observations(statement, margins, kernel.scope, kernel.name),
+            slice, defs, bindings, taken, statements; laws)
         for statement in slice.body];
         [Expr(:(=), cells, _rk_kernel_bind_calls(value, kernel.scope, bindings, taken; defs))
             for (cells, value) in outputs];

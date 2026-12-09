@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.522
+## 0.2.527
 
 - On RKBRMI a `do` body passed to a call (`delay(I, past, 15) do d ... end`)
   now builds: ReactiveKernelsPPL 0.1.392 binds the lambda's own parameter
@@ -20,9 +20,127 @@ instead of failing at run time.
   `do`-form models (generation interval and delay as functions of the lag, and
   the delay estimated inside the renewal model) have the Stan program's log
   density and gradient. `jax_source` does not yet translate such a lambda.
-- Requires ReactiveKernelsPPL 0.1.392 (`[compat]` floor raised from 0.1.386);
+- Requires ReactiveKernelsPPL 0.1.392 (`[compat]` floor raised from 0.1.391);
   the test and docs environments pin ReactiveKernels main `1164cf096`
-  (RK 0.1.604).
+  (RK 0.1.604), and examples/EpiRenewal requires BRM 0.2.527.
+
+## 0.2.526
+
+- Generated-callable identities (`_brm_stable_value`) now resolve imported
+  `GlobalRef`s in lowered code to their defining module (`which(mod, name)`
+  when the defining module holds the same binding under the same name), and
+  fold `Base.getproperty` on a constant module binding (`Base.exp` lowered in
+  a non-`Main` module) to `GlobalRef(mod, name)` (snag
+  `nlme-svi-optimiz-0f8c28ec`). Identical anonymous functions and closures now
+  produce the same identity across `Main` and separate modules (such as
+  `test/run.jl`'s per-file modules or consumer driver modules), while shadowed
+  bindings and aliased imports (`import Base: sin as cos`) remain distinct.
+  Models with no generated callable keep byte-identical digests; an earlier
+  SVI/SMC carry, checkpoint or filter export whose model holds an anonymous
+  callable referencing an imported binding differs once in its callable digest.
+
+## 0.2.525
+
+- `censored_pmf` accepts `family_by(code, D1, …, DK)` of `LogNormal`, `Gamma`
+  and `Weibull` delays, choosing the delay family by integer data so one
+  compiled program serves every family choice on both backends (todo
+  `0zs9a7j`).
+  - Natively in Julia, `censored_pmf(::FamilyBy; D, primary_window, drop_zero,
+    normalise, shift)` dispatches type-stably over any `K >= 1` laws and
+    differentiates only the selected branch under Enzyme Reverse.
+  - In a `@brm` assignment, `code` may be an integer literal, integer data, or
+    an integer expression over data only (such as EpiNow2's `delay_dist + 1`,
+    with `Gamma(shape, inv(rate))` or `Gamma(shape, 1 / rate)` for its rate
+    parameterisation); codes outside `1:K`, non-integers, vectors and model
+    parameters are refused at binding.
+  - SBBRMI calls the Stan function `brm_censored_pmf_by` (one function for any
+    `K >= 1`, indexing only the selected law's family id and parameters).
+  - RKBRMI lowers the selection to a nested lazy conditional over only the `K`
+    authored `_cd_pmf_<family>` calls, so `jax_source` and `cpp_source` emit
+    only those families and evaluate only the selected branch (including when a
+    shared parameter is negative for `LogNormal` while an unselected `Gamma`
+    branch requires positive shape).
+- `censored_pmf` takes `shift`, a whole number of days added to the delay:
+  entry `k` is `P(k - 1 <= U + X + shift < k)`. A generation time fitted as
+  "serial interval + 6 days" is
+  `censored_pmf(Gamma(shape, 1 / rate); D = 52, drop_zero = true, shift = -6)`,
+  the unshifted law's masses at lags 7:57, renormalised in log space, as lags
+  1:51. `D` and `drop_zero` count the shifted lags, so `shift < D`; masses
+  below a positive shift are zero. It defaults to 0, which leaves every mass
+  unchanged. Both backends take it in a `@brm` assignment, as an integer
+  literal or integer data: SBBRMI's Stan function `brm_censored_pmf` gains a
+  trailing `shift` argument, and RKBRMI's positional `_cd_pmf_lognormal`,
+  `_cd_pmf_gamma` and `_cd_pmf_weibull` take it after `normalise`.
+- An observed `@scan` in a `@plate for` cell may observe a response whose
+  entries are vectors, one law per margin:
+  `y[i][1] .~ Normal.(mu .+ shift[i], 1)`, then
+  `y[i][t] .~ Normal.(mu .+ 0.2 .* y[i][t - 1], 1)`, with
+  `y::Vector{Vector{Vector{Float64}}}` (subjects, times, margins). Both
+  backends give the analytic density and gradient. SBBRMI's `y_likelihood`
+  holds one term per subject and time, its margins summed, and `y_gen`
+  replays every observed value. RKBRMI's pointwise `y` nests subject, time and
+  margin. RKBRMI emits every seed and step of such a response dotted, which
+  ReactiveKernelsPPL needs to observe each margin, and refuses a joint law per
+  step (`MvNormal`), which SBBRMI takes.
+- A cell may observe one entry of its response outside a `@scan`,
+  `y[i][1] .~ Normal.(mu .+ shift[i], 1)` or `y[i][1] ~ Normal(mu, 1)`, and
+  leave the other entries unread. Both backends give the analytic density and
+  gradient. SBBRMI's `y_likelihood` holds one term per subject, a vector
+  entry's margins summed (StanBlocks 0.2.92); RKBRMI's pointwise `y` holds one
+  entry per subject (ReactiveKernelsPPL 0.1.391). RKBRMI used to misread the
+  entry as a cell latent and refuse the model.
+- With the response omitted, SBBRMI draws each subject's whole trajectory,
+  each entry a vector sized like its law's arguments (StanBlocks 0.2.93).
+  RKBRMI does not yet replay an absent observed scan, for number entries too.
+- Floors: StanBlocks 0.2.93 and ReactiveKernelsPPL 0.1.391. The test and docs
+  environments pin StanBlocks `373fc627` and ReactiveKernels `d6e42ccd0`
+  (RK 0.1.601).
+
+## 0.2.524
+
+- The periodic HSGP spectral weights keep a finite gradient at long length
+  scales (snag `hsgp-periodic-sq-692127c8`). `besselix(j, 1/rho^2)` underflows
+  to zero at a high harmonic and a long length scale (from harmonic 71 at
+  `rho = 20`, 59 at `rho = 58`), and the weights took `log` of it, whose
+  derivative there is 0/0: the value stayed right, but every gradient
+  coordinate the weights depend on was NaN. They are now computed in log space,
+  as Stan's `log_modified_bessel_first_kind` does: `log(besselix)` where
+  `besselix` is a normal float (unchanged values and derivatives), and the
+  Bessel power series with its leading factor in log space where it
+  underflows. An underflowed harmonic's weight is now its tiny value (below
+  1e-150, and 0 only once it is below the smallest double) with a finite
+  derivative, where it was 0 with a NaN one. This covers
+  `StatisticalPreparation.hsgp_periodic_sqrt_spd` (vector and matrix
+  harmonics), `hsgp_periodic_grouped_sqrt_spd` (both),
+  `brm_hsgp_periodic_sqrt_spd` and the periodic log scale that adaptive
+  centering reads. RKBRMI's emitted RK graphs for `hsgp(x; cov=:periodic)` and
+  the space-by-periodic field still take `log`/`sqrt` of RK's `besselix`
+  there.
+
+## 0.2.523
+
+- Multi-threaded `brm_svi_fit` and `brm_svi_resume` (`threads > 1`) retain the
+  partition's `prepared` point on the SVI target alongside `context`, so
+  `_brm_svi_with_workers` prepares worker partition samplers without erroring
+  `type NamedTuple has no field prepared` (regression introduced by prior-median
+  NLME preparation in 0.2.511 / `7ee1a469`; snag `brm-svi-workers-680ec8d1`).
+
+## 0.2.522
+
+- `censored_pmf` and `double_interval_censored` (for `interval > 0`) now
+  evaluate primary-censored CDFs, survivals and interval probabilities in log
+  space with cancellation-free tail forms (`erfcx` Laplace continued fraction
+  and factored asymptotic difference for `LogNormal`, positive power series
+  and Legendre continued fraction for `Gamma`, small-argument series and upper
+  incomplete-gamma continued fraction for `Weibull`) and normalise
+  `censored_pmf` via shifted softmax over the lag log-masses (snag
+  `evaluated-brm-0-9fc6c0dd`). Previously, deep-tail parameters whose
+  cumulative mass `P(U + X < D)` underflowed `Float64` produced `0 / 0 = NaN`
+  in `censored_pmf` and `-Inf` in `double_interval_censored`. Values and
+  gradients stay finite and accurate across native Julia / Enzyme Reverse,
+  SBBRMI (Stan / BridgeStan), and RKBRMI (`jax_source` and `cpp_source`).
+  `logcdf` and `logccdf` on `PrimaryCensored` now also evaluate in log space.
+
 ## 0.2.521
 
 - `brm_svi_fit` settles in a step ladder (`settle_ladder`, on whenever

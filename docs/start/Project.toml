@@ -20,4 +20,4 @@ rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
-rev = "a0cd93043813e67a6cbd19ccc88248008f35b6e4"
+rev = "373fc62776a56adb8d45308d5a046fc65f477848"

@@ -6,6 +6,7 @@
 #     julia --project=test test/hsgp_basis_js.jl [filter...]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, Random, Enzyme
+import SpecialFunctions
 include(joinpath(@__DIR__, "testset_filter.jl"))
 const BRM = BayesianRegressionModels
 const Prep = BRM.StatisticalPreparation
@@ -227,6 +228,90 @@ end
         d = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(f), Enzyme.Active, Enzyme.Active(0.8))[1][1]
         @test isapprox(d, (f(0.8 + 1e-6) - f(0.8 - 1e-6)) / 2e-6; rtol = 1e-6)
     end
+end
+
+# `log(besselix(nu, x))` and its x-derivative `nu/x + I_(nu+1)(x)/I_nu(x) - 1`,
+# independently, by the power series in 512-bit arithmetic (DLMF 10.25.2).
+function log_besselix_oracle(nu, x)
+    setprecision(BigFloat, 512) do
+        X = big(x)
+        q = X^2 / 4
+        series(order) = let term = big(1.0), total = big(1.0), m = 0
+            while m < 3 || term > total * big(2.0)^-500
+                m += 1
+                term *= q / (m * (order + m))
+                total += term
+            end
+            total
+        end
+        s0, s1 = series(nu), series(nu + 1)
+        value = nu * log(X / 2) - SpecialFunctions.loggamma(big(nu) + 1) + log(s0) - X
+        Float64(value), Float64(nu / X + (X / 2) / (nu + 1) * s1 / s0 - 1)
+    end
+end
+
+# Snag hsgp-periodic-sq-692127c8: `besselix(j, 1/rho^2)` underflows to zero at
+# a high harmonic and a long length scale (from harmonic 71 at rho = 20 and 59
+# at rho = 58), and the plain `log(besselix)` then has the derivative 0/0.
+@stestset "_brm_log_besselix is finite and exact where besselix underflows" begin
+    for (nu, x) in ((71, 1 / 20^2), (59, 1 / 58^2), (127, 1 / 20^2), (128, 0.3),
+            (500, 50.0), (2000, 2700.0), (3, 1e-120))
+        @test SpecialFunctions.besselix(nu, x) == 0
+        value, slope = log_besselix_oracle(nu, x)
+        @test BRM._brm_log_besselix(nu, x) ≈ value rtol = 1e-13
+        d = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(x -> BRM._brm_log_besselix(nu, x)),
+            Enzyme.Active, Enzyme.Active(x))[1][1]
+        @test d ≈ slope rtol = 1e-10
+    end
+    # Where `besselix` is a normal float the helper is exactly `log(besselix)`.
+    for (nu, x) in ((0, 1e-3), (1, 0.5), (20, 3.0), (70, 1 / 20^2), (5, 800.0))
+        @test SpecialFunctions.besselix(nu, x) >= floatmin(Float64)
+        @test BRM._brm_log_besselix(nu, x) === log(SpecialFunctions.besselix(nu, x))
+    end
+    # Continuous across the switch: bracket where `besselix` reaches zero.
+    for nu in (59, 128, 500)
+        lo, hi = -12.0, 4.0
+        for _ in 1:100
+            mid = (lo + hi) / 2
+            SpecialFunctions.besselix(nu, 10.0^mid) >= floatmin(Float64) ? (hi = mid) : (lo = mid)
+        end
+        @test BRM._brm_log_besselix(nu, 10.0^lo) ≈ BRM._brm_log_besselix(nu, 10.0^hi) rtol = 1e-12
+    end
+end
+
+@stestset "periodic spectral weights keep a finite gradient where besselix underflows" begin
+    h = collect(0.0:127.0)                 # the reporter's 128 harmonics
+    H = hcat(h, reverse(h))                # two axes
+    central(f, r) = (f(r * (1 + 1e-6)) - f(r * (1 - 1e-6))) / (2e-6 * r)
+    cases = (
+        ("vector", r -> Prep.hsgp_periodic_sqrt_spd(h, 1.0, r)),
+        ("matrix", r -> Prep.hsgp_periodic_sqrt_spd(H, 1.0, r)),
+        ("matrix, rho per axis", r -> Prep.hsgp_periodic_sqrt_spd(H, 1.0, [r, 2r])),
+        ("grouped vector", r -> Prep.hsgp_periodic_grouped_sqrt_spd(h, [1.0, 1.3], [r, 2r])),
+        ("grouped matrix", r -> Prep.hsgp_periodic_grouped_sqrt_spd(H, [1.0, 1.3], [r, 2r])),
+        ("log scale", r -> [BRM._brm_hsgp_periodic_log_scale(j, 1.0, r) for j in h]),
+        ("brm_hsgp_periodic_sqrt_spd", r -> BRM.brm_hsgp_periodic_sqrt_spd(h, 1.0, r)),
+    )
+    @testset "$label" for (label, weights) in cases, rho in (20.0, 58.0)
+        w = weights(rho)
+        @test all(isfinite, w)
+        # A weight below the smallest double (`exp(-805)` for harmonic 127 at
+        # rho = 58) is 0; its derivative is still 0, not NaN.
+        label == "log scale" || @test all(>=(0), w)
+        f(r) = sum(weights(r))
+        d = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(f), Enzyme.Active, Enzyme.Active(rho))[1][1]
+        @test isfinite(d)
+        @test d ≈ central(f, rho) rtol = 1e-6
+    end
+    # The weights the plain form gave are unchanged where `besselix` is normal.
+    w = Prep.hsgp_periodic_sqrt_spd(h, 1.0, 20.0)
+    normal = SpecialFunctions.besselix.(h, 1 / 20^2) .>= floatmin(Float64)
+    @test count(!, normal) == 57
+    @test w[normal] ≈ sqrt.(2 .* SpecialFunctions.besselix.(h[normal], 1 / 20^2)) rtol = 1e-13
+    # The underflowed harmonics keep their tiny weights (the smallest, harmonic
+    # 127, is about 1e-291), where the plain form gave 0.
+    @test all(<(1e-150), w[.!normal])
+    @test all(>(0), w)
 end
 
 # The check the consumer's kernel met, at its strictest: RK refuses a value or
