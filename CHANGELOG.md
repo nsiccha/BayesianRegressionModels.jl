@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.522
+
+- Generated-callable identities (`_brm_stable_value`) now resolve imported
+  `GlobalRef`s in lowered code to their defining module (`which(mod, name)`
+  when the defining module holds the same binding under the same name), and
+  fold `Base.getproperty` on a constant module binding (`Base.exp` lowered in
+  a non-`Main` module) to `GlobalRef(mod, name)` (snag
+  `nlme-svi-optimiz-0f8c28ec`). Identical anonymous functions and closures now
+  produce the same identity across `Main` and separate modules (such as
+  `test/run.jl`'s per-file modules or consumer driver modules), while shadowed
+  bindings and aliased imports (`import Base: sin as cos`) remain distinct.
+  Models with no generated callable keep byte-identical digests; an earlier
+  SVI/SMC carry, checkpoint or filter export whose model holds an anonymous
+  callable referencing an imported binding differs once in its callable digest.
+
 ## 0.2.521
 
 - `brm_svi_fit` settles in a step ladder (`settle_ladder`, on whenever
