@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.522
+
+- `censored_pmf` and `double_interval_censored` (for `interval > 0`) now
+  evaluate primary-censored CDFs, survivals and interval probabilities in log
+  space with cancellation-free tail forms (`erfcx` Laplace continued fraction
+  and factored asymptotic difference for `LogNormal`, positive power series
+  and Legendre continued fraction for `Gamma`, small-argument series and upper
+  incomplete-gamma continued fraction for `Weibull`) and normalise
+  `censored_pmf` via shifted softmax over the lag log-masses (snag
+  `evaluated-brm-0-9fc6c0dd`). Previously, deep-tail parameters whose
+  cumulative mass `P(U + X < D)` underflowed `Float64` produced `0 / 0 = NaN`
+  in `censored_pmf` and `-Inf` in `double_interval_censored`. Values and
+  gradients stay finite and accurate across native Julia / Enzyme Reverse,
+  SBBRMI (Stan / BridgeStan), and RKBRMI (`jax_source` and `cpp_source`).
+  `logcdf` and `logccdf` on `PrimaryCensored` now also evaluate in log space.
+
 ## 0.2.521
 
 - `brm_svi_fit` settles in a step ladder (`settle_ladder`, on whenever
