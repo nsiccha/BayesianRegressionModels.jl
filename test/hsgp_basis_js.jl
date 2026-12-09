@@ -5,7 +5,7 @@
 #
 #     julia --project=test test/hsgp_basis_js.jl [filter...]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
-using Test, BayesianRegressionModels, ReactiveKernels, Random
+using Test, BayesianRegressionModels, ReactiveKernels, Random, Enzyme
 include(joinpath(@__DIR__, "testset_filter.jl"))
 const BRM = BayesianRegressionModels
 const Prep = BRM.StatisticalPreparation
@@ -165,6 +165,8 @@ const PERIODIC_SHAPES = [
     ("one axis, k = 1, integer period", (x,), (; k = 1, period = 2), [1], [2]),
     ("integer axis", (xi,), (; k = 4, period = 7), [4], [7]),
     ("repeated values", (xr,), (; k = 6, period = 3.3), [6], [3.3]),
+    # Harmonic indices alone, as a weights-only kernel asks for them.
+    ("empty axis", (Float64[],), (; k = 3, period = 7.0), [3], [7.0]),
     ("two axes, one k and period", (x, y), (; k = 2, period = 7.0), [2, 2], [7.0, 7.0]),
     # A mixed tuple collects to a `Vector{Real}`; `periods` must still infer.
     ("two axes, k vector, mixed period tuple", (x, y), (; k = [2, 3], period = (7.0, 3)), [2, 3], [7.0, 3]),
@@ -203,10 +205,27 @@ end
     g = repeat(["a", "b", "c"], 10)
     for (label, axes_, kw, _, _) in PERIODIC_SHAPES
         H = length(axes_) == 1 ? Vector{Int} : Matrix{Int}
-        @testset "$label" for kw in (kw, merge(kw, (; by = g)))
+        bys = isempty(first(axes_)) ? (kw,) : (kw, merge(kw, (; by = g)))
+        @testset "$label" for kw in bys
             @test (@inferred Prep.hsgp_periodic_basis(axes_...; kw...)) isa Tuple{Matrix{Float64},H}
             @test isempty(unstable_kw_types(Prep.hsgp_periodic_basis, PERIODIC_DEFAULTS, axes_, kw))
         end
+    end
+end
+
+# Native Enzyme reverse mode. The removed splat reached Enzyme's run-time
+# `iterate` rule, which failed with `MethodError: no method matching
+# getindex(::Base.Generator, ::Int64)` (co-report 0f06b391 of the snag above).
+@stestset "native Enzyme reverse mode differentiates through hsgp_periodic_basis" begin
+    t = collect(range(-1.0, 1.0; length = 21))
+    weights_only(rho) = sum(Prep.hsgp_periodic_sqrt_spd(
+        Prep.hsgp_periodic_basis(zeros(0); k = 6, period = 2pi / 0.9)[2], 1.3, rho))
+    field(rho) = let (PHI, h) = Prep.hsgp_periodic_basis(t; k = 6, period = 2pi / 0.9)
+        sum(abs2, PHI * Prep.hsgp_periodic_sqrt_spd(h, 1.3, rho))
+    end
+    for f in (weights_only, field)
+        d = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(f), Enzyme.Active, Enzyme.Active(0.8))[1][1]
+        @test isapprox(d, (f(0.8 + 1e-6) - f(0.8 - 1e-6)) / 2e-6; rtol = 1e-6)
     end
 end
 
