@@ -23,6 +23,9 @@ instead of failing at run time.
   with nonzero lower or finite upper bounds. Their log scale reads the
   constrained SD rather than its unconstrained coordinate. Known and R2D2
   scales remain outside this bridge's coverage.
+- ReactiveKernelsPPL compatibility starts at 0.1.396, which accepts Boolean
+  `coupled` cell metadata without changing affine maps or generated JAX.
+  The test environment pins its published landing `4e69399a1177`.
 
 ## 0.2.540
 

@@ -616,7 +616,8 @@ Walks with derived scales and sum-to-zero walks have no innovation rows in
 `adaptive_centering_cells`, so this bridge does not add cells for them.
 
 The keywords are those of `adaptive_centering_cells`. Needs ReactiveKernelsPPL
-≥ 0.1.284 (`jax_source`'s `cells`) and the ReactiveKernels extension.
+≥ 0.1.396 (Boolean `coupled` metadata in `jax_source`'s `cells`) and the
+ReactiveKernels extension.
 """
 function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
     names = String.(_rk_layout_coordinate_names(rk))
