@@ -321,6 +321,16 @@ end
 strict_prepare(k, have, want) =
     prepare(k; have, want, type_stability = :error, type_stability_level = :all)
 
+@kernel strict_basis_family(x::Vector{Float64}, periodic::Bool, beta::Vector{Float64}) = begin
+    PHI = if periodic
+        Prep.hsgp_periodic_basis(x; k = 3, period = 7.0)[1]
+    else
+        Prep.hsgp_basis(x; k = 3, domain = (-2.0, 2.0))[1]
+    end
+    field = PHI * beta
+    return field
+end
+
 @kernel strict_periodic(x::Vector{Float64}, period::Float64, sigma::Float64, rho::Float64) = begin
     basis = Prep.hsgp_periodic_basis(x; k = 5, period = period)
     PHI = basis[1]
@@ -424,6 +434,13 @@ end
         got = got isa Union{Tuple,NamedTuple} ? Tuple(got) : (got,)
         @test length(got) == length(expected)
         @test all(isapprox(a, b; rtol = 1e-13) for (a, b) in zip(got, expected))
+    end
+    family = strict_prepare(strict_basis_family, (:x, :periodic, :beta), (field = :field,))
+    for periodic in (false, true)
+        beta = collect(range(-0.2, 0.3; length = periodic ? 6 : 3))
+        reference = periodic ? first(periodic_oracle(x, 3, 7.0)) :
+            first(tensor_oracle((x,), [3], [(0.0, 2.0)]))
+        @test family(x, periodic, beta).field ≈ reference * beta rtol = 1e-13
     end
     @test_throws ReactiveKernels.TypeInstabilityError Base.invokelatest(
         strict_prepare(strict_splat, (:x,), (:PHI,)), x)

@@ -3,7 +3,10 @@
 # constructing a basis snapshots its caller's coordinates, as a dense basis did.
 abstract type _AbstractHSGPBasis <: AbstractMatrix{Float64} end
 
-struct _HSGPSineBasis <: _AbstractHSGPBasis
+# Keep one concrete representation when data chooses the basis family at run
+# time. A union of family-specific matrices would make that graph value abstract.
+struct _HSGPBasis <: _AbstractHSGPBasis
+    periodic::Bool
     coordinates::Vector{Vector{Float64}}
     modes::Vector{Int}
     centers::Vector{Float64}
@@ -21,14 +24,18 @@ function _hsgp_sine_basis(coordinates, modes, centers, widths)
         points[j] = Vector{Float64}(coordinates[j])
         frequencies[j] = [sqrt(_hsgp_lambda(m, widths[j])) for m in 1:modes[j]]
     end
-    _HSGPSineBasis(points, copy(modes), copy(centers), copy(widths),
+    _HSGPBasis(false, points, copy(modes), copy(centers), copy(widths),
         frequencies, 1.0 ./ sqrt.(widths), length(first(points)), prod(modes))
 end
 
-Base.size(A::_HSGPSineBasis) = (A.nrows, A.ncols)
+Base.size(A::_HSGPBasis) = (A.nrows, A.ncols)
 
-@inline function Base.getindex(A::_HSGPSineBasis, i::Int, b::Int)
+@inline function Base.getindex(A::_HSGPBasis, i::Int, b::Int)
     @boundscheck checkbounds(A, i, b)
+    A.periodic ? _hsgp_fourier_entry(A, i, b) : _hsgp_sine_entry(A, i, b)
+end
+
+@inline function _hsgp_sine_entry(A::_HSGPBasis, i::Int, b::Int)
     r = b - 1
     m = r % A.modes[1] + 1
     value = A.normalization[1] * sin(A.frequencies[1][m] *
@@ -42,35 +49,28 @@ Base.size(A::_HSGPSineBasis) = (A.nrows, A.ncols)
     value
 end
 
-struct _HSGPPeriodicBasis <: _AbstractHSGPBasis
-    coordinates::Vector{Vector{Float64}}
-    modes::Vector{Int}
-    frequencies::Vector{Float64}
-    nrows::Int
-    ncols::Int
-end
-
 function _hsgp_fourier_basis(coordinates, modes, periods)
-    points = Vector{Vector{Float64}}(undef, length(coordinates))
+    d = length(coordinates)
+    points = Vector{Vector{Float64}}(undef, d)
+    frequencies = Vector{Vector{Float64}}(undef, d)
     for j in eachindex(points)
         points[j] = Vector{Float64}(coordinates[j])
+        w0 = 6.283185307179586 / periods[j]
+        frequencies[j] = [w0 * m for m in 1:modes[j]]
     end
     columns = length(modes) == 1 ? 2 * modes[1] : prod(2 .* modes .+ 1) - 1
-    _HSGPPeriodicBasis(points, copy(modes), 6.283185307179586 ./ periods,
-        length(first(points)), columns)
+    _HSGPBasis(true, points, copy(modes), zeros(d), zeros(d),
+        frequencies, ones(d), length(first(points)), columns)
 end
 
-Base.size(A::_HSGPPeriodicBasis) = (A.nrows, A.ncols)
-
-@inline function _hsgp_fourier_entry(x, k, w0, f)
+@inline function _hsgp_fourier_entry(x, k, frequencies, f)
     f == 0 && return 1.0
     harmonic = (f - 1) % k + 1
-    angle = w0 * harmonic * x
+    angle = frequencies[harmonic] * x
     f <= k ? cos(angle) : sin(angle)
 end
 
-@inline function Base.getindex(A::_HSGPPeriodicBasis, i::Int, b::Int)
-    @boundscheck checkbounds(A, i, b)
+@inline function _hsgp_fourier_entry(A::_HSGPBasis, i::Int, b::Int)
     # One axis excludes its constant and orders all cosines before all sines.
     # A tensor basis includes per-axis constants, omitting only the product
     # of constants, and keeps the first axis varying fastest.
