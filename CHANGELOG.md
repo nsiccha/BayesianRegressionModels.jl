@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.541
+
+- `rk_centering_cells` exports zero-start random-walk innovations of order 1
+  or 2 with an ordinary shared SD, including walks read through interpolation.
+  Their affine endpoints are location zero and `log(SD)`, with target zero
+  and `coupled=true` because data read their partial sums. Walk design records
+  expose the term, time column, steps and order.
+- One-term random-effect cells also accept directly sampled positive scales
+  with nonzero lower or finite upper bounds. Their log scale reads the
+  constrained SD rather than its unconstrained coordinate. Known and R2D2
+  scales remain outside this bridge's coverage.
+
 ## 0.2.540
 
 - RKBRMI preserves bounded scale priors on `rw`, `cdar` and `car` terms.

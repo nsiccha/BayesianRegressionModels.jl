@@ -311,17 +311,46 @@ _rk_centering_group_columns(cx::_RKCenteringContext, group, predictor) =
                r.group == group &&
                any(m -> first(m) === predictor, get(r, :margins, ())), cx.records)
 
+# A directly sampled positive scale is a program value under both the ordinary
+# exponential transform and a bounded transform. Read that value, rather than
+# mistaking its unconstrained coordinate for log(scale) when a bound is nonzero.
+function _rk_centering_scale(cx::_RKCenteringContext, b)
+    ls = only(b.log_scales)
+    direct = ls.constant == 0 && isempty(ls.unit) && isempty(ls.simplex) &&
+        length(ls.linear) + length(ls.bounded) == 1
+    direct || return "a block whose scale is known or composed from several " *
+        "coordinates (such as R2D2), not one sampled positive program value"
+    atom = isempty(ls.linear) ? only(ls.bounded) : only(ls.linear)
+    atom.weight == 1 || return "a scale raised to a power, not one sampled program value"
+    scale = _rk_centering_coordinate(cx, atom.coordinate)
+    scale !== nothing && scale.transform in (:exp, :floored, :logistic, :interval, :bounded) ||
+        return "its scale coordinate does not name a positive program value"
+    scale
+end
+
+function _rk_centering_rw(cx::_RKCenteringContext, rows, b, ids)
+    record = findfirst(r -> r.kind === :rw && r.declaration === b.binding, cx.records)
+    record === nothing && return "its walk record is not available"
+    record = cx.records[record]
+    record.sum_to_zero && return "a sum-to-zero walk's path, not independent innovations"
+    latent = Symbol(record.declaration, ".", record.locals.z)
+    _rk_centering_whole(cx, latent, [rows.cells[i].effect for i in ids]) ||
+        return _RK_CENTERING_NOT_WHOLE
+    scale = _rk_centering_scale(cx, b)
+    scale isa AbstractString && return scale
+    # Each innovation has prior N(0, sigma); the partial sums couple their
+    # likelihood, but neither endpoint reads another innovation.
+    (; kind=:rw, b, ids, latent, scale, record, population=nothing)
+end
+
 function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
     cells = rows.cells[ids]
     b.n_terms == 1 || return "a correlated block of $(b.n_terms) terms per level " *
         "(each cell is conditioned on its level's earlier terms)"
     isempty(b.mixing) || return "a Student-t block (each level's scale reads its " *
         "mixing weight)"
-    ls = only(b.log_scales)
-    ordinary = ls.constant == 0 && length(ls.linear) == 1 && only(ls.linear).weight == 1 &&
-        isempty(ls.unit) && isempty(ls.simplex) && isempty(ls.bounded)
-    ordinary || return "a block whose scale is derived (bounded, known or R2D2-scaled), " *
-        "not the exp of one coordinate"
+    scale = _rk_centering_scale(cx, b)
+    scale isa AbstractString && return scale
     any(c -> !isempty(c.location.containers), cells) && return "centred on the cells " *
         "of a containing grouping (nested cells)"
     any(c -> !isempty(c.location.walks), cells) && return "centred on rw walk cells " *
@@ -335,11 +364,6 @@ function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
     latent = Symbol(record.z)
     _rk_centering_whole(cx, latent, [c.effect for c in cells]) ||
         return _RK_CENTERING_NOT_WHOLE
-    # An ordinary block's scale is `exp` of its coordinate: RK's `:exp`, or
-    # `:floored` at 0 (`restricted(…, 0, Inf)`), as `_rk_adaptive_block` reads it.
-    scale = _rk_centering_coordinate(cx, only(ls.linear).coordinate)
-    scale !== nothing && scale.transform in (:exp, :floored) ||
-        return "its scale coordinate is not the log of a positive program value"
     # The location: 0 for a block centred on nothing, else the projection of the
     # predictor's population summands on each level's design.
     reads = Set{Int}(j for c in cells for j in Iterators.flatten(((c.location.coefficient,),
@@ -557,12 +581,17 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   latent by its scoped name, `var"b_g.z"`), `(; location, log_scale, target)`:
   the names of the appended definitions (`location` is `0.0` for a cell
   centred on 0) and the rows' compiled frame (0 for every RKBRMI block).
+  A zero-start `rw` walk's innovations additionally carry `coupled=true`:
+  their likelihood reads their partial sums, while their endpoints depend
+  only on the shared walk scale. The location is 0 and log scale `log(SD)`.
 - `design`: per covered latent, the program values that hold its design
   pieces, with `rows`, the row ids of `adaptive_centering_cells` it covers:
   for a random-effect block `(; family = :ranef, rows, grouping, level_index,
   levels, column)`: `level_index` the per-row level index (`g_level`), `levels`
   the fitted level table, `column` the data column of a slope (`nothing` for an
-  intercept); for an HSGP term `(; family = :hsgp, rows, term, axes, basis,
+  intercept); for a walk `(; family = :rw, rows, term, time, steps, order)`:
+  the term name, time column, fitted steps and walk order; for an HSGP term
+  `(; family = :hsgp, rows, term, axes, basis,
   spectral_scale)`: the fitted basis (modes, centres, half-widths) and the
   spectral scales. The basis matrix itself has no program name: the program
   computes it inside the term's value kernel from `axes` and `basis`.
@@ -570,17 +599,21 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   fields)` not covered, as `(; cell, family, block, name, reason)`. Those
   cells keep the model's coordinates, so the chart leaves them exact.
 
-Covered: random-effect blocks with one term per level, the exp of one
-coordinate as scale and no Student-t mixing, centred on 0 or on their
+Covered: random-effect blocks with one term per level, a directly sampled
+positive scale (including finite upper and nonzero lower bounds) and no
+Student-t mixing, centred on 0 or on their
 predictor's unbounded population coefficients (including a lone scalar
 intercept, numeric columns and `factor(...)` levels) through a grouping with
-one random-effect column on that predictor; and the basis weights of ungrouped
-HSGP terms. Not covered,
+one random-effect column on that predictor; the innovations of zero-start
+`rw` walks of order 1 or 2 whose SD is the exp of one coordinate; and the
+basis weights of ungrouped HSGP terms. Not covered,
 each listed in `skipped` with its reason: correlated blocks, Student-t blocks,
-derived (bounded, known, R2D2) scales, `||` and other groupings with several
+known and R2D2 scales, `||` and other groupings with several
 columns on one predictor, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP terms and level cells,
 `car` and `cdar` cells.
+Walks with derived scales and sum-to-zero walks have no innovation rows in
+`adaptive_centering_cells`, so this bridge does not add cells for them.
 
 The keywords are those of `adaptive_centering_cells`. Needs ReactiveKernelsPPL
 ≥ 0.1.284 (`jax_source`'s `cells`) and the ReactiveKernels extension.
@@ -601,7 +634,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         p = b.family === :ranef ? _rk_centering_ranef(cx, rows, b, ids) :
             b.family === :hsgp && b.kind === :basis ? _rk_centering_hsgp(cx, rows, b, ids) :
             b.family === :hsgp ? "a grouped HSGP term's level cells (correlated levels)" :
-            b.family === :rw ? "an rw walk's innovations (cells other cells read)" :
+            b.family === :rw ? _rk_centering_rw(cx, rows, b, ids) :
             "a `$(b.family)` cell, not in this bridge's first round"
         p isa AbstractString ? skip!(ids, p) : push!(covered, p)
     end
@@ -625,16 +658,20 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     designs = Pair{Symbol,Any}[]
     for p in kept
         key = _rk_centering_key(p.latent)
-        defs, location, log_scale = p.kind === :ranef ?
+        defs, location, log_scale = p.kind in (:ranef, :rw) ?
             _rk_centering_ranef_definitions!(cx, p, key) :
             _rk_centering_hsgp_definitions!(cx, p, key)
         append!(definitions, defs)
-        target = p.kind === :ranef ? Float64(p.b.target) : Float64(first(p.b.target))
-        push!(specs, p.latent => (; location, log_scale, target))
+        target = p.kind in (:ranef, :rw) ? Float64(p.b.target) : Float64(first(p.b.target))
+        cell = (; location, log_scale, target)
+        push!(specs, p.latent => (p.kind === :rw ? (; cell..., coupled=true) : cell))
         push!(designs, p.latent => (p.kind === :ranef ?
             (; family=:ranef, rows=p.ids, grouping=p.b.group,
                level_index=p.read === nothing ? nothing : p.read.level,
                levels=p.table, column=p.read === nothing ? nothing : p.read.column) :
+            p.kind === :rw ?
+            (; family=:rw, rows=p.ids, term=p.b.binding, time=p.record.time,
+               steps=p.record.steps, order=p.record.order) :
             (; family=:hsgp, rows=p.ids, term=p.b.term, axes=p.record.axes,
                basis=p.basis, spectral_scale=p.spectral)))
     end
