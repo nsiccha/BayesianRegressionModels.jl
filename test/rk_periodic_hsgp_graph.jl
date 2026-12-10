@@ -100,3 +100,58 @@ end
 @stestset "periodic HSGP graph single harmonic" begin
     check_periodic_graph(periodic_model, false, false, [periodic_data(1, 3.7, 7)])
 end
+
+@stestset "periodic HSGP graph stays differentiable where besselix underflows" begin
+    # Snag hsgp-periodic-sq-692127c8 / todo 1qt9svz: at k = 128, besselix(j, 1/rho^2)
+    # underflows to 0 for high harmonics at rho = 20 and rho = 58. Before switching
+    # to `ReactiveKernels.rk_logbesselix`, `log(besselix(...))` produced NaN d/drho.
+    @test any(j -> BRM.SpecialFunctions.besselix(j, inv(20.0^2)) == 0, 1:128)
+    @test any(j -> BRM.SpecialFunctions.besselix(j, inv(58.0^2)) == 0, 1:128)
+    data = periodic_data(128, 2.0, 12)
+    rk = RKBRMI(periodic_model(data))
+    plan = rk_bound_plan(rk)
+    problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    value_query = prepare_query(rk.model, plan, (:mu,))
+    old = BRM._brm_hsgp_basis_state((data.x,), (data.K,), :periodic, true, data.P)
+    names = string.(coordinate_names(rk.model.layout))
+    rho_idx = findfirst(n -> endswith(n, "rho_iso"), names)
+    @test rho_idx !== nothing
+    u_base = 0.1 .* randn(Xoshiro(11), rk.model.layout.total)
+    u_floor = copy(u_base); u_floor[rho_idx] = -50.0
+    rho_floor = ReactiveKernelsPPL.constrain(rk.model.layout, u_floor).mu.rho_iso
+    us = map((1.0, 20.0, 58.0)) do target_rho
+        u = copy(u_base)
+        u[rho_idx] = log(target_rho - rho_floor)
+        @test ReactiveKernelsPPL.constrain(rk.model.layout, u).mu.rho_iso ≈ target_rho rtol=1e-10
+        u
+    end
+    native = map(us) do u
+        c = ReactiveKernelsPPL.constrain(rk.model.layout, u).mu
+        scales = BRM.brm_hsgp_periodic_sqrt_spd(old.harmonics, c.sigma, c.rho_iso)
+        expected_mu = old.PHI * (scales .* c.beta_raw)
+        @test Base.invokelatest(value_query, u) ≈ expected_mu rtol=1e-12 atol=1e-12
+        lp, grad = LogDensityProblems.logdensity_and_gradient(problem, u)
+        @test isfinite(lp) && all(isfinite, grad)
+        h = 1e-6
+        up, um = copy(u), copy(u); up[rho_idx] += h; um[rho_idx] -= h
+        fd = (LogDensityProblems.logdensity(problem, up) -
+              LogDensityProblems.logdensity(problem, um)) / (2h)
+        @test grad[rho_idx] ≈ fd rtol=1e-5 atol=1e-8
+        (; lp, grad, mu=expected_mu)
+    end
+    src = jax_source(rk.model, plan; values=(:mu,))
+    @test src isa JAXSource
+    if brm_jax_require_python()
+        run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [us])
+        @test isempty(run.module_constants["UNTRANSLATED"])
+        for (p, n) in zip(only(run.datasets)["points"], native)
+            @test isfinite(p["log_density"]["jit"])
+            @test p["log_density"]["jit"] ≈ n.lp rtol=1e-12 atol=1e-12
+            @test all(isfinite, p["grad"])
+            @test vec(p["grad"]) ≈ n.grad rtol=1e-10 atol=1e-10
+            @test p["grad_args"]["ok"]
+            @test vec(p["grad_args"]["value"]) ≈ n.grad rtol=1e-10 atol=1e-10
+            @test vec(p["constrain_jit"]["mu"]["return"]) ≈ n.mu rtol=1e-12 atol=1e-12
+        end
+    end
+end
