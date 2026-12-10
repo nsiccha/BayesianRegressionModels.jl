@@ -3733,23 +3733,28 @@ function _sb_reprocess_submodel_hook!(new_data, new_preproc, handled, key::Symbo
     nothing
 end
 
-# A replay's data with every data-only assignment of the model
-# (`_brm_resolve_data_assignments`) evaluated on its rows, so each record that
-# reads one by name reads its replay value. A constant it reads keeps its fitted
-# value on a frozen replay. An assignment the replay rows cannot evaluate is
-# absent from the replay data and raises its cause where something reads it.
+# A replay's data with every constant and every data-only assignment of the
+# model (`_brm_resolve_data_assignments`) evaluated on its rows, so each record
+# that reads one by name reads its replay value. A constant keeps its fitted
+# value on a frozen replay and is evaluated again on a fresh one, the value its
+# `:constant` record binds; an HSGP floor's upper bound
+# (`_sb_hsgp_replay_input`) reads it by name, and the replay data need not
+# carry it (snag `hsgp-floor-upper-ee87bb0c`). An assignment the replay rows
+# cannot evaluate is absent from the replay data and raises its cause where
+# something reads it.
 function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
     prefix = "sbimpl: reprocess"
     constants = Dict{Symbol,Any}()
     for (key, e) in sb.preproc
         e.kind === :constant || continue
-        constants[key] = freeze ? e.const_.value :
+        # A copy, as the record binds: the fitted array is never aliased.
+        constants[key] = freeze ? copy(e.const_.value) :
             _brm_evaluate_constant(key, _brm_rebind_value(e.const_.node, df); prefix)
     end
     source = isempty(constants) ? sb.parent :
         _brm_rebind_brmi(sb.parent, _BRMConstantSubstitution(constants))
     base = _BRMReplayData(df, constants)
-    values = Dict{Symbol,Any}()
+    values = Dict{Symbol,Any}(constants)
     for (key, op) in _brm_operation_entries(source)
         assignment = _brm_assignment_column(op)
         (assignment === nothing || hasproperty(df, key)) && continue

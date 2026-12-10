@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.529
+
+- An SBBRMI `reprocess` (and `restan_data`, `generative_plan` replay) reads
+  every `name = constant(expr)` by name from its replay data, as the value the
+  constant's own record binds: the fitted value on a frozen replay, evaluated
+  again on the new rows with `freeze_constants=false` (snag
+  `hsgp-floor-upper-ee87bb0c`). An HSGP length-scale prior whose upper bound is
+  a constant, `length_scale(f, hsgp(x)) ~ Uniform(length_scale_floor, span)`
+  with `span = constant(...)`, therefore replays frozen on data without a
+  `span` column, including with `resample_groups`, where every earlier BRM
+  from 0.2.490 refused it with `BRM replay: new data has no column span, which
+  was data-backed in the fitted BRMI`; a fresh replay checks the re-derived
+  floor against the re-evaluated constant.
+
 ## 0.2.528
 
 - RKBRMI periodic and space-by-periodic HSGP graphs now emit
