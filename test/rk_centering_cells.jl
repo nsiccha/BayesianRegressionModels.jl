@@ -89,10 +89,13 @@ end
 function row_endpoints(rows, x)
     out = Dict{Int,Tuple{Float64,Float64}}()
     for c in rows.cells
-        if c.family === :ranef
+        if c.family in (:ranef, :rw)
             b = rows.blocks[c.block]
             ls = only(b.log_scales)
-            log_s = ls.constant + sum(a.weight * x[a.coordinate] for a in ls.linear)
+            log_s = ls.constant + sum((a.weight * x[a.coordinate] for a in ls.linear); init=0.0)
+            for a in ls.bounded
+                log_s += a.weight * log(hyper(a, x))
+            end
             loc = c.location.coefficient == 0 ? 0.0 : x[c.location.coefficient]
             for t in c.location.terms
                 loc += t.weight * x[t.coordinate]
@@ -103,6 +106,49 @@ function row_endpoints(rows, x)
         end
     end
     out
+end
+
+# Independent toy data: observations on weeks, and an interpolation onto a
+# separate knot axis. These exercise walks read directly and through a matrix.
+function walk_centering_models()
+    week = repeat(1:5; inner=3)
+    data = (; y=repeat([0, 1, 2], 5), week, g=repeat(1:3, 5), knot=1:4,
+        W=[max(0.0, 1 - abs((w - 1) * 3 / 4 - (k - 1))) for w in week, k in 1:4])
+    binary = merge(data, (; y=Int.(data.y .> 0)))
+    (
+        walk=RKBRMI(@brm(data, begin
+            mu ~ 1 + rw(week)
+            sd(:, rw(week)) ~ Normal(0, 0.5)
+            y ~ Poisson(exp(mu))
+        end)),
+        order2=RKBRMI(@brm(data, begin
+            mu ~ 1 + rw(week; order=2)
+            y ~ Poisson(exp(mu))
+        end)),
+        mixed=RKBRMI(@brm(data, begin
+            eta ~ 1 + (1 | g)
+            sd(eta, g) ~ truncated(Normal(0, 0.5); lower=1e-4)
+            log_R ~ 0 + rw(knot)
+            mu = eta + W * log_R
+            y ~ Poisson(exp(mu))
+        end)),
+        lower=RKBRMI(@brm(binary, begin
+            eta ~ 1 + (1 | g)
+            effect(eta, Intercept) ~ Normal(0, 1)
+            sd(eta, g) ~ truncated(Normal(0, 0.5); lower=1e-4)
+            y ~ BernoulliLogit(eta)
+        end)),
+        interval=RKBRMI(@brm(data, begin
+            eta ~ 1 + (1 | g)
+            sd(eta, g) ~ Uniform(0.1, 0.8)
+            y ~ Poisson(exp(eta))
+        end)),
+        upper=RKBRMI(@brm(data, begin
+            eta ~ 1 + (1 | g)
+            sd(eta, g) ~ truncated(Normal(0, 0.5); lower=0.0, upper=0.8)
+            y ~ Poisson(exp(eta))
+        end)),
+    )
 end
 
 # A covered latent's endpoints as vectors over its rows, from the module's or
@@ -322,10 +368,13 @@ for u in POINTS:
         c = {k: jnp.asarray(v, dtype=jnp.float64) for k, v in chart.items()}
         q = m.from_model(u, c, **pm)
         back = m.to_model(q, c, **pm)
+        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1)
+        directional = (density(q + 1e-5 * direction, c) - density(q - 1e-5 * direction, c)) / 2e-5
         r["charts"].append({"q": enc(q), "to_model": enc(back),
             "roundtrip": enc(m.from_model(back, c, **pm)),
             "log_density": float(m.log_density(q, c, **pm)),
             "jit": float(density(q, c)), "grad": enc(grad(q, c)),
+            "directional": float(directional), "ad_directional": float(jnp.dot(grad(q, c), direction)),
             "endpoints": enc(m.endpoints(q, c, **pm))})
     out["points"].append(r)
 print("BRM_JAX_RESULT " + json.dumps(out))
@@ -454,6 +503,79 @@ end
                     @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
                     @test all(isfinite, cr["grad"])
                 end
+            end
+        end
+    end
+end
+
+@stestset "walk innovations and bounded scales have shared endpoints" begin
+    python = brm_jax_require_python()
+    @testset "$label" for (label, rk) in pairs(walk_centering_models())
+        rows = adaptive_centering_cells(rk)
+        before = rkppl_source(rk)
+        identity_before = BRM._brm_rk_binding_identity(rk, "walk-test")
+        c = rk_centering_cells(rk)
+        @test c.cells !== nothing
+        c.cells === nothing && continue
+        @test isempty(c.skipped)
+        @test rkppl_source(rk) == before
+        @test BRM._brm_rk_binding_identity(rk, "walk-test") == identity_before
+        @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
+        @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+              ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+        for (key, design) in pairs(c.design)
+            @test c.cells[key].target == 0.0
+            @test get(c.cells[key], :coupled, false) == (design.family === :rw)
+            if design.family === :rw
+                @test c.cells[key].location == 0.0
+                @test design.order == (label === :order2 ? 2 : 1)
+                @test length(design.rows) == length(design.steps) - 1
+            end
+        end
+        label === :mixed && @test Set(d.family for d in values(c.design)) == Set((:rw, :ranef))
+        points = centering_points(rk, rows)[1:2]
+        names = Tuple(unique!(Symbol[v for cell in values(c.cells)
+            for v in (cell.location, cell.log_scale) if v isa Symbol]))
+        query = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
+        for x in points
+            vals = Base.invokelatest(query, x)
+            value(v) = v isa Symbol ? (length(names) == 1 ? vals : vals[findfirst(==(v), names)]) : v
+            check_endpoints(c, rows, x, key -> (value(c.cells[key].location), value(c.cells[key].log_scale)))
+            # Changing innovations/effects changes no endpoint: all their
+            # dependencies belong to shared parameters, as Target requires.
+            changed = copy(x)
+            changed[[r.effect for r in rows.cells]] .+= 0.7
+            @test Base.invokelatest(query, changed) == vals
+        end
+        python || continue
+        src = jax_source(c.model, c.plan; cells=c.cells)
+        plain = jax_source(rk.model, rk_bound_plan(rk))
+        @test rk_bound_data(rk, src) == rk_bound_data(rk, plain)
+        charts = [Dict(String(k) => control for k in keys(c.cells)) for control in (0.0, 0.4, 1.0)]
+        out = brm_jax_charted_run(src.text, plain.text, rk_bound_data(rk, src), points, charts)
+        # Walk positions already arrive through rk_bound_data in the plain
+        # export. Adding cells must introduce no untranslated preparation.
+        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
+        for (x, result) in zip(points, out["points"])
+            @test result["at_target"] ≈ result["plain"] rtol=1e-12
+            check_endpoints(c, rows, x, key -> (result["endpoints"][String(key)]["location"],
+                                                result["endpoints"][String(key)]["log_scale"]))
+            for (chart, mapped) in zip(charts, result["charts"])
+                @test mapped["to_model"] ≈ x rtol=1e-12 atol=1e-12
+                @test mapped["roundtrip"] ≈ mapped["q"] rtol=1e-12 atol=1e-12
+                jac = sum(keys(c.cells)) do key
+                    n = length(c.design[key].rows)
+                    -chart[String(key)] * sum(flat(result["endpoints"][String(key)]["log_scale"], n))
+                end
+                @test mapped["log_density"] ≈ result["plain"] + jac rtol=1e-10
+                @test mapped["jit"] ≈ mapped["log_density"] rtol=1e-12
+                @test all(isfinite, mapped["grad"])
+                @test mapped["ad_directional"] ≈ mapped["directional"] rtol=1e-6 atol=1e-6
+            end
+            # A zero log-scale stand-in is an identity map for the walk.
+            # The actual scale makes the centered and noncentered points differ.
+            if label in (:walk, :order2)
+                @test !isapprox(last(result["charts"])["q"], x; atol=1e-8, rtol=1e-8)
             end
         end
     end
