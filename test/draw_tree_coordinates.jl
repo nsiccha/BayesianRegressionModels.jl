@@ -166,8 +166,8 @@ end
         output = only(o for o in brm_outputs(d; kind=:parameter) if o.name === block.z)
         tree = brm_output_tree(d, draws, names; logical=output)
         @test coords(tree, :level) == ["east", "north", "west"]
-        @test coords(tree, :margin) == [(predictor=:mu, coefficient=:Intercept),
-                                       (predictor=:mu, coefficient=:x)]
+        @test coords(tree, :margin) == [(predictor=:mu, coefficient=:Intercept, level=nothing),
+                                       (predictor=:mu, coefficient=:x, level=nothing)]
         @test size(parent(tree)) == (64, 3, 2)
         for g in 1:3, k in 1:2
             suffix = isempty(centered) ? string(k + 2(g - 1)) : string(g, '.', k)
@@ -209,7 +209,7 @@ end
         d = brm_descriptor(SBBRMI(model(DATA); mod=@__MODULE__, total_groups=()))
         (; names, draws) = check_parameters(d)
         if i == 1
-            margins = [(predictor=:mu, coefficient=:Intercept), (predictor=:mu, coefficient=:x)]
+            margins = [(predictor=:mu, coefficient=:Intercept, level=nothing), (predictor=:mu, coefficient=:x, level=nothing)]
             for output in brm_outputs(d; kind=:parameter)
                 output.component in (:scale, :correlation_cholesky) || continue
                 tree = brm_output_tree(d, draws, names; logical=output)
@@ -231,11 +231,11 @@ end
         elseif i == 2
             scale = only(brm_outputs(d; kind=:parameter, component=:scale))
             @test coords(brm_output_tree(d, draws, names; logical=scale), :margin) ==
-                  [(predictor=:mu, coefficient=:x)]
+                  [(predictor=:mu, coefficient=:x, level=nothing)]
         elseif i == 4
             z = only(brm_outputs(d; kind=:parameter, component=:standardized))
             @test coords(brm_output_tree(d, draws, names; logical=z), :margin) ==
-                  [(predictor=:mu, coefficient=:Intercept), (predictor=:sigma, coefficient=:Intercept)]
+                  [(predictor=:mu, coefficient=:Intercept, level=nothing), (predictor=:sigma, coefficient=:Intercept, level=nothing)]
         end
     end
 end

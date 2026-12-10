@@ -82,14 +82,18 @@ end
         :s   => "s_x_sd_pen ~ std_normal();",
         :t2  => "t2_mu_x_z_sd_pen ~ std_normal();",
         # `c` has four levels, so the increment simplex has three.
-        :mo1 => "mo1_c_simplex_incr ~ dirichlet(rep_vector(1.0, 3));",
-        :mo  => "mo_c_simplex_incr ~ dirichlet(rep_vector(1.0, 3));",
+        :mo1 => "mo1_c_simplex_incr ~ dirichlet(mo1_c_alpha);",
+        :mo  => "mo_c_simplex_incr ~ dirichlet(mo_c_alpha);",
         :me  => "me_xo_x_true ~ normal(0.0, 1.0);",
     )
     for (label, m) in unconfigured
         @test isempty(term_priors(m))
-        code = code_of(m)
+        sb = SBBRMI(m; mod=@__MODULE__)
+        code = StanBlocks.stan_code(sb)
         @test occursin(expected[label], code)
+        if label in (:mo1, :mo)
+            @test sb.data[Symbol(label, :_c_alpha)] == ones(3)
+        end
         @test transpiles_and_stanc(m)
     end
 end
@@ -182,8 +186,10 @@ end
         simplex(:, mo1(c)) ~ Dirichlet(2)
     end
     @test only(term_priors(symmetric)).class === :term_simplex
-    @test occursin("mo1_c_simplex_incr ~ dirichlet(rep_vector(2.0, 3));",
-                   code_of(symmetric))
+    symmetric_sb = SBBRMI(symmetric; mod=@__MODULE__)
+    @test occursin("mo1_c_simplex_incr ~ dirichlet(mo1_c_alpha);",
+                   StanBlocks.stan_code(symmetric_sb))
+    @test symmetric_sb.data[:mo1_c_alpha] == fill(2.0, 3)
     @test transpiles_and_stanc(symmetric)
 
     # One concentration per increment, in increment order.
@@ -192,8 +198,10 @@ end
         mu ~ 1 + mo(c)
         simplex(mu, mo(c)) ~ Dirichlet(1, 2, 3)
     end
-    @test occursin("mo_c_simplex_incr ~ dirichlet([1.0, 2.0, 3.0]');",
-                   code_of(elementwise))
+    elementwise_sb = SBBRMI(elementwise; mod=@__MODULE__)
+    @test occursin("mo_c_simplex_incr ~ dirichlet(mo_c_alpha);",
+                   StanBlocks.stan_code(elementwise_sb))
+    @test elementwise_sb.data[:mo_c_alpha] == [1.0, 2.0, 3.0]
     @test transpiles_and_stanc(elementwise)
 
     sampled = @brm term_df() begin
@@ -204,7 +212,11 @@ end
     end
     sampled_code = code_of(sampled)
     @test occursin("concentration ~ exponential", sampled_code)
-    @test occursin("mo_c_simplex_incr ~ dirichlet(rep_vector(concentration, 3));",
+    # A sampled concentration uses the non-centred stick frame. Both the
+    # simplex transform and its density must read that sampled value.
+    @test occursin("dirichlet_stick_log_simplex(mo_c_simplex_incr_free, rep_vector(concentration, 3))",
+                   sampled_code)
+    @test occursin("target += dirichlet_stick_lpdf(mo_c_simplex_incr_free | rep_vector(concentration, 3));",
                    sampled_code)
     @test transpiles_and_stanc(sampled)
 end
@@ -249,8 +261,8 @@ end
 
     @test popcoefnames(m, :mu) == [:Intercept, :me_xo]
     @test ranefcoefnames(m, :p) == [
-        (predictor=:mu, coefficient=:Intercept),
-        (predictor=:mu, coefficient=:me_xo),
+        (predictor=:mu, coefficient=:Intercept, level=nothing),
+        (predictor=:mu, coefficient=:me_xo, level=nothing),
     ]
 
     code = code_of(m)
@@ -296,8 +308,9 @@ end
     code = code_of(m)
     @test occursin("s_x_sd_pen ~ exponential((1.0 ./ 4));", code)
     @test occursin("me_xo_x_true ~ normal(0, 10);", code)
-    # Unaddressed, so untouched.
-    @test occursin("mo_c_simplex_incr ~ dirichlet(rep_vector(1.0, 3));", code)
+    # Unaddressed, so its concentration data keeps the default.
+    @test occursin("mo_c_simplex_incr ~ dirichlet(mo_c_alpha);", code)
+    @test SBBRMI(m; mod=@__MODULE__).data[:mo_c_alpha] == ones(3)
     @test transpiles_and_stanc(m)
 end
 
@@ -392,7 +405,7 @@ end
             "addresses a coefficient or a grouping factor, not a term's own parameters",
         # `simplex`/`latent` take exactly two slots; there is no component.
         "simplex(:, mo1(c), rr) ~ Dirichlet(2)" =>
-            "takes exactly `simplex(<linear_predictor|:>, <term>)`",
+            "takes `simplex(<linear_predictor|:>, <term>)`",
     ]
         expr = Meta.parse("""
             @brm term_df() begin

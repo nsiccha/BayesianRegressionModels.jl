@@ -37,9 +37,9 @@ end
 @testset "cross-margin block spans Poisson and LogNormal predictors" begin
     brmi = cross_builder(cross_df)
     @test BRM.ranefcoefnames(brmi, :fac) == [
-        (predictor = :lambda, coefficient = :Intercept),
-        (predictor = :lambda, coefficient = :intervention),
-        (predictor = :log_mu, coefficient = :Intercept),
+        (predictor = :lambda, coefficient = :Intercept, level=nothing),
+        (predictor = :lambda, coefficient = :intervention, level=nothing),
+        (predictor = :log_mu, coefficient = :Intercept, level=nothing),
     ]
     sb = SBBRMI(brmi; mod = @__MODULE__)
     code = StanBlocks.stan_code(sb)

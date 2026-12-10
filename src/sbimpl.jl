@@ -718,8 +718,10 @@ end
 # `CategoricalVector` codes its unwrapped values.
 _sb_integer_factor_values(raw::CA.CategoricalVector) = Int.(CA.unwrap.(raw))
 _sb_integer_factor_values(raw) = raw
+_sb_relevel_code(r::Integer, ref::Integer) =
+    r == ref ? one(r) : isone(r) ? oftype(r, ref) : r
 _sb_relevel_codes(raw::AbstractVector{<:Integer}, ref::Integer) =
-    ref == 1 ? raw : Int[r == ref ? 1 : r == 1 ? ref : r for r in raw]
+    ref == 1 ? raw : Int[_sb_relevel_code(r, ref) for r in raw]
 
 # The sorted string levels with `ref` swapped into first place, the order a
 # string `factor(...)` codes; `source` names the column in the errors.
@@ -789,6 +791,11 @@ _sb_factor_record_levels(e::PreprocEntry) =
 # `CategoricalVector` column records its `CategoricalValue` levels.
 _sb_level_value(x::CA.CategoricalValue) = CA.unwrap(x)
 _sb_level_value(x) = x
+_sb_factor_source_level(_raw_ref::Symbol, level) = _sb_level_value(level)
+_sb_factor_source_level(raw_ref::_SBFactorSource, level) =
+    _sb_factor_source_level(raw_ref.ref, _sb_level_value(level))
+_sb_factor_source_level(ref::Int, level) = _sb_relevel_code(level, ref)
+_sb_factor_source_level(_ref::String, level) = level
 _sb_fitted_source_levels(_raw_ref::Symbol, levels) = sort(map(_sb_level_value, levels))
 _sb_fitted_source_levels(raw_ref::_SBFactorSource, levels) =
     _sb_fitted_source_levels(raw_ref, raw_ref.ref, levels)
@@ -8630,16 +8637,30 @@ function _sb_bucket_target_terms(bucket)
     out
 end
 
+# A margin's category comes from the same fitted record that emitted its
+# indicator column, never from its spelling or the order rows first appear.
+function _sb_ranef_margin(predictor, coefficient, preproc)
+    entry = get(preproc, coefficient, nothing)
+    level = if !isnothing(entry) && entry.kind === :ranef_factor_dummy
+        _sb_factor_source_level(entry.raw_ref, entry.const_.levels[entry.const_.level])
+    else
+        nothing
+    end
+    (; predictor, coefficient, level)
+end
+
 function _sb_id_bucket_margins(bucket; frozen_preproc=nothing)
     out = NamedTuple[]
-    scratch_data = _sb_label_scratch(frozen_preproc)
+    recorded = Dict{Symbol,PreprocEntry}()
+    scratch_data = Dict{Symbol,Any}(_SB_PREPROC_KEY =>
+        (isnothing(frozen_preproc) ? recorded : _SBPreprocContext(recorded, frozen_preproc)))
     scratch_stmts = Any[]
     for (predictor, terms) in _sb_bucket_target_terms(bucket)
         for t in terms
             if t isa Integer
                 t == 1 || error(
                     "ranefcoefnames: unsupported integer random-effect term `$t`")
-                push!(out, (; predictor, coefficient=:Intercept))
+                push!(out, _sb_ranef_margin(predictor, :Intercept, recorded))
                 continue
             end
             cols = Any[]
@@ -8653,7 +8674,7 @@ function _sb_id_bucket_margins(bucket; frozen_preproc=nothing)
                 col isa Symbol || error(
                     "ranefcoefnames: random-effect column for predictor " *
                     "`$predictor` is not symbol-addressable: $(repr(col))")
-                push!(out, (; predictor, coefficient=col))
+                push!(out, _sb_ranef_margin(predictor, col, recorded))
             end
         end
     end
@@ -8663,14 +8684,17 @@ end
 """
     ranefcoefnames(brmi::BRMI, id::Symbol) -> Union{Vector{NamedTuple},Nothing}
 
-Ordered `(predictor, coefficient)` addresses of the marginal SDs in the
+Ordered `(predictor, coefficient, level)` records of the marginal SDs in the
 shared random-effect block selected by public `|ID|` symbol `id`. The k-th
 entry labels the k-th `tau` element emitted by the SBBRMI backend. Categorical
 random slopes use the exact dummy-column symbols emitted into the random-effect
 design matrix: `<c>_dummy_2 … <c>_dummy_K` under a random intercept, and
 `<c>_dummy_1 … <c>_dummy_K` for the first categorical term of an intercept-free
 block such as `(0 + c | ID | g)` (every level owns a group-level effect; opt
-out with `factor(c; cmc=false)`). Interaction slopes (`a & b`) use the exact
+out with `factor(c; cmc=false)`). Each categorical dummy's `level` is its fitted
+category value, preserving its original type. Other columns have `level=nothing`.
+The category is distinct from the block's grouping levels. Interaction slopes
+(`a & b`) use the exact
 emitted `int_…` design-column symbols shared with the population path:
 `int_a_x_b` for continuous × continuous, `int_c_x_g_lvl_k` for continuous ×
 categorical, `int_g_lvl_j_x_h_lvl_k` for categorical × categorical.
@@ -8679,13 +8703,16 @@ Returns `nothing` when `id` is absent. Reusing one ID with multiple grouping
 factors is ambiguous on the public ID-only surface and raises.
 """
 function ranefcoefnames(brmi::BRMI, id::Symbol)
-    buckets = _sb_collect_id_buckets(brmi)
+    _sb_ranefcoefnames(_sb_collect_id_buckets(brmi), id)
+end
+
+function _sb_ranefcoefnames(buckets, id; frozen_preproc=nothing)
     matches = Pair[k => bucket for (k, bucket) in pairs(buckets) if first(k) === id]
     isempty(matches) && return nothing
     length(matches) == 1 || error(
         "ranefcoefnames: `|$id|` identifies $(length(matches)) random-effect " *
         "blocks with different grouping factors; the ID-only address is ambiguous")
-    _sb_id_bucket_margins(last(only(matches)))
+    _sb_id_bucket_margins(last(only(matches)); frozen_preproc)
 end
 
 # Resolve formula-level random-effect prior statements onto collected ID

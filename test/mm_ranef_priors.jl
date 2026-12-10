@@ -102,7 +102,7 @@ end
     sb = build(reporter)
     @test [(s.class, s.id, s.predictor) for s in ranef_effect_priors(parent(sb))] ==
           [(:sd, :ch, :mu)]
-    @test ranefcoefnames(parent(sb), :ch) == [(; predictor=:mu, coefficient=:z)]
+    @test ranefcoefnames(parent(sb), :ch) == [(; predictor=:mu, coefficient=:z, level=nothing)]
     c = code(sb)
     @test occursin("r_mu_ch_mm__g1__g2__w__w1__w2__raw = multi_membership_correlated(", c)
     @test samples(c, "b_ch_mm__g1__g2__w__w1__w2__raw_tau", raw"normal\(0\.0, 0\.2\);")
@@ -156,8 +156,8 @@ end
 
 @stestset "per-margin scales and the correlation" begin
     sb = build(slope)
-    @test ranefcoefnames(parent(sb), :p) == [(; predictor=:mu, coefficient=:Intercept),
-                                             (; predictor=:mu, coefficient=:z)]
+    @test ranefcoefnames(parent(sb), :p) == [(; predictor=:mu, coefficient=:Intercept, level=nothing),
+                                             (; predictor=:mu, coefficient=:z, level=nothing)]
     c = code(sb)
     @test samples(c, "b_p_mm__g1__g2__w__w1__w2__raw_L", raw"lkj_corr_cholesky\(b_p_mm__g1__g2__w__w1__w2__raw_lkj_eta\);")
     @test BRM.stan_data(sb)[:b_p_mm__g1__g2__w__w1__w2__raw_lkj_eta] == 3.0
@@ -173,8 +173,8 @@ end
 
 @stestset "one block shared by two predictors" begin
     sb = build(shared)
-    @test ranefcoefnames(parent(sb), :p) == [(; predictor=:mu, coefficient=:Intercept),
-                                             (; predictor=:sigma, coefficient=:Intercept)]
+    @test ranefcoefnames(parent(sb), :p) == [(; predictor=:mu, coefficient=:Intercept, level=nothing),
+                                             (; predictor=:sigma, coefficient=:Intercept, level=nothing)]
     block = only(ranef_blocks(sb))
     @test (block.id, block.group, block.n_terms) == (:p, (:g1, :g2), 2)
     c = code(sb)

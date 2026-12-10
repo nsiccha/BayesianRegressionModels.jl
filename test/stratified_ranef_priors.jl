@@ -84,7 +84,7 @@ end
     sb = build(intercept)
     @test [(s.class, s.id, s.predictor) for s in ranef_effect_priors(parent(sb))] ==
           [(:sd, :mu__g__by__b, :mu)]
-    @test ranefcoefnames(parent(sb), :mu__g__by__b) == [(; predictor=:mu, coefficient=:Intercept)]
+    @test ranefcoefnames(parent(sb), :mu__g__by__b) == [(; predictor=:mu, coefficient=:Intercept, level=nothing)]
     # The addressed block lowers as the one-predictor `|ID|` block written by hand.
     @test code(sb) == code(build(intercept_twin))
     c = code(sb)
@@ -258,8 +258,8 @@ end
 # RKBRMI lowers a shared stratified `|ID|` block as one component whose
 # per-row draws every predictor naming the ID gathers its own column from.
 STRATIFIED_RUNTIME && @stestset "RKBRMI: a shared stratified `|ID|` block, by hand" begin
-    @test ranefcoefnames(shared, :p) == [(; predictor=:mu, coefficient=:Intercept),
-                                         (; predictor=:sigma, coefficient=:Intercept)]
+    @test ranefcoefnames(shared, :p) == [(; predictor=:mu, coefficient=:Intercept, level=nothing),
+                                         (; predictor=:sigma, coefficient=:Intercept, level=nothing)]
     rk, problem = consumer_problem(shared)
     layout = rk.model.layout
     stratum = [DF.b[findfirst(==(g), DF.g)] for g in 1:8]

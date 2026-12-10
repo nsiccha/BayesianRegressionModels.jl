@@ -248,9 +248,9 @@ Zboth(r) = [1.0, data.x[r]]
     p = only(brm_ranef_draws(c.d, c.draws, c.names; id = :p))
     @test p.binding === :b_p_subject && p.id === :p && p.group === :subject
     @test p.by === nothing && p.stratum === nothing
-    @test p.margins == [(predictor = :mu, coefficient = :Intercept),
-                        (predictor = :mu, coefficient = :x),
-                        (predictor = :nu, coefficient = :Intercept)]
+    @test p.margins == [(predictor = :mu, coefficient = :Intercept, level=nothing),
+                        (predictor = :mu, coefficient = :x, level=nothing),
+                        (predictor = :nu, coefficient = :Intercept, level=nothing)]
     @test size(p.sd) == (3, 3) && size(p.cor) == (3, 3, 3) && size(p.effects) == (3, 6, 3)
     @test check_rows(c, p, "r_mu_p_subject", 1:2, Zboth, data.subject)
     @test check_rows(c, p, "r_nu_p_subject", 3:3, Zint, data.subject)
@@ -264,7 +264,7 @@ Zboth(r) = [1.0, data.x[r]]
     end
     site = only(brm_ranef_draws(c.d, c.draws, c.names; group = :site))
     @test site.family === :ranef_intercept && site.id === nothing
-    @test site.margins == [(predictor = :mu, coefficient = :Intercept)]
+    @test site.margins == [(predictor = :mu, coefficient = :Intercept, level=nothing)]
     @test site.sd[:, 1] ≈ exp.(c.draws[:, c.col["r_mu_site_log_scale"]])
     @test check_rows(c, site, "r_mu_site", 1:1, Zint, data.site)
     @test site.cor == ones(3, 1, 1)
@@ -309,8 +309,8 @@ end
     @test check_noncentered(c, p, "b_p_subject_z"; mixing = "b_p_subject_w")
     site = only(brm_ranef_draws(c.d, c.draws, c.names; group = :site))
     @test site.family === :ranef_correlated
-    @test site.margins == [(predictor = :mu, coefficient = :Intercept),
-                           (predictor = :mu, coefficient = :x)]
+    @test site.margins == [(predictor = :mu, coefficient = :Intercept, level=nothing),
+                           (predictor = :mu, coefficient = :x, level=nothing)]
     @test size(site.effects) == (3, 3, 2)
     @test check_rows(c, site, "r_mu_site", 1:2, Zboth, data.site)
     @test check_noncentered(c, site, "r_mu_site_z")
@@ -344,9 +344,9 @@ end
     blocks = brm_ranef_draws(c.d, c.draws, c.names)
     # Each absorbed `||` column keeps the generated `|ID|` its term lowers under.
     @test [(b.family, b.id, only(b.margins)) for b in blocks] ==
-        [(:brm_total, :mu__subject__nocor__1, (predictor = :mu, coefficient = :Intercept)),
-         (:brm_total, :mu__subject__nocor__2, (predictor = :mu, coefficient = :x)),
-         (:brm_total, :q, (predictor = :nu, coefficient = :Intercept))]
+        [(:brm_total, :mu__subject__nocor__1, (predictor = :mu, coefficient = :Intercept, level=nothing)),
+         (:brm_total, :mu__subject__nocor__2, (predictor = :mu, coefficient = :x, level=nothing)),
+         (:brm_total, :q, (predictor = :nu, coefficient = :Intercept, level=nothing))]
     @test only(brm_ranef_draws(c.d, c.draws, c.names; id = :q)).binding === :total_nu
     for t in total_effect_blocks(sb)
         J, K = length(blocks[1].levels), length(t.columns)
@@ -374,11 +374,11 @@ end
     c = constrained_draws(sb)
     site = brm_ranef_draws(c.d, c.draws, c.names; group = :site)
     @test [(b.family, b.id, only(b.margins)) for b in site] ==
-        [(:brm_s2z, :a, (predictor = :mu, coefficient = :Intercept)),
-         (:brm_s2z, :b, (predictor = :mu, coefficient = :x)),
-         (:brm_s2z, :q, (predictor = :nu, coefficient = :Intercept))]
+        [(:brm_s2z, :a, (predictor = :mu, coefficient = :Intercept, level=nothing)),
+         (:brm_s2z, :b, (predictor = :mu, coefficient = :x, level=nothing)),
+         (:brm_s2z, :q, (predictor = :nu, coefficient = :Intercept, level=nothing))]
     @test only(brm_ranef_draws(c.d, c.draws, c.names; id = :b)).margins ==
-        [(predictor = :mu, coefficient = :x)]
+        [(predictor = :mu, coefficient = :x, level=nothing)]
     blocks = Dict(b.predictor => b for b in s2z_effect_blocks(sb))
     for (b, k) in zip(site, (1, 2, 1))
         blk = blocks[only(b.margins).predictor]
@@ -506,8 +506,8 @@ end
     @test [b.levels for b in blocks] == [["c"], ["a", "b"]]
     @test all(b.binding === blocks[1].binding && b.family === :ranef_correlated_by &&
               b.group === :site && b.id === nothing for b in blocks)
-    @test all(b.margins == [(predictor = :mu, coefficient = :Intercept),
-                            (predictor = :mu, coefficient = :x)] for b in blocks)
+    @test all(b.margins == [(predictor = :mu, coefficient = :Intercept, level=nothing),
+                            (predictor = :mu, coefficient = :x, level=nothing)] for b in blocks)
     @test [size(b.sd) for b in blocks] == [(3, 2), (3, 2)]
     @test [size(b.cor) for b in blocks] == [(3, 2, 2), (3, 2, 2)]
     @test [size(b.effects) for b in blocks] == [(3, 1, 2), (3, 2, 2)]
@@ -532,9 +532,9 @@ end
     @test [(b.by, b.stratum) for b in blocks] == [(:arm, "c"), (:arm, "t")]
     @test [b.levels for b in blocks] == [["s4", "s5", "s6"], ["s1", "s2", "s3"]]
     @test all(b.family === :ranef_correlated_by_draws for b in blocks)
-    @test all(b.margins == [(predictor = :mu, coefficient = :Intercept),
-                            (predictor = :mu, coefficient = :x),
-                            (predictor = :nu, coefficient = :Intercept)] for b in blocks)
+    @test all(b.margins == [(predictor = :mu, coefficient = :Intercept, level=nothing),
+                            (predictor = :mu, coefficient = :x, level=nothing),
+                            (predictor = :nu, coefficient = :Intercept, level=nothing)] for b in blocks)
     @test length(brm_ranef_draws(c.d, c.draws, c.names; group = :subject)) == 2
     binding = String(blocks[1].binding)
     all_levels = only(b for b in ranef_blocks(sb) if b.binding === blocks[1].binding).levels

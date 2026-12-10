@@ -15,7 +15,7 @@ import Markdown
     block=only(filter(c->c.kind===:random_effect,r.components))
     @test block.keywords.n_groups==3
     @test block.keywords.group==(:g1,:g2)
-    @test block.keywords.margins==((predictor=:mu,coefficient=:Intercept),)
+    @test block.keywords.margins==((predictor=:mu,coefficient=:Intercept, level=nothing),)
     weights_prose=only(filter(p->occursin("Declared weight inputs:",p),r.prose))
     @test occursin(raw"$\left[",Markdown.latex(Markdown.parse(weights_prose)))
     raw=@brm data begin
