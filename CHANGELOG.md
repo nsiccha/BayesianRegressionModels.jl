@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.532
+
+- A numeric data matrix times a vector that a call computed contracts, as
+  `eta = X * b` does for a declared vector: `v = twice(exp.(a .+ x))` with a
+  caller-defined Julia function, or a library operator such as EpiRenewal's
+  `delay(pmf, I, past)`, then `mu = X * v` or `y ~ Normal(X * v, 1)`, on RKBRMI
+  and, for a call Stan can emit (a `@deffun` operator), on SBBRMI. BRM could
+  not tell a call result's length, so bare `*` kept its row-scaling meaning
+  and RKBRMI failed at its first evaluation with `DimensionMismatch`
+  (`test/matrix_call_products.jl`). Where the design's shape
+  makes the length decide the product (more than one row and column, not
+  square), the builder now evaluates the operand once, with the data as bound
+  and 0.5 for every model value, and uses only the result's size. A StanBlocks
+  `@deffun` operator has no Julia method, so StanBlocks types it from its
+  signature instead (`return_type_of`). A call that fails on those values
+  keeps row scaling, with a warning that names the operand and the error.
+  Square, one-row and one-column designs and explicit `X .* v` are unchanged.
+
 ## 0.2.531
 
 - `StatisticalPreparation`'s one-axis HSGP helpers translate through

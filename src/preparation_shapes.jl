@@ -49,6 +49,14 @@ function _brm_value_product(owner, f, dotted, x, b)
             parent(parent(x)) isa AbstractMatrix{<:Real} &&
             (explicit || owner === assign || _brm_prior_constructor(owner))
         shape = _brm_operand_shape(b)
+        matrix = parent(parent(x))
+        if isnothing(shape) && !dotted && _brm_shape_decides(matrix)
+            # A call states no shape (a caller-defined function, a library
+            # operator). Learn its length where that length picks the product.
+            probed = _brm_probed_shape(x, b)
+            (ismissing(probed) || probed == (size(matrix, 2),)) &&
+                return ExprColumn(_brm_matvec, x, b)
+        end
         if ismissing(shape)
             # An operand's declaration can follow the assignment or come
             # from another model fragment. Keep the spelling until it is bound.
@@ -115,6 +123,86 @@ function _brm_operand_shape(x::ExprColumn)
     any(isnothing, shapes) && return nothing
     any(ismissing, shapes) && return missing
     isempty(shapes) ? () : Base.Broadcast.broadcast_shape(shapes...)
+end
+
+# Only a matrix with more than one row and column, and not square, contracts
+# with some vector length and row-scales with others. Every other shape gives
+# bare `*` its 0.2.x row-scaling meaning whatever the vector length.
+function _brm_shape_decides(matrix::AbstractMatrix)
+    rows, cols = size(matrix)
+    rows > 1 && cols > 1 && rows != cols
+end
+
+# The shape of an operand no declaration sizes: evaluate it once in Julia, with
+# data as bound and each model value as a placeholder of its shape, and keep
+# only the result's size. A Stan-only `@deffun` is typed instead of run.
+# `missing` while a forward read is still unbound.
+function _brm_probed_shape(matrix::NamedColumn, operand)
+    value = try
+        _brm_probe_value(operand, IdDict{Any,Any}())
+    catch err
+        rows, cols = size(parent(parent(matrix)))
+        @warn "@brm: `$(name(matrix)) * $operand` keeps the row-scaling meaning of " *
+            "bare `*`, which needs $rows entries or one. BRM could not tell the length " *
+            "of `$operand`: evaluating it with $(_BRM_PROBE_PLACEHOLDER) for every model " *
+            "value (or typing a StanBlocks `@deffun` from its signature) failed with: " *
+            "$(sprint(showerror, err)). A $rows × $cols data matrix " *
+            "contracts with a vector of $cols entries; write `$(name(matrix)) .* ...` " *
+            "for row scaling."
+        return nothing
+    end
+    ismissing(value) && return missing
+    value isa Number && return ()
+    value isa AbstractArray{<:Number} ? size(value) : nothing
+end
+
+# Model values in a shape probe: the value at 0.5 suits a scale, a probability
+# and a log alike. Only the probe's size is used, never its value.
+const _BRM_PROBE_PLACEHOLDER = 0.5
+
+_brm_probe_value(_x, _cache) = nothing
+_brm_probe_value(x::Union{Number,AbstractArray,AbstractString,Symbol,Function}, _cache) = x
+function _brm_probe_value(x::NamedColumn, cache)
+    _brm_is_colon(x) && return Colon()
+    backing = parent(x)
+    backing isa MissingColumn && return missing
+    backing isa DataColumn && return parent(backing)
+    get!(cache, backing) do
+        backing isa _BRMComponentInput && return _brm_probe_value(backing.value, cache)
+        backing isa ExprColumn{typeof(assign)} &&
+            return _brm_probe_value(last(getargs(backing)), cache)
+        # A sampled value or a formula predictor.
+        shape = _brm_operand_shape(x)
+        ismissing(shape) && return missing
+        shape isa Tuple || return nothing
+        isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)
+    end
+end
+# Each operator keeps its model-scope meaning: `exp(v)` and `v * w` act per
+# entry, a chosen matrix product contracts and a row scaling broadcasts.
+function _brm_probe_value(x::ExprColumn, cache)
+    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    (f === assign || f === (~) || _brm_is_term_head(f) ||
+        (f isa Type && f <: Distributions.Distribution)) && return nothing
+    args = map(arg -> _brm_probe_value(arg, cache), getargs(x))
+    kwargs = map(arg -> _brm_probe_value(arg, cache), getkwargs(x))
+    (any(isnothing, args) || any(isnothing, values(kwargs))) && return nothing
+    (any(ismissing, args) || any(ismissing, values(kwargs))) && return missing
+    f isa _BRMMatrixProduct && return args[1] * args[2]
+    (f isa _BRMRowScale || f === _brm_dotted_product) && return args[1] .* args[2]
+    isempty(kwargs) && _brm_is_elementwise_builtin(f) && return broadcast(f, args...)
+    _brm_probe_call(f, args, kwargs)
+end
+
+# A library operator written as a StanBlocks `@deffun` is Stan-only: it has no
+# Julia method, and StanBlocks types the call from its signature instead.
+function _brm_probe_call(f, args, kwargs)
+    signature = Tuple{map(typeof, args)...}
+    callable = isempty(kwargs) ? hasmethod(f, signature) : hasmethod(f, signature, keys(kwargs))
+    callable && return Base.invokelatest(f, args...; kwargs...)
+    shape = isempty(kwargs) ? Base.invokelatest(_brm_stan_return_shape, f, args) : nothing
+    shape isa Tuple || throw(MethodError(f, args))
+    isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)
 end
 
 function _brm_rebind_value(x::ExprColumn{F}, reads::_BRMForwardReads) where
