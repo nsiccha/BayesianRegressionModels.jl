@@ -323,6 +323,52 @@ end
         end), df)
 end
 
+@testset "a constant upper bound replays as its constant" begin
+    # `span = constant(...)` is a data field once resolved, so the floor's
+    # upper bound reads it by name on replay. A frozen replay keeps the fitted
+    # value without a column for it, as every constant does; a fresh one
+    # evaluates it again on the new rows (snag `hsgp-floor-upper-ee87bb0c`).
+    df = merge(options_df(), (; g=repeat(["a", "b", "c"], 4)))
+    for prior in (:(Uniform(length_scale_floor, span)),
+                  :(truncated(LogNormal(0, 1); lower=length_scale_floor, upper=span)))
+        builder = eval(:(@brm begin
+            span = constant(maximum(t) / 2)
+            mu ~ 1 + hsgp(t; k=5) + (1 | g)
+            length_scale(:, hsgp(t)) ~ $prior
+            sigma ~ Exponential(1)
+            y ~ Normal(mu, sigma)
+        end))
+        fitted = options_model(builder, df)
+        floor = options_data(fitted)[:rho_lower_hsgp_t]
+        @test options_data(fitted)[:span] == 5.0
+        for replay in (reprocess(fitted, (; t=[1.0, 9.0], y=zeros(2), g=["a", "b"])),
+                       reprocess(fitted, (; t=[1.0, 9.0], y=zeros(2), g=["a", "new"]);
+                                 resample_groups=[:g]))
+            @test options_data(replay)[:span] == 5.0
+            @test options_data(replay)[:rho_lower_hsgp_t] == floor
+        end
+        # Doubled rows double the floor to about 8.4; only the re-evaluated
+        # span 10.0 admits it.
+        fresh = reprocess(fitted, (; t=2 .* df.t, y=df.y, g=df.g); freeze_constants=false)
+        @test options_data(fresh)[:span] == 10.0
+        @test options_data(fresh)[:rho_lower_hsgp_t] ≈ 2floor
+        @test StanBlocks.stan_code(fresh) == StanBlocks.stan_code(fitted)
+        # Shifted rows keep the floor and lower the re-evaluated span to 4.0.
+        @test_throws "is not below the upper bound 4.0" reprocess(fitted,
+            (; t=df.t .- 2, y=df.y, g=df.g); freeze_constants=false)
+    end
+    # A `by=` term's bound replays the same way.
+    by_group = options_model(@brm(begin
+        span = constant(maximum(t))
+        mu ~ 1 + hsgp(t; k=4, by=g)
+        length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, span)
+        sigma ~ Exponential(1)
+        y ~ Normal(mu, sigma)
+    end), df)
+    replay = reprocess(by_group, (; t=[1.0, 9.0], y=zeros(2), g=["a", "b"]))
+    @test options_data(replay)[:span] == 10.0
+end
+
 @testset "replay outside the fitted basis interval" begin
     df = options_df()
     plain = options_model(plain_builder, df)
