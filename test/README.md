@@ -3594,8 +3594,14 @@ in this host's package store,
 `~/.local/share/BayesianRegressionModels/package-sets/<pkg>-<sha12>`
 (`BRM_TEST_PACKAGE_STORE` overrides the directory). ReactiveKernels
 contributes its monorepo root **and** the nested
-`ReactiveKernelsDistributionKernels` and `ReactiveKernelsPPL` packages from
-that same checkout; those nested packages have no standalone repositories. All
+`ReactiveKernelsDistributionKernels` and `ReactiveKernelsPPLExamples` packages
+from that same checkout; those nested packages have no standalone repositories.
+`ReactiveKernelsPPL` has its own repository,
+[`nsiccha/ReactiveKernelsPPL.jl`](https://github.com/nsiccha/ReactiveKernelsPPL.jl),
+and its own pin. When the ReactiveKernels pin moves, move it to an RKPPL commit
+whose `[compat]` admits that ReactiveKernels. Its history is the filtered
+`packages/ReactiveKernelsPPL` history, so an RK commit from before the split
+has an RKPPL commit with the identical tree. All
 developed paths enter one resolve on Julia 1.10, where `[sources]` in
 `test/Project.toml` is ignored. A dirty shared checkout is never used as the
 source of truth: an exact revision is checked out deliberately, so the

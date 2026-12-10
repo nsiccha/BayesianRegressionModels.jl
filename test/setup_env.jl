@@ -30,10 +30,10 @@
 # stock library gives wrong Reverse gradients the build fixes (skill
 # `enzyme-use`).
 #
-# ReactiveKernels contributes four developed paths from ONE pinned checkout
-# (the monorepo root plus the nested `ReactiveKernelsDistributionKernels`,
-# `ReactiveKernelsPPL`, and `ReactiveKernelsPPLExamples` packages, which have
-# no standalone repos).
+# ReactiveKernels contributes three developed paths from ONE pinned checkout
+# (the monorepo root plus the nested `ReactiveKernelsDistributionKernels` and
+# `ReactiveKernelsPPLExamples` packages, which have no standalone repos).
+# `ReactiveKernelsPPL` has its own repository and its own pin.
 #
 # All developed paths enter ONE `Pkg.develop` call on EVERY Julia version we run.
 # On 1.11+ the `[sources]` blocks in `test/Project.toml` (which mirror these
@@ -679,6 +679,12 @@ const PINS = [
     # test/rk_periodic_hsgp_graph.jl, test/hsgp_space_periodic.jl,
     # test/rk_space_periodic_hsgp_jax.jl).
     ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"),
+    # RKPPL left the ReactiveKernels monorepo for its own repository
+    # (ReactiveKernels decision 1uhlp4d), whose history is the filtered
+    # `packages/ReactiveKernelsPPL` history. 4fd9f048 is the copy of RK
+    # 9ee76c642 above: the identical tree, RKPPL 0.1.393. When the RK pin
+    # moves, move this one to an RKPPL commit whose [compat] admits it.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "4fd9f048e584db5a88c50b1487145d495a20fd3a"),  # master
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
@@ -865,8 +871,6 @@ function main()
     rk_root = paths["ReactiveKernels"]
     paths["ReactiveKernelsDistributionKernels"] =
         joinpath(rk_root, "packages", "ReactiveKernelsDistributionKernels")
-    paths["ReactiveKernelsPPL"] =
-        joinpath(rk_root, "packages", "ReactiveKernelsPPL")
     # The v1 SB-parity sweep (test/sb_sweep_*.jl) consumes the inventory
     # models' exact data bindings from here — no transcription.
     paths["ReactiveKernelsPPLExamples"] =
