@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.531
+
+- `StatisticalPreparation`'s one-axis HSGP helpers translate through
+  ReactiveKernels' `cpp_source` and `jax_source` (ReactiveKernels 0.1.605 and
+  later): `hsgp_basis(x; k, c, domain)`, `hsgp_periodic_basis(x; k, period)`,
+  `hsgp_sqrt_spd`, `hsgp_matern_sqrt_spd` and `hsgp_periodic_sqrt_spd`, whose
+  `log(besselix)` translates as RK's `rk_logbesselix` (finite, with
+  derivatives, where `besselix` underflows; JAX's reverse mode included). A
+  hand-written `@kernel` or `@rkppl` program calling them emits C++ that
+  compiles and agrees with native evaluation, its argument errors included as
+  portable statuses, and a JAX module. Bind a helper's result before using it
+  (`PHI = hsgp_basis(x; k, domain)[1]`, then `PHI * beta`): RK's portable C++
+  returns status 1 for an element of a returned tuple of arrays used in place
+  (ReactiveKernels snag `portable-c-eleme-62626b3e`). Not translated yet:
+  several axes, and a grouped basis (`by`).
+- Native values are unchanged bit for bit; the error messages too.
+
 ## 0.2.530
 
 - SBBRMI's `double_interval_censored` and `primary_censored` with a `Gamma` or
