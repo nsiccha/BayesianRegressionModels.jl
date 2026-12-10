@@ -112,6 +112,17 @@ end
 _rk_elementwise_call(callable) = haskey(_RK_DERIVED_BINOPS, callable) ||
     haskey(_RK_DERIVED_MATH, callable) || haskey(_RK_DERIVED_CMP, callable)
 _rk_elementwise_call(::_BRMBroadcastCall) = true
+# The builder has already selected a matrix-vector contraction (including
+# its forward reads and fitted replay). Its result lies on the matrix rows,
+# not the vector's coefficient/knots axis. Row scaling keeps a matrix shape
+# and deliberately does not take this method.
+function _rk_model_value_axis(value::ExprColumn{typeof(_brm_matvec)}, context)
+    matrix, _ = getargs(value)
+    matrix isa NamedColumn && parent(matrix) isa DataColumn || return nothing
+    raw = parent(parent(matrix))
+    raw isa AbstractMatrix{<:Real} || return nothing
+    (; source=name(matrix), nrows=size(raw, 1))
+end
 function _rk_model_value_axis(value::ExprColumn, context)
     getf(value) in _RK_ASSIGNMENT_REDUCTIONS && return _rk_reduction_axis(value, context)
     _rk_elementwise_call(getf(value)) && isempty(getkwargs(value)) || return nothing

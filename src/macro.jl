@@ -3137,7 +3137,10 @@ _x(x::Expr, owner=nothing) = if isxcall(x, :~) || isxcall(x, _brm_broadcast_obse
 elseif x.head == :call
     head = first(x.args)
     callee = _brm_formula_callee_expr(_x(_brm_formula_call_head(x)))
-    args = map(arg -> _x(arg, head === assign ? assign : owner), x.args[2:end])
+    # An offset is a value expression inside a formula: its arithmetic has
+    # the same meaning as a model-scope assignment, including matrix products.
+    argument_owner = head === assign || head === :offset ? assign : owner
+    args = map(arg -> _x(arg, argument_owner), x.args[2:end])
     if owner !== nothing && head in (:*, :.*) && length(args) == 2 &&
             !any(a -> Meta.isexpr(a, (:kw, :parameters)), args)
         Expr(:call, _brm_value_product, owner, callee, head === :.*, args...)
