@@ -31,6 +31,13 @@ _brm_stan_value_family_label(callable::StanBlocks.ValueFamily) = callable.label
 _brm_stan_family_support(f::Function, typed_args...) =
     StanBlocks.family_support(f, typed_args...)
 
+# StanBlocks refuses (ArgumentError) a function it cannot type.
+function _brm_stan_return_shape(f::Function, args::Tuple)
+    dims = StanBlocks.stan_size(StanBlocks.return_type_of(f, args...))
+    all(StanBlocks.hasvalue, dims) || return nothing
+    Tuple(Int(StanBlocks.getvalue(dim)) for dim in dims)
+end
+
 _brm_stan_param_unc_names(model::BridgeStan.StanModel) = BridgeStan.param_unc_names(model)
 _brm_stan_param_names(model::BridgeStan.StanModel; kwargs...) = BridgeStan.param_names(model; kwargs...)
 _brm_stan_param_constrain(model::BridgeStan.StanModel, y; kwargs...) =

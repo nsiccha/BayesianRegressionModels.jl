@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.531
+## 0.2.533
 
 - A call with keyword arguments reaches an RK callable-source provider of its
   own: `_rk_callable_source!(definitions, bindings, entry, f, ::Val{N},
@@ -33,6 +33,41 @@ instead of failing at run time.
   Patches take one pool each or one size for all, and a pool of `Inf` is no
   pool. Stan, RKBRMI (Enzyme reverse mode), its JAX module and the C++ chain
   agree with each other and with the process written out in BigFloat.
+
+## 0.2.532
+
+- A numeric data matrix times a vector that a call computed contracts, as
+  `eta = X * b` does for a declared vector: `v = twice(exp.(a .+ x))` with a
+  caller-defined Julia function, or a library operator such as EpiRenewal's
+  `delay(pmf, I, past)`, then `mu = X * v` or `y ~ Normal(X * v, 1)`, on RKBRMI
+  and, for a call Stan can emit (a `@deffun` operator), on SBBRMI. BRM could
+  not tell a call result's length, so bare `*` kept its row-scaling meaning
+  and RKBRMI failed at its first evaluation with `DimensionMismatch`
+  (`test/matrix_call_products.jl`). Where the design's shape
+  makes the length decide the product (more than one row and column, not
+  square), the builder now evaluates the operand once, with the data as bound
+  and 0.5 for every model value, and uses only the result's size. A StanBlocks
+  `@deffun` operator has no Julia method, so StanBlocks types it from its
+  signature instead (`return_type_of`). A call that fails on those values
+  keeps row scaling, with a warning that names the operand and the error.
+  Square, one-row and one-column designs and explicit `X .* v` are unchanged.
+
+## 0.2.531
+
+- `StatisticalPreparation`'s one-axis HSGP helpers translate through
+  ReactiveKernels' `cpp_source` and `jax_source` (ReactiveKernels 0.1.605 and
+  later): `hsgp_basis(x; k, c, domain)`, `hsgp_periodic_basis(x; k, period)`,
+  `hsgp_sqrt_spd`, `hsgp_matern_sqrt_spd` and `hsgp_periodic_sqrt_spd`, whose
+  `log(besselix)` translates as RK's `rk_logbesselix` (finite, with
+  derivatives, where `besselix` underflows; JAX's reverse mode included). A
+  hand-written `@kernel` or `@rkppl` program calling them emits C++ that
+  compiles and agrees with native evaluation, its argument errors included as
+  portable statuses, and a JAX module. Bind a helper's result before using it
+  (`PHI = hsgp_basis(x; k, domain)[1]`, then `PHI * beta`): RK's portable C++
+  returns status 1 for an element of a returned tuple of arrays used in place
+  (ReactiveKernels snag `portable-c-eleme-62626b3e`). Not translated yet:
+  several axes, and a grouped basis (`by`).
+- Native values are unchanged bit for bit; the error messages too.
 
 ## 0.2.530
 

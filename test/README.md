@@ -196,6 +196,31 @@ weights:
 
 Run it with `julia --startup-file=no --project=test test/hsgp_basis_js.jl`.
 
+`hsgp_cpp_source.jl` checks the one-axis `StatisticalPreparation` HSGP helpers
+through ReactiveKernels' `cpp_source` and `jax_source` (snag
+`emitted-portable-3220bdb9`):
+- **Native values.** The rewritten helpers equal the expressions they replace
+  bit for bit: `_brm_hsgp_all_isequal` is `allequal` (NaNs, signed zeros),
+  `_brm_hsgp_center_deviation` the mean and `maximum(abs, x .- mean)`, the
+  scalar- and vector-`rho` `hsgp_sqrt_spd` and the matrix
+  `hsgp_periodic_sqrt_spd` their former broadcasts, and the fitted-axis errors
+  keep their messages.
+- **C++ entries.** Portable entries of kernels calling `hsgp_basis` (fixed
+  domain, symmetric domain, data-derived interval), `hsgp_sqrt_spd`,
+  `hsgp_matern_sqrt_spd` (orders 0.5 to 3.7, scalar and per-axis `rho`),
+  `hsgp_periodic_basis`, its harmonics and `hsgp_periodic_sqrt_spd` (`besselix`
+  underflow at `rho` 20 and 58) compile and agree with native `prepare` at
+  rtol 1e-12, repeated and empty axes included; each argument error native
+  raises is the matching portable status (1 or 10).
+- **A program.** An `@rkppl` program with a data-only basis kernel and a
+  weights kernel, as a consumer writes them, gives one C++ data entry and one
+  density entry that serve every GP type; through C records they agree with
+  native evaluation and a by-hand density. Its JAX module, run in Python,
+  agrees in value and gradient (`BRM_JAX_REQUIRE=1` makes a missing
+  `RK_JAX_PYTHON` a failure).
+
+Run it with `julia --startup-file=no --project=test test/hsgp_cpp_source.jl`.
+
 `rk_jax_inputs.jl` checks `rk_bound_data(rk, source)` on macro and runtime-source
 models: scalar constants read by a ragged plate, ordinary scalar inputs, array
 constants, untranslated data-only definitions, and frozen/fresh/data-free
@@ -3528,6 +3553,12 @@ predictors, forward reads, and the existing explicit row-scaling semantics.
 Run `julia --startup-file=no --project=test test/formula_matrix_products.jl`.
 `matrix_vector_assignment.jl` covers the neighbouring declared-vector and
 derived-coefficient products, likelihood arguments and component calls.
+`matrix_call_products.jl` checks a data matrix times a call result: a Julia
+function, one with keywords, a StanBlocks `@deffun` operator, a likelihood
+argument and a forward read, with RK values and Enzyme gradients against a
+Julia reference and finite differences, replay onto taller and square designs,
+compiled Stan values and gradients, and the cases that keep row scaling (three
+entries, a square design, a call that fails on the placeholder values).
 
 ## One-time bootstrap
 

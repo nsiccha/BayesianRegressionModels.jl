@@ -176,7 +176,8 @@ _brm_hsgp_matern_nu(cov::Symbol) = _BRM_HSGP_MATERN_NU[cov]
 # `S(omega) = sigma^2 * exp(c) * prod(rho) * (2nu + sum_j rho_j^2 omega_j^2)^-(nu + d/2)`
 # with `c = d log 2 + (d/2) log pi + log Gamma(nu + d/2) - log Gamma(nu) + nu log(2nu)`
 # (Solin & Särkkä 2020; `StatisticalPreparation.hsgp_matern_sqrt_spd`).
-_brm_hsgp_matern_log_constant(nu::Real, d::Integer) =
+# `@_brm_source`, so that function's ReactiveKernels translations read it.
+@_brm_source _brm_hsgp_matern_log_constant(nu::Real, d::Integer) =
     d * log(2.0) + (d / 2) * log(pi) + SpecialFunctions.loggamma(nu + d / 2) -
     SpecialFunctions.loggamma(nu) + nu * log(2nu)
 _brm_hsgp_cov_name(cov) = cov isa Symbol && haskey(_BRM_HSGP_COVARIANCE_ALIASES, cov) ?
@@ -388,22 +389,53 @@ end
 _brm_fit_hsgp(raw::AbstractVector{<:Real}, K::Integer, c::Real; anchor=nothing) = begin
     K >= 1 || error("hsgp: k must be >= 1 (got $K)")
     c > 1  || error("hsgp: c must be > 1 (got $c)")
-    isempty(raw) && error(
-        "hsgp: no rows to fit the basis interval from; an axis that can be " *
-        "empty needs an explicit `domain=(lower, upper)`")
-    # Degeneracy is a property of the values, not of the computed half-width:
-    # the mean of n equal values can round an ulp away from them, which leaves
-    # a half-width of pure rounding noise and a basis scaled by 1/sqrt(L).
-    allequal(raw) && (isnothing(anchor) || anchor == first(raw)) && error(
-        "hsgp: degenerate input (all x equal): a basis interval fitted from " *
-        "the data needs two distinct axis values. Declare " *
-        "`hsgp(...; domain=(lower, upper))` to fix the interval; a " *
-        "`reprocess` with `freeze_constants=true` keeps the fitted model's")
-    mu = sum(raw) / length(raw)
-    deviation = maximum(abs, raw .- mu)
+    mu, deviation = _brm_hsgp_fitted_center(raw,
+        !isnothing(anchor) && !isempty(raw) && anchor != first(raw))
     isnothing(anchor) || (deviation = max(deviation, abs(anchor - mu)))
     L = c * deviation
     (mu, L)
+end
+# The center and deviation (`_brm_hsgp_center_deviation`) of the values a basis
+# interval is fitted from, which must be some, and not all equal unless an
+# anchor elsewhere widens the interval. Degeneracy is a property of the values,
+# not of the computed half-width: the mean of n equal values can round an ulp
+# away from them, which leaves a half-width of pure rounding noise and a basis
+# scaled by 1/sqrt(L). `@_brm_source`, as are the two below: the one-axis
+# `StatisticalPreparation.hsgp_basis` translation reads them too.
+@_brm_source function _brm_hsgp_fitted_center(raw, anchored_elsewhere)
+    length(raw) > 0 || error("hsgp: no rows to fit the basis interval from; an \
+        axis that can be empty needs an explicit `domain=(lower, upper)`")
+    _brm_hsgp_all_isequal(raw) && !anchored_elsewhere && error("hsgp: degenerate \
+        input (all x equal): a basis interval fitted from the data needs two \
+        distinct axis values. Declare `hsgp(...; domain=(lower, upper))` to fix \
+        the interval; a `reprocess` with `freeze_constants=true` keeps the \
+        fitted model's")
+    _brm_hsgp_center_deviation(raw)
+end
+# `allequal(raw)`: every value `isequal` to the first, `isequal` written as
+# the comparisons it makes: NaNs are equal, and equal values are the same
+# unless they are zeros of opposite signs, which `1 / a == 1 / b` tells apart
+# (`Inf` against `-Inf`). ReactiveKernels translates neither `isequal` nor
+# `signbit` to C++ (ReactiveKernels snag `cpp-source-jax-s-3b9a0201`).
+@_brm_source function _brm_hsgp_all_isequal(raw)
+    same = true
+    for i in 2:length(raw)
+        a = raw[i]
+        b = raw[1]
+        same = same & ((isnan(a) & isnan(b)) | ((a == b) & (1 / a == 1 / b)))
+    end
+    same
+end
+# The mean of an axis's values and their largest distance from it, the
+# data-derived basis interval before its boundary factor (`maximum(abs, raw
+# .- mu)`, value for value).
+@_brm_source function _brm_hsgp_center_deviation(raw)
+    mu = sum(raw) / length(raw)
+    deviation = abs(raw[1] - mu)
+    for i in 2:length(raw)
+        deviation = max(deviation, abs(raw[i] - mu))
+    end
+    (mu, deviation)
 end
 # A basis row is a function of its axis value alone, so a repeated value is
 # evaluated once and its rows gather that row: the same bits as evaluating
@@ -531,15 +563,28 @@ function _brm_apply_hsgp_periodic(period::Real, raw::AbstractVector{<:Real},
                                  K::Integer)
     K >= 1 || error("hsgp: k must be >= 1 (got $K)")
     period > 0 || error("hsgp: period must be positive (got $period)")
-    w0 = 2pi / period
-    values, rows = _brm_distinct_axis(raw)
-    PHI = Matrix{Float64}(undef, length(values), 2K)
-    for j in 1:K, i in eachindex(values)
-        angle = w0 * j * values[i]
-        PHI[i, j] = cos(angle)
-        PHI[i, K + j] = sin(angle)
-    end
+    PHI, rows = _brm_hsgp_periodic_rows_of_distinct(raw, K, 2pi / period)
     _brm_gather_rows(PHI, rows)
+end
+# The periodic basis at the distinct values of `raw`, and the rows that gather
+# it back (`_brm_distinct_axis`).
+function _brm_hsgp_periodic_rows_of_distinct(raw, K, w0)
+    values, rows = _brm_distinct_axis(raw)
+    (_brm_hsgp_periodic_columns(values, K, w0), rows)
+end
+# The periodic basis at each of `values`: column `j` is `cos(w0 * j * v)`,
+# column `K + j` is `sin(w0 * j * v)`. `@_brm_source`: the one-axis
+# `StatisticalPreparation.hsgp_periodic_basis` translation reads it too.
+@_brm_source function _brm_hsgp_periodic_columns(values, K, w0)
+    PHI = zeros(length(values), 2 * K)
+    for j in 1:K
+        for i in 1:length(values)
+            angle = w0 * j * values[i]
+            PHI[i, j] = cos(angle)
+            PHI[i, K + j] = sin(angle)
+        end
+    end
+    PHI
 end
 
 # No `Float64[v...]`: splatting a vector into an array literal dispatches at run
@@ -597,7 +642,10 @@ end
 # underflow boundary at orders of a few thousand. Against a 512-bit series
 # oracle this branch is within 5e-15 (relative, of the log) at orders 1 to
 # 3000 and `x` from 1e-12 to 1e5, and continuous with the plain branch at
-# the switch.
+# the switch. ReactiveKernels' `jax_source` and `cpp_source` translate it as
+# RK's own `rk_logbesselix` (BRM's RK extension; ReactiveKernels 0.1.613),
+# which has derivatives on every backend: JAX's reverse mode cannot
+# differentiate this series' data-dependent `while` loop.
 function _brm_log_besselix(nu::Real, x::Real)
     b = SpecialFunctions.besselix(nu, x)
     b >= floatmin(Float64) && return log(b)

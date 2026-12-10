@@ -31,19 +31,34 @@ end
 # `jax_source` and `cpp_source` (0.1.601 and later) when the call's argument
 # types select that method natively, and answers `nothing` otherwise.
 const _BRM_SOURCES = IdDict{Any,Vector{Pair{Any,ReactiveKernels.TraceableSource}}}()
-for (def, signature) in BRM._BRM_SOURCE_DEFINITIONS
-    names = Tuple(f isa Symbol ? f : f.args[1] for f in BRM._brm_traceable_formals(def))
+for (def, signature, mod) in BRM._BRM_SOURCE_DEFINITIONS
+    positional, keywords = BRM._brm_source_formals(def)
+    names = Tuple(f isa Symbol ? f : f.args[1] for f in positional)
     push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
                signature.parameters[1].instance),
-          signature => ReactiveKernels.TraceableSource(names, def.args[2], BRM))
+          signature => ReactiveKernels.TraceableSource(names, def.args[2], mod; keywords))
 end
+# `_brm_log_besselix` translates as RK's own `rk_logbesselix` (ReactiveKernels
+# 0.1.613): `log(besselix(nu, x))`, finite where `besselix` underflows, with
+# derivatives on native, JAX and C++. BRM's series has a data-dependent `while`
+# loop, which JAX's reverse mode cannot differentiate. The order is passed as a
+# float: RK 0.1.613's C++ refuses `rk_logbesselix` of an integer order
+# ("loggamma requires a floating point operand"), and the periodic harmonics
+# are integers.
+push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
+           BRM._brm_log_besselix),
+      Tuple{typeof(BRM._brm_log_besselix),Real,Real} =>
+          ReactiveKernels.TraceableSource((:nu, :x),
+              :(ReactiveKernels.rk_logbesselix(nu + 0.0, x)), @__MODULE__))
 function _brm_source_provider(f, argument_types)
     entries = get(_BRM_SOURCES, f, nothing)
     entries === nothing && return nothing
     hasmethod(f, argument_types) || return nothing
     method = which(f, argument_types)
     for (signature, source) in entries
-        method.sig == signature && return source
+        method.sig == signature &&
+            length(source.argument_names) == length(argument_types.parameters) &&
+            return source
     end
     nothing
 end
