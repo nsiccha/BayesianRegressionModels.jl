@@ -90,7 +90,7 @@ const PINS = [
     # cannot select this Distributions revision (snag dirichlet-multin-457e95cf).
     ("Distributions",     "https://github.com/nsiccha/Distributions.jl.git",     "7beed552589bfb593038b1055827724695c3b492"),  # dogfood, retains the moments and support repairs
     # Select both maintained dependencies explicitly on Julia 1.10.
-    ("SpecialFunctions", "https://github.com/nsiccha/SpecialFunctions.jl.git", "34ca7f6c7fd3698bd5db1642f9435124ea8996a1"),
+    ("SpecialFunctions", "https://github.com/nsiccha/SpecialFunctions.jl.git", "51941d72276a8838a56c43b2cbe07df9faa1c6d4"),
     ("StatsFuns", "https://github.com/nsiccha/StatsFuns.jl.git", "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"),
     # Current CompilerCaching and CEnum together, retaining Julia 1.10.
     ("LMDB", "https://github.com/nsiccha/LMDB.jl.git", "029c338dab880bae326a35415a87c76984a2ed28"),

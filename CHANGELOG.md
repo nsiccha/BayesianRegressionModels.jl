@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.536
+
+- Julia and RK censored-delay kernels return nonfinite values when sampled
+  parameters overflow or underflow outside the numerical domain, allowing
+  inference to reject the evaluation instead of throwing from a special
+  function. `censored_pmf` also rejects cancellation that makes a computed
+  log probability positive before calling `log1mexp`. No probabilities or
+  parameters are clamped; valid branches retain their values and derivatives.
+  Regression coverage includes Gamma, LogNormal and Weibull kernels, native
+  Enzyme gradients, and an overflowing RK trajectory.
+- The test environment pins the maintained SpecialFunctions fork's
+  near-mean incomplete-Gamma repair (`51941d72276a`), also carried by the
+  package's existing `dogfood` source. Huge finite shapes no longer throw
+  from that special function; censored-PMF value and Enzyme evaluation are
+  covered end to end. This does not promise finite gradients at huge shapes.
+
 ## 0.2.535
 
 - Matrix products also recognise vectors computed through a distribution

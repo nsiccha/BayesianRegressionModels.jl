@@ -347,6 +347,13 @@ value and gradient for all three laws. The test also covers exact secondary
 times and the row checks. Run it with `julia --project=test
 test/censored_delays.jl`; about 3 minutes warm.
 
+`censored_pmf_extremes.jl` checks tiny Gamma shapes with large scales,
+huge finite Gamma shapes near their mean, invalid
+transformed parameters for all three delay families, and an overflowing RK
+trajectory. PMFs and delay densities must return nonfinite values instead of
+throwing during value or Enzyme evaluation; ordinary gradients are compared
+with central differences.
+
 `offset_only_axes.jl` checks coefficient-free formulas on scalar plate and
 component rows, fixed expressions, explicit gathers, changed-size replay and
 in-cell consumers. It compares physical values, normalized densities and native
