@@ -19,6 +19,7 @@ _hsgp_axis_floor(k, L) = BRM._brm_hsgp_rho_lower((0.0, L), k)
 _hsgp_periodic_rho_lower(k) = BRM._brm_hsgp_periodic_rho_lower(k)
 _grouping_levels(g) = BRM._rk_grouping_levels(g)
 _declared_codes(g, pool) = Int[findfirst(isequal(x), pool) for x in g]
+include("statistical_hsgp_basis.jl")
 function _rk_tps_projection(E, T, k)
     q = size(T, 2)
     eig_E = eigen(Symmetric(E))
@@ -193,7 +194,8 @@ or more data vectors `x...` (the axes).
   `G * M` columns, group fastest (column `(m - 1) * G + g` is basis
   function `m` on group `g`).
 
-Returns `PHI` (`n × M`, or `n × G*M` with `by`) and `lambda` (`M × d`): the
+Returns a read-only, matrix-like `PHI` (`n × M`, or `n × G*M` with `by`)
+and `lambda` (`M × d`): the
 per-axis eigenvalues `(k_j * pi / (2 L_j))^2` of each basis function.
 [`hsgp_sqrt_spd`](@ref) turns `lambda` and the kernel's scale and length
 scale into the coefficient weights, and [`hsgp_rho_floors`](@ref) gives the
@@ -201,8 +203,13 @@ smallest length scale the basis resolves. Use them with
 [`hsgp_effect`](@ref) or [`hsgp_grouped_effect`](@ref). For one length scale
 per axis, write the explicit statements documented under [`hsgp_effect`](@ref).
 
-`hsgp_basis` infers a concrete `(Matrix{Float64}, Matrix{Float64})` for every
-argument shape. A `ReactiveKernels` kernel that calls it with a fixed `domain`
+The basis stores its coordinates and per-axis parameters instead of all its
+entries. Indexing and `PHI * coefficients` have ordinary matrix semantics;
+`Matrix(PHI)` explicitly materializes all entries. Construction snapshots the
+coordinates, so changing `x` afterwards does not change `PHI`. The return
+type is concrete for every argument shape, but `PHI` is not a `Matrix`.
+
+A `ReactiveKernels` kernel that calls it with a fixed `domain`
 (with [`hsgp_sqrt_spd`](@ref) and [`hsgp_rho_floors`](@ref)) translates through
 `ReactiveKernels.js_source` (ReactiveKernels 0.1.289 or later), so a page can
 recompute the basis when a slider moves the domain; its errors (axes of different
@@ -213,12 +220,12 @@ one; an argument error is a portable status there, its message fixed. Bind the
 result before using it (`PHI = hsgp_basis(x; k, domain)[1]`): RK's portable C++
 returns status 1 for an element of a returned tuple of arrays used in place.
 """
-function hsgp_basis(axes_::AbstractVector{<:Real}...; k = 20, c = 1.5,
-        domain = nothing, by = nothing)
-    # Type-stable for every argument shape, and built only from operations
-    # `ReactiveKernels.js_source` translates (RK 0.1.289+): concrete vectors and
-    # one flat matrix of per-axis sines, no `CartesianIndices` of a runtime
-    # tuple, error messages that interpolate only numbers.
+function hsgp_basis(axes_::Vararg{AbstractVector{<:Real},N}; k = 20, c = 1.5,
+        domain = nothing, by = nothing) where {N}
+    # Concrete per-axis storage and mixed-radix mode enumeration keep every
+    # argument shape inferred, without a CartesianIndices of runtime rank.
+    # Specialize the axis count too: forwarding an unspecialized Vararg tuple
+    # to the basis constructor otherwise leaves a run-time call in RK kernels.
     d = length(axes_)
     d >= 1 || throw(ArgumentError("hsgp_basis takes at least one axis"))
     n = length(first(axes_))
@@ -250,45 +257,15 @@ function hsgp_basis(axes_::AbstractVector{<:Real}...; k = 20, c = 1.5,
             L[j] = (hi - lo) / 2
         end
     end
-    # Per-axis sines (`_hsgp_axis_sines`). Axis `j`'s mode `kk` is column
-    # `offsets[j] + kk` of `S`.
-    offsets = Vector{Int}(undef, d)
-    total = 0
-    for j in 1:d
-        offsets[j] = total
-        total += K[j]
-    end
-    S = Matrix{Float64}(undef, n, total)
-    for j in 1:d
-        Sj = _hsgp_axis_sines(axes_[j], K[j], mu[j], L[j])
-        for kk in 1:K[j]
-            for i in 1:n
-                S[i, offsets[j] + kk] = Sj[i, kk]
-            end
-        end
-    end
-    # Tensor products in `CartesianIndices(K)` order (the first axis fastest),
-    # multiplied axis by axis as before, so every entry keeps its bits.
-    M = 1
-    for j in 1:d
-        M *= K[j]
-    end
-    PHI = Matrix{Float64}(undef, n, M)
+    PHI = _hsgp_sine_basis(axes_, K, mu, L)
+    M = size(PHI, 2)
     lambda = Matrix{Float64}(undef, M, d)
-    modes = Vector{Int}(undef, d)
     for b in 1:M
         r = b - 1
         for j in 1:d
-            modes[j] = r % K[j] + 1
+            mode = r % K[j] + 1
             r = r ÷ K[j]
-            lambda[b, j] = _hsgp_lambda(modes[j], L[j])
-        end
-        for i in 1:n
-            v = S[i, offsets[1] + modes[1]]
-            for j in 2:d
-                v *= S[i, offsets[j] + modes[j]]
-            end
-            PHI[i, b] = v
+            lambda[b, j] = _hsgp_lambda(mode, L[j])
         end
     end
     by === nothing && return (PHI, lambda)
@@ -434,10 +411,10 @@ Hilbert-space approximate GP basis for the periodic kernel with the given
 [`hsgp_periodic_sqrt_spd`](@ref) turns it into the coefficient weights. Use
 them with [`hsgp_periodic_effect`](@ref).
 
-`hsgp_periodic_basis` infers a concrete `(Matrix{Float64}, Vector{Int})`, with or
-without `by`, so a `ReactiveKernels` kernel that calls it prepares under RK's
-strictest type-stability check. The basis is the formula term's
-(`hsgp(x; cov = :periodic)`): a repeated value of `x` is evaluated once.
+`PHI` is a read-only, matrix-like basis, with the same storage and explicit
+`Matrix(PHI)` materialization contract as [`hsgp_basis`](@ref). Its entries
+are the formula term's basis (`hsgp(x; cov = :periodic)`). The returned
+basis and harmonic vector infer concretely, with or without `by`.
 Without `by` it translates through `ReactiveKernels.cpp_source` and
 `jax_source` (ReactiveKernels 0.1.605 or later), as do
 [`hsgp_periodic_sqrt_spd`](@ref), [`hsgp_sqrt_spd`](@ref) and
@@ -446,7 +423,14 @@ Without `by` it translates through `ReactiveKernels.cpp_source` and
 """
 function hsgp_periodic_basis(x::AbstractVector{<:Real}; k::Integer = 20,
         period::Real, by = nothing)
-    PHI, harmonics = _hsgp_periodic_basis(x, k, period)
+    k > 0 || throw(ArgumentError("hsgp_periodic_basis: `k` must be positive"))
+    isfinite(period) && period > 0 || throw(ArgumentError(
+        "hsgp_periodic_basis: `period` must be finite and positive"))
+    all(isfinite.(x)) || throw(ArgumentError(
+        "hsgp_periodic_basis: x must be finite"))
+    K = Int(k)
+    PHI = _hsgp_fourier_basis((x,), [K], [Float64(period)])
+    harmonics = [(j - 1) % K + 1 for j in 1:(2 * K)]
     basis = by === nothing ? PHI : _grouped_basis(PHI, by)
     return (basis, harmonics)
 end
@@ -491,8 +475,9 @@ scalar or per-axis. Includes constant, cosine and sine factors on each
 axis and omits only the all-constant product, leaving `prod(2k .+ 1)-1`
 columns. The returned harmonic matrix has one row per column and one
 column per axis, including zero for a constant factor. `by` uses the
-same group-fastest ordering as [`hsgp_basis`](@ref). It infers a concrete
-`(Matrix{Float64}, Matrix{Int})`.
+same group-fastest ordering as [`hsgp_basis`](@ref). The matrix-like basis
+stores per-axis parameters; the harmonic matrix is a `Matrix{Int}`. Both
+return types infer concretely.
 """
 function hsgp_periodic_basis(x::AbstractVector{<:Real},
         z::AbstractVector{<:Real}, rest::AbstractVector{<:Real}...;
@@ -505,50 +490,25 @@ function hsgp_periodic_basis(x::AbstractVector{<:Real},
     # collects to a `Vector{Real}`, over which a broadcast need not infer.
     K = Vector{Int}(_per_axis(k, d, :k))
     periods = Vector{Float64}(_per_axis(period, d, :period))
-    # Each axis's factors: a constant column, then its `2K[j]` cosines and
-    # sines. Factor `f` of axis `j` is column `offsets[j] + f` of `F`, and
-    # `H` holds its harmonic (0 for the constant).
+    for j in 1:d
+        K[j] > 0 || throw(ArgumentError("hsgp_periodic_basis: `k` must be positive"))
+        isfinite(periods[j]) && periods[j] > 0 || throw(ArgumentError(
+            "hsgp_periodic_basis: `period` must be finite and positive"))
+        all(isfinite.(axes_[j])) || throw(ArgumentError(
+            "hsgp_periodic_basis: x must be finite"))
+    end
+    PHI = _hsgp_fourier_basis(axes_, K, periods)
+    # Per-axis constants, cosines, then sines; first axis fastest, without
+    # the all-constant product. Only the harmonic metadata is materialized.
     widths = 2 .* K .+ 1
-    offsets = Vector{Int}(undef, d)
-    total = 0
-    for j in 1:d
-        offsets[j] = total
-        total += widths[j]
-    end
-    F = Matrix{Float64}(undef, n, total)
-    H = Vector{Int}(undef, total)
-    for j in 1:d
-        P, h = hsgp_periodic_basis(axes_[j]; k = K[j], period = periods[j])
-        H[offsets[j] + 1] = 0
-        for i in 1:n
-            F[i, offsets[j] + 1] = 1.0
-        end
-        for f in 1:(2 * K[j])
-            H[offsets[j] + 1 + f] = h[f]
-            for i in 1:n
-                F[i, offsets[j] + 1 + f] = P[i, f]
-            end
-        end
-    end
-    # Products in `CartesianIndices(widths)` order (the first axis fastest),
-    # without the first, all-constant one, multiplied axis by axis.
-    M = prod(widths) - 1
-    PHI = Matrix{Float64}(undef, n, M)
+    M = size(PHI, 2)
     harmonics = Matrix{Int}(undef, M, d)
-    modes = Vector{Int}(undef, d)
     for m in 1:M
         r = m
         for j in 1:d
-            modes[j] = r % widths[j] + 1
+            factor = r % widths[j]
             r = r ÷ widths[j]
-            harmonics[m, j] = H[offsets[j] + modes[j]]
-        end
-        for i in 1:n
-            v = F[i, offsets[1] + modes[1]]
-            for j in 2:d
-                v *= F[i, offsets[j] + modes[j]]
-            end
-            PHI[i, m] = v
+            harmonics[m, j] = factor == 0 ? 0 : (factor - 1) % K[j] + 1
         end
     end
     return (by === nothing ? PHI : _grouped_basis(PHI, by), harmonics)

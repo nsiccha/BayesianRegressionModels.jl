@@ -97,10 +97,10 @@ end
     @test !isempty(unstable_local_types(dynamic_cartesian_count, Tuple{Vector{Int}}))
     g = repeat(["a", "b", "c"], 10)
     for (label, axes_, kw, _, _) in SHAPES
-        @test (@inferred Prep.hsgp_basis(axes_...; kw...)) isa Tuple{Matrix{Float64},Matrix{Float64}}
+        @test (@inferred Prep.hsgp_basis(axes_...; kw...)) isa Tuple{AbstractMatrix{Float64},Matrix{Float64}}
         @test isempty(unstable_types(axes_, kw))
         bykw = merge(kw, (; by = g))
-        @test (@inferred Prep.hsgp_basis(axes_...; bykw...)) isa Tuple{Matrix{Float64},Matrix{Float64}}
+        @test (@inferred Prep.hsgp_basis(axes_...; bykw...)) isa Tuple{AbstractMatrix{Float64},Matrix{Float64}}
         @test isempty(unstable_types(axes_, bykw))
     end
     # The grouped layout: column (m - 1) * G + g is basis function m on level g.
@@ -208,7 +208,7 @@ end
         H = length(axes_) == 1 ? Vector{Int} : Matrix{Int}
         bys = isempty(first(axes_)) ? (kw,) : (kw, merge(kw, (; by = g)))
         @testset "$label" for kw in bys
-            @test (@inferred Prep.hsgp_periodic_basis(axes_...; kw...)) isa Tuple{Matrix{Float64},H}
+            @test (@inferred Prep.hsgp_periodic_basis(axes_...; kw...)) isa Tuple{AbstractMatrix{Float64},H}
             @test isempty(unstable_kw_types(Prep.hsgp_periodic_basis, PERIODIC_DEFAULTS, axes_, kw))
         end
     end

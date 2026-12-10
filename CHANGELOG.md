@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.48
+
+- **Breaking:** `StatisticalPreparation.hsgp_basis` and
+  `hsgp_periodic_basis` return read-only matrix-like bases instead of dense
+  matrices. Use `Matrix(PHI)` when a concrete, mutable matrix is needed.
+  Indexed entries, coefficient ordering, grouping and matrix operations keep
+  their mathematical meaning. Each basis snapshots its coordinates and stores
+  per-axis parameters instead of all point-by-mode entries; ordinary vector
+  multiplication also avoids a dense intermediate. Native Enzyme derivatives
+  include coefficients, coordinates and domain width or period.
+
 ## 0.3.46
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
