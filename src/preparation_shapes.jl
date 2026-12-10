@@ -138,22 +138,24 @@ end
 # only the result's size. A Stan-only `@deffun` is typed instead of run.
 # `missing` while a forward read is still unbound.
 function _brm_probed_shape(matrix::NamedColumn, operand)
-    value = try
-        _brm_probe_value(operand, IdDict{Any,Any}())
+    try
+        value = _brm_probe_value(operand, IdDict{Any,Any}())
+        ismissing(value) && return missing
+        value isa Number && return ()
+        value isa AbstractArray{<:Number} && return size(value)
+        throw(ArgumentError("the operand did not yield a numeric scalar or array " *
+            "(got $(typeof(value)))"))
     catch err
         rows, cols = size(parent(parent(matrix)))
         @warn "@brm: `$(name(matrix)) * $operand` keeps the row-scaling meaning of " *
             "bare `*`, which needs $rows entries or one. BRM could not tell the length " *
-            "of `$operand`: evaluating it with $(_BRM_PROBE_PLACEHOLDER) for every model " *
-            "value (or typing a StanBlocks `@deffun` from its signature) failed with: " *
+            "of `$operand`: evaluating it with $(_BRM_PROBE_PLACEHOLDER) for sampled " *
+            "values (or typing a StanBlocks `@deffun` from its signature) failed with: " *
             "$(sprint(showerror, err)). A $rows × $cols data matrix " *
             "contracts with a vector of $cols entries; write `$(name(matrix)) .* ...` " *
             "for row scaling."
         return nothing
     end
-    ismissing(value) && return missing
-    value isa Number && return ()
-    value isa AbstractArray{<:Number} ? size(value) : nothing
 end
 
 # Model values in a shape probe: the value at 0.5 suits a scale, a probability
@@ -182,8 +184,10 @@ end
 # entry, a chosen matrix product contracts and a row scaling broadcasts.
 function _brm_probe_value(x::ExprColumn, cache)
     f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
-    (f === assign || f === (~) || _brm_is_term_head(f) ||
-        (f isa Type && f <: Distributions.Distribution)) && return nothing
+    (f === assign || f === (~) || _brm_is_term_head(f)) && return nothing
+    # A distribution inside a computed value is an ordinary call, e.g.
+    # censored_pmf(Gamma(exp(a), 1); D=4). Sampled declarations were replaced
+    # by shaped placeholders in the NamedColumn method above.
     args = map(arg -> _brm_probe_value(arg, cache), getargs(x))
     kwargs = map(arg -> _brm_probe_value(arg, cache), getkwargs(x))
     (any(isnothing, args) || any(isnothing, values(kwargs))) && return nothing
