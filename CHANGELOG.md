@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.541
+
+- **Breaking:** Random-effect margin records returned by `ranefcoefnames`,
+  `brm_ranef_draws`, descriptor-backed descriptions and TreeArrays margin axes
+  now include `level`. For categorical dummy columns it is the fitted category
+  value, preserving its type and fitted order, including replay with missing
+  categories. Other columns have `level=nothing`. Group labels remain in the
+  block's `levels`. Existing `predictor` and `coefficient` addresses and numerical
+  draws are unchanged; callers comparing whole records must include the new
+  field or compare the address fields explicitly.
+
 ## 0.2.540
 
 - RKBRMI preserves bounded scale priors on `rw`, `cdar` and `car` terms.

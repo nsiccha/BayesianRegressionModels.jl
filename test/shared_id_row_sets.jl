@@ -161,8 +161,8 @@ end
     @test sb.data[:kreis_b_idx] == [1, 2, 2, 4, 4]
     @test sb.data[:n_kreis] == 4
     @test ranefcoefnames(SR.joint(SR.JOINT), :k) ==
-          [(; predictor=:a, coefficient=:Intercept), (; predictor=:a, coefficient=:x),
-           (; predictor=:b, coefficient=:Intercept)]
+          [(; predictor=:a, coefficient=:Intercept, level=nothing), (; predictor=:a, coefficient=:x, level=nothing),
+           (; predictor=:b, coefficient=:Intercept, level=nothing)]
     block = only(ranef_blocks(sb))
     @test (block.group, block.id, block.n_terms, block.n_groups) == (:kreis, :k, 3, 4)
     @test block.levels == ["A", "B", "C", "D"]
@@ -558,9 +558,9 @@ end
     names = BridgeStan.param_names(stan.model; include_tp=true)
     entry = only(brm_ranef_draws(d, draws, names; id=:k))
     @test entry.levels == ["A", "B", "C", "D", "E"]
-    @test entry.margins == [(; predictor=:a, coefficient=:Intercept),
-                            (; predictor=:a, coefficient=:x),
-                            (; predictor=:b, coefficient=:Intercept)]
+    @test entry.margins == [(; predictor=:a, coefficient=:Intercept, level=nothing),
+                            (; predictor=:a, coefficient=:x, level=nothing),
+                            (; predictor=:b, coefficient=:Intercept, level=nothing)]
     @test size(entry.effects) == (1, 5, 3)
     ac = only(adaptive_centering_blocks(sb, unc))
     @test (ac.ranef.n_terms, ac.ranef.n_groups) == (3, 5)

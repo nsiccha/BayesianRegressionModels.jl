@@ -47,8 +47,8 @@ end
     @test :x in popcoefnames(brmi, :mu)
     @test :below_lod in popcoefnames(brmi, :mu)
     @test ranefcoefnames(brmi, :grp) == [
-        (predictor=:mu, coefficient=:Intercept),
-        (predictor=:mu, coefficient=:x),
+        (predictor=:mu, coefficient=:Intercept, level=nothing),
+        (predictor=:mu, coefficient=:x, level=nothing),
     ]
 
     sb = SBBRMI(brmi; mod=@__MODULE__)

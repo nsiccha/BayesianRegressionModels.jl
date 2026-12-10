@@ -249,8 +249,8 @@ end
 
     @test popcoefnames(m, :mu) == [:Intercept, :me_xo]
     @test ranefcoefnames(m, :p) == [
-        (predictor=:mu, coefficient=:Intercept),
-        (predictor=:mu, coefficient=:me_xo),
+        (predictor=:mu, coefficient=:Intercept, level=nothing),
+        (predictor=:mu, coefficient=:me_xo, level=nothing),
     ]
 
     code = code_of(m)

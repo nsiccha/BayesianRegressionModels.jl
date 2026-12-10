@@ -34,9 +34,11 @@ Each block is one named tuple:
   and its `|ID|` (or `nothing`).
 - `by`, `stratum` — a stratified `gr(g, by=b)` block's stratifying column and
   the label of the stratum this entry reports, `nothing` for any other block.
-- `margins` — the ordered `(predictor, coefficient)` addresses of its terms:
+- `margins` — the ordered `(predictor, coefficient, level)` records of its terms:
   [`ranefcoefnames`](@ref) order for an `|ID|` block, the design columns of
-  a plain one.
+  a plain one. A categorical dummy's `level` is its fitted category value
+  (with its original type); other columns have `level=nothing`. These category
+  values label the margins, independently of the group labels in `levels`.
 - `levels` — the group labels, in the order of the effects' level axis.
 - `link`, `inverse_link` — per margin, the margin predictor's LHS link pair,
   the same pair [`brm_ranef_sd_coordinates`](@ref) returns.
@@ -80,7 +82,7 @@ names = BridgeStan.param_names(sm; include_tp=true, include_gq=true)
 draws = reduce(vcat, permutedims(BridgeStan.param_constrain(sm, x;
     include_tp=true, include_gq=true, rng)) for x in unconstrained_draws)
 p = only(brm_ranef_draws(brm_descriptor(sb), draws, names; id=:p))
-p.margins                     # [(predictor=:mu, coefficient=:Intercept), …]
+p.margins                     # [(predictor=:mu, coefficient=:Intercept, level=nothing), …]
 median(p.sd; dims=1)          # between-subject SDs
 median(p.cor[:, 1, 2])        # intercept-slope correlation
 p.effects[:, :, 1]            # draws × subjects: intercept deviations
@@ -350,7 +352,7 @@ function _brm_s2z_ranef_metadata(d)
                 id=ids[k], by=nothing, levels, n_terms=1,
                 n_groups=d.plan.data[block.group_count], noncentered=false)
             push!(result, (; block=entry,
-                margins=((; predictor=block.predictor, coefficient=label),),
+                margins=(_sb_ranef_margin(block.predictor,label,d.plan.preproc),),
                 s2z=(; block, column=k)))
         end
     end

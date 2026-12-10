@@ -639,7 +639,7 @@ end
     # `sd(:, p)` / `cor(:, p)` are untouched by the switch — but `ranefcoefnames`
     # margins are labelled with the PUBLIC predictor name.
     @test ranefcoefnames(linked, :p) ==
-          [(predictor=:Vc, coefficient=:Intercept), (predictor=:Vc, coefficient=:x)]
+          [(predictor=:Vc, coefficient=:Intercept, level=nothing), (predictor=:Vc, coefficient=:x, level=nothing)]
     @test occursin("b_p_subject_L ~ lkj_corr_cholesky(b_p_subject_lkj_eta);", linked_code)
     # Homogeneous univariate margins take the direct native-Stan path, not the
     # generated `brm_vector_prior_` family.
@@ -710,9 +710,9 @@ end
     @test popcoefnames(pk, :log_CL) === nothing
     # One shared `|p|` block over three link-declared predictors: the margins are
     # labelled with the bare names, in formula order.
-    @test ranefcoefnames(pk, :p) == [(predictor=:CL, coefficient=:Intercept),
-                                     (predictor=:Vc, coefficient=:Intercept),
-                                     (predictor=:Ka, coefficient=:Intercept)]
+    @test ranefcoefnames(pk, :p) == [(predictor=:CL, coefficient=:Intercept, level=nothing),
+                                     (predictor=:Vc, coefficient=:Intercept, level=nothing),
+                                     (predictor=:Ka, coefficient=:Intercept, level=nothing)]
 
     sb = SBBRMI(pk; mod=@__MODULE__, total_groups=())
     code = StanBlocks.stan_code(sb)

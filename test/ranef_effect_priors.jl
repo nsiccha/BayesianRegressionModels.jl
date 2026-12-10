@@ -52,12 +52,12 @@ end
 
     margins = ranefcoefnames(brmi, :p)
     @test margins == [
-        (; predictor=:eta_CL, coefficient=:Intercept),
-        (; predictor=:eta_Vc, coefficient=:Intercept),
-        (; predictor=:eta_Vc, coefficient=:x),
-        (; predictor=:eta_Vc, coefficient=:cat_dummy_2),
-        (; predictor=:eta_Vc, coefficient=:cat_dummy_3),
-        (; predictor=:eta_Q, coefficient=:x),
+        (; predictor=:eta_CL, coefficient=:Intercept, level=nothing),
+        (; predictor=:eta_Vc, coefficient=:Intercept, level=nothing),
+        (; predictor=:eta_Vc, coefficient=:x, level=nothing),
+        (; predictor=:eta_Vc, coefficient=:cat_dummy_2, level=2),
+        (; predictor=:eta_Vc, coefficient=:cat_dummy_3, level=3),
+        (; predictor=:eta_Q, coefficient=:x, level=nothing),
     ]
     @test isnothing(ranefcoefnames(brmi, :absent))
 
@@ -377,8 +377,8 @@ end
     joined_sb = SBBRMI(joined_id(df); mod=@__MODULE__, total_groups=())
     @test only(ranef_blocks(joined_sb)).n_terms == 2
     @test ranefcoefnames(joined_id(df), :p) ==
-          [(; predictor=:eta_a, coefficient=:Intercept),
-           (; predictor=:eta_b, coefficient=:Intercept)]
+          [(; predictor=:eta_a, coefficient=:Intercept, level=nothing),
+           (; predictor=:eta_b, coefficient=:Intercept, level=nothing)]
     @test_throws "shares no label" SBBRMI(
         joined_id(merge(df, (; cat=["a", "b", "c", "a", "b", "c"])));
         mod=@__MODULE__, total_groups=())
@@ -424,9 +424,9 @@ end
     end
     brmi = cross(df)
     @test margin_names(brmi) == [
-        (; predictor=:eta_Vc, coefficient=:Intercept),
-        (; predictor=:eta_Vc, coefficient=:x),
-        (; predictor=:eta_Q, coefficient=:x),
+        (; predictor=:eta_Vc, coefficient=:Intercept, level=nothing),
+        (; predictor=:eta_Vc, coefficient=:x, level=nothing),
+        (; predictor=:eta_Q, coefficient=:x, level=nothing),
     ]
     # Block default 1/2 on the intercept margin; BOTH `x` margins take 3.
     cross_code = rates(brmi)

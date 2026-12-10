@@ -2,6 +2,7 @@
 # Run: julia --startup-file=no --project=test test/string_ranef.jl
 using Test, BayesianRegressionModels, StanBlocks, LogDensityProblems, Random
 import CategoricalArrays as CA
+import BridgeStan as BS
 
 const BRM = BayesianRegressionModels
 const STRING_RANEF_DATA = (;
@@ -100,12 +101,12 @@ end
     end
     brmi = builder(STRING_RANEF_DATA)
     @test ranefcoefnames(brmi, :p) == [
-        (; predictor=:mu, coefficient=:c_dummy_1),
-        (; predictor=:mu, coefficient=:c_dummy_2),
-        (; predictor=:mu, coefficient=:c_dummy_3),
-        (; predictor=:sigma, coefficient=:Intercept),
-        (; predictor=:sigma, coefficient=:c_dummy_2),
-        (; predictor=:sigma, coefficient=:c_dummy_3)]
+        (; predictor=:mu, coefficient=:c_dummy_1, level="a"),
+        (; predictor=:mu, coefficient=:c_dummy_2, level="b"),
+        (; predictor=:mu, coefficient=:c_dummy_3, level="c"),
+        (; predictor=:sigma, coefficient=:Intercept, level=nothing),
+        (; predictor=:sigma, coefficient=:c_dummy_2, level="b"),
+        (; predictor=:sigma, coefficient=:c_dummy_3, level="c")]
     sb = string_ranef_sb(builder)
     @test sb.data[:n_terms_p_g] == 6
     @test sb.data[:c_dummy_1] == Float64.(STRING_RANEF_DATA.c .== "a")
@@ -139,6 +140,19 @@ end
     problem = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "string-ranef", "model.stan"))
     n = LogDensityProblems.dimension(problem)
     @test n == 2 + 3 + 3 + 3 * 4
+    # Match the category on each returned margin to its actual compiled row
+    # contribution. Swapping labels must change this result at a nonzero draw.
+    q = collect(range(-0.3, 0.4; length=n))
+    names = BS.param_names(problem.model; include_tp=true)
+    draws = permutedims(BS.param_constrain(problem.model, q; include_tp=true))
+    block = only(brm_ranef_draws(brm_descriptor(sb), draws, names))
+    row_effects = draws[1, [findfirst(==("r_mu_g.$r"), names) for r in eachindex(data.c)]]
+    function labelled_rows(margins)
+        [block.effects[1, findfirst(==(data.g[r]), block.levels),
+            findfirst(m -> m.level == data.c[r], margins)] for r in eachindex(data.c)]
+    end
+    @test labelled_rows(block.margins) ≈ row_effects
+    @test !isapprox(labelled_rows(reverse(block.margins)), row_effects)
     for q in (zeros(n), collect(range(-0.3, 0.4; length=n)))
         lp, gradient = LogDensityProblems.logdensity_and_gradient(problem, q)
         @test isfinite(lp)

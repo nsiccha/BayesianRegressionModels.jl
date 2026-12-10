@@ -425,7 +425,9 @@ _brm_start_block_cor(id, margins, C) = error(
 # The block's margins `ms` as positions in the target's `ranefcoefnames` order.
 function _brm_start_margin_positions(t, ms)
     map(collect(ms)) do m
-        j = findall(==(Tuple(m)), t.margins)
+        # RK stores address pairs; Stan's named records also carry category metadata.
+        predictor, coefficient = m
+        j = findall(==((predictor, coefficient)), t.margins)
         length(j) == 1 || error(
             "brm_start: internal: margin $m of `|$(t.id)|` occurs $(length(j)) " *
             "times among $(Tuple(t.margins))")

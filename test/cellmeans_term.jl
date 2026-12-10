@@ -469,9 +469,9 @@ end
         y ~ Normal(mu, 1.0)
     end
     @test ranefcoefnames(shared, :p) == [
-        (predictor=:mu, coefficient=:c_dummy_1),
-        (predictor=:mu, coefficient=:c_dummy_2),
-        (predictor=:mu, coefficient=:c_dummy_3)]
+        (predictor=:mu, coefficient=:c_dummy_1, level=1),
+        (predictor=:mu, coefficient=:c_dummy_2, level=2),
+        (predictor=:mu, coefficient=:c_dummy_3, level=3)]
     sb = sbbrmi(shared)
     code = stan(sb)
     @test sb.data[:n_terms_p_g] == 3
@@ -483,9 +483,9 @@ end
         y ~ Normal(mu, 1.0)
     end
     @test ranefcoefnames(treated, :p) == [
-        (predictor=:mu, coefficient=:Intercept),
-        (predictor=:mu, coefficient=:c_dummy_2),
-        (predictor=:mu, coefficient=:c_dummy_3)]
+        (predictor=:mu, coefficient=:Intercept, level=nothing),
+        (predictor=:mu, coefficient=:c_dummy_2, level=2),
+        (predictor=:mu, coefficient=:c_dummy_3, level=3)]
     @test sbbrmi(treated).data[:n_terms_p_g] == 3
 end
 

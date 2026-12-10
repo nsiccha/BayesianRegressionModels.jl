@@ -81,9 +81,9 @@ end
            (:sd, :mu__probe__nocor__3, nothing, nothing),
            (:sd, :sigma__probe, nothing, nothing)]
     @test ranefcoefnames(parent_brmi, :mu__probe__nocor__2) ==
-          [(; predictor=:mu, coefficient=:c1)]
+          [(; predictor=:mu, coefficient=:c1, level=nothing)]
     @test ranefcoefnames(parent_brmi, :sigma__probe) ==
-          [(; predictor=:sigma, coefficient=:Intercept)]
+          [(; predictor=:sigma, coefficient=:Intercept, level=nothing)]
     # Resolving the parent again changes nothing, so replay is stable.
     @test BRM._brm_resolve_prior_addresses(parent_brmi) === parent_brmi
     @test code(reprocess(sb, DF)) == code(sb)

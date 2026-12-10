@@ -124,7 +124,7 @@ end
 
 function _brmd_ranef_metadata(d)
     buckets = _sb_collect_id_buckets(d.plan.parent)
-    overrides = _sb_ranef_effect_overrides(d.plan.parent,buckets)
+    overrides = _sb_ranef_effect_overrides(d.plan.parent,buckets; frozen_preproc=d.plan.preproc)
     result = NamedTuple[]
     for (index,block) in enumerate(_ranef_blocks(d.plan,d.stan))
         # A marginalized `|ID|` block (src/sb_marginal_ranef.jl) samples its
@@ -136,13 +136,13 @@ function _brmd_ranef_metadata(d)
         declaration = only(declarations)
         binding=get(d.plan.bindings,block.binding,NamedTuple())
         margins = if isnothing(block.id)
-            haskey(binding,:columns) ? Tuple((;predictor=binding.predictor,coefficient=label)
-                for label in binding.columns) : Tuple((; predictor=x.logical, coefficient=label)
+            haskey(binding,:columns) ? Tuple(_sb_ranef_margin(binding.predictor,label,d.plan.preproc)
+                for label in binding.columns) : Tuple(_sb_ranef_margin(x.logical,label,d.plan.preproc)
                   for x in d.outputs if x.declaration !== nothing &&
                       x.declaration.target === block.binding && x.labels !== nothing
                   for label in x.labels)
         else
-            Tuple(ranefcoefnames(d.plan.parent,block.id))
+            Tuple(_sb_ranefcoefnames(buckets,block.id; frozen_preproc=d.plan.preproc))
         end
         # Independent || blocks are actually emitted as separate one-column
         # blocks. Dimension and membership follow the prepared executable plan.
@@ -171,7 +171,7 @@ function _brmd_ranef_metadata(d)
             key = (:random_effect, isnothing(id) ? (:independent,index) : id, b.group)
             block = (; binding=t.name, family=:brm_total, group=b.group, id, by=nothing,
                 levels, n_terms=1, n_groups=d.plan.data[b.group_count], noncentered=false)
-            push!(result,(; key,block,margins=((;predictor=b.predictor,coefficient=label),),
+            push!(result,(; key,block,margins=(_sb_ranef_margin(b.predictor,label,d.plan.preproc),),
                 configuration=nothing,declaration=t.declaration,correlated=false,correlation=:none,
                 # An absorbed `|ID|` has exactly one margin, so it is never shared.
                 shared=false,total=(;binding=t.binding,column=k)))
