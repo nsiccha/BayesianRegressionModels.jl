@@ -34,8 +34,19 @@ brm_distribution_type(::Type{D}) where {D<:Distribution} = D
 brm_distribution_type(::Type{D}) where {D<:LocationScale} = D
 brm_distribution_type(_) = nothing
 
-_brm_prior_constructor(constructor) = !isnothing(brm_distribution_type(constructor))
+_brm_prior_constructor(constructor) =
+    !isnothing(brm_distribution_type(constructor)) || _brm_observation_family(constructor)
 _brm_prior_constructor(::Type{Horseshoe}) = true
+
+# A caller's observation family that is a function rather than a Distribution
+# type, such as an `@lpxf` family (`nb_cases`) or a family token with an RK law,
+# is a law too. Each backend registers its own family. So an unbound
+# `y ~ nb_cases(mu, ...)` is a sampled declaration (an omitted response) on
+# every backend, not a formula term, as an unbound `y ~ Poisson(mu)` is. The
+# registration says nothing about its value shape: `brm_distribution_type`
+# still declares a whole-vector or matrix event.
+_brm_observation_family(constructor) =
+    _brm_stan_observation_family(constructor) || _rk_observation_family(constructor)
 _brm_prior_constructor(::typeof(LKJCovarianceFactor)) = true
 _brm_prior_expression(@nospecialize(x)) = false
 _brm_prior_expression(@nospecialize(x::ExprColumn)) = _brm_prior_constructor(getf(x))

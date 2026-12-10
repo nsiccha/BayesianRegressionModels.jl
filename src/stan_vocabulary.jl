@@ -56,6 +56,15 @@ declared with `@lpxf`), or `nothing` for any other value.
 _brm_stan_value_family_label(callable) = nothing
 
 """
+    _brm_stan_observation_family(callable)
+
+Whether `callable` is a function SLIC samples as a family: a caller's `@lpxf`
+family such as `nb_cases`, whose `_rng` companion forward-simulates an omitted
+response. `false` for any other value, and always without StanBlocks.
+"""
+_brm_stan_observation_family(callable) = false
+
+"""
     _brm_stan_family_support(f, typed_args...)
 
 StanBlocks' support record (`kind`, `type`, `size`, `support`) for a SLIC

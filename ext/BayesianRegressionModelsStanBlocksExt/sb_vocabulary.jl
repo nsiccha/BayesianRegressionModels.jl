@@ -28,6 +28,11 @@ end
 
 _brm_stan_value_family_label(callable::StanBlocks.ValueFamily) = callable.label
 
+# SLIC's own sampling dispatch: a registered family resolves `lpxf_expr` to a
+# method more specific than the generic fallback, which no formula term does.
+_brm_stan_observation_family(f::Function) =
+    which(StanBlocks.lpxf_expr, Tuple{typeof(f)}) !== which(StanBlocks.lpxf_expr, Tuple{Any})
+
 _brm_stan_family_support(f::Function, typed_args...) =
     StanBlocks.family_support(f, typed_args...)
 

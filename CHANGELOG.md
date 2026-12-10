@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.538
+
+- An unbound statement whose law is a caller's observation family written as a
+  function, an `@lpxf` family such as EpiRenewal's `nb_cases` or a family token
+  with an `_rk_observation_source!` law, is an omitted response on both
+  backends, as an unbound `y ~ Poisson(mu)` is. Before, BRM read
+  `y ~ nb_cases(mu, cluster, observed)` with `y` omitted as a formula predictor
+  whose term is the family call: SBBRMI recovered when it emitted the
+  statement, but RKBRMI's `rk_prior_draws` failed with "predictor `y` term
+  `nb_cases(mu, cluster, observed)` references `mu`, which is not a raw data
+  column". RKBRMI now draws the parameters and replays them like the
+  Distributions family's model, and keeps a bound response's fit beside an
+  omitted one. SBBRMI's programs are unchanged, and it now also lowers such a
+  family when `brm_distribution_type` declares its shape, which failed with
+  "distribution `nb_cases` has no Stan translation"
+  (`test/omitted_custom_family.jl`).
+
 ## 0.2.537
 
 - Formula offsets accept a numeric data matrix contracted with a model vector:
