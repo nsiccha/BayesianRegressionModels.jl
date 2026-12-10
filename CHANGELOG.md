@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.533
+
+- A call with keyword arguments reaches an RK callable-source provider of its
+  own: `_rk_callable_source!(definitions, bindings, entry, f, ::Val{N},
+  ::Val{K})`, `N` the positional arguments and `K` the sorted keyword names
+  (`Val((:pop,))`). An RK graph's nested call takes positional arguments only,
+  so the entry it emits takes the keywords' values as its last ports, in the
+  order of `K`, and BRM rewrites the calls to pass them so. Each set of keyword
+  names is its own signature with its own entry, as an argument count is. A
+  callable without such a method is asked as before, by argument count with
+  its keywords kept (`test/rk_callable_source_arity.jl`).
+- The EpiRenewal example package's `renewal` takes a finite susceptible pool,
+  `renewal(...; pop = N)`, in every form, on both backends: one population
+  (a vector of masses or a `do` body), independent patches (a new form,
+  `renewal(gen_pmf, R, past)` with a `H × P` past) and coupled patches. A day
+  of pressure `x = R * force` infects `S * (1 - exp(-x / pop))` of the `S`
+  susceptibles left (mass action), starting from `pop` less the seeded past;
+  `expm1` keeps a small share exact. Without `pop` it is the plain renewal.
+  Patches take one pool each or one size for all, and a pool of `Inf` is no
+  pool. Stan, RKBRMI (Enzyme reverse mode), its JAX module and the C++ chain
+  agree with each other and with the process written out in BigFloat.
+
 ## 0.2.532
 
 - A numeric data matrix times a vector that a call computed contracts, as

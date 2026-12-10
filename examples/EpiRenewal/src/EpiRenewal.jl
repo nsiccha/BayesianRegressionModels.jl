@@ -9,6 +9,7 @@ sits between the reproduction number and the counts:
 
     past = seeded_history(log_I0, exp(log_R), gen_pmf, 14)   # infections before day 1
     I    = renewal(gen_pmf, exp(log_R), past)                # I[t] = R[t] * sum_s gen[s] * I[t - s]
+                                                             # (`; pop = N`: out of a finite pool)
     Y    = delay(delay_pmf, I, past)                         # Y[t] = sum_d pmf[d] * I[t - d]
     cases ~ nb_cases(Y, cluster, observed)
 
@@ -160,36 +161,79 @@ StanBlocks.@deffun begin
         past
     end
 
+    # ── a finite susceptible pool, `renewal(...; pop)` ──
+    # A day's pressure x (R times its force of infection: the plain renewal's new
+    # infections) infects S * (1 - exp(-x / pop)) of the S susceptibles left and
+    # leaves S * exp(-x / pop): mass action (Reed–Frost), so R is the basic
+    # reproduction number and S / pop scales it. `expm1` keeps a small share
+    # exact. The pool starts at pop less the seeded past. `pop = Inf`, the
+    # default, is no pool: the plain renewal.
+    positive_part(x::real)::real = x > 0.0 ? x : 0.0
+    pool_start(pop::real, seeded::real)::real = is_inf(pop) ? 0.0 : positive_part(pop - seeded)
+    pool_share(pressure::real, pop::real)::real = is_inf(pop) ? 0.0 : positive_part(pressure / pop)
+    infections_from(pressure::real, left::real, pop::real)::real =
+        is_inf(pop) ? clamp_between(pressure, 0.0, 1e15) : left * -expm1(-pool_share(pressure, pop))
+    pool_after(pressure::real, left::real, pop::real)::real = left * exp(-pool_share(pressure, pop))
+    # several patches: one pool for each, or one size for all
+    pool_of(pop::real, g::int)::real = pop
+    pool_of(pop::vector[P], g::int)::real = pop[g]
+
     # ── renewal: I[t] = R[t] * sum_{s = 1}^{G} gen[s] * I[t - s] ──
-    renewal(gen_pmf::vector[G], R::vector[T], past::vector[H])::vector[T] = begin
+    renewal(gen_pmf::vector[G], R::vector[T], past::vector[H]; pop::real = positive_infinity())::vector[T] = begin
         I::vector[T]
+        S = pool_start(pop, sum(past))
         for t in 1:T
             force = 0.0
             for s in 1:G
                 force += gen_pmf[s] * at_day(I, past, t - s)
             end
-            I[t] = clamp_between(R[t] * force, 0.0, 1e15)
+            I[t] = infections_from(R[t] * force, S, pop)
+            S = pool_after(R[t] * force, S, pop)
         end
         I
     end
     # the generation interval as a function of the lag s = 1 .. G
-    renewal(gen, R::vector[T], past::vector[H], G::int)::vector[T] = begin
+    renewal(gen, R::vector[T], past::vector[H], G::int; pop::real = positive_infinity())::vector[T] = begin
         I::vector[T]
+        S = pool_start(pop, sum(past))
         for t in 1:T
             force = 0.0
             for s in 1:G
                 force += gen(s) * at_day(I, past, t - s)
             end
-            I[t] = clamp_between(R[t] * force, 0.0, 1e15)
+            I[t] = infections_from(R[t] * force, S, pop)
+            S = pool_after(R[t] * force, S, pop)
         end
         I
     end
+    # independent patches: I[t, g] = R[t, g] * sum_s gen[s] * I[t - s, g]
+    renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P]; pop = positive_infinity())::vector[N] = begin
+        T = N ÷ P
+        Rm = to_matrix(R, T, P)
+        I::matrix[T, P]
+        for g in 1:P
+            S = pool_start(pool_of(pop, g), sum(col(past, g)))
+            for t in 1:T
+                force = 0.0
+                for s in 1:G
+                    force += gen_pmf[s] * at_day(col(I, g), col(past, g), t - s)
+                end
+                I[t, g] = infections_from(Rm[t, g] * force, S, pool_of(pop, g))
+                S = pool_after(Rm[t, g] * force, S, pool_of(pop, g))
+            end
+        end
+        to_vector(I)
+    end
     # coupled patches: I[t, g] = R[t, g] * sum_h K[g, h] * sum_s gen[s] * I[t - s, h]
-    renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], K::matrix[P, P])::vector[N] = begin
+    renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], K::matrix[P, P]; pop = positive_infinity())::vector[N] = begin
         T = N ÷ P
         Rm = to_matrix(R, T, P)
         I::matrix[T, P]
         force::vector[P]
+        S::vector[P]
+        for g in 1:P
+            S[g] = pool_start(pool_of(pop, g), sum(col(past, g)))
+        end
         for t in 1:T
             for h in 1:P
                 force[h] = 0.0
@@ -198,11 +242,12 @@ StanBlocks.@deffun begin
                 end
             end
             for g in 1:P
-                pressure = 0.0
+                mixed = 0.0
                 for h in 1:P
-                    pressure += K[g, h] * force[h]
+                    mixed += K[g, h] * force[h]
                 end
-                I[t, g] = clamp_between(Rm[t, g] * pressure, 0.0, 1e15)
+                I[t, g] = infections_from(Rm[t, g] * mixed, S[g], pool_of(pop, g))
+                S[g] = pool_after(Rm[t, g] * mixed, S[g], pool_of(pop, g))
             end
         end
         to_vector(I)

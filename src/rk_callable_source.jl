@@ -1,6 +1,7 @@
 """
     _rk_callable_source!(definitions, bindings, entry, f)
     _rk_callable_source!(definitions, bindings, entry, f, ::Val{N})
+    _rk_callable_source!(definitions, bindings, entry, f, ::Val{N}, ::Val{K})
 
 Source provider for an exact ordinary callable identity used by an emitted
 expression, including calls nested inside an anonymous kernel. Return
@@ -42,54 +43,149 @@ emitting an entry with `N` ports. A program calling it with several counts asks
 once per count, each time with its own fresh `entry`, and its call sites with
 that count call that entry. A callable the program also reads as a value
 (passed on as an argument) is asked through the first form only.
+
+The third form answers calls with keyword arguments, `f(args...; k = v, ...)`
+with `N` positional arguments and `K` the tuple of their keyword names in
+sorted order (`Val((:pop,))`). A nested RK graph call takes positional
+arguments only, so a provider claiming this form emits an entry with
+`N + length(K)` ports: the positional arguments, then each keyword's value in
+the order of `K`, and BRM rewrites every such call to pass them that way. Each
+set of keyword names is its own signature and is asked with its own fresh
+`entry`, as an argument count is (`renewal(g, R, past)` and
+`renewal(g, R, past; pop = N)` read two entries). Its default claims nothing:
+without a method of its own, such a call is asked through the second form
+with its keywords kept, which an ordinary Julia `function` entry can take.
+A broadcast call `f.(args...; k = v)` has no positional spelling and is refused
+once the third form claims its signature.
 Extend with `import BayesianRegressionModels: _rk_callable_source!`.
 """
 _rk_callable_source!(definitions, bindings, entry, f) = nothing
 _rk_callable_source!(definitions, bindings, entry, f, ::Val) =
     _rk_callable_source!(definitions, bindings, entry, f)
+_rk_callable_source!(definitions, bindings, entry, f, ::Val, ::Val) = nothing
 
 # The RK extension recognizes package-owned kernel graphs supplied as leaves.
 _rk_record_provider_binding!(code, name, value, provider_args) = nothing
 
-_rk_positional_count(args) = count(arg -> !Meta.isexpr(arg, (:parameters, :kw)), args)
+_rk_is_keyword_argument(arg) = Meta.isexpr(arg, (:parameters, :kw))
+_rk_positional_count(args) = count(!_rk_is_keyword_argument, args)
 
-# The positional argument counts at which `x` calls `name`, as `name(args...)`
-# or `name.(args...)`; `nothing` once `x` also reads `name` as a value.
-_rk_call_arities!(arities, name, x) = x === name ? nothing : arities
-function _rk_call_arities!(arities, name, x::Expr)
+# A call's keyword arguments as `name => value`, in the order written: from a
+# `; …` block (`k = v`, or `k` for `k = k`) or written `f(a, k = v)`;
+# `nothing` if one has no name of its own (a splat `; rest...`) or a name
+# repeats.
+function _rk_call_keywords(args)
+    keywords = Pair{Symbol,Any}[]
+    keyword(arg::Symbol) = arg => arg
+    keyword(arg) = Meta.isexpr(arg, (:kw, :(=))) && arg.args[1] isa Symbol ?
+        arg.args[1] => arg.args[2] : nothing
+    for arg in args, item in (Meta.isexpr(arg, :parameters) ? arg.args :
+                              Meta.isexpr(arg, :kw) ? (arg,) : ())
+        named = keyword(item)
+        (named === nothing || first(named) in first.(keywords)) && return nothing
+        push!(keywords, named)
+    end
+    keywords
+end
+
+# A call's signature: its positional argument count and its keyword names,
+# sorted, so `f(a; x, y)` and `f(a; y, x)` share one. Keywords without names
+# of their own leave it to the argument count.
+function _rk_call_signature(args)
+    keywords = _rk_call_keywords(args)
+    (_rk_positional_count(args), keywords === nothing ? () : Tuple(sort!(first.(keywords))))
+end
+
+# The arguments of `x` as a call of `name`, `name(args...)` or
+# `name.(args...)`, or `nothing`.
+_rk_called_arguments(x, name) = nothing
+function _rk_called_arguments(x::Expr, name)
     args = x.args
-    if x.head === :call && first(args) === name
-        args = args[2:end]
-        push!(arities, _rk_positional_count(args))
-    elseif x.head === :. && length(args) == 2 && first(args) === name &&
-            Meta.isexpr(args[2], :tuple)
-        args = args[2].args
-        push!(arities, _rk_positional_count(args))
-    end
-    for arg in args
-        _rk_call_arities!(arities, name, arg) === nothing && return nothing
-    end
-    arities
+    x.head === :call && first(args) === name && return args[2:end]
+    x.head === :. && length(args) == 2 && first(args) === name &&
+        Meta.isexpr(args[2], :tuple) && return args[2].args
+    nothing
 end
 
-# `x` with its calls of `name` with `arity` positional arguments calling `to`.
-_rk_rename_calls(x, name, arity, to) = x
-function _rk_rename_calls(x::Expr, name, arity, to)
-    args = Any[_rk_rename_calls(arg, name, arity, to) for arg in x.args]
-    if x.head === :call && first(args) === name
-        _rk_positional_count(args[2:end]) == arity && (args[1] = to)
-    elseif x.head === :. && length(args) == 2 && first(args) === name &&
-            Meta.isexpr(args[2], :tuple)
-        _rk_positional_count(args[2].args) == arity && (args[1] = to)
+# The signatures with which `x` calls `name`; `nothing` once `x` also reads
+# `name` as a value.
+_rk_call_signatures!(signatures, name, x) = x === name ? nothing : signatures
+function _rk_call_signatures!(signatures, name, x::Expr)
+    called = _rk_called_arguments(x, name)
+    called === nothing || push!(signatures, _rk_call_signature(called))
+    for arg in something(called, x.args)
+        _rk_call_signatures!(signatures, name, arg) === nothing && return nothing
     end
-    Expr(x.head, args...)
+    signatures
 end
+
+# `x` with its calls of `name` calling `to` where `signature_of` maps their
+# signature to `signature`.
+_rk_rename_calls(x, name, signature, to, signature_of=identity) = x
+function _rk_rename_calls(x::Expr, name, signature, to, signature_of=identity)
+    args = Any[_rk_rename_calls(arg, name, signature, to, signature_of) for arg in x.args]
+    renamed = Expr(x.head, args...)
+    called = _rk_called_arguments(renamed, name)
+    called !== nothing && signature_of(_rk_call_signature(called)) == signature &&
+        (renamed.args[1] = to)
+    renamed
+end
+
+# `x` with each call of `name` passing its keywords' values positionally,
+# after its positional arguments and in the order of their sorted names: the
+# ports of an entry a provider emitted for that signature.
+_rk_positional_calls(x, name) = x
+function _rk_positional_calls(x::Expr, name)
+    args = Any[_rk_positional_calls(arg, name) for arg in x.args]
+    x.head === :call && first(args) === name || return Expr(x.head, args...)
+    keywords = sort!(something(_rk_call_keywords(args[2:end])); by=first)
+    Expr(:call, name, filter(!_rk_is_keyword_argument, args[2:end])..., last.(keywords)...)
+end
+function _rk_refuse_broadcast_keywords(x::Expr, name, callable)
+    called = _rk_called_arguments(x, name)
+    x.head === :. && called !== nothing && any(_rk_is_keyword_argument, called) && error(
+        "RK source: `$(something(_rk_callable_own_name(callable), name)).(…; …)` broadcasts " *
+        "a call with keyword arguments, " *
+        "which its provider's positional entry cannot take; call it without the dot")
+    foreach(arg -> _rk_refuse_broadcast_keywords(arg, name, callable), x.args)
+end
+_rk_refuse_broadcast_keywords(x, name, callable) = nothing
 
 # Whether `callable` has a provider method for `arity` arguments of its own,
 # rather than the default that forwards to the first form.
 _rk_callable_counts_arity(callable, arity) =
     which(_rk_callable_source!, Tuple{Any,Any,Any,Core.Typeof(callable),Val{arity}}) !==
         which(_rk_callable_source!, Tuple{Any,Any,Any,Any,Val})
+# Whether `callable` has a provider method for `arity` positional arguments
+# and the keyword names `keywords`, rather than the default that claims nothing.
+_rk_callable_counts_keywords(callable, arity, keywords) =
+    which(_rk_callable_source!,
+        Tuple{Any,Any,Any,Core.Typeof(callable),Val{arity},Val{keywords}}) !==
+        which(_rk_callable_source!, Tuple{Any,Any,Any,Any,Val,Val})
+# The signature a call of `callable` is asked by: its keyword names count only
+# where a provider method of its own answers them; otherwise the call is asked
+# by its argument count, keywords kept, as before keyword signatures existed.
+_rk_callable_signature(callable, (arity, keywords)) =
+    isempty(keywords) || _rk_callable_counts_keywords(callable, arity, keywords) ?
+        (arity, keywords) : (arity, ())
+# Whether a signature reaches a provider method of its own.
+_rk_callable_counts(callable, (arity, keywords)) = isempty(keywords) ?
+    _rk_callable_counts_arity(callable, arity) :
+    _rk_callable_counts_keywords(callable, arity, keywords)
+
+# A fresh entry name for one signature of a callable called with several.
+_rk_signature_entry(entry, (arity, keywords)) =
+    Symbol(join((entry, arity, keywords...), "_"))
+
+# The provider's question for one entry: in the first form while the program
+# calls it with several signatures and none has a method of its own, else by
+# argument count and, where it has them, keyword names.
+function _rk_callable_question(definitions, bindings, entry, callable, signature)
+    signature === nothing && return (definitions, bindings, entry, callable)
+    arity, keywords = signature
+    isempty(keywords) ? (definitions, bindings, entry, callable, Val(arity)) :
+        (definitions, bindings, entry, callable, Val(arity), Val(keywords))
+end
 
 # The provider arguments naming the method that answered, for the extension's
 # reusable-code check: a first-form provider also answers a `::Val{N}` question.
@@ -100,7 +196,7 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
     definitions = copy(emitted.defs)
     main = emitted.main
     laws = emitted.laws
-    pending = Tuple{Symbol,Any,Union{Nothing,Int}}[(entry, callable, nothing)
+    pending = Tuple{Symbol,Any,Any}[(entry, callable, nothing)
         for (entry, callable) in emitted.bindings]
     bindings = Pair{Symbol,Any}[]
     claimed = IdDict{Any,Symbol}()
@@ -108,42 +204,44 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
     used = _rk_source_symbols!(Set{Symbol}(first.(emitted.bindings)), main)
     _rk_source_symbols!(used, definitions)
     while !isempty(pending)
-        entry, callable, arity = popfirst!(pending)
-        if arity === nothing
+        # `signature` is `nothing` until this entry's calls have been read.
+        entry, callable, signature = popfirst!(pending)
+        if signature === nothing
             haskey(claimed, callable) && error(
                 "RK source: provider for `$(claimed[callable])` rebound its original callable as `$entry`")
-            arities = Set{Int}()
+            signature_of = s -> _rk_callable_signature(callable, s)
+            found = Set{Tuple{Int,Tuple}}()
             for source in (main, definitions..., values(laws)...)
-                arities = _rk_call_arities!(arities, entry, source)
-                arities === nothing && break
+                found = _rk_call_signatures!(found, entry, source)
+                found === nothing && break
             end
-            counts = arities === nothing ? Int[] : sort!(collect(arities))
-            if length(counts) > 1 && any(count -> _rk_callable_counts_arity(callable, count), counts)
-                # One entry per argument count; that count's calls read it.
+            signatures = found === nothing ? Tuple{Int,Tuple}[] :
+                sort!(unique!(map(signature_of, collect(found))))
+            if length(signatures) > 1 && any(s -> _rk_callable_counts(callable, s), signatures)
+                # One entry per signature; that signature's calls read it.
                 names = Symbol[entry]
-                for count in counts[2:end]
-                    name = Symbol(entry, "_", count)
+                for s in signatures[2:end]
+                    name = _rk_signature_entry(entry, s)
                     while name in used
                         name = Symbol(name, "_")
                     end
                     push!(used, name)
                     push!(names, name)
-                    main = _rk_rename_calls(main, entry, count, name)
-                    definitions = Expr[_rk_rename_calls(definition, entry, count, name)
+                    main = _rk_rename_calls(main, entry, s, name, signature_of)
+                    definitions = Expr[_rk_rename_calls(definition, entry, s, name, signature_of)
                         for definition in definitions]
-                    laws = Dict{Symbol,Any}(key => _rk_rename_calls(law, entry, count, name)
+                    laws = Dict{Symbol,Any}(key => _rk_rename_calls(law, entry, s, name, signature_of)
                         for (key, law) in laws)
                 end
-                prepend!(pending, [(name, callable, count) for (name, count) in zip(names, counts)])
+                prepend!(pending, [(name, callable, s) for (name, s) in zip(names, signatures)])
                 continue
             end
-            length(counts) == 1 && (arity = only(counts))
+            signature = length(signatures) == 1 ? only(signatures) : nothing
         end
         provider_definitions = Expr[]
         provider_bindings = Pair{Symbol,Any}[]
-        question = arity === nothing ?
-            (provider_definitions, provider_bindings, entry, callable) :
-            (provider_definitions, provider_bindings, entry, callable, Val(arity))
+        question = _rk_callable_question(provider_definitions, provider_bindings, entry,
+            callable, signature)
         result = _rk_callable_source!(question...)
         if result === nothing
             isempty(provider_definitions) && isempty(provider_bindings) || error(
@@ -159,6 +257,15 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
             push!(names, source.name)
         end
         entry in names || error("RK source: callable provider did not define its entry `$entry`")
+        if signature !== nothing && !isempty(last(signature))
+            # Its calls pass their keywords' values as the entry's last ports.
+            for source in (main, definitions..., values(laws)...)
+                _rk_refuse_broadcast_keywords(source, entry, callable)
+            end
+            main = _rk_positional_calls(main, entry)
+            definitions = Expr[_rk_positional_calls(definition, entry) for definition in definitions]
+            laws = Dict{Symbol,Any}(key => _rk_positional_calls(law, entry) for (key, law) in laws)
+        end
         if callable isa _RKConstantEvaluator && length(provider_definitions) == 1
             reusable_code[entry] = only(provider_definitions)
             for (name, value) in provider_bindings

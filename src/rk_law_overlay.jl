@@ -161,11 +161,15 @@ _rk_rename_laws(laws, renames) = isempty(renames) || isempty(laws) ? laws :
 
 # A law's statements read and call names like the rest of the program
 # (`_rk_resolve_callable_sources`).
-_rk_call_arities!(arities, name, x::_RKLawOverlay) =
-    _rk_call_arities!(arities, name, Expr(:block, x.statements...))
-_rk_rename_calls(x::_RKLawOverlay, name, arity, to) =
-    _RKLawOverlay(Any[_rk_rename_calls(statement, name, arity, to)
+_rk_call_signatures!(signatures, name, x::_RKLawOverlay) =
+    _rk_call_signatures!(signatures, name, Expr(:block, x.statements...))
+_rk_rename_calls(x::_RKLawOverlay, name, signature, to, signature_of=identity) =
+    _RKLawOverlay(Any[_rk_rename_calls(statement, name, signature, to, signature_of)
         for statement in x.statements])
+_rk_positional_calls(x::_RKLawOverlay, name) =
+    _RKLawOverlay(Any[_rk_positional_calls(statement, name) for statement in x.statements])
+_rk_refuse_broadcast_keywords(x::_RKLawOverlay, name, callable) =
+    foreach(statement -> _rk_refuse_broadcast_keywords(statement, name, callable), x.statements)
 
 # The overlay statements of one call `lhs ~ callee(args...)`, in the calling
 # program's names: a local of the call is the path `lhs.<local>`, an argument

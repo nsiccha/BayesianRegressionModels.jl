@@ -215,9 +215,208 @@ end
     end
 end
 
+# ── a finite susceptible pool: `renewal(...; pop)` ───────────────────────────────
+# The reference is the process as the snag that asked for it wrote it, in 256-bit BigFloat and
+# without the operators' stabilisation (`1 - exp(-x)` and `S - I` where the operators take
+# `expm1` and `S * exp(-x)`): for a pool `pop`, generation masses `g` and the seeded `past`,
+#     S_0 = max(pop - sum(past), 0),  x_t = max(R_t * sum_s g_s I_{t-s} / pop, 0),
+#     I_t = S_{t-1} * (1 - exp(-x_t)),  S_t = S_{t-1} - I_t,
+# patch by patch with the force mixed by K. `pop = Inf` is the plain renewal.
+function pooled_reference(gen, R, past::AbstractMatrix, K, pop)
+    setprecision(BigFloat, 256) do
+        H, P = size(past)
+        T = length(R) ÷ P
+        Rm, I = reshape(big.(R), T, P), zeros(BigFloat, T, P)
+        pools = big.(pop isa Number ? fill(pop, P) : pop)
+        S = [isinf(pools[g]) ? big(0.0) : max(pools[g] - sum(big.(past[:, g])), 0) for g in 1:P]
+        day(t, h) = t >= 1 ? I[t, h] : (H + t >= 1 ? big(past[H + t, h]) : big(0.0))
+        for t in 1:T
+            force = [sum(big(gen[s]) * day(t - s, h) for s in eachindex(gen)) for h in 1:P]
+            for g in 1:P
+                pressure = Rm[t, g] * sum(K[g, h] * force[h] for h in 1:P)
+                if isinf(pools[g])
+                    I[t, g] = clamp(pressure, 0, big(1e15))
+                else
+                    I[t, g] = S[g] * (1 - exp(-max(pressure / pools[g], 0)))
+                    S[g] -= I[t, g]
+                end
+            end
+        end
+        Float64.(vec(I))
+    end
+end
+pooled_reference(gen, R, past::AbstractVector, pop) =
+    pooled_reference(gen, R, reshape(past, :, 1), ones(1, 1), pop)
+pooled_reference(gen, R, past::AbstractMatrix, pop) =
+    pooled_reference(gen, R, past, [g == h ? 1.0 : 0.0 for g in axes(past, 2), h in axes(past, 2)], pop)
+
+# R and the seeded past as data, so each backend's infections are the operator's alone: R is
+# scaled by `exp(scale)` with `scale` the one coordinate, which at `scale = 0` is R exactly and
+# makes `I` a model value (Stan's transformed parameter `I`, RK's value of `I`).
+module PooledModels
+using BayesianRegressionModels, StanBlocks
+using Distributions: Normal
+using ..EpiRenewal
+single(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; pop = pool)
+    y ~ Normal(I, 1.0)
+end
+single_function(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(R .* exp(scale), past, 13; pop = pool) do s
+        gen_pmf[s]
+    end
+    y ~ Normal(I, 1.0)
+end
+unpooled(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past)
+    y ~ Normal(I, 1.0)
+end
+independent(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; pop = pool)
+    y ~ Normal(I, 1.0)
+end
+coupled(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past, mixing; pop = pool)
+    y ~ Normal(I, 1.0)
+end
+end
+function infections_both(brmi)
+    stan = build(brmi)
+    @test LogDensityProblems.dimension(stan) == 1
+    names = BridgeStan.param_names(stan.model; include_tp=true)
+    stan_I = BridgeStan.param_constrain(stan.model, [0.0]; include_tp=true)[startswith.(names, "I.")]
+    rk = RKBRMI(brmi)
+    query = prepare_query(rk.model, BRM.rk_bound_plan(rk), (:I,))
+    stan_I, Base.invokelatest(query, [0.0])
+end
+
+@testset "a finite susceptible pool: the operators are the reference process" begin
+    page_data = Page.renewal_single_data()
+    gen = Float64.(page_data.gen_pmf)
+    T = 60
+    R = 1.6 .+ 0.4 .* sin.((1:T) ./ 9)
+    past = 20.0 .* exp.(0.1 .* (-13:0))
+    base = (; time=collect(1:T), y=zeros(T), gen_pmf=gen, R, past)
+    plain = pooled_reference(gen, R, past, Inf)
+    for pool in (5e3, 1e15, sum(past) + 1.0, 0.5 * sum(past), Inf)
+        data = merge(base, (; pool))
+        reference = pooled_reference(gen, R, past, pool)
+        for model in (PooledModels.single, PooledModels.single_function)
+            stan_I, rk_I = infections_both(model(data))
+            @test stan_I ≈ reference rtol = 1e-12
+            @test rk_I ≈ reference rtol = 1e-12
+        end
+        if isfinite(pool)
+            @test sum(past) + sum(reference) <= pool * (1 + 1e-12) || pool < sum(past)
+        end
+    end
+    # the pool bites: half the plain epidemic's size takes a visible share off its last day
+    reference = pooled_reference(gen, R, past, 0.5 * sum(plain))
+    @test reference[end] < 0.5 * plain[end]
+    # a pool too large to bite (above, a share near 1e-11, exact where `1 - exp(-x)` in Float64
+    # keeps about five digits of it) is the plain renewal
+    stan_I, rk_I = infections_both(PooledModels.single(merge(base, (; pool=1e15))))
+    @test stan_I ≈ plain rtol = 1e-8
+    @test rk_I ≈ plain rtol = 1e-8
+    # no pool (`Inf`) is the plain renewal exactly, and so is omitting it
+    stan_plain, rk_plain = infections_both(PooledModels.unpooled(merge(base, (; pool=Inf))))
+    stan_inf, rk_inf = infections_both(PooledModels.single(merge(base, (; pool=Inf))))
+    @test stan_inf == stan_plain && rk_inf == rk_plain
+    # a pressure that overflows the plain renewal takes what is left of the pool
+    hot = merge(base, (; R=fill(1e8, T), pool=1e6))
+    stan_I, rk_I = infections_both(PooledModels.single(hot))
+    @test all(isfinite, rk_I) && all(>=(0), rk_I) && all(isfinite, stan_I)
+    @test sum(rk_I) ≈ 1e6 - sum(past) rtol = 1e-12
+    @test stan_I ≈ rk_I rtol = 1e-12
+
+    # patches: one pool each, or one size for all; independent and gravity-coupled
+    patch_page = Page.renewal_patch_data()
+    P = length(patch_page.pop)
+    Rp = vec(1.4 .+ 0.3 .* sin.((1:T) ./ 7 .+ (1:P)' ./ 2))
+    pasts = 10.0 .* exp.(0.1 .* (-13:0)) .* (1:P)'
+    mixing = [g == h ? 0.7 : 0.3 / (P - 1) for g in 1:P, h in 1:P]
+    for pool in ([4e3 * g for g in 1:P], 3e4, [isodd(g) ? Inf : 3e3 for g in 1:P])
+        data = (; time=repeat(1:T; outer=P), y=zeros(T * P), gen_pmf=gen, R=Rp, past=pasts, mixing, pool)
+        independent = pooled_reference(gen, Rp, pasts, pool)
+        stan_I, rk_I = infections_both(PooledModels.independent(data))
+        @test stan_I ≈ independent rtol = 1e-12
+        @test rk_I ≈ independent rtol = 1e-12
+        coupled = pooled_reference(gen, Rp, pasts, mixing, pool)
+        stan_I, rk_I = infections_both(PooledModels.coupled(data))
+        @test stan_I ≈ coupled rtol = 1e-12
+        @test rk_I ≈ coupled rtol = 1e-12
+    end
+end
+
+# A pool in the page's models: the same posterior on Stan and RK (Enzyme reverse mode), and the
+# RK program's JAX module equals it. The pools are small enough to bite at the test points.
+function epirenewal_pooled_single_model(data)
+    @brm data begin
+        log_I0  ~ Normal(log(50.0), 0.5)
+        cluster ~ Normal(0.0, 0.1; lower=0.0)
+        log_R   ~ 1 + rw(time)
+        effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+        sd(:, rw(time)) ~ Normal(0.0, 0.05)
+        past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
+        I       = renewal(gen_pmf, exp(log_R), past; pop = N)
+        Y       = delay(delay_pmf, I, past)
+        cases   ~ nb_cases(Y, cluster, observed)
+    end
+end
+function epirenewal_pooled_function_model(data)
+    @brm data begin
+        log_I0  ~ Normal(log(50.0), 0.5)
+        cluster ~ Normal(0.0, 0.1; lower=0.0)
+        log_R   ~ 1 + rw(time)
+        effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+        sd(:, rw(time)) ~ Normal(0.0, 0.05)
+        past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
+        I       = renewal(exp(log_R), past, 13; pop = N) do s
+            gen_pmf[s]
+        end
+        Y       = delay(delay_pmf, I, past)
+        cases   ~ nb_cases(Y, cluster, observed)
+    end
+end
+function epirenewal_pooled_patch_model(data)
+    @brm data begin
+        gamma   ~ Normal(1.5, 0.5; lower=0.0)
+        cluster ~ Normal(0.0, 0.1; lower=0.0)
+        log_R   ~ 1 + rw(time) + cdar(week; by=patch, cor=C)
+        effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+        sd(:, rw(time)) ~ Normal(0.0, 0.05)
+        sd(:, cdar(week)) ~ Normal(0.0, 0.2)
+        ar(:, cdar(week)) ~ Normal(0.8, 0.1)
+        log_I0  ~ 0 + offset(seed_mean) + factor(patch)
+        effect(log_I0, patch) ~ Normal(0.0, 0.5)
+        seeds   = per_patch(log_I0, pop)
+        mixing  = gravity(pop, dist_flat, gamma)
+        past    = seeded_history(seeds, exp(log_R), gen_pmf, 14)
+        I       = renewal(gen_pmf, exp(log_R), past, mixing; pop = pool)
+        Y       = delay(delay_pmf, I, past)
+        cases   ~ nb_cases(Y, cluster, observed)
+    end
+end
+
+@testset "RKBRMI: a finite susceptible pool is Stan's posterior" begin
+    data = merge(Page.renewal_single_data(), (; N=300.0))
+    for model in (epirenewal_pooled_single_model, epirenewal_pooled_function_model)
+        same_jax_module(same_posterior_rk(model(data); seeds=1:2)...)
+    end
+    patches = Page.renewal_patch_data()
+    pool = [200.0 * g for g in eachindex(patches.pop)]
+    same_jax_module(same_posterior_rk(epirenewal_pooled_patch_model(merge(patches, (; pool))); seeds=1:1)...; seeds=1:1)
+end
+
 # One population, operator by operator, as the RK C++ emitter sees it: the providers' entries, as
 # BRM calls them (each deciding its shape by the argument types, the seeding through `vcat`),
-# composed into one kernel, translated, compiled, and evaluated against the native kernel.
+# composed into one kernel, translated, compiled, and evaluated against the native kernel. The
+# kernel scores the counts twice, through the plain renewal and through a finite pool `pop`.
 module RKChain
 using ReactiveKernels
 import ReactiveKernels: plate
@@ -226,6 +425,7 @@ end
     definitions, bindings = Expr[], Pair{Symbol,Any}[]
     EpiRenewal._rk_callable_source!(definitions, bindings, :seed_entry, EpiRenewal.seeded_history)
     EpiRenewal._rk_callable_source!(definitions, bindings, :renewal_entry, EpiRenewal.renewal, Val(3))
+    EpiRenewal._rk_callable_source!(definitions, bindings, :pooled_entry, EpiRenewal.renewal, Val(3), Val((:pop,)))
     EpiRenewal._rk_callable_source!(definitions, bindings, :delay_entry, EpiRenewal.delay, Val(3))
     EpiRenewal._rk_observation_source!(definitions, bindings, :nb_law, EpiRenewal.nb_cases)
     for (name, value) in bindings
@@ -236,18 +436,21 @@ end
     end
     Core.eval(RKChain, :(ReactiveKernels.@kernel chain(log_I0::Float64, log_R::Vector{Float64},
             gen_pmf::Vector{Float64}, delay_pmf::Vector{Float64}, cases::Vector{Float64},
-            observed::Vector{Float64}, cluster::Float64, H::Int64) = begin
+            observed::Vector{Float64}, cluster::Float64, pop::Float64, H::Int64) = begin
         R = exp.(log_R)
         past = seed_entry(log_I0, R, gen_pmf, H)
         I = renewal_entry(gen_pmf, R, past)
         Y = delay_entry(delay_pmf, I, past)
-        lp = sum(nb_law(cases[t], Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
+        pooled = pooled_entry(gen_pmf, R, past, pop)
+        pooled_Y = delay_entry(delay_pmf, pooled, past)
+        lp = sum(nb_law(cases[t], Y[t], cluster, observed[t]) +
+            nb_law(cases[t], pooled_Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
         return lp
     end))
     data = Page.renewal_single_data()
     log_R = log(1.3) .+ 0.05 .* randn(Xoshiro(3), length(data.cases))
     args = (3.9, log_R, Float64.(data.gen_pmf), Float64.(data.delay_pmf), Float64.(data.cases),
-            Float64.(data.observed), 0.1, 14)
+            Float64.(data.observed), 0.1, 2e4, 14)
     native = ReactiveKernels.prepare(Base.invokelatest(getfield, RKChain, :chain))(args...)
     @test isfinite(native)
     source = ReactiveKernels.cpp_source(Base.invokelatest(getfield, RKChain, :chain);
@@ -262,14 +465,14 @@ end
             run(`$clang -std=c++17 -O2 -fPIC -fno-exceptions -shared $file -o $library`)
             handle = Libdl.dlopen(library)
             try
-                log_I0, log_R, gen, delay_pmf, cases, observed, cluster, H = args
+                log_I0, log_R, gen, delay_pmf, cases, observed, cluster, pop, H = args
                 value = Ref(0.0)
                 status = GC.@preserve log_R gen delay_pmf cases observed ccall(
                     Libdl.dlsym(handle, :epi_chain), Cint,
                     (Float64, Ptr{Float64}, Int64, Ptr{Float64}, Int64, Ptr{Float64}, Int64,
-                     Ptr{Float64}, Int64, Ptr{Float64}, Int64, Float64, Int64, Ref{Float64}),
+                     Ptr{Float64}, Int64, Ptr{Float64}, Int64, Float64, Float64, Int64, Ref{Float64}),
                     log_I0, log_R, length(log_R), gen, length(gen), delay_pmf, length(delay_pmf),
-                    cases, length(cases), observed, length(observed), cluster, H, value)
+                    cases, length(cases), observed, length(observed), cluster, pop, H, value)
                 @test status == 0
                 @test value[] ≈ native rtol=1e-12
             finally
