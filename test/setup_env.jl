@@ -669,6 +669,10 @@ const PINS = [
     # 229dfbb94 (RK law values in `@rkppl`: `LogNormal`, `Gamma`, `Weibull`
     # written as values lower to `KernelObjectValue`, snag
     # rkppl-keyword-di-acd8dcb2; test/censored_delays.jl, test/rk_jax_models.jl).
+    # b3792b7cb contains 1164cf096 (RK 0.1.604, RKPPL 0.1.392): a lambda or `do` body
+    # passed to a model call binds its own names (snag
+    # rkppl-bind-data-d74c4966; examples/EpiRenewal/test/runtests.jl,
+    # test/rk_callable_source_arity.jl).
     # 9ee76c642 (RK 0.1.613) adds `rk_logbesselix(nu, x)` in log space (native,
     # JAX and C++) so RKBRMI periodic and space-by-periodic HSGP graphs keep a
     # finite `d/drho` where `besselix` underflows (snag hsgp-periodic-sq-692127c8;

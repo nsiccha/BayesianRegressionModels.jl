@@ -72,6 +72,11 @@ instead of failing at run time.
   translates to `cpp_source`).
 - Raised `[compat]` floor to `ReactiveKernels = "0.1.613"` and updated the test
   and docs pins to match.
+- With that floor `jax_source` also translates a `do` body passed to a call
+  (ReactiveKernels 0.1.611), whether it reads only data (`s -> gen_pmf[s]`) or
+  parameters (`d -> censored_lognormal_mass(d, mu_delay, sigma_delay, 15)`):
+  examples/EpiRenewal's two `do`-form models have a JAX module equal to the
+  native RK program.
 
 ## 0.2.527
 
@@ -89,6 +94,12 @@ instead of failing at run time.
   `ReactiveKernelsPPL = "0.1.393"`, and updated the test and docs pins to match.
   In `@brm` assignments, `D = delay_max + 1` stays a static integer length in
   `jax_source` from ReactiveKernels 0.1.604 on.
+- On RKBRMI a `do` body passed to a call (`delay(I, past, 15) do d ... end`)
+  builds: ReactiveKernelsPPL 0.1.392 (within the 0.1.393 floor above) binds
+  the lambda's own parameter instead of refusing it as an unknown model name.
+  examples/EpiRenewal's two `do`-form models (generation interval and delay
+  as functions of the lag, and the delay estimated inside the renewal model)
+  have the Stan program's log density and gradient.
 
 ## 0.2.526
 

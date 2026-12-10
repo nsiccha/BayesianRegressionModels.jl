@@ -124,6 +124,9 @@ Enzyme reverse mode) and writes `results/shared_delay.json`. Its last run took
   D) do d … end`) build and equal Stan with the ReactiveKernels that BRM
   0.2.527's test environment pins (RK 0.1.610, RKPPL 0.1.393). Earlier RKPPL
   read the lambda's parameter as a model name and refused the model.
+  Their JAX module equals the native RK program from ReactiveKernels
+  0.1.611 on (BRM 0.2.528's test environment pins RK 0.1.613), where
+  `jax_source` translates a lambda passed to a kernel.
 - A whole RKBRMI program does not translate to C++ yet: its `rw`/`cdar` terms
   pass row lists (`Vector{Vector{Int}}`) the C++ ABI has no form for.
 - The history before day 1 is the exponential seeding of the documentation page.
