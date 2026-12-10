@@ -88,7 +88,7 @@ daily walk, and each zone adds its own effect.
 cases (91 distinct delay and observation-time rows). `shared_delay_fit.jl` fits
 it on RKBRMI with WarmupHMC's `completion_warmup_mcmc` (4 chains of 1000 draws,
 Enzyme reverse mode) and writes `results/shared_delay.json`. Its last run took
-1768 s on one thread, on a host loaded above its CPU count:
+1567 s on one thread, on a host loaded above its CPU count:
 
 | | truth | posterior mean | 90% band |
 |---|---|---|---|
