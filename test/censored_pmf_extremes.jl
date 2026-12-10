@@ -23,6 +23,21 @@ const BRM = BayesianRegressionModels
         end
     end
 
+    @testset "huge finite Gamma shapes near their mean" begin
+        # The maintained SpecialFunctions fork preserves the near-mean
+        # displacement without throwing at these finite inputs. A derivative
+        # may be nonfinite, but both primal and augmented primal must return.
+        for (a, b) in ((1e12, 1e-12), (1e20, 1e-20), (1e300, 1e-300)), w in (1, 1.0)
+            objective(a, b) = sum(BRM._cd_pmf_gamma(12, w, true, true, 0, a, b))
+            p = censored_pmf(Gamma(a, b); D=12, primary_window=w, drop_zero=true)
+            @test all(x -> isnan(x) || 0 <= x <= 1, p)
+            @test isnan(sum(p)) || sum(p) ≈ 1
+            result = Enzyme.autodiff(Enzyme.ReverseWithPrimal, objective,
+                Enzyme.Active, Enzyme.Active(a), Enzyme.Active(b))
+            @test isequal(result[2], sum(p)) || result[2] ≈ sum(p)
+        end
+    end
+
     @testset "degenerate parameters in the parameter-level kernels" begin
         # RK calls these kernels without constructing a checked Distributions
         # object. Reject overflow/underflow before special functions run,

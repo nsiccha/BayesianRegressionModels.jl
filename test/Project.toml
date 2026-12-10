@@ -598,7 +598,7 @@ rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
-rev = "34ca7f6c7fd3698bd5db1642f9435124ea8996a1"
+rev = "51941d72276a8838a56c43b2cbe07df9faa1c6d4"
 
 [sources.StatsFuns]
 url = "https://github.com/nsiccha/StatsFuns.jl.git"

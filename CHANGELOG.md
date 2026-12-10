@@ -22,6 +22,11 @@ instead of failing at run time.
   parameters are clamped; valid branches retain their values and derivatives.
   Regression coverage includes Gamma, LogNormal and Weibull kernels, native
   Enzyme gradients, and an overflowing RK trajectory.
+- The test environment pins the maintained SpecialFunctions fork's
+  near-mean incomplete-Gamma repair (`51941d72276a`), also carried by the
+  package's existing `dogfood` source. Huge finite shapes no longer throw
+  from that special function; censored-PMF value and Enzyme evaluation are
+  covered end to end. This does not promise finite gradients at huge shapes.
 
 ## 0.2.535
 
