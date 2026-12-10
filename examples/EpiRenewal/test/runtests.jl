@@ -9,7 +9,7 @@
 
 using Test, Random
 using BayesianRegressionModels, StanBlocks
-using Distributions: Normal, LogNormal, Gamma, Exponential
+using Distributions: Normal, LogNormal, Gamma, Exponential, Uniform
 import LogDensityProblems, BridgeStan
 
 include(joinpath(@__DIR__, "..", "src", "EpiRenewal.jl"))
@@ -37,6 +37,7 @@ end
 # ── the page's models in the package's spelling (also shown on the page) ───────
 const page = Page
 include(joinpath(@__DIR__, "..", "models.jl"))
+include(joinpath(@__DIR__, "..", "shared_delay.jl"))   # its data; the fit runs as a script
 
 @testset "censored_pmf" begin
     # BayesianRegressionModels' closed form, re-exported; the page computes the
@@ -183,19 +184,31 @@ end
     same_jax_module(same_posterior_rk(epirenewal_patch_model(Page.renewal_patch_data()))...; seeds=1:1)
 end
 
+# One declaration, two kinds of data, one sampled delay (`shared_delay.jl`): the
+# line list observes it through BRM's censored-delay family and its daily masses
+# (`censored_pmf` in an assignment) convolve four zones' infections. Stan and
+# RKBRMI are one posterior, the RK program's JAX module equals it, and both
+# halves read the same draw of the delay.
+@testset "line lists and counts share one sampled delay, four zones" begin
+    data = shared_delay_data()
+    @test length(data.report_delay) < length(data.cases)          # the two halves have their own rows
+    rk, problem = same_posterior_rk(epirenewal_shared_delay_model(data); seeds=1:2)
+    values = prepare_query(rk.model, BRM.rk_bound_plan(rk), (:mu_delay, :sigma_delay, :delay_pmf))
+    for seed in 1:2
+        mu, sigma, pmf = Base.invokelatest(values, 0.3 .* randn(Xoshiro(seed), LogDensityProblems.dimension(problem)))
+        @test pmf ≈ censored_pmf(LogNormal(mu, sigma); D=15) rtol=1e-12
+    end
+    same_jax_module(rk, problem; seeds=1:2)
+end
+
 @testset "RKBRMI: kernels given as `do` bodies" begin
-    # BRM passes each `do` body to its operator as a lambda. RKPPL reads a lambda argument's
-    # parameter (`s`) as a model name, `ContractValidationError: assignment references unknown
-    # name s`; with that fixed, both models equal Stan (1e-15 density, 2e-13 gradient).
+    # BRM passes each `do` body to its operator as a lambda. Until the ReactiveKernels that
+    # BRM 0.2.527 pins, RKPPL read a lambda argument's parameter (`s`) as a model name
+    # (`ContractValidationError: assignment references unknown name s`). Both models now
+    # build, and their RK posterior is the Stan one.
     data = Page.renewal_single_data()
     for model in (epirenewal_single_model_functions, epirenewal_estimated_delay_model)
-        built = try
-            RKBRMI(model(data))
-            true
-        catch
-            false
-        end
-        @test_broken built
+        same_posterior_rk(model(data); seeds=1:2)
     end
 end
 

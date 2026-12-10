@@ -29,6 +29,9 @@ default priors, which are read from its generated program.
 | `epidist_models.jl` | The stopgap likelihood in Julia and as StanBlocks `@deffun`s, the stopgap and native `@brm` declarations and the `@rkppl` program. |
 | `epidist_page.jl` | Executable delay example linked from `docs/src/renewal.md`: epidist's rows and the native model. |
 | `epidist_parity.jl` | Density and gradient parity of all four targets at 200 points, density-plus-gradient timing, and (with `fit`) WarmupHMC fits of all four. |
+| `epidist_zones_reference.R` | Four zones with their own lognormal delays (meanlog 1.5, 1.7, 1.9, 2.1; sdlog 0.40, 0.50, 0.60, 0.45), 60 line-list cases each from `simulate_gillespie`, observation time 25: epidist's program and data for `bf(mu ~ 1 + (1 \| zone), sigma ~ 1 + (1 \| zone))`, and its fit. |
+| `epidist_zones.jl` | Likelihood parity of that model on RKBRMI with epidist's program at 100 points, both against a 256-bit quadrature where they differ, and (with `fit`) a WarmupHMC fit next to epidist's. |
+| `results/zones/` | Its outputs: epidist's program and data, `epidist_fit.json`, `zones_parity.json`, `zones_fits.json`. |
 | `results/n200/`, `results/nall/` | The vignette's 200 cases (94 aggregated rows) and every observed case (2287 cases, 221 rows): epidist's program and data, `epidist_fit.json`, `parity.json`, `fits.json`, BRM's emitted Stan. `epidist_marginal.stan` is epidist's generated program verbatim; it embeds primarycensored 1.6.0's Stan functions (both packages MIT). |
 
 ```sh
@@ -38,7 +41,12 @@ Rscript research/epidist/epidist_reference.R research/epidist/results/nall 10000
 julia --project=test test/setup_env.jl
 julia --project=test research/epidist/epidist_parity.jl research/epidist/results/n200 fit
 julia --project=test research/epidist/epidist_parity.jl research/epidist/results/nall fit
+Rscript research/epidist/epidist_zones_reference.R research/epidist/results/zones 60 101
+julia --project=test research/epidist/epidist_zones.jl research/epidist/results/zones fit
 ```
+
+(With a read-only CmdStan installation, set `PRECOMPILED_HEADERS=false` for the R
+scripts: cmdstanr otherwise tries to rebuild the precompiled header inside it.)
 
 ## Results (2026-11-06, one CPU per run of a shared, loaded 32-core Linux host)
 
@@ -68,6 +76,51 @@ iterations, chains in sequence) spent 10.6 s and 23.4 s in Stan's sampler.
 All fits recover meanlog 1.8 and log sdlog −0.693 inside their 90 % intervals,
 R-hat ≤ 1.003, bulk ESS 1800–3600 per 4000 draws. Numbers:
 `results/*/parity.json`, `results/*/fits.json`, `results/*/epidist_fit.json`.
+
+## Delays that vary by zone (2026-12-09)
+
+epidist's grouped model, `bf(mu ~ 1 + (1 | zone), sigma ~ 1 + (1 | zone))` with
+its default priors, is in BRM
+
+```julia
+@brm begin
+    mu ~ 1 + (1 | zone)
+    log(sigma) ~ 1 + (1 | zone)
+    effect(mu, Intercept) ~ Normal(1.0, 1.0)
+    effect(sigma, Intercept) ~ Normal(-0.7, 0.4)
+    sd(mu, zone) ~ truncated(LocationScale(0.0, 3.0, TDist(3.0)); lower=0.0)
+    sd(sigma, zone) ~ truncated(LocationScale(0.0, 3.0, TDist(3.0)); lower=0.0)
+    delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
+        primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow), fweights(n))
+end
+```
+
+on epidist's own 184 aggregated rows (240 cases in four zones). Likelihood
+parity, with epidist's likelihood read as its full log density minus its
+`prior_only` one, at 100 points whose per-row `mu` and `sigma` RKBRMI
+reproduces exactly: equal to 5e-15 relative (median) at 90 points. At the
+other 10, which have a small sdlog (about 0.17), the two differ by up to
+4.4e-6 relative; there RKBRMI is within 1.1e-12 of a 256-bit quadrature of
+the law, epidist within 3.5e-3.
+
+Fits (4 chains × 1000 draws; one CPU each, chains in sequence; shared loaded
+host):
+
+| zone | truth meanlog | BRM RKBRMI meanlog [90 %] | epidist | truth sdlog | BRM sdlog [90 %] | epidist |
+|---|---|---|---|---|---|---|
+| A | 1.50 | 1.432 [1.305, 1.577] | 1.429 | 0.40 | 0.480 [0.402, 0.561] | 0.478 |
+| B | 1.70 | 1.767 [1.620, 1.931] | 1.765 | 0.50 | 0.509 [0.434, 0.606] | 0.505 |
+| C | 1.90 | 1.790 [1.647, 1.945] | 1.789 | 0.60 | 0.501 [0.431, 0.588] | 0.497 |
+| D | 2.10 | 2.155 [1.978, 2.371] | 2.153 | 0.45 | 0.504 [0.428, 0.604] | 0.501 |
+
+epidist's column is its posterior mean of the intercept plus the zone effect
+(sdlog: the exponential of that mean on the log scale). The two fits agree to
+0.003 in meanlog and 0.004 in sdlog. Both shrink the zones' sdlog toward each
+other: 60 cases a zone identify its spread poorly (epidist's zone scale for
+sigma has posterior mean 0.13). BRM: R-hat ≤ 1.004, bulk ESS ≥ 657, 69 s
+(after a first fit of 1595 s, almost all of it compilation on the loaded
+host). epidist: 17 divergent transitions of 4000, 131 s in Stan's sampler,
+167 s with compilation. Numbers: `results/zones/*.json`.
 
 ## The BRM spellings
 

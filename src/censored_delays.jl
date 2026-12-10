@@ -493,7 +493,8 @@ end
 # names below (`_cd_cdf(parts, ...)`, `censored_delay_logpdf(parts, ...)`)
 # dispatch to these by the parts function's type.
 #
-# The functions the daily masses (`censored_pmf`, below) call are
+# The law's functions, which the observation law (`_brm_censored_delay_logpdf`)
+# and the daily masses (`censored_pmf`, below) call, are
 # `@_brm_source` definitions (`traceable_definitions.jl`): BRM's
 # ReactiveKernels extension hands their source to RK's JAX and C++ emitters,
 # which translate the loops and branches from it.
@@ -572,7 +573,7 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             return _cd_logsubexp($logcdf_(u, w, a, b), $logcdf_(lo, w, a, b))
         end
         # Density of D at d: (F(d) - F(d - w)) / w, or the survival form above the median.
-        function $density(d, w, a, b)
+        @_brm_source function $density(d, w, a, b)
             d <= 0 && return zero(d * w * a * b)
             F, S, _, _ = $parts(d, a, b)
             if F <= 0.5
@@ -583,7 +584,7 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             (hi - S) / w
         end
         # Log density of one observation; y, lower, upper from the window start.
-        function $logpdf_(y, w, lower, upper, interval, a, b)
+        @_brm_source function $logpdf_(y, w, lower, upper, interval, a, b)
             hi = interval > 0 ? y + interval : y
             (lower <= y && hi <= upper) || return oftype(y * w * a * b, -Inf)
             log_num = interval > 0 ? $logmass(1.0 * y, 1.0 * hi, w, a, b) :
@@ -1055,7 +1056,8 @@ function _brm_censored_pmf_family_by(base; prefix)
 end
 
 # The RKBRMI observation law: the Julia closed forms, selected by family id.
-function _brm_censored_delay_logpdf(y, fam, p_lo, p_hi, lower, upper, interval, a, b)
+# `@_brm_source`, like the law: RK's JAX and C++ emitters translate it.
+@_brm_source function _brm_censored_delay_logpdf(y, fam, p_lo, p_hi, lower, upper, interval, a, b)
     w, d, lo, hi = p_hi - p_lo, y - p_lo, lower - p_lo, upper - p_lo
     fam == 1 && return _cd_logpdf_lognormal(d, w, lo, hi, interval, a, b)
     fam == 2 && return _cd_logpdf_gamma(d, w, lo, hi, interval, a, b)

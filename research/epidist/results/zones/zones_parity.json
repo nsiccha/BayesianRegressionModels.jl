@@ -1,0 +1,42 @@
+{
+  "N_linelist": 240,
+  "N_rows": 184,
+  "epidist_coordinates": [
+    "Intercept",
+    "Intercept_sigma",
+    "sd_1.1",
+    "z_1.1.1",
+    "z_1.1.2",
+    "z_1.1.3",
+    "z_1.1.4",
+    "sd_2.1",
+    "z_2.1.1",
+    "z_2.1.2",
+    "z_2.1.3",
+    "z_2.1.4"
+  ],
+  "parity": {
+    "finite": 100,
+    "max_abs_brm_minus_oracle": 1.1368683772161603e-12,
+    "max_abs_epidist_minus_oracle": 0.003479858583546047,
+    "max_rel_loglik_diff": 4.375187624162734e-6,
+    "max_row_value_error": 0.0,
+    "median_rel_loglik_diff": 5.44231551283801e-15,
+    "points": 100,
+    "points_differing": 10
+  },
+  "rk_coordinates": [
+    "mu_Intercept",
+    "sigma_Intercept",
+    "b_mu__zone_zone.tau.1",
+    "b_mu__zone_zone.z.1.1",
+    "b_mu__zone_zone.z.2.1",
+    "b_mu__zone_zone.z.3.1",
+    "b_mu__zone_zone.z.4.1",
+    "b_sigma__zone_zone.tau.1",
+    "b_sigma__zone_zone.z.1.1",
+    "b_sigma__zone_zone.z.2.1",
+    "b_sigma__zone_zone.z.3.1",
+    "b_sigma__zone_zone.z.4.1"
+  ]
+}
