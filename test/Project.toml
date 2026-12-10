@@ -88,7 +88,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.93"
+StanBlocks = "0.2.96"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.35"
@@ -211,7 +211,9 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # pointwise-likeli-481f9d83; test/scan_vector_steps.jl).
 # StanBlocks 0.2.93 (373fc627) draws a scan's vector steps when the response is
 # omitted (snag observed-scan-wi-fdb54a0b; test/scan_vector_steps.jl).
-rev = "373fc62776a56adb8d45308d5a046fc65f477848"
+# StanBlocks 0.2.96 types explicit/default keywords and integer-sized results
+# through the public return_type_of query used by matrix operand shape probes.
+rev = "fde9e7d0199b5044ef34f629848aca08dcbb1c6e"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl"

@@ -77,15 +77,16 @@ _brm_stan_family_support(f, typed_args...) = throw(ArgumentError(
     "write the component as a Distributions.jl family."))
 
 """
-    _brm_stan_return_shape(f, args::Tuple)
+    _brm_stan_return_shape(f, args::Tuple; kwargs...)
 
 The size a SLIC callable `f` (a StanBlocks `@deffun` library operator or a
 `@defsig`-registered function) returns for these Julia arguments, typed from
-its signature without running it: `(n,)` for `vector[n]`, `()` for a scalar,
-`nothing` when a size is symbolic. Without StanBlocks no value is a SLIC
+its signature with the supplied keywords without running it: `(n,)` for
+`vector[n]`, `()` for a scalar, `nothing` when a size is symbolic.
+Without StanBlocks no value is a SLIC
 callable, so the fallback answers `nothing`.
 """
-_brm_stan_return_shape(f, args) = nothing
+_brm_stan_return_shape(f, args; kwargs...) = nothing
 
 # A question only the Stan backend's objects can answer. Without StanBlocks
 # none of them exists, so the fallback names the missing `using`.

@@ -3580,6 +3580,15 @@ entries, a square design, a call that fails on the placeholder values).
 It also checks EpiRenewal's delay of a parameter-derived Gamma PMF, scaling
 and background addition around that call, direct PMF products, nonzero
 history, and a warning when the probe cannot obtain a numeric shape.
+Computed vector literals, including forward reads, feed ordinary Julia calls
+and retain their product on replay.
+`matrix_keyword_products.jl` covers explicit and default keyword calls through
+EpiRenewal's renewal operators: literal, filled and data histories, direct
+products, nested delays, function kernels, independent patches and coupled
+patches. RK and compiled Stan densities and first gradients are checked
+against an independent high-precision recurrence and convolution, with square
+replay designs. Run these related checks in one process:
+`julia --project=test test/run.jl matrix_call_products matrix_keyword_products changelog`.
 
 ## One-time bootstrap
 
