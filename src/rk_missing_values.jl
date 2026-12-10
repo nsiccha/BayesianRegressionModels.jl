@@ -38,6 +38,16 @@ _rk_mi_predictor_plan(_) = nothing
 # their actual data/observation axes; scalar sampled parents add no row axis.
 _rk_model_value_axis(::Number, _context) = ()
 _rk_model_value_axis(_value, _context=nothing) = nothing
+# A row-less value may carry obligations discharged in the emitted graph.
+# In particular, reducing an opaque array does not establish a data-row axis.
+_rk_scalar_axis(axis) = axis == () ||
+    axis isa NamedTuple && !haskey(axis, :source)
+_rk_scalar_reductions(axis) = get(axis, :scalar_reductions, ())
+_rk_scalar_reductions(::Tuple{}) = ()
+function _rk_axis_reductions(axis, axes)
+    proofs = Tuple(unique(Iterators.flatten(_rk_scalar_reductions(a) for a in axes)))
+    isempty(proofs) ? axis : (; axis..., scalar_reductions=proofs)
+end
 _rk_model_value_axis(value::NamedColumn, context) =
     _rk_model_value_axis(value, parent(value), context)
 function _rk_model_value_axis(value::NamedColumn, backing::DataColumn, _context)
@@ -99,7 +109,7 @@ function _rk_plate_offset_axis(value, rhs, context)
     else
         _rk_model_value_axis(anchor, context)
     end
-    (axis === nothing || isempty(axis)) && return nothing
+    (axis === nothing || _rk_scalar_axis(axis)) && return nothing
     # This is the cell axis, not the possibly flattened result axis. Offset
     # emission proves one real scalar per cell before using it as formula rows.
     (; axis..., scalar_cells=(name(value),))
@@ -128,12 +138,12 @@ function _rk_model_value_axis(value::ExprColumn, context)
     _rk_elementwise_call(getf(value)) && isempty(getkwargs(value)) || return nothing
     axes = map(argument -> _rk_model_value_axis(argument, context), getargs(value))
     any(isnothing, axes) && return nothing
-    rows = filter(!isempty, axes)
-    isempty(rows) && return ()
+    rows = filter(a -> !_rk_scalar_axis(a), axes)
+    isempty(rows) && return _rk_axis_reductions((), axes)
     shape = Base.Broadcast.broadcast_shape(((row.nrows,) for row in rows)...)
     axis = rows[findfirst(row -> row.nrows == only(shape), rows)]
     scalar_cells = Tuple(unique(Iterators.flatten(get(row, :scalar_cells, ()) for row in rows)))
-    isempty(scalar_cells) ? axis : (; axis..., scalar_cells)
+    _rk_axis_reductions(isempty(scalar_cells) ? axis : (; axis..., scalar_cells), axes)
 end
 # A whole-value reduction `sum(x)` (any `_RK_ASSIGNMENT_REDUCTIONS` callable:
 # `mean`, `std`, `var`, `minimum`, `maximum`, `length`) is one scalar and adds
@@ -142,17 +152,20 @@ end
 # predictor, a gather or elementwise arithmetic over them. Plate cells not yet
 # proven scalar (`scalar_cells`, `_rk_offset_scalar_cells!`) or a value of
 # unknown provenance could hold vector-valued entries, whose reduction is a
-# vector, so those stay unknown, as a scalar index into an unknown array does
-# below. `length(x)` is a scalar whatever `x` holds. A keyword (`dims=`) keeps
+# vector. Those require a scalar-result proof in the emitted graph before
+# consuming the offset, rather than inventing values to probe their shape.
+# `length(x)` is a scalar whatever `x` holds. A keyword (`dims=`) keeps
 # an axis, and a dotted `sum.(x)` reduces each entry: neither is this rule.
 function _rk_reduction_axis(value::ExprColumn, context)
     args = getargs(value)
     length(args) == 1 && isempty(getkwargs(value)) || return nothing
     getf(value) === length && return ()
     axis = _rk_model_value_axis(only(args), context)
-    axis === nothing && return nothing
-    isempty(axis) || isempty(get(axis, :scalar_cells, ())) || return nothing
-    ()
+    if axis !== nothing && (_rk_scalar_axis(axis) || isempty(get(axis, :scalar_cells, ()))) &&
+            isempty(_rk_scalar_reductions(axis))
+        return ()
+    end
+    (; scalar_reductions=((scope=(), expression=_brm_prepare_expr(value)),))
 end
 # An explicit gather `x[idx]` lies on its index's rows, even when an opaque
 # helper produced `x`. The authored index establishes the axis; neither the
@@ -162,12 +175,13 @@ function _rk_model_value_axis(value::ExprColumn{typeof(getindex)}, context)
     length(args) == 2 && isempty(getkwargs(value)) || return nothing
     source, index = args
     axis = _rk_model_value_axis(index, context)
-    if axis == ()
+    if axis !== nothing && _rk_scalar_axis(axis)
         # Indexing an unknown array by a scalar does not prove its element is
         # scalar: it could select a whole vector-valued cell.
         source_axis = _rk_model_value_axis(source, context)
         source_axis === nothing && return nothing
-        isempty(source_axis) || isempty(get(source_axis, :scalar_cells, ())) || return nothing
+        _rk_scalar_axis(source_axis) || isempty(get(source_axis, :scalar_cells, ())) || return nothing
+        return _rk_axis_reductions(axis, (axis, source_axis))
     end
     axis
 end
@@ -175,9 +189,10 @@ end
 function _rk_named_model_population_column(term::NamedColumn, context)
     parent(term) isa DataColumn && return nothing
     axis = _rk_model_value_axis(term, context)
-    (axis === nothing || isempty(axis)) && return nothing
+    (axis === nothing || _rk_scalar_axis(axis)) && return nothing
     # Only offset emission currently proves this conditional scalar-cell axis.
     isempty(get(axis, :scalar_cells, ())) || return nothing
+    isempty(_rk_scalar_reductions(axis)) || return nothing
     label = name(term)
     # Missing geometry marks values unavailable until graph execution. It is
     # never bound as data: the term consumes the emitted assignment by name.
@@ -281,7 +296,7 @@ Base.@nospecializeinfer function _rk_model_offset_row_axis(@nospecialize(brmi::B
         inner = only(getargs(term))
         _rk_offset_is_summand(inner) || continue
         axis = _rk_model_value_axis(inner, context)
-        axis === nothing || isempty(axis) || return axis
+        axis === nothing || _rk_scalar_axis(axis) || return axis
     end
     nothing
 end
