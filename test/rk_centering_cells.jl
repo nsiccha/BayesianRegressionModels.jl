@@ -510,7 +510,7 @@ end
 
 @stestset "walk innovations and bounded scales have shared endpoints" begin
     python = brm_jax_require_python()
-    for (label, rk) in pairs(walk_centering_models())
+    @testset "$label" for (label, rk) in pairs(walk_centering_models())
         rows = adaptive_centering_cells(rk)
         before = rkppl_source(rk)
         identity_before = BRM._brm_rk_binding_identity(rk, "walk-test")
