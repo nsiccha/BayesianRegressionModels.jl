@@ -2748,7 +2748,9 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk
 `family_by_exports.jl` checks data-selected scalar and vector priors and
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
-and emits its gradient entry. Each export is reused with changed codes,
+and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a matching static
+Enzyme plugin to compile and execute the unconstrained gradients too;
+`RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools. Each export is reused with changed codes,
 bounds and lengths, including empty vectors. It uses the same JAX environment
 variables and requires a `c++` compiler.
 

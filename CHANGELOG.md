@@ -22,6 +22,9 @@ instead of failing at run time.
 - Unmodified and weighted `family_by` responses use graph densities for mapped
   component laws, including Poisson/`NegativeBinomial2` counts. BRM's
   `NegativeBinomial2` constructor now maps to RK's mean/dispersion law graph.
+- ReactiveKernels compatibility starts at 0.1.643 and
+  ReactiveKernelsDistributionKernels at 0.1.28. The test environment pins
+  their published combined landing `82d2c1d0a7c9`.
 
 ## 0.2.548
 
