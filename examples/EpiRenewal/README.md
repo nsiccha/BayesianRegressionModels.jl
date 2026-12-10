@@ -88,21 +88,21 @@ daily walk, and each zone adds its own effect.
 cases (91 distinct delay and observation-time rows). `shared_delay_fit.jl` fits
 it on RKBRMI with WarmupHMC's `completion_warmup_mcmc` (4 chains of 1000 draws,
 Enzyme reverse mode) and writes `results/shared_delay.json`. Its last run took
-1849 s on one thread, on a host loaded above its CPU count:
+1768 s on one thread, on a host loaded above its CPU count:
 
 | | truth | posterior mean | 90% band |
 |---|---|---|---|
-| `mu_delay` | 1.60 | 1.622 | [1.553, 1.694] |
-| `sigma_delay` | 0.45 | 0.410 | [0.371, 0.453] |
+| `mu_delay` | 1.60 | 1.621 | [1.555, 1.694] |
+| `sigma_delay` | 0.45 | 0.409 | [0.369, 0.454] |
 
-- R(t, zone): the 90% bands cover the truth on 84.4% of the 224 zone-days
-  (84–86% in each zone). The posterior median is 0.060 from the truth on
+- R(t, zone): the 90% bands cover the truth on 81.7% of the 224 zone-days
+  (80–84% in each zone). The posterior median is 0.061 from the truth on
   average, and the posterior mean is 1.3% below it. A zone's days share the walk
   and the intercept, so their misses are not independent.
-- 69 coordinates; the smallest ESS is 442 and the largest R-hat 1.006.
-- Each chain picks its own metric: pathfinder, adaptive, diagonal and
-  pathfinder here. They diverged on 4, 0, 4 and 11 of their 1000 draws; the
-  adaptive one halved its step size once (`divergence_tolerance=0.05`). An
+- 69 coordinates; the smallest ESS is 746 and the largest R-hat 1.006.
+- Each chain picks its own metric: diagonal, adaptive, diagonal and
+  pathfinder here. They diverged on 0, 2, 6 and 17 of their 1000 draws; the
+  first halved its step size once (`divergence_tolerance=0.05`). An
   earlier run without that keyword lost a chain at completion's admission
   checks.
 
