@@ -31,9 +31,17 @@ _brm_stan_value_family_label(callable::StanBlocks.ValueFamily) = callable.label
 _brm_stan_family_support(f::Function, typed_args...) =
     StanBlocks.family_support(f, typed_args...)
 
-# StanBlocks refuses (ArgumentError) a function it cannot type.
-function _brm_stan_return_shape(f::Function, args::Tuple)
-    dims = StanBlocks.stan_size(StanBlocks.return_type_of(f, args...))
+# StanBlocks refuses a call it cannot type.
+_brm_stan_probe_argument(x) = x
+# A do-block is a function-valued argument of the library operator. Construct
+# its authored function in its lexical module, without invoking it: the public
+# query reads the outer operator's signature, not the closure's captured values.
+_brm_stan_probe_argument(body::_BRMInlineBody) =
+    Core.eval(_brm_inline_scope(body), _brm_inline_expr(body))
+function _brm_stan_return_shape(f::Function, args::Tuple; kwargs...)
+    typed_args = map(_brm_stan_probe_argument, args)
+    typed_kwargs = map(_brm_stan_probe_argument, (; kwargs...))
+    dims = StanBlocks.stan_size(StanBlocks.return_type_of(f, typed_args...; typed_kwargs...))
     all(StanBlocks.hasvalue, dims) || return nothing
     Tuple(Int(StanBlocks.getvalue(dim)) for dim in dims)
 end

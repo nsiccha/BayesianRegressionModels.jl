@@ -163,7 +163,24 @@ end
 const _BRM_PROBE_PLACEHOLDER = 0.5
 
 _brm_probe_value(_x, _cache) = nothing
-_brm_probe_value(x::Union{Number,AbstractArray,AbstractString,Symbol,Function}, _cache) = x
+_brm_probe_value(x::Union{Number,AbstractString,Symbol,Function}, _cache) = x
+_brm_probe_value(x::AbstractArray{<:Number}, _cache) = x
+function _brm_probe_value(x::AbstractArray, cache)
+    # A literal such as [seed] contains model columns until the builder binds
+    # it. Resolve those entries just like call arguments; other literal values
+    # (including opaque objects an ordinary Julia helper consumes) stay intact.
+    any(value -> value isa Union{NamedColumn,ExprColumn,AbstractArray}, x) || return x
+    resolved = map(x) do value
+        value isa Union{NamedColumn,ExprColumn,AbstractArray} ?
+            _brm_probe_value(value, cache) : value
+    end
+    any(isnothing, resolved) && return nothing
+    any(ismissing, resolved) && return missing
+    resolved
+end
+# Keep authored do-block source for the Stan-only signature query. It is not
+# an ordinary Julia closure with its model captures bound to probe values.
+_brm_probe_value(body::_BRMInlineBody, _cache) = body
 function _brm_probe_value(x::NamedColumn, cache)
     _brm_is_colon(x) && return Colon()
     backing = parent(x)
@@ -203,8 +220,10 @@ end
 function _brm_probe_call(f, args, kwargs)
     signature = Tuple{map(typeof, args)...}
     callable = isempty(kwargs) ? hasmethod(f, signature) : hasmethod(f, signature, keys(kwargs))
-    callable && return Base.invokelatest(f, args...; kwargs...)
-    shape = isempty(kwargs) ? Base.invokelatest(_brm_stan_return_shape, f, args) : nothing
+    inline = any(arg -> arg isa _BRMInlineBody, args) ||
+        any(arg -> arg isa _BRMInlineBody, values(kwargs))
+    callable && !inline && return Base.invokelatest(f, args...; kwargs...)
+    shape = Base.invokelatest(_brm_stan_return_shape, f, args; kwargs...)
     shape isa Tuple || throw(MethodError(f, args))
     isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)
 end

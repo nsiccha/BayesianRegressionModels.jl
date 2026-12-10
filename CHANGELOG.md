@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.538
+
+- Matrix operands can come from Stan-only operator calls with explicit or
+  default keywords, including EpiRenewal's finite-pool `renewal(...; pop=N)`.
+  The shape query preserves keywords, computed vector literals such as
+  `[seed]` supply numeric probe values, and function-kernel `do` arguments
+  retain their authored bodies for signature typing. Products through
+  concatenation, scaling, nested delays and independent or coupled patches
+  follow the same shape rule. Replay retains the fitted product; the existing
+  row-scaling meaning for already-broadcastable operands is unchanged.
+- StanBlocks compatibility now starts at 0.2.96, whose public return-type
+  query handles keyword defaults, supplied keywords and integer-sized results.
+  The test environment pins its published landing `fde9e7d0199b5`.
+
 ## 0.2.536
 
 - Julia and RK censored-delay kernels return nonfinite values when sampled

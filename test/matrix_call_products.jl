@@ -129,6 +129,29 @@ end
     check_rk_call(rk, call_data, operator_oracle)
 end
 
+@testset "computed vector literals supply numeric call arguments" begin
+    literal = @brm begin
+        a ~ Normal(0, 1)
+        seed = exp(a)
+        v = twice([seed, a + 1, 0.3, a, -2.0])
+        mu = X * v
+        y ~ Normal(mu, 1)
+    end
+    forward_literal = @brm begin
+        v = twice([exp(a), a + 1, 0.3, a, -2.0])
+        mu = X * v
+        y ~ Normal(mu, 1)
+        a ~ Normal(0, 1)
+    end
+    oracle(a, d) = call_oracle(a, d; v=2 .* [exp(a), a + 1, 0.3, a, -2.0])
+    for builder in (literal, forward_literal)
+        rk = RKBRMI(builder(call_data))
+        @test occursin("X * v", rkppl_source(rk; part=:main))
+        check_rk_call(rk, call_data, oracle)
+        check_rk_call(reprocess(rk, call_replays[1]), call_replays[1], oracle)
+    end
+end
+
 # The PMF is itself computed from model values, not supplied as data. This
 # exercises the complete public EpiRenewal call chain from co-report 7147d2aa.
 include(joinpath(@__DIR__, "..", "examples", "EpiRenewal", "src", "EpiRenewal.jl"))

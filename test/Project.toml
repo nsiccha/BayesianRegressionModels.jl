@@ -1,684 +1,91 @@
 [deps]
-Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
-HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
+LinearSolve = "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae"
+ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-DynamicObjects = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
-Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
-TreeArrays = "5daaa025-ac78-4e9a-8805-78946e672e43"
-NaNStatistics = "b946abbf-3ea7-4610-9019-9858bfdeaf2d"
-AlgebraOfVega = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
-Optim = "429524aa-4258-5aef-a3af-852621145aeb"
-SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
-ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
-BayesianRegressionModels = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-BridgeStan = "c88b6f0a-829e-4b0b-94b7-f06ab5908f5a"
 CategoricalArrays = "324d7699-5711-5eae-9e2f-1d82baa6b597"
-DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
-DiffEqBase = "2b5f629d-d688-5b77-993f-72d75c75574e"
-Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
-Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
-EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
-Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
-InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
-JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
 LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
-LimitedLDLFactorizations = "f5a24dde-3ab7-510b-b81b-6a72c6098d3b"
-MUMPS = "55d2b088-9f4e-11e9-26c0-150b02ea6a46"
+ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
+StatsFuns = "4c63d2b9-4356-54db-8cca-17b64c39e42c"
 SparseMatrixColorings = "0a514795-09f3-496d-8182-132a7b665d35"
+RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+NaNStatistics = "b946abbf-3ea7-4610-9019-9858bfdeaf2d"
+SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
+Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
+MutatingFunctions = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"
+LimitedLDLFactorizations = "f5a24dde-3ab7-510b-b81b-6a72c6098d3b"
+BayesianRegressionModels = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
+OutputSignatures = "86cfaae4-1704-4c69-ba62-d919d81ae5f8"
+Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
+ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
+MUMPS = "55d2b088-9f4e-11e9-26c0-150b02ea6a46"
+EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
 Krylov = "ba0b0d4f-ebba-5204-a429-3ac8c609bfb7"
 KrylovKit = "0b1a1467-8014-51b9-945f-bf0ae24f4b77"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-LinearSolve = "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae"
-LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
-MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
-MutatingFunctions = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"
-OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
-LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
-OutputSignatures = "86cfaae4-1704-4c69-ba62-d919d81ae5f8"
-Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
-PowerScaling = "ea5902b9-87b7-4ea4-9e46-f9c5bf9e0b31"
-PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
-QuadGK = "1fd47b50-473d-5c70-9696-f719f8f3bcdc"
-Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
-RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
-ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
-ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
-ReactiveKernelsDistributionKernels = "4b169cd9-fc12-43fd-ba39-43e54ed8db7a"
-ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
-ReactiveKernelsPPLExamples = "a4d4be3d-45c5-49cc-80d7-34e606a16bce"
-Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
+Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 SequentialMonteCarlo = "8c675823-c5d5-50f8-acb2-29aff48dfc1d"
-SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
-StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
-Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
-StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
-StatsFuns = "4c63d2b9-4356-54db-8cca-17b64c39e42c"
-Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
-Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
-ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
-DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
-SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
-OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
-SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
+SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
+OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
+Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
+BridgeStan = "c88b6f0a-829e-4b0b-94b7-f06ab5908f5a"
+Optim = "429524aa-4258-5aef-a3af-852621145aeb"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+ReactiveKernelsDistributionKernels = "4b169cd9-fc12-43fd-ba39-43e54ed8db7a"
+PowerScaling = "ea5902b9-87b7-4ea4-9e46-f9c5bf9e0b31"
+ReactiveKernelsPPLExamples = "a4d4be3d-45c5-49cc-80d7-34e606a16bce"
+AlgebraOfVega = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+DynamicObjects = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
+QuadGK = "1fd47b50-473d-5c70-9696-f719f8f3bcdc"
+ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
+TreeArrays = "5daaa025-ac78-4e9a-8805-78946e672e43"
+DiffEqBase = "2b5f629d-d688-5b77-993f-72d75c75574e"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
+LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
+Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
+KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
+Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
+MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
+StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
+HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 
 [compat]
-LinearSolve = "5.19.0"
-KLU = "0.6.2"
-ReparametrizableDistributions = "0.3.1"
-TreeArrays = "0.2.6"
-AlgebraOfVega = "0.2.108"
-Distributions = "0.25.136"
-BridgeStan = "2.9"
-Enzyme = "0.13.222"
-# Enzyme_jll 0.0.302 (required by Enzyme 0.13.211) segfaults native Reverse
-# gathers on Julia 1.10 (EnzymeAD/Enzyme.jl#3776); see test/README.md.
-# The pinned Enzyme dogfood (test/setup_env.jl) selects its compatible jll
-# and runs against its declared libEnzyme build instead of the jll's library.
-Enzyme_jll = "< 0.0.302, >= 0.0.303"
-# Enzyme dogfood from 0fa85df3 carries upstream Enzyme.jl #3898, which split
-# `has_easy_rule` into `has_readonly_rule` / `has_attribute_preserving_rule`.
-# Older DiffEqBase and OptimizationBase extensions define the removed hook and
-# fail to load (SciMLSensitivity ODE gradients, Pathfinder starts); these
-# releases guard it (skill enzyme-use, OptimizationBase extension section).
-DiffEqBase = "7.21.6"
 OptimizationBase = "5.10.2"
-PowerScaling = "0.1.1"
 Revise = "3"
-SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.93"
-StatsBase = "0.34"
+Distributions = "0.25.136"
 Treebars = "0.1.12"
-WarmupHMC = "0.3.35"
-julia = "1.10"
-DocStringExtensions = "0.10.2"
+SparseConnectivityTracer = "1.2.5"
+BridgeStan = "2.9"
+LinearSolve = "5.19.0"
+PowerScaling = "0.1.1"
 SciMLBase = "3.59.1"
 OptimizationOptimJL = "0.4.23"
+AlgebraOfVega = "0.2.108"
+StatsBase = "0.34"
+KLU = "0.6.2"
+ReparametrizableDistributions = "0.3.1"
+Enzyme = "0.13.222"
+DocStringExtensions = "0.10.2"
+Enzyme_jll = "< 0.0.302, >= 0.0.303"
+julia = "1.10"
+SequentialMonteCarlo = "0.7.0"
+WarmupHMC = "0.3.35"
+TreeArrays = "0.2.6"
+DiffEqBase = "7.21.6"
+StanBlocks = "0.2.96"
 SciMLOperators = "1.30.4"
-SparseConnectivityTracer = "1.2.5"
-
-[sources.LinearSolve]
-url = "https://github.com/nsiccha/LinearSolve.jl.git"
-rev = "2b9a4378fecb5a7a938aba88b4e0f40a75b0781c"
-
-[sources.TreeArrays]
-url = "https://github.com/nsiccha/TreeArrays.jl"
-rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
-
-[sources.PowerScaling]
-url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "125ea24d8f19fed66312a54174791e191d00629b"
-
-[sources.ReparametrizableDistributions]
-url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
-rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
-
-[sources.DynamicObjects]
-url = "https://github.com/nsiccha/DynamicObjects.jl"
-rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
-
-[sources.HTMXObjects]
-url = "https://github.com/nsiccha/HTMXObjects.jl"
-rev = "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"
-
-[sources.HTMX]
-url = "https://github.com/nsiccha/HTMX.jl"
-rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
-
-[sources.AlgebraOfVega]
-url = "https://github.com/nsiccha/AlgebraOfVega.jl"
-rev = "61735aecd76dc4a88f36cbe243627d92fbcff7ea"
-
-[sources.Distributions]
-url = "https://github.com/nsiccha/Distributions.jl.git"
-# One-sided LogNormal moments and tail-stable truncation mass, including the
-# DirichletMultinomial support correction; setup_env.jl also pins this on 1.10.
-rev = "7beed552589bfb593038b1055827724695c3b492"
-
-[sources.StanBlocks]
-url = "https://github.com/nsiccha/StanBlocks.jl"
-# Descriptor outputs carry their value shape as `dims`; non-finite literals render; `weighted`
-# takes a censored/truncated/interval_censored family; an exchangeable ordered prior re-draws
-# as the sorted iid draw. 82a954da adds observed scans (a carried array that is bound data)
-# and per-cell scan lengths in plate cells; 4ee6e0e8 also through a do-cell parameter that
-# shadows its data name; 2f5b6203 stores integer step locals of nested scans; e67bc314 lets
-# a called `@slic` submodel hold a latent or observed `@scan` (snag scan-inside-call-2ea17cef);
-# d3483f11 lets a plate cell's group be that scan's observed keyword (snag
-# submodel-scan-ob-50a09edb); 897557c takes `interval_censored`'s interval by keyword and
-# refuses a combinator's unknown keyword; 204e5a7 lists typed `=` in `stan_descriptor`;
-# 94e414bb lets a `ValueFamily` (BRM's generated `MixtureModel` family) be the base family
-# of `weighted` / `truncated` / `censored` / `interval_censored`, with CDF companions;
-# b233afbc evaluates every descriptor input/output bound as `constraint_values`;
-# c7293b88 evaluates Stan's vectorised builtins elementwise there, so a per-axis
-# `fmax(0.0, rho_lower_…)` floor reports one bound per coordinate; b97fc5a6 reads shared
-# scan arguments once per step; c4671eb's values-free `maybecv(:y)` holds out an
-# observation with no values given a fit (BRM's forecast replay). fd91d0c names a plate's
-# Stan values after their own names (no `__pl_mem_1` suffix) and adds `stan_interface`;
-# 785edf4 describes tuple descriptor entries by their `fields`; a57951eb lets a plate cell
-# bind a matrix local; c9504e99 ingests a `Vector{Matrix}` data value as a `RaggedMatrix`
-# whose `X[g]` is the g-th matrix in a plate cell.
-# f5e4650 adds Stan's `sum_to_zero_*` transforms (8e57a83) and `head`/`tail`/
-# `reverse` (359844e), which `T::shares(total)` cell latents call.
-# ffbaff09 (StanBlocks 0.2.2) selects several groups of a ragged value, `rv[idx]`,
-# and sums its groups elementwise, `sum(rv)` (snag selecting-severa-027a8191), which
-# BRM's model-scope reads of a ragged plate output pass through.
-# 9a4fb3a6 (StanBlocks 0.2.6) draws a `truncated` value whatever mass its window
-# holds: after 100 misses it inverts the base CDF on the window (snag
-# truncated-rng-re-bd555cae), which BRM's omitted truncated responses and `_gen`
-# draws call.
-# 566bbc0f (StanBlocks 0.2.7) adds `restricted(family, args...; lower, upper)`:
-# the bounds go on the declaration and the family keeps its plain kernel (snag
-# in-slic-declare-996328e0), which SBBRMI emits for every prior bound.
-# 359a4fae (StanBlocks 0.2.8): native explicit-total Dirichlet-multinomial.
-# 02a93f48 (StanBlocks 0.2.10) serializes exact infinite bound data for
-# BridgeStan, including mixed censored and detected observations.
-# ab3960bb (StanBlocks 0.2.12) registers stable hypot and its Base callable.
-# fac3385a (StanBlocks 0.2.14) supplies stable lower-truncated LogNormal
-# moments and both log-CDF tails for ordinary distribution statistics.
-# 0b42d636 (StanBlocks 0.2.18) implements segment in @juliacompat
-# helpers, used by the native GMRF normalized sparse density.
-# 009f4180 (0.2.19) adds indexed /= for its sparse solve and prior RNG.
-# 61fa161f (0.2.20) gives cell-owned bindings explicit lexical local scope.
-# ef55b84f (0.2.21) predicts upper-only intervals with their response omitted.
-# b43fc26d (0.2.24) predicts censored responses whose bound is the omitted response.
-# dba65366 (0.2.25) preserves keyword labels when a plate renames its
-# inputs, including BRM component calls whose formal and actual names match.
-# ea1d64f0 (0.2.26) keeps EachCol/EachRow views through ordinary helpers.
-# 904e839a (0.2.30) makes a number passed to `stan_call` a data literal, which
-# `brm_von_mises`'s argument-dependent `autokwargs` support needs.
-# d9396ae6 (0.2.31) collects tuple-valued plate cells as `array[outer...] tuple(...)`
-# and reads `cell.lo` as `cell[i].1` (b28164c, snag plate-cell-submo-4867bc5b), which
-# BRM's named returns from a component called inside a plate cell lower to.
-# 214af93d (0.2.38) adds differentiable algebraic roots for the seal support bounds.
-# dcabd24f (0.2.40) evaluates data-only algebraic bounds in native descriptors.
-
-# 0.2.53 retains cell-specific sorted indices for repeated grouped time smooths.
-# StanBlocks 0.2.63 reports both endpoint and subject boundaries for nested plate outputs.
-# StanBlocks 0.2.71 (bc523c75) draws a scalar `binomial_logit` observation, which a
-# plate cell's `Binomial(n[i], logistic(eta))` lowers to.
-# StanBlocks 0.2.72 (31238a0f) embeds a sub-model called through a `GlobalRef` head
-# like its name, which a caller-module SBBRMI body names BRM's submodels by.
-# StanBlocks 0.2.83 (76d956b3) resolves a sampled parameter before its first use:
-# a statement reads a later submodel's flattened parameter.
-# StanBlocks 0.2.84 (a0cd9304) resolves a call head or HOF family slot to a
-# callee, so a parameter named like its family (`dar`'s `beta`) is no cycle.
-# StanBlocks 0.2.91 (9b2762bc) lets an observed `@scan` read back vector steps
-# (snag observed-scan-wi-31b56d0f; test/scan_vector_steps.jl).
-# StanBlocks 0.2.92 (01665df4) gives one `y_likelihood` term per observed
-# entry when a cell observes `y[i][1]` outside a scan (snag
-# pointwise-likeli-481f9d83; test/scan_vector_steps.jl).
-# StanBlocks 0.2.93 (373fc627) draws a scan's vector steps when the response is
-# omitted (snag observed-scan-wi-fdb54a0b; test/scan_vector_steps.jl).
-rev = "373fc62776a56adb8d45308d5a046fc65f477848"
-
-[sources.Treebars]
-url = "https://github.com/nsiccha/Treebars.jl"
-# Includes cooperative interruption used by BRM's progress hooks.
-# Treebars 0.1.5 also satisfies the pinned ReactiveKernelsPPL extension floor.
-# 0.1.5: nested progress used by recoverable adaptive SMC pilots.
-# 0.1.7: DynamicObjects 0.5.21 (required by HTMXObjects 0.1.135) requires Treebars 0.1.6.
-rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
-
-[sources.WarmupHMC]
-url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-# 0.2.11: public covariance projection used by selective SMC carries.
-# 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
-# 0.3.0: accessors read earlier pairs at their model values, which BRM's
-# centering accessors require (todo 08c6jet).
-rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
-
-[sources.SequentialMonteCarlo]
-url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"
-rev = "d3a322394c7a1df07e3b5e941acc2960f4daf656"
-
-[sources.OutputSignatures]
-url = "https://github.com/nsiccha/OutputSignatures.jl"
-# ReactiveKernels' own `[sources]` revision (RK compat 0.1.6).
-rev = "fbb9bedbd8710d3284791ab52d1df0361443bbdf"
-
-[sources.MutatingFunctions]
-url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
-# MutatingFunctions 0.1.6: RK's dense arithmetic adapters and concrete-call apply!!.
-rev = "0a288a655832b7cd8fe45907cd5af6c8ba92c743"
-
-[sources.ReactiveKernels]
-# RKPPL 0.1.89: read-only constrained parameter metadata for brm_model_view.
-url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-# RK main: contains db4f16aa (lower Cholesky, graph allocation bounds,
-# native prepared-callback Reverse), e0930dcd (a declared-array element is a
-# scalar location summand), 712c227b (vector-of-vectors nested-plate
-# observations), 9e425eda (LogDensity laws, link families, per-index
-# arithmetic and derived responses in nested plate cells), 628769da +
-# ea596e50 (built graphs carry no bound row count), 683b8342 (one source
-# always lowers to one program) and ed87ceef (a proven scalar response
-# location stays scalar; 0f7d2521 gives other locations their rows once,
-# without a ones vector), 83707d4d (closure captures in plate cells and
-# scan steps, used instead of Ref operands; bed5d467 deprecates the Ref
-# spelling), ecf99453 (hidden bound operands packed into one AD context),
-# 1603d87a (sampler queries that retain pointwise densities from the reverse
-# sweep), 5c2b80d5 (authored predictor names), 281933141 (positional
-# level axes over pool definitions), f67bd182 (prepared HVPs, observation
-# queries and pushforwards for Gaussian NLME), 659a6e8b (joint matrix columns
-# and two-axis priors), cb3a0db7 (in-place native reverse column reads),
-# 7eafe9ba (whole-pool level reads), fbd0aef0 + 2503ede6 (arrays-per-index
-# `@plate for` cells), d702209e (shared cell work evaluated once), ddb68802
-# (Gaussian observation arguments), fa23fe7f (in-place column reads of a
-# row-gathered joint monotonic output), 609c7a9d (one composed plate cell
-# query per subject), a2268e47 (compact selected-coordinate cell gradients),
-# 68a77b03 (a design binds without its conditioned response values),
-# dad59972 (censored and truncated responses bind absent too), ae731d3f +
-# fe85d9f6 (a location over a computed design keeps its authored name),
-# 60ff95f1 (sampled seeds and steps in plate-cell scans) and cc50dae0 /
-# 3581f5a8 (observed carried arrays in `@scan`, top level and per plate cell).
-# 6c7e18af adds c4008d62 (a per-cell `@rkppl` submodel may hold a `@scan`,
-# its returned carried array observed in place), and contains ce48fc77
-# (`rk_ode_rk45_tol`), 9bef9c04 (per-row provider-law subject cells) and
-# fef26022 (queries skip unread plate outputs). d92d6677 adds ac01d1f1d +
-# 2512d6b1c (posterior-predictive draws: `prepare_predictive`, and
-# `predictive_node` / `predictive_targets` for a caller's own vectorized cut;
-# test/rk_predictive.jl). 9af9b197 adds 276428589 (kernels built for another
-# package's module while a package image is generated: `build_kernel` and
-# `prepare_sampler` in a downstream precompile workload; snag
-# rkppl-build-kern-4607ff90), and contains a89e08381 (the `bind_data`
-# structural cache) and 74e415976 (a computed partition drives a per-cell loop).
-# de89298a adds 7ba63ea6e (`frozen_values`, `bind_data(…; frozen)`,
-# `lower_rkppl(…; frozen)`: data-only definitions bound frozen by value;
-# test/rk_fitted_state.jl) and 28f8896d8 (a frozen design may omit an input
-# of strings); snag rkppl-bind-froze-da223711.
-# 9f5d1e7de adds 6027d63bd (position-batched readers keep plate cell results
-# and the `reduce(vcat, cells)` flatten in lane slots; snag
-# position-batched-cc11130b). fd92ced46 adds 207b0e056 (a branch on
-# `eltype(cells) <: Number` keeps that slot, which BRM's emitted flatten
-# needs; snag type-constant-la-902b10ce). 356142a62 adds `jax_source`
-# (666bb505f) and its host-side `prepare_data` (888bdfd42), which
-# test/rk_jax.jl uses. 911df2b96 adds 39185dd24 (guards over caller
-# literals are decided while JAX traces; snag jax-source-liter-a9e6219e).
-# 38265d407 adds 711b2034d (`reshape` with a `Colon` dimension translates;
-# snag jax-source-resha-959acdfb). 1d5b163fe adds 65bdd443f (a gather by a
-# model-level index reads the gathered value whole: a model-scope `vcat` of
-# `car` returns lowers; snag lower-a-brm-emit-2136dcc0), and contains
-# 26d24ab55 (in-cell `MvNormal` observations), 965564845 (dotted cell
-# latents) and a987c279a (LogExpFunctions 1.0.2 admitted). 6ab16f510 adds
-# cf9dde7ca (`prepare_ad_third`, third-order contractions D³f[v, v, ·], which
-# the per-unit Laplace gradient takes; snag prepared-third-o-1e44dcc9).
-# 8d29971f2 adds d5b22ec53 (a native matrix product with a non-strided
-# operand, such as a compact cell's row of a correlated group block, runs
-# an owned loop instead of LinearAlgebra's tiled generic `mul!`: ~2.8 KB
-# instead of ~89 KB per compact-cell gradient, which brm_svi_fit calls once
-# per batched subject; snag compact-cell-gra-ebf0a114). 0470e9e13 contains
-# 8d29971f2 and adds fe5c508c2 (a `@plate` cell latent's law reads a model
-# value at the index, `m[i]`; snag rkppl-cell-laten-b18e668a).
-# b5e4760fc contains 0470e9e13 and adds ae5aca6ba (prepared pullbacks and
-# pushforwards over several WANT ports in one sweep, which the structured
-# Laplace's non-affine fallback takes; snag ad-pullback-push-6f576925).
-# bf8040f16 contains b5e4760fc and adds 6316fe45d (that pullback over
-# several ports differentiates under plain Enzyme Reverse when the ports read
-# constant design matrices; snag several-port-pul-e6344d44). 1c14fc131
-# contains bf8040f16 and adds 0e96da576 (one joint `@plate` cell latent per
-# index, which `T::shares(total)` emits; snag rkppl-per-index-5e9df9fe).
-# e32d442c6 contains 1c14fc131 and adds d35aee6cd (ReactiveKernels 0.1.2,
-# ReactiveKernelsPPL 0.1.1: a `@plate` output whose cells hold vectors is one
-# vector per cell, so model-scope `sum(cnt)`, `sum(cnt[k])` and `cnt[g]` read
-# it; snag summing-a-plate-eba2648d).
-# The nested ReactiveKernelsPPL / ReactiveKernelsDistributionKernels
-# packages have no standalone repos. Their sources name the monorepo subdir;
-# test/setup_env.jl develops them from the same exact checkout on Julia 1.10.
-# b31d672fa (ReactiveKernels 0.1.6) contains e32d442c6: a plate cell computes
-# a value it reads at several rows at those rows only (snag
-# compact-cell-sam-d85d96ae).
-# Enzyme and SelectedInversion use their public dogfood revisions. The bootstrap
-# prefers an exact host-mirror revision, falling back to the public source.
-# 2a6829265 (ReactiveKernels 0.1.7, ReactiveKernelsPPL 0.1.3) contains
-# b31d672fa: a location summand computed from `logistic` binds (snag
-# rkppl-leaf-colum-59c22941).
-# 06f92402a (ReactiveKernels 0.1.11, ReactiveKernelsPPL 0.1.12) contains
-# 2a6829265: a plate column reading a composed predictor is one value, not a
-# composition (snag rkppl-plate-colu-99114109).
-# 3deb61ae0 (ReactiveKernels 0.1.12, ReactiveKernelsPPL 0.1.14) contains
-# 06f92402a: a compact cell reads its selected coordinates in constant time
-# (snag compact-cell-cal-58569833).
-# 4f7ef46a4 (ReactiveKernels 0.1.13, ReactiveKernelsPPL 0.1.15) contains
-# 3deb61ae0: an array plate cell looks a label up on a `levels(g)` axis when
-# `g` is a data-only definition (snag rkppl-submodel-l-00ff0f27).
-# 452071f1b (ReactiveKernelsPPL 0.1.16) contains 4f7ef46a4: a query
-# preparation checks its binding against a build once (snag
-# brm-s-nlme-cell-d70abd20).
-# 8009f3a95 (ReactiveKernels 0.1.16, ReactiveKernelsPPL 0.1.18) contains
-# 452071f1b: a cell query computes `vcat` operands, multi-index gathers and
-# group totals at the cell's rows (snag on-arbeitsplatza-6065a1ef).
-# 5e288b439 (ReactiveKernels 0.1.18) contains 8009f3a95: a number a cell
-# computes that two of its values read at rows evaluates (snag
-# cell-take-rows-s-e48675d0).
-# 51c8a1c4a (ReactiveKernels 0.1.21, ReactiveKernelsPPL 0.1.20) contains
-# 5e288b439: a cell computes `view(A, :, k)`, RKPPL's lowering of a column
-# read `A[:, k]`, at its rows (snag column-read-lowe-24508269).
-# 0d3f92345 (ReactiveKernels 0.1.22) contains 51c8a1c4a: a cell computes a
-# value read through several batched arguments, and a dotted value reading an
-# untyped numeric array at literal positions, at its rows (snag
-# form-value-compu-c1e0965c).
-# a959bef75 (ReactiveKernels 0.1.25, ReactiveKernelsPPL 0.1.22) contains
-# 0d5fb817c: a cell of one value of a shared `@plate for` cell computes nothing
-# only its sibling values read (snag sibling-only-pla-2b3df69e).
-# 5f18f4b84 (ReactiveKernels 0.1.29, ReactiveKernelsPPL 0.1.23) fixes
-# plate buffer inference used by nested SAEM's population gradient
-# (snag brm-canonical-44-a1653c2a).
-# 9c9434a2 (RK 0.1.32 / PPL 0.1.26) adds public sum-factor values,
-# structural footprints and compact higher derivatives.
-# 30d676c9 (RK 0.1.34 / PPL 0.1.28) repairs single-sum outer AD exemplars.
-# 260d9a94 (RK 0.1.35 / RKPPL 0.1.29): visible grouped kernels retain
-# their shape facts for strict local observation queries.
-# 4925e53d (RK 0.1.36 / RKPPL 0.1.30) includes homogeneous
-# empty/nonempty partition plans and scheduled-loop resets.
-# f851e008 (RK 0.1.37 / RKPPL 0.1.31) binds data-computed entry axes
-# before shape inference.
-# 81363978 (RK 0.1.38 / RKPPL 0.1.32) also binds visible tuple-geometry
-# metadata operands, keeping the full completion's NLME cells local.
-# 23d26ca1 (RK 0.1.39 / RKPPL 0.1.33) keeps indexed direct predictor
-# reads beside reductions local (sum-factor-outer-ca5cc80e).
-# RKPPL 0.1.34: optional SMC and data-only checkpoints.
-# 4df6564e (RK 0.1.40 / RKPPL 0.1.35): strict partitions preserve natural
-# scalar reads of predictor elements, including a separate row domain.
-# RKPPL 0.1.36: finite-state filtering, design rows and grouped scan outputs.
-# RKPPL 0.1.38 (RK 0.1.42): shared-prefix partition sampling and mixed
-# concrete partition-label plans.
-# 171f36b9 (RKPPL 0.1.39): strict cells and partitions keep shapes through
-# nested data-only helpers inside sampled expressions, such as a bounded
-# shares completion's `lower=lo[x_shares_free]` (RK snag
-# bounded-shares-g-792cef37); dc06acc8 is the RK main containing it.
-# 8f7832e7 (RK main after 0.1.42 / RKPPL 0.1.39, no version change) bounds
-# partition-plan and metadata compilation at Atlas size: value-only shape
-# reads stay out of plans and bookkeeping helper calls stay separate kernels
-# (RK snag full-atlas-value-740085e1).
-# RKPPL 0.1.37: exact nonfinite SMC diagnostics across mutation tasks.
-# RKPPL 0.1.42 (RK 0.1.44): independent SMC pilot tuning, adaptive pilots and
-# portable correlated references.
-# RKPPL 0.1.47 (RK 0.1.47): the learned reference fits inflated pilot moments
-# (`reference_inflation`, default 2); stage summaries add coordinate and
-# reference SDs (snag learned-smc-refe-cc5677a1).
-# RK 0.1.50 / RKPPL 0.1.52: shared-prefix queries, packed gathered-column
-# shapes, strict row reductions and whole-row gathers,
-# unchanged scan captures, and censored ragged cell-factor projections.
-# RK 0.1.51 / PPL 0.1.53 keeps scalar plate collectors local through
-# helper calls, guarded captures and broadcast observation locations.
-# RKPPL 0.1.54 binds shared-prefix queries in the latest world and preserves
-# custom packed-vector storage and its local reads.
-# Guarded gathered reductions through typed aliases: RK 0.1.52 / PPL 0.1.55.
-# RK 0.1.57 / PPL 0.1.64: caller-owned joint density KernelSpecs and geometry.
-# RK 0.1.59 / PPL 0.1.66: property-based whole-parameter geometry dimensions.
-# PPL 0.1.60 / DistributionKernels 0.1.1: log-space interval masses and tails.
-# RK 0.1.58 / PPL 0.1.65: batched values and local shared-prefix footprints.
-# RK 0.1.59 / PPL 0.1.66: cached factors retain their broadcast domains.
-# RK 0.1.61 / PPL 0.1.70: selective windows, recovery and bounded joint carries.
-# RK 0.1.62: strict selected rows through array-valued producer plate cells.
-# RK 0.1.63 / PPL 0.1.73: partitioned cell factors keep shared-prefix types.
-# PPL 0.1.72: exact structural support for vector simplex/ordered factors.
-# b5740888 (RKPPL 0.1.71): data-free replay reads frozen whole values.
-# fbf65b46 (RK 0.1.65 / PPL 0.1.74): prepared queries holding modules deep-copy.
-# RK 0.1.66 / PPL 0.1.75: per-position helpers run at a strict cell's rows.
-# RK 0.1.67 / PPL 0.1.76: joint cell latents and storage fields read at rows.
-# RK 0.1.70 / PPL 0.1.80: matrix-row helpers, vec of a row value, whole arrays read by index.
-# RK 0.1.73 / PPL 0.1.82: a producer plate cell and b[p, 2] of a computed matrix at their rows.
-# f17b6a24 (RK 0.1.67 / PPL 0.1.76): strict cell footprints of per-cell joint fields.
-# 725059f4 (RKPPL 0.1.89): read-only constrained parameter shapes.
-# 0ee20c70 (PPL 0.1.93): authored local and reusable-definition docs;
-# includes native row-dependent/shared mixture probabilities (0.1.90).
-# Also contains the recoverable adaptive pilot lifecycle introduced in RKPPL 0.1.91.
-# f8ab474a (RK 0.1.84 / PPL 0.1.97) preserves absent-observation
-# demand through scalar helpers and owned covariance blocks.
-# c1f175d7 (RK 0.1.84 / PPL 0.1.96): batched authored queries share
-# binding validation and compact preparation metadata; event inventory borrows exemplars.
-# a9a7e9a2 (RKPPL 0.1.97): bound-data LKJ dimensions in reusable definitions.
-# Also contains RK 0.1.82 (b08cb894), which retains live broadcast fusion after
-# binding for batched cell readers.
-# b0ffcdc1 (RKPPL 0.1.98): generated-module-safe SMC checkpoint identities.
-# db6bca825 (RK 0.1.86 / RKPPL 0.1.99) includes df3eb8872's selective-window
-# capture-footprint fix and the scalar-observation gather-demand repair.
-# Use the SHA: those versions alone do not identify the footprint fix.
-# cb3b33bd (RKPPL 0.1.100): opt-in independent adaptive grid pilots
-# (`tune_smc(...; grid_start=:independent)`) and `resume_smc(...; nthreads)`.
-# 7dced1e5 (RK 0.1.89 / RKPPL 0.1.102) keeps selected-unit gradients
-# and shared-row storage compact as unrelated units are added.
-# 28d70c34 (RK 0.1.94 / RKPPL 0.1.105) runs a tuple plate's statements only at
-# rows that read their entries, so automatic connected SVI units keep their own
-# coordinates. b9342dca (RK 0.1.96 / RKPPL 0.1.106) splits a destructuring outside
-# a plate around its data-only nodes, so a periodic hsgp's cell factors prepare;
-# 79f0a7cb (RKPPL 0.1.107) keeps a partitioned cell's shared prefix that reads only
-# some shared coordinates working after its first call.
-# 7b53c65f (RK 0.1.104 / RKPPL 0.1.114) prepares partition kernels from `u0`, so
-# a response reading a `@plate`-computed vector whole partitions per cell unit.
-# From RK 0.1.96 a compact cell's matrix product reaches BLAS, so it needs the
-# Enzyme dogfood pinned in test/setup_env.jl.
-# 29711427 (RK 0.1.120 / RKPPL 0.1.128) reads a dotted `@plate` cell latent's
-# block per cell, beside a computed location too, so its footprint and SVI
-# ownership are per unit, and keeps a rule's data structure `Const` in a wide
-# planned body. ddc30859 (RK main, RK 0.1.130 / RKPPL 0.1.140) contains it and
-# lands RK's JAX lowering that test/rk_jax_models.jl requires; 88813eb3 (RK
-# 0.1.132 / RKPPL 0.1.141) adds the pin-6 translations it requires too;
-# 51e6404f (RK 0.1.138 / RKPPL 0.1.142) contains 88813eb3 and translates a
-# ragged join's row partition in `prepare_data` with masked ragged gathers,
-# which test/rk_jax.jl's grouped-read case requires; 1701fb2e (RK 0.1.143 /
-# RKPPL 0.1.145) contains 51e6404f and admits a density factor on a
-# parameter-derived vector definition, which test/rk_statistical_library.jl's
-# car bodies require.
-# 298eaff0 (RK 0.1.152 / RKPPL 0.1.150) contains 1701fb2e; its jax_source takes a
-# field-read untranslatable definition as a prepare_data input, which the car
-# bodies' module needs.
-# 4fa3b589 (RK 0.1.156 / RKPPL 0.1.154) contains 298eaff0; a selective window's
-# fresh prior may read a data-valued scale through BRM's named
-# `<vector>_prior_scale` (snag selective-fresh-96f7fe96), which
-# research/filtering's fresh-unit selective example needs.
-# 95e62eab (RK 0.1.163 / RKPPL 0.1.155) preserves cell-local gather row forms,
-# which the nested @plate sparse Laplace needs (snag cell-factor-ad-r-b4e2a0f4).
-# 23fbef437 (RK 0.1.164 / RKPPL 0.1.156) also adds explicit SMC checkpoint rescore.
-# It includes RK 0.1.153's native LogNormal Reverse inference fix and
-# RK 0.1.161's allocation-free one-sided variance scan and plate folds.
-# 1c40ad337 (RK 0.1.198 / RKPPL 0.1.162) includes positional kernel calls,
-# captured group-label predicates and callable arguments in JAX host helpers.
-# 9f975f528 (RK 0.1.212 / RKPPL 0.1.168) binds a categorical response holding
-# only some of its stated classes (a replay's held-out class scoring).
-# d670c97b8 (RK 0.1.223 / RKPPL 0.1.172) reads categorical logits row by row,
-# K from the data (`CategoricalLogit.(eachrow(E))`, a concise class block), and
-# no longer exports `adaptive_centering_problem`, which is BRM's.
-# RK 0.1.224 / RKPPL 0.1.174 / DistributionKernels 0.1.10: native
-# Categorical, Poisson, Binomial and Bernoulli emission density objects.
-# RK 0.1.231: retain per-field ragged lengths when exporting plate values.
-# RK 0.1.246 / RKPPL 0.1.187: RKPPL admits WarmupHMC 0.3.
-# RK 0.1.251 / RKPPL 0.1.195: a failed ODE solve is a typed NumericalFailure,
-# which RKPPL's sampler targets answer with -Inf.
-# RK 0.1.262 / RKPPL 0.1.201: a computed vector, a cell local per group
-# included, as Ordinal thresholds; Statistics.mean in JAX.
-# RK 0.1.263 / RKPPL 0.1.203: jax.grad of stopping-ratio ordinal evidence over
-# cell-computed thresholds (a counted loop to a padded length is a fori_loop).
-# RK 0.1.289: fixed-domain HSGP JavaScript, including Julia Float64 error text.
-# RK 0.1.307 / 0.1.308: a fresh build of one model reuses the first build's
-# prepared sampler type, and branch_arms = "all" keeps side-by-side flag
-# branches in one plate (test/rk_rebuild_types.jl, snag rk-logdensity-pr-b8b1cc36).
-
-# RK 0.1.347 / RKPPL 0.1.244: `indexed_value` reads one row of a plate over
-# selected packed coordinates, which SVI uses for a field state's conditional.
-# RKPPL 0.1.249 keeps shared data whole and identifies each joint cell latent’s packed block.
-# RKPPL 0.1.252 emits a joint cell's geometry and constrained rows in JAX.
-# RKPPL 0.1.255 binds indexed station densities with categorical labels.
-# RK 0.1.365 differentiates their constrained factors and exports the dense SVI updates.
-# RK 0.1.369 and RKPPL 0.1.256 read ragged matrix rows, runtime checks and loops per station.
-# RKPPL 0.1.258 keeps sums with parameter-dependent row checks in the outer likelihood.
-# RKPPL 0.1.259 preserves nested reading axes when a sibling response uses a fitted predictor.
-# RK 0.1.387 / RKPPL 0.1.262 retain fitted constructors for finite bounds and nested child kernels.
-# RKPPL 0.1.265 provides the joint parameter generator used by rk_prior_draws.
-# RKPPL 0.1.268 copies a bound plan for each WarmupHMC chain.
-# RKPPL 0.1.271 binds the cell rank of an omitted ragged response.
-# RK 0.1.410 runs a scan step's shared-only work once per scan.
-# RK 0.1.409 computes `1 - logistic(x)` from `x`, so a logit-mean
-# BetaBinomial2 / Beta second shape with a covariate stays finite past
-# eta = 37. RK 0.1.414 reaches a scalar mean and a gathered group effect too.
-# RK 0.1.429 keeps the likelihood gradient of a matrix parameter read in a
-# non-allocating plate's array-valued cell (test/hidden_markov.jl, hierarchical).
-# RK 0.1.419 / RKPPL 0.1.274 (RK 0.1.420) keep a plate cell's gathers at its rows
-# and expose an observed data-carried scan's entries as per-entry terms.
-# RK 0d6395483 (0.1.430) gathers a `vec(x)[rows[g]]` window after its
-# positions, so such a term's third-order accumulator compiles. 322a674fb
-# (0.1.433) reads `vec(reshape(v, dims...))` at a cell's positions of `v`, so
-# each such term reads only its own entry's states (test/ar1_normal_laplace.jl).
-# RKPPL 0.1.280 (in 322a674fb) also lowers a merged model with `frozen` and
-# `cache`, as BRM's law blocks and their overlay need. c749c6a5b (0.1.436,
-# RKPPL 0.1.281) reads a cell gather's `length` from its index, so such a
-# term's scan bound no longer copies its whole series per call.
-# 7977df6f8 (RKPPL 0.1.291) adds explicit joint row draws with Ref factors
-# and records every omitted outcome of such a row.
-# 0c799d557 (RK 0.1.455, RKPPL 0.1.297) joins vectors of vectors row by row in
-# `jax_source`, as the JAX module of a keyed collection of mixed member shapes needs.
-# d9f3be8b1 (RK 0.1.463, RKPPL 0.1.298) gathers by an integer index array of any
-# rank in `jax_source`, as `rk_centering_cells`' factor shares need.
-# 0e6e4840a (RK 0.1.474, RKPPL 0.1.302) keeps undotted elementwise array
-# arithmetic, including unary minus, local to a partition's selected rows.
-# 743c08b2e (RK 0.1.474, RKPPL 0.1.304) runs a two-axis array prior's density
-# catalogue plate over linear positions, as a per-unit factor query needs.
-# be14c5f98 (RK 0.1.481, RKPPL 0.1.313) includes RKPPL 0.1.311's
-# fresh-binding export of untranslated data-only definitions as JAX inputs.
-# 0718e05d9 (RKPPL 0.1.325) supports per-cell LKJ factors, including
-# correlated collection members with joint normal/Student-t laws.
-# RK 0.1.504 nested member batching and RKPPL 0.1.329 public per-cell HAVE cuts;
-# this pin also adopts MutatingFunctions 0.1.6.
-# RK 0.1.517 owns nested output arrays across reused cells, restoring keyed
-# member density and gradient parity with a shared site margin.
-# 21ac82d7c (RK 0.1.517) contains bd52ab056 (RK 0.1.516, RKPPL 0.1.332), which
-# preserves explicit plate axes and frozen nested input shapes during binding,
-# and 889bf7315 (RK 0.1.515), whose gradients infer each slot's setup once.
-# 2a14a0e16 (RK 0.1.522, RKPPL 0.1.335) contains 6c18c3d9f (RK 0.1.522,
-# RKPPL 0.1.334), which routes an overlay's scoped `@plate` row edit into
-# its owning submodel, as BRM's stratified law overlay (law era 9) writes
-# (RK snag rkppl-stratified-c6ac425d), and names a broadcast array prior's
-# computed bound as its definition, so a group scale's
-# `restricted.(D, max(0.0, lo), hi)` with data bounds lowers (snag
-# rkppl-broadcast-280b86f5; test/rk_studentt_scale_priors.jl).
-# b9b4bb63d (RK 0.1.545, RKPPL 0.1.348) contains de76b1ce0 (RKPPL 0.1.347),
-# which binds an omitted caller-owned-law cell response as one array per index
-# (snag rkppl-response-c-db276459; test/rk_kernel_observation_families.jl).
-# 56602aadb (RK 0.1.547, RKPPL 0.1.348) translates host `unique` of a
-# `Union{Missing,…}` column and `nonmissingtype` in a JAX module's
-# `prepare_data`: an `mm(...)` block with absent members codes its levels
-# there (snag jax-host-unique-03e7e47b; test/rk_jax.jl). 2e350fa83 (RK 0.1.552,
-# RKPPL 0.1.351) contains d5f94d979 (RKPPL 0.1.350): a binding with real scalar
-# data reuses a retained model's construction (snag rkppl-scalar-abs-b09ae6d0;
-# test/runtime_numeric_settings.jl). 4f23b536c (RK 0.1.553, RKPPL 0.1.354)
-# gives an omitted response observed in a plate over its own indices one cell
-# per index, a caller-owned law's included (snag rkppl-caller-law-f0096ff4;
-# test/rk_kernel_observation_families.jl). 0fbaddf0b (RK 0.1.553, RKPPL
-# 0.1.356) checks a computed probability vector shared by every row once,
-# before the rows (snag rk-mixture-invar-9c758315;
-# test/heterogeneous_mixtures.jl). 45ce698b2 (RK 0.1.559, RKPPL 0.1.362)
-# contains 45b2e58f0 (RKPPL 0.1.358): a design that omits the response sizes
-# it by the rows of a matrix-product law argument, so `y .~ Normal.(X * b, s)`
-# predicts on a design without `y` (snag rkppl-absent-res-61909bf1;
-# test/matrix_vector_assignment.jl). d0b534247 (RK 0.1.574, RKPPL 0.1.377)
-# contains 73e7e1d88 (RKPPL 0.1.377): every simplex samples Stan's coordinates,
-# which BRM's coordinate transport pairs by name (snag rkppl-simplex-co-e8d1963b;
-# test/rk_coordinate_transport.jl). 47591a0f4 (RK 0.1.590, RKPPL 0.1.386)
-# contains 9390d3487 (RKPPL 0.1.386): discrete-latent memberships of censored,
-# truncated, interval-censored and weighted mixtures (snag
-# discrete-latents-65a2747e; test/rk_mixture_membership.jl).
-# 6d550dff0 (RK 0.1.593, RKPPL 0.1.389)
-# contains 89321acf5: an observed `@scan` in a `@plate` cell may carry vector
-# entries, each margin observed under its own law (snag
-# rkppl-dotted-vec-b3dd4f99; test/scan_vector_steps.jl). d6e42ccd0 (RK
-# 0.1.601, RKPPL 0.1.391) contains 9270de134: a `@plate` cell may observe one
-# entry of its data outside a `@scan`, `y[i][1] .~ Normal.(…)` (snag
-# rkppl-plate-cell-d2ab1e85; test/scan_vector_steps.jl). b3792b7cb (RK 0.1.610,
-# RKPPL 0.1.393, DistributionKernels 0.1.27) contains static-integer broadcast
-# in JAX (RK 0.1.604), `TraceableSource` keyword formals (RK 0.1.605), and
-# `KernelObjectValue` law values in `@rkppl` (snag rkppl-keyword-di-acd8dcb2).
-# b3792b7cb contains 1164cf096 (RK 0.1.604, RKPPL 0.1.392): a lambda or `do` body
-# passed to a model call binds its own names (snag rkppl-bind-data-d74c4966;
-# examples/EpiRenewal/test/runtests.jl, test/rk_callable_source_arity.jl).
-# 9ee76c642 (RK 0.1.613) adds `rk_logbesselix(nu, x)` in log space for RKBRMI
-# periodic and space-by-periodic HSGP graphs (snag hsgp-periodic-sq-692127c8).
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
-
-[sources.SpecialFunctions]
-url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
-rev = "51941d72276a8838a56c43b2cbe07df9faa1c6d4"
-
-[sources.StatsFuns]
-url = "https://github.com/nsiccha/StatsFuns.jl.git"
-rev = "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"
-
-[sources.BayesianRegressionModels]
-path = ".."
-
-[sources.Enzyme]
-url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "8d569e3360f5c2cd52d46cfac862eeab67d16931"
-
-[sources.EnzymeCore]
-url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "8d569e3360f5c2cd52d46cfac862eeab67d16931"
-subdir = "lib/EnzymeCore"
-
-# Current CompilerCaching and CEnum together, retaining Julia 1.10.
-[sources.LMDB]
-url = "https://github.com/nsiccha/LMDB.jl.git"
-rev = "029c338dab880bae326a35415a87c76984a2ed28"
-
-[sources.ReactiveKernelsDistributionKernels]
-url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
-subdir = "packages/ReactiveKernelsDistributionKernels"
-
-[sources.ReactiveKernelsPPL]
-url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
-subdir = "packages/ReactiveKernelsPPL"
-
-[sources.ReactiveKernelsPPLExamples]
-url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
-subdir = "packages/ReactiveKernelsPPLExamples"
-
-[sources.Pathfinder]
-url = "https://github.com/nsiccha/Pathfinder.jl.git"
-rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
-
-[sources.SelectedInversion]
-url = "https://github.com/nsiccha/SelectedInversion.jl.git"
-rev = "664f4324a406be5a6bc2c559547e8ac9219f69ff"
-
-[sources.KLU]
-url = "https://github.com/nsiccha/KLU.jl.git"
-rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
-
-[sources.RecipesBase]
-url = "https://github.com/nsiccha/Plots.jl.git"
-rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
-subdir = "RecipesBase"
-
-[sources.PrecompileTools]
-url = "https://github.com/nsiccha/PrecompileTools.jl.git"
-rev = "e1198b45970f68eb507df5088696ce49684c7eff"
-
-[sources.DocStringExtensions]
-url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
-rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
-
-[sources.SciMLBase]
-url = "https://github.com/nsiccha/SciMLBase.jl"
-rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
-
-[sources.OptimizationBase]
-url = "https://github.com/nsiccha/Optimization.jl"
-rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
-subdir = "lib/OptimizationBase"
-
-[sources.OptimizationOptimJL]
-url = "https://github.com/nsiccha/Optimization.jl"
-rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
-subdir = "lib/OptimizationOptimJL"
-
-[sources.SciMLOperators]
-url = "https://github.com/SciML/SciMLOperators.jl"
-rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
-
-[sources.SparseConnectivityTracer]
-url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
-rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"
