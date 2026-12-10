@@ -5492,14 +5492,7 @@ function _rk_plan_car_term!(prepared::_BRMPreparedTerm{typeof(car)},
             [k == 0 ? state.n_island + 1 : k for k in state.island_idx]),
         island_nodes=column(:island_nodes, findall(iszero, state.struct_idx))) : (;)
     value = _rk_mint_generated!(taken, columns, stem)
-    sigma_param = _rk_term_parameter(state.sd_prior) do prior
-        sigma_family, sigma_args, sigma_support = _rk_gp_hyper_prior(
-            prior, "scale", target, source; term="car")
-        # SB declares `sigma` with `lower=0` beside the plain kernel, so a
-        # zero-location Normal is restricted, not normalized (no `HalfNormal`)
-        sigma_support === :positive && (sigma_support = (:restricted, 0.0, Inf))
-        _RKSampledParameter(:sigma, sigma_family, sigma_args, sigma_support, :sigma)
-    end
+    sigma_param = state.sd_prior
     rho_param = state.type === :bym2 ?
         _rk_term_parameter(prior -> _RKSampledParameter(:rho,
             _rk_car_mixing_prior(prior, target, source)..., :rho), state.mixing_prior) :
@@ -5570,12 +5563,7 @@ function _rk_plan_cdar_term!(prepared::_BRMPreparedTerm{typeof(cdar)},
         name
     end
     value = _rk_mint_generated!(taken, columns, stem)
-    sigma_param = _rk_term_parameter(state.sd_prior) do prior
-        family, args, support = _rk_gp_hyper_prior(prior, "marginal scale", target, source;
-            term="cdar")
-        support === :positive && (support = (:restricted, 0.0, Inf))
-        _RKSampledParameter(:sigma, family, args, support, :sigma)
-    end
+    sigma_param = state.sd_prior
     rho_param = _rk_term_parameter(state.ar_prior) do prior
         _RKSampledParameter(:rho, _rk_cdar_rho_prior(prior, target, source)..., :rho)
     end
@@ -5603,12 +5591,9 @@ function _rk_plan_rw_term!(prepared::_BRMPreparedTerm{typeof(rw)},
     source = prepared.source
     columns[source] = get(columns, source, data[source])
     value = _rk_mint_generated!(taken, columns, "rw_$(target)_$(source)")
-    sigma_param = _rk_term_parameter(state.sd_prior) do prior
-        family, args, support = _rk_gp_hyper_prior(prior, "innovation scale", target,
-            source; term="rw")
-        support === :positive && (support = (:restricted, 0.0, Inf))
-        _RKSampledParameter(:sigma, family, args, support, :sigma)
-    end
+    # Keep the authored law for the common positive-scale emitter, which
+    # preserves declaration bounds and normalized truncation separately.
+    sigma_param = state.sd_prior
     _RKTermSpec(:rw, Symbol[],
         (; value, source, steps=state.steps, n_steps=state.n_steps, order=state.order,
          sum_to_zero=state.sum_to_zero,

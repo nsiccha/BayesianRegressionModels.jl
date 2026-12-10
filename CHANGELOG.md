@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.540
+
+- RKBRMI preserves bounded scale priors on `rw`, `cdar` and `car` terms.
+  `sd(mu, rw(week)) ~ restricted(Normal(0, 0.5); lower=0.0)` now uses the
+  common positive-scale emitter instead of the old literal-only GP parser.
+  Declaration bounds restrict the original density and intersect the positive
+  support; explicit `truncated` priors retain their normalizing constant.
+  Bounds and prior arguments supplied as scalar data remain program inputs.
+
 ## 0.2.539
 
 - Matrix operands can come from Stan-only operator calls with explicit or

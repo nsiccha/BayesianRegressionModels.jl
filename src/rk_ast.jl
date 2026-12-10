@@ -1662,7 +1662,7 @@ function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing
     separation = get(options, :separation, nothing)
     base = bym2 ? "brm_car_bym2" : scaled ? "brm_car_icar_scaled" : "brm_car_icar"
     stated = separation !== nothing && _rk_states_law(laws, base)
-    sigma_prior = _rk_ast_param_law(options.sigma_param, bindings, taken)
+    sigma_prior = _rk_ast_positive_prior(options.sigma_param, bindings, taken)
     rho_prior = bym2 ? _rk_ast_param_law(options.rho_param, bindings, taken) : nothing
     block = bym2 ? _rk_block_body(sigma_prior, rho_prior) : _rk_block_body(sigma_prior)
     sigma_prior, rho_prior = _rk_block_derived_inputs!(block, sigma_prior, rho_prior)
@@ -1935,7 +1935,7 @@ end
 function _rk_ast_cdar_block!(definitions, taken, term, group_rows, step_rows,
         group_levels, step_levels; bindings=Pair{Symbol,Any}[])
     options = term.options
-    sigma_prior = _rk_ast_param_law(options.sigma_param, bindings, taken)
+    sigma_prior = _rk_ast_positive_prior(options.sigma_param, bindings, taken)
     rho_prior = _rk_ast_param_law(options.rho_param, bindings, taken)
     block = _rk_block_body(sigma_prior, rho_prior)
     sigma_prior, rho_prior = _rk_block_derived_inputs!(block, sigma_prior, rho_prior)
@@ -2060,7 +2060,7 @@ function _rk_ast_rw_block!(definitions, taken, term, step_rows, step_levels;
         bindings=Pair{Symbol,Any}[])
     options = term.options
     order, sum_to_zero = options.order, options.sum_to_zero
-    sigma_prior = _rk_ast_param_law(options.sigma_param, bindings, taken)
+    sigma_prior = _rk_ast_positive_prior(options.sigma_param, bindings, taken)
     block = _rk_block_body(sigma_prior)
     sigma_prior, = _rk_block_derived_inputs!(block, sigma_prior)
     step_position = _rk_block_argument!(block, :step, step_rows)
