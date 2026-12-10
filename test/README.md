@@ -3558,6 +3558,12 @@ predictors, forward reads, and the existing explicit row-scaling semantics.
 Run `julia --startup-file=no --project=test test/formula_matrix_products.jl`.
 `matrix_vector_assignment.jl` covers the neighbouring declared-vector and
 derived-coefficient products, likelihood arguments and component calls.
+`rk_matrix_offset.jl` checks named and inline matrix-vector offsets beside a
+bounded formula coefficient, equality with a separately added predictor in
+density and gradient, fitted replay onto a square design, declared-vector
+density and finite-difference gradients, compiled Stan parity, and incompatible
+row counts.
+
 `matrix_call_products.jl` checks a data matrix times a call result: a Julia
 function, one with keywords, a StanBlocks `@deffun` operator, a likelihood
 argument and a forward read, with RK values and Enzyme gradients against a

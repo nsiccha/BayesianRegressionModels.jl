@@ -3306,6 +3306,13 @@ end
 # SBBRMI's offset admits. Its expression reads model values by name, binds raw
 # data columns by name, and dots elementwise arithmetic as authored
 # assignments do.
+function _rk_model_offset_expr(node::ExprColumn{typeof(_brm_matvec)}, target::Symbol,
+        data::AbstractDict, columns::Dict{Symbol,AbstractVector})
+    matrix, vector = getargs(node)
+    # Whole matrices are bound through `_rk_predictor_inputs`, not flattened
+    # into the vector-valued design columns.
+    Expr(:call, :*, name(matrix), _rk_model_offset_expr(vector, target, data, columns))
+end
 function _rk_model_offset_expr(node, target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector})
     prefix = "RK backend"
@@ -3336,6 +3343,9 @@ function _rk_model_offset_expr(node, target::Symbol, data::AbstractDict,
         "`$(repr(node))` is not elementwise arithmetic over data and model values")
     f = getf(node)
     args = map(arg -> _rk_model_offset_expr(arg, target, data, columns), getargs(node))
+    if f isa _BRMBroadcastCall && haskey(_RK_DERIVED_MATH, f.f)
+        return _rk_ast_dotted(_RK_DERIVED_MATH[f.f], args...)
+    end
     # A gather `x[rows]` has one value per row of its index
     # (`_rk_model_value_axis`).
     f === getindex && length(args) == 2 && return Expr(:ref, args...)
@@ -7867,6 +7877,12 @@ _rk_scalar_inputs(data::AbstractDict) = Dict{Symbol,Any}(key => value
 function _rk_predictor_inputs(data, predictors)
     inputs = _rk_scalar_inputs(data)
     for predictor in predictors, term in predictor.terms
+        if _rk_model_offset(term)
+            for source in term.columns
+                raw = get(data, source, nothing)
+                raw isa AbstractMatrix && (inputs[source] = raw)
+            end
+        end
         haskey(term.options, :matrix_column) || continue
         source = term.options.matrix_column.source
         inputs[source] = data[source]

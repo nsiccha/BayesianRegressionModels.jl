@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.536
+
+- Formula offsets accept a numeric data matrix contracted with a model vector:
+  `mu ~ 0 + offset(a .+ X * b) + x`, or a named assignment containing that
+  product. RKBRMI places the result on the matrix's rows and checks them
+  against the predictor. Inline products use the same contraction and explicit
+  row-scaling rules as model-scope assignments; an offset adds no coefficient.
+
 ## 0.2.535
 
 - Matrix products also recognise vectors computed through a distribution
