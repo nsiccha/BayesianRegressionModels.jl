@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.535
+
+- Matrix products also recognise vectors computed through a distribution
+  constructor: for example, `q = censored_pmf(Gamma(exp(a), 1.0); D=4)`,
+  `v = delay(q, I, past)` and `mu = X * v`, including scalar scaling and
+  background addition around the delay. The construction-time shape probe
+  now evaluates distribution constructors in these nested calls; sampled
+  values still use placeholders at their declared shapes. Previously it
+  silently lost the shape at the constructor and emitted row scaling, which
+  failed when the matrix's row count differed from the series length. A
+  probe that produces no numeric scalar or array shape now warns, just as a
+  call that throws does (`test/matrix_call_products.jl`).
+
 ## 0.2.534
 
 - RKBRMI accepts bounded formula coefficients: for example,

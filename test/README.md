@@ -3564,6 +3564,9 @@ argument and a forward read, with RK values and Enzyme gradients against a
 Julia reference and finite differences, replay onto taller and square designs,
 compiled Stan values and gradients, and the cases that keep row scaling (three
 entries, a square design, a call that fails on the placeholder values).
+It also checks EpiRenewal's delay of a parameter-derived Gamma PMF, scaling
+and background addition around that call, direct PMF products, nonzero
+history, and a warning when the probe cannot obtain a numeric shape.
 
 ## One-time bootstrap
 

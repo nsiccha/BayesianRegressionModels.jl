@@ -10,6 +10,7 @@ twice(v::AbstractVector) = 2 .* v
 scaled_by(v::AbstractVector; by=2.0) = by .* v
 rowwise(v::AbstractVector) = v[1:3]
 picky(v::AbstractVector) = all(<(1), v) ? 2 .* v : throw(DomainError(v, "needs entries below 1"))
+no_probe_value(_x) = nothing
 
 # `lagged(x, first)`: x moved one row down, `first` in the first row.
 StanBlocks.@deffun lagged(x::vector[n], first::real)::vector[n] = begin
@@ -80,7 +81,7 @@ function check_rk_call(rk, data, oracle)
     for a in (0.0, -0.3, 0.4)
         @test LogDensityProblems.logdensity(problem, [a]) ≈ oracle(a, data) atol=1e-10
     end
-    call_gradient(u -> LogDensityProblems.logdensity(problem, u),
+    call_gradient(u -> oracle(only(u), data),
         u -> LogDensityProblems.logdensity_and_gradient(problem, u), [0.2])
 end
 
@@ -128,6 +129,82 @@ end
     check_rk_call(rk, call_data, operator_oracle)
 end
 
+# The PMF is itself computed from model values, not supplied as data. This
+# exercises the complete public EpiRenewal call chain from co-report 7147d2aa.
+include(joinpath(@__DIR__, "..", "examples", "EpiRenewal", "src", "EpiRenewal.jl"))
+using .EpiRenewal: delay
+
+const distribution_call_product = @brm begin
+    a ~ Normal(0, 1)
+    q = censored_pmf(Gamma(exp(a), 1.0); D=4)
+    v = delay(q, twice(exp.(a .+ x)), past)
+    mu = X * v
+    y ~ Normal(mu, 1)
+end
+const data_pmf_product = @brm begin
+    a ~ Normal(0, 1)
+    v = delay(pmf, twice(exp.(a .+ x)), past)
+    mu = X * v
+    y ~ Normal(mu, 1)
+end
+const scaled_distribution_product = @brm begin
+    a ~ Normal(0, 1)
+    q = censored_pmf(Gamma(exp(a), 1.0); D=4, drop_zero=true)
+    v = exp(a) .* delay(q, exp.(a .+ x), past) .+ 0.1
+    mu = X * v
+    y ~ Normal(mu, 1)
+end
+const pmf_product = @brm begin
+    a ~ Normal(0, 1)
+    v = censored_pmf(Gamma(exp(a), 1.0); D=5)
+    mu = X * v
+    y ~ Normal(mu, 1)
+end
+
+# An independent convolution, including nonzero pre-observation history.
+function delay_call_oracle(a, data, q; scaled=false)
+    onsets = (scaled ? 1 : 2) .* exp.(a .+ data.x)
+    history = vcat(zeros(length(q)), data.past, onsets)
+    offset = length(q) + length(data.past)
+    v = [sum(q[d] * history[offset + t - d + 1] for d in eachindex(q))
+         for t in eachindex(onsets)]
+    scaled && (v = exp(a) .* v .+ 0.1)
+    call_oracle(a, data; v)
+end
+distribution_call_oracle(a, data; scaled=false) = delay_call_oracle(a, data,
+    censored_pmf(Gamma(exp(a), 1.0); D=4, drop_zero=scaled); scaled)
+
+@testset "a parameter-derived distribution feeds a matrix operand" begin
+    data = merge(call_data, (; past=[0.2, 0.4], pmf=[0.5, 0.3, 0.2]))
+    cases = ((distribution_call_product, distribution_call_oracle),
+        (data_pmf_product, (a, d) -> delay_call_oracle(a, d, d.pmf)),
+        (scaled_distribution_product, (a, d) -> distribution_call_oracle(a, d; scaled=true)),
+        (pmf_product, (a, d) -> call_oracle(a, d; v=censored_pmf(Gamma(exp(a), 1.0); D=5))))
+    for (builder, oracle) in cases
+        rk = RKBRMI(builder(data))
+        @test occursin("X * v", rkppl_source(rk; part=:main))
+        check_rk_call(rk, data, oracle)
+        for replay in call_replays
+            replay = merge(replay, (; past=data.past, pmf=data.pmf))
+            check_rk_call(reprocess(rk, replay), replay, oracle)
+        end
+    end
+
+    # This spelling is also Stan-emittable (the ordinary `twice` function in
+    # the exact report is Julia-only). Check the same target on both backends.
+    sb = SBBRMI(scaled_distribution_product(data); mod=@__MODULE__)
+    @test occursin("X * v", stan_code(sb))
+    mktempdir() do dir
+        stan = stan_instantiate(sb; path=joinpath(dir, "distribution_product.stan")).model
+        for a in (0.0, -0.3, 0.4)
+            @test BridgeStan.log_density(stan, [a]; propto=false) ≈
+                distribution_call_oracle(a, data; scaled=true) atol=1e-10
+        end
+        call_gradient(u -> distribution_call_oracle(only(u), data; scaled=true),
+            u -> BridgeStan.log_density_gradient(stan, u; propto=false), [0.2])
+    end
+end
+
 @testset "row scaling and undecidable shapes keep bare * as before" begin
     # Three entries scale the three rows: the 0.2.x meaning of bare `*`.
     rows = @brm begin
@@ -158,6 +235,15 @@ end
     end
     model = @test_logs (:warn, r"could not tell the length of `v`") match_mode=:any failing(call_data)
     @test occursin("X .* v", rkppl_source(RKBRMI(model); part=:main))
+    # An unrepresented value used to propagate `nothing` silently, including
+    # a distribution constructor nested inside the reported PMF call.
+    unknown = @brm begin
+        a ~ Normal(0, 1)
+        v = no_probe_value(a)
+        mu = X * v
+        y ~ Normal(mu, 1)
+    end
+    @test_logs (:warn, r"could not tell the length of `v`") match_mode=:any unknown(call_data)
 end
 
 # Stan emits a library operator; a plain Julia function has no Stan form.
