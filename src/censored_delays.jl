@@ -200,6 +200,19 @@ end
 # `LogExpFunctions.logaddexp`, `isinf`, fixed-bound `for` loops without
 # `break`).
 
+# A sampled scale/shape can overflow or underflow after its unconstraining
+# transform. These are failed numerical evaluations, not special-function
+# arguments: let the density become non-finite so inference can reject it.
+@_brm_source _cd_valid_lognormal(a, b) = isfinite(a) && isfinite(b) && b > 0.0
+@_brm_source _cd_valid_gamma(a, b) = _cd_valid_lognormal(a, b) && a > 0.0
+@_brm_source _cd_valid_weibull(a, b) = _cd_valid_gamma(a, b) && isfinite(inv(a))
+
+# A log probability cannot be positive. Cancellation in a difference of
+# partial integrals can violate that bound even at valid parameters. Propagate
+# the lost precision as NaN rather than clamp the probability or throw from
+# log1mexp; valid values and their derivatives pass through unchanged.
+@_brm_source _cd_logprob(x) = x > 0.0 ? zero(x) + NaN : x
+
 # log(exp(a) - exp(b)) for a >= b, returning -Inf when a <= b.
 @_brm_source function _cd_logsubexp(a, b)
     if isinf(b) && b < 0.0
@@ -295,6 +308,7 @@ end
 # LogNormal: q * Φ(z) - exp(μ + σ²/2) * Φ(z - σ), using q * φ(z) = exp(μ + σ²/2) * φ(z - σ)
 # to factor exp(-z²/2) out in both tails so exp(μ + σ²/2) never overflows.
 @_brm_source function _cd_log_G_lognormal(q, mu, sigma)
+    _cd_valid_lognormal(mu, sigma) || return zero(q * mu * sigma) + NaN
     q <= 0.0 && return zero(q * mu * sigma) - Inf
     logq = log(q)
     z = (logq - mu) / sigma
@@ -318,6 +332,7 @@ end
 end
 
 @_brm_source function _cd_log_H_lognormal(q, mu, sigma)
+    _cd_valid_lognormal(mu, sigma) || return zero(q * mu * sigma) + NaN
     log_mean = mu + 0.5 * sigma * sigma
     if q <= 0.0
         return q == 0.0 ? log_mean : LogExpFunctions.logaddexp(log_mean, log(-q))
@@ -375,6 +390,7 @@ end
 end
 
 @_brm_source function _cd_log_G_gamma(q, a, b)
+    _cd_valid_gamma(a, b) || return zero(q * a * b) + NaN
     q <= 0.0 && return zero(q * a * b) - Inf
     z = q / b
     p, _ = SpecialFunctions.gamma_inc(a, z)
@@ -395,6 +411,7 @@ end
 end
 
 @_brm_source function _cd_log_H_gamma(q, a, b)
+    _cd_valid_gamma(a, b) || return zero(q * a * b) + NaN
     if q <= 0.0
         return log(a * b - q)
     end
@@ -440,6 +457,7 @@ end
 # term-by-term gives log G(q) = log(q) + log(x) - log(a+1) + log(1 + Σ (-x)^n/((n+1)!) * (a+1)/((n+1)a+1)),
 # exact to < 2e-20 with zero cancellation for any shape a > 0.
 @_brm_source function _cd_log_G_weibull(q, a, b)
+    _cd_valid_weibull(a, b) || return zero(q * a * b) + NaN
     q <= 0.0 && return zero(q * a * b) - Inf
     logq = log(q)
     logb = log(b)
@@ -468,6 +486,7 @@ end
 # Weibull upper tail: H(q) = ∫_q^∞ exp(-(t/b)^a) dt = (b/a) Γ(1/a, x) = b Γ(1 + 1/a) Q(1/a, x),
 # a single strictly-positive term with no subtraction.
 @_brm_source function _cd_log_H_weibull(q, a, b)
+    _cd_valid_weibull(a, b) || return zero(q * a * b) + NaN
     alpha = inv(a)
     logb = log(b)
     log_mean = logb + SpecialFunctions.loggamma(1.0 + alpha)
@@ -506,6 +525,7 @@ end
 # which translate the loops and branches from it.
 for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_parts),
                         (:weibull, :_cd_weibull_parts))
+    valid = Symbol(:_cd_valid_, family)
     G, H = Symbol(:_cd_G_, family), Symbol(:_cd_H_, family)
     logG, logH = Symbol(:_cd_log_G_, family), Symbol(:_cd_log_H_, family)
     above = Symbol(:_cd_above_median_, family)
@@ -550,18 +570,18 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             d <= 0.0 && return zero(d * w * a * b) - Inf
             isinf(d) && return zero(d * w * a * b)
             if d >= w && $above(d, a, b)
-                logS = _cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w)
+                logS = _cd_logprob(_cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w))
                 return LogExpFunctions.log1mexp(logS)
             end
-            return _cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w)
+            return _cd_logprob(_cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w))
         end
         @_brm_source function $logccdf_(d, w, a, b)
             d <= 0.0 && return zero(d * w * a * b)
             isinf(d) && return zero(d * w * a * b) - Inf
             if d >= w && $above(d, a, b)
-                return _cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w)
+                return _cd_logprob(_cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w))
             end
-            logF = _cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w)
+            logF = _cd_logprob(_cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w))
             return LogExpFunctions.log1mexp(logF)
         end
         @_brm_source function $logmass(l, u, w, a, b)
@@ -591,6 +611,7 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
         end
         # Log density of one observation; y, lower, upper from the window start.
         @_brm_source function $logpdf_(y, w, lower, upper, interval, a, b)
+            $valid(a, b) || return zero(y * w * a * b) - Inf
             hi = interval > 0 ? y + interval : y
             (lower <= y && hi <= upper) || return oftype(y * w * a * b, -Inf)
             log_num = interval > 0 ? $logmass(1.0 * y, 1.0 * hi, w, a, b) :
@@ -656,12 +677,14 @@ _cd_params(d::Distributions.Weibull) = Distributions.params(d)       # (shape, s
 
 for family in (:lognormal, :gamma, :weibull)
     pmf = Symbol(:_cd_pmf_, family)
+    valid = Symbol(:_cd_valid_, family)
     logG, logH = Symbol(:_cd_log_G_, family), Symbol(:_cd_log_H_, family)
     above = Symbol(:_cd_above_median_, family)
     @eval @_brm_source function $pmf(D, w, drop_zero, normalise, shift, a, b)
         first_lag = drop_zero ? 1 : 0
         n = D - first_lag
         proto = zero(w * a * b)
+        $valid(a, b) || return fill(proto + NaN, n)
         logw = log(w)
         logF = fill(proto, n + 1)
         logS = fill(proto, n + 1)
@@ -681,7 +704,7 @@ for family in (:lognormal, :gamma, :weibull)
                 hi = $logH(d, a, b)
                 lo = step > 0 && j > step && upper[j - step] ?
                     logI[j - step] : $logH(d - w, a, b)
-                ls = _cd_logsubexp(lo, hi) - logw
+                ls = _cd_logprob(_cd_logsubexp(lo, hi) - logw)
                 logS[j] = ls
                 logF[j] = LogExpFunctions.log1mexp(ls)
                 upper[j] = true
@@ -692,7 +715,7 @@ for family in (:lognormal, :gamma, :weibull)
                 hi = $logG(d, a, b)
                 lo = step > 0 && j > step && !upper[j - step] ?
                     logI[j - step] : $logG(d - w, a, b)
-                lf = _cd_logsubexp(hi, lo) - logw
+                lf = _cd_logprob(_cd_logsubexp(hi, lo) - logw)
                 logF[j] = lf
                 logS[j] = LogExpFunctions.log1mexp(lf)
                 upper[j] = false
@@ -809,6 +832,10 @@ it the log upper-tail integral, and normalisation happens in log space so tail
 masses stay finite and keep their relative accuracy even when `P(U + X < D)`
 underflows `Float64`. It is differentiable in the parameters of `dist` and in
 `primary_window`.
+
+In Julia and RK evaluation, parameters outside the floating-point numerical
+domain or cancellation that produces an impossible positive log probability
+yield nonfinite masses, so inference can reject the evaluation.
 
 ```julia
 pmf = censored_pmf(LogNormal(1.6, 0.4); D = 15)                  # lags 0:14
