@@ -3319,6 +3319,12 @@ in `truncated_priors.jl`, `hierarchical_prior_bounds.jl`,
 `prior_expression_keywords.jl`, `term_prior_bounds.jl`, and
 `von_mises_prior.jl`. `backend_comparisons.jl` executes the documentation's
 four-pane helper and checks the emitted Stan.
+`rk_walk_prior_bounds.jl` checks restricted and truncated scale priors on
+random walks, CAR fields and grouped AR walks. Random-walk densities and
+Enzyme gradients match an independent recurrence, including one fitted time
+with no innovations, finite data-supplied bounds and their positive-support
+intersection. Printed-source replay preserves all three query densities;
+normalized truncation retains its normalizing constant.
 `rk_bounded_effect_priors.jl` checks bounded formula coefficients on RKBRMI:
 normalized truncation, declaration bounds and Uniform support; mixed bounded
 and unbounded columns; per-column matrix and factor bounds; monotonic effects;
