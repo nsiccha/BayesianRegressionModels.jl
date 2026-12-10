@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.543
+
+- Refresh the sampler and reactive-backend dependency set: WarmupHMC 0.3.36,
+  ReactiveKernels 0.1.648 and ReactiveKernelsPPL 0.1.396. Compatibility starts
+  at WarmupHMC 0.3.36 and ReactiveKernels 0.1.628, allowing consumers to add
+  samplers that use those packages' current extension interfaces. Test and
+  documentation environments select the same published revisions.
+
 ## 0.2.542
 
 - RKBRMI accepts a scalar formula offset obtained by reducing an operator's

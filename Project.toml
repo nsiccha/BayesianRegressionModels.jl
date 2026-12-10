@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.2.542"
+version = "0.2.543"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -100,7 +100,7 @@ NLMEEstimation = "0.2.12"
 Optim = "2"
 Pathfinder = "0.10.9"
 PowerScaling = "0.1.1"
-ReactiveKernels = "0.1.613"
+ReactiveKernels = "0.1.628"
 ReactiveKernelsDistributionKernels = "0.1.27"
 ReactiveKernelsPPL = "0.1.396"
 ReparametrizableDistributions = "0.3.1"
@@ -110,7 +110,7 @@ SparseMatrixColorings = "0.4.25"
 StanBlocks = "0.2.96"
 StaticArrays = "1"
 Treebars = "0.1.12"
-WarmupHMC = "0.3.35"
+WarmupHMC = "0.3.36"
 julia = "1.10"
 
 [extras]
@@ -174,7 +174,7 @@ rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
+rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
