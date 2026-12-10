@@ -77,8 +77,22 @@ const _RK_POPULATION_FAMILIES = (
     Uniform=(:lower, :upper))
 
 _rk_ast_population_family(prior) = prior !== nothing &&
-    haskey(_RK_POPULATION_FAMILIES, first(prior)) &&
-    length(last(prior)) == length(getproperty(_RK_POPULATION_FAMILIES, first(prior)))
+    _rk_population_roles(first(prior)) !== nothing &&
+    length(last(prior)) == length(_rk_population_roles(first(prior)))
+
+_rk_population_roles(family::Symbol) = get(_RK_POPULATION_FAMILIES, family, nothing)
+function _rk_population_roles(family::Tuple{Symbol,Symbol})
+    roles = _rk_population_roles(last(family))
+    roles === nothing ? nothing : (roles..., :support_lower, :support_upper)
+end
+_rk_population_family_name(family::Symbol) = string(family)
+_rk_population_family_name(family::Tuple{Symbol,Symbol}) = join(family, "_")
+_rk_ast_population_law(family::Symbol, args...) = Expr(:call, family, args...)
+function _rk_ast_population_law(family::Tuple{Symbol,Symbol}, args...)
+    Expr(:call, first(family), Expr(:call, last(family), args[1:end-2]...), args[end-1:end]...)
+end
+_rk_ast_population_broadcast(family, args...) =
+    _rk_ast_broadcast_law(_rk_ast_population_law(family, args...))
 
 # One argument shared by every coefficient stays scalar; otherwise each
 # column states its own value.
@@ -115,7 +129,7 @@ function _rk_matrix_mixed_population!(definitions, taken, name, design, columns,
         block = length(declarations) + 1
         beta = Symbol(:beta_pop_, block)
         push!(declarations, beta)
-        roles = getproperty(_RK_POPULATION_FAMILIES, family)
+        roles = _rk_population_roles(family)
         args = Symbol[]
         for (j, role) in enumerate(roles)
             arg = Symbol(role, :_, block)
@@ -126,7 +140,7 @@ function _rk_matrix_mixed_population!(definitions, taken, name, design, columns,
             push!(actuals, argument)
         end
         if length(run) == 1
-            push!(body.args, Expr(:call, :~, beta, Expr(:call, family, args...)))
+            push!(body.args, Expr(:call, :~, beta, _rk_ast_population_law(family, args...)))
             push!(coordinates, (; beta, index=()))
         else
             n = Symbol(:ncoef_, block)
@@ -136,7 +150,7 @@ function _rk_matrix_mixed_population!(definitions, taken, name, design, columns,
                 only(operands) isa Symbol
             push!(actuals, whole ? Expr(:call, :size, only(operands), 2) : length(run))
             push!(body.args, Expr(:call, :.~, Expr(:ref, beta, Expr(:call, :(:), 1, n)),
-                _rk_ast_dotted(family, args...)))
+                _rk_ast_population_broadcast(family, args...)))
             append!(coordinates, [(; beta, index=(j,)) for j in 1:length(run)])
         end
         start = stop + 1
@@ -181,9 +195,12 @@ function _rk_ast_population_component!(definitions, statements, taken, name, des
         # Coefficients with different prior families keep one statement each,
         # as SBBRMI's configured generic population block does.
         declarations = [Symbol(:beta_pop_, j) for j in eachindex(priors)]
+        laws, prior_inputs, prior_values = _rk_ast_component_prior_inputs(
+            [_rk_ast_population_law(family, args...) for (family, args) in priors],
+            (:X, :beta_pop, declarations...))
         body = Expr(:block)
-        for (declaration, (family, args)) in zip(declarations, priors)
-            push!(body.args, Expr(:call, :~, declaration, Expr(:call, family, args...)))
+        for (declaration, law) in zip(declarations, laws)
+            push!(body.args, Expr(:call, :~, declaration, law))
         end
         push!(body.args, Expr(:(=), :beta_pop, Expr(:vect, declarations...)))
         push!(body.args, Expr(:return, product))
@@ -192,23 +209,23 @@ function _rk_ast_population_component!(definitions, statements, taken, name, des
 
             Draws one coefficient per column of the design matrix `X`, each with its
             own prior (`beta_pop_1`, `beta_pop_2`, …), and returns the linear
-            predictor `X * beta_pop`."""
+            predictor `X * beta_pop`.$(_rk_prior_inputs_doc(prior_inputs))"""
         callee = _rk_ast_shared_definition!(definitions, taken,
-            "brm_mixed_population_effects", (:X,), body; doc)
-        call = _rk_ast_component_call(name, callee, design)
+            "brm_mixed_population_effects", (:X, prior_inputs...), body; doc)
+        call = _rk_ast_component_call(name, callee, design, prior_values...)
         entry(call, true)
         push!(statements, call)
         return name
     end
     family = only(families)
-    roles = getproperty(_RK_POPULATION_FAMILIES, family)
+    roles = _rk_population_roles(family)
     body = _rk_ast_component_body(
         Expr(:call, :.~, Expr(:ref, :beta_pop, Expr(:call, :(:), 1, :ncoef)),
-            _rk_ast_dotted(family, roles...)),
+            _rk_ast_population_broadcast(family, roles...)),
         Expr(:return, product))
     base = family === :Normal ? "brm_population_effects" :
-        string("brm_population_effects_", lowercase(string(family)))
-    law = string(family, "(", join(roles, ", "), ")")
+        string("brm_population_effects_", lowercase(_rk_population_family_name(family)))
+    law = string(_rk_ast_population_law(family, roles...))
     per_coefficient = isempty(roles) ? "" : string(" Each prior argument (",
         join(("`$role`" for role in roles), ", "),
         ") is one value for all coefficients or a vector with one per coefficient.")
@@ -248,13 +265,13 @@ function _rk_ast_class_population_component!(definitions, statements, taken, coo
     if length(families) > 1
         declarations = [Symbol(:beta_pop_, j) for j in eachindex(priors)]
         laws, prior_inputs, prior_values = _rk_ast_component_prior_inputs(
-            [Expr(:call, family, args...) for (family, args) in priors],
+            [_rk_ast_population_law(family, args...) for (family, args) in priors],
             (:X, :nclass, :beta_pop, declarations...))
         body = Expr(:block)
         for (declaration, law) in zip(declarations, laws)
             push!(body.args, Expr(:call, :.~,
                 Expr(:ref, declaration, Expr(:call, :(:), 1, :nclass)),
-                _rk_ast_dotted(law.args[1], law.args[2:end]...)))
+                _rk_ast_broadcast_law(law)))
         end
         push!(body.args, Expr(:(=), :beta_pop,
             Expr(:call, :permutedims, Expr(:call, :hcat, declarations...))))
@@ -274,12 +291,12 @@ function _rk_ast_class_population_component!(definitions, statements, taken, coo
             _rk_coordinate_record!(coordinates, (; kind=:class_population,
                 declaration=Symbol(name, ".beta_pop_", j), index=(t,),
                 predictor=c.predictor, coefficient=c.coefficient, class=t + 1,
-                response=c.response, prior=Expr(:call, priors[j][1], priors[j][2]...)))
+                response=c.response, prior=_rk_ast_population_law(priors[j][1], priors[j][2]...)))
         end
         return name
     end
     family = only(families)
-    roles = getproperty(_RK_POPULATION_FAMILIES, family)
+    roles = _rk_population_roles(family)
     arguments = [_rk_ast_population_argument([last(prior)[r] for prior in priors])
         for r in eachindex(roles)]
     # A per-column argument has every class of its column: RKPPL takes one
@@ -290,11 +307,11 @@ function _rk_ast_class_population_component!(definitions, statements, taken, coo
     body = _rk_ast_component_body(
         Expr(:call, :.~, Expr(:ref, :beta_pop, Expr(:call, :(:), 1, :ncoef),
                 Expr(:call, :(:), 1, :nclass)),
-            _rk_ast_dotted(family, laws...)),
+            _rk_ast_population_broadcast(family, laws...)),
         Expr(:return, product))
     base = family === :Normal ? "brm_class_population_effects" :
-        string("brm_class_population_effects_", lowercase(string(family)))
-    law = string(family, "(", join(roles, ", "), ")")
+        string("brm_class_population_effects_", lowercase(_rk_population_family_name(family)))
+    law = string(_rk_ast_population_law(family, roles...))
     per_coefficient = isempty(roles) ? "" : string(" Each prior argument (",
         join(("`$role`" for role in roles), ", "),
         ") is one value for all coefficients or a vector with one per design column, ",
@@ -313,7 +330,7 @@ function _rk_ast_class_population_component!(definitions, statements, taken, coo
         _rk_coordinate_record!(coordinates, (; kind=:class_population,
             declaration=Symbol(name, ".beta_pop"), index=(j, t),
             predictor=c.predictor, coefficient=c.coefficient, class=t + 1,
-            response=c.response, prior=Expr(:call, priors[j][1], priors[j][2]...)))
+            response=c.response, prior=_rk_ast_population_law(priors[j][1], priors[j][2]...)))
     end
     name
 end
@@ -322,7 +339,7 @@ end
 # column, or one `<name>.beta_pop_<j>` declaration per column for mixed families.
 # Each carries the law its column was given.
 _rk_ast_population_prior(entry, j) =
-    Expr(:call, first(entry.priors[j]), last(entry.priors[j])...)
+    _rk_ast_population_law(first(entry.priors[j]), last(entry.priors[j])...)
 
 function _rk_ast_population_records!(coordinates, entry)
     for (j, c) in enumerate(entry.coefficients)
@@ -396,7 +413,7 @@ function _rk_ast_joint_population!(definitions, statements, taken, coordinates,
     families = unique(first(prior) for entry in entries for prior in entry.priors)
     length(families) == 1 || return false
     family = only(families)
-    roles = getproperty(_RK_POPULATION_FAMILIES, family)
+    roles = _rk_population_roles(family)
     ncoef, ntargets = length(first(entries).priors), length(entries)
     arguments = map(eachindex(roles)) do r
         _rk_ast_joint_population_argument(
@@ -407,15 +424,15 @@ function _rk_ast_joint_population!(definitions, statements, taken, coordinates,
     body = _rk_ast_component_body(
         Expr(:call, :.~, Expr(:ref, :beta_pop, Expr(:call, :(:), 1, :ncoef),
                 Expr(:call, :(:), 1, :ntargets)),
-            _rk_ast_dotted(family, roles...)),
+            _rk_ast_population_broadcast(family, roles...)),
         Expr(:return, Expr(:call, :*, :X, :beta_pop)))
     base = family === :Normal ? "brm_joint_population_effects" :
-        string("brm_joint_population_effects_", lowercase(string(family)))
+        string("brm_joint_population_effects_", lowercase(_rk_population_family_name(family)))
     doc = @_rk_definition_doc """
         Population-level effects of several predictors that share one design matrix `X`.
 
         Draws one coefficient per column of `X` and predictor,
-        `beta_pop[1:ncoef, 1:ntargets] ~ $(family)($(join(roles, ", ")))`, and returns the
+        `beta_pop[1:ncoef, 1:ntargets] ~ $(_rk_ast_population_law(family, roles...))`, and returns the
         linear predictors `X * beta_pop`, one column per predictor."""
     callee = _rk_ast_shared_definition!(definitions, taken, base,
         (:X, :ncoef, :ntargets, roles...), body; doc)
@@ -456,20 +473,20 @@ function _rk_ast_monotonic_component!(definitions, statements, taken, name, inde
         return name
     end
     family, args = prior
-    roles = haskey(_RK_POPULATION_FAMILIES, family) &&
-        length(getproperty(_RK_POPULATION_FAMILIES, family)) == length(args) ?
-        getproperty(_RK_POPULATION_FAMILIES, family) :
+    roles = _rk_population_roles(family) !== nothing &&
+        length(_rk_population_roles(family)) == length(args) ?
+        _rk_population_roles(family) :
         Tuple(Symbol(:arg_, j) for j in eachindex(args))
     body = _rk_ast_component_body(simplex,
-        Expr(:call, :~, :beta, Expr(:call, family, roles...)),
+        Expr(:call, :~, :beta, _rk_ast_population_law(family, roles...)),
         Expr(:return, Expr(:call, :.*, :beta, contrast)))
     base = family === :Normal ? "brm_monotonic_effect" :
-        string("brm_monotonic_effect_", lowercase(string(family)))
+        string("brm_monotonic_effect_", lowercase(_rk_population_family_name(family)))
     doc = @_rk_definition_doc """
         A monotonic effect of the ordinal codes `c` (`mo(x)`).
 
         Draws the increments `simplex_incr ~ Dirichlet(alpha)` and the coefficient
-        `beta ~ $(family)($(join(roles, ", ")))`, and returns
+        `beta ~ $(_rk_ast_population_law(family, roles...))`, and returns
         `beta .* cumsum(vcat(0.0, simplex_incr))[c]`: the effect rises monotonically from 0
         at the lowest level to `beta` at the highest."""
     callee = _rk_ast_shared_definition!(definitions, taken, base, (:c, :alpha, roles...), body;
@@ -532,21 +549,21 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
     effect = Expr(:return, scaled_table)
     if length(families) == 1
         family = only(families)
-        roles = haskey(_RK_POPULATION_FAMILIES, family) &&
-            length(getproperty(_RK_POPULATION_FAMILIES, family)) == length(last(first(priors))) ?
-            getproperty(_RK_POPULATION_FAMILIES, family) :
+        roles = _rk_population_roles(family) !== nothing &&
+            length(_rk_population_roles(family)) == length(last(first(priors))) ?
+            _rk_population_roles(family) :
             Tuple(Symbol(:arg_, j) for j in eachindex(last(first(priors))))
         body = _rk_ast_component_body(simplex,
             Expr(:call, :.~, Expr(:ref, :beta, Expr(:call, :(:), 1, :ntargets)),
-                _rk_ast_dotted(family, roles...)),
+                _rk_ast_population_broadcast(family, roles...)),
             effect)
         base = (family === :Normal ? "brm_joint_monotonic_effects" :
-            string("brm_joint_monotonic_effects_", lowercase(string(family)))) * suffix
+            string("brm_joint_monotonic_effects_", lowercase(_rk_population_family_name(family)))) * suffix
         doc = @_rk_definition_doc """
             The monotonic effects of one ordinal column in `ntargets` predictors, as one table.
 
             $increments, and one coefficient per predictor,
-            `beta[1:ntargets] ~ $(family)($(join(roles, ", ")))`. Returns the levels-by-predictors
+            `beta[1:ntargets] ~ $(_rk_ast_population_law(family, roles...))`. Returns the levels-by-predictors
             table of cumulative increments scaled by `beta`, which each predictor reads at the codes."""
         callee = _rk_ast_shared_definition!(definitions, taken, base,
             (:alpha, :nincr, :ntargets, roles...), body; doc)
@@ -557,9 +574,12 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
     end
     # Coefficients with different prior families keep one statement each.
     coefficients = [Symbol(:beta_, t) for t in 1:ntargets]
+    laws, prior_inputs, prior_values = _rk_ast_component_prior_inputs(
+        [_rk_ast_population_law(family, args...) for (family, args) in priors],
+        (:alpha, :nincr, :ntargets, :simplex_incr, :beta, coefficients...))
     body = _rk_ast_component_body(simplex,
-        (Expr(:call, :~, coefficient, Expr(:call, family, args...))
-            for (coefficient, (family, args)) in zip(coefficients, priors))...,
+        (Expr(:call, :~, coefficient, law)
+            for (coefficient, law) in zip(coefficients, laws))...,
         Expr(:(=), :beta, Expr(:vect, coefficients...)),
         effect)
     doc = @_rk_definition_doc """
@@ -568,11 +588,13 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
 
         $increments, and each predictor's coefficient from its own prior
         (`beta_1`, `beta_2`, …). Returns the levels-by-predictors table of cumulative
-        increments scaled by `beta`, which each predictor reads at the codes."""
+        increments scaled by `beta`, which each predictor reads at the codes.$(
+        _rk_prior_inputs_doc(prior_inputs))"""
     callee = _rk_ast_shared_definition!(definitions, taken,
-        "brm_joint_monotonic_mixed_effects" * suffix, (:alpha, :nincr, :ntargets), body; doc)
+        "brm_joint_monotonic_mixed_effects" * suffix,
+        (:alpha, :nincr, :ntargets, prior_inputs...), body; doc)
     betas = [(Symbol(name, ".", coefficient), ()) for coefficient in coefficients]
-    _rk_ast_component_call(name, callee, inputs...), betas
+    _rk_ast_component_call(name, callee, inputs..., prior_values...), betas
 end
 
 # One shared positive prior broadcasts over the margins; distinct priors are

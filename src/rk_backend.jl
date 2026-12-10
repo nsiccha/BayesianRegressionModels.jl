@@ -310,11 +310,16 @@ struct _RKPredictorSpec
 end
 _RKPredictorSpec(name, link, terms, label) = _RKPredictorSpec(name, link, terms, label, nothing)
 
+# A wrapped family keeps its base and support semantics; bounds remain ordinary
+# arguments, so they can be runtime inputs and vary across coefficient cells.
+const _RKPopulationFamily = Union{Symbol,Tuple{Symbol,Symbol}}
+const _RKPopulationLaw = Tuple{_RKPopulationFamily,Tuple}
+
 struct _RKPopulationPrior
     predictor::Symbol
     addressee::Symbol
-    family::Symbol # :Normal | :Cauchy | :Laplace | :Logistic | :StudentT | :Flat
-    args::Tuple # Float64 literals: (location, scale) | (nu, mu, sigma) | ()
+    family::_RKPopulationFamily
+    args::Tuple # Numeric values or runtime data expressions; wrapped laws end in (lower, upper).
 end
 
 # Flat whole-predictor R2D2 variance decomposition (SB
@@ -3642,9 +3647,9 @@ function _rk_design_addressee_groups(design, target::Symbol;
     groups, order
 end
 
-# Per-addressee population-effect families (prior-vocab v1, peer contract):
-# real-line Normal/Cauchy/Laplace/Logistic/StudentT + Flat, every arg a
-# number (`_brm_effect_number`). StudentT unwraps from `LocationScale(mu, s, TDist(nu))`
+# Per-addressee population-effect families, including Uniform and explicit
+# bounds on the real-line families. Every argument is numeric data
+# (`_brm_effect_number`). StudentT unwraps from `LocationScale(mu, s, TDist(nu))`
 # into Stan `(nu, mu, sigma)` order (a bare `TDist` stays rejected);
 # `Flat()` takes no args. `Normal`/`Cauchy` keep the historical (0, 1)
 # defaulting (SB mirrors it); Laplace/Logistic need both args (SB has no
@@ -3656,6 +3661,12 @@ function _rk_materialize_effect_prior(expression, target::Symbol, label::Symbol;
         "$prefix: predictor `$target` population-effect prior for " *
         "`$label` must be a callable prior expression")
     head = getf(expression)
+    head === restricted && return _rk_materialize_effect_prior(
+        _brm_restricted_law(expression), target, label; prefix, spell)
+    if head === truncated || any(in((:lower, :upper)), keys(getkwargs(expression)))
+        return _rk_bounded_effect_prior(expression, target, label; prefix, spell)
+    end
+    head === Uniform && return _rk_uniform_effect_prior(expression, target, label; prefix, spell)
     head === Flat && return _rk_effect_flat_args(
         expression, target, label; prefix)
     head === LocationScale && return _rk_effect_studentt_args(
@@ -3663,7 +3674,8 @@ function _rk_materialize_effect_prior(expression, target::Symbol, label::Symbol;
     head in (Normal, Cauchy, Laplace, Logistic) || error(
         "$prefix: predictor `$target` population-effect priors must be " *
         "`Normal`/`Cauchy`/`Laplace`/`Logistic(location, scale)`, " *
-        "`LocationScale(mu, s, TDist(nu))`, or `Flat()` in slice 1")
+        "`LocationScale(mu, s, TDist(nu))`, `Flat()`, or `Uniform(lower, upper)`; " *
+        "the real-line families also accept `restricted` or `truncated` bounds")
     isempty(getkwargs(expression)) || error(
         "$prefix: predictor `$target` population-effect `$head` prior " *
         "cannot have keywords in slice 1")
@@ -3702,6 +3714,55 @@ function _rk_materialize_effect_prior(expression, target::Symbol, label::Symbol;
         "$prefix: predictor `$target` population-effect `$head` scale " *
         "for `$label` must be finite and positive")
     (nameof(head), (spell(raw[1], location), spell(raw[2], scale)))
+end
+
+function _rk_effect_bound(raw, target, label, side; prefix, spell)
+    open = side === :lower ? -Inf : Inf
+    raw === nothing && return (open, open)
+    _brm_open_endpoint(raw, open) && return (open, open)
+    value = _brm_effect_number(raw)
+    value !== nothing && !isnan(value) && value != -open || error(
+        "$prefix: predictor `$target` population-effect `$label` $side bound " *
+        "must be a numeric constant or scalar data field, without NaN or the wrong infinity")
+    value, spell(raw, value)
+end
+
+function _rk_bounded_effect_prior(expression, target, label; prefix, spell)
+    args, kwargs = getargs(expression), getkwargs(expression)
+    normalized = getf(expression) === truncated
+    base, lower, upper = if normalized
+        if length(args) == 3 && isempty(kwargs)
+            args[1], args[2], args[3]
+        elseif length(args) == 1 && all(in((:lower, :upper)), keys(kwargs))
+            only(args), get(kwargs, :lower, nothing), get(kwargs, :upper, nothing)
+        else
+            error("$prefix: predictor `$target` population-effect `$label` needs " *
+                  "`truncated(D, lower, upper)` or `truncated(D; lower, upper)`")
+        end
+    else
+        ExprColumn(getf(expression), args...;
+            (k => v for (k, v) in pairs(kwargs) if !(k in (:lower, :upper)))...),
+            get(kwargs, :lower, nothing), get(kwargs, :upper, nothing)
+    end
+    family, parameters = _rk_materialize_effect_prior(base, target, label; prefix, spell)
+    family isa Symbol || error("$prefix: population-effect `$label` has nested bounds")
+    normalized && family === :Flat && error(
+        "$prefix: population-effect `$label` cannot normalize an improper Flat prior")
+    lo, lo_expr = _rk_effect_bound(lower, target, label, :lower; prefix, spell)
+    hi, hi_expr = _rk_effect_bound(upper, target, label, :upper; prefix, spell)
+    lo < hi || error("$prefix: population-effect `$label` bounds require lower < upper")
+    ((normalized ? :truncated : :restricted, family), (parameters..., lo_expr, hi_expr))
+end
+
+function _rk_uniform_effect_prior(expression, target, label; prefix, spell)
+    args = getargs(expression)
+    length(args) == 2 && isempty(getkwargs(expression)) || error(
+        "$prefix: population-effect `$label` Uniform prior needs `(lower, upper)`")
+    lo, lo_expr = _rk_effect_bound(args[1], target, label, :lower; prefix, spell)
+    hi, hi_expr = _rk_effect_bound(args[2], target, label, :upper; prefix, spell)
+    isfinite(lo) && isfinite(hi) && lo < hi || error(
+        "$prefix: population-effect `$label` Uniform prior needs finite lower < upper")
+    (:Uniform, (lo_expr, hi_expr))
 end
 
 function _rk_effect_studentt_args(expression::ExprColumn, target::Symbol,
@@ -3766,7 +3827,7 @@ end
 # to `(family, args)`, unstated cells take the Normal(0, 1) default.
 function _rk_materialize_effect_prior_cells(overrides, n::Integer,
         target::Symbol, labels::Vector{Symbol}, columns; prefix="RK backend")
-    cells = Tuple{Symbol,Tuple}[(:Normal, (0.0, 1.0)) for _ in 1:n]
+    cells = _RKPopulationLaw[(:Normal, (0.0, 1.0)) for _ in 1:n]
     isnothing(overrides) && return cells
     length(overrides) == n || error(
         "$prefix: internal effect-prior alignment error: " *

@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.533
+
+- RKBRMI accepts bounded formula coefficients: for example,
+  `effect(mu, ramp) ~ truncated(Normal(0, 0.4); upper=0)` with
+  `mu ~ 0 + ramp` keeps the `ramp` address and constrains its coefficient
+  below zero. `truncated` includes its normalizer; `restricted` and legacy
+  `lower`/`upper` constructor keywords retain the original density kernel.
+  Both include the coordinate Jacobian. `Uniform` coefficients also use
+  their interval transform. Bounds constrain each addressed column while
+  unstated columns keep their default prior; literals and numeric data use
+  the existing population-prior input rules. Elementwise `restricted.(...)`
+  selects each coefficient's arguments before lowering its declaration bounds,
+  on both backends. `test/rk_bounded_effect_priors.jl` covers direct density
+  and gradient oracles, compiled Stan comparisons, formula labels, printed
+  source and replay.
+
 ## 0.2.532
 
 - A numeric data matrix times a vector that a call computed contracts, as

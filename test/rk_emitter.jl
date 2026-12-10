@@ -5735,22 +5735,20 @@ end
     end)
     @test only(p for p in plan.population_priors
         if p.addressee === :me_x).args == (3.0, 0.0, 2.0)
-    # Positive-support and bounded families stay closed as population
-    # priors (real-line + Flat only in v1).
-    @test_throws "population-effect priors must be" BRM._brm_rk_plan(
-        @brm df begin
-            mu ~ 1 + x
-            effect(mu, x) ~ Gamma(2, 1)
-            s ~ Exponential(1)
-            y ~ Normal(mu, s)
-        end)
-    @test_throws "population-effect priors must be" BRM._brm_rk_plan(
-        @brm df begin
-            mu ~ 1 + x
-            effect(mu, x) ~ Uniform(0, 1)
-            s ~ Exponential(1)
-            y ~ Normal(mu, s)
-        end)
+    # Positive-support families still use their separate prior surface.
+    @test_throws "population-effect priors must be" BRM._brm_rk_plan(@brm df begin
+        mu ~ 1 + x
+        effect(mu, x) ~ Gamma(2, 1)
+        s ~ Exponential(1)
+        y ~ Normal(mu, s)
+    end)
+    uniform = BRM._brm_rk_plan(@brm df begin
+        mu ~ 1 + x
+        effect(mu, x) ~ Uniform(0, 1)
+        s ~ Exponential(1)
+        y ~ Normal(mu, s)
+    end)
+    @test only(p for p in uniform.population_priors if p.addressee === :x).family === :Uniform
     # Laplace/Logistic need both args (no SB-mirrored defaults);
     # Flat takes none; a bare TDist stays rejected.
     @test_throws "needs exactly `(location, scale)`" BRM._brm_rk_plan(
