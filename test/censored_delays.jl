@@ -10,6 +10,7 @@ using BayesianRegressionModels: censored_delay_logpdf, _cd_lognormal_parts,
 using Distributions
 import Enzyme, SpecialFunctions
 using StanBlocks, BridgeStan, LogDensityProblems, ReactiveKernels, ReactiveKernelsPPL, ADTypes
+using ReactiveKernelsDistributionKernels: DistributionKernelSources
 using DifferentiationInterface: AutoEnzyme
 
 # Tanh-sinh (double-exponential) quadrature, generic in the number type (the
@@ -840,6 +841,158 @@ oracle_mass(dist, l, u, w) =
             @test RKBRMI(b_lit((; y_ref))) isa RKBRMI
             @test occursin("brm_censored_pmf_by",
                 string(StanBlocks.stan_code(SBBRMI(b_lit((; y_ref)); mod=@__MODULE__))))
+        end
+        @testset "RK law values in hand-written @rkppl models" begin
+            # Direct calls on RK's `KernelObjectValue` laws match the
+            # `Distributions` methods bit-for-bit across all keywords.
+            direct_cases = (
+                (DistributionKernelSources.lognormal(1.6, 0.4), LogNormal(1.6, 0.4)),
+                (DistributionKernelSources.gamma(; shape=2.5, scale=inv(0.6)), Gamma(2.5, inv(0.6))),
+                (DistributionKernelSources.gamma(2.5, 0.6), Gamma(2.5, inv(0.6))),
+                (DistributionKernelSources.weibull(1.5, 5.0), Weibull(1.5, 5.0)),
+            )
+            for (rk_law, dist_law) in direct_cases
+                @test censored_pmf(rk_law; D=15) == censored_pmf(dist_law; D=15)
+                @test censored_pmf(rk_law; D=15, primary_window=2.0, drop_zero=true,
+                    normalise=false, shift=-2) ==
+                    censored_pmf(dist_law; D=15, primary_window=2.0, drop_zero=true,
+                        normalise=false, shift=-2)
+            end
+            # Keyword checks and unsupported RK laws / bindings are refused cleanly.
+            @test_throws ArgumentError censored_pmf(
+                DistributionKernelSources.lognormal(1.6, 0.4); D=0)
+            @test_throws ArgumentError censored_pmf(
+                DistributionKernelSources.lognormal(1.6, 0.4); D=5, primary_window=0.0)
+            @test_throws ArgumentError censored_pmf(
+                DistributionKernelSources.lognormal(1.6, 0.4); D=5, shift=5)
+            @test_throws ArgumentError censored_pmf(
+                DistributionKernelSources.normal(0.0, 1.0); D=10)
+            @test_throws ArgumentError censored_pmf(
+                DistributionKernelSources.gamma(; shape=2.5, mu=4.0); D=10)
+            # Native Enzyme Reverse gradients on RK law values match Distributions
+            # and central differences in both law parameters and primary_window.
+            fd_rk(f, x; h=1e-6) = (f(x + h) - f(x - h)) / 2h
+            w_rk = collect(range(0.3, 2.0; length=12))
+            for (make_rk, make_dist, a0, b0) in (
+                ((a, b) -> DistributionKernelSources.lognormal(a, b),
+                 (a, b) -> LogNormal(a, b), 1.6, 0.4),
+                ((a, b) -> DistributionKernelSources.gamma(; shape=a, scale=b),
+                 (a, b) -> Gamma(a, b), 2.5, 1.6),
+                ((a, b) -> DistributionKernelSources.gamma(a, b),
+                 (a, b) -> Gamma(a, inv(b)), 2.5, 0.6),
+                ((a, b) -> DistributionKernelSources.weibull(a, b),
+                 (a, b) -> Weibull(a, b), 1.5, 5.0),
+            )
+                fn_rk(a, b, w) = sum(w_rk .* log.(censored_pmf(make_rk(a, b);
+                    D=12, primary_window=w)))
+                fn_dist(a, b, w) = sum(w_rk .* log.(censored_pmf(make_dist(a, b);
+                    D=12, primary_window=w)))
+                g_rk = Enzyme.autodiff(Enzyme.Reverse, fn_rk, Enzyme.Active,
+                    Enzyme.Active(a0), Enzyme.Active(b0), Enzyme.Active(1.4))[1]
+                g_dist = Enzyme.autodiff(Enzyme.Reverse, fn_dist, Enzyme.Active,
+                    Enzyme.Active(a0), Enzyme.Active(b0), Enzyme.Active(1.4))[1]
+                @test g_rk[1] ≈ g_dist[1] rtol = 1e-12
+                @test g_rk[2] ≈ g_dist[2] rtol = 1e-12
+                @test g_rk[3] ≈ g_dist[3] rtol = 1e-12
+                @test g_rk[1] ≈ fd_rk(x -> fn_dist(x, b0, 1.4), a0) rtol = 1e-6
+                @test g_rk[2] ≈ fd_rk(x -> fn_dist(a0, x, 1.4), b0) rtol = 1e-6
+                @test g_rk[3] ≈ fd_rk(x -> fn_dist(a0, b0, x), 1.4) rtol = 1e-6
+            end
+
+            # Hand-written `@rkppl` models: reporter's program for LogNormal, Gamma,
+            # and Weibull, plus shifted/drop_zero/primary_window and a bound law variable.
+            y_ln = censored_pmf(LogNormal(1.6, 0.4); D=15) .+ 0.002 .* sin.(1:15)
+            y_gm = censored_pmf(Gamma(2.5, 1.6); D=15) .+ 0.002 .* cos.(1:15)
+            y_wb = censored_pmf(Weibull(1.5, 5.0); D=15) .+ 0.002 .* sin.(1:15)
+            y_sh = censored_pmf(Gamma(2.262, 1 / 0.126); D=20, drop_zero=true,
+                primary_window=2.0, shift=-6) .+ 0.001 .* sin.(1:19)
+            rkppl_ln = @rkppl begin
+                mu ~ Normal(1.5, 0.5)
+                sigma ~ LogNormal(-0.9, 0.3)
+                pmf = censored_pmf(LogNormal(mu, sigma); D=15)
+                y .~ Normal.(pmf, 0.01)
+            end
+            rkppl_gm = @rkppl begin
+                shape ~ LogNormal(0.9, 0.3)
+                scale ~ LogNormal(0.5, 0.3)
+                pmf = censored_pmf(Gamma(shape, scale); D=15)
+                y .~ Normal.(pmf, 0.01)
+            end
+            rkppl_wb = @rkppl begin
+                shape ~ LogNormal(0.4, 0.3)
+                scale ~ LogNormal(1.6, 0.3)
+                pmf = censored_pmf(Weibull(shape, scale); D=15)
+                y .~ Normal.(pmf, 0.01)
+            end
+            rkppl_sh = @rkppl begin
+                shape ~ LogNormal(0.8, 0.2)
+                scale ~ LogNormal(2.1, 0.2)
+                d = Gamma(shape, scale)
+                pmf = censored_pmf(d; D=20, drop_zero=true, primary_window=2.0, shift=-6)
+                y .~ Normal.(pmf, 0.01)
+            end
+            rkppl_cases = (
+                (:rkppl_cd_ln, rkppl_ln, y_ln, [1.6, log(0.4)],
+                 u -> censored_pmf(LogNormal(u[1], exp(u[2])); D=15),
+                 u -> sum(logpdf.(Normal.(censored_pmf(LogNormal(u[1], exp(u[2])); D=15), 0.01), y_ln)) +
+                      logpdf(Normal(1.5, 0.5), u[1]) + logpdf(Normal(-0.9, 0.3), u[2])),
+                (:rkppl_cd_gm, rkppl_gm, y_gm, [log(2.5), log(1.6)],
+                 u -> censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=15),
+                 u -> sum(logpdf.(Normal.(censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=15), 0.01), y_gm)) +
+                      logpdf(Normal(0.9, 0.3), u[1]) + logpdf(Normal(0.5, 0.3), u[2])),
+                (:rkppl_cd_wb, rkppl_wb, y_wb, [log(1.5), log(5.0)],
+                 u -> censored_pmf(Weibull(exp(u[1]), exp(u[2])); D=15),
+                 u -> sum(logpdf.(Normal.(censored_pmf(Weibull(exp(u[1]), exp(u[2])); D=15), 0.01), y_wb)) +
+                      logpdf(Normal(0.4, 0.3), u[1]) + logpdf(Normal(1.6, 0.3), u[2])),
+                (:rkppl_cd_sh, rkppl_sh, y_sh, [log(2.262), log(1 / 0.126)],
+                 u -> censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=20, drop_zero=true,
+                     primary_window=2.0, shift=-6),
+                 u -> sum(logpdf.(Normal.(censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=20,
+                     drop_zero=true, primary_window=2.0, shift=-6), 0.01), y_sh)) +
+                      logpdf(Normal(0.8, 0.2), u[1]) + logpdf(Normal(2.1, 0.2), u[2])),
+            )
+            cpp_sources = String[]
+            for (cname, model, y_obs, u, ref_pmf, ref_lp) in rkppl_cases
+                bound = model() | (; y=y_obs)
+                built = build_kernel(bound)
+                @test prepare_query(built, bound, (:pmf,))(u) ≈ ref_pmf(u) rtol = 1e-12
+                @test prepare_query(built, bound, :sampler)(u) ≈ ref_lp(u) rtol = 1e-12
+                sampler = prepare_sampler(built, bound, u;
+                    backend=AutoEnzyme(; mode=Enzyme.Reverse))
+                g = similar(u)
+                v, _ = sampler_value_and_gradient!(sampler, g, u)
+                @test v ≈ ref_lp(u) rtol = 1e-12
+                fd_lp(i; h=1e-6) = (ref_lp(setindex!(copy(u), u[i] + h, i)) -
+                                    ref_lp(setindex!(copy(u), u[i] - h, i))) / 2h
+                @test g ≈ [fd_lp(1), fd_lp(2)] rtol = 1e-6
+                @test jax_source(built, bound) isa ReactiveKernels.JAXSource
+                @test occursin("int $cname(", ReactiveKernels.cpp_header(built, bound; name=cname))
+                push!(cpp_sources, string(cpp_source(built, bound; name=cname)))
+            end
+            compiler = Sys.which("c++")
+            if compiler === nothing
+                @test_skip "a C++17 compiler is needed to call the emitted entries"
+            else
+                _Libdl = BayesianRegressionModels.Libdl
+                mktempdir() do dir
+                    src_file = joinpath(dir, "rkppl_censored_pmf.cpp")
+                    lib_file = joinpath(dir, "rkppl_censored_pmf." * _Libdl.dlext)
+                    write(src_file, join(cpp_sources, "\n"))
+                    run(`$compiler -std=c++17 -O1 -fPIC -shared -fno-exceptions $src_file -o $lib_file`)
+                    handle = _Libdl.dlopen(lib_file)
+                    try
+                        for (cname, _, y_obs, u, _, ref_lp) in rkppl_cases
+                            out = Ref(NaN)
+                            @test ccall(_Libdl.dlsym(handle, cname), Cint,
+                                (Ptr{Cdouble}, Int64, Ptr{Cdouble}, Int64, Ref{Cdouble}),
+                                u, length(u), y_obs, length(y_obs), out) == 0
+                            @test out[] ≈ ref_lp(u) rtol = 1e-12
+                        end
+                    finally
+                        _Libdl.dlclose(handle)
+                    end
+                end
+            end
         end
     end
 

@@ -662,7 +662,14 @@ const PINS = [
     # cell may observe one entry of its data outside a `@scan`,
     # `y[i][1] .~ Normal.(…)` (snag rkppl-plate-cell-d2ab1e85;
     # test/scan_vector_steps.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "d6e42ccd08930b1882f501fe95b629002d19498a"),
+    # b3792b7cb (RK 0.1.610, RKPPL 0.1.393, DistributionKernels 0.1.27) contains
+    # e2f4379ee (RK 0.1.604: `jax_source` keeps static integers static through
+    # dotted arithmetic such as `D = delay_max + 1`), ea2bab552 (RK 0.1.605:
+    # `TraceableSource` keyword formals and `cpp_source` keyword calls), and
+    # 229dfbb94 (RK law values in `@rkppl`: `LogNormal`, `Gamma`, `Weibull`
+    # written as values lower to `KernelObjectValue`, snag
+    # rkppl-keyword-di-acd8dcb2; test/censored_delays.jl, test/rk_jax_models.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"),
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
