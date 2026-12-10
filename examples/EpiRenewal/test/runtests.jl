@@ -202,18 +202,13 @@ end
 end
 
 @testset "RKBRMI: kernels given as `do` bodies" begin
-    # BRM passes each `do` body to its operator as a lambda. RKPPL reads a lambda argument's
-    # parameter (`s`) as a model name, `ContractValidationError: assignment references unknown
-    # name s`; with that fixed, both models equal Stan (1e-15 density, 2e-13 gradient).
+    # BRM passes each `do` body to its operator as a lambda. Until the ReactiveKernels that
+    # BRM 0.2.527 pins, RKPPL read a lambda argument's parameter (`s`) as a model name
+    # (`ContractValidationError: assignment references unknown name s`). Both models now
+    # build, and their RK posterior is the Stan one.
     data = Page.renewal_single_data()
     for model in (epirenewal_single_model_functions, epirenewal_estimated_delay_model)
-        built = try
-            RKBRMI(model(data))
-            true
-        catch
-            false
-        end
-        @test_broken built
+        same_posterior_rk(model(data); seeds=1:2)
     end
 end
 
