@@ -418,7 +418,8 @@ end
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
     # An intercept keeps the K-1 dummies -- including one contributed by a
-    # SIBLING term of the same block, since BRM merges `(1 | g) + (0 + c | g)`.
+    # SIBLING term of the same explicit-ID block. Repeated plain terms are
+    # independent blocks; sharing `|p|` is what merges these declarations.
     treated = @brm df begin
         mu ~ 1 + (1 + c | g)
         y ~ Normal(mu, 1.0)
@@ -426,10 +427,10 @@ end
     @test endswith(zcols(stan(treated), "Z_mu_g"), ", c_dummy_2, c_dummy_3)")
     @test !haskey(sbbrmi(treated).data, :c_dummy_1)
     merged = @brm df begin
-        mu ~ 1 + (1 | g) + (0 + c | g)
+        mu ~ 1 + (1 | p | g) + (0 + c | p | g)
         y ~ Normal(mu, 1.0)
     end
-    @test endswith(zcols(stan(merged), "Z_mu_g"), ", c_dummy_2, c_dummy_3)")
+    @test endswith(zcols(stan(merged), "Z_mu_p_g"), ", c_dummy_2, c_dummy_3)")
     @test !haskey(sbbrmi(merged).data, :c_dummy_1)
 
     # `cmc=false` opts out here too; a continuous slope does not count as the
