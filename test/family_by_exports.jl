@@ -7,6 +7,7 @@ const FAMILY_BY_CXX = Sys.which("c++")
 const FAMILY_BY_CPP_ENZYME = get(ENV, "RK_CPP_ENZYME_PLUGIN", "")
 const FAMILY_BY_CLANG = get(ENV, "RK_CPP_CLANG", "clang++")
 const FAMILY_BY_OPT = get(ENV, "RK_CPP_OPT", "opt")
+const FAMILY_BY_BOOST = get(ENV, "RK_CPP_BOOST_INCLUDE", "")
 const FamilyByNB2 = BRM.NegativeBinomial2
 family_cpp_literal(x::Integer) = string(x)
 family_cpp_literal(x::AbstractFloat) = isinf(x) ? (x > 0 ? "INFINITY" : "-INFINITY") : repr(x)
@@ -62,14 +63,15 @@ function family_cpp_values(entry, backends, points; gradient=false)
     end
     mktempdir() do directory
         source, executable = joinpath(directory, "family.cpp"), joinpath(directory, "family")
+        includes = isempty(FAMILY_BY_BOOST) ? `` : `-isystem $FAMILY_BY_BOOST`
         write(source, entry.source * "\n#include <iostream>\n#include <iomanip>\n#include <vector>\nint main() { std::cout << std::setprecision(17);\n" * String(take!(body)) * "return 0; }\n")
         if gradient
             primal, reverse = joinpath(directory, "primal.bc"), joinpath(directory, "reverse.bc")
-            run(`$FAMILY_BY_CLANG -std=c++17 -O2 -emit-llvm -c $source -o $primal`)
-            run(`$FAMILY_BY_OPT -load-pass-plugin=$FAMILY_BY_CPP_ENZYME -passes=enzyme $primal -o $reverse`)
+            run(`$FAMILY_BY_CLANG -std=c++17 -O2 $includes -emit-llvm -c $source -o $primal`)
+            run(`$FAMILY_BY_OPT -load-pass-plugin=$FAMILY_BY_CPP_ENZYME -passes=preserve-nvvm,enzyme $primal -o $reverse`)
             run(`$FAMILY_BY_CLANG -O2 $reverse -o $executable`)
         else
-            run(`$FAMILY_BY_CXX -std=c++17 -O1 $source -o $executable`)
+            run(`$FAMILY_BY_CXX -std=c++17 -O1 $includes $source -o $executable`)
         end
         rows = [parse.(Float64, split(line)) for line in split(chomp(read(`$executable`, String)), '\n')]
         gradient ? rows : only.(rows)
