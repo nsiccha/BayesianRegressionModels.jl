@@ -89,3 +89,58 @@ end
         sb.data[:PHI_period_hsgp_east_north_month]
     @test replay.data[:cell_pos] == replay_data.cell_pos
 end
+
+@testset "separable spatial × periodic HSGP stays differentiable where besselix underflows" begin
+    space_periodic_128 = @brm begin
+        mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
+                      k=(2, 2, 128), domain=((-2.0, 2.0), (-2.0, 2.0)),
+                      orthogonal_to=:intercept, at=cell_pos)
+        y ~ Normal(mu, 1.0)
+    end
+    cell_pos = [1, 2, 3, 1, 2, 3, 2]
+    data = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
+        month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0], cell_pos,
+        y=0.2 .* sin.(1:length(cell_pos)))
+    space = BRM._brm_hsgp_basis_state(
+        (data.east, data.north), (2, 2), :exp_quad, true, nothing;
+        fits=((0.0, 2.0), (0.0, 2.0)), orthogonal=:intercept)
+    periodic = BRM._brm_hsgp_basis_state(
+        (data.month,), (128,), :periodic, true, 12.0)
+    rk = RKBRMI(space_periodic_128(data))
+    q = prepare_query(rk.model, rk_bound_plan(rk), (:mu,))
+    p = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    names = string.(coordinate_names(rk.model.layout))
+    rho2_idx = findfirst(n -> endswith(n, "rho_2"), names)
+    @test rho2_idx !== nothing
+    u_base = 0.1 .* randn(Xoshiro(13), rk.model.layout.total)
+    u_floor = copy(u_base); u_floor[rho2_idx] = -50.0
+    rho2_floor = ReactiveKernelsPPL.constrain(rk.model.layout, u_floor).hsgp_east_north_month.rho_2
+    # Where besselix itself underflows to 0 (harmonic 71 at rho = 20),
+    # sqrt(2 * besselix) underflows prematurely to 0 while exp((log 2 + rk_logbesselix)/2) stays positive.
+    @test besselix(71, inv(20.0^2)) == 0.0
+    @test exp(0.5 * (log(2.0) + rk_logbesselix(71, inv(20.0^2)))) > 0.0
+    for target_rho in (1.0, 20.0, 58.0)
+        u = copy(u_base)
+        u[rho2_idx] = log(target_rho - rho2_floor)
+        draw = ReactiveKernelsPPL.constrain(rk.model.layout, u).hsgp_east_north_month
+        @test draw.rho_2 ≈ target_rho rtol=1e-10
+        lp, grad = LogDensityProblems.logdensity_and_gradient(p, u)
+        @test isfinite(lp) && all(isfinite, grad)
+        h = 1e-6
+        up, um = copy(u), copy(u); up[rho2_idx] += h; um[rho2_idx] -= h
+        fd = (LogDensityProblems.logdensity(p, up) -
+              LogDensityProblems.logdensity(p, um)) / (2h)
+        @test grad[rho2_idx] ≈ fd rtol=1e-5 atol=1e-8
+        frequency = vec(sum(space.omega2; dims=2))
+        space_scale = draw.sigma *
+            (draw.rho_1 * sqrt(2pi))^(size(space.omega2, 2) / 2) .*
+            exp.(-0.25 .* draw.rho_1^2 .* frequency)
+        period_scale = exp.(0.5 .* (log(2.0) .+ rk_logbesselix.(periodic.harmonics,
+            inv(draw.rho_2^2))))
+        scales = vec(space_scale .* transpose(period_scale))
+        fields = space.PHI * reshape(scales .* draw.beta_raw,
+            size(space.PHI, 2), size(periodic.PHI, 2))
+        expected = vec(sum(fields[cell_pos, :] .* periodic.PHI; dims=2))
+        @test q(u) ≈ expected rtol=1e-12 atol=1e-12
+    end
+end

@@ -587,8 +587,7 @@ function _rk_ast_hsgp_periodic_floor!(definitions, statements, term, taken, bind
 end
 
 function _rk_ast_hsgp_weight_cell(::Val{:periodic}, options, D, bindings, taken)
-    bessel = _rk_value_callee!(bindings, SpecialFunctions.besselix, taken)
-    :(exp(log(sigma) + (log(2) + log($bessel(omega2[b], inv(rho^2)))) / 2))
+    :(exp(log(sigma) + (log(2.0) + ReactiveKernels.rk_logbesselix(omega2[b], inv(rho^2))) / 2))
 end
 
 function _rk_ast_hsgp_frequency_exponent(options, D)
