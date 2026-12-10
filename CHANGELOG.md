@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.542
+
+- RKBRMI accepts a scalar formula offset obtained by reducing an operator's
+  numeric vector, including a named or inline level added to an interpolated
+  random walk. Whole-value `sum`, `mean`, `std`, `var`, `minimum`, `maximum`
+  and `length` need no row axis for their input. When the result's scalar
+  shape is not already established, the emitted graph checks for one real
+  scalar at the reduction before composing the offset. Vector-valued
+  reductions still need explicit row selection; dotted and `dims=` reductions
+  retain their array semantics. Matrix row alignment and bounded covariate
+  coefficient addresses are preserved (`test/rk_offset_reductions.jl`).
+
 ## 0.2.541
 
 - `rk_centering_cells` exports zero-start random-walk innovations of order 1

@@ -3338,6 +3338,12 @@ function _rk_model_offset_expr(node, target::Symbol, data::AbstractDict,
             _rk_model_offset_expr(first(getargs(node)), target, data, columns),
             QuoteNode(read.result))
     end
+    if node isa ExprColumn && getf(node) in _RK_ASSIGNMENT_REDUCTIONS &&
+            length(getargs(node)) == 1 && isempty(getkwargs(node))
+        # Whole-value calls inside a reduction use the assignment emitter,
+        # including its callable bindings and keyword/operator semantics.
+        return Expr(:brm_offset_value, _brm_prepare_expr(node))
+    end
     node isa ExprColumn && isempty(getkwargs(node)) || error(
         "$prefix: predictor `$target` `offset()` argument " *
         "`$(repr(node))` is not elementwise arithmetic over data and model values")
@@ -3349,6 +3355,9 @@ function _rk_model_offset_expr(node, target::Symbol, data::AbstractDict,
     # A gather `x[rows]` has one value per row of its index
     # (`_rk_model_value_axis`).
     f === getindex && length(args) == 2 && return Expr(:ref, args...)
+    # Match assignment emission: unary negation works for scalars and arrays,
+    # and its printed form round-trips as a supported call.
+    f === (-) && length(args) == 1 && return Expr(:call, :-, only(args))
     haskey(_RK_DERIVED_BINOPS, f) && return Expr(:call, _RK_DERIVED_BINOPS[f], args...)
     haskey(_RK_DERIVED_CMP, f) && return Expr(:call, _RK_DERIVED_CMP[f], args...)
     haskey(_RK_DERIVED_MATH, f) &&
@@ -3358,9 +3367,9 @@ function _rk_model_offset_expr(node, target::Symbol, data::AbstractDict,
         "and `$(join(sort!(string.(nameof.(collect(keys(_RK_DERIVED_MATH))))), "`, `"))`")
 end
 
-# The summand is the lowered expression with coefficient one. `axis` is `()`
-# for a row-less value (it broadcasts over the predictor's rows) or the row
-# axis `(; source, nrows)` the predictor must share (`_rk_check_model_offset_rows`).
+# The summand is the lowered expression with coefficient one. `axis` is scalar
+# (possibly carrying scalar-result checks) or the row axis `(; source, nrows)`
+# the predictor must share (`_rk_check_model_offset_rows`).
 function _rk_model_offset_spec(inner, target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector}, context)
     axis = _rk_model_value_axis(inner, context)
@@ -3388,7 +3397,7 @@ _rk_reads_scalar_field(x::ExprColumn) = any(_rk_reads_scalar_field, getargs(x)) 
 _rk_offset_is_summand(inner) = _brm_reads_model_value(inner) ||
     (_rk_reads_scalar_field(inner) && isempty(_brm_data_expression_sources(inner)))
 _rk_scalar_model_offset(term::_RKTermSpec) =
-    _rk_model_offset(term) && term.options.axis == ()
+    _rk_model_offset(term) && _rk_scalar_axis(term.options.axis)
 
 function _rk_check_model_offset_rows(terms, nrows::Integer, target::Symbol)
     for term in terms
@@ -5084,14 +5093,15 @@ Base.@nospecializeinfer function _rk_plan_offset_only_predictor(@nospecialize(br
     prefix = "RK backend"
     isempty(terms) && error(
         "$prefix: internal: predictor `$target` has no term specs")
-    raw_sources = [column for term in terms for column in term.columns
+    raw_sources = [column for term in terms if !_rk_scalar_model_offset(term)
+        for column in term.columns
         if haskey(context.data, column)]
     # A lowered expression's operands are dependencies, not its row axis:
     # a plate output has its producer's rows, a gather has its index's rows,
     # and a staged fixed expression is not itself a raw data column.
     axes = [term.options.axis for term in terms
         if haskey(term.options, :axis) && term.options.axis !== nothing &&
-            !isempty(term.options.axis)]
+            !_rk_scalar_axis(term.options.axis)]
     row_source = !isempty(axes) ? first(axes).source :
         isempty(raw_sources) ? get(context.target_obs, target, nothing) : first(raw_sources)
     isnothing(row_source) && error(
@@ -7864,8 +7874,7 @@ function _rk_predictor_inputs(data, predictors)
     for predictor in predictors, term in predictor.terms
         if _rk_model_offset(term)
             for source in term.columns
-                raw = get(data, source, nothing)
-                raw isa AbstractMatrix && (inputs[source] = raw)
+                haskey(data, source) && (inputs[source] = data[source])
             end
         end
         haskey(term.options, :matrix_column) || continue

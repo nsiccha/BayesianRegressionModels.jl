@@ -3577,6 +3577,16 @@ density and gradient, fitted replay onto a square design, declared-vector
 density and finite-difference gradients, compiled Stan parity, and incompatible
 row counts.
 
+`rk_offset_reductions.jl` checks scalar reductions of operator-produced numeric
+vectors in RK formula offsets. It compares a PMF-derived interpolated walk with
+the separate-predictor formulation in values, coordinates, normalized density
+and Reverse gradients, and checks bounded coefficient addressing. Independent
+density and finite-difference oracles cover the supported reductions, inline
+keyword operators, replay and component scopes. Vector-valued, dotted and
+`dims=` reductions cannot silently become scalar offsets; explicit gathers of
+vector-valued sums remain valid. Run it through `test/run.jl` with the neighboring
+offset files and `cumulated_hsgp.jl`.
+
 `matrix_call_products.jl` checks a data matrix times a call result: a Julia
 function, one with keywords, a StanBlocks `@deffun` operator, a likelihood
 argument and a forward read, with RK values and Enzyme gradients against a

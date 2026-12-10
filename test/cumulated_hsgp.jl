@@ -16,7 +16,7 @@
 # (the `hsgp` length scale is in days), and the path is EpiNow2's recipe on them,
 # on both backends. Subtracting a reduction (`sum(...) / n_centre`) from a value
 # on data rows needed RKBRMI to read the reduction as a scalar (BRM 0.2.518); a
-# reduction of a value whose entries RKBRMI cannot place stays refused.
+# reduction of a value with no declared rows is checked to be scalar in the graph.
 #
 # RUN: julia --project=test test/cumulated_hsgp.jl [testset-filter...]
 
@@ -156,11 +156,8 @@ end
     end
 end
 
-# A reduction of a value whose entries RKBRMI cannot place (here a `vcat`, which
-# could join vector-valued cells) is not assumed to be one scalar
-# (`_rk_reduction_axis`), so the row-aligned difference stays refused; SBBRMI, whose
-# Stan types decide it, accepts the model.
-@stestset "RKBRMI keeps refusing a reduction it cannot place" begin
+# The vector built by vcat has no declared rows, but its sum is scalar.
+@stestset "RKBRMI checks the scalar reduction of a whole cumulated path" begin
     unplaced = @brm(begin
         gp_step ~ 0 + hsgp(step; k = 8, c = 1.5)
         gp_level = vcat(0.0, cumsum(gp_step))
@@ -169,6 +166,19 @@ end
         mu ~ 1 + offset(gp_rt)
         y ~ Normal(mu, sigma)
     end)(CUMGP_DATA)
-    @test_throws "neither a scalar nor a value on data rows" RKBRMI(unplaced)
-    @test SBBRMI(unplaced; mod=@__MODULE__) isa SBBRMI
+    rk = RKBRMI(unplaced)
+    problem = rk_logdensity_problem(rk; ad_backend=NLME_AD)
+    sb = SBBRMI(unplaced; mod=@__MODULE__)
+    stan_problem = cumgp_instantiate(sb)
+    transport = brm_coordinate_transport(rk, sb, BS.param_unc_names(stan_problem.model))
+    u = collect(range(-0.43, 0.51; length=length(transport)))
+    value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+    stan_u = brm_rk_point_to_stan(transport, u)
+    stan_value, stan_gradient = BS.log_density_gradient!(stan_problem.model,
+        stan_u, zeros(length(stan_u)); propto=false, jacobian=true)
+    @test value ≈ stan_value + transport.logdensity_offset atol=1e-9 rtol=1e-12
+    @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=1e-8 rtol=1e-10
+    values = BayesianRegressionModels._rk_value_reader(rk, (:gp_level, :gp_rt))(u)
+    @test values.gp_rt ≈ values.gp_level[CUMGP_DATA.hold_pos] .-
+        sum(values.gp_level) / length(values.gp_level)
 end

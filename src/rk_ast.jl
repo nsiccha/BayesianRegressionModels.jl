@@ -582,8 +582,9 @@ end
 # A lone intercept is its scalar coefficient when every reader only broadcasts
 # it, so the observation plate shares the scalar instead of a filled row
 # vector (rkppl-use §1). Readers are resolved on the finished program, after
-# authored values and kernels are emitted. `lone` maps each row-aligned
-# predictor value to its coefficient.
+# authored values and kernels are emitted. `lone` records each row-aligned
+# predictor and its original affine expression. Read the current `fill`
+# operand: callable binding resolution and scalar checks may have rewritten it.
 function _rk_scalar_lone_intercepts(emitted::_RKEmittedProgram, lone::Dict{Symbol,Any})
     isempty(lone) && return emitted
     statements = emitted.main.args
@@ -592,8 +593,10 @@ function _rk_scalar_lone_intercepts(emitted::_RKEmittedProgram, lone::Dict{Symbo
     scalar = Set(name for name in keys(lone)
         if _rk_broadcast_only(name, statements, block_reads))
     isempty(scalar) && return emitted
-    main = Expr(:block, (Meta.isexpr(statement, :(=), 2) && first(statement.args) in scalar ?
-        Expr(:(=), first(statement.args), lone[first(statement.args)]) : statement
+    main = Expr(:block, (Meta.isexpr(statement, :(=), 2) && first(statement.args) in scalar &&
+            Meta.isexpr(last(statement.args), :call, 3) &&
+            first(last(statement.args).args) === :fill ?
+        Expr(:(=), first(statement.args), last(statement.args).args[2]) : statement
         for statement in statements)...)
     _rk_with_main(emitted, main)
 end
@@ -2529,7 +2532,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         for (index, term) in enumerate(predictor.terms)
             kind = term.kind
             if _rk_model_offset(term)
-                colactual[index] = term.options.expression
+                colactual[index] = _rk_offset_value_expr!(bindings, term.options.expression, taken)
             elseif kind in (:continuous, :factor, :monotonic, :monotonic_summand, :offset, :ar, :me)
                 colactual[index] = only(term.columns)
             end
@@ -2966,6 +2969,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     # `=` assignment no response reads (`_rk_plan_unread_assignments`).
     authored = union(Set(p.name for p in plan.predictors if p.link !== :identity),
         (a.name for a in plan.assignments))
+    values || _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan)
     emitted = _rk_fitted_source(_rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
             laws=something(laws, Dict{Symbol,Any}())),
         _rk_structural_responses(plan); retained=authored, coordinates)

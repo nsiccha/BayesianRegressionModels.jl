@@ -1595,6 +1595,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     end
     cell_sources === nothing || merge!(cell_sources, cells)
     _rk_offset_scalar_cells!(defs, stmts, taken, plan, cells)
+    _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan, cells)
     for completion in plan.completions
         parts = _rk_emit_missing_value!(defs, stmts, bindings, taken, completion;
             laws=laws === nothing ? nothing : program_laws)

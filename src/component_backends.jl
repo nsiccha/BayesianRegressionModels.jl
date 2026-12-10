@@ -20,7 +20,14 @@ end
 
 function _rk_model_value_axis(column::NamedColumn, input::_BRMComponentInput, context)
     axis = _rk_model_value_axis(input.value, context)
-    (axis === nothing || isempty(axis)) && return axis
+    axis === nothing && return nothing
+    if _rk_scalar_axis(axis)
+        isempty(_rk_scalar_reductions(axis)) && return ()
+        # A formal argument is the actual reduced value. Its scalar proof
+        # belongs at this scope's read, not at an inaccessible outer definition.
+        return (; scalar_reductions=((scope=(),
+            expression=_BRMPreparedRef(name(column), :scalar)),))
+    end
     # A formal input's conditional cell proof belongs to its actual argument.
     # Recover it when substituting the component's output axis below.
     (; source=name(column), nrows=axis.nrows)
@@ -34,7 +41,12 @@ function _brm_component_output_axis(target, component, call, context;
     instance = _brm_component_instance(component, call)
     inner = _brm_backend_context(instance; retain_mm_sources=true)
     axis = _rk_model_value_axis(_brm_operation(instance, result), inner)
-    (axis === nothing || isempty(axis)) && return axis
+    axis === nothing && return nothing
+    proofs = Tuple((; proof..., scope=(target, proof.scope...))
+        for proof in _rk_scalar_reductions(axis))
+    if _rk_scalar_axis(axis)
+        return isempty(proofs) ? () : (; scalar_reductions=proofs)
+    end
     index = findfirst(==(axis.source), component.inputs)
     argument = index === nothing ? nothing : _brm_component_arguments(component, call)[index]
     mapped = index === nothing ? axis : _rk_model_value_axis(argument, context)
@@ -52,11 +64,13 @@ function _brm_component_output_axis(target, component, call, context;
         # component) has one row per entry whatever its element type.
         mapped = (; source=name(argument), nrows=axis.nrows)
     end
-    (mapped === nothing || isempty(mapped)) && return mapped
+    (mapped === nothing || _rk_scalar_axis(mapped)) && return mapped
     local_cells = Tuple(Symbol(target, ".", output) for output in get(axis, :scalar_cells, ()))
     external_cells = index === nothing ? () : get(mapped, :scalar_cells, ())
     scalar_cells = Tuple(unique((external_cells..., local_cells...)))
-    isempty(scalar_cells) ? mapped : (; mapped..., scalar_cells)
+    mapped = isempty(scalar_cells) ? mapped : (; mapped..., scalar_cells)
+    external = index === nothing ? () : mapped
+    _rk_axis_reductions(mapped, (external, (; scalar_reductions=proofs)))
 end
 
 # `kin.recovery` reads one returned field of a component call. Its rows are
