@@ -579,10 +579,9 @@ end
     end)
     check_model(rk_ln; values = (:pmf,),
         us = [points(rk_ln)[1], [3.5, log(0.0182)], [1.0, log(50.0)]])
-    # The truncation point from data, lag 0 dropped, a two-day primary window.
-    # A data integer passed as `D` is a static length in the module; arithmetic
-    # on it (`D = delay_max + 1`) is not yet: BRM emits it elementwise, and
-    # `jax_source` keeps a broadcast of static scalars dynamic.
+    # The truncation point from data (both direct `D = nlags` and data
+    # arithmetic `D = delay_max + 1`, static from RK 0.1.604 on), lag 0 dropped,
+    # a two-day primary window.
     g = censored_pmf(Gamma(2.5, 1.6); D = 12, drop_zero = true, primary_window = 2.0) .+
         0.002 .* cos.(1:11)
     rk_gm = RKBRMI(@brm (; g, nlags = 12) begin
@@ -594,6 +593,14 @@ end
     end)
     check_model(rk_gm; values = (:pmf,),
         us = [points(rk_gm)[1], [log(200.0), log(20.0)], [log(20.0), log(0.02)]])
+    rk_gm_arith = RKBRMI(@brm (; g, delay_max = 11) begin
+        shape ~ LogNormal(1.0, 0.3)
+        scale ~ LogNormal(0.5, 0.3)
+        pmf = censored_pmf(Gamma(shape, scale); D = delay_max + 1, drop_zero = true,
+            primary_window = 2.0)
+        g .~ Normal.(pmf, 0.01)
+    end)
+    check_model(rk_gm_arith; values = (:pmf,), us = [points(rk_gm_arith)[1]])
     # Unnormalised masses of a Weibull delay (its CDF's incomplete gamma).
     v = censored_pmf(Weibull(1.5, 5.0); D = 10, normalise = false) .+ 0.002 .* sin.(1:10)
     check_model(RKBRMI(@brm (; v) begin
@@ -674,6 +681,99 @@ end
         @test run3.x64_after_import
         for c in 1:3
             check_parity(rk3[c], run3, c, us3[c]; values = (:pmf,))
+        end
+    end
+end
+
+# Hand-written `@rkppl` models pass RK's own `KernelObjectValue` laws to
+# `censored_pmf` (RKPPL 0.1.393, RK 0.1.610): verify real Python/JAX parity
+# (values, gradients and `:pmf` outputs) for LogNormal, Gamma and Weibull
+# against both native `@rkppl` and `censored_pmf(::Distributions.Distribution)`.
+@testset "censored_pmf: RK law values in hand-written @rkppl models" begin
+    y_ln = censored_pmf(LogNormal(1.6, 0.4); D = 15) .+ 0.002 .* sin.(1:15)
+    y_gm = censored_pmf(Gamma(2.5, 1.6); D = 15) .+ 0.002 .* cos.(1:15)
+    y_wb = censored_pmf(Weibull(1.5, 5.0); D = 15) .+ 0.002 .* sin.(1:15)
+    y_sh = censored_pmf(Gamma(2.262, 1 / 0.126); D = 20, drop_zero = true,
+        primary_window = 2.0, shift = -6) .+ 0.001 .* sin.(1:19)
+    rkppl_cases = (
+        ("LogNormal", (@rkppl begin
+            mu ~ Normal(1.5, 0.5)
+            sigma ~ LogNormal(-0.9, 0.3)
+            pmf = censored_pmf(LogNormal(mu, sigma); D = 15)
+            y .~ Normal.(pmf, 0.01)
+        end), (;), (; y = y_ln), [[1.6, log(0.4)], [3.5, log(0.0182)]],
+         u -> censored_pmf(LogNormal(u[1], exp(u[2])); D = 15)),
+        ("Gamma", (@rkppl begin
+            shape ~ LogNormal(0.9, 0.3)
+            scale ~ LogNormal(0.5, 0.3)
+            pmf = censored_pmf(Gamma(shape, scale); D = 15)
+            y .~ Normal.(pmf, 0.01)
+        end), (;), (; y = y_gm), [[log(2.5), log(1.6)], [log(200.0), log(20.0)]],
+         u -> censored_pmf(Gamma(exp(u[1]), exp(u[2])); D = 15)),
+        ("Weibull", (@rkppl begin
+            shape ~ LogNormal(0.4, 0.3)
+            scale ~ LogNormal(1.6, 0.3)
+            pmf = censored_pmf(Weibull(shape, scale); D = 15)
+            y .~ Normal.(pmf, 0.01)
+        end), (;), (; y = y_wb), [[log(1.5), log(5.0)], [log(50.0), log(100.0)]],
+         u -> censored_pmf(Weibull(exp(u[1]), exp(u[2])); D = 15)),
+        ("Gamma shifted + delay_max + 1", (@rkppl begin
+            shape ~ LogNormal(0.8, 0.2)
+            scale ~ LogNormal(2.1, 0.2)
+            d = Gamma(shape, scale)
+            pmf = censored_pmf(d; D = delay_max + 1, drop_zero = true,
+                primary_window = 2.0, shift = -6)
+            y .~ Normal.(pmf, 0.01)
+        end), (; delay_max = 19), (; y = y_sh), [[log(2.262), log(1 / 0.126)]],
+         u -> censored_pmf(Gamma(exp(u[1]), exp(u[2])); D = 20, drop_zero = true,
+             primary_window = 2.0, shift = -6)),
+    )
+    for (label, model, inputs, observed, us, ref_pmf) in rkppl_cases
+        @testset "$label" begin
+            bound = model(; inputs...) | observed
+            built = build_kernel(bound)
+            src = jax_source(built, bound; values = (:pmf,))
+            @test src isa JAXSource
+            brm_jax_require_python() || continue
+            raw = (; inputs..., observed...)
+            names = first.(only(f for f in src.functions if f.name == "prepare_data").inputs)
+            dataset = NamedTuple{Tuple(Symbol.(names))}(Tuple(getproperty(raw, Symbol(n)) for n in names))
+            run = brm_jax_run(src, [dataset], [us])
+            @test run.x64_after_import
+            sampler = prepare_sampler(built, bound, first(us);
+                backend = AutoEnzyme(; mode = Enzyme.Reverse))
+            q_sampler = prepare_query(built, bound, :sampler)
+            q_prior = prepare_query(built, bound, :prior)
+            q_lik = prepare_query(built, bound, :likelihood)
+            q_jac = prepare_query(built, bound, :log_jacobian)
+            q_pmf = prepare_query(built, bound, (:pmf,))
+            for (j, u) in enumerate(us)
+                p = run.datasets[1]["points"][j]
+                g = similar(u)
+                lp, _ = sampler_value_and_gradient!(sampler, g, u)
+                @test lp ≈ q_sampler(u) rtol = 1e-12
+                for (fname, q) in (("log_density", q_sampler), ("log_prior", q_prior),
+                                   ("log_likelihood", q_lik), ("log_jacobian", q_jac))
+                    expected = q(u)
+                    @test p[fname]["eager"] ≈ expected rtol = 1e-12 atol = 1e-12
+                    @test p[fname]["jit"] ≈ expected rtol = 1e-12 atol = 1e-12
+                    @test p[fname]["jit_args"]["ok"]
+                    if p[fname]["jit_args"]["ok"]
+                        @test p[fname]["jit_args"]["value"] ≈ expected rtol = 1e-12 atol = 1e-12
+                    end
+                end
+                @test vec(collect(p["grad"])) ≈ g rtol = 1e-10 atol = 1e-10
+                @test p["grad_args"]["ok"]
+                if p["grad_args"]["ok"]
+                    @test vec(collect(p["grad_args"]["value"])) ≈ g rtol = 1e-10 atol = 1e-10
+                end
+                native_pmf = q_pmf(u)
+                dist_pmf = ref_pmf(u)
+                @test native_pmf ≈ dist_pmf rtol = 1e-12
+                cjit = flat_constrain(p["constrain_jit"])
+                @test vec(collect(cjit["pmf"])) ≈ native_pmf rtol = 1e-12 atol = 1e-12
+                @test vec(collect(cjit["pmf"])) ≈ dist_pmf rtol = 1e-12 atol = 1e-12
+            end
         end
     end
 end

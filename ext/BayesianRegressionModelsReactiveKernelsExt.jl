@@ -47,6 +47,48 @@ function _brm_source_provider(f, argument_types)
     end
     nothing
 end
+
+# RK's own delay laws as values (`KernelObjectValue`, RKPPL 0.1.393): in a
+# hand-written `@rkppl` model, `LogNormal(mu, sigma)`, `Gamma(k, θ)` and
+# `Weibull(k, λ)` pass `KernelObjectValue`s rather than `Distributions` structs.
+# `Gamma(k, θ)` lowers to the named binding `gamma(; shape = k, scale = θ)`,
+# while positional `gamma(shape, rate)` carries `(:shape, :rate)`. Each method
+# validates its keywords natively, forwards to `_cd_pmf_<family>`, and registers
+# its `TraceableSource` with keyword formals (RK >= 0.1.605) so `jax_source` and
+# `cpp_source` translate keyword calls directly.
+const _RK_LOGNORMAL_LAW = ReactiveKernels.KernelObjectValue{
+    typeof(DistributionKernelSources.lognormal),<:NamedTuple{(:location,:scale)}}
+const _RK_GAMMA_SCALE_LAW = ReactiveKernels.KernelObjectValue{
+    typeof(DistributionKernelSources.gamma),<:NamedTuple{(:shape,:scale)}}
+const _RK_GAMMA_RATE_LAW = ReactiveKernels.KernelObjectValue{
+    typeof(DistributionKernelSources.gamma),<:NamedTuple{(:shape,:rate)}}
+const _RK_WEIBULL_LAW = ReactiveKernels.KernelObjectValue{
+    typeof(DistributionKernelSources.weibull),<:NamedTuple{(:k,:theta)}}
+const _CD_PMF_KEYWORDS = (
+    :D,
+    :(primary_window = 1.0),
+    :(drop_zero = false),
+    :(normalise = true),
+    :(shift = 0),
+)
+for (T, fn, a, b) in (
+    (_RK_LOGNORMAL_LAW, :_cd_pmf_lognormal, :(d.location), :(d.scale)),
+    (_RK_GAMMA_SCALE_LAW, :_cd_pmf_gamma, :(d.shape), :(d.scale)),
+    (_RK_GAMMA_RATE_LAW, :_cd_pmf_gamma, :(d.shape), :(inv(d.rate))),
+    (_RK_WEIBULL_LAW, :_cd_pmf_weibull, :(d.k), :(d.theta)),
+)
+    body = Expr(:call, fn, :D, :(1.0 * primary_window), :drop_zero, :normalise, :shift, a, b)
+    @eval function BRM.censored_pmf(d::$T; D, primary_window=1, drop_zero=false,
+                                    normalise=true, shift=0)
+        BRM._cd_pmf_check(D, primary_window, drop_zero, shift)
+        BRM.$fn(D, float(primary_window), drop_zero, normalise, shift, $a, $b)
+    end
+    push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
+               BRM.censored_pmf),
+          which(BRM.censored_pmf, Tuple{T}).sig =>
+              ReactiveKernels.TraceableSource((:d,), body, BRM; keywords=_CD_PMF_KEYWORDS))
+end
+
 __init__() = ReactiveKernels.register_source_provider!(_brm_source_provider)
 
 # Stan builtins a kernel cell calls, bound to their Julia equivalents. Stan's

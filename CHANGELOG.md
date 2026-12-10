@@ -14,15 +14,27 @@ instead of failing at run time.
 
 ## 0.2.527
 
+- `censored_pmf` now accepts ReactiveKernels' own `KernelObjectValue` delay
+  laws for `lognormal` (`location`, `scale`), `gamma` (`(shape, scale)` and
+  `(shape, rate)`), and `weibull` (`k`, `theta`) — with the same keywords
+  (`D`, `primary_window`, `drop_zero`, `normalise`, `shift`) — and registers
+  their source with keyword formals in `BayesianRegressionModelsReactiveKernelsExt`
+  (`TraceableSource(..., keywords = …)`). A hand-written `@rkppl` model writing
+  `censored_pmf(LogNormal(mu, sigma); D = 15)` (or `Gamma`, `Weibull`) now runs
+  natively (values and Enzyme Reverse) and translates through both `jax_source`
+  and `cpp_source`.
+- Raised `[compat]` floors to `ReactiveKernels = "0.1.610"`,
+  `ReactiveKernelsDistributionKernels = "0.1.27"`, and
+  `ReactiveKernelsPPL = "0.1.393"`, and updated the test and docs pins to match.
+  In `@brm` assignments, `D = delay_max + 1` stays a static integer length in
+  `jax_source` from ReactiveKernels 0.1.604 on.
 - On RKBRMI a `do` body passed to a call (`delay(I, past, 15) do d ... end`)
-  now builds: ReactiveKernelsPPL 0.1.392 binds the lambda's own parameter
-  instead of refusing it as an unknown model name. examples/EpiRenewal's two
-  `do`-form models (generation interval and delay as functions of the lag, and
-  the delay estimated inside the renewal model) have the Stan program's log
-  density and gradient. `jax_source` does not yet translate such a lambda.
-- Requires ReactiveKernelsPPL 0.1.392 (`[compat]` floor raised from 0.1.391);
-  the test and docs environments pin ReactiveKernels main `1164cf096`
-  (RK 0.1.604), and examples/EpiRenewal requires BRM 0.2.527.
+  builds: ReactiveKernelsPPL 0.1.392 (within the 0.1.393 floor above) binds
+  the lambda's own parameter instead of refusing it as an unknown model name.
+  examples/EpiRenewal's two `do`-form models (generation interval and delay
+  as functions of the lag, and the delay estimated inside the renewal model)
+  have the Stan program's log density and gradient; examples/EpiRenewal
+  requires BRM 0.2.527. `jax_source` does not yet translate such a lambda.
 
 ## 0.2.526
 
@@ -275,11 +287,12 @@ instead of failing at run time.
   `_cd_pmf_weibull`), whose source BRM's ReactiveKernels extension hands to
   `jax_source` and, from ReactiveKernels 0.1.601, to `cpp_source` through a
   source provider, so the program's JAX module and C++ entries translate it.
-  For JAX, `D` is a literal or a data integer (`D = nlags`): `D = delay_max + 1`
-  is computed elementwise, which `jax_source` does not yet keep a static
-  length. In a hand-written `@rkppl` model the call runs natively; RK's
-  emitters do not yet translate a keyword call or a distribution constructed
-  in the program (ReactiveKernels snag `rkppl-keyword-di-acd8dcb2`).
+  For JAX, `D` is a literal, a data integer (`D = nlags`), or (from
+  ReactiveKernels 0.1.604) arithmetic on a data integer such as
+  `D = delay_max + 1` (on ReactiveKernels < 0.1.604, pass `nlags = delay_max + 1`
+  as data). In a hand-written `@rkppl` model the call runs natively; from BRM
+  0.2.527 (ReactiveKernels ≥ 0.1.610, RKPPL ≥ 0.1.393) it also translates
+  through `jax_source` and `cpp_source`.
 - EpiRenewal's `censored_pmf` is now this function, re-exported; its
   quadrature remains as the method for delays without a closed form. Its
   LogNormal and Gamma masses therefore change by the quadrature's error (below

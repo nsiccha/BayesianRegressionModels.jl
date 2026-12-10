@@ -27,9 +27,11 @@ _sb_lik_family!(stmts, target, f::typeof(double_interval_censored), args,
 # `censored_pmf(LogNormal(mu, sigma); D = …)` is the family's positional daily
 # masses, `_cd_pmf_lognormal(D, w, drop_zero, normalise, shift, mu, sigma)`: the call
 # Julia makes, written as one whose source BRM hands to RK's JAX and C++
-# emitters (neither translates a keyword call or a distribution constructed in
-# the program). `D` passes unchanged, so a literal or a data integer stays a
-# static length in a JAX module; so does `shift`.
+# emitters (hand-written `@rkppl` models pass RK's own `KernelObjectValue` laws
+# directly to the keyword methods in `BayesianRegressionModelsReactiveKernelsExt`).
+# `D` passes unchanged, so a literal or a data integer stays a static length in
+# a JAX module (arithmetic like `delay_max + 1` stays static from RK 0.1.604);
+# so does `shift`.
 #
 # A family chosen by integer data, `censored_pmf(family_by(code, D1, …, DK); …)`,
 # prepares `_brm_censored_pmf_select(code, branch1, …, branchK)`, which RKBRMI

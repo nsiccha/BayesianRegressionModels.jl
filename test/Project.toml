@@ -585,12 +585,14 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # rkppl-dotted-vec-b3dd4f99; test/scan_vector_steps.jl). d6e42ccd0 (RK
 # 0.1.601, RKPPL 0.1.391) contains 9270de134: a `@plate` cell may observe one
 # entry of its data outside a `@scan`, `y[i][1] .~ Normal.(…)` (snag
-# rkppl-plate-cell-d2ab1e85; test/scan_vector_steps.jl).
-# 1164cf096 (RK 0.1.604, RKPPL 0.1.392) contains d6e42ccd0: a lambda or `do`
-# body passed to a model call binds its own names (snag
-# rkppl-bind-data-d74c4966; examples/EpiRenewal/test/runtests.jl,
-# test/rk_callable_source_arity.jl).
-rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
+# rkppl-plate-cell-d2ab1e85; test/scan_vector_steps.jl). b3792b7cb (RK 0.1.610,
+# RKPPL 0.1.393, DistributionKernels 0.1.27) contains static-integer broadcast
+# in JAX (RK 0.1.604), `TraceableSource` keyword formals (RK 0.1.605), and
+# `KernelObjectValue` law values in `@rkppl` (snag rkppl-keyword-di-acd8dcb2).
+# It contains 1164cf096 (RK 0.1.604, RKPPL 0.1.392): a lambda or `do` body
+# passed to a model call binds its own names (snag rkppl-bind-data-d74c4966;
+# examples/EpiRenewal/test/runtests.jl, test/rk_callable_source_arity.jl).
+rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -619,17 +621,17 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
+rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
+rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "1164cf0969fa760e5821de3daf17015557dbdd48"
+rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
