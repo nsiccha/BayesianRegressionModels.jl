@@ -136,26 +136,33 @@ end
 # The shape of an operand no declaration sizes: evaluate it once in Julia, with
 # data as bound and each model value as a placeholder of its shape, and keep
 # only the result's size. A Stan-only `@deffun` is typed instead of run.
-# `missing` while a forward read is still unbound.
-function _brm_probed_shape(matrix::NamedColumn, operand)
-    try
-        value = _brm_probe_value(operand, IdDict{Any,Any}())
-        ismissing(value) && return missing
-        value isa Number && return ()
-        value isa AbstractArray{<:Number} && return size(value)
-        throw(ArgumentError("the operand did not yield a numeric scalar or array " *
-            "(got $(typeof(value)))"))
+# `missing` while a forward read is still unbound, which includes a `@plate`
+# output until the model is finished (`preparation_plate_shapes.jl`).
+function _brm_probed_shape(matrix::NamedColumn, operand, probe=_BRMShapeProbe())
+    value = try
+        _brm_probe_value(operand, probe)
     catch err
-        rows, cols = size(parent(parent(matrix)))
-        @warn "@brm: `$(name(matrix)) * $operand` keeps the row-scaling meaning of " *
-            "bare `*`, which needs $rows entries or one. BRM could not tell the length " *
-            "of `$operand`: evaluating it with $(_BRM_PROBE_PLACEHOLDER) for sampled " *
-            "values (or typing a StanBlocks `@deffun` from its signature) failed with: " *
-            "$(sprint(showerror, err)). A $rows × $cols data matrix " *
-            "contracts with a vector of $cols entries; write `$(name(matrix)) .* ...` " *
-            "for row scaling."
-        return nothing
+        return _brm_unprobed_shape(matrix, operand, err)
     end
+    ismissing(value) && return missing
+    value isa Number && return ()
+    value isa AbstractArray{<:Number} && return size(value)
+    _brm_is_cell_vector(value) &&
+        _brm_reads_plate_output(operand, probe, Base.IdSet{Any}()) &&
+        throw(_brm_cell_product_error(matrix, operand, value))
+    _brm_unprobed_shape(matrix, operand, ArgumentError(
+        "the operand did not yield a numeric scalar or array (got $(typeof(value)))"))
+end
+function _brm_unprobed_shape(matrix::NamedColumn, operand, err)
+    rows, cols = size(parent(parent(matrix)))
+    @warn "@brm: `$(name(matrix)) * $operand` keeps the row-scaling meaning of " *
+        "bare `*`, which needs $rows entries or one. BRM could not tell the length " *
+        "of `$operand`: evaluating it with $(_BRM_PROBE_PLACEHOLDER) for sampled " *
+        "values (or typing a StanBlocks `@deffun` from its signature) failed with: " *
+        "$(sprint(showerror, err)). A $rows × $cols data matrix " *
+        "contracts with a vector of $cols entries; write `$(name(matrix)) .* ...` " *
+        "for row scaling."
+    nothing
 end
 
 # Model values in a shape probe: the value at 0.5 suits a scale, a probability
@@ -184,12 +191,14 @@ _brm_probe_value(body::_BRMInlineBody, _cache) = body
 function _brm_probe_value(x::NamedColumn, cache)
     _brm_is_colon(x) && return Colon()
     backing = parent(x)
-    backing isa MissingColumn && return missing
+    backing isa MissingColumn && return _brm_probe_unbound(x, cache)
     backing isa DataColumn && return parent(backing)
     get!(cache, backing) do
         backing isa _BRMComponentInput && return _brm_probe_value(backing.value, cache)
         backing isa ExprColumn{typeof(assign)} &&
             return _brm_probe_value(last(getargs(backing)), cache)
+        _brm_is_plate_declaration(backing) &&
+            return _brm_probe_plate_output(name(x), backing, cache)
         # A sampled value or a formula predictor.
         shape = _brm_operand_shape(x)
         ismissing(shape) && return missing

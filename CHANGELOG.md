@@ -12,6 +12,32 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.544
+
+- A data matrix times a value that reads a `@plate` output contracts as Julia
+  does, on SBBRMI and RKBRMI. At model scope an output holds one value per cell
+  (decision `09e0gc5`), so:
+  - `X * reduce(vcat, cnt)` contracts with the cells laid end to end;
+  - `X * reduce(vcat, cnt[k])` contracts with the cells `k`;
+  - `X * cnt[g]` contracts with one cell;
+  - `X * cnt` contracts when each cell holds a number.
+
+  This also holds through an assignment (`flat = reduce(vcat, cnt)`), for a
+  cell that reads a value declared below its plate, for a `@scan` recurrence
+  per cell, for cells over a grouping's rows (`v[rows[i]]`), for an earlier
+  output of the cell (RKBRMI), and for fragments bound by `merge`. Once the
+  model is bound, BRM evaluates the cells once in Julia to learn the length,
+  with data as bound and each sampled value at 0.5. Before this, every such
+  product warned that the length was unknown and kept row scaling, and RKBRMI
+  then failed at the first density evaluation with a `DimensionMismatch`.
+- `X * cnt` with a vector in each cell is a shape error in Julia. It is now
+  refused at construction with an `ArgumentError` that names the read that
+  contracts (`X * reduce(vcat, cnt)` or `X * cnt[c]`). Before, it warned and
+  then failed at the first evaluation.
+- SBBRMI reads `reduce(vcat, cnt)` and `reduce(vcat, cnt[k])` of a plate
+  output anywhere at model scope, for every shape StanBlocks stores the cells
+  in (`test/plate_output_matrix_products.jl`, snag `matrix-times-a-p-874d60b8`).
+
 ## 0.2.543
 
 - **Breaking:** Random-effect margin records returned by `ranefcoefnames`,

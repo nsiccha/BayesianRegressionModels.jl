@@ -34,6 +34,17 @@ StanBlocks.@deffun begin
     @inline brm_plate_sum(x::int[n], idx::int[m]) = sum(x[idx])
     @inline brm_plate_sum(x::matrix[k, n], idx::int[m]) = x[:, idx] * rep_vector(1.0, size(idx))
     @inline brm_plate_sum(x::RaggedVector, idx::int[m]) = sum(x[idx])
+    # `reduce(vcat, out)`: the cells end to end. A fixed-width output holds one
+    # cell per column, so its column-major entries are the cells in order; a
+    # ragged value's memory is its cells in order.
+    @inline brm_plate_flat(x::vector[n]) = x
+    @inline brm_plate_flat(x::int[n]) = x
+    @inline brm_plate_flat(x::matrix[k, n]) = to_vector(x)
+    @inline brm_plate_flat(x::RaggedVector) = x.mem
+    @inline brm_plate_flat(x::vector[n], idx::int[m]) = x[idx]
+    @inline brm_plate_flat(x::int[n], idx::int[m]) = x[idx]
+    @inline brm_plate_flat(x::matrix[k, n], idx::int[m]) = to_vector(x[:, idx])
+    @inline brm_plate_flat(x::RaggedVector, idx::int[m]) = brm_plate_flat(x[idx])
     @inline brm_plate_cell(x::vector[n], i) = x[i]
     @inline brm_plate_cell(x::int[n], i) = x[i]
     @inline brm_plate_cell(x::matrix[k, n], i::int) = col(x, i)
