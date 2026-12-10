@@ -43,7 +43,7 @@ _sb_lik_family!(stmts, target, f::typeof(double_interval_censored), args,
 function _brm_prepare_call_expr(::typeof(censored_pmf), expression, axes)
     plan = _brm_censored_pmf_plan(expression; prefix="BRM backend lowering")
     prepare(x) = _brm_prepare_expr(x, axes)
-    w = plan.primary_window isa Real ? float(plan.primary_window) : prepare(plan.primary_window)
+    w = plan.primary_window isa Real ? plan.primary_window : prepare(plan.primary_window)
     keywords = (prepare(plan.D), w, plan.first_lag == 1, plan.normalise, prepare(plan.shift))
     branch(law) = _BRMPreparedExpr(
         (_cd_pmf_lognormal, _cd_pmf_gamma, _cd_pmf_weibull)[law.family],
@@ -102,7 +102,7 @@ function censored_pmf(dist::FamilyBy; D, primary_window=1, drop_zero=false,
         "delay (the closed-form primary censoring); got " *
         join(map(law -> string(typeof(law)), laws), ", ")))
     _cd_pmf_check(D, primary_window, drop_zero, shift)
-    _cd_pmf_select(dist.code, laws, D, float(primary_window), drop_zero, normalise, shift)
+    _cd_pmf_select(dist.code, laws, D, primary_window, drop_zero, normalise, shift)
 end
 
 # RKBRMI: the observation law of `brm_censored_delay`, the Julia methods of
