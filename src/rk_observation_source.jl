@@ -56,6 +56,19 @@ _rk_observation_source!(definitions, bindings, entry, family) = nothing
 _rk_observation_source!(definitions, bindings, entry, family, ::Val) =
     _rk_observation_source!(definitions, bindings, entry, family)
 
+# Whether a caller defined a provider for `family`'s own type, in either form.
+# Such a family is an observation law (`_brm_observation_family`), so an
+# unbound statement it samples is an omitted response.
+function _rk_observation_family(family)
+    generic = (which(_rk_observation_source!, Tuple{Any,Any,Any,Any}),
+        which(_rk_observation_source!, Tuple{Any,Any,Any,Any,Val}))
+    T = Core.Typeof(family)
+    any(method -> !(method in generic),
+        methods(_rk_observation_source!, Tuple{Any,Any,Any,T})) ||
+        any(method -> !(method in generic),
+            methods(_rk_observation_source!, Tuple{Any,Any,Any,T,Val}))
+end
+
 # The ports of a provider's `@kernel entry(ports...) = body` definition.
 function _rk_kernel_entry_ports(definition)
     definition = _brm_undoc(definition)

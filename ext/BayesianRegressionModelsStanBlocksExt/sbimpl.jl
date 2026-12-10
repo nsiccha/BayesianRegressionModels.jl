@@ -5081,14 +5081,10 @@ end
 # lowers through the generic likelihood fallback, so the unconditioned
 # spelling emits the identical statement with prior-arg lowering, and
 # StanBlocks forward-simulates the LHS via the family's `_rng` companion.
-# Detection is SLIC's own sampling dispatch: a registered family resolves
-# `lpxf_expr` to something more specific than the generic fallback, which
-# predictor terms never do. Return `true` to claim the binding, `false` to
-# fall through to the linear-predictor path.
+# Detection is SLIC's own sampling dispatch (`_brm_stan_observation_family`).
+# Return `true` to claim the binding, `false` to fall through.
 function _sb_emit_custom_family_prior!(stmts, target, f, rhs_e)
-    f isa Function || return false
-    which(StanBlocks.lpxf_expr, Tuple{typeof(f)}) ===
-        which(StanBlocks.lpxf_expr, Tuple{Any}) && return false
+    f isa Function && _brm_stan_observation_family(f) || return false
     call = Expr(:call, nameof(f), map(_sb_prior_arg, getargs(rhs_e))...)
     kwargs = getkwargs(rhs_e)
     isempty(kwargs) || insert!(call.args, 2, Expr(:parameters,

@@ -3853,7 +3853,12 @@ function _sb_emit_sampled_declaration!(stmts, data, key, callable, rhs)
         return _sb_likelihood!(stmts, key, rhs, data)
     _sb_emit_vector_prior!(stmts, data, key, callable, rhs) && return
     _sb_is_family_by(rhs) && return _sb_emit_family_by_scalar!(stmts, data, key, rhs)
-    _sb_emit_prior!(stmts, key, callable, rhs) && (_sb_restricted_prior!(stmts[end]); return)
+    # A caller's `@lpxf` family is its own Stan family, whatever shape
+    # `brm_distribution_type` declares for it, unless the caller gave it a
+    # Stan translation of its own.
+    (!_sb_has_stan_translation(callable) &&
+     _sb_emit_custom_family_prior!(stmts, key, callable, rhs) ||
+     _sb_emit_prior!(stmts, key, callable, rhs)) && (_sb_restricted_prior!(stmts[end]); return)
     error("sbimpl: sampled declaration `$key` has no Stan prior translation for `$callable`")
 end
 # A law no parameter can be sampled from makes its sampled declaration an
@@ -13730,6 +13735,10 @@ function _sb_stan_distribution_call(::Type{<:Ordinal},
 end
 _sb_stan_distribution_call(constructor, args, kwargs) =
     _sb_stan_distribution_call_keywords(constructor, args, kwargs)
+# Whether `constructor` has a Stan family name or call rewrite of its own.
+_sb_has_stan_translation(constructor) = !isnothing(_sb_stan_dist_name(constructor)) ||
+    which(_sb_stan_distribution_call, Tuple{Core.Typeof(constructor),Any,Any}) !==
+        which(_sb_stan_distribution_call, Tuple{Any,Any,Any})
 function _sb_stan_distribution_call_keywords(constructor, args, ::NamedTuple{()})
     family = _sb_stan_dist_name(constructor)
     isnothing(family) && error(
