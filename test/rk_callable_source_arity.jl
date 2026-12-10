@@ -97,6 +97,74 @@ weighed(data) = @brm data begin
     end
     y1 ~ Normal(m1, sigma)
 end
+
+# An operator with an optional keyword: `scaled(x)` and `scaled(x; by)`. A
+# nested RK graph call takes positional arguments only, so the keyword form's
+# entry takes `by` as its last port.
+StanBlocks.@deffun scaled(x::vector[n]; by::real = 1.0)::vector[n] = by * x
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(scaled), ::Val{1})
+    push!(definitions, :(ReactiveKernels.@kernel $entry(x) = begin
+        y = plate(eachindex(x)) do i
+            x[i]
+        end
+        return y
+    end))
+    :done
+end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(scaled), ::Val{1}, ::Val{(:by,)})
+    push!(definitions, :(ReactiveKernels.@kernel $entry(x, by) = begin
+        y = plate(eachindex(x)) do i
+            by * x[i]
+        end
+        return y
+    end))
+    :done
+end
+keyworded(data) = @brm data begin
+    a ~ Normal(0, 1)
+    sigma ~ Exponential(1)
+    m1 = scaled(x)
+    m2 = scaled(x; by = exp(a))
+    y1 ~ Normal(m1, sigma)
+    y2 ~ Normal(m2, sigma)
+end
+
+# Two keywords, written in either order: one signature, one entry, the values
+# in the order of the sorted names (`by`, then `plus`).
+affine(x; by, plus) = by .* x .+ plus
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(affine), ::Val{1}, ::Val{(:by, :plus)})
+    push!(definitions, :(ReactiveKernels.@kernel $entry(x, by, plus) = begin
+        y = plate(eachindex(x)) do i
+            by * x[i] + plus
+        end
+        return y
+    end))
+    :done
+end
+either_order(data) = @brm data begin
+    a ~ Normal(0, 1)
+    sigma ~ Exponential(1)
+    m1 = affine(x; by = exp(a), plus = 0.5)
+    m2 = affine(x; plus = a, by = 2.0)
+    y1 ~ Normal(m1, sigma)
+    y2 ~ Normal(m2, sigma)
+end
+broadcast_keywords(data) = @brm data begin
+    a ~ Normal(0, 1)
+    sigma ~ Exponential(1)
+    m1 = affine.(x; by = 2.0, plus = a)
+    y1 ~ Normal(m1, sigma)
+end
+
+# A plain Julia function with a keyword and no provider stays one opaque
+# binding, its call keeping the keyword.
+bump(x; by) = x .+ by
+bumped(data) = @brm data begin
+    a ~ Normal(0, 1)
+    sigma ~ Exponential(1)
+    m1 = bump(x; by = a)
+    y1 ~ Normal(m1, sigma)
+end
 end
 
 const ARITY_DATA = (; x=[0.4, -0.2, 0.9, 0.3], y1=[0.5, 0.1, -0.4, 1.0], y2=[0.2, 0.6, -0.1, 0.8])
@@ -181,4 +249,64 @@ end
     for u in ([0.0, 0.0], [0.3, -0.2], [-0.4, 0.25])
         check_consumer_point(problem, u, oracle)
     end
+end
+
+kernel_ports(backend) = Dict(BRM._rk_source_definition(d).name => length(BRM._rk_kernel_entry_ports(d))
+    for d in BRM._rk_emit_ast(backend.plan).defs if BRM._rk_source_definition(d).kind === :kernel)
+
+@stestset "a call with keywords reaches its own entry, the keywords as its last ports" begin
+    brmi = OverloadedCallable.keyworded(ARITY_DATA)
+    backend, problem = consumer_problem(brmi)
+    names = coordinate_names(backend.model.layout)
+    @test sort(names) == [:a, :sigma]
+    ia, iσ = findfirst(==(:a), names), findfirst(==(:sigma), names)
+    oracle(u) = begin
+        a, sigma = u[ia], exp(u[iσ])
+        logpdf(Normal(0, 1), a) + logpdf(Exponential(1), sigma) + u[iσ] +
+            sum(logpdf.(Normal.(ARITY_DATA.x, sigma), ARITY_DATA.y1)) +
+            sum(logpdf.(Normal.(exp(a) .* ARITY_DATA.x, sigma), ARITY_DATA.y2))
+    end
+    stan = consumer_stan(brmi, "keyword-callable"; mod=OverloadedCallable)
+    for u in ([0.0, 0.0], [0.3, -0.2], [-0.4, 0.25])
+        check_consumer_point(problem, u, oracle)
+        check_consumer_stan(problem, stan, [:a => "a", :sigma => "sigma"], backend, u)
+    end
+    ports = kernel_ports(backend)
+    @test ports[:scaled] == 1
+    @test ports[:scaled_1_by] == 2
+
+    # either order of two keywords: one entry
+    backend, problem = consumer_problem(OverloadedCallable.either_order(ARITY_DATA))
+    names = coordinate_names(backend.model.layout)
+    ia, iσ = findfirst(==(:a), names), findfirst(==(:sigma), names)
+    oracle2(u) = begin
+        a, sigma = u[ia], exp(u[iσ])
+        logpdf(Normal(0, 1), a) + logpdf(Exponential(1), sigma) + u[iσ] +
+            sum(logpdf.(Normal.(exp(a) .* ARITY_DATA.x .+ 0.5, sigma), ARITY_DATA.y1)) +
+            sum(logpdf.(Normal.(2.0 .* ARITY_DATA.x .+ a, sigma), ARITY_DATA.y2))
+    end
+    for u in ([0.0, 0.0], [0.3, -0.2])
+        check_consumer_point(problem, u, oracle2)
+    end
+    @test kernel_ports(backend)[:affine] == 3
+    @test !any(name -> startswith(string(name), "affine_"), keys(kernel_ports(backend)))
+
+    # a broadcast call has no positional spelling for its keywords
+    @test_throws "broadcasts a call with keyword arguments" consumer_problem(
+        OverloadedCallable.broadcast_keywords(ARITY_DATA))
+end
+
+@stestset "a keyword call without a keyword provider keeps its binding and keywords" begin
+    backend, problem = consumer_problem(OverloadedCallable.bumped(ARITY_DATA))
+    names = coordinate_names(backend.model.layout)
+    ia, iσ = findfirst(==(:a), names), findfirst(==(:sigma), names)
+    oracle(u) = begin
+        a, sigma = u[ia], exp(u[iσ])
+        logpdf(Normal(0, 1), a) + logpdf(Exponential(1), sigma) + u[iσ] +
+            sum(logpdf.(Normal.(ARITY_DATA.x .+ a, sigma), ARITY_DATA.y1))
+    end
+    for u in ([0.0, 0.0], [0.3, -0.2])
+        check_consumer_point(problem, u, oracle)
+    end
+    @test count(p -> last(p) === OverloadedCallable.bump, BRM._rk_emit_ast(backend.plan).bindings) == 1
 end
