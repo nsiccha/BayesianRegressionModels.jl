@@ -74,14 +74,13 @@ function _rk_ast_value_space_periodic_hsgp(definitions, term, taken, bindings)
     pf = _rk_ast_hsgp_periodic_floor!(definitions, stmts, temporal, taken, bindings)
     floor = _rk_ast_fresh_name(string(o.id, "_rho_floor"), taken)
     push!(stmts, :($floor = [$sf, $pf]))
-    bessel = _rk_value_callee!(bindings, SpecialFunctions.besselix, taken)
     scale_body = Base.remove_linenums!(quote
         space_freq = vec(sum(omega2_space; dims=2))
         space_scale = sigma * (rho[1] * sqrt(2pi))^(size(omega2_space, 2) / 2) .*
             exp.(-0.25 .* rho[1]^2 .* space_freq)
         a = inv(rho[2]^2)
         period_scale = $(_rk_ast_graph_plate([:(1:length(harmonics))], [:j],
-            :(sqrt(2 * $bessel(harmonics[j], a)))))
+            :(exp(0.5 * (log(2.0) + ReactiveKernels.rk_logbesselix(harmonics[j], a))))))
         return vec(space_scale .* transpose(period_scale))
     end)
     scale_fn = _rk_ast_shared_definition!(definitions, taken,

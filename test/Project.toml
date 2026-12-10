@@ -589,7 +589,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RKPPL 0.1.393, DistributionKernels 0.1.27) contains static-integer broadcast
 # in JAX (RK 0.1.604), `TraceableSource` keyword formals (RK 0.1.605), and
 # `KernelObjectValue` law values in `@rkppl` (snag rkppl-keyword-di-acd8dcb2).
-rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
+# 9ee76c642 (RK 0.1.613) adds `rk_logbesselix(nu, x)` in log space for RKBRMI
+# periodic and space-by-periodic HSGP graphs (snag hsgp-periodic-sq-692127c8).
+rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -618,17 +620,17 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
+rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
+rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
 subdir = "packages/ReactiveKernelsPPL"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "b3792b7cbbdec3a9569a63a136e21540f3d0fd38"
+rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

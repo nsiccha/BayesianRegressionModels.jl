@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.528
+
+- RKBRMI periodic and space-by-periodic HSGP graphs now emit
+  `ReactiveKernels.rk_logbesselix` in log space instead of `log(besselix(...))`
+  and `sqrt(2 * besselix(...))`, keeping `d/drho` finite (matching central
+  differences) and avoiding premature underflow of `sqrt(besselix)` where
+  `besselix` underflows to zero at high harmonics and long length scales (for
+  example `k = 128` at `rho = 20` and `rho = 58`) across native Enzyme and
+  `jax_source` (using ReactiveKernels 0.1.613's `rk_logbesselix`, which also
+  translates to `cpp_source`).
+- Raised `[compat]` floor to `ReactiveKernels = "0.1.613"` and updated the test
+  and docs pins to match.
+
 ## 0.2.527
 
 - `censored_pmf` now accepts ReactiveKernels' own `KernelObjectValue` delay
