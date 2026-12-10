@@ -121,8 +121,9 @@ Enzyme reverse mode) and writes `results/shared_delay.json`. Its last run took
   translate: the one-population chain also translates to C++ (`cpp_source`)
   and agrees with the native kernel.
 - On RKBRMI the `do` forms (`renewal(R, past, G) do s … end`, `delay(I, past,
-  D) do d … end`) wait on ReactiveKernelsPPL, which does not yet accept a
-  lambda as a function argument; the data-vector forms work.
+  D) do d … end`) build and equal Stan with the ReactiveKernels that BRM
+  0.2.527's test environment pins (RK 0.1.610, RKPPL 0.1.393). Earlier RKPPL
+  read the lambda's parameter as a model name and refused the model.
 - A whole RKBRMI program does not translate to C++ yet: its `rw`/`cdar` terms
   pass row lists (`Vector{Vector{Int}}`) the C++ ABI has no form for.
 - The history before day 1 is the exponential seeding of the documentation page.
