@@ -35,7 +35,9 @@ page's fits and figures are this package's fits and figures.
 |---|---|
 | infections before day 1, growing at the rate the first `R` implies | `seeded_history(log_I0, R, gen_pmf, H)` |
 | renewal recursion, one population | `renewal(gen_pmf, R, past)` |
+| renewal recursion, independent patches (`past` is `H × P`) | `renewal(gen_pmf, R, past)` |
 | renewal recursion, coupled patches | `renewal(gen_pmf, R, past, mixing)` |
+| a finite susceptible pool, in any of the renewal forms | `renewal(...; pop = N)` |
 | gravity mixing matrix | `gravity(pop, dist_flat, gamma)` |
 | one value per patch from a per-row predictor | `per_patch(x, pop)` |
 | reporting delay | `delay(pmf, I, past)` |
@@ -60,6 +62,37 @@ end
 
 `renewal(R, past, G) do s … end` does the same for the generation interval
 (`s = 1 … G`).
+
+## A finite susceptible pool
+
+`pop` gives the renewal a pool of susceptibles that its infections use up. A
+day's pressure `x[t] = R[t] * Σ_s gen[s] I[t-s]`, the plain renewal's new
+infections, infects a share of the susceptibles left (mass action, Reed–Frost):
+
+    S[0] = max(pop - sum(past), 0)
+    I[t] = S[t-1] * (1 - exp(-x[t] / pop))
+    S[t] = S[t-1] * exp(-x[t] / pop)            # = S[t-1] - I[t]
+
+While the pool is large this is the plain renewal scaled by `S[t-1] / pop`, so
+`R` is the basic reproduction number. A pressure that would overflow takes what
+is left of the pool, and the past and the infections together never exceed
+`pop`. The share is computed with `expm1`, so a pool far larger than the
+epidemic gives the plain renewal to full precision.
+
+```julia
+I = renewal(gen_pmf, exp(log_R), past; pop = N)             # one population, N a number
+I = renewal(exp(log_R), past, 13; pop = N) do s             # the same, the kernel a function
+    gen_pmf[s]
+end
+I = renewal(gen_pmf, exp(log_R), past; pop = pop)           # independent patches, one pool each
+I = renewal(gen_pmf, exp(log_R), past, mixing; pop = pop)   # coupled patches
+```
+
+Patches take a vector (one pool per patch) or a number (every patch the same
+size). Without `pop`, or with `pop = Inf` (also per patch), the renewal is the
+plain one. On RKBRMI the keyword reaches the operator's graph as an ordinary
+port: BRM asks `_rk_callable_source!(…, renewal, ::Val{3}, ::Val{(:pop,)})` for
+it and passes the pool after the positional arguments.
 
 ## The row-order contract
 
@@ -118,8 +151,8 @@ Enzyme reverse mode) and writes `results/shared_delay.json`. Its last run took
   `_rk_observation_source!` hooks. The test requires the RK program to have the
   Stan program's log density and gradient, and its JAX module (`jax_source`)
   the RK program's. Each graph is a scan, plate or sum RK's emitters
-  translate: the one-population chain also translates to C++ (`cpp_source`)
-  and agrees with the native kernel.
+  translate: the one-population chain, with and without a pool, also
+  translates to C++ (`cpp_source`) and agrees with the native kernel.
 - On RKBRMI the `do` forms (`renewal(R, past, G) do s … end`, `delay(I, past,
   D) do d … end`) build and equal Stan with the ReactiveKernels that BRM
   0.2.527's test environment pins (RK 0.1.610, RKPPL 0.1.393). Earlier RKPPL
