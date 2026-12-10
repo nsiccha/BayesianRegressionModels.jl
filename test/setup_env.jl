@@ -687,7 +687,9 @@ const PINS = [
     # 82d2c1d contains RK 0.1.643 and DistributionKernels 0.1.28: compatible
     # endpoint constraints, checked singleton extraction, C++ bound-transform
     # math, and Real NB2 count support needed by family_by exports.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "82d2c1d0a7c95b9b170ff6c31774d31e85899d21"),
+    # 6079e816 (RK 0.1.649) also exports the chained comparison used by
+    # family_by prior support guards, preserving laziness and ordinary AD.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "6079e816d0df11c26acb7efa9873220de2ce9a8a"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

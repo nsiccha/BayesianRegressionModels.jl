@@ -611,7 +611,8 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # 82d2c1d contains RK 0.1.643 and DistributionKernels 0.1.28: compatible
 # endpoint types, checked singleton export, C++ bound-transform math and
 # Real-valued NB2 count observations for family_by exports.
-rev = "82d2c1d0a7c95b9b170ff6c31774d31e85899d21"
+# 6079e816 (RK 0.1.649) also exports the chained prior-support comparison.
+rev = "6079e816d0df11c26acb7efa9873220de2ce9a8a"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -640,7 +641,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "82d2c1d0a7c95b9b170ff6c31774d31e85899d21"
+rev = "6079e816d0df11c26acb7efa9873220de2ce9a8a"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -653,7 +654,7 @@ rev = "4e69399a11770a4d4cd643c8e404b1a38f955d12"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "82d2c1d0a7c95b9b170ff6c31774d31e85899d21"
+rev = "6079e816d0df11c26acb7efa9873220de2ce9a8a"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
