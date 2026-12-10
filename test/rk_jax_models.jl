@@ -777,3 +777,46 @@ end
         end
     end
 end
+
+# Line-list delays (`double_interval_censored`) whose parameters vary by zone,
+# as epidist's `bf(mu ~ 1 + (1 | zone), sigma ~ 1 + (1 | zone))`: the
+# observation law's source (`_brm_censored_delay_logpdf` and the family's
+# closed forms) is what BRM hands to `jax_source`. Rows reach far into each
+# law's tails (delays to 30 days against means of a few days), where the
+# incomplete gamma's shape derivative is hardest.
+@testset "double_interval_censored delays by zone" begin
+    rng = Xoshiro(41)
+    n = 24
+    zone = repeat(["A", "B", "C"], n ÷ 3)
+    delay = Float64.(rand(rng, 0:30, n))
+    pwindow = rand(rng, (1.0, 2.0), n)
+    swindow = rand(rng, (1.0, 2.0), n)
+    obs_time = [rand(rng) < 0.3 ? Inf : d + s + rand(rng, 0:6) for (d, s) in zip(delay, swindow)]
+    df = (; zone, delay, pwindow, swindow, obs_time, w = rand(rng, 1:3, n))
+    check_model(RKBRMI(@brm df begin
+        mu ~ 1 + (1 | zone)
+        log(sigma) ~ 1 + (1 | zone)
+        delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
+            primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow), fweights(w))
+    end); values = (:mu, :sigma))
+    check_model(RKBRMI(@brm df begin
+        log(shape) ~ 1 + (1 | zone)
+        log(scale) ~ 1
+        delay ~ weighted(double_interval_censored(Gamma(shape, scale);
+            primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow), fweights(w))
+    end); values = (:shape,))
+    check_model(RKBRMI(@brm df begin
+        log(shape) ~ 1
+        log(scale) ~ 1 + (1 | zone)
+        delay ~ weighted(double_interval_censored(Weibull(shape, scale);
+            primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow), fweights(w))
+    end); values = (:scale,))
+    # An exact secondary time (no interval) and a primary event that starts
+    # before zero (the shifted window), on the density branch of the law.
+    exact = (; zone, delay = delay .+ 0.37, p_lo = -pwindow ./ 2, p_hi = pwindow ./ 2)
+    check_model(RKBRMI(@brm exact begin
+        mu ~ 1 + (1 | zone)
+        log(sigma) ~ 1
+        delay ~ primary_censored(LogNormal(mu, sigma), Uniform(p_lo, p_hi))
+    end))
+end

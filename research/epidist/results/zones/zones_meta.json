@@ -1,0 +1,1 @@
+{"zones":["A","B","C","D"],"n_linelist":240,"n_rows":184,"per_zone":60,"seed":101,"obs_time":25,"truth":[{"zone":"A","meanlog":1.5,"sdlog":0.4},{"zone":"B","meanlog":1.7,"sdlog":0.5},{"zone":"C","meanlog":1.9,"sdlog":0.6},{"zone":"D","meanlog":2.1,"sdlog":0.45}],"versions":{"epidist":"1.0.0","brms":"2.23.0","primarycensored":"1.6.0","cmdstan":"2.40.0"}}

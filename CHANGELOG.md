@@ -12,6 +12,54 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.530
+
+- SBBRMI's `double_interval_censored` and `primary_censored` with a `Gamma` or
+  `Weibull` delay no longer call Stan Math's `gamma_p`. Its shape derivative is
+  exactly zero over part of the upper tail (shape 0.85 at x = 9) and 1.7% off
+  in the lower tail of a peaked delay (shape 20 at x = 2). 0.2.522's log-space
+  evaluation still called it for exact-time rows and for interval rows between
+  its deep-tail switches. The Stan family now writes the regularized incomplete
+  gamma out: the power series below `shape + 1`, Legendre's continued fraction
+  above, converged in value and shape derivative. 0.2.522's deep-tail series and
+  continued fractions keep their places. Against BigFloat, for shapes 0.1–60
+  and x up to 150, the written-out functions are right in log value to 2e-14
+  and in shape derivative to 1e-9 relative. RKBRMI is unchanged.
+- The censored-delay family's parameters can vary by group on both backends,
+  for example `mu ~ 1 + (1 | zone)` and `log(sigma) ~ 1 + (1 | zone)` for a
+  LogNormal, or `log(shape) ~ 1 + (1 | zone)` for a Gamma
+  (`test/censored_delays.jl`). epidist's own grouped model
+  (`bf(mu ~ 1 + (1 | zone), sigma ~ 1 + (1 | zone))`) has the same likelihood
+  in BRM and gives the same fit (`research/epidist/`).
+- RKBRMI programs that observe `double_interval_censored` or `primary_censored`
+  translate to JAX: `jax_source` emits the family's LogNormal, Gamma and
+  Weibull laws, and `test/rk_jax_models.jl` checks the module's log density and
+  `jax.grad` against the native program and Enzyme, with delay parameters by
+  group and an exact-time row.
+- The EpiRenewal example package has a model in which one sampled delay serves
+  a line list and case counts in four zones (`epirenewal_shared_delay_model`,
+  `examples/EpiRenewal/shared_delay.jl`): the line list observes it through
+  `double_interval_censored` and its `censored_pmf` masses convolve each zone's
+  infections, with reproduction numbers pooled across zones. It is one
+  posterior on SBBRMI and RKBRMI and translates to JAX. A fit on RKBRMI of its
+  simulation, 56 days and a 300-case line list, recovers the delay: both
+  parameters lie inside their 90% bands. Its R(t, zone) bands cover 82% of the
+  224 zone-days (`examples/EpiRenewal/results/shared_delay.json`).
+
+## 0.2.529
+
+- An SBBRMI `reprocess` (and `restan_data`, `generative_plan` replay) reads
+  every `name = constant(expr)` by name from its replay data, as the value the
+  constant's own record binds: the fitted value on a frozen replay, evaluated
+  again on the new rows with `freeze_constants=false` (snag
+  `hsgp-floor-upper-ee87bb0c`). An HSGP length-scale prior whose upper bound is
+  a constant, `length_scale(f, hsgp(x)) ~ Uniform(length_scale_floor, span)`
+  with `span = constant(...)`, therefore replays frozen on data without a
+  `span` column, including with `resample_groups`, where every earlier BRM
+  from 0.2.490 refused it with `BRM replay: new data has no column span, which
+  was data-backed in the fitted BRMI`; a fresh replay checks the re-derived
+  floor against the re-evaluated constant.
+
 ## 0.2.528
 
 - RKBRMI periodic and space-by-periodic HSGP graphs now emit
@@ -24,6 +72,11 @@ instead of failing at run time.
   translates to `cpp_source`).
 - Raised `[compat]` floor to `ReactiveKernels = "0.1.613"` and updated the test
   and docs pins to match.
+- With that floor `jax_source` also translates a `do` body passed to a call
+  (ReactiveKernels 0.1.611), whether it reads only data (`s -> gen_pmf[s]`) or
+  parameters (`d -> censored_lognormal_mass(d, mu_delay, sigma_delay, 15)`):
+  examples/EpiRenewal's two `do`-form models have a JAX module equal to the
+  native RK program.
 
 ## 0.2.527
 
@@ -46,8 +99,7 @@ instead of failing at run time.
   the lambda's own parameter instead of refusing it as an unknown model name.
   examples/EpiRenewal's two `do`-form models (generation interval and delay
   as functions of the lag, and the delay estimated inside the renewal model)
-  have the Stan program's log density and gradient; examples/EpiRenewal
-  requires BRM 0.2.527. `jax_source` does not yet translate such a lambda.
+  have the Stan program's log density and gradient.
 
 ## 0.2.526
 
