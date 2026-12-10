@@ -92,7 +92,7 @@ function row_endpoints(rows, x)
         if c.family in (:ranef, :rw)
             b = rows.blocks[c.block]
             ls = only(b.log_scales)
-            log_s = ls.constant + sum(a.weight * x[a.coordinate] for a in ls.linear)
+            log_s = ls.constant + sum((a.weight * x[a.coordinate] for a in ls.linear); init=0.0)
             for a in ls.bounded
                 log_s += a.weight * log(hyper(a, x))
             end
@@ -145,7 +145,7 @@ function walk_centering_models()
         end)),
         upper=RKBRMI(@brm(data, begin
             eta ~ 1 + (1 | g)
-            sd(eta, g) ~ truncated(Normal(0, 0.5); upper=0.8)
+            sd(eta, g) ~ truncated(Normal(0, 0.5); lower=0.0, upper=0.8)
             y ~ Poisson(exp(eta))
         end)),
     )
