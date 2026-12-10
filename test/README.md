@@ -3528,6 +3528,12 @@ predictors, forward reads, and the existing explicit row-scaling semantics.
 Run `julia --startup-file=no --project=test test/formula_matrix_products.jl`.
 `matrix_vector_assignment.jl` covers the neighbouring declared-vector and
 derived-coefficient products, likelihood arguments and component calls.
+`matrix_call_products.jl` checks a data matrix times a call result: a Julia
+function, one with keywords, a StanBlocks `@deffun` operator, a likelihood
+argument and a forward read, with RK values and Enzyme gradients against a
+Julia reference and finite differences, replay onto taller and square designs,
+compiled Stan values and gradients, and the cases that keep row scaling (three
+entries, a square design, a call that fails on the placeholder values).
 
 ## One-time bootstrap
 

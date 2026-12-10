@@ -225,6 +225,9 @@ end
 # StanBlocks: no value is a StanBlocks object there and no SLIC name exists.
 fallback(f, args...) = invoke(f, Tuple{ntuple(_ -> Any, length(args))...}, args...)
 
+StanBlocks.@deffun boundary_shift(x::vector[n], a::real)::vector[n] = x + a
+boundary_plain(x) = 2 .* x
+
 @testset "each vocabulary function answers with and without StanBlocks" begin
     @test BRM._brm_stan_token(:normal) === StanBlocks.normal
     @test BRM._brm_stan_token(:weighted) === StanBlocks.weighted
@@ -248,6 +251,11 @@ fallback(f, args...) = invoke(f, Tuple{ntuple(_ -> Any, length(args))...}, args.
 
     @test BRM._brm_stan_value_family_label(sum) === nothing
     @test BRM._brm_stan_value_family_label(Normal) === nothing
+
+    @test BRM._brm_stan_return_shape(boundary_shift, ([1.0, 2.0, 3.0], 0.5)) == (3,)
+    @test fallback(BRM._brm_stan_return_shape, boundary_shift, ([1.0, 2.0, 3.0], 0.5)) === nothing
+    # A plain Julia function is no SLIC callable; StanBlocks refuses to type it.
+    @test_throws ArgumentError BRM._brm_stan_return_shape(boundary_plain, ([1.0],))
 
     message(f, args...) = try fallback(f, args...); "" catch err sprint(showerror, err) end
     @test occursin("declared by StanBlocks", message(BRM._brm_stan_family_support, sum, 1.0))
