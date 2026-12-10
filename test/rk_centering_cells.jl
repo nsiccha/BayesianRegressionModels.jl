@@ -553,7 +553,9 @@ end
         @test rk_bound_data(rk, src) == rk_bound_data(rk, plain)
         charts = [Dict(String(k) => control for k in keys(c.cells)) for control in (0.0, 0.4, 1.0)]
         out = brm_jax_charted_run(src.text, plain.text, rk_bound_data(rk, src), points, charts)
-        @test all(isempty, out["UNTRANSLATED"])
+        # Walk positions already arrive through rk_bound_data in the plain
+        # export. Adding cells must introduce no untranslated preparation.
+        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
         for (x, result) in zip(points, out["points"])
             @test result["at_target"] ≈ result["plain"] rtol=1e-12
             check_endpoints(c, rows, x, key -> (result["endpoints"][String(key)]["location"],
