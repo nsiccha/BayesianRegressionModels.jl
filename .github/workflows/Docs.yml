@@ -75,7 +75,8 @@ jobs:
         # pinned Distributions does), and ReactiveKernels with the two
         # unregistered packages it needs (OutputSignatures, MutatingFunctions).
         # The docs' JAX panes call ReactiveKernelsPPL.jax_source, so
-        # ReactiveKernels contributes three packages from one checkout.
+        # ReactiveKernels contributes two packages from one checkout and
+        # ReactiveKernelsPPL comes from its own repository at the test pin.
         run: |
           julia --project=docs -e '
             using Pkg, TOML
@@ -113,9 +114,10 @@ jobs:
               push!(pinned, PackageSpec(path=checkout(name, docsources[name])))
             end
             rk = checkout("ReactiveKernels", testenv["ReactiveKernels"])
+            # ReactiveKernelsPPL has its own repository, pinned beside RK.
             for path in [rk,
                          joinpath(rk, "packages", "ReactiveKernelsDistributionKernels"),
-                         joinpath(rk, "packages", "ReactiveKernelsPPL")]
+                         checkout("ReactiveKernelsPPL", testenv["ReactiveKernelsPPL"])]
               push!(pinned, PackageSpec(path=path))
             end
             Pkg.develop([

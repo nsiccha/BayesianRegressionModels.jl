@@ -627,9 +627,12 @@ rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
-url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
-subdir = "packages/ReactiveKernelsPPL"
+# RKPPL has its own repository (ReactiveKernels decision 1uhlp4d). 4fd9f048
+# is its copy of ReactiveKernels.jl 9ee76c642 (RKPPL 0.1.393): the same
+# packages/ReactiveKernelsPPL tree, at the repository root. When the
+# ReactiveKernels pin moves, move it to an RKPPL commit whose [compat] admits it.
+url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
+rev = "4fd9f048e584db5a88c50b1487145d495a20fd3a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
