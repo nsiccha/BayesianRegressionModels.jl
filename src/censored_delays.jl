@@ -381,9 +381,14 @@ end
     if p < 1e-20 && z < a + 1.0
         return _cd_gamma_log_G_series(q, a, b)
     end
-    p1, _ = SpecialFunctions.gamma_inc(a + 1.0, z)
-    g = q * p - a * b * p1
-    if g <= 0.0 && z < a + 1.0
+    # P(a+1,z) = P(a,z) - z^a exp(-z)/Γ(a+1) (DLMF 8.8.5).
+    # Combine the recurrence before evaluating the partial integral, avoiding
+    # a second incomplete-gamma evaluation and its shape derivative.
+    t = b * exp(a * log(z) - z - SpecialFunctions.loggamma(a))
+    g = (q - a * b) * p + t
+    # The recurrence subtracts in the lower tail. Use the existing positive
+    # series when that subtraction would lose more than four decimal digits.
+    if (g <= 0.0 || g < 1e-4 * t) && z < a + 1.0
         return _cd_gamma_log_G_series(q, a, b)
     end
     return log(g)
@@ -398,9 +403,10 @@ end
     if c < 1e-20 && z > a + 1.0
         return _cd_gamma_log_H_cf(q, a, b)
     end
-    _, c1 = SpecialFunctions.gamma_inc(a + 1.0, z)
-    h = a * b * c1 - q * c
-    if h <= 0.0 && z > a + 1.0
+    # Q(a+1,z) = Q(a,z) + z^a exp(-z)/Γ(a+1) (DLMF 8.8.6).
+    t = b * exp(a * log(z) - z - SpecialFunctions.loggamma(a))
+    h = (a * b - q) * c + t
+    if (h <= 0.0 || h < 1e-4 * t) && z > a + 1.0
         return _cd_gamma_log_H_cf(q, a, b)
     end
     return log(h)
@@ -642,6 +648,12 @@ _cd_params(d::Distributions.Weibull) = Distributions.params(d)       # (shape, s
 #
 # `@_brm_source`, like the law it calls: RK's JAX and C++ emitters translate
 # the loops from this source.
+# An integer primary window places both endpoints on the lag grid, so its
+# integrals can be reused. A real-valued width must keep both evaluations:
+# even at w == 1.0, d-w has a width derivative and d-1 does not.
+@_brm_source _cd_pmf_grid_step(w, n) = 0
+@_brm_source _cd_pmf_grid_step(w::Integer, n) = w <= n ? Int(w) : 0
+
 for family in (:lognormal, :gamma, :weibull)
     pmf = Symbol(:_cd_pmf_, family)
     logG, logH = Symbol(:_cd_log_G_, family), Symbol(:_cd_log_H_, family)
@@ -654,22 +666,39 @@ for family in (:lognormal, :gamma, :weibull)
         logF = fill(proto, n + 1)
         logS = fill(proto, n + 1)
         upper = fill(false, n + 1)
+        step = _cd_pmf_grid_step(w, n)
+        logI = fill(proto, n + 1)
         for j in 1:(n + 1)
             d = 1.0 * (first_lag + j - 1 - shift)
             if d <= 0.0
                 logF[j] = proto - Inf
                 logS[j] = proto
                 upper[j] = false
+                if step > 0
+                    logI[j] = proto - Inf
+                end
             elseif d >= w && $above(d, a, b)
-                ls = _cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - logw
+                hi = $logH(d, a, b)
+                lo = step > 0 && j > step && upper[j - step] ?
+                    logI[j - step] : $logH(d - w, a, b)
+                ls = _cd_logsubexp(lo, hi) - logw
                 logS[j] = ls
                 logF[j] = LogExpFunctions.log1mexp(ls)
                 upper[j] = true
+                if step > 0
+                    logI[j] = hi
+                end
             else
-                lf = _cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - logw
+                hi = $logG(d, a, b)
+                lo = step > 0 && j > step && !upper[j - step] ?
+                    logI[j - step] : $logG(d - w, a, b)
+                lf = _cd_logsubexp(hi, lo) - logw
                 logF[j] = lf
                 logS[j] = LogExpFunctions.log1mexp(lf)
                 upper[j] = false
+                if step > 0
+                    logI[j] = hi
+                end
             end
         end
         masses = fill(proto, n)
@@ -792,7 +821,7 @@ function censored_pmf(dist::Union{Distributions.LogNormal,Distributions.Gamma,
                                   Distributions.Weibull};
                       D, primary_window=1, drop_zero=false, normalise=true, shift=0)
     _cd_pmf_check(D, primary_window, drop_zero, shift)
-    _cd_pmf(_cd_parts(dist), D, float(primary_window), drop_zero, normalise, shift,
+    _cd_pmf(_cd_parts(dist), D, primary_window, drop_zero, normalise, shift,
             _cd_params(dist)...)
 end
 censored_pmf(dist; kwargs...) = throw(ArgumentError(
@@ -1017,7 +1046,7 @@ function _brm_censored_pmf_plan(x; prefix="BRM backend lowering")
     D isa Integer && shift isa Integer && shift >= D && error(
         "$prefix: `censored_pmf(…; D = $D, shift = $shift)` leaves no mass below `D`; " *
         "it needs `shift < D`")
-    (; code, laws, D, primary_window=get(kwargs, :primary_window, 1.0),
+    (; code, laws, D, primary_window=get(kwargs, :primary_window, 1),
        first_lag=Int(drop_zero), normalise, shift)
 end
 

@@ -261,6 +261,32 @@ oracle_mass(dist, l, u, w) =
             (Weibull(200.0, 1000.0), big_weibull_G, 15, 2.5),
         ]
         setprecision(BigFloat, 512) do
+            # Recurrence-based Gamma partial integrals: independent incomplete
+            # gamma evaluations at a and a+1, including cancellation, the mean,
+            # and both underflowing tails. Check derivatives as well as values.
+            for a in (0.1, 0.7, 1.0, 2.5, 20.0, 200.0),
+                z in (0.001, 0.1, 0.5a, a, a + 1, 2a, a + 80)
+                b = 1.7
+                q = z * b
+                for (fn, oracle) in (
+                    (BayesianRegressionModels._cd_log_G_gamma, big_gamma_G),
+                    (BayesianRegressionModels._cd_log_H_gamma, big_gamma_H),
+                )
+                    Q, A, B = BigFloat(q), BigFloat(a), BigFloat(b)
+                    want = log(oracle(Q, A, B))
+                    @test fn(q, a, b) ≈ Float64(want) atol = 2e-10 rtol = 2e-13
+                    grad = Enzyme.autodiff(Enzyme.Reverse, fn, Enzyme.Active,
+                        Enzyme.Active(q), Enzyme.Active(a), Enzyme.Active(b))[1]
+                    h = BigFloat(1e-16)
+                    ref = (
+                        (log(oracle(Q + h, A, B)) - log(oracle(Q - h, A, B))) / 2h,
+                        (log(oracle(Q, A + h, B)) - log(oracle(Q, A - h, B))) / 2h,
+                        (log(oracle(Q, A, B + h)) - log(oracle(Q, A, B - h))) / 2h,
+                    )
+                    @test all(isapprox.(grad, Float64.(ref); rtol=2e-8, atol=1e-10))
+                end
+            end
+
             for (dist, Gfn, D, w) in left_cases
                 a, b = params(dist)
                 got = censored_pmf(dist; D, primary_window=w)
@@ -335,6 +361,36 @@ oracle_mass(dist, l, u, w) =
                 @test g[2] ≈ gb rtol = 1e-8 atol = 1e-14
                 @test g[3] ≈ gw rtol = 1e-8 atol = 1e-14
             end
+        end
+    end
+
+    @testset "censored_pmf: integer windows reuse lag integrals" begin
+        for dist in (Gamma(0.7, 4.0), Gamma(2.5, 1.6), Gamma(200.0, 20.0),
+                     Gamma(20.0, 0.02), LogNormal(1.6, 0.4), Weibull(1.5, 5.0)),
+            w in (1, 2, 5, 50), shift in (-6, 0, 3), dz in (false, true),
+            normalise in (false, true)
+            got = censored_pmf(dist; D=15, primary_window=w, shift,
+                drop_zero=dz, normalise)
+            ref = censored_pmf(dist; D=15, primary_window=float(w), shift,
+                drop_zero=dz, normalise)
+            @test got ≈ ref rtol = 2e-13 atol = 1e-300
+        end
+        for w in (1, 2, 5), shift in (-6, 0, 3)
+            weights = collect(range(0.3, 2.0; length=14))
+            f(a, b) = sum(weights .* censored_pmf(Gamma(a, b); D=15,
+                primary_window=w, shift, drop_zero=true))
+            fw(a, b, width) = sum(weights .* censored_pmf(Gamma(a, b); D=15,
+                primary_window=width, shift, drop_zero=true))
+            a, b = 2.5, 1.6
+            gi = Enzyme.autodiff(Enzyme.Reverse, f, Enzyme.Active,
+                Enzyme.Active(a), Enzyme.Active(b))[1]
+            gr = Enzyme.autodiff(Enzyme.Reverse, fw, Enzyme.Active,
+                Enzyme.Active(a), Enzyme.Active(b), Enzyme.Active(float(w)))[1]
+            @test collect(gi) ≈ collect(gr[1:2]) rtol = 1e-10 atol = 1e-12
+            h = 1e-4
+            fdw = (fw(a, b, w - 2h) - 8fw(a, b, w - h) +
+                   8fw(a, b, w + h) - fw(a, b, w + 2h)) / (12h)
+            @test gr[3] ≈ fdw rtol = 2e-7 atol = 1e-9
         end
     end
 

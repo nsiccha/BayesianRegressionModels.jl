@@ -81,7 +81,7 @@ const _RK_WEIBULL_LAW = ReactiveKernels.KernelObjectValue{
     typeof(DistributionKernelSources.weibull),<:NamedTuple{(:k,:theta)}}
 const _CD_PMF_KEYWORDS = (
     :D,
-    :(primary_window = 1.0),
+    :(primary_window = 1),
     :(drop_zero = false),
     :(normalise = true),
     :(shift = 0),
@@ -92,11 +92,11 @@ for (T, fn, a, b) in (
     (_RK_GAMMA_RATE_LAW, :_cd_pmf_gamma, :(d.shape), :(inv(d.rate))),
     (_RK_WEIBULL_LAW, :_cd_pmf_weibull, :(d.k), :(d.theta)),
 )
-    body = Expr(:call, fn, :D, :(1.0 * primary_window), :drop_zero, :normalise, :shift, a, b)
+    body = Expr(:call, fn, :D, :primary_window, :drop_zero, :normalise, :shift, a, b)
     @eval function BRM.censored_pmf(d::$T; D, primary_window=1, drop_zero=false,
                                     normalise=true, shift=0)
         BRM._cd_pmf_check(D, primary_window, drop_zero, shift)
-        BRM.$fn(D, float(primary_window), drop_zero, normalise, shift, $a, $b)
+        BRM.$fn(D, primary_window, drop_zero, normalise, shift, $a, $b)
     end
     push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
                BRM.censored_pmf),
