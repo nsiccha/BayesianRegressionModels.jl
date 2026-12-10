@@ -294,23 +294,31 @@ ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMFamilyByLaw, x::AbstractArray)
     BRM._brm_family_by_logpdf(d, x)
 ReactiveKernelsPPL.sampling_draw(rng::Random.AbstractRNG, d::BRM._BRMFamilyByLaw) =
     BRM._brm_family_by_draw(rng, d)
-_family_by_at(x::AbstractArray, j) = x[j]
-_family_by_at(x, j) = x
 function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMFamilyByLaw}, args, shape)
-    value(u, lo, hi) = [BRM._brm_family_by_value(u[j], _family_by_at(lo, j), _family_by_at(hi, j))
-        for j in eachindex(u)]
+    # Explicit kernel inputs keep the code and bounds as run-time operands;
+    # the geometry hook receives argument syntax, never numerical values.
+    inputs = (:value, :shape, :code, :lower, :upper,
+        ntuple(j -> Symbol(:argument_, j), length(args) - 3)...)
+    scalar = isempty(shape)
+    function transform(helper; inverse=false, jacobian=false)
+        entry = GlobalRef(BRM, helper)
+        body = if scalar
+            value = inverse ? :value : :(only(value))
+            call = Expr(:call, entry, value, :lower, :upper)
+            inverse ? Expr(:vect, call) : call
+        else
+            call = Expr(:., entry, Expr(:tuple, :value, :lower, :upper))
+            # A declared vector already has the packed vector's shape.
+            jacobian ? :(sum($call)) : inverse ? :(vec($call)) :
+                length(shape) == 1 ? call : :(reshape($call, shape))
+        end
+        _rk_density_spec(inputs, body)
+    end
     ReactiveKernelsPPL.ParameterGeometry(shape, isempty(shape) ? 1 : Expr(:call, :*, shape...);
         support=:real,
-        constrain=(u, shape, code, lo, hi, rest...) -> isempty(shape) ?
-            BRM._brm_family_by_value(only(u), lo, hi) : reshape(value(u, lo, hi), shape),
-        unconstrain=(x, shape, code, lo, hi, rest...) -> isempty(shape) ?
-            [BRM._brm_family_by_free(x, lo, hi)] :
-            [BRM._brm_family_by_free(x[j], _family_by_at(lo, j), _family_by_at(hi, j))
-                for j in eachindex(x)],
-        logjac=(u, shape, code, lo, hi, rest...) -> isempty(shape) ?
-            BRM._brm_family_by_logjac(only(u), lo, hi) :
-            sum(j -> BRM._brm_family_by_logjac(u[j], _family_by_at(lo, j), _family_by_at(hi, j)),
-                eachindex(u); init=zero(eltype(u))))
+        constrain=transform(:_brm_family_by_value),
+        unconstrain=transform(:_brm_family_by_free; inverse=true),
+        logjac=transform(:_brm_family_by_logjac; jacobian=true))
 end
 
 ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerShares}, args, shape) =

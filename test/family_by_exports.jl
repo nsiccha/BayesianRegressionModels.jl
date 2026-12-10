@@ -1,0 +1,159 @@
+# family_by laws and geometry must remain graphs at the exporter boundary.
+# Run with RK_JAX_PYTHON=<Python with JAX> BRM_JAX_REQUIRE=1.
+include("rk_consumer_support.jl")
+include("jax_module_driver.jl")
+
+const FAMILY_BY_CXX = Sys.which("c++")
+const FamilyByNB2 = BRM.NegativeBinomial2
+family_cpp_literal(x::Integer) = string(x)
+family_cpp_literal(x::AbstractFloat) = isinf(x) ? (x > 0 ? "INFINITY" : "-INFINITY") : repr(x)
+
+@stestset "family_by NB2 graph preserves its native input contract" begin
+    model = @rkppl begin
+        y .~ FamilyByNB2.(mu, phi)
+    end
+    function graph_density(mu, phi, y)
+        bound = model(; mu, phi) | (; y)
+        built = build_kernel(bound)
+        Base.invokelatest(prepare_query(built, bound, :sampler), Float64[])
+    end
+    for y in ([0, 1, 3], [0.0, 1.0, 3.0], [0.5, -1.0])
+        expected = sum(logpdf.(NegativeBinomial2(1.2, 2.0), y))
+        @test graph_density(1.2, 2.0, y) ≈ expected
+    end
+    for (mu, phi) in ((0.0, 1.0), (-1.0, 1.0), (1.0, 0.0), (1.0, -1.0), (NaN, 1.0))
+        @test_throws DomainError NegativeBinomial2(mu, phi)
+        @test_throws DomainError graph_density(mu, phi, [0, 1])
+        @test NegativeBinomial2(mu, phi; check_args=false) isa NegativeBinomial2
+    end
+end
+
+# entry_data's public ordering is the C header's ordering. These models have
+# scalar/vector inputs and one scalar result; run all bindings in one binary.
+function family_cpp_values(entry, backends, points)
+    FAMILY_BY_CXX === nothing && error("family_by export checks require c++")
+    body = IOBuffer()
+    for (rk, us) in zip(backends, points), u in us
+        println(body, "{")
+        arguments = String[]
+        for (i, value) in enumerate((u, values(entry_data(rk_bound_plan(rk)))...))
+            name = "input_$i"
+            if value isa AbstractVector
+                type = eltype(value) <: Integer ? "int64_t" : "double"
+                println(body, "std::vector<$type> $name = {", join(family_cpp_literal.(value), ","), "};")
+                append!(arguments, ["$name.data()", "$name.size()"])
+            else
+                push!(arguments, family_cpp_literal(value))
+            end
+        end
+        push!(arguments, "&result")
+        println(body, "double result = 0.0; int status = family_density(", join(arguments, ","), ");")
+        println(body, "if (status) return status; std::cout << result << '\\n'; }")
+    end
+    mktempdir() do directory
+        source, executable = joinpath(directory, "family.cpp"), joinpath(directory, "family")
+        write(source, entry.source * "\n#include <iostream>\n#include <iomanip>\n#include <vector>\nint main() { std::cout << std::setprecision(17);\n" * String(take!(body)) * "return 0; }\n")
+        run(`$FAMILY_BY_CXX -std=c++17 -O1 $source -o $executable`)
+        parse.(Float64, split(read(`$executable`, String)))
+    end
+end
+
+function check_family_exports(model, datasets, oracle)
+    println("family_by export check: bind and replay ", length(datasets), " datasets"); flush(stdout)
+    backends = [check_rk_source_roundtrip(RKBRMI(model(data))) for data in datasets]
+    points = [[zeros(rk.model.layout.total), fill(0.17, rk.model.layout.total)] for rk in backends]
+    first_rk = first(backends)
+    native = Float64[]
+    gradients = Vector{Float64}[]
+    println("family_by export check: native values and gradients"); flush(stdout)
+    for (rk, data, us) in zip(backends, datasets, points)
+        problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        for u in us
+            expected(v) = oracle(data, constrain(rk.model.layout, v)) + logjac(rk.model.layout, v)
+            lp, g = check_consumer_point(problem, u, expected)
+            push!(native, lp)
+            push!(gradients, g)
+        end
+    end
+    @testset "JAX" begin
+        println("family_by export check: emit JAX"); flush(stdout)
+        source = jax_source(first_rk.model, rk_bound_plan(first_rk))
+        if brm_jax_require_python()
+            println("family_by export check: execute JAX"); flush(stdout)
+            result = brm_jax_run(source, [brm_jax_inputs(rk, source) for rk in backends], points)
+            index = 0
+            for (k, (rk, us)) in enumerate(zip(backends, points)), (j, u) in enumerate(us)
+                index += 1
+                p = result.datasets[k]["points"][j]
+                for (name, preset) in (("log_density", :sampler), ("log_prior", :prior),
+                        ("log_likelihood", :likelihood), ("log_jacobian", :log_jacobian))
+                    expected = Base.invokelatest(prepare_query(rk.model, rk_bound_plan(rk), preset), u)
+                    @test p[name]["eager"] ≈ expected atol=2e-10 rtol=2e-10
+                    @test p[name]["jit"] ≈ expected atol=2e-10 rtol=2e-10
+                    @test p[name]["jit_args"]["ok"]
+                    if p[name]["jit_args"]["ok"]
+                        @test p[name]["jit_args"]["value"] ≈ expected atol=2e-10 rtol=2e-10
+                    end
+                end
+                @test p["grad"] ≈ gradients[index] atol=2e-8 rtol=2e-8
+                @test p["grad_args"]["ok"]
+                if p["grad_args"]["ok"]
+                    @test p["grad_args"]["value"] ≈ gradients[index] atol=2e-8 rtol=2e-8
+                end
+                for (name, value) in pairs(constrain(rk.model.layout, u))
+                    @test p["constrain_jit"][String(name)] ≈ value atol=2e-10 rtol=2e-10
+                end
+            end
+        end
+    end
+    @testset "C++" begin
+        println("family_by export check: emit and execute C++"); flush(stdout)
+        entry = cpp_entry(first_rk.model, rk_bound_plan(first_rk); want=:sampler, name=:family_density)
+        gradient = cpp_entry(first_rk.model, rk_bound_plan(first_rk);
+            want=:sampler, name=:family_gradient, gradient=:unconstrained)
+        @test occursin("family_gradient_gradient", cpp_header(gradient))
+        @test family_cpp_values(entry, backends, points) ≈ native rtol=2e-10 atol=2e-10
+    end
+end
+
+@stestset "family_by exports: restricted vector priors" begin
+    model = @brm begin
+        p[1:n] .~ restricted.(family_by.(code, LogNormal.(m,s), Gamma.(m,s), Normal.(m,s)),lo,hi)
+        y ~ Normal(p,1.0)
+    end
+    data = (;n=3,code=[1,2,3],m=[0.2,1.5,-1.0],s=[1.0,0.8,1.0],
+        lo=[0.0,0.1,-Inf],hi=[Inf,3.0,0.5],y=[0.1,0.3,-0.2])
+    changed = merge(data,(;code=[3,1,2],m=[-0.3,0.2,1.5],lo=[-Inf,0.1,0.0],hi=[Inf,Inf,2.0]))
+    empty_data = (;n=0,code=Int[],m=Float64[],s=Float64[],lo=Float64[],hi=Float64[],y=Float64[])
+    families = (LogNormal,Gamma,Normal)
+    oracle(d,x) = sum((logpdf(families[d.code[j]](d.m[j],d.s[j]),x.p[j]) +
+        logpdf(Normal(x.p[j],1.0),d.y[j]) for j in 1:d.n); init=0.0)
+    check_family_exports(model,(data,changed,empty_data),oracle)
+end
+
+@stestset "family_by exports: normalized scalar priors" begin
+    model = @brm begin
+        q ~ truncated(family_by(code,Normal(m,s),Gamma(a,b)),lo,hi)
+        y ~ Normal(q,1.0)
+    end
+    data = (;code=1,m=0.2,s=0.8,a=2.0,b=1.0,lo=0.1,hi=3.0,y=[0.4])
+    changed = merge(data,(;code=2,lo=0.2,hi=Inf,y=[1.0,2.0]))
+    oracle(d,x) = logpdf(truncated(d.code == 1 ? Normal(d.m,d.s) : Gamma(d.a,d.b),d.lo,d.hi),x.q) +
+        sum(logpdf.(Normal(x.q,1.0),d.y))
+    check_family_exports(model,(data,changed),oracle)
+end
+
+@stestset "family_by exports: weighted count responses" begin
+    model = @brm begin
+        mu ~ LogNormal(0.0,0.5)
+        phi ~ LogNormal(0.0,0.5)
+        y ~ weighted(family_by(code,Poisson(mu),NegativeBinomial2(mu,phi)),weights(w))
+    end
+    data = (;code=[1,2,1],w=[1.0,0.5,1.5],y=[0,2,1])
+    changed = (;code=[2,1,2,1],w=[0.5,1.0,0.0,2.0],y=[3,0,1,4])
+    empty_data = (;code=Int[],w=Float64[],y=Int[])
+    oracle(d,x) = logpdf(LogNormal(0.0,0.5),x.mu) + logpdf(LogNormal(0.0,0.5),x.phi) +
+        sum((d.w[j] * logpdf(d.code[j] == 1 ? Poisson(x.mu) : NegativeBinomial2(x.mu,x.phi),d.y[j])
+            for j in eachindex(d.y)); init=0.0)
+    check_family_exports(model,(data,changed,empty_data),oracle)
+end

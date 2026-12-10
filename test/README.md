@@ -2745,6 +2745,13 @@ inputs and Python stderr.
 RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk_jax_models.jl
 ```
 
+`family_by_exports.jl` checks data-selected scalar and vector priors and
+weighted Poisson/negative-binomial responses against independent densities.
+It runs JAX values and gradients, compiles and executes the C++ value entry,
+and emits its gradient entry. Each export is reused with changed codes,
+bounds and lengths, including empty vectors. It uses the same JAX environment
+variables and requires a `c++` compiler.
+
 A prepared value is a JAX pytree, not always one array: ReactiveKernels passes
 an array of tuples or records as the tuple of its columns, which can differ in
 shape or be `None`. The driver records each leaf's shape in the value's own

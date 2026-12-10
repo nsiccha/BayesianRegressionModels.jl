@@ -559,12 +559,21 @@ struct NegativeBinomial2{T<:Real} <: Distributions.DiscreteUnivariateDistributio
     NegativeBinomial2{T}(mu::T, phi::T) where {T<:Real} = new{T}(mu, phi)
 end
 
+@_brm_source function _negative_binomial2_check_mu(mu)
+    mu > zero(mu) || throw(DomainError(mu, "NegativeBinomial2: mu must be positive"))
+    mu
+end
+@_brm_source function _negative_binomial2_check_phi(phi)
+    phi > zero(phi) || throw(DomainError(phi, "NegativeBinomial2: phi must be positive"))
+    phi
+end
+
 function NegativeBinomial2(mu::Real, phi::Real; check_args::Bool=true)
     mu_p, phi_p = promote(float(mu), float(phi))
-    Distributions.@check_args(NegativeBinomial2,
-        (mu_p, mu_p > zero(mu_p), "mu must be positive"),
-        (phi_p, phi_p > zero(phi_p), "phi must be positive"),
-    )
+    if check_args
+        _negative_binomial2_check_mu(mu_p)
+        _negative_binomial2_check_phi(phi_p)
+    end
     NegativeBinomial2{typeof(mu_p)}(mu_p, phi_p)
 end
 

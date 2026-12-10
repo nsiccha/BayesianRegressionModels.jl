@@ -121,6 +121,12 @@ p[1:n] .~ restricted.(family_by.(prior_dist, LogNormal.(m, s), Gamma.(m, s),
 q ~ family_by(k, LogNormal(0.2, 0.5), Gamma(2.0, 1.0))
 ```
 
+These priors also export from RKBRMI to JAX and C++ when their component laws
+provide distribution graphs. The exported program reads codes, bounds and
+vector lengths as data, so it can be reused with new assignments and with an
+empty vector. `truncated` retains its probability normalization; `restricted`
+retains the base density on the stated support.
+
 The length of a declared vector comes from an integer or data expression.
 An undeclared `x ~ Normal(0, scales)` with vector data has omitted-response
 semantics; it is not a vector-parameter declaration. `mo(c)` returns a monotonic

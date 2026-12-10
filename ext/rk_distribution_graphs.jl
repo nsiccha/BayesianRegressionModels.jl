@@ -2,6 +2,15 @@
 # arithmetic comes only from the public RKPPL distribution graph hook.
 _rk_density_argument(argument, index) = :($argument isa Real ? $argument : $argument[$index])
 
+# BRM owns this constructor; RK owns the mean/dispersion count-law graph.
+function ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM.NegativeBinomial2}, args::Tuple)
+    length(args) == 2 || return nothing
+    mu = Expr(:call, GlobalRef(BRM, :_negative_binomial2_check_mu), args[1])
+    phi = Expr(:call, GlobalRef(BRM, :_negative_binomial2_check_phi), args[2])
+    Expr(:call, GlobalRef(DistributionKernelSources, :negative_binomial2),
+        :(Float64($mu)), :(Float64($phi)))
+end
+
 function _rk_density_score(F, arguments::Tuple, value)
     if BRM._brm_lower_family(F)
         isempty(arguments) && return nothing
@@ -57,6 +66,80 @@ function _rk_density_spec(inputs, body; valid=nothing)
     Core.eval(mod, _rk_density_definition(:brm_owned_valid_density, inputs, body))
     call = Expr(:call, :brm_owned_valid_density, inputs...)
     Core.eval(mod, _rk_density_definition(:brm_owned_density, inputs, :($valid ? $call : -Inf)))
+end
+
+# Probability on (lower, upper], including one-sided and unbounded limits.
+# Use the public law endpoints and the better-conditioned tail subtraction.
+function _rk_family_by_logmass(object, lower, upper)
+    sub = GlobalRef(BRM.LogExpFunctions, :logsubexp)
+    :($lower == -Inf ? ($upper == Inf ? 0.0 : $object.logcdf($upper)) :
+      $upper == Inf ? $object.logccdf($lower) :
+      $object.logcdf($upper) < -log(2.0) ?
+        $sub($object.logcdf($upper), $object.logcdf($lower)) :
+        $sub($object.logccdf($lower), $object.logccdf($upper)))
+end
+
+function _rk_family_by_score(Fs, arities, normalized, value, code, lower, upper, args...)
+    offset = 0
+    terms = Any[]
+    for (F, arity, normal) in zip(Fs.parameters, arities, normalized)
+        arguments = args[offset+1:offset+arity]
+        offset += arity
+        object = ReactiveKernelsPPL.sampling_distribution_graph(F, arguments)
+        object isa Expr || return nothing
+        score = :($object.logpdf($value))
+        normal && (score = :($score - $(_rk_family_by_logmass(object, lower, upper))))
+        push!(terms, score)
+    end
+    body = foldr(((k, term), rest) -> :($code == $k ? $term : $rest),
+        collect(enumerate(terms)); init=:(-Inf))
+    :($lower <= $value <= $upper ? $body : -Inf)
+end
+
+function ReactiveKernelsPPL.sampling_distribution_graph(
+        ::Type{<:BRM._BRMFamilyByLaw{Fs,Ar,Nm}}, args::Tuple) where {Fs,Ar,Nm}
+    ports = (:code, :lower, :upper, ntuple(j -> Symbol(:argument_, j), length(args)-3)...)
+    scalar = _rk_family_by_score(Fs, Ar, Nm, :value, ports...)
+    at = Tuple(_rk_density_argument(port, :j) for port in ports)
+    vector = _rk_family_by_score(Fs, Ar, Nm, :(value[j]), at...)
+    (scalar === nothing || vector === nothing) && return nothing
+    lengths = [:($port isa Real ? length(value) : length($port)) for port in ports]
+    indices = Expr(:call, GlobalRef(BRM, :_brm_density_indices), :(length(value)), lengths...)
+    body = quote
+        if value isa Real
+            $scalar
+        else
+            density_indices = $indices
+            terms = ReactiveKernels.plate(density_indices) do j
+                $vector
+            end
+            sum(terms)
+        end
+    end
+    _rk_density_spec((:value, ports...), body)
+end
+
+function _rk_family_by_response_score(law, value)
+    # Nested constructor graphs are left to their owning public mapping.
+    any(arg -> arg isa NamedTuple, law.arguments) && return nothing
+    object = ReactiveKernelsPPL.sampling_distribution_graph(law.constructor, law.arguments)
+    object isa Expr || return nothing
+    :($object.logpdf($value))
+end
+
+function BRM._rk_family_by_response_source!(defs, bindings, entry, ports, laws::Tuple,
+        kind, weight)
+    kind === nothing || return nothing
+    terms = map(laws) do law
+        score = _rk_family_by_response_score(law, :value)
+        score === nothing ? nothing : weight === nothing ? score : :($weight * $score)
+    end
+    any(isnothing, terms) && return nothing
+    body = foldr(((k, term), rest) -> :(code == $k ? $term : $rest),
+        collect(enumerate(terms))[1:end-1]; init=last(terms))
+    definition = _rk_density_definition(entry, (:value, ports...), body)
+    push!(defs, _rk_density_source_bindings!(bindings, entry, definition))
+    true
 end
 
 function ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMShares{F}}, args::Tuple) where {F}
