@@ -21,10 +21,10 @@ instead of failing at run time.
   `hsgp-floor-upper-ee87bb0c`). An HSGP length-scale prior whose upper bound is
   a constant, `length_scale(f, hsgp(x)) ~ Uniform(length_scale_floor, span)`
   with `span = constant(...)`, therefore replays frozen on data without a
-  `span` column, including with `resample_groups`, where BRM 0.2.490 to
-  0.2.526 refused it with `BRM replay: new data has no column span, which was
-  data-backed in the fitted BRMI`; a fresh replay checks the re-derived floor
-  against the re-evaluated constant.
+  `span` column, including with `resample_groups`, where every earlier BRM
+  from 0.2.490 refused it with `BRM replay: new data has no column span, which
+  was data-backed in the fitted BRMI`; a fresh replay checks the re-derived
+  floor against the re-evaluated constant.
 
 ## 0.2.526
 
