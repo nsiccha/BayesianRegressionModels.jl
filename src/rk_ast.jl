@@ -665,7 +665,7 @@ struct _RKLevelInput
 end
 
 function _rk_ast_factor_prior(coef::Symbol, col::Symbol,
-        options::NamedTuple, K::Int, family::Symbol, args::Tuple)
+        options::NamedTuple, K::Int, family::_RKPopulationFamily, args::Tuple)
     index = if haskey(options, :index)
         Expr(:call, :(:), 1, options.extent_input)
     elseif options.coding === :fullrank
@@ -675,7 +675,7 @@ function _rk_ast_factor_prior(coef::Symbol, col::Symbol,
             _rk_ast_subset_literal(options.drop, K))
     end
     Expr(:call, :.~, Expr(:ref, coef, index),
-        _rk_ast_dotted(family, args...))
+        _rk_ast_population_broadcast(family, args...))
 end
 
 _rk_ast_response_uses_scale(family::Symbol) =
@@ -2249,7 +2249,7 @@ function _rk_ast_class_block_predictor!(defs, stmts, taken, coordinates, predict
         response::_RKLikelihoodSpec, priors, fitted, fit_sources)
     prefix = "RK backend"
     key = response.response
-    columns, laws, coefficients = Any[], Tuple{Symbol,Tuple}[], NamedTuple[]
+    columns, laws, coefficients = Any[], _RKPopulationLaw[], NamedTuple[]
     for term in predictor.terms
         term.kind in (:intercept, :continuous) || error(
             "$prefix: internal: the class block of response `$key` holds a " *
@@ -2338,7 +2338,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         push!(taken, fresh)
         rename[predictor.name] = fresh
     end
-    priors = Dict{Tuple{Symbol,Symbol},Tuple{Symbol,Tuple}}(
+    priors = Dict{Tuple{Symbol,Symbol},_RKPopulationLaw}(
         (p.predictor, p.addressee) => (p.family, p.args)
         for p in plan.population_priors)
     ranef_draws, ranef_effects = _rk_ast_ranef_names!(plan, taken)
@@ -2409,7 +2409,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     end
     # Emit shared budgets once, before their population and group-level
     # consumers. All derived scales remain ordinary graph values.
-    joint_priors = Dict{Tuple{Symbol,Symbol},Tuple{Symbol,Tuple}}()
+    joint_priors = Dict{Tuple{Symbol,Symbol},_RKPopulationLaw}()
     level_indices = Dict{Tuple{Symbol,Symbol},Symbol}()
     # A plain block's group levels are a fitted value of its grouping's
     # fit-role column (`subject_fit_levels = brm_fit_levels(subject_fit)`),
@@ -2481,7 +2481,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         colactual = Dict{Int,Any}()
         refactual = Dict{Int,Any}()
         replacements = Dict{Int,Any}()
-        population = Tuple{Int,Any,Tuple{Symbol,Tuple}}[]
+        population = Tuple{Int,Any,_RKPopulationLaw}[]
         matrix_axis = findfirst(t -> haskey(t.options, :matrix_column), predictor.terms)
         nrows = matrix_axis === nothing ? Expr(:call, :length, predictor.row_source) :
             Expr(:call, :size, predictor.terms[matrix_axis].options.matrix_column.source, 1)
@@ -2518,7 +2518,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             coef = _rk_ast_coef_name(
                 string(predictor.name, "_", term.addressee), taken)
             coefs[index] = coef
-            prior = Expr(:call, override[1], override[2]...)
+            prior = _rk_ast_population_law(override[1], override[2]...)
             r2d2 === nothing &&
                 !haskey(joint_priors, (predictor.name, term.addressee)) &&
                 _rk_coordinate_record!(coordinates, (; kind=:population,
@@ -2679,7 +2679,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                         labels=term.options.labels,
                         level_values=term.options.level_values,
                         coding=term.options.coding,
-                        prior=Expr(:call, override[1], override[2]...)))
+                        prior=_rk_ast_population_law(override[1], override[2]...)))
             elseif kind === :monotonic && hs_spec === nothing && override !== nothing
                 # The monotonic component owns its simplex and coefficient.
                 # Its coefficient pairs like a population coefficient only
@@ -2827,7 +2827,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 _rk_ast_fresh_name(string("pop_", target), taken),
                 string("X_", target),
                 Any[entry[2] for entry in population],
-                Tuple{Symbol,Tuple}[entry[3] for entry in population],
+                _RKPopulationLaw[entry[3] for entry in population],
                 designs, coefficients; prior_data)
             replacements[first(first(population))] = name
             foreach(entry -> replacements[first(entry)] = nothing, population[2:end])

@@ -231,6 +231,7 @@ _brm_distribution_shape(::typeof(interval_censored), args) =
         _brm_distribution_shape(first(args)) : nothing
 
 _brm_prior_constructor(::typeof(truncated)) = true
+_brm_prior_constructor(::typeof(restricted)) = true
 _brm_prior_constructor(::typeof(censored)) = true
 # A `weighted` observation whose response is omitted is a sampled declaration,
 # exactly as its unweighted base would be; a backend draws it from the law its

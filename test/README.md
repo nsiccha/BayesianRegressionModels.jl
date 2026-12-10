@@ -3312,6 +3312,11 @@ in `truncated_priors.jl`, `hierarchical_prior_bounds.jl`,
 `prior_expression_keywords.jl`, `term_prior_bounds.jl`, and
 `von_mises_prior.jl`. `backend_comparisons.jl` executes the documentation's
 four-pane helper and checks the emitted Stan.
+`rk_bounded_effect_priors.jl` checks bounded formula coefficients on RKBRMI:
+normalized truncation, declaration bounds and Uniform support; mixed bounded
+and unbounded columns; per-column matrix and factor bounds; monotonic effects;
+runtime data and replay; formula labels; printed-source replay; independent
+density and gradient oracles and transported BridgeStan parity.
 `sbbrmi_display.jl` evaluates the displayed configured-submodel bindings and
 body in a fresh module, requiring identical generated Stan and data. It covers
 shared and distinct configurations, unchanged default calls, one-margin grouped

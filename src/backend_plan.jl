@@ -3315,11 +3315,16 @@ function _brm_elementwise_arrays!(arrays, law::ExprColumn)
     arrays
 end
 
-_brm_law_element(x, k::Int) =
-    _brm_is_element_law(x) ?
-        ExprColumn(getf(x), map(arg -> _brm_law_element(arg, k), getargs(x))...;
-                   getkwargs(x)...) :
+function _brm_law_element(x, k::Int)
+    if _brm_is_element_law(x)
+        law = ExprColumn(getf(x), map(arg -> _brm_law_element(arg, k), getargs(x))...;
+                         getkwargs(x)...)
+        # Match an ordinary scalar `restricted` statement after selecting the
+        # coefficient's arguments, so every backend receives declaration bounds.
+        return getf(law) === restricted ? _brm_restricted_law(law) : law
+    end
     _brm_is_elementwise_array(x) ? x[k] : x
+end
 
 """
     _brm_effect_elements(spec, labels; prefix) -> Vector
