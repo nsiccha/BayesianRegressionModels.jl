@@ -4,4 +4,4 @@
 # flag: sbbrm
 
 loc ~ 1 + factor(c1, ref=2)
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

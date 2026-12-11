@@ -450,7 +450,7 @@
                         h.li(h.code("me(x_obs, sd_x)"),
                              " -- measurement error: a latent ", h.code("x_true"),
                              " is sampled with ", h.code("std_normal"),
-                             " prior and ", h.code("x_obs ~ Normal(x_true, sd_x)"),
+                             " prior and ", h.code("x_obs .~ Normal.(x_true, sd_x)"),
                              " emitted as the observation likelihood"),
                         h.li(h.code("s(x)"),
                              " -- penalized thin-plate regression spline (rank-10 default: two unpenalized ",

@@ -4,4 +4,4 @@
 
 loc ~ 1 + (1 + c1 | g1)
 log(err) ~ 1
-y1 ~ Normal(loc, err)
+y1 .~ Normal.(loc, err)

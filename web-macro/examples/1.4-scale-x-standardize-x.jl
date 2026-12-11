@@ -3,4 +3,4 @@
 # status: done
 
 loc ~ 1 + zscale(a) + center(b)
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

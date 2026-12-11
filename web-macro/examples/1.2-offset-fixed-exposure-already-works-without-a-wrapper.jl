@@ -4,4 +4,4 @@
 # flag: sbbrm
 
 loc ~ 1 + a
-k1 ~ Poisson(exp(loc + log(exposure)))
+k1 .~ Poisson.(exp.(loc + log.(exposure)))

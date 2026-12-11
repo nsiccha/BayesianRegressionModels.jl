@@ -5,4 +5,4 @@
 
 coef_a ~ Horseshoe()
 loc = coef_a * a
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

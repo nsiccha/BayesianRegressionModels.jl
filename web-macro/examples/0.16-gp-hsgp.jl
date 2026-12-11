@@ -3,4 +3,4 @@
 # status: done (sbimpl)
 
 loc ~ 1 + a + gp(b)
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

@@ -5,4 +5,4 @@
 # stages_pass: brmi,parse,slic_model,stan_code,stan_compile,transform,wrap
 
 loc ~ 1 + a + c1 + a&c1
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

@@ -7,4 +7,4 @@
 loc1 ~ 1 + a + (1 | p | g1)
 loc2 ~ 0 + a + (0 + a | p | g1)
 log(err) ~ 1
-y1 ~ Normal(loc1 + loc2, err)
+y1 .~ Normal.(loc1 + loc2, err)
