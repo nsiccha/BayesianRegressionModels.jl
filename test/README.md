@@ -1298,6 +1298,17 @@ checks that deterministic states add no parameter coordinates, the bound RK
 graph retains a scan inside a plate, and inputs remain unchanged.
 Run it with `julia --project=test test/scan_deterministic.jl`.
 
+`model_scope_scan.jl` checks a `@scan` stated in the `@brm` block itself:
+the printed source, one RK scan at model scope in the bound graph, RK log
+densities and Enzyme Reverse gradients against independent Julia densities for
+one and for two coupled carried arrays (with a step local), a literal seed and
+bound read in a plate, compiled Stan densities and gradients, the descriptor,
+and the refusals of `~` and malformed blocks. It also checks each response
+family at a carried array itself against its oracle on RKBRMI, including
+`Poisson`, `Bernoulli` and `Binomial`, which ReactiveKernelsPPL before 0.1.401
+read on the link scale (snag `rkppl-linked-fam-7ae83008`).
+Run it with `julia --project=test test/model_scope_scan.jl`.
+
 `hidden_markov.jl` checks `y[s] ~ HiddenMarkov(initial, transition, emissions)`
 in a plate cell. The Julia law is checked against the sum over every state path
 (per-step emissions and transitions, log weights, mixed families). The four

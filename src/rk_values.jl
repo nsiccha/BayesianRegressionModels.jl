@@ -1376,6 +1376,18 @@ function _rk_emit_value_assignment!(defs, statements, bindings, taken,
     push!(statements, Expr(:(=), assignment.name,
         _rk_value_expr!(bindings, assignment.expression, taken)))
 end
+# A model-scope `@scan` block (`_brm_parse_model_scan!`) is emitted once, as
+# the RKPPL `@scan` it was written as, where its first carried array is
+# assigned; RKPPL binds every array it carries as a graph value of that name
+# (rkppl-use §5). Its calls are bound as a `@plate` cell's are.
+function _rk_emit_value_assignment!(defs, statements, bindings, taken,
+        assignment::_BRMPreparedAssignment{<:_BRMPreparedExpr{typeof(_brm_scan_block)}})
+    body = first(assignment.expression.args)
+    push!(statements, _rk_kernel_bind_calls(_brm_model_scan_source(body),
+        _brm_inline_scope(body), bindings, taken; defs))
+end
+_rk_emit_value_assignment!(defs, statements, bindings, taken,
+    ::_BRMPreparedAssignment{<:_BRMPreparedExpr{typeof(_brm_scan_carried)}}) = statements
 
 _rk_value_callee!(bindings, ::_BRMMatrixProduct, taken) = :*
 _rk_value_callee!(bindings, ::Union{_BRMRowScale,typeof(_brm_dotted_product)}, taken) = :.*
