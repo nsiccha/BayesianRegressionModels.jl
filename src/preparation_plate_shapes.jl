@@ -329,7 +329,8 @@ function _brm_cell_product_error(matrix::NamedColumn, operand, cells)
     isempty(routes) && push!(routes, "`reduce(vcat, $operand)` lays the cells end to " *
         "end ($total entries) and `$operand[c]` reads one cell")
     ArgumentError("@brm: `$(name(matrix)) * $operand`: `$operand` holds one value per " *
-        "`@plate` cell at model scope, here $(length(cells)) cells, $each. A " *
+        "`@plate` cell at model scope, here $(length(cells)) " *
+        "$(length(cells) == 1 ? "cell" : "cells"), $each. A " *
         "$rows × $cols data matrix contracts with a vector of $cols entries: " *
         join(routes, "; ") * ".")
 end
