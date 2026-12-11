@@ -42,6 +42,7 @@ page's fits and figures are this package's fits and figures.
 | gravity mixing matrix | `gravity(pop, dist_flat, gamma)` |
 | one value per patch from a per-row predictor | `per_patch(x, pop)` |
 | reporting delay | `delay(pmf, I, past)` |
+| a delay of a series with nothing before day 1 (one population) | `delay(pmf, I)` |
 | negative-binomial counts with a row mask (a forecast is a mask) | `cases ~ nb_cases(Y, cluster, observed)` |
 | linelist delays, doubly interval-censored and right-truncated | `delay ~ censored_delay(mu, sigma, window)` |
 | daily masses of a continuous delay (BayesianRegressionModels' closed form for LogNormal, Gamma and Weibull, with sampled parameters too; a quadrature for other laws) | `censored_pmf(dist; D, drop_zero)` |
@@ -63,6 +64,13 @@ end
 
 `renewal(R, past, G) do s … end` does the same for the generation interval
 (`s = 1 … G`).
+
+A series with nothing before its first day (onsets delayed into reports, one
+delay distribution convolved with another) leaves the past out: `delay(pmf, I)`
+and `delay(I, D) do d … end` sum only from day 1, the same as passing an empty
+past. Several patches keep their `past` argument, because a long vector does
+not say how many patches it holds; with no history it is a `0 × P` matrix
+(`zeros(0, P)` in the data).
 
 ## A finite susceptible pool
 
