@@ -265,7 +265,9 @@ import{at as e,it as t,n,ot as r,tt as i,yt as a}from"./chunks/framework.geg36Hd
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    As a JAX pytree its leaves are one flat array per dtype, which hold every</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    NumPy array and scalar, followed by any other value as its own leaf (a JAX</span></span>
-<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    array keeps its device). A Python number that \`PREPARED\` declares a scalar</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    array keeps its device). A static value (an integer that sets a shape, a</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    string or an array of strings) is part of its structure, not a leaf, so a</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    new one traces a jitted function again. A Python number that \`PREPARED\` declares a scalar</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    is held at that dtype too: reading it gives the Python number, rounded to</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the declared width, and inside a traced function it is a scalar of that</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    dtype rather than a weakly typed one. A number the declared dtype cannot</span></span>

@@ -9,12 +9,12 @@
     
     <link rel="preload stylesheet" href="/BayesianRegressionModels.jl/dev/assets/style.DOTe05G7.css" as="style">
     <link rel="preload stylesheet" href="/BayesianRegressionModels.jl/dev/assets/vp-icons.139f4833.css" as="style">
-    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/chunks/metadata.ba3f78e7.js"></script>
-    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/app.C857k8BS.js"></script>
+    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/chunks/metadata.8d04d9c0.js"></script>
+    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/app.DviikQJ0.js"></script>
     <link rel="preload" href="/BayesianRegressionModels.jl/dev/assets/inter-roman-latin.BGqfVNJZ.woff2" as="font" type="font/woff2" crossorigin="">
     <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/chunks/framework.geg36Hdo.js">
-    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/chunks/theme.C8i2OT8J.js">
-    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/variational-inference.md.B0W6buCq.lean.js">
+    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/chunks/theme.MSaLB53T.js">
+    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/variational-inference.md.DMpC1lGS.lean.js">
     <meta name="robots" content="noindex, nofollow">
     <script src="/BayesianRegressionModels.jl/versions.js"></script>
     <script src="/BayesianRegressionModels.jl/dev/siteinfo.js"></script>
@@ -782,7 +782,9 @@
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    As a JAX pytree its leaves are one flat array per dtype, which hold every</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    NumPy array and scalar, followed by any other value as its own leaf (a JAX</span></span>
-<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    array keeps its device). A Python number that `PREPARED` declares a scalar</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    array keeps its device). A static value (an integer that sets a shape, a</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    string or an array of strings) is part of its structure, not a leaf, so a</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    new one traces a jitted function again. A Python number that `PREPARED` declares a scalar</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    is held at that dtype too: reading it gives the Python number, rounded to</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the declared width, and inside a traced function it is a scalar of that</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    dtype rather than a weakly typed one. A number the declared dtype cannot</span></span>
