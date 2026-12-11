@@ -18,10 +18,15 @@ instead of failing at run time.
   cell index as one of an array's own axes reads the array whole at the cell's
   position, as the Julia loop does: `M[i, :]` is row `i` of a model-scope or
   data matrix, `M[:, i]` its column `i` and `M[i, j]` an entry, on SBBRMI and
-  RKBRMI. No grouping column or identity index is needed. `@brm` refused these
-  reads before; a plate output (one value per cell) and a `groups` binding (a
-  cell's indices) are still refused along an axis, as is `G[:, p]` in a
-  `groups(g)` plate, whose cells are groups rather than positions.
+  RKBRMI. No grouping column or identity index is needed. `M[i, :]` is a
+  vector on both backends, as in Julia: SBBRMI reads Stan's `row_vector` row
+  transposed. A cell slice of the same name (`M[i]`) takes its own cell name,
+  so it does not shadow the array. `@brm` refused these reads before.
+- Still refused, by name: a plate output (one value per cell) or a `groups`
+  binding (a cell's indices) read along an axis; `G[:, p]` in a `groups(g)`
+  plate, whose cells are groups rather than positions; and an axis read of the
+  plate's own range array (`@plate for i in axes(M, 1)` reading `M[i, :]`),
+  whose cells are that array's entries `M[i]`, not its rows.
 
 ## 0.2.559
 
