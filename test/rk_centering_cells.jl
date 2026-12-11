@@ -304,10 +304,17 @@ end
     covered = reduce(vcat, [d.rows for d in values(c.design)]; init=Int[])
     @test sort!(vcat(covered, [s.cell for s in c.skipped])) == 1:length(rows.cells)
     @test all(s -> !isempty(s.reason), c.skipped)
-    @test all(s -> occursin("grouped (`by`)", s.reason), c.skipped)
-    # `(1 | f)` and both `||` blocks, projected on their joint design, are covered
+    @test any(s -> occursin("grouped (`by`)", s.reason), c.skipped)
+    # `f` is constant within each level of `g`, so the intercept of `(1 + x ||
+    # g)` is centred on `(1 | f)`'s cells (nested cells, not covered); its slope
+    # block, located by the fit on `g`'s joint design `[1 x]`, and `(1 | f)` are
+    # covered.
+    @test all(s -> occursin("grouped (`by`)", s.reason) ||
+                   occursin("containing grouping", s.reason), c.skipped)
+    @test any(s -> occursin("containing grouping", s.reason), c.skipped)
     @test any(d -> d.family === :ranef && d.grouping === :f, values(c.design))
-    @test count(d -> d.family === :ranef && d.grouping === :g, values(c.design)) == 2
+    g = [d for d in values(c.design) if d.family === :ranef && d.grouping === :g]
+    @test length(g) == 1 && only(g).column === :x
     # a model with no covered cell gives the module without a chart
     none = RKBRMI(@brm data begin
         mu ~ 1 + hsgp(t; k=3, by=h)
