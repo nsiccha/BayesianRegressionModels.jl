@@ -1574,9 +1574,11 @@ end
 # Indices and range endpoints are integer arithmetic: Stan's scalar-array
 # broadcasting does not apply there, and RKPPL recognises a scan's lag reads
 # (`h[t - 1]`) and loop starts by their authored operators. `index` marks
-# such a position. `defs` holds the program's definitions, where a binary
-# `+`/`-` adds its kernel.
-function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, defs=nothing)
+# such a position. `julia` keeps Julia's `+`/`-` everywhere, for an expression
+# that is Julia rather than a Stan cell (a model-scope comprehension). `defs`
+# holds the program's definitions, where a binary `+`/`-` adds its kernel.
+function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, julia=false,
+        defs=nothing)
     value isa Expr || return value
     if Meta.isexpr(value, :call)
         head = first(value.args)
@@ -1594,20 +1596,20 @@ function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, defs=
         call = _rk_statistic_call_parts(value, scope)
         if call !== nothing
             statistic = _rk_distribution_statistic!(
-                x -> _rk_kernel_bind_calls(x, scope, bindings, taken; index, defs),
+                x -> _rk_kernel_bind_calls(x, scope, bindings, taken; index, julia, defs),
                 bindings, call.callable, call.args, call.kwargs, taken, scope)
             statistic === nothing || return statistic
         end
     end
     integer = value.head === :ref || (value.head === :call && first(value.args) === :(:))
     args = Any[_rk_kernel_bind_calls(arg, scope, bindings, taken;
-        index=index || (integer && i > 1), defs) for (i, arg) in enumerate(value.args)]
+        index=index || (integer && i > 1), julia, defs) for (i, arg) in enumerate(value.args)]
     # A broadcast `f.(args...)` carries its callee in the same first slot.
     if value.head === :call || _brm_is_broadcast_call(value)
         head = first(value.args)
         if head === :rep_vector
             args[1] = :fill
-        elseif value.head === :call && head in (:+, :-) && !index &&
+        elseif value.head === :call && head in (:+, :-) && !index && !julia &&
                 !_rk_kernel_unary_call(value)
             return _rk_kernel_stan_arithmetic(defs, bindings, taken, head, args[2:end])
         elseif head === :inv_logit && !isdefined(scope, head)

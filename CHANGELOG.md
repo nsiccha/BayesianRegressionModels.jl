@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.554
+
+- A comprehension or generator in a model-scope value expression (an
+  assignment, a likelihood argument or an offset) is Julia over model values,
+  as an `@plate` cell body is: `A = [i == j ? exp(dg[i]) : 0.0 for i in 1:n,
+  j in 1:n]` with declared `dg` and data `n` builds the model-valued matrix.
+  RKBRMI evaluates it in the model's program and differentiates it with the
+  rest of the model; the length probe evaluates it, so a data matrix contracts
+  with its value (`X * v`). Its iteration names are its own: a data column or
+  model value of the same name is hidden inside it. Before, the builder
+  iterated the formula columns of its ranges and failed with
+  `MethodError: no method matching length(::ExprColumn{Colon})`.
+- A call that consumes a generator, `s = sum(exp(dg[k]) for k in 1:n)` or a
+  caller-defined function of one, is Julia the same way.
+- A nested `for` comprehension (`[a[i] * a[j] for i in 1:n for j in 1:i]`)
+  evaluates, but Enzyme's reverse mode cannot yet differentiate `collect` of a
+  flattened generator, in plain Julia too (Enzyme snag
+  `reverse-through-f22f5200`).
+- SBBRMI refuses such a comprehension at construction, naming it: a Stan model
+  block has no comprehension.
+
 ## 0.2.553
 
 - A `@scan` in a `@plate` cell may compute its carried arrays with `=`
