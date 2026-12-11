@@ -35,8 +35,8 @@ using WarmupHMC
         y ~ Normal(mu, noise)
     end
     sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
-    problem = stan_instantiate(sb)
-    strict = stan_instantiate(sb; nan_on_error=false)
+    problem = StanBlocks.stan_instantiate(sb)
+    strict = StanBlocks.stan_instantiate(sb; nan_on_error=false)
     @test problem isa StanBlocks.StanTarget
     names = string.(BridgeStan.param_unc_names(problem.model))
     dim = LogDensityProblems.dimension(problem)
