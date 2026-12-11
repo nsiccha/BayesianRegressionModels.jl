@@ -355,6 +355,10 @@ function _brm_rebind_value(x::ExprColumn{typeof(_brm_matvec)}, s::_BRMPlateProdu
             _brm_reads_plate_output(b, s.probe, Base.IdSet{Any}())
         probed = _brm_probed_shape(a, b, s.probe)
         if !(ismissing(probed) || probed == (size(matrix, 2),))
+            # A matrix-valued read decides as any matrix operand does.
+            product = probed isa Tuple{Int,Int} ?
+                _brm_matrix_operand_product(a, b, size(matrix), probed) : nothing
+            isnothing(product) || return product
             s.changed[] = true
             return ExprColumn(*, a, b)
         end

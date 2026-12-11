@@ -169,14 +169,18 @@ end
         stan_code(SBBRMI(explicit_rows; mod=@__MODULE__))
 
     # A matrix-valued broadcast is not a coefficient vector, even when one
-    # of its inputs is exactly as long as the number of design columns.
+    # of its inputs is exactly as long as the number of design columns: the
+    # 3 × 2 design times the 2 × 2 matrix `c` is Julia's matrix product, a
+    # 3 × 2 matrix (snag `rkbrmi-data-matr-1e10eb6b`), not a vector of rows.
     data = merge(training, (; M=[1. 3.; 2. -4.]))
     matrices = @brm data begin
         b[1:K] .~ Normal.(0, 1)
         c = M .* b
         value = X * c
     end
-    @test getf(last(getargs(parent(matrices.operations.value)))) === (*)
+    product = last(getargs(parent(matrices.operations.value)))
+    @test getf(product) === BayesianRegressionModels._brm_matvec
+    @test BayesianRegressionModels._brm_operand_shape(product) == (3, 2)
 end
 
 const inline_matvec = @brm begin
