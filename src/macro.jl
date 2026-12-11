@@ -1699,12 +1699,9 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
             source in output_set && error(
                 "@brm: `$shown` reads rows of the plate output `$source`; a plate " *
                 "output has one value per cell, `$source[$i]`")
-            if _brm_plate_indexed(row_read, i)
-                header === nothing && error(
-                    "@brm: `$shown` reads whole rows at the cell index; in a plate " *
-                    "over `$header_source` read the rows of a matrix through a " *
-                    "binding, `$source[rows[$i], :]` with `rows = groups(g => labels)`, " *
-                    "or iterate `groups(g)` and read `$source[$i, :]`")
+            # In an `eachindex`/`axes` plate, `M[i, :]` is row `i` at the cell's
+            # position, read below with the cell index as one of `M`'s axes.
+            if _brm_plate_indexed(row_read, i) && header !== nothing
                 return add_input(_brm_plate_matrix_rows(grouped(source)), Symbol(source, :_rows))
             end
             read = _brm_plate_binding_read(row_read, i, groupings)
@@ -1718,10 +1715,25 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
                     _brm_plate_grouping_input(name, groupings[rows])), Symbol(name, :_, rows, :_rows))
             end
         end
-        # A remaining reference with the loop variable as one of ITS OWN axes
-        # (`x[i, j]`) is a different slicing contract, not a kernel positional.
+        # A reference with the loop variable as one of ITS OWN axes (`M[i, :]`,
+        # `M[:, i]`, `A[i, j]`) in an `eachindex`/`axes` plate reads the array
+        # whole at the cell's position, as the Julia loop does: the cell index
+        # is the plate's ordinal (`:brm_plate_index`), and the array is a
+        # model-scope or data name read by the cell like any other. A plate
+        # output holds one value per cell, and a `groups` binding holds a
+        # cell's indices, so neither has such an axis.
         # Nested indexed lanes remain valid: `catalog[index[i]]` recursively
         # becomes `catalog[index]`, with `index` registered as the positional.
+        if header === nothing && ex.head === :ref && length(ex.args) >= 3 &&
+                any(a -> a === i, ex.args[2:end]) && ex.args[1] isa Symbol
+            source = ex.args[1]
+            shown = sprint(Base.show_unquoted, ex)
+            source in output_set && error(
+                "@brm: `$shown` reads the plate output `$source` along an axis; a " *
+                "plate output has one value per cell, `$source[$i]`")
+            grouped(source)
+            return Expr(:ref, source, map(a -> rewrite(a, bound), ex.args[2:end])...)
+        end
         if ex.head === :ref && any(a -> a === i, ex.args[2:end])
             error(
                 "@brm: kernel `@plate` inputs use one cell slice `x[$i]`; got " *

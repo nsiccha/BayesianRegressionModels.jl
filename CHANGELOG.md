@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.560
+
+- In an `@plate for i in eachindex(x)` or `axes(x, 1)` cell, a read with the
+  cell index as one of an array's own axes reads the array whole at the cell's
+  position, as the Julia loop does: `M[i, :]` is row `i` of a model-scope or
+  data matrix, `M[:, i]` its column `i` and `M[i, j]` an entry, on SBBRMI and
+  RKBRMI. No grouping column or identity index is needed. `@brm` refused these
+  reads before; a plate output (one value per cell) and a `groups` binding (a
+  cell's indices) are still refused along an axis, as is `G[:, p]` in a
+  `groups(g)` plate, whose cells are groups rather than positions.
+
 ## 0.2.559
 
 - RKBRMI admits `Chi(nu)` and `Chisq(nu)` as sampled-parameter priors: on a

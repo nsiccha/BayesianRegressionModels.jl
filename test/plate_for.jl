@@ -374,9 +374,12 @@ end
             loc[i] = theta[i] .* t[i]
         end
     end)
+    # A name read with the cell index as one of its own axes (`t[i, 1]`) is
+    # Julia's read at the cell's position (`plate_matrix_rows.jl`); a computed
+    # value indexed that way is not a name the cell can read.
     bad_slice = :(@brm PLATE_PANEL begin
         @plate for i in eachindex(t)
-            loc[i] = t[i, 1]
+            loc[i] = (theta .* 2)[i, 1]
         end
     end)
     shadow = :(@brm PLATE_PANEL begin

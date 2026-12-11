@@ -132,11 +132,133 @@ end
     @test any(e -> occursin("{\\mathrm{G}}_{J_{p},\\cdot} \\cdot \\mathrm{theta}", e), r.equations)
 end
 
+# In an `eachindex` plate the cell index is a position: `M[i, :]` is row `i`
+# of a model-scope or data matrix, as the Julia loop reads it, with no
+# grouping column (snag `rkbrmi-plate-rea-fe7444ae`). Each read below is
+# checked against the same read through a data index, `M[idx[i], :]` with
+# `idx = 1:n`, which already constructed, and the first against plain Julia.
+const P = (; n4=4, n3=3, y=[0.5, 1.0, 2.0, 3.0], c=[1.0, 2.0, 0.5, 1.5],
+    idx=[1, 2, 3, 4], X=[0.3 -1.2 0.8; 1.1 0.4 -0.5; -0.7 0.9 0.2; 0.5 -0.3 1.4])
+
+row_at_cell(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = exp.(v) * transpose(exp.(w))
+    @plate for i in eachindex(y)
+        share = M[i, :] ./ sum(M[i, :])
+        y[i] ~ Normal(c[i] * share[1], 1.0)
+    end
+end
+row_at_index(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = exp.(v) * transpose(exp.(w))
+    @plate for i in eachindex(y)
+        share = M[idx[i], :] ./ sum(M[idx[i], :])
+        y[i] ~ Normal(c[i] * share[1], 1.0)
+    end
+end
+# The plain Julia model: v, w and then the cells, in declaration order.
+function row_at_cell_density(names, u, data)
+    v = u[findall(n -> startswith(n, "v"), names)]
+    w = u[findall(n -> startswith(n, "w"), names)]
+    M = exp.(v) * transpose(exp.(w))
+    lp = sum(logpdf.(Normal(0.0, 1.0), v)) + sum(logpdf.(Normal(0.0, 1.0), w))
+    for i in eachindex(data.y)
+        share = M[i, :] ./ sum(M[i, :])
+        lp += logpdf(Normal(data.c[i] * share[1], 1.0), data.y[i])
+    end
+    lp
+end
+
+column_at_cell(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    Mt = exp.(w) * transpose(exp.(v))
+    @plate for i in axes(y, 1)
+        y[i] ~ Normal(c[i] * Mt[:, i][2] / sum(Mt[:, i]), 1.0)
+    end
+end
+column_at_index(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    Mt = exp.(w) * transpose(exp.(v))
+    @plate for i in axes(y, 1)
+        y[i] ~ Normal(c[i] * Mt[:, idx[i]][2] / sum(Mt[:, idx[i]]), 1.0)
+    end
+end
+
+entry_at_cell(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = exp.(v) * transpose(exp.(w))
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(c[i] * log(M[i, 2]), 1.0)
+    end
+end
+entry_at_index(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = exp.(v) * transpose(exp.(w))
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(c[i] * log(M[idx[i], 2]), 1.0)
+    end
+end
+
+data_row_at_cell(data) = @brm data begin
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(sum(X[i, :] .* w), 1.0)
+    end
+end
+data_row_at_index(data) = @brm data begin
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(sum(X[idx[i], :] .* w), 1.0)
+    end
+end
+
+@stestset "M[i, :] in an eachindex plate is row i, as in plain Julia" begin
+    rk = RKBRMI(row_at_cell(P))
+    names = coordinate_names(rk.model.layout)
+    problem = rk_logdensity_problem(check_rk_source_roundtrip(rk); ad_backend=AD)
+    rng = Xoshiro(3)
+    for _ in 1:3
+        u = 0.4 .* randn(rng, length(names))
+        @test LogDensityProblems.logdensity(problem, u) ≈
+            row_at_cell_density(names, u, P) atol=1e-12 rtol=1e-13
+    end
+    check_same(row_at_cell(P), row_at_index(P), "row_at_cell")
+end
+
+@stestset "M[:, i] and M[i, 2] in a plate read the cell's column and entry" begin
+    check_same(column_at_cell(P), column_at_index(P), "column_at_cell")
+    check_same(entry_at_cell(P), entry_at_index(P), "entry_at_cell")
+end
+
+@stestset "X[i, :] reads row i of a data matrix" begin
+    check_same(data_row_at_cell(P), data_row_at_index(P), "data_row_at_cell")
+end
+
 @stestset "refusals name the spelling" begin
     message(f) = try f(); "" catch e; sprint(showerror, e) end
-    @test occursin("through a binding", message(() -> @eval @brm begin
+    # A plate output holds one value per cell, a binding a cell's indices,
+    # and a `groups(g)` cell is a group rather than a position.
+    @test occursin("reads the plate output `out` along an axis", message(() -> @eval @brm begin
         @plate for i in eachindex(y)
-            y[i] ~ Normal(sum(G[i, :]), 1.0)
+            out[i] = 1.0
+            y[i] ~ Normal(sum(out[:, i]), 1.0)
+        end
+    end))
+    @test occursin("is cell `i`'s indices", message(() -> @eval @brm begin
+        rows = groups(series => labels)
+        @plate for i in eachindex(labels)
+            y[rows[i]] ~ Normal(sum(rows[i, :]), 1.0)
+        end
+    end))
+    @test occursin("one cell slice", message(() -> @eval @brm begin
+        @plate for p in groups(series)
+            y[p] ~ Normal(sum(G[:, p]), 1.0)
         end
     end))
     @test occursin("reads rows of the plate output", message(() -> @eval @brm begin
