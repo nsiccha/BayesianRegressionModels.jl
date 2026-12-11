@@ -22,10 +22,12 @@ instead of failing at run time.
 - Unmodified and weighted `family_by` responses use graph densities for mapped
   component laws, including Poisson/`NegativeBinomial2` counts. BRM's
   `NegativeBinomial2` constructor now maps to RK's mean/dispersion law graph.
-- ReactiveKernels compatibility starts at 0.1.649 and
+- ReactiveKernels compatibility starts at 0.1.665 and
   ReactiveKernelsDistributionKernels at 0.1.28. The test environment pins
-  their published combined landing `6079e816d0df`, including C++ chained
-  comparisons used by the prior support guard.
+  their published `main` at `39c2355c8`, which emits in C++ the chained
+  comparisons of the prior support guard (RK 0.1.649), the one-operand `*` of
+  a one-axis vector's shape product (RK 0.1.659) and the `erfcx` of the
+  normal log-CDF tail (RK 0.1.665).
 
 ## 0.2.548
 

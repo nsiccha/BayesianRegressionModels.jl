@@ -689,7 +689,10 @@ const PINS = [
     # math, and Real NB2 count support needed by family_by exports.
     # 6079e816 (RK 0.1.649) also exports the chained comparison used by
     # family_by prior support guards, preserving laziness and ordinary AD.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "6079e816d0df11c26acb7efa9873220de2ce9a8a"),
+    # 39c2355c8 (RK 0.1.665) also emits one-operand `*` as its operand
+    # (RK 0.1.659, a one-axis geometry's shape product) and `erfcx` for the
+    # normal log-CDF tail (RK 0.1.665) in C++.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "39c2355c8054c764502f0725a08456f05999b323"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
