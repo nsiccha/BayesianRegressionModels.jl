@@ -125,31 +125,33 @@ end
         (v, w, d) -> sum(v[d.a:d.b]) .+ sum((v * transpose(w))[d.rows, :]))
 end
 
-# RKPPL keeps a literal range in place and its array-read check admits only
-# positions, `:` and one data index, so a literal range slice of a computed
-# array or a declared vector in a model-scope assignment is refused
-# (ReactiveKernels todo 038zxa8). These pass once RKPPL reads it as a slice.
-@stestset "literal range slices in model-scope assignments (RKPPL todo 038zxa8)" begin
-    literal_rows = @brm begin
-        v[1:n4] .~ Normal.(0.0, 1.0)
-        w[1:n3] .~ Normal.(0.0, 1.0)
-        M = v * transpose(w)
-        s = sum(M[2:3, :])
-        y ~ Normal(v .+ s, 1.0)
-    end
-    literal_declared = @brm begin
-        v[1:n4] .~ Normal.(0.0, 1.0)
-        w[1:n3] .~ Normal.(0.0, 1.0)
-        s = sum(v[2:3]) + sum(w)
-        y ~ Normal(v .+ s, 1.0)
-    end
-    builds(builder) = try
-        RKBRMI(builder(DATA))
-        true
-    catch err
-        err isa ReactiveKernelsPPL.ContractValidationError || rethrow()
-        false
-    end
-    @test_broken builds(literal_rows)
-    @test_broken builds(literal_declared)
+# A literal range slice in a model-scope assignment: of a model matrix's rows
+# or columns, and of a declared vector. ReactiveKernelsPPL 0.1.400 reads a
+# literal range as a slice of the array it indexes; before it, its array-read
+# check refused these (snag rkppl-literal-ra-386ee72e).
+const assigned_literal_rows = @brm begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = v * transpose(w)
+    s = sum(M[2:3, :])
+    y ~ Normal(v .+ s, 1.0)
+end
+const assigned_literal_columns = @brm begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = v * transpose(w)
+    s = sum(M[:, 2:3])
+    y ~ Normal(v .+ s, 1.0)
+end
+const assigned_literal_declared = @brm begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    s = sum(v[2:3]) + sum(w)
+    y ~ Normal(v .+ s, 1.0)
+end
+
+@stestset "literal range slices in model-scope assignments" begin
+    check_against_oracle(assigned_literal_rows, (v, w, d) -> sum((v * transpose(w))[2:3, :]))
+    check_against_oracle(assigned_literal_columns, (v, w, d) -> sum((v * transpose(w))[:, 2:3]))
+    check_against_oracle(assigned_literal_declared, (v, w, d) -> sum(v[2:3]) + sum(w))
 end

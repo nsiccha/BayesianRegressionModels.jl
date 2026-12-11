@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.560
+
+- RKBRMI builds a literal range slice in a model-scope assignment, such as
+  `s = sum(M[2:3, :])`, `s = sum(M[:, 2:3])` or `s = sum(v[2:3])` for a model
+  matrix `M` or a declared vector `v`. It reads the rows, columns or entries
+  Julia's slice reads. Earlier releases refused it at construction with a
+  `ContractValidationError` naming the read; writing the endpoints as data
+  (`M[a:b, :]` with `a = 2, b = 3`) worked and still does.
+- ReactiveKernelsPPL compatibility starts at 0.1.400, which reads a literal
+  range as a slice of the array it indexes. The test environment pins its
+  master merge `48c5761cff9e`.
+
 ## 0.2.559
 
 - RKBRMI admits `Chi(nu)` and `Chisq(nu)` as sampled-parameter priors: on a

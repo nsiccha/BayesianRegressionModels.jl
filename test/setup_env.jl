@@ -711,7 +711,10 @@ const PINS = [
     # rkppl-group-tota-c0087cbe; test/scan_deterministic.jl).
     # e9b775d0 (master merge of RKPPL 0.1.399) contains 0845fb80 and
     # admits `Chi` and `Chisq` as sampled-parameter priors.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e9b775d0d55c437433f5aeac54eb9d19fd6498a0"),  # master
+    # 48c5761c (master merge of RKPPL 0.1.400, fd0bc5ba) reads a literal range
+    # as a slice of the array it indexes, so `s = sum(M[2:3, :])` builds (snag
+    # rkppl-literal-ra-386ee72e; test/rk_range_colon_reads.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "48c5761cff9e05a62b55313e2aa62cb1a214dbcf"),  # master
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
