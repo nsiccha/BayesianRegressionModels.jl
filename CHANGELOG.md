@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.2.554
+## 0.2.560
 
 - `rk_centering_cells(rk::RKBRMI)` marks an HSGP term's basis-weight cell
   `coupled=true`, as it already marked an `rw` walk's innovations. The data
