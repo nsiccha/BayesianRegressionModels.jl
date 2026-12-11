@@ -125,7 +125,7 @@ const explicit_pairs = (
             s ~ Exponential(1)
             y .~ censored.(Normal.(mu, s), lo, nothing)
         end)),
-    "an interval's upper end, still a keyword" => (
+    "an interval's upper end by row" => (
         @brm(explicit_rows, begin
             mu ~ 1 + x
             s ~ Exponential(1)
@@ -134,7 +134,7 @@ const explicit_pairs = (
         @brm(explicit_rows, begin
             mu ~ 1 + x
             s ~ Exponential(1)
-            y .~ interval_censored.(Normal.(mu, s); upper=hi)
+            y .~ interval_censored.(Normal.(mu, s), hi)
         end)),
     "arithmetic inside a law" => (
         @brm(explicit_rows, begin
@@ -210,6 +210,11 @@ const explicit_pairs = (
     @test occursin("b01 .~ Categorical.(Ref(s))",
         sprint(show, last(last(explicit_pairs[end - 1]))))
     @test occursin("b01 .~ Categorical(s)", sprint(show, last(last(explicit_pairs[end]))))
+    # Bounds written as arguments print as arguments.
+    shown(label) = sprint(show, last(last(only(p for p in explicit_pairs if first(p) == label))))
+    @test occursin("y .~ censored.(Normal.(mu, s), lo, nothing)", shown("a bound that differs by row"))
+    @test occursin("y .~ interval_censored.(Normal.(mu, s), hi)",
+        shown("an interval's upper end by row"))
 end
 
 @stestset "the syntax report names each implicit spelling's replacement and changes nothing" begin

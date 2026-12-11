@@ -139,6 +139,18 @@ end
             y .~ censored.(Normal.(mu, s); lower=lo)
         end), "y .~ censored.(Normal.(mu, s); lower=lo)",
             "y .~ censored.(Normal.(mu, s), lo, nothing)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y ~ interval_censored(Normal(mu, s); upper=hi)
+        end), "y ~ interval_censored(Normal(mu, s); upper=hi)",
+            "y .~ interval_censored.(Normal.(mu, s), hi)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ interval_censored.(Normal.(mu, s); upper=hi)
+        end), "y .~ interval_censored.(Normal.(mu, s); upper=hi)",
+            "y .~ interval_censored.(Normal.(mu, s), hi)"),
         # An explicit statement's law is Julia's too.
         (() -> @brm(d, begin
             mu ~ 1 + x
@@ -205,6 +217,11 @@ end
             mu ~ 1 + x
             s ~ Exponential(1)
             y .~ censored.(Normal.(mu, s); lower=-5.0)
+        end),
+        () -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ interval_censored.(Normal.(mu, s), hi)
         end),
         # A predictor formula keeps its formula operators.
         () -> @brm(d, begin

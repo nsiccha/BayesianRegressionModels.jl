@@ -3706,6 +3706,18 @@ _brm_is_shared(@nospecialize(_x), ::Int) = false
 _brm_is_shared(x::ExprColumn, i::Int) =
     1 <= i <= 7 && _brm_spelling(x) & (_BRM_DOTTED << i) != 0x00
 
+# `interval_censored` and `coarsened` carry their bound as the `upper` keyword,
+# which every backend reads. Julia's broadcast passes a keyword whole, so a
+# dotted one takes the bound that differs by entry as its second argument,
+# `interval_censored.(law, upper)`. The node keeps the keyword its readers
+# know, and that the bound was written as an argument. A wrapper has at most
+# three arguments, so the bit that says "argument 7 is in `Ref`" is free here.
+const _BRM_BOUND_ARGUMENTS = 0x80
+_brm_keyword_bound_wrapper(@nospecialize(f)) = f === interval_censored || f === coarsened
+_brm_has_bound_arguments(@nospecialize(_x)) = false
+_brm_has_bound_arguments(x::ExprColumn) = _brm_keyword_bound_wrapper(getf(x)) &&
+    _brm_spelling(x) & _BRM_BOUND_ARGUMENTS != 0x00
+
 # The dotted call `f.(args...; kwargs...)`, as a model writes it.
 _brm_dotted(@nospecialize(f), @nospecialize(args...); kwargs...) =
     _brm_spelled_column(f, args, (; kwargs...), _BRM_DOTTED)
@@ -3724,6 +3736,10 @@ function _brm_dotted_law(@nospecialize(f), @nospecialize(args...); kwargs...)
             "`$f` has it in argument $i"))
         unwrapped[i] = only(getargs(arg))
         spelling |= _BRM_DOTTED << i
+    end
+    if _brm_keyword_bound_wrapper(f) && length(unwrapped) == 2 && isempty(kwargs)
+        return _brm_spelled_column(f, (unwrapped[1],), (; upper=unwrapped[2]),
+            _BRM_DOTTED | _BRM_BOUND_ARGUMENTS)
     end
     _brm_spelled_column(f, Tuple(unwrapped), (; kwargs...), spelling)
 end
@@ -4797,11 +4813,16 @@ function _brm_show_call(io::IO, x::ExprColumn; dotted=false)
         _brm_show_operand(io, arg, 0)
         shared && print(io, ")")
     end
+    _brm_show_keywords(io, x)
+    print(io, ")")
+end
+# The keywords of a call, or the bounds a dotted wrapper took as arguments.
+function _brm_show_keywords(io::IO, x::ExprColumn)
+    by_argument = _brm_has_bound_arguments(x)
     for (i, (key, value)) in enumerate(pairs(getkwargs(x)))
-        print(io, i == 1 ? "; " : ", ", key, "=")
+        by_argument ? print(io, ", ") : print(io, i == 1 ? "; " : ", ", key, "=")
         _brm_show_keyword_value(io, value)
     end
-    print(io, ")")
 end
 # A keyword's Symbol value is a literal, as in `extrapolate=:clamp`: a name
 # written as a keyword value is bound like any other read and is never stored
@@ -4841,10 +4862,7 @@ function _brm_show_dotted(io::IO, x::ExprColumn)
         i == 1 || print(io, ", ")
         _brm_show_dotted(io, arg)
     end
-    for (i, (key, value)) in enumerate(pairs(getkwargs(x)))
-        print(io, i == 1 ? "; " : ", ", key, "=")
-        _brm_show_keyword_value(io, value)
-    end
+    _brm_show_keywords(io, x)
     print(io, ")")
 end
 # A resolved call head prints as the name the user wrote. Julia prints a
