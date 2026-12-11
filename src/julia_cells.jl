@@ -64,6 +64,9 @@ _brm_cell_text(x) = sprint(Base.show_unquoted, x isa Expr ? Base.remove_linenums
 _brm_cell_align!(_aligned, authored, lowered) =
     authored == lowered || (lowered isa Symbol && Meta.isexpr(authored, :ref))
 function _brm_cell_align!(aligned, authored, lowered::Expr)
+    # The plate's own index, which the lowered cell holds as a node of its own
+    # (`_brm_plate_bind_index`).
+    lowered.head === :brm_plate_index && return authored isa Symbol
     authored isa Expr || return false
     if isxcall(authored, :.~) && isxcall(lowered, :~) && length(authored.args) == 3 &&
             length(lowered.args) == 3
@@ -123,6 +126,22 @@ function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
         statement isa Expr && (reader.positions[statement] = length(reader.keys))
     end
     reader
+end
+
+# The probe evaluates a copy of the cell with the plate's index bound
+# (`_brm_plate_bind_index`), node for node the lowered cell otherwise: each
+# copied node takes over what the reader knows of its original.
+_brm_cell_rebound!(::Nothing, _original, _rebound) = nothing
+function _brm_cell_rebound!(reader::_BRMCellReader, original, rebound)
+    original isa Expr && rebound isa Expr || return nothing
+    haskey(reader.aligned, original) && (reader.aligned[rebound] = reader.aligned[original])
+    haskey(reader.positions, original) &&
+        (reader.positions[rebound] = reader.positions[original])
+    length(original.args) == length(rebound.args) || return nothing
+    for (o, r) in zip(original.args, rebound.args)
+        _brm_cell_rebound!(reader, o, r)
+    end
+    nothing
 end
 
 # The statement the probe evaluates next.

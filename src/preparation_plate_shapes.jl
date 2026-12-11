@@ -127,6 +127,9 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typem
     end
     index = _brm_plate_has_index(block) ? gensym(:brm_plate_index) : nothing
     cell_block = index === nothing ? block : _brm_plate_bind_index(block, index)
+    # A reader of the cell's statements (`julia_cells.jl`) follows them into
+    # the copy with the index bound.
+    cell_block === block || _brm_cell_rebound!(_brm_cell_reader(), block, cell_block)
     cells = Dict{Symbol,Vector{Any}}(output => Any[] for output in outputs)
     for c in 1:min(only(counts), limit)
         scope = _brm_child_scope(shared)

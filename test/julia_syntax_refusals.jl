@@ -379,6 +379,32 @@ end
         @test occursin("Julia does not define `exp` for a vector of 2 entries", message)
         @test occursin("Write `exp.(a .+ paths[i])`", message)
     end
+    # A cell that computes an index from its loop variable (`mu[k + 1]`) is
+    # read as written, with its own line.
+    indexed = (; n=6, yk=[2, 3, 1, 4, 2], win=[collect(k:(k + 1)) for k in 1:5])
+    message = refusal(() -> @brm(indexed, begin
+        a[1:n] .~ Normal.(0.0, 1.0)
+        mu = exp.(a)
+        @plate for k in eachindex(yk)
+            m = mu[k + 1] + mu[win[k]]
+            yk[k] ~ Poisson(sum(m))
+        end
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("`m = mu[k + 1] + mu[win[k]]` (julia_syntax_refusals.jl:$(@__LINE__() - 6))", message)
+        @test occursin("Julia does not define `+` for a number and a vector of 2 entries", message)
+        @test occursin("Write `mu[k + 1] .+ mu[win[k]]`", message)
+        @test !occursin("brm_plate_index", message)
+    end
+    @test refusal(() -> @brm(indexed, begin
+        a[1:n] .~ Normal.(0.0, 1.0)
+        mu = exp.(a)
+        @plate for k in eachindex(yk)
+            m = mu[k + 1] .+ mu[win[k]]
+            yk[k] ~ Poisson(sum(m))
+        end
+    end)) === nothing
     # `Normal` of a vector is no law, and one draw of a `Normal` is a number.
     message = refusal(() -> @brm(d, begin
         a ~ Normal(0, 1)
