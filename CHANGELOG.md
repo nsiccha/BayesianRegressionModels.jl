@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.566
+
+- On RKBRMI a sampled parameter's prior argument or `truncated` bound may call
+  any function, as Julia reads it: `z[1:n] .~ Normal.(0.0, tau + eps())`,
+  `LogNormal(log(f(tau)), 0.5)` with a caller's own `f`. A live argument (one
+  reading a sampled value, an assignment or a data scalar) keeps the call in
+  the program as written, which binds the function as it binds a value-route
+  call; an argument of literals only is still its number. Earlier a call to
+  anything but the arithmetic and elementwise math functions was refused
+  ("parameter `y` prior calls `eps`; slice 1 admits {…} only"). A prior-median
+  start (`brm_start(rk, inits; base=:prior_median)`) evaluates the same calls.
+  Checked against plain-Julia densities and finite-difference gradients by
+  `test/rk_prior_spellings.jl`.
+
 ## 0.2.565
 
 - `rk_centering_cells(rk::RKBRMI)` covers a random-effect term whose predictor

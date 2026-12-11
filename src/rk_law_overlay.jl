@@ -158,6 +158,9 @@ _rk_rename_laws(laws, renames) = isempty(renames) || isempty(laws) ? laws :
     Dict{Symbol,Any}(get(renames, name, name) => _RKLawOverlay(
         Any[_rk_rename_symbols(statement, renames) for statement in overlay.statements])
         for (name, overlay) in laws)
+# Binds the callables a law's lowered prior arguments call, as the program's own.
+_rk_bind_unbound_callees(overlay::_RKLawOverlay, bindings, taken) = _RKLawOverlay(
+    Any[_rk_bind_unbound_callees(statement, bindings, taken) for statement in overlay.statements])
 
 # A law's statements read and call names like the rest of the program
 # (`_rk_resolve_callable_sources`).

@@ -64,6 +64,58 @@ end
     @test occursin("loc ~ Normal(m + 0.5, $(exp(-1.0)))", source)
 end
 
+# A caller's own function, which a prior argument calls below.
+spelling_scale_floor(scale) = scale + 0.25
+
+@stestset "prior arguments call any function" begin
+    # `eps()` and a caller's own function are outside the arithmetic RK source
+    # spells by name: the program binds each and calls it as Julia would (snag
+    # rkbrmi-prior-eps-1d362366; brm-use: hyperparameters are Julia expressions).
+    brmi = @brm SPELLING_DATA begin
+        tau ~ truncated(Normal(0.0, 1.5); lower=0.0)
+        loc ~ Normal(tau + eps(), 1.0)
+        spread ~ LogNormal(log(spelling_scale_floor(tau)), 0.5)
+        offset ~ Normal(0.0, 1 + eps())
+        y ~ Normal(loc + offset, spread)
+    end
+    law(p) = logpdf(truncated(Normal(0.0, 1.5), 0.0, Inf), p.tau) + log(p.tau) +
+        logpdf(Normal(p.tau + eps(), 1.0), p.loc) +
+        logpdf(LogNormal(log(p.tau + 0.25), 0.5), p.spread) + log(p.spread) +
+        logpdf(Normal(0.0, 1 + eps()), p.offset) +
+        sum(logpdf.(Normal(p.loc + p.offset, p.spread), SPELLING_DATA.y))
+    backend, problem = consumer_problem(brmi)
+    layout = backend.model.layout
+    for u in (zeros(layout.total), [0.15 * sin(i) for i in 1:layout.total])
+        check_consumer_point(problem, u, v -> law(constrain(layout, v)))
+    end
+    source = emitted_source(backend)
+    # A live argument calls the function in the graph; a constant one is its number.
+    @test occursin("loc ~ Normal(tau + eps(), 1.0)", source)
+    @test occursin("spread ~ LogNormal(log(spelling_scale_floor(tau)), 0.5)", source)
+    @test occursin("offset ~ Normal(0.0, $(1 + eps()))", source)
+    # A prior-median start evaluates the same calls.
+    start = BRM._rk_constrained_values(backend, brm_start(backend, (;); base=:prior_median))
+    @test start.loc ≈ start.tau + eps()
+    @test start.spread ≈ start.tau + 0.25
+
+    # The reported shape: a declared vector's element law, its scale floored.
+    data = (; n=4, y=[0.3, -0.2, 0.5, 0.1])
+    vector = @brm data begin
+        tau ~ truncated(Normal(0.0, 1.5); lower=0.0)
+        z[1:n] .~ Normal.(0.0, tau + eps())
+        y ~ Normal(z, 1.0)
+    end
+    vector_law(p) = logpdf(truncated(Normal(0.0, 1.5), 0.0, Inf), p.tau) + log(p.tau) +
+        sum(logpdf.(Normal(0.0, p.tau + eps()), p.z)) +
+        sum(logpdf.(Normal.(p.z, 1.0), data.y))
+    backend, problem = consumer_problem(vector)
+    layout = backend.model.layout
+    for u in (zeros(layout.total), [0.15 * sin(i) for i in 1:layout.total])
+        check_consumer_point(problem, u, v -> vector_law(constrain(layout, v)))
+    end
+    @test occursin("Normal.(0.0, tau + eps())", emitted_source(backend))
+end
+
 @stestset "truncated priors over any scalar family" begin
     brmi = @brm SPELLING_DATA begin
         p ~ truncated(Beta(1.0, 100.0), 0.0, 0.2)

@@ -15,6 +15,11 @@ function _brm_prior_law(x::Expr, value)
         name = string(first(x.args))
         call = startswith(name, ".") && length(name) > 1 ? Symbol(name[2:end]) : first(x.args)
         inputs = x.args[2:end]
+    elseif x.head === :call && first(x.args) isa _RKUnboundCallee
+        # A call the RK program binds by its callable (`tau + eps()`).
+        args = Any[_brm_prior_law(a, value) for a in x.args[2:end]]
+        any(isnothing, args) && return nothing
+        return first(x.args).callable(args...)
     else
         return nothing
     end

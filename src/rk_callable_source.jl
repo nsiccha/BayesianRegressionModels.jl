@@ -291,10 +291,26 @@ end
 
 # `taken` holds the emitter's reserved names, including data columns the
 # source may never spell but the program binds by name.
-_rk_source_program(definitions, main, bindings, taken=(); reusable_code=Dict{Symbol,Any}(),
-        laws=Dict{Symbol,Any}()) =
+function _rk_source_program(definitions, main, bindings, taken=(); reusable_code=Dict{Symbol,Any}(),
+        laws=Dict{Symbol,Any}())
+    names = taken isa AbstractSet{Symbol} ? taken : Set{Symbol}(taken)
+    bind(x) = _rk_bind_unbound_callees(x, bindings, names)
+    definitions = Expr[bind(definition) for definition in definitions]
+    laws = Dict{Symbol,Any}(name => _rk_bind_unbound_callees(law, bindings, names)
+        for (name, law) in laws)
     _rk_resolve_callable_sources(_rk_name_callable_bindings(
-        _RKEmittedProgram(definitions, main, bindings, reusable_code, laws), taken))
+        _RKEmittedProgram(definitions, bind(main), bindings, reusable_code, laws), names))
+end
+
+# Each `_RKUnboundCallee` a lowered prior argument or bound left in a call's
+# head becomes the name of the callable's binding, as a value-route call's does.
+_rk_bind_unbound_callees(value, bindings, taken) = value
+_rk_bind_unbound_callees(callee::_RKUnboundCallee, bindings, taken) =
+    _rk_value_callee!(bindings, callee.callable, taken)
+function _rk_bind_unbound_callees(value::Expr, bindings, taken)
+    args = Any[_rk_bind_unbound_callees(arg, bindings, taken) for arg in value.args]
+    all(i -> args[i] === value.args[i], eachindex(args)) ? value : Expr(value.head, args...)
+end
 
 # An opaque callable is bound under a placeholder while the program is
 # emitted; `#` keeps it out of every authored and generated name.
