@@ -892,8 +892,8 @@ end
         Base.invokelatest(prepare_query(rk.model, BRM.rk_bound_plan(rk), (:Y,)), [0.0])
     end
     for (model, op, series, wanted) in (
-            (MismatchModels.delay_past, :delay, :I, "`past` must be their H × P matrix"),
-            (MismatchModels.delay_past_body, :delay, :I, "`past` must be their H × P matrix"),
+            (MismatchModels.delay_past, :delay, :I, "population's vector; with nothing before day 1, leave `past` out"),
+            (MismatchModels.delay_past_body, :delay, :I, "population's vector; with nothing before day 1, leave `past` out"),
             (MismatchModels.renewal_past, :renewal, :R, "`past` must be their H × P matrix"),
             (MismatchModels.pooled_past, :renewal, :R, "`past` must be their H × P matrix"),
             (MismatchModels.one_seed, :seeded_history, :R, "the seeds must be one per patch"))

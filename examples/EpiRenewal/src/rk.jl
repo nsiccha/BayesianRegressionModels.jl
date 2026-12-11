@@ -257,6 +257,8 @@ _rk_refuse_series(op, series, wanted) = :(throw(ArgumentError($(
     "EpiRenewal.$op: `$series` is a T × P matrix (several patches, patch g in column g), " *
     "so $wanted"))))
 const _RK_PATCH_PAST = "`past` must be their H × P matrix of histories, not one population's vector"
+const _RK_PATCH_DELAY_PAST = _RK_PATCH_PAST *
+    "; with nothing before day 1, leave `past` out and each patch is delayed from its own day 1"
 
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(growth_rate))
     push!(definitions, RK_GROWTH_RATE)
@@ -386,7 +388,7 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::V
             (typeof(I) <: AbstractMatrix ? epirenewal_delay_patches_nopast_function(pmf, series, size(I, 1), past) :
                 epirenewal_delay_nopast_function(pmf, I, past)) :
             typeof(past) <: AbstractMatrix ? epirenewal_delay_patches(pmf, series, past) :
-            typeof(I) <: AbstractMatrix ? $(_rk_refuse_series(:delay, :I, _RK_PATCH_PAST)) :
+            typeof(I) <: AbstractMatrix ? $(_rk_refuse_series(:delay, :I, _RK_PATCH_DELAY_PAST)) :
             epirenewal_delay_one(pmf, I, past)
         Y = $(_rk_shaped_series(:flat, :I))
         return Y
@@ -399,7 +401,7 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::V
     push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I, past, D) = begin
         series = $(_rk_long_series(:I))
         flat = typeof(past) <: AbstractMatrix ? epirenewal_delay_patches_function(pmf, series, past, D) :
-            typeof(I) <: AbstractMatrix ? $(_rk_refuse_series(:delay, :I, _RK_PATCH_PAST)) :
+            typeof(I) <: AbstractMatrix ? $(_rk_refuse_series(:delay, :I, _RK_PATCH_DELAY_PAST)) :
             epirenewal_delay_function(pmf, I, past, D)
         Y = $(_rk_shaped_series(:flat, :I))
         return Y
