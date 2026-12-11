@@ -1,20 +1,21 @@
 # test/matrix_operand_products.jl — bare `*` with a model-valued matrix operand.
 #
-# In a model-scope value, `X * b` contracts a data matrix with a vector when
-# Julia's product is defined and the shapes cannot broadcast; shapes that
-# broadcast keep the 0.2.x elementwise meaning (brm-use formulas-09). Before
-# snag `rkbrmi-data-matr-1e10eb6b` that rule read only vector operands: a data
-# matrix times a model-valued MATRIX (`sel * outer`, 2 × 3 times 3 × 3), or a
-# model matrix times a data matrix (`transpose(outer) * transpose(sel)`), kept
-# the elementwise spelling, constructed without a warning, and failed at the
-# first RKBRMI evaluation with `DimensionMismatch`. Now a matrix on either side
-# follows the same rule: such products contract, broadcastable shapes keep
-# their meaning, and shapes that do neither are refused at construction. The
-# reporter's co-reports add a model matrix times a model vector, two function
-# results, and a later contraction whose construction-time probe read such a
-# product.
+# In a model-scope value, bare `*` with a matrix operand is Julia's `*` (BRM
+# 0.2.554, decision `0qvzfus`). Before snag `rkbrmi-data-matr-1e10eb6b` only a
+# data matrix times a vector of its width contracted, and only for a
+# non-square matrix: a data matrix times a model-valued MATRIX (`sel * outer`,
+# 2 × 3 times 3 × 3), or a model matrix times a data matrix
+# (`transpose(outer) * transpose(sel)`), kept the elementwise spelling,
+# constructed without a warning, and failed at the first RKBRMI evaluation
+# with `DimensionMismatch`. BRM 0.2.550 contracted those; 0.2.554 also gives
+# square and same-size shapes Julia's matrix product, where 0.2.x broadcast
+# them, and warns once where the value changed. A product Julia's `*` does
+# not define is refused at construction, naming `.*` where the shapes
+# broadcast. The reporter's co-reports add a model matrix times a model
+# vector, two function results, and a later contraction whose
+# construction-time probe read such a product.
 # Each model matches an independent Julia oracle on RKBRMI (density and
-# gradient) and builds without a warning.
+# gradient) and builds with exactly the warnings named.
 #
 # Run: julia --startup-file=no --project=test test/matrix_operand_products.jl
 
@@ -96,9 +97,9 @@ end
 square_times_model_oracle = outer_oracle((_, bsq, sf) ->
     sum(DATA.K * (sqrt.(bsq) * transpose(sf))))
 
-# Square operands broadcast: bare `*` keeps its 0.2.x elementwise meaning,
-# as for a square matrix and an equal-length vector (formulas-09).
-square_elementwise(data) = @brm data begin
+# Two 3 × 3 matrices: Julia's matrix product, as in Julia, although the shapes
+# also broadcast. Up to 0.2.550 this was `K .* outer`, so the build says so.
+square_product(data) = @brm data begin
     bsq[1:n3] .~ Gamma.(half_df, 2.0)
     sf[1:2] .~ LogNormal.(log(0.05), 1.0)
     shares = vcat(1.0, sf) ./ (1 + sum(sf))
@@ -106,23 +107,60 @@ square_elementwise(data) = @brm data begin
     s = sum(K * outer)
     y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
 end
-square_elementwise_oracle = outer_oracle((outer, _, _) -> sum(DATA.K .* outer))
+square_product_oracle = outer_oracle((outer, _, _) -> sum(DATA.K * outer))
 
+# A square data matrix times a vector of its width: Julia's matrix-vector
+# product. Up to 0.2.550 this scaled rows (`K .* sqrt.(bsq)`).
+square_times_vector(data) = @brm data begin
+    bsq[1:n3] .~ Gamma.(half_df, 2.0)
+    sf[1:2] .~ LogNormal.(log(0.05), 1.0)
+    v = sqrt.(bsq) .* vcat(1.0, sf) ./ (1 + sum(sf))
+    s = sum(K * v)
+    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+end
+square_times_vector_oracle = outer_oracle((_, bsq, sf) ->
+    sum(DATA.K * (sqrt.(bsq) .* vcat(1.0, sf) ./ (1 + sum(sf)))))
+
+# The report's square model product, `transpose(A) * A` for a 2 × 2 `A`.
+gram(data) = @brm data begin
+    bsq[1:n3] .~ Gamma.(half_df, 2.0)
+    sf[1:2] .~ LogNormal.(log(0.05), 1.0)
+    A = reshape(S * sqrt.(bsq), 2, 2) .* (1 + sum(sf))
+    s = sum(transpose(A) * A)
+    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+end
+function gram_oracle(u)
+    bsq, sf, lp = positives(u)
+    A = reshape(DATA.S * sqrt.(bsq), 2, 2) .* (1 + sum(sf))
+    lp + observe(bsq, sum(transpose(A) * A))
+end
+
+# The warning a product gives where 0.2.x broadcast the same shapes.
+reread(product, left, right) = (:warn, Regex("`" * replace(product, r"([()*.])" => s"\\\1") *
+    "` is Julia's matrix product of a $left and a $right\\. Earlier BRM releases broadcast"))
 const OUTER_CASES = (
-    ("(2 × 3 data) * (3 × 3 model)", data_times_model, data_times_model_oracle),
-    ("(3 × 3 model) * (3 × 2 data)", model_times_data, model_times_data_oracle),
-    ("the matrix operand declared below the product", declared_below, declared_below_oracle),
-    ("(3 × 3 data) * (3 × 2 model) contracts", square_times_model, square_times_model_oracle),
-    ("(3 × 3 data) * (3 × 3 model) keeps the elementwise meaning",
-        square_elementwise, square_elementwise_oracle),
+    ("(2 × 3 data) * (3 × 3 model)", data_times_model, data_times_model_oracle, ()),
+    ("(3 × 3 model) * (3 × 2 data)", model_times_data, model_times_data_oracle, ()),
+    ("the matrix operand declared below the product", declared_below, declared_below_oracle, ()),
+    ("(3 × 3 data) * (3 × 2 model) contracts", square_times_model, square_times_model_oracle, ()),
+    ("(3 × 3 data) * (3 × 3 model) is Julia's matrix product", square_product,
+        square_product_oracle, (reread("K * outer", "3 × 3 matrix", "3 × 3 matrix"),)),
+    ("(3 × 3 data) * (vector of 3) is Julia's matrix-vector product", square_times_vector,
+        square_times_vector_oracle,
+        (reread("K * v", "3 × 3 matrix", "vector of 3 entries"),)),
+    ("transpose(A) * A of a 2 × 2 model matrix", gram, gram_oracle,
+        (reread("transpose(A) * A", "2 × 2 matrix", "2 × 2 matrix"),)),
 )
 
 # Construction decides the product without a warning.
 quiet_build(build) = @test_logs min_level=Logging.Warn build(DATA)
+# Or with exactly the warnings named.
+logged_build(build, logs) =
+    isempty(logs) ? quiet_build(build) : @test_logs(logs..., min_level=Logging.Warn, build(DATA))
 
-for (label, build, oracle) in OUTER_CASES
+for (label, build, oracle, logs) in OUTER_CASES
     @stestset "RKBRMI $label" begin
-        backend, problem = consumer_problem(quiet_build(build))
+        backend, problem = consumer_problem(logged_build(build, logs))
         @test coordinate_names(backend.model.layout) ==
             Symbol.(["bsq.1", "bsq.2", "bsq.3", "sf.1", "sf.2"])
         for u in POINTS
@@ -313,14 +351,58 @@ function function_results_oracle(names)
     end
 end
 
-quiet_coreport(build) = @test_logs min_level=Logging.Warn build(COREPORT)
-for (label, build, oracle) in (
-        ("a probe through (4 × 3 data) * (3 × 3 reshaped model)", probed_chain, probed_chain_oracle),
-        ("(4 × 3 model) * (vector of 3)", model_times_vector, model_times_vector_oracle),
+# The same functions with 3 × 3 results: Julia's matrix product, as in Julia,
+# where 0.2.550 multiplied the entries (co-report cb0bf11e).
+function_results_square(data) = @brm data begin
+    ph ~ Normal(0.0, 1.0)
+    dg[1:n3] .~ Normal.(0.0, 1.0)
+    lo[1:n3] .~ Normal.(0.0, 1.0)
+    u[1:n3] .~ Normal.(0.0, 1.0)
+    z[1:6] .~ Normal.(0.0, 1.0)
+    A = tri_factor(exp.(dg), lo)
+    E = ar1_columns(u, 0.3 .* reshape(z, n3, 2), logistic(ph))
+    K = A * E
+    y3 ~ Normal(vec(sum(K; dims=2)), 1.0)
+end
+function function_results_square_oracle(names)
+    function (x)
+        A = tri_factor(exp.(named(names, x, "dg", 3)), named(names, x, "lo", 3))
+        E = ar1_columns(named(names, x, "u", 3), 0.3 .* reshape(named(names, x, "z", 6), 3, 2),
+            LogExpFunctions.logistic(x[coordinate(names, :ph)]))
+        normal_prior(x) + sum(logpdf.(Normal.(vec(sum(A * E; dims=2)), 1.0), COREPORT.y3))
+    end
+end
+
+# Row scaling a 4 × 3 matrix by a vector of 4 is written `.*`, as in Julia.
+# Bare `basis * w` is refused below: Julia has no such product.
+row_scaling(data) = @brm data begin
+    w[1:n4] .~ Normal.(0.0, 1.0)
+    R = basis .* w
+    z2 ~ Normal(reads * vec(sum(R; dims=2)), 1.0)
+end
+function row_scaling_oracle(names)
+    function (u)
+        R = COREPORT.basis .* named(names, u, "w", 4)
+        normal_prior(u) + sum(logpdf.(Normal.(COREPORT.reads * vec(sum(R; dims=2)), 1.0),
+            COREPORT.z2))
+    end
+end
+
+coreport_build(build, logs) = isempty(logs) ?
+    @test_logs(min_level=Logging.Warn, build(COREPORT)) :
+    @test_logs(logs..., min_level=Logging.Warn, build(COREPORT))
+for (label, build, oracle, logs) in (
+        ("a probe through (4 × 3 data) * (3 × 3 reshaped model)", probed_chain,
+            probed_chain_oracle, ()),
+        ("(4 × 3 model) * (vector of 3)", model_times_vector, model_times_vector_oracle, ()),
         ("(3 × 3 function result) * (3 × 4 function result)", function_results,
-            function_results_oracle))
+            function_results_oracle, ()),
+        ("(3 × 3 function result) * (3 × 3 function result) is Julia's matrix product",
+            function_results_square, function_results_square_oracle,
+            (reread("A * E", "3 × 3 matrix", "3 × 3 matrix"),)),
+        ("(4 × 3 data) .* (vector of 4) scales rows", row_scaling, row_scaling_oracle, ()))
     @stestset "RKBRMI $label" begin
-        backend, problem = consumer_problem(quiet_coreport(build))
+        backend, problem = consumer_problem(coreport_build(build, logs))
         density = oracle(coordinate_names(backend.model.layout))
         n = LogDensityProblems.dimension(problem)
         for x in (zeros(n), 0.3 .* sin.(1.7 .* (1:n)), collect(range(-0.5, 0.4; length=n)))
@@ -329,9 +411,8 @@ for (label, build, oracle) in (
     end
 end
 
-# Shapes that neither contract nor broadcast are refused at construction,
-# naming the product and both shapes, instead of failing at the first
-# evaluation.
+# A product Julia's `*` does not define is refused at construction, naming
+# the product and both shapes, instead of failing at the first evaluation.
 neither(data) = @brm data begin
     sf[1:2] .~ LogNormal.(log(0.05), 1.0)
     M = sf * transpose(sf)
@@ -344,15 +425,28 @@ neither_left(data) = @brm data begin
     s = sum(M * K)
     y ~ Normal(S * [1.0, 1.0, 1.0] .+ s, 1.0)
 end
-function construction_error(build)
+function construction_error(build, data=DATA)
     try
-        build(DATA)
+        build(data)
         nothing
     catch err
         err
     end
 end
-@stestset "shapes that neither contract nor broadcast are refused" begin
+# Bare `*` of a 4 × 3 matrix and a vector of 4: the shapes broadcast, but
+# Julia's `*` has no such product, so the build refuses it and names `.*`
+# (up to BRM 0.2.550 this scaled rows; decision `0qvzfus`).
+bare_row_scaling(data) = @brm data begin
+    w[1:n4] .~ Normal.(0.0, 1.0)
+    R = basis * w
+    z2 ~ Normal(reads * vec(sum(R; dims=2)), 1.0)
+end
+# A vector that is neither the matrix's width nor its height nor one entry.
+neither_vector(data) = @brm data begin
+    u[1:2] .~ Normal.(0.0, 1.0)
+    z2 ~ Normal(reads * (basis * u), 1.0)
+end
+@stestset "products Julia's `*` does not define are refused" begin
     error = construction_error(neither)
     @test error isa ArgumentError
     @test occursin("2 × 3 matrix", error.msg)
@@ -362,4 +456,54 @@ end
     error = construction_error(neither_left)
     @test error isa ArgumentError
     @test occursin("2 × 2 matrix by a 3 × 3 matrix", error.msg)
+
+    error = construction_error(neither_vector, COREPORT)
+    @test error isa ArgumentError
+    @test occursin("4 × 3 matrix by a vector of 2 entries", error.msg)
+    @test occursin("a right operand with 3 rows", error.msg)
+    @test occursin("do not broadcast", error.msg)
+
+    error = construction_error(bare_row_scaling, COREPORT)
+    @test error isa ArgumentError
+    @test occursin("4 × 3 matrix by a vector of 4 entries, which Julia's `*` does not define", error.msg)
+    @test occursin("Write `basis .* w` for the elementwise product.", error.msg)
+end
+
+# A scalar declared below its product with a data vector, `b * x`, at model
+# scope and inside a component: its shape is unknown (`missing`) while the
+# assignment is built. BRM 0.2.550 raised `TypeError: non-boolean (Missing)
+# used in boolean context` here, which broke the documentation build
+# (`docs/src/model-syntax.md`, "Independent calls with a shared prior scale").
+@brm function forward_calibration(x, scale)
+    value = a + b * x
+    a ~ Normal(0, scale)
+    b ~ Normal(1, 0.2)
+    return value
+end
+forward_scalar(data) = @brm data begin
+    value = a + b * x
+    a ~ Normal(0, 1)
+    b ~ Normal(1, 0.2)
+    y ~ Normal(value, 1)
+end
+forward_component(data) = @brm data begin
+    curve ~ forward_calibration(x, 1.0)
+    y ~ Normal(curve, 1)
+end
+@stestset "a scalar declared below its product with a data vector" begin
+    data = (; x=[-0.4, 0.2, 0.7], y=[0.1, 0.4, 0.8])
+    for build in (forward_scalar, forward_component)
+        model = @test_logs min_level=Logging.Warn build(data)
+        @test occursin("b * x", stan_code(SBBRMI(model; mod=@__MODULE__))) ||
+            occursin("b .* x", stan_code(SBBRMI(model; mod=@__MODULE__)))
+        backend, problem = consumer_problem(model)
+        names = coordinate_names(backend.model.layout)
+        ia = only(findall(n -> endswith(string(n), "a"), names))
+        ib = only(findall(n -> endswith(string(n), "b"), names))
+        oracle(u) = logpdf(Normal(0, 1), u[ia]) + logpdf(Normal(1, 0.2), u[ib]) +
+            sum(logpdf.(Normal.(u[ia] .+ u[ib] .* data.x, 1), data.y))
+        for u in ([0.0, 0.0], [0.3, -0.2])
+            check_consumer_point(problem, u, oracle)
+        end
+    end
 end

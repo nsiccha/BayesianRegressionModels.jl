@@ -12,6 +12,33 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.554
+
+- Fixed a 0.2.550 regression: a scalar declared below its product with a
+  vector, such as `value = a + b * x` followed by `b ~ Normal(1, 0.2)`, at
+  model scope or in a component, failed to build with `TypeError:
+  non-boolean (Missing) used in boolean context`.
+- **Breaking:** in a model-scope value (an assignment, a law or prior
+  argument), bare `*` with a matrix operand is Julia's `*` for every shape.
+  Earlier releases still broadcast shapes that also broadcast elementwise;
+  Julia does not, and neither does BRM now.
+  - Where Julia defines the product, it is that product, square and same-size
+    shapes included: `K * outer` for two 3 × 3 matrices,
+    `transpose(A) * A`, and a square `X * v` with `v` as long as `X` is wide.
+    Earlier releases multiplied entries or scaled rows. The build warns once
+    per product where the value changed, naming `.*` for the old meaning.
+  - Where Julia's `*` has no product, the build refuses it, naming both
+    shapes. For shapes that broadcast it also names `.*`: a 3 × 2 `X` times a
+    vector of 3, which 0.2.x read as row scaling, is now written `X .* b`.
+  - An operand whose shape BRM cannot learn when the model is built keeps
+    Julia's `*`, which checks the shapes when the model runs. Its 0.2.x
+    warning about keeping row scaling is gone.
+  - Write `.*` wherever the elementwise product is meant. Predictor formulas
+    (`mu ~ 1 + x * z`) keep their formula meaning.
+- This is the first step of making Julia syntax in model code mean exactly
+  what it means in Julia (decision `0qvzfus`). The remaining forms that BRM
+  still reads elementwise follow in 0.3.0.
+
 ## 0.2.553
 
 - A `@scan` in a `@plate` cell may compute its carried arrays with `=`

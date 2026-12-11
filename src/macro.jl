@@ -4295,7 +4295,7 @@ function _brm_infix_symbol(x::ExprColumn)
     # named `:` (`_brm_is_colon`); it prints as the range it is.
     f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
     f === doublepipe && return :||
-    (f isa _BRMMatrixProduct || f === _brm_legacy_matvec) && return :*
+    f isa _BRMMatrixProduct && return :*
     (f === _brm_broadcast_matvec || f === _brm_dotted_product) && return :.*
     f isa Function && length(getargs(x)) >= 2 && isempty(getkwargs(x)) || return nothing
     # A range `1:n` lowers to a call of `Colon()`, whose name is `Colon`.

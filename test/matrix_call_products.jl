@@ -1,4 +1,4 @@
-using Test, Distributions, BayesianRegressionModels, StanBlocks
+using Test, Distributions, BayesianRegressionModels, StanBlocks, Logging
 import BridgeStan, ReactiveKernels, ReactiveKernelsPPL, Enzyme, LogDensityProblems
 using DifferentiationInterface: AutoEnzyme
 import BayesianRegressionModels: _rk_callable_source!
@@ -228,8 +228,10 @@ distribution_call_oracle(a, data; scaled=false) = delay_call_oracle(a, data,
     end
 end
 
-@testset "row scaling and undecidable shapes keep bare * as before" begin
-    # Three entries scale the three rows: the 0.2.x meaning of bare `*`.
+@testset "bare * with a call result is Julia's *, whatever the shapes" begin
+    # Three entries for the three rows of a 3 × 5 design: Julia's `*` has no
+    # such product, so the build refuses it and names `.*`, which scales rows
+    # (up to BRM 0.2.550 bare `*` scaled rows here; decision `0qvzfus`).
     rows = @brm begin
         a ~ Normal(0, 1)
         w = rowwise(exp.(a .+ x))
@@ -237,8 +239,16 @@ end
         y ~ Normal(sum(scaled), 1)
     end
     data = merge(call_data, (; y=2.0))
-    @test occursin("X .* w", rkppl_source(RKBRMI(rows(data)); part=:main))
-    # A square design never contracts under bare `*`, whatever the length.
+    @test_throws "Write `X .* w` for the elementwise product." rows(data)
+    dotted_rows = @brm begin
+        a ~ Normal(0, 1)
+        w = rowwise(exp.(a .+ x))
+        scaled = X .* w
+        y ~ Normal(sum(scaled), 1)
+    end
+    @test occursin("X .* w", rkppl_source(RKBRMI(dotted_rows(data)); part=:main))
+    # A square design contracts a vector of its width, as in Julia; up to
+    # BRM 0.2.550 this scaled rows, and the build says so.
     square_builder = @brm begin
         a ~ Normal(0, 1)
         v = twice(exp.(a .+ x))
@@ -247,26 +257,29 @@ end
     end
     square = merge(call_data, (; X=[1.0 0 0 0 0; 0 1 0 0 0; 0 0 1 0 0; 0 0 0 1 0; 0 0 0 0 1],
         y=2.0))
-    @test occursin("X .* v", rkppl_source(RKBRMI(square_builder(square)); part=:main))
-    # A call that fails on the placeholder values (exp(0.5 + x) > 1): the
-    # product keeps row scaling, and the builder says why.
+    square_model = @test_logs (:warn, r"`X \* v` is Julia's matrix product of a 5 × 5 matrix and a vector of 5 entries") min_level=Logging.Warn square_builder(square)
+    @test occursin("X * v", rkppl_source(RKBRMI(square_model); part=:main))
+    # A call that fails on the placeholder values (exp(0.5 + x) > 1) tells
+    # no shape: bare `*` stays Julia's, which checks the shapes when the
+    # model runs. Nothing is reinterpreted, so there is nothing to warn about.
     failing = @brm begin
         a ~ Normal(0, 1)
         v = picky(exp.(a .+ x))
         mu = X * v
         y ~ Normal(mu, 1)
     end
-    model = @test_logs (:warn, r"could not tell the length of `v`") match_mode=:any failing(call_data)
-    @test occursin("X .* v", rkppl_source(RKBRMI(model); part=:main))
+    model = @test_logs min_level=Logging.Warn failing(call_data)
+    @test occursin("X * v", rkppl_source(RKBRMI(model); part=:main))
     # An unrepresented value used to propagate `nothing` silently, including
-    # a distribution constructor nested inside the reported PMF call.
+    # a distribution constructor nested inside the reported PMF call. It
+    # still builds Julia's `*`.
     unknown = @brm begin
         a ~ Normal(0, 1)
         v = no_probe_value(a)
         mu = X * v
         y ~ Normal(mu, 1)
     end
-    @test_logs (:warn, r"could not tell the length of `v`") match_mode=:any unknown(call_data)
+    @test_logs min_level=Logging.Warn unknown(call_data)
 end
 
 # Stan emits a library operator; a plain Julia function has no Stan form.

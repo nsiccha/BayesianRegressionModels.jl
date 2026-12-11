@@ -1,6 +1,7 @@
 # A matrix contracts a model vector onto a formula's rows, including when
 # the product is written directly in offset(...).
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+using Logging
 
 const MATRIX_OFFSET_DATA = (; knot=[1, 2, 3],
     interp=[1.0 0 0; 0.5 0.5 0; 0 1 0; 0 0.5 0.5; 0 0 1],
@@ -103,8 +104,9 @@ end
     @test isempty(popcoefnames(parent(rk), :mu))
 
     # An offset supplies one value per predictor row, never an entire matrix.
-    # Keep the existing bare-* compatibility rule for a fresh square design,
-    # and keep explicit row scaling distinct from contraction.
+    # Bare `*` is Julia's matrix product for a fresh square design too (up to
+    # BRM 0.2.550 it scaled rows there, giving a matrix, and the build says
+    # so); explicit row scaling stays distinct from contraction.
     square = merge(data, (; X=[1.0 0.2; 0.3 0.8], y=[0.2, -0.1]))
     # A fitted contraction stays a contraction when the new design is square.
     # Use declared coefficients here: random-walk terms themselves prohibit
@@ -115,7 +117,12 @@ end
     for u in (zeros(3), [0.2, -0.3, 0.1])
         check_consumer_point(replay_problem, u, x -> oracle(x, square))
     end
-    @test_throws "neither a scalar nor a value on data rows" RKBRMI(builder(square))
+    fresh_model = @test_logs (:warn, r"`X \* exp\.\(b\)` is Julia's matrix product of a 2 × 2 matrix") min_level=Logging.Warn builder(square)
+    fresh, fresh_problem = consumer_problem(fresh_model)
+    @test coordinate_names(fresh.model.layout) == names
+    for u in (zeros(3), [0.2, -0.3, 0.1])
+        check_consumer_point(fresh_problem, u, x -> oracle(x, square))
+    end
     dotted = @brm begin
         b[1:K] .~ Normal.(0, 1)
         mu ~ 0 + offset(X .* b)
