@@ -3676,10 +3676,10 @@ model matrix (`a` and `b` numbers bound as data) in a likelihood and in
 model-scope assignments, a literal `M[2:3, :]` in a likelihood, and a declared
 vector read by `v[a:b]`. RK densities and Enzyme gradients are checked against
 plain Julia and central differences, a replay with new `a` and `b` reads other
-rows, and the model prints each range as written. A literal range slice in a
-model-scope assignment (`s = sum(M[2:3, :])`, `s = sum(v[2:3])`) is marked
-broken: ReactiveKernelsPPL's array-read check refuses it (ReactiveKernels todo
-`038zxa8`). Run it with
+rows, and the model prints each range as written. Literal range slices in
+model-scope assignments (`s = sum(M[2:3, :])`, `s = sum(M[:, 2:3])`,
+`s = sum(v[2:3])`) are checked the same way; ReactiveKernelsPPL reads them as
+slices from 0.1.400 (snag `rkppl-literal-ra-386ee72e`). Run it with
 `julia --project=test test/run.jl rk_range_colon_reads changelog`.
 
 ## One-time bootstrap
