@@ -20,10 +20,14 @@ instead of failing at run time.
   both backends. A data matrix times a model-valued matrix
   (`sel * outer`), a model matrix times a data matrix
   (`transpose(outer) * transpose(sel)`), a square data matrix times a
-  non-square model matrix (`K * series`) and products with a declared matrix
-  parameter (`interp * transpose(knots)`) now contract. Before, they kept the
-  elementwise spelling and RKBRMI failed at the first evaluation with a
-  `DimensionMismatch`. Shapes that broadcast keep the 0.2.x elementwise
+  non-square model matrix (`K * series`), a model matrix times a model vector
+  (`M * w`), two matrices returned by caller-defined functions (`A * E`) and
+  products with a declared matrix parameter (`interp * transpose(knots)`) now
+  contract. Before, they kept the elementwise spelling and RKBRMI failed at
+  the first evaluation with a `DimensionMismatch`. Such a product also broke
+  the construction-time length probe of every later contraction that read its
+  result, which then kept row scaling with a warning; those contractions now
+  resolve as written. Shapes that broadcast keep the 0.2.x elementwise
   meaning, as before; shapes that neither contract nor broadcast are refused
   at construction, naming both shapes.
 - A declared matrix parameter, `name[1:m, 1:n] .~ law`, reports its `m × n`

@@ -3650,7 +3650,9 @@ replay designs. Run these related checks in one process:
 `matrix_operand_products.jl` checks bare `*` with a matrix operand on either
 side: a data matrix times a model matrix, the transposed model-times-data
 form, a forward-declared operand, a square data matrix times a non-square model
-matrix, and declared matrix parameters on either side. RK densities and Enzyme
+matrix, declared matrix parameters on either side, a model matrix times a model
+vector, two function results, and a later contraction whose construction-time
+probe reads such a product. RK densities and Enzyme
 gradients are checked against independent oracles, the declared-matrix products
 also on SBBRMI against BridgeStan. A square data matrix times a model matrix of
 its own size keeps the elementwise meaning, and shapes that neither contract

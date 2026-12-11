@@ -9,7 +9,10 @@
 # the elementwise spelling, constructed without a warning, and failed at the
 # first RKBRMI evaluation with `DimensionMismatch`. Now a matrix on either side
 # follows the same rule: such products contract, broadcastable shapes keep
-# their meaning, and shapes that do neither are refused at construction.
+# their meaning, and shapes that do neither are refused at construction. The
+# reporter's co-reports add a model matrix times a model vector, two function
+# results, and a later contraction whose construction-time probe read such a
+# product.
 # Each model matches an independent Julia oracle on RKBRMI (density and
 # gradient) and builds without a warning.
 #
@@ -215,6 +218,114 @@ end
             (oracle(u .+ step) - oracle(u .- step)) / 2e-5
         end
         @test gradient ≈ reference atol=2e-6 rtol=2e-6
+    end
+end
+
+# The reporter's further shapes (co-reports on the snag). Every coordinate is
+# an unconstrained Normal draw; the oracles read them by name.
+const COREPORT = (;
+    n3=3, n4=4, y=DATA.y, y3=[0.5, 1.0, 2.0],
+    basis=[1.0 0.0 0.5; 0.0 1.0 0.0; 0.3 0.3 0.3; 0.0 0.2 1.0],   # 4 × 3
+    reads=[1.0 0.0 1.0 0.0; 0.0 0.5 0.0 1.0],                     # 2 × 4
+    z2=[0.4, -0.3],
+)
+normal_prior(u) = sum(logpdf.(Normal(0.0, 1.0), u))
+function named(names, u, name, n)
+    [u[coordinate(names, Symbol(name, ".", i))] for i in 1:n]
+end
+
+# A data matrix times a model matrix of unknown shape (`reshape`), read by a
+# later contraction: constructing the model probes `reads * series`, which
+# evaluates `basis * bart` on the way. While that product was a broadcast the
+# probe failed and the later, correct contraction kept row scaling with a
+# warning (co-report 466a5d6f).
+probed_chain(data) = @brm data begin
+    g[1:9] .~ Normal.(0.0, 1.0)
+    bart = reshape(g, 3, 3)
+    dev = 0.5 .* (basis * bart)
+    series = vec(sum(dev; dims=2))
+    z2 ~ Normal(reads * series, 1.0)
+end
+function probed_chain_oracle(names)
+    function (u)
+        g = named(names, u, "g", 9)
+        series = vec(sum(0.5 .* (COREPORT.basis * reshape(g, 3, 3)); dims=2))
+        normal_prior(u) + sum(logpdf.(Normal.(COREPORT.reads * series, 1.0), COREPORT.z2))
+    end
+end
+
+# A model matrix times a model vector, 4 × 3 times 3 (co-report 1d22e921).
+model_times_vector(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = v * transpose(w)
+    t = M * w
+    y ~ Normal(t, 1.0)
+end
+function model_times_vector_oracle(names)
+    function (u)
+        v, w = named(names, u, "v", 4), named(names, u, "w", 3)
+        normal_prior(u) + sum(logpdf.(Normal.((v * transpose(w)) * w, 1.0), COREPORT.y))
+    end
+end
+
+# Two model matrices returned by caller-defined functions, 3 × 3 times 3 × 4
+# (co-report cb0bf11e).
+function tri_factor(d::AbstractVector, o::AbstractVector)
+    k = length(d)
+    A = zeros(promote_type(eltype(d), eltype(o)), k, k)
+    m = 0
+    for i in 1:k
+        A[i, i] = d[i]
+        for j in 1:(i - 1)
+            m += 1
+            A[i, j] = o[m]
+        end
+    end
+    A
+end
+function ar1_columns(first::AbstractVector, steps::AbstractMatrix, phi)
+    E = zeros(promote_type(eltype(first), eltype(steps), typeof(phi)),
+        length(first), size(steps, 2) + 1)
+    E[:, 1] .= first
+    for k in 2:size(E, 2)
+        E[:, k] .= phi .* E[:, k - 1] .+ steps[:, k - 1]
+    end
+    E
+end
+function_results(data) = @brm data begin
+    ph ~ Normal(0.0, 1.0)
+    dg[1:n3] .~ Normal.(0.0, 1.0)
+    lo[1:n3] .~ Normal.(0.0, 1.0)
+    u[1:n3] .~ Normal.(0.0, 1.0)
+    z[1:9] .~ Normal.(0.0, 1.0)
+    A = tri_factor(exp.(dg), lo)
+    E = ar1_columns(u, 0.3 .* reshape(z, n3, 3), logistic(ph))
+    K = A * E
+    y3 ~ Normal(vec(sum(K; dims=2)), 1.0)
+end
+function function_results_oracle(names)
+    function (x)
+        A = tri_factor(exp.(named(names, x, "dg", 3)), named(names, x, "lo", 3))
+        E = ar1_columns(named(names, x, "u", 3), 0.3 .* reshape(named(names, x, "z", 9), 3, 3),
+            LogExpFunctions.logistic(x[coordinate(names, :ph)]))
+        normal_prior(x) + sum(logpdf.(Normal.(vec(sum(A * E; dims=2)), 1.0), COREPORT.y3))
+    end
+end
+
+quiet_coreport(build) = @test_logs min_level=Logging.Warn build(COREPORT)
+for (label, build, oracle) in (
+        ("a probe through (4 × 3 data) * (3 × 3 reshaped model)", probed_chain, probed_chain_oracle),
+        ("(4 × 3 model) * (vector of 3)", model_times_vector, model_times_vector_oracle),
+        ("(3 × 3 function result) * (3 × 4 function result)", function_results,
+            function_results_oracle))
+    @stestset "RKBRMI $label" begin
+        backend, problem = consumer_problem(quiet_coreport(build))
+        density = oracle(coordinate_names(backend.model.layout))
+        n = LogDensityProblems.dimension(problem)
+        for x in (zeros(n), 0.3 .* sin.(1.7 .* (1:n)), collect(range(-0.5, 0.4; length=n)))
+            check_consumer_point(problem, x, density)
+        end
     end
 end
 
