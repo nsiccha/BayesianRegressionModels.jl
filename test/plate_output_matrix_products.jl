@@ -243,37 +243,35 @@ end
 
 # `X * cnt` for vector cells is Julia's DimensionMismatch: refused at
 # construction, naming the read whose length matches the matrix.
-@stestset "a vector-valued output as the vector is refused, naming the route" begin
-    end_to_end = @brm DATA begin
-        b ~ Normal(0.0, 1.0)
-        @plate for s in eachindex(A)
-            cnt[s] = b .* A[s]
-        end
-        y4 ~ Normal(X * cnt, 1.0)
+end_to_end(data) = @brm data begin
+    b ~ Normal(0.0, 1.0)
+    @plate for s in eachindex(A)
+        cnt[s] = b .* A[s]
     end
-    error = try
-        end_to_end(DATA)
+    y4 ~ Normal(X * cnt, 1.0)
+end
+by_cell(data) = @brm data begin
+    b ~ Normal(0.0, 1.0)
+    @plate for s in eachindex(A)
+        cnt[s] = b .* A[s]
+    end
+    y4 ~ Normal(X3 * cnt, 1.0)
+end
+function construction_error(build)
+    try
+        build(DATA)
         nothing
     catch err
         err
     end
+end
+@stestset "a vector-valued output as the vector is refused, naming the route" begin
+    error = construction_error(end_to_end)
     @test error isa ArgumentError
     @test occursin("3 cells", error.msg)
     @test occursin("`X * reduce(vcat, cnt)` lays the cells end to end", error.msg)
 
-    by_cell = @brm DATA begin
-        b ~ Normal(0.0, 1.0)
-        @plate for s in eachindex(A)
-            cnt[s] = b .* A[s]
-        end
-        y4 ~ Normal(X3 * cnt, 1.0)
-    end
-    error = try
-        by_cell(DATA)
-        nothing
-    catch err
-        err
-    end
+    error = construction_error(by_cell)
     @test error isa ArgumentError
     @test occursin("`X3 * cnt[c]` reads cell `c`", error.msg)
     @test !occursin("lays the cells end to end", error.msg)
