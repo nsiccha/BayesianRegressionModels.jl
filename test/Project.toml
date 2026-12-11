@@ -635,11 +635,11 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "8d569e3360f5c2cd52d46cfac862eeab67d16931"
+rev = "f6e8c6242347f575c338c9ad4b2b9286bd1f3af1"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "8d569e3360f5c2cd52d46cfac862eeab67d16931"
+rev = "f6e8c6242347f575c338c9ad4b2b9286bd1f3af1"
 subdir = "lib/EnzymeCore"
 
 # Current CompilerCaching and CEnum together, retaining Julia 1.10.
