@@ -119,13 +119,16 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe)
             "the cell reads `$key`, whose value the probe cannot shape"))
         shared.vars[key] = value
     end
+    index = _brm_plate_has_index(block) ? gensym(:brm_plate_index) : nothing
+    cell_block = index === nothing ? block : _brm_plate_bind_index(block, index)
     cells = Dict{Symbol,Vector{Any}}(output => Any[] for output in outputs)
     for c in 1:only(counts)
         scope = _brm_child_scope(shared)
+        index === nothing || (scope.vars[index] = c)
         for (param, slice) in zip(params, slices)
             scope.vars[param] = slice[c]
         end
-        result = _brm_probe_cell!(scope, block)
+        result = _brm_probe_cell!(scope, cell_block)
         for output in outputs
             push!(cells[output], output === last(outputs) ? result :
                 _brm_lookup(scope, output))

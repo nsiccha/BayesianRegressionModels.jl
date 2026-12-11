@@ -417,7 +417,7 @@ function _rk_validate_cell_bounds(kernel, observation, response, data)
         expression isa Real && return expression
         expression isa Symbol || return missing
         slice = _rk_kernel_value_slice(kernel, expression)
-        if isempty(slice.inputs)
+        if isempty(slice.inputs) && isempty(slice.body)
             value = get(data, expression, nothing)
             return value isa Real ? value : missing
         end
@@ -1954,7 +1954,7 @@ end
 # else is written per subject by the cell's plate.
 function _rk_kernel_cell_argument(kernel, name, argument)
     slice = _rk_kernel_value_slice(kernel, argument)
-    if isempty(slice.params) && isempty(slice.body)
+    if isempty(slice.params) && isempty(slice.body) && !_brm_plate_has_index(argument)
         return (; route=argument isa Symbol ? :shared : :value,
             ref=argument isa Symbol ? argument : name)
     end

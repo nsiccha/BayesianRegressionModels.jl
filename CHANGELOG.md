@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.557
+
+- RKBRMI `@plate` cells reading a model-valued vector at a position computed
+  from the loop variable and data — an offset (`mu[k + 1]`), a clamp
+  (`mu[min(k + 1, n)]`), a range (`mu[k:(k + 3)]`), a broadcast over data
+  offsets (`mu[min.(k .+ lags, n)]`), and inside a cell `@scan` a position
+  combining the cell index with the scan step (`h[min(t + d - 2, n)]`) — are
+  now regression-gated (`test/rk_plate_computed_reads.jl`), relying on
+  ReactiveKernelsPPL 0.1.398 (already BRM's `[compat]` floor).
+- In RKBRMI nested (`Vector{Vector}`) in-cell observations, an argument, bound
+  or weight that reads the plate's loop variable directly
+  (`y[k] .~ Poisson.(mu[k:(k + 3)])`) now routes inside the plate instead of
+  leaking an unbound plate index outside it.
+- BRM's plate shape probe (`_brm_plate_cell_values`) binds the plate's cell
+  index per cell when deciding a model-scope matrix product with a `@plate`
+  output (`X * reduce(vcat, traj)`, `X * out`), so plates reading the loop
+  variable contract as matrix products without warning or failing to learn the
+  output shape.
+
 ## 0.2.556
 
 - Fixed a 0.2.550 regression: a scalar declared below its product with a
