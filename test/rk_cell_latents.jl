@@ -187,6 +187,67 @@ end
     @test_throws "joint event" cell(:(z .~ Dirichlet.(mu[i])), data)
 end
 
+@stestset "a declared cell vector whose law reads sampled values" begin
+    # The declared width sizes the latent (RKPPL's `z[i][1:K]`), so the law's
+    # arguments need no shape that follows from data: sampled scalars and
+    # expressions of them broadcast to the width (snag
+    # `rkbrmi-cell-vect-68207d02`). Each control states the same law with its
+    # width taken from a data vector of zeros.
+    data = (; y=[0.45, -0.2], K=4, mu=[[0.2, -0.3, 0.7, 1.1], [1.4, 0.3, -0.8, 0.2]],
+        zero=[zeros(4), zeros(4)])
+    function cell(law, data)
+        brm(quote
+            s ~ Exponential(1.0)
+            b ~ Normal(0.0, 1.0)
+            @plate for i in eachindex(y)
+                $law
+                y[i] ~ Normal(sum(z), 0.7)
+            end
+        end; mod=@__MODULE__)(data)
+    end
+    entries = [Symbol("z.", i, ".", k) for i in 1:2 for k in 1:4]
+    function check_equal(model, control, names)
+        reference = RKBRMI(control)
+        @test coordinate_names(reference.model.layout) == names
+        problem = rk_logdensity_problem(reference; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        backend = check_rk_source_roundtrip(RKBRMI(model))
+        @test coordinate_names(backend.model.layout) == names
+        # The emitted cell declares its width instead of inferring it.
+        @test occursin("[1:K] .~ ", string(BRM._rk_retained_program(backend)))
+        fitted = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        n = length(names)
+        for point in (zeros(n), collect(range(-0.6, 0.8; length=n)))
+            expected, grad = LogDensityProblems.logdensity_and_gradient(problem, point)
+            actual, actual_grad = LogDensityProblems.logdensity_and_gradient(fitted, point)
+            @test actual ≈ expected
+            @test actual_grad ≈ grad
+        end
+        sb = SBBRMI(model; mod=@__MODULE__)
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    end
+    for (law, control, sampled) in (
+            (:(z[1:K] .~ Normal.(0, s)), :(z .~ Normal.(zero[i], s)), [:s]),
+            (:(z[1:K] .~ Normal.(b, s)), :(z .~ Normal.(zero[i] .+ b, s)), [:s, :b]),
+            (:(z[1:K] .~ LogNormal.(b, s)), :(z .~ LogNormal.(zero[i] .+ b, s)), [:s, :b]),
+            (:(z[1:K] .~ Normal.(mu[i], exp(b))), :(z .~ Normal.(mu[i], exp(b))), [:b]))
+        check_equal(cell(law, data), cell(control, data), [sampled; entries])
+    end
+    # The cell's vector as a plate output that model scope sums.
+    summed(law) = brm(quote
+        s ~ Exponential(1.0)
+        @plate for i in eachindex(g)
+            $law
+            v[i] = z
+        end
+        y ~ Normal(sum(v), 1.0)
+    end; mod=@__MODULE__)((; g=[1, 2, 3], K=4, y=[0.5, 1.0, 2.0, 1.5],
+        zero=[zeros(4) for _ in 1:3]))
+    check_equal(summed(:(z[1:K] .~ Normal.(0.0, s))), summed(:(z .~ Normal.(zero[i], s))),
+        [:s; [Symbol("z.", i, ".", k) for i in 1:3 for k in 1:4]])
+    # Both backends give the same density and gradient under the transport.
+    check_against_stan(cell(:(z[1:K] .~ Normal.(b, s)), data), "declared_width_sampled_scalars")
+end
+
 @stestset "a vector cell latent whose length varies by cell" begin
     c = check_against_stan(vector_latent(CELLS), "vector_latent")
     @test coordinate_names(c.rk.model.layout) == [:sigma,
