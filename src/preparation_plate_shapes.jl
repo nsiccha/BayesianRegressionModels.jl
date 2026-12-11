@@ -374,7 +374,7 @@ function _brm_rebind_value(x::ExprColumn{typeof(_brm_matvec)}, s::_BRMPlateProdu
         # A read of another shape decides as any operand does (Julia's `*`);
         # a scalar read scales the matrix.
         probed isa Union{Tuple{Int},Tuple{Int,Int}} && probed != (size(matrix, 2),) &&
-            return _brm_shaped_product(a, b, size(matrix), probed; reread=false)
+            return _brm_shaped_product(a, b, size(matrix), probed)
         if probed === ()
             s.changed[] = true
             return ExprColumn(*, a, b)

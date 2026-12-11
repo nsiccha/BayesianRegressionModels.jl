@@ -135,21 +135,18 @@ function gram_oracle(u)
     lp + observe(bsq, sum(transpose(A) * A))
 end
 
-# The warning a product gives where 0.2.x broadcast the same shapes.
-reread(product, left, right) = (:warn, Regex("`" * replace(product, r"([()*.])" => s"\\\1") *
-    "` is Julia's matrix product of a $left and a $right\\. Earlier BRM releases broadcast"))
 const OUTER_CASES = (
     ("(2 × 3 data) * (3 × 3 model)", data_times_model, data_times_model_oracle, ()),
     ("(3 × 3 model) * (3 × 2 data)", model_times_data, model_times_data_oracle, ()),
     ("the matrix operand declared below the product", declared_below, declared_below_oracle, ()),
     ("(3 × 3 data) * (3 × 2 model) contracts", square_times_model, square_times_model_oracle, ()),
     ("(3 × 3 data) * (3 × 3 model) is Julia's matrix product", square_product,
-        square_product_oracle, (reread("K * outer", "3 × 3 matrix", "3 × 3 matrix"),)),
+        square_product_oracle, ()),
     ("(3 × 3 data) * (vector of 3) is Julia's matrix-vector product", square_times_vector,
         square_times_vector_oracle,
-        (reread("K * v", "3 × 3 matrix", "vector of 3 entries"),)),
+        ()),
     ("transpose(A) * A of a 2 × 2 model matrix", gram, gram_oracle,
-        (reread("transpose(A) * A", "2 × 2 matrix", "2 × 2 matrix"),)),
+        ()),
 )
 
 # Construction decides the product without a warning.
@@ -399,7 +396,7 @@ for (label, build, oracle, logs) in (
             function_results_oracle, ()),
         ("(3 × 3 function result) * (3 × 3 function result) is Julia's matrix product",
             function_results_square, function_results_square_oracle,
-            (reread("A * E", "3 × 3 matrix", "3 × 3 matrix"),)),
+            ()),
         ("(4 × 3 data) .* (vector of 4) scales rows", row_scaling, row_scaling_oracle, ()))
     @stestset "RKBRMI $label" begin
         backend, problem = consumer_problem(coreport_build(build, logs))

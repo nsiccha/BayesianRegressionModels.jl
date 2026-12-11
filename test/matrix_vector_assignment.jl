@@ -96,7 +96,7 @@ end
             # build says so), refused naming `.*` where it does not
             # (decision `0qvzfus`).
             if size(matrix, 2) == length(v)
-                bare = @test_logs (:warn, r"is Julia's matrix product") min_level=Logging.Warn bare_builder(rows)
+                bare = @test_logs min_level=Logging.Warn bare_builder(rows)
                 sb, rk = SBBRMI(bare; mod=@__MODULE__), RKBRMI(bare)
                 @test occursin("X * b", string(BayesianRegressionModels._rk_emit_ast(rk.plan).main))
                 residual = rows.y .- sum(matrix * v)
@@ -182,8 +182,8 @@ end
     """
     builder = brm(source; mod=@__MODULE__)
     @test occursin("X * coef", stan_code(SBBRMI(builder(training); mod=@__MODULE__)))
-    square_code = stan_code(SBBRMI(@test_logs((:warn, r"is Julia's matrix product"),
-        min_level=Logging.Warn, builder(square)); mod=@__MODULE__))
+    square_code = stan_code(SBBRMI(@test_logs(min_level=Logging.Warn, builder(square));
+        mod=@__MODULE__))
     @test occursin("X * coef", square_code)
     explicit_rows = brm(square, replace(source, "X * coef" => "X .* coef"); mod=@__MODULE__)
     @test square_code != stan_code(SBBRMI(explicit_rows; mod=@__MODULE__))

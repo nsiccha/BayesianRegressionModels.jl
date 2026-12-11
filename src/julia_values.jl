@@ -354,7 +354,7 @@ end
 # which the backends read by entry, the report of a backend's build says so.
 function _brm_julia_unread(x::ExprColumn, @nospecialize(f), state::_BRMJuliaValues,
         written::ExprColumn, reason::String)
-    state.final && isempty(get(ENV, "BRM_SYNTAX_REPORT", "")) && return x
+    state.final && !_brm_julia_reporting() && return x
     state.final && (f === (*) || _brm_is_elementwise_builtin(f)) || return x
     push!(state.issues, _BRMSyntaxIssue(:unread, state.key,
         _brm_julia_statement_text(state.key, state.statement),
@@ -365,12 +365,10 @@ end
 # Julia's whole-array call of an operator the backends read per entry.
 function _brm_julia_whole(x::ExprColumn, @nospecialize(f), values, state::_BRMJuliaValues,
         written::ExprColumn=x)
-    if !_BRM_JULIA_SYNTAX_STRICT[]
-        _brm_julia_issue!(state, :meaning, written, x, f, values,
-            "Julia's `$(_brm_julia_name(f))` of $(_brm_julia_operands_text(values)) " *
-            "acts on the whole array; BRM 0.2.x applied it to each entry")
-        return x
-    end
+    # A report names it for the migration of 0.2.x code, which read it by entry.
+    _brm_julia_reporting() && _brm_julia_issue!(state, :meaning, written, x, f, values,
+        "Julia's `$(_brm_julia_name(f))` of $(_brm_julia_operands_text(values)) " *
+        "acts on the whole array; BRM 0.2.x applied it to each entry")
     f === (*) && length(getargs(x)) == 2 && return ExprColumn(_brm_matvec, getargs(x)...)
     ExprColumn(_BRMJuliaCall(f), getargs(x)...)
 end
@@ -770,11 +768,8 @@ function _brm_julia_issue!(state::_BRMJuliaValues, kind::Symbol, written::ExprCo
     nothing
 end
 
-# While BRM's own sources are migrated this pass only reports (`false`): the
-# model keeps its 0.2.x meaning and each issue goes to the report file.
-const _BRM_JULIA_SYNTAX_STRICT = Ref(false)
-_brm_julia_values_active() =
-    _BRM_JULIA_SYNTAX_STRICT[] || !isempty(get(ENV, "BRM_SYNTAX_REPORT", ""))
+# Whether a report of the statements 0.2.x code spelled otherwise is asked for.
+_brm_julia_reporting() = !isempty(get(ENV, "BRM_SYNTAX_REPORT", ""))
 
 # `BRM_SYNTAX_REPORT=<file>` appends one line per issue, as tab-separated
 # `kind`, `file`, `line`, the statement's name, the call or statement as
@@ -861,7 +856,6 @@ is being built from `brmi`, so that no read is left for a later merge to bind.
 """
 Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); locations=(),
         final::Bool=false)
-    _brm_julia_values_active() || return brmi
     entries = _brm_operation_entries(brmi)
     state = _BRMJuliaValues(_brm_model_shape_probe(entries), IdDict{Any,Any}(),
         _BRMSyntaxIssue[], IdDict{Any,Any}(), :model, nothing, false, final)
@@ -877,11 +871,9 @@ Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); lo
     _brm_julia_cells!(state, entries)
     if !isempty(state.issues)
         _brm_julia_report(state.issues, locations)
-        refused = filter(issue -> issue.kind !== :unread, state.issues)
-        _BRM_JULIA_SYNTAX_STRICT[] && !isempty(refused) &&
-            throw(ArgumentError(_brm_julia_message(refused, locations)))
-        # A report changes nothing: the model keeps every node it had.
-        _BRM_JULIA_SYNTAX_STRICT[] || return brmi
+        # `:meaning` and `:unread` issues are listed in a report alone.
+        refused = filter(issue -> issue.kind === :refused || issue.kind === :law, state.issues)
+        isempty(refused) || throw(ArgumentError(_brm_julia_message(refused, locations)))
     end
     all(index -> resolved[index] === last(entries[index]), eachindex(resolved)) && return brmi
     BRMI(NamedTuple{Tuple(first.(entries))}(Tuple(resolved)), getfield(brmi, :documentation))

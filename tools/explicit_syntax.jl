@@ -2,19 +2,22 @@
 #
 # From BRM 0.3.0 model code follows Julia: an undotted operator or call means
 # what Julia makes of it for its operands, a dotted one applies to each entry,
-# and one law per entry is written `y .~ Normal.(mu, sigma)`. The last 0.2.x
-# release accepts both spellings and can list every statement that has to
-# change:
+# and one law per entry is written `y .~ Normal.(mu, sigma)`. A model written
+# in a 0.2.x spelling is refused when it is built, and BRM can list every
+# statement that has to change:
 #
-#     BRM_SYNTAX_REPORT=/tmp/brm-syntax.tsv julia --project=test test/runtests.jl
-#     julia tools/explicit_syntax.jl /tmp/brm-syntax.tsv
+#     BRM=$(julia --project=ENV -e 'using BayesianRegressionModels; print(pkgdir(BayesianRegressionModels))')
+#     BRM_SYNTAX_REPORT=/tmp/brm-syntax.tsv julia --project=ENV $BRM/tools/syntax_harvest.jl FILES...
+#     julia $BRM/tools/explicit_syntax.jl /tmp/brm-syntax.tsv
 #
-# The first command runs your models unchanged and appends one line per
-# statement to the report (it needs BayesianRegressionModels 0.2.557 or later,
-# and a fresh report file). The second inserts the dots, `Ref(...)` and
-# `[1:n]` into the sources, and prints what it could not place. Run both again
-# until the report stays empty: a statement can need a second pass once its
-# first rewrite changed what Julia makes of it.
+# The second command builds every model the files write, past the ones it
+# refuses, and appends one line per statement to the report (use a fresh
+# report file). Any run of your code with `BRM_SYNTAX_REPORT` set appends the
+# same lines, for each model it builds before the first refusal stops it. The
+# third inserts the dots, `Ref(...)` and `[1:n]` into the sources, and prints
+# what it could not place. Run both again until the report stays empty: a
+# statement can need a second pass once its first rewrite changed what Julia
+# makes of it.
 #
 # Options: `--dry-run` prints the edits without writing; `--root DIR` resolves
 # relative file names of the report against `DIR`.

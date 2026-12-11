@@ -110,12 +110,12 @@ end
         @test occursin("A *", stan_code(SBBRMI(model; mod=@__MODULE__)))
     end
     # A square design is Julia's matrix product too (up to BRM 0.2.550 it
-    # scaled rows, and the build says so); `.*` scales rows.
+    # scaled rows); `.*` scales rows.
     square = (; A=[1.0 0.2; 0.4 1.2], kind=["a", "b"], y=0.5)
     bare = brm("g ~ 1 + (1 | kind); value = A * exp.(g); y ~ Normal(sum(value), 1)"; mod=@__MODULE__)
     dotted = brm("g ~ 1 + (1 | kind); value = A .* exp.(g); y ~ Normal(sum(value), 1)"; mod=@__MODULE__)
-    bare_code = stan_code(SBBRMI(@test_logs((:warn, r"is Julia's matrix product"),
-        min_level=Logging.Warn, bare(square)); mod=@__MODULE__))
+    bare_code = stan_code(SBBRMI(@test_logs(min_level=Logging.Warn, bare(square));
+        mod=@__MODULE__))
     @test occursin("A *", bare_code)
     @test bare_code != stan_code(SBBRMI(dotted(square); mod=@__MODULE__))
 end

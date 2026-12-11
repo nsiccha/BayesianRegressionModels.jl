@@ -12,16 +12,9 @@
 # `BayesianRegressionModels:julia-syntax/decisions/2026-12-11T14-34-28-218-020nslb`).
 # Nothing is reinterpreted, on either backend.
 #
-# 0.2.557 holds this reading behind `_BRM_JULIA_SYNTAX_STRICT`, off by default;
-# this file turns it on for its own models. 0.3.0 has no other reading and the
-# switch goes away.
 using Test, Distributions, LinearAlgebra, BayesianRegressionModels, CategoricalArrays
 using ReactiveKernels, ReactiveKernelsPPL
 using BayesianRegressionModels: Cumulative, ProbitLink
-
-const strict_syntax = BayesianRegressionModels._BRM_JULIA_SYNTAX_STRICT
-const strict_syntax_before = strict_syntax[]
-strict_syntax[] = true
 
 const refusal_rows = (;
     y=[0.3, -0.4, 1.1, 0.8], x=[0.1, 0.4, -0.2, 0.7], w=[2.0, 0.5, 1.5, 1.0],
@@ -39,8 +32,6 @@ function refusal(build)
         sprint(showerror, err)
     end
 end
-
-try
 
 @testset "a value Julia does not define is refused with its dotted spelling" begin
     d = refusal_rows
@@ -404,8 +395,4 @@ end
     @test occursin("cells_cell = exp.(a .+ paths[i])", program)
     @test occursin("location_cell = a + sum(cells_cell) - axis[i]", program)
     @test !occursin("stan_add", program) && !occursin("stan_sub", program)
-end
-
-finally
-    strict_syntax[] = strict_syntax_before
 end

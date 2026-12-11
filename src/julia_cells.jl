@@ -147,8 +147,14 @@ end
 function _brm_cell_dotted(call::Expr)
     Meta.isexpr(call, :call) || return call
     callee = first(call.args)
-    callee isa Symbol && Base.isoperator(callee) && !startswith(string(callee), ".") &&
-        return Expr(:call, Symbol(:., callee), call.args[2:end]...)
+    if callee isa Symbol && Base.isoperator(callee) && !startswith(string(callee), ".")
+        # `a + v + 1` is one call of `+` in Julia; dotted, it is written as the
+        # chain `a .+ v .+ 1`, which broadcasts the same sum.
+        dotted = Symbol(:., callee)
+        operands = call.args[2:end]
+        length(operands) <= 2 && return Expr(:call, dotted, operands...)
+        return foldl((left, right) -> Expr(:call, dotted, left, right), operands)
+    end
     Expr(:., callee, Expr(:tuple, call.args[2:end]...))
 end
 

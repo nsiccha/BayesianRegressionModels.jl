@@ -105,8 +105,8 @@ end
 
     # An offset supplies one value per predictor row, never an entire matrix.
     # Bare `*` is Julia's matrix product for a fresh square design too (up to
-    # BRM 0.2.550 it scaled rows there, giving a matrix, and the build says
-    # so); explicit row scaling stays distinct from contraction.
+    # BRM 0.2.550 it scaled rows there, giving a matrix); explicit row scaling
+    # stays distinct from contraction.
     square = merge(data, (; X=[1.0 0.2; 0.3 0.8], y=[0.2, -0.1]))
     # A fitted contraction stays a contraction when the new design is square.
     # Use declared coefficients here: random-walk terms themselves prohibit
@@ -117,7 +117,7 @@ end
     for u in (zeros(3), [0.2, -0.3, 0.1])
         check_consumer_point(replay_problem, u, x -> oracle(x, square))
     end
-    fresh_model = @test_logs (:warn, r"`X \* exp\.\(b\)` is Julia's matrix product of a 2 × 2 matrix") min_level=Logging.Warn builder(square)
+    fresh_model = @test_logs min_level=Logging.Warn builder(square)
     fresh, fresh_problem = consumer_problem(fresh_model)
     @test coordinate_names(fresh.model.layout) == names
     for u in (zeros(3), [0.2, -0.3, 0.1])

@@ -257,7 +257,7 @@ end
     end
     square = merge(call_data, (; X=[1.0 0 0 0 0; 0 1 0 0 0; 0 0 1 0 0; 0 0 0 1 0; 0 0 0 0 1],
         y=2.0))
-    square_model = @test_logs (:warn, r"`X \* v` is Julia's matrix product of a 5 × 5 matrix and a vector of 5 entries") min_level=Logging.Warn square_builder(square)
+    square_model = @test_logs min_level=Logging.Warn square_builder(square)
     @test occursin("X * v", rkppl_source(RKBRMI(square_model); part=:main))
     # A call that fails on the placeholder values (exp(0.5 + x) > 1) tells
     # no shape: bare `*` stays Julia's, which checks the shapes when the

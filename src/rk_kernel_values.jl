@@ -1594,12 +1594,11 @@ const _RK_STAN_BINARY_DOCS = Dict{Symbol,Any}(
 # every such call bound the same helper. The executable program stays current.
 const _RK_LEGACY_CELL_ARITHMETIC = gensym(:legacy_cell_arithmetic)
 # A cell follows Julia (`julia_cells.jl`): its `+`/`-` is emitted as written,
-# and a number added to an array is refused when the model is built. Until
-# then, and for the comparison with a program saved before, a cell's undotted
-# binary `+`/`-` is Stan's.
+# and a number added to an array is refused when the model is built. Only the
+# comparison with a program saved by BRM 0.2.x reads a cell's undotted binary
+# `+`/`-` as Stan's.
 const _RK_STAN_CELL_ARITHMETIC = gensym(:stan_cell_arithmetic)
-_rk_stan_cell_arithmetic() = !_BRM_JULIA_SYNTAX_STRICT[] ||
-    get(task_local_storage(), _RK_STAN_CELL_ARITHMETIC, false) ||
+_rk_stan_cell_arithmetic() = get(task_local_storage(), _RK_STAN_CELL_ARITHMETIC, false) ||
     get(task_local_storage(), _RK_LEGACY_CELL_ARITHMETIC, false)
 function _rk_kernel_stan_arithmetic(defs, bindings, taken, head, operands)
     if defs === nothing || any(operand -> Meta.isexpr(operand, :...), operands) ||

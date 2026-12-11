@@ -11,8 +11,9 @@
 # statement, also inside `@testset`, `for`, `let` and `begin` blocks, so a
 # model written below a failed line is still built. Backend construction stops
 # right after the syntax pass (the pass runs first there), which is what makes
-# a file take seconds. The report then lists every statement of every built
-# model that 0.3.0 changes or refuses.
+# a file take seconds. The report then lists every statement that 0.3.0
+# changes or refuses, of every model the files write: a model the syntax pass
+# refuses is listed before it is refused, and counted under `refused`.
 using BayesianRegressionModels
 const BRM = BayesianRegressionModels
 
@@ -25,7 +26,7 @@ Base.showerror(io::IO, ::HarvestStop) = print(io, "harvest: backend construction
     throw($HarvestStop())
 end
 
-const COUNTS = Dict(:statements => 0, :errors => 0, :stops => 0)
+const COUNTS = Dict(:statements => 0, :errors => 0, :stops => 0, :refused => 0)
 const ERRORS = Dict{String,Int}()
 
 function note(err)
@@ -34,6 +35,8 @@ function note(err)
     end
     if err isa HarvestStop
         COUNTS[:stops] += 1
+    elseif err isa ArgumentError && startswith(err.msg, "@brm: model code follows Julia")
+        COUNTS[:refused] += 1
     else
         COUNTS[:errors] += 1
         key = first(split(sprint(showerror, err), '\n'))
@@ -166,7 +169,7 @@ end
 const OUT = stdout
 for (i, file) in enumerate(ARGS)
     started = time()
-    before = (COUNTS[:errors], COUNTS[:stops])
+    before = (COUNTS[:errors], COUNTS[:stops], COUNTS[:refused])
     println(OUT, "START ", basename(file)); flush(OUT)
     # What a file prints, and what its remaining checks report, is not the harvest.
     redirect_stdout(devnull) do
@@ -179,11 +182,13 @@ for (i, file) in enumerate(ARGS)
         end
     end
     println(OUT, "DONE ", rpad(basename(file), 52), lpad(string(round(time() - started; digits=1), " s"), 9),
-        "  stops=", COUNTS[:stops] - before[2], " errors=", COUNTS[:errors] - before[1])
+        "  stops=", COUNTS[:stops] - before[2], " refused=", COUNTS[:refused] - before[3],
+        " errors=", COUNTS[:errors] - before[1])
     flush(OUT)
 end
 println("\nharvest: ", COUNTS[:statements], " top-level statements, ", COUNTS[:stops],
-    " backend constructions skipped, ", COUNTS[:errors], " other errors")
+    " backend constructions skipped, ", COUNTS[:refused], " models refused by the syntax pass, ",
+    COUNTS[:errors], " other errors")
 for (key, count) in sort!(collect(ERRORS); by=last, rev=true)[1:min(end, 40)]
     println(lpad(count, 6), "  ", key)
 end

@@ -7,8 +7,8 @@
 # and `BayesianRegressionModels:julia-syntax/decisions/2026-12-11T14-34-28-218-020nslb`):
 # a dotted operator, call or law is Julia's broadcast, one value or one law per
 # entry. An explicit spelling has the density plain Julia computes from the
-# same line, prints as written, and gives both backends the program its 0.2.x
-# implicit spelling gave.
+# same line and prints as written; the 0.2.x implicit spelling it replaces is
+# refused when the model is built.
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using LinearAlgebra
 
@@ -117,11 +117,11 @@ const coarsened_rows = (; x=collect(range(-1.1, 1.3; length=6)),
     y_min=categorical([0, 1, 2, 2, 3, 1]; levels=0:4, ordered=true),
     y_max=categorical([0, 1, 3, 2, 3, 3]; levels=0:4, ordered=true))
 
-# The 0.2.x implicit spelling of each statement and its explicit one. Until
-# 0.3.0 removes the implicit ones, both give the same programs.
+# The 0.2.x implicit spelling of each statement, which builds no model, and its
+# explicit one. In 0.2.557 both gave both backends the same programs.
 const explicit_pairs = (
     "a normal response" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             s ~ Exponential(1)
             y ~ Normal(mu, s)
@@ -132,7 +132,7 @@ const explicit_pairs = (
             y .~ Normal.(mu, s)
         end)),
     "a count with a transformed rate" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             cnt ~ Poisson(exp(mu))
         end),
@@ -141,7 +141,7 @@ const explicit_pairs = (
             cnt .~ Poisson.(exp.(mu))
         end)),
     "a truncated law" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             s ~ Exponential(1)
             pos ~ truncated(Normal(mu, s); lower=0.0)
@@ -154,7 +154,7 @@ const explicit_pairs = (
     # Julia's broadcast passes a keyword whole, so a bound that differs by row
     # is an argument.
     "a bound that differs by row" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             s ~ Exponential(1)
             y ~ censored(Normal(mu, s); lower=lo)
@@ -165,7 +165,7 @@ const explicit_pairs = (
             y .~ censored.(Normal.(mu, s), lo, nothing)
         end)),
     "an interval's upper end by row" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             s ~ Exponential(1)
             y ~ interval_censored(Normal(mu, s); upper=hi)
@@ -177,7 +177,7 @@ const explicit_pairs = (
         end)),
     # `vcat.(A, B)` is each row's list of laws; the weights go whole to every row.
     "a mixture whose components differ by row" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu1 ~ 1 + x
             mu2 ~ 1
             y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [0.4, 0.6])
@@ -188,7 +188,7 @@ const explicit_pairs = (
             y .~ MixtureModel.(vcat.(Normal.(mu1, 0.5), Normal.(mu2, 0.5)), Ref([0.4, 0.6]))
         end)),
     "one mixture every row is drawn from" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             wts ~ Dirichlet([1.0, 1.0])
             y ~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)
         end),
@@ -197,7 +197,7 @@ const explicit_pairs = (
             y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)
         end)),
     "arithmetic inside a law" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             sh ~ Exponential(1)
             pos ~ Gamma(sh, exp(mu) / sh)
@@ -208,7 +208,7 @@ const explicit_pairs = (
             pos .~ Gamma.(sh, exp.(mu) ./ sh)
         end)),
     "an assignment" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             a ~ Normal(0, 1)
             s ~ Exponential(1)
             mu = a + x * w - exp(x) / 2
@@ -221,7 +221,7 @@ const explicit_pairs = (
             y .~ Normal.(mu, s)
         end)),
     "a response with missing entries" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             s ~ Exponential(1)
             mi(ym) ~ Normal(mu, s)
@@ -232,7 +232,7 @@ const explicit_pairs = (
             mi(ym) .~ Normal.(mu, s)
         end)),
     "two responses in one statement" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             mu ~ 1 + x
             (y, pos) ~ Normal(mu, 1)
         end),
@@ -241,7 +241,7 @@ const explicit_pairs = (
             (y, pos) .~ Normal.(mu, 1)
         end)),
     "a coarsened range by row" => (
-        @brm(coarsened_rows, begin
+        () -> @brm(coarsened_rows, begin
             eta ~ 0 + x
             y_min ~ coarsened(Ordinal(BayesianRegressionModels.Cumulative(),
                 BayesianRegressionModels.ProbitLink(), eta); upper=y_max)
@@ -252,7 +252,7 @@ const explicit_pairs = (
                 BayesianRegressionModels.ProbitLink(), eta), y_max)
         end)),
     "an argument every entry's law takes whole" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             s ~ Dirichlet([2.0, 5.0])
             b01 ~ Categorical(s)
         end),
@@ -261,7 +261,7 @@ const explicit_pairs = (
             b01 .~ Categorical.(Ref(s))
         end)),
     "one law every entry is drawn from" => (
-        @brm(explicit_rows, begin
+        () -> @brm(explicit_rows, begin
             s ~ Dirichlet([2.0, 5.0])
             b01 ~ Categorical(s)
         end),
@@ -271,11 +271,19 @@ const explicit_pairs = (
         end)),
 )
 
-@stestset "an explicit spelling gives both backends the 0.2.x program" begin
+@stestset "an implicit spelling is refused and its explicit one builds on both backends" begin
     for (label, (implicit, explicit)) in explicit_pairs
         @testset "$label" begin
-            @test explicit_stan(explicit) == explicit_stan(implicit)
-            @test explicit_rk(explicit) == explicit_rk(implicit)
+            refused = try
+                implicit()
+                nothing
+            catch err
+                err isa ArgumentError || rethrow()
+                sprint(showerror, err)
+            end
+            @test refused !== nothing && occursin("model code follows Julia", refused)
+            @test !isempty(explicit_stan(explicit))
+            @test !isempty(explicit_rk(explicit))
         end
     end
     @test occursin("b01 .~ Categorical.(Ref(s))",
@@ -292,7 +300,7 @@ const explicit_pairs = (
         shown("one mixture every row is drawn from"))
 end
 
-@stestset "the syntax report names each implicit spelling's replacement and changes nothing" begin
+@stestset "the syntax report names each implicit spelling's replacement" begin
     d = explicit_rows
     build() = @brm d begin
         a ~ Normal(0, 1)
@@ -310,10 +318,9 @@ end
         y .~ Normal.(mu, s)
         cnt .~ Poisson.(exp.(a .* x))
     end
-    plain = build()
     path = tempname()
-    reported = withenv(build, "BRM_SYNTAX_REPORT" => path)
-    @test sprint(show, reported) == sprint(show, plain)
+    # The model is refused as it is without a report.
+    @test_throws ArgumentError withenv(build, "BRM_SYNTAX_REPORT" => path)
     rows = [split(line, '\t') for line in readlines(path)]
     @test all(row -> length(row) == 7 && row[2] == @__FILE__, rows)
     replacements = Dict(row[5] => row[6] for row in rows)

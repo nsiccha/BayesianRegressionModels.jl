@@ -60,14 +60,23 @@ end
     @test values ≈ expected rtol=1e-12
 end
 
-@stestset "only operator calls with two operands take Stan's scalar-with-array semantics" begin
+@stestset "a cell's + and - are Julia's; a saved 0.2.x program's binary ones are Stan's" begin
     function bind(ex; defs=nothing)
         bindings = Pair{Symbol,Any}[]
         BRM._rk_kernel_bind_calls(ex, @__MODULE__, bindings, Set{Symbol}(); defs),
             last.(bindings)
     end
-    # Unary `+`/`-` mean the same in Julia and Stan and keep their spelling,
-    # and so does a broadcast, which already combines a scalar with each entry.
+    # A cell follows Julia (decision `0qvzfus`): every `+`/`-` keeps its
+    # spelling, and a number added to an array is refused when the model is
+    # built (test/julia_syntax_refusals.jl).
+    for ex in (:(-x), :(+x), :((-).(x)), :(exp.(-x)), :((-).(a, b)), :(a .+ b),
+            :(a + b), :(a - b - c), :(x[i - 1] + 1))
+        @test bind(ex) == (ex, [])
+        @test bind(ex; defs=Expr[]) == (ex, [])
+    end
+    # A fitted state saved by BRM 0.2.x holds Stan's `+`/`-` for a cell's
+    # binary calls, and is compared in that spelling (src/rk_fitted_state.jl).
+    task_local_storage(BRM._RK_STAN_CELL_ARITHMETIC, true) do
     for ex in (:(-x), :(+x), :((-).(x)), :(exp.(-x)), :((-).(a, b)), :(a .+ b))
         @test bind(ex) == (ex, [])
         @test bind(ex; defs=Expr[]) == (ex, [])
@@ -91,11 +100,27 @@ end
     end
     @test BRM._rk_kernel_stan_sub(1.0, [2.0, 3.0]) == [-1.0, -2.0]
     @test BRM._rk_kernel_stan_sub([1.0]...) == -1.0
+    end
 end
 
 module StanArithmeticScope
 using BayesianRegressionModels, Distributions
 function build(data)
+    @brm data begin
+        a ~ Normal(0, 1)
+        c ~ Normal(0, 1)
+        sigma ~ Exponential(1)
+        @plate for i in eachindex(t)
+            m = a .+ t[i] .* exp(c) .+ 0.5
+            d = m .- a
+            w = d - t[i]
+            loc = w .+ 0.01 * sum(t[i] * t[i]' * t[i])
+            y[i] ~ normal(loc, sigma)
+        end
+    end
+end
+# The cell as BRM 0.2.x read it, with Stan's scalar-with-array `+` and `-`.
+function build_undotted(data)
     @brm data begin
         a ~ Normal(0, 1)
         c ~ Normal(0, 1)
@@ -111,18 +136,32 @@ function build(data)
 end
 end
 
-@stestset "a cell's Stan + and - are kernels RK splices: scalar with array, Julia otherwise" begin
+@stestset "a cell's + and - are Julia's: a number with an array is dotted" begin
     data = (; t=[[0.5, 1.0, 1.5], [2.0], [0.25, 0.75]],
         y=[[0.1, -0.2, 0.3], [0.4], [-0.1, 0.2]])
+    # Julia has no `+` of a number and a vector: each such call is refused,
+    # naming its dotted spelling.
+    message = try
+        StanArithmeticScope.build_undotted(data)
+        nothing
+    catch err
+        err isa ArgumentError || rethrow()
+        sprint(showerror, err)
+    end
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("Write `(a .+ t[i] .* exp(c)) .+ 0.5`", message)
+        @test occursin("Write `m .- a`", message)
+    end
     brmi = StanArithmeticScope.build(data)
     program = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi))
     main = sprint(Base.show_unquoted, program.main)
-    # Scalar with array (`a + v + 0.5`, `m - a`, `w + …`) and array with
-    # array (`d - t[i]`) each call the program's kernel; no helper is bound.
-    @test occursin("m = stan_add(stan_add(a, t[i] .* exp(c)), 0.5)", main)
-    @test occursin("w = stan_sub(d, t[i])", main)
+    # The program holds the cell's calls as written: no Stan kernel, no helper.
+    @test occursin("m = (a .+ t[i] .* exp(c)) .+ 0.5", main) ||
+        occursin("m = a .+ t[i] .* exp(c) .+ 0.5", main)
+    @test occursin("w = d - t[i]", main)
+    @test !occursin("stan_add", main) && !occursin("stan_sub", main)
     @test !occursin("_rk_kernel_stan", main)
-    @test count(d -> occursin("@kernel", string(d)), program.defs) >= 2
     backend, problem = consumer_problem(brmi)
     names = coordinate_names(backend.model.layout)
     ia, ic, is = (coordinate(names, n) for n in (:a, :c, :sigma))

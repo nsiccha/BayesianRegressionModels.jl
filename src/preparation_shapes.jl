@@ -86,21 +86,10 @@ end
 # Bare `*` with a matrix operand, given both operands' shapes: Julia's `*`.
 # A product Julia defines is that product, square and same-size shapes
 # included; one Julia has none for is refused here rather than at the first
-# evaluation, naming `.*` when the shapes broadcast. `reread` marks shapes that
-# earlier BRM releases broadcast instead: where that gave another value, the
-# build says so (snag `rkbrmi-data-matr-1e10eb6b`).
-function _brm_shaped_product(x, b, left::Tuple, right::Tuple; reread=true)
+# evaluation, naming `.*` when the shapes broadcast.
+function _brm_shaped_product(x, b, left::Tuple, right::Tuple)
     broadcasts = _brm_shapes_broadcast(left, right)
-    if !isnothing(_brm_product_shape(left, right))
-        # With an inner extent of one the product is an outer product, the
-        # broadcast's value too.
-        reread && broadcasts && _brm_inner_extent(left) > 1 &&
-            @warn "@brm: `$x * $b` is Julia's matrix product of a " *
-                "$(_brm_shape_text(left)) and a $(_brm_shape_text(right)). Earlier BRM " *
-                "releases broadcast these shapes elementwise; write " *
-                "`$x .* $b` for that." maxlog=1 _id=(:brm_reread, string(x), string(b), left, right)
-        return ExprColumn(_brm_matvec, x, b)
-    end
+    isnothing(_brm_product_shape(left, right)) || return ExprColumn(_brm_matvec, x, b)
     need = length(left) == 2 ? "a right operand with $(last(left)) " *
         "$(last(left) == 1 ? "row" : "rows")" : "a one-row matrix on the right"
     otherwise = broadcasts ? "Write `$x .* $b` for the elementwise product." :
@@ -109,8 +98,6 @@ function _brm_shaped_product(x, b, left::Tuple, right::Tuple; reread=true)
         "by a $(_brm_shape_text(right)), which Julia's `*` does not define: it " *
         "needs $need. $otherwise"))
 end
-_brm_inner_extent(left::Tuple{Int,Int}) = last(left)
-_brm_inner_extent(::Tuple) = 1
 
 function _brm_shapes_broadcast(left::Tuple, right::Tuple)
     try
