@@ -881,7 +881,7 @@ long(data) = @brm data begin
     V = delay(C, no_past, D) do d
         delay_pmf[d + 1]
     end
-    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv) + sum(Z) + sum(V)) / 1e4, 1.0)
+    y .~ Normal.((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv) + sum(Z) + sum(V)) / 1e4, 1.0)
 end
 matrix(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
@@ -898,7 +898,7 @@ matrix(data) = @brm data begin
     V = delay(C, D) do d
         delay_pmf[d + 1]
     end
-    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv) + sum(Z) + sum(V)) / 1e4, 1.0)
+    y .~ Normal.((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv) + sum(Z) + sum(V)) / 1e4, 1.0)
 end
 # the snag's model (BatchedNUTS, snag epirenewal-patch-885a1754): a T × P R from a shared
 # rate and per-patch deviations, its seeded past, and the national total as row sums; once
@@ -910,7 +910,7 @@ toy_wrapped(d) = @brm d begin
     seeded = (2.0 .* exp.(r .* seed_age)) * transpose(exp.(dv) ./ sum(exp.(dv)))
     Rm = exp.(base .+ r) * transpose(exp.(dv))
     I_p = vcat(seeded, reshape(renewal(g, vec(Rm[rdays, :]), seeded; pop = pops), n_ren, n_p))
-    y ~ Normal(vec(sum(I_p; dims = 2)), 1.0)
+    y .~ Normal.(vec(sum(I_p; dims = 2)), 1.0)
 end
 toy_matrix(d) = @brm d begin
     r ~ LogNormal(log(0.1), 0.3)
@@ -918,7 +918,7 @@ toy_matrix(d) = @brm d begin
     seeded = (2.0 .* exp.(r .* seed_age)) * transpose(exp.(dv) ./ sum(exp.(dv)))
     Rm = exp.(base .+ r) * transpose(exp.(dv))
     I_p = vcat(seeded, renewal(g, Rm[rdays, :], seeded; pop = pops))
-    y ~ Normal(vec(sum(I_p; dims = 2)), 1.0)
+    y .~ Normal.(vec(sum(I_p; dims = 2)), 1.0)
 end
 end
 
@@ -1000,29 +1000,29 @@ using ..EpiRenewal
 delay_past(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = delay(pmf, Im .* exp(scale), past)
-    y ~ Normal(sum(Y), 1.0)
+    y .~ Normal.(sum(Y), 1.0)
 end
 delay_past_body(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = delay(Im .* exp(scale), past, 2) do d
         pmf[d + 1]
     end
-    y ~ Normal(sum(Y), 1.0)
+    y .~ Normal.(sum(Y), 1.0)
 end
 renewal_past(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = renewal(pmf, Rm .* exp(scale), past)
-    y ~ Normal(sum(Y), 1.0)
+    y .~ Normal.(sum(Y), 1.0)
 end
 pooled_past(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = renewal(pmf, Rm .* exp(scale), past; pop = 100.0)
-    y ~ Normal(sum(Y), 1.0)
+    y .~ Normal.(sum(Y), 1.0)
 end
 one_seed(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = seeded_history(seed, Rm .* exp(scale), pmf, 3)
-    y ~ Normal(sum(Y), 1.0)
+    y .~ Normal.(sum(Y), 1.0)
 end
 # Separate inputs let each check fail in isolation while sharing a Stan build.
 widths(data) = @brm data begin

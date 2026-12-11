@@ -61,9 +61,9 @@ end
 end
 
 @stestset "a cell's + and - are Julia's; a saved 0.2.x program's binary ones are Stan's" begin
-    function bind(ex; defs=nothing)
+    function bind(ex; defs=nothing, julia=false)
         bindings = Pair{Symbol,Any}[]
-        BRM._rk_kernel_bind_calls(ex, @__MODULE__, bindings, Set{Symbol}(); defs),
+        BRM._rk_kernel_bind_calls(ex, @__MODULE__, bindings, Set{Symbol}(); defs, julia),
             last.(bindings)
     end
     # A cell follows Julia (decision `0qvzfus`): every `+`/`-` keeps its
@@ -77,6 +77,10 @@ end
     # A fitted state saved by BRM 0.2.x holds Stan's `+`/`-` for a cell's
     # binary calls, and is compared in that spelling (src/rk_fitted_state.jl).
     task_local_storage(BRM._RK_STAN_CELL_ARITHMETIC, true) do
+    # Even during that comparison, a comprehension outside the cell keeps
+    # Julia's arithmetic throughout its body.
+    ex = :([x[i] + a - b for i in 1:n])
+    @test bind(ex; julia=true) == (ex, [])
     for ex in (:(-x), :(+x), :((-).(x)), :(exp.(-x)), :((-).(a, b)), :(a .+ b))
         @test bind(ex) == (ex, [])
         @test bind(ex; defs=Expr[]) == (ex, [])

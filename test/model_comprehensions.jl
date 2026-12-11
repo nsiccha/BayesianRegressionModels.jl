@@ -30,13 +30,13 @@ const comprehension_model = @brm begin
     dg[1:n3] .~ Normal.(0.0, 1.0)
     lo[1:nl] .~ Normal.(0.0, 1.0)
     A = [i == j ? exp(dg[i]) : i > j ? lo[pos[i, j]] : 0.0 for i in 1:n3, j in 1:n3]
-    y ~ Normal(vec(sum(A; dims=2)), 1.0)
+    y .~ Normal.(vec(sum(A; dims=2)), 1.0)
 end
 const function_model = @brm begin
     dg[1:n3] .~ Normal.(0.0, 1.0)
     lo[1:nl] .~ Normal.(0.0, 1.0)
     A = tri_factor(exp.(dg), lo)
-    y ~ Normal(vec(sum(A; dims=2)), 1.0)
+    y .~ Normal.(vec(sum(A; dims=2)), 1.0)
 end
 
 tri_value(dg, lo, data) = [i == j ? exp(dg[i]) : i > j ? lo[data.pos[i, j]] : 0.0
@@ -108,7 +108,7 @@ end
         dg[1:n3] .~ Normal.(0.0, 1.0)
         s = sum(exp(dg[k]) for k in 1:n3)
         v = Float64[w[k] * dg[k] + s for k in 1:n3]
-        y ~ Normal([v[i] - dg[i] / 2 for i in 1:n3], 1.0)
+        y .~ Normal.([v[i] - dg[i] / 2 for i in 1:n3], 1.0)
     end
     function generated_oracle(values)
         dg = values.dg
@@ -128,7 +128,7 @@ sum_of(values) = sum(values)
         dg[1:n3] .~ Normal.(0.0, 1.0)
         s = sum_of(exp(dg[k]) for k in 1:n3)
         t = sum([dg[i] for i in 1:n3 if i > 1])
-        y ~ Normal([pi * dg[i] + s - t for i in 1:n3], 1.0)
+        y .~ Normal.([pi * dg[i] + s - t for i in 1:n3], 1.0)
     end
     function consumed_oracle(values)
         dg = values.dg
@@ -146,7 +146,7 @@ end
     nested = @brm data begin
         dg[1:n3] .~ Normal.(0.0, 1.0)
         s = sum([dg[i] * dg[j] for i in 1:n3 for j in 1:i])
-        y ~ Normal(s, 1.0)
+        y .~ Normal.(s, 1.0)
     end
     nested_oracle(dg) = sum(logpdf.(Normal(), dg)) +
         sum(logpdf.(Normal(sum(dg[i] * dg[j] for i in 1:3 for j in 1:i), 1.0), data.y))
@@ -164,7 +164,7 @@ end
         dg[1:n3] .~ Normal.(0.0, 1.0)
         k ~ Normal(0.0, 1.0)
         v = [dg[i] * i + sum(k for k in 1:i) for i in 1:n3]
-        y ~ Normal(v .+ k, 1.0)
+        y .~ Normal.(v .+ k, 1.0)
     end
     function shadowed_oracle(values)
         dg, k = values.dg, only(values.k)
@@ -182,7 +182,7 @@ end
     product = @brm data begin
         dg[1:n3] .~ Normal.(0.0, 1.0)
         v = [exp(dg[i]) for i in 1:n3]
-        y ~ Normal(X * v, 1.0)
+        y .~ Normal.(X * v, 1.0)
     end
     product_oracle(values) = sum(logpdf.(Normal(), values.dg)) +
         sum(logpdf.(Normal.(data.X * exp.(values.dg), 1.0), data.y))
