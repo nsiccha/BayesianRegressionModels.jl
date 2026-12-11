@@ -339,6 +339,17 @@ end
     # A law whose array argument it takes whole is one law for every entry.
     @test replacements["b01 ~ Categorical(p)"] == "b01 .~ Categorical(p)"
     @test count(row -> row[1] == "law", rows) == 3
+    # A statement no block locates is listed at its caller's line, also when
+    # the report placed the same statement of another model before.
+    twice = tempname()
+    @test_throws ArgumentError withenv(() -> @brm(d, begin
+        y ~ Normal(x, 1)
+    end), "BRM_SYNTAX_REPORT" => twice)
+    @test_throws ArgumentError withenv(() -> @brm(d, y ~ Normal(x, 1)),
+        "BRM_SYNTAX_REPORT" => twice)
+    rows = [split(line, '\t') for line in readlines(twice)]
+    @test count(row -> row[5] == "y ~ Normal(x, 1)", rows) == 2
+    @test length(unique(row[3] for row in rows)) == 2
     # The explicit spellings are Julia's already: nothing is listed.
     clean = tempname()
     withenv(explicit, "BRM_SYNTAX_REPORT" => clean)

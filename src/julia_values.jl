@@ -776,11 +776,14 @@ _brm_julia_reporting() = !isempty(get(ENV, "BRM_SYNTAX_REPORT", ""))
 # written, its explicit spelling and the reason: the input of
 # `tools/explicit_syntax.jl`, which writes the explicit spellings into the
 # sources.
-# What this process has written to each report. A model is read when it is
-# built, when it is merged and when each backend is built: a statement the
-# report already places in its block is not listed again from a later reading,
-# which knows only the line that built the backend.
+# What this process has written to each report. A model that is built is read
+# again when it is merged and when each backend is built: a statement the
+# report already places in its block is not listed again from such a later
+# reading, which knows only the line that built the backend. A statement that
+# is refused ends its model's build, so nothing reads it later: it is listed
+# wherever it is found, also when another model wrote the same statement.
 const _BRM_JULIA_REPORTED = Set{UInt}()
+_brm_julia_read_again(issue::_BRMSyntaxIssue) = !(issue.kind in (:refused, :law))
 function _brm_julia_report(issues, locations)
     path = get(ENV, "BRM_SYNTAX_REPORT", "")
     isempty(path) && return nothing
@@ -792,7 +795,7 @@ function _brm_julia_report(issues, locations)
             what = hash((path, issue.kind, issue.key, issue.written, issue.replacement))
             file, line = _brm_julia_location(issue, locations)
             if isempty(string(file))
-                what in _BRM_JULIA_REPORTED && continue
+                _brm_julia_read_again(issue) && what in _BRM_JULIA_REPORTED && continue
                 # A statement no block locates (`@brm y ~ ...` on one line, a
                 # model put together by a program): the caller's line.
                 caller = something(caller, _brm_julia_caller())
