@@ -3204,6 +3204,13 @@ log-likelihoods, then the same cell under a row weight against the
 unweighted model: density, Reverse gradient, pointwise rows and NLME
 log-likelihoods all scale by the row weights, and its density and gradient
 match Stan.
+`rk_incell_censored_counts.jl` checks Poisson, NegativeBinomial and
+NegativeBinomial2 cells against independent count-mass and tail calculations,
+including the mass at an integer ceiling. It covers lower and two-sided
+bounds, uneven and empty cells, pointwise rows, Reverse gradients, printed
+source replay and compiled Stan parity. A weighted count cell reads a scan
+at selected days. Truncated and interval-censored Poisson and censored
+LogNormal cells exercise the shared bounded-family lowering beyond censoring.
 `rk_observed_graph_law.jl` checks the public inclusive threshold law's lower
 and upper branches and normalized interior in that built graph, against
 independent native values/gradients. The retained ordinary-constructor fixture
