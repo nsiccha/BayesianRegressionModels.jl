@@ -708,3 +708,126 @@ end
         end
     end
 end
+
+# ── several patches stated in matrices: a T × P series in, T × P out ──────────────
+# A model that keeps its per-patch series as days × patches matrices passes R (to
+# `seeded_history` and `renewal`) or I (to `delay`) as that matrix, patch g in column g, and
+# gets a T × P result. Each matrix form is the long-vector form above read back T × P: the
+# same numbers on Stan and on RKBRMI, independent, coupled or redistributed (its share as a
+# long vector or as T × P), with or without a pool, `delay` by a data vector or a `do` body. `R .* exp(scale)` keeps every value a model value (Stan's
+# transformed parameters, RK's values), at `scale = 0.1` here; one scalar response reads them
+# all, since SBBRMI cannot emit `vec` of a model matrix yet (StanBlocks has no `vec(::matrix)`).
+module MatrixModels
+using BayesianRegressionModels, StanBlocks
+using Distributions: Normal, LogNormal
+using ..EpiRenewal
+long(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    S = seeded_history(seeds, R .* exp(scale), gen_pmf, 14)
+    I = renewal(gen_pmf, R .* exp(scale), past; pop = pool)
+    C = renewal(gen_pmf, R .* exp(scale), past, mixing)
+    X = redistributed_renewal(gen_pmf, R .* exp(scale), past, flows, share; pop = pool)
+    Xv = redistributed_renewal(gen_pmf, R .* exp(scale), past, flows, share_m; pop = pool)
+    Y = delay(delay_pmf, I, past)
+    W = delay(C, past, D) do d
+        delay_pmf[d + 1]
+    end
+    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv)) / 1e4, 1.0)
+end
+matrix(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    S = seeded_history(seeds, Rm .* exp(scale), gen_pmf, 14)
+    I = renewal(gen_pmf, Rm .* exp(scale), past; pop = pool)
+    C = renewal(gen_pmf, Rm .* exp(scale), past, mixing)
+    X = redistributed_renewal(gen_pmf, Rm .* exp(scale), past, flows, share_m; pop = pool)
+    Xv = redistributed_renewal(gen_pmf, Rm .* exp(scale), past, flows, share; pop = pool)
+    Y = delay(delay_pmf, I, past)
+    W = delay(C, past, D) do d
+        delay_pmf[d + 1]
+    end
+    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv)) / 1e4, 1.0)
+end
+# the snag's model (BatchedNUTS, snag epirenewal-patch-885a1754): a T × P R from a shared
+# rate and per-patch deviations, its seeded past, and the national total as row sums; once
+# with the long-vector form wrapped in `vec` and `reshape`, once with the matrix form. Both
+# read the total through `vec`, so they run on RKBRMI only.
+toy_wrapped(d) = @brm d begin
+    r ~ LogNormal(log(0.1), 0.3)
+    dv[1:n_p] .~ Normal.(0.0, 0.3)
+    seeded = (2.0 .* exp.(r .* seed_age)) * transpose(exp.(dv) ./ sum(exp.(dv)))
+    Rm = exp.(base .+ r) * transpose(exp.(dv))
+    I_p = vcat(seeded, reshape(renewal(g, vec(Rm[rdays, :]), seeded; pop = pops), n_ren, n_p))
+    y ~ Normal(vec(sum(I_p; dims = 2)), 1.0)
+end
+toy_matrix(d) = @brm d begin
+    r ~ LogNormal(log(0.1), 0.3)
+    dv[1:n_p] .~ Normal.(0.0, 0.3)
+    seeded = (2.0 .* exp.(r .* seed_age)) * transpose(exp.(dv) ./ sum(exp.(dv)))
+    Rm = exp.(base .+ r) * transpose(exp.(dv))
+    I_p = vcat(seeded, renewal(g, Rm[rdays, :], seeded; pop = pops))
+    y ~ Normal(vec(sum(I_p; dims = 2)), 1.0)
+end
+end
+
+# Each named value on both backends at one point: Stan's transformed parameters (a matrix's
+# names run column by column, as `vec` does) and RK's values.
+function values_both(brmi, names, q)
+    stan = build(brmi)
+    all_names = BridgeStan.param_names(stan.model; include_tp=true)
+    constrained = BridgeStan.param_constrain(stan.model, q; include_tp=true)
+    rk = RKBRMI(brmi)
+    query = prepare_query(rk.model, BRM.rk_bound_plan(rk), names)
+    map(name -> constrained[startswith.(all_names, "$name.")], names), Base.invokelatest(query, q)
+end
+
+@testset "several patches stated in matrices: a T × P series in, T × P out" begin
+    patch_page = Page.renewal_patch_data()
+    gen, delay_pmf = Float64.(patch_page.gen_pmf), Float64.(patch_page.delay_pmf)
+    P, T, H = length(patch_page.pop), 60, 14
+    Rm = 1.4 .+ 0.3 .* sin.((1:T) ./ 7 .+ (1:P)' ./ 2)
+    past = 10.0 .* exp.(0.1 .* (-13:0)) .* (1:P)'
+    mixing = [g == h ? 0.7 : 0.3 / (P - 1) for g in 1:P, h in 1:P]
+    weights = [p == q ? 0.0 : exp(-abs(p - q) / 2) for p in 1:P, q in 1:P]
+    flows = weights ./ sum(weights; dims=1)
+    share_m = [0.05 + 0.03 * q + 0.2 * t / T for t in 1:T, q in 1:P]
+    shared = (; seeds=log.(5.0 .* (1:P)), gen_pmf=gen, delay_pmf, D=length(delay_pmf), Rm, past, mixing,
+              flows, share=vec(share_m), share_m)
+    names, q = (:S, :I, :C, :Y, :W, :X, :Xv), [0.1]
+    for pool in ([4e3 * g for g in 1:P], 3e4, Inf)
+        data = merge(shared, (; y=[0.0], R=vec(Rm), pool))
+        stan_long, rk_long = values_both(MatrixModels.long(data), names, q)
+        stan_matrix, rk_matrix = values_both(MatrixModels.matrix(data), names, q)
+        for (name, sl, rl, sm, rm) in zip(names, stan_long, rk_long, stan_matrix, rk_matrix)
+            @test size(rm) == (name === :S ? (H, P) : (T, P))
+            @test vec(rm) == vec(rl)                    # RK: the long vector, read back T × P
+            @test sm == sl                              # Stan: the same numbers, column by column
+            @test vec(rm) ≈ sm rtol = 1e-12             # and the two backends agree
+        end
+        # anchored to the reference process of the pool testset above
+        @test vec(rk_matrix[2]) ≈ pooled_reference(gen, vec(Rm) .* exp(0.1), past, pool) rtol = 1e-12
+        @test vec(rk_matrix[3]) ≈ pooled_reference(gen, vec(Rm) .* exp(0.1), past, mixing, Inf) rtol = 1e-12
+        redistributed = redistributed_reference(gen, vec(Rm) .* exp(0.1), past, flows, vec(share_m), pool)
+        @test vec(rk_matrix[6]) ≈ redistributed rtol = 1e-12
+        @test vec(rk_matrix[7]) ≈ redistributed rtol = 1e-12
+    end
+    # one posterior on Stan and RK (Enzyme reverse mode), and the RK program's JAX module
+    data = merge(shared, (; y=[0.0], pool=[4e3 * g for g in 1:P]))
+    same_jax_module(same_posterior_rk(MatrixModels.matrix(data); seeds=1:2)...; seeds=1:1)
+end
+
+@testset "the snag's model: the matrix form is its vec/reshape wrapping" begin
+    d = (; n=7, n_p=3, n_ren=5, rdays=[3, 4, 5, 6, 7], g=[0.5, 0.3, 0.2], base=collect(range(0.3, -0.2; length=7)),
+           pops=[50.0, 80.0, 30.0], seed_age=[-1.0, 0.0], y=[0.5, 1.0, 2.0, 3.0, 2.5, 2.0, 1.0])
+    wrapped, matrix = map((MatrixModels.toy_wrapped, MatrixModels.toy_matrix)) do model
+        BRM.rk_logdensity_problem(RKBRMI(model(d)); ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    end
+    @test LogDensityProblems.dimension(matrix) == LogDensityProblems.dimension(wrapped) == 4
+    for seed in 1:3
+        u = 0.3 .* randn(Xoshiro(seed), LogDensityProblems.dimension(wrapped))
+        lp, grad = LogDensityProblems.logdensity_and_gradient(matrix, u)
+        lp_wrapped, grad_wrapped = LogDensityProblems.logdensity_and_gradient(wrapped, u)
+        @test isfinite(lp) && all(isfinite, grad)
+        @test lp ≈ lp_wrapped rtol = 1e-12
+        @test grad ≈ grad_wrapped rtol = 1e-10 atol = 1e-12
+    end
+end

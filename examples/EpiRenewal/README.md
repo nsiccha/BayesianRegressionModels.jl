@@ -153,6 +153,26 @@ rows = epi_frame((; day, patch, cases, observed, seed_mean); time=:day, by=:patc
 data = merge(rows, (; gen_pmf, delay_pmf, pop, dist_flat, C))   # shared fields go in after
 ```
 
+## Several patches stated in matrices
+
+A model that keeps its per-patch series as `T × P` matrices (days by patches,
+patch `g` in column `g`) passes that matrix where the patch forms read the long
+vector, and gets a `T × P` result. This is `R` for `seeded_history`, `renewal`
+(independent or coupled) and `redistributed_renewal` (its `share` either way),
+with or without `pop`, and `I` for `delay` (a data vector or a `do` body). No
+`vec`, no `reshape`, and no extra data constants for the shapes:
+
+```julia
+past  = seeded_history(seeds, R_patch, gen_pmf, 14)     # R_patch: a T × P model value
+I     = renewal(gen_pmf, R_patch, past; pop = pop)       # T × P
+Y     = delay(delay_pmf, I, past)                        # T × P
+```
+
+Each matrix form is the long-vector form, read back `T × P`: `vec(I)` is what
+`renewal(gen_pmf, vec(R), past; pop)` returns. Its Stan function calls that one
+through `to_vector` and `to_matrix`, and its RK entry runs the same graph. The
+long-vector forms remain for rows that come from a formula (patch, then day).
+
 ## Line lists and counts that share one delay
 
 `epirenewal_shared_delay_model` (`models.jl`) samples one LogNormal reporting

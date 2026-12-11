@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.560
+
+- The EpiRenewal example package's patch forms also take the series as a
+  `T × P` matrix (days by patches, patch `g` in column `g`) and then return a
+  `T × P` matrix: `R` in `seeded_history(seeds, R, gen_pmf, H)`, in
+  independent or coupled `renewal(gen_pmf, R, past[, K]; pop)` and in
+  `redistributed_renewal(gen_pmf, R, past, flows, share; pop)` (its `share` a
+  long vector or `T × P`), and `I` in `delay(pmf, I, past)` and its `do` form.
+  A model whose per-patch series are matrices no longer wraps each call in
+  `vec` and `reshape` with extra data constants for the shapes. Each matrix
+  form is the long-vector form read back `T × P`, which stays for rows that
+  come from a formula. Stan and RKBRMI (Enzyme reverse mode) are one
+  posterior, and the JAX module equals the RK program.
+
 ## 0.2.559
 
 - RKBRMI admits `Chi(nu)` and `Chisq(nu)` as sampled-parameter priors: on a

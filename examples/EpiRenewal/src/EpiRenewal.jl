@@ -38,6 +38,13 @@ read it: **one row per (group, day), ordered by group and then by day, every
 group covering the same equally spaced days.** [`epi_frame`](@ref) sorts a table
 into that order and refuses one that cannot satisfy it. With several groups
 ("patches") a row vector is read as a `T × P` matrix, patch `g` in column `g`.
+
+A model that keeps its per-patch series as `T × P` matrices passes that matrix
+instead (`R` to `seeded_history`, `renewal` and `redistributed_renewal`, `I` to
+`delay`), and a `T × P` series gives a `T × P` result:
+
+    I = renewal(gen_pmf, R_patch, past; pop = N)   # R_patch T × P in, T × P out
+    Y = delay(delay_pmf, I, past)                  # T × P
 """
 module EpiRenewal
 
@@ -361,6 +368,27 @@ StanBlocks.@deffun begin
         end
         to_vector(Y)
     end
+
+    # ── several patches, the series as a T × P matrix (patch g in column g) ──
+    # The patch forms above with R (or I) given as the matrix their long vector
+    # reads: `to_vector` of it is that vector, patch by patch, and the result
+    # comes back T × P.
+    seeded_history(log_I0::vector[P], R::matrix[T, P], gen_pmf::vector[G], H::int)::matrix[H, P] =
+        seeded_history(log_I0, to_vector(R), gen_pmf, H)
+    renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P]; pop = positive_infinity())::matrix[T, P] =
+        to_matrix(renewal(gen_pmf, to_vector(R), past; pop = pop), T, P)
+    renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], K::matrix[P, P]; pop = positive_infinity())::matrix[T, P] =
+        to_matrix(renewal(gen_pmf, to_vector(R), past, K; pop = pop), T, P)
+    delay(pmf::vector[D], I::matrix[T, P], past::matrix[H, P])::matrix[T, P] =
+        to_matrix(delay(pmf, to_vector(I), past), T, P)
+    delay(pmf, I::matrix[T, P], past::matrix[H, P], D::int)::matrix[T, P] =
+        to_matrix(delay(pmf, to_vector(I), past, D), T, P)
+    redistributed_renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], flows::matrix[P, P],
+                          share::vector[N]; pop = positive_infinity())::matrix[T, P] =
+        to_matrix(redistributed_renewal(gen_pmf, to_vector(R), past, flows, share; pop = pop), T, P)
+    redistributed_renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], flows::matrix[P, P],
+                          share::matrix[T, P]; pop = positive_infinity())::matrix[T, P] =
+        to_matrix(redistributed_renewal(gen_pmf, to_vector(R), past, flows, to_vector(share); pop = pop), T, P)
 
     # ── mixing between patches ──
     # gravity weights: K[g, h] is the share of patch g's infection pressure that comes from patch h;
