@@ -1,5 +1,18 @@
 # Running the tests
 
+`rk_hsgp_cpp.jl` runs the pinned ReactiveKernels package's BRM acceptance
+fixture against this checkout. It covers the four nonperiodic HSGP covariance
+families with fitted and fixed domains, cumulative paths and a periodic control.
+It compares compiled values and ordinary static-Enzyme gradients with native
+Enzyme, reusing compiled libraries across three runtime sizes/settings and
+checking repeated calls and unchanged inputs. Set `RK_CPP_ENZYME_PLUGIN` to
+an LLVM 21 Enzyme plugin and provide `clang++-21` and `opt-21`; set
+`RK_CPP_BOOST_INCLUDE` if Boost is outside the compiler's include path.
+`BRM_CPP_HSGP_OUTPUT` optionally names a directory retaining generated code,
+IR, libraries and compiler logs. Without the plugin the runtime check is
+explicitly skipped. The shared fixture and ABI bridge live at
+`benchmark/cpp_hsgp/` in the exact RK revision selected by `setup_env.jl`.
+
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
 one process:
 
