@@ -55,7 +55,10 @@ end
 _brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
 
 _brm_cell_parts(x::Expr) = Any[arg for arg in x.args if !(arg isa LineNumberNode)]
-_brm_cell_text(x) = sprint(Base.show_unquoted, x isa Expr ? Base.remove_linenums!(deepcopy(x)) : x)
+# A statement's text as written: a latent through a bijection keeps its typed
+# left-hand side (`_brm_cell_resugar`).
+_brm_cell_text(x) = sprint(Base.show_unquoted,
+    x isa Expr ? Base.remove_linenums!(deepcopy(_brm_cell_resugar(x))) : x)
 
 # Read `lowered` beside the authored node it was rewritten from: a slice `x[i]`
 # is a cell value `x`, and `x[i] .~ F.(args...)` is `x ~ F(args...)`, whose
@@ -239,14 +242,27 @@ _brm_cell_draw_value(laws::AbstractArray{<:Distributions.UnivariateDistribution}
     fill(_BRM_PROBE_PLACEHOLDER, size(laws))
 
 # `lhs ~ law` in a cell, as Julia reads it: one law, and `lhs` one draw from it.
+# A latent through a bijection (`T::shares(total) ~ …`) draws from its law
+# without the bijection's internal keywords (`_brm_cell_bijection`): `shares`
+# gives it an entry per entry of the law's arguments, so its law is the dotted
+# one, and a simplex latent is one draw of its `Dirichlet`.
 function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
     lhs, law = stmt.args[2], stmt.args[3]
+    spec = _brm_cell_bijection(law)
+    law = isnothing(spec) ? law : spec.law
     created(array) = array isa Symbol && _brm_isdefined(scope, array) &&
         _brm_lookup(scope, array) isa Vector{Any}
     latent = lhs isa Symbol && !_brm_isdefined(scope, lhs)
     stored = Meta.isexpr(lhs, :ref) && created(lhs.args[1])
     authored = get(reader.aligned, stmt, nothing)
     undotted = isxcall(authored, :~) && authored !== stmt
+    # The authored law without the bijection's keywords, read beside `law`.
+    written_law = isnothing(authored) ? nothing : authored.args[3]
+    written_spec = isnothing(spec) ? nothing : _brm_cell_bijection(written_law)
+    if !isnothing(written_spec)
+        written_law = written_spec.law
+        reader.aligned[law] = written_law
+    end
     reader.broadcast = undotted ? nothing : law
     reader.law = undotted
     value = try
@@ -272,8 +288,12 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
                 "$(length(target) == 1 ? "entry" : "entries"), and one draw of " *
                 "`$(nameof(typeof(value)))` is a number" :
                 something(_brm_cell_law_detail(reader, law), "the law has array arguments")
-            _brm_cell_issue!(reader, :law, authored, Expr(:call, :.~, authored.args[2],
-                _brm_cell_respelled(reader, authored.args[3], law, each)), detail)
+            respelled = _brm_cell_respelled(reader, written_law, law, each)
+            written_lhs = isnothing(written_spec) ? authored.args[2] :
+                Expr(:(::), authored.args[2],
+                    Expr(:call, written_spec.bijection, written_spec.total))
+            _brm_cell_issue!(reader, :law, authored,
+                Expr(:call, :.~, written_lhs, respelled), detail)
         end
     end
     if latent

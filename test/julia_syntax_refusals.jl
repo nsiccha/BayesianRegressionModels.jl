@@ -306,6 +306,65 @@ end
     end
 end
 
+# A latent through `shares` has an entry per entry of its law's arguments
+# (cell_total_coordinates.jl), and a completion with group totals one per row:
+# their law is one law per entry, written dotted, with the typed left-hand side
+# the model wrote. A cell is read past its `shares` latent.
+@testset "a latent through shares takes its law per entry" begin
+    cells = (; mu=[[10.0, 20.0, 5.0], [7.0, 3.0], [4.0]], obs=[[1, 2], [1], [1]],
+        y=[[11.0, 19.0], [6.5], [4.2]], total=[36.0, 10.5, 4.1])
+    message = refusal(() -> @brm(cells, begin
+        sigma ~ Exponential(1.0)
+        @plate for i in eachindex(total)
+            T::shares(total[i]) ~ LogNormal(log.(mu[i]), 0.5)
+            y[i] ~ Normal(T[obs[i]], sigma)
+        end
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("`T::shares(total[i]) ~ LogNormal(log.(mu[i]), 0.5)` (julia_syntax_refusals.jl:", message)
+        @test occursin("Julia has no `LogNormal` of a vector of 3 entries and a number", message)
+        @test occursin("Write `T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)`", message)
+        @test occursin("Write `y[i] .~ Normal.(T[obs[i]], sigma)`", message)
+        @test !occursin("_brm_", message)
+    end
+    model = @brm cells begin
+        sigma ~ Exponential(1.0)
+        @plate for i in eachindex(total)
+            T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+            y[i] .~ Normal.(T[obs[i]], sigma)
+        end
+    end
+    @test occursin("T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)", sprint(show, model))
+    @test occursin("T[i] ~ ", rkppl_source(RKBRMI(model)))
+
+    totals = (; x=[0.1, -0.3, 0.5, 0.2, -0.1, 0.4], g=[1, 1, 1, 2, 2, 2], cells=[1, 2],
+        tot=[6.0, 7.5], v=[2.0, missing, missing, 3.0, 1.5, missing],
+        y=[1.1, 0.7, 0.9, 1.3, 0.8, 1.0])
+    message = refusal(() -> @brm(totals, begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x
+        rows = groups(g => cells)
+        mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+        y .~ Normal.(v, 0.5)
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("`mi(v)::shares(tot, groups(g => cells)) ~ LogNormal(mu, sigma)`", message)
+        @test occursin("Write `mi(v)::shares(tot, groups(g => cells)) .~ LogNormal.(mu, sigma)`", message)
+        @test !occursin("_brm_", message)
+    end
+    model = @brm totals begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x
+        rows = groups(g => cells)
+        mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
+        y .~ Normal.(v, 0.5)
+    end
+    @test occursin("mi(v)::shares(tot, groups(g => cells)) .~ LogNormal.(mu, sigma)",
+        sprint(show, model))
+end
+
 @testset "several refusals are reported together" begin
     d = refusal_rows
     message = refusal(() -> @brm(d, begin

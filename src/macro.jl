@@ -1653,7 +1653,11 @@ function _brm_cell_draw(stmt, checks)
     _brm_is_broadcast_call(rhs) || throw(ArgumentError(
         "@brm: write an elementwise cell law as `$lhs .~ Family.(args...)`"))
     head, tuple = rhs.args
-    args = copy(tuple.args)
+    # A latent through a bijection (`T::shares(total) .~ Law.(args…)`) carries
+    # it as internal keywords (`_brm_desugar_cell_statement`), kept on the draw.
+    internal(arg) = Meta.isexpr(arg, :kw, 2) && arg.args[1] in (:_brm_bijection, :_brm_total)
+    bijection = filter(internal, tuple.args)
+    args = filter(!internal, tuple.args)
     any(arg -> Meta.isexpr(arg, :parameters) || Meta.isexpr(arg, :kw), args) &&
         throw(ArgumentError("@brm: a broadcast cell law takes positional arguments"))
     scope = Expr(:macrocall, Symbol("@__MODULE__"), LineNumberNode(0))
@@ -1674,7 +1678,7 @@ function _brm_cell_draw(stmt, checks)
         end
         lhs = lhs.args[1]
     end
-    Expr(:call, :~, lhs, Expr(:call, head, args...))
+    Expr(:call, :~, lhs, Expr(:call, head, args..., bijection...))
 end
 
 function _brm_plate_outputs(body, i)
@@ -2133,6 +2137,8 @@ _brm_print_source(io::IO, x::Real, outer::Int=0; left::Bool=false) =
 _brm_print_source(io::IO, x::QuoteNode, outer::Int=0; left::Bool=false) = print(io, x)
 _brm_print_source(io::IO, x::LineNumberNode, outer::Int=0; left::Bool=false) = nothing
 function _brm_print_source(io::IO, x::Expr, outer::Int=0; left::Bool=false)
+    # A cell latent through a bijection as written (`T::shares(total) .~ …`).
+    x = _brm_cell_resugar(x)
     if _brm_is_doc(x)
         get(io, :brm_documentation, true) && _brm_print_doc(io, x.args[3])
         return _brm_print_source(io, x.args[4], outer; left)

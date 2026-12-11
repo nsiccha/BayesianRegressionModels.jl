@@ -56,6 +56,18 @@ instead of failing at run time.
     Julia's: RKBRMI no longer emits Stan's scalar-with-array `stan_add` and
     `stan_sub` for them. A fitted state saved with those kernels still loads:
     it is compared in its own spelling and replays as the current program.
+  - A latent through `shares` has an entry per entry of its law's arguments,
+    so its law is one law per entry, written dotted, with the typed left-hand
+    side as before: `T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)`.
+    The same holds for a completion with group totals,
+    `mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)`. The undotted `~` of
+    either is refused with that spelling. In 0.2.x the dotted spellings
+    stopped when the model or its RKBRMI backend was built, and the syntax
+    pass did not read the rest of a cell with a `shares` latent. A model and
+    its messages print both forms as written, not as BRM's internal
+    keywords. A message of `brm_nlme_view` that suggests moving a cell's
+    location out of its law now writes the rewrite as
+    `d .~ Normal.(loc[i], s)`.
   - A value read from `constant(expr)` is read with the constant's value, so
     `t_loc = constant(median(y))` then `t_loc + mu` is refused
     (`t_loc .+ mu`).
