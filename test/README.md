@@ -3657,16 +3657,17 @@ against an independent high-precision recurrence and convolution, with square
 replay designs. Run these related checks in one process:
 `julia --project=test test/run.jl matrix_call_products matrix_keyword_products changelog`.
 
-`matrix_operand_products.jl` checks bare `*` with a matrix operand on either
-side: a data matrix times a model matrix, the transposed model-times-data
-form, a forward-declared operand, a square data matrix times a non-square model
-matrix, declared matrix parameters on either side, a model matrix times a model
-vector, two function results, and a later contraction whose construction-time
-probe reads such a product. RK densities and Enzyme
-gradients are checked against independent oracles, the declared-matrix products
-also on SBBRMI against BridgeStan. A square data matrix times a model matrix of
-its own size keeps the elementwise meaning, and shapes that neither contract
-nor broadcast are refused at construction. Run it with
+`matrix_operand_products.jl` checks that bare `*` with a matrix operand is
+Julia's `*` (decision `0qvzfus`): a data matrix times a model matrix, the
+transposed model-times-data form, a forward-declared operand, a square data
+matrix times a non-square model matrix, declared matrix parameters on either
+side, a model matrix times a model vector, two function results, and a later
+contraction whose construction-time probe reads such a product. Square and
+same-size shapes are the matrix product too, with the warning that names their
+0.2.x elementwise meaning; `.*` scales rows; a product Julia does not define is
+refused at construction, naming `.*` where the shapes broadcast. RK densities
+and Enzyme gradients are checked against independent oracles, the
+declared-matrix products also on SBBRMI against BridgeStan. Run it with
 `julia --project=test test/run.jl matrix_operand_products matrix_vector_assignment`.
 
 `rk_range_colon_reads.jl` checks a range read in a block that also indexes

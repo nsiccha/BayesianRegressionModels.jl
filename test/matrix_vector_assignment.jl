@@ -1,4 +1,4 @@
-using Test, Distributions, BayesianRegressionModels, StanBlocks
+using Test, Distributions, BayesianRegressionModels, StanBlocks, Logging
 import BridgeStan, ReactiveKernels, ReactiveKernelsPPL, Enzyme, LogDensityProblems
 using DifferentiationInterface: AutoEnzyme
 using Statistics: mean
@@ -15,7 +15,7 @@ const broadcast_builder = @brm begin
     y ~ Normal(sum(scaled), 1)
 end
 
-const legacy_builder = @brm begin
+const bare_builder = @brm begin
     b[1:K] .~ Normal.(0, 1)
     scaled = X * b
     y ~ Normal(sum(scaled), 1)
@@ -91,11 +91,28 @@ end
             weights = [sum(matrix .* (eachindex(v) .== j)) for j in eachindex(v)]
             check_product(sb, rk, v, oracle(residual, v), weights * sum(residual) - v,
                 joinpath(dir, "broadcast.stan"))
-            legacy = legacy_builder(rows)
-            @test occursin("scaled = X * b", string(legacy))
-            @test stan_code(SBBRMI(legacy; mod=@__MODULE__)) == stan_code(sb)
-            @test BayesianRegressionModels._rk_emit_ast(RKBRMI(legacy).plan).main ==
-                BayesianRegressionModels._rk_emit_ast(rk.plan).main
+            # Without the dot, `*` is Julia's: the matrix product where Julia
+            # defines one (up to BRM 0.2.550 these shapes scaled rows, and the
+            # build says so), refused naming `.*` where it does not
+            # (decision `0qvzfus`).
+            if size(matrix, 2) == length(v)
+                bare = @test_logs (:warn, r"is Julia's matrix product") min_level=Logging.Warn bare_builder(rows)
+                sb, rk = SBBRMI(bare; mod=@__MODULE__), RKBRMI(bare)
+                @test occursin("X * b", string(BayesianRegressionModels._rk_emit_ast(rk.plan).main))
+                residual = rows.y .- sum(matrix * v)
+                check_product(sb, rk, v, oracle(residual, v),
+                    vec(sum(matrix; dims=1)) * sum(residual) - v, joinpath(dir, "bare.stan"))
+            else
+                error = try
+                    bare_builder(rows)
+                    nothing
+                catch err
+                    err
+                end
+                @test error isa ArgumentError
+                @test occursin("which Julia's `*` does not define", error.msg)
+                @test occursin("Write `X .* b`", error.msg)
+            end
         end
     end
 end
@@ -156,7 +173,8 @@ end
     end
 
     # A forward read inside a derived expression is resolved after its
-    # declaration. A fresh square design still uses the legacy row broadcast.
+    # declaration. A square design is Julia's matrix product too; `.*` scales
+    # rows.
     source = """
         coef = b .* tau
         b[1:K] .~ Normal.(0, 1)
@@ -164,9 +182,11 @@ end
     """
     builder = brm(source; mod=@__MODULE__)
     @test occursin("X * coef", stan_code(SBBRMI(builder(training); mod=@__MODULE__)))
+    square_code = stan_code(SBBRMI(@test_logs((:warn, r"is Julia's matrix product"),
+        min_level=Logging.Warn, builder(square)); mod=@__MODULE__))
+    @test occursin("X * coef", square_code)
     explicit_rows = brm(square, replace(source, "X * coef" => "X .* coef"); mod=@__MODULE__)
-    @test stan_code(SBBRMI(builder(square); mod=@__MODULE__)) ==
-        stan_code(SBBRMI(explicit_rows; mod=@__MODULE__))
+    @test square_code != stan_code(SBBRMI(explicit_rows; mod=@__MODULE__))
 
     # A matrix-valued broadcast is not a coefficient vector, even when one
     # of its inputs is exactly as long as the number of design columns: the
@@ -267,11 +287,12 @@ end
     end
     @test occursin("sum(X .* b)", string(scale))
     @test occursin("brm_scale_matrix_rows", stan_code(SBBRMI(scale; mod=@__MODULE__)))
-    legacy = @brm rowdata begin
+    # Without the dot this is a 3 × 2 matrix times a vector of 3, which
+    # Julia's `*` does not define: refused, naming `.*` (decision `0qvzfus`).
+    @test_throws "Write `X .* b`" @brm rowdata begin
         b[1:K] .~ Normal.(0, 1)
         y ~ Normal(sum(X * b), 1)
     end
-    @test stan_code(SBBRMI(legacy; mod=@__MODULE__)) == stan_code(SBBRMI(scale; mod=@__MODULE__))
     bare = @brm(y .~ Normal.(m, 1))
     @test string(bare((; y=data.y, m=data.y))) == "y .~ Normal.(m, 1)"
     # A joint law remains one event. A dotted destination needs a scalar law.

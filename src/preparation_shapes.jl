@@ -9,13 +9,13 @@ end
 _brm_parameter_reference_axis(::typeof(LKJCovarianceFactor), _prior) = :whole
 
 # Resolve a direct matrix/vector pair when the builder binds its operands.
-# A previously valid bare broadcast keeps its 0.2.x meaning. Replay keeps
-# the chosen operation even when the number of prediction rows changes.
+# Bare `*` with a matrix operand is Julia's `*` (`_brm_shaped_product`); `.*`
+# broadcasts. Replay keeps the chosen operation even when the number of
+# prediction rows changes.
 _brm_matvec(X, b) = X * b
 _brm_broadcast_matvec(X, b) = X .* b
-_brm_legacy_matvec(X, b) = X .* b
 
-const _BRMRowScale = Union{typeof(_brm_broadcast_matvec),typeof(_brm_legacy_matvec)}
+const _BRMRowScale = typeof(_brm_broadcast_matvec)
 
 function _brm_broadcast_observation(lhs, law::ExprColumn)
     shape = _brm_distribution_shape(law)
@@ -51,37 +51,23 @@ function _brm_value_product(owner, f, dotted, x, b)
         shape = _brm_operand_shape(b)
         matrix = parent(parent(x))
         if isnothing(shape) && !dotted
-            if _brm_shape_decides(matrix)
-                # A call states no shape (a caller-defined function, a library
-                # operator). Learn its length where that length picks the product.
-                probed = _brm_probed_shape(x, b)
-                (ismissing(probed) || probed == (size(matrix, 2),)) &&
-                    return ExprColumn(_brm_matvec, x, b)
-            else
-                # Every vector length keeps row scaling for this matrix, so
-                # only a matrix operand can make the product contract.
-                probed = _brm_quiet_probed_shape(b)
-            end
-            probed isa Tuple{Int,Int} && (shape = probed)
-        end
-        if shape isa Tuple{Int,Int} && !dotted
-            product = _brm_matrix_operand_product(x, b, size(matrix), shape)
-            isnothing(product) || return product
+            # A call states no shape (a caller-defined function, a library
+            # operator). Learn it, so that a product Julia has none for is
+            # refused here rather than at the first evaluation.
+            shape = _brm_probed_shape(x, b)
         end
         if ismissing(shape)
             # An operand's declaration can follow the assignment or come
             # from another model fragment. Keep the spelling until it is bound.
             return ExprColumn(dotted ? _brm_broadcast_matvec : _brm_matvec, x, b)
         end
-        if shape isa Tuple{Int}
-            width = only(shape)
-            dotted && return ExprColumn(_brm_broadcast_matvec, x, b)
-            rows, cols = size(parent(parent(x)))
-            broadcasts = rows == width || rows == 1 || width == 1
-            if cols == width && !broadcasts
-                return ExprColumn(_brm_matvec, x, b)
-            end
-            return ExprColumn(_brm_legacy_matvec, x, b)
+        if dotted
+            shape isa Tuple{Int} && return ExprColumn(_brm_broadcast_matvec, x, b)
+        elseif shape isa Union{Tuple{Int},Tuple{Int,Int}}
+            return _brm_shaped_product(x, b, size(matrix), shape)
+        elseif isnothing(shape)
+            # No shape could be learned: Julia's `*` decides when it runs.
+            return ExprColumn(_brm_matvec, x, b)
         end
     elseif valued && !dotted
         product = _brm_value_matrix_product(x, b)
@@ -90,19 +76,34 @@ function _brm_value_product(owner, f, dotted, x, b)
     ExprColumn(explicit && dotted ? _brm_dotted_product : f, x, b)
 end
 
-# Bare `*` with a matrix on either side, given both operands' shapes: Julia's
-# product where the shapes cannot broadcast, `nothing` to keep the 0.2.x
-# elementwise meaning where they can. A product that neither contracts nor
-# broadcasts is refused here rather than at the first evaluation.
-function _brm_matrix_operand_product(x, b, left::Tuple, right::Tuple)
-    _brm_shapes_broadcast(left, right) && return nothing
-    isnothing(_brm_product_shape(left, right)) || return ExprColumn(_brm_matvec, x, b)
+# Bare `*` with a matrix operand, given both operands' shapes: Julia's `*`.
+# A product Julia defines is that product, square and same-size shapes
+# included; one Julia has none for is refused here rather than at the first
+# evaluation, naming `.*` when the shapes broadcast. `reread` marks shapes that
+# earlier BRM releases broadcast instead: where that gave another value, the
+# build says so (snag `rkbrmi-data-matr-1e10eb6b`).
+function _brm_shaped_product(x, b, left::Tuple, right::Tuple; reread=true)
+    broadcasts = _brm_shapes_broadcast(left, right)
+    if !isnothing(_brm_product_shape(left, right))
+        # With an inner extent of one the product is an outer product, the
+        # broadcast's value too.
+        reread && broadcasts && _brm_inner_extent(left) > 1 &&
+            @warn "@brm: `$x * $b` is Julia's matrix product of a " *
+                "$(_brm_shape_text(left)) and a $(_brm_shape_text(right)). Earlier BRM " *
+                "releases broadcast these shapes elementwise; write " *
+                "`$x .* $b` for that." maxlog=1 _id=(:brm_reread, string(x), string(b), left, right)
+        return ExprColumn(_brm_matvec, x, b)
+    end
     need = length(left) == 2 ? "a right operand with $(last(left)) " *
         "$(last(left) == 1 ? "row" : "rows")" : "a one-row matrix on the right"
+    otherwise = broadcasts ? "Write `$x .* $b` for the elementwise product." :
+        "The shapes do not broadcast for an elementwise product either."
     throw(ArgumentError("@brm: `$x * $b` multiplies a $(_brm_shape_text(left)) " *
-        "by a $(_brm_shape_text(right)). Julia's matrix product needs $need, and " *
-        "the shapes do not broadcast for an elementwise product either."))
+        "by a $(_brm_shape_text(right)), which Julia's `*` does not define: it " *
+        "needs $need. $otherwise"))
 end
+_brm_inner_extent(left::Tuple{Int,Int}) = last(left)
+_brm_inner_extent(::Tuple) = 1
 
 function _brm_shapes_broadcast(left::Tuple, right::Tuple)
     try
@@ -130,13 +131,14 @@ _brm_shape_text(shape::Tuple) = "value of size $(join(shape, " × "))"
 
 # Bare `*` whose left operand is not a data matrix: `transpose(M) * transpose(X)`
 # or `W * v` with a declared matrix `W`. A matrix on either side follows the
-# rule of `_brm_matrix_operand_product`. Shapes come from declarations, else
+# rule of `_brm_shaped_product`. Shapes come from declarations, else
 # from one quiet probe of the operands that state none, so that a product of
 # scalars and vectors, which keeps its meaning whatever the lengths, costs no
 # evaluation.
 function _brm_value_matrix_product(x, b)
     left, right = _brm_quiet_operand_shape(x), _brm_quiet_operand_shape(b)
-    (left == () || right == ()) && return nothing
+    # A shape is `missing` for an operand declared below: compare with `===`.
+    (left === () || right === ()) && return nothing
     _brm_is_vector_shape(left) && _brm_is_vector_shape(right) && return nothing
     probe = _BRMShapeProbe()
     isnothing(left) && (left = _brm_quiet_probed_shape(x, probe))
@@ -149,7 +151,7 @@ function _brm_value_matrix_product(x, b)
     end
     left isa Tuple && right isa Tuple && (length(left) == 2 || length(right) == 2) ||
         return nothing
-    _brm_matrix_operand_product(x, b, left, right)
+    _brm_shaped_product(x, b, left, right)
 end
 _brm_is_vector_shape(shape) = shape isa Tuple{Int}
 # Every product reads its operands' shapes here, so a read that fails keeps
@@ -215,9 +217,10 @@ function _brm_operand_shape(x::ExprColumn)
     isempty(shapes) ? () : Base.Broadcast.broadcast_shape(shapes...)
 end
 
-# Only a matrix with more than one row and column, and not square, contracts
-# with some vector length and row-scales with others. Every other shape gives
-# bare `*` its 0.2.x row-scaling meaning whatever the vector length.
+# Whether a `@plate` read next to this matrix is probed for its shape
+# (`preparation_plate_shapes.jl`): a matrix with more than one row and column,
+# and not square, contracts a read of its width and broadcasts others. A square
+# matrix contracts the read unprobed, as Julia does for a vector of its width.
 function _brm_shape_decides(matrix::AbstractMatrix)
     rows, cols = size(matrix)
     rows > 1 && cols > 1 && rows != cols
@@ -255,17 +258,9 @@ function _brm_quiet_probed_shape(operand, probe=_BRMShapeProbe())
     value isa Number && return ()
     value isa AbstractArray{<:Number} ? size(value) : nothing
 end
-function _brm_unprobed_shape(matrix::NamedColumn, operand, err)
-    rows, cols = size(parent(parent(matrix)))
-    @warn "@brm: `$(name(matrix)) * $operand` keeps the row-scaling meaning of " *
-        "bare `*`, which needs $rows entries or one. BRM could not tell the length " *
-        "of `$operand`: evaluating it with $(_BRM_PROBE_PLACEHOLDER) for sampled " *
-        "values (or typing a StanBlocks `@deffun` from its signature) failed with: " *
-        "$(sprint(showerror, err)). A $rows × $cols data matrix " *
-        "contracts with a vector of $cols entries; write `$(name(matrix)) .* ...` " *
-        "for row scaling."
-    nothing
-end
+# An operand the probe cannot evaluate keeps Julia's `*`, which then checks
+# the shapes when the model runs.
+_brm_unprobed_shape(_matrix::NamedColumn, _operand, _err) = nothing
 
 # Model values in a shape probe: the value at 0.5 suits a scale, a probability
 # and a log alike. Only the probe's size is used, never its value.
