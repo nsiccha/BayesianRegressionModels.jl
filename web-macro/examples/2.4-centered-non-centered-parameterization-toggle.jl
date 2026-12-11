@@ -3,4 +3,4 @@
 # status: deprioritized
 
 loc ~ 1 + (1 + a | centered(g1))
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)
