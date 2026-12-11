@@ -581,6 +581,14 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   latent by its scoped name, `var"b_g.z"`), `(; location, log_scale, target)`:
   the names of the appended definitions (`location` is `0.0` for a cell
   centred on 0) and the rows' compiled frame (0 for every RKBRMI block).
+  An HSGP term's basis weights additionally carry `coupled=true`: the
+  likelihood reads them only through the term's sum over the basis, so the
+  data hold them only in combination. Pass `cells` to PreWarmupHMC's `Target`
+  as returned: a coupled cell makes its few-directions chart and target
+  acceptance 0.95 the target's defaults (warmuphmc-use, the PreWarmupHMC
+  chart route).
+  A random-effect block's cell has no `coupled` entry: each level has its own
+  observations.
   A zero-start `rw` walk's innovations additionally carry `coupled=true`:
   their likelihood reads their partial sums, while their endpoints depend
   only on the shared walk scale. The location is 0 and log scale `log(SD)`.
@@ -665,6 +673,9 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         append!(definitions, defs)
         target = p.kind in (:ranef, :rw) ? Float64(p.b.target) : Float64(first(p.b.target))
         cell = (; location, log_scale, target)
+        # The data hold an HSGP term's basis weights, like a walk's innovations
+        # (marked on the next line), only in combination.
+        p.kind === :hsgp && (cell = (; cell..., coupled=true))
         push!(specs, p.latent => (p.kind === :rw ? (; cell..., coupled=true) : cell))
         push!(designs, p.latent => (p.kind === :ranef ?
             (; family=:ranef, rows=p.ids, grouping=p.b.group,
