@@ -42,7 +42,7 @@ _rotated(names) = circshift(names, 2)
     builder = @brm begin
         sigma ~ Exponential(1)
         loc_slope ~ 1 + zage + zweight + male + diseased + (1 | subjects)
-        y ~ Normal(loc_slope, sigma)
+        y .~ Normal.(loc_slope, sigma)
     end
     d = brm_descriptor(builder, df; total_groups=(), mod=_MOD, name=:axis_order)
     beta = only(filter(o -> o.name === :pop_loc_slope_beta_pop, d.outputs))
@@ -78,7 +78,7 @@ end
     builder = @brm begin
         sigma ~ Exponential(1)
         loc ~ 1 + (1 | subjects)
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
     end
     d = brm_descriptor(builder, df; total_groups=(), mod=_MOD, name=:axis_single)
     beta = only(filter(o -> o.name === :pop_loc_beta_pop, d.outputs))
@@ -98,7 +98,7 @@ end
     )
     builder = @brm begin
         log(Vc) ~ 1 + indication
-        y ~ Normal(log(Vc), 1.0)
+        y .~ Normal.(log.(Vc), 1.0)
     end
     d = brm_descriptor(builder, df; mod=_MOD, name=:axis_categorical)
     native = ["cat_log_Vc_indication_beta.1", "cat_log_Vc_indication_beta.2"]
@@ -125,7 +125,7 @@ end
     )
     builder = @brm begin
         a ~ 0 + x + mo(g)
-        ya ~ Normal(a, 1.0)
+        ya .~ Normal.(a, 1.0)
     end
     d = brm_descriptor(builder, df; mod=_MOD, name=:axis_term)
     carrier = only(filter(
@@ -154,7 +154,7 @@ end
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subjects)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     brmi = builder(df)
     margins = ranefcoefnames(brmi, :p)
@@ -187,7 +187,7 @@ end
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | subject)
-        y1 ~ Normal(mu, sigma)
+        y1 .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(builder(df); mod=_MOD, total_groups=:auto)
     blocks = total_effect_blocks(sb)
@@ -229,7 +229,7 @@ end
     )
     builder = @brm begin
         log(Vc) ~ 1 + weight
-        y ~ Normal(log(Vc), 0.2)
+        y .~ Normal.(log.(Vc), 0.2)
     end
     d = brm_descriptor(builder, df; mod=_MOD, name=:axis_drift)
     stem = "pop_log_Vc_beta_pop"
@@ -274,7 +274,7 @@ end
     builder = @brm begin
         sigma ~ Exponential(1)
         loc_slope ~ 1 + zage + (1 | subjects)
-        y ~ Normal(loc_slope, sigma)
+        y .~ Normal.(loc_slope, sigma)
     end
     d = brm_descriptor(builder, df; total_groups=(), mod=_MOD, name=:axis_slice)
     beta = only(filter(o -> o.name === :pop_loc_slope_beta_pop, d.outputs))

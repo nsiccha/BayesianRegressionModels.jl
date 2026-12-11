@@ -163,7 +163,7 @@ ev_independent_axes_model(df) = @brm df begin
     pred ~ kernel(pk_idx, ragged(qt_fixed, ecg_subject), log_CL) do idx, qt, lCL
         rep_vector(sum(qt) + lCL, dims(idx)[1])
     end
-    pk_y ~ Normal(pred, sigma)
+    pk_y .~ Normal.(pred, sigma)
 end
 
 # Grouping column on the WRONG axis (3 subject rows vs a 7-row predictor).

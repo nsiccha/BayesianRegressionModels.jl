@@ -12,7 +12,7 @@ const BRM = BayesianRegressionModels
     brmi = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
 
     context = BRM._brm_backend_context(brmi)
@@ -46,7 +46,7 @@ end
     df = (; x=[-1.0, 0.5, 2.0], y=[0, 2, 5])
     brmi = (@brm begin
         log(lambda) ~ 1 + x
-        y ~ Poisson(lambda)
+        y .~ Poisson.(lambda)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     predictor = BRM._brm_simple_population_predictor(
@@ -72,7 +72,7 @@ end
     brmi = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     block = only(BRM._brm_simple_random_effect_plans(
@@ -88,7 +88,7 @@ end
     sloped = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x + (1 + x | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     sloped_context = BRM._brm_backend_context(sloped)
     sloped_block = only(BRM._brm_simple_random_effect_plans(
@@ -102,7 +102,7 @@ end
     zero_corr = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x + (1 + x || subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     zero_context = BRM._brm_backend_context(zero_corr)
     zero_block = only(BRM._brm_simple_random_effect_plans(
@@ -123,7 +123,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + zscale(x) + center(w) + standardize(q)
         effect(mu, zscale_x) ~ Normal(0, 0.25)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :mu), 2)
@@ -180,7 +180,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + zscale(x) & w
         effect(mu, int_zscale_x_x_w) ~ Normal(0.5, 0.25)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :mu), 2)
@@ -222,7 +222,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + g + x
         effect(mu, g) ~ Normal(0.5, 0.25)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :mu), 2)
@@ -259,7 +259,7 @@ end
     declared_brmi = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + g
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; g=declared, y=zeros(6)))
     declared_context = BRM._brm_backend_context(declared_brmi)
     _, declared_rhs = getargs(
@@ -279,7 +279,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g; ref=3)
         effect(mu, g) ~ Normal(-0.5, 0.2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     reffed_context = BRM._brm_backend_context(reffed)
     _, reffed_rhs = getargs(linear_predictor_op(reffed, :mu), 2)
@@ -300,7 +300,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g; ref=2) + factor(g; ref=3)
         effect(mu, g) ~ Normal(0, 0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     ambiguous_context = BRM._brm_backend_context(ambiguous)
     _, ambiguous_rhs = getargs(linear_predictor_op(ambiguous, :mu), 2)
@@ -324,7 +324,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + x & g + g & h
         effect(mu, int_x_x_g_lvl_2) ~ Normal(0.5, 0.25)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :mu), 2)
@@ -372,7 +372,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + g + x
         effect(mu, g) ~ Normal(0.5, 0.25)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :mu), 2)
@@ -407,7 +407,7 @@ end
     declared_brmi = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + g
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; g=declared, y=zeros(6)))
     declared_context = BRM._brm_backend_context(declared_brmi)
     _, declared_rhs = getargs(
@@ -423,7 +423,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g; ref="c")
         effect(mu, g) ~ Normal(-0.5, 0.2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     reffed_context = BRM._brm_backend_context(reffed)
     _, reffed_rhs = getargs(linear_predictor_op(reffed, :mu), 2)
@@ -447,7 +447,7 @@ end
     defaulted = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     defaulted_context = BRM._brm_backend_context(defaulted)
     _, defaulted_rhs = getargs(linear_predictor_op(defaulted, :mu), 2)
@@ -460,7 +460,7 @@ end
     firsted = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g; ref="a")
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     firsted_context = BRM._brm_backend_context(firsted)
     _, firsted_rhs = getargs(linear_predictor_op(firsted, :mu), 2)
@@ -476,7 +476,7 @@ end
     unknown = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g; ref="z")
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     unknown_context = BRM._brm_backend_context(unknown)
     _, unknown_rhs = getargs(linear_predictor_op(unknown, :mu), 2)
@@ -486,7 +486,7 @@ end
     mistyped = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g; ref=2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     mistyped_context = BRM._brm_backend_context(mistyped)
     _, mistyped_rhs = getargs(linear_predictor_op(mistyped, :mu), 2)
@@ -500,7 +500,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + factor(g; ref="b") + factor(g; ref="c")
         effect(mu, g) ~ Normal(0, 0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     ambiguous_context = BRM._brm_backend_context(ambiguous)
     _, ambiguous_rhs = getargs(linear_predictor_op(ambiguous, :mu), 2)
@@ -521,7 +521,7 @@ end
     cells = (@brm begin
         mu ~ 0 + g
         effect(mu, g_lvl_2) ~ Normal(1.0, 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)(df)
     cells_context = BRM._brm_backend_context(cells)
     _, cells_rhs = getargs(linear_predictor_op(cells, :mu), 2)
@@ -576,7 +576,7 @@ end
     )
     brmi = (@brm begin
         log_rate ~ 1 + log(x) + offset(log(exposure))
-        y ~ Poisson(exp(log_rate))
+        y .~ Poisson.(exp.(log_rate))
     end)(df)
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :log_rate), 2)
@@ -616,7 +616,7 @@ end
         effect(:, :) ~ Normal(-1, 3)
         effect(mu, Intercept) ~ Normal(log(2), 0.5)
         effect(mu, x) ~ Normal(0, 0.25)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :mu), 2)
@@ -639,7 +639,7 @@ end
         mu ~ 1 + x
         effect(:, x) ~ Normal(0, 0.4)
         effect(mu, x) ~ Normal(1, 0.2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     layered_context = BRM._brm_backend_context(layered)
     _, layered_rhs = getargs(linear_predictor_op(layered, :mu), 2)
@@ -656,7 +656,7 @@ end
         mu ~ 1 + x
         effect(:, x) ~ Normal(0, 0.4)
         effect(mu, :) ~ Normal(0, 0.2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     tied_context = BRM._brm_backend_context(tied)
     _, tied_rhs = getargs(linear_predictor_op(tied, :mu), 2)
@@ -671,7 +671,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x
         effect(mu, x) ~ Cauchy(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     wrong_context = BRM._brm_backend_context(wrong_family)
     _, wrong_rhs = getargs(linear_predictor_op(wrong_family, :mu), 2)
@@ -688,7 +688,7 @@ end
     intercept = (@brm begin
         sigma ~ Exponential(1)
         mu ~ 1
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; y=[0.0, 1.0, 2.0]))
     context = BRM._brm_backend_context(intercept)
     _, rhs = getargs(linear_predictor_op(intercept, :mu), 2)
@@ -709,7 +709,7 @@ end
     monotonic = (@brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + mo(diet)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; diet=[1, 2, 1, 3], y=zeros(4)))
     mo_context = BRM._brm_backend_context(monotonic)
     _, mo_rhs = getargs(linear_predictor_op(monotonic, :mu), 2)
@@ -726,7 +726,7 @@ end
         broken = (@brm begin
             sigma ~ Exponential(1)
             mu ~ 1 + x
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)((; x=missing_x, y=zeros(2)))
         BRM._brm_backend_context(broken)
     end

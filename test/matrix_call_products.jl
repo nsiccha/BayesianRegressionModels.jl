@@ -38,7 +38,7 @@ const call_product = @brm begin
     a ~ Normal(0, 1)
     v = twice(exp.(a .+ x))
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const call_data = (; x=[0.1, 0.2, 0.3, 0.4, 0.5],
@@ -57,7 +57,7 @@ const operator_product = @brm begin
     a ~ Normal(0, 1)
     v = lagged(exp.(x), a)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 operator_oracle(a, data) = call_oracle(a, data; v=lagged_julia(exp.(data.x), a))
 
@@ -101,19 +101,19 @@ end
 @testset "a call result contracts in likelihoods, with keywords and forward reads" begin
     direct = @brm begin
         a ~ Normal(0, 1)
-        y ~ Normal(X * twice(exp.(a .+ x)), 1)
+        y .~ Normal.(X * twice(exp.(a .+ x)), 1)
     end
     keyword = @brm begin
         a ~ Normal(0, 1)
         v = scaled_by(exp.(a .+ x); by=2.0)
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     # `a` is declared after the product reads it.
     forward = @brm begin
         v = twice(exp.(a .+ x))
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         a ~ Normal(0, 1)
     end
     for builder in (direct, keyword, forward)
@@ -135,7 +135,7 @@ end
         seed = exp(a)
         v = twice([seed, a + 1, 0.3, a, -2.0])
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     forward_literal = @brm begin
         v = twice([exp(a), a + 1, 0.3, a, -2.0])

@@ -53,7 +53,7 @@ data = (; g, band, h, x, t, y)
 # population coefficient.
 const M_MAIN = SBBRMI(merge(@brm(begin
     mu ~ 1 + x + (1 + x | g) + (1 | h) + (0 + t | h)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end), @brm(begin
     sigma ~ Exponential(1)
 end))(data); mod = @__MODULE__, total_groups = ())
@@ -125,7 +125,7 @@ end
 @testset "nested cells take their enclosing total; centred-compiled and S2Z-absorbed cells 0" begin
     nested = SBBRMI(merge(@brm(begin
         mu ~ 1 + (1 | band) + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(data); mod = @__MODULE__, total_groups = ())
@@ -163,7 +163,7 @@ end
 
     s2z = SBBRMI(merge(@brm(begin
         mu ~ 1 + (1 | band) + (1 | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(data); mod = @__MODULE__, total_groups = (), s2z_groups = [:band], s2z_rho = 1.0)
@@ -247,7 +247,7 @@ end
 
 const M_WIDE = SBBRMI(merge(@brm(begin
     mu ~ 1 + x + t + (1 + x + t | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end), @brm(begin
     sigma ~ Exponential(1)
 end))(data); mod = @__MODULE__, total_groups = ())
@@ -263,7 +263,7 @@ end
 @testset "gradients: joint derived-scale wrapper (Student-t)" begin
     tblock = SBBRMI(merge(@brm(begin
         mu ~ 1 + x + (1 + x | p | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
         ranef(:, p) ~ TDist(4)
@@ -279,7 +279,7 @@ end
     @test all(r -> r.c == 0.5, adaptive_centering_controls(rp, M_MAIN))
     hs = SBBRMI(merge(@brm(begin
         mu ~ 1 + hsgp(x; k = 4) + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(data); mod = @__MODULE__, total_groups = ())

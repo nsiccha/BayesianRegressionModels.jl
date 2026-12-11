@@ -29,7 +29,7 @@ using StanBlocks
         end
         # A second, observed response: holding out `tgi_bin` must leave
         # something to fit (refused since 413d201, snag sbbrmi-brmi-mod-a97bf761).
-        y ~ Normal(log_CL, sigma)
+        y .~ Normal.(log_CL, sigma)
     end
     # `total_groups=()` pins the conventional GQ resample path, matching the
     # existing kernel replay tests.
