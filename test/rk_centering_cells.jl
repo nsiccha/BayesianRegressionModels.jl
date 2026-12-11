@@ -243,6 +243,9 @@ end
     @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
     @test c.cells[Symbol("b_g.z")].target == 0.0
     @test c.cells[Symbol("hsgp_t.beta_raw")].location == 0.0
+    # HSGP basis weights are coupled; a random-effect block's levels are not
+    @test c.cells[Symbol("hsgp_t.beta_raw")].coupled === true
+    @test !haskey(c.cells[Symbol("b_g.z")], :coupled)
     d = c.design[Symbol("b_g.z")]
     @test (d.family, d.grouping, d.level_index, d.levels, d.column) ==
           (:ranef, :g, :g_level, :g_fit_levels, nothing)

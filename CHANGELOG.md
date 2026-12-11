@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.560
+
+- `rk_centering_cells(rk::RKBRMI)` marks an HSGP term's basis-weight cell
+  `coupled=true`, as it already marked an `rw` walk's innovations. The data
+  hold a Gaussian process's basis weights only in combination. PreWarmupHMC,
+  given these `cells`, now defaults a target with an HSGP term to its
+  few-directions chart and target acceptance 0.95 instead of the per-effect
+  chart and 0.8 (it chooses both per target, when any cell is coupled).
+  Random-effect cells still carry no `coupled` entry. The emitted JAX and the
+  cells' affine maps are unchanged.
+
 ## 0.2.559
 
 - RKBRMI admits `Chi(nu)` and `Chisq(nu)` as sampled-parameter priors: on a
