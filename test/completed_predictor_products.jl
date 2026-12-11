@@ -130,7 +130,7 @@ end
     original = deepcopy(PRODUCT_DATA)
     artifacts = map((COMPLETED_PRODUCT, COMPLETED_INTERACTION, COMPLETED_ALIASES)) do builder
         sb = SBBRMI(builder(PRODUCT_DATA); mod=@__MODULE__, total_groups=())
-        code = BRM_PRODUCT.stan_code(sb)
+        code = StanBlocks.stan_code(sb)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
         @test length(popcoefnames(sb.parent, :mu)) == 3
         @test all(label -> occursin(r"^[A-Za-z][A-Za-z0-9_]*$", String(label)),
@@ -151,7 +151,7 @@ end
         sb = SBBRMI(builder(PRODUCT_DATA); mod=@__MODULE__, total_groups=())
         replay = reprocess(sb, changed)
         @test popcoefnames(replay.parent, :mu) == popcoefnames(sb.parent, :mu)
-        @test BRM_PRODUCT.stan_code(replay) == BRM_PRODUCT.stan_code(sb)
+        @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
         @test replay.data[:x_obs] == [0.9, -0.6, 1.8]
         @test replay.data[:z_obs] == [0.8, 1.7, 1.1]
         product_oracle(replay, changed)
@@ -162,7 +162,7 @@ end
     df = merge(PRODUCT_DATA, (; z=coalesce.(PRODUCT_DATA.z, 1.0)))
     for builder in (SINGLE_COMPLETED_PRODUCT, SINGLE_COMPLETED_INTERACTION)
         sb = SBBRMI(builder(df); mod=@__MODULE__, total_groups=())
-        @test StanBlocks.stanc_check(BRM_PRODUCT.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         @test length(popcoefnames(sb.parent, :mu)) == 3
         product_oracle(sb, df; z_modelled=false)
     end
@@ -172,7 +172,7 @@ end
     df = (; x=[0.4, 0.7, -0.8, 1.3, -0.2], z=[1.1, 0.6, 1.4, 0.5, 0.9], y=PRODUCT_DATA.y)
     for builder in (OBSERVED_PRODUCT, OBSERVED_INTERACTION)
         sb = SBBRMI(builder(df); mod=@__MODULE__, total_groups=())
-        @test StanBlocks.stanc_check(BRM_PRODUCT.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         problem = StanBlocks.stan_instantiate(sb.model)
         names = BridgeStan.param_unc_names(problem.model)
         q = [0.17, -0.31]
@@ -199,7 +199,7 @@ end
         y ~ Normal(mu, 1)
     end
     sb = SBBRMI(assignment(PRODUCT_DATA); mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM_PRODUCT.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 end
 
 @stestset "completed covariates use categorical contrasts and transformed interaction operands" begin
@@ -209,7 +209,7 @@ end
     for (index, builder) in enumerate(builders)
         sb = SBBRMI(builder(df); mod=@__MODULE__, total_groups=())
         @test length(popcoefnames(sb.parent, :mu)) == 3
-        @test StanBlocks.stanc_check(BRM_PRODUCT.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         problem = StanBlocks.stan_instantiate(sb.model)
         names = BridgeStan.param_unc_names(problem.model)
         q = [0.12 * (i-2) for i in eachindex(names)]
@@ -245,7 +245,7 @@ end
 @stestset "correlated block completed products have a normalized density and gradient oracle" begin
     df = PRODUCT_DATA
     sb = SBBRMI(JOINT_COMPLETED_PRODUCTS(df); mod=@__MODULE__, total_groups=())
-    @test StanBlocks.stanc_check(BRM_PRODUCT.stan_code(sb); warn_pedantic=false).ok
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     problem = StanBlocks.stan_instantiate(sb.model)
     names = BridgeStan.param_unc_names(problem.model)
     @test length(names) == 10
@@ -305,6 +305,6 @@ end
         """
         raw = Core.eval(@__MODULE__, BRM_PRODUCT._brm(body; df=df))
         sb = SBBRMI(raw; mod=@__MODULE__, total_groups=())
-        @test StanBlocks.stanc_check(BRM_PRODUCT.stan_code(sb); warn_pedantic=false).ok
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     end
 end
