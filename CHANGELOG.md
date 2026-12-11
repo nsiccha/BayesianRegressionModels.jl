@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.557
+
+- On RKBRMI, a declared cell vector `z[1:K] .~ F.(args...)` in a `@plate` cell
+  takes its width from its declared range, so its law may read sampled values,
+  as brm-use says it may. `z[1:nk] .~ Normal.(0.0, sl)` with a sampled scale
+  `sl`, `Normal.(b, s)` with a sampled location and scale, and
+  `Normal.(mu[i], exp(b))` used to be refused with `SurfaceLoweringError: …
+  computes from sampled values, and its shape is not known before sampling`;
+  they now build with the same coordinates, density and gradient as the same
+  law written with a data vector of the width. The cell is emitted as RKPPL's
+  sized cell array, `z[i][1:K] .~ F.(args...)`: a literal or a model scalar
+  parameter is shared by every entry, and any other argument is still broadcast
+  into the width by `_brm_cell_vector_arg`, which refuses one that does not fit.
+  SBBRMI is unchanged.
+
 ## 0.2.556
 
 - Fixed a 0.2.550 regression: a scalar declared below its product with a

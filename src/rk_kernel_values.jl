@@ -979,7 +979,9 @@ const _RK_AR1_NORMAL_DOCS = (
 # latent (rkppl-use §13, "One latent array per index"). A `T::shares(total)`
 # latent's marker also carries its bijection, its total and, in the plate, its
 # length: `_rk_cell_latent(law, :shares, total, n)`, declared as one joint
-# latent per index ("One joint latent per index").
+# latent per index ("One joint latent per index"). A declared cell vector's
+# marker carries its declared range, `_rk_cell_latent(law, 1:n)`
+# (`_rk_declared_cell_vector`), declared as RKPPL's sized cell array.
 _rk_cell_latent(law, rest...) = error("RK backend: internal: a cell latent marker was evaluated")
 _rk_is_cell_latent(statement) = Meta.isexpr(statement, :(=), 2) &&
     Meta.isexpr(last(statement.args), :call) &&
@@ -1046,11 +1048,43 @@ function _rk_kernel_latent_family(scope, law, kernel, lhs)
     callable
 end
 
+# A declared cell vector `z[1:n] .~ F.(args...)` reaches the backends as
+# `z ~ F(args...)` whose arguments carry its width (`_brm_cell_draw`): each
+# non-literal argument as `_brm_cell_vector_arg(a, n)`, a leading literal as
+# `fill(a, n)`. RKPPL sizes a declared cell array from its extent,
+# `z[i][1:n] .~ F.(args...)` (rkppl-use §13), so its arguments need no shape
+# that follows from data. A literal or a model scalar parameter (`scalars`) is
+# shared by every entry as written; any other argument keeps
+# `_brm_cell_vector_arg`, which broadcasts it into the declared width and
+# refuses one that does not fit. Returns the extent `n` and the arguments, or
+# `nothing` for a law without a declared width.
+function _rk_declared_cell_vector(law, scope, scalars)
+    widened(arg) = Meta.isexpr(arg, :call, 3) &&
+        _sb_cell_binding(scope, first(arg.args)) === _brm_cell_vector_arg
+    position = findfirst(widened, law.args[2:end])
+    position === nothing && return nothing
+    extent = law.args[1 + position].args[3]
+    args = map(enumerate(law.args[2:end])) do (j, arg)
+        if widened(arg)
+            value = arg.args[2]
+            value isa Number || value isa Symbol && value in scalars ? value : arg
+        elseif j == 1 && Meta.isexpr(arg, :call, 3) && arg.args[1] === :fill &&
+                arg.args[2] isa Number && arg.args[3] == extent
+            arg.args[2]
+        else
+            arg
+        end
+    end
+    (; extent, args)
+end
+
 # A cell statement in the emitted program: its calls bound, and an
 # `AR1Normal` observation calling the AR(1) submodel, added to the program's
 # definitions once. A cell latent keeps its marker, with its family named and
 # its arguments' calls bound, for `_rk_emit_kernel_plate!` to declare.
-function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken, statements; laws=nothing)
+# `scalars` names the model scalar parameters the cell reads.
+function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken, statements;
+        laws=nothing, scalars=Set{Symbol}())
     _rk_is_cell_component(statement) &&
         return _rk_component_cell_statement(statement, kernel, defs, bindings, taken, statements; laws)
     _is_brm_ar1_normal(statement) &&
@@ -1074,6 +1108,14 @@ function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken, sta
         lower = floor == -Inf ? bounded.lower : Expr(:., :max, Expr(:tuple, bounded.lower, floor))
         plain = Expr(:call, first(bounded.base.args),
             lower, bounded.base.args[2:end]...)
+    end
+    declared = spec === nothing ? _rk_declared_cell_vector(plain, kernel.scope, scalars) : nothing
+    if declared !== nothing
+        args = Any[_rk_kernel_bind_calls(arg, kernel.scope, bindings, taken; defs)
+            for arg in declared.args]
+        width = _rk_kernel_bind_calls(Expr(:call, :(:), 1, declared.extent),
+            kernel.scope, bindings, taken; defs)
+        return Expr(:(=), lhs, Expr(:call, _rk_cell_latent, Expr(:call, family, args...), width))
     end
     args = Any[_rk_kernel_bind_calls(arg, kernel.scope, bindings, taken; defs)
         for arg in plain.args[2:end]]
@@ -1677,9 +1719,16 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     # law per margin.
     margins = Set(entry.param for entry in kernel.scan_observed
         if _rk_margin_entries(kernel.columns[entry.source]))
+    # Plate-scoped cell locals keep their names unless a model name, which the
+    # plate also reads or writes, already spells them.
+    locals = Set{Symbol}()
+    foreach(statement -> _rk_source_outputs!(locals, statement), slice.body)
+    setdiff!(locals, slice.params)
+    # A model scalar parameter the cell reads, unless a cell name shadows it.
+    scalars = setdiff(scalar_parameters, locals, slice.params)
     cell = Any[[_rk_kernel_cell_statement(
             _rk_margin_observations(statement, margins, kernel.scope, kernel.name),
-            slice, defs, bindings, taken, statements; laws)
+            slice, defs, bindings, taken, statements; laws, scalars)
         for statement in slice.body];
         [Expr(:(=), cells, _rk_kernel_bind_calls(value, kernel.scope, bindings, taken; defs))
             for (cells, value) in outputs];
@@ -1700,11 +1749,6 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     end
     range = axis.kind !== :gather ? axis.source :
         graph_partition(axis) ? axis.partition.cell : axis.rows
-    # Plate-scoped cell locals keep their names unless a model name, which the
-    # plate also reads or writes, already spells them.
-    locals = Set{Symbol}()
-    foreach(statement -> _rk_source_outputs!(locals, statement), slice.body)
-    setdiff!(locals, slice.params)
     model = union!(Set{Symbol}(), taken, _rk_source_symbols!(Set{Symbol}(), statements),
         (input.kind === :gather ? input.rows : input.source for input in values(inputs)),
         (input.source for input in values(inputs)), slice.globals, first.(written), (range,))
@@ -1808,6 +1852,8 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     end
     # `name = _rk_cell_latent(Family(args...))` becomes the cell's draw,
     # `<declared>[i] .~ Family.(args...)`, and its local `name = <declared>[i]`.
+    # With a declared width, `_rk_cell_latent(Family(args...), 1:n)`, it is
+    # RKPPL's sized cell array `<declared>[i][1:n] .~ Family.(args...)`.
     # Through `shares(total)` it is one joint draw,
     # `<declared>[i] ~ _BRMShares{Family}(n, total, args...)`.
     locals_of = Dict{Symbol,Symbol}(get(reads, latent, latent) => declared[latent]
@@ -1837,8 +1883,9 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         lhs, marker = statement.args
         law = marker.args[2]
         entry = Expr(:ref, locals_of[lhs], index)
-        draw = length(marker.args) == 2 ?
-            Expr(:call, :.~, entry, Expr(:., first(law.args), Expr(:tuple, law.args[2:end]...))) :
+        dotted = Expr(:., first(law.args), Expr(:tuple, law.args[2:end]...))
+        draw = length(marker.args) == 2 ? Expr(:call, :.~, entry, dotted) :
+            length(marker.args) == 3 ? Expr(:call, :.~, Expr(:ref, entry, marker.args[3]), dotted) :
             Expr(:call, :~, entry, Expr(:call, first(law.args), marker.args[5], marker.args[4],
                 law.args[2:end]...))
         Any[draw, Expr(:(=), lhs, entry)]
