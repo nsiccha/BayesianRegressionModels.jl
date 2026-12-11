@@ -196,22 +196,27 @@ const RK_REDISTRIBUTED = (
 # reads it; days before the past contribute nothing (the sum stops there).
 _rk_at_day(I, past, s) = :($s >= 1 ? $I[$s] : $past[H + $s])
 _rk_at_day(I, past, s, g) = :($s >= 1 ? $I[($g - 1) * T + $s] : $past[H + $s, $g])
+# one population: `kernel` is the delay mass at lag `d`; the vector form reads D
+# off the masses, the function form takes it. Without a `past` port the series
+# has no history before day 1, and the sum stops there.
+_rk_delay_one(name, ports, kernel) = let past = :past in ports
+    :(ReactiveKernels.@kernel $name($(ports...)) = begin
+        $((past ? (:(H = length(past)),) : ())...)
+        $((:D in ports ? () : (:(D = length(pmf)),))...)
+        Y = plate(eachindex(I)) do t
+            sum($kernel * $(past ? _rk_at_day(:I, :past, :(t - d)) : :(I[t - d]))
+                for d in 0:min(D - 1, $(past ? :(H + t - 1) : :(t - 1))); init = 0.0)
+        end
+        return Y
+    end)
+end
 const RK_DELAY = (
-    :(ReactiveKernels.@kernel epirenewal_delay_one(pmf, I, past) = begin
-        H = length(past)
-        D = length(pmf)
-        Y = plate(eachindex(I)) do t
-            sum(pmf[d + 1] * $(_rk_at_day(:I, :past, :(t - d))) for d in 0:min(D - 1, H + t - 1); init = 0.0)
-        end
-        return Y
-    end),
-    :(ReactiveKernels.@kernel epirenewal_delay_function(pmf, I, past, D) = begin
-        H = length(past)
-        Y = plate(eachindex(I)) do t
-            sum(pmf(d) * $(_rk_at_day(:I, :past, :(t - d))) for d in 0:min(D - 1, H + t - 1); init = 0.0)
-        end
-        return Y
-    end),
+    _rk_delay_one(:epirenewal_delay_one, (:pmf, :I, :past), :(pmf[d + 1])),
+    # the delay distribution as a function of the lag d = 0 .. D - 1
+    _rk_delay_one(:epirenewal_delay_function, (:pmf, :I, :past, :D), :(pmf(d))),
+    # no history before day 1
+    _rk_delay_one(:epirenewal_delay_nopast, (:pmf, :I), :(pmf[d + 1])),
+    _rk_delay_one(:epirenewal_delay_nopast_function, (:pmf, :I, :D), :(pmf(d))),
     # several patches, each delayed on its own; rows patch by patch
     :(ReactiveKernels.@kernel epirenewal_delay_patches(pmf, I, past) = begin
         H = size(past, 1)
@@ -326,11 +331,23 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistribut
     :done
 end
 
-# `delay(pmf, I, past)`, one population or (a matrix `past`) several patches
+# `delay(pmf, I)`: one population with no history before day 1
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::Val{2})
+    append!(definitions, RK_DELAY)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I) = begin
+        Y = epirenewal_delay_nopast(pmf, I)
+        return Y
+    end))
+    :done
+end
+# `delay(pmf, I, past)`, one population or (a matrix `past`) several patches;
+# `delay(I, D) do d ... end` (the third port an integer `D`, not a past): one
+# population with no history before day 1
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::Val{3})
     append!(definitions, RK_DELAY)
     push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I, past) = begin
-        Y = typeof(past) <: AbstractMatrix ? epirenewal_delay_patches(pmf, I, past) :
+        Y = typeof(past) <: Integer ? epirenewal_delay_nopast_function(pmf, I, past) :
+            typeof(past) <: AbstractMatrix ? epirenewal_delay_patches(pmf, I, past) :
             epirenewal_delay_one(pmf, I, past)
         return Y
     end))

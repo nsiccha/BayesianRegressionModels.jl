@@ -15,6 +15,10 @@ sits between the reproduction number and the counts:
     Y    = delay(delay_pmf, I, past)                         # Y[t] = sum_d pmf[d] * I[t - d]
     cases ~ nb_cases(Y, cluster, observed)
 
+A series that has nothing before its first day leaves the past out:
+`delay(delay_pmf, I)` (and `delay(I, D) do d … end`) is the same sum with no
+history, `I[t - d]` counting only from day 1.
+
 Every operator takes its kernel FIRST, as a data vector or as a function, so a
 `do` block works and its body may read sampled parameters:
 
@@ -323,6 +327,9 @@ StanBlocks.@deffun begin
         end
         Y
     end
+    # a series with no history before day 1: the two forms above with an empty past
+    delay(pmf::vector[D], I::vector[T])::vector[T] = delay(pmf, I, rep_vector(0.0, 0))
+    delay(pmf, I::vector[T], D::int)::vector[T] = delay(pmf, I, rep_vector(0.0, 0), D)
     # several patches, each delayed on its own
     delay(pmf::vector[D], I::vector[N], past::matrix[H, P])::vector[N] = begin
         T = N ÷ P

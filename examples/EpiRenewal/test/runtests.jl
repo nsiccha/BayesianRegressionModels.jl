@@ -10,7 +10,7 @@
 using Test, Random
 using BayesianRegressionModels, StanBlocks
 using Distributions: Normal, LogNormal, Gamma, Exponential, Uniform
-import LogDensityProblems, BridgeStan
+import LogDensityProblems, BridgeStan, Distributions
 
 include(joinpath(@__DIR__, "..", "src", "EpiRenewal.jl"))
 using .EpiRenewal
@@ -285,15 +285,16 @@ coupled(data) = @brm data begin
     y ~ Normal(I, 1.0)
 end
 end
-function infections_both(brmi)
+function values_both(brmi, name)
     stan = build(brmi)
     @test LogDensityProblems.dimension(stan) == 1
     names = BridgeStan.param_names(stan.model; include_tp=true)
-    stan_I = BridgeStan.param_constrain(stan.model, [0.0]; include_tp=true)[startswith.(names, "I.")]
+    stan_value = BridgeStan.param_constrain(stan.model, [0.0]; include_tp=true)[startswith.(names, "$name.")]
     rk = RKBRMI(brmi)
-    query = prepare_query(rk.model, BRM.rk_bound_plan(rk), (:I,))
-    stan_I, Base.invokelatest(query, [0.0])
+    query = prepare_query(rk.model, BRM.rk_bound_plan(rk), (name,))
+    stan_value, Base.invokelatest(query, [0.0])
 end
+infections_both(brmi) = values_both(brmi, :I)
 
 @testset "a finite susceptible pool: the operators are the reference process" begin
     page_data = Page.renewal_single_data()
@@ -551,6 +552,90 @@ end
     same_jax_module(same_posterior_rk(epirenewal_redistributed_patch_model(data); seeds=1:2)...; seeds=1:1)
 end
 
+# ── a series with no history before day 1: `delay(pmf, I)`, `delay(I, D) do d … end` ──
+# The reference is the convolution in plain Julia with nothing before day 1,
+#     Y[t] = sum_{d = 0}^{min(D, t) - 1} pmf[d + 1] * x[t - d],
+# and, as for the pool, the series is data scaled by `exp(scale)`, so that at `scale = 0`
+# `Y` is the operator's alone.
+no_past_delay(pmf, x) = [sum(pmf[d + 1] * x[t - d] for d in 0:(min(length(pmf), t) - 1)) for t in eachindex(x)]
+module NoPastModels
+using BayesianRegressionModels, StanBlocks
+using Distributions: Normal, Poisson
+using ..EpiRenewal
+vector_form(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = delay(pmf, x .* exp(scale))
+    y ~ Normal(Y, 1.0)
+end
+function_form(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = delay(x .* exp(scale), 4) do d
+        pmf[d + 1]
+    end
+    y ~ Normal(Y, 1.0)
+end
+# one delay after another, the first of data alone
+chained(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    onsets = delay(second_pmf, x)
+    Y = delay(pmf, onsets .* exp(scale))
+    y ~ Normal(Y, 1.0)
+end
+# several patches: a long vector does not say how many it holds, so their call keeps a
+# past, and with no history that past has no rows (H = 0)
+patches(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = delay(pmf, x .* exp(scale), past)
+    y ~ Normal(Y, 1.0)
+end
+# a latent series observed through the delay
+latent(data) = @brm data begin
+    a[1:n] .~ Normal.(0.0, 1.0)
+    mu = exp.(a)
+    y ~ Poisson(delay(pmf, mu))
+end
+end
+
+@testset "a series with no history before day 1" begin
+    T = 30
+    x = 5.0 .+ 4.0 .* sin.((1:T) ./ 4)
+    pmf = [0.4, 0.3, 0.2, 0.1]
+    second_pmf = [0.5, 0.25, 0.15, 0.1]
+    reference = no_past_delay(pmf, x)
+    data = (; y=zeros(T), x, pmf, second_pmf)
+    for model in (NoPastModels.vector_form, NoPastModels.function_form)
+        stan_Y, rk_Y = values_both(model(data), :Y)
+        @test stan_Y ≈ reference rtol = 1e-12
+        @test rk_Y ≈ reference rtol = 1e-12
+    end
+    chained = no_past_delay(pmf, no_past_delay(second_pmf, x))
+    stan_Y, rk_Y = values_both(NoPastModels.chained(data), :Y)
+    @test stan_Y ≈ chained rtol = 1e-12
+    @test rk_Y ≈ chained rtol = 1e-12
+    P = 3
+    xp = vec(x .* (1:P)')
+    stan_Y, rk_Y = values_both(NoPastModels.patches((; y=zeros(T * P), x=xp, pmf, past=zeros(0, P))), :Y)
+    by_patch = reduce(vcat, [no_past_delay(pmf, x .* g) for g in 1:P])
+    @test stan_Y ≈ by_patch rtol = 1e-12
+    @test rk_Y ≈ by_patch rtol = 1e-12
+
+    # a latent series: Stan and RK are one posterior, the density is the plain-Julia one, and
+    # the RK program's JAX module equals it
+    counts = (; n=12, pmf, y=[1, 0, 2, 3, 1, 4, 2, 5, 3, 6, 4, 7])
+    brmi = NoPastModels.latent(counts)
+    rk, problem = same_posterior_rk(brmi; seeds=1:2)
+    stan = build(brmi)
+    order = [findfirst(==("a.$i"), BridgeStan.param_unc_names(stan.model)) for i in 1:12]
+    for seed in 1:2
+        q = 0.5 .* randn(Xoshiro(seed), 12)
+        a = q[order]
+        plain = sum(Distributions.logpdf.(Normal(0.0, 1.0), a)) +
+            sum(Distributions.logpdf.(Distributions.Poisson.(no_past_delay(pmf, exp.(a))), counts.y))
+        @test BridgeStan.log_density(stan.model, q; propto=false, jacobian=true) ≈ plain rtol = 1e-12
+    end
+    same_jax_module(rk, problem)
+end
+
 # One population, operator by operator, as the RK C++ emitter sees it: the providers' entries, as
 # BRM calls them (each deciding its shape by the argument types, the seeding through `vcat`),
 # composed into one kernel, translated, compiled, and evaluated against the native kernel. The
@@ -565,11 +650,13 @@ end
     EpiRenewal._rk_callable_source!(definitions, bindings, :renewal_entry, EpiRenewal.renewal, Val(3))
     EpiRenewal._rk_callable_source!(definitions, bindings, :pooled_entry, EpiRenewal.renewal, Val(3), Val((:pop,)))
     EpiRenewal._rk_callable_source!(definitions, bindings, :delay_entry, EpiRenewal.delay, Val(3))
+    EpiRenewal._rk_callable_source!(definitions, bindings, :nopast_entry, EpiRenewal.delay, Val(2))
     EpiRenewal._rk_observation_source!(definitions, bindings, :nb_law, EpiRenewal.nb_cases)
     for (name, value) in bindings
         Core.eval(RKChain, :(const $name = $value))
     end
-    for definition in definitions
+    # both delay providers append the same graphs; BRM emits a repeated one once
+    for definition in unique(definitions)
         Core.eval(RKChain, definition)
     end
     Core.eval(RKChain, :(ReactiveKernels.@kernel chain(log_I0::Float64, log_R::Vector{Float64},
@@ -581,8 +668,10 @@ end
         Y = delay_entry(delay_pmf, I, past)
         pooled = pooled_entry(gen_pmf, R, past, pop)
         pooled_Y = delay_entry(delay_pmf, pooled, past)
+        unseeded_Y = nopast_entry(delay_pmf, I)
         lp = sum(nb_law(cases[t], Y[t], cluster, observed[t]) +
-            nb_law(cases[t], pooled_Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
+            nb_law(cases[t], pooled_Y[t], cluster, observed[t]) +
+            nb_law(cases[t], unseeded_Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
         return lp
     end))
     data = Page.renewal_single_data()

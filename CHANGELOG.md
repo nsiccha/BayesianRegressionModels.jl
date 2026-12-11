@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.554
+
+- The EpiRenewal example package's `delay` takes a series with nothing before
+  its first day: `delay(pmf, I)` and `delay(I, D) do d … end` are the
+  three- and four-argument forms with an empty past, on both backends (Stan
+  functions, and RK graphs through a two-argument provider and an integer arm
+  of the three-argument one). The series may be data or a model value.
+  Several patches keep their `past` argument, which says how many patches a
+  long vector holds; with no history it is a `0 × P` matrix.
+
 ## 0.2.553
 
 - A `@scan` in a `@plate` cell may compute its carried arrays with `=`
