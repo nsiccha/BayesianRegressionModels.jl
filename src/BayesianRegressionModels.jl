@@ -41,9 +41,9 @@ using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights,
 import CategoricalArrays as CA
 import StatsFuns
 using StatsFuns: normcdf, norminvcdf
+include("traceable_definitions.jl")
 include("likelihood_distributions.jl")
 include("hidden_markov.jl")
-include("traceable_definitions.jl")
 include("censored_delays.jl")
 include("preparation_basis.jl")
 include("preparation_hsgp.jl")

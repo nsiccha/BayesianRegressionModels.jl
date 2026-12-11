@@ -172,6 +172,10 @@ selected law, and a `@plate` cell observes `y[i] ~ family_by(code[i], ...)`
 the same way. Unlike a mixture, every row has one known law. RK supplies the
 density, gradient and pointwise likelihood; Stan also supplies predictive draws.
 
+With graph-mapped component laws, RKBRMI also exports unmodified and weighted
+model-scope responses to JAX and C++. The Poisson/`NegativeBinomial2` example
+above retains row weights and reads family codes as runtime data in both exports.
+
 For residual correlation, declare
 `L ~ LKJCovarianceFactor(2; scale_prior=Exponential(1), shape=2)` and observe
 `[y1, y2] ~ MvNormalCholesky([mu1, mu2], L)`. This is a joint Gaussian

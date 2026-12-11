@@ -608,7 +608,13 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # examples/EpiRenewal/test/runtests.jl, test/rk_callable_source_arity.jl).
 # 9ee76c642 (RK 0.1.613) adds `rk_logbesselix(nu, x)` in log space for RKBRMI
 # periodic and space-by-periodic HSGP graphs (snag hsgp-periodic-sq-692127c8).
-rev = "4b05925209dc543321c59a915341ea8b6c32d287"
+# 82d2c1d contains RK 0.1.643 and DistributionKernels 0.1.28: compatible
+# endpoint types, checked singleton export, C++ bound-transform math and
+# Real-valued NB2 count observations for family_by exports.
+# 6079e816 (RK 0.1.649) also exports the chained prior-support comparison.
+# 39c2355c8 (RK 0.1.665) also emits one-operand `*` (RK 0.1.659) and `erfcx`
+# (RK 0.1.665) in C++.
+rev = "39c2355c8054c764502f0725a08456f05999b323"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -637,7 +643,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4b05925209dc543321c59a915341ea8b6c32d287"
+rev = "39c2355c8054c764502f0725a08456f05999b323"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -650,7 +656,7 @@ rev = "4e69399a11770a4d4cd643c8e404b1a38f955d12"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4b05925209dc543321c59a915341ea8b6c32d287"
+rev = "39c2355c8054c764502f0725a08456f05999b323"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

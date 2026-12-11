@@ -235,29 +235,34 @@ Base.rand(rng::Random.AbstractRNG, d::_BRMFamilyByLaw) = _brm_family_by_draw(rng
 
 # An entry's value from its unconstrained coordinate on the support
 # `[lower, upper]`, read at run time: Stan's transform for those bounds.
-_brm_family_by_value(u, lower, upper) = isfinite(lower) ?
+@_brm_source _brm_family_by_value(u, lower, upper) = isfinite(lower) ?
     (isfinite(upper) ? lower + (upper - lower) * logistic(u) : lower + exp(u)) :
     (isfinite(upper) ? upper - exp(u) : u)
-_brm_family_by_free(x, lower, upper) = isfinite(lower) ?
+@_brm_source _brm_family_by_free(x, lower, upper) = isfinite(lower) ?
     (isfinite(upper) ? logit((x - lower) / (upper - lower)) : log(x - lower)) :
     (isfinite(upper) ? log(upper - x) : x)
-_brm_family_by_logjac(u, lower, upper) = isfinite(lower) ?
+@_brm_source _brm_family_by_logjac(u, lower, upper) = isfinite(lower) ?
     (isfinite(upper) ? log(upper - lower) - log1pexp(-u) - log1pexp(u) : u) :
     (isfinite(upper) ? u : zero(u))
 
 # ---- Responses ----------------------------------------------------------------
 
+# The RK extension can supply the same density as an explicit kernel graph.
+_rk_family_by_response_source!(defs, bindings, entry, ports, laws, kind, weight) = nothing
+
 # `y ~ family_by(code, D1(…), …, DK(…))`: every row observed by the law its
 # code selects, as one observation of the response through a density the
 # program defines,
 #
-#     function y_family_by_logdensity(value, code, weight, law_1_1, law_2_1, law_2_2)
+#     @kernel function y_family_by_logdensity(value, code, weight, law_1_1, law_2_1, law_2_2)
 #         code == 1 ? weight * logpdf(Poisson(law_1_1), value) :
 #             weight * logpdf(NegativeBinomial2(law_2_1, law_2_2), value)
 #     end
 #     y .~ LogDensity.(y_family_by_logdensity, model_type, w, mu, mu, phi)
 #
-# Each row builds and scores only its own law, so an argument a law may not
+# The extension replaces the constructor scores by public distribution graph
+# endpoints when all laws provide them. Each row scores only its own law,
+# so an argument a law may not
 # take at a row it does not own (a Gamma shape on a Normal row) is never
 # read there, and the gradient is the selected law's. The response keeps its
 # rows in order: pointwise densities and held-out rows read it as any other
@@ -306,14 +311,19 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
         isempty(law.kwargs) || error(
             "RK backend: response `$name ~ family_by(…)`: write `$(law.callable)`'s " *
             "arguments positionally")
-        Expr(:call, _rk_value_callee!(bindings, law.callable, taken),
-            (_rk_family_by_nested_law(arg) ? law!(arg, "$(stem)_$j") : port!("$(stem)_$j", arg)
-             for (j, arg) in enumerate(law.args))...)
+        arguments = map(enumerate(law.args)) do (j, arg)
+            _rk_family_by_nested_law(arg) ? law!(arg, "$(stem)_$j") :
+                (value = port!("$(stem)_$j", arg); (value, value))
+        end
+        call = Expr(:call, _rk_value_callee!(bindings, law.callable, taken), first.(arguments)...)
+        call, (constructor=law.callable, arguments=Tuple(last.(arguments)))
     end
+    graph_laws = Any[]
     terms = map(enumerate(laws)) do (k, law)
         law isa _BRMPreparedExpr || error(
             "RK backend: law $k of response `$name ~ family_by(…)` must be a distribution call")
-        law_call = law!(law, "law_$k")
+        law_call, graph_law = law!(law, "law_$k")
+        push!(graph_laws, graph_law)
         density = if kind === :interval_censored
             # The response is the interval's lower end: the mass on (value, upper].
             Expr(:call, wrap, law_call, upper, :value)
@@ -327,9 +337,11 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     body = foldr(((k, term), rest) -> Expr(:if, Expr(:call, :(==), code_port, k), term, rest),
         collect(enumerate(terms))[1:end-1]; init=last(terms))
     density = _rk_ast_fresh_name(string(name, "_family_by_logdensity"), taken)
-    # An ordinary function, which RKPPL calls as the law's density
-    # (`function`: a `name(…) = …` definition is an `@rkppl` submodel).
-    push!(defs, Expr(:function, Expr(:call, density, :value, ports...), Expr(:block, body)))
+    if _rk_family_by_response_source!(defs, bindings, density, ports,
+            Tuple(graph_laws), kind, weight) === nothing
+        # Preserve the native constructor path for laws without a graph mapping.
+        push!(defs, Expr(:function, Expr(:call, density, :value, ports...), Expr(:block, body)))
+    end
     _rk_ast_dotted(:LogDensity, density, actuals...)
 end
 

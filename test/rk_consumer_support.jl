@@ -54,10 +54,11 @@ function check_consumer_point(problem, u, oracle)
     value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
     @test value ≈ oracle(u) atol=2e-11 rtol=2e-11
     step = 1e-5
-    independent_gradient = map(eachindex(u)) do j
+    independent_gradient = similar(u)
+    for j in eachindex(u)
         plus, minus = copy(u), copy(u)
         plus[j] += step; minus[j] -= step
-        (oracle(plus) - oracle(minus)) / (2step)
+        independent_gradient[j] = (oracle(plus) - oracle(minus)) / (2step)
     end
     @test gradient ≈ independent_gradient atol=2e-8 rtol=2e-8
     @test isequal(u, before)

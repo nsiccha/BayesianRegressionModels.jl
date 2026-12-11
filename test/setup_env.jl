@@ -684,7 +684,15 @@ const PINS = [
     # finite `d/drho` where `besselix` underflows (snag hsgp-periodic-sq-692127c8;
     # test/rk_periodic_hsgp_graph.jl, test/hsgp_space_periodic.jl,
     # test/rk_space_periodic_hsgp_jax.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "4b05925209dc543321c59a915341ea8b6c32d287"),
+    # 82d2c1d contains RK 0.1.643 and DistributionKernels 0.1.28: compatible
+    # endpoint constraints, checked singleton extraction, C++ bound-transform
+    # math, and Real NB2 count support needed by family_by exports.
+    # 6079e816 (RK 0.1.649) also exports the chained comparison used by
+    # family_by prior support guards, preserving laziness and ordinary AD.
+    # 39c2355c8 (RK 0.1.665) also emits one-operand `*` as its operand
+    # (RK 0.1.659, a one-axis geometry's shape product) and `erfcx` for the
+    # normal log-CDF tail (RK 0.1.665) in C++.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "39c2355c8054c764502f0725a08456f05999b323"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

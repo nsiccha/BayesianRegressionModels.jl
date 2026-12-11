@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.549
+
+- RKBRMI exposes `family_by` prior densities and bound transforms as graphs,
+  allowing JAX and C++ export of scalar and declared-vector priors whose
+  component laws provide distribution graphs. Codes, lengths, law parameters
+  and bounds remain runtime data, including empty vectors. Restrictions keep
+  the base density; truncations retain their probability normalization.
+- Unmodified and weighted `family_by` responses use graph densities for mapped
+  component laws, including Poisson/`NegativeBinomial2` counts. BRM's
+  `NegativeBinomial2` constructor now maps to RK's mean/dispersion law graph.
+- ReactiveKernels compatibility starts at 0.1.665 and
+  ReactiveKernelsDistributionKernels at 0.1.28. The test environment pins
+  their published `main` at `39c2355c8`, which emits in C++ the chained
+  comparisons of the prior support guard (RK 0.1.649), the one-operand `*` of
+  a one-axis vector's shape product (RK 0.1.659) and the `erfcx` of the
+  normal log-CDF tail (RK 0.1.665).
+
 ## 0.2.548
 
 - RKBRMI requires ReactiveKernels 0.1.644, whose general C++ lowering supports
