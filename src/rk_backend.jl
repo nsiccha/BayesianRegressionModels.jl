@@ -112,7 +112,8 @@ const _RK_ORDINAL_LINKS = Dict{Symbol,Symbol}(
 const _RK_SLICE1_PRIOR_ARITY = Dict{Symbol,Int}(
     :Normal => 2, :Cauchy => 2, :Exponential => 1, :Gamma => 2,
     :LogNormal => 2, :Beta => 2, :InverseGamma => 2, :Flat => 0,
-    :Laplace => 2, :Logistic => 2, :Uniform => 2, :StudentT => 3)
+    :Laplace => 2, :Logistic => 2, :Uniform => 2, :StudentT => 3,
+    :Chi => 1, :Chisq => 1)
 # `:StudentT` has no bare formula head (no such Distributions.jl type — a
 # bare `TDist(nu)` stays rejected); it is produced only by the
 # `LocationScale(mu, s, TDist(nu))` unwrap, in Stan `(nu, mu, sigma)` order.
