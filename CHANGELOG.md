@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.551
+
+- The EpiRenewal example package adds `redistributed_renewal(gen_pmf, R,
+  past, flows, share; pop = N)`, on both backends: coupled patches in which
+  each patch generates transmission with its own `R` and exports a share of
+  it that changes by day. On day `t`, with `G[q] = R[t, q] * F[q]` and
+  `o[q] = Σ_p flows[p, q]`, patch `p`'s pressure is `(1 - share[t, p] o[p])
+  G[p] + Σ_q flows[p, q] share[t, q] G[q]`. Transmission is moved, not
+  created, the diagonal of `flows` cancels, and each patch then draws from its
+  own pool as `renewal(...; pop)` does. `share` is a row vector in the frame's
+  row order or a `T × P` matrix. The operator is differentiable in `R`, the
+  past, `flows` and `share`, and its result contracts (`X * I`) like the other
+  forms. `renewal(gen_pmf, R, past, mixing)`, where the infected patch's `R`
+  acts on mixed forces, is unchanged.
+
 ## 0.2.550
 
 - In a model-scope value, bare `*` with a matrix on either side follows the

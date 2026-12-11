@@ -38,6 +38,7 @@ page's fits and figures are this package's fits and figures.
 | renewal recursion, independent patches (`past` is `H × P`) | `renewal(gen_pmf, R, past)` |
 | renewal recursion, coupled patches | `renewal(gen_pmf, R, past, mixing)` |
 | a finite susceptible pool, in any of the renewal forms | `renewal(...; pop = N)` |
+| patches that export a share of the transmission they generate (each origin's own `R`) | `redistributed_renewal(gen_pmf, R, past, flows, share; pop = N)` |
 | gravity mixing matrix | `gravity(pop, dist_flat, gamma)` |
 | one value per patch from a per-row predictor | `per_patch(x, pop)` |
 | reporting delay | `delay(pmf, I, past)` |
@@ -93,6 +94,42 @@ size). Without `pop`, or with `pop = Inf` (also per patch), the renewal is the
 plain one. On RKBRMI the keyword reaches the operator's graph as an ordinary
 port: BRM asks `_rk_callable_source!(…, renewal, ::Val{3}, ::Val{(:pop,)})` for
 it and passes the pool after the positional arguments.
+
+## Transmission exported between patches
+
+In `renewal(gen_pmf, R, past, mixing)` a patch's own `R` acts on a mixture of
+every patch's force of infection: `R` belongs to the patch that is infected.
+`redistributed_renewal` puts `R` at the other end. Each patch generates
+transmission with its own `R`, exports a share of it that changes by day, and
+receives what the others export. On day `t`, with `F[q]` patch `q`'s force of
+infection (`Σ_s gen[s] I[t-s, q]`):
+
+    G[q] = R[t, q] * F[q]                      # transmission patch q generates
+    o[q] = Σ_p flows[p, q]                     # the part of it its exports take
+    y[p] = (1 - share[t, p] * o[p]) * G[p] + Σ_q flows[p, q] * share[t, q] * G[q]
+
+`flows[p, q]` is the part of origin `q`'s exports that lands in patch `p`, so a
+column describes where one patch's exports go. `share[t, q]` is the share of
+what `q` generates on day `t` that it exports. Transmission is moved, not
+created: `Σ_p y[p] = Σ_q G[q]` for any `flows` and `share`. The diagonal of
+`flows` cancels (a patch exporting to itself changes nothing), so only the
+off-diagonal entries matter. With `share` in `[0, 1]` and those entries summing
+to at most 1 in each column, every patch keeps a non-negative part of what it
+generates. Nothing checks this, since both are usually computed from sampled
+parameters; a negative pressure infects nobody, as in every form. Each patch
+then draws `y[p]` from its own pool, as `renewal(...; pop)` does. Without `pop`
+the infections are the pressure itself, and with `share = 0` the patches are
+independent.
+
+```julia
+I = redistributed_renewal(gen_pmf, exp(log_R), past, flows, exp(log_share); pop = pool)
+```
+
+`share` is a row vector in the frame's row order (one value per patch and day,
+read as `T × P` like `R`, for example from a formula line) or a `T × P`
+matrix. `flows` is a `P × P` matrix. The operator is differentiable in `R`, the
+past, `flows` and `share` on both backends, and its result can be contracted
+(`X * I`) like the other forms.
 
 ## The row-order contract
 
