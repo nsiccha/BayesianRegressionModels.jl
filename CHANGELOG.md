@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.560
+
+- `rk_centering_cells(rk::RKBRMI)` covers a random-effect term whose predictor
+  shares its population design with other predictors. Since decision
+  `1pj2p5j` such predictors' coefficients are one joint block,
+  `pop_<columns>.beta_pop` (coefficients × predictors), and each predictor
+  reads its column; the term's cell location is now that column projected on
+  each level's design, as for a predictor with coefficients of its own.
+  Before, every cell of such a block was in `skipped` with "its location reads
+  `pop_<columns>.beta_pop.1.1`, which is not a population coefficient the
+  bridge expresses". This covers an `|ID|` block shared by predictors with one
+  covariate design, as in a joint PK model.
+
 ## 0.2.559
 
 - RKBRMI admits `Chi(nu)` and `Chisq(nu)` as sampled-parameter priors: on a

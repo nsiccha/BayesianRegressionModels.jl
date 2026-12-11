@@ -637,7 +637,10 @@ end
 # RKBRMI builds again: its allocation's margins carry a factor level since BRM
 # 0.2.543), known scales and correlation, and groupings with two columns on one
 # predictor (`(1 + x | g)`, R2D2 and Student-t `(1 + x || g)`, a level's rows
-# varying in `x` and `h`), whose locations are the fit on that joint design.
+# varying in `x` and `h`), whose locations are the fit on that joint design;
+# and predictors sharing one population design, whose coefficients are one
+# joint block's coefficients × predictors matrix, each term centred on its
+# predictor's column of it.
 function block_centering_models(data)
     (
         shared=RKBRMI(@brm data begin
@@ -704,6 +707,23 @@ function block_centering_models(data)
             ranef(:, g) ~ TDist(4.0)
             y ~ Normal(mu, sigma)
         end),
+        # `a` and `b` share the design `1 + x`, so their coefficients are one
+        # joint block's coefficients × predictors matrix and each reads its
+        # column (decision `1pj2p5j`); `c` keeps a component of its own.
+        joint=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + (1 | p | g)
+            b ~ 1 + x + (1 | p | g)
+            c ~ 1 + factor(h) + (1 | p | g)
+            y ~ Normal(a + b + c, sigma)
+        end),
+        # Two predictors on one design, each with a one-term block of its own.
+        joint1=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + (1 | g)
+            b ~ 1 + x + (1 | g)
+            y ~ Normal(a + b, sigma)
+        end),
     )
 end
 
@@ -737,7 +757,11 @@ end
                   sort([r.effect for r in rows.cells if r.block == b.block])
         end
         terms = sort!([last(v) for v in values(shape)])
-        label === :three && @test terms == [3]
+        # The joint models read a shared design's joint block, the form whose
+        # coefficients the bridge reads column by column.
+        label in (:joint, :joint1) && @test occursin("brm_joint_population_effects(", before)
+        label in (:joint, :three) && @test terms == [3]
+        label === :joint1 && @test sum(terms) == 2
         label in (:shared, :student, :r2d2, :r2d2slopes, :known, :slopes) && @test terms == [2]
         label in (:student1,) && @test terms == [1]
         label === :split && @test terms == [1, 1]

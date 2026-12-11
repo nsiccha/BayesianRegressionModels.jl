@@ -385,9 +385,13 @@ end
 
 # The population summands of the sum `read` is a summand of: population
 # components `S ~ f(X, ...)` whose coefficients `S.beta_pop[j]` RK's records
-# name, scalar intercepts (an implicit constant design column), and factor
-# reads `V[I]` of a `:population_block` coefficient `D` (`V` is
-# `D` or `vcat(0.0, D)`) at integer codes `I`.
+# name, a predictor's column `P = J[:, t]` of a joint block `J ~ f(X, ncoef,
+# ntargets, ...)` over a design several predictors share, whose coefficients
+# `J.beta_pop[j, t]` RK's records name (`_rk_ast_joint_population!`), scalar
+# intercepts (an implicit constant design column), and factor reads `V[I]` of a
+# `:population_block` coefficient `D` (`V` is `D` or `vcat(0.0, D)`) at integer
+# codes `I`. A component's `column` is its predictor's column `t` of a joint
+# block's coefficients, `nothing` for coefficients of its own.
 function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
     sums = [rhs for rhs in values(cx.assignments) if read in _rk_centering_summands(rhs)]
     length(sums) == 1 || return nothing
@@ -399,7 +403,8 @@ function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
                 r.coefficient === :Intercept, cx.records)
             # The row map uses only unbounded population coordinates.
             cx.entries[s].transform === :identity || continue
-            push!(components, (; call=s, design=nothing, declaration=s, ncoef=1))
+            push!(components, (; call=s, design=nothing, declaration=s, ncoef=1,
+                                 column=nothing))
         elseif s isa Symbol && haskey(cx.calls, s)
             declaration = Symbol(s, ".beta_pop")
             indices = [r.index for r in cx.records if r.kind === :population &&
@@ -408,7 +413,13 @@ function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
             design = cx.calls[s].args[2]
             design isa Symbol || return nothing
             sort(indices) == [(j,) for j in 1:length(indices)] || return nothing
-            push!(components, (; call=s, design, declaration, ncoef=length(indices)))
+            push!(components, (; call=s, design, declaration, ncoef=length(indices),
+                                 column=nothing))
+        elseif s isa Symbol && Meta.isexpr(get(cx.assignments, s, nothing), :ref, 3)
+            component = _rk_centering_joint_column(cx, s)
+            component === nothing && continue
+            component === false && return nothing
+            push!(components, component)
         elseif Meta.isexpr(s, :ref, 2) && s.args[2] isa Symbol
             vector, codes = s.args
             declaration, offset = vector isa Symbol ? (vector, 0) :
@@ -425,6 +436,45 @@ function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
         end
     end
     (; components, factors)
+end
+
+# The component of a population summand `s = J[:, t]`: predictor `t`'s column of
+# the joint block `J ~ f(X, ncoef, ntargets, ...)` whose coefficients RK's
+# records name `J.beta_pop[j, t]`. `nothing` when `s` is not such a column (or
+# its coefficients are not population coordinates), `false` when it is one in
+# a form the bridge does not read.
+function _rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol)
+    rhs = cx.assignments[s]
+    joint, colon, t = rhs.args
+    joint isa Symbol && colon === :(:) && t isa Integer && haskey(cx.calls, joint) ||
+        return nothing
+    declaration = Symbol(joint, ".beta_pop")
+    indices = [first(r.index) for r in cx.records if r.kind === :population &&
+               r.declaration === declaration && length(r.index) == 2 && last(r.index) == t]
+    isempty(indices) && return nothing
+    design = cx.calls[joint].args[2]
+    design isa Symbol && sort(indices) == 1:length(indices) || return false
+    (; call=joint, design, declaration, ncoef=length(indices), column=Int(t))
+end
+
+# A population component's coordinates, in coefficient order: its declaration's
+# whole layout entry, or for predictor `t`'s column of a joint block's
+# coefficients × predictors matrix, that column's (column-major packing, named
+# `J.beta_pop.<j>.<t>`). A reason when the layout does not hold them so.
+function _rk_centering_component_coordinates(cx::_RKCenteringContext, c)
+    e = cx.entries[c.declaration]
+    if c.column === nothing
+        e.size == c.ncoef || return "population coefficients `$(c.declaration)` have " *
+            "$(e.size) coordinates for $(c.ncoef) records"
+        return collect(e.offset:(e.offset + e.size - 1))
+    end
+    t = c.column
+    coordinates = [e.offset + (t - 1) * c.ncoef + j - 1 for j in 1:c.ncoef]
+    e.size % c.ncoef == 0 && t * c.ncoef <= e.size &&
+        all(cx.names[i] == "$(c.declaration).$j.$t" for (j, i) in enumerate(coordinates)) ||
+        return "joint population coefficients `$(c.declaration)` are not packed " *
+            "coefficients × predictors as their records name them"
+    coordinates
 end
 
 # The level design adaptive centring projects term `k` of block `b` on: every
@@ -547,11 +597,11 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
         "a form the bridge reads"
     covered = Dict{Int,Any}()
     for (i, c) in enumerate(population.components)
-        e = cx.entries[c.declaration]
-        e.size == c.ncoef || return "population coefficients `$(c.declaration)` have " *
-            "$(e.size) coordinates for $(c.ncoef) records"
-        for j in 1:e.size
-            covered[e.offset + j - 1] = (; kind=:component, k=i, j, e.transform)
+        coordinates = _rk_centering_component_coordinates(cx, c)
+        coordinates isa AbstractString && return coordinates
+        transform = cx.entries[c.declaration].transform
+        for (j, x) in enumerate(coordinates)
+            covered[x] = (; kind=:component, k=i, j, transform)
         end
     end
     for (i, f) in enumerate(population.factors)
@@ -733,7 +783,9 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
                      population_design, n_levels),
                 "Least-squares weights of $described on each level's design " *
                 "(data-only), the weights of `$(p.latent)`'s cell locations.")
-            coefficient = _rk_centering_path(c.declaration)
+            # A joint block's coefficients: the predictor's column of them.
+            coefficient = c.column === nothing ? _rk_centering_path(c.declaration) :
+                Expr(:ref, _rk_centering_path(c.declaration), :(:), c.column)
             push!(summands, c.design === nothing ?
                 Expr(:call, :.*, Expr(:call, :vec, weights), coefficient) :
                 Expr(:call, :*, weights, coefficient))
@@ -957,8 +1009,9 @@ correlated terms (a sampled or known correlation, an `|ID|` block shared across
 predictors included), with sampled, bounded, known or R2D2-derived scales,
 each term centred on 0 or on its
 predictor's unbounded population coefficients (including a lone scalar
-intercept, numeric columns and `factor(...)` levels) projected on each level's
-design: every random-effect column of the grouping on that predictor, `(1 + x |
+intercept, numeric columns, `factor(...)` levels, and the predictor's column of
+the joint coefficients of a design several predictors share) projected on each
+level's design: every random-effect column of the grouping on that predictor, `(1 + x |
 g)` and `||` blocks included; the innovations of zero-start
 `rw` walks of order 1 or 2 whose SD is the exp of one coordinate; and the
 basis weights of ungrouped HSGP terms. Not covered,
