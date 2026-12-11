@@ -78,6 +78,42 @@ end
     check_consumer_point(problem, collect(range(-0.4, 0.5; length=8)), oracle)
 end
 
+# A dotted operator between a matrix and a vector repeats the vector along the
+# matrix's other axis, as Julia's broadcast does: a row (`v'`) for each row, a
+# column for each column. SBBRMI hands SLIC the dot as it was written, and
+# StanBlocks >= 0.2.101 repeats the vector (`rep_matrix`).
+@stestset "a matrix and a vector broadcast against one another as in Julia" begin
+    d = explicit_rows
+    model = @brm d begin
+        b ~ Normal(0, 1)
+        c ~ Normal(0, 1)
+        v = [b, c]
+        M = X .* v' .+ b .* x
+        mu = M * [1.0, -1.0]
+        y .~ Normal.(mu, 0.7)
+    end
+    printed = sprint(show, model)
+    @test occursin("M = X .* v' .+ b .* x", printed)
+    # SLIC is handed the dot as written, not an undotted `+` it broadcasts.
+    slic = sprint(show, SBBRMI(model; mod=@__MODULE__).model.model)
+    @test occursin("M = X .* transpose(v) .+ b .* x", slic)
+    @test occursin("rep_matrix(transpose(v)", explicit_stan(model))
+    backend, problem = consumer_problem(model)
+    names = coordinate_names(backend.model.layout)
+    ib, ic = coordinate(names, :b), coordinate(names, :c)
+    oracle(u) = begin
+        b, c = u[ib], u[ic]
+        M = d.X .* [b, c]' .+ b .* d.x
+        logpdf(Normal(0, 1), b) + logpdf(Normal(0, 1), c) +
+            sum(logpdf.(Normal.(M * [1.0, -1.0], 0.7), d.y))
+    end
+    for u in ([0.3, -0.2], [-0.6, 0.4])
+        check_consumer_point(problem, u, oracle)
+    end
+    stan = consumer_stan(model, "julia_syntax_explicit_mixed_broadcast")
+    check_consumer_stan(problem, stan, [:b => "b", :c => "c"], backend, [0.3, -0.2])
+end
+
 # A `@plate for` cell runs once per cell, on that cell's slices: its dotted
 # calls and its `.~` law are Julia's broadcasts over the cell's entries.
 @stestset "a `@plate` cell's dotted statements have the density Julia computes" begin

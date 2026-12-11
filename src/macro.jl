@@ -4667,6 +4667,8 @@ end
 _show_bare(io::IO, x) = show(io, x)
 # The name an `=` statement assigns, as written (`m = mu + b`, not `:m = …`).
 _show_bare(io::IO, x::Symbol) = print(io, x)
+# A literal vector of model values, `v = [b, c]`, as written.
+_show_bare(io::IO, x::AbstractVector) = _brm_show_operand(io, x, 0)
 function _show_bare(io::IO, x::ExprColumn)
     op = _brm_infix_symbol(x)
     isnothing(op) || _brm_bar_side(op) ? show(io, x) : _brm_show_infix(io, x, op, 0)
@@ -4836,7 +4838,19 @@ Base.show(io::IO, x::ExprColumn) = begin
     isnothing(op) || return _brm_show_infix(io, x, op, typemax(Int))
     prefix = _brm_prefix_symbol(x)
     isnothing(prefix) || return _brm_show_prefix(io, x, prefix, 0)
+    _brm_is_postfix_adjoint(x) && return _brm_show_postfix_adjoint(io, x)
     _brm_show_call(io, x)
+end
+# `v'` is Julia's `adjoint(v)` and prints postfix, as written; its operand is
+# parenthesized unless it is a name, a call or an index (`(a .* v)'`).
+function _brm_is_postfix_adjoint(x::ExprColumn)
+    f = getf(x)
+    f isa _BRMJuliaCall && (f = f.f)
+    f === adjoint && length(getargs(x)) == 1 && isempty(getkwargs(x)) && !_brm_is_dotted(x)
+end
+function _brm_show_postfix_adjoint(io::IO, x::ExprColumn)
+    _brm_show_operand(io, only(getargs(x)), typemax(Int))
+    print(io, "'")
 end
 
 function _brm_show_call(io::IO, x::ExprColumn; dotted=false)

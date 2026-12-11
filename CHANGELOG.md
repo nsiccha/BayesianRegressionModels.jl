@@ -61,6 +61,14 @@ instead of failing at run time.
     (`t_loc .+ mu`).
   - The one-time warning of 0.2.556 for a bare `*` whose meaning changed is
     removed.
+- A matrix and a vector broadcast against one another as in Julia on SBBRMI
+  too: `X .* v'` repeats the row `v'` for each row of `X`, and `X .+ v` repeats
+  the column `v` for each column. SBBRMI hands StanBlocks a dotted `+`, `-` or
+  `^` as written, and BRM requires StanBlocks 0.2.101, which writes the
+  repetition out (`rep_matrix`). Before, both stopped when the Stan program
+  was traced ("tracetype not defined for (::matrix .* ::row_vector)"). A
+  dotted power is Stan's `.^`. A model prints `v'` and a literal of model
+  values, `[b, c]`, as they were written.
 - Every dotted operator broadcasts the operator it dots: `.%`, `.==`, `.!=`,
   `.<`, `.<=`, `.>`, `.>=` and `.!` join `.*`, `./`, `.+`, `.-` and `.^`. A
   model prints its dotted operators, calls and laws as they were written.

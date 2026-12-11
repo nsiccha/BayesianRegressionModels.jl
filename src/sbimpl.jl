@@ -14723,7 +14723,12 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
         stan = _sb_julia_stan_call(f, args)
         stan === nothing || return stan
     end
-    op = f === (*) ? Symbol(".*") :
+    # A dotted `+`, `-` or `^` is Julia's broadcast and keeps its dot, so a
+    # matrix and a vector meet as Julia's broadcast does (StanBlocks 0.2.101
+    # repeats the singleton axis); `*` and `/` are elementwise either way.
+    op = _brm_is_dotted(x) && length(args) == 2 && (f === (+) || f === (-) || f === (^)) ?
+             Symbol(".", nameof(f)) :
+         f === (*) ? Symbol(".*") :
          f === (/) ? Symbol("./") :
          f
     # Julia parses a flat product as one variadic call. StanBlocks' dotted

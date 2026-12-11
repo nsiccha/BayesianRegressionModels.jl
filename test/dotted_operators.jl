@@ -70,7 +70,7 @@ end
         (:(a .+ b), :(a + b), "(a + b)", :same),
         (:(a .- b), :(a - b), "(a - b)", :same),
         (:(a ./ b), :(a / b), "(a ./ b)", :whole),
-        (:(a .^ 2), :(a ^ 2), "(a ^ 2)", :refused),
+        (:(a .^ 2), :(a ^ 2), "(a .^ 2)", :refused),
         (:(.-a), :(-a), "(-a)", :same),
     )
     model(rhs) = Core.eval(@__MODULE__, :(@brm dotted_df begin
@@ -110,7 +110,7 @@ end
     @test plain !== nothing && occursin("Write `sigma .^ 2`", plain)
     dot_code = dotted_stan(dot)
     @test dotted_line(dot_code, "streuung ~") ==
-        "streuung ~ gamma(halb_fg, (1.0 ./ (2 .* (sigma ^ 2))));"
+        "streuung ~ gamma(halb_fg, (1.0 ./ (2 .* (sigma .^ 2))));"
     @test dotted_stanc_ok(dot_code)
 end
 
