@@ -184,6 +184,11 @@ function _sb_cell_value(x::Expr, scope)
             map(a -> _sb_cell_argument(a, scope), x.args[2].args), scope)
     elseif x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
         return Expr(:., _sb_cell_value(x.args[1], scope), x.args[2])
+    elseif x.head === :ref && length(x.args) == 3 &&
+            Meta.isexpr(x.args[2], :brm_plate_index) && x.args[3] === :(:)
+        # Row `i` at the cell index, `M[i, :]`, is a vector in Julia and a
+        # `row_vector` in Stan: its transpose is the Julia value.
+        return Expr(:call, :transpose, Expr(:ref, _sb_cell_value(x.args[1], scope), x.args[2:3]...))
     end
     Expr(x.head, (_sb_cell_value(a, scope) for a in x.args)...)
 end

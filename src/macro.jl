@@ -1424,6 +1424,17 @@ _brm_plate_param(x::Expr) = _brm_plate_grouping_args(x).positional[1]::Symbol # 
 
 _brm_plate_indexed(x, i) = Meta.isexpr(x, :ref, 2) && x.args[2] === i
 
+# The names read with the cell index as one of their own axes, `M[i, :]` or
+# `A[i, j]`: each is read whole, at the cell's position.
+_brm_plate_axis_reads!(names, x, i) = names
+_brm_plate_axis_reads!(names, xs::AbstractVector, i) =
+    (foreach(x -> _brm_plate_axis_reads!(names, x, i), xs); names)
+function _brm_plate_axis_reads!(names, x::Expr, i)
+    x.head === :ref && length(x.args) >= 3 && x.args[1] isa Symbol &&
+        any(a -> a === i, x.args[2:end]) && push!(names, x.args[1])
+    _brm_plate_axis_reads!(names, x.args, i)
+end
+
 # An ordinal read inside the cell is supplied by the backend's plate index.
 # Keep it distinct from a model name and from names bound by an inner loop.
 _brm_plate_has_index(x) = false
@@ -1564,6 +1575,10 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     # The names the cell binds itself, which no input name may take.
     cell_locals = Set{Symbol}(stmt.args[1] for stmt in _brm_plate_flat_statements(stmts)
         if Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Symbol)
+    # The arrays an `eachindex`/`axes` cell reads whole along an axis at the
+    # cell index (`M[i, :]`); a cell slice of the same name takes another name.
+    axis_reads = isxcall(range, :groups) ? Set{Symbol}() :
+        _brm_plate_axis_reads!(Set{Symbol}(), stmts, i)
 
     # `alias` names a second read of the same vector, `x[other[i]]` beside
     # `x[rows[i]]`: each is its own gather, bound to its own cell name.
@@ -1575,9 +1590,10 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
         param in output_set && error(
             "@brm: kernel `@plate` output `$param[$i]` also names a sliced input; " *
             "use a distinct output name")
-        if param in params
+        if param in params || param in axis_reads
             param = something(alias, Symbol(param, :_, length(params) + 1))
-            while param in params || param in cell_locals || param in output_set
+            while param in params || param in cell_locals || param in output_set ||
+                    param in axis_reads
                 param = Symbol(param, :_)
             end
         end
@@ -1630,7 +1646,17 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     # The range anchor participates even when the body does not read it: it is
     # the subject-count witness in the no-random-effects panel form. A
     # `groups(...)` plate's cells are its grouping's labels instead.
-    header === nothing && add_input(grouped(_brm_plate_range_input(range)))
+    if header === nothing
+        anchor = _brm_plate_range_input(range)
+        # The range's array is sliced one entry per cell, `M[i]`: over a
+        # matrix its cells are entries, not the rows `M[i, :]` would read.
+        anchor isa Symbol && anchor in axis_reads && error(
+            "@brm: `@plate for $i in $header_source` has one cell per entry " *
+            "`$anchor[$i]` of `$anchor`, not one per row, so the cell cannot read " *
+            "`$anchor` along an axis; iterate a vector with one entry per row, " *
+            "`@plate for $i in eachindex(y)`, and read `$anchor[$i, :]` in the cell")
+        add_input(grouped(anchor))
+    end
 
     function rewrite(ex, bound=Set{Symbol}())
         if ex === i && !(i in bound)
@@ -1699,12 +1725,9 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
             source in output_set && error(
                 "@brm: `$shown` reads rows of the plate output `$source`; a plate " *
                 "output has one value per cell, `$source[$i]`")
-            if _brm_plate_indexed(row_read, i)
-                header === nothing && error(
-                    "@brm: `$shown` reads whole rows at the cell index; in a plate " *
-                    "over `$header_source` read the rows of a matrix through a " *
-                    "binding, `$source[rows[$i], :]` with `rows = groups(g => labels)`, " *
-                    "or iterate `groups(g)` and read `$source[$i, :]`")
+            # In an `eachindex`/`axes` plate, `M[i, :]` is row `i` at the cell's
+            # position, read below with the cell index as one of `M`'s axes.
+            if _brm_plate_indexed(row_read, i) && header !== nothing
                 return add_input(_brm_plate_matrix_rows(grouped(source)), Symbol(source, :_rows))
             end
             read = _brm_plate_binding_read(row_read, i, groupings)
@@ -1718,10 +1741,25 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
                     _brm_plate_grouping_input(name, groupings[rows])), Symbol(name, :_, rows, :_rows))
             end
         end
-        # A remaining reference with the loop variable as one of ITS OWN axes
-        # (`x[i, j]`) is a different slicing contract, not a kernel positional.
+        # A reference with the loop variable as one of ITS OWN axes (`M[i, :]`,
+        # `M[:, i]`, `A[i, j]`) in an `eachindex`/`axes` plate reads the array
+        # whole at the cell's position, as the Julia loop does: the cell index
+        # is the plate's ordinal (`:brm_plate_index`), and the array is a
+        # model-scope or data name read by the cell like any other. A plate
+        # output holds one value per cell, and a `groups` binding holds a
+        # cell's indices, so neither has such an axis.
         # Nested indexed lanes remain valid: `catalog[index[i]]` recursively
         # becomes `catalog[index]`, with `index` registered as the positional.
+        if header === nothing && ex.head === :ref && length(ex.args) >= 3 &&
+                any(a -> a === i, ex.args[2:end]) && ex.args[1] isa Symbol
+            source = ex.args[1]
+            shown = sprint(Base.show_unquoted, ex)
+            source in output_set && error(
+                "@brm: `$shown` reads the plate output `$source` along an axis; a " *
+                "plate output has one value per cell, `$source[$i]`")
+            grouped(source)
+            return Expr(:ref, source, map(a -> rewrite(a, bound), ex.args[2:end])...)
+        end
         if ex.head === :ref && any(a -> a === i, ex.args[2:end])
             error(
                 "@brm: kernel `@plate` inputs use one cell slice `x[$i]`; got " *

@@ -7,7 +7,9 @@
 # matrix, as the Julia loop does. Checked: the density and gradient equal the
 # same model read column by column (`g1[p]`, `g2[p]`) on RKBRMI and SBBRMI,
 # RKBRMI against Stan through the coordinate transport, a data matrix, the
-# binding form, and the refusals.
+# binding form, and the refusals. In an `eachindex` plate, `M[i, :]`,
+# `M[:, i]` and `M[i, j]` read the matrix at the cell's position (snag
+# `rkbrmi-plate-rea-fe7444ae`).
 #
 # Run: julia --startup-file=no --project=test test/plate_matrix_rows.jl
 
@@ -132,11 +134,219 @@ end
     @test any(e -> occursin("{\\mathrm{G}}_{J_{p},\\cdot} \\cdot \\mathrm{theta}", e), r.equations)
 end
 
+# In an `eachindex` plate the cell index is a position: `M[i, :]` is row `i`
+# of a model-scope or data matrix, as the Julia loop reads it, with no
+# grouping column (snag `rkbrmi-plate-rea-fe7444ae`). The reporter's model is
+# checked against plain Julia on RKBRMI; its outer product does not transpile
+# on SBBRMI yet (StanBlocks snag `slic-outer-produ-79489225`), so the other
+# reads use a reshaped matrix. Each equals, on RKBRMI, the same read through
+# a data index, `M[idx[i], :]` with `idx = 1:n`, which already built, and on
+# SBBRMI equals RKBRMI through the coordinate transport. Stan's `M[i, :]` is
+# a `row_vector`, so SBBRMI reads it transposed, the vector Julia reads.
+const P = (; n4=4, n3=3, n12=12, y=[0.5, 1.0, 2.0, 3.0], c=[1.0, 2.0, 0.5, 1.5],
+    idx=[1, 2, 3, 4], X=[0.3 -1.2 0.8; 1.1 0.4 -0.5; -0.7 0.9 0.2; 0.5 -0.3 1.4],
+    wts=[0.5, -1.0, 2.0])
+
+reporter_rows(data) = @brm data begin
+    v[1:n4] .~ Normal.(0.0, 1.0)
+    w[1:n3] .~ Normal.(0.0, 1.0)
+    M = exp.(v) * transpose(exp.(w))
+    @plate for i in eachindex(y)
+        share = M[i, :] ./ sum(M[i, :])
+        y[i] ~ Normal(c[i] * share[1], 1.0)
+    end
+end
+function reporter_rows_density(names, u, data)
+    v = u[findall(n -> startswith(string(n), "v"), names)]
+    w = u[findall(n -> startswith(string(n), "w"), names)]
+    M = exp.(v) * transpose(exp.(w))
+    lp = sum(logpdf.(Normal(0.0, 1.0), v)) + sum(logpdf.(Normal(0.0, 1.0), w))
+    for i in eachindex(data.y)
+        share = M[i, :] ./ sum(M[i, :])
+        lp += logpdf(Normal(data.c[i] * share[1], 1.0), data.y[i])
+    end
+    lp
+end
+
+row_at_cell(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    M = reshape(exp.(z), n4, n3)
+    @plate for i in eachindex(y)
+        share = M[i, :] ./ sum(M[i, :])
+        y[i] ~ Normal(c[i] * share[1], 1.0)
+    end
+end
+row_at_index(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    M = reshape(exp.(z), n4, n3)
+    @plate for i in eachindex(y)
+        share = M[idx[i], :] ./ sum(M[idx[i], :])
+        y[i] ~ Normal(c[i] * share[1], 1.0)
+    end
+end
+column_at_cell(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    Mt = reshape(exp.(z), n3, n4)
+    @plate for i in axes(y, 1)
+        y[i] ~ Normal(c[i] * log(sum(Mt[:, i])), 1.0)
+    end
+end
+column_at_index(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    Mt = reshape(exp.(z), n3, n4)
+    @plate for i in axes(y, 1)
+        y[i] ~ Normal(c[i] * log(sum(Mt[:, idx[i]])), 1.0)
+    end
+end
+entry_at_cell(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    M = reshape(exp.(z), n4, n3)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(c[i] * log(M[i, 2]), 1.0)
+    end
+end
+data_row_at_cell(data) = @brm data begin
+    b ~ Normal(0.0, 1.0)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(b * sum(X[i, :] .* wts), 1.0)
+    end
+end
+data_row_at_index(data) = @brm data begin
+    b ~ Normal(0.0, 1.0)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(b * sum(X[idx[i], :] .* wts), 1.0)
+    end
+end
+# A cell slice `M[i]` beside `M[i, :]`: the slice takes its own cell name, so
+# `M[i, :]` still reads the matrix.
+slice_and_row_at_cell(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    M = reshape(exp.(z), n4, n3)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(c[i] * (M[i] + sum(M[i, :])), 1.0)
+    end
+end
+slice_and_row_at_index(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    M = reshape(exp.(z), n4, n3)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(c[i] * (M[idx[i]] + sum(M[idx[i], :])), 1.0)
+    end
+end
+
+# The cell-index read `a` equals the data-index read `b` on RKBRMI, and
+# SBBRMI's `a` equals RKBRMI's through the coordinate transport.
+function check_cell_read(a, b, label; points=3)
+    ra, rb = RKBRMI(a), RKBRMI(b)
+    names = coordinate_names(ra.model.layout)
+    @test names == coordinate_names(rb.model.layout)
+    pa = rk_logdensity_problem(check_rk_source_roundtrip(ra); ad_backend=AD)
+    pb = rk_logdensity_problem(rb; ad_backend=AD)
+    sa = SBBRMI(a; mod=@__MODULE__, total_groups=())
+    sta = StanBlocks.stan_instantiate(sa; path=joinpath(FOLDER, label * ".stan"))
+    t = brm_coordinate_transport(ra, sa, String.(BridgeStan.param_unc_names(sta.model)))
+    rng = Xoshiro(23)
+    for _ in 1:points
+        u = 0.3 .* randn(rng, length(names))
+        va, ga = LogDensityProblems.logdensity_and_gradient(pa, u)
+        vb, gb = LogDensityProblems.logdensity_and_gradient(pb, u)
+        @test va ≈ vb atol=1e-12 rtol=1e-13
+        @test ga ≈ gb atol=1e-11 rtol=1e-12
+        sv, sg = BridgeStan.log_density_gradient(sta.model, brm_rk_to_stan(t, u);
+            propto=false, jacobian=true)
+        @test va ≈ sv atol=1e-10 rtol=1e-11
+        @test ga ≈ brm_stan_to_rk(t, sg) atol=1e-9 rtol=1e-10
+    end
+end
+
+function check_same_rk(a, b; points=3)
+    ra, rb = RKBRMI(a), RKBRMI(b)
+    names = coordinate_names(ra.model.layout)
+    @test names == coordinate_names(rb.model.layout)
+    pa = rk_logdensity_problem(check_rk_source_roundtrip(ra); ad_backend=AD)
+    pb = rk_logdensity_problem(rb; ad_backend=AD)
+    rng = Xoshiro(5)
+    for _ in 1:points
+        u = 0.3 .* randn(rng, length(names))
+        va, ga = LogDensityProblems.logdensity_and_gradient(pa, u)
+        vb, gb = LogDensityProblems.logdensity_and_gradient(pb, u)
+        @test va ≈ vb atol=1e-12 rtol=1e-13
+        @test ga ≈ gb atol=1e-11 rtol=1e-12
+    end
+end
+
+@stestset "the reporter's M[i, :] is row i on RKBRMI, as in plain Julia" begin
+    rk = RKBRMI(reporter_rows(P))
+    names = coordinate_names(rk.model.layout)
+    problem = rk_logdensity_problem(check_rk_source_roundtrip(rk); ad_backend=AD)
+    rng = Xoshiro(3)
+    for _ in 1:3
+        u = 0.4 .* randn(rng, length(names))
+        @test LogDensityProblems.logdensity(problem, u) ≈
+            reporter_rows_density(names, u, P) atol=1e-12 rtol=1e-13
+    end
+end
+
+# The density of `entry_at_cell` as plain Julia computes it; `u` is `z`.
+function entry_density(u, data)
+    M = reshape(exp.(u), data.n4, data.n3)
+    sum(logpdf.(Normal(0.0, 1.0), u)) + sum(logpdf(Normal(data.c[i] * log(M[i, 2]), 1.0),
+        data.y[i]) for i in eachindex(data.y))
+end
+
+@stestset "M[i, :], M[:, i] and M[i, 2] read the cell's row, column and entry" begin
+    check_cell_read(row_at_cell(P), row_at_index(P), "row_at_cell")
+    check_cell_read(column_at_cell(P), column_at_index(P), "column_at_cell")
+    sa = SBBRMI(entry_at_cell(P); mod=@__MODULE__, total_groups=())
+    sta = StanBlocks.stan_instantiate(sa; path=joinpath(FOLDER, "entry_at_cell.stan"))
+    @test BridgeStan.param_unc_names(sta.model) == ["z.$k" for k in 1:P.n12]
+    rng = Xoshiro(29)
+    for _ in 1:3
+        u = 0.3 .* randn(rng, P.n12)
+        @test BridgeStan.log_density(sta.model, u; propto=false, jacobian=true) ≈
+            entry_density(u, P) atol=1e-10 rtol=1e-11
+    end
+    # RKBRMI emits the cell as written; RKPPL vectorizes a plate that keeps
+    # no per-cell value and refuses `M[i, 2]` there ("one-dimensional cell
+    # refs only"), as it does `M[idx[i], 2]`: ReactiveKernelsPPL snag
+    # `plate-cell-entry-0ee25c6b`. `sum(M[i, :])` beside it keeps the cell.
+    @test_broken (RKBRMI(entry_at_cell(P)); true)
+end
+
+@stestset "X[i, :] reads row i of a data matrix" begin
+    check_cell_read(data_row_at_cell(P), data_row_at_index(P), "data_row_at_cell")
+end
+
+@stestset "a cell slice M[i] beside M[i, :] takes its own name" begin
+    check_same_rk(slice_and_row_at_cell(P), slice_and_row_at_index(P))
+end
+
 @stestset "refusals name the spelling" begin
     message(f) = try f(); "" catch e; sprint(showerror, e) end
-    @test occursin("through a binding", message(() -> @eval @brm begin
+    # A plate output holds one value per cell, a binding a cell's indices,
+    # and a `groups(g)` cell is a group rather than a position.
+    @test occursin("reads the plate output `out` along an axis", message(() -> @eval @brm begin
         @plate for i in eachindex(y)
-            y[i] ~ Normal(sum(G[i, :]), 1.0)
+            out[i] = 1.0
+            y[i] ~ Normal(sum(out[:, i]), 1.0)
+        end
+    end))
+    @test occursin("is cell `i`'s indices", message(() -> @eval @brm begin
+        rows = groups(series => labels)
+        @plate for i in eachindex(labels)
+            y[rows[i]] ~ Normal(sum(rows[i, :]), 1.0)
+        end
+    end))
+    @test occursin("one cell slice", message(() -> @eval @brm begin
+        @plate for p in groups(series)
+            y[p] ~ Normal(sum(G[:, p]), 1.0)
+        end
+    end))
+    # A plate range's array is sliced one entry per cell, so its cells are
+    # not rows.
+    @test occursin("not one per row", message(() -> @eval @brm begin
+        @plate for i in axes(M, 1)
+            y[i] ~ Normal(sum(M[i, :]), 1.0)
         end
     end))
     @test occursin("reads rows of the plate output", message(() -> @eval @brm begin

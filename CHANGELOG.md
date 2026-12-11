@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.562
+
+- In an `@plate for i in eachindex(x)` or `axes(x, 1)` cell, a read with the
+  cell index as one of an array's own axes reads the array whole at the cell's
+  position, as the Julia loop does: `M[i, :]` is row `i` of a model-scope or
+  data matrix, `M[:, i]` its column `i` and `M[i, j]` an entry, on SBBRMI and
+  RKBRMI. No grouping column or identity index is needed. `M[i, :]` is a
+  vector on both backends, as in Julia: SBBRMI reads Stan's `row_vector` row
+  transposed. On RKBRMI an entry `M[i, j]` builds in a cell that keeps
+  per-cell values (beside a row read or a reduction such as
+  `sum(M[i, :])`); alone it waits on ReactiveKernelsPPL snag
+  `plate-cell-entry-0ee25c6b`, as `M[idx[i], j]` already did. A cell slice of the same name (`M[i]`) takes its own cell name,
+  so it does not shadow the array. `@brm` refused these reads before.
+- Still refused, by name: a plate output (one value per cell) or a `groups`
+  binding (a cell's indices) read along an axis; `G[:, p]` in a `groups(g)`
+  plate, whose cells are groups rather than positions; and an axis read of the
+  plate's own range array (`@plate for i in axes(M, 1)` reading `M[i, :]`),
+  whose cells are that array's entries `M[i]`, not its rows.
+
 ## 0.2.561
 
 - RKBRMI builds a literal range slice in a model-scope assignment, such as
