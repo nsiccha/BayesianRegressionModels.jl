@@ -411,6 +411,9 @@ _brm_julia_whole_operand(@nospecialize(x)) = something(_brm_julia_stand_ins(Any[
 function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
         dotted::Bool=_brm_is_dotted(law))
     f = getf(law)
+    f isa Type && f <: MixtureModel && any(arg -> arg isa Tuple, getargs(law)) &&
+        return _BRMLawProblem("Julia's `MixtureModel` takes its components and its " *
+            "weights as vectors `[...]`, not as tuples")
     shapes = Any[]
     entries = Any[]
     for (i, arg) in enumerate(getargs(law))
@@ -452,8 +455,20 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
     end
     problem = _brm_julia_law_entry(f, entries, dotted)
     isnothing(problem) || return problem
+    # One law's weights are one number per component; weights that differ by
+    # entry are a list per entry, `vcat.(1 .- w, w)`.
+    if f isa Type && f <: MixtureModel && length(entries) >= 2 &&
+            (!dotted || _brm_is_shared(law, 2)) && entries[2] isa AbstractVector &&
+            any(weight -> weight isa AbstractArray, entries[2])
+        weights = getargs(law)[2]
+        held = weights isa NamedColumn ? "`$(name(weights))` holds" : "these weights are"
+        return _BRMLawProblem("Julia's `MixtureModel` takes one number per component " *
+            "as its weights, and $held $(length(entries[2])) lists" *
+            (weights isa NamedColumn ? "; each entry's list of weights is " *
+                "`$(name(weights)) = vcat.(...)` of their entries" : ""))
+    end
     if dotted && f isa Type && f <: MixtureModel && length(shapes) >= 2 &&
-            !_brm_is_shared(law, 2) && !isempty(shapes[2])
+            !_brm_is_shared(law, 2) && !isempty(shapes[2]) && !(entries[2] isa AbstractVector)
         return _BRMLawProblem("each entry of `MixtureModel.(...)` would get one number " *
             "of the weights; all of them go to every entry as `Ref(weights)`")
     end
@@ -593,7 +608,9 @@ function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprCo
     catch
         nothing
     end
-    !isnothing(family) && first(family) === Distributions.Univariate || return nothing
+    # A mixture of a tuple has no shape here, and no method in Julia.
+    tupled = f isa Type && f <: MixtureModel && any(arg -> arg isa Tuple, getargs(law))
+    tupled || !isnothing(family) && first(family) === Distributions.Univariate || return nothing
     target = _brm_julia_law_target(lhs, state)
     isnothing(target) && return nothing
     shape = _brm_julia_law_shape(law, state; dotted=_brm_is_dotted(law))
@@ -668,6 +685,15 @@ _brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn) = any(getargs(
     _brm_is_law_list(arg) ? any(entry -> _brm_julia_law_has_array(state, entry), arg) :
         _brm_julia_has_array(state, arg)
 end
+# A list of values some of which differ by entry, as per-row mixture weights
+# `[1 .- w, w]` are: under a broadcast, each entry's list is `vcat.(1 .- w, w)`.
+_brm_julia_entry_list(state::_BRMJuliaValues, @nospecialize(arg)) =
+    arg isa AbstractVector && !isempty(arg) && !_brm_is_law_list(arg) &&
+        any(entry -> _brm_julia_has_array(state, entry), arg)
+function _brm_julia_held_lists(state::_BRMJuliaValues, @nospecialize(arg))
+    value = _brm_julia_operand(arg, state)
+    value isa AbstractVector && any(entry -> entry isa AbstractArray, value)
+end
 # Whether a law of a list is one law per entry: an argument of it is an array,
 # or a model value whose size is not known here.
 _brm_julia_law_varies(state::_BRMJuliaValues, law::ExprColumn) =
@@ -687,12 +713,24 @@ _brm_julia_law_varies(state::_BRMJuliaValues, law::ExprColumn) =
 function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::Bool,
         target=nothing)
     outer || _brm_julia_law_has_array(state, law) || return law
+    f = getf(law)
+    mixture = f isa Type && f <: MixtureModel
+    raw = mixture ? Any[arg isa Tuple ? Any[arg...] : arg for arg in getargs(law)] :
+        getargs(law)
     args = Any[arg isa ExprColumn && _brm_prior_expression(arg) ?
             _brm_julia_dotted_law(state, arg, false) :
         _brm_is_law_list(arg) ? [_brm_julia_law_varies(state, entry) ?
             _brm_julia_dotted_law(state, entry, true) : entry for entry in arg] :
-            arg for arg in getargs(law)]
+        _brm_julia_entry_list(state, arg) ? _brm_dotted_call(:vcat, vcat, arg...) :
+            arg for arg in raw]
     args, kwargs, bounds = _brm_julia_positional_bounds(state, getf(law), args, getkwargs(law))
+    # Weights a name holds as one list per component are read per entry once
+    # the name is assigned `vcat.(...)`: every entry shares the components.
+    if mixture && length(args) >= 2 && args[2] isa NamedColumn &&
+            _brm_julia_held_lists(state, args[2]) && _brm_is_law_list(args[1]) &&
+            !any(entry -> _brm_julia_law_varies(state, entry), args[1])
+        return _brm_spelled_column(f, Tuple(args), kwargs, _BRM_DOTTED | (_BRM_DOTTED << 1) | bounds)
+    end
     # A law of no arguments (`Arcsine()`) is the one law every entry is drawn from.
     isempty(args) && isempty(kwargs) && return law
     # The arguments that may have to be passed whole: arrays, and a list of laws.
@@ -765,11 +803,14 @@ end
 function _brm_julia_issue!(state::_BRMJuliaValues, kind::Symbol, written::ExprColumn,
         x::ExprColumn, @nospecialize(f), values, detail::String)
     dotted = _brm_spelled_column(f, getargs(x), getkwargs(x), _BRM_DOTTED)
-    push!(state.issues, _BRMSyntaxIssue(kind, state.key,
+    issue = _BRMSyntaxIssue(kind, state.key,
         _brm_julia_statement_text(state.key, state.statement),
         sprint(_show_bare, f === getf(written) ? written :
             ExprColumn(f, getargs(written)...; getkwargs(written)...)),
-        sprint(_show_bare, dotted), detail))
+        sprint(_show_bare, dotted), detail)
+    # A call written twice in a statement (`[(1 - w) / 2, (1 - w) / 2, w]`) is
+    # one rewrite.
+    issue in state.issues || push!(state.issues, issue)
     nothing
 end
 

@@ -40,8 +40,19 @@ instead of failing at run time.
     components differ by entry lists each entry's laws with `vcat.`:
     `y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))`; one
     whose components are the same for every entry is
-    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`. A law of no
-    arguments is the one law every entry is drawn from: `y .~ Arcsine()`.
+    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`. Weights that
+    differ by entry are each entry's list, `vcat.`, and the components every
+    entry shares are passed whole:
+    `y .~ MixtureModel.(Ref([Normal(0, 1), Normal(2, 1)]), vcat.(1 .- w, w))`,
+    or `probabilities = vcat.(1 .- w, w)` and then
+    `y .~ MixtureModel.(Ref([...]), probabilities)`. Julia's `MixtureModel`
+    takes a vector of components and one number per component as its weights,
+    so the 0.2.x per-row weights `MixtureModel(comps, [1 - w, w])` and a
+    mixture of tuples, `MixtureModel((A, B), (1 - w, w))`, are refused with
+    that spelling. SBBRMI reads `vcat.(...)` weights written in the law; a
+    named list per entry is RKBRMI's only (StanBlocks has no per-entry list as
+    a value). A law of no arguments is the one law every entry is drawn from:
+    `y .~ Arcsine()`.
   - A call Julia has no method for is refused, naming its dotted spelling:
     `v + 1`, `v * w`, `v ^ 2`, `exp(v)`, `abs(v)` on vectors become
     `v .+ 1`, `v .* w`, `v .^ 2`, `exp.(v)`, `abs.(v)`. 0.2.x applied these to

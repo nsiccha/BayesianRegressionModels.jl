@@ -179,6 +179,72 @@ end
 # `coarsened(law; upper)` is a law like any other wrapper: a range per row is
 # one law per row, and Julia's broadcast passes the keyword whole, so the
 # per-row upper end is its second argument.
+# Julia's `MixtureModel` takes a vector of components and one number per
+# component as its weights; weights that differ by entry are each entry's list.
+@testset "mixture weights that differ by entry are each entry's list" begin
+    d = (; x=[-1.0, 0.2, 0.7, 1.3], y=[-0.5, 0.1, 0.8, 1.4])
+    explicit = "y .~ MixtureModel.(Ref([Normal(0, 1), Normal(2, 1)]), vcat.(1 .- w, w))"
+    cases = (
+        # Julia has no `MixtureModel` whose weights are vectors.
+        (() -> @brm(d, begin
+            logit(w) ~ 1 + x
+            effect(w, :) ~ Normal(0, 1)
+            y .~ MixtureModel([Normal(0, 1), Normal(2, 1)], [1 .- w, w])
+        end), "one number per component as its weights, and these weights are 2 lists", explicit),
+        # Nor one of tuples.
+        (() -> @brm(d, begin
+            logit(w) ~ 1 + x
+            effect(w, :) ~ Normal(0, 1)
+            y ~ MixtureModel((Normal(0, 1), Normal(2, 1)), (1 .- w, w))
+        end), "as vectors `[...]`, not as tuples", explicit),
+        # A name holding one list per component is assigned each entry's list.
+        (() -> @brm(d, begin
+            logit(w) ~ 1 + x
+            effect(w, :) ~ Normal(0, 1)
+            probabilities = [1 .- w, w]
+            y ~ MixtureModel([Normal(0, 1), Normal(2, 1)], probabilities)
+        end), "`probabilities = vcat.(...)`",
+            "y .~ MixtureModel.(Ref([Normal(0, 1), Normal(2, 1)]), probabilities)"),
+    )
+    for (build, detail, replacement) in cases
+        message = refusal(build)
+        @test message !== nothing
+        message === nothing && continue
+        @test occursin(detail, message)
+        @test occursin("Write `$replacement`", message)
+    end
+    # A call written twice in one statement is one rewrite.
+    message = refusal(() -> @brm(d, begin
+        logit(w) ~ 1 + x
+        effect(w, :) ~ Normal(0, 1)
+        y ~ MixtureModel([Normal(-1, 1), Normal(0, 1), Normal(2, 1)], [(1 - w) / 2, (1 - w) / 2, w])
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test count("Write `1 .- w`", message) == 1
+        @test occursin("Write `y .~ MixtureModel.(Ref([Normal(-1, 1), Normal(0, 1), " *
+            "Normal(2, 1)]), vcat.((1 .- w) / 2, (1 .- w) / 2, w))`", message)
+    end
+    # Tuples are refused under `.~` too, in Julia's words.
+    message = refusal(() -> @brm(d, begin
+        logit(w) ~ 1 + x
+        effect(w, :) ~ Normal(0, 1)
+        y .~ MixtureModel((Normal(0, 1), Normal(2, 1)), (1 .- w, w))
+    end))
+    @test message !== nothing && occursin("as vectors `[...]`, not as tuples", message)
+    # Each entry's list builds, and one list every entry shares is one law.
+    @test refusal(() -> @brm(d, begin
+        logit(w) ~ 1 + x
+        effect(w, :) ~ Normal(0, 1)
+        y .~ MixtureModel.(Ref([Normal(0, 1), Normal(2, 1)]), vcat.(1 .- w, w))
+    end)) === nothing
+    @test refusal(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        w = 1 / (1 + exp(-a))
+        y .~ MixtureModel([Normal(0, 1), Normal(2, 1)], [1 - w, w])
+    end)) === nothing
+end
+
 @testset "a coarsened range per row is refused with its per-entry statement" begin
     levels(v) = categorical(v; levels=0:4, ordered=true)
     d = (; x=collect(range(-1.1, 1.3; length=6)), y_min=levels([0, 1, 2, 2, 3, 1]),

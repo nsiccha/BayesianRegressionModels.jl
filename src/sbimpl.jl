@@ -14347,7 +14347,17 @@ end
 # only weights that are not a probability vector by construction need it.
 _sb_mixture_indexed_weights(expr, K) = Any[Expr(:ref, expr, k) for k in 1:K]
 
+# `vcat.(1 .- w, w)`: each row's list of weights, one expression per component,
+# as the list `[1 - w, w]` of per-row values is.
+_sb_stacked_weights(@nospecialize(weights)) = weights
+function _sb_stacked_weights(weights::ExprColumn)
+    f = getf(weights)
+    f isa _BRMBroadcastCall && f.f === vcat && isempty(getkwargs(weights)) || return weights
+    Any[getargs(weights)...]
+end
+
 function _sb_mixture_weights_exprs!(target, weights, K, data)
+    weights = _sb_stacked_weights(weights)
     if weights isa Union{AbstractVector,Tuple} && all(w -> w isa Real, weights)
         _sb_mixture_check_weights(weights, K, target)
         key = Symbol(target, :_mixture_weights)

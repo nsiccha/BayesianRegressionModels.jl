@@ -114,6 +114,49 @@ end
     check_consumer_stan(problem, stan, [:b => "b", :c => "c"], backend, [0.3, -0.2])
 end
 
+# Mixture weights that differ by entry are each entry's list, `vcat.(...)`, and
+# every entry shares the components, `Ref([...])`: Julia's own broadcast.
+@stestset "each entry's mixture weights have the density Julia computes" begin
+    d = (; x=[-1.0, 0.2, 0.7, 1.3], y=[-0.5, 0.1, 0.8, 1.4])
+    components = [Normal(-1, 0.5), Normal(0, 1), Normal(2, 0.8)]
+    oracle(v) = sum(logpdf.(Normal(), v)) + sum(eachindex(d.y)) do j
+        w = LogExpFunctions.logistic(v[1] + v[2] * d.x[j])
+        logpdf(MixtureModel(components, [(1 - w) / 2, (1 - w) / 2, w]), d.y[j])
+    end
+    models = (
+        inline=@brm(d, begin
+            logit(w) ~ 1 + x
+            effect(w, :) ~ Normal(0, 1)
+            y .~ MixtureModel.(Ref([Normal(-1, 0.5), Normal(0, 1), Normal(2, 0.8)]),
+                vcat.((1 .- w) ./ 2, (1 .- w) ./ 2, w))
+        end),
+        named=@brm(d, begin
+            logit(w) ~ 1 + x
+            effect(w, :) ~ Normal(0, 1)
+            probabilities = vcat.((1 .- w) ./ 2, (1 .- w) ./ 2, w)
+            y .~ MixtureModel.(Ref([Normal(-1, 0.5), Normal(0, 1), Normal(2, 0.8)]), probabilities)
+        end),
+    )
+    for (label, model) in pairs(models)
+        @test occursin("MixtureModel.(Ref([Normal(-1, 0.5), Normal(0, 1), Normal(2, 0.8)])",
+            sprint(show, model))
+        backend, problem = consumer_problem(model)
+        for u in ([0.2, -0.1], [-0.3, 0.4])
+            check_consumer_point(problem, u, oracle)
+        end
+        # StanBlocks has no per-entry list as a value of its own: SBBRMI reads
+        # the weights where the law is written.
+        label === :inline || continue
+        stan = consumer_stan(model, "julia_syntax_explicit_entry_weights")
+        @test BridgeStan.param_unc_names(stan.model) ==
+            ["pop_logit_w_beta_pop.1", "pop_logit_w_beta_pop.2"]
+        for u in ([0.2, -0.1], [-0.3, 0.4])
+            @test BridgeStan.log_density(stan.model, u; propto=false, jacobian=true) ≈
+                oracle(u) atol=1e-10
+        end
+    end
+end
+
 # A product inside a dotted law is described as the product it is.
 @stestset "a dotted latent's description is complete" begin
     d = (; y=[0.2, 0.4, 0.6], x=[1.0, 2.0, 3.0])
