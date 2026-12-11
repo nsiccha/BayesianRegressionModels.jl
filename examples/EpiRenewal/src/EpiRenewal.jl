@@ -10,6 +10,8 @@ sits between the reproduction number and the counts:
     past = seeded_history(log_I0, exp(log_R), gen_pmf, 14)   # infections before day 1
     I    = renewal(gen_pmf, exp(log_R), past)                # I[t] = R[t] * sum_s gen[s] * I[t - s]
                                                              # (`; pop = N`: out of a finite pool)
+                                                             # (patches exporting a share of what they
+                                                             #  generate: `redistributed_renewal`)
     Y    = delay(delay_pmf, I, past)                         # Y[t] = sum_d pmf[d] * I[t - d]
     cases ~ nb_cases(Y, cluster, observed)
 
@@ -41,7 +43,7 @@ using Distributions: UnivariateDistribution, cdf
 using Statistics: mean
 
 export censored_pmf, epi_frame
-export growth_rate, seeded_history, renewal, delay, gravity, per_patch
+export growth_rate, seeded_history, renewal, redistributed_renewal, delay, gravity, per_patch
 export censored_lognormal_mass, nb_cases, censored_delay
 
 # ── Julia side ────────────────────────────────────────────────────────────────
@@ -252,6 +254,50 @@ StanBlocks.@deffun begin
         end
         to_vector(I)
     end
+
+    # ── redistributed_renewal: each origin's transmission, a share of it exported ──
+    # Patch q generates gen_q = R[t, q] * force[q] with its OWN R; a share share[t, q]
+    # of it leaves along column q of `flows` (flows[p, q]: the part of q's exports
+    # that lands in p), so patch p's pressure is
+    #     y[p] = (1 - share[t, p] * out[p]) * gen_p + sum_q flows[p, q] * share[t, q] * gen_q,
+    # out[q] = sum_p flows[p, q]. Transmission is moved, not created (sum_p y = sum_q gen_q)
+    # and the diagonal of `flows` cancels. Each patch then draws from its own pool.
+    # `share` is read as T × P, like R; a T × P matrix is taken as it is.
+    redistributed_renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], flows::matrix[P, P],
+                          share::vector[N]; pop = positive_infinity())::vector[N] = begin
+        T = N ÷ P
+        Rm = to_matrix(R, T, P)
+        Em = to_matrix(share, T, P)
+        I::matrix[T, P]
+        generated::vector[P]
+        out::vector[P]
+        S::vector[P]
+        for q in 1:P
+            S[q] = pool_start(pool_of(pop, q), sum(col(past, q)))
+            out[q] = sum(col(flows, q))
+        end
+        for t in 1:T
+            for q in 1:P
+                force = 0.0
+                for s in 1:G
+                    force += gen_pmf[s] * at_day(col(I, q), col(past, q), t - s)
+                end
+                generated[q] = Rm[t, q] * force
+            end
+            for p in 1:P
+                pressure = (1.0 - Em[t, p] * out[p]) * generated[p]
+                for q in 1:P
+                    pressure += flows[p, q] * Em[t, q] * generated[q]
+                end
+                I[t, p] = infections_from(pressure, S[p], pool_of(pop, p))
+                S[p] = pool_after(pressure, S[p], pool_of(pop, p))
+            end
+        end
+        to_vector(I)
+    end
+    redistributed_renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], flows::matrix[P, P],
+                          share::matrix[T, P]; pop = positive_infinity())::vector[N] =
+        redistributed_renewal(gen_pmf, R, past, flows, to_vector(share); pop = pop)
 
     # ── delay: Y[t] = sum_{d = 0}^{D - 1} pmf[d] * I[t - d] ──
     delay(pmf::vector[D], I::vector[T], past::vector[H])::vector[T] = begin

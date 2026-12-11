@@ -110,7 +110,7 @@ _rk_renewal_one(name, ports, kernel, pooled) = :(ReactiveKernels.@kernel $name($
     return I
 end)
 
-# several patches, the force of infection on patch g being `force`. The scan
+# several patches, the pressure on patch g on day t being `pressure`. The scan
 # runs day by day, patch by patch (cell (t, g) at (t - 1) P + g), so its
 # history is the past read the same way; the result is patch by patch. With a
 # pool the carry holds every patch's susceptibles.
@@ -119,7 +119,7 @@ end)
 _rk_patch_lag(h) = :(earlier[(H + t - s - 1) * P + $h])
 # patch g's pool: its own, or the one size of all
 _rk_pool_of(g) = :(pop[length(pop) == 1 ? 1 : $g])
-_rk_renewal_patches(name, ports, force, pooled) = :(ReactiveKernels.@kernel $name($(ports...)) = begin
+_rk_renewal_patches(name, ports, pressure, pooled) = :(ReactiveKernels.@kernel $name($(ports...)) = begin
     H = size(past, 1)
     P = size(past, 2)
     T = div(length(R), P)
@@ -133,7 +133,7 @@ _rk_renewal_patches(name, ports, force, pooled) = :(ReactiveKernels.@kernel $nam
     path = ReactiveKernels.scan(1:(T * P); init = S0, history = seeds) do S, cell, earlier
         t = div(cell - 1, P) + 1
         g = cell - (t - 1) * P
-        pressure = R[(g - 1) * T + t] * $force
+        pressure = $pressure
         $((pooled ? (:(left = S[g]), :(pool = $(_rk_pool_of(:g))), _rk_pooled_day(:pressure, :left, :pool)...,
             :(S_next = plate(1:P) do j
                 j == g ? left * exp(-share) : S[j]
@@ -146,6 +146,8 @@ _rk_renewal_patches(name, ports, force, pooled) = :(ReactiveKernels.@kernel $nam
 end)
 
 _rk_lagged_force(h) = :(sum(gen_pmf[s] * $(_rk_patch_lag(h)) for s in 1:min(G, H + t - 1); init = 0.0))
+# patch g's own R times its force: the pressure of independent patches
+_rk_own_pressure(force) = :(R[(g - 1) * T + t] * $force)
 # coupled patches: I[t, g] = R[t, g] * sum_h K[g, h] * sum_s gen[s] * I[t - s, h]
 const RK_COUPLED_FORCE = :(sum(K[g, h] * $(_rk_lagged_force(:h)) for h in 1:P; init = 0.0))
 
@@ -155,16 +157,38 @@ const RK_RENEWAL = (
     _rk_renewal_one(:epirenewal_renewal_function, (:gen, :R, :past, :G), :(gen(s)), false),
     # independent patches: I[t, g] = R[t, g] * sum_s gen[s] * I[t - s, g]
     _rk_renewal_patches(:epirenewal_renewal_independent, (:gen_pmf, :R, :past),
-        _rk_lagged_force(:g), false),
-    _rk_renewal_patches(:epirenewal_renewal_patches, (:gen_pmf, :R, :past, :K), RK_COUPLED_FORCE, false),
+        _rk_own_pressure(_rk_lagged_force(:g)), false),
+    _rk_renewal_patches(:epirenewal_renewal_patches, (:gen_pmf, :R, :past, :K),
+        _rk_own_pressure(RK_COUPLED_FORCE), false),
 )
 # the same with a finite susceptible pool `pop` (`renewal(...; pop)`)
 const RK_POOLED_RENEWAL = (
     _rk_renewal_one(:epirenewal_pooled_one, (:gen_pmf, :R, :past, :pop), :(gen_pmf[s]), true),
     _rk_renewal_one(:epirenewal_pooled_function, (:gen, :R, :past, :G, :pop), :(gen(s)), true),
     _rk_renewal_patches(:epirenewal_pooled_independent, (:gen_pmf, :R, :past, :pop),
-        _rk_lagged_force(:g), true),
-    _rk_renewal_patches(:epirenewal_pooled_patches, (:gen_pmf, :R, :past, :K, :pop), RK_COUPLED_FORCE, true),
+        _rk_own_pressure(_rk_lagged_force(:g)), true),
+    _rk_renewal_patches(:epirenewal_pooled_patches, (:gen_pmf, :R, :past, :K, :pop),
+        _rk_own_pressure(RK_COUPLED_FORCE), true),
+)
+
+# ── redistributed_renewal: each origin's transmission, a share of it exported ──
+# Patch q generates R[t, q] * force[q] with its own R; a share share[t, q] of it
+# leaves along column q of `flows`. Patch g keeps its own less what it exports
+# (out[g] = sum_p flows[p, g]) and receives each origin's exports:
+#     y[g] = (1 - share[t, g] * out[g]) * gen_g + sum_q flows[g, q] * share[t, q] * gen_q,
+# as Stan's `redistributed_renewal` adds them. The share arrives patch by patch
+# (T × P read column by column, like R), as `export_share`: `share` is the pool's
+# daily share in `_rk_pooled_day`.
+_rk_generated(q) = :(R[($q - 1) * T + t] * $(_rk_lagged_force(q)))
+_rk_export_share(q) = :(export_share[($q - 1) * T + t])
+const RK_REDISTRIBUTED_PRESSURE = :(
+    (1.0 - $(_rk_export_share(:g)) * sum(flows[p, g] for p in 1:P; init = 0.0)) * $(_rk_generated(:g)) +
+        sum(flows[g, q] * $(_rk_export_share(:q)) * $(_rk_generated(:q)) for q in 1:P; init = 0.0))
+const RK_REDISTRIBUTED = (
+    _rk_renewal_patches(:epirenewal_redistributed, (:gen_pmf, :R, :past, :flows, :export_share),
+        RK_REDISTRIBUTED_PRESSURE, false),
+    _rk_renewal_patches(:epirenewal_pooled_redistributed, (:gen_pmf, :R, :past, :flows, :export_share, :pop),
+        RK_REDISTRIBUTED_PRESSURE, true),
 )
 
 # ── delay: Y[t] = sum_{d = 0}^{D - 1} pmf[d] * I[t - d] ──
@@ -277,6 +301,26 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), :
         I = typeof(past) <: AbstractMatrix ?
             epirenewal_pooled_patches(gen, R, past, extra, vcat(pop)) :
             epirenewal_pooled_function(gen, R, past, extra, pop)
+        return I
+    end))
+    :done
+end
+
+# `redistributed_renewal(gen_pmf, R, past, flows, share)`, without and with a
+# pool; `share` a row vector or a T × P matrix (`vec` reads it patch by patch)
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5})
+    append!(definitions, RK_REDISTRIBUTED)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share) = begin
+        I = epirenewal_redistributed(gen_pmf, R, past, flows, vec(share))
+        return I
+    end))
+    :done
+end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5},
+                              ::Val{(:pop,)})
+    append!(definitions, RK_REDISTRIBUTED)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share, pop) = begin
+        I = epirenewal_pooled_redistributed(gen_pmf, R, past, flows, vec(share), vcat(pop))
         return I
     end))
     :done

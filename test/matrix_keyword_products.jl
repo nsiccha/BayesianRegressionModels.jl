@@ -4,7 +4,7 @@ import LinearAlgebra
 using DifferentiationInterface: AutoEnzyme
 
 include(joinpath(@__DIR__, "..", "examples", "EpiRenewal", "src", "EpiRenewal.jl"))
-using .EpiRenewal: renewal, delay
+using .EpiRenewal: renewal, redistributed_renewal, delay
 
 # Co-report 135f8a46: all three spellings used to emit X .* I. The literal
 # contains computed columns; every renewal overload also has a keyword default.
@@ -71,11 +71,19 @@ const coupled_product = @brm begin
     mu = X * I
     y ~ Normal(mu, 1)
 end
+const redistributed_product = @brm begin
+    a ~ Normal(0, 1)
+    I = redistributed_renewal(gen, R .* exp(a), past, flows, share; pop=N)
+    mu = X * I
+    y ~ Normal(mu, 1)
+end
 
 # Independent finite-pool process, at higher precision and with the direct
 # mass-balance equations S_t = S_(t-1) - I_t. The production implementation
 # stabilizes these using expm1 and an exponential update instead.
-function renewal_reference(gen, R, history, population; mixing=nothing)
+# With `flows` and `share`, each origin's transmission R * force, a share of it exported along
+# the columns of `flows` (`redistributed_renewal`), as the snag that asked for it wrote it.
+function renewal_reference(gen, R, history, population; mixing=nothing, flows=nothing, share=nothing)
     setprecision(BigFloat, 256) do
         past = history isa AbstractVector ? reshape(history, :, 1) : history
         H, P = size(past)
@@ -83,13 +91,17 @@ function renewal_reference(gen, R, history, population; mixing=nothing)
         rates = reshape(big.(R), T, P)
         pools = big.(population isa Number ? fill(population, P) : population)
         K = isnothing(mixing) ? Matrix{BigFloat}(LinearAlgebra.I, P, P) : big.(mixing)
+        exported = isnothing(share) ? zeros(BigFloat, T, P) : reshape(big.(share), T, P)
+        F = isnothing(flows) ? zeros(BigFloat, P, P) : big.(flows)
         incidence = zeros(BigFloat, T, P)
         left = [max(pools[g] - sum(big.(past[:, g])), 0) for g in 1:P]
         day(t, g) = t > 0 ? incidence[t, g] : H + t > 0 ? big(past[H + t, g]) : big(0)
         for t in 1:T
             force = [sum(big(gen[s]) * day(t - s, g) for s in eachindex(gen)) for g in 1:P]
             for g in 1:P
-                pressure = rates[t, g] * sum(K[g, h] * force[h] for h in 1:P)
+                pressure = isnothing(flows) ? rates[t, g] * sum(K[g, h] * force[h] for h in 1:P) :
+                    (1 - exported[t, g] * sum(F[p, g] for p in 1:P)) * rates[t, g] * force[g] +
+                    sum(exported[t, h] * F[g, h] * rates[t, h] * force[h] for h in 1:P if h != g)
                 incidence[t, g] = isinf(pools[g]) ? clamp(pressure, 0, big(1e15)) :
                     left[g] * (1 - exp(-max(pressure / pools[g], 0)))
                 left[g] -= incidence[t, g]
@@ -108,6 +120,9 @@ const seed_data = merge(keyword_data, (; X=[1.0 1 0 0 0 0; 0 0 1 1 0 0; 0 0 0 0 
 const patch_data = merge(keyword_data, (; R=vcat(keyword_data.R, 0.9 .* keyword_data.R),
     past=[7.0 11.0], N=[120.0, 180.0], mixing=[0.8 0.2; 0.3 0.7],
     X=[1.0 1 0 0 0 1 0 0 0 0; 0 0 1 1 0 0 1 1 0 0; 0 0 0 0 1 0 0 0 1 1]))
+# flows[p, q]: the part of origin q's exports that lands in p; share: each origin's daily share
+const redistributed_data = merge(patch_data, (; flows=[0.0 0.6; 1.0 0.0],
+    share=[0.1, 0.2, 0.3, 0.4, 0.5, 0.3, 0.3, 0.2, 0.2, 0.1]))
 
 seed_series(a, d) = vcat(exp(a + 2), renewal_reference(d.gen, d.R, [exp(a + 2)], d.N))
 scaled_series(a, d) = exp(a) .* renewal_reference(d.gen, d.R, d.past, d.N)
@@ -115,6 +130,8 @@ renewal_series(a, d) = renewal_reference(d.gen, d.R .* exp(a), d.past, d.N)
 default_series(a, d) = renewal_reference(d.gen, d.R .* exp(a), d.past, Inf)
 delayed_series(a, d) = exp(a) .* delay_reference(d.pmf, delay_reference(d.pmf, renewal_series(a, d)))
 coupled_series(a, d) = renewal_reference(d.gen, d.R .* exp(a), d.past, d.N; mixing=d.mixing)
+redistributed_series(a, d) =
+    renewal_reference(d.gen, d.R .* exp(a), d.past, d.N; flows=d.flows, share=d.share)
 keyword_target(a, d, series) = logpdf(Normal(), a) + sum(logpdf.(Normal.(d.X * series(a, d), 1), d.y))
 
 function check_keyword_target(logdensity, gradient, data, series)
@@ -145,6 +162,7 @@ const keyword_cases = (
     (:function_kernel, function_product, keyword_data, renewal_series),
     (:patches, patch_product, patch_data, renewal_series),
     (:coupled, coupled_product, patch_data, coupled_series),
+    (:redistributed, redistributed_product, redistributed_data, redistributed_series),
 )
 
 @testset "matrix products after keyword operators: $label" for (label, builder, data, series) in keyword_cases

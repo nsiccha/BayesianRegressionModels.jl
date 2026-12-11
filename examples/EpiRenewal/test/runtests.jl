@@ -413,6 +413,144 @@ end
     same_jax_module(same_posterior_rk(epirenewal_pooled_patch_model(merge(patches, (; pool))); seeds=1:1)...; seeds=1:1)
 end
 
+# ── redistributed_renewal: each origin's transmission, a share of it exported ─────────
+# The reference is the process as the snag that asked for it wrote it, in 256-bit BigFloat: per day
+#     F[q] = sum_s gen[s] I[t - s, q],   G[q] = R[t, q] F[q],   o[q] = sum_p K[p, q]   (K's diagonal 0),
+#     y[p] = (1 - eps[t, p] o[p]) G[p] + sum_{q != p} eps[t, q] K[p, q] G[q],
+# then each patch's own pool as in `pooled_reference` (no pool: the clamped pressure). The
+# operators add the same terms as y = G - eps .* o .* G + K * (eps .* G), whose diagonal cancels.
+function redistributed_reference(gen, R, past, K, eps, pop)
+    setprecision(BigFloat, 256) do
+        H, P = size(past)
+        T = length(R) ÷ P
+        Rm, Em, Kb = reshape(big.(R), T, P), reshape(big.(eps), T, P), big.(K)
+        all(iszero, Kb[p, p] for p in 1:P) || error("the reference takes flows with a zero diagonal")
+        I = zeros(BigFloat, T, P)
+        pools = big.(pop isa Number ? fill(pop, P) : pop)
+        S = [isinf(pools[g]) ? big(0.0) : max(pools[g] - sum(big.(past[:, g])), 0) for g in 1:P]
+        out = [sum(Kb[p, q] for p in 1:P) for q in 1:P]
+        day(t, h) = t >= 1 ? I[t, h] : (H + t >= 1 ? big(past[H + t, h]) : big(0.0))
+        for t in 1:T
+            generated = [Rm[t, q] * sum(big(gen[s]) * day(t - s, q) for s in eachindex(gen)) for q in 1:P]
+            for p in 1:P
+                y = (1 - Em[t, p] * out[p]) * generated[p] +
+                    sum(Em[t, q] * Kb[p, q] * generated[q] for q in 1:P if q != p)
+                if isinf(pools[p])
+                    I[t, p] = clamp(y, 0, big(1e15))
+                else
+                    I[t, p] = S[p] * (1 - exp(-max(y / pools[p], 0)))
+                    S[p] -= I[t, p]
+                end
+            end
+        end
+        Float64.(vec(I))
+    end
+end
+
+module RedistributedModels
+using BayesianRegressionModels, StanBlocks
+using Distributions: Normal
+using ..EpiRenewal
+pooled(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = redistributed_renewal(gen_pmf, R .* exp(scale), past, flows, share; pop = pool)
+    y ~ Normal(I, 1.0)
+end
+unpooled(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = redistributed_renewal(gen_pmf, R .* exp(scale), past, flows, share)
+    y ~ Normal(I, 1.0)
+end
+end
+
+@testset "redistributed_renewal: the operators are the reference process" begin
+    gen = Float64.(Page.renewal_single_data().gen_pmf)
+    P, T = length(Page.renewal_patch_data().pop), 60
+    R = vec(1.4 .+ 0.3 .* sin.((1:T) ./ 7 .+ (1:P)' ./ 2))
+    past = 10.0 .* exp.(0.1 .* (-13:0)) .* (1:P)'
+    # flows[p, q]: the part of origin q's exports that lands in p (zero diagonal, columns summing to 1)
+    weights = [p == q ? 0.0 : exp(-abs(p - q) / 2) for p in 1:P, q in 1:P]
+    flows = weights ./ sum(weights; dims=1)
+    # each origin's exported share: a base rate, a level per origin and a time ramp (T × P)
+    share_matrix = [0.05 + 0.03 * q + 0.2 * t / T for t in 1:T, q in 1:P]
+    share = vec(share_matrix)
+    base = (; time=repeat(1:T; outer=P), y=zeros(T * P), gen_pmf=gen, R, past, flows, share)
+    for pool in ([4e3 * g for g in 1:P], 3e4, [isodd(g) ? Inf : 3e3 for g in 1:P], Inf)
+        data = merge(base, (; pool))
+        reference = redistributed_reference(gen, R, past, flows, share, pool)
+        stan_I, rk_I = infections_both(RedistributedModels.pooled(data))
+        @test stan_I ≈ reference rtol = 1e-12
+        @test rk_I ≈ reference rtol = 1e-12
+        # the share as a T × P matrix is the same operator
+        stan_m, rk_m = infections_both(RedistributedModels.pooled(merge(data, (; share=share_matrix))))
+        @test stan_m ≈ stan_I rtol = 1e-14
+        @test rk_m ≈ rk_I rtol = 1e-14
+    end
+    # the pools bite: the smallest takes a visible share off the epidemic its patch would have
+    @test sum(redistributed_reference(gen, R, past, flows, share, 3e3)) <
+          0.5 * sum(redistributed_reference(gen, R, past, flows, share, Inf))
+    # omitting `pop` is no pool
+    plain = redistributed_reference(gen, R, past, flows, share, Inf)
+    stan_I, rk_I = infections_both(RedistributedModels.unpooled(base))
+    @test stan_I ≈ plain rtol = 1e-12
+    @test rk_I ≈ plain rtol = 1e-12
+    # transmission is moved, not created: on day 1, every force read from the past, the patches'
+    # infections add up to what the origins generate, whatever the flows and shares
+    day1 = [(g - 1) * T + 1 for g in 1:P]
+    generated = [R[(q - 1) * T + 1] * sum(gen[s] * past[end + 1 - s, q] for s in eachindex(gen)) for q in 1:P]
+    @test !(rk_I[day1] ≈ generated)
+    @test sum(rk_I[day1]) ≈ sum(generated) rtol = 1e-13
+    @test sum(stan_I[day1]) ≈ sum(generated) rtol = 1e-13
+    # the diagonal of `flows` cancels: a patch exporting to itself changes nothing
+    looped = flows .+ [p == q ? 0.3 : 0.0 for p in 1:P, q in 1:P]
+    stan_d, rk_d = infections_both(RedistributedModels.pooled(merge(base, (; flows=looped, pool=3e4))))
+    stan_0, rk_0 = infections_both(RedistributedModels.pooled(merge(base, (; pool=3e4))))
+    @test stan_d ≈ stan_0 rtol = 1e-12
+    @test rk_d ≈ rk_0 rtol = 1e-12
+    # no exports: independent patches
+    quiet = merge(base, (; share=zeros(T * P), pool=[4e3 * g for g in 1:P]))
+    stan_q, rk_q = infections_both(RedistributedModels.pooled(quiet))
+    stan_i, rk_i = infections_both(PooledModels.independent(quiet))
+    @test stan_q ≈ stan_i rtol = 1e-14
+    @test rk_q ≈ rk_i rtol = 1e-14
+end
+
+# Flows and shares computed from sampled parameters: the same posterior on Stan and RK (Enzyme
+# reverse mode, so the gradient reaches R, the seeds, the flows' gamma and the shares' effects), and
+# the RK program's JAX module equals it. A gravity matrix serves as the flows (its diagonal cancels);
+# each origin's share is a base rate, a time ramp and a level per patch.
+function epirenewal_redistributed_patch_model(data)
+    @brm data begin
+        gamma     ~ restricted(Normal(1.5, 0.5); lower=0.0)
+        cluster   ~ restricted(Normal(0.0, 0.1); lower=0.0)
+        log_R     ~ 1 + rw(time) + cdar(week; by=patch, cor=C)
+        effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+        sd(:, rw(time)) ~ Normal(0.0, 0.05)
+        sd(:, cdar(week)) ~ Normal(0.0, 0.2)
+        ar(:, cdar(week)) ~ Normal(0.8, 0.1)
+        log_share ~ 1 + ramp + factor(patch)
+        effect(log_share, Intercept) ~ Normal(log(0.1), 0.2)
+        effect(log_share, ramp) ~ Normal(0.0, 0.5)
+        effect(log_share, patch) ~ Normal(0.0, 0.3)
+        log_I0    ~ 0 + offset(seed_mean) + factor(patch)
+        effect(log_I0, patch) ~ Normal(0.0, 0.5)
+        seeds     = per_patch(log_I0, pop)
+        flows     = gravity(pop, dist_flat, gamma)
+        past      = seeded_history(seeds, exp(log_R), gen_pmf, 14)
+        I         = redistributed_renewal(gen_pmf, exp(log_R), past, flows, exp(log_share); pop = pool)
+        Y         = delay(delay_pmf, I, past)
+        cases     ~ nb_cases(Y, cluster, observed)
+    end
+end
+
+@testset "RKBRMI: redistributed_renewal with sampled flows and shares is Stan's posterior" begin
+    patches = Page.renewal_patch_data()
+    T = length(patches.time) ÷ length(patches.pop)
+    pool = [200.0 * g for g in eachindex(patches.pop)]
+    data = merge(patches, (; pool, ramp=(patches.time .- 1) ./ (T - 1)))
+    same_jax_module(same_posterior_rk(epirenewal_redistributed_patch_model(data); seeds=1:2)...; seeds=1:1)
+end
+
 # One population, operator by operator, as the RK C++ emitter sees it: the providers' entries, as
 # BRM calls them (each deciding its shape by the argument types, the seeding through `vcat`),
 # composed into one kernel, translated, compiled, and evaluated against the native kernel. The
