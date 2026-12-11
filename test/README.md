@@ -718,6 +718,9 @@ independent density and gradient.
 `plate_capture_dependencies.jl` checks whole-value captures in composed plates:
 late parameter dependencies, cell-local name collisions, scan-local names,
 and compiled Stan/native density and gradient agreement with an independent oracle.
+`plate_vector_capture.jl` checks that `v[i] + sum(v)` uses the full vector in
+the sum. It compares RKBRMI and compiled Stan with a Julia density and analytic
+gradient, then checks a cross-subject predictor read and nested lexical scopes.
 `rk_multigroup_replay.jl` checks coordinate multigroup HSGPs across changing
 windows, including data-free state serialization, shared weight identities,
 new and returning labels, reordered levels, cached binder validation, frozen

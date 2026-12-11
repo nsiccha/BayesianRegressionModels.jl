@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.566
+
+- An `@plate` cell can read both `v[i]` and the whole vector `v`. In
+  `v[i] + sum(v)`, RKBRMI previously summed just the current entry and
+  SBBRMI failed to compile. Both now sum the full vector. Reading
+  `mu[other[i]]` alongside `mu[i]` also indexes the full predictor.
+
 ## 0.2.565
 
 - `rk_centering_cells(rk::RKBRMI)` covers a random-effect term whose predictor

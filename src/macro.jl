@@ -15,9 +15,10 @@ name is gensym-ed). The two-argument form bakes `df` in and returns the
   for repeating the `~` row once per name. Each slot takes one ordinary
   sampling LHS; `[y1, y2] ~ ...` stays the joint multivariate response.
 - `lhs = rhs` — a literal binding (named intermediate).
-- `@plate for i in eachindex(x) ... end` — a group-local kernel cell. Reads
-  such as `x[i]` are sliced per group, `result[i] = ...` declares a
-  model-scope output, and bare assignments remain cell locals.
+- `@plate for i in eachindex(x) ... end` — a group-local kernel cell. In
+  `x[i] + sum(x)`, `x[i]` reads the cell's slice and `sum(x)` uses the whole
+  vector. `result[i] = ...` declares a model-scope output, and bare assignments
+  remain cell locals.
 - `rows = groups(event_subject => subject)` — a model-scope binding: for each
   entry of `subject`, the indices of `event_subject` that hold it. A
   `@plate for i in …` cell reads a vector at them, `x[rows[i]]`, and observes
@@ -1462,16 +1463,28 @@ _brm_plate_param(x::Expr) = _brm_plate_grouping_args(x).positional[1]::Symbol # 
 
 _brm_plate_indexed(x, i) = Meta.isexpr(x, :ref, 2) && x.args[2] === i
 
-# The names read with the cell index as one of their own axes, `M[i, :]` or
-# `A[i, j]`: each is read whole, at the cell's position.
-_brm_plate_axis_reads!(names, x, i) = names
-_brm_plate_axis_reads!(names, xs::AbstractVector, i) =
-    (foreach(x -> _brm_plate_axis_reads!(names, x, i), xs); names)
-function _brm_plate_axis_reads!(names, x::Expr, i)
-    x.head === :ref && length(x.args) >= 3 && x.args[1] isa Symbol &&
-        any(a -> a === i, x.args[2:end]) && push!(names, x.args[1])
-    _brm_plate_axis_reads!(names, x.args, i)
+# Keep slices distinct from names until the entire cell has been rewritten.
+# In `v[i] + sum(v)` only the second v is then a free read, in either order.
+function _brm_plate_formals(positionals, aliases, body, rewritten)
+    reads = _brm_cell_value_refs!(Set{Symbol}(), rewritten)
+    # A generated alias must also avoid an inner binding that could hide it.
+    taken = _brm_body_names!(Set{Symbol}(), body)
+    params = Symbol[]
+    for (j, source) in pairs(positionals)
+        param = _brm_plate_param(source)
+        if param in reads || param in params
+            param = something(aliases[j], Symbol(param, :_, j))
+            while param in taken || param in params
+                param = Symbol(param, :_)
+            end
+        end
+        push!(params, param)
+    end
+    params
 end
+_brm_plate_bind_inputs(x, params) = x
+_brm_plate_bind_inputs(x::Expr, params) = x.head === :brm_plate_input ? params[only(x.args)] :
+    Expr(x.head, map(a -> _brm_plate_bind_inputs(a, params), x.args)...)
 
 # An ordinal read inside the cell is supplied by the backend's plate index.
 # Keep it distinct from a model name and from names bound by an inner loop.
@@ -1608,37 +1621,23 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     output_set = Set(outputs)
 
     positionals = Any[]
-    params = Symbol[]
+    aliases = Union{Nothing,Symbol}[]
     keys = Any[]
-    # The names the cell binds itself, which no input name may take.
-    cell_locals = Set{Symbol}(stmt.args[1] for stmt in _brm_plate_flat_statements(stmts)
-        if Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Symbol)
-    # The arrays an `eachindex`/`axes` cell reads whole along an axis at the
-    # cell index (`M[i, :]`); a cell slice of the same name takes another name.
-    axis_reads = isxcall(range, :groups) ? Set{Symbol}() :
-        _brm_plate_axis_reads!(Set{Symbol}(), stmts, i)
 
     # `alias` names a second read of the same vector, `x[other[i]]` beside
     # `x[rows[i]]`: each is its own gather, bound to its own cell name.
     function add_input(source, alias=nothing)
         key = _brm_plate_input_key(source)
         found = findfirst(isequal(key), keys)
-        found === nothing || return params[found]
+        found === nothing || return Expr(:brm_plate_input, found)
         param = _brm_plate_param(source)
         param in output_set && error(
             "@brm: kernel `@plate` output `$param[$i]` also names a sliced input; " *
             "use a distinct output name")
-        if param in params || param in axis_reads
-            param = something(alias, Symbol(param, :_, length(params) + 1))
-            while param in params || param in cell_locals || param in output_set ||
-                    param in axis_reads
-                param = Symbol(param, :_)
-            end
-        end
         push!(keys, key)
         push!(positionals, source)
-        push!(params, param)
-        param
+        push!(aliases, alias)
+        Expr(:brm_plate_input, length(positionals))
     end
 
     # A cell reads a vector at its label's indices through a model-scope
@@ -1684,17 +1683,8 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     # The range anchor participates even when the body does not read it: it is
     # the subject-count witness in the no-random-effects panel form. A
     # `groups(...)` plate's cells are its grouping's labels instead.
-    if header === nothing
-        anchor = _brm_plate_range_input(range)
-        # The range's array is sliced one entry per cell, `M[i]`: over a
-        # matrix its cells are entries, not the rows `M[i, :]` would read.
-        anchor isa Symbol && anchor in axis_reads && error(
-            "@brm: `@plate for $i in $header_source` has one cell per entry " *
-            "`$anchor[$i]` of `$anchor`, not one per row, so the cell cannot read " *
-            "`$anchor` along an axis; iterate a vector with one entry per row, " *
-            "`@plate for $i in eachindex(y)`, and read `$anchor[$i, :]` in the cell")
-        add_input(grouped(anchor))
-    end
+    anchor = isnothing(header) ? _brm_plate_range_input(range) : nothing
+    header === nothing && add_input(grouped(anchor))
 
     function rewrite(ex, bound=Set{Symbol}())
         if ex === i && !(i in bound)
@@ -1791,6 +1781,11 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
         if header === nothing && ex.head === :ref && length(ex.args) >= 3 &&
                 any(a -> a === i, ex.args[2:end]) && ex.args[1] isa Symbol
             source = ex.args[1]
+            source === anchor && error(
+                "@brm: `@plate for $i in $header_source` has one cell per entry " *
+                "`$anchor[$i]` of `$anchor`, not one per row, so the cell cannot read " *
+                "`$anchor` along an axis; iterate a vector with one entry per row, " *
+                "`@plate for $i in eachindex(y)`, and read `$anchor[$i, :]` in the cell")
             shown = sprint(Base.show_unquoted, ex)
             source in output_set && error(
                 "@brm: `$shown` reads the plate output `$source` along an axis; a " *
@@ -1890,9 +1885,9 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
                 "statements and `@scan begin … end` blocks; got `$(repr(stmt))`")
         end
     end
-    collision = findfirst(p -> haskey(bare_bindings, p), params)
+    collision = findfirst(p -> haskey(bare_bindings, _brm_plate_param(p)), positionals)
     collision === nothing || error(
-        "@brm: kernel `@plate` cell local `$(params[collision])` shadows a " *
+        "@brm: kernel `@plate` cell local `$(_brm_plate_param(positionals[collision]))` shadows a " *
         "sliced input of the same name")
 
     # A terminal `target[i] = expr` IS the cell's value: return `expr` directly,
@@ -1917,10 +1912,12 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     cell = _brm_plate_loop(authored)[3]
     authored_stmts = Meta.isexpr(cell, :block) ? cell.args : Any[cell]
     source = _brm_plate_source(i, range, authored_stmts, cell_groupings, groupings)
-    plate = (; index=i, anchor=isnothing(header) ? _brm_plate_range_input(range) : nothing,
+    plate = (; index=i, anchor,
         header, bindings=Tuple((; name, groupings[name]...) for name in cell_groupings),
         authored_reads=_brm_plate_authored_reads(cell, i, groupings))
-    lambda = Expr(:->, Expr(:tuple, params...), Expr(:block, rewritten...),
+    block = Expr(:block, rewritten...)
+    params = _brm_plate_formals(positionals, aliases, body, block)
+    lambda = Expr(:->, Expr(:tuple, params...), _brm_plate_bind_inputs(block, params),
                   (; source, outputs=Tuple(outputs), plate))
     call = Expr(:call, :kernel, lambda, positionals...)
     Expr(:call, :~, target, call)
