@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.2.562"
+version = "0.2.563"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -102,7 +102,7 @@ Pathfinder = "0.10.9"
 PowerScaling = "0.1.1"
 ReactiveKernels = "0.1.665"
 ReactiveKernelsDistributionKernels = "0.1.28"
-ReactiveKernelsPPL = "0.1.400"
+ReactiveKernelsPPL = "0.1.402"
 ReparametrizableDistributions = "0.3.1"
 SequentialMonteCarlo = "0.7.0"
 SelectedInversion = "0.2.2"

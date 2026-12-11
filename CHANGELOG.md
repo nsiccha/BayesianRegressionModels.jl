@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.563
+
+- On RKBRMI, an `@plate for i in eachindex(x)` cell that reads one entry of a
+  matrix at the cell's position alone, such as `y[i] ~ Normal(c[i] *
+  log(M[i, 2]), 1.0)`, now builds; 0.2.562 needed a row read or a reduction
+  such as `sum(M[i, :])` beside it. Requires ReactiveKernelsPPL 0.1.402
+  (`[compat]` floor raised from 0.1.400; snag `plate-cell-entry-0ee25c6b`).
+
 ## 0.2.562
 
 - In an `@plate for i in eachindex(x)` or `axes(x, 1)` cell, a read with the
