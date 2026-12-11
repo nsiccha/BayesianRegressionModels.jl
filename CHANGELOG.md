@@ -20,7 +20,10 @@ instead of failing at run time.
   data matrix, `M[:, i]` its column `i` and `M[i, j]` an entry, on SBBRMI and
   RKBRMI. No grouping column or identity index is needed. `M[i, :]` is a
   vector on both backends, as in Julia: SBBRMI reads Stan's `row_vector` row
-  transposed. A cell slice of the same name (`M[i]`) takes its own cell name,
+  transposed. On RKBRMI an entry `M[i, j]` builds in a cell that keeps
+  per-cell values (beside a row read or a reduction such as
+  `sum(M[i, :])`); alone it waits on ReactiveKernelsPPL snag
+  `plate-cell-entry-0ee25c6b`, as `M[idx[i], j]` already did. A cell slice of the same name (`M[i]`) takes its own cell name,
   so it does not shadow the array. `@brm` refused these reads before.
 - Still refused, by name: a plate output (one value per cell) or a `groups`
   binding (a cell's indices) read along an axis; `G[:, p]` in a `groups(g)`

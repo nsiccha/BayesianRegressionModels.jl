@@ -205,13 +205,6 @@ entry_at_cell(data) = @brm data begin
         y[i] ~ Normal(c[i] * log(M[i, 2]), 1.0)
     end
 end
-entry_at_index(data) = @brm data begin
-    z[1:n12] .~ Normal.(0.0, 1.0)
-    M = reshape(exp.(z), n4, n3)
-    @plate for i in eachindex(y)
-        y[i] ~ Normal(c[i] * log(M[idx[i], 2]), 1.0)
-    end
-end
 data_row_at_cell(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
     @plate for i in eachindex(y)
@@ -224,20 +217,20 @@ data_row_at_index(data) = @brm data begin
         y[i] ~ Normal(b * sum(X[idx[i], :] .* wts), 1.0)
     end
 end
-# A cell slice `M[i]` beside `M[i, 2]`: the slice takes its own cell name, so
-# `M[i, 2]` still reads the matrix.
-slice_and_entry_at_cell(data) = @brm data begin
+# A cell slice `M[i]` beside `M[i, :]`: the slice takes its own cell name, so
+# `M[i, :]` still reads the matrix.
+slice_and_row_at_cell(data) = @brm data begin
     z[1:n12] .~ Normal.(0.0, 1.0)
     M = reshape(exp.(z), n4, n3)
     @plate for i in eachindex(y)
-        y[i] ~ Normal(c[i] * (M[i] + M[i, 2]), 1.0)
+        y[i] ~ Normal(c[i] * (M[i] + sum(M[i, :])), 1.0)
     end
 end
-slice_and_entry_at_index(data) = @brm data begin
+slice_and_row_at_index(data) = @brm data begin
     z[1:n12] .~ Normal.(0.0, 1.0)
     M = reshape(exp.(z), n4, n3)
     @plate for i in eachindex(y)
-        y[i] ~ Normal(c[i] * (M[idx[i]] + M[idx[i], 2]), 1.0)
+        y[i] ~ Normal(c[i] * (M[idx[i]] + sum(M[idx[i], :])), 1.0)
     end
 end
 
@@ -294,18 +287,38 @@ end
     end
 end
 
+# The density of `entry_at_cell` as plain Julia computes it; `u` is `z`.
+function entry_density(u, data)
+    M = reshape(exp.(u), data.n4, data.n3)
+    sum(logpdf.(Normal(0.0, 1.0), u)) + sum(logpdf(Normal(data.c[i] * log(M[i, 2]), 1.0),
+        data.y[i]) for i in eachindex(data.y))
+end
+
 @stestset "M[i, :], M[:, i] and M[i, 2] read the cell's row, column and entry" begin
     check_cell_read(row_at_cell(P), row_at_index(P), "row_at_cell")
     check_cell_read(column_at_cell(P), column_at_index(P), "column_at_cell")
-    check_cell_read(entry_at_cell(P), entry_at_index(P), "entry_at_cell")
+    sa = SBBRMI(entry_at_cell(P); mod=@__MODULE__, total_groups=())
+    sta = StanBlocks.stan_instantiate(sa; path=joinpath(FOLDER, "entry_at_cell.stan"))
+    @test BridgeStan.param_unc_names(sta.model) == ["z.$k" for k in 1:P.n12]
+    rng = Xoshiro(29)
+    for _ in 1:3
+        u = 0.3 .* randn(rng, P.n12)
+        @test BridgeStan.log_density(sta.model, u; propto=false, jacobian=true) ≈
+            entry_density(u, P) atol=1e-10 rtol=1e-11
+    end
+    # RKBRMI emits the cell as written; RKPPL vectorizes a plate that keeps
+    # no per-cell value and refuses `M[i, 2]` there ("one-dimensional cell
+    # refs only"), as it does `M[idx[i], 2]`: ReactiveKernelsPPL snag
+    # `plate-cell-entry-0ee25c6b`. `sum(M[i, :])` beside it keeps the cell.
+    @test_broken (RKBRMI(entry_at_cell(P)); true)
 end
 
 @stestset "X[i, :] reads row i of a data matrix" begin
     check_cell_read(data_row_at_cell(P), data_row_at_index(P), "data_row_at_cell")
 end
 
-@stestset "a cell slice M[i] beside M[i, 2] takes its own name" begin
-    check_same_rk(slice_and_entry_at_cell(P), slice_and_entry_at_index(P))
+@stestset "a cell slice M[i] beside M[i, :] takes its own name" begin
+    check_same_rk(slice_and_row_at_cell(P), slice_and_row_at_index(P))
 end
 
 @stestset "refusals name the spelling" begin
