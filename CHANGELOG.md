@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.548
+
+- RKBRMI requires ReactiveKernels 0.1.644, whose general C++ lowering supports
+  nonperiodic HSGPs with fitted or fixed domains, including cumulative paths.
+  The test and documentation environments select the repaired compiler. The
+  C++ acceptance test compares compiled densities and static-Enzyme gradients
+  with native execution across covariance families, domain forms and runtime
+  sizes without changing the model declarations.
+
 ## 0.2.547
 
 - A data matrix times a value that reads a `@plate` output contracts as Julia

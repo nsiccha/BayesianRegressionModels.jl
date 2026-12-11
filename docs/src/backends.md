@@ -166,3 +166,25 @@ values and gradients at common positions before comparing fits.
 
 The [JAX example](jax.md) performs that parity check and fits the exported
 model with NumPyro, with reproduction instructions for both runtimes.
+
+## C++ export of HSGP models
+
+Pass the same model and bound plan to ReactiveKernels' C++ entry emitter:
+
+```julia
+entry = cpp_entry(rk.model, rk_bound_plan(rk);
+    want = :sampler, name = :log_density, gradient = :unconstrained)
+```
+
+ReactiveKernels 0.1.644 supports one-axis nonperiodic HSGPs with
+`cov = :exp_quad`, `:matern12`, `:matern32` or `:matern52`, using either a
+fitted `c =` interval or a fixed `domain =`. Cumulative paths built with
+`cumsum` and the periodic HSGP form also translate. Row counts, basis sizes
+and numerical settings remain runtime inputs; keep them in the model's data.
+The model's existing in-graph preparation does not need to be rewritten.
+
+Compile gradient entries with the static Enzyme plugin, following the
+[ReactiveKernels C++ guide](https://nsiccha.github.io/ReactiveKernels.jl/dev/cpp-rkppl).
+Use `entry_data(rk_bound_plan(rk))` for the bound data inputs and
+`cpp_header(entry)` for their ABI. A C++ value/gradient check does not establish
+exported-C or WebAssembly parity; validate those artifacts in their own runtime.
