@@ -307,6 +307,80 @@ end
     end)) === nothing
 end
 
+# A `@plate for` cell is Julia code that runs once per cell, on the cell's
+# slices, and follows the same rule. The cell's first statements are read as
+# Julia reads them when the model is built.
+@testset "a `@plate` cell is read as Julia reads its statements" begin
+    d = (; axis=[0.2, -0.4, 1.1], paths=[[0.1, 0.2], [0.3], [0.5, 0.6, 0.7]],
+        obs=[[0.3, 0.1], [-0.4], [1.1, 0.2, 0.9]], y=[0.3, -0.4, 1.1])
+    # Julia has no `+` of a number and a vector and no `exp` of a vector.
+    message = refusal(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            cells[i] = exp(a + paths[i])
+            location[i] = sum(cells[i])
+            y[i] ~ Normal(location[i], 0.7)
+        end
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("`cells[i] = exp(a + paths[i])` (julia_syntax_refusals.jl:", message)
+        @test occursin("Julia does not define `+` for a number and a vector of 2 entries", message)
+        @test occursin("Write `a .+ paths[i]`", message)
+        @test occursin("Julia does not define `exp` for a vector of 2 entries", message)
+        @test occursin("Write `exp.(a .+ paths[i])`", message)
+    end
+    # `Normal` of a vector is no law, and one draw of a `Normal` is a number.
+    message = refusal(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            obs[i] ~ Normal(a .+ paths[i], 0.7)
+        end
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("`obs[i] ~ Normal(a .+ paths[i], 0.7)` (julia_syntax_refusals.jl:", message)
+        @test occursin("Julia has no `Normal` of a vector of 2 entries and a number", message)
+        @test occursin("Write `obs[i] .~ Normal.(a .+ paths[i], 0.7)`", message)
+    end
+    message = refusal(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            obs[i] ~ Normal(a, 0.7)
+        end
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("`obs[i]` has 2 entries, and one draw of `Normal` is a number", message)
+        @test occursin("Write `obs[i] .~ Normal.(a, 0.7)`", message)
+    end
+    # A model put together by a program is read the same way, and RKBRMI is
+    # refused the same model as SBBRMI.
+    assembled = brm(quote
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            obs[i] .~ Normal.(a - paths[i], 0.7)
+        end
+    end; mod=@__MODULE__)
+    message = refusal(() -> assembled(d))
+    @test message !== nothing && occursin("Write `a .- paths[i]`", message)
+    # The dotted statements build, and what Julia defines in a cell is written
+    # into the RK program as the cell wrote it.
+    model = @brm d begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            cells[i] = exp.(a .+ paths[i])
+            location[i] = a + sum(cells[i]) - axis[i]
+            y[i] ~ Normal(location[i], 0.7)
+            obs[i] .~ Normal.(a .* paths[i], 0.5)
+        end
+    end
+    program = rkppl_source(RKBRMI(model))
+    @test occursin("cells_cell = exp.(a .+ paths[i])", program)
+    @test occursin("location_cell = a + sum(cells_cell) - axis[i]", program)
+    @test !occursin("stan_add", program) && !occursin("stan_sub", program)
+end
+
 finally
     strict_syntax[] = strict_syntax_before
 end

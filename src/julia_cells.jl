@@ -1,0 +1,293 @@
+# ---- `@plate` cells follow Julia ---------------------------------------------------
+#
+# A `@plate for` cell is Julia code: both backends run its statements once per
+# cell, on that cell's slices. So a cell follows the rule of `julia_values.jl`:
+# an undotted call means what Julia makes of it for the cell's values, a dotted
+# one applies to each entry, and a law per entry is `x[i] .~ Family.(args...)`.
+#
+# The cell reads its values by name and by slice, so their types are known only
+# once the model's data and declarations are bound. Then this pass asks Julia:
+# it evaluates the first cell of each plate with the shape probe
+# (`preparation_plate_shapes.jl`), data as bound and each model value as a
+# placeholder of its shape, and records
+#
+# - each call Julia has no method for where its broadcast exists (`a + v`,
+#   `exp(v)`, `v ^ 2` with a vector `v`), with the dotted call, and
+# - each `x[i] ~ Family(args...)` that is not one draw of one law: `Family` has
+#   no method for array arguments, or `x[i]` holds several entries and one draw
+#   of the law is a number. Its statement is `x[i] .~ Family.(args...)`.
+#
+# A cell the probe cannot evaluate (a name it cannot shape, a function that
+# fails on placeholders) gets no verdict from this pass. RKBRMI then runs the
+# statements as Julia does and Julia's own error appears at the first
+# evaluation.
+#
+# The lowered cell (`_brm_plate_kernel`) drops each slice index and the dots of
+# a `.~` statement, so the plate keeps its authored statements
+# (`plate.statements`) and this pass reads the two side by side: which spelling
+# the model wrote, and the text a message quotes.
+
+mutable struct _BRMCellReader
+    key::Symbol
+    issues::Vector{_BRMSyntaxIssue}
+    # Each lowered node, mapped to the authored node it was rewritten from.
+    aligned::IdDict{Any,Any}
+    # Each top-level lowered statement's position, and by position: the name
+    # the statement declares, its text as written and its source line.
+    positions::IdDict{Any,Int}
+    keys::Vector{Symbol}
+    texts::Vector{String}
+    lines::Vector{Tuple{String,Int}}
+    # Whether the authored spelling of the statement at each position is known.
+    known::Vector{Bool}
+    index::Int
+    # The calls Julia has no method for (each with the reason), and the calls
+    # that build a law.
+    refused::IdDict{Any,String}
+    laws::IdDict{Any,Nothing}
+    # The law call of a statement written `.~`, which the lowered cell holds
+    # undotted, and whether an undotted law is being evaluated: its statement
+    # reports the law calls Julia has no method for.
+    broadcast::Any
+    law::Bool
+end
+
+_brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
+
+_brm_cell_parts(x::Expr) = Any[arg for arg in x.args if !(arg isa LineNumberNode)]
+_brm_cell_text(x) = sprint(Base.show_unquoted, x isa Expr ? Base.remove_linenums!(deepcopy(x)) : x)
+
+# Read `lowered` beside the authored node it was rewritten from: a slice `x[i]`
+# is a cell value `x`, and `x[i] .~ F.(args...)` is `x ~ F(args...)`, whose
+# arguments a declared `x[1:n]` wraps to its length. `false` when the two do
+# not have the same shape, as after a rewrite this pass does not know.
+_brm_cell_align!(_aligned, authored, lowered) =
+    authored == lowered || (lowered isa Symbol && Meta.isexpr(authored, :ref))
+function _brm_cell_align!(aligned, authored, lowered::Expr)
+    authored isa Expr || return false
+    if isxcall(authored, :.~) && isxcall(lowered, :~) && length(authored.args) == 3 &&
+            length(lowered.args) == 3
+        law, flat = authored.args[3], lowered.args[3]
+        _brm_is_broadcast_call(law) && Meta.isexpr(flat, :call) || return false
+        written = law.args[2].args
+        length(written) == length(flat.args) - 1 || return false
+        aligned[lowered] = authored
+        _brm_cell_align!(aligned, authored.args[2], lowered.args[2]) || return false
+        return all(zip(written, @view(flat.args[2:end]))) do (argument, bound)
+            wrapped = Meta.isexpr(bound, :call, 3) && (bound.args[1] === :fill ||
+                bound.args[1] == GlobalRef(@__MODULE__, :_brm_cell_vector_arg))
+            _brm_cell_align!(aligned, argument, wrapped ? bound.args[2] : bound)
+        end
+    end
+    theirs, ours = _brm_cell_parts(authored), _brm_cell_parts(lowered)
+    authored.head === lowered.head && length(theirs) == length(ours) || return false
+    aligned[lowered] = authored
+    all(splat((a, l) -> _brm_cell_align!(aligned, a, l)), zip(theirs, ours))
+end
+
+_brm_cell_statement_key(_statement, fallback::Symbol) = fallback
+function _brm_cell_statement_key(statement::Expr, fallback::Symbol)
+    target = Meta.isexpr(statement, :(=), 2) ? statement.args[1] :
+        _brm_sampling_statement(statement) ? statement.args[2] : nothing
+    while Meta.isexpr(target, :ref)
+        target = first(target.args)
+    end
+    target isa Symbol ? target : fallback
+end
+
+function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
+    reader = _BRMCellReader(key, _BRMSyntaxIssue[], IdDict{Any,Any}(), IdDict{Any,Int}(),
+        Symbol[], String[], Tuple{String,Int}[], Bool[], 0, IdDict{Any,String}(),
+        IdDict{Any,Nothing}(), nothing, false)
+    block = body.expression.args[2]
+    lowered = Meta.isexpr(block, :block) ? block.args : Any[block]
+    authored = isnothing(body.plate) ? () : get(body.plate, :statements, ())
+    line = ("", 0)
+    for (position, statement) in enumerate(lowered)
+        if statement isa LineNumberNode
+            line = (string(something(statement.file, "")), Int(statement.line))
+            continue
+        end
+        written = position <= length(authored) ? authored[position] : nothing
+        # A last `name[i] = value` is lowered to its value, the cell's result.
+        source = Meta.isexpr(written, :(=), 2) && !Meta.isexpr(statement, :(=)) ?
+            written.args[2] : written
+        pairs = IdDict{Any,Any}()
+        known = written isa Expr && _brm_cell_align!(pairs, source, statement)
+        known || (empty!(pairs); _brm_cell_align!(pairs, statement, statement))
+        merge!(reader.aligned, pairs)
+        push!(reader.keys, _brm_cell_statement_key(known ? written : statement, key))
+        push!(reader.texts, _brm_cell_text(known ? written : statement))
+        push!(reader.lines, line)
+        push!(reader.known, known)
+        statement isa Expr && (reader.positions[statement] = length(reader.keys))
+    end
+    reader
+end
+
+# The statement the probe evaluates next.
+function _brm_cell_enter!(reader::_BRMCellReader, statement)
+    position = get(reader.positions, statement, 0)
+    position == 0 || (reader.index = position)
+    nothing
+end
+
+# `authored` with every refused call of `lowered` dotted, and every law call
+# too when `laws` says the statement draws each entry from its law.
+function _brm_cell_respelled(reader::_BRMCellReader, authored, lowered, laws::Bool)
+    lowered isa Expr && authored isa Expr &&
+        get(reader.aligned, lowered, nothing) === authored || return authored
+    theirs, ours = _brm_cell_parts(authored), _brm_cell_parts(lowered)
+    length(theirs) == length(ours) || return authored
+    respelled = Expr(authored.head,
+        (_brm_cell_respelled(reader, a, l, laws) for (a, l) in zip(theirs, ours))...)
+    haskey(reader.refused, lowered) || (laws && haskey(reader.laws, lowered)) ?
+        _brm_cell_dotted(respelled) : respelled
+end
+function _brm_cell_dotted(call::Expr)
+    Meta.isexpr(call, :call) || return call
+    callee = first(call.args)
+    callee isa Symbol && Base.isoperator(callee) && !startswith(string(callee), ".") &&
+        return Expr(:call, Symbol(:., callee), call.args[2:end]...)
+    Expr(:., callee, Expr(:tuple, call.args[2:end]...))
+end
+
+function _brm_cell_issue!(reader::_BRMCellReader, kind::Symbol, written, replacement,
+        detail::String)
+    position = reader.index
+    text = _brm_cell_text(written)
+    issue = _BRMSyntaxIssue(kind, position == 0 ? reader.key : reader.keys[position],
+        kind === :law || position == 0 ? text : reader.texts[position], text,
+        _brm_cell_text(replacement), detail,
+        (position == 0 ? ("", 0) : reader.lines[position])...)
+    issue in reader.issues || push!(reader.issues, issue)
+    nothing
+end
+
+_brm_cell_callee_name(@nospecialize(f)) = try
+    string(nameof(f))
+catch
+    string(f)
+end
+_brm_cell_laws(@nospecialize(value)) = value isa AbstractArray{<:Distributions.Distribution}
+
+# Julia's broadcast of a call it has no method for, or `nothing`.
+function _brm_cell_broadcast(err, @nospecialize(f), args, kwargs)
+    err isa MethodError && any(arg -> arg isa AbstractArray, args) || return nothing
+    try
+        Some(isempty(kwargs) ? broadcast(f, args...) :
+            broadcast((entries...) -> f(entries...; kwargs...), args...))
+    catch
+        nothing
+    end
+end
+
+# One call of the cell, as Julia evaluates it. A call Julia has no method for
+# is recorded and the evaluation continues with its broadcast, so that one
+# reading names every such call of the cell.
+function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args, kwargs)
+    value = try
+        f(args...; kwargs...)
+    catch err
+        dotted = _brm_cell_broadcast(err, f, args, kwargs)
+        isnothing(dotted) && rethrow()
+        value = something(dotted)
+        x === reader.broadcast && return value
+        law = _brm_cell_laws(value)
+        detail = (law ? "Julia has no `$(_brm_cell_callee_name(f))` of " :
+            "Julia does not define `$(_brm_cell_callee_name(f))` for ") *
+            _brm_julia_operands_text(args)
+        reader.refused[x] = detail
+        if !(law && reader.law)
+            authored = get(reader.aligned, x, x)
+            _brm_cell_issue!(reader, :refused, authored,
+                _brm_cell_respelled(reader, authored, x, false), detail)
+        end
+        return value
+    end
+    value isa Distributions.Distribution && (reader.laws[x] = nothing)
+    value
+end
+
+_brm_cell_draw_value(law) = _brm_probe_draw(law)
+_brm_cell_draw_value(laws::AbstractArray{<:Distributions.UnivariateDistribution}) =
+    fill(_BRM_PROBE_PLACEHOLDER, size(laws))
+
+# `lhs ~ law` in a cell, as Julia reads it: one law, and `lhs` one draw from it.
+function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
+    lhs, law = stmt.args[2], stmt.args[3]
+    created(array) = array isa Symbol && _brm_isdefined(scope, array) &&
+        _brm_lookup(scope, array) isa Vector{Any}
+    latent = lhs isa Symbol && !_brm_isdefined(scope, lhs)
+    stored = Meta.isexpr(lhs, :ref) && created(lhs.args[1])
+    authored = get(reader.aligned, stmt, nothing)
+    undotted = isxcall(authored, :~) && authored !== stmt
+    reader.broadcast = undotted ? nothing : law
+    reader.law = undotted
+    value = try
+        _brm_interpret(law, scope)
+    catch err
+        # A law the probe cannot build says nothing about an observation's
+        # statement; a latent's value is what the statements below read.
+        (latent || stored || err isa InterruptException) && rethrow()
+        return nothing
+    finally
+        reader.broadcast = nothing
+        reader.law = false
+    end
+    if undotted
+        target = latent || stored ? nothing : try
+            _brm_interpret(lhs, scope)
+        catch
+            nothing
+        end
+        each = value isa Distributions.UnivariateDistribution && target isa AbstractArray
+        if _brm_cell_laws(value) || each
+            detail = each ? "`$(_brm_cell_text(authored.args[2]))` has $(length(target)) " *
+                "$(length(target) == 1 ? "entry" : "entries"), and one draw of " *
+                "`$(nameof(typeof(value)))` is a number" :
+                something(_brm_cell_law_detail(reader, law), "the law has array arguments")
+            _brm_cell_issue!(reader, :law, authored, Expr(:call, :.~, authored.args[2],
+                _brm_cell_respelled(reader, authored.args[3], law, each)), detail)
+        end
+    end
+    if latent
+        _brm_assign!(scope, lhs, _brm_cell_draw_value(value))
+    elseif stored
+        _brm_probe_store!(scope, lhs, _brm_cell_draw_value(value))
+    end
+    nothing
+end
+# Why the innermost law call of `law` that Julia has no method for was refused.
+_brm_cell_law_detail(_reader, _law) = nothing
+function _brm_cell_law_detail(reader::_BRMCellReader, law::Expr)
+    for arg in law.args
+        detail = _brm_cell_law_detail(reader, arg)
+        isnothing(detail) || return detail
+    end
+    startswith(get(reader.refused, law, ""), "Julia has no") ? reader.refused[law] : nothing
+end
+
+# Read every `@plate for` cell of the finished model `entries`.
+function _brm_julia_cells!(state::_BRMJuliaValues, entries)
+    for (key, op) in entries
+        op isa NamedColumn || continue
+        backing = parent(op)
+        _brm_is_plate_declaration(backing) || continue
+        body = first(getargs(last(getargs(backing, 2))))
+        # A `kernel(...) do` body is SLIC source, which this rule leaves alone.
+        isnothing(body.plate) && continue
+        reader = _BRMCellReader(key, body)
+        try
+            task_local_storage(_BRM_CELL_READER, reader) do
+                Base.invokelatest(_brm_plate_cell_values, backing, state.probe; limit=1)
+            end
+        catch err
+            err isa InterruptException && rethrow()
+        end
+        for issue in reader.issues
+            issue in state.issues || push!(state.issues, issue)
+        end
+    end
+    nothing
+end

@@ -325,6 +325,19 @@ end
 # converted (src/rk_smooth_replay.jl).
 function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
         older_plan=nothing)
+    # A program saved while a cell's undotted `+`/`-` was Stan's holds the
+    # `stan_add`/`stan_sub` kernels, which broadcast a number over an array. A
+    # model that builds on this BRM adds only what Julia's `+` adds, where the
+    # kernels gave the same value: the saved program is compared in its own
+    # spelling, whole, and the state then replays as this BRM's.
+    if !_rk_stan_cell_arithmetic() && any(statement -> occursin("stan_add(", statement) ||
+            occursin("stan_sub(", statement), state.program)
+        earlier = task_local_storage(_RK_STAN_CELL_ARITHMETIC, true) do
+            _rk_checked_fitted_state(state, plan, _rk_emit_ast(plan; documentation),
+                documentation; prefix, replan, older_plan)
+        end
+        return _rk_with_fitted_program(earlier, _rk_replay_statements(emitted, plan))
+    end
     recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
         prefix)
     recognised === nothing || return recognised

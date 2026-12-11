@@ -138,7 +138,13 @@ struct _BRMSyntaxIssue
     written::String
     replacement::String
     detail::String
+    # Where the statement is, when it is not a statement of the model's block
+    # (a `@plate` cell's): the block's statements are placed by `key`.
+    file::String
+    line::Int
 end
+_BRMSyntaxIssue(kind, key, statement, written, replacement, detail) =
+    _BRMSyntaxIssue(kind, key, statement, written, replacement, detail, "", 0)
 
 mutable struct _BRMJuliaValues
     probe::_BRMShapeProbe
@@ -782,7 +788,7 @@ function _brm_julia_report(issues, locations)
         for issue in issues
             # One listing per report file: a new file starts over.
             what = hash((path, issue.kind, issue.key, issue.written, issue.replacement))
-            file, line = _brm_julia_location(issue.key, locations)
+            file, line = _brm_julia_location(issue, locations)
             if isempty(string(file))
                 what in _BRM_JULIA_REPORTED && continue
                 # A statement no block locates (`@brm y ~ ...` on one line, a
@@ -802,6 +808,8 @@ function _brm_julia_report(issues, locations)
     end
     nothing
 end
+_brm_julia_location(issue::_BRMSyntaxIssue, locations) = issue.line == 0 ?
+    _brm_julia_location(issue.key, locations) : (issue.file, issue.line)
 function _brm_julia_location(key::Symbol, locations)
     for (name, file, line) in locations
         name === key && return (something(file, ""), line)
@@ -823,7 +831,7 @@ end
 function _brm_julia_message(issues, locations)
     lines = String[]
     for issue in issues
-        file, line = _brm_julia_location(issue.key, locations)
+        file, line = _brm_julia_location(issue, locations)
         where_ = line == 0 ? "" : " ($(basename(string(file))):$line)"
         push!(lines, "`$(issue.statement)`$where_: $(issue.detail). Write `$(issue.replacement)`" *
             (issue.kind === :law ? "." : " to apply it to each entry."))
@@ -859,6 +867,7 @@ Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); lo
             push!(resolved, op)
         end
     end
+    _brm_julia_cells!(state, entries)
     if !isempty(state.issues)
         _brm_julia_report(state.issues, locations)
         refused = filter(issue -> issue.kind !== :unread, state.issues)

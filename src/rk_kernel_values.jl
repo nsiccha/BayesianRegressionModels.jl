@@ -1593,6 +1593,14 @@ const _RK_STAN_BINARY_DOCS = Dict{Symbol,Any}(
 # A saved-program comparison can request the pre-0.2.359 spelling, when
 # every such call bound the same helper. The executable program stays current.
 const _RK_LEGACY_CELL_ARITHMETIC = gensym(:legacy_cell_arithmetic)
+# A cell follows Julia (`julia_cells.jl`): its `+`/`-` is emitted as written,
+# and a number added to an array is refused when the model is built. Until
+# then, and for the comparison with a program saved before, a cell's undotted
+# binary `+`/`-` is Stan's.
+const _RK_STAN_CELL_ARITHMETIC = gensym(:stan_cell_arithmetic)
+_rk_stan_cell_arithmetic() = !_BRM_JULIA_SYNTAX_STRICT[] ||
+    get(task_local_storage(), _RK_STAN_CELL_ARITHMETIC, false) ||
+    get(task_local_storage(), _RK_LEGACY_CELL_ARITHMETIC, false)
 function _rk_kernel_stan_arithmetic(defs, bindings, taken, head, operands)
     if defs === nothing || any(operand -> Meta.isexpr(operand, :...), operands) ||
             get(task_local_storage(), _RK_LEGACY_CELL_ARITHMETIC, false)
@@ -1626,9 +1634,9 @@ end
 # Indices and range endpoints are integer arithmetic: Stan's scalar-array
 # broadcasting does not apply there, and RKPPL recognises a scan's lag reads
 # (`h[t - 1]`) and loop starts by their authored operators. `index` marks
-# such a position. `julia` keeps Julia's `+`/`-` everywhere, for an expression
-# that is Julia rather than a Stan cell (a model-scope comprehension). `defs`
-# holds the program's definitions, where a binary `+`/`-` adds its kernel.
+# such a position. A model-scope comprehension (`julia=true`) keeps Julia's
+# `+`/`-` even when we reproduce a saved 0.2.x cell program for comparison.
+# Only that comparison adds the old binary arithmetic kernels to `defs`.
 function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, julia=false,
         defs=nothing)
     value isa Expr || return value
@@ -1662,7 +1670,7 @@ function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, julia
         if head === :rep_vector
             args[1] = :fill
         elseif value.head === :call && head in (:+, :-) && !index && !julia &&
-                !_rk_kernel_unary_call(value)
+                !_rk_kernel_unary_call(value) && _rk_stan_cell_arithmetic()
             return _rk_kernel_stan_arithmetic(defs, bindings, taken, head, args[2:end])
         elseif head === :inv_logit && !isdefined(scope, head)
             # Stan's vectorized primitive need not be defined in the cell's

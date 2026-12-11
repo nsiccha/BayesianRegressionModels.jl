@@ -332,10 +332,14 @@ function _brm_callee(f::Symbol, scope::_BRMScope)
 end
 _brm_callee(f, scope::_BRMScope) = _brm_interpret(f, scope)
 
+# While a `@plate` cell is read as Julia (`julia_cells.jl`) each of its calls
+# goes through the reader, which records the ones Julia has no method for.
+const _BRM_CELL_READER = gensym(:brm_cell_reader)
 function _brm_interpret(::Val{:call}, x::Expr, scope::_BRMScope)
     f = _brm_callee(x.args[1], scope)
     args, kwargs = _brm_arguments(@view(x.args[2:end]), scope)
-    f(args...; kwargs...)
+    reader = get(task_local_storage(), _BRM_CELL_READER, nothing)
+    isnothing(reader) ? f(args...; kwargs...) : _brm_cell_call(reader, x, f, args, kwargs)
 end
 
 # `f(args...) do params … end` passes the anonymous function first.

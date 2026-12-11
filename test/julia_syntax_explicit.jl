@@ -78,6 +78,40 @@ end
     check_consumer_point(problem, collect(range(-0.4, 0.5; length=8)), oracle)
 end
 
+# A `@plate for` cell runs once per cell, on that cell's slices: its dotted
+# calls and its `.~` law are Julia's broadcasts over the cell's entries.
+@stestset "a `@plate` cell's dotted statements have the density Julia computes" begin
+    d = (; axis=[0.2, -0.4, 1.1], paths=[[0.1, 0.2], [0.3], [0.5, 0.6, 0.7]],
+        obs=[[0.3, 0.1], [-0.4], [1.1, 0.2, 0.9]], y=[0.3, -0.4, 1.1])
+    model = @brm d begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            cells[i] = exp.(a .+ paths[i]) .^ 2
+            location[i] = sum(cells[i]) - axis[i]
+            y[i] ~ Normal(location[i], 0.7)
+            obs[i] .~ Normal.(a .* paths[i], 0.5)
+        end
+    end
+    printed = sprint(show, model)
+    @test occursin("cells[i] = exp.(a .+ paths[i]) .^ 2", printed)
+    @test occursin("obs[i] .~ Normal.(a .* paths[i], 0.5)", printed)
+    backend, problem = consumer_problem(model)
+    oracle(u) = begin
+        a = only(u)
+        logpdf(Normal(0, 1), a) + sum(eachindex(d.axis)) do i
+            cells = exp.(a .+ d.paths[i]) .^ 2
+            location = sum(cells) - d.axis[i]
+            logpdf(Normal(location, 0.7), d.y[i]) +
+                sum(logpdf.(Normal.(a .* d.paths[i], 0.5), d.obs[i]))
+        end
+    end
+    for u in ([0.3], [-0.6])
+        check_consumer_point(problem, u, oracle)
+    end
+    stan = consumer_stan(model, "julia_syntax_explicit_cells")
+    check_consumer_stan(problem, stan, [:a => "a"], backend, [0.3])
+end
+
 # The 0.2.x implicit spelling of each statement and its explicit one. Until
 # 0.3.0 removes the implicit ones, both give the same programs.
 const explicit_pairs = (

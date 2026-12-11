@@ -43,7 +43,12 @@ instead of failing at run time.
     appends one tab-separated line per statement to `<file>`: the kind
     (`refused`, `law`, `meaning` or `unread`), the source file and line, the
     statement's name, the call or statement as written, its explicit spelling
-    and the reason. The models themselves are unchanged.
+    and the reason. The models themselves are unchanged. The statements of a
+    `@plate for` cell are listed too: the report evaluates each plate's first
+    cell as Julia and names the calls Julia has no method for there
+    (`a + paths[i]` with a number and a vector) and the laws that are not one
+    draw of one law (`obs[i] ~ Normal(mu, sigma)` with a vector `obs[i]`,
+    written `obs[i] .~ Normal.(mu, sigma)`).
     `julia tools/explicit_syntax.jl <file>` then writes the explicit spellings
     into the source files (`--dry-run` lists the changes) and names the
     statements it could not place.

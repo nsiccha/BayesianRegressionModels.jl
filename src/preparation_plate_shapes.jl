@@ -87,13 +87,18 @@ _brm_probe_plate_output(_output, _backing, _cache) = missing
 function _brm_probe_plate_output(output::Symbol, backing, probe::_BRMShapeProbe)
     isnothing(probe.declarations) && return missing
     cells = get!(probe.plates, backing) do
-        Base.invokelatest(_brm_plate_cell_values, backing, probe)
+        # Another plate's cells are evaluated for their values alone: a reader
+        # of the cell that reads them (`julia_cells.jl`) reads its own.
+        task_local_storage(_BRM_CELL_READER, nothing) do
+            Base.invokelatest(_brm_plate_cell_values, backing, probe)
+        end
     end
     ismissing(cells) ? missing : cells[output]
 end
 
-# Each output's value in every cell, evaluating the cell body once per cell.
-function _brm_plate_cell_values(backing, probe::_BRMShapeProbe)
+# Each output's value in every cell, evaluating the cell body once per cell
+# (in the first `limit` cells only, for a reader of the cell's statements).
+function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typemax(Int))
     target, law = getargs(backing, 2)
     body, inputs = first(getargs(law)), Base.tail(getargs(law))
     lambda = _brm_inline_expr(body)
@@ -123,7 +128,7 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe)
     index = _brm_plate_has_index(block) ? gensym(:brm_plate_index) : nothing
     cell_block = index === nothing ? block : _brm_plate_bind_index(block, index)
     cells = Dict{Symbol,Vector{Any}}(output => Any[] for output in outputs)
-    for c in 1:only(counts)
+    for c in 1:min(only(counts), limit)
         scope = _brm_child_scope(shared)
         index === nothing || (scope.vars[index] = c)
         for (param, slice) in zip(params, slices)
@@ -219,8 +224,11 @@ _brm_probe_cell!(::_BRMScope, ::LineNumberNode) = nothing
 function _brm_probe_cell!(scope::_BRMScope, stmt::Expr)
     if Meta.isexpr(stmt, :block)
         value = nothing
+        reader = _brm_cell_reader()
         for arg in stmt.args
-            arg isa LineNumberNode || (value = _brm_probe_cell!(scope, arg))
+            arg isa LineNumberNode && continue
+            isnothing(reader) || _brm_cell_enter!(reader, arg)
+            value = _brm_probe_cell!(scope, arg)
         end
         return value
     elseif _is_brm_scan(stmt) || Meta.isexpr(stmt, :for)
@@ -279,6 +287,8 @@ end
 
 # An observation conditions on a value the cell already has; a latent is new.
 function _brm_probe_draw!(scope::_BRMScope, stmt::Expr)
+    reader = _brm_cell_reader()
+    isnothing(reader) || return _brm_cell_draw!(reader, scope, stmt)
     lhs, law = stmt.args[2], stmt.args[3]
     created(array) = array isa Symbol && _brm_isdefined(scope, array) &&
         _brm_lookup(scope, array) isa Vector{Any}

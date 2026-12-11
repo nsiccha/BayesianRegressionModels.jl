@@ -2031,9 +2031,13 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     cell = _brm_plate_loop(authored)[3]
     authored_stmts = Meta.isexpr(cell, :block) ? cell.args : Any[cell]
     source = _brm_plate_source(i, range, authored_stmts, cell_groupings, groupings)
+    # `statements` are the statements `rewritten` was lowered from, position by
+    # position: what a reader of the cell quotes, and where it sees which of
+    # `~` and `.~` the model wrote (`julia_cells.jl`).
     plate = (; index=i, anchor, first_axis,
         header, bindings=Tuple((; name, groupings[name]...) for name in cell_groupings),
-        authored_reads=_brm_plate_authored_reads(cell, i, groupings))
+        authored_reads=_brm_plate_authored_reads(cell, i, groupings),
+        statements=Tuple(stmts))
     block = Expr(:block, rewritten...)
     params = _brm_plate_formals(positionals, aliases, body, block)
     lambda = Expr(:->, Expr(:tuple, params...), _brm_plate_bind_inputs(block, params),
