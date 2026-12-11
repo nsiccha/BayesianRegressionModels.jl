@@ -102,6 +102,10 @@ end
             s ~ Exponential(1)
             y ~ Normal(0, s)
         end), "y ~ Normal(0, s)", "y .~ Normal.(0, s)"),
+        # A law of no arguments is the one law every entry is drawn from.
+        (() -> @brm(d, begin
+            y ~ Arcsine()
+        end), "y ~ Arcsine()", "y .~ Arcsine()"),
         (() -> @brm(d, begin
             mu ~ 1 + x
             s ~ Exponential(1)
@@ -363,6 +367,31 @@ end
     end
     @test occursin("mi(v)::shares(tot, groups(g => cells)) .~ LogNormal.(mu, sigma)",
         sprint(show, model))
+end
+
+# A component's body is model code too, read when a backend expands it: the
+# message names the line of each statement, also of the value it returns.
+@brm function shifted_by_draw(x, center)
+    a ~ Normal(center, 0.2)
+    return x + a
+end
+const SHIFTED_RETURN_LINE = @__LINE__() - 2
+
+@testset "a component's body is refused with its lines" begin
+    d = (; x=[0.1, 0.4, -0.2], y=[0.3, 0.5, 0.1])
+    model = @brm d begin
+        m ~ shifted_by_draw(x, 0.3)
+        y .~ Normal.(m, 1.0)
+    end
+    for backend in (RKBRMI, brmi -> SBBRMI(brmi; mod=@__MODULE__))
+        message = refusal(() -> backend(model))
+        @test message !== nothing
+        if message !== nothing
+            @test occursin("(julia_syntax_refusals.jl:$SHIFTED_RETURN_LINE)", message)
+            @test occursin("Julia does not define `+` for a vector of 3 entries and a number", message)
+            @test occursin("Write `x .+ a`", message)
+        end
+    end
 end
 
 @testset "several refusals are reported together" begin

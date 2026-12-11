@@ -121,9 +121,17 @@ function _brm_component_parts(source::Expr)
         throw(ArgumentError("@brm: a component ends with `return value`"))
     any(statement -> Meta.isexpr(statement, :return), body[1:end-1]) &&
         throw(ArgumentError("@brm: a component has one final return"))
+    # The statements with the line each is written on, up to the line of the
+    # `return`: where a message about one of them, or about the value
+    # returned, points (`_brm_statement_locations`).
+    located = _brm_source_located!(Any[], raw)
+    located = located[1:findlast(statement -> Meta.isexpr(statement, :return), located) - 1]
     (; name=first(signature.args), inputs, keywords=Tuple(keywords), defaults,
-        body=body[1:end-1], value=only(last(body).args))
+        body=body[1:end-1], located, value=only(last(body).args))
 end
+_brm_source_located!(out, x) = push!(out, x)
+_brm_source_located!(out, x::Expr) = Meta.isexpr(x, :block) ?
+    (foreach(a -> _brm_source_located!(out, a), x.args); out) : push!(out, x)
 
 function _brm_component_source(source)
     source isa Expr || return nothing
@@ -163,7 +171,7 @@ function _brm_component_attach_documentation(component::BRMComponent, docs)
 end
 
 function _brm_component(source::Expr, scope::Module)
-    (; name, inputs, keywords, defaults, body, value) = _brm_component_parts(source)
+    (; name, inputs, keywords, defaults, body, located, value) = _brm_component_parts(source)
     source = _brm_normalize_docs(source)
     occupied = _brm_cell_value_refs!(Set{Symbol}(inputs), _brm_undoc(source).args[2])
     function fresh(stem)
@@ -184,7 +192,7 @@ function _brm_component(source::Expr, scope::Module)
         assignments = Any[Expr(:(=), local_name, expression)
             for (local_name, expression) in zip(locals, last.(fields))]
     end
-    statements = _brm_strip_observers(Expr(:block, body..., assignments...))
+    statements = _brm_strip_observers(Expr(:block, located..., assignments...))
     builder = if any(st -> _brm_declaration_guard(st) || _brm_has_record_rhs(st) ||
             _brm_plate_slices_input_field(st, inputs), body)
         BRMBuilder(_BRMGuardedComponentBody(statements, inputs, scope),

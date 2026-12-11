@@ -473,6 +473,8 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
                 "entries of `$key`; a bound that differs by entry is an argument")
         end
     end
+    # No arguments (`Arcsine()`): one law.
+    isempty(shapes) && return ()
     try
         Base.Broadcast.broadcast_shape(shapes...)
     catch err
@@ -605,7 +607,8 @@ function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprCo
         nothing
     elseif !explicit
         isempty(target.size) ? nothing :
-            "`$(target.name)` has $(prod(target.size)) entries, and one draw of " *
+            "`$(target.name)` has $(prod(target.size)) " *
+            "$(prod(target.size) == 1 ? "entry" : "entries"), and one draw of " *
             "`$(_brm_julia_law_name(f))` is a number"
     elseif shape isa Tuple && !_brm_julia_broadcasts_to(shape, target.size)
         "`$(target.name)` has $(prod(target.size)) " *
@@ -690,6 +693,8 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
             _brm_julia_dotted_law(state, entry, true) : entry for entry in arg] :
             arg for arg in getargs(law)]
     args, kwargs, bounds = _brm_julia_positional_bounds(state, getf(law), args, getkwargs(law))
+    # A law of no arguments (`Arcsine()`) is the one law every entry is drawn from.
+    isempty(args) && isempty(kwargs) && return law
     # The arguments that may have to be passed whole: arrays, and a list of laws.
     arrays = [i for (i, arg) in enumerate(args) if i <= 7 && !_brm_julia_is_nothing(arg) &&
         !(arg isa ExprColumn && _brm_prior_expression(arg)) &&

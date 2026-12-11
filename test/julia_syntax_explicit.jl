@@ -114,6 +114,19 @@ end
     check_consumer_stan(problem, stan, [:b => "b", :c => "c"], backend, [0.3, -0.2])
 end
 
+# A product inside a dotted law is described as the product it is.
+@stestset "a dotted latent's description is complete" begin
+    d = (; y=[0.2, 0.4, 0.6], x=[1.0, 2.0, 3.0])
+    model = @brm d begin
+        b ~ Normal(0, 1)
+        m .~ Normal.(b * x, 1)
+        y .~ Normal.(m, 1)
+    end
+    description = brm_description(SBBRMI(model; mod=@__MODULE__, total_groups=()))
+    @test description.complete
+    @test isempty(description.diagnostics)
+end
+
 # A `@plate for` cell runs once per cell, on that cell's slices: its dotted
 # calls and its `.~` law are Julia's broadcasts over the cell's entries.
 @stestset "a `@plate` cell's dotted statements have the density Julia computes" begin

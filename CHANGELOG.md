@@ -40,7 +40,8 @@ instead of failing at run time.
     components differ by entry lists each entry's laws with `vcat.`:
     `y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))`; one
     whose components are the same for every entry is
-    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`.
+    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`. A law of no
+    arguments is the one law every entry is drawn from: `y .~ Arcsine()`.
   - A call Julia has no method for is refused, naming its dotted spelling:
     `v + 1`, `v * w`, `v ^ 2`, `exp(v)`, `abs(v)` on vectors become
     `v .+ 1`, `v .* w`, `v .^ 2`, `exp.(v)`, `abs.(v)`. 0.2.x applied these to
@@ -71,6 +72,12 @@ instead of failing at run time.
   - A value read from `constant(expr)` is read with the constant's value, so
     `t_loc = constant(median(y))` then `t_loc + mu` is refused
     (`t_loc .+ mu`).
+  - The statements of a component, `@brm function f(x) ... return value
+    end`, follow the same rule when a backend expands the component. A
+    message about one of them, or about the value returned, names its file
+    and line. A call written twice in one statement is listed once.
+  - A product in a dotted law, `m .~ Normal.(b * x, 1)`, is described as a
+    product: `brm_description` is complete for it.
   - The one-time warning of 0.2.556 for a bare `*` whose meaning changed is
     removed.
 - A matrix and a vector broadcast against one another as in Julia on SBBRMI
