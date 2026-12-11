@@ -49,6 +49,13 @@ instead (`R` to `seeded_history`, `renewal` and `redistributed_renewal`, `I` to
 
 A `T × P` series pairs with an `H × P` past (or, for `delay`, none) and one seed
 per patch; beside one population's past vector or seed number it is refused.
+
+## Two delays in a row
+
+`convolve_delays(inc_pmf, report_pmf)` is the distribution of the sum of two
+delays, all `length(a) + length(b) - 1` daily masses; `; D` keeps the first `D`
+and renormalises them, as `censored_pmf(dist; D)` reads `D` (`D = 0`, the
+default, is no cap).
 """
 module EpiRenewal
 
@@ -59,7 +66,7 @@ using Statistics: mean
 
 export censored_pmf, epi_frame
 export growth_rate, seeded_history, renewal, redistributed_renewal, delay, gravity, per_patch
-export censored_lognormal_mass, nb_cases, censored_delay
+export censored_lognormal_mass, nb_cases, censored_delay, convolve_delays
 
 # ── Julia side ────────────────────────────────────────────────────────────────
 
@@ -424,6 +431,26 @@ StanBlocks.@deffun begin
             out[g] = x[(g - 1) * T + 1]
         end
         out
+    end
+
+    # ── convolve_delays: the distribution of the sum of two delays ──
+    # P(X + Y = k) = sum_i a[i] * b[k - i + 1]; each vector's first entry is its first lag (lag 0 for
+    # a delay's daily masses), so the result's is the sum of the two. `D = 0` (the default, and any
+    # D <= 0): the whole support, A + B - 1 masses as they are. A cap `D > 0`: the first D of them,
+    # renormalised, P(X + Y = k | X + Y < D) as `censored_pmf(dist; D)` reads `D` (past the support
+    # the masses are 0). `@juliacompat` also defines it as a Julia method, which a data-only call
+    # evaluates.
+    @juliacompat convolve_delays(a::vector[A], b::vector[B]; D::int = 0)::vector[D > 0 ? D : A + B - 1] = begin
+        K = D > 0 ? D : A + B - 1
+        out::vector[K]
+        for k in 1:K
+            acc = 0.0
+            for i in max(1, k - B + 1):min(k, A)
+                acc += a[i] * b[k - i + 1]
+            end
+            out[k] = acc
+        end
+        D > 0 ? out / sum(out) : out
     end
 
     # ── delay distributions with both ends known to the day ──

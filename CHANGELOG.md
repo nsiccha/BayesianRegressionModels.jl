@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.569
+
+- The EpiRenewal example package's `convolve_delays(a, b)` is the distribution
+  of the sum of two delays: all `length(a) + length(b) - 1` daily masses of
+  their convolution, each vector's first entry its first lag (lag 0 for
+  `censored_pmf` delays). `convolve_delays(a, b; D)` keeps the first `D`
+  masses and renormalises them, `P(X + Y = k | X + Y < D)`, the meaning `D`
+  has in `censored_pmf`. On both backends (a Stan function, and an RK graph
+  through a two-argument provider and a `; D` one), differentiable in both
+  vectors. It replaces reading one distribution as a series in `delay`,
+  padded with zeros to the sum's support.
+
 ## 0.2.568
 
 - RKBRMI now requires ReactiveKernels 0.1.672. Its C++ entries accept nested

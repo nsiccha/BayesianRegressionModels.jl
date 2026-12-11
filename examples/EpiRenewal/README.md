@@ -46,6 +46,7 @@ page's fits and figures are this package's fits and figures.
 | negative-binomial counts with a row mask (a forecast is a mask) | `cases ~ nb_cases(Y, cluster, observed)` |
 | linelist delays, doubly interval-censored and right-truncated | `delay ~ censored_delay(mu, sigma, window)` |
 | daily masses of a continuous delay (BayesianRegressionModels' closed form for LogNormal, Gamma and Weibull, with sampled parameters too; a quadrature for other laws) | `censored_pmf(dist; D, drop_zero)` |
+| the distribution of the sum of two delays (infection to onset, then onset to report), whole or capped at `D` days | `convolve_delays(first, second; D)` |
 | sort and validate a frame | `epi_frame(rows; time, by)` |
 
 ## The kernel comes first, as a vector or as a function
@@ -186,6 +187,30 @@ past vector or one seed number it has no reading, and both backends refuse
 it: Stan has no such overload, and RKBRMI says which argument to change. It
 does not read the matrix as one long series, which would carry each patch's
 last days into the next patch's first.
+
+## Two delays in a row
+
+An infection becomes a symptom onset after one delay and a report after a
+second; the infection-to-report delay is their sum, and its daily masses are
+the convolution of the two:
+
+```julia
+inc_pmf    = censored_pmf(LogNormal(inc_mu, inc_sigma); D = 15)       # lags 0 … 14
+report_pmf = censored_pmf(Gamma(report_shape, report_scale); D = 9)   # lags 0 … 8
+inf_report = convolve_delays(inc_pmf, report_pmf)                     # lags 0 … 22
+Y          = delay(inf_report, I, past)
+```
+
+`convolve_delays(a, b)` returns all `length(a) + length(b) - 1` masses as they
+are, `P(X + Y = k)`; the order of `a` and `b` does not matter. Each vector's
+first entry is its first lag, so the result's is the sum of the two: lag 0 for
+two `censored_pmf` delays, lag 1 when one of them is a generation interval
+(`drop_zero = true`). `convolve_delays(a, b; D)` keeps the first `D` masses and
+renormalises them, `P(X + Y = k | X + Y < D)`, which is what `D` means in
+`censored_pmf(dist; D)`; a `D` past the support pads with zeros, and `D = 0`,
+the default, is no cap. Both vectors
+may carry sampled parameters, and the gradient reaches both, on SBBRMI and
+RKBRMI alike.
 
 ## Line lists and counts that share one delay
 

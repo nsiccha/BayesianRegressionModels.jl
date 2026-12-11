@@ -447,6 +447,42 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(per_patch))
     :done
 end
 
+# ── convolve_delays: the distribution of the sum of two delays ──
+# The first K masses of P(X + Y = k), each a bounded sum over the lags both vectors hold; both
+# vectors are ports, so a gradient reaches each. `convolve_delays(a, b)` asks with two ports and
+# keeps the whole support; `convolve_delays(a, b; D)` asks with the cap as a third and, as the
+# Stan function does, renormalises the D masses it keeps, or keeps the whole support for D <= 0
+# (the Stan keyword's default, 0, is no cap).
+const RK_CONVOLVE_DELAYS = :(ReactiveKernels.@kernel epirenewal_convolve_delays(a, b, K) = begin
+    A = length(a)
+    B = length(b)
+    out = plate(1:K) do k
+        sum(a[i] * b[k - i + 1] for i in max(1, k - B + 1):min(k, A); init = 0.0)
+    end
+    return out
+end)
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(convolve_delays), ::Val{2})
+    push!(definitions, RK_CONVOLVE_DELAYS)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(a, b) = begin
+        out = epirenewal_convolve_delays(a, b, length(a) + length(b) - 1)
+        return out
+    end))
+    :done
+end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(convolve_delays), ::Val{2}, ::Val{(:D,)})
+    push!(definitions, RK_CONVOLVE_DELAYS)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(a, b, D) = begin
+        K = D > 0 ? D : length(a) + length(b) - 1
+        kept = epirenewal_convolve_delays(a, b, K)
+        total = D > 0 ? sum(kept) : 1.0
+        out = plate(1:K) do k
+            kept[k] / total
+        end
+        return out
+    end))
+    :done
+end
+
 # ── delay distributions with both ends known to the day ──
 # Stan's Phi, branch for branch (`stan/math/prim/fun/Phi.hpp`).
 _rk_phi(z, erf, erfc) = quote
