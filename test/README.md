@@ -1259,6 +1259,16 @@ checks:
 
 Run it with `julia --project=test test/scan_vector_steps.jl`.
 
+`scan_deterministic.jl` checks assigned cell recurrences against independent
+Julia densities and finite-difference gradients, native Enzyme Reverse, and
+compiled Stan. It covers a stock with inflow and smoothly bounded outflow,
+coupled carried arrays, vector entries, step locals and a data-only ternary, model-scope and
+cell-local computed inputs, and counts observed at gathered days. The bounds
+include a literal, a supplied integer and a per-cell data length. It also
+checks that deterministic states add no parameter coordinates, the bound RK
+graph retains a scan inside a plate, and inputs remain unchanged.
+Run it with `julia --project=test test/scan_deterministic.jl`.
+
 `hidden_markov.jl` checks `y[s] ~ HiddenMarkov(initial, transition, emissions)`
 in a plate cell. The Julia law is checked against the sum over every state path
 (per-step emissions and transitions, log weights, mixed families). The four
