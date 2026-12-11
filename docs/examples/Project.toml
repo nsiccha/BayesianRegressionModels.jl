@@ -26,7 +26,7 @@ BridgeStan = "2.9"
 Enzyme = "0.13.222"
 PSIS = "0.9"
 PowerScaling = "0.1.1"
-WarmupHMC = "0.3.35"
+WarmupHMC = "0.3.36"
 julia = "1.10"
 
 [sources.BayesianRegressionModels]
@@ -45,7 +45,7 @@ rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
 url = "https://github.com/nsiccha/Treebars.jl"
 
 [sources.WarmupHMC]
-rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
+rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 
 [sources.Distributions]

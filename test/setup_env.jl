@@ -155,7 +155,7 @@ const PINS = [
     # 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
     # 0.3.0: accessors read earlier pairs at their model values, which BRM's
     # centering accessors require (todo 08c6jet).
-    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "f96b0abd53209a7031c114b879c922126fbbe76f"),
+    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "de837090b5ad331f69cb7025aaf568a08b86f873"),
     # Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
     ("Pathfinder", "https://github.com/nsiccha/Pathfinder.jl.git", "2bca4aa6468290fb0e542da41faccc9f3039c46f"),
     # RecipesBase 1.4 lives in this monorepo. Its public dogfood revision
@@ -680,7 +680,7 @@ const PINS = [
     # finite `d/drho` where `besselix` underflows (snag hsgp-periodic-sq-692127c8;
     # test/rk_periodic_hsgp_graph.jl, test/hsgp_space_periodic.jl,
     # test/rk_space_periodic_hsgp_jax.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"),
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "4b05925209dc543321c59a915341ea8b6c32d287"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

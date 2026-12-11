@@ -91,7 +91,7 @@ SequentialMonteCarlo = "0.7.0"
 StanBlocks = "0.2.96"
 StatsBase = "0.34"
 Treebars = "0.1.12"
-WarmupHMC = "0.3.35"
+WarmupHMC = "0.3.36"
 julia = "1.10"
 DocStringExtensions = "0.10.2"
 SciMLBase = "3.59.1"
@@ -229,7 +229,7 @@ url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
 # 0.3.0: accessors read earlier pairs at their model values, which BRM's
 # centering accessors require (todo 08c6jet).
-rev = "f96b0abd53209a7031c114b879c922126fbbe76f"
+rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"
@@ -596,7 +596,7 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # examples/EpiRenewal/test/runtests.jl, test/rk_callable_source_arity.jl).
 # 9ee76c642 (RK 0.1.613) adds `rk_logbesselix(nu, x)` in log space for RKBRMI
 # periodic and space-by-periodic HSGP graphs (snag hsgp-periodic-sq-692127c8).
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
+rev = "4b05925209dc543321c59a915341ea8b6c32d287"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -625,7 +625,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
+rev = "4b05925209dc543321c59a915341ea8b6c32d287"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -638,7 +638,7 @@ rev = "4e69399a11770a4d4cd643c8e404b1a38f955d12"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9ee76c642c1f71ba98acf1c1ef95c4722d9638a6"
+rev = "4b05925209dc543321c59a915341ea8b6c32d287"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
