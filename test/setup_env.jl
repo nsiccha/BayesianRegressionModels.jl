@@ -160,7 +160,7 @@ const PINS = [
     # Treebars 0.1.5 satisfies the pinned ReactiveKernelsPPL extension floor.
     # Treebars 0.1.5: nested progress used by recoverable adaptive SMC pilots.
     # Treebars 0.1.7: DynamicObjects 0.5.21 (required by HTMXObjects 0.1.135) requires Treebars 0.1.6.
-    ("Treebars",          "https://github.com/nsiccha/Treebars.jl.git",          "1e52b7845eb8033697e6a3884210ceba47ddc5c2"),
+    ("Treebars",          "https://github.com/nsiccha/Treebars.jl.git",          "36a242687ea8c7634c3d89431e7c5b2aba017191"),
     # 0.2.11: public covariance projection used by selective SMC carries.
     # 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
     # 0.3.0: accessors read earlier pairs at their model values, which BRM's
@@ -701,7 +701,7 @@ const PINS = [
     # 0.1.661), which runs deterministic `@scan` seeds in authored order, so a
     # seed may read another carried array's already-filled seed (snag
     # deterministic-sc-82bb6b74; test/scan_deterministic.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "39c2355c8054c764502f0725a08456f05999b323"),
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "306f13e34688c47adaccccf7826b3c1e831ef803"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

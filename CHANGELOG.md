@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.566
+
+- RKBRMI now requires ReactiveKernels 0.1.672. Its C++ entries accept nested
+  numerical inputs and ranges, including the row indices of an `rw(week)`
+  term and a range-valued response. The same compiled library works for
+  one week (no innovations) and multiple weeks without changing the model.
+  Static gradients through these inputs require an LLVM 21 Enzyme plugin
+  built from libEnzyme `f9225657` or later. The test environment pins
+  ReactiveKernels `306f13e34` and its dependency Treebars 0.1.14 (`36a24268`).
+
 ## 0.2.565
 
 - `rk_centering_cells(rk::RKBRMI)` covers a random-effect term whose predictor

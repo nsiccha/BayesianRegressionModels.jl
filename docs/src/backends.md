@@ -188,3 +188,14 @@ Compile gradient entries with the static Enzyme plugin, following the
 Use `entry_data(rk_bound_plan(rk))` for the bound data inputs and
 `cpp_header(entry)` for their ABI. A C++ value/gradient check does not establish
 exported-C or WebAssembly parity; validate those artifacts in their own runtime.
+
+### Random walks and range data
+
+ReactiveKernels 0.1.672 also accepts inputs that hold nested numerical vectors,
+matrices and records, and numerical ranges. An `rw(week)` term's per-week rows
+and a response written as a range such as `0.2 .* (1:nt) ./ nt` therefore emit
+and run in C++ without changing the declaration; a range reaches C as a
+contiguous vector. A single week, which has no innovations, is a valid
+runtime size of the same library. Static gradients through these nested inputs
+need an Enzyme plugin of libEnzyme `f9225657` or later; older plugins stop
+with `Mismatched activity`.
