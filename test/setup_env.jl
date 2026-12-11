@@ -709,7 +709,9 @@ const PINS = [
     # 0845fb80 (master merge of RKPPL 0.1.398, db8115ea) keeps a cell's
     # per-index aliases hygienic, so a response may be named `total` (snag
     # rkppl-group-tota-c0087cbe; test/scan_deterministic.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "0845fb80355b7230fac06c05af9ee4d1b35dfa46"),  # master
+    # e9b775d0 (master merge of RKPPL 0.1.399) contains 0845fb80 and
+    # admits `Chi` and `Chisq` as sampled-parameter priors.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e9b775d0d55c437433f5aeac54eb9d19fd6498a0"),  # master
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main

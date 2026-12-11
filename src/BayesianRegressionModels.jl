@@ -348,7 +348,7 @@ export rkppl_model, rk_model, rkppl_source, rkppl_overlay
 # every family a lowering seam dispatches on is exported: a new family is
 # added here together with its lowering.
 export Normal, Exponential, Poisson, Bernoulli, LKJCholesky
-export Arcsine, Beta, Binomial, Categorical, Cauchy, Chisq, Dirichlet,
+export Arcsine, Beta, Binomial, Categorical, Cauchy, Chi, Chisq, Dirichlet,
        DirichletMultinomial, Erlang,
        Frechet, Gamma, Gumbel, InverseGamma, InverseGaussian, Laplace,
        LocationScale, LogNormal, Logistic, MixtureModel, Multinomial, MvNormal,

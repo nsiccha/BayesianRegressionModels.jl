@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.554
+
+- RKBRMI admits `Chi(nu)` and `Chisq(nu)` as sampled-parameter priors: on a
+  scalar (`s ~ Chisq(nu)`), on each element of a declared vector
+  (`bd[1:n] .~ Chi.(df)`, with one `nu` per element from a data vector) and
+  under `truncated`. Both take the log transform of the other positive
+  families, and `nu` stays a runtime input: a literal, scalar data or a data
+  vector. A random-effect scale prior `sd(...) ~ Chi(nu)` is emitted as
+  written, without a `restricted(..., 0, Inf)` wrapper. `Chi` is now exported,
+  so a model module needs only `using BayesianRegressionModels`. Requires
+  ReactiveKernelsPPL 0.1.399, which admits both families as built-in priors.
+
 ## 0.2.553
 
 - A `@scan` in a `@plate` cell may compute its carried arrays with `=`

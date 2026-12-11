@@ -61,6 +61,17 @@ const EXPORTED = [getfield(BRM, n) for n in names(BRM) if isdefined(BRM, n)]
     @test isempty(filter(F -> !(F in EXPORTED), LOWERED_FAMILIES))
 end
 
+# RKBRMI admits a sampled parameter's prior by the family's name
+# (`_RK_SLICE1_PRIOR_ARITY`); each name that is a Distributions.jl family is
+# exported too, so `bd[1:n] .~ Chi.(df)` needs no `using Distributions`.
+# `Flat` is BRM's own and `StudentT` names the `LocationScale(mu, s, TDist(nu))`
+# unwrap, so neither is a Distributions binding.
+@testset "every RK slice-1 prior family is exported" begin
+    names = filter(k -> isdefined(Distributions, k), collect(keys(BRM._RK_SLICE1_PRIOR_ARITY)))
+    @test :Chi in names && :Chisq in names && :Gamma in names
+    @test isempty(filter(k -> !(getfield(Distributions, k) in EXPORTED), names))
+end
+
 # The reporter's shape: a module that only does `using BayesianRegressionModels`,
 # a bounded Uniform scalar prior and a LogNormal observation in a plate cell.
 module OnlyBRMFamilies

@@ -660,8 +660,10 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # 0845fb80 (master merge of 0.1.398, db8115ea) keeps a cell's per-index
 # aliases hygienic, so a response may be named `total` (snag
 # rkppl-group-tota-c0087cbe; test/scan_deterministic.jl).
+# e9b775d0 (master merge of 0.1.399) contains 0845fb80 and admits `Chi`
+# and `Chisq` as sampled-parameter priors (BRM 0.2.554).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "0845fb80355b7230fac06c05af9ee4d1b35dfa46"
+rev = "e9b775d0d55c437433f5aeac54eb9d19fd6498a0"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

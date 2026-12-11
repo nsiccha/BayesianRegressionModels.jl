@@ -126,7 +126,7 @@ function _rk_ast_positive_prior(prior, bindings, taken; default=:HalfNormal)
     expression = _rk_ast_prior_family(prepared, bindings, taken)
     family = nameof(getf(prior))
     family in (:Exponential, :Gamma, :InverseGamma, :LogNormal, :Weibull,
-        :HalfNormal, :HalfCauchy, :truncated) && return expression
+        :Chi, :Chisq, :HalfNormal, :HalfCauchy, :truncated) && return expression
     family === :Uniform && _rk_nonnegative_lower(first(prepared.args)) &&
         return expression
     # A BRM scale declaration constrains support without renormalizing its
