@@ -12,46 +12,69 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## Unreleased
+## 0.3.0
 
-- Model code takes Julia's explicit broadcast spellings everywhere, ahead of
-  0.3.0, which takes only them (user decisions `0qvzfus` and `020nslb`).
-  Nothing a 0.2.551 model does changes in this version.
-  - Every dotted operator is admitted in a model-scope value and broadcasts
-    the operator it dots: `.%`, `.==`, `.!=`, `.<`, `.<=`, `.>`, `.>=` and
-    `.!` join `.*`, `./`, `.+`, `.-` and `.^`.
-  - `lhs .~ Family.(args...)` states one law per entry, for every univariate
-    family and for the wrappers `truncated`, `censored` and `weighted`
-    (`y .~ truncated.(Normal.(mu, sigma); lower=0.0)`), for a
-    response with missing entries (`mi(y) .~ Normal.(mu, sigma)`), and for
-    several responses at once (`(y, z) .~ Normal.(mu, 1)`). A bound that
-    differs by entry is an argument, because Julia's broadcast passes a keyword
-    whole: `y .~ censored.(Normal.(mu, sigma), lloq, nothing)`, the same for
-    `truncated`, and `y .~ interval_censored.(Normal.(mu, sigma), upper)`.
-    `Ref(arg)` passes
-    an argument whole to every entry's law, as in Julia
+- **Breaking:** model code follows Julia, and nothing else (user decisions
+  `0qvzfus` and `020nslb`). Outside a predictor formula, an undotted operator
+  or function call means what Julia makes of it for its operands, a dotted one
+  broadcasts as in Julia, and a law is one law with one draw. A form Julia
+  rejects is refused when the model is built, with a message that names each
+  statement, its line and its explicit spelling. Nothing is reinterpreted, and
+  there is no warning phase. Predictor formulas (`mu ~ 1 + x * z + (1 | g)`,
+  `log(sigma) ~ 1 + x`) keep their formula meaning.
+  - One law per entry is `y .~ Normal.(mu, sigma)`. `y ~ Normal(mu, sigma)`
+    with a vector `y` or `mu` is refused: Julia has no `Normal` of a vector,
+    and one draw of a `Normal` is a number. This holds for every univariate
+    family and for the wrappers `truncated`, `censored`, `weighted`,
+    `interval_censored` and `coarsened`
+    (`y .~ truncated.(Normal.(mu, sigma); lower=0.0)`), for a response with
+    missing entries (`mi(y) .~ Normal.(mu, sigma)`), and for several responses
+    at once (`(y, z) .~ Normal.(mu, 1)`). A bound that differs by entry is an
+    argument, because Julia's broadcast passes a keyword whole:
+    `y .~ censored.(Normal.(mu, sigma), lloq, nothing)`, the same for
+    `truncated`, `y .~ interval_censored.(Normal.(mu, sigma), upper)` and
+    `y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)`.
+    `Ref(arg)` passes an argument whole to every entry's law
     (`b .~ Categorical.(Ref(p))`), and an undotted law under `.~` is one law
     every entry is drawn from (`b .~ Categorical(p)`). A mixture whose
     components differ by entry lists each entry's laws with `vcat.`:
-    `y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))`;
-    one whose components are the same for every entry stays
-    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`. Each gives both
-    backends the program its undotted 0.2.x statement gives.
-  - A model prints its dotted operators, calls and laws as they were written.
-  - `BRM_SYNTAX_REPORT=<file>` lists what 0.3.0 will refuse or read
-    differently. With the variable set, every model built in the process
-    appends one tab-separated line per statement to `<file>`: the kind
-    (`refused`, `law`, `meaning` or `unread`), the source file and line, the
-    statement's name, the call or statement as written, its explicit spelling
-    and the reason. The models themselves are unchanged. The statements of a
-    `@plate for` cell are listed too: the report evaluates each plate's first
-    cell as Julia and names the calls Julia has no method for there
-    (`a + paths[i]` with a number and a vector) and the laws that are not one
-    draw of one law (`obs[i] ~ Normal(mu, sigma)` with a vector `obs[i]`,
-    written `obs[i] .~ Normal.(mu, sigma)`).
-    `julia tools/explicit_syntax.jl <file>` then writes the explicit spellings
-    into the source files (`--dry-run` lists the changes) and names the
-    statements it could not place.
+    `y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))`; one
+    whose components are the same for every entry is
+    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`.
+  - A call Julia has no method for is refused, naming its dotted spelling:
+    `v + 1`, `v * w`, `v ^ 2`, `exp(v)`, `abs(v)` on vectors become
+    `v .+ 1`, `v .* w`, `v .^ 2`, `exp.(v)`, `abs.(v)`. 0.2.x applied these to
+    each entry.
+  - A call Julia defines on whole arrays is that call: `M ^ 2` and `exp(M)` of
+    a square matrix, `v / w` of two vectors and `v == w` (one `Bool`). 0.2.x
+    applied these to each entry. RKBRMI refuses such a call over a sampled
+    value that it has no derivative for (`exp(M)`, `sqrt(M)`, `M / N`).
+  - `@plate for` cells follow the same rule, evaluated on the first cell when
+    the model is built: `cells[i] = a + paths[i]` with a vector `paths[i]` is
+    refused (`a .+ paths[i]`), and so is `obs[i] ~ Normal(mu, sigma)` over a
+    vector `obs[i]` (`obs[i] .~ Normal.(mu, sigma)`). A cell's `+` and `-` are
+    Julia's: RKBRMI no longer emits Stan's scalar-with-array `stan_add` and
+    `stan_sub` for them. A fitted state saved with those kernels still loads:
+    it is compared in its own spelling and replays as the current program.
+  - A value read from `constant(expr)` is read with the constant's value, so
+    `t_loc = constant(median(y))` then `t_loc + mu` is refused
+    (`t_loc .+ mu`).
+  - The one-time warning of 0.2.556 for a bare `*` whose meaning changed is
+    removed.
+- Every dotted operator broadcasts the operator it dots: `.%`, `.==`, `.!=`,
+  `.<`, `.<=`, `.>`, `.>=` and `.!` join `.*`, `./`, `.+`, `.-` and `.^`. A
+  model prints its dotted operators, calls and laws as they were written.
+- Migrating 0.2.x model code: `BRM_SYNTAX_REPORT=<file>` makes every model
+  built in the process append one tab-separated line per statement to
+  `<file>`: the kind (`refused`, `law`, `meaning` for a whole-array call 0.2.x
+  read by entry, `unread` for a call whose operand shapes could not be
+  learned), the source file and line, the statement's name, the call or
+  statement as written, its explicit spelling and the reason; a refused model
+  is still refused. `julia tools/syntax_harvest.jl FILES...` builds every
+  model the files write, past the refused ones, and
+  `julia tools/explicit_syntax.jl <file>` writes the explicit spellings into
+  the sources (`--dry-run` lists the changes) and names the statements it
+  could not place. The header of `tools/explicit_syntax.jl` has the commands.
 
 ## 0.2.579
 

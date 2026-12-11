@@ -14,7 +14,7 @@ BayesianRegressionModels = {path = "../.."}
 StanBlocks = {url = "https://github.com/nsiccha/StanBlocks.jl", rev = "e8750dd23b1d5af5e97a75c89170a969493081cf"}
 
 [compat]
-BayesianRegressionModels = "0.2.530"
+BayesianRegressionModels = "0.3"
 StanBlocks = "0.2.102"
 julia = "1.10"
 
