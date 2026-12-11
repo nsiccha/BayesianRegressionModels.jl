@@ -1,0 +1,206 @@
+# test/julia_syntax_refusals.jl — model code Julia rejects is refused at build.
+#
+# Run: julia --project=test test/julia_syntax_refusals.jl   (no sampling)
+#
+# Model code follows Julia and nothing else, predictor formulas excepted (user
+# decision
+# `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`):
+# an undotted operator or function means what Julia makes of it for its
+# operands, and a call Julia does not define is refused when the model is built,
+# with the dotted spelling in the message. A law is one law and one draw: the
+# per-entry statement is `lhs .~ Family.(args...)` (user decision
+# `BayesianRegressionModels:julia-syntax/decisions/2026-12-11T14-34-28-218-020nslb`).
+# Nothing is reinterpreted, on either backend.
+#
+# 0.2.552 holds this reading behind `_BRM_JULIA_SYNTAX_STRICT`, off by default;
+# this file turns it on for its own models. 0.3.0 has no other reading and the
+# switch goes away.
+using Test, Distributions, LinearAlgebra, BayesianRegressionModels
+
+const strict_syntax = BayesianRegressionModels._BRM_JULIA_SYNTAX_STRICT
+const strict_syntax_before = strict_syntax[]
+strict_syntax[] = true
+
+const refusal_rows = (;
+    y=[0.3, -0.4, 1.1, 0.8], x=[0.1, 0.4, -0.2, 0.7], w=[2.0, 0.5, 1.5, 1.0],
+    cnt=[0, 2, 1, 3], k=[1, 2, 2, 1], X=[0.1 0.7; 0.2 0.8; 0.3 0.9; 0.4 1.0],
+    S=[1.0 0.2; 0.2 2.0])
+
+# The message a model's build fails with, or `nothing` when it builds.
+function refusal(build)
+    try
+        build()
+        nothing
+    catch err
+        err isa ArgumentError || rethrow()
+        sprint(showerror, err)
+    end
+end
+
+try
+
+@testset "a value Julia does not define is refused with its dotted spelling" begin
+    d = refusal_rows
+    cases = (
+        # Julia has no product of two vectors.
+        (() -> @brm(d, begin
+            a ~ Normal(0, 1)
+            mu = x * w
+            y .~ Normal.(a .+ mu, 1)
+        end), "x * w", "x .* w"),
+        # Julia has no sum of a number and a vector.
+        (() -> @brm(d, begin
+            a ~ Normal(0, 1)
+            mu = a + x
+            y .~ Normal.(mu, 1)
+        end), "a + x", "a .+ x"),
+        # Julia's `exp` takes a number or a square matrix.
+        (() -> @brm(d, begin
+            a ~ Normal(0, 1)
+            mu = exp(x)
+            y .~ Normal.(a .+ mu, 1)
+        end), "exp(x)", "exp.(x)"),
+        (() -> @brm(d, begin
+            a ~ Normal(0, 1)
+            mu = x ^ 2
+            y .~ Normal.(a .+ mu, 1)
+        end), "x ^ 2", "x .^ 2"),
+        # A vector and a matrix do not add.
+        (() -> @brm(d, begin
+            a ~ Normal(0, 1)
+            mu = x + X
+            y .~ Normal.(a .+ x, 1)
+        end), "x + X", "x .+ X"),
+        # Inside a law's argument too.
+        (() -> @brm(d, begin
+            a ~ Normal(0, 1)
+            cnt .~ Poisson.(exp(a .+ x))
+        end), "exp(a .+ x)", "exp.(a .+ x)"),
+    )
+    for (build, written, replacement) in cases
+        message = refusal(build)
+        @test message !== nothing
+        message === nothing && continue
+        @test occursin("model code follows Julia", message)
+        # The message quotes the statement and its source line, says what Julia
+        # does not define, and names the spelling to write.
+        @test occursin(written, message)
+        @test occursin("julia_syntax_refusals.jl:", message)
+        @test occursin("Julia does not define", message)
+        @test occursin("Write `$replacement`", message)
+    end
+end
+
+@testset "one law over several entries is refused with its per-entry statement" begin
+    d = refusal_rows
+    cases = (
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y ~ Normal(mu, s)
+        end), "y ~ Normal(mu, s)", "y .~ Normal.(mu, s)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            cnt ~ Poisson(exp.(mu))
+        end), "cnt ~ Poisson(exp.(mu))", "cnt .~ Poisson.(exp.(mu))"),
+        # A response with scalar arguments is still one draw per entry.
+        (() -> @brm(d, begin
+            s ~ Exponential(1)
+            y ~ Normal(0, s)
+        end), "y ~ Normal(0, s)", "y .~ Normal.(0, s)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y ~ truncated(Normal(mu, s); lower=-5.0)
+        end), "y ~ truncated(Normal(mu, s); lower=-5.0)",
+            "y .~ truncated.(Normal.(mu, s); lower=-5.0)"),
+        # A vector of parameters is declared with its entries' laws.
+        (() -> @brm(d, begin
+            z ~ Normal(zeros(4), 1)
+            y .~ Normal.(z, 1)
+        end), "z ~ Normal(zeros(4), 1)", "z .~ Normal.(zeros(4), 1)"),
+        # A law that takes its array argument whole is one law for every entry.
+        (() -> @brm(d, begin
+            s ~ Dirichlet([2.0, 5.0])
+            k ~ Categorical(s)
+        end), "k ~ Categorical(s)", "k .~ Categorical(s)"),
+        # An explicit statement's law is Julia's too.
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            y .~ Normal(mu, 1)
+        end), "y .~ Normal(mu, 1)", "y .~ Normal.(mu, 1)"),
+    )
+    for (build, written, replacement) in cases
+        message = refusal(build)
+        @test message !== nothing
+        message === nothing && continue
+        @test occursin("`$written`", message)
+        @test occursin("Write `$replacement`", message)
+    end
+end
+
+@testset "what Julia defines is built as Julia reads it" begin
+    d = refusal_rows
+    builds = (
+        # A number times a vector, a vector over a number, vectors that add.
+        () -> @brm(d, begin
+            a ~ Normal(0, 1)
+            mu = a * x + w / 2 - x
+            y .~ Normal.(mu, 1)
+        end),
+        # A matrix times a vector.
+        () -> @brm(d, begin
+            beta[1:2] .~ Normal.(0, 1)
+            y .~ Normal.(X * beta, 1)
+        end),
+        # One law for a whole vector is one joint draw.
+        () -> @brm(d, begin
+            beta ~ MvNormal(zeros(2), S)
+            y .~ Normal.(X * beta, 1)
+        end),
+        # A scalar law for a scalar.
+        () -> @brm(d, begin
+            a ~ Normal(0, 1)
+            s ~ Exponential(1)
+            y .~ Normal.(a, s)
+        end),
+        # One law every entry is drawn from, and `Ref` for the same thing dotted.
+        () -> @brm(d, begin
+            p ~ Dirichlet([2.0, 5.0])
+            k .~ Categorical.(Ref(p))
+        end),
+        () -> @brm(d, begin
+            s ~ Exponential(1)
+            p ~ Dirichlet([2.0, 5.0])
+            y .~ Normal(0, s)
+            k .~ Categorical(p)
+        end),
+        # A predictor formula keeps its formula operators.
+        () -> @brm(d, begin
+            mu ~ 1 + x * w
+            y .~ Normal.(mu, 1)
+        end),
+    )
+    for build in builds
+        @test refusal(build) === nothing
+    end
+end
+
+@testset "several refusals are reported together" begin
+    d = refusal_rows
+    message = refusal(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        mu = exp(x) * w
+        y ~ Normal(a + mu, 1)
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("exp.(x)", message)
+        @test occursin("y .~ Normal.(", message)
+        @test occursin("  1. ", message) && occursin("  2. ", message)
+    end
+end
+
+finally
+    strict_syntax[] = strict_syntax_before
+end
