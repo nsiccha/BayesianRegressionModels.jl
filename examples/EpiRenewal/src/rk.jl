@@ -210,6 +210,22 @@ _rk_delay_one(name, ports, kernel) = let past = :past in ports
         return Y
     end)
 end
+# several patches, the long vector patch by patch: a `past` port's columns say
+# how many patches it holds and its rows how far back each history reaches;
+# without one, a `T` port gives the days per patch and the sum stops at day 1.
+_rk_delay_patches(name, ports, kernel) = let past = :past in ports
+    :(ReactiveKernels.@kernel $name($(ports...)) = begin
+        $((past ? (:(H = size(past, 1)), :(P = size(past, 2)), :(T = div(length(I), P))) : ())...)
+        $((:D in ports ? () : (:(D = length(pmf)),))...)
+        Y = plate(eachindex(I)) do j
+            g = div(j - 1, T) + 1
+            t = j - (g - 1) * T
+            sum($kernel * $(past ? _rk_at_day(:I, :past, :(t - d), :g) : :(I[(g - 1) * T + t - d]))
+                for d in 0:min(D - 1, $(past ? :(H + t - 1) : :(t - 1))); init = 0.0)
+        end
+        return Y
+    end)
+end
 const RK_DELAY = (
     _rk_delay_one(:epirenewal_delay_one, (:pmf, :I, :past), :(pmf[d + 1])),
     # the delay distribution as a function of the lag d = 0 .. D - 1
@@ -218,32 +234,32 @@ const RK_DELAY = (
     _rk_delay_one(:epirenewal_delay_nopast, (:pmf, :I), :(pmf[d + 1])),
     _rk_delay_one(:epirenewal_delay_nopast_function, (:pmf, :I, :D), :(pmf(d))),
     # several patches, each delayed on its own; rows patch by patch
-    :(ReactiveKernels.@kernel epirenewal_delay_patches(pmf, I, past) = begin
-        H = size(past, 1)
-        P = size(past, 2)
-        T = div(length(I), P)
-        D = length(pmf)
-        Y = plate(eachindex(I)) do j
-            g = div(j - 1, T) + 1
-            t = j - (g - 1) * T
-            sum(pmf[d + 1] * $(_rk_at_day(:I, :past, :(t - d), :g)) for d in 0:min(D - 1, H + t - 1); init = 0.0)
-        end
-        return Y
-    end),
-    :(ReactiveKernels.@kernel epirenewal_delay_patches_function(pmf, I, past, D) = begin
-        H = size(past, 1)
-        P = size(past, 2)
-        T = div(length(I), P)
-        Y = plate(eachindex(I)) do j
-            g = div(j - 1, T) + 1
-            t = j - (g - 1) * T
-            sum(pmf(d) * $(_rk_at_day(:I, :past, :(t - d), :g)) for d in 0:min(D - 1, H + t - 1); init = 0.0)
-        end
-        return Y
-    end),
+    _rk_delay_patches(:epirenewal_delay_patches, (:pmf, :I, :past), :(pmf[d + 1])),
+    _rk_delay_patches(:epirenewal_delay_patches_function, (:pmf, :I, :past, :D), :(pmf(d))),
+    # several patches with no history before day 1 (a T × P series says how many)
+    _rk_delay_patches(:epirenewal_delay_patches_nopast, (:pmf, :I, :T), :(pmf[d + 1])),
+    _rk_delay_patches(:epirenewal_delay_patches_nopast_function, (:pmf, :I, :T, :D), :(pmf(d))),
 )
 
 # ── the operators' entries ──
+# A patch form's series (R, or I for `delay`) is its long vector, patch by
+# patch, or the T × P matrix that vector reads, patch g in column g. The graphs
+# read the long vector; a matrix series gets its result back T × P. Both are
+# decided by the argument type, so the arm a call does not take must still
+# type: it asks a vector series only for its first dimension.
+_rk_long_series(x) = :(typeof($x) <: AbstractMatrix ? vec($x) : $x)
+_rk_shaped_series(flat, like) = :(typeof($like) <: AbstractMatrix ?
+    reshape($flat, size($like, 1), div(length($flat), size($like, 1))) : $flat)
+# A T × P series is several patches. Beside one population's past (a vector)
+# or one seed (a number) it has no reading: Stan has no such overload, and the
+# RK arm refuses it rather than read the matrix as one long series.
+_rk_refuse_series(op, series, wanted) = :(throw(ArgumentError($(
+    "EpiRenewal.$op: `$series` is a T × P matrix (several patches, patch g in column g), " *
+    "so $wanted"))))
+const _RK_PATCH_PAST = "`past` must be their H × P matrix of histories, not one population's vector"
+const _RK_PATCH_DELAY_PAST = _RK_PATCH_PAST *
+    "; with nothing before day 1, leave `past` out and each patch is delayed from its own day 1"
+
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(growth_rate))
     push!(definitions, RK_GROWTH_RATE)
     push!(definitions, :(ReactiveKernels.@kernel $entry(R, gen_pmf) = begin
@@ -258,7 +274,9 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(seeded_history))
     push!(definitions, RK_SEEDED_HISTORY)
     push!(definitions, :(ReactiveKernels.@kernel $entry(log_I0, R, gen_pmf, H) = begin
-        flat = epirenewal_seeded_history(vcat(log_I0), R, gen_pmf, H)
+        flat = typeof(log_I0) <: Number && typeof(R) <: AbstractMatrix ?
+            $(_rk_refuse_series(:seeded_history, :R, "the seeds must be one per patch, a vector, not one number")) :
+            epirenewal_seeded_history(vcat(log_I0), $(_rk_long_series(:R)), gen_pmf, H)
         past = typeof(log_I0) <: Number ? flat : reshape(flat, H, length(log_I0))
         return past
     end))
@@ -270,8 +288,11 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3})
     append!(definitions, RK_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past) = begin
-        I = typeof(past) <: AbstractMatrix ? epirenewal_renewal_independent(gen_pmf, R, past) :
+        series = $(_rk_long_series(:R))
+        flat = typeof(past) <: AbstractMatrix ? epirenewal_renewal_independent(gen_pmf, series, past) :
+            typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
             epirenewal_renewal_one(gen_pmf, R, past)
+        I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
@@ -281,8 +302,11 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4})
     append!(definitions, RK_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen, R, past, extra) = begin
-        I = typeof(past) <: AbstractMatrix ? epirenewal_renewal_patches(gen, R, past, extra) :
+        series = $(_rk_long_series(:R))
+        flat = typeof(past) <: AbstractMatrix ? epirenewal_renewal_patches(gen, series, past, extra) :
+            typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
             epirenewal_renewal_function(gen, R, past, extra)
+        I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
@@ -293,9 +317,12 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3}, ::Val{(:pop,)})
     append!(definitions, RK_POOLED_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, pop) = begin
-        I = typeof(past) <: AbstractMatrix ?
-            epirenewal_pooled_independent(gen_pmf, R, past, vcat(pop)) :
+        series = $(_rk_long_series(:R))
+        flat = typeof(past) <: AbstractMatrix ?
+            epirenewal_pooled_independent(gen_pmf, series, past, vcat(pop)) :
+            typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
             epirenewal_pooled_one(gen_pmf, R, past, pop)
+        I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
@@ -303,20 +330,25 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4}, ::Val{(:pop,)})
     append!(definitions, RK_POOLED_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen, R, past, extra, pop) = begin
-        I = typeof(past) <: AbstractMatrix ?
-            epirenewal_pooled_patches(gen, R, past, extra, vcat(pop)) :
+        series = $(_rk_long_series(:R))
+        flat = typeof(past) <: AbstractMatrix ?
+            epirenewal_pooled_patches(gen, series, past, extra, vcat(pop)) :
+            typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
             epirenewal_pooled_function(gen, R, past, extra, pop)
+        I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
 end
 
 # `redistributed_renewal(gen_pmf, R, past, flows, share)`, without and with a
-# pool; `share` a row vector or a T × P matrix (`vec` reads it patch by patch)
+# pool; `share` a row vector or a T × P matrix (`vec` reads it patch by patch),
+# and `R` too, its T × P result then T × P
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5})
     append!(definitions, RK_REDISTRIBUTED)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share) = begin
-        I = epirenewal_redistributed(gen_pmf, R, past, flows, vec(share))
+        flat = epirenewal_redistributed(gen_pmf, $(_rk_long_series(:R)), past, flows, vec(share))
+        I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
@@ -325,30 +357,40 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistribut
                               ::Val{(:pop,)})
     append!(definitions, RK_REDISTRIBUTED)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share, pop) = begin
-        I = epirenewal_pooled_redistributed(gen_pmf, R, past, flows, vec(share), vcat(pop))
+        flat = epirenewal_pooled_redistributed(gen_pmf, $(_rk_long_series(:R)), past, flows, vec(share), vcat(pop))
+        I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
 end
 
-# `delay(pmf, I)`: one population with no history before day 1
+# `delay(pmf, I)`: one population, or (a T × P `I`) several patches, with no
+# history before day 1
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::Val{2})
     append!(definitions, RK_DELAY)
     push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I) = begin
-        Y = epirenewal_delay_nopast(pmf, I)
+        series = $(_rk_long_series(:I))
+        flat = typeof(I) <: AbstractMatrix ? epirenewal_delay_patches_nopast(pmf, series, size(I, 1)) :
+            epirenewal_delay_nopast(pmf, I)
+        Y = $(_rk_shaped_series(:flat, :I))
         return Y
     end))
     :done
 end
 # `delay(pmf, I, past)`, one population or (a matrix `past`) several patches;
 # `delay(I, D) do d ... end` (the third port an integer `D`, not a past): one
-# population with no history before day 1
+# population, or (a T × P `I`) several patches, with no history before day 1
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::Val{3})
     append!(definitions, RK_DELAY)
     push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I, past) = begin
-        Y = typeof(past) <: Integer ? epirenewal_delay_nopast_function(pmf, I, past) :
-            typeof(past) <: AbstractMatrix ? epirenewal_delay_patches(pmf, I, past) :
+        series = $(_rk_long_series(:I))
+        flat = typeof(past) <: Integer ?
+            (typeof(I) <: AbstractMatrix ? epirenewal_delay_patches_nopast_function(pmf, series, size(I, 1), past) :
+                epirenewal_delay_nopast_function(pmf, I, past)) :
+            typeof(past) <: AbstractMatrix ? epirenewal_delay_patches(pmf, series, past) :
+            typeof(I) <: AbstractMatrix ? $(_rk_refuse_series(:delay, :I, _RK_PATCH_DELAY_PAST)) :
             epirenewal_delay_one(pmf, I, past)
+        Y = $(_rk_shaped_series(:flat, :I))
         return Y
     end))
     :done
@@ -357,8 +399,11 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::Val{4})
     append!(definitions, RK_DELAY)
     push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I, past, D) = begin
-        Y = typeof(past) <: AbstractMatrix ? epirenewal_delay_patches_function(pmf, I, past, D) :
+        series = $(_rk_long_series(:I))
+        flat = typeof(past) <: AbstractMatrix ? epirenewal_delay_patches_function(pmf, series, past, D) :
+            typeof(I) <: AbstractMatrix ? $(_rk_refuse_series(:delay, :I, _RK_PATCH_DELAY_PAST)) :
             epirenewal_delay_function(pmf, I, past, D)
+        Y = $(_rk_shaped_series(:flat, :I))
         return Y
     end))
     :done

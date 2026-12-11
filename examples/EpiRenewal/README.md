@@ -42,7 +42,7 @@ page's fits and figures are this package's fits and figures.
 | gravity mixing matrix | `gravity(pop, dist_flat, gamma)` |
 | one value per patch from a per-row predictor | `per_patch(x, pop)` |
 | reporting delay | `delay(pmf, I, past)` |
-| a delay of a series with nothing before day 1 (one population) | `delay(pmf, I)` |
+| a delay of a series with nothing before day 1 (one population, or `T × P` patches) | `delay(pmf, I)` |
 | negative-binomial counts with a row mask (a forecast is a mask) | `cases ~ nb_cases(Y, cluster, observed)` |
 | linelist delays, doubly interval-censored and right-truncated | `delay ~ censored_delay(mu, sigma, window)` |
 | daily masses of a continuous delay (BayesianRegressionModels' closed form for LogNormal, Gamma and Weibull, with sampled parameters too; a quadrature for other laws) | `censored_pmf(dist; D, drop_zero)` |
@@ -68,9 +68,11 @@ end
 A series with nothing before its first day (onsets delayed into reports)
 leaves the past out: `delay(pmf, I)`
 and `delay(I, D) do d … end` sum only from day 1, the same as passing an empty
-past. Several patches keep their `past` argument, because a long vector does
-not say how many patches it holds; with no history it is a `0 × P` matrix
-(`zeros(0, P)` in the data).
+past. Several patches given as a long vector keep their `past` argument,
+because a long vector does not say how many patches it holds; with no history
+it is a `0 × P` matrix (`zeros(0, P)` in the data). A `T × P` series does say
+it, so `delay(pmf, I)` with `I` `T × P` delays each patch from its own day 1
+([Several patches stated in matrices](#several-patches-stated-in-matrices)).
 
 ## A finite susceptible pool
 
@@ -152,6 +154,38 @@ filled in silently:
 rows = epi_frame((; day, patch, cases, observed, seed_mean); time=:day, by=:patch)
 data = merge(rows, (; gen_pmf, delay_pmf, pop, dist_flat, C))   # shared fields go in after
 ```
+
+## Several patches stated in matrices
+
+A model that keeps its per-patch series as `T × P` matrices (days by patches,
+patch `g` in column `g`) passes that matrix where the patch forms read the long
+vector, and gets a `T × P` result. This is `R` for `seeded_history`, `renewal`
+(independent or coupled) and `redistributed_renewal` (its `share` either way),
+with or without `pop`, and `I` for `delay` (a data vector or a `do` body). No
+`vec`, no `reshape`, and no extra data constants for the shapes:
+
+```julia
+past  = seeded_history(seeds, R_patch, gen_pmf, 14)     # R_patch: a T × P model value
+I     = renewal(gen_pmf, R_patch, past; pop = pop)       # T × P
+Y     = delay(delay_pmf, I, past)                        # T × P
+```
+
+Each matrix form is the long-vector form, read back `T × P`: `vec(I)` is what
+`renewal(gen_pmf, vec(R), past; pop)` returns. Its Stan function calls that one
+through `to_vector` and `to_matrix`, and its RK entry runs the same graph. The
+long-vector forms remain for rows that come from a formula (patch, then day).
+
+A `T × P` series with nothing before day 1 needs no past at all, since the
+matrix says how many patches it holds: `delay(pmf, I)` and
+`delay(I, D) do d … end` delay each column from its own day 1, which is the
+same as passing a `0 × P` past.
+
+A `T × P` series is several patches, so it pairs with their `H × P` past (or,
+for `delay`, with none) and with one seed per patch. Beside one population's
+past vector or one seed number it has no reading, and both backends refuse
+it: Stan has no such overload, and RKBRMI says which argument to change. It
+does not read the matrix as one long series, which would carry each patch's
+last days into the next patch's first.
 
 ## Line lists and counts that share one delay
 

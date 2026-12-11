@@ -12,6 +12,29 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.564
+
+- The EpiRenewal example package's patch forms also take the series as a
+  `T × P` matrix (days by patches, patch `g` in column `g`) and then return a
+  `T × P` matrix: `R` in `seeded_history(seeds, R, gen_pmf, H)`, in
+  independent or coupled `renewal(gen_pmf, R, past[, K]; pop)` and in
+  `redistributed_renewal(gen_pmf, R, past, flows, share; pop)` (its `share` a
+  long vector or `T × P`), and `I` in `delay(pmf, I, past)` and its `do` form.
+  A model whose per-patch series are matrices no longer wraps each call in
+  `vec` and `reshape` with extra data constants for the shapes. Each matrix
+  form is the long-vector form read back `T × P`, which stays for rows that
+  come from a formula. Stan and RKBRMI (Enzyme reverse mode) are one
+  posterior, and the JAX module equals the RK program.
+- With nothing before day 1, a `T × P` series needs no past: `delay(pmf, I)`
+  and `delay(I, D) do d … end` delay each patch from its own day 1, the same
+  as the patch form with a `0 × P` past. Until now these forms took one
+  population only.
+- A `T × P` series beside one population's past vector (`renewal`, `delay`,
+  with or without a pool or a `do` body) or one seed number
+  (`seeded_history`) is refused on RKBRMI with the argument to change, as Stan
+  has no such overload. RK used to read the matrix as one long series, which
+  carries each patch's last days into the next patch's first.
+
 ## 0.2.563
 
 - A comprehension or generator in a model-scope value expression (an
