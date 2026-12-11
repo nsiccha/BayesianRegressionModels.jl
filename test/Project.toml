@@ -237,7 +237,7 @@ url = "https://github.com/nsiccha/Treebars.jl"
 # Treebars 0.1.5 also satisfies the pinned ReactiveKernelsPPL extension floor.
 # 0.1.5: nested progress used by recoverable adaptive SMC pilots.
 # 0.1.7: DynamicObjects 0.5.21 (required by HTMXObjects 0.1.135) requires Treebars 0.1.6.
-rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
+rev = "36a242687ea8c7634c3d89431e7c5b2aba017191"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
@@ -620,7 +620,7 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # (RK 0.1.665) in C++. It contains 86a9b699d (RK 0.1.661), which runs
 # deterministic `@scan` seeds in authored order (snag deterministic-sc-82bb6b74;
 # test/scan_deterministic.jl).
-rev = "39c2355c8054c764502f0725a08456f05999b323"
+rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -649,7 +649,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "39c2355c8054c764502f0725a08456f05999b323"
+rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -674,7 +674,7 @@ rev = "6aa1779c77ec2037c08acc9234d2b61920ba2b60"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "39c2355c8054c764502f0725a08456f05999b323"
+rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

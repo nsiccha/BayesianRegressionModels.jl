@@ -188,3 +188,14 @@ Compile gradient entries with the static Enzyme plugin, following the
 Use `entry_data(rk_bound_plan(rk))` for the bound data inputs and
 `cpp_header(entry)` for their ABI. A C++ value/gradient check does not establish
 exported-C or WebAssembly parity; validate those artifacts in their own runtime.
+
+## C++ export of random walks
+
+With ReactiveKernels 0.1.672 or later, use the same `cpp_entry` call above
+for `mu ~ 1 + rw(week)`. It accepts the walk's nested row indices and a
+range-valued response such as `0.2 .* (1:nt) ./ nt`. The bound Julia model
+keeps the range. Pass its values as a contiguous vector at the C interface.
+
+The same library handles one week (no innovations) and multiple weeks.
+For static gradients through these inputs, use an LLVM 21 Enzyme plugin
+built from libEnzyme `f9225657` or later.
