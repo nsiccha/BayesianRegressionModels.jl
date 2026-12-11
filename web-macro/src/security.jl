@@ -12,8 +12,9 @@ struct FormulaSecurityError <: Exception
 end
 Base.showerror(io::IO, e::FormulaSecurityError) = print(io, "FormulaSecurityError: ", e.msg)
 
+const _MODEL_STATEMENTS = (:~, Symbol(".~"))
 _ALLOWED_CALLS = Set{Symbol}([
-    :~, :(+), :(-), :(*), :(/), :(^), :(|), :(||), :(&),
+    :(+), :(-), :(*), :(/), :(^), :(|), :(||), :(&),
     :(==), :(!=), :(<), :(>), :(<=), :(>=),
     :log, :log2, :log10, :log1p, :exp, :exp2, :expm1,
     :sqrt, :hypot, :cbrt, :abs, :abs2, :sign, :floor, :ceil, :round,
@@ -36,20 +37,15 @@ _ALLOWED_CALLS = Set{Symbol}([
     :length, :unique, :sort, :size, :eltype, :nrow, :ncol,
 ])
 
-# NOTE: `:.` is deliberately NOT a safe head. A `:.` head admits a qualified
-# reference like `Base.exit` / `Core.eval`; combined with the `:call` branch
-# only allowlist-checking `fname` when `fname isa Symbol`, that let ANY
-# `Module.func(args…)` slip through the screen (`Base.exit()`,
-# `Base.open("/etc/passwd")`, `Core.eval(1)`, …). No legitimate formula uses a
-# dotted head, so excluding it costs nothing and closes the bypass. See the
-# explicit dotted-call rejection in the `:call` branch below.
+# Keep `:.` out of this set. Only the broadcast-call shape with a bare
+# allowlisted name and a tuple of arguments is admitted below.
 _SAFE_HEADS = Set{Symbol}([
     :block, :call, :(=), :(||), :tuple, :vect, :ref,
     :kw, :parameters, :(...),
     :comparison, :&&,
 ])
-walk(x) = _walk(x, false)
-_walk(x, inside_nested_brm::Bool) = begin
+walk(x) = _walk(x, false, true)
+_walk(x, inside_nested_brm::Bool, statement::Bool=false) = begin
     x isa Union{Number, AbstractString, Symbol, LineNumberNode,
                 Nothing, Bool, QuoteNode} && return nothing
     x isa Expr || return nothing
@@ -66,7 +62,7 @@ _walk(x, inside_nested_brm::Bool) = begin
         payload = x.args[3]
         if payload isa Expr &&
            (payload.head == :block || payload.head == :(=) ||
-            (payload.head == :call && !isempty(payload.args) && payload.args[1] === :~))
+            (payload.head == :call && !isempty(payload.args) && payload.args[1] in _MODEL_STATEMENTS))
             return FormulaSecurityError(
                 "nested `@brm(...)` accepts one predictor expression, not a block or statement")
         end
@@ -78,9 +74,22 @@ _walk(x, inside_nested_brm::Bool) = begin
     (x.head == :quote || x.head == :$) &&
         return FormulaSecurityError(
             "quote/interpolation expressions are not allowed in formulas")
-    if x.head == :call
+    if x.head === :.
+        # Julia parses Normal.(mu, sigma) as (:. Normal (:tuple mu sigma)).
+        # A field reference has a quoted name in place of that tuple.
+        length(x.args) == 2 && Meta.isexpr(x.args[2], :tuple) ||
+            return FormulaSecurityError("qualified references are not allowed in formulas")
+        fname, args = x.args
+        fname isa Symbol && fname in _ALLOWED_CALLS ||
+            return FormulaSecurityError(
+                "broadcast calls must use a bare allowlisted function name (got `$fname`)")
+        return _walk(args, inside_nested_brm)
+    elseif x.head == :call
         fname = x.args[1]
-        if fname isa Symbol && fname ∉ _ALLOWED_CALLS
+        if fname in _MODEL_STATEMENTS
+            statement && length(x.args) == 3 ||
+                return FormulaSecurityError("a model statement must be a top-level formula line")
+        elseif fname isa Symbol && fname ∉ _ALLOWED_CALLS
             return FormulaSecurityError(
                 "function `$fname` is not in the formula allowlist. " *
                 "Allowed: arithmetic, math, distributions, DSL operators.")
@@ -106,7 +115,8 @@ _walk(x, inside_nested_brm::Bool) = begin
         return FormulaSecurityError(
             "expression type `:$(x.head)` is not allowed in formulas")
     for arg in x.args
-        v = _walk(arg, inside_nested_brm); v === nothing || return v
+        v = _walk(arg, inside_nested_brm, statement && x.head === :block)
+        v === nothing || return v
     end
     nothing
 end

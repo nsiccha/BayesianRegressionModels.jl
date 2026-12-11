@@ -102,6 +102,10 @@ instead of failing at run time.
 - Every dotted operator broadcasts the operator it dots: `.%`, `.==`, `.!=`,
   `.<`, `.<=`, `.>`, `.>=` and `.!` join `.*`, `./`, `.+`, `.-` and `.^`. A
   model prints its dotted operators, calls and laws as they were written.
+- The web formula editor accepts per-entry statements such as
+  `y1 .~ Normal.(loc, err)` and nested broadcasts such as `exp.(log_rate)`.
+  Calls still require a bare, approved function name. Model statements
+  belong at the top level of the formula.
 - Migrating 0.2.x model code: `BRM_SYNTAX_REPORT=<file>` makes every model
   built in the process append one tab-separated line per statement to
   `<file>`: the kind (`refused`, `law`, `meaning` for a whole-array call 0.2.x
