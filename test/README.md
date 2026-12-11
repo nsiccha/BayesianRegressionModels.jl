@@ -41,7 +41,9 @@ unbounded and bounded scales.
 a scalar noise scale and a group scale whose `exp` overflows before their Gamma
 priors. It checks both `nan_on_error` modes and BRM's adaptive-centering
 wrapper, and that ordinary points keep BridgeStan's values and finite-difference
-gradients. It needs the pinned BridgeStan dogfood line
+gradients. A small `AR1Normal` panel with a `cdar` term checks a saturated
+persistence (`atanh(phi)` at ±30) and overflowing Exponential group and `cdar`
+scales, while ±19 and a group log-scale of -750 stay finite. It needs the pinned BridgeStan dogfood line
 (`BridgeStan.StanDomainError`).
 
 `summarize_draws.jl` checks the TreeArrays-backed matrix summary API with

@@ -15,10 +15,13 @@
 # raises it. This checks a scalar noise scale and a group scale, both in either
 # `nan_on_error` mode and through BRM's adaptive-centering wrapper, and that
 # ordinary points keep finite values whose gradients match finite differences.
+# A second set covers an `AR1Normal` panel's saturated persistence and its
+# Exponential group and `cdar` scales (co-reports of snag
+# ar1normal-nan-at-9d938d4b), with near-boundary points that stay finite.
 using Test
 using BayesianRegressionModels
 using BridgeStan
-using Distributions: Gamma, Normal
+using Distributions: Beta, Exponential, Gamma, Normal
 import DifferentiationInterface as DI
 import Enzyme
 using LogDensityProblems
@@ -75,4 +78,76 @@ using WarmupHMC
             @test first(LogDensityProblems.logdensity_and_gradient(wrapped, q)) == -Inf
         end
     end
+end
+
+# Co-reports dc032bec / eb6ca815 (snag ar1normal-nan-at-9d938d4b): the same
+# typed rejection covers an `AR1Normal` plate whose persistence `atanh(phi)`
+# saturates `tanh`, and noncentered Exponential group and `cdar` scales whose
+# `exp` overflows. The model is that report's synthetic panel, smaller.
+const AR1_PANEL = @brm begin
+    mu ~ 1 + (1 | country) + cdar(quarter; by = world)
+    log(sigma) ~ 1 + (1 | country)
+    atanh(phi) ~ 1 + (1 | country)
+    effect(mu, Intercept) ~ Normal(0.5, 1)
+    effect(sigma, Intercept) ~ Normal(0, 1.5)
+    effect(phi, Intercept) ~ Normal(0, 1)
+    sd(mu, country) ~ Exponential(1)
+    sd(sigma, country) ~ Exponential(1)
+    sd(phi, country) ~ Exponential(1)
+    sd(mu, cdar(quarter)) ~ Exponential(1)
+    ar(mu, cdar(quarter)) ~ Beta(2, 2)
+    @plate for p in groups(country; order = quarter)
+        y[p] ~ AR1Normal(mu[p], sigma[p], phi[p]; time = quarter[p])
+    end
+end
+
+function ar1_panel(; N=4, T=10)
+    country, quarter, y = String[], Int[], Float64[]
+    for c in 1:N
+        first = c == N ? 4 : 1    # one series starts later: an unbalanced panel
+        for t in first:T
+            push!(country, "c$c"); push!(quarter, t)
+            push!(y, 0.7 + 0.2 * sin(1.3c + 0.7t) + 0.05 * cos(2.1t))
+        end
+    end
+    (; country, quarter, y, world=fill("all", length(y)))
+end
+
+@testset "AR1 persistence and group scales reject where Stan does" begin
+    sb = SBBRMI(AR1_PANEL(ar1_panel()); mod=@__MODULE__)
+    raw = StanBlocks.stan_instantiate(sb)
+    adaptive = adaptive_centering_problem(sb, raw, DI.AutoEnzyme())
+    names = string.(BridgeStan.param_unc_names(raw.model))
+    origin = zeros(length(names))
+    original = LogDensityProblems.logdensity_and_gradient(raw, origin)
+    @test isfinite(original[1]) && all(isfinite, original[2])
+    at(name, value) = (q = copy(origin); q[only(findall(==(name), names))] = value; q)
+
+    for (name, value) in (("pop_atanh_phi_beta_pop.1", -30.0),
+                          ("pop_atanh_phi_beta_pop.1", 30.0),
+                          ("b_mu__country_country_tau.1", 710.0),
+                          ("cdar_mu_quarter_sigma", 710.0))
+        q = at(name, value)
+        for target in (raw, adaptive)
+            @test LogDensityProblems.logdensity(target, q) == -Inf
+            value_, grad = LogDensityProblems.logdensity_and_gradient(target, q)
+            @test value_ == -Inf && axes(grad) == axes(q)
+        end
+        @test_throws BridgeStan.StanDomainError BridgeStan.log_density_gradient(raw.model, q)
+    end
+
+    # A scale that rounds to zero, or a persistence just short of one, is not a
+    # rejection while its density and scores stay representable.
+    for (name, value) in (("pop_atanh_phi_beta_pop.1", -19.0),
+                          ("pop_atanh_phi_beta_pop.1", 19.0),
+                          ("b_mu__country_country_tau.1", -750.0))
+        q = at(name, value)
+        expected = LogDensityProblems.logdensity_and_gradient(raw, q)
+        @test isfinite(expected[1]) && all(isfinite, expected[2])
+        @test expected == BridgeStan.log_density_gradient(raw.model, q)
+        actual = LogDensityProblems.logdensity_and_gradient(adaptive, q)
+        @test actual[1] ≈ expected[1]
+        @test actual[2] ≈ expected[2]
+    end
+    @test LogDensityProblems.logdensity_and_gradient(raw, origin) == original
 end
