@@ -45,6 +45,10 @@ instead (`R` to `seeded_history`, `renewal` and `redistributed_renewal`, `I` to
 
     I = renewal(gen_pmf, R_patch, past; pop = N)   # R_patch T × P in, T × P out
     Y = delay(delay_pmf, I, past)                  # T × P
+    Z = delay(delay_pmf, I)                        # T × P, each patch from its own day 1
+
+A `T × P` series pairs with an `H × P` past (or, for `delay`, none) and one seed
+per patch; beside one population's past vector or seed number it is refused.
 """
 module EpiRenewal
 
@@ -383,6 +387,9 @@ StanBlocks.@deffun begin
         to_matrix(delay(pmf, to_vector(I), past), T, P)
     delay(pmf, I::matrix[T, P], past::matrix[H, P], D::int)::matrix[T, P] =
         to_matrix(delay(pmf, to_vector(I), past, D), T, P)
+    # with nothing before day 1 the T × P series itself says how many patches it holds
+    delay(pmf::vector[D], I::matrix[T, P])::matrix[T, P] = delay(pmf, I, rep_matrix(0.0, 0, P))
+    delay(pmf, I::matrix[T, P], D::int)::matrix[T, P] = delay(pmf, I, rep_matrix(0.0, 0, P), D)
     redistributed_renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], flows::matrix[P, P],
                           share::vector[N]; pop = positive_infinity())::matrix[T, P] =
         to_matrix(redistributed_renewal(gen_pmf, to_vector(R), past, flows, share; pop = pop), T, P)

@@ -714,7 +714,9 @@ end
 # `seeded_history` and `renewal`) or I (to `delay`) as that matrix, patch g in column g, and
 # gets a T × P result. Each matrix form is the long-vector form above read back T × P: the
 # same numbers on Stan and on RKBRMI, independent, coupled or redistributed (its share as a
-# long vector or as T × P), with or without a pool, `delay` by a data vector or a `do` body. `R .* exp(scale)` keeps every value a model value (Stan's
+# long vector or as T × P), with or without a pool, `delay` by a data vector or a `do` body,
+# and with no history before day 1 (`Z`, `V`: the T × P series says how many patches it
+# holds, so the call needs no `0 × P` past). `R .* exp(scale)` keeps every value a model value (Stan's
 # transformed parameters, RK's values), at `scale = 0.1` here; one scalar response reads them
 # all, since SBBRMI cannot emit `vec` of a model matrix yet (StanBlocks has no `vec(::matrix)`).
 module MatrixModels
@@ -732,7 +734,11 @@ long(data) = @brm data begin
     W = delay(C, past, D) do d
         delay_pmf[d + 1]
     end
-    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv)) / 1e4, 1.0)
+    Z = delay(delay_pmf, I, no_past)
+    V = delay(C, no_past, D) do d
+        delay_pmf[d + 1]
+    end
+    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv) + sum(Z) + sum(V)) / 1e4, 1.0)
 end
 matrix(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
@@ -745,7 +751,11 @@ matrix(data) = @brm data begin
     W = delay(C, past, D) do d
         delay_pmf[d + 1]
     end
-    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv)) / 1e4, 1.0)
+    Z = delay(delay_pmf, I)
+    V = delay(C, D) do d
+        delay_pmf[d + 1]
+    end
+    y ~ Normal((sum(S) + sum(Y) + sum(W) + sum(X) + sum(Xv) + sum(Z) + sum(V)) / 1e4, 1.0)
 end
 # the snag's model (BatchedNUTS, snag epirenewal-patch-885a1754): a T × P R from a shared
 # rate and per-patch deviations, its seeded past, and the national total as row sums; once
@@ -791,8 +801,8 @@ end
     flows = weights ./ sum(weights; dims=1)
     share_m = [0.05 + 0.03 * q + 0.2 * t / T for t in 1:T, q in 1:P]
     shared = (; seeds=log.(5.0 .* (1:P)), gen_pmf=gen, delay_pmf, D=length(delay_pmf), Rm, past, mixing,
-              flows, share=vec(share_m), share_m)
-    names, q = (:S, :I, :C, :Y, :W, :X, :Xv), [0.1]
+              flows, share=vec(share_m), share_m, no_past=zeros(0, P))
+    names, q = (:S, :I, :C, :Y, :W, :X, :Xv, :Z, :V), [0.1]
     for pool in ([4e3 * g for g in 1:P], 3e4, Inf)
         data = merge(shared, (; y=[0.0], R=vec(Rm), pool))
         stan_long, rk_long = values_both(MatrixModels.long(data), names, q)
@@ -809,6 +819,10 @@ end
         redistributed = redistributed_reference(gen, vec(Rm) .* exp(0.1), past, flows, vec(share_m), pool)
         @test vec(rk_matrix[6]) ≈ redistributed rtol = 1e-12
         @test vec(rk_matrix[7]) ≈ redistributed rtol = 1e-12
+        # with no history, each patch is delayed alone from its day 1
+        for (delayed, series) in ((rk_matrix[8], rk_matrix[2]), (rk_matrix[9], rk_matrix[3]))
+            @test delayed ≈ reduce(hcat, [no_past_delay(delay_pmf, series[:, g]) for g in 1:P]) rtol = 1e-12
+        end
     end
     # one posterior on Stan and RK (Enzyme reverse mode), and the RK program's JAX module
     data = merge(shared, (; y=[0.0], pool=[4e3 * g for g in 1:P]))
@@ -829,5 +843,68 @@ end
         @test isfinite(lp) && all(isfinite, grad)
         @test lp ≈ lp_wrapped rtol = 1e-12
         @test grad ≈ grad_wrapped rtol = 1e-10 atol = 1e-12
+    end
+end
+
+# A T × P series is several patches, so beside one population's past (a vector) or one seed
+# (a number) it has no reading. Stan has no such overload; RKBRMI refuses it with the reason
+# instead of reading the matrix as one long series (which would carry each patch's last days
+# into the next patch's first).
+module MismatchModels
+using BayesianRegressionModels, StanBlocks
+using Distributions: Normal
+using ..EpiRenewal
+delay_past(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = delay(pmf, Im .* exp(scale), past)
+    y ~ Normal(sum(Y), 1.0)
+end
+delay_past_body(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = delay(Im .* exp(scale), past, 2) do d
+        pmf[d + 1]
+    end
+    y ~ Normal(sum(Y), 1.0)
+end
+renewal_past(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = renewal(pmf, Rm .* exp(scale), past)
+    y ~ Normal(sum(Y), 1.0)
+end
+pooled_past(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = renewal(pmf, Rm .* exp(scale), past; pop = 100.0)
+    y ~ Normal(sum(Y), 1.0)
+end
+one_seed(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    Y = seeded_history(seed, Rm .* exp(scale), pmf, 3)
+    y ~ Normal(sum(Y), 1.0)
+end
+end
+
+@testset "a T × P series beside one population's past or seed is refused" begin
+    T, P = 6, 2
+    Im = Float64[t + 10g for t in 1:T, g in 1:P]
+    data = (; y=[0.0], Im, Rm=1.0 .+ Im ./ 300, pmf=[0.6, 0.4], past=[0.0, 1.0], seed=0.5)
+    function rk_Y(model)
+        rk = RKBRMI(model(data))
+        Base.invokelatest(prepare_query(rk.model, BRM.rk_bound_plan(rk), (:Y,)), [0.0])
+    end
+    for (model, op, series, wanted) in (
+            (MismatchModels.delay_past, :delay, :I, "`past` must be their H × P matrix"),
+            (MismatchModels.delay_past_body, :delay, :I, "`past` must be their H × P matrix"),
+            (MismatchModels.renewal_past, :renewal, :R, "`past` must be their H × P matrix"),
+            (MismatchModels.pooled_past, :renewal, :R, "`past` must be their H × P matrix"),
+            (MismatchModels.one_seed, :seeded_history, :R, "the seeds must be one per patch"))
+        message = try
+            rk_Y(model)
+            "not refused"
+        catch err
+            sprint(showerror, err)
+        end
+        @test occursin("EpiRenewal.$op: `$series` is a T × P matrix (several patches", message)
+        @test occursin(wanted, message)
+        @test_throws Exception build(model(data))
     end
 end

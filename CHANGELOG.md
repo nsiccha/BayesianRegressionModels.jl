@@ -25,6 +25,15 @@ instead of failing at run time.
   form is the long-vector form read back `T × P`, which stays for rows that
   come from a formula. Stan and RKBRMI (Enzyme reverse mode) are one
   posterior, and the JAX module equals the RK program.
+- With nothing before day 1, a `T × P` series needs no past: `delay(pmf, I)`
+  and `delay(I, D) do d … end` delay each patch from its own day 1, the same
+  as the patch form with a `0 × P` past. Until now these forms took one
+  population only.
+- A `T × P` series beside one population's past vector (`renewal`, `delay`,
+  with or without a pool or a `do` body) or one seed number
+  (`seeded_history`) is refused on RKBRMI with the argument to change, as Stan
+  has no such overload. RK used to read the matrix as one long series, which
+  carries each patch's last days into the next patch's first.
 
 ## 0.2.559
 
