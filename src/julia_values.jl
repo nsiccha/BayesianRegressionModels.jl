@@ -403,6 +403,12 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
     shapes = Any[]
     entries = Any[]
     for (i, arg) in enumerate(getargs(law))
+        if _brm_julia_is_nothing(arg)
+            # A bound left out: `censored.(law, lower, nothing)`.
+            push!(shapes, ())
+            push!(entries, nothing)
+            continue
+        end
         if arg isa ExprColumn && _brm_prior_expression(arg)
             # The law a wrapper modifies.
             shape = _brm_julia_law_shape(arg, state)
@@ -425,6 +431,19 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
     end
     problem = _brm_julia_law_entry(f, entries, dotted)
     isnothing(problem) || return problem
+    if dotted && !_brm_julia_keyword_by_entry(f)
+        # Julia's broadcast passes a keyword whole to every call.
+        for (key, kwarg) in pairs(getkwargs(law))
+            _brm_julia_is_nothing(kwarg) && continue
+            value = _brm_julia_operand(kwarg, state)
+            ismissing(value) && return missing
+            extent = isnothing(value) ? () : _brm_julia_size(value)
+            isempty(extent) || return _BRMLawProblem(
+                "a broadcast passes a keyword whole, so each entry of " *
+                "`$(_brm_julia_law_name(f)).(...)` would get all $(prod(extent)) " *
+                "entries of `$key`; a bound that differs by entry is an argument")
+        end
+    end
     try
         Base.Broadcast.broadcast_shape(shapes...)
     catch err
@@ -436,6 +455,27 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
 end
 
 _brm_julia_law_name(@nospecialize(f)) = sprint(_show_call_head, f)
+_brm_julia_is_nothing(@nospecialize(x)) =
+    x === nothing || x isa NamedColumn && _brm_is_nothing_column(x)
+
+# The bounds a wrapper takes as arguments after its law. Julia's broadcast
+# passes a keyword whole, so a bound that differs by entry is written there:
+# `censored.(law, lower, upper)`.
+_brm_julia_bound_arguments(@nospecialize(f)) =
+    f === truncated || f === censored ? (:lower, :upper) : ()
+# `interval_censored` and `coarsened` read their `upper` only as a keyword so
+# far, in every backend; until they take it as an argument, the keyword of
+# their dotted call is still read by entry.
+_brm_julia_keyword_by_entry(@nospecialize(f)) = f === interval_censored || f === coarsened
+function _brm_julia_positional_bounds(state::_BRMJuliaValues, @nospecialize(f),
+        args::Vector{Any}, kwargs::NamedTuple)
+    names = _brm_julia_bound_arguments(f)
+    (isempty(names) || length(args) != 1 || isempty(kwargs) ||
+        !all(in(names), keys(kwargs))) && return args, kwargs
+    any(value -> !_brm_julia_is_nothing(value) && _brm_julia_has_array(state, value),
+        Base.values(kwargs)) || return args, kwargs
+    Any[args[1], (get(kwargs, key, nothing) for key in names)...], (;)
+end
 
 # Whether Julia builds one entry's law from these arguments.
 function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bool)
@@ -570,19 +610,20 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
     outer || _brm_julia_law_has_array(state, law) || return law
     args = Any[arg isa ExprColumn && _brm_prior_expression(arg) ?
         _brm_julia_dotted_law(state, arg, false) : arg for arg in getargs(law)]
-    arrays = [i for (i, arg) in enumerate(args) if i <= 7 &&
+    args, kwargs = _brm_julia_positional_bounds(state, getf(law), args, getkwargs(law))
+    arrays = [i for (i, arg) in enumerate(args) if i <= 7 && !_brm_julia_is_nothing(arg) &&
         !(arg isa ExprColumn && _brm_prior_expression(arg)) && _brm_julia_has_array(state, arg)]
     # The fewest arguments passed whole with which Julia builds each entry.
     for count in 0:length(arrays), wrapped in _brm_julia_subsets(arrays, count)
         spelling = reduce(|, (_BRM_DOTTED << i for i in wrapped); init=_BRM_DOTTED)
-        candidate = _brm_spelled_column(getf(law), Tuple(args), getkwargs(law), spelling)
+        candidate = _brm_spelled_column(getf(law), Tuple(args), kwargs, spelling)
         shape = _brm_julia_law_shape(candidate, state)
         shape isa Tuple || continue
         isnothing(target) || _brm_julia_broadcasts_to(shape, target) || continue
         outer && isempty(shape) && !isempty(wrapped) && return law
         return candidate
     end
-    _brm_spelled_column(getf(law), Tuple(args), getkwargs(law), _BRM_DOTTED)
+    _brm_spelled_column(getf(law), Tuple(args), kwargs, _BRM_DOTTED)
 end
 _brm_julia_subsets(items::Vector{Int}, count::Int) = count == 0 ? (Int[],) :
     (Int[items[i] for i in 1:length(items) if (mask >> (i - 1)) & 1 == 1]

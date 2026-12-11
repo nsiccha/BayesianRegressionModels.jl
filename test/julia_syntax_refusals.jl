@@ -23,7 +23,8 @@ strict_syntax[] = true
 
 const refusal_rows = (;
     y=[0.3, -0.4, 1.1, 0.8], x=[0.1, 0.4, -0.2, 0.7], w=[2.0, 0.5, 1.5, 1.0],
-    cnt=[0, 2, 1, 3], k=[1, 2, 2, 1], X=[0.1 0.7; 0.2 0.8; 0.3 0.9; 0.4 1.0],
+    cnt=[0, 2, 1, 3], k=[1, 2, 2, 1], lo=[-1.0, -1.0, -0.5, -0.5],
+    hi=[0.5, 0.0, 1.5, 1.0], X=[0.1 0.7; 0.2 0.8; 0.3 0.9; 0.4 1.0],
     S=[1.0 0.2; 0.2 2.0])
 
 # The message a model's build fails with, or `nothing` when it builds.
@@ -124,6 +125,20 @@ end
             s ~ Dirichlet([2.0, 5.0])
             k ~ Categorical(s)
         end), "k ~ Categorical(s)", "k .~ Categorical(s)"),
+        # A bound that differs by row is an argument: Julia's broadcast passes
+        # a keyword whole.
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y ~ censored(Normal(mu, s); lower=lo)
+        end), "y ~ censored(Normal(mu, s); lower=lo)",
+            "y .~ censored.(Normal.(mu, s), lo, nothing)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ censored.(Normal.(mu, s); lower=lo)
+        end), "y .~ censored.(Normal.(mu, s); lower=lo)",
+            "y .~ censored.(Normal.(mu, s), lo, nothing)"),
         # An explicit statement's law is Julia's too.
         (() -> @brm(d, begin
             mu ~ 1 + x
@@ -174,6 +189,22 @@ end
             p ~ Dirichlet([2.0, 5.0])
             y .~ Normal(0, s)
             k .~ Categorical(p)
+        end),
+        # Bounds as arguments differ by row; a keyword is one bound for all.
+        () -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ censored.(Normal.(mu, s), lo, nothing)
+        end),
+        () -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ truncated.(Normal.(mu, s), lo, hi .+ 5)
+        end),
+        () -> @brm(d, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ censored.(Normal.(mu, s); lower=-5.0)
         end),
         # A predictor formula keeps its formula operators.
         () -> @brm(d, begin

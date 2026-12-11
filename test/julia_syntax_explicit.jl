@@ -17,6 +17,7 @@ const explicit_rows = (;
     w=[2.0, 0.5, 1.5, 1.0, 0.8, 1.2], cnt=[0, 2, 1, 3, 0, 1], b01=[0, 1, 0, 1, 1, 0],
     pos=[0.4, 1.3, 0.7, 2.1, 0.9, 1.6], k=[1, 2, 3, 1, 2, 3],
     ym=[1.0, missing, 0.5, 2.0, missing, 1.5],
+    lo=[-1.0, -1.0, -0.5, -0.5, -1.0, -0.5], hi=[0.5, 0.0, 1.5, 1.0, 0.0, 1.0],
     X=[0.1 0.7; 0.2 0.8; 0.3 0.9; 0.4 1.0; 0.5 1.1; 0.6 1.2])
 
 explicit_stan(model) = StanBlocks.stan_code(SBBRMI(model; mod=@__MODULE__).model)
@@ -110,6 +111,30 @@ const explicit_pairs = (
             mu ~ 1 + x
             s ~ Exponential(1)
             pos .~ truncated.(Normal.(mu, s); lower=0.0)
+        end)),
+    # Julia's broadcast passes a keyword whole, so a bound that differs by row
+    # is an argument.
+    "a bound that differs by row" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y ~ censored(Normal(mu, s); lower=lo)
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ censored.(Normal.(mu, s), lo, nothing)
+        end)),
+    "an interval's upper end, still a keyword" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y ~ interval_censored(Normal(mu, s); upper=hi)
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ interval_censored.(Normal.(mu, s); upper=hi)
         end)),
     "arithmetic inside a law" => (
         @brm(explicit_rows, begin

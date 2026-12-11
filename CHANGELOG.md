@@ -24,7 +24,11 @@ instead of failing at run time.
     family and for the wrappers `truncated`, `censored` and `weighted`
     (`y .~ truncated.(Normal.(mu, sigma); lower=0.0)`), for a
     response with missing entries (`mi(y) .~ Normal.(mu, sigma)`), and for
-    several responses at once (`(y, z) .~ Normal.(mu, 1)`). `Ref(arg)` passes
+    several responses at once (`(y, z) .~ Normal.(mu, 1)`). A bound that
+    differs by entry is an argument, because Julia's broadcast passes a keyword
+    whole: `y .~ censored.(Normal.(mu, sigma), lloq, nothing)`, and the same
+    for `truncated`. (`interval_censored` and `coarsened` still take their
+    per-row `upper` as a keyword.) `Ref(arg)` passes
     an argument whole to every entry's law, as in Julia
     (`b .~ Categorical.(Ref(p))`), and an undotted law under `.~` is one law
     every entry is drawn from (`b .~ Categorical(p)`). Each gives both

@@ -170,7 +170,9 @@ end
 struct Edit
     at::Int          # the byte the text goes in front of
     text::String
+    drop::Int        # the bytes from `at` on that the text replaces
 end
+Edit(at::Int, text::AbstractString) = Edit(at, text, 0)
 
 # The operator tokens of an infix call, one between each pair of operands: the
 # tree keeps the first only.
@@ -238,15 +240,28 @@ function law_edits(source::String, statement, issue::Issue)
     end
     law_chain_edits!(edits, source, law, want.args[3]) ? edits : nothing
 end
+is_keyword(node) = kind(node) in ("parameters", "kw", "=")
 function law_chain_edits!(edits, source::String, law, want)
     is_call(law) || is_dotcall(law) || return false
+    # One law every entry is drawn from stays undotted: `k .~ Categorical(p)`.
+    want isa Expr && want.head === :call && return true
     found = dot_edits(source, law)
     isnothing(found) && return false
     append!(edits, found)
-    args = [a for a in operands(law) if kind(a) != "parameters"]
-    wanted = want isa Expr && want.head === :. && length(want.args) == 2 &&
-        want.args[2] isa Expr ? [a for a in want.args[2].args
-            if !(a isa Expr && a.head in (:parameters, :kw))] : Any[]
+    args = [a for a in operands(law) if !is_keyword(a)]
+    dotted = want isa Expr && want.head === :. && length(want.args) == 2 &&
+        want.args[2] isa Expr
+    wanted = dotted ? [a for a in want.args[2].args
+        if !(a isa Expr && a.head in (:parameters, :kw))] : Any[]
+    # Julia's broadcast passes a keyword whole, so a bound that differs by entry
+    # becomes an argument: `censored.(law, lower, upper)`.
+    if dotted && length(wanted) > length(args) && !isempty(args) &&
+            length(wanted) == length(want.args[2].args) && any(is_keyword, operands(law))
+        from = last_byte(args[end]) + 1
+        text = join((", " * sprint(Base.show_unquoted, a)
+            for a in wanted[length(args)+1:end]), "")
+        push!(edits, Edit(from, text, last_byte(law) - from))
+    end
     for (i, arg) in enumerate(args)
         target = i <= length(wanted) ? wanted[i] : nothing
         if target isa Expr && target.head === :call && target.args[1] === :Ref &&
@@ -267,9 +282,11 @@ function apply(source::String, edits::Vector{Edit})
     # Text that goes in at one byte keeps the order it was asked for: `Ref(`
     # before an argument, `)` after the one before it.
     for edit in sort(unique(edits); by=edit -> edit.at, alg=MergeSort)
+        # An edit inside text another one replaced waits for the next report.
+        edit.at < at && continue
         write(io, SubString(source, at, prevind(source, edit.at)))
         write(io, edit.text)
-        at = edit.at
+        at = edit.at + edit.drop
     end
     write(io, SubString(source, at))
     String(take!(io))
