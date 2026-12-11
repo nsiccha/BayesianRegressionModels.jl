@@ -9,7 +9,8 @@
 # RKBRMI against Stan through the coordinate transport, a data matrix, the
 # binding form, and the refusals. In an `eachindex` plate, `M[i, :]`,
 # `M[:, i]` and `M[i, j]` read the matrix at the cell's position (snag
-# `rkbrmi-plate-rea-fe7444ae`).
+# `rkbrmi-plate-rea-fe7444ae`); a lone `M[i, 2]` on RKBRMI is checked against
+# plain Julia (ReactiveKernelsPPL 0.1.402, snag `plate-cell-entry-0ee25c6b`).
 #
 # Run: julia --startup-file=no --project=test test/plate_matrix_rows.jl
 
@@ -306,11 +307,16 @@ end
         @test BridgeStan.log_density(sta.model, u; propto=false, jacobian=true) ≈
             entry_density(u, P) atol=1e-10 rtol=1e-11
     end
-    # RKBRMI emits the cell as written; RKPPL vectorizes a plate that keeps
-    # no per-cell value and refuses `M[i, 2]` there ("one-dimensional cell
-    # refs only"), as it does `M[idx[i], 2]`: ReactiveKernelsPPL snag
-    # `plate-cell-entry-0ee25c6b`. `sum(M[i, :])` beside it keeps the cell.
-    @test_broken (RKBRMI(entry_at_cell(P)); true)
+    # RKBRMI emits the lone entry as written; from ReactiveKernelsPPL 0.1.402
+    # the plate keeps its cells for it (snag `plate-cell-entry-0ee25c6b`).
+    rk = RKBRMI(entry_at_cell(P))
+    @test coordinate_names(rk.model.layout) == [Symbol("z.$k") for k in 1:P.n12]
+    problem = rk_logdensity_problem(check_rk_source_roundtrip(rk); ad_backend=AD)
+    rng = Xoshiro(31)
+    for _ in 1:3
+        u = 0.3 .* randn(rng, P.n12)
+        @test LogDensityProblems.logdensity(problem, u) ≈ entry_density(u, P) atol=1e-12
+    end
 end
 
 @stestset "X[i, :] reads row i of a data matrix" begin
