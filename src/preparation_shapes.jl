@@ -315,6 +315,29 @@ function _brm_probe_value(x::ExprColumn, cache)
     _brm_probe_call(f, args, kwargs)
 end
 
+# A constant is Julia source over the data (`constant(median(y))`): the probe
+# evaluates it as a backend does (`_brm_evaluate_constant`), on the data as
+# bound, so what reads it knows its shape. A read the data does not supply yet
+# is `missing`; an expression that fails or gives no constant tells nothing.
+function _brm_probe_value(x::ExprColumn{typeof(constant)}, _cache)
+    spec = first(getargs(x))
+    inputs = map(Base.tail(getargs(x))) do input
+        input isa _BRMConstantScopeValue && return input.value
+        input isa NamedColumn || return nothing
+        backing = parent(input)
+        backing isa DataColumn ? parent(backing) : backing isa MissingColumn ? missing : nothing
+    end
+    any(isnothing, inputs) && return nothing
+    any(ismissing, inputs) && return missing
+    value = try
+        Base.invokelatest(spec.evaluate, inputs...)
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+    _brm_constant_value(value)
+end
+
 # A library operator written as a StanBlocks `@deffun` is Stan-only: it has no
 # Julia method, and StanBlocks types the call from its signature instead.
 function _brm_probe_call(f, args, kwargs)

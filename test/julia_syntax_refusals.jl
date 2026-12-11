@@ -196,6 +196,39 @@ end
     end)) === nothing
 end
 
+# A constant is Julia source over the data, evaluated when the model is built:
+# what reads it is read with the constant's value, a number here.
+@testset "a constant is read with its value" begin
+    d = refusal_rows
+    message = refusal(() -> @brm(d, begin
+        mu ~ 1 + x
+        t_loc = constant(sum(y) / length(y))
+        log_T = t_loc + mu
+        y .~ Normal.(log_T, 1)
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("Julia does not define `+` for a number and a vector of 4 entries", message)
+        @test occursin("Write `t_loc .+ mu`", message)
+    end
+    # A data-free model reads it once the data is bound.
+    builder = @brm begin
+        mu ~ 1 + x
+        t_loc = constant(sum(y) / length(y))
+        log_T = t_loc + mu
+        y .~ Normal.(log_T, 1)
+    end
+    message = refusal(() -> builder(d))
+    @test message !== nothing && occursin("Write `t_loc .+ mu`", message)
+    @test refusal(() -> @brm(d, begin
+        mu ~ 1 + x
+        t_loc = constant(sum(y) / length(y))
+        log_T = t_loc .+ mu
+        scaled = 2 * t_loc
+        y .~ Normal.(log_T, 1)
+    end)) === nothing
+end
+
 @testset "what Julia defines is built as Julia reads it" begin
     d = refusal_rows
     builds = (
