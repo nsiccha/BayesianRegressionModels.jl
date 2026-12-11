@@ -65,8 +65,8 @@ end
 `renewal(R, past, G) do s … end` does the same for the generation interval
 (`s = 1 … G`).
 
-A series with nothing before its first day (onsets delayed into reports, one
-delay distribution convolved with another) leaves the past out: `delay(pmf, I)`
+A series with nothing before its first day (onsets delayed into reports)
+leaves the past out: `delay(pmf, I)`
 and `delay(I, D) do d … end` sum only from day 1, the same as passing an empty
 past. Several patches keep their `past` argument, because a long vector does
 not say how many patches it holds; with no history it is a `0 × P` matrix

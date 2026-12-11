@@ -18,10 +18,9 @@ instead of failing at run time.
   its first day: `delay(pmf, I)` and `delay(I, D) do d … end` are the
   three- and four-argument forms with an empty past, on both backends (Stan
   functions, and RK graphs through a two-argument provider and an integer arm
-  of the three-argument one). Both arguments may be data, as when one delay
-  distribution is convolved with another. Several patches keep their `past`
-  argument, which says how many patches a long vector holds; with no history
-  it is a `0 × P` matrix.
+  of the three-argument one). The series may be data or a model value.
+  Several patches keep their `past` argument, which says how many patches a
+  long vector holds; with no history it is a `0 × P` matrix.
 
 ## 0.2.551
 

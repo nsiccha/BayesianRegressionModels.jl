@@ -577,8 +577,8 @@ end
 # one delay after another, the first of data alone
 chained(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
-    both = delay(pmf, second_pmf)
-    Y = delay(both, x .* exp(scale))
+    onsets = delay(second_pmf, x)
+    Y = delay(pmf, onsets .* exp(scale))
     y ~ Normal(Y, 1.0)
 end
 # several patches: a long vector does not say how many it holds, so their call keeps a
@@ -608,7 +608,7 @@ end
         @test stan_Y ≈ reference rtol = 1e-12
         @test rk_Y ≈ reference rtol = 1e-12
     end
-    chained = no_past_delay(no_past_delay(pmf, second_pmf), x)
+    chained = no_past_delay(pmf, no_past_delay(second_pmf, x))
     stan_Y, rk_Y = values_both(NoPastModels.chained(data), :Y)
     @test stan_Y ≈ chained rtol = 1e-12
     @test rk_Y ≈ chained rtol = 1e-12
