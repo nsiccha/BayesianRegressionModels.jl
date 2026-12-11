@@ -136,7 +136,7 @@ function _brm_substitute_floor(value::ExprColumn, spelling)
     kwargs = getkwargs(value)
     rebuilt = NamedTuple{keys(kwargs)}(
         map(arg -> _brm_substitute_floor(arg, spelling), values(kwargs)))
-    ExprColumn(getf(value), args...; rebuilt...)
+    _brm_respelled(value, args...; rebuilt...)
 end
 _brm_substitute_floor(value::Tuple, spelling) =
     map(arg -> _brm_substitute_floor(arg, spelling), value)

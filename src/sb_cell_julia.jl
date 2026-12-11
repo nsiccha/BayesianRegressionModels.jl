@@ -145,6 +145,30 @@ _sb_julia_stan_call(::typeof(diagm), args) =
 # the row-stochastic one a hidden Markov chain takes).
 _sb_julia_stan_call(::typeof(permutedims), args) =
     length(args) == 1 ? Expr(:call, :transpose, args...) : nothing
+# A real array's adjoint (`v'`) is its transpose, and Julia's `dot` is Stan's
+# `dot_product`.
+_sb_julia_stan_call(::typeof(adjoint), args) =
+    length(args) == 1 ? Expr(:call, :transpose, args...) : nothing
+_sb_julia_stan_call(::typeof(dot), args) =
+    length(args) == 2 ? Expr(:call, :dot_product, args...) : nothing
+
+# Julia's whole-array call of an operator the backends otherwise read by entry
+# (`_brm_julia_values` marks it): the matrix functions Stan has, under their
+# Stan names. Stan has no other one, and the model says so when SBBRMI builds
+# it; nothing is read by entry in its place (user decision
+# `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`).
+function _sb_julia_stan_call(call::_BRMJuliaCall, args)
+    f = call.f
+    f === (*) && length(args) >= 2 && return foldl((x, y) -> Expr(:call, :*, x, y), args)
+    f === exp && length(args) == 1 && return Expr(:call, :matrix_exp, args...)
+    f === (^) && length(args) == 2 && last(args) isa Integer &&
+        return Expr(:call, :matrix_power, args...)
+    name = nameof(f)
+    throw(ArgumentError(
+        "SBBRMI: Julia's undotted `$name` acts on these operands as whole arrays, and " *
+        "Stan has no such `$name`. RKBRMI builds this model. For one value per entry, " *
+        "write the dotted call (`$(Base.isoperator(name) ? "x .$name y" : "$name.(x)")`)."))
+end
 
 _sb_cell_combinator(head) =
     head in (:censored, :truncated, :interval_censored, :weighted)

@@ -3769,7 +3769,7 @@ function _rk_bounded_effect_prior(expression, target, label; prefix, spell)
                   "`truncated(D, lower, upper)` or `truncated(D; lower, upper)`")
         end
     else
-        ExprColumn(getf(expression), args...;
+        _brm_respelled(expression, args...;
             (k => v for (k, v) in pairs(kwargs) if !(k in (:lower, :upper)))...),
             get(kwargs, :lower, nothing), get(kwargs, :upper, nothing)
     end

@@ -350,7 +350,8 @@ _rk_plan_summary(plan::_RKHeldOutPlan) =
 # ordinary specialization and contain exactly the same source and data.
 Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI); held_out=(),
         fitted_constants=(_name, _source) -> nothing, prior_responses=nothing)
-    brmi = _brm_resolve_prior_addresses(brmi)
+    # Model code follows Julia, also in a model no builder finalized.
+    brmi = _brm_resolve_prior_addresses(_brm_julia_values(brmi; final=true))
     # A `constant(...)` becomes a named data constant (a number or an array),
     # which the graph binds: evaluated here, or the fitted value on a frozen
     # `reprocess` replay.

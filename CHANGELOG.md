@@ -12,6 +12,34 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## Unreleased
+
+- Model code takes Julia's explicit broadcast spellings everywhere, ahead of
+  0.3.0, which takes only them (user decisions `0qvzfus` and `020nslb`).
+  Nothing a 0.2.551 model does changes in this version.
+  - Every dotted operator is admitted in a model-scope value and broadcasts
+    the operator it dots: `.%`, `.==`, `.!=`, `.<`, `.<=`, `.>`, `.>=` and
+    `.!` join `.*`, `./`, `.+`, `.-` and `.^`.
+  - `lhs .~ Family.(args...)` states one law per entry, for every univariate
+    family and for the wrappers `truncated`, `censored` and `weighted`
+    (`y .~ truncated.(Normal.(mu, sigma); lower=0.0)`), for a
+    response with missing entries (`mi(y) .~ Normal.(mu, sigma)`), and for
+    several responses at once (`(y, z) .~ Normal.(mu, 1)`). `Ref(arg)` passes
+    an argument whole to every entry's law, as in Julia
+    (`b .~ Categorical.(Ref(p))`), and an undotted law under `.~` is one law
+    every entry is drawn from (`b .~ Categorical(p)`). Each gives both
+    backends the program its undotted 0.2.x statement gives.
+  - A model prints its dotted operators, calls and laws as they were written.
+  - `BRM_SYNTAX_REPORT=<file>` lists what 0.3.0 will refuse or read
+    differently. With the variable set, every model built in the process
+    appends one tab-separated line per statement to `<file>`: the kind
+    (`refused`, `law`, `meaning` or `unread`), the source file and line, the
+    statement's name, the call or statement as written, its explicit spelling
+    and the reason. The models themselves are unchanged.
+    `julia tools/explicit_syntax.jl <file>` then writes the explicit spellings
+    into the source files (`--dry-run` lists the changes) and names the
+    statements it could not place.
+
 ## 0.2.579
 
 - On RKBRMI a sampled parameter's prior argument or `truncated` bound may call

@@ -1470,9 +1470,16 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
         return _brm_has_row_ref(expression) ? _rk_ast_dotted(:vcat, args...) :
             Expr(:vect, args...)
     end
-    # BRM expression arithmetic is elementwise. Ordinary RKPPL source must
-    # state that explicitly, while reductions and authored whole-array calls
-    # keep their own Julia semantics and exact callable bindings.
+    # An operator or math function Julia applies to whole arrays (`M ^ 2`,
+    # `exp(M)`, `v / w`) is that call, undotted.
+    if expression.callable isa _BRMJuliaCall && isempty(expression.kwargs)
+        inner = expression.callable.f
+        return Expr(:call, get(_RK_DERIVED_MATH, inner, nameof(inner)), args...)
+    end
+    # The plain node of an operator or math function is its entrywise call,
+    # which RKPPL source states with a dot (`_brm_is_elementwise_builtin`);
+    # reductions and authored whole-array calls keep their own Julia semantics
+    # and exact callable bindings.
     if isempty(expression.kwargs)
         # Unary negation is `-x` for scalars and arrays. The dotted operator
         # spelling below belongs to binary subtraction in native source.

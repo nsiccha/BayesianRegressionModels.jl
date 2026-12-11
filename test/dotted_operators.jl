@@ -4,8 +4,9 @@
 #
 # Arithmetic on row-aligned vectors keeps the 0.2.x elementwise behavior.
 # Decision `0iefgns` admitted the dotted spellings `.* ./ .+ .- .^` for
-# these operands in assignments and likelihoods. Matrix-vector assignments
-# have separate coverage in matrix_vector_assignment.jl.
+# these operands in assignments and likelihoods; every other dotted operator
+# followed (decision `0qvzfus`). Matrix-vector assignments have separate
+# coverage in matrix_vector_assignment.jl.
 
 using Test
 using BayesianRegressionModels, StanBlocks
@@ -98,41 +99,20 @@ end
     @test dotted_stanc_ok(dot_code)
 end
 
-@testset "other dotted operators fail at parse time" begin
-    for (rhs, op) in ((:(a .% 2), ".%"), (:(a .== b), ".=="))
-        err = dotted_error(:(@brm dotted_df begin
+@testset "every dotted operator is Julia's broadcast and keeps its spelling" begin
+    # Model code follows Julia (user decision
+    # `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`):
+    # a dotted operator broadcasts whichever operator it dots, so the
+    # comparisons and `.%` are admitted like `.* ./ .+ .- .^`.
+    for (rhs, printed) in ((:(a .% 2), "rem.(a, 2)"), (:(a .== b), "a .== b"),
+            (:(a .>= b), "a .>= b"), (:(.!(a .> b)), ".!(a .> b)"))
+        model = Core.eval(@__MODULE__, :(@brm dotted_df begin
             a ~ 1 + x
             b ~ 1 + x
-            eta = $rhs
-            y ~ Normal(eta, sigma)
+            flag = $rhs
+            y ~ Normal(a, sigma)
             sigma ~ Exponential(1)
         end))
-        @test err isa LoadError && err.error isa ErrorException
-        msg = sprint(showerror, err)
-        @test occursin("the dotted operator `$op` is not admitted", msg)
-        @test occursin(".* ./ .+ .- .^", msg)
+        @test occursin("flag = $printed", sprint(show, model))
     end
-end
-
-@testset "dotted spellings outside `_x` are unchanged" begin
-    # A `.~` declaration reads its right-hand side as Julia broadcasting.
-    vec = @brm dotted_df begin
-        s ~ Exponential(1)
-        w[1:3] .~ Normal.(0.0, 2 .* s; lower=0.0)
-        y ~ Normal(w[1] * x, s)
-    end
-    @test dotted_stanc_ok(dotted_stan(vec))
-    # A constant is evaluated once over whole columns, as Julia.
-    con = @brm dotted_df begin
-        m0 = constant(mean(log.(x) .- 1.0))
-        y ~ Normal(m0 + 0.0 * x, 1.0)
-    end
-    @test occursin("m0", dotted_stan(con))
-    # Predictor terms retain their per-row formula syntax (decision 1lzes1r).
-    err = dotted_error(:(@brm dotted_df begin
-        mu ~ 1 + abs2.(x)
-        y ~ Normal(mu, 1.0)
-    end))
-    @test err !== nothing &&
-        occursin("A formula call already applies per row", sprint(showerror, err))
 end

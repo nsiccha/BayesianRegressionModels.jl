@@ -83,7 +83,7 @@ function _brm_rebind_value(x::ExprColumn, df)
     kwargs = getkwargs(x)
     rebound_kwargs = NamedTuple{keys(kwargs)}(
         map(value -> _brm_rebind_value(value, df), values(kwargs)))
-    ExprColumn(getf(x), args...; rebound_kwargs...)
+    _brm_respelled(x, args...; rebound_kwargs...)
 end
 function _brm_rebind_value(x::ExprColumn{typeof(assign)}, df)
     lhs, rhs = getargs(x, 2)
@@ -3317,8 +3317,8 @@ end
 
 function _brm_law_element(x, k::Int)
     if _brm_is_element_law(x)
-        law = ExprColumn(getf(x), map(arg -> _brm_law_element(arg, k), getargs(x))...;
-                         getkwargs(x)...)
+        law = _brm_respelled(x, map(arg -> _brm_law_element(arg, k), getargs(x))...;
+                             getkwargs(x)...)
         # Match an ordinary scalar `restricted` statement after selecting the
         # coefficient's arguments, so every backend receives declaration bounds.
         return getf(law) === restricted ? _brm_restricted_law(law) : law

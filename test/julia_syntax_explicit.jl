@@ -1,0 +1,230 @@
+# test/julia_syntax_explicit.jl — the explicit Julia spellings of model code.
+#
+# Run: julia --project=test test/julia_syntax_explicit.jl   (no sampling)
+#
+# Model code follows Julia (user decisions
+# `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`
+# and `BayesianRegressionModels:julia-syntax/decisions/2026-12-11T14-34-28-218-020nslb`):
+# a dotted operator, call or law is Julia's broadcast, one value or one law per
+# entry. An explicit spelling has the density plain Julia computes from the
+# same line, prints as written, and gives both backends the program its 0.2.x
+# implicit spelling gave.
+include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+using LinearAlgebra
+
+const explicit_rows = (;
+    y=[0.3, -0.4, 1.1, 0.8, -0.2, 0.5], x=[0.1, 0.4, -0.2, 0.7, 0.3, -0.5],
+    w=[2.0, 0.5, 1.5, 1.0, 0.8, 1.2], cnt=[0, 2, 1, 3, 0, 1], b01=[0, 1, 0, 1, 1, 0],
+    pos=[0.4, 1.3, 0.7, 2.1, 0.9, 1.6], k=[1, 2, 3, 1, 2, 3],
+    ym=[1.0, missing, 0.5, 2.0, missing, 1.5],
+    X=[0.1 0.7; 0.2 0.8; 0.3 0.9; 0.4 1.0; 0.5 1.1; 0.6 1.2])
+
+explicit_stan(model) = StanBlocks.stan_code(SBBRMI(model; mod=@__MODULE__).model)
+explicit_rk(model) = rkppl_source(RKBRMI(model))
+
+@stestset "dotted values and laws have the density Julia computes from the same line" begin
+    d = explicit_rows
+    model = @brm d begin
+        a ~ Normal(0, 1)
+        b ~ Normal(0, 1)
+        mu = a .+ x .* w .- exp.(b .* x) ./ 2
+        y .~ Normal.(mu, 0.7)
+        cnt .~ Poisson.(exp.(a .* x .+ b))
+        b01 .~ Bernoulli.(logistic.(mu .^ 2 .- 1))
+        pos .~ truncated.(Normal.(mu, 1.5); lower=0.0)
+    end
+    printed = sprint(show, model)
+    @test occursin("mu = a .+ x .* w .- exp.(b .* x) ./ 2", printed)
+    @test occursin("y .~ Normal.(mu, 0.7)", printed)
+    @test occursin("cnt .~ Poisson.(exp.(a .* x .+ b))", printed)
+    @test occursin("pos .~ truncated.(Normal.(mu, 1.5); lower=0.0)", printed)
+    backend, problem = consumer_problem(model)
+    names = coordinate_names(backend.model.layout)
+    ia, ib = coordinate(names, :a), coordinate(names, :b)
+    oracle(u) = begin
+        a, b = u[ia], u[ib]
+        x, w = d.x, d.w
+        mu = a .+ x .* w .- exp.(b .* x) ./ 2
+        logpdf(Normal(0, 1), a) + logpdf(Normal(0, 1), b) +
+            sum(logpdf.(Normal.(mu, 0.7), d.y)) +
+            sum(logpdf.(Poisson.(exp.(a .* x .+ b)), d.cnt)) +
+            sum(logpdf.(Bernoulli.(LogExpFunctions.logistic.(mu .^ 2 .- 1)), d.b01)) +
+            sum(logpdf.(truncated.(Normal.(mu, 1.5); lower=0.0), d.pos))
+    end
+    for u in ([0.3, -0.2], [-0.6, 0.4])
+        check_consumer_point(problem, u, oracle)
+    end
+    stan = consumer_stan(model, "julia_syntax_explicit_values")
+    check_consumer_stan(problem, stan, [:a => "a", :b => "b"], backend, [0.3, -0.2])
+end
+
+@stestset "a declared vector's law and a matrix product follow Julia" begin
+    d = explicit_rows
+    model = @brm d begin
+        beta[1:2] .~ Normal.(0, [1.0, 2.0])
+        z[1:6] .~ Normal.(x .* 2, 1)
+        y .~ Normal.(X * beta .+ z, 0.5)
+    end
+    printed = sprint(show, model)
+    @test occursin("y .~ Normal.(X * beta .+ z, 0.5)", printed)
+    backend, problem = consumer_problem(model)
+    names = coordinate_names(backend.model.layout)
+    beta = [coordinate(names, Symbol("beta.", i)) for i in 1:2]
+    z = [coordinate(names, Symbol("z.", i)) for i in 1:6]
+    oracle(u) = sum(logpdf.(Normal.(0, [1.0, 2.0]), u[beta])) +
+        sum(logpdf.(Normal.(d.x .* 2, 1), u[z])) +
+        sum(logpdf.(Normal.(d.X * u[beta] .+ u[z], 0.5), d.y))
+    check_consumer_point(problem, collect(range(-0.4, 0.5; length=8)), oracle)
+end
+
+# The 0.2.x implicit spelling of each statement and its explicit one. Until
+# 0.3.0 removes the implicit ones, both give the same programs.
+const explicit_pairs = (
+    "a normal response" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y ~ Normal(mu, s)
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            y .~ Normal.(mu, s)
+        end)),
+    "a count with a transformed rate" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            cnt ~ Poisson(exp(mu))
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            cnt .~ Poisson.(exp.(mu))
+        end)),
+    "a truncated law" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            pos ~ truncated(Normal(mu, s); lower=0.0)
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            pos .~ truncated.(Normal.(mu, s); lower=0.0)
+        end)),
+    "arithmetic inside a law" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            sh ~ Exponential(1)
+            pos ~ Gamma(sh, exp(mu) / sh)
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            sh ~ Exponential(1)
+            pos .~ Gamma.(sh, exp.(mu) ./ sh)
+        end)),
+    "an assignment" => (
+        @brm(explicit_rows, begin
+            a ~ Normal(0, 1)
+            s ~ Exponential(1)
+            mu = a + x * w - exp(x) / 2
+            y ~ Normal(mu, s)
+        end),
+        @brm(explicit_rows, begin
+            a ~ Normal(0, 1)
+            s ~ Exponential(1)
+            mu = a .+ x .* w .- exp.(x) ./ 2
+            y .~ Normal.(mu, s)
+        end)),
+    "a response with missing entries" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            mi(ym) ~ Normal(mu, s)
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            s ~ Exponential(1)
+            mi(ym) .~ Normal.(mu, s)
+        end)),
+    "two responses in one statement" => (
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            (y, pos) ~ Normal(mu, 1)
+        end),
+        @brm(explicit_rows, begin
+            mu ~ 1 + x
+            (y, pos) .~ Normal.(mu, 1)
+        end)),
+    "an argument every entry's law takes whole" => (
+        @brm(explicit_rows, begin
+            s ~ Dirichlet([2.0, 5.0])
+            b01 ~ Categorical(s)
+        end),
+        @brm(explicit_rows, begin
+            s ~ Dirichlet([2.0, 5.0])
+            b01 .~ Categorical.(Ref(s))
+        end)),
+    "one law every entry is drawn from" => (
+        @brm(explicit_rows, begin
+            s ~ Dirichlet([2.0, 5.0])
+            b01 ~ Categorical(s)
+        end),
+        @brm(explicit_rows, begin
+            s ~ Dirichlet([2.0, 5.0])
+            b01 .~ Categorical(s)
+        end)),
+)
+
+@stestset "an explicit spelling gives both backends the 0.2.x program" begin
+    for (label, (implicit, explicit)) in explicit_pairs
+        @testset "$label" begin
+            @test explicit_stan(explicit) == explicit_stan(implicit)
+            @test explicit_rk(explicit) == explicit_rk(implicit)
+        end
+    end
+    @test occursin("b01 .~ Categorical.(Ref(s))",
+        sprint(show, last(last(explicit_pairs[end - 1]))))
+    @test occursin("b01 .~ Categorical(s)", sprint(show, last(last(explicit_pairs[end]))))
+end
+
+@stestset "the syntax report names each implicit spelling's replacement and changes nothing" begin
+    d = explicit_rows
+    build() = @brm d begin
+        a ~ Normal(0, 1)
+        s ~ Exponential(1)
+        mu = a + x * w - exp(x) / 2
+        y ~ Normal(mu, s)
+        cnt ~ Poisson(exp(a * x))
+    end
+    explicit() = @brm d begin
+        a ~ Normal(0, 1)
+        s ~ Exponential(1)
+        mu = a .+ x .* w .- exp.(x) ./ 2
+        y .~ Normal.(mu, s)
+        cnt .~ Poisson.(exp.(a .* x))
+    end
+    plain = build()
+    path = tempname()
+    reported = withenv(build, "BRM_SYNTAX_REPORT" => path)
+    @test sprint(show, reported) == sprint(show, plain)
+    rows = [split(line, '\t') for line in readlines(path)]
+    @test all(row -> length(row) == 7 && row[2] == @__FILE__, rows)
+    replacements = Dict(row[5] => row[6] for row in rows)
+    @test replacements["x * w"] == "x .* w"
+    @test replacements["exp(x)"] == "exp.(x)"
+    # A replacement holds the fixes of the calls inside it.
+    @test replacements["a + x * w"] == "a .+ x .* w"
+    @test replacements["y ~ Normal(mu, s)"] == "y .~ Normal.(mu, s)"
+    @test replacements["cnt ~ Poisson(exp(a * x))"] == "cnt .~ Poisson.(exp.(a * x))"
+    @test replacements["exp(a * x)"] == "exp.(a * x)"
+    # What Julia defines for the operands is not listed: a vector over a
+    # number, a number times a vector, a vector minus a vector.
+    @test !haskey(replacements, "exp(x) / 2")
+    @test !haskey(replacements, "a * x")
+    @test count(row -> row[1] == "refused", rows) == 4
+    @test count(row -> row[1] == "law", rows) == 2
+    # The explicit spellings are Julia's already: nothing is listed.
+    clean = tempname()
+    withenv(explicit, "BRM_SYNTAX_REPORT" => clean)
+    @test !isfile(clean) || isempty(readlines(clean))
+end

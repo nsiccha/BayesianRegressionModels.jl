@@ -148,7 +148,7 @@ function _brm_r2d2_prior_normalize(::Type{<:Beta}, prior)
     if all(x -> x isa Real, args)
         Beta(args...)
     end
-    ExprColumn(getf(prior), args...; getkwargs(prior)...)
+    _brm_respelled(prior, args...; getkwargs(prior)...)
 end
 
 struct _BRMR2D2Plan{P,A,T}

@@ -5533,7 +5533,7 @@ function _sb_family_by_component(component, target)
     any(in((:lower, :upper)), keys(kwargs)) || return (; base=component, kind=:plain,
         lower=nothing, upper=nothing)
     rest = (; (k => v for (k, v) in pairs(kwargs) if !(k in (:lower, :upper)))...)
-    (; base=ExprColumn(getf(component), getargs(component)...; rest...), kind=:restricted,
+    (; base=_brm_respelled(component, getargs(component)...; rest...), kind=:restricted,
        lower=get(kwargs, :lower, nothing), upper=get(kwargs, :upper, nothing))
 end
 
@@ -5541,7 +5541,7 @@ function _sb_family_by_law(c)
     c.kind === :plain && return c.base
     bounds = (; (k => v for (k, v) in ((:lower, c.lower), (:upper, c.upper)) if !isnothing(v))...)
     c.kind === :truncated && return ExprColumn(truncated, c.base; bounds...)
-    ExprColumn(getf(c.base), getargs(c.base)...; getkwargs(c.base)..., bounds...)
+    _brm_respelled(c.base, getargs(c.base)...; getkwargs(c.base)..., bounds...)
 end
 
 # The code as the Stan program reads it: a data column by its own name, an
@@ -5814,7 +5814,7 @@ end
 
 function _sb_vector_prior_element(data, target, law::ExprColumn, n, counter)
     arg(x) = _sb_vector_prior_arg(data, target, x, n, counter)
-    ExprColumn(getf(law), map(arg, getargs(law))...; map(arg, getkwargs(law))...)
+    _brm_respelled(law, map(arg, getargs(law))...; map(arg, getkwargs(law))...)
 end
 _sb_vector_prior_arg(_data, _target, x, _n, _counter) = x
 function _sb_vector_prior_arg(_data, target, x::NamedColumn, n, _counter)

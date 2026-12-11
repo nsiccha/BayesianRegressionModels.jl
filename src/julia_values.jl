@@ -1,0 +1,751 @@
+# ---- model code follows Julia ---------------------------------------------------
+#
+# In a model-scope value (the right-hand side of `=`, an argument of a law or
+# a prior, an `offset(...)`), an undotted operator or function call means what
+# Julia makes of that call for its operands, and a dotted one applies per
+# entry. Nothing else: no shape decides between two meanings, nothing
+# broadcasts without a dot (user decision
+# `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`).
+# Predictor formulas are the one exception: in `mu ~ 1 + x*z + (1 | g)` the
+# operators are formula operators.
+#
+# The backends read an operator's or a math function's node as the entrywise
+# call (`_brm_is_elementwise_builtin`): that is what a dotted call means, and
+# what Julia's own method does for `a + b` on equal shapes, `-v`, `2 * v` and
+# `v / 2`. This pass reads every undotted call of a finished model once and
+# asks Julia about it, with data as bound and each model value as a placeholder
+# of its shape (the probe of `preparation_shapes.jl`):
+#
+# - Julia has no method for the operands (`v + 1`, `v * w`, `exp(v)`, `abs(v)`,
+#   `Normal(mu, sigma)` with a vector `mu`): the model is refused, and the
+#   message names the dotted spelling.
+# - Julia's method is the entrywise operation: the node stays as it is.
+# - Julia's method is a whole-array one (`M ^ 2`, `exp(M)`, `v / w`, `v == w`):
+#   the node becomes that call (`_BRMJuliaCall`), which RKBRMI runs as written
+#   and SBBRMI emits where Stan has the same operation, and refuses otherwise.
+#
+# Scalars need no reading: every call on numbers alone is Julia's already.
+
+# The functions whose methods are Julia's own, so that Julia having no method
+# for some operands says the call is not Julia. A caller's function, or one a
+# backend alone defines (a StanBlocks `@deffun`), is its own authority.
+const _BRM_JULIA_LIBRARIES = (:Base, :Core, :LinearAlgebra, :Statistics,
+    :LogExpFunctions, :StatsFuns, :SpecialFunctions, :IrrationalConstants)
+_brm_is_julia_library(@nospecialize(_f)) = false
+_brm_is_julia_library(@nospecialize(f::Function)) =
+    !(f isa _BRMJuliaCall) && !(f isa _BRMBroadcastCall) &&
+    nameof(Base.moduleroot(parentmodule(f))) in _BRM_JULIA_LIBRARIES
+
+# What Julia makes of the undotted `f(values...)`: `:scalar` when no operand is
+# an array, `:entrywise` or `:whole` for a call Julia defines, the exception
+# for one it does not, and `:unknown` where the operands cannot be stood in for.
+function _brm_julia_meaning(@nospecialize(f), values::Vector{Any}, kwargs)
+    any(_brm_julia_is_array, values) || any(_brm_julia_is_array, Base.values(kwargs)) ||
+        return :scalar
+    operands = _brm_julia_stand_ins(values)
+    isnothing(operands) && return :unknown
+    any(value -> value isa _BRMShapeOnly || value isa AbstractArray &&
+        length(value) > _BRM_JULIA_PROBE_LENGTH, Base.values(kwargs)) && return :unknown
+    try
+        Base.invokelatest(f, operands...; kwargs...)
+    catch err
+        _brm_julia_rejects(err, f) && return err
+        # Any other failure is about the stand-in values (a singular matrix, a
+        # domain, an index past a shortened array), not about whether Julia
+        # defines the call.
+    end
+    isempty(kwargs) && _brm_julia_entrywise(f, operands) ? :entrywise : :whole
+end
+# Julia not defining the call. For an operator or a math function: no method
+# for these operands (`v + 1`, `exp(v)`, also `min(v, 1)`, whose missing method
+# is `isless`), an array where one value is needed (`ifelse(v .> 1, a, b)`), or
+# shapes that do not fit. For any other function only its own missing method
+# counts: its size and inner errors concern the stand-in values
+# (`reshape(x, 2, 3)` of a shortened `x`) and wait for the first evaluation.
+_brm_julia_rejects(err, @nospecialize(f)) =
+    f === (*) || _brm_is_elementwise_builtin(f) || f === ifelse ?
+        err isa Union{MethodError,TypeError,DimensionMismatch} :
+        err isa MethodError && err.f === f
+
+# A model value known by its shape alone.
+struct _BRMShapeOnly
+    size::Tuple{Vararg{Int}}
+end
+_brm_julia_is_array(@nospecialize(x)) =
+    x isa AbstractArray || x isa _BRMShapeOnly && !isempty(x.size)
+
+# Julia decides a call from its operands' types and from which of their
+# extents are equal, which are 1 and which are 0, so the question is put on
+# arrays of at most a few entries: `v / w` of two columns of 10⁵ rows would
+# otherwise build a 10⁵ × 10⁵ matrix to learn that Julia defines it.
+const _BRM_JULIA_PROBE_LENGTH = 64
+function _brm_julia_stand_ins(values::Vector{Any})
+    short = all(value -> value isa _BRMShapeOnly ? prod(value.size) <= _BRM_JULIA_PROBE_LENGTH :
+        !(value isa AbstractArray) || length(value) <= _BRM_JULIA_PROBE_LENGTH, values)
+    # Each distinct extent becomes a distinct short one; 0 and 1 stay.
+    extents = short ? nothing : Dict{Int,Int}(0 => 0, 1 => 1)
+    operands = Any[]
+    for value in values
+        operand = _brm_julia_stand_in(value, extents)
+        isnothing(operand) && return nothing
+        push!(operands, operand)
+    end
+    operands
+end
+_brm_julia_extents(size::Tuple, ::Nothing) = size
+_brm_julia_extents(size::Tuple, extents::Dict{Int,Int}) =
+    map(extent -> get!(extents, extent, length(extents)), size)
+_brm_julia_stand_in(@nospecialize(x), _extents) = x
+_brm_julia_stand_in(x::_BRMShapeOnly, extents) = isempty(x.size) ? _BRM_PROBE_PLACEHOLDER :
+    fill(_BRM_PROBE_PLACEHOLDER, _brm_julia_extents(x.size, extents))
+_brm_julia_stand_in(x::AbstractArray, ::Nothing) = x
+function _brm_julia_stand_in(x::Union{Array,BitArray,AbstractRange}, extents::Dict{Int,Int})
+    index = findfirst(!ismissing, x)
+    isnothing(index) && return nothing
+    fill(x[index], _brm_julia_extents(size(x), extents))
+end
+function _brm_julia_stand_in(x::Union{Transpose{<:Any,<:Array},Adjoint{<:Any,<:Array}},
+        extents::Dict{Int,Int})
+    inner = _brm_julia_stand_in(parent(x), extents)
+    isnothing(inner) ? nothing : x isa Transpose ? transpose(inner) : adjoint(inner)
+end
+# Any other array type keeps its own methods only as itself.
+_brm_julia_stand_in(::AbstractArray, ::Dict{Int,Int}) = nothing
+
+# Where Julia's own array method is the entrywise operation: sums and
+# differences (Julia defines them for equal shapes only), negation, and scaling
+# by numbers.
+_brm_julia_entrywise(@nospecialize(_f), _values) = false
+_brm_julia_entrywise(::Union{typeof(+),typeof(-)}, values) =
+    all(value -> value isa Union{Number,AbstractArray}, values)
+_brm_julia_entrywise(::typeof(*), values) =
+    all(value -> value isa Union{Number,AbstractArray}, values) &&
+    count(value -> value isa AbstractArray, values) == 1
+_brm_julia_entrywise(::typeof(/), values) =
+    length(values) == 2 && values[1] isa AbstractArray && values[2] isa Number
+
+# One statement of a model that does not follow Julia, or (while a 0.2.x
+# source is being migrated) one whose meaning Julia changes.
+struct _BRMSyntaxIssue
+    # `:refused`: Julia does not define the call. `:meaning`: Julia defines
+    # it with a whole-array meaning, where BRM 0.2.x applied it per entry.
+    # `:law`: a scalar law over arrays. `:unread`: an operator or math call
+    # whose operands this pass could not read when a backend was built, which
+    # the report lists and nothing refuses.
+    kind::Symbol
+    key::Symbol
+    statement::String
+    written::String
+    replacement::String
+    detail::String
+end
+
+mutable struct _BRMJuliaValues
+    probe::_BRMShapeProbe
+    # Each statement's definition, mapped to the one this pass leaves.
+    payloads::IdDict{Any,Any}
+    issues::Vector{_BRMSyntaxIssue}
+    # Each operand's value, evaluated at most once.
+    operands::IdDict{Any,Any}
+    key::Symbol
+    statement::Any
+    # A read no statement binds yet: a fragment's, decided once it is merged.
+    pending::Bool
+    # A backend is being built: every read is bound, or never will be.
+    final::Bool
+end
+
+# The probe of a finished model: every declaration by name, so that a read
+# above its declaration and a `@plate` output both have their shapes.
+function _brm_model_shape_probe(entries)
+    probe = _brm_plate_shape_probe(entries)
+    isnothing(probe) || return probe
+    declarations = Dict{Symbol,Any}()
+    for (key, op) in entries
+        op isa NamedColumn && !(parent(op) isa MissingColumn) && (declarations[key] = op)
+    end
+    _BRMShapeProbe(IdDict{Any,Any}(), declarations, Dict{Symbol,Any}(),
+        IdDict{Any,Any}(), Main, Set{Symbol}())
+end
+
+# An operand's value for the question put to Julia: data as bound, a computed
+# value as the probe evaluates it (data keeps its element type, a model value
+# is a placeholder of its shape), else its declared shape alone. `missing`
+# while a read is unbound, `nothing` where no shape can be told.
+function _brm_julia_operand(@nospecialize(x), state::_BRMJuliaValues)
+    x isa Union{Number,AbstractArray{<:Number}} && return x
+    data = _brm_julia_data(x)
+    isnothing(data) || return data
+    get!(state.operands, x) do
+        value = try
+            _brm_probe_value(x, state.probe)
+        catch
+            nothing
+        end
+        isnothing(value) || return value
+        shape = _brm_quiet_operand_shape(x)
+        ismissing(shape) ? missing : shape isa Tuple{Vararg{Int}} ? _BRMShapeOnly(shape) : nothing
+    end
+end
+# The data a name holds: a column, or the observed response of a statement
+# that reads it below its likelihood.
+_brm_julia_data(@nospecialize(_x)) = nothing
+function _brm_julia_data(x::NamedColumn)
+    backing = parent(x)
+    backing isa DataColumn && return parent(backing)
+    backing isa ExprColumn{typeof(~)} || return nothing
+    lhs = first(getargs(backing))
+    lhs isa NamedColumn && parent(lhs) isa DataColumn ? parent(parent(lhs)) : nothing
+end
+
+# ---- reading a model ----------------------------------------------------------
+
+function _brm_julia_payload(key::Symbol, @nospecialize(payload), state::_BRMJuliaValues)
+    haskey(state.payloads, payload) && return state.payloads[payload]
+    # A statement that reads its own name keeps that read as it is.
+    state.payloads[payload] = payload
+    outer_key, outer_statement = state.key, state.statement
+    state.key, state.statement = key, payload
+    resolved = try
+        _brm_julia_statement(payload, state)
+    finally
+        state.key, state.statement = outer_key, outer_statement
+    end
+    state.payloads[payload] = resolved
+end
+
+_brm_julia_statement(@nospecialize(payload), ::_BRMJuliaValues) = payload
+function _brm_julia_statement(payload::ExprColumn{typeof(assign)}, state::_BRMJuliaValues)
+    args = getargs(payload)
+    length(args) == 2 || return payload
+    lhs, rhs = args
+    # A constant's expression is Julia source that Julia itself evaluates.
+    rhs isa ExprColumn{typeof(constant)} && return payload
+    value = _brm_julia_value(rhs, state)
+    value === rhs ? payload : ExprColumn(assign, lhs, value; getkwargs(payload)...)
+end
+function _brm_julia_statement(payload::ExprColumn{typeof(~)}, state::_BRMJuliaValues)
+    args = getargs(payload)
+    length(args) == 2 || return payload
+    # A `@plate` cell is Julia source of its own (`_brm_julia_cells`).
+    _brm_is_plate_declaration(payload) && return payload
+    lhs, rhs = args
+    # An observed assignment, `ly = log(y)` then `ly ~ Normal(mu, sigma)`,
+    # carries the assignment on its left.
+    target = lhs isa NamedColumn ? _brm_julia_value(lhs, state) : lhs
+    law = rhs isa ExprColumn && _brm_prior_expression(rhs)
+    value = law || rhs isa ExprColumn && getf(rhs) === _brm_known ?
+        _brm_julia_value(rhs, state) : _brm_julia_formula(rhs, state)
+    law && _brm_julia_law!(state, target, value,
+        get(getkwargs(payload), :broadcast_observation, false), rhs)
+    target === lhs && value === rhs ? payload :
+        ExprColumn(~, target, value; getkwargs(payload)...)
+end
+
+# A predictor formula is formula language throughout: its operators and its
+# calls on columns (`log(x)`, `offset(log(n))`) apply by row. Only what its
+# reads declare is model code.
+_brm_julia_formula(@nospecialize(x), ::_BRMJuliaValues) = x
+_brm_julia_formula(x::NamedColumn, state::_BRMJuliaValues) = _brm_julia_value(x, state)
+_brm_julia_formula(x::Tuple, state::_BRMJuliaValues) =
+    _brm_julia_tuple(_brm_julia_formula, x, state)
+function _brm_julia_formula(x::ExprColumn, state::_BRMJuliaValues)
+    f = getf(x)
+    (f === assign || f === (~) || f === kernel) && return x
+    _brm_julia_rebuilt(_brm_julia_formula, x, state)
+end
+
+_brm_julia_value(@nospecialize(x), ::_BRMJuliaValues) = x
+function _brm_julia_value(x::NamedColumn, state::_BRMJuliaValues)
+    payload = parent(x)
+    payload isa ExprColumn{<:Union{typeof(assign),typeof(~)}} || return x
+    resolved = _brm_julia_payload(name(x), payload, state)
+    resolved === payload ? x : NamedColumn(name(x), resolved)
+end
+_brm_julia_value(x::Tuple, state::_BRMJuliaValues) =
+    _brm_julia_tuple(_brm_julia_value, x, state)
+function _brm_julia_value(x::AbstractArray, state::_BRMJuliaValues)
+    # A literal such as `[a, b]` holds model columns until the builder binds it.
+    x isa AbstractArray{<:Number} && return x
+    any(value -> value isa AbstractColumn, x) || return x
+    values = Any[_brm_julia_value(value, state) for value in x]
+    all(index -> values[index] === x[index], eachindex(values)) ? x :
+        reshape(values, size(x))
+end
+function _brm_julia_value(x::ExprColumn, state::_BRMJuliaValues)
+    f = getf(x)
+    # A statement is read through its name; a term and a cell are not values.
+    (f === assign || f === (~) || f === kernel || f === constant ||
+        _brm_is_term_head(f)) && return x
+    _brm_julia_call(_brm_julia_rebuilt(_brm_julia_value, x, state), state, x)
+end
+
+function _brm_julia_tuple(read, x::Tuple, state::_BRMJuliaValues)
+    values = Any[read(value, state) for value in x]
+    all(index -> values[index] === x[index], eachindex(values)) ? x : Tuple(values)
+end
+# `x` with each operand read by `read`; `x` itself when no operand changes, so
+# that a model this pass leaves alone keeps every node it had.
+function _brm_julia_rebuilt(read, x::ExprColumn, state::_BRMJuliaValues)
+    args = getargs(x)
+    kwargs = getkwargs(x)
+    new_args = Any[read(arg, state) for arg in args]
+    new_kwargs = Any[read(value, state) for value in Base.values(kwargs)]
+    all(index -> new_args[index] === args[index], eachindex(new_args)) &&
+        all(index -> new_kwargs[index] === kwargs[index], eachindex(new_kwargs)) && return x
+    _brm_respelled(x, new_args...; NamedTuple{keys(kwargs)}(Tuple(new_kwargs))...)
+end
+
+# The call Julia is asked about: the operator a product marker stands for, or
+# the callable itself.
+_brm_julia_callable(@nospecialize(f)) = f
+_brm_julia_callable(::Union{_BRMMatrixProduct,typeof(_brm_legacy_matvec)}) = *
+
+# `x` is the call over operands this pass has read, `written` the call as the
+# model wrote it. A refused call comes back dotted, so that what encloses it is
+# asked about, and spelled in its own replacement, with that fix made.
+function _brm_julia_call(x::ExprColumn, state::_BRMJuliaValues, written::ExprColumn=x)
+    _brm_is_dotted(x) && return x
+    marker = getf(x)
+    f = _brm_julia_callable(marker)
+    _brm_is_julia_library(f) || return x
+    args = getargs(x)
+    kwargs = getkwargs(x)
+    # A call on scalars alone is Julia's already, whatever it is.
+    all(arg -> isequal(_brm_quiet_operand_shape(arg), ()), args) && isempty(kwargs) && return x
+    values = Any[_brm_julia_operand(arg, state) for arg in args]
+    keywords = NamedTuple{keys(kwargs)}(Tuple(Any[
+        _brm_julia_operand(value, state) for value in Base.values(kwargs)]))
+    if any(ismissing, values) || any(ismissing, Base.values(keywords))
+        state.pending = true
+        return _brm_julia_unread(x, f, state, written, "an operand no statement binds")
+    end
+    (any(isnothing, values) || any(isnothing, Base.values(keywords))) &&
+        return _brm_julia_unread(x, f, state, written, "an operand of unknown shape")
+    meaning = _brm_julia_meaning(f, values, keywords)
+    meaning === :unknown &&
+        return _brm_julia_unread(x, f, state, written, "operands Julia could not be asked about")
+    (meaning === :scalar || meaning === :entrywise) && return x
+    if meaning === :whole
+        # A function no backend reads per entry is the whole-array call already.
+        _brm_is_elementwise_builtin(marker) || marker === _brm_legacy_matvec || return x
+        return _brm_julia_whole(x, f, values, state, written)
+    end
+    _brm_julia_issue!(state, :refused, written, x, f, values,
+        "Julia does not define `$(_brm_julia_name(f))` for " *
+        "$(_brm_julia_operands_text(values)) ($(_brm_julia_error_text(meaning)))")
+    _brm_spelled_column(f, getargs(x), getkwargs(x), _BRM_DOTTED)
+end
+
+# A call this pass could not put to Julia. For an operator or math function,
+# which the backends read by entry, the report of a backend's build says so.
+function _brm_julia_unread(x::ExprColumn, @nospecialize(f), state::_BRMJuliaValues,
+        written::ExprColumn, reason::String)
+    state.final && isempty(get(ENV, "BRM_SYNTAX_REPORT", "")) && return x
+    state.final && (f === (*) || _brm_is_elementwise_builtin(f)) || return x
+    push!(state.issues, _BRMSyntaxIssue(:unread, state.key,
+        _brm_julia_statement_text(state.key, state.statement),
+        sprint(_show_bare, written), sprint(_show_bare, written), reason))
+    x
+end
+
+# Julia's whole-array call of an operator the backends read per entry.
+function _brm_julia_whole(x::ExprColumn, @nospecialize(f), values, state::_BRMJuliaValues,
+        written::ExprColumn=x)
+    if !_BRM_JULIA_SYNTAX_STRICT[]
+        _brm_julia_issue!(state, :meaning, written, x, f, values,
+            "Julia's `$(_brm_julia_name(f))` of $(_brm_julia_operands_text(values)) " *
+            "acts on the whole array; BRM 0.2.x applied it to each entry")
+        return x
+    end
+    f === (*) && length(getargs(x)) == 2 && return ExprColumn(_brm_matvec, getargs(x)...)
+    ExprColumn(_BRMJuliaCall(f), getargs(x)...)
+end
+
+# ---- laws -----------------------------------------------------------------------
+#
+# `lhs ~ Family(args...)` reads as it does in Julia: `Family(args...)` is one
+# law, which Julia builds from those arguments, and `lhs` is one draw from it.
+# So a scalar family takes numbers and draws a number. One law per entry is the
+# broadcast `lhs .~ Family.(args...)`, in which an argument every entry shares
+# whole is written `Ref(arg)` (user decision
+# `BayesianRegressionModels:julia-syntax/decisions/2026-12-11T14-34-28-218-020nslb`).
+# Laws of a whole value (`MvNormal(mu, Sigma)`, `Dirichlet(alpha)`), prior
+# addresses (`effect(lp, x) ~ ...`) and joint responses keep their statements.
+
+# What a law's arguments do not fit, in words.
+struct _BRMLawProblem
+    detail::String
+end
+
+# The wrappers of a scalar law: the law they modify, then numbers of one entry.
+_brm_is_law_wrapper(@nospecialize(f)) = f === truncated || f === censored ||
+    f === weighted || f === restricted || f === coarsened || f === interval_censored
+
+_brm_julia_size(@nospecialize(x)) = x isa AbstractArray ? size(x) :
+    x isa _BRMShapeOnly ? x.size : ()
+# One entry of an operand, as one entry's law receives it.
+_brm_julia_entry(@nospecialize(x)) = x
+_brm_julia_entry(x::_BRMShapeOnly) = _BRM_PROBE_PLACEHOLDER
+function _brm_julia_entry(x::AbstractArray)
+    index = findfirst(!ismissing, x)
+    isnothing(index) ? _BRM_PROBE_PLACEHOLDER : x[index]
+end
+# An operand passed whole, at a size Julia can be asked about.
+_brm_julia_whole_operand(@nospecialize(x)) = something(_brm_julia_stand_ins(Any[x]), Any[x])[1]
+
+# The shape of the laws `law` builds: `()` for one law, the broadcast shape of
+# a dotted one. `missing` while a read is unbound, `nothing` where an operand
+# has no known shape, a `_BRMLawProblem` where Julia builds no such law.
+function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
+        dotted::Bool=_brm_is_dotted(law))
+    f = getf(law)
+    shapes = Any[]
+    entries = Any[]
+    for (i, arg) in enumerate(getargs(law))
+        if arg isa ExprColumn && _brm_prior_expression(arg)
+            # The law a wrapper modifies.
+            shape = _brm_julia_law_shape(arg, state)
+            shape isa Tuple || return shape
+            push!(shapes, dotted ? shape : ())
+            push!(entries, dotted || isempty(shape) ? _BRM_PROBE_PLACEHOLDER :
+                fill(_BRM_PROBE_PLACEHOLDER, 2))
+            continue
+        end
+        value = _brm_julia_operand(arg, state)
+        ismissing(value) && return missing
+        isnothing(value) && return nothing
+        if dotted && !_brm_is_shared(law, i)
+            push!(shapes, _brm_julia_size(value))
+            push!(entries, _brm_julia_entry(value))
+        else
+            push!(shapes, ())
+            push!(entries, _brm_julia_whole_operand(value))
+        end
+    end
+    problem = _brm_julia_law_entry(f, entries, dotted)
+    isnothing(problem) || return problem
+    try
+        Base.Broadcast.broadcast_shape(shapes...)
+    catch err
+        err isa DimensionMismatch || rethrow()
+        _BRMLawProblem("the arguments of `$(_brm_julia_law_name(f))` have " *
+            join(("$(prod(shape)) $(prod(shape) == 1 ? "entry" : "entries")"
+                for shape in shapes if !isempty(shape)), " and ") * ", which do not line up")
+    end
+end
+
+_brm_julia_law_name(@nospecialize(f)) = sprint(_show_call_head, f)
+
+# Whether Julia builds one entry's law from these arguments.
+function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bool)
+    any(entry -> entry isa AbstractArray, entries) || return nothing
+    told = dotted ? "each entry of `$(_brm_julia_law_name(f)).(...)` would get " :
+        "Julia has no `$(_brm_julia_law_name(f))` of "
+    if _brm_is_law_wrapper(f)
+        return _BRMLawProblem(told * _brm_julia_operands_text(entries))
+    end
+    # A caller's family (a function) says nothing of its arguments here.
+    f isa Type && f <: Distributions.Distribution && !(f <: MixtureModel) || return nothing
+    try
+        Base.invokelatest(f, entries...)
+    catch err
+        err isa MethodError && (err.f === f || err.f isa Type && err.f <: f) &&
+            return _BRMLawProblem(told * _brm_julia_operands_text(entries))
+    end
+    nothing
+end
+
+# The statement's target: its name as written, whether it is observed, and its
+# size where known. `nothing` for a target that is not one value of the model
+# (a prior address, a joint response), whose statement is formula language.
+function _brm_julia_law_target(@nospecialize(lhs), state::_BRMJuliaValues)
+    column = lhs isa ExprColumn{<:Union{typeof(mi),typeof(ragged)}} && !isempty(getargs(lhs)) ?
+        first(getargs(lhs)) : lhs
+    column isa NamedColumn || return nothing
+    backing = parent(column)
+    backing isa MissingColumn && return (; name=name(column), observed=false, size=nothing)
+    value = backing isa DataColumn ? parent(backing) : _brm_julia_operand(column, state)
+    (ismissing(value) || isnothing(value)) &&
+        return (; name=name(column), observed=true, size=nothing)
+    (; name=name(column), observed=true, size=_brm_julia_size(value))
+end
+
+# `law` is the law over arguments this pass has read, `written` the law as the
+# model wrote it.
+function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprColumn,
+        explicit::Bool, written::ExprColumn=law)
+    f = getf(law)
+    # A declared vector's element law is a broadcast of its own.
+    if f === _brm_vector_prior || f === _brm_matrix_prior
+        return _brm_julia_declared_law!(state, lhs, law)
+    end
+    family = try
+        _brm_distribution_shape(law)
+    catch
+        nothing
+    end
+    !isnothing(family) && first(family) === Distributions.Univariate || return nothing
+    target = _brm_julia_law_target(lhs, state)
+    isnothing(target) && return nothing
+    shape = _brm_julia_law_shape(law, state; dotted=_brm_is_dotted(law))
+    if ismissing(shape)
+        state.pending = true
+        return nothing
+    end
+    detail = if shape isa _BRMLawProblem
+        shape.detail
+    elseif !target.observed || isnothing(target.size)
+        nothing
+    elseif !explicit
+        isempty(target.size) ? nothing :
+            "`$(target.name)` has $(prod(target.size)) entries, and one draw of " *
+            "`$(_brm_julia_law_name(f))` is a number"
+    elseif shape isa Tuple && !_brm_julia_broadcasts_to(shape, target.size)
+        "`$(target.name)` has $(prod(target.size)) " *
+        "$(prod(target.size) == 1 ? "entry" : "entries") and the laws have $(prod(shape))"
+    else
+        nothing
+    end
+    isnothing(detail) && return nothing
+    push!(state.issues, _BRMSyntaxIssue(:law, state.key,
+        _brm_julia_law_text(lhs, written, explicit, nothing),
+        _brm_julia_law_text(lhs, written, explicit, nothing),
+        _brm_julia_law_suggestion(state, lhs, law, target), detail))
+    nothing
+end
+
+_brm_julia_broadcasts_to(shape::Tuple, target::Tuple) = try
+    Base.Broadcast.broadcast_shape(shape, target) == target
+catch err
+    err isa DimensionMismatch || rethrow()
+    false
+end
+
+function _brm_julia_declared_law!(state::_BRMJuliaValues, @nospecialize(lhs), marker::ExprColumn)
+    extents = getargs(marker)[1:end-1]
+    law = last(getargs(marker))
+    law isa ExprColumn || return nothing
+    shape = _brm_julia_law_shape(law, state)
+    ismissing(shape) && (state.pending = true; return nothing)
+    declared = map(_brm_data_value, extents)
+    all(extent -> extent isa Real && isinteger(extent), declared) || (declared = nothing)
+    detail = if shape isa _BRMLawProblem
+        shape.detail
+    elseif shape isa Tuple && !isnothing(declared) &&
+            !_brm_julia_broadcasts_to(shape, Tuple(Int.(declared)))
+        "the declared size is $(join(Int.(declared), " × ")) and the laws have " *
+        "$(join(shape, " × ")) entries"
+    else
+        nothing
+    end
+    isnothing(detail) && return nothing
+    statement = _brm_julia_statement_text(state.key, state.statement)
+    push!(state.issues, _BRMSyntaxIssue(:law, state.key, statement, statement, "", detail))
+    nothing
+end
+
+# The statement `lhs .~ Family.(args...)` that says one law per entry, with
+# each argument an entry's law needs whole wrapped in `Ref`. A name the data
+# does not hold keeps its spelling: it is a response left out, or a vector the
+# arguments size, and reads the same either way.
+_brm_julia_law_suggestion(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprColumn, _target) =
+    _brm_julia_law_text(lhs, _brm_julia_dotted_law(state, law, true), true, nothing)
+_brm_julia_has_array(state::_BRMJuliaValues, @nospecialize(arg)) =
+    !isempty(_brm_julia_size(something(_brm_julia_operand(arg, state), 0.0)))
+_brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn) = any(getargs(law)) do arg
+    arg isa ExprColumn && _brm_prior_expression(arg) ? _brm_julia_law_has_array(state, arg) :
+        _brm_julia_has_array(state, arg)
+end
+# `outer`: the statement's own law is dotted whatever its arguments are; a law
+# inside it (`TDist(5.0)` in `LocationScale.(mu, sigma, TDist(5.0))`) is one
+# law for every entry unless an argument of its own is an array.
+function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::Bool)
+    outer || _brm_julia_law_has_array(state, law) || return law
+    args = Any[arg isa ExprColumn && _brm_prior_expression(arg) ?
+        _brm_julia_dotted_law(state, arg, false) : arg for arg in getargs(law)]
+    arrays = [i for (i, arg) in enumerate(args) if i <= 7 &&
+        !(arg isa ExprColumn && _brm_prior_expression(arg)) && _brm_julia_has_array(state, arg)]
+    # The fewest arguments passed whole with which Julia builds each entry.
+    for count in 0:length(arrays), wrapped in _brm_julia_subsets(arrays, count)
+        spelling = reduce(|, (_BRM_DOTTED << i for i in wrapped); init=_BRM_DOTTED)
+        candidate = _brm_spelled_column(getf(law), Tuple(args), getkwargs(law), spelling)
+        _brm_julia_law_shape(candidate, state) isa Tuple && return candidate
+    end
+    _brm_spelled_column(getf(law), Tuple(args), getkwargs(law), _BRM_DOTTED)
+end
+_brm_julia_subsets(items::Vector{Int}, count::Int) = count == 0 ? (Int[],) :
+    (Int[items[i] for i in 1:length(items) if (mask >> (i - 1)) & 1 == 1]
+        for mask in 0:(2^length(items) - 1) if count_ones(mask) == count)
+
+function _brm_julia_law_text(@nospecialize(lhs), law::ExprColumn, explicit::Bool, declared)
+    io = IOBuffer()
+    _show_bare(io, lhs)
+    isnothing(declared) || print(io, declared)
+    print(io, explicit ? " .~ " : " ~ ")
+    _show_bare(io, law)
+    String(take!(io))
+end
+
+# ---- reporting ------------------------------------------------------------------
+
+_brm_julia_name(@nospecialize(f)) = string(nameof(f))
+
+_brm_julia_value_text(::Number) = "a number"
+_brm_julia_value_text(x::AbstractArray) = _brm_julia_size_text(size(x))
+_brm_julia_value_text(x::Union{Transpose{<:Any,<:AbstractVector},Adjoint{<:Any,<:AbstractVector}}) =
+    "a row of $(length(x)) $(length(x) == 1 ? "entry" : "entries")"
+_brm_julia_value_text(x::_BRMShapeOnly) = isempty(x.size) ? "a number" : _brm_julia_size_text(x.size)
+_brm_julia_value_text(x) = "a $(nameof(typeof(x)))"
+_brm_julia_size_text(size::Tuple{Int}) =
+    "a vector of $(only(size)) $(only(size) == 1 ? "entry" : "entries")"
+_brm_julia_size_text(size::Tuple{Int,Int}) = "a $(size[1]) × $(size[2]) matrix"
+_brm_julia_size_text(size::Tuple) = "an array of size $(join(size, " × "))"
+function _brm_julia_operands_text(values)
+    texts = String[_brm_julia_value_text(value) for value in values]
+    length(texts) == 1 ? only(texts) :
+        join(texts[1:end-1], ", ") * " and " * texts[end]
+end
+# Julia's own words, first line only: the method table that follows a
+# `MethodError` is not about the model.
+function _brm_julia_error_text(err)
+    text = first(split(sprint(showerror, err), '\n'))
+    endswith(text, '.') ? chop(text) : text
+end
+
+function _brm_julia_statement_text(key::Symbol, @nospecialize(payload))
+    payload isa ExprColumn{<:Union{typeof(assign),typeof(~)}} || return string(key)
+    try
+        sprint(_show_top, key, payload)
+    catch
+        string(key)
+    end
+end
+
+# `written` is the call as the model wrote it, which the report quotes; `x`
+# the same call over the operands this pass has read, which the replacement
+# dots.
+function _brm_julia_issue!(state::_BRMJuliaValues, kind::Symbol, written::ExprColumn,
+        x::ExprColumn, @nospecialize(f), values, detail::String)
+    dotted = _brm_spelled_column(f, getargs(x), getkwargs(x), _BRM_DOTTED)
+    push!(state.issues, _BRMSyntaxIssue(kind, state.key,
+        _brm_julia_statement_text(state.key, state.statement),
+        sprint(_show_bare, f === getf(written) ? written :
+            ExprColumn(f, getargs(written)...; getkwargs(written)...)),
+        sprint(_show_bare, dotted), detail))
+    nothing
+end
+
+# While BRM's own sources are migrated this pass only reports (`false`): the
+# model keeps its 0.2.x meaning and each issue goes to the report file.
+const _BRM_JULIA_SYNTAX_STRICT = Ref(false)
+_brm_julia_values_active() =
+    _BRM_JULIA_SYNTAX_STRICT[] || !isempty(get(ENV, "BRM_SYNTAX_REPORT", ""))
+
+# `BRM_SYNTAX_REPORT=<file>` appends one line per issue, as tab-separated
+# `kind`, `file`, `line`, the statement's name, the call or statement as
+# written, its explicit spelling and the reason: the input of
+# `tools/explicit_syntax.jl`, which writes the explicit spellings into the
+# sources.
+# What this process has written to each report. A model is read when it is
+# built, when it is merged and when each backend is built: a statement the
+# report already places in its block is not listed again from a later reading,
+# which knows only the line that built the backend.
+const _BRM_JULIA_REPORTED = Set{UInt}()
+function _brm_julia_report(issues, locations)
+    path = get(ENV, "BRM_SYNTAX_REPORT", "")
+    isempty(path) && return nothing
+    clean(text) = replace(text, '\t' => ' ', '\n' => ' ')
+    caller = nothing
+    open(path, "a") do io
+        for issue in issues
+            # One listing per report file: a new file starts over.
+            what = hash((path, issue.kind, issue.key, issue.written, issue.replacement))
+            file, line = _brm_julia_location(issue.key, locations)
+            if isempty(string(file))
+                what in _BRM_JULIA_REPORTED && continue
+                # A statement no block locates (`@brm y ~ ...` on one line, a
+                # model put together by a program): the caller's line.
+                caller = something(caller, _brm_julia_caller())
+                file, line = caller
+            else
+                push!(_BRM_JULIA_REPORTED, what)
+            end
+            entry = hash((what, string(file), line))
+            entry in _BRM_JULIA_REPORTED && continue
+            push!(_BRM_JULIA_REPORTED, entry)
+            println(io, join((string(issue.kind), clean(string(file)), string(line),
+                string(issue.key), clean(issue.written), clean(issue.replacement),
+                clean(issue.detail)), '\t'))
+        end
+    end
+    nothing
+end
+function _brm_julia_location(key::Symbol, locations)
+    for (name, file, line) in locations
+        name === key && return (something(file, ""), line)
+    end
+    ("", 0)
+end
+# The first frame outside this package: where the model was written or built.
+function _brm_julia_caller()
+    own = dirname(@__DIR__)
+    for frame in stacktrace()
+        file = string(frame.file)
+        (startswith(file, own) || !isabspath(file) || frame.line <= 0 ||
+            occursin("/julia/base/", file) || occursin("/stdlib/", file)) && continue
+        return (file, Int(frame.line))
+    end
+    ("", 0)
+end
+
+function _brm_julia_message(issues, locations)
+    lines = String[]
+    for issue in issues
+        file, line = _brm_julia_location(issue.key, locations)
+        where_ = line == 0 ? "" : " ($(basename(string(file))):$line)"
+        push!(lines, "`$(issue.statement)`$where_: $(issue.detail). Write `$(issue.replacement)`" *
+            (issue.kind === :law ? "." : " to apply it to each entry."))
+    end
+    head = "@brm: model code follows Julia: an undotted call means what Julia makes " *
+        "of it for its operands, and a dotted one applies to each entry."
+    length(lines) == 1 ? head * " " * only(lines) :
+        head * "\n" * join(("  $index. $line" for (index, line) in enumerate(lines)), "\n")
+end
+
+"""
+    _brm_julia_values(brmi; locations=()) -> BRMI
+
+Read every model-scope value of the finished model `brmi` as Julia reads it
+(this file's header): refuse the calls Julia does not define, with their dotted
+spellings, and give the whole-array calls Julia's meaning. A model whose code
+is Julia's already is returned as it is. `locations` names the source line of
+each statement, `(key, file, line)`, for the message. `final` says a backend
+is being built from `brmi`, so that no read is left for a later merge to bind.
+"""
+Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); locations=(),
+        final::Bool=false)
+    _brm_julia_values_active() || return brmi
+    entries = _brm_operation_entries(brmi)
+    state = _BRMJuliaValues(_brm_model_shape_probe(entries), IdDict{Any,Any}(),
+        _BRMSyntaxIssue[], IdDict{Any,Any}(), :model, nothing, false, final)
+    resolved = Any[]
+    for (key, op) in entries
+        if op isa NamedColumn && parent(op) isa ExprColumn{<:Union{typeof(assign),typeof(~)}}
+            payload = _brm_julia_payload(key, parent(op), state)
+            push!(resolved, payload === parent(op) ? op : NamedColumn(name(op), payload))
+        else
+            push!(resolved, op)
+        end
+    end
+    if !isempty(state.issues)
+        _brm_julia_report(state.issues, locations)
+        refused = filter(issue -> issue.kind !== :unread, state.issues)
+        _BRM_JULIA_SYNTAX_STRICT[] && !isempty(refused) &&
+            throw(ArgumentError(_brm_julia_message(refused, locations)))
+        # A report changes nothing: the model keeps every node it had.
+        _BRM_JULIA_SYNTAX_STRICT[] || return brmi
+    end
+    all(index -> resolved[index] === last(entries[index]), eachindex(resolved)) && return brmi
+    BRMI(NamedTuple{Tuple(first.(entries))}(Tuple(resolved)), getfield(brmi, :documentation))
+end

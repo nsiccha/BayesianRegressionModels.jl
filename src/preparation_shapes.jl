@@ -17,19 +17,23 @@ _brm_broadcast_matvec(X, b) = X .* b
 
 const _BRMRowScale = typeof(_brm_broadcast_matvec)
 
-function _brm_broadcast_observation(lhs, law::ExprColumn)
+# `lhs .~ Family.(args...)`: one law per entry, Julia's broadcast of the
+# constructor over its arguments and of `~` over the entries. It is the
+# statement `lhs ~ Family(args...)` of 0.2.x for a scalar family, which every
+# backend reads by entry; the law keeps that it was written dotted, and an
+# argument written `Ref(arg)` is one value every entry shares
+# (`_brm_dotted_law`, applied where the dotted constructor is lowered).
+# Whether the entries fit is Julia's to say (`_brm_julia_values`).
+function _brm_broadcast_observation(lhs, law::ExprColumn, dotted::Bool=true)
+    target = sprint(_show_bare, lhs)
     shape = _brm_distribution_shape(law)
     isnothing(shape) && throw(ArgumentError(
-        "@brm: `$(name(lhs)) .~` needs a constructor with a known scalar distribution type"))
+        "@brm: `$target .~` needs a constructor with a known scalar distribution type"))
     first(shape) === Distributions.Univariate || throw(ArgumentError(
-        "@brm: `$law` is a joint law. Write `$(name(lhs)) ~ $law` for one event."))
-    # A scalar event alone does not make each constructor argument scalar:
-    # Categorical takes a whole probability vector. Add families here only
-    # with their broadcast argument roles and both backend lowerings.
-    family = getf(law)
-    family isa Type && family <: Normal || throw(ArgumentError(
-        "@brm: model-scope `$(name(lhs)) .~` currently supports `Normal.(mean, scale)`; " *
-        "the broadcast argument roles of `$family` are not implemented here"))
+        "@brm: `$law` is a joint law. Write `$target ~ $law` for one event."))
+    # The law keeps its spelling: `Family.(args...)` is one law per entry, and
+    # an undotted `Family(args...)` one law every entry is drawn from.
+    dotted && (law = _brm_dotted_law(getf(law), getargs(law)...; getkwargs(law)...))
     ExprColumn(~, lhs, law; broadcast_observation=true)
 end
 
@@ -41,7 +45,7 @@ _brm_assignment_product(f, dotted, x, b) = _brm_value_product(assign, f, dotted,
 
 function _brm_value_product(owner, f, dotted, x, b)
     explicit = owner === _brm_broadcast_observation
-    f === (*) || return ExprColumn(f, x, b)
+    f === (*) || return dotted ? _brm_dotted(f, x, b) : ExprColumn(f, x, b)
     # The new dotted likelihood has no legacy meaning to preserve, even
     # when a square design would also allow a row broadcast.
     explicit && !dotted && return ExprColumn(_brm_julia_product, x, b)
@@ -73,7 +77,10 @@ function _brm_value_product(owner, f, dotted, x, b)
         product = _brm_value_matrix_product(x, b)
         isnothing(product) || return product
     end
-    ExprColumn(explicit && dotted ? _brm_dotted_product : f, x, b)
+    explicit && dotted && return ExprColumn(_brm_dotted_product, x, b)
+    # `x .* b` and `x * b` between scalars and vectors are the same entrywise
+    # node; it records which one the model wrote.
+    dotted ? _brm_dotted(f, x, b) : ExprColumn(f, x, b)
 end
 
 # Bare `*` with a matrix operand, given both operands' shapes: Julia's `*`.
