@@ -163,6 +163,12 @@ const CASES = (
     ("cells over a grouping's rows", grouped, grouped_oracle),
 )
 
+# On SBBRMI a cell's `@scan` whose seed reads only data and whose step reads a
+# parameter lands in Stan's transformed data and fails stanc ("Identifier `r`
+# not in scope"), with or without a matrix product: StanBlocks snag
+# `deterministic-sc-bcbb5d7f`. Its check passes once that fix lands.
+const SB_BLOCKED = ("a @scan recurrence per cell",)
+
 # Construction learns the length without the warning that it could not.
 function quiet_build(build)
     brmi = @test_logs min_level=Logging.Warn build(DATA)
@@ -178,15 +184,20 @@ for (label, build, oracle) in CASES
         end
     end
     @stestset "SBBRMI $label" begin
-        stan = consumer_stan(quiet_build(build), "plate_output_matrix_products_" *
-            replace(label, r"[^A-Za-z0-9]+" => "_"))
-        @test BridgeStan.param_unc_names(stan.model) == ["b"]
-        for u in POINTS
-            value, gradient = BridgeStan.log_density_gradient(
-                stan.model, u; propto=false, jacobian=true)
-            @test value ≈ oracle(u) atol=2e-11 rtol=2e-11
-            reference = (oracle(u .+ 1e-5) - oracle(u .- 1e-5)) / 2e-5
-            @test only(gradient) ≈ reference atol=2e-7 rtol=2e-7
+        stan_name = "plate_output_matrix_products_" * replace(label, r"[^A-Za-z0-9]+" => "_")
+        brmi = quiet_build(build)
+        if label in SB_BLOCKED
+            @test_broken (consumer_stan(brmi, stan_name); true)
+        else
+            stan = consumer_stan(brmi, stan_name)
+            @test BridgeStan.param_unc_names(stan.model) == ["b"]
+            for u in POINTS
+                value, gradient = BridgeStan.log_density_gradient(
+                    stan.model, u; propto=false, jacobian=true)
+                @test value ≈ oracle(u) atol=2e-11 rtol=2e-11
+                reference = (oracle(u .+ 1e-5) - oracle(u .- 1e-5)) / 2e-5
+                @test only(gradient) ≈ reference atol=2e-7 rtol=2e-7
+            end
         end
     end
 end
