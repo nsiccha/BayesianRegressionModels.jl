@@ -139,6 +139,9 @@ sum_of(values) = sum(values)
 end
 
 @testset "a nested `for` comprehension" begin
+    # Two `for` clauses collect a flattened generator (Enzyme snag reverse-through-f22f5200).
+    Enzyme.require_dogfood_repairs(:reverse_phi_anything_bytes;
+        requester="test/model_comprehensions.jl (nested `for` gradient)")
     data = (; n3=3, y=[0.5, 1.0, 2.0])
     nested = @brm data begin
         dg[1:n3] .~ Normal.(0.0, 1.0)
@@ -151,9 +154,7 @@ end
         ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     u = [0.1, -0.2, 0.3]
     @test LogDensityProblems.logdensity(problem, u) ≈ nested_oracle(u) atol=1e-10
-    # Enzyme's reverse mode cannot type `collect` of a flattened generator, in
-    # plain Julia too (Enzyme snag reverse-through-f22f5200).
-    @test_broken LogDensityProblems.logdensity_and_gradient(problem, u)[2] ≈
+    @test LogDensityProblems.logdensity_and_gradient(problem, u)[2] ≈
         fd_gradient(nested_oracle, u) atol=1e-5 rtol=1e-5
 end
 

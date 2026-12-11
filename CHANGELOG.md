@@ -88,9 +88,9 @@ instead of failing at run time.
 - A call that consumes a generator, `s = sum(exp(dg[k]) for k in 1:n)` or a
   caller-defined function of one, is Julia the same way.
 - A nested `for` comprehension (`[a[i] * a[j] for i in 1:n for j in 1:i]`)
-  evaluates, but Enzyme's reverse mode cannot yet differentiate `collect` of a
-  flattened generator, in plain Julia too (Enzyme snag
-  `reverse-through-f22f5200`).
+  evaluates on RKBRMI. Its reverse gradient failed with the Enzyme pin used
+  for 0.2.563. Enzyme dogfood's `reverse_phi_anything_bytes` repair lets
+  reverse mode differentiate `collect` of the flattened generator.
 - SBBRMI refuses such a comprehension at construction, naming it: a Stan model
   block has no comprehension.
 

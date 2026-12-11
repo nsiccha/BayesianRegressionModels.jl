@@ -846,7 +846,11 @@ const PINS = [
     # gather `M[idx, :]` no longer fails with "Illegal replace ficticious phi"
     # (Enzyme snag bruno-qtcf-rk-re-2f0e4cdf; grouped `hsgp(x; by=g)` in
     # test/rk_law_overlay.jl, time smooths in test/component_collections.jl).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "8d569e3360f5c2cd52d46cfac862eeab67d16931"),  # dogfood
+    # 0b1958ee / libEnzyme 53a4fcd8 contains f6e8c624 and cc635d02, which
+    # registers `reverse_phi_anything_bytes` (Enzyme snag reverse-through-f22f5200).
+    # Reverse can differentiate the flattened generator collected by a nested
+    # `for` comprehension in test/model_comprehensions.jl.
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "0b1958ee91c595a01e94d7d53bb948f3726fc9ba"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag
