@@ -31,7 +31,11 @@ instead of failing at run time.
     `Ref(arg)` passes
     an argument whole to every entry's law, as in Julia
     (`b .~ Categorical.(Ref(p))`), and an undotted law under `.~` is one law
-    every entry is drawn from (`b .~ Categorical(p)`). Each gives both
+    every entry is drawn from (`b .~ Categorical(p)`). A mixture whose
+    components differ by entry lists each entry's laws with `vcat.`:
+    `y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))`;
+    one whose components are the same for every entry stays
+    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`. Each gives both
     backends the program its undotted 0.2.x statement gives.
   - A model prints its dotted operators, calls and laws as they were written.
   - `BRM_SYNTAX_REPORT=<file>` lists what 0.3.0 will refuse or read

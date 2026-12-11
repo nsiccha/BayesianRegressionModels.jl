@@ -151,6 +151,19 @@ end
             y .~ interval_censored.(Normal.(mu, s); upper=hi)
         end), "y .~ interval_censored.(Normal.(mu, s); upper=hi)",
             "y .~ interval_censored.(Normal.(mu, s), hi)"),
+        # A mixture: `vcat.(A, B)` is each row's list of laws, and the weights
+        # go whole to every row.
+        (() -> @brm(d, begin
+            mu1 ~ 1 + x
+            mu2 ~ 1
+            y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [0.4, 0.6])
+        end), "y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [0.4, 0.6])",
+            "y .~ MixtureModel.(vcat.(Normal.(mu1, 0.5), Normal.(mu2, 0.5)), Ref([0.4, 0.6]))"),
+        (() -> @brm(d, begin
+            wts ~ Dirichlet([1.0, 1.0])
+            y ~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)
+        end), "y ~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)",
+            "y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)"),
         # An explicit statement's law is Julia's too.
         (() -> @brm(d, begin
             mu ~ 1 + x
@@ -222,6 +235,15 @@ end
             mu ~ 1 + x
             s ~ Exponential(1)
             y .~ interval_censored.(Normal.(mu, s), hi)
+        end),
+        () -> @brm(d, begin
+            mu1 ~ 1 + x
+            mu2 ~ 1
+            y .~ MixtureModel.(vcat.(Normal.(mu1, 0.5), Normal.(mu2, 0.5)), Ref([0.4, 0.6]))
+        end),
+        () -> @brm(d, begin
+            wts ~ Dirichlet([1.0, 1.0])
+            y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)
         end),
         # A predictor formula keeps its formula operators.
         () -> @brm(d, begin

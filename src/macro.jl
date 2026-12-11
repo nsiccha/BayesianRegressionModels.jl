@@ -3737,11 +3737,32 @@ function _brm_dotted_law(@nospecialize(f), @nospecialize(args...); kwargs...)
         unwrapped[i] = only(getargs(arg))
         spelling |= _BRM_DOTTED << i
     end
+    for (i, arg) in enumerate(unwrapped)
+        laws = _brm_stacked_laws(arg)
+        isnothing(laws) || (unwrapped[i] = laws)
+    end
     if _brm_keyword_bound_wrapper(f) && length(unwrapped) == 2 && isempty(kwargs)
         return _brm_spelled_column(f, (unwrapped[1],), (; upper=unwrapped[2]),
             _BRM_DOTTED | _BRM_BOUND_ARGUMENTS)
     end
     _brm_spelled_column(f, Tuple(unwrapped), (; kwargs...), spelling)
+end
+
+# A list of laws, as the components of a mixture are: `[Normal(m1, s), Normal(m2, s)]`.
+_brm_is_law_list(@nospecialize(x)) =
+    x isa AbstractVector && !isempty(x) && all(entry -> entry isa ExprColumn, x)
+# `vcat.(A, B)` in a dotted law is, for each entry, the list of that entry's
+# laws from `A` and `B`: the components of `MixtureModel.(vcat.(Normal.(m1, s),
+# Normal.(m2, s)), Ref(w))`. The node holds the list `[A, B]` every backend
+# reads, with `A` and `B` spelled as written; `nothing` for any other argument.
+function _brm_stacked_laws(@nospecialize(arg))
+    arg isa ExprColumn || return nothing
+    f = getf(arg)
+    f isa _BRMBroadcastCall && f.f === vcat && isempty(getkwargs(arg)) || return nothing
+    laws = getargs(arg)
+    !isempty(laws) && all(law -> law isa ExprColumn && _brm_prior_expression(law), laws) ||
+        return nothing
+    [laws...]
 end
 
 # `x`'s call with other operands, spelled as `x` is. Every pass that rebuilds
@@ -4721,6 +4742,17 @@ function _brm_show_operand(io::IO, x, outer::Int; left::Bool=false)
 end
 # A bare symbol argument is a name as written (a `|ID|`, an address slot).
 _brm_show_operand(io::IO, x::Symbol, _outer::Int; left::Bool=false) = print(io, x)
+# A literal vector of model values prints as written: the components of
+# `MixtureModel([Normal(mu1, s), Normal(mu2, s)], w)`.
+function _brm_show_operand(io::IO, x::AbstractVector, _outer::Int; left::Bool=false)
+    any(entry -> entry isa Union{ExprColumn,NamedColumn}, x) || return show(io, x)
+    print(io, "[")
+    for (i, entry) in enumerate(x)
+        i == 1 || print(io, ", ")
+        _brm_show_operand(io, entry, 0)
+    end
+    print(io, "]")
+end
 _brm_show_operand(io::IO, x::Real, outer::Int; left::Bool=false) =
     _brm_show_number(io, x, outer, left)
 function _brm_show_number(io::IO, x::Real, outer::Int, left::Bool)
@@ -4810,7 +4842,17 @@ function _brm_show_call(io::IO, x::ExprColumn; dotted=false)
         i == 1 || print(io, ", ")
         shared = _brm_is_shared(x, i)
         shared && print(io, "Ref(")
-        _brm_show_operand(io, arg, 0)
+        if !shared && _brm_is_dotted(x) && _brm_is_law_list(arg)
+            # One list of laws per entry, as written.
+            print(io, "vcat.(")
+            for (j, law) in enumerate(arg)
+                j == 1 || print(io, ", ")
+                _brm_show_operand(io, law, 0)
+            end
+            print(io, ")")
+        else
+            _brm_show_operand(io, arg, 0)
+        end
         shared && print(io, ")")
     end
     _brm_show_keywords(io, x)

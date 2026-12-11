@@ -268,6 +268,17 @@ function law_chain_edits!(edits, source::String, law, want)
                 !(is_call(arg) && callee_name(arg) == "Ref")
             push!(edits, Edit(first_byte(arg), "Ref("), Edit(last_byte(arg) + 1, ")"))
         end
+        # `[a, b]` becomes `vcat.(a, b)`: each entry's list of laws, as the
+        # components of a mixture that differ by entry.
+        if target isa Expr && target.head === :. && target.args[1] === :vcat &&
+                target.args[2] isa Expr && kind(arg) == "vect"
+            elements = collect(children(arg))
+            length(elements) == length(target.args[2].args) || return false
+            push!(edits, Edit(first_byte(arg), "vcat.(", 1), Edit(last_byte(arg), ")", 1))
+            for (element, wanted_element) in zip(elements, target.args[2].args)
+                law_chain_edits!(edits, source, element, wanted_element) || return false
+            end
+        end
     end
     if callee_name(law) in LAW_WRAPPERS && !isempty(args) &&
             (is_call(args[1]) || is_dotcall(args[1])) && !is_infix(args[1])

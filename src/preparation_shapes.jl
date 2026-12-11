@@ -26,14 +26,14 @@ const _BRMRowScale = typeof(_brm_broadcast_matvec)
 # Whether the entries fit is Julia's to say (`_brm_julia_values`).
 function _brm_broadcast_observation(lhs, law::ExprColumn, dotted::Bool=true)
     target = sprint(_show_bare, lhs)
+    # The law keeps its spelling: `Family.(args...)` is one law per entry, and
+    # an undotted `Family(args...)` one law every entry is drawn from.
+    dotted && (law = _brm_dotted_law(getf(law), getargs(law)...; getkwargs(law)...))
     shape = _brm_distribution_shape(law)
     isnothing(shape) && throw(ArgumentError(
         "@brm: `$target .~` needs a constructor with a known scalar distribution type"))
     first(shape) === Distributions.Univariate || throw(ArgumentError(
         "@brm: `$law` is a joint law. Write `$target ~ $law` for one event."))
-    # The law keeps its spelling: `Family.(args...)` is one law per entry, and
-    # an undotted `Family(args...)` one law every entry is drawn from.
-    dotted && (law = _brm_dotted_law(getf(law), getargs(law)...; getkwargs(law)...))
     ExprColumn(~, lhs, law; broadcast_observation=true)
 end
 

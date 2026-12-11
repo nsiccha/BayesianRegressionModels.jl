@@ -409,6 +409,16 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             push!(entries, nothing)
             continue
         end
+        if _brm_is_law_list(arg)
+            # The components of a mixture. Dotted and not in `Ref`, the list
+            # is `vcat.(laws...)`: one list per entry.
+            stacked = dotted && !_brm_is_shared(law, i)
+            shape = _brm_julia_stack_shape(arg, state, stacked)
+            shape isa Tuple || return shape
+            push!(shapes, shape)
+            push!(entries, _BRM_PROBE_PLACEHOLDER)
+            continue
+        end
         if arg isa ExprColumn && _brm_prior_expression(arg)
             # The law a wrapper modifies.
             shape = _brm_julia_law_shape(arg, state)
@@ -431,6 +441,11 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
     end
     problem = _brm_julia_law_entry(f, entries, dotted)
     isnothing(problem) || return problem
+    if dotted && f isa Type && f <: MixtureModel && length(shapes) >= 2 &&
+            !_brm_is_shared(law, 2) && !isempty(shapes[2])
+        return _BRMLawProblem("each entry of `MixtureModel.(...)` would get one number " *
+            "of the weights; all of them go to every entry as `Ref(weights)`")
+    end
     if dotted
         # Julia's broadcast passes a keyword whole to every call. A bound
         # written as an argument is broadcast like one.
@@ -458,6 +473,42 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
 end
 
 _brm_julia_law_name(@nospecialize(f)) = sprint(_show_call_head, f)
+
+# The shape of a list of laws. `stacked`: the list is `vcat.(laws...)`, one
+# list per entry, and has the broadcast shape of its laws. Otherwise it is one
+# list, and each of its laws is one law.
+function _brm_julia_stack_shape(laws::AbstractVector, state::_BRMJuliaValues, stacked::Bool)
+    shapes = Any[]
+    # A law over a value of unknown size (an intercept-only predictor) leaves
+    # the list's shape to its other laws.
+    unknown = false
+    for law in laws
+        shape = _brm_julia_law_shape(law, state)
+        isnothing(shape) && (unknown = true; continue)
+        shape isa Tuple || return shape
+        push!(shapes, shape)
+    end
+    unknown && all(isempty, shapes) && return nothing
+    if !stacked
+        all(isempty, shapes) && return ()
+        return _BRMLawProblem("a list of laws takes one law in each place, and " *
+            "`$(sprint(_show_bare, first(law for (law, shape) in zip(laws, shapes) if !isempty(shape))))` " *
+            "is one law per entry; `vcat.(laws...)` is each entry's list")
+    end
+    # Julia's `vcat.` of single values is one plain vector, which the enclosing
+    # broadcast would then walk.
+    all(isempty, shapes) && return _BRMLawProblem(
+        "`vcat.(...)` of single laws is one list, which the broadcast would take " *
+        "apart; a list every entry shares is `Ref([laws...])`")
+    try
+        Base.Broadcast.broadcast_shape(shapes...)
+    catch err
+        err isa DimensionMismatch || rethrow()
+        _BRMLawProblem("the laws of the list have " *
+            join((string(prod(shape)) for shape in shapes if !isempty(shape)), " and ") *
+            " entries, which do not line up")
+    end
+end
 _brm_julia_is_nothing(@nospecialize(x)) =
     x === nothing || x isa NamedColumn && _brm_is_nothing_column(x)
 
@@ -600,8 +651,18 @@ _brm_julia_has_array(state::_BRMJuliaValues, @nospecialize(arg)) =
     !isempty(_brm_julia_size(something(_brm_julia_operand(arg, state), 0.0)))
 _brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn) = any(getargs(law)) do arg
     arg isa ExprColumn && _brm_prior_expression(arg) ? _brm_julia_law_has_array(state, arg) :
+    _brm_is_law_list(arg) ? any(entry -> _brm_julia_law_has_array(state, entry), arg) :
         _brm_julia_has_array(state, arg)
 end
+# Whether a law of a list is one law per entry: an argument of it is an array,
+# or a model value whose size is not known here.
+_brm_julia_law_varies(state::_BRMJuliaValues, law::ExprColumn) =
+    _brm_julia_law_has_array(state, law) || any(getargs(law)) do arg
+        arg isa Union{Number,AbstractArray{<:Number}} && return false
+        arg isa ExprColumn && _brm_prior_expression(arg) && return _brm_julia_law_varies(state, arg)
+        value = _brm_julia_operand(arg, state)
+        ismissing(value) || isnothing(value)
+    end
 # `outer`: the statement's own law is dotted whatever its arguments are; a law
 # inside it (`TDist(5.0)` in `LocationScale.(mu, sigma, TDist(5.0))`) is one
 # law for every entry unless an argument of its own is an array.
@@ -613,10 +674,15 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
         target=nothing)
     outer || _brm_julia_law_has_array(state, law) || return law
     args = Any[arg isa ExprColumn && _brm_prior_expression(arg) ?
-        _brm_julia_dotted_law(state, arg, false) : arg for arg in getargs(law)]
+            _brm_julia_dotted_law(state, arg, false) :
+        _brm_is_law_list(arg) ? [_brm_julia_law_varies(state, entry) ?
+            _brm_julia_dotted_law(state, entry, true) : entry for entry in arg] :
+            arg for arg in getargs(law)]
     args, kwargs, bounds = _brm_julia_positional_bounds(state, getf(law), args, getkwargs(law))
+    # The arguments that may have to be passed whole: arrays, and a list of laws.
     arrays = [i for (i, arg) in enumerate(args) if i <= 7 && !_brm_julia_is_nothing(arg) &&
-        !(arg isa ExprColumn && _brm_prior_expression(arg)) && _brm_julia_has_array(state, arg)]
+        !(arg isa ExprColumn && _brm_prior_expression(arg)) &&
+        (_brm_is_law_list(arg) || _brm_julia_has_array(state, arg))]
     # The fewest arguments passed whole with which Julia builds each entry.
     for count in 0:length(arrays), wrapped in _brm_julia_subsets(arrays, count)
         spelling = reduce(|, (_BRM_DOTTED << i for i in wrapped); init=_BRM_DOTTED | bounds)

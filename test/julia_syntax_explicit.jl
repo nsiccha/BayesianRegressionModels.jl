@@ -136,6 +136,27 @@ const explicit_pairs = (
             s ~ Exponential(1)
             y .~ interval_censored.(Normal.(mu, s), hi)
         end)),
+    # `vcat.(A, B)` is each row's list of laws; the weights go whole to every row.
+    "a mixture whose components differ by row" => (
+        @brm(explicit_rows, begin
+            mu1 ~ 1 + x
+            mu2 ~ 1
+            y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [0.4, 0.6])
+        end),
+        @brm(explicit_rows, begin
+            mu1 ~ 1 + x
+            mu2 ~ 1
+            y .~ MixtureModel.(vcat.(Normal.(mu1, 0.5), Normal.(mu2, 0.5)), Ref([0.4, 0.6]))
+        end)),
+    "one mixture every row is drawn from" => (
+        @brm(explicit_rows, begin
+            wts ~ Dirichlet([1.0, 1.0])
+            y ~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)
+        end),
+        @brm(explicit_rows, begin
+            wts ~ Dirichlet([1.0, 1.0])
+            y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)
+        end)),
     "arithmetic inside a law" => (
         @brm(explicit_rows, begin
             mu ~ 1 + x
@@ -215,6 +236,10 @@ const explicit_pairs = (
     @test occursin("y .~ censored.(Normal.(mu, s), lo, nothing)", shown("a bound that differs by row"))
     @test occursin("y .~ interval_censored.(Normal.(mu, s), hi)",
         shown("an interval's upper end by row"))
+    @test occursin("y .~ MixtureModel.(vcat.(Normal.(mu1, 0.5), Normal.(mu2, 0.5)), Ref([0.4, 0.6]))",
+        shown("a mixture whose components differ by row"))
+    @test occursin("y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], wts)",
+        shown("one mixture every row is drawn from"))
 end
 
 @stestset "the syntax report names each implicit spelling's replacement and changes nothing" begin
