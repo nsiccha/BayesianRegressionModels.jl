@@ -1684,6 +1684,7 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     # the subject-count witness in the no-random-effects panel form. A
     # `groups(...)` plate's cells are its grouping's labels instead.
     anchor = isnothing(header) ? _brm_plate_range_input(range) : nothing
+    first_axis = isnothing(header) && isxcall(range, :axes)
     header === nothing && add_input(grouped(anchor))
 
     function rewrite(ex, bound=Set{Symbol}())
@@ -1781,11 +1782,10 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
         if header === nothing && ex.head === :ref && length(ex.args) >= 3 &&
                 any(a -> a === i, ex.args[2:end]) && ex.args[1] isa Symbol
             source = ex.args[1]
-            source === anchor && error(
+            !first_axis && source === anchor && error(
                 "@brm: `@plate for $i in $header_source` has one cell per entry " *
                 "`$anchor[$i]` of `$anchor`, not one per row, so the cell cannot read " *
-                "`$anchor` along an axis; iterate a vector with one entry per row, " *
-                "`@plate for $i in eachindex(y)`, and read `$anchor[$i, :]` in the cell")
+                "`$anchor` along an axis. Use `@plate for $i in axes($anchor, 1)` for rows")
             shown = sprint(Base.show_unquoted, ex)
             source in output_set && error(
                 "@brm: `$shown` reads the plate output `$source` along an axis; a " *
@@ -1912,7 +1912,7 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     cell = _brm_plate_loop(authored)[3]
     authored_stmts = Meta.isexpr(cell, :block) ? cell.args : Any[cell]
     source = _brm_plate_source(i, range, authored_stmts, cell_groupings, groupings)
-    plate = (; index=i, anchor,
+    plate = (; index=i, anchor, first_axis,
         header, bindings=Tuple((; name, groupings[name]...) for name in cell_groupings),
         authored_reads=_brm_plate_authored_reads(cell, i, groupings))
     block = Expr(:block, rewritten...)

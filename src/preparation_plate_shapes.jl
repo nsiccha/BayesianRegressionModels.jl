@@ -102,15 +102,16 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe)
     block = lambda.args[2]
     outputs = _brm_inline_outputs(body)
     isempty(outputs) && (outputs = (name(target),))
-    slices = _brm_probe_plate_inputs(inputs, probe)
+    slices = _brm_probe_plate_inputs(inputs, probe, _brm_kernel_first_axis(body, inputs))
     any(ismissing, slices) && return missing
-    counts = unique(length.(slices))
+    counts = unique(_brm_data_rows.(slices))
     length(counts) == 1 || throw(ArgumentError(
         "the plate's inputs have different numbers of cells ($(join(counts, ", ")))"))
     # The model values the cell reads by name, as placeholders of their shape.
     shared = _BRMScope(Dict{Symbol,Any}(), nothing, _brm_inline_scope(body))
     locals = _brm_probe_cell_locals(block)
-    for key in _brm_cell_value_refs!(Set{Symbol}(), block, Set{Symbol}(params))
+    reads = _brm_cell_value_refs!(Set{Symbol}(), block)
+    for key in setdiff(reads, params)
         key in locals && continue
         value = _brm_probe_model_name(key, probe)
         value === _BRM_NOT_A_MODEL_NAME && continue
@@ -126,7 +127,9 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe)
         scope = _brm_child_scope(shared)
         index === nothing || (scope.vars[index] = c)
         for (param, slice) in zip(params, slices)
-            scope.vars[param] = slice[c]
+            # A range used only for its extent needs no element. A direct
+            # M[i] is linear, while M[i, :] reads the shared matrix above.
+            param in reads && (scope.vars[param] = slice[c])
         end
         result = _brm_probe_cell!(scope, cell_block)
         for output in outputs
@@ -178,11 +181,12 @@ end
 
 # Each kernel input as its vector of cell slices: a row of a vector the plate
 # ranges over, or the entries `ragged(x, group, cells)` gathers for the cell.
-function _brm_probe_plate_inputs(inputs, probe::_BRMShapeProbe)
+function _brm_probe_plate_inputs(inputs, probe::_BRMShapeProbe, first_axis)
     raggeds = [input for input in inputs if input isa ExprColumn && getf(input) === ragged]
     cells = isempty(raggeds) ? nothing :
         _brm_kernel_plate_cells(raggeds; prefix="@brm shape probe")
-    Any[_brm_probe_plate_input(input, cells, probe) for input in inputs]
+    Any[first_axis && i == 1 ? _brm_probe_value(input, probe) :
+        _brm_probe_plate_input(input, cells, probe) for (i, input) in enumerate(inputs)]
 end
 function _brm_probe_plate_input(input, _cells, probe)
     value = _brm_probe_value(input, probe)

@@ -1018,7 +1018,7 @@ end
 # which binding never reads: the graph computes it once the design is bound.
 function _rk_design_cell_check!(add, kernel, has)
     per_cell = unique!(Symbol[input.column for input in kernel.inputs
-        if input.kind === :element && has(input.column)])
+        if input.kind in (:element, :first_axis) && has(input.column)])
     cells = has(kernel.cell_column) ? [kernel.cell_column] : Symbol[]
     joins = unique!([input.partition for input in kernel.inputs if input.kind === :gather &&
         get(input, :partition, nothing) !== nothing &&
@@ -1029,7 +1029,7 @@ function _rk_design_cell_check!(add, kernel, has)
         for cell in cells
             _brm_kernel_subject_values(_brm_df_column(design, cell), cell; prefix="RK backend")
         end
-        lengths = Int[length(_brm_df_column(design, column)) for column in (cells..., per_cell...)]
+        lengths = Int[_brm_data_rows(_brm_df_column(design, column)) for column in (cells..., per_cell...)]
         all(==(first(lengths)), lengths) || error(
             "RK backend: kernel `$name` positional inputs disagree on subject count")
         column(c) = _brm_df_column(design, c)

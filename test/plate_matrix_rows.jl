@@ -177,6 +177,14 @@ row_at_cell(data) = @brm data begin
         y[i] ~ Normal(c[i] * share[1], 1.0)
     end
 end
+row_axis(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    M = reshape(exp.(z), n4, n3)
+    @plate for i in axes(M, 1)
+        share = M[i, :] ./ sum(M[i, :])
+        y[i] ~ Normal(c[i] * share[1], 1.0)
+    end
+end
 row_at_index(data) = @brm data begin
     z[1:n12] .~ Normal.(0.0, 1.0)
     M = reshape(exp.(z), n4, n3)
@@ -209,6 +217,12 @@ end
 data_row_at_cell(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
     @plate for i in eachindex(y)
+        y[i] ~ Normal(b * sum(X[i, :] .* wts), 1.0)
+    end
+end
+data_row_axis(data) = @brm data begin
+    b ~ Normal(0.0, 1.0)
+    @plate for i in axes(X, 1)
         y[i] ~ Normal(b * sum(X[i, :] .* wts), 1.0)
     end
 end
@@ -323,6 +337,36 @@ end
     check_cell_read(data_row_at_cell(P), data_row_at_index(P), "data_row_at_cell")
 end
 
+@stestset "axes(M, 1) gives one cell per row of a model or data matrix" begin
+    check_same(row_axis(P), row_at_cell(P), "row_axis")
+    check_same(data_row_axis(P), data_row_at_cell(P), "data_row_axis")
+    # A model matrix remains the range even beside a bound response vector.
+    main = BRM._rk_emit_ast(BRM._brm_rk_plan(row_axis(P))).main
+    @test occursin("axes(M, 1)", sprint(Base.show_unquoted, main))
+    shorter = merge(P, (; X=P.X[1:2, :], y=P.y[1:2]))
+    sb(data) = SBBRMI(data_row_axis(data); mod=@__MODULE__, total_groups=())
+    @test stan_data(reprocess(sb(P), shorter)) == stan_data(sb(shorter))
+    @test any(p -> occursin("first axis of `X`", p), brm_description(sb(P)).prose)
+end
+
+@stestset "axes(M, 1) alone sizes a collected output and keeps linear reads" begin
+    cells = @brm P begin
+        b ~ Normal(0.0, 1.0)
+        @plate for i in axes(X, 1)
+            mu[i] = b * (X[i] + sum(X[i, :]))
+        end
+        y ~ Normal(mu, 1.0)
+    end
+    x = [P.X[i] + sum(P.X[i, :]) for i in axes(P.X, 1)]
+    reference = @brm (; x, P.y) begin
+        b ~ Normal(0.0, 1.0)
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(b * x[i], 1.0)
+        end
+    end
+    check_cell_read(cells, reference, "row_only")
+end
+
 @stestset "a cell slice M[i] beside M[i, :] takes its own name" begin
     check_same_rk(slice_and_row_at_cell(P), slice_and_row_at_index(P))
 end
@@ -346,13 +390,6 @@ end
     @test occursin("one cell slice", message(() -> @eval @brm begin
         @plate for p in groups(series)
             y[p] ~ Normal(sum(G[:, p]), 1.0)
-        end
-    end))
-    # A plate range's array is sliced one entry per cell, so its cells are
-    # not rows.
-    @test occursin("not one per row", message(() -> @eval @brm begin
-        @plate for i in axes(M, 1)
-            y[i] ~ Normal(sum(M[i, :]), 1.0)
         end
     end))
     @test occursin("reads rows of the plate output", message(() -> @eval @brm begin
