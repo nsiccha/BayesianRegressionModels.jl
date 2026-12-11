@@ -692,7 +692,7 @@ non-centered, such a completion's missing entries are unit draws observing
 their law's density in their unit's conditional; the fits that take a `@brm`
 model ([`brm_nlme_fit`](@ref), `brm_two_stage_fit`, `brm_svi_fit`) lower
 exactly those completions non-centered themselves. A latent a `@plate` cell
-declares (`x ~ Normal(loc[i], s)`, brm-use `kernel.md`), and the sampled locals
+declares (`x .~ Normal.(loc[i], s)`, brm-use `kernel.md`), and the sampled locals
 of a component called in a cell, are `:shared_latent` coordinates, read as the
 entries of a top-level vector `x[1:n] .~ Law` are: their authored law stays in
 the population prior, they enter θ (or are fixed by `shared_point`), and
@@ -789,7 +789,7 @@ function _brm_nlme_unit_reading_priors(backend::RKBRMI, view)
             "tell whether its prior reads the units' draws. Until then each argument " *
             "of the law can be the cell's data (`loc[i]`), a number or a sampled " *
             "scalar on its own (`s`). For a location law, the same model reads the " *
-            "location where the cell reads the latent (`d ~ Normal(loc[i], s)`, then " *
+            "location where the cell reads the latent (`d .~ Normal.(loc[i], s)`, then " *
             "`x = m .+ d`); `brm_svi_fit`'s default linear coupling then keeps the " *
             "dependence between `d` and `m`. ReactiveKernels reported: " *
             sprint(showerror, error))
@@ -840,7 +840,7 @@ function _brm_nlme_refuse_unit_reading_priors(backend::RKBRMI, view)
             "conditional omits while the lockstep gradient carries it, so no NLME " *
             "route reads it exactly. For a location law, keep the part of the " *
             "location that reads no unit draw in the law and add the rest where " *
-            "the cell reads the latent (`d ~ Normal(loc[i], s)`, then " *
+            "the cell reads the latent (`d .~ Normal.(loc[i], s)`, then " *
             "`x = m[i] .+ d`): the same model, whose law reads no unit draw.")
     end
     _brm_nlme_error("brm_nlme_view: the prior of the shared " *

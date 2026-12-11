@@ -301,7 +301,7 @@ end
         end
         @test err isa BRM.BRMNLMEViewError
         @test occursin("cell latent `x`", sprint(showerror, err))
-        @test occursin("`d ~ Normal(loc[i], s)`", sprint(showerror, err))
+        @test occursin("`d .~ Normal.(loc[i], s)`", sprint(showerror, err))
     end
     # The rewrite the message names is the same model and has a reading.
     m = brm_nlme_model(RKBRMI(deviation_latent_model(data)); ad_backend=NLME_AD)
