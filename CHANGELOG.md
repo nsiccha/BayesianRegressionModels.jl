@@ -23,6 +23,10 @@ instead of failing at run time.
   through a two-argument provider and a `; D` one), differentiable in both
   vectors. It replaces reading one distribution as a series in `delay`,
   padded with zeros to the sum's support.
+- A model that names `convolve_delays`' result needs StanBlocks 0.2.102, which
+  evaluates its size `D > 0 ? D : A + B - 1` in `stan_descriptor`. The
+  EpiRenewal project and the test environment raise their StanBlocks floor to
+  0.2.102 and pin its `devibe` merge `e8750dd23b1d`.
 
 ## 0.2.568
 
