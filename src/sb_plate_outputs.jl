@@ -17,7 +17,7 @@ _sb_plate_output(x, data) = _sb_kernel_producer(x) !== nothing ||
     name(x) in get(data, _SB_KERNEL_OUTPUT_READS_KEY, ())
 
 # The Stan call for a model-scope read of a plate output, or `nothing` when
-# `x` is not one: `out[i]`, `sum(out)` and `sum(out[idx])`.
+# `x` is not one: `out[i]`, `sum(out)`, `sum(out[idx])` and `reduce(vcat, out)`.
 _sb_plate_output_read(x::ExprColumn, data) = _sb_plate_output_read(getf(x), x, data)
 _sb_plate_output_read(_f, _x, _data) = nothing
 function _sb_plate_output_read(::typeof(getindex), x, data)
@@ -33,6 +33,19 @@ function _sb_plate_output_read(::typeof(sum), x, data)
     cells === nothing && return nothing
     Expr(:call, brm_plate_sum, (_sb_scalar_expr(arg, data) for arg in cells)...)
 end
+# `reduce(vcat, out)` lays the cells end to end, `reduce(vcat, out[idx])` the
+# cells `idx` (snag `matrix-times-a-p-874d60b8`). `vcat` is passed by name, so
+# the builder binds it as an unbound read.
+function _sb_plate_output_read(::typeof(reduce), x, data)
+    args = getargs(x)
+    (length(args) == 2 && isempty(getkwargs(x)) && _sb_is_vcat(first(args))) ||
+        return nothing
+    cells = _sb_plate_output_cells(last(args), data)
+    cells === nothing && return nothing
+    Expr(:call, brm_plate_flat, (_sb_scalar_expr(arg, data) for arg in cells)...)
+end
+_sb_is_vcat(f) = f === vcat
+_sb_is_vcat(x::NamedColumn) = parent(x) isa MissingColumn && name(x) === :vcat
 # `(out,)` for a plate output `out`, `(out, idx)` for `out[idx]`.
 _sb_plate_output_cells(x, data) = _sb_plate_output(x, data) ? (x,) : nothing
 _sb_plate_output_cells(x::ExprColumn, data) = _sb_plate_output_cells(getf(x), x, data)

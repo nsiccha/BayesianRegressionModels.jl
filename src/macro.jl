@@ -3710,11 +3710,11 @@ declaration: `merge(lp_fragment, obs_fragment)` and
 likelihood. The fragment's reads then refer to the declaration, as they would
 in one block.
 """
-Base.merge(a::BRMI, b::BRMI) = _brm_resolve_forward_reads(
+Base.merge(a::BRMI, b::BRMI) = _brm_bind_plate_products(_brm_resolve_forward_reads(
     BRMI(Base.merge(a.operations,
         _brm_drop_shadowing_reads(b.operations, a.operations)),
         _brm_merge_documentation(a, b)),
-    _brm_read_binding_names(a, b))
+    _brm_read_binding_names(a, b)))
 Base.merge(a::BRMI, b::BRMI, rest::BRMI...) =
     foldl(Base.merge, rest; init=Base.merge(a, b))
 
@@ -4012,7 +4012,8 @@ Base.@nospecializeinfer function _brm_finalize_operations(
         forward::Tuple{Vararg{Symbol}}=())
     isempty(captures) || (operations = Base.merge(operations, captures))
     operations = _brm_restricted_operations(operations)
-    _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward)
+    _brm_bind_plate_products(
+        _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward))
 end
 
 # A prior `x ~ restricted(D(args...), lower, upper)` is the declaration-bound

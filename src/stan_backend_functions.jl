@@ -211,6 +211,7 @@ function brm_ordinal_rng end
 function brm_periodic_cov end
 function brm_plate_cell end
 function brm_plate_cells end
+function brm_plate_flat end
 function brm_plate_row_pairs end
 function brm_plate_sum end
 function brm_r2d2_scale end
