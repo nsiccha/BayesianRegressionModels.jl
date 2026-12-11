@@ -16,6 +16,7 @@
 # this file turns it on for its own models. 0.3.0 has no other reading and the
 # switch goes away.
 using Test, Distributions, LinearAlgebra, BayesianRegressionModels
+using ReactiveKernels, ReactiveKernelsPPL
 
 const strict_syntax = BayesianRegressionModels._BRM_JULIA_SYNTAX_STRICT
 const strict_syntax_before = strict_syntax[]
@@ -269,6 +270,41 @@ end
         @test occursin("y .~ Normal.(", message)
         @test occursin("  1. ", message) && occursin("  2. ", message)
     end
+end
+
+# Each backend runs Julia's meaning or says, when it is built, that it cannot;
+# it never reads the call another way.
+@testset "RKBRMI refuses a whole-array call it has no derivative for" begin
+    d = (; y2=[0.3, -0.4], v2=[0.5, 1.5], S=[1.0 0.2; 0.2 2.0])
+    rk(build) = refusal(() -> rkppl_source(RKBRMI(build())))
+    # Julia's `exp` of a square matrix is the matrix exponential.
+    message = rk(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        y2 .~ Normal.(exp(a .* S) * v2, 1)
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("RKBRMI: `exp(a .* S)`", message)
+        @test occursin("has no derivative", message)
+        @test occursin("Write `exp.(a .* S)`", message)
+    end
+    # A quotient of matrices solves a linear system.
+    message = rk(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        y2 .~ Normal.((a .* S) / S * v2, 1)
+    end))
+    @test message !== nothing && occursin("has no derivative", message)
+    # Over data alone the call is a constant, and an integer power of a
+    # sampled matrix differentiates.
+    @test rk(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        E = exp(S)
+        y2 .~ Normal.(a .* (E * v2), 1)
+    end)) === nothing
+    @test rk(() -> @brm(d, begin
+        a ~ Normal(0, 1)
+        y2 .~ Normal.((a .* S) ^ 2 * v2, 1)
+    end)) === nothing
 end
 
 finally
