@@ -192,9 +192,11 @@ end
     build() = @brm d begin
         a ~ Normal(0, 1)
         s ~ Exponential(1)
+        p ~ Dirichlet([2.0, 5.0])
         mu = a + x * w - exp(x) / 2
         y ~ Normal(mu, s)
         cnt ~ Poisson(exp(a * x))
+        b01 ~ Categorical(p)
     end
     explicit() = @brm d begin
         a ~ Normal(0, 1)
@@ -222,7 +224,9 @@ end
     @test !haskey(replacements, "exp(x) / 2")
     @test !haskey(replacements, "a * x")
     @test count(row -> row[1] == "refused", rows) == 4
-    @test count(row -> row[1] == "law", rows) == 2
+    # A law whose array argument it takes whole is one law for every entry.
+    @test replacements["b01 ~ Categorical(p)"] == "b01 .~ Categorical(p)"
+    @test count(row -> row[1] == "law", rows) == 3
     # The explicit spellings are Julia's already: nothing is listed.
     clean = tempname()
     withenv(explicit, "BRM_SYNTAX_REPORT" => clean)

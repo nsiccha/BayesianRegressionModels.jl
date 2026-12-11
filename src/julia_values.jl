@@ -549,8 +549,9 @@ end
 # each argument an entry's law needs whole wrapped in `Ref`. A name the data
 # does not hold keeps its spelling: it is a response left out, or a vector the
 # arguments size, and reads the same either way.
-_brm_julia_law_suggestion(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprColumn, _target) =
-    _brm_julia_law_text(lhs, _brm_julia_dotted_law(state, law, true), true, nothing)
+_brm_julia_law_suggestion(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprColumn, target) =
+    _brm_julia_law_text(lhs, _brm_julia_dotted_law(state, law, true,
+        isnothing(target) ? nothing : target.size), true, nothing)
 _brm_julia_has_array(state::_BRMJuliaValues, @nospecialize(arg)) =
     !isempty(_brm_julia_size(something(_brm_julia_operand(arg, state), 0.0)))
 _brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn) = any(getargs(law)) do arg
@@ -560,7 +561,12 @@ end
 # `outer`: the statement's own law is dotted whatever its arguments are; a law
 # inside it (`TDist(5.0)` in `LocationScale.(mu, sigma, TDist(5.0))`) is one
 # law for every entry unless an argument of its own is an array.
-function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::Bool)
+# `target`: the size of the statement's target where known; the laws have to
+# broadcast to it. A law none of whose arguments differs by entry is one law,
+# which every entry is drawn from: it stays undotted under `.~`
+# (`b .~ Categorical(p)`).
+function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::Bool,
+        target=nothing)
     outer || _brm_julia_law_has_array(state, law) || return law
     args = Any[arg isa ExprColumn && _brm_prior_expression(arg) ?
         _brm_julia_dotted_law(state, arg, false) : arg for arg in getargs(law)]
@@ -570,7 +576,11 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
     for count in 0:length(arrays), wrapped in _brm_julia_subsets(arrays, count)
         spelling = reduce(|, (_BRM_DOTTED << i for i in wrapped); init=_BRM_DOTTED)
         candidate = _brm_spelled_column(getf(law), Tuple(args), getkwargs(law), spelling)
-        _brm_julia_law_shape(candidate, state) isa Tuple && return candidate
+        shape = _brm_julia_law_shape(candidate, state)
+        shape isa Tuple || continue
+        isnothing(target) || _brm_julia_broadcasts_to(shape, target) || continue
+        outer && isempty(shape) && !isempty(wrapped) && return law
+        return candidate
     end
     _brm_spelled_column(getf(law), Tuple(args), getkwargs(law), _BRM_DOTTED)
 end
