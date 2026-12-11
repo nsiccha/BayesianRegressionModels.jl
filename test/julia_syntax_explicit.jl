@@ -112,6 +112,11 @@ end
     check_consumer_stan(problem, stan, [:a => "a"], backend, [0.3])
 end
 
+# Ordinal ranges `y_min..y_max` of one ordered level set.
+const coarsened_rows = (; x=collect(range(-1.1, 1.3; length=6)),
+    y_min=categorical([0, 1, 2, 2, 3, 1]; levels=0:4, ordered=true),
+    y_max=categorical([0, 1, 3, 2, 3, 3]; levels=0:4, ordered=true))
+
 # The 0.2.x implicit spelling of each statement and its explicit one. Until
 # 0.3.0 removes the implicit ones, both give the same programs.
 const explicit_pairs = (
@@ -234,6 +239,17 @@ const explicit_pairs = (
         @brm(explicit_rows, begin
             mu ~ 1 + x
             (y, pos) .~ Normal.(mu, 1)
+        end)),
+    "a coarsened range by row" => (
+        @brm(coarsened_rows, begin
+            eta ~ 0 + x
+            y_min ~ coarsened(Ordinal(BayesianRegressionModels.Cumulative(),
+                BayesianRegressionModels.ProbitLink(), eta); upper=y_max)
+        end),
+        @brm(coarsened_rows, begin
+            eta ~ 0 + x
+            y_min .~ coarsened.(Ordinal.(BayesianRegressionModels.Cumulative(),
+                BayesianRegressionModels.ProbitLink(), eta), y_max)
         end)),
     "an argument every entry's law takes whole" => (
         @brm(explicit_rows, begin

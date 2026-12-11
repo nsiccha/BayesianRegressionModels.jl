@@ -15,8 +15,9 @@
 # 0.2.557 holds this reading behind `_BRM_JULIA_SYNTAX_STRICT`, off by default;
 # this file turns it on for its own models. 0.3.0 has no other reading and the
 # switch goes away.
-using Test, Distributions, LinearAlgebra, BayesianRegressionModels
+using Test, Distributions, LinearAlgebra, BayesianRegressionModels, CategoricalArrays
 using ReactiveKernels, ReactiveKernelsPPL
+using BayesianRegressionModels: Cumulative, ProbitLink
 
 const strict_syntax = BayesianRegressionModels._BRM_JULIA_SYNTAX_STRICT
 const strict_syntax_before = strict_syntax[]
@@ -178,6 +179,30 @@ end
         @test occursin("`$written`", message)
         @test occursin("Write `$replacement`", message)
     end
+end
+
+# `coarsened(law; upper)` is a law like any other wrapper: a range per row is
+# one law per row, and Julia's broadcast passes the keyword whole, so the
+# per-row upper end is its second argument.
+@testset "a coarsened range per row is refused with its per-entry statement" begin
+    levels(v) = categorical(v; levels=0:4, ordered=true)
+    d = (; x=collect(range(-1.1, 1.3; length=6)), y_min=levels([0, 1, 2, 2, 3, 1]),
+        y_max=levels([0, 1, 3, 2, 3, 3]))
+    message = refusal(() -> @brm(d, begin
+        eta ~ 0 + x
+        y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta); upper=y_max)
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("Julia has no `Ordinal` of a Cumulative, a ProbitLink and a vector of 6 entries",
+            message)
+        @test occursin("Write `y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)`",
+            message)
+    end
+    @test refusal(() -> @brm(d, begin
+        eta ~ 0 + x
+        y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)
+    end)) === nothing
 end
 
 @testset "what Julia defines is built as Julia reads it" begin

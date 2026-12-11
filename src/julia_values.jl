@@ -239,7 +239,7 @@ function _brm_julia_statement(payload::ExprColumn{typeof(~)}, state::_BRMJuliaVa
     # An observed assignment, `ly = log(y)` then `ly ~ Normal(mu, sigma)`,
     # carries the assignment on its left.
     target = lhs isa NamedColumn ? _brm_julia_value(lhs, state) : lhs
-    law = rhs isa ExprColumn && _brm_prior_expression(rhs)
+    law = _brm_julia_is_law(rhs)
     value = law || rhs isa ExprColumn && getf(rhs) === _brm_known ?
         _brm_julia_value(rhs, state) : _brm_julia_formula(rhs, state)
     law && _brm_julia_law!(state, target, value,
@@ -247,6 +247,13 @@ function _brm_julia_statement(payload::ExprColumn{typeof(~)}, state::_BRMJuliaVa
     target === lhs && value === rhs ? payload :
         ExprColumn(~, target, value; getkwargs(payload)...)
 end
+
+# Whether a statement's right side is a law. `coarsened(law; upper)` is one
+# whenever its base is, as `interval_censored(law; upper)` is, although it
+# declares nothing when its response is left out.
+_brm_julia_is_law(@nospecialize(rhs)) = rhs isa ExprColumn && (_brm_prior_expression(rhs) ||
+    getf(rhs) === coarsened && !isempty(getargs(rhs)) &&
+        _brm_prior_expression(first(getargs(rhs))))
 
 # A predictor formula is formula language throughout: its operators and its
 # calls on columns (`log(x)`, `offset(log(n))`) apply by row. Only what its
