@@ -846,6 +846,12 @@ const PINS = [
     # gather `M[idx, :]` no longer fails with "Illegal replace ficticious phi"
     # (Enzyme snag bruno-qtcf-rk-re-2f0e4cdf; grouped `hsgp(x; by=g)` in
     # test/rk_law_overlay.jl, time smooths in test/component_collections.jl).
+    # f6e8c624 / libEnzyme 67292cb8 contains 8d569e33 and the repair
+    # `constant_rule_arguments` (0d636245, Enzyme snag const-data-in-an-50d406de):
+    # a custom rule receives an argument read from constant data as `Const`, so
+    # the sparse `mul!` rule of a bound `SparseMatrixCSC` times a model vector no
+    # longer builds and accumulates a zero-filled matrix shadow on every gradient
+    # (BRM snag sparse-data-matr-1677cc48; test/rk_sparse_data_matrix_gradient.jl).
     # 0b1958ee / libEnzyme 53a4fcd8 contains f6e8c624 and cc635d02, which
     # registers `reverse_phi_anything_bytes` (Enzyme snag reverse-through-f22f5200).
     # Reverse can differentiate the flattened generator collected by a nested
