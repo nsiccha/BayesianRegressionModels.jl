@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.544
+
+- RKBRMI lowers bounded scalar observation families inside `@plate` cells
+  through the same response composition as model-scope observations. In-cell
+  `censored` supports Poisson, NegativeBinomial and NegativeBinomial2 counts,
+  including per-entry lower and upper bounds, cell-computed arguments and
+  weights. At an integer upper limit the likelihood includes the probability
+  mass at that limit. The previous Normal/`family_by`-only parser restriction
+  is removed for `truncated` and `interval_censored` as well; the backend's
+  family implementation supplies the required CDF and CCDF.
+
 ## 0.2.543
 
 - **Breaking:** Random-effect margin records returned by `ranefcoefnames`,

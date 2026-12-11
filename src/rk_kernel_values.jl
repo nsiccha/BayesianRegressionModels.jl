@@ -168,14 +168,13 @@ function _rk_kernel_observation_family(scope, expression, kernel)
         "write one `weighted(family, weight, args...)`")
     _rk_kernel_bounded(callable) && error(
         "RK backend: kernel `$kernel` in-cell `$(nameof(callable))(family, ...)` " *
-        "supports `censored`, `truncated` or `interval_censored` of a `Normal(...)` " *
-        "family with `lower=`/`upper=` bounds only; use `_rk_observation_source!` " *
-        "for other bounded laws")
+        "needs a scalar base family with `lower=`/`upper=` bounds; " *
+        "nested response wrappers are not supported")
     _brm_stan_family(callable) === :normal && return Normal
     callable
 end
 
-# A cell writes the same bounded Normal law as a formula response — censored,
+# A cell writes the same bounded scalar law as a formula response — censored,
 # truncated or interval-censored — but its bounds may read cell locals and
 # grouped inputs. Keep those expressions beside the constructor arguments so
 # the authored plate computes them on its axis.
@@ -198,7 +197,7 @@ function _rk_kernel_observation_law(scope, expression, kernel)
     end
     positional = filter(arg -> !Meta.isexpr(arg, :parameters), args)
     isempty(positional) && error(
-        "RK backend: kernel `$kernel` `$kind` needs a Normal family")
+        "RK backend: kernel `$kernel` `$kind` needs a scalar family")
     family = first(positional)
     base = if Meta.isexpr(family, :call) && length(positional) == 1
         family
@@ -208,10 +207,14 @@ function _rk_kernel_observation_law(scope, expression, kernel)
     else
         error("RK backend: kernel `$kernel` `$kind` needs a family call or token")
     end
-    # A `family_by` bounds the law each row selects (rk_family_by.jl).
-    _rk_kernel_observation_family(scope, base, kernel) in (Normal, family_by) || error(
-        "RK backend: kernel `$kernel` in-cell `$kind` currently supports Normal " *
-        "and `family_by` only")
+    # The ordinary observation emitter selects the family's RK implementation
+    # and its CDF/CCDF. Censoring does not need a second family catalogue here;
+    # only a joint event cannot be bounded entry by entry. `family_by` keeps
+    # selecting and bounding the law of each row (rk_family_by.jl).
+    family = _rk_kernel_observation_family(scope, base, kernel)
+    _rk_joint_observation(family) && error(
+        "RK backend: kernel `$kernel` in-cell `$kind` needs a scalar CDF/CCDF; " *
+        "`$(first(base.args))` has joint value shape")
     lower = get(bounds, :lower, nothing)
     upper = get(bounds, :upper, nothing)
     lower === :nothing && (lower = nothing)
