@@ -121,6 +121,44 @@ end
 function assign end
 
 """
+    _brm_comprehension(body, reads...)
+
+Internal head of a comprehension, or of a call consuming a generator, written in
+a model-scope value expression: `A = [i == j ? exp(d[i]) : 0.0 for i in 1:n, j in 1:n]`,
+`s = sum(exp(d[k]) for k in 1:n)`. Such an expression is Julia, as an `@plate`
+cell body is. `body` is the authored
+expression as a lambda over the names it reads from the model (`d`, `n`), and
+`reads` are those names' columns, so every backend sees its dependencies.
+Methods live in `model_comprehensions.jl`.
+"""
+function _brm_comprehension end
+
+# A comprehension or generator binds its iteration names itself (`i` in
+# `for i in 1:n`). It reads its other free value names from the model, except
+# the index words `begin`/`end` and a bare `:`. A typed comprehension's element
+# type (`Float64[… for …]`) is a binding of the module it is written in. A
+# generator is the argument of the call that consumes it
+# (`sum(exp(d[k]) for k in 1:n)`), so that call is the Julia expression.
+_brm_is_comprehension(x) = Meta.isexpr(x, (:comprehension, :typed_comprehension, :generator)) ||
+    Meta.isexpr(x, :call) && any(_brm_is_generator, x.args[2:end])
+_brm_is_generator(x) = Meta.isexpr(x, (:generator, :flatten))
+const _BRM_COMPREHENSION_UNREAD = (:begin, :end, :(:))
+function _brm_comprehension_reads(x::Expr)
+    generator = Meta.isexpr(x, :typed_comprehension) ? x.args[2] : x
+    reads = _brm_cell_value_refs!(Set{Symbol}(), generator)
+    sort!(collect(setdiff(reads, _BRM_COMPREHENSION_UNREAD)))
+end
+# The column of a model-scope comprehension: the authored expression, kept
+# verbatim with its module, over the columns of the names it reads.
+function _brm_comprehension_column(x::Expr)
+    reads = _brm_comprehension_reads(x)
+    lambda = Expr(:->, Expr(:tuple, reads...), x)
+    body = Expr(:call, _BRMInlineBody, Meta.quot(lambda),
+        Expr(:macrocall, Symbol("@__MODULE__"), LineNumberNode(0)))
+    Expr(:call, ExprColumn, _brm_comprehension, body, reads...)
+end
+
+"""
     effect(linear_predictor, coefficient)
     sd(linear_predictor, id[, coefficient])
     cor(:, id)
@@ -2859,6 +2897,10 @@ _brm_parselocals!(x::Expr, info, val) = if Meta.isexpr(x, :->)
         _brm_scan_bound_names!(Set{Symbol}(), x.args[2])))
     hasproperty(info, :inventory) && _brm_cell_bound_names!(info.inventory.cell_bound, x)
     x
+elseif _brm_is_comprehension(x)
+    # Its iteration names are its own, never formula names or data columns.
+    foreach(read -> parselocals!(read; info, val), _brm_comprehension_reads(x))
+    x
 elseif _is_nested_brm(x)
     parselocals!(_nested_brm_payload(x); info, val)
 elseif _brm_is_broadcast_call(x)
@@ -3129,7 +3171,7 @@ end
 # A sampling RHS can also be a predictor formula. Resolve its callable in
 # the builder's scope before interpreting products and dotted calls in its arguments.
 _brm_needs_value_owner(x) = false
-_brm_needs_value_owner(x::Expr) = _brm_is_broadcast_call(x) ||
+_brm_needs_value_owner(x::Expr) = _brm_is_broadcast_call(x) || _brm_is_comprehension(x) ||
     isxcall(x, :*) || isxcall(x, :.*) || any(_brm_needs_value_owner, x.args)
 
 # A value call keeps the Julia binding for evaluation and the written name
@@ -3172,6 +3214,11 @@ _x(x::Expr, owner=nothing) = if isxcall(x, :~) || isxcall(x, _brm_broadcast_obse
     law = _x_sampling_rhs(rhs, explicit)
     explicit ? Expr(:call, op, _x(lhs), law) :
         Expr(:call, ExprColumn, _brm_formula_callee_expr(op), _x(lhs), law)
+elseif owner !== nothing && _brm_is_comprehension(x)
+    # A comprehension in a value expression, or a call consuming a generator,
+    # is Julia over model values; the builder must not iterate the columns of
+    # its ranges.
+    _brm_comprehension_column(x)
 elseif x.head == :call
     head = first(x.args)
     callee = _brm_formula_callee_expr(_x(_brm_formula_call_head(x)))

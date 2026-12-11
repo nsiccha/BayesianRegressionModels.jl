@@ -43,6 +43,19 @@ for SciMLSensitivity, which the RK example inventory brings into this environmen
 All source revisions are mirrored in `test/Project.toml` for newer Julia
 versions and resolved together by `setup_env.jl` on Julia 1.10.
 
+`model_comprehensions.jl` checks comprehensions and generators in model-scope
+value expressions on RKBRMI: the reported lower-triangular fill, a generator,
+a typed comprehension, a comprehension in a likelihood argument, one a data
+matrix contracts with, a generator passed to a caller-defined function, a
+filter and a module constant (`pi`). Each density and native Enzyme reverse
+gradient is compared with a plain-Julia oracle and finite differences, the
+fill also with the same model through a caller-defined function. It checks
+that iteration names hide a data column and a model value of the same name,
+and that SBBRMI refuses the comprehension by name. A nested `for`
+comprehension's density is checked and its gradient is `@test_broken`: Enzyme
+cannot differentiate `collect` of a flattened generator (Enzyme snag
+`reverse-through-f22f5200`).
+
 `prediction_trace_reuse.jl` counts Stan traces in draw transport and population
 projection: one lazy trace per model or plan, none for stored descriptors.
 It checks mixed input types, ordinary and smooth effects, record members,
