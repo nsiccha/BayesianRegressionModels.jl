@@ -4291,7 +4291,9 @@ end
 # here are left-associative). A term printed on its own is parenthesized.
 _brm_infix_symbol(_) = nothing
 function _brm_infix_symbol(x::ExprColumn)
-    f = getf(x)
+    # A range in a block that also indexes with a bare `:` calls the column
+    # named `:` (`_brm_is_colon`); it prints as the range it is.
+    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
     f === doublepipe && return :||
     (f isa _BRMMatrixProduct || f === _brm_legacy_matvec) && return :*
     (f === _brm_broadcast_matvec || f === _brm_dotted_product) && return :.*

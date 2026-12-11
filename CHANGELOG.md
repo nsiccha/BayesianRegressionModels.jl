@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.552
+
+- RKBRMI reads a range of rows or columns of a model value, `M[a:b, :]` or
+  `M[:, a:b]` with `a` and `b` numbers bound as data or literals, as Julia
+  does, in a block that also indexes with a bare `:`. The macro binds that `:`
+  as a column, so the range was a call of it and construction failed with
+  "objects of type NamedColumn{Symbol} are not callable". Preparation now
+  reads the call as Julia's `Colon()`, and the model prints the range as
+  written (`M[a:b, :]`, not `M[:(a, b), :]`). A literal range slice in a
+  model-scope assignment (`s = sum(M[2:3, :])`, `s = sum(v[2:3])`) is still
+  refused by ReactiveKernelsPPL's array-read check; a range of numbers bound
+  as data (`M[a:b, :]`) and a literal range in a likelihood argument read.
+
 ## 0.2.551
 
 - The EpiRenewal example package adds `redistributed_renewal(gen_pmf, R,
