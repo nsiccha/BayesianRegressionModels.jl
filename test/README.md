@@ -1,22 +1,5 @@
 # Running the tests
 
-`rk_rw_cpp.jl` runs the pinned ReactiveKernels package's BRM random-walk
-acceptance fixture against this checkout. It keeps the reported `rw(week)`
-declarations, one with a dense response and a Normal scale prior and one with
-a range response and a restricted Normal prior, at 25 observations over four
-weeks, 10 and 1 observations in one week (no innovations) and 61 over nine
-weeks. It compares compiled values and ordinary static-Enzyme gradients with
-native Enzyme at three positions each, reusing one library per declaration
-across sizes and checking repeated calls and unchanged inputs. Set
-`RK_CPP_ENZYME_PLUGIN` to an LLVM 21 Enzyme plugin of libEnzyme `f9225657` or
-later (older plugins stop with `Mismatched activity` on the walk's ragged
-rows) and provide `clang++-21` and `opt-21`, or name them with
-`RK_CPP_ENZYME_CLANG` and `RK_CPP_ENZYME_OPT`. `BRM_CPP_RW_OUTPUT` optionally
-names a directory retaining generated code, IR, libraries and the Enzyme log.
-Without the plugin the runtime check is explicitly skipped. The shared fixture
-lives at `benchmark/cpp_rw/` in the exact RK revision selected by
-`setup_env.jl`.
-
 `rk_hsgp_cpp.jl` runs the pinned ReactiveKernels package's BRM acceptance
 fixture against this checkout. It covers the four nonperiodic HSGP covariance
 families with fitted and fixed domains, cumulative paths and a periodic control.
@@ -29,6 +12,20 @@ an LLVM 21 Enzyme plugin and provide `clang++-21` and `opt-21`; set
 IR, libraries and compiler logs. Without the plugin the runtime check is
 explicitly skipped. The shared fixture and ABI bridge live at
 `benchmark/cpp_hsgp/` in the exact RK revision selected by `setup_env.jl`.
+
+`rk_rw_cpp.jl` runs the corresponding `benchmark/cpp_rw/` fixture. It checks
+`rw(week)` with a dense response and a Normal scale prior, and with a range
+response and a restricted Normal prior. For each declaration, one library
+handles 25 observations over four weeks, 61 over nine weeks, and either 10 or
+1 observation in a single week (no innovations). At three positions per
+case, the test compares compiled densities and gradients with native Enzyme,
+repeats calls and checks that inputs stay unchanged.
+
+Use the same C++ tools as above with an LLVM 21 plugin built from libEnzyme
+`f9225657` or later for nested row indices. The walk fixture also accepts
+`RK_CPP_ENZYME_CLANG` and `RK_CPP_ENZYME_OPT` to select the tools.
+Set `BRM_CPP_RW_OUTPUT` to retain generated code, IR, libraries and logs.
+Without `RK_CPP_ENZYME_PLUGIN`, the test skips compiled execution.
 
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
 one process:
