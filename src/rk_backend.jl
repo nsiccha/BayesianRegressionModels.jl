@@ -5014,9 +5014,12 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
                 "`effect(..., :) ~ r2d2(...)` and random-effect " *
                 "`sd(...) ~ r2d2(...)` decompositions; choose one " *
                 "variance allocation for the block")
+            # A margin address is its predictor and coefficient; the
+            # allocation's margins also carry a factor column's fitted level
+            # (`level`, `_sb_ranef_margin`), which does not address it.
             addresses = [(; m.predictor, m.coefficient) for m in bucket.margins]
-            addresses == decomposition.margins || error(
-                "$prefix: R2D2 margin order differs from the shared allocation")
+            addresses == [(; m.predictor, m.coefficient) for m in decomposition.margins] ||
+                error("$prefix: R2D2 margin order differs from the shared allocation")
         end
         eta = override === nothing ? bucket.lkj_eta : override.lkj_eta
         sd_priors = override === nothing ? bucket.sd_priors : override.sd_prior

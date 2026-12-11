@@ -12,6 +12,35 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.552
+
+- `rk_centering_cells(rk)` gives chart cells to correlated random-effect
+  blocks, including an `|ID|` block shared across predictors and `(1 + x | g)`.
+  It also covers Student-t blocks (`ranef(:, g) ~ TDist(nu)`), known scales and
+  correlations, and R2D2-derived scales (`sd(:, g) ~ r2d2(...)`). Each block is
+  one cell over its standardized draws, levels × terms. Cell `(g, k)`'s log
+  scale is `log C[k, k] = log τ_k + log L[k, k] + log(w_g) / 2` from the rows of
+  `adaptive_centering_cells`. Its location is the population location from
+  the same rows. The chart does not add the native map's conditional mean
+  `Σ_{l<k} C[k, l] z[g, l]`, which reads the cell's own latent. So each charted
+  coordinate has the exact prior `N(location, C[k, k]^2)` given the shared
+  parameters. A one-term Gaussian block's cell is unchanged.
+- Several random-effect columns of one grouping on one predictor (`(1 + x | g)`
+  and `||` blocks) are now covered. Each term's location is the least-squares
+  fit on the level's joint design. It is computed in the program by the
+  data-only helpers `brm_level_joint_projection` and
+  `brm_level_joint_share_weights`, which follow adaptive centring's
+  rank-revealing projection.
+- A covered block's `design` record adds `n_terms`, `columns`, `margins`,
+  `mixing` and `correlation`. `column` remains for one-term blocks. Its `rows`
+  follow the latent's packed order.
+- Fix: an RKBRMI with random-effect R2D2 scales (`sd(...) ~ r2d2(...)`) builds
+  again. Since 0.2.543 the R2D2 allocation's margins also carry a factor
+  column's fitted `level`. The RK backend compared those margins whole against
+  the block's `(predictor, coefficient)` addresses, so every such model failed
+  with "R2D2 margin order differs from the shared allocation". The addresses
+  are now compared by predictor and coefficient.
+
 ## 0.2.551
 
 - The EpiRenewal example package adds `redistributed_renewal(gen_pmf, R,

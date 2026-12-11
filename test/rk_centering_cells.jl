@@ -84,17 +84,59 @@ function hsgp_log_scale(c, x)
     l > -110 ? l : -150 + softplus(l + 150)
 end
 
+# `log(simplex[entry])` of Stan's (>= 2.37) isometric log-ratio simplex transform
+# of the `N` free values `y`: the sum-to-zero vector
+# `z[j] = sum(y[i] / sqrt(i (i + 1)) for i in j:N) - (j - 1) y[j-1] / sqrt((j - 1) j)`,
+# then the softmax.
+function log_simplex(y, entry)
+    N = length(y)
+    z = [sum((y[i] / sqrt(i * (i + 1)) for i in j:N); init=0.0) -
+         (j > 1 ? (j - 1) * y[j - 1] / sqrt((j - 1) * j) : 0.0) for j in 1:N+1]
+    m = maximum(z)
+    z[entry] - (m + log(sum(exp.(z .- m))))
+end
+
+# A term's log scale from its atoms, as `adaptive_centering_cells` documents them.
+function atoms_log_scale(ls, x)
+    acc = ls.constant + sum((a.weight * x[a.coordinate] for a in ls.linear); init=0.0)
+    for a in ls.unit   # log σ(v) = -softplus(-v), log(1 - σ(v)) = -softplus(v)
+        v = x[a.coordinate]
+        acc -= a.log_weight * softplus(-v) + a.log1m_weight * softplus(v)
+    end
+    for a in ls.simplex
+        a.transform === :stan || error("unexpected simplex transform $(a.transform)")
+        acc += a.weight * log_simplex(x[a.coordinates], a.entry)
+    end
+    for a in ls.bounded
+        acc += a.weight * log(hyper(a, x))
+    end
+    acc
+end
+
+# `log L[k, k]` of Stan's `cholesky_factor_corr` from its canonical partial
+# correlations: `L[k, k]^2 = Π (1 - cpc^2)` over row `k`'s entries.
+function log_corr_diagonal(b, x, k)
+    k == 1 && return 0.0
+    cpc = isempty(b.correlation.cpc) ? tanh.(x[b.correlation.free]) : b.correlation.cpc
+    first = (k - 1) * (k - 2) ÷ 2
+    sum(log1p(-cpc[first + j]^2) for j in 1:(k - 1)) / 2
+end
+
 # Each covered cell row's location and log scale at the unconstrained point `x`
-# (the map `adaptive_centering_cells` documents), by row id.
+# (the map `adaptive_centering_cells` documents), by row id. A random-effect
+# cell's log scale is `log C[k, k]`, `C = r_g diag(τ) L`; its location is the
+# rows' population location, without the earlier terms' conditional mean (which
+# reads the cell's own latent: the chart's documented approximation).
 function row_endpoints(rows, x)
     out = Dict{Int,Tuple{Float64,Float64}}()
     for c in rows.cells
         if c.family in (:ranef, :rw)
             b = rows.blocks[c.block]
-            ls = only(b.log_scales)
-            log_s = ls.constant + sum((a.weight * x[a.coordinate] for a in ls.linear); init=0.0)
-            for a in ls.bounded
-                log_s += a.weight * log(hyper(a, x))
+            k = length(b.log_scales) == 1 ? 1 : c.term
+            log_s = atoms_log_scale(b.log_scales[k], x)
+            if c.family === :ranef
+                log_s += log_corr_diagonal(b, x, k)
+                isempty(b.mixing) || (log_s += x[b.mixing[c.level_index]] / 2)
             end
             loc = c.location.coefficient == 0 ? 0.0 : x[c.location.coefficient]
             for t in c.location.terms
@@ -262,13 +304,13 @@ end
     covered = reduce(vcat, [d.rows for d in values(c.design)]; init=Int[])
     @test sort!(vcat(covered, [s.cell for s in c.skipped])) == 1:length(rows.cells)
     @test all(s -> !isempty(s.reason), c.skipped)
-    @test any(s -> occursin("random-effect columns", s.reason), c.skipped)
-    @test any(s -> occursin("grouped (`by`)", s.reason), c.skipped)
-    # `(1 | f)` is covered
+    @test all(s -> occursin("grouped (`by`)", s.reason), c.skipped)
+    # `(1 | f)` and both `||` blocks, projected on their joint design, are covered
     @test any(d -> d.family === :ranef && d.grouping === :f, values(c.design))
+    @test count(d -> d.family === :ranef && d.grouping === :g, values(c.design)) == 2
     # a model with no covered cell gives the module without a chart
     none = RKBRMI(@brm data begin
-        mu ~ 1 + (1 + x | g)
+        mu ~ 1 + hsgp(t; k=3, by=h)
         sigma ~ Exponential(1.0)
         y ~ Normal(mu, sigma)
     end)
@@ -576,6 +618,171 @@ end
             # The actual scale makes the centered and noncentered points differ.
             if label in (:walk, :order2)
                 @test !isapprox(last(result["charts"])["q"], x; atol=1e-8, rtol=1e-8)
+            end
+        end
+    end
+end
+
+# Correlated, Student-t and derived-scale blocks on toy data: a shared `|p|`
+# block across two and three predictors (each term centred on its predictor's
+# population summands), one centred on 0 with both terms on one predictor,
+# Student-t blocks (correlated and one-term), R2D2-scaled blocks (which an
+# RKBRMI builds again: its allocation's margins carry a factor level since BRM
+# 0.2.543), known scales and correlation, and groupings with two columns on one
+# predictor (`(1 + x | g)`, R2D2 and Student-t `(1 + x || g)`, a level's rows
+# varying in `x` and `h`), whose locations are the fit on that joint design.
+function block_centering_models(data)
+    (
+        shared=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + (1 | p | g)
+            b ~ 1 + factor(h) + (1 | p | g)
+            y ~ Normal(a + b, sigma)
+        end),
+        three=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + (1 | p | g)
+            b ~ 1 + x + (1 | p | g)
+            c ~ 1 + (1 | p | g)
+            cor(:, p) ~ LKJCholesky(3, 2)
+            y ~ Normal(a + b + c, sigma)
+        end),
+        zero=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 0 + (1 + x | g)
+            y ~ Normal(mu, sigma)
+        end),
+        student=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + (1 | p | g)
+            b ~ 1 + (1 | p | g)
+            ranef(:, p) ~ TDist(4.0)
+            y ~ Normal(a + b, sigma)
+        end),
+        student1=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + (1 | g)
+            ranef(:, g) ~ TDist(4.0)
+            y ~ Normal(mu, sigma)
+        end),
+        r2d2=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + (1 | p | g)
+            b ~ 1 + (1 | p | g)
+            sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
+            y ~ Normal(a + b, sigma)
+        end),
+        r2d2slopes=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + (1 + x | g)
+            sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
+            y ~ Normal(mu, sigma)
+        end),
+        known=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + (1 | p | g)
+            b ~ 1 + (1 | p | g)
+            sd(:, p) = 0.5
+            cor(:, p) = [1 0.3; 0.3 1]
+            y ~ Normal(a + b, sigma)
+        end),
+        slopes=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + factor(h) + (1 + x | g)
+            y ~ Normal(mu, sigma)
+        end),
+        split=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + factor(h) + (1 + x || g)
+            ranef(:, g) ~ TDist(4.0)
+            y ~ Normal(mu, sigma)
+        end),
+    )
+end
+
+@stestset "correlated, Student-t and derived-scale blocks" begin
+    data = centering_data(; seed=11)
+    python = brm_jax_require_python()
+    @testset "$label" for (label, rk) in pairs(block_centering_models(data))
+        rows = adaptive_centering_cells(rk)
+        before = rkppl_source(rk)
+        identity_before = BRM._brm_rk_binding_identity(rk, "block-test")
+        c = rk_centering_cells(rk)
+        @test c.cells !== nothing
+        c.cells === nothing && continue
+        @test isempty(c.skipped)
+        foreach(s -> @info("skipped", s), c.skipped)
+        @test rkppl_source(rk) == before
+        @test BRM._brm_rk_binding_identity(rk, "block-test") == identity_before
+        @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
+        @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+              ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+        shape = Dict{Symbol,Tuple{Int,Int}}()
+        for (key, d) in pairs(c.design)
+            b = rows.blocks[rows.cells[first(d.rows)].block]
+            shape[key] = (b.n_levels, b.n_terms)
+            @test d.family === :ranef && d.n_terms == b.n_terms && length(d.columns) == b.n_terms
+            @test get(c.cells[key], :coupled, false) == false
+            @test (d.mixing !== nothing) == !isempty(b.mixing)
+            @test (d.correlation !== nothing) == !isempty(b.correlation.free)
+            # the latent's packed order: levels within each term
+            @test [rows.cells[r].effect for r in d.rows] ==
+                  sort([r.effect for r in rows.cells if r.block == b.block])
+        end
+        terms = sort!([last(v) for v in values(shape)])
+        label === :three && @test terms == [3]
+        label in (:shared, :student, :r2d2, :r2d2slopes, :known, :slopes) && @test terms == [2]
+        label in (:student1,) && @test terms == [1]
+        label === :split && @test terms == [1, 1]
+        label === :zero && @test only(values(c.cells)).location == 0.0
+        label in (:slopes, :split) && @test all(d -> d.grouping === :g, values(c.design))
+        names = Tuple(unique!(Symbol[v for cell in values(c.cells)
+            for v in (cell.location, cell.log_scale) if v isa Symbol]))
+        points = centering_points(rk, rows)[1:2]
+        query = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
+        for x in points
+            vals = Base.invokelatest(query, x)
+            value(v) = v isa Symbol ? (length(names) == 1 ? vals : vals[findfirst(==(v), names)]) : v
+            check_endpoints(c, rows, x, key -> (value(c.cells[key].location),
+                                                value(c.cells[key].log_scale)))
+            # The endpoints read shared parameters only: changing the blocks'
+            # effects changes none of them, as Target requires.
+            changed = copy(x)
+            changed[[r.effect for r in rows.cells]] .+= 0.7
+            @test Base.invokelatest(query, changed) == vals
+            # A correlated or Student-t block's log scales are levels × terms.
+            for (key, d) in pairs(c.design)
+                (last(shape[key]) > 1 || d.mixing !== nothing) &&
+                    @test size(value(c.cells[key].log_scale)) == shape[key]
+            end
+        end
+        python || continue
+        src = jax_source(c.model, c.plan; cells=c.cells)
+        plain = jax_source(rk.model, rk_bound_plan(rk))
+        inputs = rk_bound_data(rk, src)
+        @test inputs == rk_bound_data(rk, plain)
+        charts = [Dict(String(k) => 0.0 for k in keys(c.cells)),
+                  Dict(String(k) => 1.0 for k in keys(c.cells)),
+                  Dict(String(k) => reshape(collect(range(0.1, 0.9; length=prod(shape[k]))),
+                                           shape[k]...) for k in keys(c.cells))]
+        out = brm_jax_charted_run(src.text, plain.text, inputs, points, charts)
+        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
+        for (x, r) in zip(points, out["points"])
+            @test r["at_target"] ≈ r["plain"] rtol=1e-12
+            check_endpoints(c, rows, x, key -> (r["endpoints"][String(key)]["location"],
+                                                r["endpoints"][String(key)]["log_scale"]))
+            for (chart, cr) in zip(charts, r["charts"])
+                @test cr["to_model"] ≈ x rtol=1e-12 atol=1e-12
+                @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
+                jac = sum(keys(c.cells)) do key
+                    n = prod(shape[key])
+                    -sum(flat(chart[String(key)], n) .*
+                         flat(r["endpoints"][String(key)]["log_scale"], n))
+                end
+                @test cr["log_density"] ≈ r["plain"] + jac rtol=1e-10
+                @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
+                @test all(isfinite, cr["grad"])
+                @test cr["ad_directional"] ≈ cr["directional"] rtol=1e-6 atol=1e-6
             end
         end
     end
