@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.550
+
+- In a model-scope value, bare `*` with a matrix on either side follows the
+  rule that `X * b` already follows for a vector: where Julia's product is
+  defined and the shapes cannot broadcast, it is Julia's matrix product on
+  both backends. A data matrix times a model-valued matrix
+  (`sel * outer`), a model matrix times a data matrix
+  (`transpose(outer) * transpose(sel)`), a square data matrix times a
+  non-square model matrix (`K * series`) and products with a declared matrix
+  parameter (`interp * transpose(knots)`) now contract. Before, they kept the
+  elementwise spelling and RKBRMI failed at the first evaluation with a
+  `DimensionMismatch`. Shapes that broadcast keep the 0.2.x elementwise
+  meaning, as before; shapes that neither contract nor broadcast are refused
+  at construction, naming both shapes.
+- A declared matrix parameter, `name[1:m, 1:n] .~ law`, reports its `m × n`
+  shape to these products and to the construction-time shape probe.
+
 ## 0.2.549
 
 - RKBRMI exposes `family_by` prior densities and bound transforms as graphs,

@@ -45,17 +45,28 @@ function _brm_value_product(owner, f, dotted, x, b)
     # The new dotted likelihood has no legacy meaning to preserve, even
     # when a square design would also allow a row broadcast.
     explicit && !dotted && return ExprColumn(_brm_julia_product, x, b)
-    if x isa NamedColumn && parent(x) isa DataColumn &&
-            parent(parent(x)) isa AbstractMatrix{<:Real} &&
-            (explicit || owner === assign || _brm_prior_constructor(owner))
+    valued = explicit || owner === assign || _brm_prior_constructor(owner)
+    if valued && x isa NamedColumn && parent(x) isa DataColumn &&
+            parent(parent(x)) isa AbstractMatrix{<:Real}
         shape = _brm_operand_shape(b)
         matrix = parent(parent(x))
-        if isnothing(shape) && !dotted && _brm_shape_decides(matrix)
-            # A call states no shape (a caller-defined function, a library
-            # operator). Learn its length where that length picks the product.
-            probed = _brm_probed_shape(x, b)
-            (ismissing(probed) || probed == (size(matrix, 2),)) &&
-                return ExprColumn(_brm_matvec, x, b)
+        if isnothing(shape) && !dotted
+            if _brm_shape_decides(matrix)
+                # A call states no shape (a caller-defined function, a library
+                # operator). Learn its length where that length picks the product.
+                probed = _brm_probed_shape(x, b)
+                (ismissing(probed) || probed == (size(matrix, 2),)) &&
+                    return ExprColumn(_brm_matvec, x, b)
+            else
+                # Every vector length keeps row scaling for this matrix, so
+                # only a matrix operand can make the product contract.
+                probed = _brm_quiet_probed_shape(b)
+            end
+            probed isa Tuple{Int,Int} && (shape = probed)
+        end
+        if shape isa Tuple{Int,Int} && !dotted
+            product = _brm_matrix_operand_product(x, b, size(matrix), shape)
+            isnothing(product) || return product
         end
         if ismissing(shape)
             # An operand's declaration can follow the assignment or come
@@ -72,8 +83,83 @@ function _brm_value_product(owner, f, dotted, x, b)
             end
             return ExprColumn(_brm_legacy_matvec, x, b)
         end
+    elseif valued && !dotted
+        product = _brm_value_matrix_product(x, b)
+        isnothing(product) || return product
     end
     ExprColumn(explicit && dotted ? _brm_dotted_product : f, x, b)
+end
+
+# Bare `*` with a matrix on either side, given both operands' shapes: Julia's
+# product where the shapes cannot broadcast, `nothing` to keep the 0.2.x
+# elementwise meaning where they can. A product that neither contracts nor
+# broadcasts is refused here rather than at the first evaluation.
+function _brm_matrix_operand_product(x, b, left::Tuple, right::Tuple)
+    _brm_shapes_broadcast(left, right) && return nothing
+    isnothing(_brm_product_shape(left, right)) || return ExprColumn(_brm_matvec, x, b)
+    need = length(left) == 2 ? "a right operand with $(last(left)) " *
+        "$(last(left) == 1 ? "row" : "rows")" : "a one-row matrix on the right"
+    throw(ArgumentError("@brm: `$x * $b` multiplies a $(_brm_shape_text(left)) " *
+        "by a $(_brm_shape_text(right)). Julia's matrix product needs $need, and " *
+        "the shapes do not broadcast for an elementwise product either."))
+end
+
+function _brm_shapes_broadcast(left::Tuple, right::Tuple)
+    try
+        Base.Broadcast.broadcast_shape(left, right)
+        true
+    catch err
+        err isa DimensionMismatch || rethrow()
+        false
+    end
+end
+
+# The shape of Julia's `*` on operands of these shapes, `nothing` where it
+# has no method or the inner dimensions differ.
+_brm_product_shape(_left, _right) = nothing
+_brm_product_shape(left::Tuple{Int,Int}, right::Tuple{Int}) =
+    last(left) == only(right) ? (first(left),) : nothing
+_brm_product_shape(left::Tuple{Int,Int}, right::Tuple{Int,Int}) =
+    last(left) == first(right) ? (first(left), last(right)) : nothing
+_brm_product_shape(left::Tuple{Int}, right::Tuple{Int,Int}) =
+    first(right) == 1 ? (only(left), last(right)) : nothing
+
+_brm_shape_text(shape::Tuple{Int}) = "vector of $(only(shape)) entries"
+_brm_shape_text(shape::Tuple{Int,Int}) = "$(first(shape)) × $(last(shape)) matrix"
+_brm_shape_text(shape::Tuple) = "value of size $(join(shape, " × "))"
+
+# Bare `*` whose left operand is not a data matrix: `transpose(M) * transpose(X)`
+# or `W * v` with a declared matrix `W`. A matrix on either side follows the
+# rule of `_brm_matrix_operand_product`. Shapes come from declarations, else
+# from one quiet probe of the operands that state none, so that a product of
+# scalars and vectors, which keeps its meaning whatever the lengths, costs no
+# evaluation.
+function _brm_value_matrix_product(x, b)
+    left, right = _brm_quiet_operand_shape(x), _brm_quiet_operand_shape(b)
+    (left == () || right == ()) && return nothing
+    _brm_is_vector_shape(left) && _brm_is_vector_shape(right) && return nothing
+    probe = _BRMShapeProbe()
+    isnothing(left) && (left = _brm_quiet_probed_shape(x, probe))
+    isnothing(right) && (right = _brm_quiet_probed_shape(b, probe))
+    if ismissing(left) || ismissing(right)
+        # An operand read before its declaration. Next to a known matrix the
+        # finished model decides the product (`_brm_rebind_value`).
+        known = ismissing(left) ? right : left
+        return known isa Tuple{Int,Int} ? ExprColumn(_brm_matvec, x, b) : nothing
+    end
+    left isa Tuple && right isa Tuple && (length(left) == 2 || length(right) == 2) ||
+        return nothing
+    _brm_matrix_operand_product(x, b, left, right)
+end
+_brm_is_vector_shape(shape) = shape isa Tuple{Int}
+# Every product reads its operands' shapes here, so a read that fails keeps
+# the product's meaning instead of raising where no product changes.
+function _brm_quiet_operand_shape(x)
+    try
+        _brm_operand_shape(x)
+    catch
+        nothing
+    end
 end
 
 # Shape evidence only: () is scalar, nothing is unknown, and missing means
@@ -102,6 +188,12 @@ function _brm_operand_shape(x::NamedColumn)
         return nothing
     n = _brm_parameter_length(name(x), getf(prior), prior)
     isnothing(n) || return (n,)
+    if getf(prior) isa _BRMMatrixMarker
+        # A declared matrix, `name[1:m, 1:n] .~ law`: its extents, when they
+        # are known from literals and data.
+        extents = map(_brm_data_value, getargs(prior)[1:2])
+        return all(e -> e isa Real && isinteger(e), extents) ? Int.(extents) : nothing
+    end
     law = _brm_distribution_shape(prior)
     !isnothing(law) && first(law) === Distributions.Univariate ? () : nothing
 end
@@ -109,12 +201,10 @@ function _brm_operand_shape(x::ExprColumn)
     f = getf(x)
     isempty(getkwargs(x)) || return nothing
     if f isa _BRMMatrixProduct
-        matrix, vector = map(_brm_operand_shape, getargs(x))
-        ismissing(vector) && return missing
-        if matrix isa Tuple{Int,Int} && vector == (last(matrix),)
-            return (first(matrix),)
-        end
-        return nothing
+        left, right = map(_brm_operand_shape, getargs(x))
+        (ismissing(left) || ismissing(right)) && return missing
+        left isa Tuple && right isa Tuple || return nothing
+        return _brm_product_shape(left, right)
     end
     scalar_f = f isa _BRMBroadcastCall ? f.f : f
     (_brm_is_elementwise_builtin(scalar_f) || f isa _BRMRowScale || f === _brm_dotted_product) ||
@@ -152,6 +242,18 @@ function _brm_probed_shape(matrix::NamedColumn, operand, probe=_BRMShapeProbe())
         throw(_brm_cell_product_error(matrix, operand, value))
     _brm_unprobed_shape(matrix, operand, ArgumentError(
         "the operand did not yield a numeric scalar or array (got $(typeof(value)))"))
+end
+# The probe where its failure keeps the product's meaning anyway: `nothing`
+# for no numeric shape, with no warning.
+function _brm_quiet_probed_shape(operand, probe=_BRMShapeProbe())
+    value = try
+        _brm_probe_value(operand, probe)
+    catch
+        return nothing
+    end
+    ismissing(value) && return missing
+    value isa Number && return ()
+    value isa AbstractArray{<:Number} ? size(value) : nothing
 end
 function _brm_unprobed_shape(matrix::NamedColumn, operand, err)
     rows, cols = size(parent(parent(matrix)))

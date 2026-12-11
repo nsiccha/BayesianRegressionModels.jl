@@ -131,6 +131,8 @@ function _rk_model_value_axis(value::ExprColumn{typeof(_brm_matvec)}, context)
     matrix isa NamedColumn && parent(matrix) isa DataColumn || return nothing
     raw = parent(parent(matrix))
     raw isa AbstractMatrix{<:Real} || return nothing
+    # A matrix operand makes a matrix, one value per row and column.
+    _brm_quiet_probed_shape(value) isa Tuple{Int,Int} && return nothing
     (; source=name(matrix), nrows=size(raw, 1))
 end
 function _rk_model_value_axis(value::ExprColumn, context)
