@@ -88,7 +88,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.96"
+StanBlocks = "0.2.97"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.35"
@@ -213,7 +213,18 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # omitted (snag observed-scan-wi-fdb54a0b; test/scan_vector_steps.jl).
 # StanBlocks 0.2.96 types explicit/default keywords and integer-sized results
 # through the public return_type_of query used by matrix operand shape probes.
-rev = "fde9e7d0199b5044ef34f629848aca08dcbb1c6e"
+# StanBlocks 0.2.97 (e50be23a) answers -Inf where Stan's samplers reject a
+# proposal, such as a positive scale whose `exp` overflows (snag
+# gamma-prior-targ-e39e35b8; test/stan_rejection_scale_overflow.jl).
+rev = "e50be23aa7f08b723bfb5c43292f19e7382a3487"
+
+[sources.BridgeStan]
+url = "https://github.com/nsiccha/bridgestan"
+subdir = "julia"
+# BridgeStan's dogfood line raises a Stan rejection (`std::domain_error`) as
+# `BridgeStan.StanDomainError`, which StanBlocks 0.2.97's target answers with
+# -Inf (snag bridgestan-repor-a8186a3d; test/stan_rejection_scale_overflow.jl).
+rev = "361a8f9b38b6c316446a26832bfbfb15da157ef1"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl"

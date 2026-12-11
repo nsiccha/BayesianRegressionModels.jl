@@ -12,6 +12,30 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.544
+
+- SBBRMI's Stan target rejects a proposal the way Stan's own samplers do.
+  BRM now requires StanBlocks 0.2.97, whose `stan_instantiate` (also through
+  `stan_instantiate(sb::SBBRMI)` and `brm_execute(d, :fit)`) returns a
+  `StanBlocks.StanTarget`. Where an evaluation raises a `std::domain_error`
+  it answers `-Inf` with a `NaN`-filled gradient. For example, a sampler's
+  far leapfrog point puts a positive scale's unconstrained coordinate so
+  high that `exp` overflows to `Inf` before its Gamma prior or the likelihood
+  checks it. That point used to answer `NaN` with every derivative
+  non-finite, which a sampler counts as a defect in the target. Other
+  failures (an out-of-range index) keep `nan_on_error`'s `NaN`, and values
+  and gradients at points Stan evaluates are unchanged. The target keeps
+  `.model` (the `BridgeStan.StanModel`) and the `LogDensityProblems`
+  interface, so BRM's adaptive-centering wrapper also answers `-Inf` there.
+  Telling a rejection apart needs BridgeStan.jl from BridgeStan's dogfood line
+  (`nsiccha/bridgestan`, subdirectory `julia`), which raises it as
+  `BridgeStan.StanDomainError`. The test environment pins it; with another
+  BridgeStan.jl every failure follows `nan_on_error` as before
+  (`test/stan_rejection_scale_overflow.jl`).
+- **Breaking:** under `nan_on_error=false`, a rejection now answers `-Inf`
+  instead of being thrown. BridgeStan called directly on `target.model` still
+  raises it.
+
 ## 0.2.543
 
 - **Breaking:** Random-effect margin records returned by `ranefcoefnames`,

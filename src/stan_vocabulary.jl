@@ -96,7 +96,7 @@ _brm_stan_needed_for(what) = throw(ArgumentError(
 
 # A compiled Stan model's parameter names and constraining transform, for code
 # outside the Stan backend that receives one (the WarmupHMC extension's
-# adaptive centering on a StanBlocks `StanProblem`). The answers are
+# adaptive centering on a StanBlocks `StanTarget`). The answers are
 # BridgeStan's; without StanBlocks no such model exists.
 _brm_stan_param_unc_names(model) = _brm_stan_needed_for("a compiled Stan model's parameter names")
 _brm_stan_param_names(model; kwargs...) = _brm_stan_needed_for("a compiled Stan model's parameter names")

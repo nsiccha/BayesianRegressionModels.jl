@@ -29,7 +29,7 @@ sb = SBBRMI(builder(data); mod=@__MODULE__)
 stan_path = joinpath(SCRATCH, ".out", "stan", "escs.stan")
 mkpath(dirname(stan_path))
 problem = StanBlocks.stan_instantiate(sb.model; path=stan_path)
-# No random effects: sample the bare StanProblem (no adaptive-centering wrap).
+# No random effects: sample the bare Stan target (no adaptive-centering wrap).
 fit = quorum_fit(
     Xoshiro(2608), problem; init=zeros(LogDensityProblems.dimension(problem)),
     n_draws=1000, nonlinear_adapt=false, monitor_ess=false,

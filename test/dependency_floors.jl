@@ -96,9 +96,11 @@ function _clone_revision_checkout!(destination, revision; mirror, origin)
     source
 end
 
-function require_git_revision(name, path, revision)
+# `subdir` names the package's directory inside the repository when it is not
+# the root (BridgeStan.jl is the `julia` directory of BridgeStan's repository).
+function require_git_revision(name, path, revision; subdir="")
     path = abspath(path)
-    _require_julia_package_checkout(name, path)
+    _require_julia_package_checkout(name, joinpath(path, subdir))
     _git_succeeds(["git", "-C", path, "rev-parse", "--git-dir"]) ||
         error("$name at $path is not a readable Git checkout")
     head = _git_output(["git", "-C", path, "rev-parse", "HEAD"])
@@ -143,14 +145,14 @@ end
 # part of one. Two runs materializing one pin both get here. The rename never
 # replaces a checkout, so the later run's `mv` throws, and it validates the
 # earlier run's checkout instead; its own scratch directory is then discarded.
-function _publish_checkout!(name, scratch, cache, revision)
+function _publish_checkout!(name, scratch, cache, revision; subdir="")
     _make_read_only!(scratch)
     try
         mv(scratch, cache)
     catch
         ispath(cache) || rethrow()
     end
-    require_git_revision(name, cache, revision)
+    require_git_revision(name, cache, revision; subdir)
     cache
 end
 
@@ -225,30 +227,32 @@ end
     resolve_git_revision_checkout(name, revision; kwargs...)
 
 Materialize and return an exact, read-only Git checkout below `cache_root`, and
-record that it was used. An existing checkout is validated and never rewritten,
-because a fresh mtime rejects every image built from it, identical bytes
-included. Prefer a host mirror containing `revision`, otherwise fetch it from the
+record that it was used. The returned path is the repository root; `subdir`
+names the package's directory inside it when that is not the root. An existing
+checkout is validated and never rewritten, because a fresh mtime rejects every
+image built from it, identical bytes included. Prefer a host mirror containing `revision`, otherwise fetch it from the
 public `origin`. Unlike [`resolve_git_floor_checkout`](@ref), descendants do not
 satisfy an exact source pin.
 """
 function resolve_git_revision_checkout(name, revision;
         cache_root,
         mirror="",
-        origin)
+        origin,
+        subdir="")
     cache_root = abspath(cache_root)
     cache = joinpath(cache_root, "$(lowercase(name))-$(revision[1:12])")
     # Before the checkout is read, so a concurrent eviction sees this use.
     _mark_checkout_used(cache)
     if ispath(cache)
-        require_git_revision(name, cache, revision)
+        require_git_revision(name, cache, revision; subdir)
         return cache
     end
 
     source = mktempdir(cache_root; prefix=".$(lowercase(name))-bootstrap-") do scratch
         source = _clone_revision_checkout!(
             scratch, revision; mirror=mirror, origin=origin)
-        require_git_revision(name, scratch, revision)
-        _publish_checkout!(name, scratch, cache, revision)
+        require_git_revision(name, scratch, revision; subdir)
+        _publish_checkout!(name, scratch, cache, revision; subdir)
         source
     end
     @info "Materialized $name test dependency" path=cache source revision
