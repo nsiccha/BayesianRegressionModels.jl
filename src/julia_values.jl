@@ -299,7 +299,7 @@ end
 # The call Julia is asked about: the operator a product marker stands for, or
 # the callable itself.
 _brm_julia_callable(@nospecialize(f)) = f
-_brm_julia_callable(::Union{_BRMMatrixProduct,typeof(_brm_legacy_matvec)}) = *
+_brm_julia_callable(::_BRMMatrixProduct) = *
 
 # `x` is the call over operands this pass has read, `written` the call as the
 # model wrote it. A refused call comes back dotted, so that what encloses it is
@@ -328,7 +328,7 @@ function _brm_julia_call(x::ExprColumn, state::_BRMJuliaValues, written::ExprCol
     (meaning === :scalar || meaning === :entrywise) && return x
     if meaning === :whole
         # A function no backend reads per entry is the whole-array call already.
-        _brm_is_elementwise_builtin(marker) || marker === _brm_legacy_matvec || return x
+        _brm_is_elementwise_builtin(marker) || return x
         return _brm_julia_whole(x, f, values, state, written)
     end
     _brm_julia_issue!(state, :refused, written, x, f, values,

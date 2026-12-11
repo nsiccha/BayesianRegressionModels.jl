@@ -10,7 +10,7 @@
 #     julia tools/explicit_syntax.jl /tmp/brm-syntax.tsv
 #
 # The first command runs your models unchanged and appends one line per
-# statement to the report (it needs BayesianRegressionModels 0.2.552 or later,
+# statement to the report (it needs BayesianRegressionModels 0.2.557 or later,
 # and a fresh report file). The second inserts the dots, `Ref(...)` and
 # `[1:n]` into the sources, and prints what it could not place. Run both again
 # until the report stays empty: a statement can need a second pass once its

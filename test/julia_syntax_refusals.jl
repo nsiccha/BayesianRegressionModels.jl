@@ -12,7 +12,7 @@
 # `BayesianRegressionModels:julia-syntax/decisions/2026-12-11T14-34-28-218-020nslb`).
 # Nothing is reinterpreted, on either backend.
 #
-# 0.2.552 holds this reading behind `_BRM_JULIA_SYNTAX_STRICT`, off by default;
+# 0.2.557 holds this reading behind `_BRM_JULIA_SYNTAX_STRICT`, off by default;
 # this file turns it on for its own models. 0.3.0 has no other reading and the
 # switch goes away.
 using Test, Distributions, LinearAlgebra, BayesianRegressionModels
