@@ -246,6 +246,42 @@ end
         [:s; [Symbol("z.", i, ".", k) for i in 1:3 for k in 1:4]])
     # Both backends give the same density and gradient under the transport.
     check_against_stan(cell(:(z[1:K] .~ Normal.(b, s)), data), "declared_width_sampled_scalars")
+    # A sampled model vector as an argument, which the unsized form refuses
+    # (its shape is not known before sampling). The density matches a hand
+    # oracle. Its Enzyme Reverse gradient raises IllegalTypeAnalysisException
+    # on `_brm_cell_vector_arg`'s `Union{SubArray,Vector}` result: Enzyme snag
+    # `reverse-illegal-aea2c249`, to be fixed in Enzyme. When it passes, make
+    # this `@test` and compare the gradient with the oracle's.
+    vector_model = brm(quote
+        s ~ Exponential(1.0)
+        w[1:K] .~ Normal.(0.0, 1.0)
+        @plate for i in eachindex(y)
+            z[1:K] .~ Normal.(w, s)
+            y[i] ~ Normal(sum(z), 0.7)
+        end
+    end; mod=@__MODULE__)(data)
+    backend = check_rk_source_roundtrip(RKBRMI(vector_model))
+    @test coordinate_names(backend.model.layout) == [:s; [Symbol("w.", k) for k in 1:4]; entries]
+    u = collect(range(-0.6, 0.8; length=13))
+    s, w, z = exp(u[1]), u[2:5], (u[6:9], u[10:13])
+    oracle = logpdf(Exponential(1.0), s) + u[1] + sum(logpdf.(Normal(0.0, 1.0), w)) +
+        sum(sum(logpdf.(Normal.(w, s), zi)) for zi in z) +
+        sum(logpdf(Normal(sum(z[i]), 0.7), data.y[i]) for i in 1:2)
+    fitted = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    @test LogDensityProblems.logdensity(fitted, u) ≈ oracle
+    @test_broken (LogDensityProblems.logdensity_and_gradient(fitted, u); true)
+    # A sampled vector that does not fit the declared width is refused.
+    narrow = brm(quote
+        s ~ Exponential(1.0)
+        w[1:3] .~ Normal.(0.0, 1.0)
+        @plate for i in eachindex(y)
+            z[1:K] .~ Normal.(w, s)
+            y[i] ~ Normal(sum(z), 0.7)
+        end
+    end; mod=@__MODULE__)(data)
+    narrow_problem = rk_logdensity_problem(RKBRMI(narrow); ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    @test_throws "does not broadcast to the declared cell vector" LogDensityProblems.logdensity(
+        narrow_problem, zeros(LogDensityProblems.dimension(narrow_problem)))
 end
 
 @stestset "a vector cell latent whose length varies by cell" begin
