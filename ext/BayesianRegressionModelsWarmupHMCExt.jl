@@ -2991,7 +2991,7 @@ function _adaptive_s2z_fisher_problem(model, problem, ad_backend, names; centere
             "coordinates; compile without `s2z_coordinates=:groups`"))
     hasproperty(problem, :model) || throw(ArgumentError(
         "S2Z Fisher selection evaluates per-row information through BridgeStan; " *
-        "pass StanBlocks' StanProblem"))
+        "pass the target StanBlocks' `stan_instantiate` returns"))
     plans = BRM._s2z_information_plans(model)
     blocks = map(plans) do plan
         coords = BRM._s2z_coordinates(model, plan.block, names)
@@ -3074,8 +3074,8 @@ R2D2, HSGP, total, S2Z contrast and car cells adapt together in one wrapper;
 a model with `cdar` cells only keeps a plan of its own.
 
 `model` is the `SBBRMI` or `GenerativePlan` that emitted `problem`. When
-`problem` is StanBlocks' `StanProblem`, unconstrained names are read from its
-BridgeStan model; otherwise pass `unc_names` explicitly. `ad_backend` is the
+`problem` is the target StanBlocks' `stan_instantiate` returns, unconstrained
+names are read from its BridgeStan model; otherwise pass `unc_names` explicitly. `ad_backend` is the
 DifferentiationInterface backend WarmupHMC uses for the exact source-to-model
 transport.
 

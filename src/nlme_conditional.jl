@@ -67,8 +67,8 @@ struct BRMNLMEConditionalProblem{M<:BRMNLMEJointMap,B,P}
     position::Vector{Float64}
 end
 
-# A conditional RK target owns a prepared AD workspace. StanProblem instead
-# wraps a BridgeStan.StanModel with a finalizer-managed native pointer: Julia's
+# A conditional RK target owns a prepared AD workspace. A StanBlocks target
+# instead wraps a BridgeStan.StanModel with a finalizer-managed native pointer: Julia's
 # structural deepcopy would duplicate that pointer without constructing a new
 # native model. Reopen the already compiled library and copy the wrapper using
 # the replacement model, preserving its log-density options.

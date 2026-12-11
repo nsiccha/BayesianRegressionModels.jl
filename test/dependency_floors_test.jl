@@ -36,7 +36,8 @@ end
         host_mirrors = joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors")
         for (name, _, _) in BootstrapConfig.PINS
             configured = get(BootstrapConfig.MIRRORS, name, "")
-            @test configured == joinpath(host_mirrors, "$name.jl.git")
+            mirror_name = get(BootstrapConfig.MIRROR_NAMES, name, name)
+            @test configured == joinpath(host_mirrors, "$mirror_name.jl.git")
             isempty(configured) && continue
             mirror = joinpath(root, basename(configured))
             git!("clone", "--quiet", "--bare", package, mirror)
@@ -56,6 +57,37 @@ end
                 origin=joinpath(root, "unavailable-origin")) == resolved
         end
     end
+end
+
+@testset "an exact pin may name its package's subdirectory" begin
+    mktempdir() do root
+        repository = joinpath(root, "repository")
+        mkpath(joinpath(repository, "julia"))
+        git!("init", "--quiet", repository)
+        git!("config", "user.name", "BRM bootstrap test"; dir=repository)
+        git!("config", "user.email", "brm-bootstrap@example.invalid"; dir=repository)
+        write(joinpath(repository, "julia", "Project.toml"), """
+            name = "BridgeStan"
+            uuid = "c88b6f0a-829e-4b0b-94b7-f06ab5908f5a"
+            version = "2.9.0"
+            """)
+        git!("add", "julia/Project.toml"; dir=repository)
+        git!("commit", "--quiet", "-m", "package in a subdirectory"; dir=repository)
+        revision = String(readchomp(`git -C $repository rev-parse HEAD`))
+        @test_throws "has no Project.toml" resolve_git_revision_checkout(
+            "BridgeStan", revision; cache_root=joinpath(root, "rootless"),
+            origin=repository)
+        resolved = resolve_git_revision_checkout(
+            "BridgeStan", revision; cache_root=joinpath(root, "cache"),
+            origin=repository, subdir="julia")
+        @test readchomp(`git -C $resolved rev-parse HEAD`) == revision
+        @test isfile(joinpath(resolved, "julia", "Project.toml"))
+        # Reuse validates the same subdirectory.
+        @test resolve_git_revision_checkout(
+            "BridgeStan", revision; cache_root=joinpath(root, "cache"),
+            origin=joinpath(root, "unavailable-origin"), subdir="julia") == resolved
+    end
+    @test BootstrapConfig.PACKAGE_SUBDIRS["BridgeStan"] == "julia"
 end
 
 @testset "exact pin falls back only when absent from the mirror" begin

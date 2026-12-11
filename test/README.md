@@ -36,6 +36,16 @@ It checks mixed input types, ordinary and smooth effects, record members,
 total coefficients, generated targets and seeded centered resampling with
 unbounded and bounded scales.
 
+`stan_rejection_scale_overflow.jl` checks that an SBBRMI Stan target answers
+`-Inf`, with a `NaN`-filled gradient, where Stan's samplers reject a proposal:
+a scalar noise scale and a group scale whose `exp` overflows before their Gamma
+priors. It checks both `nan_on_error` modes and BRM's adaptive-centering
+wrapper, and that ordinary points keep BridgeStan's values and finite-difference
+gradients. A small `AR1Normal` panel with a `cdar` term checks a saturated
+persistence (`atanh(phi)` at ±30) and overflowing Exponential group and `cdar`
+scales, while ±19 and a group log-scale of -750 stay finite. It needs the pinned BridgeStan dogfood line
+(`BridgeStan.StanDomainError`).
+
 `summarize_draws.jl` checks the TreeArrays-backed matrix summary API with
 synthetic draws: row fields, Float64 statistics, equal-tailed quantiles,
 shortest-interval counts and ties, validation and read-only input behavior.

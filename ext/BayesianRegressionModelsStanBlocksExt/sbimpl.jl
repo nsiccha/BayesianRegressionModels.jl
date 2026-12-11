@@ -4281,12 +4281,20 @@ StanBlocks.stan_model(sb::SBBRMI; kwargs...) =
     Base.invokelatest(StanBlocks.stan_model, sb.model; kwargs...)
 
 """
-    stan_instantiate(sb::SBBRMI; kwargs...) -> StanProblem
+    stan_instantiate(sb::SBBRMI; kwargs...) -> StanBlocks.StanTarget
 
 Compile `sb.model` via BridgeStan. Forwards to `StanBlocks.stan_instantiate`
 in the current world, for the same lowering-time registration reason as
 `stan_code` above. Prefer this over `StanBlocks.stan_instantiate(sb.model)`
 when the build may run inside a function that also built `sb`.
+
+The target implements `LogDensityProblems`; `target.model` is the
+`BridgeStan.StanModel`. Where Stan's own samplers reject a proposal (a
+`std::domain_error`, e.g. a positive scale whose unconstrained coordinate is so
+large that `exp` overflows before its Gamma prior or the likelihood checks it)
+it answers `-Inf` with a `NaN`-filled gradient; other failures follow
+`nan_on_error`. Telling a rejection apart needs BridgeStan.jl from BridgeStan's
+dogfood line, which BRM's test environment pins (skill `stanblocks-use` §19).
 """
 StanBlocks.stan_instantiate(sb::SBBRMI; kwargs...) =
     Base.invokelatest(StanBlocks.stan_instantiate, sb.model; kwargs...)

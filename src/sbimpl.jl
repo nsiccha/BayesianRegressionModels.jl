@@ -1198,8 +1198,8 @@ descriptor and [`brm_start`](@ref) show. Omitted statements retain historical
 defaults; Julia's Exponential scale is converted to Stan's rate.
 
 Use [`stan_code`](@ref) to extract the transpiled Stan source. For
-sampling, load `StanLogDensityProblems` + `BridgeStan` and wrap the
-emitted `SlicModel` in a `StanProblem`.
+sampling, load `StanBlocks` and call `stan_instantiate` on the backend: its
+`StanBlocks.StanTarget` implements `LogDensityProblems`.
 
 ```julia
 brmi  = @brm df (y ~ 1 + a + (1|g))

@@ -33,7 +33,7 @@ builder = @brm begin
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "poly.stan"))
-# No random effects: sample the bare StanProblem.
+# No random effects: sample the bare Stan target.
 # Data-driven init (unc order: log sigma, Intercept, t2-slope), mirroring
 # bambi's data-scaled default prior means; init=zeros self-traps (big
 # residuals -> big sigma -> flat likelihood, measured sigma=32 on raw scale).

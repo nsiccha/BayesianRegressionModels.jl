@@ -4221,7 +4221,7 @@ Run a derived operation.
 
 ```julia
 brm_execute(d, :transpile)                       # the Stan source
-prob = brm_execute(d, :fit)                      # a BridgeStan-backed StanProblem
+prob = brm_execute(d, :fit)                      # a BridgeStan-backed StanBlocks.StanTarget
 brm_execute(d, :predict; problem=prob, draws=theta_unc, seed=1234)
 brm_execute(d, :replay, new_df)                  # a NEW BRMDescriptor
 ```
