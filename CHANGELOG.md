@@ -12,6 +12,26 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.553
+
+- A `@scan` in a `@plate` cell may compute its carried arrays with `=`
+  instead of drawing or observing them: a stock advanced day by day from an
+  inflow and an outflow, several coupled arrays, vector entries, step locals,
+  `min`/`max` and value conditionals, with the loop bound a literal, a
+  supplied integer or a per-cell length. Computed entries add no coordinates
+  or density terms; observations then read them, also at gathered times. A
+  seed may read a seed written above it, including another array's seed.
+  This holds on RKBRMI and SBBRMI, checked against plain-Julia densities and
+  finite-difference gradients by `test/scan_deterministic.jl`.
+- StanBlocks compatibility starts at 0.2.100: 0.2.98 makes a data-seeded scan
+  whose steps read a parameter a transformed parameter (earlier versions put
+  it in `transformed data`, which stanc refuses), and 0.2.100 accepts a value
+  conditional `c ? a : b` in a step. ReactiveKernelsPPL compatibility starts
+  at 0.1.398, which lets a cell observe a response named `total` (earlier
+  versions collided with a generated name). ReactiveKernels 0.1.665, already
+  required, runs seeds in the order written (0.1.661). The test environment
+  pins StanBlocks `7298bc97` and ReactiveKernelsPPL `master` `0845fb80`.
+
 ## 0.2.552
 
 - RKBRMI reads a range of rows or columns of a model value, `M[a:b, :]` or

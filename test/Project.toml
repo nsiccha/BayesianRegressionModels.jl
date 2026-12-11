@@ -89,7 +89,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.97"
+StanBlocks = "0.2.100"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.36"
@@ -217,7 +217,11 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # StanBlocks 0.2.97 (e50be23a) answers -Inf where Stan's samplers reject a
 # proposal, such as a positive scale whose `exp` overflows (snag
 # gamma-prior-targ-e39e35b8; test/stan_rejection_scale_overflow.jl).
-rev = "e50be23aa7f08b723bfb5c43292f19e7382a3487"
+# StanBlocks 0.2.98 (0f4dd3e5) places a data-seeded, parameter-dependent
+# deterministic `@scan` in transformed parameters and traces scalar `min`/`max`
+# as `fmin`/`fmax` (snag deterministic-sc-bcbb5d7f); 0.2.100 (7298bc97) accepts
+# a value conditional in a model body (snag scan-step-local-f116f0d2).
+rev = "7298bc97e355aca0406b928bdba87bfcc6358a8b"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"
@@ -613,7 +617,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # Real-valued NB2 count observations for family_by exports.
 # 6079e816 (RK 0.1.649) also exports the chained prior-support comparison.
 # 39c2355c8 (RK 0.1.665) also emits one-operand `*` (RK 0.1.659) and `erfcx`
-# (RK 0.1.665) in C++.
+# (RK 0.1.665) in C++. It contains 86a9b699d (RK 0.1.661), which runs
+# deterministic `@scan` seeds in authored order (snag deterministic-sc-82bb6b74;
+# test/scan_deterministic.jl).
 rev = "39c2355c8054c764502f0725a08456f05999b323"
 
 [sources.SpecialFunctions]
@@ -651,8 +657,11 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # 0.1.396 accepts Boolean `coupled` cell metadata, so walk cells can be
 # shared with native samplers and passed directly to the JAX exporter.
 # Keep its [compat] consistent with the ReactiveKernels pin above.
+# 0845fb80 (master merge of 0.1.398, db8115ea) keeps a cell's per-index
+# aliases hygienic, so a response may be named `total` (snag
+# rkppl-group-tota-c0087cbe; test/scan_deterministic.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "4e69399a11770a4d4cd643c8e404b1a38f955d12"
+rev = "0845fb80355b7230fac06c05af9ee4d1b35dfa46"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
