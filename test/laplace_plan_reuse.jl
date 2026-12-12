@@ -115,7 +115,7 @@ end
         y=[1, 0, 2, 1, 3, 1, 2, 0, 1, 2, 1, 0])
     builder = @brm begin
         log(mu) ~ 1 + (1 | a) + (1 | b)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end
     rk = RKBRMI(builder(d))
     check_plan_reuse(rk, (:a, :b))
@@ -177,7 +177,7 @@ end
         y=[1, 2, 0, 1, 2, 1, 0, 2])
     rk = RKBRMI(@brm d begin
         log(mu) ~ 1 + car(area; edges=(from, to), type=:bym2) + (1 | group)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     # Retaining the field keeps both its structured and independent parts;
     # dropping it keeps their complete prior in the sampled population.
