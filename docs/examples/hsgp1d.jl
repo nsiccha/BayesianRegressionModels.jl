@@ -27,7 +27,7 @@ data = (; x=x, y=y)
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(x; k=10, c=2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "hsgp1d.stan"))

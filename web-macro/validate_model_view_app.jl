@@ -8,7 +8,7 @@ using BRMMacroWeb, BayesianRegressionModels, HTMXObjects, Test
     builder = @brm begin
         sigma ~ Exponential(1)
         mu = x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     model = builder((; x=[-1., 0., 1.], y=[0.1, 0.2, 0.3]))
     html = repr("text/html", BRMMacroWeb.brmi_card(model))

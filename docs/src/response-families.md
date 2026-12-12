@@ -38,8 +38,8 @@ model = (@brm begin
     mu ~ 1 + x
     log(sigma) ~ 1
     log(wait_mean) ~ 1 + x
-    y ~ Normal(mu, sigma)
-    waiting ~ InverseGaussian(wait_mean, concentration)
+    y .~ Normal.(mu, sigma)
+    waiting .~ InverseGaussian.(wait_mean, concentration)
 
     effect(mu, :) ~ Normal(0, 1)
     effect(sigma, Intercept) ~ Normal(-1, 0.5)
@@ -63,8 +63,8 @@ model = (@brm begin
     log(lambda) ~ 1 + x
     logit(p_zero) ~ 1
     eta ~ 1 + x
-    count ~ HurdlePoisson(lambda, p_zero)
-    successes ~ BinomialLogit(trials, eta)
+    count .~ HurdlePoisson.(lambda, p_zero)
+    successes .~ BinomialLogit.(trials, eta)
 
     effect(lambda, :) ~ Normal(0, 0.5)
     effect(p_zero, Intercept) ~ Normal(0, 1)
@@ -99,9 +99,9 @@ predictor has no intercept. `Cumulative()` has ordered thresholds;
 Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:CategoryFamilies), raw"""
 model = (@brm begin
-    choice ~ CategoricalLogit(@brm(1 + x))
+    choice .~ CategoricalLogit.(@brm(1 + x))
     eta ~ 0 + x
-    rating ~ Ordinal(Cumulative(), ProbitLink(), eta)
+    rating .~ Ordinal.(Cumulative(), ProbitLink(), eta)
 
     effect(eta, x) ~ Normal(0, 1)
 end)((; x=[-1., -0.5, 0., 0.5, 1., 1.5],
@@ -111,7 +111,7 @@ end)((; x=[-1., -0.5, 0., 0.5, 1., 1.5],
 
 A rating known only up to a range of categories, such as "marked to severe"
 on a `0:4` scale, is coarsened evidence:
-`y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta); upper=y_max)`.
+`y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)`.
 Each row's response holds its lowest allowed category and `upper` its highest,
 both inclusive, so equal labels are an exact rating, and the row contributes
 the summed probability of its categories. Declare the levels on a
@@ -126,12 +126,12 @@ lower endpoint, and the likelihood is the probability of the interval
 
 | Observation | Declaration | Predictive quantity |
 | :--- | :--- | :--- |
-| Selected positive values | `y ~ truncated(Normal(mu, sigma); lower=0)` | Truncated values |
-| Detection limit | `y ~ censored(Normal(mu, sigma); lower=lloq)` | Values with the same clamping |
-| Known interval | `y ~ interval_censored(Normal(mu, sigma); upper=hi)` | Uncoarsened values from the base law |
-| Partly missing continuous values | `mi(y) ~ Normal(mu, sigma)` | A latent value for each missing row |
-| Known relative precision | `y ~ weighted(Normal(mu, sigma), aweights(w))` | Normal SD `sigma / sqrt(w)` |
-| Replicated or powered density | `y ~ weighted(Normal(mu, sigma), fweights(w))` | Base-law prediction; density multiplied by the weight |
+| Selected positive values | `y .~ truncated.(Normal.(mu, sigma); lower=0)` | Truncated values |
+| Detection limit | `y .~ censored.(Normal.(mu, sigma), lloq, nothing)` | Values with the same clamping |
+| Known interval | `y .~ interval_censored.(Normal.(mu, sigma), hi)` | Uncoarsened values from the base law |
+| Partly missing continuous values | `mi(y) .~ Normal.(mu, sigma)` | A latent value for each missing row |
+| Known relative precision | `y .~ weighted.(Normal.(mu, sigma), aweights(w))` | Normal SD `sigma / sqrt(w)` per row |
+| Replicated or powered density | `y .~ weighted.(Normal.(mu, sigma), fweights(w))` | Base-law prediction with the density contribution raised to the weight |
 
 The reference identifies supported base families. Response bounds may be
 data columns. `interval_censored(x; upper=lloq)` inside a predictor has a
@@ -139,9 +139,13 @@ separate meaning: it imputes a censored covariate.
 
 ## Mixtures and correlated outcomes
 
-`MixtureModel([Normal(mu1, sigma1), Normal(mu2, sigma2)], share)` marginalizes
-component membership. Weights may be fixed, a declared Dirichlet simplex,
-or a valid row-dependent expression. The reference describes allowed
+Each row of a mixture needs a vector of components and a vector of weights.
+Use `vcat.(...)` to build a vector per row and `Ref(...)` to share a vector
+across rows. With two location predictors and a shared weight vector, write
+`y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(share))`.
+With fixed components and a probability predictor `logit(w) ~ 1 + x`, write
+`y .~ MixtureModel.(Ref([Normal(0, 1), Normal(2, 1)]), vcat.(1 .- w, w))`.
+Both declarations marginalize component membership. The reference describes allowed
 component families. Stan can return membership probabilities as well as
 predictive draws. RK supplies the density, gradient, pointwise likelihood and
 membership probabilities, which it computes from a fit's unconstrained draws
@@ -153,14 +157,14 @@ mass); `truncated` and frequency weights leave membership unchanged.
 
 ## A family chosen by data
 
-`y ~ family_by(code, D1(...), ..., DK(...))` observes each row by the law its
+`y .~ family_by.(code, D1.(...), ..., DK.(...))` observes each row by the law its
 integer code selects, `code` in `1:K` in the order written. The code is data:
 one compiled program serves every assignment of codes, so switching a row's
 family rebinds data instead of building a new program.
 
 ```julia
-y ~ weighted(family_by(model_type, Poisson(mu), NegativeBinomial2(mu, phi)),
-             weights(w))
+y .~ weighted.(family_by.(model_type, Poisson.(mu), NegativeBinomial2.(mu, phi)),
+               weights(w))
 ```
 
 The code is one integer for every row or one per row, a data name or an
@@ -168,7 +172,7 @@ expression over data; a code outside `1:K` is refused when the model is bound.
 The laws are scalar and share one value support. Each row evaluates only the
 law its code selects, so an argument another law cannot take there is never
 read. `weighted`, `truncated`, `censored` and `interval_censored` apply to the
-selected law, and a `@plate` cell observes `y[i] ~ family_by(code[i], ...)`
+selected law, and a `@plate` cell observes `y[i] .~ family_by.(code[i], ...)`
 the same way. Unlike a mixture, every row has one known law. RK supplies the
 density, gradient and pointwise likelihood; Stan also supplies predictive draws.
 

@@ -27,7 +27,7 @@ data = (;
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + Days + (1 + Days | Subject)
-    Reaction ~ Normal(mu, sigma)
+    Reaction .~ Normal.(mu, sigma)
 end
 d = BRM.brm_descriptor(builder, data; mod=@__MODULE__, name=:sleepstudy)
 println("FORMULA: ", d.formula)

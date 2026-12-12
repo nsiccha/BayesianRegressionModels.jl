@@ -16,7 +16,7 @@ const AS_MODEL = @brm begin
     eta ~ 1 + (1 | map | study)
     effect(eta, Intercept) ~ Normal(0, 2)
     sd(:, map) ~ Normal(0, 1)
-    r ~ BinomialLogit(n, eta)
+    r .~ BinomialLogit.(n, eta)
 end
 # gMAP with the documented crohn priors: beta.prior = cbind(0, 88), HalfNormal tau.prior = 44,
 # known SE y.se = 88 / sqrt(n).  RBesT: R/crohn.R example, gMAP.stan line 235-236.
@@ -24,7 +24,7 @@ const CROHN_MODEL = @brm begin
     theta ~ 1 + (1 | map | study)
     effect(theta, Intercept) ~ Normal(0, 88)
     sd(:, map) ~ Normal(0, 44)
-    y ~ Normal(theta, y_se)
+    y .~ Normal.(theta, y_se)
 end
 
 function read_dataset(name)

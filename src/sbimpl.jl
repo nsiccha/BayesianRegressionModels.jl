@@ -2629,7 +2629,7 @@ Use the reusable-builder form when future schedules may contain new groups:
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 plan = generative_plan(builder, schedule; mod=@__MODULE__)
 new_population_plan = generative_plan(plan, new_schedule)

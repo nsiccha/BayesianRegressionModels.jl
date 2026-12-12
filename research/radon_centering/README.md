@@ -26,7 +26,7 @@ effect(mu, Intercept) ~ Normal(0, 10)
 effect(mu, floor_measure) ~ Normal(0, 10)
 sd(:, county_intercept) ~ Normal(0, 1)
 sd(:, county_slope) ~ Normal(0, 1)
-log_radon ~ Normal(mu, sigma_y)
+log_radon .~ Normal.(mu, sigma_y)
 ```
 
 The data passed to BRM contains the original `floor_measure`, `county_idx`

@@ -520,7 +520,7 @@ function cdc_ww_brm_model(df = cdc_ww_brm_fixture())
         # The plate produces latent trajectories only, one per subpopulation.
         # Observation frames are mapped onto this matrix after the plate.
         @plate for k in eachindex(logit_I0)
-            eps_d ~ Normal(zeros(n_total), 1.0)             # this subpopulation's daily innovations
+            eps_d .~ Normal.(zeros(n_total), 1.0)             # this subpopulation's daily innovations
             delta_k = ar1_dev(eps_d, phi_delta, sigma_delta)
             log_rt_k = log_ru .+ (1.0 - is_reference[k]) .* delta_k
             I_mat[k] = renewal_from_first_observed(log_rt_k, g, gamma,
@@ -538,7 +538,7 @@ function cdc_ww_brm_model(df = cdc_ww_brm_fixture())
         ww_mu = ww_expected_log(I_mat, shedding, ww_time, ww_subpop, ww_obs_lab,
                                 log_lab_mod, log10_g, mwpd)
         ww_sigma = gather_exp(log_sigma_ww, ww_obs_lab)
-        ww_log_conc ~ censored(Normal(ww_mu, ww_sigma); lower = ww_lod)
+        ww_log_conc .~ censored.(Normal.(ww_mu, ww_sigma), ww_lod, nothing)
 
         # jurisdiction aggregate infections (population-weighted across subpops)
         I_agg = wsum(I_mat, w)
@@ -552,7 +552,7 @@ function cdc_ww_brm_model(df = cdc_ww_brm_fixture())
         effect(count_rate_center, Intercept) ~ Normal(-4.6, 0.3)
         sd(:, count_rate) ~ Normal(0.0, 0.5)
         @plate for s in eachindex(count_rate_center)
-            eps_count ~ Normal(zeros(n_weeks), 1.0)         # this stream's weekly innovations
+            eps_count .~ Normal.(zeros(n_weeks), 1.0)         # this stream's weekly innovations
             count_rate_week[s] = count_rate_center[s] .+ ar1_dev(eps_count, phi_count, sigma_count)
         end
         count_rate_daily = weekly_expand_columns(count_rate_week, week_idx)
@@ -566,7 +566,7 @@ function cdc_ww_brm_model(df = cdc_ww_brm_fixture())
                                        count_obs_stream, dow, dow_effect,
                                        count_population)
         count_phi = gather_exp(log_phi_count, count_obs_stream)
-        count ~ NegativeBinomial2(count_mu, count_phi)
+        count .~ NegativeBinomial2.(count_mu, count_phi)
 
         # Forecast contract: named deterministic carriers use the same fitted
         # latent state and observation mappings but are not calibration outcomes.

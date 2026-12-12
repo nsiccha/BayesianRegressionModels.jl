@@ -30,7 +30,7 @@ Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:PriorGuide), raw"""
 model = (@brm begin
     mu ~ 1 + x + hsgp(t; k=5) + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 
     sigma ~ Exponential(0.5)
     effect(:, x) ~ Normal(0, 1)
@@ -128,7 +128,7 @@ empty vector. `truncated` retains its probability normalization; `restricted`
 retains the base density on the stated support.
 
 The length of a declared vector comes from an integer or data expression.
-An undeclared `x ~ Normal(0, scales)` with vector data has omitted-response
+An undeclared `x .~ Normal.(0, scales)` with vector data has omitted-response
 semantics; it is not a vector-parameter declaration. `mo(c)` returns a monotonic
 effect on observation rows, so it is not a substitute for a standalone simplex.
 

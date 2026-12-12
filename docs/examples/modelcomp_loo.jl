@@ -28,7 +28,7 @@ data = (; income=y, male=male, white=white, agez=agez, hrsz=hrsz,
 
 b1 = @brm begin
     eta ~ 1 + male + white + agez + hrsz
-    income ~ BernoulliLogit(eta)
+    income .~ BernoulliLogit.(eta)
 end
 b2 = @brm begin
     eta ~ 1 + male + white + agez + age2 + hrsz + hrs2

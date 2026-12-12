@@ -38,7 +38,7 @@ arguments remain ordinary expressions.
 
 ```julia
 brmi = @brm df begin
-    y ~ Normal(loc, err)
+    y .~ Normal.(loc, err)
     loc ~ 1 + age + (1 | subj)
     err ~ Exponential(1)
 end
@@ -392,7 +392,7 @@ response column supplies each interval's lower endpoint and `upper` supplies
 its upper endpoint:
 
 ```julia
-y_lower ~ interval_censored(Normal(mu, sigma); upper=y_upper)
+y_lower .~ interval_censored.(Normal.(mu, sigma), y_upper)
 ```
 
 Each row contributes the base family's probability over `(y_lower, y_upper]`,
@@ -432,7 +432,7 @@ The observed response column holds the lowest category the record allows,
 and `upper` names a column holding the highest:
 
 ```julia
-y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta); upper=y_max)
+y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)
 ```
 
 Each row contributes `log P(y_min ≤ Y ≤ y_max)`, the summed probability of its
@@ -655,7 +655,7 @@ function factor end
 """
     mi(y)
 
-Missing-data marker. Wrap a response LHS (`mi(y) ~ Normal(...)`) to opt
+Missing-data marker. Wrap a response LHS (`mi(y) .~ Normal.(...)`) to opt
 into the brms-style observed/imputed split: observed rows feed the
 likelihood, missing rows become parameters drawn from the same family.
 For a correlated continuous block, use
@@ -741,7 +741,7 @@ except that a column only a `constant(...)` reads is listed here but not in
 the descriptor's replay schema, because replay keeps the fitted constant. A
 name read but declared nowhere is listed as a column. A `@plate` cell's own
 names, its `=` locals and the latents it declares with `~` on a bare name
-(`z ~ Normal(m[i], s)`, `T::shares(total[i]) ~ …`), are never columns.
+(`z ~ Normal(m[i], s)`, `T::shares(total[i]) .~ …`), are never columns.
 """
 brm_columns(b::BRMBuilder) = b.columns
 
@@ -4075,7 +4075,7 @@ model with one `@brm` block and its priors with another, then compose:
 ```julia
 model  = @brm df begin
     log_ka ~ 1 + x + (1 | pk | subject)
-    y ~ Normal(log_ka, 0.2)
+    y .~ Normal.(log_ka, 0.2)
 end
 priors = @brm df begin
     effect(log_ka, Intercept) ~ Normal(log(1 / 8), 0.8)
@@ -4091,7 +4091,7 @@ combine: an address is validated against the model it configures at backend
 lowering (`SBBRMI(...)`), exactly as for an inline prior — never here.
 
 Structural fragments compose the same way, in any order. A fragment that only
-READS a name another fragment declares (`y ~ Normal(mu, sigma)` without a `mu`
+READS a name another fragment declares (`y .~ Normal.(mu, sigma)` without a `mu`
 formula, or `m ~ 1 + y` beside `y`'s likelihood) carries a read binding for it
 (a bare placeholder, or the data column), and a read binding never overrides a
 declaration: `merge(lp_fragment, obs_fragment)` and

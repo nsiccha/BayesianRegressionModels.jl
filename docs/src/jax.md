@@ -86,7 +86,7 @@ variables. Parameter sizes that depend on the data are resolved by
 To export a vector calculated in each plate cell, retain it with an indexed
 assignment and select its authored name. For example, author
 `mean_cell[i] = mu[i] .* exp.(-t[i] ./ onset)` in the cell, then use
-`y[i] ~ Normal(mean_cell[i], sigma)` for its response. Here `t[i]` holds that
+`y[i] .~ Normal.(mean_cell[i], sigma)` for its response. Here `t[i]` holds that
 patient's visit times. The likelihood and exported value use the same mean:
 
 ```julia

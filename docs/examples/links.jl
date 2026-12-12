@@ -61,7 +61,7 @@ b_logit = @brm begin
     logit(p) ~ 1 + xz
     effect(p, Intercept) ~ Normal(0, 5)
     effect(p, xz) ~ Normal(0, 2.5)
-    y ~ Binomial(nvec, p)
+    y .~ Binomial.(nvec, p)
 end
 sb = SBBRMI(b_logit((; y=yvec, xz=xz, nvec=nvec)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "link_logit.stan"))
@@ -76,7 +76,7 @@ b_probit = @brm begin
     probit(p) ~ 1 + xz
     effect(p, Intercept) ~ Normal(0, 5)
     effect(p, xz) ~ Normal(0, 2.5)
-    y ~ Binomial(nvec, p)
+    y .~ Binomial.(nvec, p)
 end
 sb = SBBRMI(b_probit((; y=yvec, xz=xz, nvec=nvec)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "link_probit.stan"))
@@ -94,7 +94,7 @@ b_cll = @brm begin
     cloglog(p) ~ 1 + xz
     effect(p, Intercept) ~ Normal(0, 5)
     effect(p, xz) ~ Normal(0, 2.5)
-    y ~ Binomial(nvec, p)
+    y .~ Binomial.(nvec, p)
 end
 sb = SBBRMI(b_cll((; y=yvec, xz=xz, nvec=nvec)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "link_cloglog.stan"))

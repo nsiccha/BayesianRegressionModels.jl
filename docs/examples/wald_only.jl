@@ -66,7 +66,7 @@ b_w = @brm begin
     effect(eta, areaE) ~ Normal(0, 2.5)
     effect(eta, areaF) ~ Normal(0, 2.5)
     lambda ~ LogNormal(-0.3, 1.0)
-    claim ~ InverseGaussian(exp(eta), lambda)
+    claim .~ InverseGaussian.(exp.(eta), lambda)
 end
 sb = SBBRMI(b_w((; claim=ck, dummies...)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "wald_claim.stan"))

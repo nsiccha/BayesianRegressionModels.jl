@@ -101,7 +101,7 @@ b_rp = @brm begin
     effect(mu, r1h) ~ Normal(0, 2.5)
     effect(mu, treatment) ~ Normal(0, 2.5)
     effect(mu, senior) ~ Normal(0, 2.5)
-    y ~ Poisson(mu)
+    y .~ Poisson.(mu)
 end
 sb = SBBRMI(b_rp((; y=yr, r1h=r1h, treatment=trt, senior=sen, lexp=lexp)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "roach_pois.stan"))
@@ -119,7 +119,7 @@ b_rnb = @brm begin
     effect(mu, treatment) ~ Normal(0, 2.5)
     effect(mu, senior) ~ Normal(0, 2.5)
     phi ~ Exponential(1)
-    y ~ NegativeBinomial2(mu, phi)
+    y .~ NegativeBinomial2.(mu, phi)
 end
 sb = SBBRMI(b_rnb((; y=yr, r1h=r1h, treatment=trt, senior=sen, lexp=lexp)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "roach_nb.stan"))

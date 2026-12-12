@@ -35,19 +35,19 @@ println("rate=", sum(y) / N)
 builders = Dict(
     "naive" => @brm(begin
         mu ~ 1 + x + z
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end),
     "fe" => @brm(begin
         mu ~ 0 + group + x + z
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end),
     "multilevel" => @brm(begin
         mu ~ 1 + x + z + (1 | group)
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end),
     "mundlak" => @brm(begin
         mu ~ 1 + x + z + xbar + (1 | group)
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end),
 )
 

@@ -31,7 +31,7 @@ builder = @brm begin
     mu ~ 0 + hsgp(x, y; k=10, c=1.5)
     length_scale(mu, hsgp(x, y)) ~ LogNormal(0, 1)
     sd(mu, hsgp(x, y)) ~ LogNormal(0, 1)
-    outcome ~ Normal(mu, sigma)
+    outcome .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "hsgp2d.stan"))

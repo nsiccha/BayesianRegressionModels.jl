@@ -36,7 +36,7 @@ builder = @brm begin
     mu ~ 1 + Time + (1 + Time | Pig)
     effect(mu, Intercept) ~ Normal(60, 30)
     effect(mu, Time) ~ Normal(0, 30)
-    Weight ~ Normal(mu, sigma)
+    Weight .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "pigs.stan"))

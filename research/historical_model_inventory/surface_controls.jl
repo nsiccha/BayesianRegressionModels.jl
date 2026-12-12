@@ -46,48 +46,48 @@ base = (;
 runprobe("linked_distributional_multiresp", () -> @brm base begin
     mu ~ 1 + x
     log(sigma) ~ 1 + z
-    y ~ Normal(mu, sigma)
-    y2 ~ Normal(mu, 2 * sigma)
+    y .~ Normal.(mu, sigma)
+    y2 .~ Normal.(mu, 2 * sigma)
 end)
 
 runprobe("meta_known_se_rewrite", () -> @brm base begin
     mu ~ 1 + x
-    y ~ Normal(mu, se)
+    y .~ Normal.(mu, se)
 end)
 
 runprobe("measurement_error_me", () -> @brm base begin
     mu ~ 1 + me(x, 0.1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 runprobe("spline_s", () -> @brm base begin
     mu ~ 1 + s(x)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 runprobe("hsgp_gp", () -> @brm base begin
     mu ~ 1 + gp(x; k=8, c=1.5)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 runprobe("grouped_hsgp", () -> @brm base begin
     mu ~ 1 + gp(x; by=g, k=8, c=1.5)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 runprobe("ar1", () -> @brm base begin
     mu ~ 1 + ar(t; p=1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 runprobe("interaction_cont_cat", () -> @brm base begin
     mu ~ 1 + x + cat + x&cat
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 runprobe("gr_by", () -> @brm base begin
     mu ~ 1 + x + (1 + x | gr(g; by=h))
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 runprobe("response_mi_normal", () -> begin
@@ -95,36 +95,36 @@ runprobe("response_mi_normal", () -> begin
     df = merge(base, (;ym))
     @brm df begin
         mu ~ 1 + x
-        mi(ym) ~ Normal(mu, 1)
+        mi(ym) .~ Normal.(mu, 1)
     end
 end)
 
 runprobe("zip", () -> @brm base begin
     log(lambda) ~ 1 + x
     logit(zi) ~ 1 + z
-    count ~ ZeroInflatedPoisson(lambda, zi)
+    count .~ ZeroInflatedPoisson.(lambda, zi)
 end)
 
 runprobe("negative_binomial_2", () -> @brm base begin
     log(mu) ~ 1 + x
     log(phi) ~ 1
-    count ~ NegativeBinomial2(mu, phi)
+    count .~ NegativeBinomial2.(mu, phi)
 end)
 
 runprobe("ordinal", () -> @brm base begin
     eta ~ 1 + x
-    yi ~ OrderedLogistic(eta)
+    yi .~ OrderedLogistic.(eta)
 end)
 
 runprobe("student_t", () -> @brm base begin
     mu ~ 1 + x
     log(scale) ~ 1
-    y ~ LocationScale(mu, scale, TDist(4))
+    y .~ LocationScale.(mu, scale, TDist(4))
 end)
 
 runprobe("offset_semantic_rewrite", () -> @brm base begin
     log_rate ~ 1 + x
-    count ~ Poisson(exp(log_rate + log(exposure)))
+    count .~ Poisson.(exp.(log_rate + log.(exposure)))
 end)
 
 derived = merge(base, (; xyz=base.x .* base.z .* base.w,
@@ -132,48 +132,48 @@ derived = merge(base, (; xyz=base.x .* base.z .* base.w,
                         ylog=log.(base.y)))
 runprobe("three_way_derived_rewrite", () -> @brm derived begin
     mu ~ 1 + x + z + w + xyz
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 runprobe("composite_group_derived_rewrite", () -> @brm derived begin
     mu ~ 1 + x + (1 | gh)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 runprobe("response_expression_derived_rewrite", () -> @brm derived begin
     mu ~ 1 + x
-    ylog ~ Normal(mu, 1)
+    ylog .~ Normal.(mu, 1)
 end)
 
 runprobe("multi_membership_mm", () -> @brm base begin
     mu ~ 1 + (1 | mm(g,h))
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end; expect=:raise)
 runprobe("hsgp_multi_axis", () -> @brm base begin
     mu ~ 1 + gp(x,z; k=8)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end; expect=:raise)
 runprobe("ar2", () -> @brm base begin
     mu ~ 1 + ar(t; p=2)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end; expect=:raise)
 runprobe("offset_wrapper", () -> @brm base begin
     mu ~ 1 + x + offset(log(exposure))
-    count ~ Poisson(exp(mu))
+    count .~ Poisson.(exp.(mu))
 end; expect=:raise)
 runprobe("predictor_mi", () -> begin
     xm = Union{Missing,Float64}[base.x...]; xm[[2,7]] .= missing
     df=merge(base,(;xm))
     @brm df begin
         mu ~ 1 + mi(xm)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
 end; expect=:raise)
 runprobe("three_way_native", () -> @brm base begin
     mu ~ 1 + x&z&w
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end; expect=:raise)
 runprobe("categorical_likelihood", () -> @brm base begin
     eta ~ 1 + x
-    yi ~ Categorical([0.2,0.3,0.5])
+    yi .~ Categorical([0.2,0.3,0.5])
 end; expect=:raise)
 
 open(OUTPUT, "w") do io

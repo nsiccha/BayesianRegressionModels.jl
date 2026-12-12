@@ -40,6 +40,6 @@ function state_space_model(data=state_space_data())
         sigma ~ LogNormal(log(0.15), 0.4)
         z[1:n] .~ Normal.(0.0, 1.0)
         state = ou_path(dt, z, mu, rate, stationary_sd)
-        y ~ Normal(state, sigma)
+        y .~ Normal.(state, sigma)
     end
 end

@@ -29,7 +29,7 @@ data = (; t=t, t2=t .^ 2, x=ys)
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + t2
-    x ~ Normal(mu, sigma)
+    x .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "poly.stan"))

@@ -71,7 +71,7 @@ b_h = @brm begin
     effect(p_zero, camper) ~ Normal(0, 1)
     effect(p_zero, persz) ~ Normal(0, 1)
     effect(p_zero, chz) ~ Normal(0, 1)
-    count ~ HurdlePoisson(lambda, p_zero)
+    count .~ HurdlePoisson.(lambda, p_zero)
 end
 sb = SBBRMI(b_h((; count=yf, livebait=lb, camper=camp, persz=persz, chz=chz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "zip_h.stan"))

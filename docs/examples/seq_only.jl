@@ -123,7 +123,7 @@ levels_ya = sort(unique(ya))
 b_ord3 = @brm begin
     eta ~ 0 + twy
     effect(eta, twy) ~ Normal(0, 2.5)
-    YearsAtCompany ~ Ordinal(StoppingRatio(), LogitLink(), eta)
+    YearsAtCompany .~ Ordinal.(StoppingRatio(), LogitLink(), eta)
 end
 sb3 = SBBRMI(b_ord3((; YearsAtCompany=ya, twy=twy)); mod=@__MODULE__)
 problem3 = StanBlocks.stan_instantiate(sb3.model; path=joinpath(SCRATCH, ".out", "stan", "ord_seq.stan"))

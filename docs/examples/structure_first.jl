@@ -23,7 +23,7 @@ const joint = merge(predictor, observations, population_priors, observation_prio
 # Correlation priors occupy the same final block as coefficient and scale priors.
 const correlated_model = @brm begin
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     sigma ~ Exponential(1)
     effect(mu, Intercept) ~ Normal(0, 1)
     effect(mu, x) ~ Normal(0, 0.5)

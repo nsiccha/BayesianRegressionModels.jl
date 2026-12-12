@@ -25,7 +25,7 @@ small_field = (@brm begin
     sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
     length_scale(field, gmrf((east, north), time, channel), space) ~ LogNormal(log(0.4), 0.4)
     length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(log(1.7), 0.4)
-    y ~ Normal(field, 0.2)
+    y .~ Normal.(field, 0.2)
 end)((;
     east=[0.1, 0.9, 0.7, 0.3],
     north=[0.2, 0.4, 0.8, 0.5],
@@ -276,7 +276,7 @@ shared_ou_field = (@brm begin
     sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
     length_scale(field, gmrf((east, north), time, channel), space) ~ LogNormal(log(0.4), 0.4)
     length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(log(1.7), 0.4)
-    y ~ Normal(field, 0.2)
+    y .~ Normal.(field, 0.2)
 end)((;
     east=[0.1, 0.9, 0.1, 0.7, 0.9], north=[0.2, 0.4, 0.2, 0.8, 0.4],
     time=[0.0, 0.3, 1.7, 72.0, 72.0], channel=["b", "a", "a", "b", "a"],

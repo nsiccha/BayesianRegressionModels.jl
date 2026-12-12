@@ -19,7 +19,7 @@ default_scale() = error("inspection evaluated a component default")
 cells = @brm begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(total)
-        latent ~ Normal(loc[i], 0.5)
+        latent .~ Normal.(loc[i], 0.5)
         center = cell_total(latent)
         total[i] ~ Normal(center, sigma)
     end
@@ -28,7 +28,7 @@ simplex = @brm begin
     p ~ Dirichlet([1., 2., 3.])
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(mu + sum(p), sigma)
+    y .~ Normal.(mu .+ sum(p), sigma)
 end
 @brm function optional_inputs(x, shift=2; scale=default_scale())
     beta ~ Normal(0, scale)

@@ -108,7 +108,7 @@ levels_tr = sort(unique(ytr))
 # needs at least one summand. eta is 0 either way, so thresholds are the model.
 b_ord0 = @brm begin
     eta ~ 0
-    response ~ Ordinal(Cumulative(), LogitLink(), eta)
+    response .~ Ordinal.(Cumulative(), LogitLink(), eta)
 end
 sb0 = try
     SBBRMI(b_ord0((; response=ytr)); mod=@__MODULE__)
@@ -116,7 +116,7 @@ catch err
     @warn "bare eta ~ 0 rejected, using zero column" err
     b_ord0z = @brm begin
         eta ~ 0 + z0
-        response ~ Ordinal(Cumulative(), LogitLink(), eta)
+        response .~ Ordinal.(Cumulative(), LogitLink(), eta)
     end
     SBBRMI(b_ord0z((; response=ytr, z0=zeros(length(ytr)))); mod=@__MODULE__)
 end
@@ -158,7 +158,7 @@ b_ord2 = @brm begin
     effect(eta, contact) ~ Normal(0, 2.5)
     effect(eta, ai) ~ Normal(0, 2.5)
     effect(eta, ci) ~ Normal(0, 2.5)
-    response ~ Ordinal(Cumulative(), LogitLink(), eta)
+    response .~ Ordinal.(Cumulative(), LogitLink(), eta)
 end
 sb2 = SBBRMI(b_ord2((; response=ytr, action=atr, intention=itr, contact=ctr, ai=aitr, ci=citr)); mod=@__MODULE__)
 problem2 = StanBlocks.stan_instantiate(sb2.model; path=joinpath(SCRATCH, ".out", "stan", "ord_cum2.stan"))
@@ -191,7 +191,7 @@ levels_ya = sort(unique(ya))
 b_ord3 = @brm begin
     eta ~ 0 + twy
     effect(eta, twy) ~ Normal(0, 2.5)
-    YearsAtCompany ~ Ordinal(StoppingRatio(), LogitLink(), eta)
+    YearsAtCompany .~ Ordinal.(StoppingRatio(), LogitLink(), eta)
 end
 sb3 = SBBRMI(b_ord3((; YearsAtCompany=ya, twy=twy)); mod=@__MODULE__)
 problem3 = StanBlocks.stan_instantiate(sb3.model; path=joinpath(SCRATCH, ".out", "stan", "ord_seq.stan"))

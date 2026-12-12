@@ -18,7 +18,7 @@ function shared_field_fixture(; groups=3, rows=3, temporal=2, spatial=2, poisson
         time=repeat(collect(range(0.1, 2.0; length=rows)), groups),
         sx=cos.(1.3 .* (1:groups)), sy=sin.(0.7 .* (1:groups)),
         y=poisson ? rand(rng, Poisson(2.0), groups * rows) : randn(rng, groups * rows))
-    response = poisson ? :(y[p] ~ Poisson(exp.(mu[p]))) : :(y[p] ~ Normal(mu[p], 0.7))
+    response = poisson ? :(y[p] .~ Poisson.(exp.(mu[p]))) : :(y[p] .~ Normal.(mu[p], 0.7))
     builder = BRM.brm(quote
         mu ~ 1 + (1 | probe) + hsgp(time; k=$temporal, by=probe,
             cor=multigroup((sx, sy), 2.0; k=$spatial))

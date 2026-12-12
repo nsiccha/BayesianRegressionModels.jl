@@ -151,7 +151,7 @@ function sleepstudy_model()
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + Days + (1 + Days | Subject)
-        Reaction ~ Normal(mu, sigma)
+        Reaction .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(builder(data); mod=@__MODULE__)
     descriptor = brm_descriptor(sb; name=:sleepstudy_real_control)

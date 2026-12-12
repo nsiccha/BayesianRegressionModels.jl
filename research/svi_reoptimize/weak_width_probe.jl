@@ -33,7 +33,7 @@ default_centering_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | g)
     effect(mu, Intercept) ~ Normal(0, prior_sd)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const COUNTS = Dict("weak" => fill(1, 32), "strong" => fill(50, 32),
     "unbalanced" => repeat([1, 50], 16))

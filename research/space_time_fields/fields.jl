@@ -33,7 +33,7 @@ function station_field_model(data=station_data())
         sd(field, gmrf((east, north), time)) ~ Exponential(amplitude_scale)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(spatial_prior), length_prior_sd)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(temporal_prior), length_prior_sd)
-        y ~ Normal(field, sigma)
+        y .~ Normal.(field, sigma)
     end
 end
 

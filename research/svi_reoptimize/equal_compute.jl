@@ -47,14 +47,14 @@ ridge_model(data) = @brm data begin
     mu ~ 1 + x1 + x2 + x3 + x4 + (1 | g)
     effect(mu, :) ~ Normal(0, prior_sd)
     sd(mu, g) = known_sd
-    y ~ Normal(mu, noise)
+    y .~ Normal.(mu, noise)
 end
 
 noridge_model(data) = @brm data begin
     mu ~ 0 + x1 + x2 + x3 + x4 + (1 | g)
     effect(mu, :) ~ Normal(0, prior_sd)
     sd(mu, g) = known_sd
-    y ~ Normal(mu, noise)
+    y .~ Normal.(mu, noise)
 end
 
 # Exact posterior means and sds of the population coefficients (intercept first when present).

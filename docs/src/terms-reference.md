@@ -129,7 +129,7 @@ function grouping_projection_model()
         mu ~ 1 + (change = hsgp(east, north, time; k=(4, 4, 3), iso=false,
             domain=((-2.0, 2.0), (-2.0, 2.0), (-1.0, 1.0)),
             orthogonal_to=(:intercept, year, cell)))[position]
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     model((; east, north, time, year, cell, position, y))
 end

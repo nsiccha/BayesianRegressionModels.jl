@@ -31,7 +31,7 @@ using Distributions: Normal, Exponential
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 df = (; x=[1.0, 2.0, 3.0, 4.0], y=[0.2, -0.1, 0.3, 0.0])

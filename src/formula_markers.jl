@@ -28,8 +28,8 @@ function restricted end
 
 brms-style measurement-error predictor marker. `me(x_obs, sd_x)` declares
 that the observed `x_obs` has Gaussian measurement error with SD `sd_x`;
-the backend allocates a latent `x_true` and emits the observation
-likelihood `x_obs ~ Normal(x_true, sd_x)`. Dispatch tag — see `_sb_me`.
+the backend allocates a latent `x_true` and models the observations with
+`x_obs .~ Normal.(x_true, sd_x)`. Dispatch tag — see `_sb_me`.
 """
 function me end
 
@@ -362,7 +362,7 @@ obs = groups(obs_subject => subject)
 @plate for i in eachindex(log_CL)
     effective_dose = dose_amount[doses[i]] .* exp.(log_F[doses[i]])
     pred[i] = pk_cell(t_obs[obs[i]], effective_dose, log_CL[i])
-    dv[obs[i]] ~ normal(pred[i], sigma)
+    dv[obs[i]] .~ Normal.(pred[i], sigma)
 end
 ```
 
@@ -386,7 +386,7 @@ end
 and the plate has one cell per entry of `district`, in that order. A facility
 whose district `district` does not list is read by no cell, so the cells may
 observe only some districts' totals; a response observed through a binding
-(`y[obs[i]] ~ …`) must have every entry in a cell. An index
+(`y[obs[i]] .~ …`) must have every entry in a cell. An index
 vector into another grouping's entries — an event schedule's global read number
 per observation — is read as positions among the cell's indices of that
 grouping, `indexin(obs_read[obs[i]], reads[i])` with
@@ -428,7 +428,7 @@ without saying so there.
 
 The formula-level observation `ragged(y, group) ~ Family(pred, ...)` is
 retired the same way: observe the response in the cell that computes its
-prediction, `y[rows[i]] ~ Family(pred[i], ...)`. `ragged` remains only as a
+prediction, `y[rows[i]] .~ Family.(pred[i], ...)`. `ragged` remains only as a
 positional of the deprecated `kernel(...) do` spelling: `ragged(x, group)`,
 `ragged(x, group, labels)` or `ragged(idx, group; into = target)`.
 

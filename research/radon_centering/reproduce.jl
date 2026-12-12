@@ -91,7 +91,7 @@ const RADON_NCP = @brm begin
     effect(mu, floor_measure) ~ Normal(0, 10)
     sd(:, county_intercept) ~ Normal(0, 1)
     sd(:, county_slope) ~ Normal(0, 1)
-    log_radon ~ Normal(mu, sigma_y)
+    log_radon .~ Normal.(mu, sigma_y)
 end
 
 function build_model(data)

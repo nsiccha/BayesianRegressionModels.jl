@@ -41,19 +41,19 @@ cell_toy_model(data) = @brm data begin
     scale_sd ~ Exponential(0.2)
     gain_z[1:nsensor] .~ Normal(0, 1)
     scale_z[1:nsensor] .~ Normal(0, 1)
-    log_gain = gain_mean + gain_sd * gain_z
-    log_scale = scale_mean + scale_sd * scale_z
-    row_gain = exp(log_gain[row_sensor])
-    row_scale = exp(log_scale[row_sensor])
+    log_gain = gain_mean .+ gain_sd * gain_z
+    log_scale = scale_mean .+ scale_sd * scale_z
+    row_gain = exp.(log_gain[row_sensor])
+    row_scale = exp.(log_scale[row_sensor])
     level ~ 1 + (1 | effect | site)
     slope ~ 1 + (1 | effect | site)
     @plate for g in eachindex(level)
-        site_y[g] ~ Normal(level[g] .+ slope[g] .* site_x[g] .+ site_phi[g] * field, noise)
+        site_y[g] .~ Normal.(level[g] .+ slope[g] .* site_x[g] .+ site_phi[g] * field, noise)
     end
     @plate for i in eachindex(row_state)
         row_mean[i] = row_gain[i] * sum(row_weight[i] .* field[row_state[i]])
     end
-    row_y ~ Normal(row_mean[row_index], row_scale[row_index])
+    row_y .~ Normal.(row_mean[row_index], row_scale[row_index])
 end
 
 # What a consumer keeps global so sensors can separate: every sensor reads these.

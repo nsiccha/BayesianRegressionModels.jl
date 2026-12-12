@@ -431,13 +431,13 @@ function grey_seal_brm_model(df = grey_seal_brm_fixture())
         report_ca_mean, report_placental_mean, report_ca_sd, report_placental_sd,
         prob_of_ca, population_init, hunting_quota_sweden, hunting_quota_finland,
         t_mate_to_preg, t_birth_to_end_hunt, population_burn_in, n_age, ode_init_state, ode_times)
-    obs_aerial_count ~ NegativeBinomial2(aerial_mean(aerial_mu, state.population_total, aerial_year), phi_aerial)
-    obs_hunting_bag_sweden ~ Normal(harvest_mean(state.hunting_bag_total_sweden, hunting_bag_year_sweden), harvest_sd(state.hunting_bag_total_sweden, hunting_bag_year_sweden, harvest_bag_cv))
-    obs_hunting_bag_finland ~ Normal(harvest_mean(state.hunting_bag_total_finland, hunting_bag_year_finland), harvest_sd(state.hunting_bag_total_finland, hunting_bag_year_finland, harvest_bag_cv))
+    obs_aerial_count .~ NegativeBinomial2.(aerial_mean(aerial_mu, state.population_total, aerial_year), phi_aerial)
+    obs_hunting_bag_sweden .~ Normal.(harvest_mean(state.hunting_bag_total_sweden, hunting_bag_year_sweden), harvest_sd(state.hunting_bag_total_sweden, hunting_bag_year_sweden, harvest_bag_cv))
+    obs_hunting_bag_finland .~ Normal.(harvest_mean(state.hunting_bag_total_finland, hunting_bag_year_finland), harvest_sd(state.hunting_bag_total_finland, hunting_bag_year_finland, harvest_bag_cv))
     obs_hunting_comp_sweden ~ Multinomial(hunting_comp_sample_size_sweden, comp_hunted(state.hunted_sweden, state.hunting_bag_total_sweden, hunting_comp_year_sweden))
     obs_hunting_comp_finland ~ Multinomial(hunting_comp_sample_size_finland, comp_hunted(state.hunted_finland, state.hunting_bag_total_finland, hunting_comp_year_finland))
     obs_bycatch_comp ~ Multinomial(bycatch_comp_sample_size, comp_bycatch(state.bycatch_expected, bycatch_bias, bycatch_comp_year))
-    obs_pregnancy_count ~ Binomial(pregnancy_sample_size, state.pregnancy_rate[pregnancy_count_year])
+    obs_pregnancy_count .~ Binomial.(pregnancy_sample_size, state.pregnancy_rate[pregnancy_count_year])
     obs_reproductive_signs_finland ~ Multinomial(reproductive_signs_sample_size, comp_repro(state.reproductive_probs, reproductive_signs_year))
 end
 end

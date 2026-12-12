@@ -22,7 +22,7 @@ data = (;
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + o + c + e + a + n
-    drugs ~ Normal(mu, sigma)
+    drugs .~ Normal.(mu, sigma)
 end
 d = BRM.brm_descriptor(builder, data; mod=@__MODULE__, name=:escs)
 sb = SBBRMI(builder(data); mod=@__MODULE__)

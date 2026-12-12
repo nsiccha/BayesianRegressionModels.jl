@@ -49,7 +49,7 @@ const EIGHT_SCHOOLS = @brm begin
     theta ~ 1 + (1 | eight_schools | school)
     effect(theta, Intercept) ~ Normal(0, 5)
     sd(:, eight_schools) ~ Cauchy(0, 5)
-    y ~ Normal(theta, sigma)
+    y .~ Normal.(theta, sigma)
 end
 
 model_data(data=read_eight_schools()) = (; school=1:data.J, y=data.y, sigma=data.sigma)

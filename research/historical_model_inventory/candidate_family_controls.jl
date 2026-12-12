@@ -33,25 +33,25 @@ data = (;
 
 builder = @brm begin
     log(lambda) ~ 1 + x
-    y_zip ~ ZeroInflatedPoisson(lambda, 0.25)
+    y_zip .~ ZeroInflatedPoisson.(lambda, 0.25)
 
     log(mu) ~ 0 + prog + zscale(math) + prog & zscale(math)
     log(phi) ~ 1
-    y_nb ~ NegativeBinomial2(mu, phi)
+    y_nb .~ NegativeBinomial2.(mu, phi)
 
     loc ~ 1 + x
     log(scale) ~ 1
-    y_t ~ LocationScale(loc, scale, TDist(4.0))
+    y_t .~ LocationScale.(loc, scale, TDist(4.0))
 
-    y_bb_shapes ~ BetaBinomial(trials, 2.0, 4.0)
+    y_bb_shapes .~ BetaBinomial.(trials, 2.0, 4.0)
 
     logit(bb_mean) ~ 1 + x
     log(bb_precision) ~ 1
-    y_bb_mean_precision ~ BetaBinomial2(trials, bb_mean, bb_precision)
+    y_bb_mean_precision .~ BetaBinomial2.(trials, bb_mean, bb_precision)
 
     cat_eta2 ~ 1 + x
     cat_eta3 ~ 1 + prog
-    y_cat ~ CategoricalLogit(cat_eta2, cat_eta3)
+    y_cat .~ CategoricalLogit.(cat_eta2, cat_eta3)
 end
 
 descriptor = brm_descriptor(builder, data; mod=@__MODULE__, name=:family_surfaces)

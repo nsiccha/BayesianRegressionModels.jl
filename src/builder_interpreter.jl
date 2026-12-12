@@ -38,7 +38,7 @@ rhs = Expr(:call, :+, 1, covariates..., :((1 | p | subject)))
 model = brm(quote
     log_CL ~ \$rhs
     sigma ~ Exponential(1)
-    conc ~ Normal(log_CL, sigma)
+    conc .~ Normal.(log_CL, sigma)
 end; mod=@__MODULE__)
 fit = SBBRMI(model(df); mod=@__MODULE__)
 ```

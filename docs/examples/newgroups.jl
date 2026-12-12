@@ -32,7 +32,7 @@ println("N=", length(data.fvc), " PATIENTS=", maximum(data.patient),
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 0 + weeks + smoking_status + (0 + weeks | patient)
-    fvc ~ Normal(mu, sigma)
+    fvc .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "newgroups.stan"))

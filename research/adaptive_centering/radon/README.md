@@ -62,7 +62,7 @@ function adaptive_radon_model()
         effect(mu, floor_measure) ~ Normal(0, 10)
         sd(:, county_intercept) ~ Normal(0, 1)
         sd(:, county_slope) ~ Normal(0, 1)
-        log_radon ~ Normal(mu, sigma_y)
+        log_radon .~ Normal.(mu, sigma_y)
     end)((; floor_measure, county_idx, log_radon))
 end
 ```

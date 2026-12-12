@@ -28,7 +28,7 @@ Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:ArealGuide), raw"""
 model = (@brm begin
     log(rate) ~ 1 + offset(log_expected) + car(area; edges=(from, to), type=:bym2)
-    cases ~ Poisson(rate)
+    cases .~ Poisson.(rate)
 
     effect(rate, Intercept) ~ Normal(0, 1)
     sd(rate, car(area)) ~ Normal(0, 0.5)
@@ -57,7 +57,7 @@ Main.BRMDocsComparisons.comparison(
 model = (@brm begin
     mu ~ 0 + hsgp(east, north; k=(6, 6),
         domain=((-25., 125.), (-25., 125.)), by=channel, cor=Omega)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 
     Omega ~ LKJCholesky(2, 2)
     sigma ~ Exponential(0.5)
@@ -87,7 +87,7 @@ Main.BRMDocsComparisons.comparison(
 model = (@brm begin
     field ~ 0 + gmrf((east, north), time, channel;
         mesh=(vertices=xy, cells=triangles), cor=Omega)
-    y ~ Normal(field, 0.2)
+    y .~ Normal.(field, 0.2)
 
     Omega ~ LKJCholesky(2, 2)
     sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
@@ -129,7 +129,7 @@ Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:SpatialMeshGuide), raw"""
 model = (@brm begin
     mu ~ 1 + gmrf((east, north); mesh=(vertices=xy, cells=triangles))
-    y ~ Normal(mu, 0.2)
+    y .~ Normal.(mu, 0.2)
 
     sd(mu, gmrf((east, north))) ~ Exponential(0.7)
     length_scale(mu, gmrf((east, north))) ~ LogNormal(log(0.4), 0.4)

@@ -45,7 +45,7 @@ if !isfile(joinpath(OUT, "gauss.json"))
     gauss_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     open(joinpath(OUT, "gauss.json"), "w") do io
         JSON.print(io, sample(gauss_builder, "treg_gauss.stan", 1211))
@@ -60,7 +60,7 @@ t_builder = @brm begin
     sigma ~ Exponential(1)
     nu ~ Gamma(2, 0.1)
     mu ~ 1 + x
-    y ~ LocationScale(mu, sigma, TDist(nu))
+    y .~ LocationScale.(mu, sigma, TDist(nu))
 end
 open(joinpath(OUT, "studentt.json"), "w") do io
     JSON.print(io, sample(t_builder, "treg_studentt.stan", 1212))

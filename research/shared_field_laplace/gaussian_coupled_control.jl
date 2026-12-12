@@ -21,7 +21,7 @@ function known_field_fixture()
             cor=multigroup((sx,sy),2.0;k=2))
         effect(mu,Intercept) ~ Normal(0,1.5)
         @plate for p in groups(probe)
-            y[p] ~ Normal(mu[p],.7)
+            y[p] .~ Normal.(mu[p],.7)
         end
     end
     rk = RKBRMI(brmi)

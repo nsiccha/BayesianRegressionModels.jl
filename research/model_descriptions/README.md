@@ -13,7 +13,7 @@ model_view_demo = (@brm begin
     sigma ~ Exponential(1)
     beta ~ Normal(0, 1)
     mu = beta * x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end)((; x=[-1., 0., 1.], y=[0.1, 0.2, 0.3]))
 ```
 
@@ -153,7 +153,7 @@ description_model = (@brm begin
     "Expected response with a shared intercept and slope covariance block."
     mu ~ 1 + zscale(x) + (1 + x | shared | group)
     effect(mu, zscale_x) ~ Normal(0, 0.4)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end)((;
     x=[-2.0, -0.5, 0.7, 2.5, 3.0, 4.2],
     group=[1, 1, 2, 2, 3, 3],

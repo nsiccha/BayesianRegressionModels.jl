@@ -56,7 +56,7 @@ b_sim = @brm begin
     effect(eta2, x) ~ Normal(0, 2.5)
     effect(eta3, Intercept) ~ Normal(0, 2.5)
     effect(eta3, x) ~ Normal(0, 2.5)
-    y ~ CategoricalLogit(eta2, eta3)
+    y .~ CategoricalLogit.(eta2, eta3)
 end
 sb = SBBRMI(b_sim((; y=y1, x=x1)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "cat_sim.stan"))
@@ -96,7 +96,7 @@ b_iris = @brm begin
     effect(eta_virginica, sw) ~ Normal(0, 2.5)
     effect(eta_virginica, pl) ~ Normal(0, 2.5)
     effect(eta_virginica, pw) ~ Normal(0, 2.5)
-    y ~ CategoricalLogit(eta_versicolor, eta_virginica)
+    y .~ CategoricalLogit.(eta_versicolor, eta_virginica)
 end
 sb = SBBRMI(b_iris(data_iris); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "cat_iris.stan"))
@@ -138,7 +138,7 @@ b_choice = @brm begin
     effect(eta_fish, Intercept) ~ Normal(0, 2.5)
     effect(eta_fish, len) ~ Normal(0, 2.5)
     effect(eta_fish, sex) ~ Normal(0, 2.5)
-    y ~ CategoricalLogit(eta_inv, eta_fish)
+    y .~ CategoricalLogit.(eta_inv, eta_fish)
 end
 sb = SBBRMI(b_choice((; y=g_y, len=g_len, sex=g_sex)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "cat_choice.stan"))

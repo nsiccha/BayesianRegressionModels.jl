@@ -30,7 +30,7 @@ data = (; y=y, x=x)
 b = @brm begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(b(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model;

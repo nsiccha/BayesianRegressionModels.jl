@@ -85,7 +85,7 @@ b_sd = @brm begin
     effect(eta, p6) ~ Normal(0, 5)
     effect(eta, p7) ~ Normal(0, 5)
     effect(eta, p8) ~ Normal(0, 5)
-    event ~ Bernoulli(1 - exp(-exp(eta)))
+    event .~ Bernoulli.(1 .- exp.(-exp.(eta)))
 end
 sb = SBBRMI(b_sd((; event=pp_ev, treatment=pp_tr, age=pp_age,
     p1=P8[:, 1], p2=P8[:, 2], p3=P8[:, 3], p4=P8[:, 4], p5=P8[:, 5], p6=P8[:, 6],
@@ -133,7 +133,7 @@ pcols = Dict(Symbol("q$k") => Float64.(gdf.period .== pers[k]) for k in 1:np_)
 lexp = log.(Float64.(gdf.at_risk))
 b_cp = @brm begin
     log(mu) ~ 1 + female + socB + socF + socW + illy + bdz + q1 + q2 + q3 + q4 + q5 + q6 + q7 + q8 + q9 + q10 + q11 + q12 + q13 + q14 + offset(lexp)
-    events ~ Poisson(mu)
+    events .~ Poisson.(mu)
 end
 # NOTE: period count is data-dependent; the formula above assumes 15 periods.
 sb = SBBRMI(b_cp((; events=Int.(gdf.events), female=female, socB=socB, socF=socF, socW=socW,

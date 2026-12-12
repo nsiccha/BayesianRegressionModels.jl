@@ -18,7 +18,7 @@ change of `code` rebinds data instead of compiling a new program:
 p ~ family_by(k, LogNormal(a, b), Gamma(c, d), Normal(e, f))
 params[1:n] .~ restricted.(family_by.(code, LogNormal.(m, s), Gamma.(m, s),
                                       Normal.(m, s)), lo, hi)
-y ~ family_by(model, Poisson(mu), NegativeBinomial2(mu, phi))
+y .~ family_by.(model, Poisson.(mu), NegativeBinomial2.(mu, phi))
 ```
 
 A scalar `code` selects one law for a scalar statement or for every entry of a
