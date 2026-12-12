@@ -532,7 +532,7 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
     mean_ = Symbol(:_cd_mean_, family)
     cdf_, ccdf_ = Symbol(:_cd_cdf_, family), Symbol(:_cd_ccdf_, family)
     logcdf_, logccdf_ = Symbol(:_cd_logcdf_, family), Symbol(:_cd_logccdf_, family)
-    mass, logmass = Symbol(:_cd_mass_, family), Symbol(:_cd_logmass_, family)
+    logmass = Symbol(:_cd_logmass_, family)
     density = Symbol(:_cd_density_, family)
     logpdf_ = Symbol(:_cd_logpdf_, family)
     @eval begin
@@ -557,12 +557,6 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             d <= 0 && return one(d * w * a * b)
             isinf(d) && return zero(d * w * a * b)
             ($H(d - w, a, b) - $H(d, a, b)) / w
-        end
-        # P(l <= D <= u), l <= u, from whichever side subtracts small numbers.
-        @_brm_source function $mass(l, u, w, a, b)
-            lower = $cdf_(l, w, a, b)
-            lower <= 0.5 && return $cdf_(u, w, a, b) - lower
-            $ccdf_(l, w, a, b) - $ccdf_(u, w, a, b)
         end
         # Log primary-censored CDF, survival and interval probability, staying
         # finite even when linear probabilities underflow Float64.
@@ -624,15 +618,10 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             (isfinite(log_num) && isfinite(log_norm)) || return oftype(log_num, -Inf)
             log_num - log_norm
         end
-        _cd_mean(::typeof($parts), a, b) = $mean_(a, b)
-        _cd_G(::typeof($parts), q, a, b) = $G(q, a, b)
-        _cd_H(::typeof($parts), q, a, b) = $H(q, a, b)
         _cd_cdf(::typeof($parts), d, w, a, b) = $cdf_(d, w, a, b)
         _cd_ccdf(::typeof($parts), d, w, a, b) = $ccdf_(d, w, a, b)
         _cd_logcdf(::typeof($parts), d, w, a, b) = $logcdf_(1.0 * d, w, a, b)
         _cd_logccdf(::typeof($parts), d, w, a, b) = $logccdf_(1.0 * d, w, a, b)
-        _cd_mass(::typeof($parts), l, u, w, a, b) = $mass(l, u, w, a, b)
-        _cd_logmass(::typeof($parts), l, u, w, a, b) = $logmass(1.0 * l, 1.0 * u, w, a, b)
         _cd_density(::typeof($parts), d, w, a, b) = $density(d, w, a, b)
         censored_delay_logpdf(::typeof($parts), y, w, lower, upper, interval, a, b) =
             $logpdf_(y, w, lower, upper, interval, a, b)
