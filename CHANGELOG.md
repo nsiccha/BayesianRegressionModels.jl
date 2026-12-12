@@ -73,8 +73,16 @@ instead of failing at run time.
     refused (`a .+ paths[i]`), and so is `obs[i] ~ Normal(mu, sigma)` over a
     vector `obs[i]` (`obs[i] .~ Normal.(mu, sigma)`). A cell's `+` and `-` are
     Julia's: RKBRMI no longer emits Stan's scalar-with-array `stan_add` and
-    `stan_sub` for them. A fitted state saved with those kernels still loads:
-    it is compared in its own spelling and replays as the current program.
+    `stan_sub` for them. Per-entry bounds in a plate take the same positional
+    form as in the model, for example
+    `y[i] .~ censored.(Normal.(pred[i], 0.8), lo[i], hi[i])`.
+  - To replay a 0.2.x fitted state, add the required broadcast dots to the
+    original declaration. BRM checks the entire emitted program, including
+    older spellings of cell addition and subtraction, before accepting it.
+    A new export records the explicit declaration and the current program.
+  - Binding a declaration for inspection defers calls to user helpers in
+    the syntax check. The backend checks the surrounding expression when
+    the helper's result is available.
   - A latent through `shares` has an entry per entry of its law's arguments,
     so its law is one law per entry, written dotted, with the typed left-hand
     side as before: `T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)`.
@@ -119,8 +127,9 @@ instead of failing at run time.
   read by entry, `unread` for a call whose operand shapes could not be
   learned), the source file and line, the statement's name, the call or
   statement as written, its explicit spelling and the reason; a refused model
-  is still refused. `julia tools/syntax_harvest.jl FILES...` builds every
-  model the files write, past the refused ones, and
+  is still refused. `julia tools/syntax_harvest.jl FILES...` reports the
+  models it reaches. Rerun after correcting an error that prevented a later
+  model in the same function from running. The command
   `julia tools/explicit_syntax.jl <file>` writes the explicit spellings into
   the sources (`--dry-run` lists the changes) and names the statements it
   could not place. The header of `tools/explicit_syntax.jl` has the commands.
