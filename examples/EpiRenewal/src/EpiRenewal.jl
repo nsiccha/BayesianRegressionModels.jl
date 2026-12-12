@@ -7,8 +7,8 @@ BayesianRegressionModels knows nothing about epidemics; the statistical parts of
 model stay formula lines (`log_R ~ 1 + rw(time)`), and this package supplies what
 sits between the reproduction number and the counts:
 
-    past = seeded_history(log_I0, exp(log_R), gen_pmf, 14)   # infections before day 1
-    I    = renewal(gen_pmf, exp(log_R), past)                # I[t] = R[t] * sum_s gen[s] * I[t - s]
+    past = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)   # infections before day 1
+    I    = renewal(gen_pmf, exp.(log_R), past)                # I[t] = R[t] * sum_s gen[s] * I[t - s]
                                                              # (`; pop = N`: out of a finite pool)
                                                              # (patches exporting a share of what they
                                                              #  generate: `redistributed_renewal`)

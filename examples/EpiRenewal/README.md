@@ -14,8 +14,8 @@ model = @brm data begin
     log_R   ~ 1 + rw(time)                                    # log R(t): a random walk
     effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
     sd(:, rw(time)) ~ Normal(0.0, 0.05)
-    past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14) # infections on days -13 … 0
-    I       = renewal(gen_pmf, exp(log_R), past)              # I[t] = R[t] * Σ_s gen[s] I[t-s]
+    past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14) # infections on days -13 … 0
+    I       = renewal(gen_pmf, exp.(log_R), past)              # I[t] = R[t] * Σ_s gen[s] I[t-s]
     Y       = delay(delay_pmf, I, past)                       # Y[t] = Σ_d pmf[d] I[t-d]
     cases   ~ nb_cases(Y, cluster, observed)                  # masked negative binomial
 end
@@ -92,12 +92,12 @@ is left of the pool, and the past and the infections together never exceed
 epidemic gives the plain renewal to full precision.
 
 ```julia
-I = renewal(gen_pmf, exp(log_R), past; pop = N)             # one population, N a number
-I = renewal(exp(log_R), past, 13; pop = N) do s             # the same, the kernel a function
+I = renewal(gen_pmf, exp.(log_R), past; pop = N)             # one population, N a number
+I = renewal(exp.(log_R), past, 13; pop = N) do s             # the same, the kernel a function
     gen_pmf[s]
 end
-I = renewal(gen_pmf, exp(log_R), past; pop = pop)           # independent patches, one pool each
-I = renewal(gen_pmf, exp(log_R), past, mixing; pop = pop)   # coupled patches
+I = renewal(gen_pmf, exp.(log_R), past; pop = pop)           # independent patches, one pool each
+I = renewal(gen_pmf, exp.(log_R), past, mixing; pop = pop)   # coupled patches
 ```
 
 Patches take a vector (one pool per patch) or a number (every patch the same
@@ -133,7 +133,7 @@ the infections are the pressure itself, and with `share = 0` the patches are
 independent.
 
 ```julia
-I = redistributed_renewal(gen_pmf, exp(log_R), past, flows, exp(log_share); pop = pool)
+I = redistributed_renewal(gen_pmf, exp.(log_R), past, flows, exp.(log_share); pop = pool)
 ```
 
 `share` is a row vector in the frame's row order (one value per patch and day,

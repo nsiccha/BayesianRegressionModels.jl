@@ -260,29 +260,29 @@ using ..EpiRenewal
 single(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     I = renewal(gen_pmf, R .* exp(scale), past; pop = pool)
-    y ~ Normal(I, 1.0)
+    y .~ Normal.(I, 1.0)
 end
 single_function(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     I = renewal(R .* exp(scale), past, 13; pop = pool) do s
         gen_pmf[s]
     end
-    y ~ Normal(I, 1.0)
+    y .~ Normal.(I, 1.0)
 end
 unpooled(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     I = renewal(gen_pmf, R .* exp(scale), past)
-    y ~ Normal(I, 1.0)
+    y .~ Normal.(I, 1.0)
 end
 independent(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     I = renewal(gen_pmf, R .* exp(scale), past; pop = pool)
-    y ~ Normal(I, 1.0)
+    y .~ Normal.(I, 1.0)
 end
 coupled(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     I = renewal(gen_pmf, R .* exp(scale), past, mixing; pop = pool)
-    y ~ Normal(I, 1.0)
+    y .~ Normal.(I, 1.0)
 end
 end
 function values_both(brmi, name)
@@ -363,8 +363,8 @@ function epirenewal_pooled_single_model(data)
         log_R   ~ 1 + rw(time)
         effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
         sd(:, rw(time)) ~ Normal(0.0, 0.05)
-        past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
-        I       = renewal(gen_pmf, exp(log_R), past; pop = N)
+        past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+        I       = renewal(gen_pmf, exp.(log_R), past; pop = N)
         Y       = delay(delay_pmf, I, past)
         cases   ~ nb_cases(Y, cluster, observed)
     end
@@ -376,8 +376,8 @@ function epirenewal_pooled_function_model(data)
         log_R   ~ 1 + rw(time)
         effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
         sd(:, rw(time)) ~ Normal(0.0, 0.05)
-        past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
-        I       = renewal(exp(log_R), past, 13; pop = N) do s
+        past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+        I       = renewal(exp.(log_R), past, 13; pop = N) do s
             gen_pmf[s]
         end
         Y       = delay(delay_pmf, I, past)
@@ -397,8 +397,8 @@ function epirenewal_pooled_patch_model(data)
         effect(log_I0, patch) ~ Normal(0.0, 0.5)
         seeds   = per_patch(log_I0, pop)
         mixing  = gravity(pop, dist_flat, gamma)
-        past    = seeded_history(seeds, exp(log_R), gen_pmf, 14)
-        I       = renewal(gen_pmf, exp(log_R), past, mixing; pop = pool)
+        past    = seeded_history(seeds, exp.(log_R), gen_pmf, 14)
+        I       = renewal(gen_pmf, exp.(log_R), past, mixing; pop = pool)
         Y       = delay(delay_pmf, I, past)
         cases   ~ nb_cases(Y, cluster, observed)
     end
@@ -455,12 +455,12 @@ using ..EpiRenewal
 pooled(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     I = redistributed_renewal(gen_pmf, R .* exp(scale), past, flows, share; pop = pool)
-    y ~ Normal(I, 1.0)
+    y .~ Normal.(I, 1.0)
 end
 unpooled(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     I = redistributed_renewal(gen_pmf, R .* exp(scale), past, flows, share)
-    y ~ Normal(I, 1.0)
+    y .~ Normal.(I, 1.0)
 end
 end
 
@@ -537,8 +537,8 @@ function epirenewal_redistributed_patch_model(data)
         effect(log_I0, patch) ~ Normal(0.0, 0.5)
         seeds     = per_patch(log_I0, pop)
         flows     = gravity(pop, dist_flat, gamma)
-        past      = seeded_history(seeds, exp(log_R), gen_pmf, 14)
-        I         = redistributed_renewal(gen_pmf, exp(log_R), past, flows, exp(log_share); pop = pool)
+        past      = seeded_history(seeds, exp.(log_R), gen_pmf, 14)
+        I         = redistributed_renewal(gen_pmf, exp.(log_R), past, flows, exp.(log_share); pop = pool)
         Y         = delay(delay_pmf, I, past)
         cases     ~ nb_cases(Y, cluster, observed)
     end
@@ -565,34 +565,34 @@ using ..EpiRenewal
 vector_form(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = delay(pmf, x .* exp(scale))
-    y ~ Normal(Y, 1.0)
+    y .~ Normal.(Y, 1.0)
 end
 function_form(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = delay(x .* exp(scale), 4) do d
         pmf[d + 1]
     end
-    y ~ Normal(Y, 1.0)
+    y .~ Normal.(Y, 1.0)
 end
 # one delay after another, the first of data alone
 chained(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     onsets = delay(second_pmf, x)
     Y = delay(pmf, onsets .* exp(scale))
-    y ~ Normal(Y, 1.0)
+    y .~ Normal.(Y, 1.0)
 end
 # several patches: a long vector does not say how many it holds, so their call keeps a
 # past, and with no history that past has no rows (H = 0)
 patches(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     Y = delay(pmf, x .* exp(scale), past)
-    y ~ Normal(Y, 1.0)
+    y .~ Normal.(Y, 1.0)
 end
 # a latent series observed through the delay
 latent(data) = @brm data begin
     a[1:n] .~ Normal.(0.0, 1.0)
     mu = exp.(a)
-    y ~ Poisson(delay(pmf, mu))
+    y .~ Poisson.(delay(pmf, mu))
 end
 end
 
