@@ -184,6 +184,9 @@ end
         converted = replay.fitted.state
         @test converted.declaration == current.declaration
         @test converted.program == current.program
+        if name === :periodic_anchored_masked
+            @test any(s -> occursin("ReactiveKernels.rk_logbesselix(", s), converted.program)
+        end
         @test converted.coordinates == current.coordinates ==
             BRM._rk_layout_coordinate_names(replay)
         # The fitted values, regrouped and renamed, are the ones this BRM fits.
@@ -245,6 +248,13 @@ end
     tampered = with_program(old, [i == at ? replace(statement, "t_fit" => "x_fit") : statement
         for (i, statement) in enumerate(old.program)])
     @test_throws "emits this model differently" RKBRMI(MODELS[:interval](DATA), tampered)
+    # The historical Bessel expression must also match, including its factor.
+    periodic = STATES[:periodic_anchored_masked]
+    changed = [replace(s, "log(2) + log(besselix(" => "log(3) + log(besselix(")
+        for s in periodic.program]
+    @test changed != periodic.program
+    @test_throws "emits this model differently" RKBRMI(MODELS[:periodic_anchored_masked](DATA),
+        with_program(periodic, changed))
     # Even with an identical stored program, only the newly explicit
     # broadcasts may differ in the declaration.
     for (name, change) in ((:interval, "Normal(" => "LogNormal("),
