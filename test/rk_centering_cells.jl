@@ -847,13 +847,13 @@ end
             a ~ 1 + t + (1 | source | g)
             w = exp.(a)
             mu ~ 1 + x + w + factor(h) + (1 + w | response | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         linked=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             log(w) ~ 1 + t + (1 | source | g)
             mu ~ 0 + w + (0 + w | response | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         # Only the intercept has a population coefficient.
         unmatched=RKBRMI(@brm data begin
@@ -861,7 +861,7 @@ end
             a ~ 1 + t + (1 | source | g)
             w = exp.(a)
             mu ~ 1 + (1 + w | response | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
     ))
 end

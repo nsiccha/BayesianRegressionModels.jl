@@ -18,7 +18,7 @@ const trends = @brm begin
     for e in records
         curves[e.id] ~ trend(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function shift(config)
@@ -30,7 +30,7 @@ const shifts = @brm begin
     for e in records
         curves[e.id] ~ shift(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 function check_accounting(rk, rows; nskipped=length(rows.cells))
@@ -128,8 +128,8 @@ end
             curves[e.id] ~ shift(e)
         end
         mu ~ 1 + (1 | g) + hsgp(t; k=3, c=1.5, by=g)
-        y ~ Normal(curves, 1)
-        w ~ Normal(mu, 1)
+        y .~ Normal.(curves, 1)
+        w .~ Normal.(mu, 1)
     end
     both = RKBRMI(mixed((; records, y=[0.1, -0.2], w=[0.0, 0.2, -0.1, 0.3],
                            g=["u1", "u2", "u1", "u2"], t=[0.0, 0.5, 1.0, 1.5])))

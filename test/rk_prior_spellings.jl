@@ -76,7 +76,7 @@ spelling_scale_floor(scale) = scale + 0.25
         loc ~ Normal(tau + eps(), 1.0)
         spread ~ LogNormal(log(spelling_scale_floor(tau)), 0.5)
         offset ~ Normal(0.0, 1 + eps())
-        y ~ Normal(loc + offset, spread)
+        y .~ Normal.(loc + offset, spread)
     end
     law(p) = logpdf(truncated(Normal(0.0, 1.5), 0.0, Inf), p.tau) + log(p.tau) +
         logpdf(Normal(p.tau + eps(), 1.0), p.loc) +
@@ -103,7 +103,7 @@ spelling_scale_floor(scale) = scale + 0.25
     vector = @brm data begin
         tau ~ truncated(Normal(0.0, 1.5); lower=0.0)
         z[1:n] .~ Normal.(0.0, tau + eps())
-        y ~ Normal(z, 1.0)
+        y .~ Normal.(z, 1.0)
     end
     vector_law(p) = logpdf(truncated(Normal(0.0, 1.5), 0.0, Inf), p.tau) + log(p.tau) +
         sum(logpdf.(Normal(0.0, p.tau + eps()), p.z)) +
