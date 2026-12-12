@@ -8,16 +8,19 @@ using WarmupHMC
 const AC_EXT = Base.get_extension(
     BayesianRegressionModels, :BayesianRegressionModelsWarmupHMCExt,
 )
-const SmallLocation = AC_EXT.BRMAdaptiveCenteringArgument{:location,1}
-const SmallLogScale = AC_EXT.BRMAdaptiveCenteringArgument{:log_scale,1}
-const SmallArguments = Tuple{SmallLocation,SmallLogScale}
+
+# BRM constructs indexed maps with chains=(). These pullbacks reverse only
+# the pairs. A Markov chain adds its own transform and log Jacobian, so leave
+# such maps to WarmupHMC (via _WalkProblem for joint plans).
+const PairOnlyProblem{Pairs} = WarmupHMC.ReparametrizedProblem{
+    WarmupHMC.IndexedReparametrization{Pairs,Tuple{}},
+}
 const FloatCentering = WarmupHMC.PartiallyCentered{Float64}
-const SmallReparametrization = WarmupHMC.Reparametrization{
-    FloatCentering,FloatCentering,SmallArguments,
-}
-const SmallIndexedReparametrization = WarmupHMC.IndexedReparametrization{
-    Vector{Pair{Int,SmallReparametrization}},
-}
+const OrdinaryPairs{N} = Vector{Pair{Int,WarmupHMC.Reparametrization{
+    FloatCentering,FloatCentering,
+    Tuple{AC_EXT.BRMAdaptiveCenteringArgument{:location,N},
+          AC_EXT.BRMAdaptiveCenteringArgument{:log_scale,N}},
+}}}
 
 # This pullback differentiates the map as a function of the source `x`: term 2's
 # location reads term 1's innovation `(u - c * m) / C11^c` from its source. It
@@ -70,15 +73,12 @@ end
 
 # Differentiating the generic indexed loop still leaves one Enzyme rule call per
 # accessor.  For BRM's scalar and intercept/slope blocks, run that same reverse
-# pass directly.  The pair vector's exact concrete type makes this dispatch
-# exclusive to the BRM K<=2 plan; wider blocks and every non-BRM reparametrizer
-# retain WarmupHMC's generic DifferentiationInterface path.
+# pass directly. The innovation capacity N is 1 exactly when K <= 2.
+# Wider ordinary blocks take the blockwise method below.
 function LogDensityProblems.logdensity_and_gradient(
-    problem::WarmupHMC.ReparametrizedProblem{
-        SmallIndexedReparametrization,P,B,
-    },
+    problem::PairOnlyProblem{OrdinaryPairs{1}},
     x::AbstractVector,
-) where {P,B}
+)
     state = first(problem.reparametrizer.pairs).second.args[1].state
     # A location that reads another cell (a containing grouping's, a walk's) is
     # outside this hand-written pass. One that reads only weighted coordinates
@@ -258,11 +258,6 @@ end
 # Every other plan keeps WarmupHMC's generic path. The log density is
 # WarmupHMC's own transform; the gradient equals the generic one to rounding,
 # not bitwise (the reverse pass sums the same terms in another order).
-const WidePairs{N} = Vector{Pair{Int,WarmupHMC.Reparametrization{
-    FloatCentering,FloatCentering,
-    Tuple{AC_EXT.BRMAdaptiveCenteringArgument{:location,N},
-          AC_EXT.BRMAdaptiveCenteringArgument{:log_scale,N}},
-}}}
 const JointPairs{N} = Vector{Pair{Int,WarmupHMC.Reparametrization{
     FloatCentering,FloatCentering,
     Tuple{AC_EXT.BRMJointAdaptiveCenteringArgument{:location,N},
@@ -270,22 +265,18 @@ const JointPairs{N} = Vector{Pair{Int,WarmupHMC.Reparametrization{
 }}}
 
 function LogDensityProblems.logdensity_and_gradient(
-    problem::WarmupHMC.ReparametrizedProblem{
-        WarmupHMC.IndexedReparametrization{WidePairs{N}},P,B,
-    },
+    problem::PairOnlyProblem{OrdinaryPairs{N}},
     x::AbstractVector,
-) where {N,P,B}
+) where {N}
     state = first(problem.reparametrizer.pairs).second.args[1].state
     _refresh_sources!(state.sources, state, problem.reparametrizer)
     _blockwise_logdensity_and_gradient(problem, state, x)
 end
 
 function LogDensityProblems.logdensity_and_gradient(
-    problem::WarmupHMC.ReparametrizedProblem{
-        WarmupHMC.IndexedReparametrization{JointPairs{N}},P,B,
-    },
+    problem::PairOnlyProblem{JointPairs{N}},
     x::AbstractVector,
-) where {N,P,B}
+) where {N}
     state = first(problem.reparametrizer.pairs).second.args[1].state
     if state.n_hsgp + state.n_level + state.n_scalar + state.n_car +
             length(state.cdar.sources) == 0 &&
