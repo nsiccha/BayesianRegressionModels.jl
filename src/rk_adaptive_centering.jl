@@ -13,6 +13,86 @@
 # records and layout, with no SBBRMI emission or Stan compile; the WarmupHMC
 # extension wraps `rk_logdensity_problem(rk; ad_backend)` with them.
 
+# Read the same block recipes inside a record component. Its local names
+# index the parent vector, and its fitted values are columns of the parent's
+# graph. Only the block labels carry a scope: the coordinate names themselves
+# remain exactly the ones returned by RK.
+struct _RKAdaptiveMember
+    component::Symbol
+    index::Int
+    plan::_RKValuePlan
+    parent::Any
+    records::Vector{Any}
+    pos::Dict{String,Int}
+    fitted_names::Dict{Symbol,Symbol}
+    fitted::Dict{Symbol,Any}
+    backend::RKBRMI
+end
+
+_rk_adaptive_label(::RKBRMI, name) = name
+_rk_adaptive_label(m::_RKAdaptiveMember, name) = Symbol(m.component, ".", m.index, ".", name)
+_rk_adaptive_draws(::RKBRMI, z) = z
+_rk_adaptive_draws(m::_RKAdaptiveMember, z) = Symbol(m.component, ".", z, ".", m.index)
+_rk_adaptive_inventory(rk::RKBRMI) = _rk_coordinate_records(rk; adaptive=true)
+_rk_adaptive_inventory(m::_RKAdaptiveMember) = m.records
+
+# A replay can omit training levels. Read the tables that actually size the
+# member draws in the bound program, just as a top-level replay does.
+function _rk_adaptive_member_records(records, tables, i)
+    isempty(tables) && return records
+    map(records) do r
+        if r.kind === :ranef
+            levels = get(tables, _rk_adaptive_binding(r), nothing)
+            levels === nothing || return (; r..., fitted_levels=levels[i])
+        elseif r.kind === :hsgp && r.grouped
+            levels = get(tables, r.declaration, nothing)
+            levels === nothing || return (; r..., levels=levels[i])
+        end
+        r
+    end
+end
+
+# RK packs each plate index before the element indices of the local
+# declaration. Split the whole layout once, including a ragged plate's
+# scalar hyperparameters (where the index is the only one).
+function _rk_adaptive_members(rk, pos=nothing)
+    members = _RKAdaptiveMember[]
+    ranges = Dict{Symbol,UnitRange{Int}}()
+    fitted = Dict{Symbol,Any}()
+    bound = nothing
+    for r in _rk_adaptive_inventory(rk)
+        r.kind === :cell_component && !isempty(r.member_adaptive) || continue
+        bound === nothing && (bound = rk_bound_data(rk))
+        tables = Dict(t.block => bound[t.level_set] for t in r.member_levels
+                      if haskey(bound, t.level_set))
+        first_member = length(members) + 1
+        for (i, own) in pairs(r.member_adaptive)
+            records = _rk_adaptive_member_records(own.coordinates, tables, i)
+            push!(members, _RKAdaptiveMember(r.declaration, i, r.member_plans[i],
+                own.source, records, Dict{String,Int}(), r.member_fits, fitted, rk))
+        end
+        ranges[r.declaration] = first_member:length(members)
+    end
+    (isempty(members) || pos === nothing) && return members
+    for (name, j) in pos
+        path = split(name, '.'; limit=2)
+        length(path) == 2 || continue
+        indices = get(ranges, Symbol(first(path)), nothing)
+        indices === nothing && continue
+        scoped = _brm_transport_scoped(Symbol(last(path)))
+        scoped === nothing && continue
+        declaration, index = scoped
+        isempty(index) && continue
+        first(index) in eachindex(indices) || error(
+            "BRM adaptive centering: coordinate `$name` has no matching record member.")
+        member = members[indices[first(index)]]
+        key = length(index) == 1 ? String(declaration) :
+            string(declaration, ".", join(Base.tail(index), "."))
+        member.pos[key] = j
+    end
+    members
+end
+
 # All readers of an adaptive map use the same coordinate order. On a sparse
 # Laplace target the names, support transforms and bounds are the retained
 # entries of the model's layout, and positions index the outer vector.
@@ -21,6 +101,7 @@ struct _RKAdaptiveLayout
     pos::Dict{String,Int}
     transforms::Vector{Symbol}
     bounds::Vector{Union{Nothing,Tuple{Float64,Float64}}}
+    members::Vector{_RKAdaptiveMember}
 end
 
 _rk_adaptive_layout(::RKBRMI, layout::_RKAdaptiveLayout) = layout
@@ -35,7 +116,8 @@ function _rk_adaptive_layout(rk::RKBRMI, unc_names, population=nothing)
     length(names) == length(transforms) || error(
         "BRM adaptive centering on RKBRMI: `unc_names` has $(length(names)) ",
         "entries for a layout of $(length(transforms)) coordinates.")
-    _RKAdaptiveLayout(names, Dict(n => i for (i, n) in enumerate(names)), transforms, bounds)
+    pos = Dict(n => i for (i, n) in enumerate(names))
+    _RKAdaptiveLayout(names, pos, transforms, bounds, _rk_adaptive_members(rk, pos))
 end
 
 # A record's draws root: `b_g` of `b_g.z`.
@@ -47,22 +129,25 @@ end
 # The RK random-effect records adaptive centring reads, in emission order:
 # ordinary and stratified blocks, and the adaptive-only records of
 # multi-membership (`:mm_ranef`) and R2D2-scaled (`:r2d2_ranef`) blocks.
-_rk_adaptive_records(rk::RKBRMI) =
-    [r for r in _rk_coordinate_records(rk; adaptive=true)
+_rk_adaptive_records(rk) =
+    [r for r in _rk_adaptive_inventory(rk)
      if r.kind in (:ranef, :stratified_ranef, :mm_ranef, :r2d2_ranef)]
 
 # A record's grouping levels, the rows of its draws `z`: a multi-membership
 # block's are the joint levels of its member columns (`levels(vcat(...))`).
 _rk_adaptive_multi(record) =
     record.kind === :mm_ranef || get(record, :form, :plain) === :mm
-_rk_adaptive_levels(rk::RKBRMI, record) = _rk_adaptive_multi(record) ?
-    _rk_grouping_levels(vcat((rk.plan.columns[c] for c in record.group)...)) :
-    _rk_ranef_record_levels(rk, record)
+function _rk_adaptive_levels(rk, record)
+    haskey(record, :fitted_levels) && return collect(record.fitted_levels)
+    _rk_adaptive_multi(record) ?
+        _rk_grouping_levels(vcat((rk.plan.columns[c] for c in record.group)...)) :
+        _rk_ranef_record_levels(rk, record)
+end
 
 # A block's levels and the layout positions of its standardized draws
 # `<z>.<g>.<k>` (`K x G`), or `nothing` for a block with no sampler coordinate
 # (no observed likelihood reaches it). The layout must hold exactly `G` rows.
-function _rk_adaptive_effects(rk::RKBRMI, record, pos)
+function _rk_adaptive_effects(rk, record, pos)
     K = length(record.margins)
     levels = _rk_adaptive_levels(rk, record)
     G = length(levels)
@@ -106,6 +191,11 @@ unconstrained vector. Every block is compiled non-centred (`target_c = 0`):
 the block's RK draws declaration (`b_g` of `b_g.z.1.1`), `ranef.levels` its
 grouping's levels in RK's row order of `z`.
 
+For a record component such as `curves[e.id] ~ trend(e)`, each member's
+random effects have their own blocks. The binding includes the plate declaration
+and the one-based member position within that plate. Positions in `effects`
+and the scale coordinates still index the full model vector.
+
 A Gaussian block whose scales are each sampled as `exp` of a coordinate (a zero
 lower bound, unbounded above) is an [`AdaptiveCenteringBlock`](@ref):
 `log_scales` are those coordinates. Every other covered block is an
@@ -136,8 +226,17 @@ of their own ([`adaptive_centering_cells`](@ref)).
 """
 function adaptive_centering_blocks(rk::RKBRMI,
         unc_names=_rk_layout_coordinate_names(rk))
-    (; names, pos, transforms, bounds) = _rk_adaptive_layout(rk, unc_names)
+    layout = _rk_adaptive_layout(rk, unc_names)
     out = AbstractAdaptiveCenteringBlock[]
+    _rk_adaptive_blocks!(out, rk, layout, layout.pos)
+    for member in layout.members
+        _rk_adaptive_blocks!(out, member, layout, member.pos)
+    end
+    _rk_check_adaptive_blocks(out)
+end
+
+function _rk_adaptive_blocks!(out, rk, layout, pos)
+    (; names, transforms, bounds) = layout
     for record in _rk_adaptive_records(rk)
         haskey(record, :level_correlation) && _rk_adaptive_refuse(record,
             "correlates the levels of its grouping (`gr(g; cor=...)`); per-level " *
@@ -174,9 +273,9 @@ function adaptive_centering_blocks(rk::RKBRMI,
                 [string(record.L, ".", m) for m in 1:(K * (K - 1)) ÷ 2],
                 record, "Cholesky")
         known_cor = get(record, :known_cor, nothing)
-        ranef = RanefBlock(_rk_adaptive_binding(record),
+        ranef = RanefBlock(_rk_adaptive_label(rk, _rk_adaptive_binding(record)),
             K == 1 ? :rk_ranef_scalar : :rk_ranef_correlated, record.group,
-            record.id, nothing, levels, K, G, record.z, true, false)
+            record.id, nothing, levels, K, G, _rk_adaptive_draws(rk, record.z), true, false)
         # A Student-t block also draws one mixing weight per level,
         # `w ~ InverseGamma(nu / 2, nu / 2)`, sampled as `log w`.
         mixing = haskey(record, :mixing) ?
@@ -186,6 +285,10 @@ function adaptive_centering_blocks(rk::RKBRMI,
         push!(out, _rk_adaptive_block(ranef, effects, cholesky_free, scales, known,
             known_cor, mixing, bounds, record, names))
     end
+    out
+end
+
+function _rk_check_adaptive_blocks(out)
     claimed = Int[]
     for block in out
         append!(claimed, vec(block.effects), block.cholesky_free)
@@ -280,7 +383,7 @@ end
 # margins' laws differ) and factor (`L.<m>.<s>`), and only its groups' draws
 # `z.<g>.<k>` read them, so it is exactly an ordinary block over those groups.
 # A group must lie in one stratum on every row (`_brm_level_strata`).
-function _rk_adaptive_stratified_blocks(rk::RKBRMI, record, pos, bounds)
+function _rk_adaptive_stratified_blocks(rk, record, pos, bounds)
     found = _rk_adaptive_effects(rk, record, pos)
     isnothing(found) && return AbstractAdaptiveCenteringBlock[]
     levels, effects = found
@@ -304,10 +407,10 @@ function _rk_adaptive_stratified_blocks(rk::RKBRMI, record, pos, bounds)
             _rk_adaptive_positions(pos,
                 [string(record.L, ".", m, ".", s) for m in 1:(K * (K - 1)) ÷ 2],
                 record, "Cholesky")
-        ranef = RanefBlock(_rk_adaptive_binding(record),
+        ranef = RanefBlock(_rk_adaptive_label(rk, _rk_adaptive_binding(record)),
             K == 1 ? :rk_ranef_scalar : :rk_ranef_correlated, record.group,
-            record.id, record.by, levels[members], K, length(members), record.z,
-            true, false)
+            record.id, record.by, levels[members], K, length(members),
+            _rk_adaptive_draws(rk, record.z), true, false)
         push!(out, _rk_adaptive_block(ranef, effects[:, members], cholesky_free,
             scales, ntuple(_ -> nothing, K), nothing, Int[], bounds, record,
             Dict(i => n for (n, i) in zip(scale_names, scales))))
@@ -387,18 +490,24 @@ end
 
 # Margin labels `(; predictor, coefficient)` by block binding, in RK margin
 # order: the labels `adaptive_centering_controls` and the locations read.
-function _rk_adaptive_margins(rk::RKBRMI)
-    Dict{Symbol,Tuple}(_rk_adaptive_binding(r) =>
-        Tuple((; predictor=p, coefficient=c) for (p, c) in r.margins)
-        for r in _rk_adaptive_records(rk))
+function _rk_adaptive_margins(rk::RKBRMI, members=_rk_adaptive_members(rk))
+    _rk_adaptive_scope_margins(Iterators.flatten(((rk,), members)))
+end
+function _rk_adaptive_scope_margins(scopes)
+    out = Dict{Symbol,Tuple}()
+    for scope in scopes, r in _rk_adaptive_records(scope)
+        out[_rk_adaptive_label(scope, _rk_adaptive_binding(r))] =
+            Tuple((; predictor=p, coefficient=c) for (p, c) in r.margins)
+    end
+    out
 end
 
 # Each block's row codes, `1:n_groups` into its levels, when it groups by one
 # column whose every row names one of its levels; the rows `_adaptive_containers`
 # and the nesting rule compare. A joint `|ID|` block has none.
-function _rk_adaptive_group_rows(rk::RKBRMI, blocks)
+function _rk_adaptive_group_rows(rk, blocks)
     rows = Dict{Symbol,AbstractVector}()
-    joint = Set{Symbol}(_rk_adaptive_binding(r) for r in _rk_adaptive_records(rk)
+    joint = Set{Symbol}(_rk_adaptive_label(rk, _rk_adaptive_binding(r)) for r in _rk_adaptive_records(rk)
                         if haskey(r, :joint_columns))
     for block in blocks
         group = block.ranef.group
@@ -417,9 +526,9 @@ end
 # `(predictor, coefficient)`: RK's `:population` records whose coordinate the
 # layout keeps under the identity transform (a bounded coefficient's coordinate
 # is not its value).
-function _rk_adaptive_population(rk::RKBRMI, pos, transforms)
+function _rk_adaptive_population(rk, pos, transforms)
     out = Dict{Tuple{Symbol,Symbol},Int}()
-    for r in _rk_coordinate_records(rk)
+    for r in _rk_adaptive_inventory(rk)
         r.kind === :population || continue
         index = get(r, :index, ())
         name = isempty(index) ? String(r.declaration) :
@@ -451,9 +560,31 @@ function _adaptive_ranef_locations(rk::RKBRMI, blocks, unc_names;
                                    walks=_AdaptiveWalkTerm[])
     out = IdDict{Any,_AdaptiveRanefLocations}()
     isempty(blocks) && return out
-    (; pos, transforms) = _rk_adaptive_layout(rk, unc_names)
+    (; pos, transforms, members) = _rk_adaptive_layout(rk, unc_names)
+    isempty(members) && return _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
+    # A grouping in a different record is never a container, even when
+    # the predictor, level names and row codes happen to be identical.
+    by_binding = Dict{Symbol,Vector{AbstractAdaptiveCenteringBlock}}()
+    for b in blocks
+        push!(get!(Vector{AbstractAdaptiveCenteringBlock}, by_binding, b.ranef.binding), b)
+    end
+    for member in members
+        own = AbstractAdaptiveCenteringBlock[]
+        for r in _rk_adaptive_records(member)
+            binding = _rk_adaptive_label(member, _rk_adaptive_binding(r))
+            append!(own, pop!(by_binding, binding, ()))
+        end
+        isempty(own) || _rk_adaptive_locations!(out, member, own, member.pos,
+            transforms, _AdaptiveWalkTerm[])
+    end
+    outer = filter(b -> haskey(by_binding, b.ranef.binding), blocks)
+    _rk_adaptive_locations!(out, rk, outer, pos, transforms, walks)
+end
+
+function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
+    isempty(blocks) && return out
     population = _rk_adaptive_population(rk, pos, transforms)
-    margins = _rk_adaptive_margins(rk)
+    margins = _rk_adaptive_scope_margins((rk,))
     rows = _rk_adaptive_group_rows(rk, blocks)
     nested = _rk_adaptive_nested_bindings(rows, margins)
     coefficient(predictor, label) = get(population, (predictor, label), 0)
@@ -471,9 +602,9 @@ end
 # into the `:population_block` record's `level_values`, and each level's
 # coefficient position (0 for a level without one, a treatment-coded reference,
 # or one the layout does not sample unbounded).
-function _rk_adaptive_categorical_columns(rk::RKBRMI, predictor, pos, transforms)
+function _rk_adaptive_categorical_columns(rk, predictor, pos, transforms)
     out = _AdaptiveCategoricalColumns[]
-    for r in _rk_coordinate_records(rk)
+    for r in _rk_adaptive_inventory(rk)
         r.kind === :population_block && r.predictor === predictor || continue
         column = get(rk.plan.columns, get(r, :column, nothing), nothing)
         column isa AbstractVector || continue
@@ -697,7 +828,7 @@ end
 
 # The plan term of an `hsgp` declaration, on a structural or a value plan
 # (`_rk_adaptive_term`).
-function _rk_adaptive_hsgp_term(rk::RKBRMI, declaration)
+function _rk_adaptive_hsgp_term(rk, declaration)
     for predictor in _rk_replay_predictors(rk.plan), term in predictor.terms
         term.kind === :hsgp && term.options.id === declaration && return term
     end
@@ -729,17 +860,26 @@ function _rk_adaptive_hsgp_hyper(pos, bounds, names, r, carrier, prior, j, what)
           "coordinate `$name` in the RK layout and no known value.")
 end
 
+_rk_adaptive_fit(rk::RKBRMI, name) = _rk_frozen_values(rk, [name]).values[name]
+function _rk_adaptive_fit(m::_RKAdaptiveMember, name)
+    column = m.fitted_names[name]
+    fitted = get!(m.fitted, column) do
+        _rk_adaptive_fit(m.backend, column)
+    end
+    fitted[m.index]
+end
+
 # A squared-exponential term's half-width per axis: from its fitted interval (the
 # record's `fit`, a fitted value of the program) or its fixed domain's settings.
-function _rk_adaptive_hsgp_widths(rk::RKBRMI, r, o)
+function _rk_adaptive_hsgp_widths(rk, r, o)
     D = length(r.axes)
     if r.fit isa Pair
         # The term's fitted basis and the place of its half-widths in it.
         basis, slot = r.fit
-        return Float64.(_rk_frozen_values(rk, [basis]).values[basis][slot])
+        return Float64.(_rk_adaptive_fit(rk, basis)[slot])
     elseif r.fit !== nothing
         # The fit vector of the spelling through 0.2.440.
-        fit = Float64.(_rk_frozen_values(rk, [r.fit]).values[r.fit])
+        fit = Float64.(_rk_adaptive_fit(rk, r.fit))
         index = _rk_hsgp_fit_index(o, D)
         return [fit[index.width(j)] for j in 1:D]
     end
@@ -757,11 +897,21 @@ _rk_adaptive_hsgp_omega2(modes, widths) =
      for b in 1:prod(modes), j in eachindex(widths)]
 
 function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk))
-    (; names, pos, bounds) = _rk_adaptive_layout(rk, unc_names)
+    layout = _rk_adaptive_layout(rk, unc_names)
     out = _HSGPAdaptiveCenteringBlock[]
-    for r in _rk_coordinate_records(rk)
+    _rk_adaptive_hsgp_blocks!(out, rk, layout, layout.pos)
+    for member in layout.members
+        _rk_adaptive_hsgp_blocks!(out, member, layout, member.pos)
+    end
+    out
+end
+
+function _rk_adaptive_hsgp_blocks!(out, rk, layout, pos)
+    (; names, bounds) = layout
+    for r in _rk_adaptive_inventory(rk)
         r.kind === :hsgp && !_rk_hsgp_level_mapped(rk, r) || continue
-        o = _rk_adaptive_hsgp_term(rk, r.declaration).options
+        term = _rk_adaptive_hsgp_term(rk, r.declaration)
+        o = term.options
         covariance = get(o, :cov, :exp_quad)
         periodic = covariance === :periodic
         space_periodic = covariance === :space_periodic
@@ -787,8 +937,8 @@ function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
             r.grouped ? " and $G levels." : ".")
         sd_carrier = r.grouped ? r.locals.scales.sd : :sigma
         rho_carriers = r.grouped ? r.locals.scales.length_scale :
-            _rk_hsgp_length_carriers(_rk_adaptive_hsgp_term(rk, r.declaration))
-        axes_n = _rk_hsgp_length_axes(_rk_adaptive_hsgp_term(rk, r.declaration))
+            _rk_hsgp_length_carriers(term)
+        axes_n = _rk_hsgp_length_axes(term)
         # A known length scale leaves no carrier; its value is the term's prior.
         rho_carriers = rho_carriers === nothing ?
             (axes_n == 1 ? (:rho_iso,) : Tuple(Symbol(:rho_, j) for j in 1:axes_n)) :
@@ -814,7 +964,8 @@ function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
         end
         kernel = _adaptive_hsgp_kernel(covariance, size(omega2, 2))
         for g in 1:G
-            push!(out, _HSGPAdaptiveCenteringBlock(r.predictor, r.declaration, zeros(B),
+            push!(out, _HSGPAdaptiveCenteringBlock(_rk_adaptive_label(rk, r.predictor),
+                _rk_adaptive_label(rk, r.declaration), zeros(B),
                 weights[:, g], [first(h) for h in rhos], [h[2] for h in rhos],
                 [h[3] for h in rhos], sigma..., omega2, harmonics, kernel...))
         end
@@ -888,11 +1039,12 @@ end
 # (a hyper-predictor): the wrapper maps it across its levels under
 # `hsgp_levels = true` (`_rk_adaptive_hsgp_level_blocks`) and never builds basis
 # cells for it (`_rk_adaptive_hsgp_blocks`).
-_rk_hsgp_level_mapped(rk::RKBRMI, r) = r.kind === :hsgp && r.grouped &&
+_rk_hsgp_level_mapped(rk, r) = r.kind === :hsgp && r.grouped &&
     (r.level_correlation ||
      !isempty(_rk_adaptive_hsgp_term(rk, r.declaration).options.hyper_plans))
 _rk_has_hsgp_level_terms(rk::RKBRMI) =
-    any(r -> _rk_hsgp_level_mapped(rk, r), _rk_coordinate_records(rk))
+    any(scope -> any(r -> _rk_hsgp_level_mapped(scope, r), _rk_adaptive_inventory(scope)),
+        Iterators.flatten(((rk,), _rk_adaptive_members(rk))))
 
 """
     _rk_adaptive_hsgp_level_blocks(rk::RKBRMI, unc_names=<the RK layout names>)
@@ -906,9 +1058,22 @@ multigroup(...)` and a level-mapped periodic term raise.
 """
 function _rk_adaptive_hsgp_level_blocks(rk::RKBRMI,
                                         unc_names=_rk_layout_coordinate_names(rk))
-    (; names, pos, transforms, bounds) = _rk_adaptive_layout(rk, unc_names)
+    layout = _rk_adaptive_layout(rk, unc_names)
     out = _HSGPLevelAdaptiveCenteringBlock[]
-    for r in _rk_coordinate_records(rk)
+    _rk_adaptive_hsgp_level_blocks!(out, rk, layout, layout.pos)
+    for member in layout.members
+        _rk_adaptive_hsgp_level_blocks!(out, member, layout, member.pos)
+    end
+    claimed = reduce(vcat, (vec(b.effects) for b in out); init=Int[])
+    allunique(claimed) || error(
+        "BRM adaptive centering on RKBRMI: HSGP level blocks claim overlapping ",
+        "coordinates; refusing an ambiguous transform.")
+    out
+end
+
+function _rk_adaptive_hsgp_level_blocks!(out, rk, layout, pos)
+    (; names, transforms, bounds) = layout
+    for r in _rk_adaptive_inventory(rk)
         _rk_hsgp_level_mapped(rk, r) || continue
         o = _rk_adaptive_hsgp_term(rk, r.declaration).options
         decl = r.declaration
@@ -967,14 +1132,11 @@ function _rk_adaptive_hsgp_level_blocks(rk::RKBRMI,
                 cholesky_cpc = _adaptive_cholesky_cpc(Matrix{Float64}(L))
             end
         end
-        push!(out, _HSGPLevelAdaptiveCenteringBlock(r.predictor, decl, r.group,
+        push!(out, _HSGPLevelAdaptiveCenteringBlock(_rk_adaptive_label(rk, r.predictor),
+            _rk_adaptive_label(rk, decl), r.group,
             collect(Any, r.levels), effects, correlation, cholesky_free, cholesky_cpc,
             sigma, rho, rho_floor, _rk_adaptive_hsgp_omega2(modes, widths),
             _adaptive_hsgp_kernel(covariance, length(widths))...))
     end
-    claimed = reduce(vcat, (vec(b.effects) for b in out); init=Int[])
-    allunique(claimed) || error(
-        "BRM adaptive centering on RKBRMI: HSGP level blocks claim overlapping ",
-        "coordinates; refusing an ambiguous transform.")
     out
 end

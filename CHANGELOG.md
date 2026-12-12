@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.573
+
+- On RKBRMI, `adaptive_centering_cells` now includes grouped and ungrouped
+  HSGP basis weights and random effects in a record component such as
+  `curves[e.id] ~ trend(e)`. Each member uses its own fitted basis, scale
+  coordinates, grouping levels and population coefficients. The RK chart
+  bridge lists each of these rows in `rk_centering_cells(rk).skipped` with
+  the plate restriction in ReactiveKernelsPPL instead of omitting them.
+
 ## 0.2.572
 
 - `rk_centering_cells(rk::RKBRMI)` covers the basis weights of a grouped HSGP
