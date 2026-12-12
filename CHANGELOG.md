@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.576
+
+- When you omit a response, RKBRMI now accepts scale and correlation priors
+  for random-effect blocks used only by that response. Those blocks add no
+  fitted parameters. Unknown block names still raise an error.
+
 ## 0.2.575
 
 - RKBRMI now reads all comma-separated generator ranges in their enclosing
