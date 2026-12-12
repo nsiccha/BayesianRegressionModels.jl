@@ -669,10 +669,11 @@ function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprCo
         nothing
     end
     isnothing(detail) && return nothing
-    push!(state.issues, _BRMSyntaxIssue(:law, state.key,
-        _brm_julia_law_text(lhs, written, explicit, nothing),
-        _brm_julia_law_text(lhs, written, explicit, nothing),
-        _brm_julia_law_suggestion(state, lhs, law, target), detail))
+    # Dots cannot fix a mismatch between the law and the response axes.
+    statement = _brm_julia_law_text(lhs, written, explicit, nothing)
+    replacement = explicit && shape isa Tuple ? "" :
+        _brm_julia_law_suggestion(state, lhs, law, target)
+    push!(state.issues, _BRMSyntaxIssue(:law, state.key, statement, statement, replacement, detail))
     nothing
 end
 
@@ -921,8 +922,9 @@ function _brm_julia_message(issues, locations)
     for issue in issues
         file, line = _brm_julia_location(issue, locations)
         where_ = line == 0 ? "" : " ($(basename(string(file))):$line)"
-        push!(lines, "`$(issue.statement)`$where_: $(issue.detail). Write `$(issue.replacement)`" *
-            (issue.kind === :law ? "." : " to apply it to each entry."))
+        hint = isempty(issue.replacement) ? "" : " Write `$(issue.replacement)`" *
+            (issue.kind === :law ? "." : " to apply it to each entry.")
+        push!(lines, "`$(issue.statement)`$where_: $(issue.detail)." * hint)
     end
     head = "@brm: model code follows Julia: an undotted call means what Julia makes " *
         "of it for its operands, and a dotted one applies to each entry."

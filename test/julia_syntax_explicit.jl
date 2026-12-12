@@ -450,6 +450,32 @@ end
 
 include(joinpath(@__DIR__, "..", "tools", "explicit_syntax.jl"))
 
+@stestset "a syntax report leaves incompatible response lengths for manual repair" begin
+    # Decision 0qvzfus. The statement is already explicit.
+    mktempdir() do directory
+        path = joinpath(directory, "lengths.jl")
+        report = joinpath(directory, "issues.tsv")
+        source = """
+        let rows = (; y=[1., 2., 3.], x=[0., 1.])
+            @brm rows begin
+                y .~ Normal.(x, 1)
+            end
+        end
+        """
+        write(path, source)
+        withenv("BRM_SYNTAX_REPORT" => report) do
+            @test_throws "has 3 entries and the laws have 2" Base.include(@__MODULE__, path)
+        end
+        @test isempty(only(ExplicitSyntax.read_report(report)).replacement)
+        output = IOBuffer()
+        @test ExplicitSyntax.migrate(report; io=output) == (; changed=0, unplaced=1, issues=1)
+        message = String(take!(output))
+        @test occursin("has 3 entries and the laws have 2", message)
+        @test !occursin(" -> ", message)
+        @test read(path, String) == source
+    end
+end
+
 @stestset "a live syntax report rewrites a product and its observation" begin
     mktempdir() do directory
         path = joinpath(directory, "product.jl")

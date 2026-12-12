@@ -378,8 +378,8 @@ function migrate(report::AbstractString; dry_run::Bool=false, root::AbstractStri
     by_file = Dict{String,Vector{Issue}}()
     unplaced = Issue[]
     for issue in issues
-        # A call the report could not read has no replacement to write.
-        issue.kind === :unread || isempty(issue.file) ? push!(unplaced, issue) :
+        # Unread calls and incompatible axes have no replacement to write.
+        issue.kind === :unread || isempty(issue.replacement) || isempty(issue.file) ? push!(unplaced, issue) :
             push!(get!(by_file, issue.file, Issue[]), issue)
     end
     changed = 0
@@ -427,8 +427,9 @@ function migrate(report::AbstractString; dry_run::Bool=false, root::AbstractStri
     if !isempty(unplaced)
         println(io, "\n", length(unplaced), " not placed; change these by hand:")
         for issue in unplaced
+            hint = isempty(issue.replacement) ? "" : "  ->  `$(issue.replacement)`"
             println(io, "  ", isempty(issue.file) ? "(no file)" : issue.file, ":", issue.line,
-                "  `", issue.written, "`  ->  `", issue.replacement, "`  (", issue.detail, ")")
+                "  `", issue.written, "`", hint, "  (", issue.detail, ")")
         end
     end
     (; changed, unplaced=length(unplaced), issues=length(issues))

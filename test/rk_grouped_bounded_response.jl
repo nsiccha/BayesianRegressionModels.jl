@@ -164,8 +164,12 @@ end
         merge(data, (; y=[0.1, -0.1, 0.4])), censored))
     @test_throws "lower bounds must not exceed" RKBRMI(PublicGroupedBoundedResponse.build(
         merge(data, (; hi=[1.0, -0.1, 1.0])), censored))
-    @test_throws "grouping column must label EVERY entry" RKBRMI(PublicGroupedBoundedResponse.build(
+    # The independent observation of z reads lo directly. Shortening lo
+    # alone fails its broadcast before the grouped read (decision 0qvzfus).
+    @test_throws r"`z` has 3 entries and the laws have 2\.$" RKBRMI(PublicGroupedBoundedResponse.build(
         merge(data, (; lo=zeros(2))), censored))
+    @test_throws "grouping column must label EVERY entry" RKBRMI(PublicGroupedBoundedResponse.build(
+        merge(data, (; lo=zeros(2), z=zeros(2))), censored))
     @test_throws "strictly below" RKBRMI(PublicGroupedBoundedResponse.interval(
         merge(data, (; hi=[1.0, 0.0, 1.0]))))
     # Per-subject responses and bounds are validated on the same entries.
