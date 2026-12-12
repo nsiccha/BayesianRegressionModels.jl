@@ -833,32 +833,86 @@ end
 
 # ---- HSGP basis-weight blocks ------------------------------------------------
 
-function _rk_centering_hsgp(cx::_RKCenteringContext, rows, b, ids)
-    cells = rows.cells[ids]
+# The level table a grouped HSGP term's weights have one row per entry of: the
+# argument of its call (`term ~ f(..., g_fit_levels, ...)`) that is a fitted
+# level table. `nothing` unless exactly one argument is.
+function _rk_centering_call_level_table(cx::_RKCenteringContext, binding::Symbol)
+    call = get(cx.calls, binding, nothing)
+    call === nothing && return nothing
+    fitted(rhs) = Meta.isexpr(rhs, :call) &&
+        rhs.args[1] in (:brm_fit_levels, :brm_joint_fit_levels)
+    tables = unique!(Symbol[a for a in call.args[2:end]
+                            if a isa Symbol && fitted(get(cx.assignments, a, nothing))])
+    length(tables) == 1 ? only(tables) : nothing
+end
+
+# An HSGP term's basis-weight blocks as one chart cell over its standardized
+# weights: an ungrouped term's `<term>.beta_raw`, one per basis function, or a
+# grouped `by = g` term's `<term>.<weights>`, levels × basis functions, whose
+# rows come as one basis block per level. Weight `b` of level `g` has prior
+# `N(0, 1)` and maps to `s[b] * z[g, b]`, `s` the term's spectral scales. A
+# grouped term with basis blocks shares one `sd` and length scale over its
+# levels, hence `s` (a term whose levels are correlated or scaled per level has
+# level cells instead, `adaptive_centering_cells`): the cell's location is 0
+# and its log scale `log s[b]` in every level.
+function _rk_centering_hsgp(cx::_RKCenteringContext, rows, blocks, ids)
+    b = first(blocks)
     i = findfirst(r -> r.kind === :hsgp && r.declaration === b.term, cx.records)
     i === nothing && return "no HSGP record names the term"
     record = cx.records[i]
-    record.grouped && return "a grouped (`by`) term: one latent holds every level's " *
-        "basis weights"
-    latent = Symbol(b.term, ".beta_raw")
+    latent = record.grouped ? Symbol(b.term, ".", record.locals.weights) :
+        Symbol(b.term, ".beta_raw")
+    # The latent's packed order: levels within each basis function (column-major).
+    ids = sort(ids; by=i -> rows.cells[i].effect)
+    cells = rows.cells[ids]
     _rk_centering_whole(cx, latent, [c.effect for c in cells]) ||
         return _RK_CENTERING_NOT_WHOLE
     record.spectral isa Symbol || return "no program value holds its spectral scales"
-    all(t -> t == b.target[1], b.target) || return "its basis functions have " *
+    targets = reduce(vcat, (o.target for o in blocks))
+    all(==(first(targets)), targets) || return "its basis functions have " *
         "different compiled frames"
     basis = record.fit isa Pair ? first(record.fit) : record.fit
-    (; kind=:hsgp, b, ids, latent, record, basis,
+    G = length(blocks)
+    table = nothing
+    if record.grouped
+        length(cells) % G == 0 && all(c.term == (k - 1) ÷ G + 1 && c.level_index == mod1(k, G)
+                                      for (k, c) in enumerate(cells)) ||
+            return "its cells are not the latent's levels × basis functions in packed order"
+        table = _rk_centering_call_level_table(cx, b.term)
+        table === nothing && return "its levels are not read from a fitted level table"
+    end
+    (; kind=:hsgp, b, ids, latent, record, basis, table, n_levels=G,
        spectral=Symbol(b.term, ".", record.spectral))
 end
 
 function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
     name = _rk_centering_name!(cx, string("centering_log_scale_", key))
+    log_scale = Expr(:call, :brm_centering_log_scale, _rk_centering_path(p.spectral))
     doc = "The log scale of `$(p.latent)`'s adaptive-centring cells: the log of the " *
         "spectral scales `$(p.spectral)`, floored smoothly at `exp(-150)`."
-    def = _rk_documented_definition(Expr(:(=), name,
-            Expr(:call, :brm_centering_log_scale, _rk_centering_path(p.spectral))),
+    if p.table !== nothing
+        # A grouped term's levels share the spectral scales: one row per level
+        # of its level table, sized by the program's data.
+        log_scale = Expr(:call, :.+,
+            Expr(:call, :reshape, Expr(:call, :zeros, Expr(:call, :length, p.table)), :(:), 1),
+            Expr(:call, :reshape, log_scale, 1, :(:)))
+        doc = "The log scales of `$(p.latent)`'s adaptive-centring cells, levels × basis " *
+            "functions: in every level of `$(p.table)` the log of the spectral scales " *
+            "`$(p.spectral)` the levels share, floored smoothly at `exp(-150)`."
+    end
+    def = _rk_documented_definition(Expr(:(=), name, log_scale),
         _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
     Any[def], 0.0, name
+end
+
+# A grouped HSGP term's level table, on the program's data, holds as many
+# levels as its rows have basis blocks.
+function _rk_centering_check_levels(p, values)
+    p.table === nothing && return nothing
+    n = length(values[p.table])
+    n == p.n_levels || return "its program's level table holds $n levels for " *
+        "$(p.n_levels) levels of cells"
+    nothing
 end
 
 # A covered random-effect block's design record. `column` is a one-term block's
@@ -909,7 +963,9 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   design column and population design (the module's `prepare_data` computes
   them); its log scale is the log of the block's scale; an HSGP cell's log scale
   is the log of the spectral scales the program multiplies its basis weights
-  by, floored smoothly at `exp(-150)` as the map states. `rk` is not modified,
+  by, floored smoothly at `exp(-150)` as the map states (for a grouped term a
+  levels × basis functions array, each level's row those scales, which its
+  levels share). `rk` is not modified,
   and `jax_source(rk.model, rk_bound_plan(rk))` emits what it did before. When
   no cell is covered, `model` and `plan` are `rk.model` and `rk_bound_plan(rk)`
   and `cells` is `nothing`, so the same call emits the module without a chart.
@@ -918,8 +974,10 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   the names of the appended definitions (`location` is `0.0` for a cell
   centred on 0) and the rows' compiled frame (0 for every RKBRMI block).
   An HSGP term's basis weights additionally carry `coupled=true`: the
-  likelihood reads them only through the term's sum over the basis, so the
-  data hold them only in combination. Pass `cells` to PreWarmupHMC's `Target`
+  likelihood reads them only through the term's sum over the basis (a grouped
+  term's, level by level), so the data hold them only in combination. A grouped
+  `by = g` term's weights are one cell over its latent, levels × basis
+  functions (`var"hsgp_t.z"`). Pass `cells` to PreWarmupHMC's `Target`
   as returned: a coupled cell makes its few-directions chart and target
   acceptance 0.95 the target's defaults (warmuphmc-use, the PreWarmupHMC
   chart route).
@@ -953,9 +1011,12 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   latent's packed order, levels within each term; for a walk `(; family = :rw, rows, term, time, steps, order)`:
   the term name, time column, fitted steps and walk order; for an HSGP term
   `(; family = :hsgp, rows, term, axes, basis,
-  spectral_scale)`: the fitted basis (modes, centres, half-widths) and the
-  spectral scales. The basis matrix itself has no program name: the program
-  computes it inside the term's value kernel from `axes` and `basis`.
+  spectral_scale, group, levels)`: the fitted basis (modes, centres, half-widths),
+  the spectral scales, and for a grouped term its `by` column and fitted level
+  table (`nothing` for an ungrouped term), its `rows` in the latent's packed
+  order, levels within each basis function. The basis matrix itself has no
+  program name: the program computes it inside the term's value kernel from
+  `axes` and `basis`.
 - `skipped`: every row of `adaptive_centering_cells(rk; hsgp, hsgp_levels,
   fields)` not covered, as `(; cell, family, block, name, reason)`. Those
   cells keep the model's coordinates, so the chart leaves them exact.
@@ -969,13 +1030,17 @@ intercept, numeric columns and `factor(...)` levels) projected on each level's
 design: every random-effect column of the grouping on that predictor, `(1 + x |
 g)` and `||` blocks included; the innovations of zero-start
 `rw` walks of order 1 or 2 whose SD is the exp of one coordinate; and the
-basis weights of ungrouped HSGP terms. Not covered,
+basis weights of HSGP terms, ungrouped or grouped (`by = g`, its levels sharing
+the term's hyperparameters). Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
-stratified and multi-membership blocks, grouped HSGP terms and level cells,
+stratified and multi-membership blocks, grouped HSGP level cells,
 `car` and `cdar` cells.
 Walks with derived scales and sum-to-zero walks have no innovation rows in
-`adaptive_centering_cells`, so this bridge does not add cells for them.
+`adaptive_centering_cells`, so this bridge does not add cells for them. Nor do
+HSGP terms inside a record member's component (`curves[e.id] ~ f(e)`, a
+`@plate` cell), grouped or not: they have no rows there either, so they are
+neither covered nor listed in `skipped`.
 
 The keywords are those of `adaptive_centering_cells`. Needs ReactiveKernelsPPL
 ≥ 0.1.396 (Boolean `coupled` metadata in `jax_source`'s `cells`) and the
@@ -991,11 +1056,19 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         push!(skipped, (; cell=c.cell, family=c.family, block=c.block, name=c.name, reason))
     end
     covered = NamedTuple[]
+    hsgp_terms = Set{Symbol}()
     for b in rows.blocks
-        ids = [c.cell for c in rows.cells if c.block == b.block]
+        hsgp = b.family === :hsgp && b.kind === :basis
+        # A grouped HSGP term has one basis block per level, and its levels'
+        # weights are one latent: its blocks are one cell, read at the first.
+        hsgp && b.term in hsgp_terms && continue
+        hsgp && push!(hsgp_terms, b.term)
+        blocks = hsgp ? [o for o in rows.blocks if o.family === :hsgp &&
+                         o.kind === :basis && o.term === b.term] : [b]
+        ids = [c.cell for o in blocks for c in rows.cells if c.block == o.block]
         isempty(ids) && continue
         p = b.family === :ranef ? _rk_centering_ranef(cx, rows, b, ids) :
-            b.family === :hsgp && b.kind === :basis ? _rk_centering_hsgp(cx, rows, b, ids) :
+            hsgp ? _rk_centering_hsgp(cx, rows, blocks, ids) :
             b.family === :hsgp ? "a grouped HSGP term's level cells (correlated levels)" :
             b.family === :rw ? _rk_centering_rw(cx, rows, b, ids) :
             "a `$(b.family)` cell, not in this bridge's first round"
@@ -1010,10 +1083,12 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
                 t.joint === nothing ? () : (c for c in t.joint.columns if c !== nothing),
                 (c.design for c in t.population.components if c.design !== nothing),
                 (f.codes for f in t.population.factors))))))])
+    union!(needed, (p.table for p in covered if p.kind === :hsgp && p.table !== nothing))
     values = isempty(needed) ? (;) : _rk_centering_values(rk, Tuple(needed))
     kept = NamedTuple[]
     for p in covered
-        why = p.kind === :ranef ? _rk_centering_check_weights(cx, rows, p, values) : nothing
+        why = p.kind === :ranef ? _rk_centering_check_weights(cx, rows, p, values) :
+            p.kind === :hsgp ? _rk_centering_check_levels(p, values) : nothing
         why === nothing ? push!(kept, p) : skip!(p.ids, why)
     end
     sort!(skipped; by=s -> s.cell)
@@ -1039,7 +1114,8 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
             (; family=:rw, rows=p.ids, term=p.b.binding, time=p.record.time,
                steps=p.record.steps, order=p.record.order) :
             (; family=:hsgp, rows=p.ids, term=p.b.term, axes=p.record.axes,
-               basis=p.basis, spectral_scale=p.spectral)))
+               basis=p.basis, spectral_scale=p.spectral, group=p.record.group,
+               levels=p.table)))
     end
     built = _rk_centering_build(rk, Expr(:block, definitions...))
     # The rows index `rk.model`'s layout. A binding with coordinates of its own

@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.562
+
+- `rk_centering_cells(rk::RKBRMI)` covers the basis weights of a grouped HSGP
+  term, `hsgp(x; by = g)` whose levels share its `sd` and length scale. The
+  term's weights are one latent, levels × basis functions (`hsgp_x.z`),
+  and become one cell over it: location 0, a levels × basis-functions log
+  scale whose every level row is the log of the term's spectral scales (with
+  the map's smooth floor), target 0 and `coupled=true`, as an ungrouped term's.
+  Earlier releases listed every such row in `skipped` ("a grouped (`by`) term:
+  one latent holds every level's basis weights"). The term's `design` entry
+  gains `group` (its `by` column) and `levels` (its fitted level table, the
+  value that sizes the log scale); both are `nothing` for an ungrouped term.
+  Grouped terms whose levels are correlated (`cor =`) or scaled per level (a
+  hyper-predictor) have level cells under `hsgp_levels = true`, which are still
+  skipped. HSGP terms inside a record member's component (`curves[e.id] ~ f(e)`)
+  have no rows in `adaptive_centering_cells`, so they still get no cell and no
+  `skipped` entry.
+
 ## 0.2.561
 
 - RKBRMI builds a literal range slice in a model-scope assignment, such as
