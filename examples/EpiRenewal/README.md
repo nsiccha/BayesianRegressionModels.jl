@@ -180,12 +180,13 @@ matrix says how many patches it holds: `delay(pmf, I)` and
 `delay(I, D) do d … end` delay each column from its own day 1, which is the
 same as passing a `0 × P` past.
 
-A `T × P` series is several patches, so it pairs with their `H × P` past (or,
-for `delay`, with none) and with one seed per patch. Beside one population's
-past vector or one seed number it has no reading, and both backends refuse
-it: Stan has no such overload, and RKBRMI says which argument to change. It
-does not read the matrix as one long series, which would carry each patch's
-last days into the next patch's first.
+For a `T × P` series, supply an `H × P` history or a vector of `P` seeds.
+Matrix redistribution shares also need `P` columns, even when the series
+is given as a long vector. Both backends check these counts before reading
+the columns as one long vector. For example, delaying two patches with a
+`0 × 1` history would carry the last days of the first patch into the
+second. Use `zeros(0, 2)` or omit the history. Both backends also refuse
+a single population's history vector or scalar seed beside a matrix series.
 
 ## Line lists and counts that share one delay
 

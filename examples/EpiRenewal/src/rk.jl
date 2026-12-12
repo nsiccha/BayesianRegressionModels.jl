@@ -245,9 +245,25 @@ const RK_DELAY = (
 # A patch form's series (R, or I for `delay`) is its long vector, patch by
 # patch, or the T × P matrix that vector reads, patch g in column g. The graphs
 # read the long vector; a matrix series gets its result back T × P. Both are
-# decided by the argument type, so the arm a call does not take must still
-# type: it asks a vector series only for its first dimension.
+# decided by the argument type. Check the count while the column boundaries
+# still exist, even if the history has no rows. A vector has no width to check.
+function _rk_checked_series(x, expected, actual, label, unit="columns")
+    :(typeof($x) <: AbstractMatrix ?
+        ($actual == $expected ? vec($x) :
+            throw(ArgumentError(string($label, $expected, $(" $unit, got "), $actual)))) : $x)
+end
 _rk_long_series(x) = :(typeof($x) <: AbstractMatrix ? vec($x) : $x)
+# The third delay argument can also be the integer lag count for a do body.
+_rk_history_series(x) = :(typeof(past) <: AbstractMatrix ?
+    $(_rk_checked_series(x, :(size($x, 2)), :(size(past, 2)), "EpiRenewal: past must have ")) :
+    $(_rk_long_series(x)))
+_rk_seed_series() = _rk_checked_series(:R, :(size(R, 2)), :(length(log_I0)),
+    "EpiRenewal.seeded_history: log_I0 must have ", "seeds")
+# With a matrix R, both inputs must match R. A bad history must not make
+# a correctly shaped share look wrong when RK evaluates that input first.
+_rk_share_series() = _rk_checked_series(:share,
+    :(typeof(R) <: AbstractMatrix ? size(R, 2) : size(past, 2)), :(size(share, 2)),
+    "EpiRenewal.redistributed_renewal: share must have ")
 _rk_shaped_series(flat, like) = :(typeof($like) <: AbstractMatrix ?
     reshape($flat, size($like, 1), div(length($flat), size($like, 1))) : $flat)
 # A T × P series is several patches. Beside one population's past (a vector)
@@ -276,7 +292,7 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(seeded_hist
     push!(definitions, :(ReactiveKernels.@kernel $entry(log_I0, R, gen_pmf, H) = begin
         flat = typeof(log_I0) <: Number && typeof(R) <: AbstractMatrix ?
             $(_rk_refuse_series(:seeded_history, :R, "the seeds must be one per patch, a vector, not one number")) :
-            epirenewal_seeded_history(vcat(log_I0), $(_rk_long_series(:R)), gen_pmf, H)
+            epirenewal_seeded_history(vcat(log_I0), $(_rk_seed_series()), gen_pmf, H)
         past = typeof(log_I0) <: Number ? flat : reshape(flat, H, length(log_I0))
         return past
     end))
@@ -288,7 +304,7 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3})
     append!(definitions, RK_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past) = begin
-        series = $(_rk_long_series(:R))
+        series = $(_rk_history_series(:R))
         flat = typeof(past) <: AbstractMatrix ? epirenewal_renewal_independent(gen_pmf, series, past) :
             typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
             epirenewal_renewal_one(gen_pmf, R, past)
@@ -302,7 +318,7 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4})
     append!(definitions, RK_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen, R, past, extra) = begin
-        series = $(_rk_long_series(:R))
+        series = $(_rk_history_series(:R))
         flat = typeof(past) <: AbstractMatrix ? epirenewal_renewal_patches(gen, series, past, extra) :
             typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
             epirenewal_renewal_function(gen, R, past, extra)
@@ -317,7 +333,7 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3}, ::Val{(:pop,)})
     append!(definitions, RK_POOLED_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, pop) = begin
-        series = $(_rk_long_series(:R))
+        series = $(_rk_history_series(:R))
         flat = typeof(past) <: AbstractMatrix ?
             epirenewal_pooled_independent(gen_pmf, series, past, vcat(pop)) :
             typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
@@ -330,7 +346,7 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4}, ::Val{(:pop,)})
     append!(definitions, RK_POOLED_RENEWAL)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen, R, past, extra, pop) = begin
-        series = $(_rk_long_series(:R))
+        series = $(_rk_history_series(:R))
         flat = typeof(past) <: AbstractMatrix ?
             epirenewal_pooled_patches(gen, series, past, extra, vcat(pop)) :
             typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
@@ -347,7 +363,7 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5})
     append!(definitions, RK_REDISTRIBUTED)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share) = begin
-        flat = epirenewal_redistributed(gen_pmf, $(_rk_long_series(:R)), past, flows, vec(share))
+        flat = epirenewal_redistributed(gen_pmf, $(_rk_history_series(:R)), past, flows, $(_rk_share_series()))
         I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
@@ -357,7 +373,8 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistribut
                               ::Val{(:pop,)})
     append!(definitions, RK_REDISTRIBUTED)
     push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share, pop) = begin
-        flat = epirenewal_pooled_redistributed(gen_pmf, $(_rk_long_series(:R)), past, flows, vec(share), vcat(pop))
+        flat = epirenewal_pooled_redistributed(gen_pmf, $(_rk_history_series(:R)), past, flows,
+            $(_rk_share_series()), vcat(pop))
         I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
@@ -383,7 +400,7 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::Val{3})
     append!(definitions, RK_DELAY)
     push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I, past) = begin
-        series = $(_rk_long_series(:I))
+        series = $(_rk_history_series(:I))
         flat = typeof(past) <: Integer ?
             (typeof(I) <: AbstractMatrix ? epirenewal_delay_patches_nopast_function(pmf, series, size(I, 1), past) :
                 epirenewal_delay_nopast_function(pmf, I, past)) :
@@ -399,7 +416,7 @@ end
 function _rk_callable_source!(definitions, bindings, entry, ::typeof(delay), ::Val{4})
     append!(definitions, RK_DELAY)
     push!(definitions, :(ReactiveKernels.@kernel $entry(pmf, I, past, D) = begin
-        series = $(_rk_long_series(:I))
+        series = $(_rk_history_series(:I))
         flat = typeof(past) <: AbstractMatrix ? epirenewal_delay_patches_function(pmf, series, past, D) :
             typeof(I) <: AbstractMatrix ? $(_rk_refuse_series(:delay, :I, _RK_PATCH_DELAY_PAST)) :
             epirenewal_delay_function(pmf, I, past, D)
