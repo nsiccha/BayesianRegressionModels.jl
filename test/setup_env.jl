@@ -168,7 +168,10 @@ const PINS = [
     # 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
     # 0.3.0: accessors read earlier pairs at their model values, which BRM's
     # centering accessors require (todo 08c6jet).
-    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "de837090b5ad331f69cb7025aaf568a08b86f873"),
+    # 0.3.38: fixed model maps composed with native adaptive pairs/chains.
+    # 0.3.39: ordered adaptive stages (rw pairs and the learned order before
+    # the cdar level chains). Published on WarmupHMC dev.
+    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "e159560de6058be2a7fee3166a65bead15277727"),
     # Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
     ("Pathfinder", "https://github.com/nsiccha/Pathfinder.jl.git", "2bca4aa6468290fb0e542da41faccc9f3039c46f"),
     # RecipesBase 1.4 lives in this monorepo. Its public dogfood revision
@@ -857,6 +860,11 @@ const PINS = [
     # the sparse `mul!` rule of a bound `SparseMatrixCSC` times a model vector no
     # longer builds and accumulates a zero-filled matrix shadow on every gradient
     # (BRM snag sparse-data-matr-1677cc48; test/rk_sparse_data_matrix_gradient.jl).
+    # f6e8c624 also includes `undefined_shadow_sret`. Reverse no longer
+    # copies a returned record's buffer through the forward pass's undefined
+    # shadow, which segfaulted on Julia 1.10 in the cdar fixed map's common
+    # mean (Enzyme snag cdar-fixed-frame-290795f7,
+    # test/adaptive_cdar_fixed_frame.jl).
     # 0b1958ee / libEnzyme 53a4fcd8 contains f6e8c624 and cc635d02, which
     # registers `reverse_phi_anything_bytes` (Enzyme snag reverse-through-f22f5200).
     # Reverse can differentiate the flattened generator collected by a nested

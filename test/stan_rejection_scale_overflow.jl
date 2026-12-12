@@ -116,7 +116,11 @@ end
 @testset "AR1 persistence and group scales reject where Stan does" begin
     sb = SBBRMI(AR1_PANEL(ar1_panel()); mod=@__MODULE__)
     raw = StanBlocks.stan_instantiate(sb)
-    adaptive = adaptive_centering_problem(sb, raw, DI.AutoEnzyme())
+    # The per-innovation frame starts at the compiled coordinates, so the
+    # wrapper is the raw density at the same point; the level frame's rejections
+    # are checked in test/adaptive_cdar_level_policy.jl.
+    adaptive = adaptive_centering_problem(sb, raw, DI.AutoEnzyme();
+                                          cdar_coordinates=:innovations)
     names = string.(BridgeStan.param_unc_names(raw.model))
     origin = zeros(length(names))
     original = LogDensityProblems.logdensity_and_gradient(raw, origin)

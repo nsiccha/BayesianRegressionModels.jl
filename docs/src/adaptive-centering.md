@@ -75,6 +75,14 @@ candidate frames; a gradient loss measures position–gradient dependence.
 A pilot-based choice requires a fresh fit, while online adaptation updates
 during warmup. Compare their full gradient costs, including pilots.
 
+A `cdar` walk is sampled by default in level-path coordinates
+(`cdar_coordinates = :level`): a fixed map samples each path group's absolute
+level, intercept and common group effect included, and WarmupHMC adapts each
+state between that level and its standardized innovation as a Markov chain.
+This frame has no plain-data cells: `adaptive_centering_cells` refuses a
+model with `cdar` walks unless both it and the wrapper receive
+`cdar_coordinates = :innovations`, the per-innovation cells.
+
 Returned `posterior_position` draws are in the original model frame.
 Checkpoint positions may be in the sampler's adapted frame. Keep their
 frame and control metadata when resuming or auditing a fit; do not feed

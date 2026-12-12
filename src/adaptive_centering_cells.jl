@@ -139,9 +139,22 @@ function _adaptive_cell_level_hypers(s::_HSGPLevelScale, g)
 end
 
 function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
-                                   hsgp=true, hsgp_levels=false)
+                                   hsgp=true, hsgp_levels=false, cdar_coordinates=:level)
+    cdar_coordinates in (:level, :innovations) || throw(ArgumentError(
+        "cdar_coordinates must be :level or :innovations; got $(repr(cdar_coordinates))"))
     # Split the RK layout into member coordinates once for all families.
     layout = model isa RKBRMI ? _rk_adaptive_layout(model, names) : names
+    cdar_blocks = _adaptive_cell_cdar_blocks(model, layout, fields)
+    # The level frame is a fixed map composed with WarmupHMC Markov chains, not
+    # a set of cells. Describing its walks as innovation cells would state a
+    # map the wrapper does not build (decision `08pzxwi`).
+    cdar_coordinates === :level && !isempty(cdar_blocks) && throw(ArgumentError(
+        "adaptive_centering_cells has no plain-data description of the cdar level " *
+        "frame, which adaptive_centering_problem builds by default for the cdar " *
+        "walk(s) " * join(unique(string(b.logical, ".", b.term) for b in cdar_blocks),
+        ", ") * ". Pass `cdar_coordinates = :innovations` to both " *
+        "adaptive_centering_cells and adaptive_centering_problem to describe and " *
+        "build the per-innovation frame."))
     ordered, locations = _adaptive_cell_blocks(model, layout)
     margins = _adaptive_cell_margins(model, layout)
     lookup = IdDict{Any,Matrix{Int}}()
@@ -343,7 +356,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                             log_inv_scale=c.log_inv_scale)))
         end
     end
-    for b in _adaptive_cell_cdar_blocks(model, layout, fields)
+    for b in cdar_blocks
         bi = length(blocks) + 1
         push!(blocks, (; block=bi, family=:cdar, binding=b.logical, term=b.term,
             n_groups=b.n_groups, n_steps=b.n_steps, target=0.0))
@@ -377,8 +390,8 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
 end
 
 """
-    adaptive_centering_cells(rk::RKBRMI, unc_names=<the RK layout names>; hsgp=true, hsgp_levels=false, fields=false) -> (; blocks, cells)
-    adaptive_centering_cells(model, unc_names) -> (; blocks, cells)
+    adaptive_centering_cells(rk::RKBRMI, unc_names=<the RK layout names>; hsgp=true, hsgp_levels=false, fields=false, cdar_coordinates=:level) -> (; blocks, cells)
+    adaptive_centering_cells(model, unc_names; cdar_coordinates=:level) -> (; blocks, cells)
 
 The cells [`adaptive_centering_problem`](@ref) adapts for `model` (an
 [`RKBRMI`](@ref), `SBBRMI` or `GenerativePlan`): the innovation cells of its
@@ -608,16 +621,26 @@ Under an RKBRMI's default `hsgp_levels = false`, grouped level terms keep their
 emitted frame and have no cells. Exact totals or S2Z cells beside `cdar` walks
 raise, as their wrapper does. Blocks the wrapper does not build raise as in
 [`adaptive_centering_blocks`](@ref).
+
+`cdar` rows describe the wrapper's `cdar_coordinates = :innovations` frame.
+The wrapper's default, `cdar_coordinates = :level`, samples each walk's level
+path behind a fixed map and adapts it as WarmupHMC Markov chains; it has no
+cells here. A model with `cdar` walks (an RKBRMI's under `fields = true`)
+therefore raises under the default and names `cdar_coordinates =
+:innovations`, which the caller passes to both functions to describe and build
+the same map. A model without `cdar` walks gives the same rows under either
+value.
 """
 function adaptive_centering_cells end
 
 function adaptive_centering_cells(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
-                                  hsgp=true, hsgp_levels=false, fields=false)
+                                  hsgp=true, hsgp_levels=false, fields=false,
+                                  cdar_coordinates=:level)
     names = String.(unc_names)
-    _adaptive_centering_cells(rk, names; fields, hsgp, hsgp_levels)
+    _adaptive_centering_cells(rk, names; fields, hsgp, hsgp_levels, cdar_coordinates)
 end
 
-function adaptive_centering_cells(model, unc_names)
+function adaptive_centering_cells(model, unc_names; cdar_coordinates=:level)
     names = String.(unc_names)
-    _adaptive_centering_cells(model, names)
+    _adaptive_centering_cells(model, names; cdar_coordinates)
 end
