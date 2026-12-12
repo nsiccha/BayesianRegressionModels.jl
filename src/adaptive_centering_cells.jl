@@ -47,8 +47,8 @@ function _adaptive_cell_blocks(model, names)
 end
 
 # Margin labels `(; predictor, coefficient)` by block binding.
-_adaptive_cell_margins(rk::RKBRMI) = _rk_adaptive_margins(rk)
-_adaptive_cell_margins(model) = _adaptive_block_margins(
+_adaptive_cell_margins(rk::RKBRMI, layout) = _rk_adaptive_margins(rk, layout.members)
+_adaptive_cell_margins(model, _) = _adaptive_block_margins(
     model isa BRMDescriptor ? model : brm_descriptor(model))
 
 # A level label as plain data: a categorical value unwrapped, a joint `|ID|`
@@ -140,8 +140,10 @@ end
 
 function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                                    hsgp=true, hsgp_levels=false)
-    ordered, locations = _adaptive_cell_blocks(model, names)
-    margins = _adaptive_cell_margins(model)
+    # Split the RK layout into member coordinates once for all families.
+    layout = model isa RKBRMI ? _rk_adaptive_layout(model, names) : names
+    ordered, locations = _adaptive_cell_blocks(model, layout)
+    margins = _adaptive_cell_margins(model, layout)
     lookup = IdDict{Any,Matrix{Int}}()
     p = 0
     for b in ordered
@@ -230,7 +232,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     # (`BRMHSGPAdaptiveCenteringState`). A cell's compiled frame is its own:
     # an SBBRMI term may fix a different exponent per basis.
     term_levels = Dict{Tuple{Symbol,Symbol},Int}()
-    for b in _adaptive_cell_hsgp_blocks(model, names, hsgp)
+    for b in _adaptive_cell_hsgp_blocks(model, layout, hsgp)
         bi = length(blocks) + 1
         key = (b.logical, b.term)
         level_index = term_levels[key] = get(term_levels, key, 0) + 1
@@ -254,7 +256,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     end
     # Grouped HSGP level cells: term, basis, then level. Unlike the independent
     # basis blocks above, the earlier levels of this basis condition each cell.
-    level_blocks = _adaptive_cell_hsgp_level_blocks(model, names, hsgp_levels)
+    level_blocks = _adaptive_cell_hsgp_level_blocks(model, layout, hsgp_levels)
     for b in level_blocks
         bi = length(blocks) + 1
         G, B = size(b.effects)
@@ -321,7 +323,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     end
     # The joint wrapper's later families, in its pair order: `car` cells, then
     # `cdar` cells (`_joint_centering_state`). Both are compiled non-centred.
-    for b in _adaptive_cell_car_blocks(model, names, fields)
+    for b in _adaptive_cell_car_blocks(model, layout, fields)
         bi = length(blocks) + 1
         push!(blocks, (; block=bi, family=:car, binding=b.logical, term=b.term,
             type=b.bym2 ? :bym2 : :icar, scaled=b.bym2 || b.scaled,
@@ -341,7 +343,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                             log_inv_scale=c.log_inv_scale)))
         end
     end
-    for b in _adaptive_cell_cdar_blocks(model, names, fields)
+    for b in _adaptive_cell_cdar_blocks(model, layout, fields)
         bi = length(blocks) + 1
         push!(blocks, (; block=bi, family=:cdar, binding=b.logical, term=b.term,
             n_groups=b.n_groups, n_steps=b.n_steps, target=0.0))
@@ -588,6 +590,13 @@ infinite `upper` and `lower + (upper - lower) * σ(v)` otherwise:
   `1 - ρ^2 <= 1e-12`.
 
 The HSGP, scalar and field scale coordinates are not rewritten by any cell.
+
+On RKBRMI, a record component such as `curves[e.id] ~ trend(e)` contributes
+its own random-effect and HSGP rows per member. The block's `binding` and
+an HSGP block's `term` start with the plate declaration and one-based member
+position within the plate. A grouped smooth counts levels from 1 within each
+member. Each row's `name` is the original RK coordinate name and `effect`
+indexes the full vector, even when basis sizes or level counts differ.
 
 Where `s` leaves Float64's normal range BRM sums `log s` as `log τ_k`, the logs
 of the stick factors of row `k` and `log r_g`, which is finite wherever the

@@ -1812,6 +1812,7 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         _rk_coordinate_record!(coordinates, (; kind=:cell_component,
             declaration=declared[component], name=component, kernel=kernel.name,
             members=members[component].coordinates, member_plans=members[component].plans,
+            member_adaptive=members[component].adaptive, member_fits=members[component].fitted_names,
             member_levels=members[component].levels))
     end
     # A latent through a bijection is one joint draw per cell whose length the

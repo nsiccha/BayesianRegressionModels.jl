@@ -1090,10 +1090,14 @@ reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,
 `car` and `cdar` cells.
 Walks with derived scales and sum-to-zero walks have no innovation rows in
-`adaptive_centering_cells`, so this bridge does not add cells for them. Nor do
-HSGP terms inside a record member's component (`curves[e.id] ~ f(e)`, a
-`@plate` cell), grouped or not: they have no rows there either, so they are
-neither covered nor listed in `skipped`.
+`adaptive_centering_cells`, so this bridge does not add cells for them.
+
+For a record component such as `curves[e.id] ~ trend(e)`, each member's
+HSGP and random-effect rows appear in `skipped`: ReactiveKernelsPPL
+cannot select a plate submodel's array of draws as a packed chart latent,
+even when the members have equal sizes. Omitting these cells does not
+remove any separate plain-JAX restriction on per-member matrix draws with
+unequal column widths.
 
 The keywords are those of `adaptive_centering_cells`. Needs ReactiveKernelsPPL
 ≥ 0.1.396 (Boolean `coupled` metadata in `jax_source`'s `cells`) and the
@@ -1109,8 +1113,14 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         push!(skipped, (; cell=c.cell, family=c.family, block=c.block, name=c.name, reason))
     end
     covered = NamedTuple[]
+    plates = Set(r.declaration for r in cx.records if r.kind === :cell_component)
     for (b, ids) in zip(rows.blocks, _rk_centering_block_rows(rows))
         isempty(ids) && continue
+        if b.family in (:ranef, :hsgp) && _rk_record_root(b.binding) in plates
+            skip!(ids, "record member `$(b.binding)` draws an array inside a plate " *
+                "submodel. RKPPL centering cannot select that array as a packed latent.")
+            continue
+        end
         p = b.family === :ranef ? _rk_centering_ranef(cx, rows, b, ids) :
             b.family === :hsgp && b.kind === :basis ? _rk_centering_hsgp(cx, rows, b, ids) :
             b.family === :hsgp ? "a grouped HSGP term's level cells (correlated levels)" :

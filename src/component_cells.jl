@@ -112,6 +112,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     calls = nothing
     records = ()
     plans = ()
+    adaptive = NamedTuple[]
     transforms = ()
     observed = ()
     member_axis = nothing
@@ -135,7 +136,8 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
                     cell=(; sources, position=i))
             end
             (; defs, body, data, bindings, member.fits, member.coordinates, member.transforms,
-                member.observed, member.plan, member.levels, member.law)
+                member.observed, member.plan, member.levels, member.law,
+                member.source, member.fitted_names)
         end
         head = first(programs)
         all(p -> p.defs == head.defs && p.body == head.body &&
@@ -146,10 +148,17 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         append!(statements, head.body)
         append!(bound, head.bindings)
         merge!(fit_inputs, head.fits)
-        # Every member runs one program, so one member's records describe all.
+        # The declarations are shared. Their level sets, known scales and
+        # predictor geometry can differ even within one variant.
         records = head.coordinates
         level_records = head.levels
         plans = Tuple(p.plan for p in programs)
+        project = any(r -> r.kind in (:ranef, :stratified_ranef), records)
+        if project || any(r -> r.kind === :hsgp, records)
+            for p in programs
+                push!(adaptive, (; source=project ? p.source : nothing, p.coordinates))
+            end
+        end
         observed = head.observed
         law = head.law
         transforms = map(p -> p.transforms, programs)
@@ -176,8 +185,12 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     levels = [(; r..., level_set=get(fields, r.level_set, r.level_set),
         columns=Tuple(get(fields, c, get(sources, c, c)) for c in r.columns))
         for r in level_records]
+    # The fitted basis of a smooth is lifted twice, first out of its
+    # component and then over the plate. Keep the actual names at both steps.
+    fitted_names = isempty(adaptive) ? Dict{Symbol,Symbol}() :
+        Dict(key => fields[name] for (key, name) in head.fitted_names)
     (; defs, statement=last(statements), preparations, bound, fields, sliced, fits,
-        coordinates=records, plans, transforms, observed=responses, levels,
+        coordinates=records, plans, adaptive, fitted_names, transforms, observed=responses, levels,
         law=_rk_canonical_component_law(law))
 end
 
