@@ -460,11 +460,10 @@ brm_gp_latent(covariance, z) = StatisticalPreparation.gp_chol_latent(covariance,
 
 # A grouping's level coding: its fitted levels (`g_fit_levels =
 # brm_fit_levels(g_fit)`) and each row's position among them (`g_level =
-# brm_level_indices(g, g_fit_levels)`). Both are `@_brm_traceable`
-# definitions (`src/ragged_rows.jl` says what their bodies may use), so a
-# `jax_source` module computes them from the raw labels in its `prepare_data`,
-# from the same source Julia runs, instead of taking them from Julia (snag
-# `rkbrmi-grouping-589e4a34`).
+# brm_level_indices(g, g_fit_levels)`). A JAX module computes them from the
+# raw labels in `prepare_data` (snag `rkbrmi-grouping-589e4a34`). Walks also
+# read the fitted levels in the C++ data entry. Register the source of the
+# method Julia selects there, since C++ checks method identity.
 #
 # The fitted levels: the labels' distinct non-missing values sorted by
 # `isless`, as `CategoricalArrays.levels` gives them for a plain vector, so
@@ -474,7 +473,7 @@ brm_gp_latent(covariance, z) = StatisticalPreparation.gp_chol_latent(covariance,
 # so its arm is plain Julia (`_brm_categorical_fit_levels`), decided while
 # emitting: the module takes a categorical grouping's levels and positions as
 # inputs (`m.UNTRANSLATED`).
-@_brm_traceable function brm_fit_levels(source::AbstractVector)
+@_brm_source function brm_fit_levels(source::AbstractVector)
     if typeof(source) <: CA.CategoricalArray
         levels = _brm_categorical_fit_levels(source)
     else
@@ -484,7 +483,7 @@ brm_gp_latent(covariance, z) = StatisticalPreparation.gp_chol_latent(covariance,
 end
 _brm_categorical_fit_levels(source) = CA.categorical(CA.levels(source);
     levels=CA.levels(source), ordered=CA.isordered(source))
-@_brm_traceable function _brm_sorted_labels(source::AbstractVector)
+@_brm_source function _brm_sorted_labels(source::AbstractVector)
     # `collect`: a range's `unique` and `sort` are ranges, the levels a `Vector`.
     labels = collect(unique(source))
     if Missing <: eltype(source)

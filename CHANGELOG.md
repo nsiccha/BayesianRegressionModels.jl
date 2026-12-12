@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.581
+
+- For `rw(week)` with numeric labels, the RKBRMI C++ data entry now
+  computes the fitted step count, nested innovation indices, observation
+  positions and sorted labels from the raw inputs. R and WebAssembly can
+  pass the results directly to the sampler. One fitted week gives one
+  empty row of indices. This requires ReactiveKernels 0.1.689 or later.
+
 ## 0.2.580
 
 - **Breaking (wrapper default):** `adaptive_centering_problem` samples each
