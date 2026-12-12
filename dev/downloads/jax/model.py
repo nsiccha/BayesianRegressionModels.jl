@@ -166,32 +166,44 @@ def _rk_levels_np(x):
     return np.array(values, dtype=object if arr.dtype == object else arr.dtype)
 
 
-class StaticInt(int):
-    """An integer of the prepared data that sets a shape or decides a branch.
+import sys as _rk_sys
+import types as _rk_types
 
-    It is an `int` everywhere, and `jax.jit` treats it as static, so the
-    functions jit with the prepared data as arguments; a new value traces
-    them again. `declared_dtype` is the dtype of the Bool or sized integer it
-    was prepared from, converted to that dtype as a prepared array is, or
-    None for the default integer.
-    """
+# Defined once per Python process, by the first module to run this block,
+# so that the values every module builds are one JAX pytree type.
+_rk_shared = _rk_sys.modules.get("_reactivekernels_StaticInt_5af94b6b5f9ec279")
+if _rk_shared is None:
+    class StaticInt(int):
+        """An integer of the prepared data that sets a shape or decides a branch.
 
-    def __new__(cls, value, dtype=None):
-        if dtype is not None:
-            dtype = np.dtype(dtype)
-            value = np.asarray(value, dtype=dtype).item()
-        self = super().__new__(cls, value)
-        self.declared_dtype = dtype
-        return self
+        It is an `int` everywhere, and `jax.jit` treats it as static, so the
+        functions jit with the prepared data as arguments; a new value traces
+        them again. `declared_dtype` is the dtype of the Bool or sized integer it
+        was prepared from, converted to that dtype as a prepared array is, or
+        None for the default integer.
+        """
 
-    def __repr__(self):
-        if self.declared_dtype is None:
-            return "StaticInt(%d)" % int(self)
-        return "StaticInt(%d, %r)" % (int(self), self.declared_dtype.name)
+        def __new__(cls, value, dtype=None):
+            if dtype is not None:
+                dtype = np.dtype(dtype)
+                value = np.asarray(value, dtype=dtype).item()
+            self = super().__new__(cls, value)
+            self.declared_dtype = dtype
+            return self
+
+        def __repr__(self):
+            if self.declared_dtype is None:
+                return "StaticInt(%d)" % int(self)
+            return "StaticInt(%d, %r)" % (int(self), self.declared_dtype.name)
 
 
-jax.tree_util.register_pytree_node(StaticInt, lambda s: ((), (int(s), s.declared_dtype)),
-                                   lambda aux, _: StaticInt(*aux))
+    jax.tree_util.register_pytree_node(StaticInt, lambda s: ((), (int(s), s.declared_dtype)),
+                                       lambda aux, _: StaticInt(*aux))
+
+    _rk_shared = _rk_types.ModuleType("_reactivekernels_StaticInt_5af94b6b5f9ec279")
+    _rk_shared.__dict__.update(StaticInt=StaticInt)
+    _rk_shared = _rk_sys.modules.setdefault("_reactivekernels_StaticInt_5af94b6b5f9ec279", _rk_shared)
+StaticInt = _rk_shared.StaticInt
 
 
 def _ppl_lkj_weights_np(K, P):
