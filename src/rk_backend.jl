@@ -4775,7 +4775,8 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
     lookup = Dict{Tuple{Symbol,Symbol,Union{Nothing,Symbol}},
         Union{_RKRanefBucket,Nothing}}()
     declarations = _rk_block_declarations(brmi, context, predictor_order)
-    isempty(declarations) && return buckets, lookup
+    specs = ranef_effect_priors(brmi)
+    isempty(declarations) && isempty(specs) && return buckets, lookup
     for d in declarations
         what = "predictor `$(d.predictor)` random effect"
         d.uncorrelated && error(
@@ -4958,38 +4959,32 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
         end
         isnothing(bucket) || push!(buckets, bucket)
     end
-    specs = ranef_effect_priors(brmi)
+    declared = _sb_collect_id_buckets(context)
     # R2D2 is a variance allocation, never a distribution on an SD. Reuse
     # the allocation/address resolver also used by Stan emission.
     decompositions = if any(s -> s.class === :sd && s.family === r2d2, specs)
-        _sb_ranef_r2d2_overrides(brmi, _sb_collect_id_buckets(context),
+        _sb_ranef_r2d2_overrides(brmi, declared,
             _sb_prior_overrides(brmi; term_priors=context.term_priors))
     else
         Dict{Tuple{Symbol,Any},NamedTuple}()
     end
     direct = [s for s in specs if !(s.class === :sd && s.family === r2d2)]
-    # A shared `|ID|` bucket is planned over the reachable predictors only.
-    # `sd`/`cor` statements address and size its full margins (every
-    # predictor naming the ID), and a bucket an omitted response left
-    # narrower samples their exact marginal law: LKJ(a, eta + (K - a) / 2)
-    # and the kept margins' own scale priors (derivation:
-    # src/sb_marginal_ranef.jl).
+    # Validate addresses against every declared block, including generated IDs
+    # for grouping-column addresses. Only fitted buckets consume the overrides.
+    # A partially reached block uses its full width K for the exact marginal
+    # LKJ(a, eta + (K - a) / 2) and its own scale priors (src/sb_marginal_ranef.jl).
     full = Dict{Tuple{Symbol,Any},Vector{NamedTuple}}(
-        key => _sb_id_bucket_margins(b) for (key, b) in _sb_collect_id_buckets(context))
-    full_margins(bucket, default) =
-        let key = _sb_matching_id_bucket_key(full, _rk_sb_bucket_key(bucket))
-            isnothing(key) ? default : full[key]
-        end
-    overrides = _brm_resolve_ranef_effect_overrides(direct,
-        Dict((bucket.id, bucket.group) => full_margins(bucket, bucket.margins)
-             for bucket in buckets if bucket.id !== nothing); prefix)
+        key => _sb_id_bucket_margins(b) for (key, b) in declared)
+    overrides = _brm_resolve_ranef_effect_overrides(direct, full; prefix)
     whole = isempty(decompositions) ? Set{Symbol}() :
         Set(s.predictor for s in r2d2_priors(brmi))
     for i in eachindex(buckets)
         bucket = buckets[i]
-        override = get(overrides, (bucket.id, bucket.group), nothing)
-        decomposition = get(decompositions, (bucket.id, bucket.group), nothing)
-        all_margins = bucket.id === nothing ? nothing : full_margins(bucket, nothing)
+        block_key = bucket.id === nothing ? nothing :
+            _sb_matching_id_bucket_key(full, _rk_sb_bucket_key(bucket))
+        override = get(overrides, block_key, nothing)
+        decomposition = get(decompositions, block_key, nothing)
+        all_margins = get(full, block_key, nothing)
         reduced = !isnothing(all_margins) && length(all_margins) > length(bucket.margins)
         override === nothing && decomposition === nothing && !reduced && continue
         found = reduced ? [findfirst(x -> x.predictor === m.predictor &&

@@ -232,6 +232,50 @@ rk_margins(bucket) = [(m.predictor, m.coefficient) for m in bucket.margins]
     @test omitted.sd_priors != full.sd_priors[1:3]
 end
 
+@stestset "RK omits entire random-effect blocks with their responses" begin
+    separate = @brm begin
+        a_loc ~ 1 + (1 | p | subject)
+        b_loc ~ 1 + x + (1 + x | q | subject)
+        c_loc ~ 1 + (1 | subject)
+        sd(:, p) ~ Exponential(0.7)
+        sd(:, q) ~ Exponential(0.2)
+        cor(:, q) ~ LKJCholesky(2, 2.0)
+        scale_c ~ Exponential(0.3)
+        sd(c_loc, subject) ~ Exponential(scale_c)
+        ya .~ Normal.(a_loc, 0.5)
+        yb .~ Normal.(b_loc, 0.5)
+        yc .~ Normal.(c_loc, 0.5)
+    end
+    data = (; RKM.DF.subject, RKM.DF.x, RKM.DF.ya)
+    fit = RKBRMI(separate(data))
+    kept = only(rk_buckets(fit.plan))
+    @test kept.id === :p
+    # One intercept, its group scale and one draw per level. Even scale_c
+    # (read only by the omitted grouping-column prior) is absent.
+    @test fit.model.layout.total == 2 + length(unique(data.subject))
+    chart = rk_centering_cells(fit)
+    @test length(chart.cells) == 1
+    @test isempty(chart.skipped)
+
+    # Both the explicit ID and the grouping-column address still configure
+    # their blocks when the other responses are observed.
+    full = rk_buckets(BRM._brm_rk_plan(separate(RKM.DF)))
+    @test length(full) == 3
+    @test only(b for b in full if b.id === :q).lkj_eta == 2.0
+    @test all(b -> all(!isnothing, b.sd_priors), full)
+    @test kept.sd_priors == only(b for b in full if b.id === :p).sd_priors
+
+    # An undeclared ID must still fail, even when no random effect is fitted.
+    misspelled = @brm data begin
+        a_loc ~ 1 + x
+        b_loc ~ 1 + (1 | q | subject)
+        sd(:, typo) ~ Exponential(0.2)
+        ya .~ Normal.(a_loc, 0.5)
+        yb .~ Normal.(b_loc, 0.5)
+    end
+    @test_throws "matches no shared `|typo|`" BRM._brm_rk_plan(misspelled)
+end
+
 @stestset "RK and Stan sample the same reduced block" begin
     for (name, builder) in (("plain", RKM.plain), ("configured", RKM.configured)),
             centered_groups in ((), [:subject])
