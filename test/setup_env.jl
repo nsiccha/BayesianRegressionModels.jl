@@ -913,6 +913,27 @@ function apply_dogfood_libenzyme()
     return nothing
 end
 
+# Julia 1.11+ rejects a URL source alongside a path develop of the same
+# package. Resolve in a disposable copy so even a hard stop leaves the
+# authored pins and comments intact. Only publish the resulting manifest.
+function with_resolve_project(f, testenv)
+    project = TOML.parsefile(joinpath(testenv, "Project.toml"))
+    delete!(project, "sources")
+    manifest = Pkg.Types.manifestfile_path(testenv)
+    mktempdir(testenv; prefix=".resolve-") do dir
+        open(joinpath(dir, "Project.toml"), "w") do io
+            TOML.print(io, project)
+        end
+        # Preserve the existing resolution on reruns. The developed paths
+        # are absolute, so they still name the same checkouts in either place.
+        staged = joinpath(dir, "Manifest.toml")
+        isfile(manifest) && cp(manifest, staged)
+        Pkg.activate(f, dir)
+        Base.Filesystem.rename(staged, manifest)
+    end
+    return nothing
+end
+
 function main()
     store = test_package_store()
     paths = Dict("BayesianRegressionModels" => REPO)
@@ -949,29 +970,18 @@ function main()
     paths["ReactiveKernelsPPLExamples"] =
         joinpath(rk_root, "packages", "ReactiveKernelsPPLExamples")
 
-    # Julia 1.11+ rejects a URL source alongside a path develop of the same
-    # package. The exact checkouts above are the sources for this resolve.
-    # Preserve the authored project, including comments, on success or failure.
-    project_file = joinpath(TESTENV, "Project.toml")
-    project_bytes = read(project_file)
-    project = TOML.parse(String(copy(project_bytes)))
-    delete!(project, "sources")
-    try
-        open(project_file, "w") do io
-            TOML.print(io, project)
-        end
-        Pkg.activate(TESTENV)
+    with_resolve_project(TESTENV) do
         Pkg.develop(PackageSpec[
             PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
         ])
         Pkg.instantiate(; allow_autoprecomp=false)
-        # Before the first precompile, so Enzyme_jll builds against the declared
-        # libEnzyme.
-        apply_dogfood_libenzyme()
-        Pkg.precompile()
-    finally
-        write(project_file, project_bytes)
     end
+
+    # Apply preferences and precompile where the tests will actually run.
+    # Instantiating again would reintroduce the authored URL sources.
+    Pkg.activate(TESTENV)
+    apply_dogfood_libenzyme()
+    Pkg.precompile(; already_instantiated=true)
     return nothing
 end
 
