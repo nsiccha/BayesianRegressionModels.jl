@@ -170,6 +170,14 @@ function _brm_operand_shape(x::NamedColumn)
     backing isa _BRMComponentInput && return _brm_operand_shape(backing.value)
     backing isa ExprColumn{typeof(assign)} && return _brm_operand_shape(last(getargs(backing)))
     backing isa ExprColumn{typeof(~)} || return nothing
+    lhs, prior = getargs(backing, 2)
+    if lhs isa ExprColumn{typeof(mi)} && length(getargs(lhs)) == 1
+        # A read of mi(x)'s result sees the completed vector in the original
+        # row order, including both observed and imputed entries.
+        source = only(getargs(lhs))
+        raw = source isa NamedColumn ? _brm_data_value(source) : nothing
+        return raw isa AbstractVector ? size(raw) : nothing
+    end
     if _brm_operation_role(backing) === :predictor && !_brm_kernel_value_input(x)
         # A formula returns one value per row of its terms, not one per
         # distinct grouping level. Reuse the row-axis reader so gathers and
@@ -179,7 +187,6 @@ function _brm_operand_shape(x::NamedColumn)
         n = last(first(lengths))
         return all(pair -> last(pair) == n, lengths) ? (n,) : nothing
     end
-    lhs, prior = getargs(backing, 2)
     lhs isa NamedColumn && parent(lhs) isa MissingColumn && prior isa ExprColumn ||
         return nothing
     n = _brm_parameter_length(name(x), getf(prior), prior)
@@ -261,6 +268,7 @@ const _BRM_PROBE_PLACEHOLDER = 0.5
 
 _brm_probe_value(_x, _cache) = nothing
 _brm_probe_value(x::Union{Number,AbstractString,Symbol,Function}, _cache) = x
+_brm_probe_value(x::QuoteNode, _cache) = x.value
 _brm_probe_value(x::AbstractArray{<:Number}, _cache) = x
 function _brm_probe_value(x::AbstractArray, cache)
     # A literal such as [seed] contains model columns until the builder binds
@@ -289,6 +297,10 @@ function _brm_probe_value(x::NamedColumn, cache)
             return _brm_probe_value(last(getargs(backing)), cache)
         _brm_is_plate_declaration(backing) &&
             return _brm_probe_plate_output(name(x), backing, cache)
+        if backing isa ExprColumn{typeof(~)}
+            call = last(getargs(backing))
+            call isa ExprColumn{BRMComponent} && return _brm_probe_component(call)
+        end
         # A sampled value or a formula predictor.
         shape = _brm_operand_shape(x)
         ismissing(shape) && return missing

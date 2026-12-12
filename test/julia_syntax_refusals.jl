@@ -487,6 +487,63 @@ const SHIFTED_RETURN_LINE = @__LINE__() - 2
     end
 end
 
+@brm function syntax_shift(x)
+    a ~ Normal(0, 1)
+    return x .+ a
+end
+@brm function syntax_nested(x)
+    inner ~ syntax_shift(x)
+    return inner
+end
+@brm function syntax_pair(x)
+    a ~ Normal(0, 1)
+    return (lo=x .- a, hi=x .+ a)
+end
+
+# Decision 0qvzfus. A completed column and the result of a component
+# participate in the same Julia operations as directly supplied arrays.
+@testset "Julia operations on completed rows and component results" begin
+    data = (; x=[0.1, -0.6, 0.8], p=Union{Missing,Float64}[0.25, missing, 0.7],
+        y=[1., 0.4, -1.])
+    completed = "mi(p) .~ Beta.(2, 2)"
+    shifts = "left ~ syntax_shift(x)\nright ~ syntax_shift(x)"
+    # Evaluate at zero coefficients. For the completed column check the
+    # two known entries independently of the missing entry's coordinates.
+    x = data.x
+    known = findall(!ismissing, data.p)
+    p = collect(skipmissing(data.p))
+    cases = (
+        (completed * "\nbeta ~ Normal(0, 1)", "beta * p", "p * x", "p .* x",
+            0 * p, p .* x[known]),
+        (completed, "log.(p) - log.(1 .- p)", "log(p)", "log.(p)",
+            log.(p) - log.(1 .- p), log.(p)),
+        (shifts, "left + right", "left * right", "left .* right", x + x, x .* x),
+        ("left ~ syntax_nested(x)", "left + x", "left + 1", "left .+ 1", x + x, x .+ 1),
+        ("k ~ syntax_pair(x)", "k.lo + k.hi", "exp(k.lo)", "exp.(k.lo)", x + x, exp.(x)))
+    for (prefix, valid, invalid, suggestion, original, dotted) in cases
+        build(expr) = brm(data, prefix * "\nmu = " * expr * "\ny .~ Normal.(mu, 1)";
+            mod=@__MODULE__)
+        for backend in (RKBRMI, m -> SBBRMI(m; mod=@__MODULE__, total_groups=()))
+            @test_throws suggestion backend(build(invalid))
+            report = tempname()
+            withenv("BRM_SYNTAX_REPORT" => report) do
+                for (expr, mean) in ((valid, original), (suggestion, dotted))
+                    fit = backend(build(expr))
+                    if fit isa RKBRMI
+                        q = prepare_query(fit.model, rk_bound_plan(fit), :pointwise)
+                        rows = length(mean) == length(x) ? eachindex(x) : known
+                        actual = Base.invokelatest(q, zeros(fit.model.layout.total)).y
+                        @test actual[rows] ≈ logpdf.(Normal.(mean, 1), data.y[rows])
+                    else
+                        @test !isempty(StanBlocks.stan_code(fit))
+                    end
+                end
+            end
+            @test !isfile(report) || isempty(readlines(report))
+        end
+    end
+end
+
 @testset "several refusals are reported together" begin
     d = refusal_rows
     message = refusal(() -> @brm(d, begin

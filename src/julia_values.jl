@@ -199,6 +199,19 @@ function _brm_model_shape_probe(entries)
         IdDict{Any,Any}(), Main, Set{Symbol}())
 end
 
+# Component outputs have the shape of the returned expression. A component
+# may reduce its input, return several different shapes, or call another
+# component. Resolve its local names in its own scope at backend construction.
+function _brm_probe_component(call::ExprColumn{BRMComponent})
+    get(task_local_storage(), _BRM_BINDING_SYNTAX, true) && return nothing
+    component = getf(call)
+    instance = _brm_component_instance(component, call)
+    probe = _brm_model_shape_probe(_brm_operation_entries(instance))
+    result(key) = _brm_probe_value(_brm_operation(instance, key), probe)
+    fields = _brm_component_fields(component)
+    isnothing(fields) ? result(component.result) : map(result, fields)
+end
+
 # An operand's value for the question put to Julia: data as bound, a computed
 # value as the probe evaluates it (data keeps its element type, a model value
 # is a placeholder of its shape), else its declared shape alone. `missing`
