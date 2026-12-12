@@ -49,6 +49,13 @@ instead (`R` to `seeded_history`, `renewal` and `redistributed_renewal`, `I` to
 
 A `T × P` series pairs with an `H × P` past (or, for `delay`, none) and one seed
 per patch; beside one population's past vector or seed number it is refused.
+
+## Two delays in a row
+
+`convolve_delays(a, b)` returns all `length(a) + length(b) - 1` daily masses
+of the sum of two independent delays. Its first lag is the sum of their
+first lags. A positive `D` in `convolve_delays(a, b; D)` keeps the first `D`
+entries and renormalises them. The default `D = 0` keeps the full distribution.
 """
 module EpiRenewal
 
@@ -59,7 +66,7 @@ using Statistics: mean
 
 export censored_pmf, epi_frame
 export growth_rate, seeded_history, renewal, redistributed_renewal, delay, gravity, per_patch
-export censored_lognormal_mass, nb_cases, censored_delay
+export censored_lognormal_mass, nb_cases, censored_delay, convolve_delays
 
 # ── Julia side ────────────────────────────────────────────────────────────────
 
@@ -424,6 +431,22 @@ StanBlocks.@deffun begin
             out[g] = x[(g - 1) * T + 1]
         end
         out
+    end
+
+    # ── convolve_delays: the distribution of the sum of two delays ──
+    # Entries i and j contribute to entry i + j - 1. Beyond the full support the inner
+    # range is empty. A data-only call uses the Julia method supplied by @juliacompat.
+    @juliacompat convolve_delays(a::vector[A], b::vector[B]; D::int = 0)::vector[D > 0 ? D : A + B - 1] = begin
+        K = D > 0 ? D : A + B - 1
+        out::vector[K]
+        for k in 1:K
+            acc = 0.0
+            for i in max(1, k - B + 1):min(k, A)
+                acc += a[i] * b[k - i + 1]
+            end
+            out[k] = acc
+        end
+        D > 0 ? out / sum(out) : out
     end
 
     # ── delay distributions with both ends known to the day ──

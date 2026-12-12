@@ -447,6 +447,43 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(per_patch))
     :done
 end
 
+# ── convolve_delays: the distribution of the sum of two delays ──
+# At entry k the contributing indices of a run from 1 + max(0, k - B) to min(k, A).
+# Shift that interval to start at 1 and bound its width by the shorter vector for JAX.
+# This visits just the overlapping lags in either argument order.
+const RK_CONVOLVE_DELAYS = :(ReactiveKernels.@kernel epirenewal_convolve_delays(a, b, K) = begin
+    A = length(a)
+    B = length(b)
+    width = min(A, B)
+    out = plate(1:K) do k
+        offset = max(0, k - B)
+        n = min(k, A) - offset
+        sum(a[offset + i] * b[k - offset - i + 1] for i in 1:min(n, width); init = 0.0)
+    end
+    return out
+end)
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(convolve_delays), ::Val{2})
+    push!(definitions, RK_CONVOLVE_DELAYS)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(a, b) = begin
+        out = epirenewal_convolve_delays(a, b, length(a) + length(b) - 1)
+        return out
+    end))
+    :done
+end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(convolve_delays), ::Val{2}, ::Val{(:D,)})
+    push!(definitions, RK_CONVOLVE_DELAYS)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(a, b, D) = begin
+        K = D > 0 ? D : length(a) + length(b) - 1
+        kept = epirenewal_convolve_delays(a, b, K)
+        total = D > 0 ? sum(kept) : 1.0
+        out = plate(1:K) do k
+            kept[k] / total
+        end
+        return out
+    end))
+    :done
+end
+
 # ── delay distributions with both ends known to the day ──
 # Stan's Phi, branch for branch (`stan/math/prim/fun/Phi.hpp`).
 _rk_phi(z, erf, erfc) = quote

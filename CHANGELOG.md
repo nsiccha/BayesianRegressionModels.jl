@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.574
+
+- EpiRenewal's `convolve_delays(a, b)` returns the daily distribution of the
+  sum of two independent delays. The first lags add. A positive `D` keeps
+  the first `D` entries and renormalises them. The default returns all
+  `length(a) + length(b) - 1` masses. Both SBBRMI and RKBRMI differentiate
+  through both inputs.
+- A model that names `convolve_delays`' result needs StanBlocks 0.2.102, which
+  evaluates its size `D > 0 ? D : A + B - 1` in `stan_descriptor`. The
+  EpiRenewal project and the test environment raise their StanBlocks floor to
+  0.2.102 and pin its `devibe` merge `e8750dd23b1d`.
+
 ## 0.2.573
 
 - In an `@plate` cell, SBBRMI now reads `M[idx[i], :]` as a vector when

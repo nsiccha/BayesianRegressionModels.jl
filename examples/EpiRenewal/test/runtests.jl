@@ -636,6 +636,149 @@ end
     same_jax_module(rk, problem)
 end
 
+# ── convolve_delays: the distribution of the sum of two delays ──────────────────
+# The reference is the definition in 256-bit BigFloat, pair by pair: entry i of the first and
+# entry j of the second add their product to entry i + j - 1 (lags from each vector's first). A
+# cap D keeps the first D entries (zeros past the support) and divides them by their sum.
+function convolution_reference(a, b; D=0)
+    setprecision(BigFloat, 256) do
+        full = zeros(BigFloat, length(a) + length(b) - 1)
+        for i in eachindex(a), j in eachindex(b)
+            full[i + j - 1] += big(a[i]) * big(b[j])
+        end
+        D == 0 && return Float64.(full)
+        kept = [k <= length(full) ? full[k] : big(0.0) for k in 1:D]
+        Float64.(kept ./ sum(kept))
+    end
+end
+
+# The two distributions as data, the first scaled by `exp(scale)` with `scale` the one
+# coordinate, so the result is a model value (Stan's transformed parameter, RK's value) that at
+# `scale = 0` is the operator's on the data. `padded` is the device the operator replaces: one
+# distribution read as a series, padded with zeros to the sum's support, with a one-day zero past.
+module ConvolveModels
+using BayesianRegressionModels, StanBlocks
+using Distributions: Normal
+using ..EpiRenewal
+full(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    pmf = convolve_delays(a_pmf .* exp(scale), b_pmf)
+    y ~ Normal(pmf, 1.0)
+end
+capped(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    pmf = convolve_delays(a_pmf .* exp(scale), b_pmf; D = cap)
+    y ~ Normal(pmf, 1.0)
+end
+padded(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    pmf = delay(b_pmf, vcat(a_pmf .* exp(scale), pad), no_past)
+    y ~ Normal(pmf, 1.0)
+end
+data_only(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    pmf = convolve_delays(a_pmf, b_pmf)
+    y ~ Normal(pmf .* exp(scale), 1.0)
+end
+end
+
+@testset "convolve_delays: the operators are the distribution of the sum" begin
+    inc = censored_pmf(LogNormal(1.6, 0.5); D=15)               # lags 0 … 14
+    det = censored_pmf(Gamma(1.2, 3.7); D=9)                    # lags 0 … 8
+    gen = Float64.(Page.renewal_single_data().gen_pmf)          # a generation interval: lags 1, 2, …
+    # the Julia method, which a data-only call evaluates
+    @test convolve_delays(inc, det) ≈ convolution_reference(inc, det) rtol = 1e-14
+    @test length(convolve_delays(inc, det)) == 23
+    @test sum(convolve_delays(inc, det)) ≈ 1 rtol = 1e-14
+    @test convolve_delays(det, inc) ≈ convolve_delays(inc, det) rtol = 1e-14    # either order
+    @test convolve_delays(inc, det; D=0) == convolve_delays(inc, det)           # 0, the default: no cap
+    # The first lag of gen is 1. A two-entry cap keeps lags 1 and 2.
+    @test convolve_delays(gen, [1.0]; D=2) ≈ gen[1:2] ./ sum(gen[1:2])
+    @test convolve_delays([0.0, 1.0], [0.5, 0.5]; D=4) == [0.0, 0.5, 0.5, 0.0]
+    for D in (1, 5, 23, 30)
+        capped = convolve_delays(inc, det; D)
+        @test length(capped) == D
+        @test capped ≈ convolution_reference(inc, det; D) rtol = 1e-14
+    end
+    # both backends, for two delays, a generation interval and a delay, and a one-day delay
+    for (a, b) in ((inc, det), (det, inc), (gen, inc), (inc, [1.0]))
+        n = length(a) + length(b) - 1
+        base = (; a_pmf=a, b_pmf=b, y=zeros(n), pad=zeros(length(b) - 1), no_past=[0.0])
+        stan, rk = values_both(ConvolveModels.full(base), :pmf)
+        @test stan ≈ convolution_reference(a, b) rtol = 1e-12
+        @test rk ≈ convolution_reference(a, b) rtol = 1e-12
+        # the padded `delay` device computes the same masses
+        stan_padded, rk_padded = values_both(ConvolveModels.padded(base), :pmf)
+        @test stan_padded ≈ stan rtol = 1e-14
+        @test rk_padded ≈ rk rtol = 1e-14
+        for cap in (1, 7, n, n + 4, 0)                          # 0: no cap, the whole support as it is
+            stan_capped, rk_capped = values_both(ConvolveModels.capped(merge(base, (; cap, y=zeros(cap > 0 ? cap : n)))), :pmf)
+            @test stan_capped ≈ convolution_reference(a, b; D=cap) rtol = 1e-12
+            @test rk_capped ≈ convolution_reference(a, b; D=cap) rtol = 1e-12
+        end
+    end
+    # both distributions as data: a data-only call, which the Julia method evaluates; the same
+    # posterior on both backends, whose log density moves as the reference's does
+    reference = convolution_reference(inc, det)
+    y = 0.02 .* (1:length(reference))
+    brmi = ConvolveModels.data_only((; a_pmf=inc, b_pmf=det, y))
+    stan = build(brmi)
+    _, problem = same_posterior_rk(brmi; seeds=1:2)
+    lp(s) = -s^2 / 2 - sum((y .- reference .* exp(s)) .^ 2) / 2
+    for s in (-0.3, 0.4)
+        @test LogDensityProblems.logdensity(stan, [s]) - LogDensityProblems.logdensity(stan, [0.0]) ≈ lp(s) - lp(0.0) rtol = 1e-10
+        @test LogDensityProblems.logdensity(problem, [s]) - LogDensityProblems.logdensity(problem, [0.0]) ≈ lp(s) - lp(0.0) rtol = 1e-10
+    end
+end
+
+# Two delays with sampled parameters chained into one (infection to onset, then onset to report)
+# and convolved with the infections, in full (15 days) and capped at 12: the same posterior on
+# Stan and RK (Enzyme reverse mode, so the gradient reaches both delays' parameters through the
+# convolution), and the RK program's JAX module equals it.
+chained_delay_brm(data, ::Val{false}) = @brm data begin
+    log_I0       ~ Normal(log(50.0), 0.5)
+    cluster      ~ restricted(Normal(0.0, 0.1); lower=0.0)
+    log_R        ~ 1 + rw(time)
+    effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+    sd(:, rw(time)) ~ Normal(0.0, 0.05)
+    inc_mu       ~ Normal(1.0, 0.1)
+    inc_sigma    ~ restricted(Normal(0.5, 0.05); lower=0.0)
+    report_shape ~ restricted(Normal(1.2, 0.1); lower=0.0)
+    report_scale ~ restricted(Normal(2.0, 0.2); lower=0.0)
+    inc_pmf      = censored_pmf(LogNormal(inc_mu, inc_sigma); D=8)
+    report_pmf   = censored_pmf(Gamma(report_shape, report_scale); D=8)
+    inf_report   = convolve_delays(inc_pmf, report_pmf)
+    past         = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
+    I            = renewal(gen_pmf, exp(log_R), past)
+    Y            = delay(inf_report, I, past)
+    cases        ~ nb_cases(Y, cluster, observed)
+end
+chained_delay_brm(data, ::Val{true}) = @brm data begin
+    log_I0       ~ Normal(log(50.0), 0.5)
+    cluster      ~ restricted(Normal(0.0, 0.1); lower=0.0)
+    log_R        ~ 1 + rw(time)
+    effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+    sd(:, rw(time)) ~ Normal(0.0, 0.05)
+    inc_mu       ~ Normal(1.0, 0.1)
+    inc_sigma    ~ restricted(Normal(0.5, 0.05); lower=0.0)
+    report_shape ~ restricted(Normal(1.2, 0.1); lower=0.0)
+    report_scale ~ restricted(Normal(2.0, 0.2); lower=0.0)
+    inc_pmf      = censored_pmf(LogNormal(inc_mu, inc_sigma); D=8)
+    report_pmf   = censored_pmf(Gamma(report_shape, report_scale); D=8)
+    inf_report   = convolve_delays(inc_pmf, report_pmf; D = 12)
+    past         = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
+    I            = renewal(gen_pmf, exp(log_R), past)
+    Y            = delay(inf_report, I, past)
+    cases        ~ nb_cases(Y, cluster, observed)
+end
+
+@testset "RKBRMI: delays with sampled parameters chained by convolve_delays are Stan's posterior" begin
+    data = Page.renewal_single_data()
+    for capped in (false, true)
+        same_jax_module(same_posterior_rk(chained_delay_brm(data, Val(capped)); seeds=1:2)...)
+    end
+end
+
 # One population, operator by operator, as the RK C++ emitter sees it: the providers' entries, as
 # BRM calls them (each deciding its shape by the argument types, the seeding through `vcat`),
 # composed into one kernel, translated, compiled, and evaluated against the native kernel. The

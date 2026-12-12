@@ -89,7 +89,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.100"
+StanBlocks = "0.2.102"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.36"
@@ -221,7 +221,10 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # deterministic `@scan` in transformed parameters and traces scalar `min`/`max`
 # as `fmin`/`fmax` (snag deterministic-sc-bcbb5d7f); 0.2.100 (7298bc97) accepts
 # a value conditional in a model body (snag scan-step-local-f116f0d2).
-rev = "7298bc97e355aca0406b928bdba87bfcc6358a8b"
+# 0.2.102 (e8750dd2) evaluates a data-only size written `c ? a : b`, such as
+# `convolve_delays`' `vector[D > 0 ? D : A + B - 1]` (snag stan-descriptor-031aa848;
+# examples/EpiRenewal/test/runtests.jl).
+rev = "e8750dd23b1d5af5e97a75c89170a969493081cf"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"
