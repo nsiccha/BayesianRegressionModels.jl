@@ -1206,7 +1206,7 @@ _is_brm_scan(x) = Meta.isexpr(x, :macrocall) && !isempty(x.args) &&
 # entries by literal index and its one `for` loop steps the rest at a fixed
 # lag; every array the block writes at an index (`stock[t] = …`) is carried,
 # and after the block each is a model value under its own name, read like an
-# assignment's (`y ~ Poisson(stock)`). A bare `=` local of the loop stays a
+# assignment's (`y .~ Poisson.(stock)`). A bare `=` local of the loop stays a
 # local of the step.
 #
 # The block is one assignment of its first carried array, whose value is the

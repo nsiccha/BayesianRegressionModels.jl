@@ -663,22 +663,22 @@ using ..EpiRenewal
 full(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     pmf = convolve_delays(a_pmf .* exp(scale), b_pmf)
-    y ~ Normal(pmf, 1.0)
+    y .~ Normal.(pmf, 1.0)
 end
 capped(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     pmf = convolve_delays(a_pmf .* exp(scale), b_pmf; D = cap)
-    y ~ Normal(pmf, 1.0)
+    y .~ Normal.(pmf, 1.0)
 end
 padded(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     pmf = delay(b_pmf, vcat(a_pmf .* exp(scale), pad), no_past)
-    y ~ Normal(pmf, 1.0)
+    y .~ Normal.(pmf, 1.0)
 end
 data_only(data) = @brm data begin
     scale ~ Normal(0.0, 1.0)
     pmf = convolve_delays(a_pmf, b_pmf)
-    y ~ Normal(pmf .* exp(scale), 1.0)
+    y .~ Normal.(pmf .* exp(scale), 1.0)
 end
 end
 
@@ -748,8 +748,8 @@ chained_delay_brm(data, ::Val{false}) = @brm data begin
     inc_pmf      = censored_pmf(LogNormal(inc_mu, inc_sigma); D=8)
     report_pmf   = censored_pmf(Gamma(report_shape, report_scale); D=8)
     inf_report   = convolve_delays(inc_pmf, report_pmf)
-    past         = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
-    I            = renewal(gen_pmf, exp(log_R), past)
+    past         = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+    I            = renewal(gen_pmf, exp.(log_R), past)
     Y            = delay(inf_report, I, past)
     cases        ~ nb_cases(Y, cluster, observed)
 end
@@ -766,8 +766,8 @@ chained_delay_brm(data, ::Val{true}) = @brm data begin
     inc_pmf      = censored_pmf(LogNormal(inc_mu, inc_sigma); D=8)
     report_pmf   = censored_pmf(Gamma(report_shape, report_scale); D=8)
     inf_report   = convolve_delays(inc_pmf, report_pmf; D = 12)
-    past         = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
-    I            = renewal(gen_pmf, exp(log_R), past)
+    past         = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+    I            = renewal(gen_pmf, exp.(log_R), past)
     Y            = delay(inf_report, I, past)
     cases        ~ nb_cases(Y, cluster, observed)
 end
@@ -1043,7 +1043,7 @@ widths(data) = @brm data begin
     C = renewal(gen_pmf, R, coupled_past, mixing)
     X = redistributed_renewal(gen_pmf, R, export_past, mixing, share; pop = 1000.0)
     F = redistributed_renewal(gen_pmf, Rlong .* exp(scale), past, mixing, share_long)
-    y ~ Normal(sum(Y) + sum(W) + sum(Z) + sum(V) + sum(S) + sum(A) + sum(B) + sum(C) + sum(X) + sum(F), 1.0)
+    y .~ Normal.(sum(Y) + sum(W) + sum(Z) + sum(V) + sum(S) + sum(A) + sum(B) + sum(C) + sum(X) + sum(F), 1.0)
 end
 end
 

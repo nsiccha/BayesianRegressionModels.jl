@@ -32,7 +32,7 @@ latent_ar(data) = @brm data begin
                 h[t] ~ Normal(phi * h[t - 1], s)
             end
         end
-        y[i] ~ Normal(mu0 .+ h, sigma)
+        y[i] .~ Normal.(mu0 .+ h, sigma)
     end
 end
 
@@ -49,7 +49,7 @@ latent_ar_ranef(data) = @brm data begin
                 h[t] ~ Normal(phi * h[t - 1], s)
             end
         end
-        y[i] ~ Normal(level[i] .+ h, sigma)
+        y[i] .~ Normal.(level[i] .+ h, sigma)
     end
 end
 
@@ -99,7 +99,7 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
                         h[t] ~ Normal(phi * h[t - 1], s)
                     end
                 end
-                y[i] ~ Normal(mu0 .+ h, sigma)
+                y[i] .~ Normal.(mu0 .+ h, sigma)
             end""", sprint(show, brmi))
     end
 
