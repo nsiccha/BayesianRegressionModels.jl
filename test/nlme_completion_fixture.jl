@@ -26,7 +26,7 @@ function bounded_gathered_completion(data)
         y .~ Normal.(mu, 0.5)
         mu_pub = mu[pos]
         rows = groups(part => cells)
-        mi(v)::shares(total, rows) ~ restricted(LogNormal(mu_pub, 0.5); lower=lo)
+        mi(v)::shares(total, rows) .~ restricted.(LogNormal.(mu_pub, 0.5), lo, nothing)
         lv = log.(v)
         w .~ Normal.(lv, 0.5)
     end

@@ -303,6 +303,8 @@ _brm_prepared_references(x) =
 
 function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
     if x isa NamedColumn
+        # Keep a literal open endpoint out of the prepared input list.
+        _brm_is_nothing_column(x) && return nothing
         key = name(x)
         fallback = parent(x) isa DataColumn ? :observation :
             parent(x) isa _BRMComponentInput ? _brm_component_input_axis(parent(x)) : :scalar

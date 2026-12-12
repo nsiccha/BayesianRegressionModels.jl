@@ -50,15 +50,15 @@ lower_data() = (; x=Union{Missing,Float64}[missing, missing, 3, missing, missing
     data = (; x=fill(missing, 3), lo=[0.5, 1., 2.], y=ones(3))
     models = (
         @brm(data, begin
-            mi(x) ~ truncated(Exponential(); lower=lo)
+            mi(x) .~ truncated.(Exponential(), lo, nothing)
             y .~ Normal.(x, 1)
         end),
         @brm(data, begin
-            mi(x) ~ truncated(Exponential(2.); lower=lo)
+            mi(x) .~ truncated.(Exponential(2.), lo, nothing)
             y .~ Normal.(x, 1)
         end),
         @brm(data, begin
-            mi(x) ~ truncated(Normal(0., 2.); lower=lo)
+            mi(x) .~ truncated.(Normal(0., 2.), lo, nothing)
             y .~ Normal.(x, 1)
         end))
     # At u=0, x=lo+1. Add the authored law's score, the response's score
@@ -85,13 +85,13 @@ function lower_model(data; normalized=true)
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo)
+        mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, sigma), lo, nothing)
         y .~ Normal.(x, 0.7)
     end) : (@brm data begin
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ restricted(LogNormal(mu, sigma); lower=lo)
+        mi(x)::shares(total, rows) .~ restricted.(LogNormal(mu, sigma), lo, nothing)
         y .~ Normal.(x, 0.7)
     end)
 end
@@ -101,19 +101,25 @@ const LOWER_CELLS = (; loc=[[1., 1.5], [1.]], lo=[[1., 2.], [2.]],
 lower_cells(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ truncated(LogNormal(loc[i], sigma); lower=lo[i])
+        T::shares(total[i]) .~ truncated.(LogNormal.(loc[i], sigma), lo[i], nothing)
         y[i] .~ Normal.(T, 0.7)
     end
 end
 lower_support_cells(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ truncated(Exponential(sigma); lower=lo[i])
+        T::shares(total[i]) .~ truncated.(Exponential(sigma), lo[i], nothing)
         y[i] .~ Normal.(T, 0.7)
     end
 end
 
 @stestset "bounded cell construction" begin
+    unset = BRM.NamedColumn(:nothing, BRM.MissingColumn())
+    @test BRM._brm_prepare_expr(unset) === nothing
+    supplied = BRM.NamedColumn(:nothing, BRM.DataColumn([1.0]))
+    @test BRM._brm_prepare_expr(supplied).name === :nothing
+    @test_throws "finite upper bound" BRM._brm_cell_lower_parts(
+        :(truncated(LogNormal.(loc, sigma), lo, 10.0)), @__MODULE__)
     m = lower_cells(LOWER_CELLS)
     @test occursin("brm_lower_cell", StanBlocks.stan_code(SBBRMI(m; mod=@__MODULE__, total_groups=())))
     @test RKBRMI(m) isa RKBRMI
@@ -291,7 +297,7 @@ end
             rows = groups(g => cells)
             mi(x)::shares(total, rows) .~ truncated.(LogNormal(0, 1), lo, 10.0)
         end
-        @test_throws ErrorException backend(upper)
+        @test_throws "finite upper bound" backend(upper)
     end
 end
 
@@ -299,7 +305,7 @@ lower_normal(data) = @brm data begin
     mu ~ Normal(0, 1)
     sigma ~ LogNormal(0, 0.3)
     rows = groups(g => cells)
-    mi(x)::shares(total, rows) ~ truncated(Normal(mu, sigma); lower=lo)
+    mi(x)::shares(total, rows) .~ truncated.(Normal(mu, sigma), lo, nothing)
     y .~ Normal.(x, 0.7)
 end
 lower_live(data) = @brm data begin
@@ -307,7 +313,7 @@ lower_live(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     bound ~ LogNormal(-2, 0.1)
     rows = groups(g => cells)
-    mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo + bound)
+    mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, sigma), lo .+ bound, nothing)
     y .~ Normal.(x, 0.7)
 end
 function lower_unread(data; normalized=true)
@@ -315,12 +321,12 @@ function lower_unread(data; normalized=true)
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo)
+        mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, sigma), lo, nothing)
     end) : (@brm data begin
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ restricted(LogNormal(mu, sigma); lower=lo)
+        mi(x)::shares(total, rows) .~ restricted.(LogNormal(mu, sigma), lo, nothing)
     end)
 end
 @stestset "unread restricted free rows retain their parameter-dependent mass" begin

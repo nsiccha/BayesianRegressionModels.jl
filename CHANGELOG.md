@@ -88,7 +88,10 @@ instead of failing at run time.
     side as before: `T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)`.
     The same holds for a completion with group totals,
     `mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)`. The undotted `~` of
-    either is refused with that spelling. In 0.2.x the dotted spellings
+    either is refused with that spelling. For a varying lower bound, write
+    `T::shares(total[i]) .~ truncated.(LogNormal.(loc[i], s), lo[i], nothing)`.
+    The last argument leaves the upper end open. Use `restricted.` in place
+    of `truncated.` to omit the truncation normalizer. In 0.2.x the dotted spellings
     stopped when the model or its RKBRMI backend was built, and the syntax
     pass did not read the rest of a cell with a `shares` latent. A model and
     its messages print both forms as written, not as BRM's internal

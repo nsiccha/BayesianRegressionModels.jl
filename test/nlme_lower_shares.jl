@@ -9,7 +9,7 @@ lower_panel(data) = @brm data begin
     sigma ~ Exponential(0.5)
     mu ~ 1 + z + (1 | region) + (1 | district)
     rows = groups(dy => cells)
-    mi(x)::shares(tot, rows) ~ truncated(LogNormal(mu, sigma); lower=lo)
+    mi(x)::shares(tot, rows) .~ truncated.(LogNormal.(mu, sigma), lo, nothing)
     lx = log.(x)
     m ~ 1 + lx + (1 | region)
     w .~ Normal.(m, 0.5)

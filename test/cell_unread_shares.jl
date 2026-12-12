@@ -27,7 +27,7 @@ end
 unread_lower_shares(data) = @brm data begin
     s ~ Exponential(1.)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ truncated(LogNormal(log.(mu[i]) .+ s, .5); lower=lo[i])
+        T::shares(total[i]) .~ truncated.(LogNormal.(log.(mu[i]) .+ s, .5), lo[i], nothing)
         w[i] ~ Normal(0, s)
     end
 end
@@ -35,7 +35,7 @@ end
 unread_restricted_shares(data) = @brm data begin
     s ~ Exponential(1.)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ restricted(LogNormal(log.(mu[i]) .+ s, .5); lower=lo[i])
+        T::shares(total[i]) .~ restricted.(LogNormal.(log.(mu[i]) .+ s, .5), lo[i], nothing)
         w[i] ~ Normal(0, s)
     end
 end

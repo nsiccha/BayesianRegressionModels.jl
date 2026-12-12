@@ -577,7 +577,7 @@ _brm_julia_is_nothing(@nospecialize(x)) =
 # passes a keyword whole, so a bound that differs by entry is written there:
 # `censored.(law, lower, upper)`, `interval_censored.(law, upper)`.
 _brm_julia_bound_arguments(@nospecialize(f)) =
-    f === truncated || f === censored ? (:lower, :upper) :
+    f === truncated || f === censored || f === restricted ? (:lower, :upper) :
     _brm_keyword_bound_wrapper(f) ? (:upper,) : ()
 # The arguments, keywords and spelling of the dotted `f` whose bounds that
 # differ by entry are arguments.
