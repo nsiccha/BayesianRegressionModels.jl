@@ -69,6 +69,11 @@ a model value of the same name, and checks that SBBRMI refuses the comprehension
 by name. The nested case requires Enzyme's `reverse_phi_anything_bytes` repair
 for `collect` of a flattened generator.
 
+`julia_generator_scope.jl` checks that comma-separated ranges read the
+enclosing scope while a second `for` reads the first loop's variables.
+It compares the input names and likelihoods before and after renaming an
+iterator, including a plate that reads both a vector and its current entry.
+
 `prediction_trace_reuse.jl` counts Stan traces in draw transport and population
 projection: one lazy trace per model or plan, none for stored descriptors.
 It checks mixed input types, ordinary and smooth effects, record members,

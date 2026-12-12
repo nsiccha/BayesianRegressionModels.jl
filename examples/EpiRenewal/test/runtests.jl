@@ -1024,6 +1024,27 @@ one_seed(data) = @brm data begin
     Y = seeded_history(seed, Rm .* exp(scale), pmf, 3)
     y ~ Normal(sum(Y), 1.0)
 end
+# Separate inputs let each check fail in isolation while sharing a Stan build.
+widths(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = Im .* exp(scale)
+    R = Rm .* exp(scale)
+    Y = delay(pmf, I, direct_past)
+    W = delay(I, body_past, 2) do d
+        pmf[d + 1]
+    end
+    Z = delay(pmf, I)
+    V = delay(I, 2) do d
+        pmf[d + 1]
+    end
+    S = seeded_history(seeds, R, gen_pmf, 3)
+    A = renewal(gen_pmf, R, independent_past)
+    B = renewal(gen_pmf, R, pooled_past; pop = 1000.0)
+    C = renewal(gen_pmf, R, coupled_past, mixing)
+    X = redistributed_renewal(gen_pmf, R, export_past, mixing, share; pop = 1000.0)
+    F = redistributed_renewal(gen_pmf, Rlong .* exp(scale), past, mixing, share_long)
+    y ~ Normal(sum(Y) + sum(W) + sum(Z) + sum(V) + sum(S) + sum(A) + sum(B) + sum(C) + sum(X) + sum(F), 1.0)
+end
 end
 
 @testset "a T × P series beside one population's past or seed is refused" begin
@@ -1050,4 +1071,60 @@ end
         @test occursin(wanted, message)
         @test_throws Exception build(model(data))
     end
+end
+
+@testset "patch counts agree before matrix series are flattened" begin
+    Im = [1. 10.; 2. 20.; 3. 30.]
+    Rm = 1.0 .+ Im ./ 300
+    past, share = [100. 200.], fill(0.1, 3, 2)
+    data = (; y=[0.0], Im, Rm, Rlong=vec(Rm), pmf=[0., 1.], gen_pmf=[0.6, 0.4],
+            seeds=log.([5., 10.]), past, direct_past=past, body_past=past,
+            independent_past=past, pooled_past=past, coupled_past=past, export_past=past,
+            mixing=[0. 1.; 1. 0.], share, share_long=share)
+    names = (:Y, :W, :Z, :V, :S, :A, :B, :C, :X, :F)
+    # A one-day lag cannot carry the last day of patch one into patch two.
+    empty_delay = [0. 0.; 1. 10.; 2. 20.]
+    for last_day in (3., 900.), history in (past, zeros(0, 2))
+        series = copy(Im)
+        series[end, 1] = last_day
+        inputs = merge(data, (; Im=series, direct_past=history, body_past=history))
+        stan, rk = values_both(MismatchModels.widths(inputs), names, [0.0])
+        expected = isempty(history) ? empty_delay : [100. 200.; 1. 10.; 2. 20.]
+        for (i, target) in enumerate((expected, expected, empty_delay, empty_delay))
+            @test stan[i] == vec(target)
+            @test rk[i] == target
+        end
+        for i in 5:length(names)
+            @test stan[i] ≈ vec(rk[i]) rtol=1e-12
+        end
+    end
+
+    # StanBlocks already guards repeated dimensions in the @deffun signatures.
+    # It infers P from the first argument declaring it (the seeds for seeding).
+    function check_width(change, message, stan_message)
+        brmi = MismatchModels.widths(merge(data, change))
+        @test_throws stan_message BridgeStan.param_constrain(build(brmi).model, [0.0]; include_tp=true)
+        @test_throws message begin
+            rk = RKBRMI(brmi)
+            query = prepare_query(rk.model, BRM.rk_bound_plan(rk), names)
+            Base.invokelatest(query, [0.0])
+        end
+    end
+    history_error = "past must have 2 columns, got 1"
+    stan_history = "`past` dim 2 (= 1) does not match `P` (= 2)"
+    for key in (:direct_past, :body_past, :independent_past, :pooled_past, :coupled_past, :export_past)
+        check_width((; key => past[:, 1:1]), history_error, stan_history)
+    end
+    for key in (:direct_past, :body_past)
+        check_width((; key => zeros(0, 1)), history_error, stan_history)
+    end
+    check_width((; seeds=[0.5]), "log_I0 must have 2 seeds, got 1",
+        "`R` dim 2 (= 2) does not match `P` (= 1), inferred from `log_I0`")
+    for key in (:share, :share_long)
+        check_width((; key => share[:, 1:1]), "share must have 2 columns, got 1",
+            "`share` dim 2 (= 1) does not match `P` (= 2)")
+    end
+    # Same element count as a 3 × 2 share. A length check would accept this.
+    check_width((; share_long=reshape(share, 6, 1)), "share must have 2 columns, got 1",
+        "`share` dim 2 (= 1) does not match `P` (= 2)")
 end

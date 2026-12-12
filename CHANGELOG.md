@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.575
+
+- RKBRMI now reads all comma-separated generator ranges in their enclosing
+  scope. In `[i+j for i in 1:2, j in 1:i]` with data `i=3`, the result is
+  a 2 × 3 matrix. In a plate, a later range could silently read a single
+  entry of a vector and change the likelihood. Refit affected models.
+- EpiRenewal on RKBRMI now checks the patch count before flattening a
+  matrix, as Stan already does. Supply one history column or seed per patch.
+  A matrix of redistribution shares also needs one column per patch. For a
+  delay with no history, omit `past` or pass a `0 × P` matrix.
+
 ## 0.2.574
 
 - EpiRenewal's `convolve_delays(a, b)` returns the daily distribution of the

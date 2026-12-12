@@ -1692,6 +1692,24 @@ function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, julia
     Expr(value.head, args...)
 end
 
+# A generator in a plate may read only data. RKPPL prepares such expressions
+# at bind time, where its expression evaluator cannot run a generator. Keep
+# the Julia expression together in a printed kernel over its free inputs.
+function _rk_plate_generators!(x, defs, taken, scope, model, locals, index)
+    x isa Expr || return x
+    if _brm_is_comprehension(x)
+        params = filter(p -> p === index || p in model || p in locals,
+            _brm_comprehension_reads(x))
+        call = Expr(:call, :brm_generator, params...)
+        body = Expr(:block, Expr(:return, _brm_julia_calls(x, scope)))
+        helper = _rk_shared_definition!(defs, taken, Expr(:(=), call, body); kernel=true)
+        return Expr(:call, helper, params...)
+    end
+    # This is the emitted cell, freshly copied by _brm_plate_bind_index.
+    map!(a -> _rk_plate_generators!(a, defs, taken, scope, model, locals, index), x.args, x.args)
+    x
+end
+
 # The authored cell, once, as an RKPPL `@plate for` in the model body. Its
 # statements are sliced to what the program reads from it, and each such value
 # is one indexed write `<cells>[i] = value`, so every subject's cell runs once
@@ -1906,6 +1924,11 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     names = Dict{Symbol,Symbol}(local_name => get(reads, local_name, local_name)
         for local_name in locals)
     merge!(names, declared)
+    if defs !== nothing
+        for statement in body
+            _rk_plate_generators!(statement, defs, taken, kernel.scope, model, values(names), index)
+        end
+    end
     documented_body = _rk_documentation_block(Expr(:block, body...), documentation;
         path=(kernel.name,), names)
     iterator = axis.kind === :first_axis ? Expr(:call, :axes, range, 1) :

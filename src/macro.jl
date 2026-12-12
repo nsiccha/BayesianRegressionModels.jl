@@ -143,6 +143,9 @@ function _brm_comprehension end
 _brm_is_comprehension(x) = Meta.isexpr(x, (:comprehension, :typed_comprehension, :generator)) ||
     Meta.isexpr(x, :call) && any(_brm_is_generator, x.args[2:end])
 _brm_is_generator(x) = Meta.isexpr(x, (:generator, :flatten))
+# In `for i in I, j in J` both ranges see the enclosing scope. Only the
+# body and filter see i and j. A second `for` nests a generator in the body,
+# so its ranges do see the first generator's bindings.
 const _BRM_COMPREHENSION_UNREAD = (:begin, :end, :(:))
 function _brm_comprehension_reads(x::Expr)
     generator = Meta.isexpr(x, :typed_comprehension) ? x.args[2] : x
@@ -1803,14 +1806,14 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
             inner = copy(bound)
             function specification(spec)
                 if Meta.isexpr(spec, :(=), 2)
-                    source = rewrite(spec.args[2], inner)
+                    source = rewrite(spec.args[2], bound)
                     _brm_bound_symbols!(inner, spec.args[1])
                     return Expr(:(=), spec.args[1], source)
                 elseif Meta.isexpr(spec, :filter)
                     bindings = map(specification, spec.args[2:end])
                     return Expr(:filter, rewrite(first(spec.args), inner), bindings...)
                 else
-                    return rewrite(spec, inner)
+                    return rewrite(spec, bound)
                 end
             end
             specs = map(specification, ex.args[2:end])
@@ -3134,7 +3137,7 @@ function _brm_constant_inputs!(found, x::Expr, bound)
         params = Meta.isexpr(x.args[1], :tuple) ? x.args[1].args : (x.args[1],)
         walk(x.args[2:2], (bound..., (p for p in params if p isa Symbol)...))
     elseif x.head === :generator
-        inner = bound
+        inner = Set{Symbol}(bound)
         for spec in x.args[2:end]
             cond = nothing
             if Meta.isexpr(spec, :filter)
@@ -3144,8 +3147,8 @@ function _brm_constant_inputs!(found, x::Expr, bound)
             end
             for s in spec
                 Meta.isexpr(s, :(=)) || continue
-                walk(s.args[2:2], inner)
-                s.args[1] isa Symbol && (inner = (inner..., s.args[1]))
+                walk(s.args[2:2], bound)
+                _brm_bound_symbols!(inner, s.args[1])
             end
             isnothing(cond) || walk((cond,), inner)
         end
@@ -3442,13 +3445,13 @@ function _brm_cell_value_refs!(acc, x::Expr, bound=Set{Symbol}())
         inner = copy(bound)
         function specification(spec)
             if Meta.isexpr(spec, :(=), 2)
-                _brm_cell_value_refs!(acc, spec.args[2], inner)
+                _brm_cell_value_refs!(acc, spec.args[2], bound)
                 _brm_bound_symbols!(inner, spec.args[1])
             elseif Meta.isexpr(spec, :filter)
                 foreach(specification, spec.args[2:end])
                 _brm_cell_value_refs!(acc, first(spec.args), inner)
             else
-                _brm_cell_value_refs!(acc, spec, inner)
+                _brm_cell_value_refs!(acc, spec, bound)
             end
         end
         foreach(specification, x.args[2:end])
