@@ -17,7 +17,7 @@ function svi_owned_model(data)
         z[1:ncoeff] .~ Normal(0.4, tau)
         mu ~ 1 + (1 | unit | subject)
         @plate for i in eachindex(mu)
-            y[i] ~ Normal(mu[i] .+ z[c1[i]] .+ z[c2[i]] .* x[i], sigma)
+            y[i] .~ Normal.(mu[i] .+ z[c1[i]] .+ z[c2[i]] .* x[i], sigma)
         end
     end
 end
@@ -35,7 +35,7 @@ function svi_owned_dormant_model(data)
         z[1:ncoeff] .~ Normal(0.4, tau)
         mu ~ 1 + (1 | unit | subject)
         @plate for i in eachindex(mu)
-            y[i] ~ Normal(mu[i] .+ ifelse(active[i], z[c1[i]], z[c2[i]] .* x[i]), sigma)
+            y[i] .~ Normal.(mu[i] .+ ifelse(active[i], z[c1[i]], z[c2[i]] .* x[i]), sigma)
         end
     end
 end
@@ -47,7 +47,7 @@ function svi_owned_connected_model(data)
         z[1:ncoeff] .~ Normal(0.4, tau)
         mu ~ 1 + (1 | unit | subject)
         @plate for i in eachindex(left)
-            y[i] ~ Normal(mu[left[i]] .+ weight[i] .* mu[right[i]] .+
+            y[i] .~ Normal.(mu[left[i]] .+ weight[i] .* mu[right[i]] .+
                 z[c1[i]] .+ z[c2[i]] .* x[i], sigma)
         end
     end
