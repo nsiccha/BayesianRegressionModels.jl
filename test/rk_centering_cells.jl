@@ -422,7 +422,9 @@ for u in POINTS:
         c = {k: jnp.asarray(v, dtype=jnp.float64) for k, v in chart.items()}
         q = m.from_model(u, c, **pm)
         back = m.to_model(q, c, **pm)
-        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1)
+        # A centred HSGP weight can be as small as exp(-150). An absolute
+        # step there would take the model coordinate far outside the prior.
+        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1) * jnp.minimum(1., jnp.abs(q))
         directional = (density(q + 1e-5 * direction, c) - density(q - 1e-5 * direction, c)) / 2e-5
         r["charts"].append({"q": enc(q), "to_model": enc(back),
             "roundtrip": enc(m.from_model(back, c, **pm)),
@@ -805,7 +807,7 @@ end
 # centred on 0 whose log scale in every level is the term's spectral scales:
 # a named predictor with stated priors beside a random-effect block, beside an
 # ungrouped term, an anchored and clamped basis with a stated boundary factor,
-# and two axes with a length scale each.
+# two axes with a length scale each, and two independent grouped terms.
 function grouped_hsgp_models(data)
     (
         named=RKBRMI(@brm data begin
@@ -832,6 +834,11 @@ function grouped_hsgp_models(data)
             mu ~ 1 + hsgp(t, x; k=(3, 2), c=(1.5, 1.5), iso=false, by=h)
             y ~ Normal(mu, sigma)
         end),
+        paired=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + hsgp(x; k=3, by=g) + hsgp(t; k=4, by=h)
+            y ~ Normal(mu, sigma)
+        end),
     )
 end
 
@@ -848,7 +855,6 @@ end
 
 @stestset "grouped HSGP basis weights" begin
     data = centering_data(; seed=13)
-    G = length(unique(data.h))
     python = brm_jax_require_python()
     @testset "$label" for (label, rk) in pairs(grouped_hsgp_models(data))
         rows = adaptive_centering_cells(rk)
@@ -866,13 +872,16 @@ end
               ReactiveKernelsPPL.coordinate_names(rk.model.layout)
         shape = Dict(key => latent_shape(c, rows, key) for key in keys(c.design))
         grouped = [key for (key, d) in pairs(c.design) if d.family === :hsgp && d.group !== nothing]
-        @test length(grouped) == 1
+        groups = label === :paired ? [:g, :h] : [:h]
+        @test sort([c.design[key].group for key in grouped]) == groups
         for key in grouped
             d = c.design[key]
             cells = rows.cells[d.rows]
+            G = length(unique(data[d.group]))
             B = last(shape[key])
             @test first(shape[key]) == G && G * B == length(d.rows)
-            @test d.group === :h && d.levels isa Symbol
+            @test d.levels isa Symbol
+            @test all(r -> rows.blocks[r.block].term == d.term, cells)
             @test startswith(String(key), string(d.term, "."))
             @test c.cells[key].location == 0.0 && c.cells[key].target == 0.0
             # a grouped term's weights are coupled within each level, as an
@@ -899,7 +908,7 @@ end
             for key in grouped
                 ls = value(c.cells[key].log_scale)
                 @test size(ls) == shape[key]
-                @test all(ls[g, :] == ls[1, :] for g in 2:G)
+                @test all(ls[g, :] == ls[1, :] for g in 2:size(ls, 1))
             end
             # The endpoints read shared parameters only: changing the weights
             # and effects changes none of them, as Target requires.

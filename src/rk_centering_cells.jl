@@ -833,19 +833,6 @@ end
 
 # ---- HSGP basis-weight blocks ------------------------------------------------
 
-# The level table a grouped HSGP term's weights have one row per entry of: the
-# argument of its call (`term ~ f(..., g_fit_levels, ...)`) that is a fitted
-# level table. `nothing` unless exactly one argument is.
-function _rk_centering_call_level_table(cx::_RKCenteringContext, binding::Symbol)
-    call = get(cx.calls, binding, nothing)
-    call === nothing && return nothing
-    fitted(rhs) = Meta.isexpr(rhs, :call) &&
-        rhs.args[1] in (:brm_fit_levels, :brm_joint_fit_levels)
-    tables = unique!(Symbol[a for a in call.args[2:end]
-                            if a isa Symbol && fitted(get(cx.assignments, a, nothing))])
-    length(tables) == 1 ? only(tables) : nothing
-end
-
 # An HSGP term's basis-weight blocks as one chart cell over its standardized
 # weights: an ungrouped term's `<term>.beta_raw`, one per basis function, or a
 # grouped `by = g` term's `<term>.<weights>`, levels × basis functions, whose
@@ -855,8 +842,7 @@ end
 # levels, hence `s` (a term whose levels are correlated or scaled per level has
 # level cells instead, `adaptive_centering_cells`): the cell's location is 0
 # and its log scale `log s[b]` in every level.
-function _rk_centering_hsgp(cx::_RKCenteringContext, rows, blocks, ids)
-    b = first(blocks)
+function _rk_centering_hsgp(cx::_RKCenteringContext, rows, b, ids)
     i = findfirst(r -> r.kind === :hsgp && r.declaration === b.term, cx.records)
     i === nothing && return "no HSGP record names the term"
     record = cx.records[i]
@@ -868,17 +854,18 @@ function _rk_centering_hsgp(cx::_RKCenteringContext, rows, blocks, ids)
     _rk_centering_whole(cx, latent, [c.effect for c in cells]) ||
         return _RK_CENTERING_NOT_WHOLE
     record.spectral isa Symbol || return "no program value holds its spectral scales"
-    targets = reduce(vcat, (o.target for o in blocks))
-    all(==(first(targets)), targets) || return "its basis functions have " *
+    all(c -> c.target == first(b.target), cells) || return "its basis functions have " *
         "different compiled frames"
     basis = record.fit isa Pair ? first(record.fit) : record.fit
-    G = length(blocks)
+    G = record.grouped ? length(record.levels) : 1
     table = nothing
     if record.grouped
-        length(cells) % G == 0 && all(c.term == (k - 1) ÷ G + 1 && c.level_index == mod1(k, G)
-                                      for (k, c) in enumerate(cells)) ||
+        length(cells) == G * b.n_basis &&
+            all(c.term == (k - 1) ÷ G + 1 && c.level_index == mod1(k, G)
+                for (k, c) in enumerate(cells)) ||
             return "its cells are not the latent's levels × basis functions in packed order"
-        table = _rk_centering_call_level_table(cx, b.term)
+        # As for a random-effect block, the fitted level set is the first argument.
+        table = _rk_centering_level_table(cx, b.term)
         table === nothing && return "its levels are not read from a fitted level table"
     end
     (; kind=:hsgp, b, ids, latent, record, basis, table, n_levels=G,
@@ -905,8 +892,7 @@ function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
     Any[def], 0.0, name
 end
 
-# A grouped HSGP term's level table, on the program's data, holds as many
-# levels as its rows have basis blocks.
+# Check the program's level table against the coordinate record.
 function _rk_centering_check_levels(p, values)
     p.table === nothing && return nothing
     n = length(values[p.table])
@@ -932,6 +918,20 @@ end
 # ---- The public call ---------------------------------------------------------
 
 _rk_centering_key(latent::Symbol) = replace(String(latent), r"[^A-Za-z0-9_]" => "_")
+
+# Index each row once. A grouped HSGP term has a basis block per level but
+# one latent, so collect all of its rows at the first block for that term.
+function _rk_centering_block_rows(rows)
+    ids = [Int[] for _ in rows.blocks]
+    first_basis = Dict{Symbol,Int}()
+    for c in rows.cells
+        b = rows.blocks[c.block]
+        block = b.family === :hsgp && b.kind === :basis ?
+            get!(first_basis, b.term, b.block) : b.block
+        push!(ids[block], c.cell)
+    end
+    ids
+end
 
 """
     rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
@@ -1056,19 +1056,10 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         push!(skipped, (; cell=c.cell, family=c.family, block=c.block, name=c.name, reason))
     end
     covered = NamedTuple[]
-    hsgp_terms = Set{Symbol}()
-    for b in rows.blocks
-        hsgp = b.family === :hsgp && b.kind === :basis
-        # A grouped HSGP term has one basis block per level, and its levels'
-        # weights are one latent: its blocks are one cell, read at the first.
-        hsgp && b.term in hsgp_terms && continue
-        hsgp && push!(hsgp_terms, b.term)
-        blocks = hsgp ? [o for o in rows.blocks if o.family === :hsgp &&
-                         o.kind === :basis && o.term === b.term] : [b]
-        ids = [c.cell for o in blocks for c in rows.cells if c.block == o.block]
+    for (b, ids) in zip(rows.blocks, _rk_centering_block_rows(rows))
         isempty(ids) && continue
         p = b.family === :ranef ? _rk_centering_ranef(cx, rows, b, ids) :
-            hsgp ? _rk_centering_hsgp(cx, rows, blocks, ids) :
+            b.family === :hsgp && b.kind === :basis ? _rk_centering_hsgp(cx, rows, b, ids) :
             b.family === :hsgp ? "a grouped HSGP term's level cells (correlated levels)" :
             b.family === :rw ? _rk_centering_rw(cx, rows, b, ids) :
             "a `$(b.family)` cell, not in this bridge's first round"
