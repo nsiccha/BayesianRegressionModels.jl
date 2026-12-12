@@ -16,7 +16,7 @@ end
         ([4, 4], (1, [Int[]], [1, 1], [4])),
         ([12, 3, 7, 3, 12], (3, [[1, 2]], [3, 1, 2, 1, 3], [3, 7, 12])),
     )
-    prepare_data = nothing
+    prepare_data = sampler = data_source = nothing
     for (week, expected) in cases
         y = Float64.(eachindex(week))
         rk = RKBRMI(weekly((; week, y)))
@@ -24,22 +24,50 @@ end
         raw = entry_data(plan; derived=false)
         @test raw == (; week, week_fit=week, y)
         before = deepcopy(raw)
-        # Reuse the first entry across counts, sizes and label orders.
+        data = cpp_entry(rk.model, plan; want=:data, name=:week_data)
+        # Reuse one program across counts, sizes and label orders.
         if isnothing(prepare_data)
             prepare_data = prepare(entry_kernel(rk.model, plan; want=:data))
+            sampler = prepare(entry_kernel(rk.model, plan; want=:sampler))
+            data_source = data.source
+            @test occursin("week_data", cpp_header(data))
+            # Bind the complete record, including the nested innovation rows.
+            target = cpp_entry(rk.model, plan; want=:sampler, name=:week_sampler,
+                gradient=:unconstrained)
+            entries = [data, target]
+            r = cpp_r_bindings(entries)
+            wasm = cpp_wasm_bindings(entries)
+            for name in ("week_data", "week_sampler")
+                @test occursin("rk_r_" * name, r)
+                @test occursin(name, wasm.c)
+                @test occursin(name, wasm.js)
+            end
+            @test occursin("week_sampler_gradient", cpp_header(target))
             # JAX also reads the registered methods. No derived input should
             # have to come from Julia, including the per-row lookup.
             src = ReactiveKernelsPPL.jax_source(rk.model, plan)
             @test occursin("UNTRANSLATED = {}", src.text)
             prep = only(f for f in src.functions if f.name == "prepare_data")
             @test Set(Symbol(first(i)) for i in prep.inputs) == Set(keys(raw))
+        else
+            @test data.source == data_source
         end
         derived = prepare_data(raw)
         @test derived == expected
         @test derived[2] isa Vector{Vector{Int}}
-        @test (values(raw)..., derived...) == values(entry_data(plan))
+        full = entry_data(plan)
+        inputs = NamedTuple{keys(full)}((values(raw)..., derived...))
+        @test inputs == full
+        n, _, position, _ = expected
+        z = 0.1 .* collect(1:(n - 1))
+        path = [0.0; cumsum(0.3 .* z)]
+        @test sampler(z, inputs) ≈ sum(logpdf.(Normal(), z)) +
+            sum(logpdf.(Normal(), y .- path[position]))
         @test raw == before
     end
+    # Replay keeps all fitted weeks, even if a week has no observations.
+    replay = (; week=[12, 3, 12], week_fit=[12, 3, 7, 3, 12], y=[1., 2., 3.])
+    @test prepare_data(replay) == (3, [[1, 2]], [3, 1, 3], [3, 7, 12])
 end
 
 @testset "the provider matches the methods selected for integer weeks" begin

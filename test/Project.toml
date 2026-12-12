@@ -623,7 +623,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # (RK 0.1.665) in C++. It contains 86a9b699d (RK 0.1.661), which runs
 # deterministic `@scan` seeds in authored order (snag deterministic-sc-82bb6b74;
 # test/scan_deterministic.jl).
-rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
+# RK 0.1.689 includes numeric label operations and nested array results
+# for the C++ walk data entry (test/rk_rw_data.jl).
+rev = "1491795566b36add1695a43499c3684bc35a322c"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -652,7 +654,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
+rev = "1491795566b36add1695a43499c3684bc35a322c"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -679,7 +681,7 @@ rev = "e3519030df95081ab2bd09e80cef0a46b4751244"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
+rev = "1491795566b36add1695a43499c3684bc35a322c"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

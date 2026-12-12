@@ -27,6 +27,12 @@ Use the same C++ tools as above with an LLVM 21 plugin built from libEnzyme
 Set `BRM_CPP_RW_OUTPUT` to retain generated code, IR, libraries and logs.
 Without `RK_CPP_ENZYME_PLUGIN`, the test skips compiled execution.
 
+`rk_rw_data.jl` checks the preparation that runs before the sampler. It
+exports the complete C++ data entry and generates the R and WebAssembly
+bindings together with the sampler. It checks Julia's preparation and log
+density for one week, tied weeks and unsorted weeks with gaps. It needs
+no external compiler.
+
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
 one process:
 
