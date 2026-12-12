@@ -12,7 +12,7 @@ const SMCEXT = Base.get_extension(BRM, :BayesianRegressionModelsSMCExt)
         effect(mu, Intercept) ~ Normal(0,1)
         sd(mu,a) = 0.7
         sd(mu,b) = 0.5
-        y ~ Normal(mu,0.8)
+        y .~ Normal.(mu,0.8)
     end)
     problem(; solver=:matrixfree, kwargs...) = brm_laplace_problem(rk;
         ad_backend=LSMC_AD, integrate=(:a,:b), solver,

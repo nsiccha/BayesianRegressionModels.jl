@@ -14,14 +14,14 @@ lsmc_model(data) = @brm data begin
     mu ~ 1 + (1 | g)
     effect(mu, Intercept) ~ Normal(0, 1)
     sd(mu, g) = 0.7
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 
 lsmc_scale_model(data) = @brm data begin
     mu ~ 1 + (1 | g)
     effect(mu, Intercept) ~ Normal(0, 1)
     sd(mu, g) ~ LogNormal(log(0.7), 0.2)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 
 function lsmc_problem(kind=:sparse; data=LSMC_DATA,
