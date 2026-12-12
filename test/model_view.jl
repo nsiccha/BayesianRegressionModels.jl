@@ -23,7 +23,7 @@ builder = @brm begin
     mu = beta * x + toy_mean(x)
     matrix_read = sum(matrix_data)
     tensor_read = sum(tensor_data)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data = (; x=[-1., 0., 1.], y=[0.1, 0.2, 0.3], n=2,
     matrix_data=ones(2, 3), tensor_data=ones(2, 0, 3))
@@ -37,14 +37,14 @@ documented = @brm begin
     """Prior for the **response scale**."""
     sigma ~ Exponential(1)
     """The response uses the toy predictor without executing it for inspection."""
-    y ~ Normal(toy_mean(x), sigma)
+    y .~ Normal.(toy_mean(x), sigma)
 end
 
 """A reusable leaf with a documented local shift."""
 @brm function leaf(x)
     """Independent shift in each leaf instance."""
     shift ~ Normal(0, 1)
-    return toy_mean(x) + shift
+    return toy_mean(x) .+ shift
 end
 """A component that includes the leaf definition."""
 @brm function nested(x)
@@ -54,7 +54,7 @@ end
 repeated_components = @brm begin
     left ~ nested(x)
     right ~ nested(x)
-    y ~ Normal(left + right, 1)
+    y .~ Normal.(left + right, 1)
 end
 
 # The reporter's shape: a named returned field and one local prior.
@@ -67,14 +67,14 @@ end
 named_parent = @brm begin
     """Named calibration call."""
     left ~ named_calibration(x)
-    y ~ Normal(left.value, 1)
+    y .~ Normal.(left.value, 1)
 end
 
 """A component that observes its own data input and owns a vector prior."""
 @brm function observed(x, y, scale)
     z[1:length(x)] .~ Normal.(0, scale)
     value ~ leaf(x)
-    y ~ Normal(value + z, scale)
+    y .~ Normal.(value + z, scale)
     return value
 end
 observed_parent = @brm begin
@@ -91,7 +91,7 @@ end
 vector_parent = @brm begin
     z[1:n] .~ Normal.(0, 1)
     left ~ vector_local(x)
-    y ~ Normal(left .+ sum(z), 1)
+    y .~ Normal.(left .+ sum(z), 1)
 end
 
 # Grouped predictors with a shared block and prior addresses: inside a component
@@ -108,7 +108,7 @@ end
 end
 kinetics_parent = @brm begin
     kin ~ kinetics(x, unit)
-    y ~ Normal(kin.recovery + kin.decay, 0.5)
+    y .~ Normal.(kin.recovery + kin.decay, 0.5)
 end
 flat_kinetics = @brm begin
     log(recovery) ~ 1 + x + (1 | p | unit)
@@ -118,7 +118,7 @@ flat_kinetics = @brm begin
     sd(recovery, p) ~ Exponential(1)
     cor(:, p) ~ LKJCholesky(2, 2.0)
     rate ~ Exponential(1)
-    y ~ Normal(recovery + decay, 0.5)
+    y .~ Normal.(recovery + decay, 0.5)
 end
 
 @brm function cell_leaf(x, scale)
@@ -138,6 +138,7 @@ end
 @testset "model view reads declarations without executing helpers" begin
     @test ViewExt !== nothing
     m = ModelViewFixture.builder(ModelViewFixture.data)
+    @test ModelViewFixture.calls[] == 0
     facts = BRM._brm_view_facts(m)
     inputs = Dict(row.name => row for row in facts.inputs)
     quantities = Dict(row.name => row for row in facts.quantities)
@@ -179,6 +180,7 @@ end
     @test ModelViewFixture.calls[] == 0
     plate_model = ModelViewFixture.plate_builder((;
         x=[[1., 2.], Float64[]], y=[0., 1.]))
+    @test ModelViewFixture.calls[] == 0
     plate_html = repr("text/html", brm_model_view(plate_model))
     plate_facts = BRM._brm_view_facts(plate_model)
     @test only(row for row in plate_facts.inputs if row.name === :y).role === :response_data
@@ -430,7 +432,7 @@ end
         p ~ Dirichlet([1., 2., 3.])
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu + sum(p), sigma)
+        y .~ Normal.(mu .+ sum(p), sigma)
     end
     data = (; x=[-1., 0., 1.], y=[0.1, 0.2, 0.3])
     d = brm_descriptor(builder, data)

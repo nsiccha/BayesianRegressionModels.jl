@@ -14,6 +14,7 @@
 #
 using Test, Distributions, LinearAlgebra, BayesianRegressionModels, CategoricalArrays
 using ReactiveKernels, ReactiveKernelsPPL
+import StanBlocks
 using BayesianRegressionModels: Cumulative, ProbitLink
 
 const refusal_rows = (;
@@ -30,6 +31,32 @@ function refusal(build)
     catch err
         err isa ArgumentError || rethrow()
         sprint(showerror, err)
+    end
+end
+
+const helper_calls = Ref(0)
+function measured_input(x)
+    helper_calls[] += 1
+    x
+end
+
+@testset "the backend checks arithmetic that needs a caller's result" begin
+    flat = @brm refusal_rows begin
+        mu = measured_input(x) + 1
+        y .~ Normal.(mu, 1)
+    end
+    cells = @brm (x=[[0.2, 0.3]], y=[1.0]) begin
+        @plate for i in eachindex(x)
+            mu = measured_input.(x[i]) + 1
+            y[i] ~ Normal(sum(mu), 1)
+        end
+    end
+    @test helper_calls[] == 0
+    for model in (flat, cells), backend in (RKBRMI, brmi -> SBBRMI(brmi; mod=@__MODULE__))
+        old = helper_calls[]
+        message = refusal(() -> backend(model))
+        @test helper_calls[] > old
+        @test message !== nothing && occursin(".+ 1", message)
     end
 end
 

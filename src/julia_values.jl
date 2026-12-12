@@ -36,6 +36,29 @@ _brm_is_julia_library(@nospecialize(f::Function)) =
     !(f isa _BRMJuliaCall) && !(f isa _BRMBroadcastCall) &&
     nameof(Base.moduleroot(parentmodule(f))) in _BRM_JULIA_LIBRARIES
 
+# Binding a declaration for inspection must not invoke a caller's helper to
+# discover its result. Both backends repeat this pass with final=true, when
+# the result can be used to check the surrounding arithmetic and laws.
+# The interpreter also runs inside comprehensions and nested plate probes.
+const _BRM_BINDING_SYNTAX = gensym(:brm_binding_syntax)
+struct _BRMDeferredCall <: Exception end
+_brm_probe_builtin(f::Union{_BRMBroadcastCall,_BRMJuliaCall,Base.BroadcastFunction}) =
+    _brm_probe_builtin(f.f)
+function _brm_probe_builtin(@nospecialize(f))
+    f isa Base.Callable || return false
+    root = Base.moduleroot(parentmodule(f))
+    root === (@__MODULE__) || root === Distributions || nameof(root) in _BRM_JULIA_LIBRARIES
+end
+function _brm_check_probe_call(@nospecialize(f), @nospecialize(args), @nospecialize(kwargs))
+    get(task_local_storage(), _BRM_BINDING_SYNTAX, false) || return
+    # A caller's function may also be passed as an argument to map or reduce.
+    deferred(arg) = arg isa Function && !_brm_probe_builtin(arg)
+    keywords = kwargs isa AbstractVector ? (last(pair) for pair in kwargs) : values(kwargs)
+    (!_brm_probe_builtin(f) || any(deferred, args) || any(deferred, keywords)) &&
+        throw(_BRMDeferredCall())
+    nothing
+end
+
 # What Julia makes of the undotted `f(values...)`: `:scalar` when no operand is
 # an array, `:entrywise` or `:whole` for a call Julia defines, the exception
 # for one it does not, and `:unknown` where the operands cannot be stood in for.
@@ -47,8 +70,10 @@ function _brm_julia_meaning(@nospecialize(f), values::Vector{Any}, kwargs)
     any(value -> value isa _BRMShapeOnly || value isa AbstractArray &&
         length(value) > _BRM_JULIA_PROBE_LENGTH, Base.values(kwargs)) && return :unknown
     try
+        _brm_check_probe_call(f, operands, kwargs)
         Base.invokelatest(f, operands...; kwargs...)
     catch err
+        err isa _BRMDeferredCall && return :unknown
         _brm_julia_rejects(err, f) && return err
         # Any other failure is about the stand-in values (a singular matrix, a
         # domain, an index past a shortened array), not about whether Julia
@@ -917,6 +942,12 @@ is being built from `brmi`, so that no read is left for a later merge to bind.
 """
 Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); locations=(),
         final::Bool=false)
+    task_local_storage(_BRM_BINDING_SYNTAX, !final) do
+        _brm_check_julia_values(brmi, locations, final)
+    end
+end
+Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRMI),
+        locations, final::Bool)
     entries = _brm_operation_entries(brmi)
     state = _BRMJuliaValues(_brm_model_shape_probe(entries), IdDict{Any,Any}(),
         _BRMSyntaxIssue[], IdDict{Any,Any}(), :model, nothing, false, final)

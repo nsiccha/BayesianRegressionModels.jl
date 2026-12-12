@@ -311,6 +311,7 @@ function _brm_probe_value(x::ExprColumn, cache)
     (any(ismissing, args) || any(ismissing, values(kwargs))) && return missing
     f isa _BRMMatrixProduct && return args[1] * args[2]
     (f isa _BRMRowScale || f === _brm_dotted_product) && return args[1] .* args[2]
+    _brm_check_probe_call(f, args, kwargs)
     isempty(kwargs) && _brm_is_elementwise_builtin(f) && return broadcast(f, args...)
     _brm_probe_call(f, args, kwargs)
 end

@@ -338,6 +338,7 @@ const _BRM_CELL_READER = gensym(:brm_cell_reader)
 function _brm_interpret(::Val{:call}, x::Expr, scope::_BRMScope)
     f = _brm_callee(x.args[1], scope)
     args, kwargs = _brm_arguments(@view(x.args[2:end]), scope)
+    _brm_check_probe_call(f, args, kwargs)
     reader = get(task_local_storage(), _BRM_CELL_READER, nothing)
     isnothing(reader) ? f(args...; kwargs...) : _brm_cell_call(reader, x, f, args, kwargs)
 end
@@ -357,6 +358,7 @@ function _brm_interpret(::Val{:.}, x::Expr, scope::_BRMScope)
     Meta.isexpr(field, :tuple) || _brm_interpret(Val(:dot), x, scope)
     f = _brm_interpret(target, scope)
     args, kwargs = _brm_arguments(field.args, scope)
+    _brm_check_probe_call(f, args, kwargs)
     isempty(kwargs) ? broadcast(f, args...) : broadcast((xs...) -> f(xs...; kwargs...), args...)
 end
 
