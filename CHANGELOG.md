@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.571
+
+- A `@scan begin … end` block can be a statement of the `@brm` block itself,
+  for a model with one series: seeds fill the first entries by literal index
+  (`stock[1] = mu[1]`), one `for t in …` loop steps the rest, and every array
+  the block writes at an index is afterwards a model value of that name,
+  read like an assignment's (`y ~ Poisson(stock)`). Its seeds and steps
+  assign with `=`; bare `=` locals of the loop stay step locals. Both
+  backends emit the block as written, once: SBBRMI as a SLIC `@scan` (the
+  carried arrays become transformed parameters or generated quantities),
+  RKBRMI as an RKPPL `@scan` at model scope. `show` prints it as written.
+  Before, the statement failed with `Don't know how to handle parse!(@scan …)`.
+- A model-scope `@scan` with a `~` seed or step is refused with its reason (a
+  sampled state or observed series at model scope has no BRM declaration and
+  coordinate bookkeeping yet); a `@plate for` cell's `@scan` takes `~`.
+- On RKBRMI, a Poisson, Bernoulli or Binomial response reads the carried
+  array on its value scale. This relies on the fix in ReactiveKernelsPPL
+  0.1.401 (snag `rkppl-linked-fam-7ae83008`), included in BRM's floor of
+  0.1.402.
+- On SBBRMI a block seeded from literals or data whose steps read parameters
+  is a transformed parameter (StanBlocks 0.2.98, within BRM's 0.2.100 floor).
+
 ## 0.2.570
 
 - On RKBRMI, a response can use `sum(series)` across `@plate` cells when

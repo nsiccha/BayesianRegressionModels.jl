@@ -1050,6 +1050,8 @@ elseif _is_brm_plate(x)
     kernel = _brm_plate_kernel(x; groupings, grouped_reads, checks)
     parsed = parse!(kernel; info)
     isempty(checks) ? parsed : Expr(:block, parsed, checks...)
+elseif _is_brm_scan(x)
+    _brm_parse_model_scan!(x, info)
 elseif _is_brm_ar1_normal(x)
     # The series and its grouping are the plate's (decision `1pnob5t`).
     error("@brm: `AR1Normal(...)` observes one series per `@plate` cell: write " *
@@ -1186,6 +1188,109 @@ _is_brm_plate(x) = Meta.isexpr(x, :macrocall) && !isempty(x.args) &&
 # cell read; the block itself is passed to the backend unchanged.
 _is_brm_scan(x) = Meta.isexpr(x, :macrocall) && !isempty(x.args) &&
                   x.args[1] === Symbol("@scan")
+
+# A `@scan begin … end` statement of the `@brm` block itself is one recurrence
+# over the whole model, as at the top of a StanBlocks or RKPPL model
+# (stanblocks-use §35, rkppl-use §5): a model with one series states it here
+# instead of in a `@plate` cell of one subject. Its seeds fill the first
+# entries by literal index and its one `for` loop steps the rest at a fixed
+# lag; every array the block writes at an index (`stock[t] = …`) is carried,
+# and after the block each is a model value under its own name, read like an
+# assignment's (`y ~ Poisson(stock)`). A bare `=` local of the loop stays a
+# local of the step.
+#
+# The block is one assignment of its first carried array, whose value is the
+# block itself (`_brm_scan_block`), and one of each further array, whose value
+# names the first (`_brm_scan_carried`): every reader of any carried array
+# depends on the block, and each backend emits the block once, verbatim, where
+# the first array is assigned. The block reads model values and data by name,
+# as a `@plate` cell does, so its body travels as the same `_BRMInlineBody`.
+#
+# Its seeds and steps assign: a `~` would declare a sampled state or observe a
+# series at model scope, and neither has the declaration, coordinate and
+# pointwise bookkeeping BRM keeps for a parameter or a response. A cell's
+# `@scan` has it, so that is where `~` is written.
+function _brm_model_scan_carried(x::Expr)
+    shown = sprint(Base.show_unquoted, Base.remove_linenums!(deepcopy(x)))
+    block = x.args[end]
+    count(arg -> !(arg isa LineNumberNode), x.args[2:end]) == 1 &&
+        Meta.isexpr(block, :block) || error(
+        "@brm: a model-scope `@scan` takes `@scan begin … end`; got `$shown`")
+    carried = Symbol[]
+    loops = 0
+    refuse(what) = error(
+        "@brm: a model-scope `@scan` holds `=` seeds (`x[1] = …`), then one " *
+        "`for t in …` loop of `=` steps (`x[t] = …`, or a local `z = …`); $what in `$shown`")
+    function statement!(stmt, step::Bool)
+        stmt isa LineNumberNode && return
+        if Meta.isexpr(stmt, :for)
+            step && refuse("got a loop inside the loop")
+            loops == 0 || refuse("got a second loop")
+            loops += 1
+            binding = stmt.args[1]
+            Meta.isexpr(binding, :(=), 2) && binding.args[1] isa Symbol ||
+                refuse("the loop takes one variable, `for t in …`")
+            body = stmt.args[2]
+            foreach(s -> statement!(s, true), Meta.isexpr(body, :block) ? body.args : Any[body])
+        elseif !step && loops > 0
+            refuse("got `$(sprint(Base.show_unquoted, stmt))` after the loop")
+        elseif _brm_sampling_statement(stmt) || isxcall(stmt, :~)
+            error(
+                "@brm: a model-scope `@scan` assigns its carried arrays with `=`; " *
+                "`$(sprint(Base.show_unquoted, stmt))` would declare a sampled state " *
+                "or observe a series at model scope, which BRM does not lower. Write " *
+                "a recurrence with `~` seeds or steps in a `@plate for` cell's `@scan` " *
+                "(brm-use, \"Recurrences in a cell\")")
+        elseif Meta.isexpr(stmt, :(=), 2)
+            lhs = stmt.args[1]
+            if Meta.isexpr(lhs, :ref, 2) && lhs.args[1] isa Symbol
+                lhs.args[1] in carried || push!(carried, lhs.args[1])
+            elseif !(step && lhs isa Symbol)
+                refuse(step ? "a step assigns `x[t] = …` or a local `z = …`, got " *
+                              "`$(sprint(Base.show_unquoted, lhs))`" :
+                              "a seed assigns `x[1] = …`, got " *
+                              "`$(sprint(Base.show_unquoted, lhs))`")
+            end
+        else
+            refuse("got `$(sprint(Base.show_unquoted, stmt))`")
+        end
+    end
+    foreach(stmt -> statement!(stmt, false), block.args)
+    loops == 1 || refuse("found no loop")
+    isempty(carried) && refuse("found no carried array")
+    carried
+end
+
+function _brm_parse_model_scan!(x::Expr, info)
+    carried = _brm_model_scan_carried(x)
+    # A zero-argument lambda around the block: its free reads are the block's
+    # captures, the names it writes and its loop variable are bound inside.
+    # Its third argument carries the block as written, for `show`.
+    source = chomp(sprint(io -> _brm_print_cell_statements(io, Any[x], "")))
+    lambda = Expr(:->, Expr(:tuple), Expr(:block, x), (; source, outputs=(), plate=nothing))
+    parselocals!(lambda; info, val=:nonlocal)
+    foreach(name -> parselocals!(name; info, val=:local), carried)
+    carry(name, rhs) = _brm_plumbing_call(Symbol("@n"), Expr(:(=), name,
+        _brm_plumbing_call(Symbol("@x"), Expr(:call, assign, xname(name), rhs))))
+    first_name = first(carried)
+    Expr(:block,
+        carry(first_name, Expr(:call, _brm_scan_block, lambda, map(QuoteNode, carried)...)),
+        (carry(name, Expr(:call, _brm_scan_carried, first_name, QuoteNode(name)))
+            for name in carried[2:end])...)
+end
+
+"""Marker callee of a model-scope `@scan` block's first carried array: its
+arguments are the block (as an inline body) and the names of every array it
+carries. Dispatch tag only — never called."""
+function _brm_scan_block end
+"""Marker callee of a further carried array of a model-scope `@scan` block:
+its arguments are the block's first carried array and this array's name.
+Dispatch tag only — never called."""
+function _brm_scan_carried end
+
+# The authored `@scan` macrocall of a model-scope block's inline body.
+_brm_model_scan_source(body) = only(filter(stmt -> !(stmt isa LineNumberNode),
+    _brm_inline_expr(body).args[2].args))
 
 # The cell's statements with every `@scan` block's seeds and step statements
 # spliced in, for the checks that look at every observation of the cell.
@@ -4278,6 +4383,9 @@ Base.@nospecializeinfer function Base.show(io::IO, @nospecialize(brmi::BRMI))
 end
 _brm_is_statement(op) = false
 _brm_is_statement(::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = true
+# A model-scope `@scan` block is one statement, listed with its first carried array.
+_brm_is_statement(op::ExprColumn{typeof(assign)}) =
+    !(last(getargs(op)) isa ExprColumn{typeof(_brm_scan_carried)})
 # Top-level entries in a BRMI listing are either ExprColumns whose own show
 # already names the LHS (`loc ~ ...`, `(err = ...)`) or other column types
 # (DataColumn, ...) whose show prints just the value with
@@ -4331,6 +4439,11 @@ _show_top(io::IO, key, op::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = begi
         print(io, " .~ ")
         _brm_show_dotted(io, only(getargs(last(args))))
         return
+    end
+    # A model-scope `@scan` block prints as written.
+    if getf(op) === assign && last(args) isa ExprColumn{typeof(_brm_scan_block)}
+        body = first(getargs(last(args)))
+        body isa _BRMInlineBody && !isnothing(body.source) && return print(io, body.source)
     end
     # An `@plate for` cell prints as written.
     if getf(op) === (~) && last(args) isa ExprColumn{typeof(kernel)}

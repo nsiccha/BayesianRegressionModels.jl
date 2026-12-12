@@ -3892,8 +3892,20 @@ function _sb_observation_only_law(::typeof(truncated), rhs)
 end
 function _sb_emit_prepared!(stmts, data, node::_BRMPreparedAssignment, key, source; kwargs...)
     _, rhs = getargs(source, 2)
-    push!(stmts, :($key = $(_sb_scalar_expr(rhs, data))))
+    _sb_push_assignment!(stmts, data, key, rhs)
 end
+# An assignment is one SLIC statement. A model-scope `@scan` block
+# (`_brm_parse_model_scan!`) is the statement of its first carried array: the
+# block itself, in StanBlocks spelling, which binds every array it carries as
+# a model-scope value of that name (stanblocks-use §35). Its further arrays
+# are bound by that statement and add none of their own.
+_sb_push_assignment!(stmts, data, key, rhs) =
+    push!(stmts, :($key = $(_sb_scalar_expr(rhs, data))))
+function _sb_push_assignment!(stmts, data, key, rhs::ExprColumn{typeof(_brm_scan_block)})
+    body = first(getargs(rhs))
+    push!(stmts, _sb_cell_statement(_brm_model_scan_source(body), _brm_inline_scope(body)))
+end
+_sb_push_assignment!(stmts, data, key, ::ExprColumn{typeof(_brm_scan_carried)}) = stmts
 
 _sb_emit!(stmts, data, key, op::ExprColumn; id_lookup=_sb_empty_id_lookup(), obs_n=nothing, cv_groups=Set{Symbol}(), centered_groups=Set{Symbol}(), group_block_lookup=Dict(), effect_overrides=Dict{Symbol,Any}(), r2d2=_sb_empty_r2d2(), mod::Module=@__MODULE__) =
     _sb_emit_expr!(stmts, data, key, getf(op), op; id_lookup, obs_n, cv_groups, centered_groups, group_block_lookup, effect_overrides, r2d2, mod)
@@ -3915,8 +3927,7 @@ _sb_emit_expr!(stmts, data, key, ::typeof(~), op; id_lookup=_sb_empty_id_lookup(
 end
 _sb_emit_expr!(stmts, data, key, ::typeof(assign), op; id_lookup=_sb_empty_id_lookup(), kwargs...) = begin
     _, rhs = getargs(op, 2)
-    target_expr = _sb_scalar_expr(rhs, data)
-    push!(stmts, :($key = $target_expr))
+    _sb_push_assignment!(stmts, data, key, rhs)
 end
 _sb_emit_expr!(stmts, data, key, f, op; kwargs...) = error("sbimpl: unsupported top-level op `$f` for `$key`")
 
