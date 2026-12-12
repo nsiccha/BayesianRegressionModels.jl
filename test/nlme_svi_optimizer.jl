@@ -29,7 +29,7 @@ svi_gauss_changed_model(data) = @brm data begin
     a ~ 1 + (1 | g | subject)
     b ~ 1 + (1 | g | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* x[i], sigma)
     end
 end
 
@@ -385,18 +385,18 @@ end
 svi_mi_model(d) = @brm d begin
     sigma ~ Exponential(1)
     mu_a ~ 1 + (1 | region)
-    mi(a) ~ Normal(mu_a, 1.0)
+    mi(a) .~ Normal.(mu_a, 1.0)
     eta ~ 1 + a + (1 | region)
-    y ~ Normal(eta, sigma)
+    y .~ Normal.(eta, sigma)
 end
 svi_mi_two_model(d) = @brm d begin
     sigma ~ Exponential(1)
     mu_a ~ 1 + (1 | region)
-    mi(a) ~ Normal(mu_a, 1.0)
-    mi(b) ~ LogNormal(0.5, 0.3)
-    lb = log(b)
+    mi(a) .~ Normal.(mu_a, 1.0)
+    mi(b) .~ LogNormal.(0.5, 0.3)
+    lb = log.(b)
     eta ~ 1 + a + lb + (1 | region)
-    y ~ Normal(eta, sigma)
+    y .~ Normal.(eta, sigma)
 end
 
 @stestset "a @brm model resumes with its checkpoint's completion parametrization" begin
