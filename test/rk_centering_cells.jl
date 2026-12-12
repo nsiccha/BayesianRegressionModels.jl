@@ -220,8 +220,8 @@ function centering_points(rk, rows; seed=3)
     d = length(BRM._rk_layout_coordinate_names(rk))
     points = [0.3 .* randn(rng, d) for _ in 1:2]
     long = 0.3 .* randn(rng, d)
-    for c in rows.cells
-        c.family === :hsgp && (long[only(c.scale.length_scales).coordinate] = 4.0)
+    for c in rows.cells, h in (c.family === :hsgp ? c.scale.length_scales : ())
+        h.coordinate == 0 || (long[h.coordinate] = 4.0)
     end
     push!(points, long)
     points
@@ -307,26 +307,28 @@ end
     covered = reduce(vcat, [d.rows for d in values(c.design)]; init=Int[])
     @test sort!(vcat(covered, [s.cell for s in c.skipped])) == 1:length(rows.cells)
     @test all(s -> !isempty(s.reason), c.skipped)
-    @test any(s -> occursin("grouped (`by`)", s.reason), c.skipped)
     # `f` is constant within each level of `g`, so the intercept of `(1 + x ||
     # g)` is centred on `(1 | f)`'s cells (nested cells, not covered); its slope
-    # block, located by the fit on `g`'s joint design `[1 x]`, and `(1 | f)` are
-    # covered.
-    @test all(s -> occursin("grouped (`by`)", s.reason) ||
-                   occursin("containing grouping", s.reason), c.skipped)
-    @test any(s -> occursin("containing grouping", s.reason), c.skipped)
+    # block, located by the fit on `g`'s joint design `[1 x]`, `(1 | f)` and the
+    # grouped HSGP term are covered.
+    @test !isempty(c.skipped)
+    @test all(s -> occursin("containing grouping", s.reason), c.skipped)
     @test any(d -> d.family === :ranef && d.grouping === :f, values(c.design))
     g = [d for d in values(c.design) if d.family === :ranef && d.grouping === :g]
     @test length(g) == 1 && only(g).column === :x
-    # a model with no covered cell gives the module without a chart
+    @test count(d -> d.family === :hsgp && d.group === :h, values(c.design)) == 1
+    # a model with no covered cell gives the module without a chart: a grouped
+    # term whose levels are correlated has level cells, which no chart covers
     none = RKBRMI(@brm data begin
-        mu ~ 1 + hsgp(t; k=3, by=h)
+        Omega ~ LKJCholesky(3, 2.0)
+        mu ~ 1 + hsgp(t; k=3, by=h, cor=Omega)
         sigma ~ Exponential(1.0)
         y ~ Normal(mu, sigma)
     end)
-    c = rk_centering_cells(none)
+    c = rk_centering_cells(none; hsgp_levels=true)
     @test c.cells === nothing && c.model === none.model
-    @test length(c.skipped) == length(adaptive_centering_cells(none).cells)
+    @test length(c.skipped) == length(adaptive_centering_cells(none; hsgp_levels=true).cells) > 0
+    @test all(s -> occursin("level cells", s.reason), c.skipped)
     @test jax_source(c.model, c.plan; cells=c.cells).text ==
           jax_source(none.model, rk_bound_plan(none)).text
 end
@@ -420,7 +422,9 @@ for u in POINTS:
         c = {k: jnp.asarray(v, dtype=jnp.float64) for k, v in chart.items()}
         q = m.from_model(u, c, **pm)
         back = m.to_model(q, c, **pm)
-        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1)
+        # A centred HSGP weight can be as small as exp(-150). An absolute
+        # step there would take the model coordinate far outside the prior.
+        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1) * jnp.minimum(1., jnp.abs(q))
         directional = (density(q + 1e-5 * direction, c) - density(q - 1e-5 * direction, c)) / 2e-5
         r["charts"].append({"q": enc(q), "to_model": enc(back),
             "roundtrip": enc(m.from_model(back, c, **pm)),
@@ -801,6 +805,155 @@ end
                                            shape[k]...) for k in keys(c.cells))]
         out = brm_jax_charted_run(src.text, plain.text, inputs, points, charts)
         @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
+        for (x, r) in zip(points, out["points"])
+            @test r["at_target"] ≈ r["plain"] rtol=1e-12
+            check_endpoints(c, rows, x, key -> (r["endpoints"][String(key)]["location"],
+                                                r["endpoints"][String(key)]["log_scale"]))
+            for (chart, cr) in zip(charts, r["charts"])
+                @test cr["to_model"] ≈ x rtol=1e-12 atol=1e-12
+                @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
+                jac = sum(keys(c.cells)) do key
+                    n = prod(shape[key])
+                    -sum(flat(chart[String(key)], n) .*
+                         flat(r["endpoints"][String(key)]["log_scale"], n))
+                end
+                @test cr["log_density"] ≈ r["plain"] + jac rtol=1e-10
+                @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
+                @test all(isfinite, cr["grad"])
+                @test cr["ad_directional"] ≈ cr["directional"] rtol=1e-6 atol=1e-6
+            end
+        end
+    end
+end
+
+# Grouped HSGP terms (`hsgp(t; by = h)`) on toy data. A term's levels share its
+# `sd` and length scale, so its weights, levels × basis functions, are one cell
+# centred on 0 whose log scale in every level is the term's spectral scales:
+# a named predictor with stated priors beside a random-effect block, beside an
+# ungrouped term, an anchored and clamped basis with a stated boundary factor,
+# two axes with a length scale each, and two independent grouped terms.
+function grouped_hsgp_models(data)
+    (
+        named=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            eta ~ 1 + x + (1 | g)
+            curve ~ 0 + hsgp(t; k=4, by=h)
+            length_scale(curve, hsgp(t)) ~ Uniform(0.2, 4.0)
+            sd(curve, hsgp(t)) ~ Normal(0.0, 1.0)
+            y ~ Normal(eta + curve, sigma)
+        end),
+        beside=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + hsgp(x; k=3) + hsgp(t; k=4, by=h)
+            y ~ Normal(mu, sigma)
+        end),
+        anchored=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            curve ~ 0 + hsgp(t; k=4, c=1.5, by=h, extrapolate=:clamp, anchor=0.0)
+            mu ~ 1
+            y ~ Normal(mu + curve, sigma)
+        end),
+        two_axes=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + hsgp(t, x; k=(3, 2), c=(1.5, 1.5), iso=false, by=h)
+            y ~ Normal(mu, sigma)
+        end),
+        paired=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + hsgp(x; k=3, by=g) + hsgp(t; k=4, by=h)
+            y ~ Normal(mu, sigma)
+        end),
+    )
+end
+
+# A covered latent's shape: levels × terms for a block, levels × basis
+# functions for a grouped HSGP term, one entry per row otherwise.
+function latent_shape(c, rows, key)
+    d = c.design[key]
+    d.family === :ranef &&
+        return (rows.blocks[rows.cells[first(d.rows)].block].n_levels, d.n_terms)
+    G = d.family === :hsgp && d.group !== nothing ?
+        length(unique(rows.cells[r].level_index for r in d.rows)) : 0
+    G == 0 ? (length(d.rows),) : (G, length(d.rows) ÷ G)
+end
+
+@stestset "grouped HSGP basis weights" begin
+    data = centering_data(; seed=13)
+    python = brm_jax_require_python()
+    @testset "$label" for (label, rk) in pairs(grouped_hsgp_models(data))
+        rows = adaptive_centering_cells(rk)
+        before = rkppl_source(rk)
+        identity_before = BRM._brm_rk_binding_identity(rk, "grouped-hsgp-test")
+        c = rk_centering_cells(rk)
+        @test c.cells !== nothing
+        c.cells === nothing && continue
+        @test isempty(c.skipped)
+        foreach(s -> @info("skipped", s), c.skipped)
+        @test rkppl_source(rk) == before
+        @test BRM._brm_rk_binding_identity(rk, "grouped-hsgp-test") == identity_before
+        @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
+        @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+              ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+        shape = Dict(key => latent_shape(c, rows, key) for key in keys(c.design))
+        grouped = [key for (key, d) in pairs(c.design) if d.family === :hsgp && d.group !== nothing]
+        groups = label === :paired ? [:g, :h] : [:h]
+        @test sort([c.design[key].group for key in grouped]) == groups
+        for key in grouped
+            d = c.design[key]
+            cells = rows.cells[d.rows]
+            G = length(unique(data[d.group]))
+            B = last(shape[key])
+            @test first(shape[key]) == G && G * B == length(d.rows)
+            @test d.levels isa Symbol
+            @test all(r -> rows.blocks[r.block].term == d.term, cells)
+            @test startswith(String(key), string(d.term, "."))
+            @test c.cells[key].location == 0.0 && c.cells[key].target == 0.0
+            # a grouped term's weights are coupled within each level, as an
+            # ungrouped term's are
+            @test c.cells[key].coupled === true
+            # one basis block per level; the rows in the latent's packed
+            # order, levels within each basis function
+            @test length(unique(r.block for r in cells)) == G
+            @test [r.effect for r in cells] == sort([r.effect for r in cells])
+            @test [r.level_index for r in cells] == repeat(1:G, B)
+            @test [r.term for r in cells] == repeat(1:B; inner=G)
+        end
+        label === :beside && @test count(d -> d.family === :hsgp, values(c.design)) == 2
+        label === :named && @test Set(d.family for d in values(c.design)) == Set((:hsgp, :ranef))
+        names = Tuple(unique!(Symbol[v for cell in values(c.cells)
+            for v in (cell.location, cell.log_scale) if v isa Symbol]))
+        points = centering_points(rk, rows)
+        query = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
+        for x in points
+            vals = Base.invokelatest(query, x)
+            value(v) = v isa Symbol ? (length(names) == 1 ? vals : vals[findfirst(==(v), names)]) : v
+            check_endpoints(c, rows, x, key -> (value(c.cells[key].location),
+                                                value(c.cells[key].log_scale)))
+            for key in grouped
+                ls = value(c.cells[key].log_scale)
+                @test size(ls) == shape[key]
+                @test all(ls[g, :] == ls[1, :] for g in 2:size(ls, 1))
+            end
+            # The endpoints read shared parameters only: changing the weights
+            # and effects changes none of them, as Target requires.
+            changed = copy(x)
+            changed[[r.effect for r in rows.cells]] .+= 0.7
+            @test Base.invokelatest(query, changed) == vals
+        end
+        python || continue
+        src = jax_source(c.model, c.plan; cells=c.cells)
+        plain = jax_source(rk.model, rk_bound_plan(rk))
+        inputs = rk_bound_data(rk, src)
+        @test inputs == rk_bound_data(rk, plain)
+        charts = [Dict(String(k) => 0.0 for k in keys(c.cells)),
+                  Dict(String(k) => 1.0 for k in keys(c.cells)),
+                  Dict(String(k) => reshape(collect(range(0.1, 0.9; length=prod(shape[k]))),
+                                           shape[k]...) for k in keys(c.cells))]
+        out = brm_jax_charted_run(src.text, plain.text, inputs, points, charts)
+        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
+        for key in keys(c.cells)
+            @test out["layout"][String(key)]["dims"] == collect(shape[key])
+        end
         for (x, r) in zip(points, out["points"])
             @test r["at_target"] ≈ r["plain"] rtol=1e-12
             check_endpoints(c, rows, x, key -> (r["endpoints"][String(key)]["location"],
