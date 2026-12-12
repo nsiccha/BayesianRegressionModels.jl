@@ -55,7 +55,7 @@ ragged_inline(data) = @brm data begin
     @plate for s in eachindex(A)
         cnt[s] = b .* A[s]
     end
-    y4 ~ Normal(X * reduce(vcat, cnt), 1.0)
+    y4 .~ Normal.(X * reduce(vcat, cnt), 1.0)
 end
 ragged_assigned(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
@@ -63,7 +63,7 @@ ragged_assigned(data) = @brm data begin
         cnt[s] = b .* A[s]
     end
     flat = reduce(vcat, cnt)
-    y4 ~ Normal(X * flat, 1.0)
+    y4 .~ Normal.(X * flat, 1.0)
 end
 ragged_oracle(u) = prior(u) + gauss(DATA.X * reduce(vcat, ragged_cells(u[1])), DATA.y4)
 # A vector of fixed width per cell.
@@ -72,7 +72,7 @@ fixed_inline(data) = @brm data begin
     @plate for s in eachindex(a1)
         cnt[s] = [b * a1[s], b * a2[s]]
     end
-    y4 ~ Normal(X * reduce(vcat, cnt), 1.0)
+    y4 .~ Normal.(X * reduce(vcat, cnt), 1.0)
 end
 fixed_oracle(u) = prior(u) + gauss(DATA.X * reduce(vcat, fixed_cells(u[1])), DATA.y4)
 # The cells `k` laid end to end.
@@ -81,7 +81,7 @@ ragged_selected(data) = @brm data begin
     @plate for s in eachindex(A)
         cnt[s] = b .* A[s]
     end
-    y4 ~ Normal(X3 * reduce(vcat, cnt[k]), 1.0)
+    y4 .~ Normal.(X3 * reduce(vcat, cnt[k]), 1.0)
 end
 ragged_selected_oracle(u) =
     prior(u) + gauss(DATA.X3 * reduce(vcat, ragged_cells(u[1])[DATA.k]), DATA.y4)
@@ -90,7 +90,7 @@ fixed_selected(data) = @brm data begin
     @plate for s in eachindex(a1)
         cnt[s] = [b * a1[s], b * a2[s]]
     end
-    y5 ~ Normal(W4 * reduce(vcat, cnt[k]), 1.0)
+    y5 .~ Normal.(W4 * reduce(vcat, cnt[k]), 1.0)
 end
 fixed_selected_oracle(u) =
     prior(u) + gauss(DATA.W4 * reduce(vcat, fixed_cells(u[1])[DATA.k]), DATA.y5)
@@ -100,7 +100,7 @@ one_cell(data) = @brm data begin
     @plate for s in eachindex(A)
         cnt[s] = b .* A[s]
     end
-    y4 ~ Normal(X3 * cnt[2], 1.0)
+    y4 .~ Normal.(X3 * cnt[2], 1.0)
 end
 one_cell_oracle(u) = prior(u) + gauss(DATA.X3 * ragged_cells(u[1])[2], DATA.y4)
 # A number per cell: the output is the vector.
@@ -109,7 +109,7 @@ scalar_cells(data) = @brm data begin
     @plate for s in eachindex(a1)
         cnt[s] = b * a1[s]
     end
-    y5 ~ Normal(W * cnt, 1.0)
+    y5 .~ Normal.(W * cnt, 1.0)
 end
 scalar_oracle(u) = prior(u) + gauss(DATA.W * (u[1] .* DATA.a1), DATA.y5)
 # The cell reads a value declared below the plate.
@@ -119,7 +119,7 @@ declared_below(data) = @brm data begin
         cnt[s] = scale .* A[s]
     end
     scale = exp(b)
-    y4 ~ Normal(X * reduce(vcat, cnt), 1.0)
+    y4 .~ Normal.(X * reduce(vcat, cnt), 1.0)
 end
 declared_below_oracle(u) =
     prior(u) + gauss(DATA.X * reduce(vcat, ragged_cells(exp(u[1]))), DATA.y4)
@@ -136,7 +136,7 @@ recurrence(data) = @brm data begin
         end
         series[i] = stock
     end
-    y4 ~ Normal(X * reduce(vcat, series), 1.0)
+    y4 .~ Normal.(X * reduce(vcat, series), 1.0)
 end
 recurrence_oracle(u) = prior(u) + gauss(DATA.X * reduce(vcat, recurrences(u[1])), DATA.y4)
 # Cells over the rows of a grouping, `v[rows[i]]`.
@@ -146,7 +146,7 @@ grouped(data) = @brm data begin
     @plate for i in eachindex(labels)
         cnt[i] = b .* v[rows[i]]
     end
-    y4 ~ Normal(X * reduce(vcat, cnt), 1.0)
+    y4 .~ Normal.(X * reduce(vcat, cnt), 1.0)
 end
 grouped_oracle(u) = prior(u) + gauss(DATA.X * (u[1] .* DATA.v), DATA.y4)
 
@@ -162,12 +162,6 @@ const CASES = (
     ("a @scan recurrence per cell", recurrence, recurrence_oracle),
     ("cells over a grouping's rows", grouped, grouped_oracle),
 )
-
-# On SBBRMI a cell's `@scan` whose seed reads only data and whose step reads a
-# parameter lands in Stan's transformed data and fails stanc ("Identifier `r`
-# not in scope"), with or without a matrix product: StanBlocks snag
-# `deterministic-sc-bcbb5d7f`. Its check passes once that fix lands.
-const SB_BLOCKED = ("a @scan recurrence per cell",)
 
 # Construction learns the length without the warning that it could not.
 function quiet_build(build)
@@ -186,18 +180,14 @@ for (label, build, oracle) in CASES
     @stestset "SBBRMI $label" begin
         stan_name = "plate_output_matrix_products_" * replace(label, r"[^A-Za-z0-9]+" => "_")
         brmi = quiet_build(build)
-        if label in SB_BLOCKED
-            @test_broken (consumer_stan(brmi, stan_name); true)
-        else
-            stan = consumer_stan(brmi, stan_name)
-            @test BridgeStan.param_unc_names(stan.model) == ["b"]
-            for u in POINTS
-                value, gradient = BridgeStan.log_density_gradient(
-                    stan.model, u; propto=false, jacobian=true)
-                @test value ≈ oracle(u) atol=2e-11 rtol=2e-11
-                reference = (oracle(u .+ 1e-5) - oracle(u .- 1e-5)) / 2e-5
-                @test only(gradient) ≈ reference atol=2e-7 rtol=2e-7
-            end
+        stan = consumer_stan(brmi, stan_name)
+        @test BridgeStan.param_unc_names(stan.model) == ["b"]
+        for u in POINTS
+            value, gradient = BridgeStan.log_density_gradient(
+                stan.model, u; propto=false, jacobian=true)
+            @test value ≈ oracle(u) atol=2e-11 rtol=2e-11
+            reference = (oracle(u .+ 1e-5) - oracle(u .- 1e-5)) / 2e-5
+            @test only(gradient) ≈ reference atol=2e-7 rtol=2e-7
         end
     end
 end
@@ -210,7 +200,7 @@ plate_fragment(data) = @brm data begin
     end
 end
 product_fragment(data) = @brm data begin
-    y4 ~ Normal(X * reduce(vcat, cnt), 1.0)
+    y4 .~ Normal.(X * reduce(vcat, cnt), 1.0)
 end
 @stestset "RKBRMI merged fragments" begin
     for (first, second) in ((plate_fragment, product_fragment),
@@ -231,7 +221,7 @@ earlier_output(data) = @brm data begin
         tot[s] = b * a1[s]
         cnt[s] = b * a2[s]
     end
-    y5 ~ Normal(W * tot .+ sum(cnt), 1.0)
+    y5 .~ Normal.(W * tot .+ sum(cnt), 1.0)
 end
 @stestset "RKBRMI an earlier output W * tot" begin
     backend, problem = consumer_problem(quiet_build(earlier_output))
