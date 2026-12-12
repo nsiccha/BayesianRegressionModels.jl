@@ -38,7 +38,8 @@ what [`brm_fitted_state`](@ref) returns. It holds
   these fitted values; a supplied prior
   argument must equal its fitted value, literal or read by name in the program;
 - `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
-  model must repeat;
+  model must repeat. A 0.2 declaration can gain explicit broadcast dots
+  when the entire emitted program still matches;
 - `program`: the fit's emitted program, which a replay must reproduce. Older
   spellings of macro locations, ragged joins, undotted cell addition and
   subtraction, and grouped HSGP levels are recognized when the program matches;
@@ -221,6 +222,44 @@ Base.@nospecializeinfer function _rk_fitted_constants(@nospecialize(rk::RKBRMI))
         for c in last(_brm_resolve_constants(parent(rk); prefix="brm_fitted_state")))
 end
 
+# A 0.2 export could spell an entrywise statement as `y ~ Normal(mu, s)`
+# even though its executable program already read `y .~ Normal.(mu, s)`.
+# Read the new declaration's tokens, including those in a plate. Only dots
+# on entrywise operators, math calls and observation laws may be new. A dot
+# in a number, string, field or qualified name is never a broadcast dot.
+# The complete program comparison still follows.
+function _rk_explicit_declaration(current, stored)
+    ncodeunits(current) > ncodeunits(stored) || return false
+    js = Base.JuliaSyntax
+    tokens = js.tokenize(current)
+    text(i) = js.untokenize(tokens[i], current)
+    previous = ""
+    rest = stored
+    for i in eachindex(tokens)
+        token = text(i)
+        isempty(token) && continue
+        if !startswith(rest, token)
+            startswith(token, '.') || return false
+            js.is_operator(tokens[i]) || string(js.kind(tokens[i])) == "." || return false
+            operator = token == "." && i < length(tokens) ? text(i + 1) : chopprefix(token, ".")
+            if operator == "("
+                name = Symbol(previous)
+                name in values(_RK_DERIVED_MATH) || name === :normal ||
+                    _brm_prior_constructor(_brm_export_binding(name)) || return false
+            else
+                dotted = Symbol(".", operator)
+                dotted === :.~ || dotted in values(_RK_DERIVED_BINOPS) ||
+                    dotted in values(_RK_DERIVED_CMP) || return false
+            end
+            token = chopprefix(token, ".")
+            startswith(rest, token) || return false
+        end
+        rest = chopprefix(rest, token)
+        previous = token
+    end
+    isempty(rest)
+end
+
 # The plan of `new_data` under the exported fits alone, as `reprocess` plans it
 # under the training data: every Julia-side fit and `constant(...)` value comes
 # from `state`, the fit-role inputs bind the replay data's own values (a
@@ -234,7 +273,8 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         "$prefix: a format-$(state.format) fitted state; this BRM reads format " *
         "$_BRM_FITTED_STATE_FORMAT, so export it again from the fit")
     declaration = _brm_declaration_text(template)
-    declaration == _brm_stable_declaration(state.declaration) || error(
+    stored = _brm_stable_declaration(state.declaration)
+    declaration == stored || _rk_explicit_declaration(declaration, stored) || error(
         "$prefix: the fitted state was exported from another model:\n" *
         "  fitted: $(state.declaration)\n  replay: $declaration")
     groups = _rk_resample_group_set(template, resample_groups; prefix)
@@ -277,6 +317,10 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     emitted = _rk_emit_ast(plan; documentation, coordinates=records)
     state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan,
         older_plan)
+    if stored != declaration
+        state = BRMFittedState((name === :declaration ? declaration : getfield(state, name)
+            for name in fieldnames(BRMFittedState))...)
+    end
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
     _rk_check_replay_terms(plan; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
@@ -424,12 +468,14 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     # HSGP spelling as well when the helper alone doesn't identify the era.
     if any(s -> startswith(s, "binding: _rk_kernel_stan_add") ||
             startswith(s, "binding: _rk_kernel_stan_sub"), stored)
-        legacy = compared(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, true) do
-            _rk_emit_ast(plan; documentation, laws=nothing, options...)
-        end)
-        ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
-            prefix), legacy
-        closest = _rk_closer_program(closest, legacy)
+        for spelling in (:plain, :broadcast)
+            legacy = compared(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, spelling) do
+                _rk_emit_ast(plan; documentation, laws=nothing, options...)
+            end)
+            ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
+                prefix), legacy
+            closest = _rk_closer_program(closest, legacy)
+        end
     end
     if !isempty(literals)
         legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing, options...))

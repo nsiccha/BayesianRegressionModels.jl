@@ -1599,11 +1599,12 @@ const _RK_LEGACY_CELL_ARITHMETIC = gensym(:legacy_cell_arithmetic)
 # comparison with a program saved by BRM 0.2.x reads a cell's undotted binary
 # `+`/`-` as Stan's.
 const _RK_STAN_CELL_ARITHMETIC = gensym(:stan_cell_arithmetic)
+_rk_legacy_cell_spelling() = get(task_local_storage(), _RK_LEGACY_CELL_ARITHMETIC, nothing)
 _rk_stan_cell_arithmetic() = get(task_local_storage(), _RK_STAN_CELL_ARITHMETIC, false) ||
-    get(task_local_storage(), _RK_LEGACY_CELL_ARITHMETIC, false)
+    !isnothing(_rk_legacy_cell_spelling())
 function _rk_kernel_stan_arithmetic(defs, bindings, taken, head, operands)
     if defs === nothing || any(operand -> Meta.isexpr(operand, :...), operands) ||
-            get(task_local_storage(), _RK_LEGACY_CELL_ARITHMETIC, false)
+            !isnothing(_rk_legacy_cell_spelling())
         helper = head === :+ ? _rk_kernel_stan_add : _rk_kernel_stan_sub
         return Expr(:call, _rk_value_callee!(bindings, helper, taken), operands...)
     end
@@ -1640,6 +1641,19 @@ end
 function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, julia=false,
         defs=nothing)
     value isa Expr || return value
+    # Before 0.2.359 a mixed scalar/vector sum called a bound helper.
+    # Julia parses a + b + c as one call but a .+ b .+ c as two. Restore
+    # that arity only when comparing the entire older program.
+    if !index && !julia && _rk_legacy_cell_spelling() === :broadcast &&
+            Meta.isexpr(value, :call) && first(value.args) in (:.+, :.-) &&
+            !_rk_kernel_unary_call(value)
+        op = first(value.args) === :.+ ? :+ : :-
+        operands = value.args[2:end]
+        while op === :+ && isxcall(first(operands), :.+)
+            operands = Any[first(operands).args[2:end]..., operands[2:end]...]
+        end
+        value = Expr(:call, op, operands...)
+    end
     if Meta.isexpr(value, :call)
         head = first(value.args)
         solver = _sb_cell_binding(scope, head)
