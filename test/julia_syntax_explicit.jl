@@ -447,3 +447,38 @@ end
     withenv(explicit, "BRM_SYNTAX_REPORT" => clean)
     @test !isfile(clean) || isempty(readlines(clean))
 end
+
+include(joinpath(@__DIR__, "..", "tools", "explicit_syntax.jl"))
+
+@stestset "a live syntax report rewrites a product and its observation" begin
+    mktempdir() do directory
+        path = joinpath(directory, "product.jl")
+        report = joinpath(directory, "issues.tsv")
+        source = """
+        let rows = (; x=[-1., 0.5, 2.], z=[0.25, -0.5, 1.], y=[-1., 0., 1.])
+            @brm rows begin
+                beta ~ Normal(0, 1)
+                mu = beta .* (x * z)
+                y ~ Normal(mu, 1)
+            end
+        end
+        """
+        write(path, source)
+        withenv("BRM_SYNTAX_REPORT" => report) do
+            @test_throws "x .* z" Base.include(@__MODULE__, path)
+        end
+        trial = ExplicitSyntax.migrate(report; dry_run=true, io=devnull)
+        @test read(path, String) == source
+        @test trial.changed == 1 && trial.unplaced == 0
+        @test ExplicitSyntax.migrate(report; io=devnull) == trial
+        @test read(path, String) == replace(source,
+            "x * z" => "x .* z", "y ~ Normal(" => "y .~ Normal.(")
+        model = Base.include(@__MODULE__, path)
+        rk = RKBRMI(model)
+        predict_mu = prepare_query(rk.model, rk_bound_plan(rk), (:mu,))
+        @test Base.invokelatest(predict_mu, [2.0]) ≈ [-0.5, -0.5, 4.0]
+        code = explicit_stan(model)
+        @test occursin("x .* z", code)
+        @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
+    end
+end
