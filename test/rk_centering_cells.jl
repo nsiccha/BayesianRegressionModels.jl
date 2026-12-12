@@ -722,14 +722,14 @@ function block_centering_models(data)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
             c ~ 1 + factor(h) + (1 | p | g)
-            y ~ Normal(a + b + c, sigma)
+            y .~ Normal.(a + b + c, sigma)
         end),
         # Two predictors on one design, each with a one-term block of its own.
         joint1=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | g)
             b ~ 1 + x + (1 | g)
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
     )
 end
