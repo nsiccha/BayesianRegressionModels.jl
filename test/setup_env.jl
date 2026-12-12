@@ -846,7 +846,13 @@ const PINS = [
     # gather `M[idx, :]` no longer fails with "Illegal replace ficticious phi"
     # (Enzyme snag bruno-qtcf-rk-re-2f0e4cdf; grouped `hsgp(x; by=g)` in
     # test/rk_law_overlay.jl, time smooths in test/component_collections.jl).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "8d569e3360f5c2cd52d46cfac862eeab67d16931"),  # dogfood
+    # f6e8c624 / libEnzyme 67292cb8 contains 8d569e33 and the repair
+    # `constant_rule_arguments` (0d636245, Enzyme snag const-data-in-an-50d406de):
+    # a custom rule receives an argument read from constant data as `Const`, so
+    # the sparse `mul!` rule of a bound `SparseMatrixCSC` times a model vector no
+    # longer builds and accumulates a zero-filled matrix shadow on every gradient
+    # (BRM snag sparse-data-matr-1677cc48; test/rk_sparse_data_matrix_gradient.jl).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "f6e8c6242347f575c338c9ad4b2b9286bd1f3af1"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag
