@@ -113,7 +113,8 @@ spelling_scale_floor(scale) = scale + 0.25
     for u in (zeros(layout.total), [0.15 * sin(i) for i in 1:layout.total])
         check_consumer_point(problem, u, v -> vector_law(constrain(layout, v)))
     end
-    @test occursin("Normal.(0.0, tau + eps())", emitted_source(backend))
+    # The element law's scale stays the live call (the vector route names it).
+    @test occursin("= tau + eps()", emitted_source(backend))
 end
 
 @stestset "truncated priors over any scalar family" begin
