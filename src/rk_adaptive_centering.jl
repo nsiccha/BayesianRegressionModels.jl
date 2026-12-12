@@ -695,7 +695,7 @@ end
 #
 # RK emits both as SBBRMI does, so their cells are SBBRMI's block types over RK
 # positions and the extension's car and cdar maps apply unchanged. A BYM2 field
-# is `sigma .* (sqrt.(rho .* inv_scale) .* phi_full .+ sqrt.(1 .- rho .* is_struct)
+# is `sigma .* (sqrt(rho) .* sqrt.(inv_scale) .* phi_full .+ sqrt.(1 .- rho .* is_struct)
 # .* theta)` (`_rk_ast_car_block!`), the SBBRMI emission with `inv_scale = 1 / s_c`,
 # an ICAR field `sigma .* phi_full`, and a scaled ICAR field
 # `sigma .* (sqrt.(inv_scale) .* phi_full .+ vcat(theta, 0.0)[island_pos])`; a `cdar` walk reads its standard-normal

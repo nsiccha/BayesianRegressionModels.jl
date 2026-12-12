@@ -639,11 +639,12 @@ function _brm_car_fitted_graph(names::Tuple{Vararg{Symbol}}, columns::Tuple)
 end
 
 # The position of `value` among sorted `levels` (an RK `car` field's node
-# labels, read per row in-graph by `brm_sorted_positions`).
+# labels, read per row in-graph by `brm_sorted_positions`). Interpolate the
+# label directly: `repr` calls `sprint`, which JAX's `prepare_data` cannot emit.
 function _brm_sorted_position(levels::AbstractVector, value)
     k = searchsortedfirst(levels, value)
     k <= length(levels) && isequal(levels[k], value) || error(
-        "RK backend: `car` area $(repr(value)) is not an area of the fitted graph")
+        "RK backend: `car` area `$value` is not an area of the fitted graph")
     k
 end
 # The position of `value` among a walk's sorted fitted groups or steps

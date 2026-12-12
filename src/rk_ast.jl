@@ -1741,12 +1741,15 @@ function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing
         push!(block.statements, Expr(:(=), island_effects,
             Expr(:ref, Expr(:call, :vcat, theta, 0.0), island_pos)))
     end
+    # As in rkppl_model(:car_bym2), keep the zero scale of an island
+    # outside the square root differentiated with respect to rho.
     value = scaled ?
         Expr(:call, :.*, sigma, Expr(:call, :.+,
             Expr(:call, :.*, _rk_ast_dotted(:sqrt, inv_scale), field), island_effects)) :
         bym2 ?
         Expr(:call, :.*, sigma, Expr(:call, :.+,
-            Expr(:call, :.*, _rk_ast_dotted(:sqrt, Expr(:call, :.*, rho, inv_scale)), field),
+            Expr(:call, :.*, Expr(:call, :.*, Expr(:call, :sqrt, rho),
+                _rk_ast_dotted(:sqrt, inv_scale)), field),
             Expr(:call, :.*, _rk_ast_dotted(:sqrt, Expr(:call, :.-, 1.0,
                 Expr(:call, :.*, rho, is_struct))), theta))) :
         Expr(:call, :.*, sigma, field)
@@ -1765,8 +1768,8 @@ function _rk_ast_car_block!(definitions, taken, term, positions; indices=nothing
         An areal (`car`) effect$(bym2 ? " in the BYM2 convolution" : ", intrinsic CAR (ICAR)").
 
         Draws the scale `$sigma`$(bym2 ? ", the mixing weight `$rho`, unstructured effects `$theta ~ Normal(0, 1)`" : "")
-        and $structured. Islands read 0. Returns each row's area effect,
-        $(bym2 ? "`$sigma .* (sqrt.($rho .* inv_scale) .* $field .+ sqrt.(1 .- $rho .* is_struct) .* $theta)`" :
+        and $structured. The structured part is zero on islands. Returns each row's area effect,
+        $(bym2 ? "`$sigma .* (sqrt($rho) .* sqrt.(inv_scale) .* $field .+ sqrt.(1 .- $rho .* is_struct) .* $theta)`" :
             "`$sigma .* $field`") at the row's area `$rows`."""
     call = _rk_ast_block_call!(definitions, taken, base,
         block, Expr(:ref, effects, rows); doc)

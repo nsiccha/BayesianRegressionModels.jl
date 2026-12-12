@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.582
+
+- RKBRMI's JAX modules compute each `car` row's position from its area
+  label and the fitted graph's node labels in `prepare_data`. The BYM2
+  mixing weight now has a finite gradient on graphs with islands. Each
+  island keeps only its unstructured effect. The statistical model and
+  coordinates are unchanged. The emitted program has changed, so regenerate
+  older modules and start a fresh fit when changing versions. Resume existing
+  checkpoints with their original version.
+
 ## 0.2.581
 
 - For `rw(week)` with numeric labels, the RKBRMI C++ data entry now

@@ -2804,10 +2804,15 @@ same binding: `log_density`, `log_prior`, `log_likelihood` and `log_jacobian`
 traced as arguments), `jax.grad` against the native Enzyme gradient, and
 `constrain` and `values=` outputs. One module also evaluates a second dataset
 with other sizes and other prior values given as data, whose RKPPL program is
-identical. Constructs that do not translate yet are `@test_broken`, each
-naming its gap. `BRM_JAX_REQUIRE=1` turns a missing `RK_JAX_PYTHON` into a
-failure instead of a skip; `BRM_JAX_WORKDIR=<dir>` keeps each run's module,
-inputs and Python stderr.
+identical. The BYM2 checks include graphs with islands, where the mixing
+weight must have a finite gradient. They also check that the module takes
+row labels and fitted node labels for a graph with repeated observations and
+an unobserved node. A two-area example reads an indexed BYM2 field in a
+logit predictor. Another combines BYM2 with an HSGP projected over
+integer and string grouping labels. Each `@test_broken` names a
+construct that does not translate yet. `BRM_JAX_REQUIRE=1` turns a missing
+`RK_JAX_PYTHON` into a failure instead of a skip. `BRM_JAX_WORKDIR=<dir>`
+keeps each run's module, inputs and Python stderr.
 
 ```sh
 RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk_jax_models.jl

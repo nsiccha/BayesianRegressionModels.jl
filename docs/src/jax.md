@@ -138,6 +138,13 @@ Julia. Exporting those values allows Python inference to run independently;
 preparing arbitrary new raw data entirely in Python requires an empty
 `UNTRANSLATED` mapping.
 
+For a `car` term, `prepare_data` finds each row's area in the fitted graph
+using the row labels and sorted node labels. This also works when a predictor
+reads the field through an index. A joint projection such as
+`hsgp(x; orthogonal_to = (:intercept, year, area))` still takes its fitted
+basis from Julia through `rk_bound_data(rk, source)`. The module uses the
+stored levels and coefficients to prepare the new rows.
+
 ```@eval
 results = Main.BRMDocsComparisons.example_module(:jax).JAXExampleResults
 run = Dict(r.key => r.value for r in results.table("run"))
