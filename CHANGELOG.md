@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.570
+
+- RKBRMI now reads all comma-separated generator ranges in their enclosing
+  scope. In `[i+j for i in 1:2, j in 1:i]` with data `i=3`, the result is
+  a 2 × 3 matrix. In a plate, a later range could silently read a single
+  entry of a vector and change the likelihood. Refit affected models.
+
 ## 0.2.569
 
 - On SBBRMI and RKBRMI, `@plate for i in axes(M, 1)` runs once per row

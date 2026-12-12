@@ -96,14 +96,14 @@ function _brm_substitute_free(x::Expr, values)
         inner = values
         function specification(spec)
             if Meta.isexpr(spec, :(=), 2)
-                source = _brm_substitute_free(spec.args[2], inner)
+                source = sub(spec.args[2])
                 inner = _brm_unbind(inner, _brm_bound_symbols!(Set{Symbol}(), spec.args[1]))
                 return Expr(:(=), spec.args[1], source)
             elseif Meta.isexpr(spec, :filter)
                 specs = map(specification, spec.args[2:end])
                 return Expr(:filter, _brm_substitute_free(first(spec.args), inner), specs...)
             end
-            _brm_substitute_free(spec, inner)
+            sub(spec)
         end
         specs = map(specification, x.args[2:end])
         return Expr(:generator, _brm_substitute_free(first(x.args), inner), specs...)
