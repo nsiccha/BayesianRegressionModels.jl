@@ -684,6 +684,8 @@ end
 # joint block's coefficients × predictors matrix, each term centred on its
 # predictor's column of it.
 function block_centering_models(data)
+    # `M` is a numeric matrix column: its design states its width as `size(X, 2)`.
+    matrix_data = merge(data, (; M=hcat(data.x, data.t)))
     (
         shared=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
@@ -722,6 +724,34 @@ function block_centering_models(data)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + (1 | p | g)
             sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
+            y ~ Normal(a + b, sigma)
+        end),
+        # The two predictors share X but the budget gives each slope a
+        # different prior scale. Only the intercept in each beta_pop vector
+        # has a population record. Budgeted contrasts are unpaired too.
+        r2d2joint=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + t + factor(h) + (1 | p | g)
+            b ~ 1 + x + t + factor(h) + (1 | p | g)
+            sd(:, p) ~ r2d2(mean_R2=0.4, prec_R2=3, concentration=1.2,
+                            reference_scale=sigma, include=(:population, :contrasts))
+            y ~ Normal(a + b, sigma)
+        end),
+        # Without :contrasts, the factor still contributes its level shares.
+        r2d2population=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + factor(h) + (1 | p | g)
+            b ~ 1 + x + (1 | p | g)
+            sd(:, p) ~ r2d2(reference_scale=sigma, include=:population)
+            y ~ Normal(a + b, sigma)
+        end),
+        # The budget over a matrix column's coefficients: the design's width
+        # comes from the layout, and again only the intercepts are located.
+        r2d2matrix=RKBRMI(@brm matrix_data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + M + (1 | p | g)
+            b ~ 1 + x + (1 | p | g)
+            sd(:, p) ~ r2d2(reference_scale=sigma, include=:population)
             y ~ Normal(a + b, sigma)
         end),
         r2d2slopes=RKBRMI(@brm data begin
@@ -804,6 +834,19 @@ function check_block_centering_models(models)
         label in (:joint, :three) && @test terms == [3]
         label === :joint1 && @test sum(terms) == 2
         label in (:shared, :student, :r2d2, :r2d2slopes, :known, :slopes) && @test terms == [2]
+        if label in (:r2d2joint, :r2d2population, :r2d2matrix)
+            @test terms == [2]
+            # Both predictors' terms at each of centering_data's 8 levels of g.
+            @test length(rows.cells) == 2 * 8
+            @test !occursin("brm_joint_population_effects(", before)
+            @test all(r -> r.location.coefficient != 0, rows.cells)
+            label === :r2d2matrix && @test occursin(r"size\(\w+, 2\)", before)
+            if label in (:r2d2joint, :r2d2matrix)
+                @test all(r -> isempty(r.location.terms), rows.cells)
+            else
+                @test any(r -> !isempty(r.location.terms), rows.cells)
+            end
+        end
         label in (:student1,) && @test terms == [1]
         label === :split && @test terms == [1, 1]
         label === :zero && @test only(values(c.cells)).location == 0.0
