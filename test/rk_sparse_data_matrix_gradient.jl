@@ -2,7 +2,7 @@
 # matrix times a model vector on RKBRMI, under plain Enzyme Reverse (BRM snag
 # sparse-data-matr-1677cc48).
 #
-# `y ~ Poisson(M * daily .+ 0.1)` sums a daily series over reporting windows:
+# `y .~ Poisson.(M * daily .+ 0.1)` sums a daily series over reporting windows:
 # each row of the 0/1 matrix `M` covers seven days. BRM emits the plain
 # product, and ReactiveKernels hands a sparse `M` to `LinearAlgebra.mul!`.
 # Before Enzyme's dogfood repair `constant_rule_arguments` (Enzyme snag
@@ -37,8 +37,8 @@ const sparse_window_builder = @brm begin
     a ~ Normal(0, 1)
     b ~ Normal(0, 1)
     daily = exp.(a .+ b .* t)
-    y1 ~ Poisson(M1 * daily .+ 0.1)
-    y2 ~ Poisson(M2 * daily .+ 0.1)
+    y1 .~ Poisson.(M1 * daily .+ 0.1)
+    y2 .~ Poisson.(M2 * daily .+ 0.1)
 end
 
 # Row `k` of a window matrix covers days `k + shift` to `k + shift + 6`.

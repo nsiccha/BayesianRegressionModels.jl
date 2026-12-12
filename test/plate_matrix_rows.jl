@@ -36,7 +36,7 @@ by_rows(data) = @brm data begin
     G = reshape(g, N, n)
     @plate for p in groups(series)
         theta ~ Dirichlet(n, 1.0)
-        y[p] ~ Normal(mu[p] .+ G[p, :] * theta, sigma)
+        y[p] .~ Normal.(mu[p] .+ G[p, :] * theta, sigma)
     end
 end
 # The same model, one column at a time.
@@ -48,7 +48,7 @@ by_columns(data) = @brm data begin
     g2 = g[p2]
     @plate for p in groups(series)
         theta ~ Dirichlet(n, 1.0)
-        y[p] ~ Normal(mu[p] .+ theta[1] .* g1[p] .+ theta[2] .* g2[p], sigma)
+        y[p] .~ Normal.(mu[p] .+ theta[1] .* g1[p] .+ theta[2] .* g2[p], sigma)
     end
 end
 # Through a binding, in a plate over the series labels.
@@ -60,7 +60,7 @@ by_binding(data) = @brm data begin
     rows = groups(series => labels)
     @plate for i in eachindex(labels)
         theta ~ Dirichlet(n, 1.0)
-        y[rows[i]] ~ Normal(mu[rows[i]] .+ G[rows[i], :] * theta, sigma)
+        y[rows[i]] .~ Normal.(mu[rows[i]] .+ G[rows[i], :] * theta, sigma)
     end
 end
 # Rows of a data matrix, against its columns read one at a time.
@@ -69,7 +69,7 @@ data_rows(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
     @plate for p in groups(series)
         w ~ Normal(0.0, 1.0)
-        y[p] ~ Normal(b .+ X[p, :] * [w, 1.0], sigma)
+        y[p] .~ Normal.(b .+ X[p, :] * [w, 1.0], sigma)
     end
 end
 data_columns(data) = @brm merge(data, (; x1=data.X[:, 1], x2=data.X[:, 2])) begin
@@ -77,7 +77,7 @@ data_columns(data) = @brm merge(data, (; x1=data.X[:, 1], x2=data.X[:, 2])) begi
     b ~ Normal(0.0, 1.0)
     @plate for p in groups(series)
         w ~ Normal(0.0, 1.0)
-        y[p] ~ Normal(b .+ w .* x1[p] .+ x2[p], sigma)
+        y[p] .~ Normal.(b .+ w .* x1[p] .+ x2[p], sigma)
     end
 end
 
@@ -359,7 +359,7 @@ end
         @plate for i in axes(X, 1)
             mu[i] = b * (X[i] + sum(X[i, :]))
         end
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     x = [P.X[i] + sum(P.X[i, :]) for i in axes(P.X, 1)]
     reference = @brm (; x, P.y) begin
