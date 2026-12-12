@@ -184,11 +184,14 @@ function _brm_prune_cell_body(@nospecialize(raw), key::Symbol, wanted)
         names
     end
     before, after = used(indices), used(kept)
+    lam = first(getargs(cell.rhs))
+    first_axis = _brm_kernel_first_axis(lam, cell.positionals)
     keep_formal = [!(p in before) || p in after for p in cell.params]
+    # Even an unread range still sizes the surviving statements.
+    first_axis && (keep_formal[1] = true)
     params = cell.params[keep_formal]
     positionals = cell.positionals[keep_formal]
 
-    lam = first(getargs(cell.rhs))
     expression = _brm_inline_expr(lam)
     signature = expression.args[1] isa Symbol && length(params) == 1 ?
                 only(params) : Expr(:tuple, params...)
@@ -196,7 +199,7 @@ function _brm_prune_cell_body(@nospecialize(raw), key::Symbol, wanted)
     # The indexed outputs stay the cell's own; a backend reads only the ones
     # the remaining body still binds.
     lam isa _BRMInlineBody && (lambda = _BRMInlineBody(lambda, _brm_inline_scope(lam),
-        nothing, _brm_inline_outputs(lam), nothing))
+        nothing, _brm_inline_outputs(lam), first_axis ? lam.plate : nothing))
     rhs = ExprColumn(kernel, lambda, positionals...; getkwargs(cell.rhs)...)
     lhs = first(getargs(cell.op))
     NamedColumn(name(raw), ExprColumn(~, lhs, rhs; getkwargs(cell.op)...))

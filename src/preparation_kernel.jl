@@ -14,6 +14,19 @@ function _brm_kernel_value_input(value::ExprColumn{typeof(~)})
     rhs isa ExprColumn && (getf(rhs) === kernel || getf(rhs) isa BRMComponent)
 end
 
+# The first positional of axes(x, 1) supplies the domain. Vectors, including
+# predictors and collections of plate outputs, already iterate one cell per
+# entry. An assignment can return either a matrix or a vector at run time.
+function _brm_kernel_first_axis(body, arguments)
+    body isa _BRMInlineBody && body.plate !== nothing && body.plate.first_axis || return false
+    anchor = first(arguments)
+    anchor isa NamedColumn || return false
+    value = parent(anchor)
+    value isa DataColumn && return parent(value) isa AbstractMatrix
+    _brm_kernel_value_input(value) && return !_brm_is_plate_declaration(value)
+    value isa ExprColumn{typeof(~)} && last(getargs(value)) isa ExprColumn{<:_BRMMatrixMarker}
+end
+
 _brm_collect_data_columns!(_acc, _x) = nothing
 _brm_collect_data_columns!(acc, x::NamedColumn) = begin
     p = parent(x)

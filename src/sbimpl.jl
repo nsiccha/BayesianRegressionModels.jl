@@ -3307,8 +3307,10 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
                 "sbimpl: reprocess: kernel(...) counts its subjects from a per-subject ",
                 "column, but the new data carries none of `", join(columns, "`, `"),
                 "`; include at least one of them.")
-            new_data[key] = _sb_reprocess_column_length(df, columns[found],
-                "kernel per-subject column")
+            column = columns[found]
+            new_data[key] = column === get(e.const_, :first_axis, nothing) ?
+                size(_brm_df_column(df, column), 1) :
+                _sb_reprocess_column_length(df, column, "kernel per-subject column")
         else
             subjects = _sb_reprocess_kernel_cells(df, e.raw_ref, e.const_; freeze)
             new_data[key] = length(subjects)
@@ -4154,6 +4156,18 @@ function _sb_kernel_lp_buckets(lp_cols; ragged_cols=())
     end
 end
 
+# The cell already receives row i from EachRow. Substitute it inside the
+# transpose that _sb_cell_value emits for M[i, :], so a row read alone
+# needs no extra plate input to carry the index.
+_sb_plate_row(x, source, param) = x
+function _sb_plate_row(x::Expr, source, param)
+    if Meta.isexpr(x, :ref, 3) && x.args[1] === source &&
+            Meta.isexpr(x.args[2], :brm_plate_index) && x.args[3] === :(:)
+        return param
+    end
+    Expr(x.head, map(a -> _sb_plate_row(a, source, param), x.args)...)
+end
+
 # Substitute a bare symbol inside a do-block cell body. `:kw` names and the
 # field half of `a.b` are syntactic positions, never value references, so they
 # are left alone; a `QuoteNode` is opaque. Dotted calls also use `:.`, but
@@ -4498,6 +4512,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     # Indexes stay aligned with `dcols[2:end]` until after the `ragged(...)`
     # substitutions, which address `slice_params` positionally.
     unbound_idx = Set(_sb_kernel_unbound_cell_idx(dcols[2:end], params, body_stmts))
+    first_axis = _brm_kernel_first_axis(lam, dcols[2:end]) ? name(dcols[2]) : nothing
     dcol_names    = Symbol[]
     lp_cols       = Any[]
     read_outputs  = Symbol[]
@@ -4534,7 +4549,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
         if parent(c) isa DataColumn
             v = parent(parent(c))
             data[k] = v
-        elseif _brm_kernel_value_input(c)
+        elseif k === first_axis || _brm_kernel_value_input(c)
             # Read assignments, components and producer plates on their own
             # result axes, without inferring rows from their shared inputs.
             push!(value_inputs, k)
@@ -4572,6 +4587,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     # `slice_params` is sliced after the `ragged(...)` substitutions below.
     kept = [j for j in eachindex(dcol_names) if j ∉ unbound_idx]
     kept_names = dcol_names[kept]
+    cell_count(k) = k === first_axis ? size(data[k], 1) : length(data[k])
 
     # n_subjects + long-format guard (pre-grouped: one row per subject).
     #
@@ -4609,9 +4625,9 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
         nsub = length(g_vals)
         for k in kept_names
             (k in lp_names || k in ragged_names || !haskey(data, k)) && continue
-            length(data[k]) == nsub || error(
+            cell_count(k) == nsub || error(
                 "sbimpl: kernel(...) per-cell column `$k` has ",
-                "$(length(data[k])) entries for the $nsub cells of `",
+                "$(cell_count(k)) entries for the $nsub cells of `",
                 "$(name(group_col))`; a per-cell data column belongs to the ",
                 "cell label column's frame, one entry per cell row.")
         end
@@ -4624,7 +4640,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
         # columns or, when the cell slices only LPs (beside omitted outcomes),
         # of the per-subject columns those LPs read.
         lp_names = union(Set(name(c) for c in lp_cols), read_outputs, value_inputs)
-        counted = [(k, length(data[k])) for k in kept_names if k ∉ lp_names]
+        counted = [(k, cell_count(k)) for k in kept_names if k ∉ lp_names]
         isempty(counted) &&
             foreach(c -> append!(counted, _brm_kernel_lp_data_lengths(c)), lp_cols)
         isempty(counted) && isempty(value_inputs) && error(
@@ -4642,25 +4658,25 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
         # order). Replayed on a new frame, the count is the length of the first
         # of these columns that frame carries — see the `:kernel_subject_count`
         # reprocess branch. A forecast replay's frame lacks the response.
-        if nsub === nothing
-            # A plate over only a derived array gets its extent from that
-            # value, in the emitted program, rather than a frozen guessed
-            # length of one of the expression's dependencies.
+        if nsub === nothing || first_axis in value_inputs
+            # A derived array can own the plate's extent. Take that axis
+            # from the emitted value even when the cell also slices data.
             nsub_sym = nothing
         else
             data[nsub_sym] = nsub
         end
         vector_names = Set(name(c) for c in lp_cols if !isnothing(_brm_parameter_length(c)))
         columns = Tuple(k for (k, _) in counted if k ∉ vector_names)
-        if nsub === nothing
+        if nsub_sym === nothing
             nothing # The emitted value, not preparation data, owns the extent.
         elseif isempty(columns)
             # Sampled vectors supply a fitted axis, never a raw-data column.
             _sb_record_static!(data, nsub_sym)
         else
+            options = (; from_data_length=true, columns)
+            first_axis in columns && (options = merge(options, (; first_axis)))
             _sb_record_preproc!(data, nsub_sym, PreprocEntry(
-                :kernel_subject_count, (; from_data_length = true, columns),
-                first(columns), false))
+                :kernel_subject_count, options, first(columns), false))
         end
     else
         # ORDER: cells stay in ROW order, deliberately. `_sb_linear_predictor!`
@@ -4790,8 +4806,16 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     # formula cell's prepared inputs and removed the positionals it consumed,
     # so an output is recognised by its name, not by its authored position.
     outputs = Set(dcol_names[j] for j in kept if _sb_plate_output(dcols[j + 1], data))
-    plate_inputs = Any[input in outputs ? Expr(:call, brm_plate_cells, input) : input
+    plate_inputs = Any[input in outputs ? Expr(:call, brm_plate_cells, input) :
+        input === first_axis ? Expr(:call, brm_plate_axis, input) : input
         for input in kept_names]
+    if first_axis !== nothing
+        # A direct M[i] reads the first entry of row i. Rewrite it before
+        # binding M[i, :] to the entire row, so the two reads stay distinct.
+        param = first(params)
+        plate_body = _sb_subst_sym(plate_body, param, Expr(:call, brm_plate_axis_entry, param))
+        plate_body = _sb_plate_row(plate_body, first_axis, param)
+    end
     if _brm_plate_has_index(plate_body)
         occupied = _rk_source_symbols!(Set{Symbol}(keys(data)), plate_body)
         union!(occupied, kept_params)

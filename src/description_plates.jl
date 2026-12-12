@@ -21,7 +21,7 @@ end
 _brmd_plate_read(_name, _value, _header, _authored) = nothing
 
 # The authored plate of a kernel, or `nothing`: its loop `index`, the `anchor`
-# of an `eachindex(x)` range or the `header` grouping of a `groups(g)` range,
+# of an `eachindex(x)` or `axes(x, 1)` range or the `header` grouping of a `groups(g)` range,
 # the model-scope `bindings` it reads in authored order, its `outputs`
 # (`name[i] = …`) and one `reads` record per kernel formal.
 function _brmd_plate(body, params, outer)
@@ -31,7 +31,7 @@ function _brmd_plate(body, params, outer)
         _brmd_plate_read(name, value, plate.header, get(plate.authored_reads, name, nothing))
     end
     any(isnothing, reads) && return nothing
-    (; plate.index, plate.anchor, plate.header, plate.bindings, body.outputs, reads)
+    (; plate.index, plate.anchor, plate.first_axis, plate.header, plate.bindings, body.outputs, reads)
 end
 
 _brmd_cell_plate(c) = get(c.provenance, :cell_plate, nothing)
@@ -127,7 +127,8 @@ function _brmd_plate_fragment(c, plate)
     row = _brmd_plate_row_math(plate)
     prose = String[]; equations = String[]
     if plate.header === nothing
-        push!(prose, _brmd_text(c, :plate_cell; owner, index, anchor=plate.anchor))
+        key = plate.first_axis ? :plate_cell_axis : :plate_cell
+        push!(prose, _brmd_text(c, key; owner, index, anchor=plate.anchor))
     else
         (; group, order) = plate.header
         rows = _brmd_plate_rows_math(plate, nothing)

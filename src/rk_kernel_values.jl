@@ -498,12 +498,13 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
     isempty(getkwargs(rhs)) || error("RK backend: kernel `$name` has unsupported control keywords")
     scope = _brm_inline_scope(first(getargs(rhs)))
     output_reads = _brm_kernel_output_reads(brmi)
-    direct_lps = [argument for argument in arguments
-        if argument isa NamedColumn && parent(argument) isa ExprColumn{typeof(~)} &&
-            !_brm_kernel_value_input(argument)]
+    first_axis = _brm_kernel_first_axis(first(getargs(rhs)), arguments)
+    direct_lps = [argument for (i, argument) in enumerate(arguments)
+        if !(first_axis && i == 1) && argument isa NamedColumn &&
+            parent(argument) isa ExprColumn{typeof(~)} && !_brm_kernel_value_input(argument)]
     # Assignments, components and producer plates own their result axes;
     # walking their shared inputs as formula columns invents a row count.
-    value_inputs = any(_brm_kernel_value_input, arguments)
+    value_inputs = first_axis || any(_brm_kernel_value_input, arguments)
     ragged_cols = [argument for argument in arguments
         if argument isa ExprColumn && getf(argument) === ragged]
     buckets = _sb_kernel_lp_buckets(direct_lps; ragged_cols)
@@ -538,7 +539,16 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
     scanned = _rk_scan_observed_params(raw_body, params)
     scan_observed = Any[]
     for (i, argument) in enumerate(arguments)
-        if argument isa ExprColumn && getf(argument) === ragged
+        if first_axis && i == 1
+            source = _rk_kernel_column_name(argument)
+            column = nothing
+            if parent(argument) isa DataColumn
+                column = source
+                columns[source] = parent(parent(argument))
+                push!(outer_lengths, size(columns[source], 1))
+            end
+            push!(inputs, (; source, kind=:first_axis, rows=nothing, column))
+        elseif argument isa ExprColumn && getf(argument) === ragged
             value, group = _brm_kernel_ragged_args(argument; prefix="RK backend")
             value isa NamedColumn || error("RK backend: ragged input must name a column or predictor")
             if _rk_kernel_omitted_response(argument, keys(output_reads)) &&
@@ -1738,7 +1748,8 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     bound(input) = input.kind === :gather || haskey(kernel.columns, input.source)
     authored = first(input for input in kernel.inputs if input.kind !== :omitted)
     data = filter(bound, Any[slice.inputs..., kernel.inputs...])
-    axis = bound(authored) || isempty(data) ? authored : first(data)
+    # A matrix's first axis is its domain even beside a bound vector.
+    axis = authored.kind === :first_axis || bound(authored) || isempty(data) ? authored : first(data)
     inputs = Dict(zip(slice.params, slice.inputs))
     # A ragged join computes its row partition in the graph from bound raw
     # columns, and the plate then iterates the bound cell label column. A join
@@ -1897,9 +1908,10 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     merge!(names, declared)
     documented_body = _rk_documentation_block(Expr(:block, body...), documentation;
         path=(kernel.name,), names)
+    iterator = axis.kind === :first_axis ? Expr(:call, :axes, range, 1) :
+        Expr(:call, :eachindex, range)
     push!(statements, Expr(:macrocall, Symbol("@plate"), LineNumberNode(0),
-        Expr(:for, Expr(:(=), index, Expr(:call, :eachindex, range)),
-            documented_body)))
+        Expr(:for, Expr(:(=), index, iterator), documented_body)))
 end
 
 # A broadcast's extent can follow from data even when its entries read a
@@ -2387,7 +2399,7 @@ end
 function _rk_kernel_dependencies(kernel::_RKPreparedKernelAssignment, dependencies)
     reads = _rk_kernel_reads(kernel)
     unread = Set{Symbol}(input.source for (param, input) in zip(kernel.params, kernel.inputs)
-        if !(param in reads))
+        if input.kind !== :first_axis && !(param in reads))
     setdiff!(unread, reads)
     union(setdiff(Set{Symbol}(dependencies), unread), kernel.globals)
 end

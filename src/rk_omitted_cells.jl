@@ -114,7 +114,8 @@ function _rk_likelihood_reach(program, kernels, observations, submodels)
             _brm_cell_value_refs!(reads, statement)
         end
         for (param, input) in zip(kernel.params, kernel.inputs)
-            param in reads && input.kind !== :omitted && visit(input.source)
+            (input.kind === :first_axis || param in reads && input.kind !== :omitted) &&
+                visit(input.source)
         end
         for name in collect(reads)
             name in locals && continue
@@ -176,7 +177,7 @@ function _rk_with_kernel_reads(program, kernels, authored, owners)
         kernel === nothing && return operation
         reads = _rk_kernel_reads(kernel)
         sources = Set{Symbol}(input.source for (param, input) in zip(kernel.params, kernel.inputs)
-            if param in reads)
+            if input.kind === :first_axis || param in reads)
         union!(sources, kernel.globals)
         for name in reads
             k = get(owners, name, 0)

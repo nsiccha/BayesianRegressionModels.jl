@@ -24,6 +24,11 @@ StanBlocks.@deffun begin
     # carriers already iterate one value per cell. EachCol is a compiler view.
     @inline brm_plate_cells(x) = x
     @inline brm_plate_cells(x::matrix[k, n]) = EachCol(x)
+    # axes(x, 1) iterates the actual first axis of a model or data array.
+    @inline brm_plate_axis(x) = x
+    @inline brm_plate_axis(x::matrix[k, n]) = EachRow(x)
+    @inline brm_plate_axis_entry(x) = x
+    @inline brm_plate_axis_entry(x::row_vector[n]) = x[1]
     @inline brm_plate_sum(x::vector[n]) = sum(x)
     @inline brm_plate_sum(x::int[n]) = sum(x)
     @inline brm_plate_sum(x::matrix[k, n]) = x * rep_vector(1.0, cols(x))

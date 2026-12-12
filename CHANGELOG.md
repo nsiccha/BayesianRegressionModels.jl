@@ -12,6 +12,11 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.569
+
+- On SBBRMI and RKBRMI, `@plate for i in axes(M, 1)` runs once per row
+  of a data or model matrix. The cell can read `M[i, :]` as a vector.
+
 ## 0.2.568
 
 - RKBRMI now requires ReactiveKernels 0.1.672. Its C++ entries accept nested
