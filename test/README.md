@@ -3760,10 +3760,12 @@ developed paths enter one resolve on Julia 1.10, where `[sources]` in
 source of truth: an exact revision is checked out deliberately, so the
 environment does not drift with local branches.
 
-On Julia 1.11 and later, setup temporarily removes the active project's URL
-sources before developing those exact paths, then restores the authored
-`Project.toml` on success or failure. This avoids a URL/path source conflict
-without losing the project's comments or recorded pins.
+Setup develops the exact paths in a temporary project without `[sources]`
+to avoid a URL/path conflict on Julia 1.11 and later. It copies any existing
+test manifest into that project and replaces the test manifest only after
+instantiation succeeds. It then activates `test/` for the libEnzyme preferences
+and precompilation. Setup never writes `test/Project.toml`, so stopping it
+at any point leaves local pin edits and comments intact.
 
 Every pin first checks `~/.local/state/kb-agents/git-mirrors/<Name>.jl.git`.
 When that mirror contains the exact revision, materialization uses it without
