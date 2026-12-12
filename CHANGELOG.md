@@ -36,7 +36,10 @@ instead of failing at run time.
     `y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)`.
     `Ref(arg)` passes an argument whole to every entry's law
     (`b .~ Categorical.(Ref(p))`), and an undotted law under `.~` is one law
-    every entry is drawn from (`b .~ Categorical(p)`). A mixture whose
+    every entry is drawn from (`b .~ Categorical(p)`). For a probability
+    vector `p`, BRM refuses `b .~ Categorical.(p)` even when the number of
+    observations equals the number of categories. That broadcast passes
+    just one probability to each call. A mixture whose
     components differ by entry lists each entry's laws with `vcat.`:
     `y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))`; one
     whose components are the same for every entry is

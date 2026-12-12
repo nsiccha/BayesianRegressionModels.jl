@@ -159,6 +159,29 @@ end
     end))
 end
 
+@stestset "a plate keeps the written law when a slice needs an alias" begin
+    data = (; y=[[0.2, 0.5], [0.6]])
+    @test_throws "Write `y[i] .~ Normal.(v[i] + sum(v), 1)`" @brm data begin
+        v[1:2] .~ Normal.(0, 1)
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(v[i] + sum(v), 1)
+        end
+    end
+    model = @brm data begin
+        v[1:2] .~ Normal.(0, 1)
+        @plate for i in eachindex(y)
+            y[i] .~ Normal.(v[i] + sum(v), 1)
+        end
+    end
+    v = [0.1, 0.4]
+    mu = v .+ sum(v)
+    terms = [normal_terms(data.y[i], mu[i]) for i in eachindex(data.y)]
+    # Each coordinate shifts the means of its own cell and of every cell.
+    slopes = [sum(data.y[i] .- mu[i]) for i in eachindex(data.y)]
+    check_shared(check_rk_source_roundtrip(RKBRMI(model)), stan_backend(model), v,
+        terms, sum(logpdf.(Normal(), v)), slopes .+ sum(slopes) .- v; grouped=true)
+end
+
 @stestset "omitting a response on prediction replay" begin
     for build in (fixed_law, fixed_broadcast, sampled_law, sampled_broadcast)
         model = build(rows(3))
