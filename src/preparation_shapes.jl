@@ -211,10 +211,9 @@ function _brm_operand_shape(x::ExprColumn)
     isempty(shapes) ? () : Base.Broadcast.broadcast_shape(shapes...)
 end
 
-# Whether a `@plate` read next to this matrix is probed for its shape
-# (`preparation_plate_shapes.jl`): a matrix with more than one row and column,
-# and not square, contracts a read of its width and broadcasts others. A square
-# matrix contracts the read unprobed, as Julia does for a vector of its width.
+# Probe a plate output beside a rectangular matrix to check the contracted
+# dimension and distinguish a scalar factor. Bare `*` always uses Julia's
+# product, including for a square matrix.
 function _brm_shape_decides(matrix::AbstractMatrix)
     rows, cols = size(matrix)
     rows > 1 && cols > 1 && rows != cols
@@ -297,8 +296,8 @@ function _brm_probe_value(x::NamedColumn, cache)
         isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)
     end
 end
-# Each operator keeps its model-scope meaning: `exp(v)` and `v * w` act per
-# entry, a chosen matrix product contracts and a row scaling broadcasts.
+# Whole-array calls and products have their own nodes. The remaining
+# elementwise nodes already passed the Julia syntax check on their operands.
 function _brm_probe_value(x::ExprColumn, cache)
     f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f)) && return nothing

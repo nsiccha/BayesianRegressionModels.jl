@@ -14692,12 +14692,9 @@ function _sb_scalar_expr(x::ExprColumn{F}, data) where {F<:Union{_BRMMatrixProdu
     end
     _sb_julia_stan_call(getf(x), (left, right))
 end
-# Formula arithmetic is element-wise by intent -- `loc = loc_loc + loc_slope * cdslope`
-# on two length-n vectors means Stan's `.*`, not matrix/dot product. Translate `*`
-# and `/` to their dotted variants so Stan's typechecker accepts vector-vector
-# operands (and scalar operands broadcast correctly in either form). Addition /
-# subtraction already element-wise-broadcast in Stan between vectors, no change
-# needed there.
+# The Julia syntax pass separates whole-array calls and matrix products.
+# Only scalar scaling and explicit entrywise products reach the elementwise
+# multiply below. In particular `v * w` for two vectors fails at model build.
 _sb_scalar_expr(x::ExprColumn, data) = begin
     # A plate output reads one value per cell (`sb_plate_outputs.jl`).
     read = _sb_plate_output_read(x, data)
