@@ -368,7 +368,7 @@ end
             y[i] ~ Normal(b * x[i], 1.0)
         end
     end
-    check_cell_read(cells, reference, "row_only")
+    check_same(cells, reference, "row_only")
 end
 
 @stestset "a cell slice M[i] beside M[i, :] takes its own name" begin
