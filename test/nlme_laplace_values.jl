@@ -105,6 +105,22 @@ end
     @test only(responses).scale === :shape
 end
 
+@stestset "sparse row scales distinguish entrywise calls from whole-array calls" begin
+    function scale_sign(f, values)
+        expr = BRM._BRMPreparedExpr(f, (values,), (;))
+        BRM._brm_spl_scale_sign(expr, Set{Symbol}(), Set{Symbol}(), (;), length(values))
+    end
+    for f in (sqrt, BRM._BRMBroadcastCall(sqrt, :root))
+        @test scale_sign(f, [1., 4.]) === :positive
+        @test scale_sign(f, [0., 4.]) === :nonnegative
+        @test scale_sign(f, [-1., 4.]) === :unknown
+    end
+    @test scale_sign(BRM._BRMJuliaCall(sqrt), [1., 4.]) === :unknown
+    @test scale_sign(BRM._BRMBroadcastCall(inv, :inv), [1., 4.]) === :positive
+    @test scale_sign(BRM._BRMBroadcastCall(inv, :inv), [0., 4.]) === :unknown
+    @test scale_sign(inv, [1., 4.]) === :unknown
+end
+
 @stestset "affine predictor offsets and noisy Gaussian measurements share sparse rows" begin
     d = (; site=["a", "b", "a", "c"], reading=[0.4, -0.8, 0.6, 0.1],
         y=[0, 3, 2, 1], variance=[0.2, 0.3, 0.1, 0.4], flag=[0, 1, 0, 1],

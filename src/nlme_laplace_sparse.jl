@@ -519,6 +519,9 @@ function _brm_spl_scale_sign(x, scalars, static, data, n)
         return all(>(0), v) ? :positive : :nonnegative
     end
     x isa _BRMPreparedExpr && isempty(x.kwargs) || return :unknown
+    # A dotted built-in such as sqrt. keeps the entrywise function itself.
+    # Aliases and inv. use _BRMBroadcastCall. A matrix square root keeps its
+    # _BRMJuliaCall and gives no entrywise sign guarantee.
     broadcast = x.callable isa _BRMBroadcastCall
     f = broadcast ? x.callable.f : x.callable
     signs = map(arg -> _brm_spl_scale_sign(arg, scalars, static, data, n), x.args)
@@ -529,7 +532,7 @@ function _brm_spl_scale_sign(x, scalars, static, data, n)
         return all(==(:positive), signs) ? :positive : :nonnegative
     elseif f === (/) && length(signs) == 2 && last(signs) === :positive
         return first(signs)
-    elseif broadcast && length(signs) == 1
+    elseif length(signs) == 1 && (broadcast || _brm_is_elementwise_builtin(f))
         f === sqrt && return only(signs)
         f === inv && only(signs) === :positive && return :positive
     end
