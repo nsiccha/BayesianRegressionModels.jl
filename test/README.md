@@ -61,14 +61,13 @@ versions and resolved together by `setup_env.jl` on Julia 1.10.
 value expressions on RKBRMI: the reported lower-triangular fill, a generator,
 a typed comprehension, a comprehension in a likelihood argument, one a data
 matrix contracts with, a generator passed to a caller-defined function, a
-filter and a module constant (`pi`). Each density and native Enzyme reverse
-gradient is compared with a plain-Julia oracle and finite differences, the
-fill also with the same model through a caller-defined function. It checks
-that iteration names hide a data column and a model value of the same name,
-and that SBBRMI refuses the comprehension by name. A nested `for`
-comprehension's density is checked and its gradient is `@test_broken`: Enzyme
-cannot differentiate `collect` of a flattened generator (Enzyme snag
-`reverse-through-f22f5200`).
+filter, a module constant (`pi`) and a nested `for` comprehension. It compares
+each density with a plain-Julia oracle and each native Enzyme reverse gradient
+with finite differences. It also compares the fill with the same model through
+a caller-defined function, checks that iteration names hide a data column and
+a model value of the same name, and checks that SBBRMI refuses the comprehension
+by name. The nested case requires Enzyme's `reverse_phi_anything_bytes` repair
+for `collect` of a flattened generator.
 
 `prediction_trace_reuse.jl` counts Stan traces in draw transport and population
 projection: one lazy trace per model or plan, none for stored descriptors.

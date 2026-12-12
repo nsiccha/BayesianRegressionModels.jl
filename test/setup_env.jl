@@ -852,7 +852,11 @@ const PINS = [
     # the sparse `mul!` rule of a bound `SparseMatrixCSC` times a model vector no
     # longer builds and accumulates a zero-filled matrix shadow on every gradient
     # (BRM snag sparse-data-matr-1677cc48; test/rk_sparse_data_matrix_gradient.jl).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "f6e8c6242347f575c338c9ad4b2b9286bd1f3af1"),  # dogfood
+    # 0b1958ee / libEnzyme 53a4fcd8 contains f6e8c624 and cc635d02, which
+    # registers `reverse_phi_anything_bytes` (Enzyme snag reverse-through-f22f5200).
+    # Reverse can differentiate the flattened generator collected by a nested
+    # `for` comprehension in test/model_comprehensions.jl.
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "0b1958ee91c595a01e94d7d53bb948f3726fc9ba"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag
