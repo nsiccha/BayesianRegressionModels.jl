@@ -6,8 +6,8 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         a ~ Normal(0,1)
         b ~ Normal(0,1)
         sigma ~ Exponential(1)
-        mu=a+b*x
-        y ~ Normal(mu,sigma)
+        mu=a.+b*x
+        y .~ Normal.(mu,sigma)
     end
     backend,problem=consumer_problem(model)
     stan=consumer_stan(model,"value-arithmetic-original")
@@ -31,31 +31,31 @@ value_array_kw(x,a;offset=0.)=x .+ a .+ offset
     cases=(
         ("nested",@brm(data,begin
             a ~ Normal(0,1)
-            q=a+x*offset/(1+x^2)
-            mu=log1p(exp(q))/(sqrt(2)+1)
-            y ~ Normal(mu,1)
+            q=a.+x.*offset./(1 .+x.^2)
+            mu=log1p.(exp.(q))/(sqrt(2)+1)
+            y .~ Normal.(mu,1)
         end), a->log1p.(exp.(a .+ data.x.*data.offset./(1 .+ data.x.^2)))./(sqrt(2)+1)),
         ("reduction",@brm(data,begin
             a ~ Normal(0,1)
             mu=a+sum(x)
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end), a->a+sum(data.x)),
         ("vector-index",@brm(data,begin
             a ~ Normal(0,1)
             v=[a,2]
-            mu=v[1]+v[2]*x
-            y ~ Normal(mu,1)
+            mu=v[1].+v[2]*x
+            y .~ Normal.(mu,1)
         end), a->a .+ 2data.x),
         ("whole-call",@brm(data,begin
             a ~ Normal(0,1)
             mu=value_array_kw(x,a;offset=.3)
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end), a->data.x .+ a .+ .3),
         ("scalar-math",@brm(data,begin
             a ~ Normal(0,1)
             q=exp(a)/(1+exp(a))
             mu=log(q)
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end), a->log(exp(a)/(1+exp(a))))
     )
     for (label,model,location) in cases
@@ -74,7 +74,7 @@ value_array_kw(x,a;offset=0.)=x .+ a .+ offset
     model=@brm scalar begin
         a ~ Normal(0,1)
         mu=a+x/2
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     _,problem=consumer_problem(model)
     check_consumer_point(problem,[.13],u->logpdf(Normal(),u[1])+

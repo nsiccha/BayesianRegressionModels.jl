@@ -4,16 +4,16 @@ using BayesianRegressionModels, Random, Serialization
 
 normal(data) = @brm data begin
     mu ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 scaled(data) = @brm data begin
     mu ~ 0 + zscale(x)
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 0.7)
+    y .~ Normal.(mu, 0.7)
 end
 changed(data) = @brm data begin
     mu ~ Normal(1, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 weighted_mean(s) = vec(s.positions*s.weights)
 weighted_variance(s) = vec((s.positions .- weighted_mean(s)).^2*s.weights)

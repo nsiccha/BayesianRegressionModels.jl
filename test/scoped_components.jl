@@ -6,7 +6,7 @@ using BayesianRegressionModels, Distributions
 using StanBlocks
 
 @brm function calibration(x, shared_scale)
-    value = a + b * x
+    value = a .+ b * x
     a ~ Normal(0, shared_scale)
     b ~ Normal(1, 0.2)
     return value
@@ -15,7 +15,7 @@ end
 @brm function nested(x, shared_scale)
     inner ~ calibration(x, shared_scale)
     shift ~ Normal(0, 0.3)
-    return inner + shift
+    return inner .+ shift
 end
 
 @brm function deviations(x, shared_scale)
@@ -25,7 +25,7 @@ end
 
 @brm function observed_calibration(x, y, shared_scale)
     value ~ calibration(x, shared_scale)
-    y ~ Normal(value, 0.7)
+    y .~ Normal.(value, 0.7)
     return value
 end
 
@@ -51,7 +51,7 @@ end
 
 @brm function nested_cell_field(x, scale)
     inner ~ cell_field(x, scale)
-    return inner + 0.1
+    return inner .+ 0.1
 end
 
 @brm function shape_field(x, theta)
@@ -69,22 +69,22 @@ using ..ScopedCalibration: calibration, nested, deviations
 const repeated = @brm begin
     left ~ calibration(x_left, shared_scale)
     right ~ calibration(x_right, shared_scale)
-    y_left ~ Normal(left, obs_sd)
-    y_right ~ Normal(right, obs_sd)
+    y_left .~ Normal.(left, obs_sd)
+    y_right .~ Normal.(right, obs_sd)
     shared_scale ~ Exponential(1)
     obs_sd ~ Exponential(1)
 end
 
 
 const expanded = @brm begin
-    left = left_a + left_b * x_left
-    right = right_a + right_b * x_right
+    left = left_a .+ left_b * x_left
+    right = right_a .+ right_b * x_right
     left_a ~ Normal(0, shared_scale)
     left_b ~ Normal(1, 0.2)
     right_a ~ Normal(0, shared_scale)
     right_b ~ Normal(1, 0.2)
-    y_left ~ Normal(left, obs_sd)
-    y_right ~ Normal(right, obs_sd)
+    y_left .~ Normal.(left, obs_sd)
+    y_right .~ Normal.(right, obs_sd)
     shared_scale ~ Exponential(1)
     obs_sd ~ Exponential(1)
 end
@@ -97,7 +97,7 @@ end
             field ~ $component(x, scale)
             quantity ~ 1 + offset(2 * field)
             effect(quantity, Intercept) ~ Normal(0, 1)
-            y ~ Normal(quantity[read_row], 0.7)
+            y .~ Normal.(quantity[read_row], 0.7)
             scale ~ Exponential(1)
         end; mod=ScopedCalibration)
         model = builder(data)
@@ -126,7 +126,7 @@ end
         field ~ shape_field(x, theta)
         quantity ~ 1 + offset(field) + offset(fixed)
         effect(quantity, Intercept) ~ Normal(0, 1)
-        y ~ Normal(quantity, 0.7)
+        y .~ Normal.(quantity, 0.7)
         theta ~ Normal(0, 1)
     end; mod=ScopedCalibration)
     @test_throws r"offset of a plate output requires one real scalar per cell" begin
@@ -184,32 +184,32 @@ using ..ScopedCalibration: calibration, nested, deviations, observed_calibration
 
 const nesting = @brm begin
     field ~ nested(x, scale)
-    y ~ Normal(field, 0.7)
+    y .~ Normal.(field, 0.7)
     scale ~ Exponential(1)
 end
 const vector = @brm begin
     field ~ deviations(x, scale)
-    y ~ Normal(field, 0.7)
+    y .~ Normal.(field, 0.7)
     scale ~ Exponential(1)
 end
 const plate_body = @brm begin
     field ~ cell_field(x, scale)
-    y ~ Normal(field, 0.7)
+    y .~ Normal.(field, 0.7)
     scale ~ Exponential(1)
 end
 const formula_body = @brm begin
     field ~ intercept_field(x)
-    y ~ Normal(field, 0.7)
+    y .~ Normal.(field, 0.7)
 end
 const regression_body = @brm begin
     field ~ regression_field(x)
-    y ~ Normal(field, 0.7)
+    y .~ Normal.(field, 0.7)
 end
 const rows = @brm begin
     field ~ calibration(x, scale)
     log(quantity) ~ 1 + offset(field) + offset(fixed)
     effect(quantity, Intercept) ~ Normal(0, 1)
-    y ~ Normal(quantity, 0.7)
+    y .~ Normal.(quantity, 0.7)
     scale ~ Exponential(1)
 end
 const cells = @brm begin
@@ -223,31 +223,31 @@ end
 
 @brm function defaults(x; scale=0.5)
     a ~ Normal(0, scale)
-    return x + a
+    return x .+ a
 end
 const default_calls = @brm begin
     left ~ defaults(x)
     right ~ defaults(x; scale=0.8)
-    y ~ Normal(left + right, 0.7)
+    y .~ Normal.(left + right, 0.7)
 end
 
 @brm function calibrated(x)
     anchor = constant(mean(x))
     value ~ 1 + zscale(x)
     effect(value, :) ~ Normal(0, 1)
-    return value + anchor
+    return value .+ anchor
 end
 const fitted_calls = @brm begin
     left ~ calibrated(x_left)
     right ~ calibrated(x_right)
-    y_left ~ Normal(left, 0.7)
-    y_right ~ Normal(right, 0.7)
+    y_left .~ Normal.(left, 0.7)
+    y_right .~ Normal.(right, 0.7)
 end
 
 const selected_rows = @brm begin
     field ~ calibration(x, scale)
     selected = field[pick]
-    y ~ Normal(selected, 0.7)
+    y .~ Normal.(selected, 0.7)
     scale ~ Exponential(1)
 end
 const observations_inside = @brm begin
@@ -318,7 +318,7 @@ using BayesianRegressionModels, Distributions
 @brm function documented(x)
     "Local intercept, unique to this call."
     a ~ Normal(0, 1)
-    return x + a
+    return x .+ a
 end
 @brm function enclosing(x)
     "Call the documented component."
@@ -328,7 +328,7 @@ end
 const model = @brm begin
     left ~ enclosing(x)
     right ~ documented(x)
-    y ~ Normal(left + right, 0.7)
+    y .~ Normal.(left + right, 0.7)
 end
 end
 
@@ -337,12 +337,12 @@ using BayesianRegressionModels, Distributions
 "Keep this header on the original definition."
 @brm function replaceable(x)
     a ~ Normal(0, 1)
-    return a + x
+    return a .+ x
 end
 const original = replaceable
 @brm function replaceable(x)
     a ~ Normal(0, 2)
-    return a + x
+    return a .+ x
 end
 const replacement = replaceable
 end
@@ -398,7 +398,7 @@ module ScopedErrors
 using BayesianRegressionModels, Distributions
 @brm function unbound(x)
     a ~ Normal(0, caller_scale)
-    return a + x
+    return a .+ x
 end
 @brm function recursive(x)
     inner ~ recursive(x)
@@ -406,12 +406,12 @@ end
 end
 const missing_input = @brm begin
     field ~ unbound(x)
-    y ~ Normal(field, 1)
+    y .~ Normal.(field, 1)
     caller_scale ~ Exponential(1)
 end
 const cyclic = @brm begin
     field ~ recursive(x)
-    y ~ Normal(field, 1)
+    y .~ Normal.(field, 1)
 end
 end
 
@@ -598,8 +598,8 @@ using BayesianRegressionModels, Distributions
 @brm function bounds(x, scale)
     a ~ Normal(0, scale)
     b ~ Normal(1, 0.2)
-    lo = a + b * x
-    return (; lo, hi = a - b * x)
+    lo = a .+ b * x
+    return (; lo, hi = a .- b * x)
 end
 
 # Two linear predictors whose unit effects share one correlation block.
@@ -614,21 +614,21 @@ end
 @brm function shifted(x, scale)
     inner ~ bounds(x, scale)
     shift ~ Normal(0, 0.3)
-    return (up = inner.lo + shift, down = inner.hi)
+    return (up = inner.lo .+ shift, down = inner.hi)
 end
 
 const fields = @brm begin
     k ~ bounds(x, scale)
-    y1 ~ Normal(k.lo, 0.5)
-    y2 ~ Normal(k.lo + k.hi, 0.5)
+    y1 .~ Normal.(k.lo, 0.5)
+    y2 .~ Normal.(k.lo + k.hi, 0.5)
     scale ~ Exponential(1)
 end
 const offset_field = @brm begin
     k ~ bounds(x, scale)
     log(q) ~ 1 + offset(k.hi)
     effect(q, Intercept) ~ Normal(0, 1)
-    y1 ~ Normal(q, 0.5)
-    y2 ~ Normal(k.lo, 0.5)
+    y1 .~ Normal.(q, 0.5)
+    y2 .~ Normal.(k.lo, 0.5)
     scale ~ Exponential(1)
 end
 # A parent binding may take the field's own name; the plate slices it.
@@ -644,50 +644,50 @@ const plate_fields = @brm begin
 end
 const nested_fields = @brm begin
     o ~ shifted(x, scale)
-    y1 ~ Normal(o.up, 0.5)
-    y2 ~ Normal(o.down, 0.5)
+    y1 .~ Normal.(o.up, 0.5)
+    y2 .~ Normal.(o.down, 0.5)
     scale ~ Exponential(1)
 end
 const kinetic_fields = @brm begin
     kin ~ kinetics(x, unit)
     recovery = kin.recovery
-    y1 ~ Normal(recovery, 0.5)
-    y2 ~ Normal(kin.decay, 0.5)
+    y1 .~ Normal.(recovery, 0.5)
+    y2 .~ Normal.(kin.decay, 0.5)
 end
 const kinetic_expanded = @brm begin
     recovery ~ 1 + x + (1 | p | unit)
     decay ~ 1 + (1 | p | unit)
     effect(recovery, :) ~ Normal(0, 1)
     effect(decay, :) ~ Normal(0, 1)
-    y1 ~ Normal(recovery, 0.5)
-    y2 ~ Normal(decay, 0.5)
+    y1 .~ Normal.(recovery, 0.5)
+    y2 .~ Normal.(decay, 0.5)
 end
 # A grouped field is row-aligned through its label input: a formula offset.
 const kinetic_offset = @brm begin
     kin ~ kinetics(x, unit)
-    y1 ~ Normal(kin.recovery, 0.5)
+    y1 .~ Normal.(kin.recovery, 0.5)
     log(q) ~ 1 + offset(kin.decay)
     effect(q, Intercept) ~ Normal(0, 1)
-    y2 ~ Normal(q, 0.5)
+    y2 .~ Normal.(q, 0.5)
 end
 const kinetic_offset_expanded = @brm begin
     recovery ~ 1 + x + (1 | p | unit)
     decay ~ 1 + (1 | p | unit)
     effect(recovery, :) ~ Normal(0, 1)
     effect(decay, :) ~ Normal(0, 1)
-    y1 ~ Normal(recovery, 0.5)
+    y1 .~ Normal.(recovery, 0.5)
     log(q) ~ 1 + offset(decay)
     effect(q, Intercept) ~ Normal(0, 1)
-    y2 ~ Normal(q, 0.5)
+    y2 .~ Normal.(q, 0.5)
 end
 const unknown_field = @brm begin
     k ~ bounds(x, scale)
-    y1 ~ Normal(k.mid, 0.5)
+    y1 .~ Normal.(k.mid, 0.5)
     scale ~ Exponential(1)
 end
 const bare_read = @brm begin
     k ~ bounds(x, scale)
-    y1 ~ Normal(k, 0.5)
+    y1 .~ Normal.(k, 0.5)
     scale ~ Exponential(1)
 end
 # A call inside a plate cell: each cell owns its locals and reads its fields.
@@ -878,18 +878,18 @@ const rates = @brm begin
     nested ~ wrapped_rates(unit_n)
     mu ~ 1 + (1 | g)
     effect(mu, :) ~ Normal(0, 1)
-    y_l ~ Normal(left, sigma)
-    y_r ~ Normal(right, sigma)
-    y_n ~ Normal(nested, sigma)
-    z ~ Normal(mu, sigma)
+    y_l .~ Normal.(left, sigma)
+    y_r .~ Normal.(right, sigma)
+    y_n .~ Normal.(nested, sigma)
+    z .~ Normal.(mu, sigma)
     sigma ~ Exponential(1)
 end
 
 const strata = @brm begin
     a ~ arm_slopes(x, subject, arm)
     b ~ heavy_sites(site)
-    y ~ Normal(a, sigma)
-    y2 ~ Normal(b, sigma)
+    y .~ Normal.(a, sigma)
+    y2 .~ Normal.(b, sigma)
     sigma ~ Exponential(1)
 end
 end
