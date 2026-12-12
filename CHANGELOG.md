@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.569
+
+- In an `@plate` cell, SBBRMI now reads `M[idx[i], :]` as a vector when
+  `idx[i]` is an integer from data. This matches Julia and RKBRMI even
+  when the indices repeat or reorder rows. A literal row such as `M[2, :]`
+  also gives a vector. Selecting rows with an index vector keeps a matrix.
+
 ## 0.2.568
 
 - RKBRMI now requires ReactiveKernels 0.1.672. Its C++ entries accept nested

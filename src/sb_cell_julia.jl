@@ -29,11 +29,31 @@
 # callable `@brm` evaluated, and `_sb_scalar_expr` spells it through the same
 # `_sb_julia_stan_call` table.
 
+# The plate slices each positional once. An integer vector therefore binds
+# a scalar index, while a vector of index vectors still binds a vector.
+# Use the final parameter names: a slice can be aliased when the cell also
+# reads the whole input, and grouping introduces its own row parameters.
+struct _SBCellScope
+    mod::Module
+    integer_params::Set{Symbol}
+end
+function _SBCellScope(mod, data, names, params)
+    indices = Set{Symbol}(param for (key, param) in zip(names, params)
+        if get(data, key, nothing) isa AbstractVector{<:Integer})
+    _SBCellScope(mod, indices)
+end
+_sb_cell_module(scope::Module) = scope
+_sb_cell_module(scope::_SBCellScope) = scope.mod
+_sb_cell_scalar_index(index, scope) = index isa Integer || Meta.isexpr(index, :brm_plate_index)
+_sb_cell_scalar_index(index::Symbol, scope::_SBCellScope) = index in scope.integer_params
+
 # The value `head` names in `scope`, or `nothing` when nothing binds it there.
 # A name BRM exports that `scope` does not bind, because it only `import`s BRM
 # or because two packages it `using`s export the name, is BRM's binding, as in
 # a formula (`_brm_scoped_name`).
 _sb_cell_binding(scope, head) = nothing
+_sb_cell_binding(scope::_SBCellScope, head::Union{Symbol,Expr}) =
+    _sb_cell_binding(scope.mod, head)
 _sb_cell_binding(scope, component::BRMComponent) = component
 _sb_cell_binding(scope::Module, head::Symbol) =
     isdefined(scope, head) ? getfield(scope, head) : _brm_export_binding(head)
@@ -184,10 +204,9 @@ function _sb_cell_value(x::Expr, scope)
             map(a -> _sb_cell_argument(a, scope), x.args[2].args), scope)
     elseif x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
         return Expr(:., _sb_cell_value(x.args[1], scope), x.args[2])
-    elseif x.head === :ref && length(x.args) == 3 &&
-            Meta.isexpr(x.args[2], :brm_plate_index) && x.args[3] === :(:)
-        # Row `i` at the cell index, `M[i, :]`, is a vector in Julia and a
-        # `row_vector` in Stan: its transpose is the Julia value.
+    elseif Meta.isexpr(x, :ref, 3) && x.args[3] === :(:) &&
+            _sb_cell_scalar_index(x.args[2], scope)
+        # A single row is a vector in Julia and a row_vector in Stan.
         return Expr(:call, :transpose, Expr(:ref, _sb_cell_value(x.args[1], scope), x.args[2:3]...))
     end
     Expr(x.head, (_sb_cell_value(a, scope) for a in x.args)...)
@@ -203,7 +222,7 @@ function _sb_cell_family(x, scope; lhs=nothing)
     Meta.isexpr(x, :call) || return _sb_cell_value(x, scope)
     head = first(x.args)
     callable = _sb_cell_binding(scope, head)
-    callable isa BRMComponent && return _sb_component_cell_call(callable, x, scope)
+    callable isa BRMComponent && return _sb_component_cell_call(callable, x, _sb_cell_module(scope))
     callable === family_by && return _sb_cell_family_by(x, scope, lhs)
     callable === LocationScale && return _sb_cell_location_scale(x, scope)
     callable === Ordinal && return _sb_cell_ordinal(x, scope)

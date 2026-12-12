@@ -4781,7 +4781,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     end
     # The cell is Julia source; give StanBlocks its Stan spellings.
     body_stmts = _sb_cell_statements(_sb_cell_ar1_normal_calls(body_stmts, kept_params),
-        _brm_inline_scope(lam))
+        _SBCellScope(_brm_inline_scope(lam), data, kept_names, kept_params))
     plate_body = Expr(:block, body_stmts...)
     # A producer's collected or indexed side output holds whole cells.
     # In particular, fixed-width vectors are stored as matrix columns, so
