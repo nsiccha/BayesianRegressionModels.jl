@@ -223,7 +223,11 @@ end
 # the shared population design whose label is a population coefficient that
 # `coordinate(label)` resolves to a sampled, unbounded coordinate (0 otherwise),
 # on `n` rows.
-function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate)
+# `row_source` names a data column on the predictor's rows, for a caller that
+# knows them when no population column or observed response does: an
+# intercept-only predictor read only inside a `@plate` likelihood.
+function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate;
+                                   row_source=nothing)
     out = _AdaptiveNumericColumn[]
     op = linear_predictor_op(brmi, predictor)
     isnothing(op) && return out
@@ -233,7 +237,9 @@ function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate)
     terms = Tuple(t for t in _brm_additive_terms(rhs) if
                   !_brm_prepares_term(t) && !(t isa ExprColumn{typeof(offset)}))
     design = _brm_population_design(predictor, terms, context.data,
-                                    get(context.target_obs, predictor, nothing))
+                                    get(context.target_obs, predictor, nothing);
+                                    fallback_row_source=isnothing(row_source) ? nothing :
+                                        () -> row_source)
     isnothing(design) && return out
     names = popcoefnames(brmi, predictor)
     for column in design.columns

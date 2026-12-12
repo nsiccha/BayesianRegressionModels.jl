@@ -797,7 +797,7 @@ function _rk_adaptive_cdar_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
         L = r.cor_factor
         cdiag = L === nothing ? ones(P) : [sum(abs2, view(L, p, :)) for p in 1:P]
         push!(out, _CDARAdaptiveCenteringBlock(r.predictor, r.declaration, P, W, effects,
-            sigma..., rho..., cdiag))
+            sigma..., rho..., cdiag, isnothing(L) ? nothing : Matrix{Float64}(L)))
     end
     out
 end

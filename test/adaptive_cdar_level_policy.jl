@@ -1,0 +1,318 @@
+# test/adaptive_cdar_level_policy.jl — the public `cdar_coordinates` policy of
+# `adaptive_centering_problem` (decision 08pzxwi on snag
+# cdar-shared-walk-ba8bb383): `:level`, the default, composes the fixed cdar
+# level frame with WarmupHMC's own pair and Markov-chain adaptation;
+# `:innovations` keeps the per-innovation cells (test/adaptive_cdar_centering.jl).
+# Both backends, through the public wrapper only: density, gradient and
+# coordinates of the original model, the controls report, the refused
+# combinations, rejected scales and a short warm-up.
+#
+# Run: julia --project=test test/adaptive_cdar_level_policy.jl
+using Test, BayesianRegressionModels, WarmupHMC, LinearAlgebra, Random
+using StanBlocks, ReactiveKernels, ReactiveKernelsPPL
+import DifferentiationInterface as DI
+import Enzyme
+import LogDensityProblems as LDP
+
+const BRM = BayesianRegressionModels
+const EXT = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
+const AD = DI.AutoEnzyme()
+const DATA = (;
+    t=[1, 1, 2, 2, 3, 3], world=ones(Int, 6), g=["a", "b", "a", "b", "a", "b"],
+    x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], C=[1.0 0.4; 0.4 2.0],
+    y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
+# The reported shape: one shared path, an intercept and a group effect on the
+# same predictor. Then correlated group coefficients beside a correlated walk.
+const SHARED = @brm(DATA, begin
+    mu ~ 1 + (1 | g) + cdar(t; by=world)
+    y ~ Normal(mu, 1)
+end)
+const CORRELATED = @brm(DATA, begin
+    mu ~ 1 + x + (1 + x | g) + cdar(t; by=g, cor=C)
+    y ~ Normal(mu, 1)
+end)
+
+function build(builder, backend)
+    if backend === :sb
+        sb = SBBRMI(builder; mod=@__MODULE__, total_groups=())
+        problem = Base.invokelatest(StanBlocks.stan_instantiate, sb)
+        sb, problem, (;)
+    else
+        rk = RKBRMI(builder)
+        rk, rk_logdensity_problem(rk; ad_backend=AD), (; fields=true)
+    end
+end
+
+wrap(model, problem, kw; extra...) =
+    adaptive_centering_problem(model, problem, AD; kw..., extra...)
+
+function finite_gradient(f, x; h=1e-6)
+    map(eachindex(x)) do j
+        a, b = copy(x), copy(x)
+        a[j] += h
+        b[j] -= h
+        (f(a) - f(b)) / (2h)
+    end
+end
+
+n_states(map) = sum(length(c.states) for c in map.indexed.chains; init=0)
+
+# Built before the testsets that evaluate densities, so they run in a world
+# that holds the compiled model's code.
+const SHARED_SB = build(SHARED, :sb)
+
+@testset "cdar_coordinates chooses the frame; :level is the default" begin
+    for backend in (:sb, :rk), builder in (SHARED, CORRELATED)
+        model, problem, kw = build(builder, backend)
+        default = WarmupHMC.reparametrizer(wrap(model, problem, kw))
+        @test default isa WarmupHMC.ComposedReparametrization
+        @test default.fixed isa EXT._BRMCDARFixedMap
+        @test WarmupHMC.reparametrizer(wrap(model, problem, kw;
+            cdar_coordinates=:level)) isa WarmupHMC.ComposedReparametrization
+        legacy = WarmupHMC.reparametrizer(wrap(model, problem, kw;
+            cdar_coordinates=:innovations))
+        @test legacy isa WarmupHMC.IndexedReparametrization
+        @test_throws "cdar_coordinates must be :level or :innovations" wrap(model,
+            problem, kw; cdar_coordinates=:levels)
+    end
+    # On RKBRMI `fields = true` stays the activation: without it the walk
+    # passes through, whatever `cdar_coordinates` says.
+    rk, problem, _ = build(SHARED, :rk)
+    @test WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD)) isa
+        WarmupHMC.IndexedReparametrization
+end
+
+@testset "the level frame is the original model: density, gradient, draws" begin
+    rng = Xoshiro(9017)
+    for backend in (:sb, :rk), builder in (SHARED, CORRELATED)
+        model, problem, kw = build(builder, backend)
+        d = LDP.dimension(problem)
+        probe = WarmupHMC.reparametrizer(wrap(model, problem, kw))
+        n = length(probe.indexed.pairs) + n_states(probe)
+        for centeredness in (nothing, 0.35, collect(range(0.0, 1.0; length=n)))
+            @testset "$backend $(builder === SHARED ? :shared : :correlated) $(typeof(centeredness))" begin
+                wrapped = wrap(model, problem, kw; centeredness)
+                map = WarmupHMC.reparametrizer(wrapped)
+                x = 0.2 .* randn(rng, d)
+                invjac, source = WarmupHMC.InverseFunctions.inverse(map)(x)
+                jac, recovered = map(source)
+                @test recovered ≈ x atol=1e-12
+                @test jac ≈ -invjac atol=1e-12
+                @test Base.invokelatest(LDP.logdensity, wrapped, source) ≈
+                    Base.invokelatest(LDP.logdensity, problem, x) + jac atol=1e-9
+                value, gradient = Base.invokelatest(LDP.logdensity_and_gradient,
+                                                    wrapped, source)
+                @test isfinite(value) && all(isfinite, gradient)
+                @test gradient ≈ finite_gradient(
+                    v -> Base.invokelatest(LDP.logdensity, wrapped, v), source) rtol=2e-5 atol=2e-6
+                rows = adaptive_centering_controls(wrapped, model)
+                @test length(rows) == n
+                expected = centeredness isa AbstractVector ? centeredness :
+                    isnothing(centeredness) ? nothing : fill(centeredness, n)
+                isnothing(expected) || @test [r.c for r in rows] ≈ expected
+            end
+        end
+        @test_throws DimensionMismatch wrap(model, problem, kw; centeredness=zeros(n + 1))
+    end
+end
+
+@testset "the controls report: contrast pairs, then every walk state" begin
+    model, problem, kw = SHARED_SB
+    wrapped = wrap(model, problem, kw)
+    map = WarmupHMC.reparametrizer(wrapped)
+    rows = adaptive_centering_controls(wrapped, model)
+    names = StanBlocks.BridgeStan.param_unc_names(problem.model)
+    # Two groups: one standardized contrast; one path group over three steps.
+    @test [r.family for r in rows] == [:ranef, :cdar, :cdar, :cdar]
+    @test rows[1].level == (:contrast, 1)
+    @test rows[1].target == 0.0
+    path = only(map.fixed.frame.paths)
+    @test [r.index for r in rows[2:end]] == path.effects
+    @test [r.name for r in rows[2:end]] == names[path.effects]
+    @test all(r -> r.target == 1.0 && r.c == 1.0, rows[2:end])
+    @test [r.cell for r in rows] == 1:4
+    # The common coordinate the reflection keeps is not adapted.
+    @test length(map.indexed.pairs) == 1
+end
+
+const WALKED = @brm(DATA, begin
+    mu ~ 1 + rw(t) + cdar(t; by=g, cor=C)
+    y ~ Normal(mu, 1)
+end)
+
+# Exact density, Jacobian and gradient of a wrapper against its original target.
+function check_exact(wrapped, problem; rng=Xoshiro(55))
+    map = WarmupHMC.reparametrizer(wrapped)
+    x = 0.2 .* randn(rng, LDP.dimension(problem))
+    invjac, source = WarmupHMC.InverseFunctions.inverse(map)(x)
+    jac, recovered = map(source)
+    @test recovered ≈ x atol=1e-12
+    @test jac ≈ -invjac atol=1e-12
+    @test Base.invokelatest(LDP.logdensity, wrapped, source) ≈
+        Base.invokelatest(LDP.logdensity, problem, x) + jac atol=1e-9
+    value, gradient = Base.invokelatest(LDP.logdensity_and_gradient, wrapped, source)
+    @test isfinite(value) && all(isfinite, gradient)
+    @test gradient ≈ finite_gradient(
+        v -> Base.invokelatest(LDP.logdensity, wrapped, v), source) rtol=2e-5 atol=2e-6
+end
+
+@testset "rw walks and learned order compose as ordered stages" begin
+    for backend in (:sb, :rk)
+        # The walk's projected rw contribution: rw pairs, then the level chains.
+        model, problem, kw = build(WALKED, backend)
+        for centeredness in (nothing, 0.4)
+            wrapped = wrap(model, problem, kw; centeredness)
+            adaptive = WarmupHMC.reparametrizer(wrapped).indexed
+            @test adaptive isa WarmupHMC.OrderedReparametrization
+            @test length(adaptive.stages) == 2
+            @test all(s -> s isa WarmupHMC.IndexedReparametrization, adaptive.stages)
+            @test isempty(adaptive.stages[1].chains) && isempty(adaptive.stages[2].pairs)
+            rows = adaptive_centering_controls(wrapped, model)
+            @test [r.family for r in rows] == vcat(
+                fill(:rw, length(adaptive.stages[1].pairs)),
+                fill(:cdar, length(adaptive.coordinates[2])))
+            check_exact(wrapped, problem)
+        end
+        # BRM's learned order is its own stage, before the level chains.
+        model, problem, kw = build(CORRELATED, backend)
+        for centeredness in (nothing, 0.3)
+            wrapped = wrap(model, problem, kw; ranef_order=:learned, centeredness)
+            adaptive = WarmupHMC.reparametrizer(wrapped).indexed
+            @test adaptive isa WarmupHMC.OrderedReparametrization
+            @test first(adaptive.stages) isa WarmupHMC.AdaptiveStage
+            rows = adaptive_centering_controls(wrapped, model)
+            ranef = [r for r in rows if r.family === :ranef]
+            @test !isempty(ranef) && all(r -> !isnothing(r.rank), ranef)
+            isnothing(centeredness) || @test all(r -> r.c ≈ centeredness, rows)
+            check_exact(wrapped, problem)
+        end
+        # Without a correlated block there is no order to learn.
+        model, problem, kw = build(SHARED, backend)
+        @test WarmupHMC.reparametrizer(wrap(model, problem, kw;
+            ranef_order=:learned)).indexed isa WarmupHMC.IndexedReparametrization
+    end
+end
+
+@testset "a scale whose exp overflows is -Inf in the level frame" begin
+    model, problem, kw = SHARED_SB
+    wrapped = wrap(model, problem, kw)
+    names = StanBlocks.BridgeStan.param_unc_names(problem.model)
+    origin = zeros(length(names))
+    @test isfinite(LDP.logdensity(wrapped, origin))
+    for name in ("cdar_mu_t_sigma", "r_mu_g_log_scale")
+        i = findfirst(==(name), names)
+        @test !isnothing(i)
+        isnothing(i) && continue
+        q = copy(origin)
+        q[i] = 710.0
+        @test LDP.logdensity(wrapped, q) == -Inf
+        value, gradient = LDP.logdensity_and_gradient(wrapped, q)
+        @test value == -Inf && axes(gradient) == axes(q)
+    end
+end
+
+const CORRELATED_SB = build(CORRELATED, :sb)
+const WALKED_SB = build(WALKED, :sb)
+
+@testset "a short warm-up adapts every stage and returns model draws" begin
+    for ((model, problem, kw), extra) in ((SHARED_SB, (;)),
+            (CORRELATED_SB, (; ranef_order=:learned)), (WALKED_SB, (;)))
+        wrapped = wrap(model, problem, kw; extra...)
+        result = WarmupHMC.adaptive_warmup_mcmc(Xoshiro(0x20261211), wrapped;
+            n_draws=20, n_evaluations=300, stepsize_adaptation_limit=20,
+            max_tree_depth=7, progress=nothing, monitor_ess=false)
+        @test size(result.posterior_position, 1) == LDP.dimension(problem)
+        @test size(result.posterior_position, 2) >= 20
+        @test all(isfinite, result.posterior_position)
+        rows = adaptive_centering_controls(wrapped, model)
+        @test all(r -> 0 <= r.c <= 1, rows)
+        @test WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(wrapped)).composed
+    end
+end
+
+# Decision 08pzxwi: "Existing warm-up checkpoints need an explicit
+# map-compatibility check." A level-frame checkpoint resumes with the same
+# controls; a checkpoint of either frame is refused before sampling by a
+# wrapper of the other. The controls report transports through `centeredness`.
+@testset "checkpoints resume the level map and refuse the other frame" begin
+    model, problem, kw = SHARED_SB
+    go(w, dir; kws...) = WarmupHMC.adaptive_warmup_mcmc(Xoshiro(7), w; n_draws=20,
+        n_evaluations=200, stepsize_adaptation_limit=20, max_tree_depth=7,
+        progress=nothing, monitor_ess=false, checkpoint_dir=dir, kws...)
+    level_dir, innovations_dir = mktempdir(), mktempdir()
+    wrapped = wrap(model, problem, kw)
+    go(wrapped, level_dir)
+    fresh = wrap(model, problem, kw)
+    resumed = go(fresh, level_dir; resume=true)
+    @test all(isfinite, resumed.posterior_position)
+    @test isequal(WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(fresh)),
+                  WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(wrapped)))
+    @test_throws ArgumentError go(wrap(model, problem, kw;
+        cdar_coordinates=:innovations), level_dir; resume=true)
+    go(wrap(model, problem, kw; cdar_coordinates=:innovations), innovations_dir)
+    @test_throws ArgumentError go(wrap(model, problem, kw), innovations_dir; resume=true)
+    # The report's `c` column restores the pairs exactly and restarts each
+    # state from its `c`, with `phi = 1 - c`; warm-up refits `phi`, which only
+    # checkpoints carry.
+    rows = adaptive_centering_controls(wrapped, model)
+    adapted = WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(wrapped)).indexed
+    again = WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(
+        wrap(model, problem, kw; centeredness=[r.c for r in rows]))).indexed
+    @test isequal(again.pairs, adapted.pairs)
+    @test [s.c for s in again.chains] == [s.c for s in adapted.chains]
+    @test all(s -> s.phi == 1 .- s.c, again.chains)
+end
+
+# Decision 08pzxwi asks the level frame to cover supported scale bounds: a
+# `Uniform`-bounded walk scale and persistence, and a Student-t common block
+# (per-level mixing in its reflection). A known marginal SD is refused by the
+# block builder of either frame (`_adaptive_cdar_centering_blocks`), as before.
+const BOUNDED = @brm(DATA, begin
+    mu ~ 1 + (1 | g) + cdar(t; by=g, cor=C)
+    sd(:, cdar(t)) ~ Uniform(0.05, 2.0)
+    ar(:, cdar(t)) ~ Uniform(0.2, 0.9)
+    y ~ Normal(mu, 1)
+end)
+const STUDENT = @brm(DATA, begin
+    mu ~ 1 + (1 | g) + cdar(t; by=world)
+    ranef(:, g) ~ TDist(4)
+    y ~ Normal(mu, 1)
+end)
+
+@testset "bounded and Student-t scales in the level frame ($backend)" for backend in (:sb, :rk)
+    for builder in (BOUNDED, STUDENT)
+        model, problem, kw = build(builder, backend)
+        for centeredness in (nothing, 0.4)
+            wrapped = wrap(model, problem, kw; centeredness)
+            @test WarmupHMC.reparametrizer(wrapped) isa WarmupHMC.ComposedReparametrization
+            check_exact(wrapped, problem)
+        end
+    end
+end
+
+# The reporter's panel reads `mu` only inside a `@plate` likelihood, so no
+# observed response sizes its intercept-only population design. The level
+# location must still hold the intercept: without it the data-pinned sum of
+# intercept and walk stays a ridge (snag cdar-shared-walk-ba8bb383).
+const PLATED = @brm(DATA, begin
+    mu ~ 1 + (1 | g) + cdar(t; by=world)
+    log(sigma) ~ 1
+    atanh(phi) ~ 1
+    @plate for p in groups(g; order = t)
+        y[p] ~ AR1Normal(mu[p], sigma[p], phi[p]; time = t[p])
+    end
+end)
+
+@testset "a plate-only predictor's intercept enters the level ($backend)" for backend in (:sb, :rk)
+    model, problem, kw = build(PLATED, backend)
+    wrapped = wrap(model, problem, kw)
+    frame = WarmupHMC.reparametrizer(wrapped).fixed.frame
+    names = backend === :sb ? StanBlocks.BridgeStan.param_unc_names(problem.model) :
+        String.(ReactiveKernelsPPL.coordinate_names(model.model.layout))
+    location = only(frame.locations)
+    @test length(location.coordinates) == 1
+    @test occursin("mu", names[only(location.coordinates)])
+    @test only(location.weights) ≈ 1
+    @test location.common_blocks == [1]
+    check_exact(wrapped, problem)
+end

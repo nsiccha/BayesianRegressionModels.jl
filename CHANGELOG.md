@@ -12,6 +12,56 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.578
+
+- **Breaking (wrapper default):** `adaptive_centering_problem` samples each
+  `cdar` walk in level-path coordinates (`cdar_coordinates = :level`, the new
+  default; decision `08pzxwi`). In a panel the data pin the sum of the
+  intercept, the groups' common effect and the walk, not each piece; per-group
+  innovation cells could not follow that shared level as persistence and scale
+  moved. A fixed map now samples, per path group, the absolute level
+  `m + state[t]` (`m` the predictor's population and common group effects,
+  projected on the group's rows), reflects each random-effect block with an
+  intercept margin on the walk's predictor into one fixed common coordinate and
+  adapted standardized contrasts, and shifts the walk's scale coordinate to the
+  innovation SD `sigma * sqrt(1 - rho^2)`. WarmupHMC's own `MarkovChain`
+  adaptation then moves each state between the level path (`c = 1`, the start)
+  and its standardized innovations (`c = 0`), behind
+  `WarmupHMC.ComposedReparametrization`. The model, its authored priors (on the
+  marginal `sigma`) and the returned draws' coordinates are unchanged. On RKBRMI
+  `fields = true` still activates field centering.
+  - `centeredness` takes the pair cells' values, then one per walk state (path,
+    group, step); `:midpoint` starts only the random-effect pairs halfway.
+    `adaptive_centering_controls` reports the pair rows (a common block's
+    contrasts as `level = (:contrast, i)`, target 0), then one `:cdar` row per
+    walk state (target 1).
+  - A zero-start `rw` walk on the walk's predictor, and `ranef_order = :learned`
+    with a correlated block, adapt in an earlier stage of a
+    `WarmupHMC.OrderedReparametrization` that the level chains read at model
+    values (the learned order as a `WarmupHMC.AdaptiveStage`).
+  - Warm-up also refits each state's `MarkovChain` regression weight `phi`
+    (starting at `1 - c`). Checkpoints carry it; the controls report and
+    `centeredness` carry `c`.
+  - `cdar_coordinates = :innovations` keeps the previous per-innovation cells,
+    their controls and their checkpoints. A checkpoint resumes only under the
+    frame that wrote it; the other frame raises an `ArgumentError` before
+    sampling, so resume a checkpoint written before this release with
+    `cdar_coordinates = :innovations`.
+  - A population coefficient of the walk's predictor that the level location
+    cannot project raises, naming `cdar_coordinates = :innovations`. A
+    predictor read only inside a `@plate` likelihood is projected on the
+    walk's rows. A known marginal SD (`sd(mu, cdar(t)) = value`) is still
+    refused under either frame.
+  - `adaptive_centering_cells` takes the same `cdar_coordinates` keyword. The
+    level frame has no plain-data description, so a model with `cdar` walks
+    (an RKBRMI's under `fields = true`) raises under the default and names
+    `cdar_coordinates = :innovations`; pass it to both functions to describe and
+    build the per-innovation map, as callers that rebuild the wrapper's map
+    from these rows (ReactiveKernelMethods' BRM export) must. Models without
+    `cdar` walks are unaffected. `rk_centering_cells` reads the per-innovation
+    rows.
+  - Requires WarmupHMC 0.3.39 (ordered adaptive stages).
+
 ## 0.2.577
 
 - When you omit a response, RKBRMI now accepts scale and correlation priors

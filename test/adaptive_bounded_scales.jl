@@ -285,7 +285,8 @@ end
     @test rho ≈ stan_constrained(problem, x, unc_names[block.rho]) rtol=4eps()
     @test 0.2 < rho < 0.9
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme();
+                                         cdar_coordinates=:innovations)
     @test length(WarmupHMC.reparametrizer(wrapped).pairs) == 4
     check_wrapper_identities(problem, wrapped, x)
 end

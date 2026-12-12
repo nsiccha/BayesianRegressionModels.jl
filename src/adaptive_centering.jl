@@ -2209,7 +2209,18 @@ struct _CDARAdaptiveCenteringBlock
     # Frozen per-group marginal variances `C[p, p]` of `C = L * L'` (ones for
     # independent levels, which have no `L`).
     cdiag::Vector{Float64}
+    # Keep the full frozen factor for level-path coordinates. Its diagonal
+    # variances alone cannot locate a correlated path around a predictor's
+    # common level. `nothing` is the independent-level fast path.
+    factor::Union{Nothing,Matrix{Float64}}
 end
+
+# Internal callers constructing scalar-cell fixtures predate the level frame.
+_CDARAdaptiveCenteringBlock(logical, term, n_groups, n_steps, effects,
+        sigma, sigma_lower, sigma_upper, rho, rho_lower, rho_upper, cdiag) =
+    _CDARAdaptiveCenteringBlock(logical, term, n_groups, n_steps, effects,
+        sigma, sigma_lower, sigma_upper, rho, rho_lower, rho_upper, cdiag,
+        all(isone, cdiag) ? nothing : Matrix(Diagonal(sqrt.(cdiag))))
 
 Base.show(io::IO, b::_CDARAdaptiveCenteringBlock) = print(
     io,
@@ -2379,7 +2390,7 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 collect(innovations.coordinates),
                 only(sigma.coordinates), sigma_lower, sigma_upper,
                 only(rho.coordinates), rho_lower, rho_upper,
-                cdiag,
+                cdiag, isnothing(l_raw) ? nothing : Matrix{Float64}(l_raw),
             ))
         end
     end
@@ -3168,6 +3179,15 @@ the basis column's triangular map). Car rows carry `binding`, `margin`, `level`
 (the area's label) and `term`: 1 for an `:icar` area's structured `phi` cell, 2
 for a `:bym2` area's unstructured `theta` cell. Fields that do not apply are
 `nothing`.
+
+Under `cdar_coordinates = :level` (the default) the pair rows come first, then
+one `:cdar` row per walk state, path by path, group by group, step by step: the
+order of `centeredness`. Each state's `index` and `name` are the coordinate the
+fixed map writes (the walk's emitted innovation); its `c` is the level chain's
+centredness and its `target` is 1, the level path itself. A random-effect block
+with an intercept margin on the walk's predictor reports its standardized
+contrasts, `level = (:contrast, i)` (`target` 0); its common coordinate is not
+adapted and has no row.
 
 Read it after warm-up from the same object the sampler adapted, for example a
 single-chain `adaptive_warmup_mcmc` run; samplers that copy their density per

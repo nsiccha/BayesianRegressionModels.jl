@@ -300,7 +300,8 @@ end
     @test length(only(blocks).effects) == 4
 
     backend = DI.AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend;
+                                         cdar_coordinates=:innovations)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     initial = zeros(length(unc_names))
@@ -335,7 +336,8 @@ end
     end for i in eachindex(position)]
     @test wrapped_gradient ≈ finite_difference atol=3e-5 rtol=3e-5
 
-    online = adaptive_centering_problem(sb, problem, backend)
+    online = adaptive_centering_problem(sb, problem, backend;
+                                        cdar_coordinates=:innovations)
     result = WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20260917), online;
         n_draws=20,
@@ -389,7 +391,8 @@ end
     n_ranef = 2 * 2
     n_walk = 2 * 2
 
-    wrapped = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme();
+                                         cdar_coordinates=:innovations)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     @test state isa CDAR_AC_EXT.BRMJointAdaptiveCenteringState
@@ -437,7 +440,8 @@ end
 
     # Learned order: the walk cells keep their per-cell maps inside it.
     learned = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme();
-                                         ranef_order=:learned)
+                                         ranef_order=:learned,
+                                         cdar_coordinates=:innovations)
     lir = WarmupHMC.reparametrizer(learned)
     @test lir isa CDAR_AC_EXT.BRMOrderedCenteringReparametrization
     @test length(WarmupHMC.reparam_controls(lir)) == n_ranef + n_walk
@@ -465,7 +469,8 @@ end
           vcat(fill(:ranef, n_ranef), fill(:cdar, n_walk))
 
     # It samples.
-    online = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme())
+    online = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme();
+                                        cdar_coordinates=:innovations)
     result = WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20261028), online;
         n_draws=20, n_evaluations=120, stepsize_adaptation_limit=20,

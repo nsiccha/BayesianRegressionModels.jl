@@ -1088,7 +1088,9 @@ the term's hyperparameters). Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,
-`car` and `cdar` cells.
+`car` and `cdar` cells. Rows are read as `adaptive_centering_cells(rk;
+cdar_coordinates = :innovations)` gives them: the cdar level frame has no
+cells, and its walks stay in the emitted frame here.
 Walks with derived scales and sum-to-zero walks have no innovation rows in
 `adaptive_centering_cells`, so this bridge does not add cells for them.
 
@@ -1105,7 +1107,11 @@ ReactiveKernels extension.
 """
 function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
     names = String.(_rk_layout_coordinate_names(rk))
-    rows = adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields)
+    # This chart leaves every cdar walk in its emitted frame (below), so read
+    # the per-innovation rows: there, a block on the walk's predictor is a plain
+    # random-effect row, not a contrast of the level frame.
+    rows = adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
+                                    cdar_coordinates=:innovations)
     cx = _rk_centering_context(rk, names)
     skipped = NamedTuple[]
     skip!(ids, reason) = for id in ids

@@ -6,6 +6,8 @@ using WarmupHMC
 
 const BRM = BayesianRegressionModels
 
+include("adaptive_cdar_coordinates.jl")
+
 # Random-effect block states: ordinary blocks (`BRMAdaptiveCenteringState`) and
 # R2D2 blocks (`BRMR2D2AdaptiveCenteringState`) share one cell layout and one
 # triangular map; they differ only in where `tau` comes from (`_block_tau`).
@@ -3061,7 +3063,7 @@ end
 """
     adaptive_centering_problem(model, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, s2z_rule=:cells,
-        ranef_order=:declared)
+        ranef_order=:declared, cdar_coordinates=:level)
 
 Wrap a compiled BRM log-density in WarmupHMC's strictly-online adaptive
 centering for exact total-coefficient blocks, S2Z free contrasts, ordinary
@@ -3244,13 +3246,52 @@ order: `:icar` cells in emitted `phi` order, `:bym2` cells in sorted area order.
 
 For a `cdar` walk, a finite proposal whose constrained marginal standard
 deviation rounds to zero or infinity has log density `-Inf` in every frame.
-Each of the `P * W` innovations is one scalar cell with
-zero location and its marginal prior spread
-`sigma * sqrt(C[p, p] * (1 - rho^(2w)) / (1 - rho^2))`; `c=0` is the emitted
-`eta` frame. `cdar` cells alone form their own plan. Beside rw, ordinary, R2D2, HSGP or car cells
-they join the joint wrapper (and the learned-order wrapper) after its car cells,
-so the pair order and checkpoints of a model without `cdar` cells are unchanged.
-`cdar` cells beside exact totals or S2Z contrasts are still refused.
+`cdar_coordinates` chooses its frame.
+
+`cdar_coordinates = :level` (the default) samples each walk in level-path
+coordinates behind a fixed map, then adapts them with WarmupHMC's own
+Markov-chain and pair selection (`WarmupHMC.ComposedReparametrization`). In a
+panel the data pin the sum of the intercept, the groups' common effect and the
+path, not each piece. The fixed map therefore samples, per path group, the
+absolute level `m + state[t]`. Here `m` is the group's constant level: its
+predictor's population coefficients, categorical levels and numeric columns
+projected on the group's rows (the projection of hierarchical centring), plus
+the common effect of every random-effect block with an intercept margin on the
+same predictor. An orthogonal reflection splits such a block's levels into
+that common coordinate (kept fixed) and contrasts. The contrasts are adapted
+pairs, standardized (`c = 0` targets them). The path's scale coordinate is
+shifted to the innovation SD `sigma * sqrt(1 - rho^2)` (for other bounds, the
+same additive shift of the unconstrained coordinate). The authored prior on
+`sigma` and the whole model are unchanged, and returned draws are in the
+compiled model's coordinates. A correlated walk (`cor = C`) keeps its fixed
+spatial factor, so each group's temporal chain stays scalar. Each state's
+control is the chain's centredness: `1` (the start) samples the level path, `0`
+its standardized innovations. `centeredness` takes the pair cells' values, then
+one per walk state (path, group, step). `:midpoint` starts only the
+random-effect pairs halfway. A state's `c` starts with the regression weight
+`phi = 1 - c` of its AR(1) location (`WarmupHMC.MarkovChain`), and warm-up
+refits `phi` at every restarting window before choosing `c`. Checkpoints carry
+both; `adaptive_centering_controls` reports `c`, so passing its `c` column back
+as `centeredness` restores the pairs exactly and restarts each state from its
+`c`. Read the fitted `phi` from
+`WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(adaptive))`.
+
+A zero-start `rw` walk on the same predictor contributes to `m`, and its
+innovations are adapted cells. The other cells then form an earlier stage of a
+`WarmupHMC.OrderedReparametrization`, and the level chains read them at their
+model values. Under `ranef_order = :learned` with a correlated block, the
+learned-order map below (with its window rule) is that earlier stage, a
+`WarmupHMC.AdaptiveStage`. Its cells keep the controls, order and ranks
+described there.
+
+`cdar_coordinates = :innovations` keeps the per-innovation frame: each of the
+`P * W` innovations is one scalar cell with zero location and its marginal
+prior spread `sigma * sqrt(C[p, p] * (1 - rho^(2w)) / (1 - rho^2))`; `c=0` is the
+emitted `eta` frame. `cdar` cells alone form their own plan. Beside rw,
+ordinary, R2D2, HSGP or car cells they join the joint wrapper (and the
+learned-order wrapper) after its car cells, so the pair order and checkpoints
+of a model without `cdar` cells are unchanged. Under either frame, `cdar`
+walks beside exact totals or S2Z contrasts are still refused.
 
 A correlated block's triangular map centres each margin on its conditional mean
 given the margins before it. With the default `ranef_order=:declared`, that order
@@ -3305,12 +3346,13 @@ _containers_first!(blocks, locations) = BRM._adaptive_containers_first!(blocks, 
 
 function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=nothing,
                                        centeredness=nothing, s2z_rule=:cells,
-                                       ranef_order=:declared)
+                                       ranef_order=:declared, cdar_coordinates=:level)
     names = isnothing(unc_names) ? _problem_unc_names(problem) : unc_names
     s2z_rule in (:cells, :fisher) ||
         throw(ArgumentError("s2z_rule must be :cells or :fisher"))
     ranef_order in (:declared, :learned) ||
         throw(ArgumentError("ranef_order must be :declared or :learned"))
+    _check_cdar_coordinates(cdar_coordinates)
     if s2z_rule === :fisher
         isempty(BRM.s2z_effect_blocks(model)) &&
             throw(ArgumentError("s2z_rule=:fisher needs S2Z blocks"))
@@ -3384,6 +3426,11 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
         ad_backend, names, centeredness, ordinary, hsgp_blocks, r2d2_blocks, car_blocks,
         ranef_order === :learned && any(b -> b.ranef.n_terms > 1, blocks); locations,
         level_blocks)
+    # Totals and S2Z cells beside cdar walks were refused above.
+    cdar_coordinates === :level && !isempty(cdar_blocks) &&
+        return _cdar_level_cells_problem(model, problem, ad_backend, names, ordinary,
+            r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
+            walks, centeredness, ranef_order)
     _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks, hsgp_blocks,
         level_blocks, cdar_blocks, car_blocks, locations,
         scalar ? _scalar_centering_cells(model, names) : _NO_SCALAR_CELLS;
@@ -3457,7 +3504,7 @@ _rk_problem_layout(rk, target::BRM.BRMSparseLaplaceProblem, names) =
 """
     adaptive_centering_problem(rk::RKBRMI, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, ranef_order=:declared, hsgp=true,
-        hsgp_levels=false, fields=false)
+        hsgp_levels=false, fields=false, cdar_coordinates=:level)
 
 A sparse `target = brm_laplace_problem(rk; ad_backend, integrate)` can be
 wrapped with `adaptive_centering_problem(rk, target, ad_backend)`. Cells and
@@ -3527,8 +3574,10 @@ periodic term with correlated or predicted levels raise.
 
 `fields = true` also adapts the cells of areal `car` fields and `cdar` walks,
 as the SBBRMI wrapper does (after the random-effect cells, `car` then `cdar`):
-a BYM2 area's `theta` centred on the area's total, an ICAR area's `phi`, each
-walk innovation at its marginal spread. It is off by default: on data-rich
+a BYM2 area's `theta` centred on the area's total, an ICAR area's `phi`, and
+each walk in the frame `cdar_coordinates` chooses (`:level`, the default, or
+`:innovations`, each as described for SBBRMI). It is off by default: with
+per-innovation `cdar` cells, on data-rich
 synthetic fields (a 6 x 6 BYM2 grid, a 6-group 20-step walk) it mixed worse
 than the plain RK density in 5 of 6 seeds each, the stiff direction being the
 field's `rho` or the intercept, which these cells do not move
@@ -3544,10 +3593,11 @@ with no cell to adapt raises.
 """
 function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, ranef_order=:declared, hsgp=true,
-        hsgp_levels=false, fields=false)
+        hsgp_levels=false, fields=false, cdar_coordinates=:level)
     layout = _rk_problem_layout(model, problem, unc_names)
     ranef_order in (:declared, :learned) ||
         throw(ArgumentError("ranef_order must be :declared or :learned"))
+    _check_cdar_coordinates(cdar_coordinates)
     centeredness isa Symbol && centeredness !== :midpoint && throw(ArgumentError(
         "centeredness must be a real in [0, 1], one such value per cell, or " *
         "`:midpoint`; got `:$centeredness`"))
@@ -3590,6 +3640,10 @@ function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
         b for b in blocks if b isa BRM.R2D2AdaptiveCenteringBlock]
     _containers_first!(ordinary, locations)
     _containers_first!(r2d2_blocks, locations)
+    cdar_coordinates === :level && !isempty(cdar_blocks) &&
+        return _cdar_level_cells_problem(model, problem, ad_backend, layout, ordinary,
+            r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
+            walks, centeredness, ranef_order)
     _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
         hsgp_blocks, level_blocks, cdar_blocks,
         car_blocks, locations, _NO_SCALAR_CELLS; centeredness, ranef_order)
