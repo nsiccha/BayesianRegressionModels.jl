@@ -140,10 +140,9 @@ end
 # grouping column (snag `rkbrmi-plate-rea-fe7444ae`). The reporter's model is
 # checked against plain Julia on RKBRMI; its outer product does not transpile
 # on SBBRMI yet (StanBlocks snag `slic-outer-produ-79489225`), so the other
-# reads use a reshaped matrix. Each equals, on RKBRMI, the same read through
-# a data index, `M[idx[i], :]` with `idx = 1:n`, which already built, and on
-# SBBRMI equals RKBRMI through the coordinate transport. Stan's `M[i, :]` is
-# a `row_vector`, so SBBRMI reads it transposed, the vector Julia reads.
+# reads use a reshaped matrix. Compare the cell index with an identity data
+# index on both backends, then use repeated, reordered indices to distinguish
+# a lookup by value from a lookup by position.
 const P = (; n4=4, n3=3, n12=12, y=[0.5, 1.0, 2.0, 3.0], c=[1.0, 2.0, 0.5, 1.5],
     idx=[1, 2, 3, 4], X=[0.3 -1.2 0.8; 1.1 0.4 -0.5; -0.7 0.9 0.2; 0.5 -0.3 1.4],
     wts=[0.5, -1.0, 2.0])
@@ -249,31 +248,6 @@ slice_and_row_at_index(data) = @brm data begin
     end
 end
 
-# The cell-index read `a` equals the data-index read `b` on RKBRMI, and
-# SBBRMI's `a` equals RKBRMI's through the coordinate transport.
-function check_cell_read(a, b, label; points=3)
-    ra, rb = RKBRMI(a), RKBRMI(b)
-    names = coordinate_names(ra.model.layout)
-    @test names == coordinate_names(rb.model.layout)
-    pa = rk_logdensity_problem(check_rk_source_roundtrip(ra); ad_backend=AD)
-    pb = rk_logdensity_problem(rb; ad_backend=AD)
-    sa = SBBRMI(a; mod=@__MODULE__, total_groups=())
-    sta = StanBlocks.stan_instantiate(sa; path=joinpath(FOLDER, label * ".stan"))
-    t = brm_coordinate_transport(ra, sa, String.(BridgeStan.param_unc_names(sta.model)))
-    rng = Xoshiro(23)
-    for _ in 1:points
-        u = 0.3 .* randn(rng, length(names))
-        va, ga = LogDensityProblems.logdensity_and_gradient(pa, u)
-        vb, gb = LogDensityProblems.logdensity_and_gradient(pb, u)
-        @test va ≈ vb atol=1e-12 rtol=1e-13
-        @test ga ≈ gb atol=1e-11 rtol=1e-12
-        sv, sg = BridgeStan.log_density_gradient(sta.model, brm_rk_to_stan(t, u);
-            propto=false, jacobian=true)
-        @test va ≈ sv atol=1e-10 rtol=1e-11
-        @test ga ≈ brm_stan_to_rk(t, sg) atol=1e-9 rtol=1e-10
-    end
-end
-
 function check_same_rk(a, b; points=3)
     ra, rb = RKBRMI(a), RKBRMI(b)
     names = coordinate_names(ra.model.layout)
@@ -310,8 +284,8 @@ function entry_density(u, data)
 end
 
 @stestset "M[i, :], M[:, i] and M[i, 2] read the cell's row, column and entry" begin
-    check_cell_read(row_at_cell(P), row_at_index(P), "row_at_cell")
-    check_cell_read(column_at_cell(P), column_at_index(P), "column_at_cell")
+    check_same(row_at_cell(P), row_at_index(P), "row_at_cell")
+    check_same(column_at_cell(P), column_at_index(P), "column_at_cell")
     sa = SBBRMI(entry_at_cell(P); mod=@__MODULE__, total_groups=())
     sta = StanBlocks.stan_instantiate(sa; path=joinpath(FOLDER, "entry_at_cell.stan"))
     @test BridgeStan.param_unc_names(sta.model) == ["z.$k" for k in 1:P.n12]
@@ -334,7 +308,37 @@ end
 end
 
 @stestset "X[i, :] reads row i of a data matrix" begin
-    check_cell_read(data_row_at_cell(P), data_row_at_index(P), "data_row_at_cell")
+    check_same(data_row_at_cell(P), data_row_at_index(P), "data_row_at_cell")
+end
+
+@stestset "M[idx[i], :] reorders rows and can use a row twice" begin
+    data = merge(P, (; idx=[3, 1, 3, 2]))
+    model = row_at_index(data)
+    rk, problem = consumer_problem(model)
+    sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER, "row_at_index.stan"))
+    transport = brm_coordinate_transport(rk, sb, String.(BridgeStan.param_unc_names(stan.model)))
+    # Row j is [j, 1, 1], so the first share is j / (j + 2).
+    z = log.([1., 2., 3., 4., ones(8)...])
+    means = [0.6, 2/3, 0.3, 0.75]
+    expected = sum(logpdf.(Normal(), z)) + sum(logpdf.(Normal.(means, 1.0), data.y))
+    value, gradient = LogDensityProblems.logdensity_and_gradient(problem, z)
+    sv, sg = BridgeStan.log_density_gradient(stan.model, brm_rk_to_stan(transport, z);
+        propto=false, jacobian=true)
+    @test value ≈ expected atol=1e-12
+    @test sv ≈ expected atol=1e-12
+    @test brm_stan_to_rk(transport, sg) ≈ gradient atol=1e-10
+end
+
+@stestset "only scalar row indices give vectors in a Stan cell" begin
+    data = Dict(:idx => [2, 1], :rows => [[2], [1, 2]])
+    scope = BRM._SBCellScope(@__MODULE__, data, [:idx, :rows], [:j, :ks])
+    spell(x) = BRM._sb_cell_value(x, scope)
+    @test spell(:(M[2, :])) == :(transpose(M[2, :]))
+    @test spell(:(M[j, :])) == :(transpose(M[j, :]))
+    @test spell(:(M[idx, :])) == :(M[idx, :])
+    @test spell(:(M[ks, :])) == :(M[ks, :])
+    @test spell(:(M[1:2, :])) == :(M[1:2, :])
 end
 
 @stestset "axes(M, 1) gives one cell per row of a model or data matrix" begin
