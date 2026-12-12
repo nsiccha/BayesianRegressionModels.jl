@@ -3,6 +3,7 @@
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
 using WarmupHMC, Enzyme, Random, Statistics, MCMCDiagnosticTools, SHA, JSON
 using DifferentiationInterface: AutoEnzyme
+import TreeArrays, Tables
 include("reproduce.jl")
 include("../mcmc_harness.jl")
 
@@ -53,9 +54,9 @@ function fit_intro(; n_draws=1000, n_chains=4, seed=20261111)
     append!(rows, population_rows(descriptor, names, constrained, [err]))
     write_tsv(joinpath(RESULTS, "population.tsv"),
         POPULATION_HEADER, rows)
-    predictive = ppc_rows(descriptor, fit.problem, thin_draws(fit.chains, 400), :y;
-        subjects=column_data(model, :subj), times=column_data(model, :x),
-        observed=column_data(model, :y), seed)
+    channel = (; subjects=column_data(model, :subj), times=column_data(model, :x),
+                 observed=column_data(model, :y))
+    predictive = ppc_rows(descriptor, fit, [:y => channel]; n_ppc=400, seed)
     write_tsv(joinpath(RESULTS, "ppc.tsv"), PPC_HEADER, predictive)
     write_tsv(joinpath(RESULTS, "fits.tsv"), FITS_HEADER, [fit_row(fit)])
     telemetry = (; key, seconds=fit.seconds, divergent=fit.divergent,

@@ -7,7 +7,7 @@
 # Expects `using BayesianRegressionModels, StanBlocks, BridgeStan,
 # LogDensityProblems, WarmupHMC, Enzyme, Random, Statistics,
 # MCMCDiagnosticTools` and `using DifferentiationInterface: AutoEnzyme` in the
-# including script.
+# including script. Predictive tables also need TreeArrays and Tables.
 
 using Dates: now, Dates, DateTime, Day, @dateformat_str
 import Serialization
@@ -139,19 +139,27 @@ const POPULATION_HEADER = ["quantity", "unit", "description", "median", "q025", 
                            "rhat", "ess_bulk", "ess_tail"]
 
 """
-Posterior predictive quantiles of one response at every observation. `subjects`,
-`times` and `observed` are flat vectors in the response's observation order.
+Posterior predictive quantiles from one joint replay of the retained fit.
+Each `response => channel` supplies flat `subjects`, `times` and `observed`
+vectors in observation order. The table follows the requested channel order.
 """
-function ppc_rows(d, problem, U, response; subjects, times, observed, seed)
-    predicted = getproperty(brm_predictive_draws(d, U; problem, seed), response)   # draws × observations
-    size(predicted, 2) == length(observed) ||
-        error("$response: $(size(predicted, 2)) predicted columns for $(length(observed)) observations")
-    map(1:length(observed)) do j
-        column = predicted[:, j]
-        (String(response), subjects[j], times[j], observed[j],
-         fmt(quantile(column, 0.025)), fmt(quantile(column, 0.25)), fmt(median(column)),
-         fmt(quantile(column, 0.75)), fmt(quantile(column, 0.975)))
+function ppc_rows(d, fit, channels; n_ppc, seed)
+    U = thin_draws(fit.chains, n_ppc)
+    predicted = brm_predictive_tree(d, U; problem=fit.problem, seed)
+    probs = (q025=0.025, q25=0.25, q50=0.5, q75=0.75, q975=0.975)
+    blocks = map(channels) do (response, channel)
+        (; subjects, times, observed) = channel
+        bands = quantile(getproperty(predicted, response), probs; dims=:draw)
+        q = Tables.columntable(TreeArrays.TreeTable(bands))
+        length(q.q50) == length(subjects) == length(times) == length(observed) ||
+            throw(DimensionMismatch("$response: $(length(q.q50)) predictions for " *
+                "$(length(subjects)) subjects, $(length(times)) times and $(length(observed)) observations"))
+        map(eachindex(observed)) do j
+            (String(response), subjects[j], times[j], observed[j],
+             fmt(q.q025[j]), fmt(q.q25[j]), fmt(q.q50[j]), fmt(q.q75[j]), fmt(q.q975[j]))
+        end
     end
+    reduce(vcat, blocks)
 end
 const PPC_HEADER = ["response", "source_subject", "time", "observed",
                     "q025", "q25", "q50", "q75", "q975"]

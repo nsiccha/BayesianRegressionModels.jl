@@ -8,6 +8,7 @@
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
 using WarmupHMC, Enzyme, Random, Statistics, MCMCDiagnosticTools
 using DifferentiationInterface: AutoEnzyme
+import TreeArrays, Tables
 
 include(joinpath(@__DIR__, "..", "mcmc_harness.jl"))
 include(joinpath(@__DIR__, "reproduce.jl"))
@@ -81,9 +82,8 @@ function fit_all(; n_draws=1000, n_chains=4, seed=20261110, n_ppc=400)
     names = constrained_names(fit.problem)
     C = [constrain_chain(fit.problem, c, seed + k) for (k, c) in enumerate(fit.chains)]
     population = population_rows(d, names, C, QUANTITIES)
-    U = thin_draws(fit.chains, n_ppc)
-    ppc = reduce(vcat, [ppc_rows(d, fit.problem, U, response; channel(data, response)..., seed)
-                        for response in (:venous_72, :exhaled_72, :venous_144, :exhaled_144)])
+    channels = [r => channel(data, r) for r in (:venous_72, :exhaled_72, :venous_144, :exhaled_144)]
+    ppc = ppc_rows(d, fit, channels; n_ppc, seed)
     write_tsv(joinpath(RESULTS, "fits.tsv"), FITS_HEADER, [fit_row(fit)])
     write_tsv(joinpath(RESULTS, "population.tsv"), POPULATION_HEADER, population)
     write_tsv(joinpath(RESULTS, "ppc.tsv"), PPC_HEADER, ppc)

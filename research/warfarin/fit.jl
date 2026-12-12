@@ -18,6 +18,7 @@
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
 using WarmupHMC, Enzyme, Random, Statistics, MCMCDiagnosticTools
 using DifferentiationInterface: AutoEnzyme
+import TreeArrays, Tables
 
 include(joinpath(@__DIR__, "..", "mcmc_harness.jl"))
 include(joinpath(@__DIR__, "joint_reproduce.jl"))   # reproduce.jl, data.jl, the three models
@@ -52,11 +53,9 @@ function fit_into(tag, sb, quantities, channels; name, model_source, seed, n_dra
     d = brm_descriptor(sb; name)
     names = constrained_names(f.problem)
     C = [constrain_chain(f.problem, c, seed + k) for (k, c) in enumerate(f.chains)]
-    U = thin_draws(f.chains, n_ppc)
     write_tsv(joinpath(dir, "fits.tsv"), FITS_HEADER, [fit_row(f)])
     write_tsv(joinpath(dir, "population.tsv"), POPULATION_HEADER, population_rows(d, names, C, quantities))
-    write_tsv(joinpath(dir, "ppc.tsv"), PPC_HEADER,
-              reduce(vcat, [ppc_rows(d, f.problem, U, response; ch..., seed) for (response, ch) in channels]))
+    write_tsv(joinpath(dir, "ppc.tsv"), PPC_HEADER, ppc_rows(d, f, channels; n_ppc, seed))
     report_fits([(tag, f)])
     return (; fit=f, descriptor=d, names, chains=C)
 end
