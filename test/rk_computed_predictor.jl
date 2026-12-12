@@ -10,14 +10,14 @@ function computed_predictor_model(data, intercept)
             a ~ 1 + x
             effect(a, :) ~ Normal(0, 1)
             mu = computed_public_gather(a, indices)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
     else
         @brm data begin
             a ~ 0 + x
             effect(a, :) ~ Normal(0, 1)
             mu = computed_public_gather(a, indices)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
     end
 end

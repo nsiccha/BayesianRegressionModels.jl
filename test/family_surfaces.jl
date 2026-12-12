@@ -50,41 +50,41 @@ family_builder = @brm begin
     gamma_prior ~ Gamma(3.0, 2.5)
 
     log(lambda) ~ 1 + x
-    y_zip ~ ZeroInflatedPoisson(lambda, 0.25)
-    y_hurdle ~ HurdlePoisson(lambda, 0.35)
+    y_zip .~ ZeroInflatedPoisson.(lambda, 0.25)
+    y_hurdle .~ HurdlePoisson.(lambda, 0.35)
 
     # Exact catalogue shape for bambi:negative_binomial_interaction and
     # bambi:plot_pred_nb: the interaction includes a transformed operand.
     log(mu) ~ 0 + prog + zscale(math) + prog & zscale(math)
     log(phi) ~ 1
-    y_nb ~ NegativeBinomial2(mu, phi)
+    y_nb .~ NegativeBinomial2.(mu, phi)
 
     eta_ord ~ 1 + x
-    y_ord ~ OrderedLogistic(eta_ord)
+    y_ord .~ OrderedLogistic.(eta_ord)
 
     loc ~ 1 + x
     log(scale) ~ 1
-    y_t ~ LocationScale(loc, scale, TDist(4.0))
+    y_t .~ LocationScale.(loc, scale, TDist(4.0))
 
-    y_truncated ~ truncated(Normal(loc, scale); lower=-0.75, upper=1.25)
-    y_censored ~ censored(Normal(loc, scale); lower=-0.5, upper=1.0)
-    y_lognormal_censored ~ censored(LogNormal(loc, scale); lower=0.25, upper=1.8)
-    y_exponential_censored ~ censored(Exponential(lambda); lower=nothing, upper=1.5)
-    y_weibull_censored ~ censored(Weibull(1.4, 1.1); upper=1.6)
-    count_truncated ~ truncated(Poisson(lambda), 1, 4)
-    count_censored ~ censored(Poisson(lambda); lower=0, upper=4)
-    y_interval ~ interval_censored(Normal(loc, scale); upper=y_interval_upper)
-    count_interval ~ interval_censored(Poisson(lambda); upper=count_interval_upper)
+    y_truncated .~ truncated.(Normal.(loc, scale); lower=-0.75, upper=1.25)
+    y_censored .~ censored.(Normal.(loc, scale); lower=-0.5, upper=1.0)
+    y_lognormal_censored .~ censored.(LogNormal.(loc, scale); lower=0.25, upper=1.8)
+    y_exponential_censored .~ censored.(Exponential.(lambda); lower=nothing, upper=1.5)
+    y_weibull_censored .~ censored.(Weibull(1.4, 1.1); upper=1.6)
+    count_truncated .~ truncated.(Poisson.(lambda), 1, 4)
+    count_censored .~ censored.(Poisson.(lambda); lower=0, upper=4)
+    y_interval .~ interval_censored.(Normal.(loc, scale), y_interval_upper)
+    count_interval .~ interval_censored.(Poisson.(lambda), count_interval_upper)
 
-    y_bb_shapes ~ BetaBinomial(trials, 2.0, 4.0)
+    y_bb_shapes .~ BetaBinomial.(trials, 2.0, 4.0)
 
     logit(bb_mean) ~ 1 + x
     log(bb_precision) ~ 1
-    y_bb_mean_precision ~ BetaBinomial2(trials, bb_mean, bb_precision)
+    y_bb_mean_precision .~ BetaBinomial2.(trials, bb_mean, bb_precision)
 
     cat_eta2 ~ 1 + x
     cat_eta3 ~ 1 + prog
-    y_cat ~ CategoricalLogit(cat_eta2, cat_eta3)
+    y_cat .~ CategoricalLogit.(cat_eta2, cat_eta3)
 end
 
 const BRM = BayesianRegressionModels
@@ -197,12 +197,12 @@ end
         y_skew=[-1.2, 0.1, 2.0],
     )
     builder_v = @brm begin
-        y_zip ~ ZeroInflatedPoisson(2.3, 0.25)
-        y_nb2 ~ NegativeBinomial2(3.2, 1.7)
-        y_bb2 ~ BetaBinomial2(8, 0.4, 5.0)
-        y_cat ~ CategoricalLogit(-0.3, 1.2)
-        y_blogit ~ BinomialLogit(5, -0.3)
-        y_skew ~ SkewDoubleExponential(0.3, 1.4, 0.25)
+        y_zip .~ ZeroInflatedPoisson.(2.3, 0.25)
+        y_nb2 .~ NegativeBinomial2.(3.2, 1.7)
+        y_bb2 .~ BetaBinomial2.(8, 0.4, 5.0)
+        y_cat .~ CategoricalLogit.(-0.3, 1.2)
+        y_blogit .~ BinomialLogit.(5, -0.3)
+        y_skew .~ SkewDoubleExponential.(0.3, 1.4, 0.25)
     end
     expected =
         sum(logpdf.(ZeroInflatedPoisson(2.3, 0.25), df_v.y_zip)) +
@@ -361,9 +361,9 @@ special_numeric_df = (;
 )
 
 special_numeric_builder = @brm begin
-    y_zip ~ ZeroInflatedPoisson(2.3, 0.25)
-    y_nb2 ~ NegativeBinomial2(3.2, 1.7)
-    y_bb2 ~ BetaBinomial2(trials, 0.4, 5.0)
+    y_zip .~ ZeroInflatedPoisson.(2.3, 0.25)
+    y_nb2 .~ NegativeBinomial2.(3.2, 1.7)
+    y_bb2 .~ BetaBinomial2.(trials, 0.4, 5.0)
 end
 
 @testset "numeric special distributions agree with native Stan paths" begin
@@ -435,35 +435,35 @@ generic_df = (;
 )
 
 generic_builder = @brm begin
-    y_normal ~ Normal(0.3, 1.2)
-    y_cauchy ~ Cauchy(-0.2, 1.4)
-    y_t ~ TDist(4.5)
-    y_exp ~ Exponential(2.5)
-    y_gamma ~ Gamma(3.0, 2.5)
-    y_beta ~ Beta(2.0, 4.0)
-    y_uniform ~ Uniform(-1.0, 2.0)
-    y_lognormal ~ LogNormal(0.2, 0.8)
-    y_laplace ~ Laplace(-0.1, 1.3)
-    y_logistic ~ Logistic(0.2, 1.1)
-    y_gumbel ~ Gumbel(0.2, 1.1)
-    y_chisq ~ Chisq(3.5)
-    y_frechet ~ Frechet(2.2, 1.4)
-    y_rayleigh ~ Rayleigh(1.5)
-    y_skew_normal ~ SkewNormal(0.2, 1.1, 2.0)
-    y_pareto ~ Pareto(2.2, 1.0)
-    y_erlang ~ Erlang(3, 1.5)
-    y_arcsine ~ Arcsine()
-    y_normal_canon ~ NormalCanon(0.2, 1.1)
-    y_weibull ~ Weibull(1.7, 2.2)
-    y_invgamma ~ InverseGamma(3.2, 1.8)
-    y_bernoulli ~ Bernoulli(0.65)
-    y_bernoulli_logit ~ BernoulliLogit(-0.4)
-    y_binomial ~ Binomial(5, 0.35)
-    y_binomial_logit ~ BinomialLogit(5, -0.3)
-    y_poisson ~ Poisson(2.3)
-    y_nb ~ NegativeBinomial(2.5, 0.4)
-    y_skew ~ SkewDoubleExponential(0.3, 1.4, 0.25)
-    y_sepd ~ SkewedExponentialPower(-0.1, 0.8, 1.0, 0.7)
+    y_normal .~ Normal(0.3, 1.2)
+    y_cauchy .~ Cauchy(-0.2, 1.4)
+    y_t .~ TDist(4.5)
+    y_exp .~ Exponential(2.5)
+    y_gamma .~ Gamma(3.0, 2.5)
+    y_beta .~ Beta(2.0, 4.0)
+    y_uniform .~ Uniform(-1.0, 2.0)
+    y_lognormal .~ LogNormal(0.2, 0.8)
+    y_laplace .~ Laplace(-0.1, 1.3)
+    y_logistic .~ Logistic(0.2, 1.1)
+    y_gumbel .~ Gumbel(0.2, 1.1)
+    y_chisq .~ Chisq(3.5)
+    y_frechet .~ Frechet(2.2, 1.4)
+    y_rayleigh .~ Rayleigh(1.5)
+    y_skew_normal .~ SkewNormal(0.2, 1.1, 2.0)
+    y_pareto .~ Pareto(2.2, 1.0)
+    y_erlang .~ Erlang(3, 1.5)
+    y_arcsine .~ Arcsine()
+    y_normal_canon .~ NormalCanon(0.2, 1.1)
+    y_weibull .~ Weibull(1.7, 2.2)
+    y_invgamma .~ InverseGamma(3.2, 1.8)
+    y_bernoulli .~ Bernoulli(0.65)
+    y_bernoulli_logit .~ BernoulliLogit(-0.4)
+    y_binomial .~ Binomial(5, 0.35)
+    y_binomial_logit .~ BinomialLogit(5, -0.3)
+    y_poisson .~ Poisson(2.3)
+    y_nb .~ NegativeBinomial(2.5, 0.4)
+    y_skew .~ SkewDoubleExponential(0.3, 1.4, 0.25)
+    y_sepd .~ SkewedExponentialPower(-0.1, 0.8, 1.0, 0.7)
 end
 
 @testset "generic native-Stan mappings with complete GQ hooks are exact" begin
@@ -554,9 +554,9 @@ semantic_df = (;
 )
 
 semantic_builder = @brm begin
-    y_exp ~ Exponential(2.5)
-    y_gamma ~ Gamma(3.0, 2.5)
-    y_nb ~ NegativeBinomial(2.5, 0.4)
+    y_exp .~ Exponential.(2.5)
+    y_gamma .~ Gamma.(3.0, 2.5)
+    y_nb .~ NegativeBinomial.(2.5, 0.4)
 end
 
 @testset "translated scale and probability semantics reach every Stan path" begin
@@ -627,7 +627,7 @@ end
 
 nb_density_builder = @brm begin
     log(r) ~ 1
-    y_nb ~ NegativeBinomial(r, p)
+    y_nb .~ NegativeBinomial.(r, p)
 end
 
 @testset "NegativeBinomial model-density gradient matches Julia semantics" begin
@@ -664,7 +664,7 @@ end
 @testset "NegativeBinomial2 scores a declared log mean on the predictor scale" begin
     linked = @brm begin
         log(mu) ~ 1 + offset(x)
-        y ~ NegativeBinomial2(mu, phi)
+        y .~ NegativeBinomial2.(mu, phi)
     end
     data = (; y=[0, 3], x=[-0.5, 0.75], phi=[1.5, 3.0])
     descriptor = brm_descriptor(linked, data; mod=@__MODULE__)
@@ -695,11 +695,11 @@ end
 
     shared = @brm begin
         log(mu) ~ 1 + offset(x)
-        y ~ NegativeBinomial2(mu, phi)
-        z ~ Normal(mu, 1)
-        raw ~ NegativeBinomial2(other_mean, phi)
-        bounded ~ truncated(NegativeBinomial2(mu, phi); upper=5)
-        repetitions ~ weighted(NegativeBinomial2(mu, phi), fweights(freq))
+        y .~ NegativeBinomial2.(mu, phi)
+        z .~ Normal.(mu, 1)
+        raw .~ NegativeBinomial2.(other_mean, phi)
+        bounded .~ truncated.(NegativeBinomial2.(mu, phi); upper=5)
+        repetitions .~ weighted.(NegativeBinomial2.(mu, phi), fweights(freq))
     end
     mixed = merge(data, (; z=[1.0, 2.0], raw=[1, 2], other_mean=[2.0, 3.0],
                           bounded=[0, 4], repetitions=[1, 2], freq=[1, 3]))
@@ -808,7 +808,7 @@ end
     scalar_scale = (@brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end)((;
         x=[-1.0, 0.5, 2.0, 0.25],
         y=Union{Missing,Float64}[0.2, missing, -0.4, missing],
@@ -831,7 +831,7 @@ end
     vector_scale = (@brm begin
         mu ~ 1 + x
         log(s) ~ 1 + x
-        mi(y) ~ Normal(mu, s)
+        mi(y) .~ Normal.(mu, s)
     end)((;
         x=[-1.0, 0.5, 2.0, 0.25],
         y=Union{Missing,Float64}[0.2, missing, -0.4, missing],
@@ -868,7 +868,7 @@ end
 
     unsupported_builder = @brm begin
         eta ~ 1 + x
-        y_bernoulli ~ censored(BernoulliLogit(eta); lower=0, upper=1)
+        y_bernoulli .~ censored.(BernoulliLogit.(eta); lower=0, upper=1)
     end
     # Construction retains the requested composition. A missing native CDF is
     # diagnosed when the producer resolves that operation, without a BRM family
@@ -881,7 +881,7 @@ end
     bad_interval = @brm begin
         loc ~ 1 + x
         log(scale) ~ 1
-        y_interval ~ interval_censored(Normal(loc, scale); upper=y_interval_bad_upper)
+        y_interval .~ interval_censored.(Normal.(loc, scale), y_interval_bad_upper)
     end
     @test_throws "lower endpoints must be strictly below upper endpoints" SBBRMI(
         bad_interval(df); mod=@__MODULE__)
@@ -889,14 +889,14 @@ end
     bad_keyword = @brm begin
         loc ~ 1 + x
         log(scale) ~ 1
-        y_truncated ~ truncated(Normal(loc, scale); lower=-1.0, typo=1.0)
+        y_truncated .~ truncated.(Normal.(loc, scale); lower=-1.0, typo=1.0)
     end
     @test_throws "accepts only `lower` and `upper` keywords" SBBRMI(
         bad_keyword(df); mod=@__MODULE__)
 
     bad_discrete_bounds = @brm begin
         log(lambda) ~ 1 + x
-        count_truncated ~ truncated(Poisson(lambda); lower=1.5, upper=4.0)
+        count_truncated .~ truncated.(Poisson.(lambda); lower=1.5, upper=4.0)
     end
     @test_throws "discrete lower bounds must be integers" SBBRMI(
         bad_discrete_bounds(df); mod=@__MODULE__)
@@ -904,7 +904,7 @@ end
     missing_bounds = @brm begin
         loc ~ 1 + x
         log(scale) ~ 1
-        y_truncated ~ truncated(Normal(loc, scale))
+        y_truncated .~ truncated.(Normal.(loc, scale))
     end
     @test_throws "needs at least one non-`nothing` bound" SBBRMI(
         missing_bounds(df); mod=@__MODULE__)
@@ -919,7 +919,7 @@ end
     reserved_builder = @brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        lower ~ interval_censored(Normal(mu, sigma); upper=upper)
+        lower .~ interval_censored.(Normal.(mu, sigma), upper)
     end
     reserved_df = (;
         x=[-1.0, 0.0, 1.0],
@@ -933,7 +933,7 @@ end
     renamed_builder = @brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        y_lower ~ interval_censored(Normal(mu, sigma); upper=y_upper)
+        y_lower .~ interval_censored.(Normal.(mu, sigma), y_upper)
     end
     renamed_df = (;
         x=[-1.0, 0.0, 1.0],
@@ -958,14 +958,14 @@ composed_numeric_df = (;
 )
 
 composed_numeric_builder = @brm begin
-    y_truncated ~ truncated(Normal(0.2, 1.1); lower=-0.75, upper=1.25)
-    y_lower_truncated ~ truncated(Normal(0.2, 1.1); lower=-0.25)
-    y_censored ~ censored(Normal(0.2, 1.1); lower=-0.5, upper=1.0)
-    count_truncated ~ truncated(Poisson(2.2); lower=1, upper=4)
-    count_censored ~ censored(Poisson(2.2); lower=0, upper=4)
-    interval_lower ~ interval_censored(Normal(0.2, 1.1); upper=interval_upper)
-    count_interval_lower ~ interval_censored(
-        Poisson(2.2); upper=count_interval_upper)
+    y_truncated .~ truncated.(Normal(0.2, 1.1); lower=-0.75, upper=1.25)
+    y_lower_truncated .~ truncated.(Normal(0.2, 1.1); lower=-0.25)
+    y_censored .~ censored.(Normal(0.2, 1.1); lower=-0.5, upper=1.0)
+    count_truncated .~ truncated.(Poisson(2.2); lower=1, upper=4)
+    count_censored .~ censored.(Poisson(2.2); lower=0, upper=4)
+    interval_lower .~ interval_censored.(Normal(0.2, 1.1), interval_upper)
+    count_interval_lower .~ interval_censored.(
+        Poisson(2.2), count_interval_upper)
 end
 
 @testset "wrapper pointwise and predictive semantics match Distributions" begin

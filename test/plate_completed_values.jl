@@ -14,8 +14,8 @@ const COMPLETION_DATA = let
 end
 
 function completion_model(data; gathered=false, shares=true, scaled=false)
-    completion = shares ? :(mi(v)::shares(total, groups(hid => listed)) ~ LogNormal(mu, sigma)) :
-        :(mi(v) ~ LogNormal(mu, sigma))
+    completion = shares ? :(mi(v)::shares(total, groups(hid => listed)) .~ LogNormal.(mu, sigma)) :
+        :(mi(v) .~ LogNormal.(mu, sigma))
     assignment = scaled ? :(v_c = 2 * v[pos_c]) : :(v_c = v[pos_c])
     grouping = gathered ? :(rows_c = groups(kreis_c => cells)) :
         :(rows_c = groups(kreis => cells))
@@ -105,7 +105,7 @@ end
     data = (; y=[1.0, 2.0, 3.0], g=["a", "b", "b"], cells=["b"], obs=[4.0])
     brmi = @brm data begin
         mu ~ Normal(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         rows = groups(g => cells)
         @plate for k in eachindex(obs)
             obs[k] ~ Normal(sum(y[rows[k]]), 2.0)
@@ -176,7 +176,7 @@ end
             mu ~ Normal(0, 1)
             rows = groups(g => cells)
             @plate for k in eachindex(cells)
-                y[rows[k]] ~ Normal(mu, 1.0)
+                y[rows[k]] .~ Normal.(mu, 1.0)
             end
         end
         @test_throws "belong to no cell" backend(observed)

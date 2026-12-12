@@ -6,7 +6,7 @@ const BRM = BayesianRegressionModels
 isdefined(BRM, :_brm_svi_gaussian_certificate) ||
     Base.include(BRM, joinpath(@__DIR__, "../src/nlme_svi_laplace_plan.jl"))
 
-function gaussian_certificate_fixture(; observation=:(y[p] ~ Normal(mu[p], 0.7)),
+function gaussian_certificate_fixture(; observation=:(y[p] .~ Normal.(mu[p], 0.7)),
         population=:(effect(mu, Intercept) ~ Normal(0, 1)),
         extra=Any[], body=Any[], linked=false, direct=false)
     data = (; probe=repeat(1:3; inner=3), time=repeat([.1, .8, 1.6], 3),
@@ -21,7 +21,7 @@ function gaussian_certificate_fixture(; observation=:(y[p] ~ Normal(mu[p], 0.7))
     end)
     loop = plate.args[end]
     loop.args[2] = Expr(:block, body..., observation)
-    response = direct ? :(y ~ Normal(mu, .7)) : plate
+    response = direct ? :(y .~ Normal.(mu, .7)) : plate
     source = Expr(:block, extra..., predictor, population, response)
     backend = RKBRMI(BRM.brm(source; mod=@__MODULE__)(data))
     (; backend, view=brm_nlme_view(backend))
@@ -54,7 +54,7 @@ end
     @test cc.prior_precision[k] ≈ inv(1.5^2)
 
     sampled_scale = gaussian_certificate_fixture(extra=[:(noise ~ Exponential(1))],
-        observation=:(y[p] ~ Normal(mu[p], noise)))
+        observation=:(y[p] .~ Normal.(mu[p], noise)))
     cs = BRM._brm_svi_gaussian_certificate(sampled_scale.backend, sampled_scale.view)
     @test length(cs.globals) == 4
 
@@ -75,9 +75,9 @@ end
     # certificate: nonlinear means/scales or non-Gaussian collapsed priors
     # invalidate exact conditional integration and its prior spectral bound.
     variants = [
-        (; observation=:(y[p] ~ Normal(exp.(mu[p]), .7))),
-        (; observation=:(y[p] ~ Normal(mu[p].^2, .7))),
-        (; observation=:(y[p] ~ Normal(mu[p], exp.(mu[p])))),
+        (; observation=:(y[p] .~ Normal.(exp.(mu[p]), .7))),
+        (; observation=:(y[p] .~ Normal.(mu[p].^2, .7))),
+        (; observation=:(y[p] .~ Normal.(mu[p], exp.(mu[p])))),
         (; population=:(effect(mu, Intercept) ~ Cauchy(0, 1))),
         (; linked=true),
     ]
@@ -88,6 +88,6 @@ end
 
     # An arbitrary cell assignment has no certificate, even if a numerical
     # spot check would happen to agree with an affine function.
-    f = gaussian_certificate_fixture(body=[:(v = mu[p])], observation=:(y[p] ~ Normal(v, .7)))
+    f = gaussian_certificate_fixture(body=[:(v = mu[p])], observation=:(y[p] .~ Normal.(v, .7)))
     @test_throws ArgumentError BRM._brm_svi_gaussian_certificate(f.backend, f.view)
 end

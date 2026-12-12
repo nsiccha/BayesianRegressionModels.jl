@@ -10,9 +10,9 @@ function build(data)
         eta ~ 1 + (1 | location | subject)
         effect(eta, :) ~ Normal(-0.4, 0.7)
         sd(:, location) ~ Exponential(0.8)
-        x = exp(eta)
+        x = exp.(eta)
         assay_scale ~ Exponential(0.6)
-        assay ~ censored(LogNormal(eta, assay_scale); lower=limit)
+        assay .~ censored.(LogNormal.(eta, assay_scale), limit, nothing)
         mu ~ 1 + x + hsgp(x; k=3, domain=(0.0, 4.0), orthogonal_to=:linear) +
             (1 + x | effect | subject)
         length_scale(:, hsgp(x)) ~ Uniform(0.4, 3.0)
@@ -21,7 +21,7 @@ function build(data)
         sd(:, effect) ~ Exponential(0.9)
         cor(:, effect) ~ LKJCholesky(2, 2.5)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
 end
 end
@@ -219,24 +219,24 @@ end
         # Default priors keep the fixed-domain validity floor on the length scale.
         ("default-floor", @brm(data, begin
             eta ~ 1 + (1 | location | subject)
-            x = exp(eta)
+            x = exp.(eta)
             mu ~ 1 + hsgp(x; k=3, domain=(0.0, 4.0))
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end)),
         # A log-link predictor supplies the axis on its response scale.
         ("link-predictor", @brm(data, begin
             log(x) ~ 1 + (1 | location | subject)
             mu ~ 1 + x + hsgp(x; k=4, domain=(0.02, 4.0), orthogonal_to=:linear)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end)),
         # Raw-data axes now carry the same orthogonalization in the graph.
         ("raw-automatic", @brm(data, begin
             mu ~ 1 + w + hsgp(w; k=3, orthogonal_to=:linear)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end)),
         ("raw-domain", @brm(data, begin
             mu ~ 1 + w + hsgp(w; k=3, domain=(-1.0, 1.5), orthogonal_to=:linear)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end)))
     for (label, brmi) in cases
         backend, problem = consumer_problem(brmi)

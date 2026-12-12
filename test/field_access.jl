@@ -51,8 +51,8 @@ end
     m(df) = @brm df begin
         sigma ~ Exponential(1.0)
         state = fa_twocarrier(xcol)
-        y ~ Normal(state.a, sigma)      # named field, stream 1
-        z ~ Normal(state.b, sigma)      # named field, stream 2 (one scan, two carriers)
+        y .~ Normal.(state.a, sigma)      # named field, stream 1
+        z .~ Normal.(state.b, sigma)      # named field, stream 2 (one scan, two carriers)
     end
     @test fa_stanc_ok(m(df))
     @test fa_finite(m(df))
@@ -64,8 +64,8 @@ end
     m(df) = @brm df begin
         sigma ~ Exponential(1.0)
         state = fa_matrix(xcol)
-        y ~ Normal(state[:, 1], sigma)
-        z ~ Normal(state[:, 2], sigma)
+        y .~ Normal.(state[:, 1], sigma)
+        z .~ Normal.(state[:, 2], sigma)
     end
     @test fa_stanc_ok(m(df))
     @test fa_finite(m(df))

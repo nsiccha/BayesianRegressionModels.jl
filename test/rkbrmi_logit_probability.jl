@@ -75,60 +75,60 @@ const CASES = [
         eta ~ 1
         effect(eta, Intercept) ~ Normal(0, 1000)
         p = logistic(eta)
-        y ~ BetaBinomial2(n, p, PHI_)
+        y .~ BetaBinomial2.(n, p, PHI_)
     end), exact_betabinomial, MODERATE, nothing),
     ("linked BetaBinomial2", (@brm begin
         logit(p) ~ 1
         effect(p, Intercept) ~ Normal(0, 1000)
-        y ~ BetaBinomial2(n, p, PHI_)
+        y .~ BetaBinomial2.(n, p, PHI_)
     end), exact_betabinomial, MODERATE, nothing),
     ("linked BetaBinomial2, literal precision", (@brm begin
         logit(p) ~ 1
         effect(p, Intercept) ~ Normal(0, 1000)
-        y ~ BetaBinomial2(n, p, 20.0)
+        y .~ BetaBinomial2.(n, p, 20.0)
     end), exact_betabinomial, MODERATE, nothing),
     ("inline BetaBinomial2", (@brm begin
         eta ~ 1
         effect(eta, Intercept) ~ Normal(0, 1000)
-        y ~ BetaBinomial2(n, logistic(eta), PHI_)
+        y .~ BetaBinomial2.(n, logistic(eta), PHI_)
     end), exact_betabinomial, MODERATE, nothing),
     ("written 1 - mu in Beta shapes", (@brm begin
         logit(mu) ~ 1
         effect(mu, Intercept) ~ Normal(0, 1000)
-        prop ~ Beta(mu * KAPPA_, (1 - mu) * KAPPA_)
+        prop .~ Beta.(mu .* KAPPA_, (1 .- mu) .* KAPPA_)
     end), exact_beta, MODERATE, nothing),
-    ("covariate: eta ~ 1 + x; p = logistic(eta) into BetaBinomial2", (@brm begin
+    ("covariate: eta ~ 1 + x; p = logistic.(eta) into BetaBinomial2", (@brm begin
         eta ~ 1 + x
         effect(eta, Intercept) ~ Normal(0, 1000)
         effect(eta, x) ~ Normal(0, 1000)
-        p = logistic(eta)
-        y ~ BetaBinomial2(n, p, PHI_)
+        p = logistic.(eta)
+        y .~ BetaBinomial2.(n, p, PHI_)
     end), exact_betabinomial, MODERATE, "pop_eta.beta_pop.1"),
-    ("group gather: p = logistic(when + place[pos]) into BetaBinomial2", (@brm begin
+    ("group gather: p = logistic.(when + place[pos]) into BetaBinomial2", (@brm begin
         place ~ 0 + (1 | district)
         when ~ 1 + x
         effect(when, Intercept) ~ Normal(0, 1000)
         effect(when, x) ~ Normal(0, 1000)
-        p = logistic(when + place[pos])
-        y ~ BetaBinomial2(n, p, PHI_)
+        p = logistic.(when + place[pos])
+        y .~ BetaBinomial2.(n, p, PHI_)
     end), exact_betabinomial, MODERATE, "pop_when.beta_pop.1"),
-    ("group gather: mu = logistic(when + place[pos]) in Beta shapes", (@brm begin
+    ("group gather: mu = logistic.(when + place[pos]) in Beta shapes", (@brm begin
         place ~ 0 + (1 | district)
         when ~ 1 + x
         effect(when, Intercept) ~ Normal(0, 1000)
         effect(when, x) ~ Normal(0, 1000)
-        mu = logistic(when + place[pos])
-        prop ~ Beta(mu * KAPPA_, (1 - mu) * KAPPA_)
+        mu = logistic.(when + place[pos])
+        prop .~ Beta.(mu .* KAPPA_, (1 .- mu) .* KAPPA_)
     end), exact_beta, MODERATE, "pop_when.beta_pop.1"),
     ("control: linked Binomial", (@brm begin
         logit(p) ~ 1
         effect(p, Intercept) ~ Normal(0, 1000)
-        y ~ Binomial(n, p)
+        y .~ Binomial.(n, p)
     end), exact_binomial, (MODERATE..., EXTREME...), nothing),
     ("control: linked Bernoulli", (@brm begin
         logit(p) ~ 1
         effect(p, Intercept) ~ Normal(0, 1000)
-        z ~ Bernoulli(p)
+        z .~ Bernoulli.(p)
     end), exact_bernoulli, (MODERATE..., EXTREME...), nothing),
 ]
 

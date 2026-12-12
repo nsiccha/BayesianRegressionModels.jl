@@ -282,8 +282,8 @@ function svi_slice_id_model(data)
         mu ~ 0 + (1 | subject) + (1 | cls | class)
         sd(mu, subject) ~ LogNormal(log(0.7), 0.4)
         sd(mu, cls) ~ LogNormal(log(0.5), 0.4)
-        mean_y = a + mu
-        y ~ Normal(mean_y, 0.5)
+        mean_y = a .+ mu
+        y .~ Normal.(mean_y, 0.5)
     end
 end
 

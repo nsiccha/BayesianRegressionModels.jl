@@ -29,7 +29,7 @@ per_cell(d) = @brm d begin
         conc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
         total[i] = sum(conc[i])
         grid[i] = hcat(conc[i], 2.0 .* conc[i])
-        y[i] ~ Normal(conc[i] .+ background[i], sigma)
+        y[i] .~ Normal.(conc[i] .+ background[i], sigma)
     end
 end
 # A second response, so either one can be held out.
@@ -38,15 +38,15 @@ two_responses(d) = @brm d begin
     log_k ~ Normal(0, 0.5)
     @plate for i in eachindex(dose)
         m[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
-        y[i] ~ Normal(m[i], sigma)
+        y[i] .~ Normal.(m[i], sigma)
     end
-    w ~ Normal(log_k, sigma)
+    w .~ Normal.(log_k, sigma)
 end
 # No plate, no assignment: the structural plan.
 plain_regression(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # An authored output holds the name `m`'s cells would otherwise take.
 taken_cells(d) = @brm d begin
@@ -55,7 +55,7 @@ taken_cells(d) = @brm d begin
     @plate for i in eachindex(dose)
         m[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
         m_cells[i] = sum(m[i])
-        y[i] ~ Normal(m[i], sigma)
+        y[i] .~ Normal.(m[i], sigma)
     end
 end
 # Two indexed outputs; the observation reads the first.
@@ -68,7 +68,7 @@ two_outputs(d) = @brm d begin
     @plate for i in eachindex(log_V)
         conc[i] = dose[i] / exp(log_V[i]) .* exp.(-exp(log_k) .* t[i])
         half[i] = 0.5 .* conc[i]
-        y[i] ~ Normal(conc[i], sigma)
+        y[i] .~ Normal.(conc[i], sigma)
     end
 end
 # The same cell with `conc` a bare local.
@@ -81,7 +81,7 @@ two_outputs_local(d) = @brm d begin
     @plate for i in eachindex(log_V)
         conc = dose[i] / exp(log_V[i]) .* exp.(-exp(log_k) .* t[i])
         half[i] = 0.5 .* conc
-        y[i] ~ Normal(conc, sigma)
+        y[i] .~ Normal.(conc, sigma)
     end
 end
 # A joint cell: the location of an in-cell observation on another axis is an
@@ -103,7 +103,7 @@ joint(d) = @brm d begin
         qt_loc[i] = qt_base .+ qt_slope .* ecg_conc
         ecg_y[ecg[i]] ~ weighted(Normal(qt_loc[i], qt_scale), aweights(ecg_k[ecg[i]]))
         pk_loc[i] = conc
-        y[i] ~ Normal(pk_loc[i], sigma)
+        y[i] .~ Normal.(pk_loc[i], sigma)
     end
 end
 joint_local(d) = @brm d begin
@@ -122,7 +122,7 @@ joint_local(d) = @brm d begin
         qt_loc = qt_base .+ qt_slope .* ecg_conc
         ecg_y[ecg[i]] ~ weighted(Normal(qt_loc, qt_scale), aweights(ecg_k[ecg[i]]))
         pk_loc[i] = conc
-        y[i] ~ Normal(pk_loc[i], sigma)
+        y[i] .~ Normal.(pk_loc[i], sigma)
     end
 end
 # Two cells over the same subjects that both write `shared[i]`.
@@ -138,13 +138,13 @@ two_cells(d) = @brm d begin
         shared[i] = exp.(-exp(log_k) .* t[i])
         first_only[i] = 2 .* shared[i]
         loc[i] = dose[i] / exp(log_V[i]) .* shared[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
     @plate for i in eachindex(log_V)
         shared[i] = exp.(-exp(log_k) .* u[i])
         unread[i] = counted(3 .* shared[i])
         loc2[i] = dose[i] / exp(log_V[i]) .* shared[i]
-        z[i] ~ Normal(loc2[i], sigma)
+        z[i] .~ Normal.(loc2[i], sigma)
     end
 end
 end

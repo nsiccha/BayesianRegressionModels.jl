@@ -102,7 +102,7 @@ end
 @testset "A log-concave conditional takes one continuation stage" begin
     rk = RKBRMI(@brm (; g=["a", "a", "b", "c", "c"], y=[3, 4, 5, 2, 1]) begin
         log(mu) ~ 1 + (1 | g)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=:g)
     @test isfinite(LogDensityProblems.logdensity(p, zeros(length(p.population))))

@@ -20,53 +20,53 @@ end
 
 t2_default_model(df) = @brm df begin
     loc ~ 1 + t2(x, z)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_custom_model(df) = @brm df begin
     loc ~ 1 + t2(x, z; k=(4, 6), basis=(:cr, :cr), full=false)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_distributional_model(df) = @brm df begin
     loc ~ 1 + t2(x, z)
     log(err) ~ 1 + t2(x, z; k=(4, 4))
-    y ~ Normal(loc, err)
+    y .~ Normal.(loc, err)
 end
 
 t2_one_margin(df) = @brm df begin
     loc ~ t2(x)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_three_margins(df) = @brm df begin
     loc ~ t2(x, z, y)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_bad_k_vector(df) = @brm df begin
     loc ~ t2(x, z; k=[5, 5])
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_bad_k_value(df) = @brm df begin
     loc ~ t2(x, z; k=(2, 5))
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_bad_basis(df) = @brm df begin
     loc ~ t2(x, z; basis=(:tp, :cr))
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_bad_full(df) = @brm df begin
     loc ~ t2(x, z; full=true)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 t2_unknown_kw(df) = @brm df begin
     loc ~ t2(x, z; bs=(:cr, :cr))
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 @testset "tensor-product smooth t2" begin

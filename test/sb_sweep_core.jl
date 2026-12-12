@@ -55,7 +55,7 @@ function radon_county_sb()
         mu ~ 1 + (1 | rc | county)
         effect(mu, Intercept) ~ Normal(0, 1)
         sd(:, rc) ~ Uniform(0, 100)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -70,7 +70,7 @@ function radon_county_intercept_sb()
         mu ~ 0 + county + floor
         effect(mu, county) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -88,7 +88,7 @@ function radon_hic_sb()
         effect(mu, log_uppm) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, hic) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:county])
 end
@@ -104,7 +104,7 @@ function radon_hin_sb()
         effect(mu, log_uppm) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, hin) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -119,7 +119,7 @@ function radon_ppc_sb()
         mu ~ 1 + (1 | ppc | county)
         effect(mu, Intercept) ~ Normal(0, 10)
         sd(:, ppc) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:county])
 end
@@ -132,7 +132,7 @@ function radon_ppn_sb()
         mu ~ 1 + (1 | ppn | county)
         effect(mu, Intercept) ~ Normal(0, 10)
         sd(:, ppn) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -148,7 +148,7 @@ function radon_vic_sb()
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, vic) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:county])
 end
@@ -162,7 +162,7 @@ function radon_vin_sb()
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, vin) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -181,7 +181,7 @@ function radon_visc_sb()
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, via) ~ Normal(0, 1)
         sd(:, vib) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:county])
 end
@@ -197,7 +197,7 @@ function radon_visn_sb()
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, vja) ~ Normal(0, 1)
         sd(:, vjb) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -213,7 +213,7 @@ function radon_vsc_sb()
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, vsc) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:county])
 end
@@ -227,7 +227,7 @@ function radon_vsn_sb()
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
         sd(:, vsn) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -280,7 +280,7 @@ function kidscore_interaction_sb()
         effect(mu, hs) ~ Flat()
         effect(mu, iq) ~ Flat()
         effect(mu, hsiq) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -297,7 +297,7 @@ function kidscore_interaction_c_sb()
         effect(mu, chs) ~ Flat()
         effect(mu, ciq) ~ Flat()
         effect(mu, chsiq) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -314,7 +314,7 @@ function kidscore_interaction_c2_sb()
         effect(mu, chs) ~ Flat()
         effect(mu, ciq) ~ Flat()
         effect(mu, chsiq) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -332,7 +332,7 @@ function kidscore_interaction_z_sb()
         effect(mu, zhs) ~ Flat()
         effect(mu, ziq) ~ Flat()
         effect(mu, zhsiq) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -348,7 +348,7 @@ function kidscore_mom_work_sb()
         effect(mu, w2) ~ Flat()
         effect(mu, w3) ~ Flat()
         effect(mu, w4) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -361,7 +361,7 @@ function kidscore_momhs_sb()
         mu ~ 1 + hs
         effect(mu, Intercept) ~ Flat()
         effect(mu, hs) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -375,7 +375,7 @@ function kidscore_momhsiq_sb()
         effect(mu, Intercept) ~ Flat()
         effect(mu, hs) ~ Flat()
         effect(mu, iq) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -388,7 +388,7 @@ function kidscore_momiq_sb()
         mu ~ 1 + iq
         effect(mu, Intercept) ~ Flat()
         effect(mu, iq) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -425,7 +425,7 @@ function wells_daae_c_sb()
         effect(mu, inter) ~ Flat()
         effect(mu, assoc) ~ Flat()
         effect(mu, educ) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -445,7 +445,7 @@ function wells_dae_c_sb()
         effect(mu, cars) ~ Flat()
         effect(mu, inter) ~ Flat()
         effect(mu, educ) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -468,7 +468,7 @@ function wells_dae_inter_sb()
         effect(mu, i_da) ~ Flat()
         effect(mu, i_de) ~ Flat()
         effect(mu, i_ae) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -483,7 +483,7 @@ function wells_dae_sb()
         effect(mu, dist100) ~ Flat()
         effect(mu, arsenic) ~ Flat()
         effect(mu, educ4) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -495,7 +495,7 @@ function wells_dist_sb()
         mu ~ 1 + dist
         effect(mu, Intercept) ~ Flat()
         effect(mu, dist) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -507,7 +507,7 @@ function wells_dist100_sb()
         mu ~ 1 + dist100
         effect(mu, Intercept) ~ Flat()
         effect(mu, dist100) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -522,7 +522,7 @@ function wells_dist100ars_sb()
         effect(mu, Intercept) ~ Flat()
         effect(mu, dist100) ~ Flat()
         effect(mu, arsenic) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -540,7 +540,7 @@ function wells_interaction_c_sb()
         effect(mu, cdist) ~ Flat()
         effect(mu, cars) ~ Flat()
         effect(mu, inter) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -557,7 +557,7 @@ function wells_interaction_sb()
         effect(mu, dist100) ~ Flat()
         effect(mu, arsenic) ~ Flat()
         effect(mu, inter) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -587,7 +587,7 @@ function log10earn_height_sb()
         mu ~ 1 + height
         effect(mu, Intercept) ~ Flat()
         effect(mu, height) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -600,7 +600,7 @@ function logearn_height_sb()
         mu ~ 1 + height
         effect(mu, Intercept) ~ Flat()
         effect(mu, height) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -614,7 +614,7 @@ function logearn_height_male_sb()
         effect(mu, Intercept) ~ Flat()
         effect(mu, height) ~ Flat()
         effect(mu, male) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -631,7 +631,7 @@ function logearn_interaction_sb()
         effect(mu, height) ~ Flat()
         effect(mu, male) ~ Flat()
         effect(mu, inter) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -648,7 +648,7 @@ function logearn_interaction_z_sb()
         effect(mu, zh) ~ Flat()
         effect(mu, male) ~ Flat()
         effect(mu, inter) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -663,7 +663,7 @@ function logearn_logheight_male_sb()
         effect(mu, Intercept) ~ Flat()
         effect(mu, logheight) ~ Flat()
         effect(mu, male) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -697,7 +697,7 @@ function mesquite_sb()
         effect(mu, th) ~ Flat()
         effect(mu, den) ~ Flat()
         effect(mu, g) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -718,7 +718,7 @@ function logmesquite_sb()
         effect(mu, th) ~ Flat()
         effect(mu, den) ~ Flat()
         effect(mu, g) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -735,7 +735,7 @@ function logmesquite_logva_sb()
         effect(mu, vol) ~ Flat()
         effect(mu, area) ~ Flat()
         effect(mu, g) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -757,7 +757,7 @@ function logmesquite_logvas_sb()
         effect(mu, th) ~ Flat()
         effect(mu, den) ~ Flat()
         effect(mu, g) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -777,7 +777,7 @@ function logmesquite_logvash_sb()
         effect(mu, shape) ~ Flat()
         effect(mu, th) ~ Flat()
         effect(mu, g) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -791,7 +791,7 @@ function logmesquite_logvolume_sb()
         mu ~ 1 + vol
         effect(mu, Intercept) ~ Flat()
         effect(mu, vol) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -818,7 +818,7 @@ function dogs_sb()
         effect(mu, Intercept) ~ Normal(0, 100)
         effect(mu, na) ~ Normal(0, 100)
         effect(mu, ns) ~ Normal(0, 100)
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -830,7 +830,7 @@ function dogs_log_sb()
         mu ~ 0 + na + ns
         effect(mu, na) ~ Uniform(-100, 0)
         effect(mu, ns) ~ Uniform(0, 100)
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -858,7 +858,7 @@ function eight_schools_sb()
         mu ~ 1 + (1 | es | school)
         effect(mu, Intercept) ~ Normal(0, 5)
         sd(:, es) ~ truncated(Cauchy(0, 5); lower=0.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:school])
 end
@@ -870,7 +870,7 @@ function eight_schools_noncentered_sb()
         mu ~ 1 + (1 | esn | school)
         effect(mu, Intercept) ~ Normal(0, 5)
         sd(:, esn) ~ Cauchy(0, 5)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -906,7 +906,7 @@ function rate_3_sb()
     df = (; k=[M.RATE3_K1, M.RATE3_K2], n=[M.RATE3_N1, M.RATE3_N2])
     builder = @brm begin
         theta ~ Beta(1, 1)
-        k ~ Binomial(n, theta)
+        k .~ Binomial.(n, theta)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -923,7 +923,7 @@ function rate_5_sb()
     df = (; k=[M.RATE5_K1, M.RATE5_K2], n=[M.RATE5_N1, M.RATE5_N2])
     builder = @brm begin
         theta ~ Beta(1, 1)
-        k ~ Binomial(n, theta)
+        k .~ Binomial.(n, theta)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -947,7 +947,7 @@ function linear_regression_sb()
         mu ~ 1 + x
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, x) ~ Normal(0, 10)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -966,7 +966,7 @@ function bound_regression_sb()
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, z1) ~ Normal(0, 5)
         effect(mu, z2) ~ Normal(0, 5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -976,7 +976,7 @@ function beta_binomial_sb()
     df = (; k=M.BETA_BINOMIAL_SUCCESSES, n=M.BETA_BINOMIAL_TRIALS)
     builder = @brm begin
         rate ~ Beta(2, 2)
-        k ~ Binomial(n, rate)
+        k .~ Binomial.(n, rate)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -986,7 +986,7 @@ function poisson_gamma_sb()
     df = (; y=M.POISSON_COUNTS)
     builder = @brm begin
         rate ~ Gamma(2, 1)
-        y ~ Poisson(rate)
+        y .~ Poisson.(rate)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1000,7 +1000,7 @@ function glm_binomial_sb()
         effect(mu, Intercept) ~ Normal(0, 100)
         effect(mu, year) ~ Normal(0, 100)
         effect(mu, year2) ~ Normal(0, 100)
-        c ~ BinomialLogit(n, mu)
+        c .~ BinomialLogit.(n, mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1015,7 +1015,7 @@ function glm_poisson_sb()
         effect(mu, year) ~ Uniform(-10, 10)
         effect(mu, year2) ~ Uniform(-10, 10)
         effect(mu, year3) ~ Uniform(-10, 10)
-        c ~ Poisson(exp(mu))
+        c .~ Poisson.(exp.(mu))
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1037,7 +1037,7 @@ function nes_sb()
         effect(mu, x7) ~ Flat()
         effect(mu, x8) ~ Flat()
         effect(mu, x9) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1049,7 +1049,7 @@ function nes_logit_sb()
         mu ~ 1 + income
         effect(mu, Intercept) ~ Flat()
         effect(mu, income) ~ Flat()
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1071,7 +1071,7 @@ function diamonds_sb()
             x21 + x22 + x23 + x24
         effect(mu, Intercept) ~ LocationScale(8, 10, TDist(3))
         effect(mu, :) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1084,7 +1084,7 @@ function kilpisjarvi_sb()
         mu ~ 1 + x
         effect(mu, Intercept) ~ Normal(9.31290322580645, 100.0)
         effect(mu, x) ~ Normal(0.0, 0.0333333333333333)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1097,7 +1097,7 @@ function sesame_sb()
         mu ~ 1 + e
         effect(mu, Intercept) ~ Flat()
         effect(mu, e) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1116,7 +1116,7 @@ function ark_sb()
         effect(mu, lag3) ~ Normal(0, 10)
         effect(mu, lag4) ~ Normal(0, 10)
         effect(mu, lag5) ~ Normal(0, 10)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -1157,7 +1157,7 @@ function seeds_stanified_sb()
         effect(mu, x2) ~ Normal(0, 1)
         effect(mu, inter) ~ Normal(0, 1)
         sd(:, ss) ~ Cauchy(0, 1)
-        c ~ BinomialLogit(ntot, mu)
+        c .~ BinomialLogit.(ntot, mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end

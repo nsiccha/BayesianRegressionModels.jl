@@ -53,7 +53,7 @@ notebook = @brm begin
     sf ~ Normal(0, 1)
     l ~ Normal(0, 1)
     theta ~ Normal(0, 1)
-    y ~ Normal(mu, exp(theta / 2))
+    y .~ Normal.(mu, exp(theta / 2))
 end
 
 # The log joint written out: basis and frequencies from the public helper,
@@ -80,7 +80,7 @@ hsgp_derived = @brm begin
     mu ~ 1 + hsgp(x; k = 5, c = 1.5)
     sd(mu, hsgp(x)) = exp(a)
     length_scale(mu, hsgp(x)) = 1 / log1pexp(b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 hsgp_twin = @brm begin
     a ~ Normal(0.0, 1.0)
@@ -89,7 +89,7 @@ hsgp_twin = @brm begin
     mu ~ 1 + hsgp(x; k = 5, c = 1.5)
     sd(mu, hsgp(x)) ~ Exponential(1.0)
     length_scale(mu, hsgp(x)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # One expression sets an anisotropic term's every length scale.
 aniso_derived = @brm begin
@@ -97,42 +97,42 @@ aniso_derived = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x, u; k = 3, c = 1.5, iso = false)
     length_scale(mu, hsgp(x, u)) = exp(b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 aniso_twin = @brm begin
     b ~ Normal(0.0, 1.0)
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x, u; k = 3, c = 1.5, iso = false)
     length_scale(mu, hsgp(x, u)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 grouped_derived = @brm begin
     a ~ Normal(0.0, 1.0)
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x; k = 4, c = 1.5, by = g)
     sd(mu, hsgp(x)) = exp(a)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 grouped_twin = @brm begin
     a ~ Normal(0.0, 1.0)
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x; k = 4, c = 1.5, by = g)
     sd(mu, hsgp(x)) ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 periodic_derived = @brm begin
     b ~ Normal(0.0, 1.0)
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(t; k = 3, cov = :periodic, period = 12.0)
     length_scale(:, hsgp(t; cov = :periodic)) = exp(b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 periodic_twin = @brm begin
     b ~ Normal(0.0, 1.0)
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(t; k = 3, cov = :periodic, period = 12.0)
     length_scale(:, hsgp(t; cov = :periodic)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 gp_derived = @brm begin
     a ~ Normal(0.0, 1.0)
@@ -141,7 +141,7 @@ gp_derived = @brm begin
     mu ~ 1 + gp(x)
     sd(mu, gp(x)) = exp(a)
     length_scale(mu, gp(x)) = exp(b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 gp_twin = @brm begin
     a ~ Normal(0.0, 1.0)
@@ -150,35 +150,35 @@ gp_twin = @brm begin
     mu ~ 1 + gp(x)
     sd(mu, gp(x)) ~ Exponential(1.0)
     length_scale(mu, gp(x)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 dar_derived = @brm begin
     b ~ Normal(0.0, 1.0)
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + dar(t)
     ar(:, dar(t)) = logistic(b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 dar_twin = @brm begin
     b ~ Normal(0.0, 1.0)
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + dar(t)
     ar(:, dar(t)) ~ Normal(0.5, 0.2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 cdar_derived = @brm begin
     a ~ Normal(-1.0, 0.5)
     sigma ~ Exponential(1.0)
     mu ~ 1 + cdar(step; by=g, cor=C)
     sd(:, cdar(step)) = exp(a)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 cdar_twin = @brm begin
     a ~ Normal(-1.0, 0.5)
     sigma ~ Exponential(1.0)
     mu ~ 1 + cdar(step; by=g, cor=C)
     sd(:, cdar(step)) ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 car_derived = @brm begin
@@ -188,7 +188,7 @@ car_derived = @brm begin
     mu ~ 1 + car(g; edges=(from, to), type=:bym2)
     sd(:, car(g)) = exp(a)
     mixing(:, car(g)) = logistic(b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 car_twin = @brm begin
     a ~ Normal(0.0, 1.0)
@@ -197,21 +197,21 @@ car_twin = @brm begin
     mu ~ 1 + car(g; edges=(from, to), type=:bym2)
     sd(:, car(g)) ~ Exponential(1.0)
     mixing(:, car(g)) ~ Beta(2.0, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 rw_derived = @brm begin
     a ~ Normal(-1.0, 0.5)
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + rw(t)
     sd(:, rw(t)) = exp(a)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 rw_twin = @brm begin
     a ~ Normal(-1.0, 0.5)
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + rw(t)
     sd(:, rw(t)) ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 positive(law, value) = logpdf(law, value) + log(value)          # exp transform
@@ -295,7 +295,7 @@ end
     dist = @brm begin
         mu ~ 1 + hsgp(x; k = 3)
         sd(mu, hsgp(x)) = Normal(0.0, 1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "A distribution is not a value" build(dist)
     # A value and a hyper-predictor of the same parameter contradict each other.
@@ -304,7 +304,7 @@ end
         mu ~ 1 + hsgp(x; k = 3, by = g)
         log(length_scale(mu, hsgp(x))) ~ 1 + (1 | g)
         length_scale(mu, hsgp(x)) = exp(a)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "keep one of the two" build(hyper)
     @test_throws "keep one of the two" RKBRMI(hyper(DF))
@@ -313,7 +313,7 @@ end
         a ~ Normal(0.0, 1.0)
         mu ~ 1 + hsgp(x, u; k = 3, iso = false)
         length_scale(mu, hsgp(x, u)) = [exp(a), exp(2a)]
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "per-axis expressions" build(per_axis)
     # The validity floor names a prior's support, not a value.
@@ -321,7 +321,7 @@ end
         a ~ Normal(0.0, 1.0)
         mu ~ 1 + hsgp(x; k = 3)
         length_scale(mu, hsgp(x)) = length_scale_floor + exp(a)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "length_scale_floor" build(floor)
     # A smoothing scale has no derived lowering yet.
@@ -329,7 +329,7 @@ end
         a ~ Normal(0.0, 1.0)
         mu ~ 1 + s(x)
         sd(:, s(x)) = exp(a)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "does not lower for this term yet" build(smooth)
 end

@@ -53,7 +53,7 @@ const default_term=DescriptionKeywordDefault.default_term
     data=(;input=[.2,.5,1.2],y=[.3,.6,1.1])
     model=@brm data begin
         mu ~ default_term(input;n_functions=3)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
     # Inventory/render without a scientific hook must return precise gaps,
@@ -81,7 +81,7 @@ end
     data=(;input=[0.2,0.5,1.2],y=[0.3,0.6,1.1])
     m=@brm data begin
         mu ~ nested_term(input)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=());
         hooks=(nested_term=>c->BRMDescriptionFragment(covers=(c.id,)),))
@@ -106,7 +106,7 @@ end
     data=(;x=[-1.,0.,1.,2.,3.,4.],g=[1,1,2,2,3,3],y=[.2,.3,.5,.6,.9,1.1])
     m=@brm data begin
         mu ~ 1+(1|first_block|g)+(1+x|second_block|g)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete
@@ -130,7 +130,7 @@ end
         stratum=[1,1,1,1,2,2],y=[0.2,0.3,0.5,0.6,0.9,1.1])
     m=@brm data begin
         mu ~ 1 + (1+x | shared | gr(g;by=stratum))
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete
@@ -138,7 +138,7 @@ end
     @test count(p->p.distribution.callable===StanBlocks.stan.builtin.lkj_corr_cholesky,r.priors)==1
     ordinary=@brm data begin
         mu ~ 1+(1+x | shared | g)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     centered=brm_description(SBBRMI(ordinary;mod=@__MODULE__,centered_groups=(:g,),total_groups=()))
     @test centered.complete

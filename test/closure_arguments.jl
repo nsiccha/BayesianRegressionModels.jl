@@ -61,29 +61,29 @@ end
 inline_lambda = @brm closure_df begin
     rate ~ Normal(1.0, 0.5; lower=0.0)
     log_mu ~ 1 + rw(time)
-    Y = lagged(l -> exp(-rate * l), exp(log_mu), 3)
-    y ~ Poisson(Y)
+    Y = lagged(l -> exp(-rate * l), exp.(log_mu), 3)
+    y .~ Poisson.(Y)
 end
 do_block = @brm closure_df begin
     rate ~ Normal(1.0, 0.5; lower=0.0)
     log_mu ~ 1 + rw(time)
-    Y = lagged(exp(log_mu), 3) do l
+    Y = lagged(exp.(log_mu), 3) do l
         exp(-rate * l)
     end
-    y ~ Poisson(Y)
+    y .~ Poisson.(Y)
 end
 # the body reads a shared DATA vector (`w` has 3 elements, not one per row)
 captures_data = @brm closure_df begin
     log_mu ~ 1 + rw(time)
-    Y = lagged(exp(log_mu), 3) do l
+    Y = lagged(exp.(log_mu), 3) do l
         w[l + 1]
     end
-    y ~ Poisson(Y)
+    y .~ Poisson.(Y)
 end
 weights_vector = @brm closure_df begin
     log_mu ~ 1 + rw(time)
-    Y = lagged_weights(w, exp(log_mu))
-    y ~ Poisson(Y)
+    Y = lagged_weights(w, exp.(log_mu))
+    y .~ Poisson.(Y)
 end
 
 @testset "a lambda argument transpiles, inline and as a do block" begin
@@ -126,10 +126,10 @@ end
     do_block_prior = @brm (; time=closure_df.time) begin
         rate ~ Normal(1.0, 0.5; lower=0.0)
         log_mu ~ 1 + rw(time)
-        Y = lagged(exp(log_mu), 3) do l
+        Y = lagged(exp.(log_mu), 3) do l
             exp(-rate * l)
         end
-        y ~ Poisson(Y)
+        y .~ Poisson.(Y)
     end
     @test stanc_ok(stan(do_block_prior))
     @test occursin("lagged", sprint(show, do_block))          # the statement prints
@@ -138,8 +138,8 @@ end
 @testset "anything else that is not a lambda still refuses loudly" begin
     bad = @brm closure_df begin
         log_mu ~ 1 + rw(time)
-        Y = lagged_weights(w, exp(log_mu))
-        y ~ Poisson(Y)
+        Y = lagged_weights(w, exp.(log_mu))
+        y .~ Poisson.(Y)
     end
     @test stanc_ok(stan(bad))                                 # control: the vector form is fine
     @test_throws "cannot lift to Stan expression" BayesianRegressionModels._sb_scalar_expr(:(a + b), Dict{Symbol,Any}())

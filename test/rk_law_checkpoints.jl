@@ -165,7 +165,7 @@ svi_student_t_model(data) = @brm data begin
     ranef(:, t) ~ TDist(4)
     b ~ 1 + (1 | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* x[i], sigma)
     end
 end
 svi_known_cor_model(data) = @brm data begin
@@ -175,7 +175,7 @@ svi_known_cor_model(data) = @brm data begin
     cor(:, g) = [1.0 0.3; 0.3 1.0]
     c ~ 1 + (1 | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ b[i] .* x[i] .+ c[i], sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* x[i] .+ c[i], sigma)
     end
 end
 era1(f) = BRM._RKLawEra(1)(f)
@@ -228,7 +228,7 @@ svi_hsgp_model(data) = @brm data begin
     b ~ 1 + (1 | g | subject)
     f ~ 0 + hsgp(w; k=4)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ f[i] .+ b[i] .* x[i], sigma)
+        y[i] .~ Normal.(a[i] .+ f[i] .+ b[i] .* x[i], sigma)
     end
 end
 era2(f) = BRM._RKLawEra(2)(f)
@@ -282,7 +282,7 @@ correlated_student_t_model(data) = @brm data begin
     ranef(:, t) ~ TDist(4)
     c ~ 1 + (1 | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ b[i] .* x[i] .+ c[i], sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* x[i] .+ c[i], sigma)
     end
 end
 
@@ -336,10 +336,10 @@ totals_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
     rows = groups(g => cells)
-    mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
-    lv = log(v)
+    mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
+    lv = log.(v)
     m ~ 1 + lv
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 const TOTALS = let rng = Xoshiro(2), n = 24
     g = repeat(1:6, inner=4)

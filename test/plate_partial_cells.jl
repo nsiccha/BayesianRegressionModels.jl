@@ -35,7 +35,7 @@ end
 partial_builder = @brm begin
     sigma_y ~ Exponential(1)
     mu ~ 1 + x + (1 | unit)
-    y ~ Normal(mu, sigma_y)
+    y .~ Normal.(mu, sigma_y)
     log_a ~ 1 + t + x + (1 | dk | unit_district)
     log_b ~ 1 + t + (1 | dk | unit_district)
     cv_a ~ LogNormal(-2.5, 1)
@@ -52,7 +52,7 @@ end
 weighted_builder = @brm begin
     sigma_y ~ Exponential(1)
     mu ~ 1 + x + (1 | unit)
-    y ~ Normal(mu, sigma_y)
+    y .~ Normal.(mu, sigma_y)
     log_a ~ 1 + t + x + (1 | dk | unit_district)
     log_b ~ 1 + t + (1 | dk | unit_district)
     cv_a ~ LogNormal(-2.5, 1)

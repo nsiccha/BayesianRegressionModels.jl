@@ -16,10 +16,10 @@ const MODEL = @brm begin
     sd(:, h) = 0.2
     mu ~ 1 + x + (1 + x | g) + (1 | h)
     t_loc = constant(median(y))
-    log_T = t_loc + mu
+    log_T = t_loc .+ mu
     mu_ref = log_T
-    mu_sum = log(exp(log_T) + exp(mu))
-    y ~ Normal(mu, 0.4)
+    mu_sum = log.(exp.(log_T) .+ exp.(mu))
+    y .~ Normal.(mu, 0.4)
 end
 
 function fitted_fixture()
@@ -48,7 +48,7 @@ end
     sb = SBBRMI(@brm (; y=[0.1, 0.2]) begin
         theta ~ Normal(0, 1)
         q[1:2] .~ Normal.(0, 1)
-        y ~ Normal(theta + q[1], 1)
+        y .~ Normal.(theta + q[1], 1)
     end; mod=@__MODULE__)
     d = brm_descriptor(sb)
     C = reshape(collect(-0.4:0.1:0.4), 3, 3)
@@ -70,7 +70,7 @@ end
     sb = SBBRMI(@brm data begin
         mu ~ 0 + factor(patch) + x
         log(sigma) ~ 1 + factor(g; ref="west")
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end; mod=@__MODULE__)
     d = brm_descriptor(sb)
     problem = stan_instantiate(sb)
@@ -165,7 +165,7 @@ term_changed(f, C, C0, value) = findall(!=(0), term_row(f, C, value) .- term_row
         mu ~ 1 + s(x) + t2(x, z) + mo(c) + hsgp(t; k=5) + hsgp(t, z; k=(3, 2)) +
              hsgp(x; k=4, by=g) + rw(day) + dar(tt) + cdar(day; by=g) +
              car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     (; d, names, C) = f
     zero_u = zeros(length(f.unc))
@@ -324,7 +324,7 @@ end
         log(length_scale(hsgp(x))) ~ 1 + (1 | g)
         nu ~ 1 + rw(day; order = 2, sum_to_zero = true) + rw(tt; order = 2) +
              car(area; edges=(from, to), type=:icar)
-        y ~ Normal(mu, exp(nu))
+        y .~ Normal.(mu, exp.(nu))
     end)
     (; d, names, C) = f
     zero_u = zeros(length(f.unc))
@@ -393,7 +393,7 @@ const TERM_MG_DATA = merge(TERM_DATA, (; sx=[0.1, 0.7, 0.4], sy=[0.3, 0.2, 0.9])
 @testset "multigroup hsgp: inducing-grid points and level weights" begin
     f = term_fixture(@brm TERM_MG_DATA begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy); k=4))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     (; d, names, C) = f
     for name in (:zflat_hsgpw_t_g, :b_hsgpw_t_g)
@@ -427,7 +427,7 @@ const TERM_SP_DATA = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
                       k=(2, 3, 2), domain=((-2.0, 2.0), (-2.0, 2.0)),
                       orthogonal_to=:intercept, at=cell_pos) +
              hsgp(month; k=2, cov=:periodic, period=12.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     (; d, names, C) = f
     rho = term_tree(f, C, :hsgp_east_north_month_rho)
@@ -452,7 +452,7 @@ end
     rk = RKBRMI(@brm (; x=[0.2, -0.3, 0.4], y=[0.1, 0.2, -0.1]) begin
         theta ~ Normal(0, 1)
         mu = theta .+ x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)
     U = reshape([-0.1, 0.2, 0.5], 1, :)
     raw = rk_draw_values(rk, U, (:theta, :mu))
@@ -477,7 +477,7 @@ end
             conc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
             total[i] = sum(conc[i])
             grid[i] = hcat(conc[i], 2.0 .* conc[i])
-            y[i] ~ Normal(conc[i], 0.5)
+            y[i] .~ Normal.(conc[i], 0.5)
         end
     end)
     U = reshape([-0.1, 0.2, 0.5], 1, :)

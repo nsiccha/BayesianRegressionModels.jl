@@ -14,7 +14,7 @@ function build(data)
         pred ~ kernel(t, theta) do ts, a
             return public_cell(ts, a)
         end
-        y ~ Normal(pred, sigma)
+        y .~ Normal.(pred, sigma)
     end
 end
 end
@@ -292,7 +292,7 @@ end
                 pred ~ kernel(ragged(event_time, event_subject), theta) do ts, a
                     ts * a
                 end
-                y ~ Normal(pred, sigma)
+                y .~ Normal.(pred, sigma)
             end
         else
             PublicKernelScope.build(data)
@@ -567,7 +567,7 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
             @plate for i in eachindex(dose)
                 loc[i] = dose[i] * exp(-exp(log_k))
             end
-            y ~ Normal(loc, sigma)
+            y .~ Normal.(loc, sigma)
         end
         backend, problem = consumer_problem(scalar)
         names = coordinate_names(backend.model.layout)
@@ -743,7 +743,7 @@ end
             loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
         end
         y ~ Normal(loc, sigma)
-        z ~ Normal(log_k, 1)
+        z .~ Normal.(log_k, 1)
     end
     for (hold, active) in ((:y, :z), (:z, :y))
         held = check_rk_source_roundtrip(RKBRMI(both; held_out=hold))

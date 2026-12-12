@@ -15,7 +15,7 @@ const MATRIX_OFFSET_FORMS = (
         walk = l0 .+ interp * lr
         log_Rt ~ 0 + offset(walk) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
     inline=@brm(begin
         l0 ~ Normal(0.3, 0.1)
@@ -23,7 +23,7 @@ const MATRIX_OFFSET_FORMS = (
         sd(:, rw(knot)) ~ Normal(0, 0.1)
         log_Rt ~ 0 + offset(l0) + offset(interp * lr) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
     composed=@brm(begin
         l0 ~ Normal(0.3, 0.1)
@@ -31,7 +31,7 @@ const MATRIX_OFFSET_FORMS = (
         sd(:, rw(knot)) ~ Normal(0, 0.1)
         log_Rt ~ 0 + offset(l0 .+ interp * lr) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
 )
 
@@ -44,7 +44,7 @@ const MATRIX_OFFSET_TWIN = @brm begin
     shift ~ 0 + ramp
     effect(shift, ramp) ~ truncated(Normal(0, 0.4); upper=0)
     log_Rt = l0 .+ interp * lr .+ shift
-    y ~ Normal(log_Rt, 1)
+    y .~ Normal.(log_Rt, 1)
 end
 
 @stestset "interpolated walk offsets equal the separate-predictor formulation" begin
@@ -87,7 +87,7 @@ end
         b[1:K] .~ Normal.(0, 1)
         a ~ Normal(0, 1)
         mu ~ 0 + offset(a .+ X * exp.(b))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     rk, problem = consumer_problem(builder(data))
     names = coordinate_names(rk.model.layout)
@@ -126,7 +126,7 @@ end
     dotted = @brm begin
         b[1:K] .~ Normal.(0, 1)
         mu ~ 0 + offset(X .* b)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "neither a scalar nor a value on data rows" RKBRMI(dotted(data))
 end

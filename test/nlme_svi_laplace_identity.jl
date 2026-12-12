@@ -47,7 +47,7 @@ end
         mu ~ 1 + (1 + time | probe) + hsgp(time;k=2,by=probe,
             cor=multigroup((sx,sy),2.;k=2))
         @plate for p in groups(probe)
-            y[p] ~ Normal(mu[p],.7)
+            y[p] .~ Normal.(mu[p],.7)
         end
     end;mod=@__MODULE__)
     fit=brm_svi_fit(builder(laplace_window_data([1,2,3]));

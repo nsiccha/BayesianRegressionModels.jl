@@ -31,7 +31,7 @@ pop_grouped(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(theta)
         loc[i] = theta[i] .* t[i] .+ rate[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -42,7 +42,7 @@ pop_panel(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(rate)
         loc[i] = rate[i] .* t[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -73,7 +73,7 @@ pop_categorical(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(theta)
         loc[i] = theta[i] .* t[i] .+ rate[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -85,7 +85,7 @@ pop_categorical_witness(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(theta)
         loc[i] = theta[i] .* t[i] .+ rate[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -94,7 +94,7 @@ pop_categorical_panel(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(rate)
         loc[i] = rate[i] .* t[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -273,12 +273,12 @@ end
     led(data) = @brm data begin
         mu ~ 1 + ind + w
         sigma ~ Exponential(1)
-        yflat ~ Normal(mu, sigma)
+        yflat .~ Normal.(mu, sigma)
     end
     witnessed(data) = @brm data begin
         mu ~ 1 + ind + w + offset(zero_axis)
         sigma ~ Exponential(1)
-        yflat ~ Normal(mu, sigma)
+        yflat .~ Normal.(mu, sigma)
     end
     names, values = stan_density_points(led(flat), "population-lp-top-level")
     witness_names, witness_values = stan_density_points(

@@ -20,8 +20,8 @@ svi_ridge_model(data) = @brm data begin
     gain_spread ~ Exponential(1)
     noise ~ Exponential(1)
     @plate for i in eachindex(level)
-        z ~ Normal(zero1[i], 1)
+        z .~ Normal.(zero1[i], 1)
         steps = gain_mean .+ gain_spread .* z
-        y[i] ~ Normal(level[i] .+ exp(steps[1]) .* x[i], noise)
+        y[i] .~ Normal.(level[i] .+ exp(steps[1]) .* x[i], noise)
     end
 end

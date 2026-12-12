@@ -15,8 +15,8 @@ joint_builder = @brm begin
     sigma_y ~ Exponential(1)
     sigma_z ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(mu, sigma_y)
-    z ~ Normal(mu, sigma_z)
+    y .~ Normal.(mu, sigma_y)
+    z .~ Normal.(mu, sigma_z)
 end
 
 joint_df = (;
@@ -162,13 +162,13 @@ kernel_df = (;
         log_a ~ Normal(log_a_init, sigma_init)
         sigma ~ Exponential(1)
         mu = exp(log_a) * x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     literal = @brm begin
         log_a ~ Normal(0.1, 0.5)
         sigma ~ Exponential(1)
         mu = exp(log_a) * x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     constants = (; log_a_init=0.1, sigma_init=0.5)
     roles(sb) = [(d.target, d.role) for d in generative_plan(sb).declarations]
@@ -206,7 +206,7 @@ end
         log_a ~ Normal(0, tau)
         sigma ~ Exponential(1)
         mu = exp(log_a) * x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = @test_logs min_level=Warn SBBRMI(hierarchical((; x, y)); mod=@__MODULE__)
     @test roles(sb)[:log_a] === :prior
@@ -238,9 +238,9 @@ end
         s_m ~ Exponential(1)
         sigma ~ Exponential(1)
         m_mu ~ 1 + x
-        m ~ Normal(m_mu, s_m)
+        m .~ Normal.(m_mu, s_m)
         y_mu ~ 1 + m
-        y ~ Normal(y_mu, sigma)
+        y .~ Normal.(y_mu, sigma)
     end
     missing_m = @test_logs (:warn, r"^sbimpl: `m` bind\(s\) no data column") SBBRMI(
         mediator((; x, y)); mod=@__MODULE__)
@@ -260,7 +260,7 @@ end
         a ~ Normal(s[1], 1)
         sigma ~ Exponential(1)
         mu = a * x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = @test_logs min_level=Warn SBBRMI(shares((; x, y)); mod=@__MODULE__)
     @test (roles(sb)[:s], roles(sb)[:w], roles(sb)[:a]) === (:prior, :prior, :prior)
@@ -321,7 +321,7 @@ using .SubmodelTermFixture: saturating, stream
     term = @brm begin
         sigma ~ Exponential(1)
         effect ~ saturating(dose)
-        y ~ Normal(effect, sigma)
+        y .~ Normal.(effect, sigma)
     end
     dose = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5]
     y = [0.1, 0.3, 0.5, 0.7, 0.8, 0.9]
@@ -353,7 +353,7 @@ using .SubmodelTermFixture: saturating, stream
     completed = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end
     mi_sb = @test_logs min_level=Warn SBBRMI(completed((;
         x=[-1.0, 0.5, 2.0, 0.25], y=Union{Missing,Float64}[0.2, missing, -0.4, missing],
@@ -563,7 +563,7 @@ end
         sd(eta, p, x) ~ Exponential(1 / 3)
         sd(eta, p, z) ~ Normal(0, 2)
         cor(:, p) ~ LKJCholesky(3, 2)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     fitted_df = (; ranef_sd_df..., y = [-2.4, -2.2, -2.0, -1.8, -1.7, -1.5])
     fitted_code = StanBlocks.stan_code(SBBRMI(fitted(fitted_df); mod=@__MODULE__))
@@ -621,7 +621,7 @@ end
     blockwide = @brm begin
         eta ~ 1 + x + z + (1 + x + z | p | subject)
         sd(:, p) ~ Exponential(2 / 3)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     blockwide_code = StanBlocks.stan_code(@test_logs (:warn, r"unconditioned") SBBRMI(
         blockwide(ranef_sd_df); mod=@__MODULE__))
@@ -642,7 +642,7 @@ end
 @testset "omitted response: intercept-only predictor keeps totals" begin
     builder = @brm begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     fitted_df = (; g=[1, 1, 2, 2, 3, 3], y=[0.0, 1.0, 2.0, 3.0, 1.0, 2.0])
     prior_df = (; g=fitted_df.g)
@@ -685,8 +685,8 @@ end
     joint = @brm begin
         mu ~ 1 + (1 | g)
         eta ~ 1 + x + (1 + x || g)
-        y1 ~ Normal(mu, 1)
-        y2 ~ Normal(eta, 1)
+        y1 .~ Normal.(mu, 1)
+        y2 .~ Normal.(eta, 1)
     end
     joint_df = (;
         x=[0.0, 1.0, 0.0, 1.0, 2.0, 3.0], g=fitted_df.g,
@@ -719,7 +719,7 @@ end
     single = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     x = [-1.0, 0.0, 1.0, 2.0, 3.0]
     d = prior_descriptor(single, (; x))
@@ -744,7 +744,7 @@ end
         sigma ~ Exponential(1)
         nu ~ Gamma(2.0, 10.0)
         mu ~ 1 + x
-        y ~ censored(LocationScale(mu, sigma, TDist(nu)); lower = ylow)
+        y .~ censored.(LocationScale.(mu, sigma, TDist(nu)), ylow, nothing)
     end
     ylow = [-Inf, 0.5, -Inf, 1.0, 0.0]
     dc = prior_descriptor(censored_model, (; x, ylow))

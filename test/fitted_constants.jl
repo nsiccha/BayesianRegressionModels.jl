@@ -40,8 +40,8 @@ const CALIBRATED = @brm begin
     mu ~ 1 + x + (1 | p | subject)
     r2 ~ Beta(1.0, 1.0)
     sigma = sqrt((1 - r2) * V)
-    m = mu + log_ec50
-    y ~ Normal(m, sigma)
+    m = mu .+ log_ec50
+    y .~ Normal.(m, sigma)
 end
 # The same model with the three scalars supplied as data fields.
 const SUPPLIED = @brm begin
@@ -49,8 +49,8 @@ const SUPPLIED = @brm begin
     mu ~ 1 + x + (1 | p | subject)
     r2 ~ Beta(1.0, 1.0)
     sigma = sqrt((1 - r2) * V)
-    m = mu + log_ec50
-    y ~ Normal(m, sigma)
+    m = mu .+ log_ec50
+    y .~ Normal.(m, sigma)
 end
 supplied(data) = merge(data, (; ec50_loc=LOC, ec50_scale=SCALE, V))
 
@@ -86,7 +86,7 @@ end
         log_ec50 ~ Normal(loc, scale; upper=cap)
         r2 ~ Beta(1.0, 1.0)
         sigma = sqrt((1 - r2) * V)
-        y ~ Normal(log_ec50, sigma)
+        y .~ Normal.(log_ec50, sigma)
     end
     brmi = builder(PANEL)
     backend, problem = consumer_problem(brmi)
@@ -111,7 +111,7 @@ end
         log_ec50 ~ Normal(loc, scale; upper=cap)
         r2 ~ Beta(1.0, 1.0)
         sigma = sqrt((1 - r2) * V)
-        y ~ Normal(log_ec50, sigma)
+        y .~ Normal.(log_ec50, sigma)
     end)(merge(PANEL, (; loc=LOC, scale=SCALE, V, cap=CAP))))
     @test coordinate_names(supplied_backend.model.layout) == names
     for u in (zeros(2), [-0.4, 0.7])
@@ -126,13 +126,13 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0, slope_scale)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     supplied_scale = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0, slope_scale)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     with_scale = merge(PANEL, (; slope_scale=2 * std(PANEL.y)))
     sb = SBBRMI(calibrated(PANEL); mod=@__MODULE__, total_groups=())
@@ -146,7 +146,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0, $(2 * std(PANEL.y)))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end))
     rk_literal = rk_logdensity_problem(RKBRMI(literal_scale(PANEL)); ad_backend)
     for u in (zeros(LogDensityProblems.dimension(rk)), fill(0.3, LogDensityProblems.dimension(rk)))
@@ -159,7 +159,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0, slope_scale)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
 end
 
@@ -344,7 +344,7 @@ end
         b ~ Normal(0, 1)
         sigma ~ Exponential(1)
         mu = b * xs
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(builder(data); mod=@__MODULE__)
     @test stan_data(sb)[:xs] == data.x
@@ -468,16 +468,16 @@ end
         sigma ~ Exponential(1)
         w ~ 0 + g
         effect(w, g) .~ Normal.(locs, 2.0)
-        mu = phi[1] + w
-        y ~ Normal(mu, sigma)
+        mu = phi[1] .+ w
+        y .~ Normal.(mu, sigma)
     end
     supplied_locs = @brm begin
         phi[1:4] .~ Normal.(locs, 1.0)
         sigma ~ Exponential(1)
         w ~ 0 + g
         effect(w, g) .~ Normal.(locs, 2.0)
-        mu = phi[1] + w
-        y ~ Normal(mu, sigma)
+        mu = phi[1] .+ w
+        y .~ Normal.(mu, sigma)
     end
     with_locs = merge(data, (; locs=centres))
     sb = SBBRMI(calibrated(data); mod=@__MODULE__, total_groups=())
@@ -510,12 +510,12 @@ const LEVEL_COR = level_cor(LEVELS.t)
 const LEVEL_CORRELATED = @brm begin
     C = constant(level_cor(t))
     mu ~ 1 + t + (1 + t | gr(g; cor=C))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # The same model with the correlation supplied as a data field.
 const LEVEL_COR_SUPPLIED = @brm begin
     mu ~ 1 + t + (1 + t | gr(g; cor=C))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 with_cor(data, C=LEVEL_COR) = merge(data, (; C))
 # A replay design on later times, on which `level_cor` gives another
@@ -550,7 +550,7 @@ const LATER_COR = level_cor(LEVELS_LATER.t)
     blocked = @brm begin
         C = constant(level_cor(t))
         mu ~ 1 + t + (1 + t | gr(g; cor=multigroup(C, 1.0)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "is refused: `multigroup(...)`" SBBRMI(blocked(LEVELS); mod=@__MODULE__)
 end
@@ -606,14 +606,14 @@ end
         A = constant(reshape(collect(1.0:8.0), 2, 2, 2) ./ maximum(y))
         b ~ Normal(0, 1)
         sigma ~ Exponential(1)
-        mu = b * x + A[1, 2, 2]
-        y ~ Normal(mu, sigma)
+        mu = b * x .+ A[1, 2, 2]
+        y .~ Normal.(mu, sigma)
     end
     cubed_supplied = @brm begin
         b ~ Normal(0, 1)
         sigma ~ Exponential(1)
-        mu = b * x + A[1, 2, 2]
-        y ~ Normal(mu, sigma)
+        mu = b * x .+ A[1, 2, 2]
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(cubed(data); mod=@__MODULE__)
     @test sb.preproc[:A].kind === :constant
@@ -645,8 +645,8 @@ const RUNTIME_BODY = """
     mu ~ 1 + x + (1 | p | subject)
     r2 ~ Beta(1.0, 1.0)
     sigma = sqrt((1 - r2) * V)
-    m = mu + log_ec50
-    y ~ Normal(m, sigma)
+    m = mu .+ log_ec50
+    y .~ Normal.(m, sigma)
 """
 function build_from_runtime_body(body, data, replay)
     brmi = Core.eval(@__MODULE__, _brm(body; df=data))
@@ -687,12 +687,12 @@ end
     message = refusal(() -> (@brm begin
         mu ~ 1 + x
         a = constant(mean(mu))
-        y ~ Normal(mu, a)
+        y .~ Normal.(mu, a)
     end)(PANEL))
     @test occursin("reads `mu`, a model value", message)
     message = refusal(() -> SBBRMI((@brm begin
         a = constant(log(-1.0 * first(conc)))
-        y ~ Normal(0, a)
+        y .~ Normal.(0, a)
     end)(PANEL); mod=@__MODULE__))
     @test occursin("failed", message) && occursin("DomainError", message)
     # refused: a constant is data, so each value is one finite real number
@@ -701,7 +701,7 @@ end
                        :(string(first(conc))), :(Inf))
         model = eval(:(@brm begin
             a = constant($expression)
-            y ~ Normal(0, 1.0)
+            y .~ Normal.(0, 1.0)
         end))
         message = refusal(() -> SBBRMI(model(PANEL); mod=@__MODULE__))
         @test occursin("one finite real number or an array of them", message)
@@ -715,7 +715,7 @@ end
     # formula column; the declaration names it a constant (decision `00kjor3`).
     message = refusal(() -> (@brm begin
         a = mean(log.(conc))
-        y ~ Normal(a, 1.0)
+        y .~ Normal.(a, 1.0)
     end)(PANEL))
     @test occursin("constant(mean(log.(x)))", message)
     @test occursin("takes one expression", refusal(() -> eval(:(@brm begin

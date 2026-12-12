@@ -10,7 +10,7 @@ const SCALED = merge(TOY, (; frac=TOY.total ./ 36.))
 unread_shares(data) = @brm data begin
     s ~ Exponential(1.)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ LogNormal(log.(mu[i]) .+ s, .5)
+        T::shares(total[i]) .~ LogNormal.(log.(mu[i]) .+ s, .5)
         w[i] ~ Normal(0, s)
     end
 end
@@ -19,7 +19,7 @@ unread_sampled_total(data) = @brm data begin
     s ~ Exponential(1.)
     tau ~ LogNormal(log(36.), .2)
     @plate for i in eachindex(total)
-        T::shares(tau * frac[i]) ~ LogNormal(log.(mu[i]) .+ s, .5)
+        T::shares(tau * frac[i]) .~ LogNormal.(log.(mu[i]) .+ s, .5)
         w[i] ~ Normal(0, s)
     end
 end

@@ -61,19 +61,19 @@ end
     cases = (
         ("original", (3,), ((-2.0,2.0),), true, @brm(data, begin
             location ~ 0 + hsgp(x;k=3,domain=(-2.0,2.0))
-            y ~ Normal(location,1.0)
+            y .~ Normal.(location,1.0)
         end)),
         ("single-mode", (1,), ((-2.0,2.0),), true, @brm(data, begin
             location ~ 0 + hsgp(x;k=1,domain=(-2.0,2.0))
-            y ~ Normal(location,1.0)
+            y .~ Normal.(location,1.0)
         end)),
         ("tensor-isotropic", (2,3), ((-2.0,2.0),(-1.5,2.5)), true, @brm(data, begin
             location ~ 0 + hsgp(x,w;k=(2,3),domain=((-2.0,2.0),(-1.5,2.5)))
-            y ~ Normal(location,1.0)
+            y .~ Normal.(location,1.0)
         end)),
         ("tensor-anisotropic", (2,3), ((-2.0,2.0),(-1.5,2.5)), false, @brm(data, begin
             location ~ 0 + hsgp(x,w;k=(2,3),iso=false,domain=((-2.0,2.0),(-1.5,2.5)))
-            y ~ Normal(location,1.0)
+            y .~ Normal.(location,1.0)
         end)))
     original_data = deepcopy(data)
     for (label,K,domains,iso,brmi) in cases
@@ -201,13 +201,13 @@ end
             location ~ 0+hsgp(x;k=3,domain=(-2.,2.))
             length_scale(:,hsgp(x)) ~ LogNormal(0.,1.)
             sd(:,hsgp(x)) ~ LogNormal(0.,1.)
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end),
         "bounded"=>@brm(begin
             location ~ 0+hsgp(x;k=3,domain=(-2.,2.))
             length_scale(:,hsgp(x)) ~ Uniform(.2,2.)
             sd(:,hsgp(x)) ~ truncated(Normal(0.,1.);lower=0.)
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end))
     PHI,omega2,_=fixed_hsgp_oracle((data.x,),(3,),((-2.,2.),))
     for (label,builder) in builders
@@ -259,17 +259,17 @@ end
     cases=(
         ("shared",(3,),((-2.,2.),),false,@brm(data,begin
             location ~ 0+hsgp(x;k=3,by=g,domain=(-2.,2.))
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end)),
         ("authored",(3,),((-2.,2.),),true,@brm(data,begin
             location ~ 0+hsgp(x;k=3,by=g,domain=(-2.,2.))
             log(length_scale(hsgp(x))) ~ 1+(1|g)
             log(sd(hsgp(x))) ~ 1+(1|g)
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end)),
         ("tensor",(2,3),((-2.,2.),(-1.5,2.5)),false,@brm(data,begin
             location ~ 0+hsgp(x,w;k=(2,3),by=g,domain=((-2.,2.),(-1.5,2.5)))
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end)))
     for (label,K,domains,authored,brmi) in cases
         backend,problem=consumer_problem(brmi)

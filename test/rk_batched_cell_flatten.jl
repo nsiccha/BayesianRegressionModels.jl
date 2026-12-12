@@ -25,7 +25,7 @@ number_cells(d) = @brm d begin
     @plate for i in eachindex(t)
         loc[i] = dose[i] * exp(-exp(log_k) * t[i])
     end
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 end
 

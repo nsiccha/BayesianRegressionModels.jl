@@ -26,27 +26,27 @@ weighted(d) = @brm d begin
     sigma ~ Exponential(1)
     lp ~ 1 + zscale(weight) + (1 | subject)
     effect(lp, Intercept) ~ Normal(1.6, 0.5)
-    y ~ Normal(lp, sigma)
+    y .~ Normal.(lp, sigma)
 end
 correlated(d) = @brm d begin
     mu ~ 1 + x + (1 + x | p | subject)
     log(sigma) ~ 1 + (1 | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 membership(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | mm(g1, g2))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 weighted_membership(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | mm(g1, g2; weights = (w1, w2)))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 stratified(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | gr(g, by = s))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 const RM = ResampleModels

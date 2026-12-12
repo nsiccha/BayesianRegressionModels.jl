@@ -8,13 +8,13 @@ normal_builder = @brm begin
     effect(mu,Intercept) ~ Normal(0,5)
     effect(mu,x) ~ Normal(0,2)
     sd(:,a) ~ Cauchy(0,2)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 student_builder = @brm begin
     mu ~ 1 + center(x) + (1+x||g)
     effect(mu,Intercept) ~ LocationScale(2.,3.,TDist(3))
     effect(mu,center_x) ~ Flat()
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 
 try
@@ -110,7 +110,7 @@ end
 @testset "Total eligibility and unabsorbed fixed effects" begin
     random_intercept = @brm begin
         mu ~ 1 + x + (1|a|g)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     sb = SBBRMI(random_intercept(data); total_groups=:auto)
     block = only(total_effect_blocks(sb))
@@ -121,16 +121,16 @@ end
     @test only(o for o in d.outputs if o.name === :pop_mu_beta_pop).labels == [:x]
     correlated = @brm begin
         mu ~ 1 + x + (1+x|g)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     crossed = @brm begin
         mu ~ 1 + (1|g) + (1|g2)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     unsupported = @brm begin
         mu ~ 1 + (1|g)
         effect(mu,Intercept) ~ Cauchy(0,1)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     for builder in (correlated,crossed,unsupported)
         brmi = builder((;data...,g2=[1,2,1,2,1,2]))
@@ -140,7 +140,7 @@ end
     mixed = @brm begin
         mu ~ 1 + (1|g)
         eta ~ 1 + x + (1+x|g2)
-        y ~ Normal(mu + eta,1)
+        y .~ Normal.(mu + eta,1)
     end
     mixed_brmi = mixed((;data...,g2=[1,2,1,2,1,2]))
     @test isempty(total_effect_blocks(SBBRMI(mixed_brmi; total_groups=:auto)))
@@ -149,7 +149,7 @@ end
         mu ~ 1 + center(x) + (1+x||g)
         effect(mu,Intercept) ~ LocationScale(2.,3.,TDist(5))
         effect(mu,center_x) ~ Flat()
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     source_plan = generative_plan(student_builder,data; total_groups=:auto)
     changed_plan = generative_plan(changed_student,data; total_groups=:auto)

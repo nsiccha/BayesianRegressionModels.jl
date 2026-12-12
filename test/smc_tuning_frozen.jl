@@ -6,7 +6,7 @@ using SequentialMonteCarlo, WarmupHMC, Random
 scaled_tuning_model(d) = @brm d begin
     mu ~ 1 + zscale(x)
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @testset "SMC update tuning preserves fitted preprocessing" begin

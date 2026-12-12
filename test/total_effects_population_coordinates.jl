@@ -30,8 +30,8 @@ builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
     log(Vc) ~ 1 + (1 | subject)
-    y1 ~ Normal(mu, sigma)
-    y2 ~ Normal(log(Vc), sigma)
+    y1 .~ Normal.(mu, sigma)
+    y2 .~ Normal.(log.(Vc), sigma)
 end
 
 # BridgeStan-spelled constrained names from descriptor outputs. Labelled

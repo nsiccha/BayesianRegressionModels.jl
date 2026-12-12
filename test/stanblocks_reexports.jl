@@ -23,7 +23,7 @@ end
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(builder((; y=[0.5, 1.0, 1.5])); mod=@__MODULE__)
     code = stan_code(sb)
@@ -40,7 +40,7 @@ end
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     data = (; x=[0.0, 1.0, 2.0], y=[0.5, 1.0, 1.5])
     sb = SBBRMI(builder(data); mod=@__MODULE__)
@@ -88,7 +88,7 @@ const LATE_BUILDER = @brm begin
     b ~ Normal(0, 1)
     shifted = late_helper(x, b)
     mu ~ 1 + shifted
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 function enter_plan_in_one_frame(data)

@@ -14,7 +14,7 @@ const DATA = (; x=[-.6, -.1, .4, .9], y=[.2, -.3, .5, .1])
         mu ~ 1 + x
         effect(mu, Intercept) ~ Normal(.1, .8)
         effect(mu, x) ~ Laplace(-.2, .6)
-        y ~ Normal(mu, tau)
+        y .~ Normal.(mu, tau)
     end
     backend = check_rk_source_roundtrip(RKBRMI(brmi))
     layout = backend.model.layout
@@ -52,7 +52,7 @@ end
         mu ~ 1 + x
         effect(mu, Intercept) ~ Normal(.1, tau)
         effect(mu, x) ~ Laplace(-.2, tau)
-        y ~ Normal(mu, tau)
+        y .~ Normal.(mu, tau)
     end
     @test_throws "must be a numeric constant" RKBRMI(brmi)
 end

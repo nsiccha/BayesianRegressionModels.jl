@@ -71,7 +71,7 @@ end
     data = (; input=[0.1, 0.4, 0.8], y=[0.2, 0.5, 0.9])
     model = @brm data begin
         mu ~ padded_term(input)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     r = brm_description(SBBRMI(model; mod=@__MODULE__, total_groups=()))
     families = components(r, vcat)

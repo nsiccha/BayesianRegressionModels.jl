@@ -25,7 +25,7 @@ df = (; x=[-1.0, -0.5, 0.0, 0.5, 1.0, 1.5],
 inline = @brm df begin
     log_ka ~ 1 + x + (1 | pk | subject)
     sigma ~ Exponential(1)
-    y ~ Normal(log_ka, sigma)
+    y .~ Normal.(log_ka, sigma)
     effect(log_ka, Intercept) ~ Normal(log(1 / 8), 0.8)
     effect(log_ka, x) ~ Normal(0, 0.1)
     sd(:, pk) ~ Exponential(1)
@@ -115,7 +115,7 @@ end
         sigma ~ Exponential(1)
         optional(effect(log_ka, weight)) ~ Normal(0, 0.1)
         sd(:, pk) ~ Exponential(1)
-        y ~ Normal(log_ka, sigma)
+        y .~ Normal.(log_ka, sigma)
         cor(:, pk) ~ LKJCholesky(2, 2)
         ranef(:, pk) ~ TDist(4)
         simplex(log_ka, mo1(z)) ~ Dirichlet(2, 1)
@@ -128,7 +128,7 @@ end
     @test priors isa BRMBuilder
     @test split(sprint(show, structure), '\n') == [
         "log_ka ~ 1 + x + mo1(z) + (1 + x | pk | subject)",
-        "sigma ~ Exponential(1)", "y ~ Normal(log_ka, sigma)"]
+        "sigma ~ Exponential(1)", "y .~ Normal.(log_ka, sigma)"]
     # Every prior head, the optional marker, an elementwise prior and a known
     # value, each as written (`.~` infix, as the built model prints it).
     @test split(sprint(show, priors), '\n') == [
@@ -156,11 +156,11 @@ end
         mu ~ 1 + x
         effect(mu, :) ~ r2d2(R2 = 0.5)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test sprint(show, structure_of(declared)) ==
           "phi[1:2] .~ Normal.(0.0, 0.5; lower=0.0)\nmu ~ 1 + x\n" *
-          "sigma ~ Exponential(1)\ny ~ Normal(mu, sigma)"
+          "sigma ~ Exponential(1)\ny .~ Normal.(mu, sigma)"
     @test sprint(show, priors_of(declared)) == "effect(mu, :) ~ r2d2(; R2=0.5)"
     @test sprint(show, declared) == sprint(show, declared(df))
 
@@ -173,15 +173,15 @@ end
     nested = brm(quote
         mu ~ 1 + x
         $fragment
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end; mod=@__MODULE__)
     @test sprint(show, structure_of(nested)) ==
-          "mu ~ 1 + x\nsigma ~ Exponential(1)\ny ~ Normal(mu, sigma)"
+          "mu ~ 1 + x\nsigma ~ Exponential(1)\ny .~ Normal.(mu, sigma)"
     @test sprint(show, priors_of(nested)) == "effect(mu, x) ~ Normal(0, 0.5)"
     @test sprint(show, structure_of(nested)) == sprint(show, structure_of(nested(df)))
 
     # A model without priors has an empty prior card.
-    plain = @brm begin sigma ~ Exponential(1); mu ~ 1 + x; y ~ Normal(mu, sigma) end
+    plain = @brm begin sigma ~ Exponential(1); mu ~ 1 + x; y .~ Normal.(mu, sigma) end
     @test sprint(show, priors_of(plain)) == ""
     @test brm_columns(priors_of(plain)) == ()
     @test sprint(show, structure_of(plain)) == sprint(show, plain)

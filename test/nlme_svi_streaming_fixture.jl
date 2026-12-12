@@ -9,8 +9,8 @@ function svi_stream_model(data)
         a ~ Normal(0, 2)
         mu ~ 0 + (1 | subject)
         sd(mu, subject) ~ LogNormal(log(0.7), 0.4)
-        mean_y = a + mu
-        y ~ Normal(mean_y, 0.5)
+        mean_y = a .+ mu
+        y .~ Normal.(mean_y, 0.5)
     end
 end
 
@@ -20,8 +20,8 @@ function svi_stream_scaled_model(data)
         mu ~ 0 + standardize(x) + (1 | subject)
         sd(mu, subject) ~ LogNormal(log(0.7), 0.4)
         xbar = constant(mean(x))
-        mean_y = a + mu + xbar
-        y ~ Normal(mean_y, 0.5)
+        mean_y = a .+ mu .+ xbar
+        y .~ Normal.(mean_y, 0.5)
     end
 end
 

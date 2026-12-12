@@ -7,14 +7,14 @@ const isotropic = @brm begin
     Omega ~ LKJCholesky(G, 2.0)
     tau ~ LogNormal(0.0, 1.0)
     mu ~ 1 + hsgp(t; k=K, by=g, cor=multigroup(Omega, tau))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 const anisotropic = @brm begin
     Omega ~ LKJCholesky(G, 2.0)
     tau ~ LogNormal(0.0, 1.0)
     mu ~ 1 + hsgp(t, x; k=(2, 3), by=g, iso=false, cor=multigroup(Omega, tau))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 function multigroup_data(G, K, n)

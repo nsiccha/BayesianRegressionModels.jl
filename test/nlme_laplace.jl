@@ -49,13 +49,13 @@ end
 laplace_intercept_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 laplace_slope_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # The unit design Z_i and random-effect covariance Ω of either Gaussian model,
@@ -120,7 +120,7 @@ end
     data = (; g=LAPLACE_G, x=LAPLACE_X, y)
     rk = RKBRMI(@brm data begin
         log(mu) ~ 1 + x + (1 | g)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     for structured in LAPLACE_STRUCTURED
         p = laplace_problem(rk, structured)
@@ -305,11 +305,11 @@ end
         @brm((; g=LAPLACE_G, x=LAPLACE_X, y=counts), begin
             phi ~ Exponential(1)
             log(mu) ~ 1 + x + (1 + x | g)
-            y ~ NegativeBinomial2(mu, phi)
+            y .~ NegativeBinomial2.(mu, phi)
         end),
         @brm((; g=LAPLACE_G, x=LAPLACE_X, H=successes, n=fill(12, length(successes))), begin
             logit(p) ~ 1 + x + (1 | g)
-            H ~ Binomial(n, p)
+            H .~ Binomial.(n, p)
         end),
     )
     for brmi in models, structured in LAPLACE_STRUCTURED
@@ -330,7 +330,7 @@ end
     rk = RKBRMI(@brm (; g=LAPLACE_G, x=LAPLACE_X, y=counts) begin
         log(mu) ~ 1 + x + (1 | um | g)
         log(shape) ~ 1 + (1 | us | g)
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     generic = laplace_problem(rk, false)
     scales = findall(n -> occursin(".tau.", String(n)), generic.names)
@@ -366,12 +366,12 @@ end
     panel = @brm data begin
         phi_w ~ Exponential(1)
         log(mu_w) ~ 1 + x + (1 + x | w | g)
-        works ~ NegativeBinomial2(mu_w, phi_w)
+        works .~ NegativeBinomial2.(mu_w, phi_w)
         log(mu_c) ~ 1 + (1 | c | g)
         log(shape_c) ~ 1 + (1 | s | g)
-        cites ~ NegativeBinomial2(mu_c, shape_c)
+        cites .~ NegativeBinomial2.(mu_c, shape_c)
         logit(p_s) ~ 1 + x + (1 | sh | g)
-        shares ~ Binomial(trials, p_s)
+        shares .~ Binomial.(trials, p_s)
     end
     rk = RKBRMI(panel)
     structured = laplace_problem(rk, :auto)
@@ -393,7 +393,7 @@ end
     lognormal = RKBRMI(@brm (; g=LAPLACE_G, x=LAPLACE_X, y=exp.(LAPLACE_Y)) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g)
-        y ~ LogNormal(mu, sigma)
+        y .~ LogNormal.(mu, sigma)
     end)
     @test laplace_problem(lognormal, :auto) isa BRMLaplaceProblem
     @test_throws BRM.BRMNLMEViewError laplace_problem(lognormal, true)
@@ -421,7 +421,7 @@ end
     rk = RKBRMI(@brm (; g=LAPLACE_G, x=LAPLACE_X, rank, y) begin
         log(mu) ~ 1 + mo(rank) + (1 | g)
         log(shape) ~ 1 + x
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     structured = laplace_problem(rk, true)
     @test !structured.affine

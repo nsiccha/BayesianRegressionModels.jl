@@ -17,7 +17,7 @@ const model = @brm begin
     for record in records
         sensors[record.id] ~ sensor(record, signal)
     end
-    y ~ Normal(sensors.total, 1)
+    y .~ Normal.(sensors.total, 1)
 end
 
 @brm function station(spec, slope)
@@ -31,7 +31,7 @@ end
 
 const monitoring = @brm begin
     slope ~ Normal(0, 1)
-    y ~ Normal(slope, 1)
+    y .~ Normal.(slope, 1)
     for spec in instruments
         stations[spec.id] ~ station(spec, slope)
     end
@@ -246,7 +246,7 @@ const optional_calibration = @brm begin
     @plate for j in eachindex(t)
         calibration[j] ~ Normal(calibration_bias * t[j], 1)
     end
-    reference ~ Normal(0, 1)
+    reference .~ Normal.(0, 1)
 end
 
 @stestset "Omitting a separate response keeps the record members' likelihoods" begin
@@ -455,8 +455,8 @@ const site_twin = @brm begin
     b_offset ~ Normal(0.0, 1.0)
     b_shift ~ 0 + (1 | p | b_site)
     b_scale ~ LogNormal(-0.7, 1.0)
-    ya ~ Normal(a_offset + a_shift[a_rows] + exp(level[a_rows]) * a_decay, a_scale)
-    yb ~ Normal(b_offset + b_shift[b_rows] + exp(level[b_rows]) * b_decay, b_scale)
+    ya .~ Normal.(a_offset .+ a_shift[a_rows] .+ exp.(level[a_rows]) .* a_decay, a_scale)
+    yb .~ Normal.(b_offset .+ b_shift[b_rows] .+ exp.(level[b_rows]) .* b_decay, b_scale)
 end
 
 @stestset "A member with a shared site margin returns its fitted readings" begin

@@ -30,12 +30,12 @@ end
                 sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
                 length_scale(field, gmrf((east, north), time, channel), space) = 0.4
                 length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(0.5, 0.7)
-                y ~ Normal(field, 0.2)
+                y .~ Normal.(field, 0.2)
             end
         else
             @brm data begin
                 field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-                y ~ Normal(field, 0.2)
+                y .~ Normal.(field, 0.2)
             end
         end
         plan = BRM._brm_rk_plan(model)

@@ -63,7 +63,7 @@ svi_window_model(data) = @brm data begin
     mu ~ 0 + (1 | win)
     @plate for i in eachindex(state)
         h = svi_ou_path(xb[lb[i]], e[ids[i]], ar, sig)
-        y[i] ~ Normal(mu[i] .+ vcat(xb[lb[i]], h), 1.0)
+        y[i] .~ Normal.(mu[i] .+ vcat(xb[lb[i]], h), 1.0)
         closing[i] ~ Normal(xb[rb[i]] - ar * h[nint[i]], sig)
     end
 end

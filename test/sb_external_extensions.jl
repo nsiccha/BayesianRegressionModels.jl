@@ -44,7 +44,7 @@ end
 native_builder = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ shifted_term(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 

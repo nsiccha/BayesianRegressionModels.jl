@@ -20,8 +20,8 @@ function declared_fixture(; moving=false, nonlinear=false, standard=false, n=4)
             location ~ Normal(0.2, 0.8)
             scale ~ LogNormal(0, 0.4)
             field[1:n] .~ Normal.(location, scale)
-            prediction = offset + field[idx]
-            y ~ Normal(prediction, 0.6)
+            prediction = offset .+ field[idx]
+            y .~ Normal.(prediction, 0.6)
         end
     elseif nonlinear
         @brm data begin
@@ -29,15 +29,15 @@ function declared_fixture(; moving=false, nonlinear=false, standard=false, n=4)
             location ~ Normal(0.2, 0.8)
             scale ~ LogNormal(0, 0.4)
             field[1:n] .~ Normal.(location, scale)
-            prediction = offset + exp(field[idx])
-            y ~ Normal(prediction, 0.6)
+            prediction = offset .+ exp.(field[idx])
+            y .~ Normal.(prediction, 0.6)
         end
     else
         @brm data begin
             offset ~ Normal(0, 1)
             field[1:n] .~ Normal.(prior_mean, prior_scale)
-            prediction = offset + field[idx]
-            y ~ Normal(prediction, 0.6)
+            prediction = offset .+ field[idx]
+            y .~ Normal.(prediction, 0.6)
         end
     end
     RKBRMI(model), data
@@ -106,7 +106,7 @@ end
         scale ~ LogNormal(0, 0.4)
         field[1:3] .~ Normal.(location, scale)
         prediction = eta + field[idx]
-        y ~ Normal(prediction, 0.7)
+        y .~ Normal.(prediction, 0.7)
     end)
     for keep in (:g,:field)
         plan = brm_laplace_plan(rk; ad_backend=NLME_AD, integrate=keep,
@@ -131,7 +131,7 @@ end
         child[1:2] .~ Normal.(parent,0.7)
         positive[1:2] .~ LogNormal.(0,1)
         prediction = child[idx] + positive[idx]
-        y ~ Normal(prediction,0.6)
+        y .~ Normal.(prediction,0.6)
     end)
     plan = brm_laplace_plan(rk; ad_backend=NLME_AD, draws=8)
     @test !only(t for t in plan.terms if t.declaration === :parent).admitted

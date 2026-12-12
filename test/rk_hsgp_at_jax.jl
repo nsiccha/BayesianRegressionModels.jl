@@ -7,7 +7,7 @@ include("jax_module_driver.jl")
 const mapped_field = @brm begin
     mu ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)),
                   orthogonal_to=:intercept, at=pos, multiply=wave)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "mapped HSGP JAX density and gradient" begin

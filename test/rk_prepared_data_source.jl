@@ -72,9 +72,9 @@ end
     data = (; x=Union{Missing, Float64}[missing, missing], y=[.2, -.3])
     saved = deepcopy(data)
     brmi = @brm data begin
-        mi(x) ~ Normal(0, 1)
+        mi(x) .~ Normal.(0, 1)
         mu ~ 1 + x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     backend, problem = consumer_problem(brmi)
     names = coordinate_names(backend.model.layout)
@@ -96,7 +96,7 @@ end
     brmi = @brm data begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ weighted(Normal(mu, sigma), fweights(n))
+        y .~ weighted.(Normal.(mu, sigma), fweights(n))
     end
     artifact = BRM.emit_rk_artifact(brmi; case_id="weighted-regression-preparation")
     translated = rk_translate_artifact(artifact)
@@ -133,7 +133,7 @@ end
     saved = deepcopy(data)
     brmi = @brm data begin
         mu ~ 1 + factor(category; ref="a") + mo(rank) + hsgp(x; k=3, by=g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     backend, problem = consumer_problem(brmi)
     artifact = BRM.emit_rk_artifact(brmi; case_id="prepared-source-inputs")
@@ -175,7 +175,7 @@ end
         brmi = if kind === :categorical
             @brm data begin
                 p ~ Dirichlet([2., 5.])
-                obs ~ Categorical(p)
+                obs .~ Categorical(p)
             end
         else
             @brm data begin

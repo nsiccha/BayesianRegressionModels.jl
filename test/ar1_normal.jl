@@ -357,20 +357,20 @@ rk_density(backend, u) = LogDensityProblems.logdensity(
         flat(data) = @brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | probe)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end
         grouped(data) = @brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | probe)
             @plate for p in groups(probe)
-                y[p] ~ Normal(mu[p], sigma)
+                y[p] .~ Normal.(mu[p], sigma)
             end
         end
         ordered(data) = @brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | probe)
             @plate for p in groups(probe; order = day)
-                y[p] ~ Normal(mu[p], sigma)
+                y[p] .~ Normal.(mu[p], sigma)
             end
         end
         # Independent rows: grouping and order change nothing.

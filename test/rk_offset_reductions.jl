@@ -20,18 +20,18 @@ const REDUCTION_OFFSET_FORMS = (
         walk = l0 .+ interp * lr
         log_Rt ~ 0 + offset(walk) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
     inline=@brm(begin
         log_Rt ~ 0 + offset(-log(sum(pmf .* exp.(-r .* lags))) .+ interp * lr) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
     twin=@brm(begin
         shift ~ 0 + ramp
         effect(shift, ramp) ~ truncated(Normal(0, 0.4); upper=0)
         log_Rt = l0 .+ interp * lr .+ shift
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
 )
 
@@ -84,7 +84,7 @@ end
             level = $reducer(values)
             mu ~ 0 + offset(level) + x
             effect(mu, x) ~ Normal(0, 1)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end))
         rk, problem = consumer_problem(builder(data))
         names = coordinate_names(rk.model.layout)
@@ -153,7 +153,7 @@ end
     builder = @brm begin
         level ~ offset_reduced_component(w)
         mu ~ 0 + offset(level)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     data = (; w=[0.2, -0.4], y=[0.3, 0.1, -0.1])
     rk, problem = consumer_problem(builder(data))
@@ -163,7 +163,7 @@ end
     nested = @brm begin
         level ~ offset_nested_component(w)
         mu ~ 0 + offset(level)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     _, nested_problem = consumer_problem(nested(data))
     check_consumer_point(nested_problem, [0.3], oracle)
@@ -173,7 +173,7 @@ end
         reduced = sum(values)
         level ~ offset_scalar_argument(reduced)
         mu ~ 0 + offset(level)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     _, passed_problem = consumer_problem(passed(data))
     passed_oracle(u) = logpdf(Normal(), only(u)) +
@@ -182,14 +182,14 @@ end
     fields = @brm begin
         result ~ offset_reduced_fields(w)
         mu ~ 0 + offset(result.level)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     _, field_problem = consumer_problem(fields(data))
     check_consumer_point(field_problem, [0.3], oracle)
     invalid = @brm begin
         level ~ offset_vector_reduced_component(w)
         mu ~ 0 + offset(level)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "offset reduction must return one real scalar" evaluate_offset(invalid(data))
 end
@@ -202,7 +202,7 @@ end
             value[i] = a + w[i]
         end
         mu ~ 0 + offset(sum(value))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     _, problem = consumer_problem(scalar(data))
     oracle(u) = logpdf(Normal(), only(u)) +
@@ -214,7 +214,7 @@ end
             value[i] = [a + w[i], 2 * (a + w[i])]
         end
         mu ~ 0 + offset(sum(value))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "offset reduction must return one real scalar" evaluate_offset(vector(data))
 end
@@ -229,7 +229,7 @@ end
         reader = Core.eval(@__MODULE__, :(@brm begin
             level = $expression
             mu ~ 0 + offset(level) + x
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end))
         @test_throws "offset reduction must return one real scalar" evaluate_offset(merge(shared, reader)(data))
     end
@@ -237,7 +237,7 @@ end
         reader = Core.eval(@__MODULE__, :(@brm begin
             level = $expression
             mu ~ 0 + offset(level) + x
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end))
         @test_throws "neither a scalar nor a value on data rows" RKBRMI(merge(shared, reader)(data))
     end
@@ -247,7 +247,7 @@ end
         total = sum(cells)
         selected = total[index]
         mu ~ 0 + offset(selected)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     rk, problem = consumer_problem(merge(shared, reader)(data))
     oracle(u) = logpdf(Normal(), only(u)) +
@@ -258,7 +258,7 @@ end
     nested = @brm begin
         level = sum(sum(cells))
         mu ~ 0 + offset(level)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     _, nested_problem = consumer_problem(merge(shared, nested)(data))
     nested_oracle(u) = logpdf(Normal(), only(u)) +

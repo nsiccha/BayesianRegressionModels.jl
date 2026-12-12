@@ -13,12 +13,12 @@ include(joinpath(@__DIR__, "stan_pushforward.jl"))
     symmetric = @brm begin
         concentration ~ Exponential(2.0)
         share ~ Dirichlet(3, concentration)
-        y ~ Normal(share[category], 0.2)
+        y .~ Normal.(share[category], 0.2)
     end
     heterogeneous = @brm begin
         concentration ~ Exponential(2.0)
         share ~ Dirichlet([concentration, 1.0, concentration + 1.0])
-        y ~ Normal(share[category], 0.2)
+        y .~ Normal.(share[category], 0.2)
     end
     alphas = (c -> fill(c, 3), c -> [c, 1.0, c + 1.0])
     cache = mkpath(joinpath(tempdir(), "brm-hierarchical-simplex"))

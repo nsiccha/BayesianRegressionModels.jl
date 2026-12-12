@@ -86,7 +86,7 @@ ordinal_builder = @brm begin
         discrimination=discrimination)
 
     eta_stopping ~ 0 + x
-    y_stopping ~ Ordinal(
+    y_stopping .~ Ordinal.(
         StoppingRatio(), CloglogLink(), eta_stopping;
         per_threshold=(treat,))
 end
@@ -131,13 +131,13 @@ end
 @testset "ordinal formula validation is early and explicit" begin
     intercept_builder = @brm begin
         eta ~ 1 + x
-        y_cumulative ~ Ordinal(Cumulative(), LogitLink(), eta)
+        y_cumulative .~ Ordinal.(Cumulative(), LogitLink(), eta)
     end
     @test_throws ErrorException SBBRMI(intercept_builder(ordinal_df))
 
     cumulative_cs_builder = @brm begin
         eta ~ 0 + x
-        y_cumulative ~ Ordinal(
+        y_cumulative .~ Ordinal.(
             Cumulative(), LogitLink(), eta; per_threshold=(treat,))
     end
     @test_throws ErrorException SBBRMI(cumulative_cs_builder(ordinal_df))
@@ -154,13 +154,13 @@ end
 
     bad_keyword_builder = @brm begin
         eta ~ 0 + x
-        y_cumulative ~ Ordinal(
+        y_cumulative .~ Ordinal.(
             Cumulative(), ProbitLink(), eta; category_specific=(treat,))
     end
     @test_throws ErrorException bad_keyword_builder(ordinal_df)
 
     bad_arity_keyword_builder = @brm begin
-        y_cumulative ~ Ordinal(
+        y_cumulative .~ Ordinal.(
             Cumulative(), LogitLink(); discrimination=1.0)
     end
     @test_throws ErrorException SBBRMI(

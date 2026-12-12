@@ -53,8 +53,8 @@ end
         mu ~ 1 + (1 | subject)
         weight = exp(shared[1])
         shift = shared[2] - shared[1]
-        location = weight + shift + mu
-        y ~ Normal(location, 1)
+        location = weight .+ shift .+ mu
+        y .~ Normal.(location, 1)
     end)
     @test Base.invokelatest(likelihood_query(rk), zeros(rk.model.layout.total)) ≈
         sum(logpdf.(Normal(1, 1), data.y))
@@ -132,12 +132,12 @@ end
     whole = RKBRMI(@brm data begin
         mu ~ 1 + (1 | subject)
         h = halved_by_scan(mu)
-        y ~ Normal(h, 1)
+        y .~ Normal.(h, 1)
     end)
     local_h = RKBRMI(@brm data begin
         mu ~ 1 + (1 | subject)
         h = 0.5 .* mu
-        y ~ Normal(h, 1)
+        y .~ Normal.(h, 1)
     end)
     u = 0.3 .* randn(Xoshiro(3), whole.model.layout.total)
     @test whole.model.layout.total == local_h.model.layout.total

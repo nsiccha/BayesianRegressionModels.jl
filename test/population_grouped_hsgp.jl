@@ -51,7 +51,7 @@ shared = @brm begin
     log(sd(dev, hsgp(t))) ~ 1 + (1 | subject)
     m = base + trend + dev
     sigma ~ Exponential(1)
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end
 
 # The deviations grouped by a column no other block reads.
@@ -60,7 +60,7 @@ own_column = @brm begin
     dev ~ 0 + hsgp(t; by = ecg_subject, k = 8, c = 1.5)
     m = base + dev
     sigma ~ Exponential(1)
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end
 
 df = frame(1:4)
@@ -90,7 +90,7 @@ end
         log(sd(hsgp(t))) ~ 1 + (1 | subject)
         m = trend + dev
         sigma ~ Exponential(1)
-        y ~ Normal(m, sigma)
+        y .~ Normal.(m, sigma)
     end
     err = try
         SBBRMI(two(df); mod = @__MODULE__); nothing

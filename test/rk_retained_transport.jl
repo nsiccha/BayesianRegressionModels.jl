@@ -4,7 +4,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 @stestset "parameterization metadata before Stan compilation" begin
     brmi = @brm (; subject=[1,2,1,2], y=[0.2,-0.1,0.4,0.3]) begin
         mu ~ 1 + (1 | subject)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     ordinary = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     centered = SBBRMI(brmi; mod=@__MODULE__, total_groups=(),
@@ -30,8 +30,8 @@ end
         mu ~ 1 + x + (1 + x | effect | subject)
         eta ~ 1 + (1 | subject)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(eta, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(eta, sigma)
     end
     saved_data = deepcopy(data)
     for held_out in ((), :y2)
@@ -122,7 +122,7 @@ end
 @stestset "exact-total coordinates require more than a permutation" begin
     brmi = @brm (; subject=[1,2,1,2], y=[0.2,-0.1,0.4,0.3]) begin
         mu ~ 1 + (1 | subject)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     artifact = BRM.emit_rk_artifact(brmi; case_id="retained-exact-total")
     built = build_kernel(rk_translate_artifact(artifact))
@@ -151,8 +151,8 @@ end
     brmi = @brm data begin
         slope ~ 0 + x + (1 | subject)
         bias ~ Normal(0, 1)
-        loc = slope + bias
-        y ~ OrderedLogistic(loc)
+        loc = slope .+ bias
+        y .~ OrderedLogistic.(loc)
     end
     saved_data = deepcopy(data)
     artifact = BRM.emit_rk_artifact(brmi; case_id="retained-cutpoints")

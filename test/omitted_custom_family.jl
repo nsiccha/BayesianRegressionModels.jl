@@ -81,19 +81,19 @@ end
 const builtin = @brm begin
     a ~ Normal(0, 1)
     mu = exp.(a .+ x)
-    y ~ Poisson(mu)
+    y .~ Poisson.(mu)
 end
 const mixed = @brm begin
     a ~ Normal(0, 1)
     mu = exp.(a .+ x)
-    y1 ~ Poisson(mu)
+    y1 .~ Poisson.(mu)
     y2 ~ masked_poisson(mu, observed)
 end
 const mixed_builtin = @brm begin
     a ~ Normal(0, 1)
     mu = exp.(a .+ x)
-    y1 ~ Poisson(mu)
-    y2 ~ Poisson(mu)
+    y1 .~ Poisson.(mu)
+    y2 .~ Poisson.(mu)
 end
 
 const DATA = (; x=[0.1, 0.2, 0.3], observed=[1, 1, 1])     # no response

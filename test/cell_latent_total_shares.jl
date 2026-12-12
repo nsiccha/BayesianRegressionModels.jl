@@ -1,5 +1,5 @@
 # test/cell_latent_total_shares.jl — `@plate` cell latents with a given total:
-# `T::shares(total) ~ Law(…)`.
+# `T::shares(total) .~ Law.(…)`.
 #
 # A positive latent that sums to `total` in every draw, with `Law` as its law
 # on that surface. The sampler moves the K - 1 coordinates of Stan's
@@ -19,8 +19,8 @@ const CELLS = (; mu=[[10.0, 20.0, 5.0], [7.0, 3.0], [4.0]], obs=[[1, 2], [1], [1
 shares_lognormal(data) = @brm data begin
     sigma ~ Exponential(1.0)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ LogNormal(log.(mu[i]), 0.5)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+        y[i] .~ Normal.(T[obs[i]], sigma)
     end
 end
 # A scale per entry that reads a sampled scalar: the law's location alone
@@ -31,16 +31,16 @@ shares_scale(data) = @brm data begin
     @plate for i in eachindex(total)
         loc = log.(mu[i])
         scl = s .+ 0.1 .* loc
-        T::shares(total[i]) ~ LogNormal(loc, scl)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        T::shares(total[i]) .~ LogNormal.(loc, scl)
+        y[i] .~ Normal.(T[obs[i]], sigma)
     end
 end
 # Another positive family, sized by its second argument.
 shares_gamma(data) = @brm data begin
     sigma ~ Exponential(1.0)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ Gamma(4.0, mu[i] ./ 4.0)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        T::shares(total[i]) .~ Gamma.(4.0, mu[i] ./ 4.0)
+        y[i] .~ Normal.(T[obs[i]], sigma)
     end
 end
 # A total that is a model value: a sampled scale times data.
@@ -48,16 +48,16 @@ shares_sampled_total(data) = @brm data begin
     sigma ~ Exponential(1.0)
     tau ~ LogNormal(log(36.0), 0.1)
     @plate for i in eachindex(total)
-        T::shares(tau * frac[i]) ~ LogNormal(log.(mu[i]), 0.5)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        T::shares(tau * frac[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+        y[i] .~ Normal.(T[obs[i]], sigma)
     end
 end
 # One cell of three, and Stan's own simplex program for it.
 const ONE = (; mu=[[10.0, 20.0, 5.0]], obs=[[1, 2]], y=[[11.0, 19.0]], total=[36.0])
 one_cell(data) = @brm data begin
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ LogNormal(log.(mu[i]), 0.5)
-        y[i] ~ Normal(T[obs[i]], 1.0)
+        T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+        y[i] .~ Normal.(T[obs[i]], 1.0)
     end
 end
 const STAN_SIMPLEX = """
@@ -264,8 +264,8 @@ end
     for build in (brmi -> SBBRMI(brmi; mod=@__MODULE__, total_groups=()), RKBRMI)
         @test_throws "declares a positive latent" build(@brm CELLS begin
             @plate for i in eachindex(total)
-                eta::shares(total[i]) ~ Normal(log.(mu[i]), 0.5)
-                y[i] ~ Normal(exp.(eta)[obs[i]], 1.0)
+                eta::shares(total[i]) .~ Normal.(log.(mu[i]), 0.5)
+                y[i] .~ Normal.(exp.(eta)[obs[i]], 1.0)
             end
         end)
     end

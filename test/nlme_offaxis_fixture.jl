@@ -4,7 +4,7 @@
 # municipalities. The panel's rows are municipality-years with a Normal
 # response. The fragment counts something else per municipality-year over
 # more years: its published counts read its log expectation through an index
-# (`exp(log_f[f_obs])`), and its suppressed ones are known only as
+# (`exp.(log_f[f_obs])`), and its suppressed ones are known only as
 # district-year residuals, a plate over its own groups. Its expectation is
 # offset by the panel's predictor on the municipality's row, so it reads the
 # region's random effects through two blocks. A count over rows of its own
@@ -64,18 +64,18 @@ end
 offaxis_model(data) = @brm data begin
     sigma ~ Exponential(0.5)
     mu ~ 1 + z + (1 | region) + (1 | district)
-    y ~ Normal(mu, sigma)
-    f_off = log(4.0) + 0.4 * mu[f_main]
+    y .~ Normal.(mu, sigma)
+    f_off = log(4.0) .+ 0.4 * mu[f_main]
     log_f ~ 0 + offset(f_off) + (1 | fg | f_muni)
-    f_mu = exp(log_f[f_obs])
-    f_n ~ Poisson(f_mu)
+    f_mu = exp.(log_f[f_obs])
+    f_n .~ Poisson.(f_mu)
     f_h = groups(f_hid => f_ky)
     @plate for kk in eachindex(f_resid)
         lam = exp.(log_f[f_h[kk]])
         f_resid[kk] ~ Poisson(sum(lam))
     end
     c_log ~ Normal(1.0, 0.5)
-    c_n ~ Poisson(exp(c_log))
+    c_n .~ Poisson.(exp(c_log))
 end
 
 offaxis_groups(data) =

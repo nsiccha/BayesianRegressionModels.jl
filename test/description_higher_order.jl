@@ -13,7 +13,7 @@ const derivative=DescriptionHigherOrder.derivative
             trajectory = ode_rk45(derivative,[1.0],0.0,to_array_1d(ts))
             sum(trajectory[1])
         end
-        y ~ Normal(pred,1.0)
+        y .~ Normal.(pred,1.0)
     end
     d=brm_descriptor(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     r=brm_description(d)

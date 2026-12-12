@@ -13,30 +13,30 @@ const literal_product = @brm begin
     seed = exp(a + 2.0)
     I = vcat(seed, renewal(gen, R, [seed]; pop=N))
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const fill_product = @brm begin
     a ~ Normal(0, 1)
     seed = exp(a + 2.0)
     I = vcat(seed, renewal(gen, R, fill(seed, 1); pop=N))
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const data_product = @brm begin
     a ~ Normal(0, 1)
     I = exp(a) .* renewal(gen, R, past; pop=N)
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const direct_product = @brm begin
     a ~ Normal(0, 1)
-    y ~ Normal(X * renewal(gen, R .* exp(a), past; pop=N), 1)
+    y .~ Normal.(X * renewal(gen, R .* exp(a), past; pop=N), 1)
 end
 const default_product = @brm begin
     a ~ Normal(0, 1)
     I = renewal(gen, R .* exp(a), past)
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const delayed_product = @brm begin
     a ~ Normal(0, 1)
@@ -44,12 +44,12 @@ const delayed_product = @brm begin
     onsets = delay(pmf, I, no_past)
     deaths = exp(a) .* delay(pmf, onsets, no_past)
     mu = X * deaths
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const nested_product = @brm begin
     a ~ Normal(0, 1)
     mu = X * delay(pmf, renewal(gen, R .* exp(a), past; pop=N), no_past)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const function_product = @brm begin
     a ~ Normal(0, 1)
@@ -57,25 +57,25 @@ const function_product = @brm begin
         gen[s]
     end
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const patch_product = @brm begin
     a ~ Normal(0, 1)
     I = renewal(gen, R .* exp(a), past; pop=N)
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const coupled_product = @brm begin
     a ~ Normal(0, 1)
     I = renewal(gen, R .* exp(a), past, mixing; pop=N)
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const redistributed_product = @brm begin
     a ~ Normal(0, 1)
     I = redistributed_renewal(gen, R .* exp(a), past, flows, share; pop=N)
     mu = X * I
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # Independent finite-pool process, at higher precision and with the direct

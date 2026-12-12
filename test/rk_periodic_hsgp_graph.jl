@@ -11,15 +11,15 @@ pkgversion(ReactiveKernels) >= v"0.1.198" ||
     error("periodic HSGP JAX preparation needs ReactiveKernels 0.1.198 host helpers; run test/setup_env.jl")
 periodic_model = @brm begin
     mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=P)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 anchored_periodic_model = @brm begin
     mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=P, anchor=A)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 masked_periodic_model = @brm begin
     mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=P, anchor=A, rows=carried)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 function periodic_data(K, P, n)

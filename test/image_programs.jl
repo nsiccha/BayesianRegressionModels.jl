@@ -38,7 +38,7 @@ end
         write(joinpath(package, "src", "$name.jl"), """
             module $name
             using BayesianRegressionModels
-            const template = brm("mu ~ 1 + x; y ~ Normal(mu, 1)"; mod=@__MODULE__)
+            const template = brm("mu ~ 1 + x; y .~ Normal.(mu, 1)"; mod=@__MODULE__)
             end
             """)
         pushfirst!(LOAD_PATH, directory)

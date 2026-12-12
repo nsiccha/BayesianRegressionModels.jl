@@ -40,49 +40,49 @@ const SHAPES = [
     (:parameter_covariate, quote
         sigma ~ Exponential(1)
         log_w ~ Normal(0, 2)
-        c_key = log(1 + x + exp(log_w) * z) - c0
+        c_key = log.(1 .+ x .+ exp(log_w) * z) .- c0
         mu ~ 1 + c_key + (1 | k | g)
         effect(mu, c_key) ~ Normal(1, 0.25)
-        mi(y1) ~ LogNormal(mu, sigma)
+        mi(y1) .~ LogNormal.(mu, sigma)
     end, [1, 4, 5, 6, 2, 3]),
     (:completion_covariate, quote
         sigma ~ Exponential(1)
         sx ~ Exponential(1)
-        mi(y1) ~ LogNormal(0.0, sx)
-        c_y = log(y1) - c0
+        mi(y1) .~ LogNormal.(0.0, sx)
+        c_y = log.(y1) .- c0
         mu ~ 1 + c_y + (1 | g)
         effect(mu, c_y) ~ Normal(1, 0.25)
-        yy ~ Normal(mu, sigma)
+        yy .~ Normal.(mu, sigma)
     end, [1, 2, 3, 5, 6, 7, 4]),
     (:data_covariate, quote
         sigma ~ Exponential(1)
-        c_d = log(1 + x) - c0
+        c_d = log.(1 .+ x) .- c0
         mu ~ 1 + c_d + standardize(c_d) + (1 | g)
         effect(mu, c_d) ~ Normal(1, 0.25)
-        yy ~ Normal(mu, sigma)
+        yy .~ Normal.(mu, sigma)
     end, [1, 3, 4, 5, 2]),
     (:data_grouping, quote
         sigma ~ Exponential(1)
-        k2 = g + 0
+        k2 = g .+ 0
         mu ~ 1 + x + (1 | k2)
-        yy ~ Normal(mu, sigma)
+        yy .~ Normal.(mu, sigma)
     end, [1, 3, 4, 2]),
     (:assignment_chain, quote
         sigma ~ Exponential(1)
         b ~ Normal(0, 1)
-        c1 = log(1 + x)
+        c1 = log.(1 .+ x)
         c2 = c1 * exp(b)
         mu ~ 1 + c2
-        yy ~ Normal(mu, sigma)
+        yy .~ Normal.(mu, sigma)
     end, [1, 2, 5, 6, 4, 3]),
     # The completed column itself read above its `mi(...)` statement.
     (:completed_column, quote
         sigma ~ Exponential(1)
         sx ~ Exponential(1)
-        mi(y1) ~ LogNormal(0.0, sx)
-        c_y = log(y1) - c0
+        mi(y1) .~ LogNormal.(0.0, sx)
+        c_y = log.(y1) .- c0
         mu ~ 1 + c_y
-        yy ~ Normal(mu, sigma)
+        yy .~ Normal.(mu, sigma)
     end, [1, 2, 4, 5, 6, 3]),
 ]
 
@@ -95,23 +95,23 @@ const FORMULA = quote
     sigma ~ Exponential(1)
     mu ~ 1 + c_key + (1 | k | g)
     effect(mu, c_key) ~ Normal(1, 0.25)
-    mi(y1) ~ LogNormal(mu, sigma)
+    mi(y1) .~ LogNormal.(mu, sigma)
 end
 const KEY = quote
     log_w ~ Normal(0, 2)
-    c_key = log(1 + x + exp(log_w) * z) - c0
+    c_key = log.(1 .+ x .+ exp(log_w) * z) .- c0
 end
 
 # A likelihood of `yy`, and a fragment that reads `yy` as a covariate.
 const LIKELIHOOD = quote
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    yy ~ Normal(mu, sigma)
+    yy .~ Normal.(mu, sigma)
 end
 const READER = quote
     s2 ~ Exponential(1)
     m2 ~ 1 + yy
-    z ~ Normal(m2, s2)
+    z .~ Normal.(m2, s2)
 end
 end
 

@@ -48,14 +48,14 @@ const one_guarded = @brm begin
     trend ~ 0 + hsgp(time; k=k, c=1.5)
     length_scale(trend, hsgp(time)) ~ Uniform(length_scale_floor, span)
     sd(trend, hsgp(time)) ~ Normal(0, amplitude)
-    y ~ Normal(walk + trend[pick], 1)
+    y .~ Normal.(walk + trend[pick], 1)
 end
 const one_plain = @brm begin
     trend ~ 0 + hsgp(time; k=k, c=1.5)
     length_scale(trend, hsgp(time)) ~
         truncated(LogNormal(1, 1); lower=length_scale_floor, upper=span)
     sd(trend, hsgp(time)) ~ Normal(0, amplitude)
-    y ~ Normal(walk + trend[pick], 1)
+    y .~ Normal.(walk + trend[pick], 1)
 end
 
 const input = [2.0, -1.0]
@@ -205,7 +205,7 @@ end
 @stestset "A member beside a parent-block margin reads back its floor" begin
     margined = @brm begin
         root ~ 0 + (1 | p | unit)
-        primary ~ Normal(root, 1)
+        primary .~ Normal.(root, 1)
         for c in sensors
             channels[c.id] ~ margin_clock(c)
         end
@@ -260,7 +260,7 @@ end
     model = @brm begin
         mu ~ 0 + hsgp(x; k=4, c=1.5)
         length_scale(mu, hsgp(record.x)) ~ Uniform(length_scale_floor, 10.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "matches no `hsgp(record.x)` term" SBBRMI(
         model((; x=collect(1.0:5.0), y=zeros(5))); mod=@__MODULE__)

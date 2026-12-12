@@ -13,10 +13,10 @@ const TOY = (; subject=[1, 1, 2, 2],
     v=[0.2, 0.9, 1.4, -0.1], design=[0.1, 0.2, 0.3, 0.4])
 const BUILDER = @brm begin
     location ~ Normal(0, 1)
-    mi(w) ~ Normal(location, 0.7)
-    v ~ Normal(w, 0.6)
+    mi(w) .~ Normal.(location, 0.7)
+    v .~ Normal.(w, 0.6)
     mu ~ 1 + standardize(w) + offset(design) + (1 + design | p | subject)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const PRIOR = SBBRMI(BUILDER(TOY); mod=@__MODULE__)
 const FIT_DATA = merge(TOY, (; y=[0.1, 0.8, 1.2, -0.4]))

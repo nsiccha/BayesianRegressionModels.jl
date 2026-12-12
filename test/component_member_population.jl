@@ -19,8 +19,8 @@ const dosed_panels = @brm begin
     for entry in records
         readings[entry.id] ~ dosed(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 const dosed_explicit = @brm begin
@@ -29,9 +29,9 @@ const dosed_explicit = @brm begin
     effect(a, Intercept) ~ Normal(0.0, 1.0)
     b ~ 1 + b_dose
     effect(b, Intercept) ~ Normal(0.0, 1.0)
-    primary ~ Normal(root, 1)
-    ya ~ Normal(sum(a), 1)
-    yb ~ Normal(sum(b), 1)
+    primary .~ Normal.(root, 1)
+    ya .~ Normal.(sum(a), 1)
+    yb .~ Normal.(sum(b), 1)
 end
 
 # An intercept-only member: RK declares its coefficient as one scalar.
@@ -46,8 +46,8 @@ const offset_panels = @brm begin
     for entry in records
         readings[entry.id] ~ offset_reading(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 # The shape of a joint endpoint block: an intercept beside the margin the member
@@ -66,8 +66,8 @@ const marginal_panels = @brm begin
     for entry in records
         readings[entry.id] ~ marginal(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 const marginal_explicit = @brm begin
@@ -80,9 +80,9 @@ const marginal_explicit = @brm begin
     effect(b, Intercept) ~ Normal(-0.4, 0.7)
     b_slope ~ 1 + b_dose
     effect(b_slope, Intercept) ~ Normal(0.0, 1.0)
-    primary ~ Normal(root, 1)
-    ya ~ Normal(sum(a) + sum(a_slope), 1)
-    yb ~ Normal(sum(b) + sum(b_slope), 1)
+    primary .~ Normal.(root, 1)
+    ya .~ Normal.(sum(a) + sum(a_slope), 1)
+    yb .~ Normal.(sum(b) + sum(b_slope), 1)
 end
 
 const site = ["x", "y"]
@@ -261,8 +261,8 @@ function calibration_survey(component)
         for entry in records
             readings[entry.id] ~ $component(entry)
         end
-        primary ~ Normal(root, 1)
-        y ~ Normal(readings, 1)
+        primary .~ Normal.(root, 1)
+        y .~ Normal.(readings, 1)
     end; mod=@__MODULE__)
 end
 

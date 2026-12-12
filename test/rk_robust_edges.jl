@@ -83,7 +83,7 @@ const _EXP1 = logpdf(Exponential(1), 1.0)
 @testset "robust edges G1 single group (exact totals)" begin
     brmi = @brm (y=_Y1, g=[1, 1, 1, 1]) begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi; total_groups=:auto)
@@ -100,7 +100,7 @@ end
 @testset "robust edges G1 single group (centered)" begin
     brmi = @brm (y=_Y1, g=[1, 1, 1, 1]) begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi; centered_groups=[:g])
@@ -117,7 +117,7 @@ end
 @testset "robust edges unbalanced G=2 n=(1,5)" begin
     brmi = @brm (y=_Y2, g=[1, 2, 2, 2, 2, 2]) begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi; total_groups=:auto)
@@ -138,7 +138,7 @@ end
             ("E-bern-1/all1", [1, 1, 1, 1, 1, 1]))
         brmi = @brm (y=y, x=x6) begin
             mu ~ 1 + x
-            y ~ BernoulliLogit(mu)
+            y .~ BernoulliLogit.(mu)
         end
         sb = robust_build(brmi)
         if RUN_BRIDGESTAN
@@ -155,7 +155,7 @@ end
     brmi = @brm (y=[0, 1, 0, 1, 0, 1],
         x=[1000.0, -1000.0, 500.0, -500.0, 0.0, 1.0]) begin
         mu ~ 1 + x
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     sb = robust_build(brmi)
     if RUN_BRIDGESTAN
@@ -169,7 +169,7 @@ end
 @testset "robust edges Gaussian n=1" begin
     brmi = @brm (y=[0.5], x=[1.0]) begin
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi)
@@ -224,13 +224,13 @@ end
     @test_throws "requires nonzero sample variance" SBBRMI(
         (@brm (y=_Y2, x=fill(2.0, 6)) begin
             mu ~ 1 + standardize(x)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
             sigma ~ Exponential(1)
         end); mod=@__MODULE__)
     @test_throws "requires at least two training values" SBBRMI(
         (@brm (y=[0.5], x=[1.0]) begin
             mu ~ 1 + standardize(x)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
             sigma ~ Exponential(1)
         end); mod=@__MODULE__)
 end
@@ -241,7 +241,7 @@ end
     # owner decides n=0 must reject, this becomes a @test_throws.
     brmi = @brm (y=Float64[], x=Float64[]) begin
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi)
@@ -349,7 +349,7 @@ end
     x6 = [0.5, -1.0, 1.5, 0.0, -0.5, 1.0]
     brmi = @brm (y=_Y2, x=x6) begin
         mu ~ 1 + hsgp(x; k=1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi)
@@ -368,7 +368,7 @@ end
 @testset "robust edges HSGP k=5 n=2" begin
     brmi = @brm (y=[0.5, -0.2], x=[0.5, -1.0]) begin
         mu ~ 1 + hsgp(x; k=5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi)
@@ -390,7 +390,7 @@ end
             ("B-pois-2/n1", [3], [1.0]))
         brmi = @brm (y=y, x=x) begin
             log(lambda) ~ 1 + x
-            y ~ Poisson(lambda)
+            y .~ Poisson.(lambda)
         end
         sb = robust_build(brmi)
         if RUN_BRIDGESTAN
@@ -411,7 +411,7 @@ end
                 [0.5, -1.0, 1.5, 0.0]))
         brmi = @brm (b=b, n=n, x=x) begin
             logit(p) ~ 1 + x
-            b ~ Binomial(n, p)
+            b .~ Binomial.(n, p)
         end
         sb = robust_build(brmi)
         if RUN_BRIDGESTAN
@@ -429,7 +429,7 @@ end
     brmi = @brm (y=y,) begin
         mu1 ~ Normal(-2, 0.1)
         log(sigma) ~ 1
-        y ~ MixtureModel([Normal(mu1, sigma)], [1.0])
+        y .~ MixtureModel.(vcat.(Normal.(mu1, sigma)), Ref([1.0]))
     end
     sb = robust_build(brmi)
     if RUN_BRIDGESTAN
@@ -449,7 +449,7 @@ end
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [0.4, 0.6])
+        y .~ MixtureModel.(vcat.(Normal.(mu1, sigma), Normal.(mu2, sigma)), Ref([0.4, 0.6]))
     end
     sb = robust_build(brmi)
     if RUN_BRIDGESTAN
@@ -469,7 +469,7 @@ end
     brmi = @brm (y=_Y2, x=x6) begin
         mu ~ 0 + x
         effect(mu, x) ~ Horseshoe()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     sb = robust_build(brmi)
@@ -488,7 +488,7 @@ end
     y = [2, 0, 1, 3]
     brmi = @brm (y=y, g=[1, 1, 1, 1]) begin
         log(lambda) ~ 1 + (1 | g)
-        y ~ Poisson(lambda)
+        y .~ Poisson.(lambda)
     end
     sb = robust_build(brmi; total_groups=:auto)
     if RUN_BRIDGESTAN

@@ -10,11 +10,11 @@ const DATA = (; y=[-0.7, 0.2, 0.6, -0.1, 0.4, 0.9],
 
 const HSGP = @brm begin
     mu ~ 1 + hsgp(x; k=5, domain=(-1.5, 1.5))
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const GROUP = @brm begin
     mu ~ 1 + x + (1 | g)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const HSGP_PRIORS = (
     truncated=@brm(begin

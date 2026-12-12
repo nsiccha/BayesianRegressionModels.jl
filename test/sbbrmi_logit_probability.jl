@@ -67,38 +67,38 @@ const CASES = [
     ("linked BetaBinomial2", (@brm begin
         logit(p) ~ 1
         effect(p, Intercept) ~ Normal(0, 1000)
-        y ~ BetaBinomial2(n, p, PHI_)
+        y .~ BetaBinomial2.(n, p, PHI_)
     end), exact_betabinomial, MODERATE,
         ["y ~ beta_binomial(n, (p .* PHI_), (inv_logit((-logit_p)) .* PHI_));"], ["(1 - p)"]),
     ("inline BetaBinomial2", (@brm begin
         eta ~ 1
         effect(eta, Intercept) ~ Normal(0, 1000)
-        y ~ BetaBinomial2(n, logistic(eta), PHI_)
+        y .~ BetaBinomial2.(n, logistic.(eta), PHI_)
     end), exact_betabinomial, MODERATE,
         ["y ~ beta_binomial(n, (inv_logit(eta) .* PHI_), (inv_logit((-eta)) .* PHI_));"],
         ["(1 - inv_logit"]),
     ("linked Binomial", (@brm begin
         logit(p) ~ 1
         effect(p, Intercept) ~ Normal(0, 1000)
-        y ~ Binomial(n, p)
+        y .~ Binomial.(n, p)
     end), exact_binomial, (MODERATE..., EXTREME...),
         ["y ~ binomial_logit(n, logit_p);"], ["binomial(n, p)"]),
     ("inline Binomial", (@brm begin
         eta ~ 1
         effect(eta, Intercept) ~ Normal(0, 1000)
-        y ~ Binomial(n, logistic(eta))
+        y .~ Binomial.(n, logistic.(eta))
     end), exact_binomial, (MODERATE..., EXTREME...),
         ["y ~ binomial_logit(n, eta);"], ["inv_logit(eta)"]),
     ("linked Bernoulli", (@brm begin
         logit(p) ~ 1
         effect(p, Intercept) ~ Normal(0, 1000)
-        z ~ Bernoulli(p)
+        z .~ Bernoulli.(p)
     end), exact_bernoulli, (MODERATE..., EXTREME...),
         ["z ~ bernoulli_logit(logit_p);"], ["bernoulli(p)"]),
     ("written 1 - mu in Beta shapes", (@brm begin
         logit(mu) ~ 1
         effect(mu, Intercept) ~ Normal(0, 1000)
-        prop ~ Beta(mu * KAPPA_, (1 - mu) * KAPPA_)
+        prop .~ Beta.(mu .* KAPPA_, (1 .- mu) .* KAPPA_)
     end), exact_beta, MODERATE,
         ["prop ~ beta((mu .* KAPPA_), (inv_logit((-logit_mu)) .* KAPPA_));"], ["(1 - mu)"]),
     ("cell BetaBinomial2", (@brm begin
@@ -156,9 +156,9 @@ end
     assigned = @brm begin
         eta ~ 1
         effect(eta, Intercept) ~ Normal(0, 1000)
-        p = logistic(eta)
-        y ~ BetaBinomial2(n, p, PHI_)
-        z ~ Bernoulli(p)
+        p = logistic.(eta)
+        y .~ BetaBinomial2.(n, p, PHI_)
+        z .~ Bernoulli.(p)
     end
     code = stan_code(SBBRMI(assigned(DATA); mod=@__MODULE__))
     model = model_block(code)
@@ -169,8 +169,8 @@ end
     # A scalar logit: the observed responses' predictive draws still compile.
     scalar = @brm begin
         logit_z ~ Normal(0.0, 1.0)
-        y ~ Binomial(n, logistic(logit_z))
-        z ~ Bernoulli(logistic(logit_z))
+        y .~ Binomial.(n, logistic(logit_z))
+        z .~ Bernoulli.(logistic(logit_z))
     end
     code = stan_code(SBBRMI(scalar(DATA); mod=@__MODULE__))
     model = model_block(code)
@@ -192,7 +192,7 @@ end
     broadcast = @brm begin
         logit(mu) ~ 1
         q = 1 .- mu
-        prop ~ Beta(mu * KAPPA_, q * KAPPA_)
+        prop .~ Beta.(mu * KAPPA_, q * KAPPA_)
     end
     code = stan_code(SBBRMI(broadcast(DATA); mod=@__MODULE__))
     @test occursin("q = inv_logit((-logit_mu));", code)
@@ -242,9 +242,9 @@ end
     # A probability that is not a logistic keeps its family.
     identity_p = @brm begin
         p ~ Beta(2, 2)
-        y ~ Binomial(n, p)
+        y .~ Binomial.(n, p)
         w ~ Beta(2, 2)
-        prop ~ Beta(w * KAPPA_, (1 - w) * KAPPA_)
+        prop .~ Beta.(w * KAPPA_, (1 - w) * KAPPA_)
     end
     code = stan_code(SBBRMI(identity_p(DATA); mod=@__MODULE__))
     @test occursin("y ~ binomial(n, p);", code)
@@ -264,7 +264,7 @@ end
 @testset "a logit-linked binomial keeps its pointwise, predictive and weighted paths" begin
     linked = @brm begin
         logit(p) ~ 1
-        y ~ Binomial(n, p)
+        y .~ Binomial.(n, p)
     end
     descriptor = brm_descriptor(linked, DATA; mod=@__MODULE__)
     code = brm_execute(descriptor, :transpile)
@@ -281,7 +281,7 @@ end
 
     weighted_model = @brm begin
         logit(p) ~ 1
-        z ~ weighted(Bernoulli(p), fweights(freq))
+        z .~ weighted.(Bernoulli(p), fweights(freq))
     end
     code = stan_code(SBBRMI(weighted_model(merge(DATA, (; freq=[1, 2, 1, 3, 1])));
         mod=@__MODULE__))

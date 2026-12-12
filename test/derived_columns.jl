@@ -88,13 +88,13 @@ end
         tt = derived_shift(t)
         mu ~ 1 + tt + tt & x
         effect(mu, tt) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     host = @brm merge(flat, (; tt=flat.t .+ 0.5)) begin
         sigma ~ Exponential(1)
         mu ~ 1 + tt + tt & x
         effect(mu, tt) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb_same_program(derived, host)
     rk, _ = rk_same_density(derived, host)
@@ -110,18 +110,18 @@ end
     data = merge(flat, (; period=7.0))
     derived = @brm data begin
         sigma ~ Exponential(1)
-        cs = sinpi(2 * t / period)
-        cc = cospi(2 * t / period)
-        ts = tanh(x) + atan(x) + cbrt(x) + log2(abs2(x) + 1) + exp2(-abs(t))
+        cs = sinpi.(2 * t / period)
+        cc = cospi.(2 * t / period)
+        ts = tanh.(x) + atan.(x) + cbrt.(x) + log2.(abs2.(x) .+ 1) + exp2.(-abs.(t))
         mu ~ 1 + cs + cc + ts
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     host = @brm merge(data, (; cs=sinpi.(2 .* flat.t ./ 7.0), cc=cospi.(2 .* flat.t ./ 7.0),
             ts=tanh.(flat.x) .+ atan.(flat.x) .+ cbrt.(flat.x) .+ log2.(abs2.(flat.x) .+ 1) .+
                 exp2.(-abs.(flat.t)))) begin
         sigma ~ Exponential(1)
         mu ~ 1 + cs + cc + ts
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb_same_program(derived, host)
     rk, _ = rk_same_density(derived, host)
@@ -136,13 +136,13 @@ end
         sigma ~ Exponential(1)
         tt = derived_shift(t)
         mu ~ 1 + standardize(tt)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     host_data = merge(flat, (; tt=flat.t .+ 0.5))
     host = @brm host_data begin
         sigma ~ Exponential(1)
         mu ~ 1 + standardize(tt)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb_same_program(derived, host)
     rk, rkh = rk_same_density(derived, host)
@@ -165,25 +165,25 @@ end
     for (label, derived, host) in (
         ("factor", (@brm flat begin
             sigma ~ Exponential(1); lev = derived_codes(g)
-            mu ~ 1 + factor(lev); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + factor(lev); y .~ Normal.(mu, sigma) end),
          (@brm merge(flat, (; lev=host_codes)) begin
-            sigma ~ Exponential(1); mu ~ 1 + factor(lev); y ~ Normal(mu, sigma) end)),
+            sigma ~ Exponential(1); mu ~ 1 + factor(lev); y .~ Normal.(mu, sigma) end)),
         ("random intercept", (@brm flat begin
             sigma ~ Exponential(1); lev = derived_codes(g)
-            mu ~ 1 + x + (1 | lev); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + x + (1 | lev); y .~ Normal.(mu, sigma) end),
          (@brm merge(flat, (; lev=host_codes)) begin
-            sigma ~ Exponential(1); mu ~ 1 + x + (1 | lev); y ~ Normal(mu, sigma) end)),
+            sigma ~ Exponential(1); mu ~ 1 + x + (1 | lev); y .~ Normal.(mu, sigma) end)),
         ("monotonic", (@brm flat begin
             sigma ~ Exponential(1); lev = derived_codes(g)
-            mu ~ 1 + mo(lev); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + mo(lev); y .~ Normal.(mu, sigma) end),
          (@brm merge(flat, (; lev=host_codes)) begin
-            sigma ~ Exponential(1); mu ~ 1 + mo(lev); y ~ Normal(mu, sigma) end)),
+            sigma ~ Exponential(1); mu ~ 1 + mo(lev); y .~ Normal.(mu, sigma) end)),
         ("grouped hsgp", (@brm flat begin
             sigma ~ Exponential(1); lev = derived_codes(g)
-            mu ~ 1 + hsgp(x; k = 4, by = lev); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + hsgp(x; k = 4, by = lev); y .~ Normal.(mu, sigma) end),
          (@brm merge(flat, (; lev=host_codes)) begin
             sigma ~ Exponential(1); mu ~ 1 + hsgp(x; k = 4, by = lev)
-            y ~ Normal(mu, sigma) end)))
+            y .~ Normal.(mu, sigma) end)))
         @testset "$label" begin
             sb_same_program(derived, host)
             rk, _ = rk_same_density(derived, host)
@@ -196,15 +196,15 @@ end
     for (label, derived, host) in (
         ("offset", (@brm flat begin
             sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + x + offset(tt); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + x + offset(tt); y .~ Normal.(mu, sigma) end),
          (@brm merge(flat, (; tt=flat.t .+ 0.5)) begin
-            sigma ~ Exponential(1); mu ~ 1 + x + offset(tt); y ~ Normal(mu, sigma) end)),
+            sigma ~ Exponential(1); mu ~ 1 + x + offset(tt); y .~ Normal.(mu, sigma) end)),
         ("weights", (@brm flat begin
-            sigma ~ Exponential(1); w = derived_shift(abs(t))
-            mu ~ 1 + x; y ~ weighted(Normal(mu, sigma), weights(w)) end),
+            sigma ~ Exponential(1); w = derived_shift(abs.(t))
+            mu ~ 1 + x; y .~ weighted.(Normal.(mu, sigma), weights(w)) end),
          (@brm merge(flat, (; w=abs.(flat.t) .+ 0.5)) begin
             sigma ~ Exponential(1); mu ~ 1 + x
-            y ~ weighted(Normal(mu, sigma), weights(w)) end)))
+            y .~ weighted.(Normal.(mu, sigma), weights(w)) end)))
         @testset "$label" begin
             sb_same_program(derived, host)
             rk_same_density(derived, host)
@@ -234,7 +234,7 @@ panel = (; subject=collect(1:NS), obs_subject, y=randn(rng, length(obs_subject))
         m ~ 1 + (1 | subject)
         rows = groups(key => subject)
         @plate for i in eachindex(m)
-            y[rows[i]] ~ Normal(m[i], sigma)
+            y[rows[i]] .~ Normal.(m[i], sigma)
         end
     end
     sb_same_program(derived, host)
@@ -263,7 +263,7 @@ end
         rows = groups(key => subject)
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(m)
-            y[obs[i]] ~ Normal(m[i] + sum(h[rows[i]]), sigma)
+            y[obs[i]] .~ Normal.(m[i] + sum(h[rows[i]]), sigma)
         end
     end
     sb_same_program(derived, host)
@@ -293,7 +293,7 @@ end
         m ~ 1 + (1 | cell)
         rows = groups(key => cell)
         @plate for i in eachindex(m)
-            y[rows[i]] ~ Normal(m[i] + b * sum(xs[rows[i]]), sigma)
+            y[rows[i]] .~ Normal.(m[i] + b * sum(xs[rows[i]]), sigma)
         end
     end
     sb_same_program(derived, host)
@@ -405,12 +405,12 @@ derived_design(t::AbstractVector) = hcat(t, 2 .* t)
         z = d[:, 2]
         u = d[1:length(t), 1]
         mu ~ 1 + z + u
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     host = @brm host_data begin
         sigma ~ Exponential(1)
         mu ~ 1 + z + u
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb_same_program(derived, host)
     rk, _ = rk_same_density(derived, host)
@@ -448,13 +448,13 @@ end
         z_scale = constant(derived_sd(z))
         z_std = derived_standardize(z, z_loc, z_scale)
         mu ~ 1 + z_std
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     loc, scale = derived_mean(covariate), derived_sd(covariate)
     host = @brm merge(data, (; z_std=derived_standardize(covariate, loc, scale))) begin
         sigma ~ Exponential(1)
         mu ~ 1 + z_std
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb_same_program(derived, host)
     rk, rkh = rk_same_density(derived, host)
@@ -483,7 +483,7 @@ end
         z_scale = constant(derived_sd(z))
         z_std = derived_standardize(z, z_loc, z_scale)
         mu ~ 1 + z_std
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test density(RKBRMI(builder(design), state)) ≈ reference atol=1e-10
 end
@@ -497,14 +497,14 @@ end
         z_moments = constant([derived_mean(z), derived_sd(z)])
         z_std = derived_standardize(z, z_moments[1], z_moments[2])
         mu ~ 1 + z_std
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     derived = builder(data)
     loc, scale = derived_mean(covariate), derived_sd(covariate)
     host = @brm merge(data, (; z_std=derived_standardize(covariate, loc, scale))) begin
         sigma ~ Exponential(1)
         mu ~ 1 + z_std
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb_same_program(derived, host)
     rk, rkh = rk_same_density(derived, host)
@@ -567,17 +567,17 @@ end
         z_loc = constant(z_center)
         z_scale = constant(z_spread)
         x_moments = constant([derived_mean(x), derived_sd(x)])
-        z_std = (z - z_loc) / z_scale
-        x_std = (x - x_moments[1]) / x_moments[2]
+        z_std = (z .- z_loc) / z_scale
+        x_std = (x .- x_moments[1]) / x_moments[2]
         mu ~ 1 + z_std + x_std
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     derived = brm(data, source; mod=@__MODULE__)
     host = @brm merge(data, (; z_std=(data.z .- 0.25) ./ 2.0,
             x_std=(data.x .- derived_mean(data.x)) ./ derived_sd(data.x))) begin
         sigma ~ Exponential(1)
         mu ~ 1 + z_std + x_std
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     rk, _ = rk_same_density(derived, host)
     for name in (:z_loc, :z_scale, :x_moments)
@@ -596,12 +596,12 @@ end
         sigma ~ Exponential(1)
         age_loc = constant(age_center)
         age_scale = constant(age_spread)
-        age_std = (age - age_loc) / age_scale
+        age_std = (age .- age_loc) / age_scale
         log_k ~ 1 + age_std + (1 | subject)
         rows = groups(obs_subject => subject)
         @plate for i in eachindex(log_k)
             mu = exp.(-exp(log_k[i]) .* t[rows[i]])
-            y[rows[i]] ~ Normal(mu, sigma)
+            y[rows[i]] .~ Normal.(mu, sigma)
             loc[i] = mu
         end
     end; mod=@__MODULE__)
@@ -616,13 +616,13 @@ end
         m = sum(t)
         tc = t .- 0.1 * m
         mu ~ 1 + tc
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     host = @brm merge(flat, (; tc=flat.t .- 0.1 * sum(flat.t))) begin
         sigma ~ Exponential(1)
         m = sum(t)
         mu ~ 1 + tc
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = sb_same_program(derived, host)
     rk, rkh = rk_same_density(derived, host)
@@ -656,135 +656,135 @@ with(extra) = merge(sites, extra)
     cases = [
         ("uncorrelated ||",
          (@brm sites begin sigma ~ Exponential(1); lev = derived_codes(g)
-            mu ~ 1 + (1 + x || lev); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + (1 + x || lev); y .~ Normal.(mu, sigma) end),
          (@brm with((; lev=site_lev)) begin sigma ~ Exponential(1)
-            mu ~ 1 + (1 + x || lev); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + (1 + x || lev); y .~ Normal.(mu, sigma) end)),
         ("shared |ID|",
          (@brm sites begin lev = derived_codes(g); mu ~ 1 + (1 | p | lev)
-            log(sigma) ~ 1 + (1 | p | lev); y ~ Normal(mu, sigma) end),
+            log(sigma) ~ 1 + (1 | p | lev); y .~ Normal.(mu, sigma) end),
          (@brm with((; lev=site_lev)) begin mu ~ 1 + (1 | p | lev)
-            log(sigma) ~ 1 + (1 | p | lev); y ~ Normal(mu, sigma) end)),
+            log(sigma) ~ 1 + (1 | p | lev); y .~ Normal.(mu, sigma) end)),
         ("stratum of gr(g, by = ...)",
          (@brm sites begin sigma ~ Exponential(1); side = derived_side(h)
-            mu ~ 1 + (1 | gr(g, by = side)); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + (1 | gr(g, by = side)); y .~ Normal.(mu, sigma) end),
          (@brm with((; side=derived_side(sites.h))) begin sigma ~ Exponential(1)
-            mu ~ 1 + (1 | gr(g, by = side)); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + (1 | gr(g, by = side)); y .~ Normal.(mu, sigma) end)),
         ("group of gr(g, by = ...)",
          (@brm sites begin sigma ~ Exponential(1); lev = derived_codes(g)
-            mu ~ 1 + (1 | gr(lev, by = h)); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + (1 | gr(lev, by = h)); y .~ Normal.(mu, sigma) end),
          (@brm with((; lev=site_lev)) begin sigma ~ Exponential(1)
-            mu ~ 1 + (1 | gr(lev, by = h)); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + (1 | gr(lev, by = h)); y .~ Normal.(mu, sigma) end)),
         ("multi-membership",
          (@brm sites begin sigma ~ Exponential(1); lev = derived_codes(g)
             lev2 = derived_same(reverse(lev)); mu ~ 1 + (1 | mm(lev, lev2))
-            y ~ Normal(mu, sigma) end),
+            y .~ Normal.(mu, sigma) end),
          (@brm with((; lev=site_lev, lev2=reverse(site_lev))) begin sigma ~ Exponential(1)
-            mu ~ 1 + (1 | mm(lev, lev2)); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + (1 | mm(lev, lev2)); y .~ Normal.(mu, sigma) end)),
         ("spline",
          (@brm sites begin sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + s(tt); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + s(tt); y .~ Normal.(mu, sigma) end),
          (@brm with((; tt=sites.t .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + s(tt); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + s(tt); y .~ Normal.(mu, sigma) end)),
         ("interaction",
          (@brm sites begin sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + x * tt; y ~ Normal(mu, sigma) end),
+            mu ~ 1 + x * tt; y .~ Normal.(mu, sigma) end),
          (@brm with((; tt=sites.t .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + x * tt; y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + x * tt; y .~ Normal.(mu, sigma) end)),
         ("center and zscale",
          (@brm sites begin sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + center(tt) + zscale(tt) & x; y ~ Normal(mu, sigma) end),
+            mu ~ 1 + center(tt) + zscale(tt) & x; y .~ Normal.(mu, sigma) end),
          (@brm with((; tt=sites.t .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + center(tt) + zscale(tt) & x; y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + center(tt) + zscale(tt) & x; y .~ Normal.(mu, sigma) end)),
         ("tensor spline",
          (@brm sites begin sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + t2(tt, x); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + t2(tt, x); y .~ Normal.(mu, sigma) end),
          (@brm with((; tt=sites.t .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + t2(tt, x); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + t2(tt, x); y .~ Normal.(mu, sigma) end)),
         ("exact gp",
          (@brm sites begin sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + gp(tt); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + gp(tt); y .~ Normal.(mu, sigma) end),
          (@brm with((; tt=sites.t .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + gp(tt); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + gp(tt); y .~ Normal.(mu, sigma) end)),
         ("hsgp data axis",
          (@brm sites begin sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + hsgp(tt; k = 5); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + hsgp(tt; k = 5); y .~ Normal.(mu, sigma) end),
          (@brm with((; tt=sites.t .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + hsgp(tt; k = 5); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + hsgp(tt; k = 5); y .~ Normal.(mu, sigma) end)),
         ("hsgp rows mask",
          (@brm sites begin sigma ~ Exponential(1); keep = derived_same(rm)
-            mu ~ 1 + hsgp(x; k = 4, rows = keep); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + hsgp(x; k = 4, rows = keep); y .~ Normal.(mu, sigma) end),
          (@brm with((; keep=copy(sites.rm))) begin sigma ~ Exponential(1)
-            mu ~ 1 + hsgp(x; k = 4, rows = keep); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + hsgp(x; k = 4, rows = keep); y .~ Normal.(mu, sigma) end)),
         ("measurement error",
          (@brm sites begin sigma ~ Exponential(1); tt = derived_shift(t)
-            mu ~ 1 + me(tt, 0.2); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + me(tt, 0.2); y .~ Normal.(mu, sigma) end),
          (@brm with((; tt=sites.t .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + me(tt, 0.2); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + me(tt, 0.2); y .~ Normal.(mu, sigma) end)),
         ("ar time",
          (@brm sites begin sigma ~ Exponential(1); tm = derived_same(time)
-            mu ~ 1 + ar(tm; p = 1); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + ar(tm; p = 1); y .~ Normal.(mu, sigma) end),
          (@brm with((; tm=copy(sites.time))) begin sigma ~ Exponential(1)
-            mu ~ 1 + ar(tm; p = 1); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + ar(tm; p = 1); y .~ Normal.(mu, sigma) end)),
         ("dar time",
          (@brm sites begin sigma ~ Exponential(1); tm = derived_same(time)
-            mu ~ 1 + dar(tm; p = 1); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + dar(tm; p = 1); y .~ Normal.(mu, sigma) end),
          (@brm with((; tm=copy(sites.time))) begin sigma ~ Exponential(1)
-            mu ~ 1 + dar(tm; p = 1); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + dar(tm; p = 1); y .~ Normal.(mu, sigma) end)),
         ("areal field",
          (@brm sites begin sigma ~ Exponential(1); area = derived_codes(g)
-            mu ~ 1 + car(area; edges = (from, to), type = :icar); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + car(area; edges = (from, to), type = :icar); y .~ Normal.(mu, sigma) end),
          (@brm with((; area=site_lev)) begin sigma ~ Exponential(1)
-            mu ~ 1 + car(area; edges = (from, to), type = :icar); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + car(area; edges = (from, to), type = :icar); y .~ Normal.(mu, sigma) end)),
         ("indexed standardize",
          (@brm sites begin sigma ~ Exponential(1); gi = derived_same(sid)
-            mu ~ 1 + x + standardize(age)[gi]; y ~ Normal(mu, sigma) end),
+            mu ~ 1 + x + standardize(age)[gi]; y .~ Normal.(mu, sigma) end),
          (@brm with((; gi=copy(sites.sid))) begin sigma ~ Exponential(1)
-            mu ~ 1 + x + standardize(age)[gi]; y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + x + standardize(age)[gi]; y .~ Normal.(mu, sigma) end)),
         ("factor reference",
          (@brm sites begin sigma ~ Exponential(1); lev = derived_codes(g)
-            mu ~ 1 + factor(lev; ref = 2); y ~ Normal(mu, sigma) end),
+            mu ~ 1 + factor(lev; ref = 2); y .~ Normal.(mu, sigma) end),
          (@brm with((; lev=site_lev)) begin sigma ~ Exponential(1)
-            mu ~ 1 + factor(lev; ref = 2); y ~ Normal(mu, sigma) end)),
+            mu ~ 1 + factor(lev; ref = 2); y .~ Normal.(mu, sigma) end)),
         ("bare categorical",
          (@brm sites begin sigma ~ Exponential(1); cat = derived_label(g)
-            mu ~ 0 + cat; y ~ Normal(mu, sigma) end),
+            mu ~ 0 + cat; y .~ Normal.(mu, sigma) end),
          (@brm with((; cat=derived_label(sites.g))) begin sigma ~ Exponential(1)
-            mu ~ 0 + cat; y ~ Normal(mu, sigma) end)),
+            mu ~ 0 + cat; y .~ Normal.(mu, sigma) end)),
         ("censoring bound",
          (@brm sites begin sigma ~ Exponential(1); lo = derived_shift(lo_raw)
-            mu ~ 1 + x; y ~ censored(Normal(mu, sigma); lower = lo) end),
+            mu ~ 1 + x; y .~ censored.(Normal.(mu, sigma), lo, nothing) end),
          (@brm with((; lo=sites.lo_raw .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + x; y ~ censored(Normal(mu, sigma); lower = lo) end)),
+            mu ~ 1 + x; y .~ censored.(Normal.(mu, sigma), lo, nothing) end)),
         ("truncation bound",
          (@brm sites begin sigma ~ Exponential(1); lo = derived_shift(lo_raw)
-            mu ~ 1 + x; y ~ truncated(Normal(mu, sigma), lo, 10.0) end),
+            mu ~ 1 + x; y .~ truncated.(Normal.(mu, sigma), lo, 10.0) end),
          (@brm with((; lo=sites.lo_raw .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + x; y ~ truncated(Normal(mu, sigma), lo, 10.0) end)),
+            mu ~ 1 + x; y .~ truncated.(Normal.(mu, sigma), lo, 10.0) end)),
         ("interval bound",
          (@brm sites begin sigma ~ Exponential(1); up = derived_shift(y)
-            mu ~ 1 + x; y ~ interval_censored(Normal(mu, sigma); upper = up) end),
+            mu ~ 1 + x; y .~ interval_censored.(Normal.(mu, sigma), up) end),
          (@brm with((; up=sites.y .+ 0.5)) begin sigma ~ Exponential(1)
-            mu ~ 1 + x; y ~ interval_censored(Normal(mu, sigma); upper = up) end)),
+            mu ~ 1 + x; y .~ interval_censored.(Normal.(mu, sigma), up) end)),
         ("trials",
          (@brm sites begin nt = derived_same(ny); eta ~ 1 + x
-            ky ~ Binomial(nt, logistic(eta)) end),
+            ky .~ Binomial.(nt, logistic.(eta)) end),
          (@brm with((; nt=copy(sites.ny))) begin eta ~ 1 + x
-            ky ~ Binomial(nt, logistic(eta)) end)),
+            ky .~ Binomial.(nt, logistic.(eta)) end)),
         ("observed response",
-         (@brm sites begin sigma ~ Exponential(1); ly = log(yp)
-            mu ~ 1 + x; ly ~ Normal(mu, sigma) end),
+         (@brm sites begin sigma ~ Exponential(1); ly = log.(yp)
+            mu ~ 1 + x; ly .~ Normal.(mu, sigma) end),
          (@brm with((; ly=log.(sites.yp))) begin sigma ~ Exponential(1)
-            mu ~ 1 + x; ly ~ Normal(mu, sigma) end)),
+            mu ~ 1 + x; ly .~ Normal.(mu, sigma) end)),
         ("plate over groups(g)",
          (@brm sites begin sigma ~ Exponential(1); q = derived_same(pid); mu ~ 1 + x
             @plate for p in groups(q); y[p] ~ Normal(mu[p], sigma); end end),
          (@brm with((; q=copy(sites.pid))) begin sigma ~ Exponential(1); mu ~ 1 + x
-            @plate for p in groups(q); y[p] ~ Normal(mu[p], sigma); end end)),
+            @plate for p in groups(q); y[p] .~ Normal.(mu[p], sigma); end end)),
         ("plate order",
          (@brm sites begin sigma ~ Exponential(1); dd = derived_same(day); mu ~ 1 + x
             @plate for p in groups(pid; order = dd); y[p] ~ Normal(mu[p], sigma); end end),
          (@brm with((; dd=copy(sites.day))) begin sigma ~ Exponential(1); mu ~ 1 + x
-            @plate for p in groups(pid; order = dd); y[p] ~ Normal(mu[p], sigma); end end)),
+            @plate for p in groups(pid; order = dd); y[p] .~ Normal.(mu[p], sigma); end end)),
     ]
     for (label, derived, host) in cases
         @testset "$label" begin
@@ -799,12 +799,12 @@ end
         sigma ~ Exponential(1)
         lev = derived_codes(g)
         mu ~ 1 + x + (1 | lev)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     host = @brm with((; lev=site_lev)) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | lev)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     for options in ((; cv_groups=(:lev,)), (; centered_groups=(:lev,)),
             (; total_groups=()), (; s2z_groups=(:lev,), s2z_rho=0.5))
@@ -832,7 +832,7 @@ end
         sigma ~ Exponential(1)
         tt = derived_shift(t)
         mu ~ 1 + x + tt
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     replay = (; x=sites.x[1:5], y=sites.y[1:5])
     message = try
@@ -853,7 +853,7 @@ StanBlocks.@deffun derived_stan_shift(x::vector[n])::vector[n] = x + rep_vector(
         sigma ~ Exponential(1)
         tt = derived_stan_shift(t)
         mu ~ 1 + x
-        y ~ Normal(mu + tt, sigma)
+        y .~ Normal.(mu + tt, sigma)
     end
     sb = SBBRMI(model; mod=@__MODULE__)
     @test occursin("derived_stan_shift(t)", sprint(show, stan_code(sb)))

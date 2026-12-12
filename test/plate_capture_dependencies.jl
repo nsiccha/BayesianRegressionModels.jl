@@ -4,14 +4,14 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 const capture_data = (; weights=[0.5, 1.2], y=[0.1, -0.2])
 const capture_field = @brm begin
-    field = exp(level)
+    field = exp.(level)
 end
 const capture_reader = @brm begin
     @plate for i in eachindex(weights)
         local_sum = sum(field)
         mu[i] = local_sum * weights[i] + shift
     end
-    y ~ Normal(mu, 0.7)
+    y .~ Normal.(mu, 0.7)
     # The cell's local_sum shadows this model value. Treating it as a capture
     # would introduce a false mu -> local_sum -> mu cycle.
     local_sum = sum(mu)

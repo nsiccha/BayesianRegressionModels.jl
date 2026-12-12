@@ -10,71 +10,71 @@ const PRODUCT_DATA = (;
     y=[0.2, -0.3, 0.7, 0.1, -0.6],
 )
 const COMPLETED_PRODUCT = @brm begin
-    mi(x) ~ Normal(0, 1)
-    mi(z) ~ LogNormal(0, 0.5)
-    squared = x * x
+    mi(x) .~ Normal.(0, 1)
+    mi(z) .~ LogNormal.(0, 0.5)
+    squared = x .* x
     mu ~ 1 + x * z + squared * z
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const COMPLETED_INTERACTION = @brm begin
-    mi(x) ~ Normal(0, 1)
-    mi(z) ~ LogNormal(0, 0.5)
-    squared = x * x
+    mi(x) .~ Normal.(0, 1)
+    mi(z) .~ LogNormal.(0, 0.5)
+    squared = x .* x
     mu ~ 1 + x & z + squared & z
     effect(mu, x & z) ~ Normal(0, 1)
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const COMPLETED_ALIASES = @brm begin
-    mi(x) ~ Normal(0, 1)
-    mi(z) ~ LogNormal(0, 0.5)
-    squared = x * x
-    product = x * z
-    squared_product = squared * z
+    mi(x) .~ Normal.(0, 1)
+    mi(z) .~ LogNormal.(0, 0.5)
+    squared = x .* x
+    product = x .* z
+    squared_product = squared .* z
     mu ~ 1 + product + squared_product
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const OBSERVED_PRODUCT = @brm begin
     mu ~ 1 + x * z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const OBSERVED_INTERACTION = @brm begin
     mu ~ 1 + x & z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const SINGLE_COMPLETED_PRODUCT = @brm begin
-    mi(x) ~ Normal(0, 1)
-    squared = x * x
+    mi(x) .~ Normal.(0, 1)
+    squared = x .* x
     mu ~ 1 + x * z + squared * z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const SINGLE_COMPLETED_INTERACTION = @brm begin
-    mi(x) ~ Normal(0, 1)
-    squared = x * x
+    mi(x) .~ Normal.(0, 1)
+    squared = x .* x
     mu ~ 1 + x & z + squared & z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const COMPLETED_CATEGORY = @brm begin
-    mi(x) ~ Normal(0, 1)
+    mi(x) .~ Normal.(0, 1)
     mu ~ 1 + x & group
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const CATEGORY_COMPLETED = @brm begin
-    mi(x) ~ Normal(0, 1)
+    mi(x) .~ Normal.(0, 1)
     mu ~ 1 + group & x
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const LOG_COMPLETED_CATEGORY = @brm begin
-    mi(z) ~ LogNormal(0, 0.5)
+    mi(z) .~ LogNormal.(0, 0.5)
     mu ~ 1 + log(z) & group
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const STANDARDIZED_COMPLETED_CATEGORY = @brm begin
-    mi(x) ~ Normal(0, 1)
+    mi(x) .~ Normal.(0, 1)
     mu ~ 1 + standardize(x) & group
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 function product_reference(q, names, df; z_modelled=true)
@@ -185,18 +185,18 @@ end
     # formula summand allocating another coefficient (84434c7; user decision 1pg29y9).
     guard_data = merge(PRODUCT_DATA, (; z=coalesce.(PRODUCT_DATA.z, 1.0), group=[1,2,3,1,2]))
     for body in (
-            "beta ~ Normal(0,1); mu ~ 0 + beta*z; y ~ Normal(mu,1)",
-            "mi(x) ~ Normal(0,1); beta ~ Normal(0,1); mu ~ 0 + beta*x; y ~ Normal(mu,1)",
-            "mi(x) ~ Normal(0,1); beta ~ Normal(0,1); scaled = beta*x; mu ~ 0 + scaled*z; y ~ Normal(mu,1)",
-            "mi(x) ~ Normal(0,1); beta ~ Normal(0,1); scaled = beta*x; mu ~ 0 + scaled&group; y ~ Normal(mu,1)")
+            "beta ~ Normal(0,1); mu ~ 0 + beta*z; y .~ Normal.(mu,1)",
+            "mi(x) .~ Normal.(0,1); beta ~ Normal(0,1); mu ~ 0 + beta*x; y .~ Normal.(mu,1)",
+            "mi(x) .~ Normal.(0,1); beta ~ Normal(0,1); scaled = beta*x; mu ~ 0 + scaled*z; y .~ Normal.(mu,1)",
+            "mi(x) .~ Normal.(0,1); beta ~ Normal(0,1); scaled = beta*x; mu ~ 0 + scaled&group; y .~ Normal.(mu,1)")
         raw = Core.eval(@__MODULE__, BRM_PRODUCT._brm(body; df=guard_data))
         @test_throws r"sampled coefficient" SBBRMI(raw; mod=@__MODULE__, total_groups=())
     end
     assignment = @brm begin
-        mi(x) ~ Normal(0, 1)
+        mi(x) .~ Normal.(0, 1)
         beta ~ Normal(0, 1)
         mu = beta * x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     sb = SBBRMI(assignment(PRODUCT_DATA); mod=@__MODULE__, total_groups=())
     @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
@@ -240,7 +240,7 @@ const JOINT_COMPLETED_PRODUCTS = @brm begin
     L ~ LKJCovarianceFactor(2; scale_prior=Exponential(1), shape=2)
     mi([x, z]) ~ MvNormalCholesky([0.0, 0.0], L)
     mu ~ 1 + x * z + x & z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 @stestset "correlated block completed products have a normalized density and gradient oracle" begin
     df = PRODUCT_DATA
@@ -296,12 +296,12 @@ end
         subject=repeat(1:4;inner=4), outcome=0.1 .* randn(rng,16))
     for operator in ("*", "&")
         body = """
-            mi(x) ~ LogNormal(0.0, 0.5)
-            x_sq = x * x
+            mi(x) .~ LogNormal.(0.0, 0.5)
+            x_sq = x .* x
             loc ~ 1 + log(x) + standardize(x) + x $operator z + x_sq + (1 | p | subject)
             effect(loc, :) ~ Normal(0.0, 1.0)
             sd(:, p) ~ Exponential(1.0)
-            outcome ~ Normal(loc, 1.0)
+            outcome .~ Normal.(loc, 1.0)
         """
         raw = Core.eval(@__MODULE__, BRM_PRODUCT._brm(body; df=df))
         sb = SBBRMI(raw; mod=@__MODULE__, total_groups=())

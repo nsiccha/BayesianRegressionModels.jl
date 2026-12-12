@@ -22,7 +22,7 @@ function spline_s_parity_case()
     y = sin.(x) .+ 0.3 .* randn(rng, 80)
     brmi = @brm (; x, y) begin
         mu ~ 1 + s(x)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -36,7 +36,7 @@ function spline_t2_parity_case()
     y = 0.5 .* x .- 0.25 .* z .+ 0.3 .* randn(rng, 80)
     brmi = @brm (; x, z, y) begin
         mu ~ 1 + t2(x, z; k=(3, 3))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -51,7 +51,7 @@ function spline_accel_parity_case()
     brmi = @brm (; x, x2, y) begin
         mu ~ 1 + s(x)
         log(sigma) ~ 1 + s(x2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ LocationScale(-13, 36, TDist(3))
         effect(sigma, Intercept) ~ LocationScale(0, 10, TDist(3))
         sd(mu, s(x)) ~ LocationScale(0, 36, TDist(3))

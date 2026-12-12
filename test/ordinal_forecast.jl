@@ -10,10 +10,10 @@ const ordinal_forecast_builder = @brm begin
     eta ~ 0 + x
     log(disc) ~ 0 + x
     nu ~ 1 + z
-    grade ~ Ordinal(Cumulative(), LogitLink(), eta)
-    stage ~ Ordinal(StoppingRatio(), ProbitLink(), eta; per_threshold=(w,))
+    grade .~ Ordinal.(Cumulative(), LogitLink(), eta)
+    stage .~ Ordinal.(StoppingRatio(), ProbitLink(), eta; per_threshold=(w,))
     rating ~ Ordinal(Cumulative(), CloglogLink(), 0.0; discrimination=disc)
-    detected ~ BernoulliLogit(nu)
+    detected .~ BernoulliLogit.(nu)
 end
 const ordinal_forecast_data = (;
     x=[-1.0, -0.4, 0.2, 0.8, 1.4, 2.0], w=[0., 1., 0., 1., 0., 1.],
@@ -98,7 +98,7 @@ end
     for structure in (Cumulative, StoppingRatio), link in (LogitLink, ProbitLink, CloglogLink)
         builder = brm(quote
             eta ~ 0 + x
-            y ~ Ordinal($structure(), $link(), eta)
+            y .~ Ordinal.($structure(), $link(), eta)
         end; mod=@__MODULE__)
         for categories in ([1, 2, 3, 1], [1, 1, 1, 1])
             fit = SBBRMI(builder((; x=[-1., 0., 1., 2.], y=categories)); mod=@__MODULE__)
@@ -123,7 +123,7 @@ end
     end
     builder = @brm begin
         eta ~ 0 + x + (1 | group)
-        y ~ Ordinal(Cumulative(), LogitLink(), eta)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta)
     end
     fit = SBBRMI(builder((; x=[-1., 0., 1., 2.], y=[1, 2, 3, 1],
         group=[:a, :a, :b, :b])); mod=@__MODULE__, total_groups=())

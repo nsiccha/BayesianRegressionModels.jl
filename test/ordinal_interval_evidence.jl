@@ -1,5 +1,5 @@
 # test/ordinal_interval_evidence.jl — coarsened ordinal evidence:
-# `y_min ~ coarsened(Ordinal(...); upper = y_max)`, each row the inclusive
+# `y_min .~ coarsened.(Ordinal.(...), y_max)`, each row the inclusive
 # category range `y_min..y_max` of one fixed, ordered level set (snag
 # `ordinal-interval-0a6d9172`, design decision `1cxobqy`).
 #
@@ -79,7 +79,7 @@ end
 @testset "coarsened validation names the row" begin
     builder = @brm begin
         eta ~ 0 + x
-        y_min ~ coarsened(Ordinal(Cumulative(), LogitLink(), eta); upper=y_max)
+        y_min .~ coarsened.(Ordinal.(Cumulative(), LogitLink(), eta), y_max)
     end
     bad_order = design(LO, [0, 1, 1, 2, 3, 3, 1, 2, 1, 3, 3, 0])   # row 3: 2..1
     @test_throws "row 3: upper category `1` precedes the lower category `2`" SBBRMI(
@@ -91,7 +91,7 @@ end
     @test_throws "upper label `4` is not one of the response's levels" RKBRMI(builder(plain))
     normal = @brm begin
         mu ~ 1 + x
-        y_min ~ coarsened(Normal(mu, 1.0); upper=y_max)
+        y_min .~ coarsened.(Normal.(mu, 1.0), y_max)
     end
     @test_throws "`coarsened` supports an `Ordinal(structure, link, eta)` or `Ordinal(structure, link, eta, thresholds[, discrimination])` base" SBBRMI(
         normal((; x=randn(4), y_min=randn(4), y_max=randn(4))); mod=@__MODULE__)
@@ -151,10 +151,10 @@ end
     cases = (
         ("cumulative probit", @brm(begin
             eta ~ 0 + x
-            y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta); upper=y_max)
+            y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)
         end), @brm(begin
             eta ~ 0 + x
-            y_min ~ Ordinal(Cumulative(), ProbitLink(), eta)
+            y_min .~ Ordinal.(Cumulative(), ProbitLink(), eta)
         end)),
         ("cumulative logit, modelled discrimination", @brm(begin
             eta ~ 0 + x
@@ -168,11 +168,11 @@ end
         end)),
         ("stopping ratio cloglog, per_threshold", @brm(begin
             eta ~ 0 + x
-            y_min ~ coarsened(Ordinal(StoppingRatio(), CloglogLink(), eta;
-                                      per_threshold=(z,)); upper=y_max)
+            y_min .~ coarsened.(Ordinal.(StoppingRatio(), CloglogLink(), eta;
+                                      per_threshold=(z,)), y_max)
         end), @brm(begin
             eta ~ 0 + x
-            y_min ~ Ordinal(StoppingRatio(), CloglogLink(), eta; per_threshold=(z,))
+            y_min .~ Ordinal.(StoppingRatio(), CloglogLink(), eta; per_threshold=(z,))
         end)))
     for (label, coarse, exact) in cases
         @testset "$label" begin
@@ -189,14 +189,14 @@ end
     coarse = @brm begin
         slope ~ 0 + x
         bias ~ Normal(0, 1)
-        loc = slope + bias
-        y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), loc); upper=y_max)
+        loc = slope .+ bias
+        y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), loc), y_max)
     end
     exact = @brm begin
         slope ~ 0 + x
         bias ~ Normal(0, 1)
-        loc = slope + bias
-        y_min ~ Ordinal(Cumulative(), ProbitLink(), loc)
+        loc = slope .+ bias
+        y_min .~ Ordinal.(Cumulative(), ProbitLink(), loc)
     end
     check_rk_coarsened(coarse, exact; value_route=true)
 end
@@ -228,25 +228,25 @@ end
     for (coarse, exact) in (
             (@brm(begin
                 eta ~ 0 + x
-                y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta); upper=y_max)
+                y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)
             end), @brm(begin
                 eta ~ 0 + x
-                y_min ~ Ordinal(Cumulative(), ProbitLink(), eta)
+                y_min .~ Ordinal.(Cumulative(), ProbitLink(), eta)
             end)),
             (@brm(begin
                 eta ~ 0 + x
-                y_min ~ coarsened(Ordinal(Cumulative(), CloglogLink(), eta); upper=y_max)
+                y_min .~ coarsened.(Ordinal.(Cumulative(), CloglogLink(), eta), y_max)
             end), @brm(begin
                 eta ~ 0 + x
-                y_min ~ Ordinal(Cumulative(), CloglogLink(), eta)
+                y_min .~ Ordinal.(Cumulative(), CloglogLink(), eta)
             end)),
             (@brm(begin
                 eta ~ 0 + x
-                y_min ~ coarsened(Ordinal(StoppingRatio(), ProbitLink(), eta;
-                                          per_threshold=(z,)); upper=y_max)
+                y_min .~ coarsened.(Ordinal.(StoppingRatio(), ProbitLink(), eta;
+                                          per_threshold=(z,)), y_max)
             end), @brm(begin
                 eta ~ 0 + x
-                y_min ~ Ordinal(StoppingRatio(), ProbitLink(), eta; per_threshold=(z,))
+                y_min .~ Ordinal.(StoppingRatio(), ProbitLink(), eta; per_threshold=(z,))
             end)))
         check_rk_coarsened_tails(coarse, exact)
     end
@@ -285,8 +285,8 @@ if RUN_BRIDGESTAN
             ("stopping ratio cloglog, per_threshold", StoppingRatio(), CloglogLink(),
              @brm(begin
                  eta ~ 0 + x
-                 y_min ~ coarsened(Ordinal(StoppingRatio(), CloglogLink(), eta;
-                                           per_threshold=(z,)); upper=y_max)
+                 y_min .~ coarsened.(Ordinal.(StoppingRatio(), CloglogLink(), eta;
+                                           per_threshold=(z,)), y_max)
              end)))
         for (label, structure, link, builder) in cases
             @testset "$label" begin
@@ -324,7 +324,7 @@ if RUN_BRIDGESTAN
                   y=labels([1, 2, 0, 1, 2, 3]))
         builder = @brm begin
             eta ~ 0 + x
-            y ~ Ordinal(Cumulative(), ProbitLink(), eta)
+            y .~ Ordinal.(Cumulative(), ProbitLink(), eta)
         end
         descriptor, problem = stan_problem(builder, tail)
         q = fill(0.05, LogDensityProblems.dimension(problem))
@@ -356,8 +356,8 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
                                   discrimination=disc); upper=y_max)
     end), @brm(begin
         eta ~ 0 + x
-        y_min ~ coarsened(Ordinal(StoppingRatio(), CloglogLink(), eta;
-                                  per_threshold=(z,)); upper=y_max)
+        y_min .~ coarsened.(Ordinal.(StoppingRatio(), CloglogLink(), eta;
+                                  per_threshold=(z,)), y_max)
     end))
     rk = RKBRMI(builder(design()))
     src = jax_source(rk.model, rk_bound_plan(rk))

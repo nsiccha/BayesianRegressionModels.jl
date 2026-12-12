@@ -28,7 +28,7 @@ const matrix_term=DescriptionArrayConversions.matrix_term
     data=(;input=[.2,.3,.4],y=[.1,.2,.3])
     model=@brm data begin
         mu ~ matrix_term(input)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
     before=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
@@ -64,7 +64,7 @@ end
         z_loc ~ 1+u
         mi([x,z]) ~ MvNormalCholesky([x_loc,z_loc],L)
         mu ~ 1+x+z
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     complete=@brm begin
         L ~ LKJCovarianceFactor(2;scale_prior=Exponential(.7),shape=2)
@@ -72,7 +72,7 @@ end
         z_loc ~ 1+u
         [x,z] ~ MvNormalCholesky([x_loc,z_loc],L)
         mu ~ 1+x+z
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     for (model,role,fixed,missing_,allocation) in (
         (builder(data),:partially_observed,4,4,true),

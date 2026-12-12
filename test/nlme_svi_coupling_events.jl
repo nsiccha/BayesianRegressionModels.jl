@@ -1,5 +1,5 @@
 # Public 32-unit event/Kalman reproduction of snag brm-svi-fit-defa-afacf161.
-# The model and data generator (nlme_svi_events_fixture.jl) are copied unchanged
+# The model and data generator (nlme_svi_events_fixture.jl) use explicit Julia syntax adapted
 # from the reporter's toy_events.jl, SHA256 05f376543fbc89a2e0058445374384c94107dbea00016b67066d6f51ae4234d3.
 # Both policies get the same data, fit seed, batch size and total iteration cap.
 # RUN: julia --project=test test/nlme_svi_coupling_events.jl

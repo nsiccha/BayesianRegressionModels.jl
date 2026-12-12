@@ -39,7 +39,7 @@ const BUILDER = @brm begin
     curve ~ 0 + hsgp(x; by=g, k=3, c=1.5)
     log(sd(curve, hsgp(x))) ~ 1 + (1 | g)
     location = base + curve + other
-    y ~ Normal(location, 1)
+    y .~ Normal.(location, 1)
 end
 
 function compiled_names(sb)
@@ -107,7 +107,7 @@ end
 @testset "generated targets and seeded centered resampling" begin
     builder = @brm begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     for total_groups in ((), (:g,))
         fit = SBBRMI(builder(DATA); mod=@__MODULE__, total_groups)
@@ -130,7 +130,7 @@ end
     bounded_builder = @brm begin
         mu ~ 1 + (1 | g)
         sd(mu, g) ~ Uniform(0.3, 4.7)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     for (replay_builder, options) in (
             (builder, (; centered_groups=[:g], total_groups=())),
@@ -166,7 +166,7 @@ end
         for entry in blocks
             readings[entry.id] ~ member_curve(entry)
         end
-        y ~ Normal(readings, 1)
+        y .~ Normal.(readings, 1)
     end
     data = (; blocks=[(; id=:a, DATA.x, DATA.g),
                        (; id=:b, x=DATA.x[1:8], g=DATA.g[1:8])], y=[0.1, -0.2])
@@ -185,7 +185,7 @@ end
 @testset "no grouped blocks need no trace" begin
     builder = @brm begin
         mu ~ Normal(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     fit = SBBRMI(builder((; y=[0.1, -0.3])); mod=@__MODULE__)
     probe = counted(brm_descriptor(fit))

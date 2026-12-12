@@ -22,7 +22,7 @@ stan_lines(sb, pattern) = filter(l -> occursin(pattern, l), split(StanBlocks.sta
 plain_builder = @brm begin
     mu ~ 1 + hsgp(t; k=5)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "length_scale_floor keeps the validity floor in an explicit prior" begin
@@ -31,7 +31,7 @@ end
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 24.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test any(occursin("real<lower=rho_lower_hsgp_t, upper=24.0> hsgp_t_rho_iso", l)
               for l in stan_lines(floored, "rho_iso"))
@@ -50,7 +50,7 @@ end
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor, upper=24.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test any(l -> occursin("rho_lower_hsgp_t", l) && occursin("24.0", l),
               stan_lines(truncated_floor, "hsgp_t_rho_iso"))
@@ -59,7 +59,7 @@ end
         mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 5.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test any(occursin("uniform(rho_lower_hsgp_t, 5.0)", l)
               for l in stan_lines(periodic, "rho_iso"))
@@ -69,7 +69,7 @@ end
         mu ~ 1 + hsgp(t, u; k=3, iso=false)
         length_scale(:, hsgp(t, u)) ~ Uniform(length_scale_floor, 200.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), merge(df, (; u=df.t .^ 2)))
     @test any(occursin("uniform(rho_lower_hsgp_t_u, 200.0)", l)
               for l in stan_lines(anisotropic, "hsgp_t_u_rho"))
@@ -78,7 +78,7 @@ end
         mu ~ 1 + hsgp(t; k=4, by=g)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 20.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), merge(df, (; g=repeat(["a", "b"], 6))))
     @test occursin("uniform(rho_lower_hsgp_t_by_g, 20.0)", StanBlocks.stan_code(grouped))
 
@@ -87,7 +87,7 @@ end
         mu ~ 1 + hsgp(t; k=5)
         sd(:, hsgp(t)) ~ Uniform(length_scale_floor, 2.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
 
     if HSGP_OPTIONS_RUNTIME
@@ -122,7 +122,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
             mu ~ 1 + hsgp(t; k=5)
             length_scale(:, hsgp(t)) ~ $prior
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end))
         d = brm_descriptor(options_model(builder, df))
         @test brm_length_scale_floor(d, :mu; term=:hsgp_t) == floor
@@ -135,7 +135,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
     anisotropic = options_model(@brm(begin
         mu ~ 1 + hsgp(t, u; k=3, iso=false)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), merge(df, (; u=df.t .^ 2)))
     floors = brm_length_scale_floor(brm_descriptor(anisotropic), :mu; term=:hsgp_t_u)
     @test floors isa Vector{Float64}
@@ -145,7 +145,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
     periodic = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test brm_length_scale_floor(brm_descriptor(periodic), :mu; term=:hsgp_t) ==
           BRM._brm_hsgp_periodic_rho_lower(3)
@@ -154,7 +154,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
     grouped = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=4, by=g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), with_g)
     @test brm_length_scale_floor(brm_descriptor(grouped), :mu; term=:hsgp_t_by_g) ==
           options_data(grouped)[:rho_lower_hsgp_t_by_g]
@@ -162,7 +162,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
         mu ~ 1 + hsgp(t; k=4, by=g)
         log(length_scale(hsgp(t))) ~ 1 + (1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), with_g)
     @test brm_length_scale_floor(brm_descriptor(hyper), :mu; term=:hsgp_t_by_g) ==
           options_data(hyper)[:rho_lower_hsgp_t_by_g]
@@ -171,7 +171,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
     single = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=1)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test brm_length_scale_floor(brm_descriptor(single), :mu; term=:hsgp_t) == 0.0
 
@@ -180,7 +180,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
         x ~ 1 + t
         mu ~ 1 + hsgp(x; k=6, domain=(0.02, 4.0))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test brm_length_scale_floor(brm_descriptor(latent), :mu; term=:hsgp_x) ≈
           (4 * 1.99 / π) * sqrt(log(100) / (6^2 - 1))
@@ -190,7 +190,7 @@ const OPTIONS_FLOOR = (4 * 7.5 / π) * sqrt(log(100) / (5^2 - 1))
     mixed = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5) + gp(t)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test_throws "only an `hsgp` term" brm_length_scale_floor(
         brm_descriptor(mixed), :mu; term=Symbol("gp(t)"))
@@ -206,20 +206,20 @@ end
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 3.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test_throws message options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor, upper=3.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test_throws "length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 3.0)" options_model(
         @brm(begin
             mu ~ 1 + hsgp(t; k=5)
             length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 3.0)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), df)
     # A floor exactly equal to the bound leaves no interior either.
     exact = options_data(options_model(plain_builder, df))[:rho_lower_hsgp_t]
@@ -231,7 +231,7 @@ end
             mu ~ 1 + hsgp(t; k=5)
             length_scale(:, hsgp(t)) ~ $prior
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end))
         for span in (3.0, exact)
             @test_throws "is not below the upper bound" options_model(builder, (; df..., span))
@@ -255,12 +255,12 @@ end
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, $exact)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)), df)
     periodic_data = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, span)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), (; df..., span=5.0))
     @test_throws "is not below the upper bound 1.0" reprocess(
         periodic_data, (; df..., span=1.0))
@@ -270,26 +270,26 @@ end
         mu ~ 1 + hsgp(t, u; k=3, iso=false)
         length_scale(:, hsgp(t, u)) ~ Uniform(length_scale_floor, 30.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), merge(df, (; u=df.t .^ 2)))
     @test_throws "(k=4, c=1.5, L=7.5)" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=4, by=g)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 2.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), merge(df, (; g=repeat(["a", "b"], 6))))
     @test_throws "(k=3, period=24.0)" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 1.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test_throws "(k=6, domain half-width L=" options_model(@brm(begin
         x ~ 1 + t
         mu ~ 1 + hsgp(x; k=6, domain=(0.02, 4.0))
         length_scale(:, hsgp(x)) ~ Uniform(length_scale_floor, 0.5)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
 
     # A fresh reprocess re-derives the floor and checks it again; the frozen
@@ -298,7 +298,7 @@ end
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 6.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     wider = (; t=collect(range(0.0, 20.0; length=12)), y=df.y)
     @test_throws "is not below the upper bound 6.0" reprocess(
@@ -311,7 +311,7 @@ end
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t)) ~ Uniform(1.0, 3.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df) isa SBBRMI
     # Literal bounds name the authored address, not the prior twice.
     @test_throws "`length_scale(:, hsgp(t)) ~ Uniform(5.0, 3.0)` needs" options_model(
@@ -319,7 +319,7 @@ end
             mu ~ 1 + hsgp(t; k=5)
             length_scale(:, hsgp(t)) ~ Uniform(5.0, 3.0)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), df)
 end
 
@@ -336,7 +336,7 @@ end
             mu ~ 1 + hsgp(t; k=5) + (1 | g)
             length_scale(:, hsgp(t)) ~ $prior
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end))
         fitted = options_model(builder, df)
         floor = options_data(fitted)[:rho_lower_hsgp_t]
@@ -363,7 +363,7 @@ end
         mu ~ 1 + hsgp(t; k=4, by=g)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, span)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     replay = reprocess(by_group, (; t=[1.0, 9.0], y=zeros(2), g=["a", "b"]))
     @test options_data(replay)[:span] == 10.0
@@ -383,7 +383,7 @@ end
     clamp_builder = @brm begin
         mu ~ 1 + hsgp(t; k=5, extrapolate=:clamp)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     clamped = options_model(clamp_builder, df)
     @test StanBlocks.stan_code(clamped) == StanBlocks.stan_code(plain)
@@ -403,11 +403,11 @@ end
     # refused: a periodic basis has no interval to leave (decision 1fk9b29)
     @test_throws "periodic" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0, extrapolate=:clamp)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     @test_throws "supports `:error` and `:clamp`" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=3, extrapolate=:linear)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
 end
 
@@ -417,7 +417,7 @@ end
     anchored = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, anchor=0.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     PHI = options_data(plain)[:PHI_hsgp_t]
     # t[1] == 0: the anchored basis is the plain one minus its first row.
@@ -427,7 +427,7 @@ end
     # An anchor outside the training values widens the interval to contain it.
     outside = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, anchor=-4.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     @test outside.preproc[:PHI_hsgp_t].const_.fits == ((5.0, 1.5 * 9.0),)
     # Replay keeps the anchor: the value there stays zero.
@@ -436,17 +436,17 @@ end
     # Tensor and periodic bases anchor the same way.
     tensor = options_model(@brm(begin
         mu ~ 1 + hsgp(t, u; k=(3, 2), anchor=(0.0, 0.0))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), merge(df, (; u=df.t .^ 2)))
     @test all(iszero, options_data(tensor)[:PHI_hsgp_t_u][1, :])
     periodic = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0, anchor=0.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     @test all(iszero, options_data(periodic)[:PHI_hsgp_t][1, :])
     grouped = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=4, by=g, anchor=0.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), merge(df, (; g=repeat(["a", "b"], 6))))
     @test all(iszero, options_data(grouped)[:PHI_hsgp_t_by_g][1, :])
 
@@ -454,13 +454,13 @@ end
     # around (decision 1fk9b29)
     @test_throws "outside its fixed domain" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=4, domain=(-1.0, 11.0), anchor=-4.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     # refused: the projection centers every basis column, so the term would
     # no longer vanish at the anchor (decision 1fk9b29)
     @test_throws "orthogonal_to=:linear" options_model(@brm(begin
         mu ~ 1 + t + hsgp(t; k=4, anchor=0.0, orthogonal_to=:linear)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
 end
 
@@ -471,7 +471,7 @@ end
     masked = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, rows=carried)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (; t=filled, y=df.y, carried))
     reference = options_model(plain_builder, (; t=df.t[carried], y=df.y[carried]))
     PHI = options_data(masked)[:PHI_hsgp_t]
@@ -489,7 +489,7 @@ end
     gaps = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, rows=carried)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (; t=ifelse.(carried, df.t, missing), y=df.y, carried))
     @test options_data(gaps)[:PHI_hsgp_t] ≈ PHI
     @test StanBlocks.stan_code(gaps) == StanBlocks.stan_code(masked)
@@ -497,17 +497,17 @@ end
                                        carried=[true, false])).data[:PHI_hsgp_t][2, :])
     @test_throws "marks as carrying the predictor" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, rows=carried)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), (; t=ifelse.(carried, missing, df.t), y=df.y, carried))
     # A 0/1 numeric mask is the same mask.
     numeric = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, rows=carried)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), (; t=filled, y=df.y, carried=Float64.(carried)))
     @test options_data(numeric)[:PHI_hsgp_t] ≈ PHI
     @test_throws "Bool (or 0/1)" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5, rows=carried)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), (; t=filled, y=df.y, carried=fill(0.5, 12)))
 end
 
@@ -517,7 +517,7 @@ end
         mu ~ 1 + hsgp(t; k=5)
         drift ~ 0 + hsgp(p; k=4, domain=(-1.5, 1.5))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test size(options_data(empty_domain)[:PHI_hsgp_p]) == (0, 4)
     @test !isempty(stan_lines(empty_domain, "hsgp_p_rho_iso"))
@@ -525,7 +525,7 @@ end
         mu ~ 1 + hsgp(t; k=5)
         drift ~ 0 + hsgp(p; k=3, cov=:periodic, period=24.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     @test size(options_data(empty_periodic)[:PHI_hsgp_p]) == (0, 6)
     # Replay onto rows again.
@@ -535,7 +535,7 @@ end
     @test_throws "explicit `domain=" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5)
         drift ~ 0 + hsgp(p; k=4)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     if HSGP_OPTIONS_RUNTIME
         mkpath(HSGP_OPTIONS_CACHE)
@@ -556,7 +556,7 @@ end
         length_scale(:, hsgp(t; cov=:exp_quad)) ~ Uniform(length_scale_floor, 10.0)
         sd(:, hsgp(t; cov=:periodic)) ~ Normal(0, 0.5)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df)
     code = StanBlocks.stan_code(both)
     @test occursin("real<lower=rho_lower_hsgp_t, upper=10.0> hsgp_t_rho_iso", code)
@@ -566,7 +566,7 @@ end
     qualified = @brm df begin
         mu ~ 1 + hsgp(t; k=5) + hsgp(t; k=3, cov=:periodic, period=24.0)
         sd(:, hsgp(t; cov=:periodic)) ~ Normal(0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     spec = only(term_priors(qualified))
     @test spec.term === Symbol("hsgp(t)")
@@ -574,24 +574,24 @@ end
     @test_throws "is ambiguous" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5) + hsgp(t; k=3, cov=:periodic, period=24.0)
         length_scale(:, hsgp(t)) ~ Uniform(0.5, 10.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     @test_throws "matches none" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5) + hsgp(t; k=3, cov=:periodic, period=24.0)
         length_scale(:, hsgp(t; k=7)) ~ Uniform(0.5, 10.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     # A lone term must spell the qualifier too.
     lone = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t; k=5)) ~ Uniform(0.5, 10.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
     @test occursin("uniform(0.5, 10.0)", StanBlocks.stan_code(lone))
     @test_throws "matches none" options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=5)
         length_scale(:, hsgp(t; k=20)) ~ Uniform(0.5, 10.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), df)
 end
 
@@ -602,7 +602,7 @@ end
     # carrier emitted for it; the shared label stays ambiguous.
     twice = options_model(@brm(begin
         mu ~ 1 + hsgp(t; k=4) + hsgp(t; k=4)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end), options_df())
     code = StanBlocks.stan_code(twice)
     @test occursin("hsgp_t_rho_iso", code)

@@ -63,8 +63,8 @@ const site_twin = @brm begin
     b_offset ~ Normal(0.0, 1.0)
     b_shift ~ 0 + (1 | p | b_site)
     b_scale ~ LogNormal(-0.7, 1.0)
-    ya ~ Normal(a_offset + a_shift[a_rows] + exp(level[a_rows]) * a_decay, a_scale)
-    yb ~ Normal(b_offset + b_shift[b_rows] + exp(level[b_rows]) * b_decay, b_scale)
+    ya .~ Normal.(a_offset .+ a_shift[a_rows] .+ exp.(level[a_rows]) .* a_decay, a_scale)
+    yb .~ Normal.(b_offset .+ b_shift[b_rows] .+ exp.(level[b_rows]) .* b_decay, b_scale)
 end
 
 @stestset "A named return reads a member's curve beside its fitted scale" begin
@@ -217,9 +217,9 @@ const curve_twin = @brm begin
     c_shift ~ 0 + (1 | p | c_site)
     c_scale ~ LogNormal(-0.7, 1.0)
     c_gain ~ Normal(0.0, 1.0)
-    ya ~ Normal(a_offset + a_shift[a_rows] + a_curve + exp(level[a_rows]) * a_decay, a_scale)
-    yb ~ Normal(b_offset + b_shift[b_rows] + b_curve + exp(level[b_rows]) * b_decay, b_scale)
-    yc ~ Normal(c_offset + c_shift[c_rows] + c_gain * c_x + exp(level[c_rows]) * c_decay, c_scale)
+    ya .~ Normal.(a_offset .+ a_shift[a_rows] .+ a_curve .+ exp.(level[a_rows]) .* a_decay, a_scale)
+    yb .~ Normal.(b_offset .+ b_shift[b_rows] .+ b_curve .+ exp.(level[b_rows]) .* b_decay, b_scale)
+    yc .~ Normal.(c_offset .+ c_shift[c_rows] .+ c_gain * c_x .+ exp.(level[c_rows]) .* c_decay, c_scale)
 end
 const baseline_twin = @brm begin
     level ~ 1 + (1 | p | site)
@@ -232,8 +232,8 @@ const baseline_twin = @brm begin
     b_offset ~ Normal(0.0, 1.0)
     b_shift ~ 0 + (1 | p | b_site)
     b_scale ~ LogNormal(-0.7, 1.0)
-    ya ~ Normal(a_offset + a_shift[a_rows] + a_curve + exp(level[a_rows]) * a_decay, a_scale)
-    yb ~ Normal(b_offset + b_shift[b_rows] + b_curve + exp(level[b_rows]) * b_decay, b_scale)
+    ya .~ Normal.(a_offset .+ a_shift[a_rows] .+ a_curve .+ exp.(level[a_rows]) .* a_decay, a_scale)
+    yb .~ Normal.(b_offset .+ b_shift[b_rows] .+ b_curve .+ exp.(level[b_rows]) .* b_decay, b_scale)
 end
 
 const curve_reads = [[1, 2, 3], [1, 3], [2, 3], [1, 2, 3]]

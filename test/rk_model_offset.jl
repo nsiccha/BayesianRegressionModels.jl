@@ -38,7 +38,7 @@ plate_offset(data; theta_prior=:normal) = theta_prior === :normal ? @brm(data, b
     sd(:, p) ~ Exponential(1)
     @plate for i in eachindex(log_k)
         loc[i] = exp(log_k[i]) .* t[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end) : @brm(data, begin
     sigma ~ Exponential(1)
@@ -47,7 +47,7 @@ end) : @brm(data, begin
     sd(:, p) ~ Exponential(1)
     @plate for i in eachindex(log_k)
         loc[i] = exp(log_k[i]) .* t[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end)
 
@@ -115,27 +115,27 @@ const FLAT_CASES = [
         theta ~ Normal(0, 1)
         mu ~ 0 + offset(theta) + (1 | p | subject)
         sd(:, p) ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)),
     (:population, @brm(OFFSET_ROWS, begin
         s ~ Exponential(1)
         theta ~ Normal(0, 1)
         mu ~ 1 + x + offset(theta)
         effect(mu, :) ~ Normal(0, 1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)),
     (:alone, @brm(OFFSET_ROWS, begin
         s ~ Exponential(1)
         theta ~ Normal(0, 1)
         mu ~ 0 + offset(theta)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)),
     (:composed, @brm(OFFSET_ROWS, begin
         s ~ Exponential(1)
         theta ~ Normal(0, 1)
         mu ~ 1 + offset(theta * log(exposure))
         effect(mu, :) ~ Normal(0, 1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)),
     (:assignment, @brm(OFFSET_ROWS, begin
         s ~ Exponential(1)
@@ -143,7 +143,7 @@ const FLAT_CASES = [
         shift = 2 * theta
         mu ~ 1 + offset(shift)
         effect(mu, :) ~ Normal(0, 1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)),
     (:predictor, @brm(OFFSET_ROWS, begin
         s ~ Exponential(1)
@@ -151,7 +151,7 @@ const FLAT_CASES = [
         effect(eta, :) ~ Normal(0, 1)
         mu ~ 0 + offset(eta) + (1 | p | subject)
         sd(:, p) ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)),
     # An assignment built with a dotted call and `π` lies on its data's rows
     # (snag `split-grid-model-7e9f39c9`: before, its row axis was unknown and
@@ -162,7 +162,7 @@ const FLAT_CASES = [
         wave = cos.(2π .* x ./ 4)
         mu ~ 1 + offset(theta * wave)
         effect(mu, :) ~ Normal(0, 1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)),
 ]
 
@@ -224,7 +224,7 @@ end
         s ~ Exponential(1)
         eta ~ 1 + w
         mu ~ 0 + offset(eta) + (1 | p | subject)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     # refused: adding a 3-row value to a 5-row predictor would misalign rows
     # (an offset adds a scalar or a value on the predictor's own rows).

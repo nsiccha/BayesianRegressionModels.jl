@@ -21,30 +21,30 @@ using StanBlocks
 reordered(d) = @brm d begin
     sigma ~ Exponential(1.0)
     @plate for s in eachindex(land)
-        x ~ LogNormal(log.(A[s]), 0.5)
+        x .~ LogNormal.(log.(A[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         other[s] = x
         tot[s] = sum(x)
     end
-    obs ~ Normal(tot[idx], sigma)
+    obs .~ Normal.(tot[idx], sigma)
 end
 # `tot` before the collected `other`.
 reported(d) = @brm d begin
     sigma ~ Exponential(1.0)
     @plate for s in eachindex(land)
-        x ~ LogNormal(log.(A[s]), 0.5)
+        x .~ LogNormal.(log.(A[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         tot[s] = sum(x)
         other[s] = x
     end
-    obs ~ Normal(tot[idx], sigma)
+    obs .~ Normal.(tot[idx], sigma)
 end
 # The reader written above the cell.
 reader_first(d) = @brm d begin
     sigma ~ Exponential(1.0)
-    obs ~ Normal(tot[idx], sigma)
+    obs .~ Normal.(tot[idx], sigma)
     @plate for s in eachindex(land)
-        x ~ LogNormal(log.(A[s]), 0.5)
+        x .~ LogNormal.(log.(A[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         tot[s] = sum(x)
         other[s] = x
@@ -54,17 +54,17 @@ end
 both(d) = @brm d begin
     sigma ~ Exponential(1.0)
     @plate for s in eachindex(A)
-        x ~ LogNormal(log.(A[s]), 0.5)
+        x .~ LogNormal.(log.(A[s]), 0.5)
         tot[s] = sum(x)
         mx[s] = maximum(x)
     end
-    land ~ Normal(mx, 1.0)
-    obs ~ Normal(tot[idx], sigma)
+    land .~ Normal.(mx, 1.0)
+    obs .~ Normal.(tot[idx], sigma)
 end
 # Another cell reads the output: collected, then not.
 cross_collected(d) = @brm d begin
     @plate for s in eachindex(A)
-        x ~ LogNormal(log.(A[s]), 0.5)
+        x .~ LogNormal.(log.(A[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         tot[s] = sum(x)
     end
@@ -74,7 +74,7 @@ cross_collected(d) = @brm d begin
 end
 cross_side(d) = @brm d begin
     @plate for s in eachindex(A)
-        x ~ LogNormal(log.(A[s]), 0.5)
+        x .~ LogNormal.(log.(A[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         tot[s] = sum(x)
         other[s] = x
@@ -88,7 +88,7 @@ end
 # vector cells.
 scalar_side(d) = @brm d begin
     @plate for s in eachindex(B)
-        x ~ LogNormal(log.(B[s]), 0.5)
+        x .~ LogNormal.(log.(B[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         tot[s] = sum(x)
         other[s] = 2.0 .* x
@@ -98,7 +98,7 @@ scalar_side(d) = @brm d begin
 end
 scalar_last(d) = @brm d begin
     @plate for s in eachindex(B)
-        x ~ LogNormal(log.(B[s]), 0.5)
+        x .~ LogNormal.(log.(B[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         other[s] = 2.0 .* x
         tot[s] = sum(x)
@@ -109,7 +109,7 @@ end
 # One cell read alone: what RKBRMI builds for scalar cells today.
 cell_side(d) = @brm d begin
     @plate for s in eachindex(B)
-        x ~ LogNormal(log.(B[s]), 0.5)
+        x .~ LogNormal.(log.(B[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         tot[s] = sum(x)
         other[s] = 2.0 .* x
@@ -118,7 +118,7 @@ cell_side(d) = @brm d begin
 end
 cell_last(d) = @brm d begin
     @plate for s in eachindex(B)
-        x ~ LogNormal(log.(B[s]), 0.5)
+        x .~ LogNormal.(log.(B[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         other[s] = 2.0 .* x
         tot[s] = sum(x)
@@ -127,29 +127,29 @@ cell_last(d) = @brm d begin
 end
 vector_side(d) = @brm d begin
     @plate for s in eachindex(B)
-        x ~ LogNormal(log.(B[s]), 0.5)
+        x .~ LogNormal.(log.(B[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         tot[s] = x
         other[s] = sum(x)
     end
-    totals ~ Normal(sum(tot), 1.0)
-    seconds ~ Normal(tot[2], 1.0)
+    totals .~ Normal.(sum(tot), 1.0)
+    seconds .~ Normal.(tot[2], 1.0)
 end
 vector_last(d) = @brm d begin
     @plate for s in eachindex(B)
-        x ~ LogNormal(log.(B[s]), 0.5)
+        x .~ LogNormal.(log.(B[s]), 0.5)
         land[s] ~ Normal(sum(x), 1.0)
         other[s] = sum(x)
         tot[s] = x
     end
-    totals ~ Normal(sum(tot), 1.0)
-    seconds ~ Normal(tot[2], 1.0)
+    totals .~ Normal.(sum(tot), 1.0)
+    seconds .~ Normal.(tot[2], 1.0)
 end
 # Two cells write `tot`, and the model reads it.
 two_writers(d) = @brm d begin
     sigma ~ Exponential(1.0)
     @plate for s in eachindex(land)
-        x ~ LogNormal(log.(A[s]), 0.5)
+        x .~ LogNormal.(log.(A[s]), 0.5)
         tot[s] = sum(x)
         a[s] = x
     end
@@ -158,7 +158,7 @@ two_writers(d) = @brm d begin
         b[s] = 1.0
         land[s] ~ Normal(b[s], 1.0)
     end
-    obs ~ Normal(tot[idx], sigma)
+    obs .~ Normal.(tot[idx], sigma)
 end
 end
 
@@ -239,10 +239,9 @@ end
     # Vector cells: both backends (RKBRMI reads them per cell from BRM 0.2.14).
     code = stan_code(SBBRMI(M.vector_side(CELLS); mod=@__MODULE__, total_groups=()))
     @test occursin("other_tot", code) && !occursin(r"\btot =", code)
-    same_density(consumer_stan(M.vector_last(CELLS), "plate_output_reads_vector_last"),
-        consumer_stan(M.vector_side(CELLS), "plate_output_reads_vector_side"))
-    # RKBRMI: equal log densities. Its Enzyme gradient of these reads fails for
-    # a collected output too (todo `1svm4l1`).
+    last_stan = consumer_stan(M.vector_last(CELLS), "plate_output_reads_vector_last")
+    side_stan = consumer_stan(M.vector_side(CELLS), "plate_output_reads_vector_side")
+    same_density(last_stan, side_stan)
     last_rk, side_rk = rk_problem(M.vector_last(CELLS)), rk_problem(M.vector_side(CELLS))
     @test LogDensityProblems.dimension(side_rk) == LogDensityProblems.dimension(last_rk)
     for _ in 1:3
@@ -250,12 +249,18 @@ end
         @test LogDensityProblems.logdensity(side_rk, theta) ≈
             LogDensityProblems.logdensity(last_rk, theta) rtol=1e-12
     end
-    @test_broken try
-        LogDensityProblems.logdensity_and_gradient(side_rk,
-            zeros(LogDensityProblems.dimension(side_rk)))
-        true
-    catch
-        false
+    # Both programs pack x in cell order. Exercise the original zero and
+    # constant points and a distinct value per coordinate (todo `1svm4l1`).
+    n = LogDensityProblems.dimension(side_rk)
+    for (rk, stan) in ((last_rk, last_stan), (side_rk, side_stan))
+        @test BridgeStan.param_unc_num(stan.model) == n
+        for u in (zeros(n), fill(0.1, n), collect(range(-0.4, 0.4; length=n)))
+            lp, gradient = LogDensityProblems.logdensity_and_gradient(rk, u)
+            expected, reference = BridgeStan.log_density_gradient(stan.model, u; propto=false)
+            @test isfinite(lp) && all(isfinite, gradient)
+            @test lp ≈ expected rtol=1e-12
+            @test gradient ≈ reference rtol=1e-10
+        end
     end
 end
 

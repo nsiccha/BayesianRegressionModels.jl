@@ -32,7 +32,7 @@ fixed_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     ranef(:, p) ~ TDist(4)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 estimated_builder = @brm begin
@@ -42,13 +42,13 @@ estimated_builder = @brm begin
     sd(:, p) ~ Exponential(1)
     cor(:, p) ~ LKJCholesky(2, 2)
     ranef(:, p) ~ TDist(nu)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 gaussian_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 stan_code(sb) = StanBlocks.stan_code(sb)
@@ -119,7 +119,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
         ranef(:, p) ~ Normal()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test stan_code(build(explicit)) == stan_code(build(gaussian_builder))
 end
@@ -290,12 +290,12 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | p | subject)
         ranef(:, p) ~ TDist(5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     intercept_gaussian = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | p | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     # Positive control: the Gaussian twin is selected automatically.
     @test !isempty(total_effect_blocks(SBBRMI(intercept_gaussian(df); mod=@__MODULE__, total_groups=:auto)))
@@ -450,21 +450,21 @@ end
     scaled = @brm begin
         mu ~ 1 + (1 | p | subject)
         ranef(:, p) ~ Normal(0, 2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "without arguments" build(scaled)
     # refused: the supported block laws are Normal() and TDist(nu) (decision 0d59ktf).
     cauchy = @brm begin
         mu ~ 1 + (1 | p | subject)
         ranef(:, p) ~ Cauchy(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "support the standardized laws" build(cauchy)
     # refused: degrees of freedom must be strictly positive.
     zero_df = @brm begin
         mu ~ 1 + (1 | p | subject)
         ranef(:, p) ~ TDist(0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "strictly positive" build(zero_df)
     # refused: one law per block, caught when the macro expands.
@@ -472,12 +472,12 @@ end
         mu ~ 1 + (1 | p | subject)
         ranef(:, p) ~ TDist(3)
         ranef(:, p) ~ TDist(5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end))
     unknown_id = @brm begin
         mu ~ 1 + (1 | p | subject)
         ranef(:, q) ~ TDist(3)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "matches no shared" build(unknown_id)
 end
@@ -488,13 +488,13 @@ end
     per_predictor = @brm begin
         mu ~ 1 + (1 | p | subject)
         ranef(mu, p) ~ TDist(3)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "block-wide in this version" build(per_predictor)
     stratified = @brm begin
         mu ~ 1 + (1 | p | gr(subject, by=arm))
         ranef(:, p) ~ TDist(3)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "stratified" build(stratified, merge(df, (; arm=repeat([1, 2], 5))))
 end

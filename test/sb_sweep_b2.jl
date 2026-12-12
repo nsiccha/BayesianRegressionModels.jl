@@ -40,7 +40,7 @@ function rats_sb()
         effect(mu, xc) ~ Normal(0, 100)
         sd(:, pa) ~ Flat()
         sd(:, pb) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:rat])
 end
@@ -57,7 +57,7 @@ function glmm1_sb()
         mu ~ 1 + (1 | g1 | site)
         effect(mu, Intercept) ~ Normal(0, 10)
         sd(:, g1) ~ Uniform(0, 5)
-        c ~ Poisson(exp(mu))
+        c .~ Poisson.(exp.(mu))
     end
     return SBBRMI(builder(df); mod=@__MODULE__, centered_groups=[:site])
 end
@@ -93,7 +93,7 @@ function election88_sb()
         sd(:, pc) ~ Uniform(0, 100)
         sd(:, pd) ~ Uniform(0, 100)
         sd(:, pe) ~ Uniform(0, 100)
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     return SBBRMI(builder(df); mod=@__MODULE__,
         centered_groups=[:age, :edu, :age_edu, :state, :region])
@@ -109,7 +109,7 @@ function gp_pois_sb()
         mu ~ gp(x; jitter=1e-10)
         length_scale(:, gp(x)) ~ Gamma(25, 4)
         sd(:, gp(x)) ~ Normal(0, 2)
-        k ~ Poisson(exp(mu))
+        k .~ Poisson.(exp.(mu))
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end

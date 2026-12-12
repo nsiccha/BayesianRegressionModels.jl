@@ -85,7 +85,7 @@ const CASES = (
            mu ~ 1 + (1 | team)
            effect(mu, Intercept) ~ Normal($(p.m), $(p.s))
            sd(mu, team) ~ Exponential(0.2)
-           y ~ Normal(mu, 0.5)
+           y .~ Normal.(mu, 0.5)
        end; mod=@__MODULE__),
        rows=TEAM_ROWS, values=(; m=1.7, s=0.8), changed=(; m=2.2, s=0.45), same_source=true,
        options=(; s2z_groups=[:team], s2z_rho=0.0, total_groups=:auto),
@@ -104,7 +104,7 @@ const CASES = (
            sd(:, a) ~ Exponential($(p.site_rate))
            sd(:, b) ~ Exponential($(p.team_rate))
            sd(:, c) ~ Exponential($(p.noise_rate))
-           y_low ~ interval_censored(LogNormal(mu, sigma); upper = y_high)
+           y_low .~ interval_censored.(LogNormal.(mu, sigma), y_high)
        end; mod=@__MODULE__),
        rows=site_rows(),
        values=(; level_m=2.5, level_s=1.0, cycle_m=0.0, cycle_s=0.2, trend_m=0.0, trend_s=0.1,
@@ -153,7 +153,7 @@ const CASES = (
            mu ~ 1 + x + (1 + x || g)
            effect(mu, Intercept) ~ Normal($(p.m), $(p.s))
            effect(mu, x) ~ Normal($(p.xm), $(p.xs))
-           y ~ Normal(mu, 1.0)
+           y .~ Normal.(mu, 1.0)
        end; mod=@__MODULE__),
        rows=GROUP_ROWS, values=(; m=1.2, s=3.0, xm=-0.4, xs=0.9), changed=(; m=0.2, s=1.5, xm=0.4, xs=2.0),
        same_source=true, options=(; total_groups=:auto),
@@ -164,7 +164,7 @@ const CASES = (
            mu ~ 1 + x + (1 + x || g)
            effect(mu, Intercept) ~ LocationScale($(p.m), $(p.s), TDist($(p.nu)))
            effect(mu, x) ~ TDist($(p.nux))
-           y ~ Normal(mu, 1.0)
+           y .~ Normal.(mu, 1.0)
        end; mod=@__MODULE__),
        rows=GROUP_ROWS, values=(; m=1.2, s=3.0, nu=4.0, nux=7.0), changed=(; m=0.2, s=1.5, nu=3.0, nux=9.0),
        same_source=true, options=(; total_groups=[:g]),
@@ -175,7 +175,7 @@ const CASES = (
            mu ~ 1 + x + (1 + x || g)
            effect(mu, Intercept) ~ Normal($(p.m), $(p.s))
            effect(mu, x) ~ Flat()
-           y ~ Normal(mu, 1.0)
+           y .~ Normal.(mu, 1.0)
        end; mod=@__MODULE__),
        rows=GROUP_ROWS, values=(; m=1.2, s=3.0), changed=(; m=0.2, s=1.5), same_source=true,
        options=(; s2z_groups=[:g], s2z_rho=0.4, total_groups=()),
@@ -216,13 +216,13 @@ end
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(log(2.0), 2 * 1.5)
         effect(mu, x) ~ Normal(0.25, 0.75)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)(rows); mod=@__MODULE__, total_groups=[:g])
     arithmetic = SBBRMI(brm(quote
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(log(two), 2 * s)
         effect(mu, x) ~ Normal(x_m, x_s)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)(merge(rows, (; two=2.0, s=1.5, x_m=0.25, x_s=0.75)));
         mod=@__MODULE__, total_groups=[:g])
     constants = SBBRMI(brm(quote
@@ -231,13 +231,13 @@ end
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(log(2.0), s)
         effect(mu, x) ~ Normal(0.25, x_s)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)(rows); mod=@__MODULE__, total_groups=[:g])
     elements = SBBRMI(brm(quote
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(ms[1], ss[1])
         effect(mu, x) ~ Normal(ms[2], ss[2])
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)(merge(rows, (; ms=[log(2.0), 0.25], ss=[3.0, 0.75])));
         mod=@__MODULE__, total_groups=[:g])
     expected = only(total_effect_blocks(reference))
@@ -254,7 +254,7 @@ end
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(log($base), s)
         effect(mu, x) ~ Normal(0.25, $half)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)
     for options in ((; total_groups=[:g]), (; s2z_groups=[:g], s2z_rho=0.4, total_groups=()))
         twin = SBBRMI(assigned(2.0, 0.75)(rows); mod=@__MODULE__, options...)
@@ -270,14 +270,14 @@ end
         shifted = center + 1
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(shifted, 0.4)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)(rows)
     @test_throws "read only numbers and data" SBBRMI(sampled; mod=@__MODULE__, total_groups=[:g])
     # A data-only call that cannot be evaluated says which call.
     broken = brm(quote
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(log(m), 1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)(merge(rows, (; m=-1.0)))
     @test_throws "evaluating the data-only call" SBBRMI(broken; mod=@__MODULE__, total_groups=[:g])
 end
@@ -286,13 +286,13 @@ end
     plain(prior) = brm(quote
         mu ~ 1 + x + (1 | g)
         effect(mu, Intercept) ~ $prior
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)
     sampled = brm(quote
         mu ~ 1 + x + (1 | g)
         center ~ Normal(0.0, 1.0)
         effect(mu, Intercept) ~ Normal(center, 0.4)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)
     refused = (
         ("a sampled location", sampled(GROUP_ROWS)),
@@ -334,7 +334,7 @@ end
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal(m, s)
         effect(mu, x) ~ Normal(0.1, s)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     fields = (; m=1.2, s=3.0)
     fit_data = merge(GROUP_ROWS, fields)
@@ -388,7 +388,7 @@ end
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ Normal($(p.m), $(p.s))
         effect(mu, x) ~ Normal($(p.xm), $(p.xs))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end; mod=@__MODULE__)
     values = (; m=1.2, s=3.0, xm=-0.4, xs=0.9)
     names = NamedTuple{keys(values)}(keys(values))

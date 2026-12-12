@@ -75,7 +75,7 @@ end
         sd(:, p) ~ r2d2(reference_scale=1.0,
                         include=(:population, :contrasts))
         cor(:, p) ~ LKJCholesky(2, 2)
-        y ~ Normal(log_CL, sigma)
+        y .~ Normal.(log_CL, sigma)
     end
     d = brm_descriptor(SBBRMI(builder(df); mod=_MOD))
     block = :cat_log_CL_arm
@@ -111,7 +111,7 @@ fitted = @brm begin
     log_CL ~ 1 + weight + factor(arm) + hsgp(conc; k=5) + (1 + weight | p | subject)
     sd(:, p)  ~ Exponential(2/3)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(log_CL, sigma)
+    y .~ Normal.(log_CL, sigma)
 end
 
 # Prior: the IDENTICAL formula — `parameters {}` empty, all in GQ, because the

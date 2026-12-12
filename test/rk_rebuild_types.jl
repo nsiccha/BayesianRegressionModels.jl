@@ -83,7 +83,7 @@ end
 const LATENT_MODEL = @brm begin
     a ~ Normal(0, 1)
     @plate for i in eachindex(y)
-        z ~ Normal(zero[i], one)
+        z .~ Normal.(zero[i], one)
         y[i] ~ nested(a + x[i] + z[1], d[i])
     end
 end

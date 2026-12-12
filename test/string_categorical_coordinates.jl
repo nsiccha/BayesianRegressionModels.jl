@@ -31,7 +31,7 @@ string_cat_plate_data(arm) = (; subject=["a", "b", "c", "d"], arm,
 string_cat_flat(data) = @brm data begin
     sigma ~ Exponential(1)
     log_k ~ 1 + arm + (1 | e | subject)
-    y ~ Normal(log_k, sigma)
+    y .~ Normal.(log_k, sigma)
 end
 
 string_cat_plate(data) = @brm data begin
@@ -39,7 +39,7 @@ string_cat_plate(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(log_k)
         loc[i] = log_k[i] .+ t[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -124,13 +124,13 @@ end
 string_cat_scale_ref(data) = @brm data begin
     mu ~ 1 + (1 | e | subject)
     log(sigma) ~ 1 + factor(arm; ref="q")
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 string_cat_scale(data) = @brm data begin
     mu ~ 1 + (1 | e | subject)
     log(sigma) ~ 1 + arm
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "factor(c; ref=\"<level>\") on a String column resolves by its column" begin
@@ -233,7 +233,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         log_k ~ 0 + arm + (1 | e | subject)
-        y ~ Normal(log_k, sigma)
+        y .~ Normal.(log_k, sigma)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     m = compiled(sb, "flat_string_cells")

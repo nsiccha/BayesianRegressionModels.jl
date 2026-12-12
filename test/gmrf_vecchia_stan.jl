@@ -29,7 +29,7 @@ function vecchia_scalar_model(data)
         sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(3.0), 0.4)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(1.7), 0.4)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
 end
 
@@ -40,7 +40,7 @@ function vecchia_channel_model(data)
         sd(field, gmrf((east, north), time, channel)) = 1.1
         length_scale(field, gmrf((east, north), time, channel), space) = 3.0
         length_scale(field, gmrf((east, north), time, channel), time) = 1.7
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
 end
 
@@ -89,7 +89,7 @@ end
     data = vecchia_stan_data()
     builder = @brm begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     sb = SBBRMI(builder(data); mod=@__MODULE__)
     rows = [5, 1, 9]
@@ -114,11 +114,11 @@ end
     mesh = (; data..., xy=[-1.0 -1.0; 11 -1; 11 11; -1 11], triangles=[1 2 3; 1 3 4])
     footprint_field = @brm data begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     mesh_field = @brm mesh begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     for model in (footprint_field, mesh_field)
         code = StanBlocks.stan_code(SBBRMI(model; mod=Main).model)
@@ -130,7 +130,7 @@ end
     data = vecchia_stan_data()
     builder = @brm begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     d = brm_descriptor(builder, data; mod=@__MODULE__, name=:footprint)
     english = string(brm_description(d))

@@ -12,7 +12,7 @@ builder = @brm begin
     mu ~ 1 + x + (1 + x || g)
     effect(mu, Intercept) ~ Normal(0, 5)
     effect(mu, x) ~ Normal(0, 2)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 # Unbalanced groups: data-poor levels favour noncentered contrasts and
 # data-rich levels centered ones.
@@ -129,7 +129,7 @@ end
     mixed_builder = @brm begin
         mu ~ 1 + (1 | g)
         log(sigma) ~ 1 + (1 | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     df = (; g=data.g, h=mod1.(eachindex(data.g), 3), y=data.y)
     sb = SBBRMI(mixed_builder(df); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.0,
@@ -315,19 +315,19 @@ end
         sigma_data=fill(0.7, length(data.y)), y=data.y)
     bern = @brm begin
         eta ~ 1 + x + (1 + x || g)
-        b ~ BernoulliLogit(eta)
+        b .~ BernoulliLogit.(eta)
     end
     pois = @brm begin
         lam ~ 1 + x + (1 + x || g)
-        c ~ Poisson(exp(lam))
+        c .~ Poisson.(exp.(lam))
     end
     datascale = @brm begin
         mu ~ 1 + x + (1 + x || g)
-        y ~ Normal(mu, sigma_data)
+        y .~ Normal.(mu, sigma_data)
     end
     shifted = @brm begin
         mu ~ 1 + x + (1 + x || g)
-        y ~ Normal(mu + 1.0, 0.5)
+        y .~ Normal.(mu .+ 1.0, 0.5)
     end
     s2z(b) = SBBRMI(b(df); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.0, total_groups=())
     pb = only(BRM._s2z_information_plans(s2z(bern)))

@@ -61,7 +61,7 @@ end
         @plate for i in eachindex(subject)
             loc[i] = exp(eta[i]) .+ time[obs[i]]
         end
-        y ~ censored(Normal(loc, addprop(loc, sigma_add, sigma_prop)); lower=lloq)
+        y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
     end
     data = merge(combinator_data, (; lloq=[[0.1, 0.1], [0.1]]))
     top = describe(formula, data)

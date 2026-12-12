@@ -120,7 +120,7 @@ end
     two_axis = @brm begin
         sigma ~ Exponential(1)
         other_mu ~ 1 + z
-        other ~ Normal(other_mu, sigma)
+        other .~ Normal.(other_mu, sigma)
 
         L_res ~ LKJCovarianceFactor(2)
         mu1 ~ 1
@@ -143,8 +143,8 @@ end
     linked = @brm joint_df begin
         shared_log_rate ~ Normal(0, 1)
         L_res ~ LKJCovarianceFactor(2)
-        concentration_mu = exp(-exp(shared_log_rate) * x)
-        effect_mu = 1.0 - concentration_mu
+        concentration_mu = exp.(-exp(shared_log_rate) * x)
+        effect_mu = 1.0 .- concentration_mu
         [y1, y2] ~ MvNormalCholesky(
             [concentration_mu, effect_mu], L_res)
     end

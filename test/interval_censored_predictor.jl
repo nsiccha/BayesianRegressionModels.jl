@@ -16,7 +16,7 @@ const ICP_DF = (;
 )
 
 icp_model(df=ICP_DF) = @brm df begin
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
     mu ~ 1 + interval_censored(conc; upper=lloq) +
           (1 + interval_censored(conc; upper=lloq) | subject)
     effect(mu, conc) ~ Normal(0., 3.)
@@ -109,13 +109,13 @@ end
     @test_throws "has no BLOQ rows" SBBRMI(icp_model(all_exact); mod=@__MODULE__)
 
     missing_upper = @brm ICP_DF begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + interval_censored(conc)
     end
     @test_throws "requires `upper`" SBBRMI(missing_upper; mod=@__MODULE__)
 
     invalid_lower = @brm ICP_DF begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + interval_censored(conc; upper=lloq, lower=0.3)
     end
     @test_throws "requires lower < LLOQ" SBBRMI(invalid_lower; mod=@__MODULE__)
@@ -126,7 +126,7 @@ end
         conc_half=[0.7, 0.125, 1.2, 0.2, 1.8, 0.075],
     ))
     half = @brm half_df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + conc_half
     end
     half_code = StanBlocks.stan_code(SBBRMI(half; mod=@__MODULE__).model)

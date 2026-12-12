@@ -33,7 +33,7 @@ builder = @brm begin
     sd(eta_Q, p) ~ Exponential(1 / 4)
     cor(:, p) ~ LKJCholesky(6, 2)
 
-    y ~ Normal(eta_CL + eta_Vc + eta_Q, 1)
+    y .~ Normal.(eta_CL + eta_Vc + eta_Q, 1)
 end
 
 @testset "ranef effect capture, margin names, and lowering" begin
@@ -126,7 +126,7 @@ end
         eta_CL ~ 1 + (1 | p | subject)
         eta_Vc ~ 1 + x + (1 + x | p | subject)
         sd(eta_Vc, p, x) ~ Exponential(1 / 4)
-        y ~ Normal(eta_CL + eta_Vc, 1)
+        y .~ Normal.(eta_CL + eta_Vc, 1)
     end
     partial_brmi = partial_builder(df)
     partial = SBBRMI(partial_brmi; mod=@__MODULE__, total_groups=())
@@ -191,7 +191,7 @@ end
     default_builder = @brm begin
         eta_CL ~ 1 + (1 | p | subject)
         eta_Vc ~ 1 + x + (1 + x | p | subject)
-        y ~ Normal(eta_CL + eta_Vc, 1)
+        y .~ Normal.(eta_CL + eta_Vc, 1)
     end
     default_sb = SBBRMI(default_builder(df); mod=@__MODULE__, total_groups=())
     default_code = StanBlocks.stan_code(default_sb)
@@ -221,7 +221,7 @@ end
     wrong_dimension = @brm begin
         eta ~ 1 + (1 + x | p | subject)
         cor(:, p) ~ LKJCholesky(3, 2)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test_throws "does not match" SBBRMI(wrong_dimension(df); mod=@__MODULE__, total_groups=())
 
@@ -231,7 +231,7 @@ end
     predictor_fanout = @brm begin
         eta ~ 1 + (1 + x | p | subject)
         sd(eta, p) ~ Exponential(1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test occursin("b_p_subject_tau ~ exponential((1.0 ./ 1));",
         StanBlocks.stan_code(
@@ -245,7 +245,7 @@ end
         eta ~ x + (0 + x | p | subject)
         sd(eta, p) ~ Exponential(1)
         sd(eta, p, x) ~ Exponential(2)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     layered_code = StanBlocks.stan_code(
         SBBRMI(layered_resolution(df); mod=@__MODULE__, total_groups=()))
@@ -256,21 +256,21 @@ end
     unknown_margin = @brm begin
         eta ~ 1 + (1 | p | subject)
         sd(eta, p, nope) ~ Exponential(1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test_throws "matches no random-effect margin" SBBRMI(unknown_margin(df); mod=@__MODULE__, total_groups=())
 
     unknown_id = @brm begin
         eta ~ 1 + (1 | p | subject)
         sd(:, q) ~ Exponential(1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test_throws "matches no shared" SBBRMI(unknown_id(df); mod=@__MODULE__, total_groups=())
 
     half_normal_sd = @brm begin
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ Normal(0, 0.5)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     half_normal_sb = SBBRMI(half_normal_sd(df); mod=@__MODULE__, total_groups=())
     half_normal_code = StanBlocks.stan_code(half_normal_sb)
@@ -284,7 +284,7 @@ end
     shifted_normal_sd = @brm begin
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ Normal(0.1, 0.5)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     shifted_code = StanBlocks.stan_code(
         SBBRMI(shifted_normal_sd(df); mod=@__MODULE__, total_groups=()))
@@ -296,7 +296,7 @@ end
     affine_sd = @brm begin
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ LocationScale(0.1, 0.5, Normal())
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     affine_code = StanBlocks.stan_code(
         SBBRMI(affine_sd(df); mod=@__MODULE__, total_groups=()))
@@ -307,7 +307,7 @@ end
     cauchy_sd = @brm begin
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ Cauchy(0, 1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     cauchy_sb = SBBRMI(cauchy_sd(df); mod=@__MODULE__, total_groups=())
     cauchy_code = StanBlocks.stan_code(cauchy_sb)
@@ -320,7 +320,7 @@ end
         log_scale ~ Normal(0, 1)
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ Exponential(exp(log_scale))
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     sampled_scale_sb = SBBRMI(sampled_scale_sd(df); mod=@__MODULE__, total_groups=())
     sampled_scale_code = StanBlocks.stan_code(sampled_scale_sb)
@@ -361,7 +361,7 @@ end
     bad_cor_family = @brm begin
         eta ~ 1 + (1 | p | subject)
         cor(:, p) ~ Cauchy(0, 1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test_throws "expects `LKJCholesky" SBBRMI(bad_cor_family(df); mod=@__MODULE__, total_groups=())
 
@@ -372,7 +372,7 @@ end
         eta_a ~ 1 + (1 | p | subject)
         eta_b ~ 1 + (1 | p | cat)
         sd(:, p) ~ Exponential(1)
-        y ~ Normal(eta_a + eta_b, 1)
+        y .~ Normal.(eta_a + eta_b, 1)
     end
     joined_sb = SBBRMI(joined_id(df); mod=@__MODULE__, total_groups=())
     @test only(ranef_blocks(joined_sb)).n_terms == 2
@@ -387,7 +387,7 @@ end
     stratified = @brm begin
         eta ~ 1 + (1 | p | gr(subject, by=stratum))
         sd(:, p) ~ Exponential(1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     # Every stratum's scale takes the prior (test/stratified_ranef_priors.jl).
     @test only(ranef_blocks(SBBRMI(stratified(stratified_df); mod=@__MODULE__,
@@ -400,7 +400,7 @@ end
     no_block = @brm begin
         eta ~ 1
         cor(eta, p) ~ LKJCholesky(1, 1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test_throws "matches no shared" SBBRMI(no_block(df); mod=@__MODULE__, total_groups=())
 end
@@ -420,7 +420,7 @@ end
         eta_Q  ~ x + (0 + x | p | subject)
         sd(:, p) ~ Exponential(2)
         sd(:, p, x) ~ Exponential(1 / 3)
-        y ~ Normal(eta_Vc + eta_Q, 1)
+        y .~ Normal.(eta_Vc + eta_Q, 1)
     end
     brmi = cross(df)
     @test margin_names(brmi) == [
@@ -440,7 +440,7 @@ end
         sd(:, p) ~ Exponential(2)
         sd(:, p, x) ~ Exponential(1 / 3)
         sd(eta_Q, p, x) ~ Exponential(1 / 5)
-        y ~ Normal(eta_Vc + eta_Q, 1)
+        y .~ Normal.(eta_Vc + eta_Q, 1)
     end
     refined_code = rates(refined(df))
     @test occursin("b_p_subject_tau ~ exponential([0.5, 3.0, 5.0]');", refined_code)
@@ -452,7 +452,7 @@ end
         eta_Q  ~ x + (0 + x | p | subject)
         sd(:, p, x) ~ Exponential(1 / 3)
         sd(eta_Q, p) ~ Exponential(1 / 5)
-        y ~ Normal(eta_Vc + eta_Q, 1)
+        y .~ Normal.(eta_Vc + eta_Q, 1)
     end
     @test_throws "equally specific" SBBRMI(tied(df); mod=@__MODULE__, total_groups=())
 
@@ -461,7 +461,7 @@ end
     unknown = @brm begin
         eta_Vc ~ 1 + x + (1 + x | p | subject)
         sd(:, p, nope) ~ Exponential(1)
-        y ~ Normal(eta_Vc, 1)
+        y .~ Normal.(eta_Vc, 1)
     end
     @test_throws "matches no random-effect margin" SBBRMI(unknown(df); mod=@__MODULE__, total_groups=())
 end
@@ -474,7 +474,7 @@ end
     single = @brm begin
         eta ~ 1 + (1 | ri | subject)
         sd(:, ri) ~ Exponential(10.0)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     single_sb = SBBRMI(single(df); mod=@__MODULE__, total_groups=())
     single_code = StanBlocks.stan_code(single_sb)

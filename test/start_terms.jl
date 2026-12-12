@@ -36,7 +36,7 @@ end
         effect(mu, Intercept) ~ Normal(0, 0.02)
         sd(mu, cdar(year)) ~ LogNormal(-4.5, 0.75)
         ar(mu, cdar(year)) ~ Beta(2, 2)
-        y ~ Normal(mu, 0.01)
+        y .~ Normal.(mu, 0.01)
     end
     data = (; year=repeat([2022., 2023., 2024.], inner=2),
         kreis=repeat(["a", "b"], 3), I_kreis=Matrix(1.0I, 2, 2),
@@ -76,7 +76,7 @@ end
     builder = @brm begin
         a ~ 0 + hsgp(x; k=3)
         b ~ 0 + hsgp(x; k=3)
-        y ~ Normal(a + b, 0.2)
+        y .~ Normal.(a + b, 0.2)
     end
     data = (; x=collect(range(-1, 1; length=8)), y=zeros(8))
     f = start_fixture(builder, data, "repeated")
@@ -89,7 +89,7 @@ end
 
     builder = @brm begin
         mu ~ 0 + hsgp(x; k=3) + hsgp(x; k=2, cov=:periodic, period=2.0)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end
     f = start_fixture(builder, data, "qualified")
     @test_throws "ambiguous" brm_start(f.rk, (;); term_inits=[:(sd(mu, hsgp(x))) => .2])
@@ -118,7 +118,7 @@ end
         effect(mu, Intercept) ~ Normal(2, .1)
         effect(mu, x) ~ Normal(-.3, .2)
         sd(:, u) ~ Exponential(.3)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     data = (; x=collect(range(-1, 1; length=6)), g=repeat(["a", "b"], 3), y=zeros(6))
     f = start_fixture(builder, data, "ordinary")
@@ -136,7 +136,7 @@ end
     builder = @brm begin
         raw_sigma ~ Flat()
         mu ~ 1 + x
-        y ~ Normal(mu, exp(raw_sigma))
+        y .~ Normal.(mu, exp(raw_sigma))
     end
     f = start_fixture(builder, data, "flat")
     @test_throws "explicit initializer" brm_start(f.rk, (;); base=:prior_median)
@@ -149,7 +149,7 @@ end
         mu ~ 1 + hsgp(x; k=3)
         sd(mu, hsgp(x)) = 0.2
         sigma ~ Exponential(0.3)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     data = (; x=collect(range(-3, 3; length=8)), y=collect(range(-.1, .1; length=8)))
     f = start_fixture(builder, data, "hsgp")
@@ -182,7 +182,7 @@ end
         sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(0.5, 0.8)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, 0.6)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     f = start_fixture(declared, data, "gmrf_declared")
     r, s = start_pair(f; base=:prior_median)
@@ -209,7 +209,7 @@ end
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         length_scale(field, gmrf((east, north), time), space) = 0.4
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, 0.6)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     f = start_fixture(known, data, "gmrf_known")
     _, s = start_pair(f; base=:prior_median)
@@ -228,7 +228,7 @@ end
         s0 ~ LogNormal(1, 0.5)
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         sd(field, gmrf((east, north), time)) ~ Exponential(s0)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     f = start_fixture(reader, data, "gmrf_reader")
     _, s = start_pair(f; base=:prior_median)
@@ -241,7 +241,7 @@ end
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         sd(field, gmrf((east, north), time)) ~ Exponential(rate)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(location, 0.8)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     f = start_fixture(scaled, merge(data, (; rate=0.7, location=0.5)), "gmrf_data_scalar")
     _, s = start_pair(f; base=:prior_median)
@@ -255,7 +255,7 @@ end
         field ~ 0 + gmrf((east, north), time, channel;
             mesh=(vertices=xy, cells=triangles), cor=Omega)
         sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     f = start_fixture(correlated, data, "gmrf_channels")
     _, s = start_pair(f; base=:prior_median)
@@ -266,7 +266,7 @@ end
 @stestset "term starts: monotonic simplexes and smoothing components" begin
     builder = @brm begin
         mu ~ 0 + mo1(dose)
-        y ~ Normal(mu, .2)
+        y .~ Normal.(mu, .2)
     end
     data = (; dose=repeat(1:4, 2), y=zeros(8))
     f = start_fixture(builder, data, "monotonic")
@@ -282,7 +282,7 @@ end
 
     builder = @brm begin
         mu ~ 0 + t2(x, z; k=(3, 3))
-        y ~ Normal(mu, .2)
+        y .~ Normal.(mu, .2)
     end
     data = (; x=repeat(collect(1.:5.), inner=5), z=repeat(collect(1.:5.), 5), y=zeros(25))
     f = start_fixture(builder, data, "tensor")
@@ -308,7 +308,7 @@ end
         effect(mu, Intercept) ~ Normal(-1, .5)
         sd(mu, p, Intercept) = .2
         sd(mu, p, x) ~ Exponential(.3)
-        y ~ Normal(mu, .2)
+        y .~ Normal.(mu, .2)
     end
     data = (; g=repeat(["a", "b", "c"], 4), x=collect(range(-1, 1; length=12)), y=zeros(12))
     f = start_fixture(builder, data, "bounded_known")
@@ -327,7 +327,7 @@ end
     brmi = @brm data begin
         mu ~ 1 + x
         effect(mu, Intercept) ~ restricted(Normal(-1, .5), .1, .8)
-        y ~ Normal(mu, .2)
+        y .~ Normal.(mu, .2)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     model = StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, "bounded_pop.stan")).model
@@ -343,7 +343,7 @@ end
         mu ~ 1 + x + (1 + x | p | gr(g, by=arm))
         sd(mu, p, Intercept) ~ Exponential(.3)
         sd(mu, p, x) ~ Exponential(.7)
-        y ~ Normal(mu, .2)
+        y .~ Normal.(mu, .2)
     end
     data = (; g=repeat(["a", "b", "c", "d"], 3),
         arm=repeat(["p", "p", "q", "q"], 3),
@@ -362,7 +362,7 @@ end
         sigma ~ Exponential(.4)
         mu ~ 1 + x + (1 | p | g)
         sd(mu, p) ~ Exponential(.3)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=:auto)
     model = StanBlocks.stan_instantiate(sb; path=joinpath(CACHE, "total_priors.stan")).model
@@ -383,7 +383,7 @@ end
         log(sd(hsgp(x))) ~ 1 + (1 | g)
         length_scale(:, hsgp(x)) ~ Normal(.2, .7)
         sd(:, hsgp(x)) ~ Normal(-.1, .8)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     data = (; x=repeat(collect(range(-1, 1; length=4)), 2),
         g=repeat(["a", "b"], inner=4), y=zeros(8))
@@ -404,7 +404,7 @@ end
         mu ~ 0 + gp(x, z; iso=false, jitter=.01)
         sd(mu, gp(x, z)) ~ Exponential(.4)
         length_scale(mu, gp(x, z)) ~ LogNormal(-.2, .5)
-        y ~ Normal(mu, .2)
+        y .~ Normal.(mu, .2)
     end
     data = (; x=[-.4, .1, .7], z=[.2, -.3, -.6], y=zeros(3))
     f = start_fixture(builder, data, "multiaxis_gp")
@@ -440,8 +440,8 @@ end
             domain=((-3., 3.), (-3., 3.), (-3., 3.)))
         sd(:, hsgp(x, z, t)) ~ Exponential(sd_mean)
         length_scale(:, hsgp(x, z, t)) ~ LogNormal(length_mu, length_sd)
-        y_a ~ Normal(a, .4)
-        y_b ~ Normal(b, .4)
+        y_a .~ Normal.(a, .4)
+        y_b .~ Normal.(b, .4)
     end
     data = (; x=[-.3, .4], z=[.1, -.2], t=[-.2, .3], y_a=[.1, -.2], y_b=[.2, .3],
         sd_mean=1., length_mu=.25, length_sd=.7)
@@ -492,7 +492,7 @@ end
     # Default laws keep one validity floor per axis.
     defaults = @brm begin
         mu ~ 0 + hsgp(x, z; iso=false, k=(3, 4))
-        y_a ~ Normal(mu, .4)
+        y_a .~ Normal.(mu, .4)
     end
     f = start_fixture(defaults, data, "anisotropic_hsgp_defaults")
     address = :(length_scale(mu, hsgp(x, z)))
@@ -508,7 +508,7 @@ end
     one_axis = @brm begin
         mu ~ 0 + hsgp(x; iso=false, k=3)
         length_scale(mu, hsgp(x)) ~ LogNormal(0, .7)
-        y_a ~ Normal(mu, .4)
+        y_a .~ Normal.(mu, .4)
     end
     f = start_fixture(one_axis, data, "one_axis_iso_false")
     r, s = start_pair(f; term_inits=[:(length_scale(mu, hsgp(x))) => 1.3])
@@ -519,7 +519,7 @@ end
     known = @brm begin
         mu ~ 0 + hsgp(x, z; iso=false, k=(2, 2))
         length_scale(mu, hsgp(x, z)) = [.9, 1.4]
-        y_a ~ Normal(mu, .4)
+        y_a .~ Normal.(mu, .4)
     end
     f = start_fixture(known, data, "anisotropic_hsgp_known")
     address = :(length_scale(mu, hsgp(x, z)))
@@ -542,7 +542,7 @@ end
         sd(mu, car(area_sub)) ~ Normal(0, .4)
         sd(mu, cdar(time_sub)) ~ LogNormal(-3, .2)
         ar(mu, cdar(time_sub)) ~ Beta(2, 2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     native = @brm begin
         area_sub = area[rows]
@@ -553,7 +553,7 @@ end
         sd(mu, car(area_sub)) ~ Normal(0, .4)
         sd(mu, cdar(time_sub)) ~ LogNormal(-3, .2)
         ar(mu, cdar(time_sub)) ~ Beta(2, 2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     data = (; area=[1, 2, 3, 1, 2, 3], time=[1., 1., 1., 2., 2., 2.],
         group=[1, 2, 1, 1, 2, 1], rows=[1, 2, 4, 5],
@@ -603,7 +603,7 @@ end
         scale ~ LogNormal(shifted, .1)
         mu ~ 1
         effect(mu, Intercept) ~ Normal(m, .2)
-        y ~ Normal(mu + log_weight, scale)
+        y .~ Normal.(mu + log_weight, scale)
     end
     native = @brm begin
         m = constant(log(sum(population) / sum(poi)))
@@ -612,7 +612,7 @@ end
         scale ~ LogNormal(shifted, .1)
         mu ~ 1
         effect(mu, Intercept) ~ Normal(m, .2)
-        y ~ Normal(mu + log_weight, scale)
+        y .~ Normal.(mu + log_weight, scale)
     end
     data = (; population=[2., 4., 6., 8.], poi=[1., 2., 1., 1.],
         delta=.3, y=zeros(4))

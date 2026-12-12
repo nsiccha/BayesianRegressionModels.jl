@@ -9,7 +9,7 @@ function gmrf_stan_model(; known=false)
             sd(field, gmrf((east, north), time, channel)) = 1.2
             length_scale(field, gmrf((east, north), time, channel), space) = 0.4
             length_scale(field, gmrf((east, north), time, channel), time) = 1.7
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end
     end
     @brm data begin
@@ -18,7 +18,7 @@ function gmrf_stan_model(; known=false)
         sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time, channel), space) ~ LogNormal(0.5, 0.8)
         length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(0.7, 0.6)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
 end
 

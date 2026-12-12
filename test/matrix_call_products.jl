@@ -140,7 +140,7 @@ end
     forward_literal = @brm begin
         v = twice([exp(a), a + 1, 0.3, a, -2.0])
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         a ~ Normal(0, 1)
     end
     oracle(a, d) = call_oracle(a, d; v=2 .* [exp(a), a + 1, 0.3, a, -2.0])
@@ -162,26 +162,26 @@ const distribution_call_product = @brm begin
     q = censored_pmf(Gamma(exp(a), 1.0); D=4)
     v = delay(q, twice(exp.(a .+ x)), past)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const data_pmf_product = @brm begin
     a ~ Normal(0, 1)
     v = delay(pmf, twice(exp.(a .+ x)), past)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const scaled_distribution_product = @brm begin
     a ~ Normal(0, 1)
     q = censored_pmf(Gamma(exp(a), 1.0); D=4, drop_zero=true)
     v = exp(a) .* delay(q, exp.(a .+ x), past) .+ 0.1
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const pmf_product = @brm begin
     a ~ Normal(0, 1)
     v = censored_pmf(Gamma(exp(a), 1.0); D=5)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # An independent convolution, including nonzero pre-observation history.
@@ -266,7 +266,7 @@ end
         a ~ Normal(0, 1)
         v = picky(exp.(a .+ x))
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     model = @test_logs min_level=Logging.Warn failing(call_data)
     @test occursin("X * v", rkppl_source(RKBRMI(model); part=:main))
@@ -277,7 +277,7 @@ end
         a ~ Normal(0, 1)
         v = no_probe_value(a)
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_logs min_level=Logging.Warn unknown(call_data)
 end

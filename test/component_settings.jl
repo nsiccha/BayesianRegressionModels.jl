@@ -6,7 +6,7 @@ using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
 @brm function calibration(config, x)
     if config.curve && config.family == :shifted
         shift ~ Normal(0, 1)
-        out = x + shift
+        out = x .+ shift
     elseif config.curve
         scale ~ Exponential(1)
         out = scale * x
@@ -18,7 +18,7 @@ end
 
 const model = @brm begin
     value ~ calibration(settings, x)
-    y ~ Normal(value, 1)
+    y .~ Normal.(value, 1)
 end
 
 @testset "Data-known component declarations" begin

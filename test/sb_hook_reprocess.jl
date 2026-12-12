@@ -175,7 +175,7 @@ flat_builder = @brm begin
     baseline ~ 1 + (1 | subject)
     exposure ~ exposure_flat(subject, time, event_subject, event_time_flat,
                              event_amount_flat; amount_scale=amount_scale, baseline=baseline)
-    y ~ Normal(exposure, sigma)
+    y .~ Normal.(exposure, sigma)
 end
 
 builder = @brm begin
@@ -184,7 +184,7 @@ builder = @brm begin
     baseline ~ 1 + (1 | subject)
     exposure ~ event_exposure(subject, time, event_time, event_amount;
                               amount_scale=amount_scale, baseline=baseline)
-    y ~ Normal(exposure, sigma)
+    y .~ Normal.(exposure, sigma)
 end
 
 literal_builder = @brm begin
@@ -193,7 +193,7 @@ literal_builder = @brm begin
     baseline ~ 1 + (1 | subject)
     exposure ~ exposure_literal(subject, time, event_time, event_amount;
                                 amount_scale=amount_scale, baseline=baseline)
-    y ~ Normal(exposure, sigma)
+    y .~ Normal.(exposure, sigma)
 end
 
 # Three subjects; observations at irregular times, one duplicated pair.

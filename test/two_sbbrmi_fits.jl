@@ -41,7 +41,7 @@ builderB = @brm begin
     effect(mu, x) ~ Normal(0, 2)
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 builderA = @brm begin
@@ -49,7 +49,7 @@ builderA = @brm begin
     effect(mu, x) ~ Normal(0, 2)
     sigma ~ truncated(TDist(3); lower=0.0)
     mu ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Build + trace both fits entirely inside compiled frames: the FIRST lowering
@@ -123,15 +123,15 @@ heterogeneous_builder = @brm begin
     loc7 ~ 1 + (1 | p | subject)
     loc8 ~ 1 + (1 | p | subject)
     loc9 ~ 1 + (1 | p | subject)
-    y1 ~ Normal(loc1, 1.0)
-    y2 ~ Normal(loc2, 1.0)
-    y3 ~ Normal(loc3, 1.0)
-    y4 ~ Normal(loc4, 1.0)
-    y5 ~ Normal(loc5, 1.0)
-    y6 ~ Normal(loc6, 1.0)
-    y7 ~ Normal(loc7, 1.0)
-    y8 ~ Normal(loc8, 1.0)
-    y9 ~ Normal(loc9, 1.0)
+    y1 .~ Normal.(loc1, 1.0)
+    y2 .~ Normal.(loc2, 1.0)
+    y3 .~ Normal.(loc3, 1.0)
+    y4 .~ Normal.(loc4, 1.0)
+    y5 .~ Normal.(loc5, 1.0)
+    y6 .~ Normal.(loc6, 1.0)
+    y7 .~ Normal.(loc7, 1.0)
+    y8 .~ Normal.(loc8, 1.0)
+    y9 .~ Normal.(loc9, 1.0)
 end
 
 function build_and_materialize_data(builder, data)

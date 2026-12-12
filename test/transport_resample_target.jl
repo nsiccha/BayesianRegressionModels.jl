@@ -28,7 +28,7 @@ const BS = StanBlocks.BridgeStan
 
 rsp_builder = @brm begin
     mu ~ 1 + zscale(zage) + (1 + zage | p | subject)
-    y  ~ Normal(mu, 1.0)
+    y  .~ Normal.(mu, 1.0)
 end
 rsp_train  = (; subject = repeat([1, 2, 3], inner = 2),
                 zage = collect(range(-1.0, 1.0; length = 6)), y = zeros(6))

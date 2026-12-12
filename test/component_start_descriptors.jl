@@ -8,14 +8,14 @@ import BridgeStan
     z[1:length(x)] .~ Normal.(0, 1)
     scale ~ Exponential(1)
     weights ~ Dirichlet([1.0, 1.0, 1.0])
-    value = a + z + scale * x + weights[1]
+    value = a .+ z + scale * x .+ weights[1]
     return value
 end
 
 @brm function outer_field(x)
     inner ~ local_field(x)
     shift ~ Normal(0, 1)
-    return inner + shift
+    return inner .+ shift
 end
 
 builder = @brm begin
@@ -23,9 +23,9 @@ builder = @brm begin
     right ~ local_field(x_right)
     nested ~ outer_field(x_nested)
     sigma ~ Exponential(1)
-    y_left ~ Normal(left, sigma)
-    y_right ~ Normal(right, sigma)
-    y_nested ~ Normal(nested, sigma)
+    y_left .~ Normal.(left, sigma)
+    y_right .~ Normal.(right, sigma)
+    y_nested .~ Normal.(nested, sigma)
 end
 
 data = (; x_left=[0.1, 0.3], x_right=[-0.2, 0.2, 0.5],

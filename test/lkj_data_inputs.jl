@@ -136,12 +136,12 @@ end
     builder = @brm begin
         Omega ~ LKJCholesky(K, eta)
         mu ~ 1 + t + (0 + t | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     literal = @brm begin
         Omega ~ LKJCholesky(2, 1.3)
         mu ~ 1 + t + (0 + t | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     data = (; K=2, eta=1.3, g=[1, 2, 1, 2],
         t=[-0.4, 0.2, 0.6, 1.0], y=[0.1, -0.2, 0.4, 0.3])

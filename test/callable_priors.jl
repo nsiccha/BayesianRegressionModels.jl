@@ -76,7 +76,7 @@ const CALLABLE_CACHE = joinpath(tempdir(), "brm-callable-priors")
     builder = @brm begin
         theta ~ 1 + (1 | eight_schools | school)
         sd(:, eight_schools) ~ flat_positive_factory()
-        y ~ Normal(theta, sigma)
+        y .~ Normal.(theta, sigma)
     end
     sb = SBBRMI(builder(data); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -120,7 +120,7 @@ end
         reference_scale ~ plain_factory(0.7, 0.2; lower=0)
         mu ~ 1 + (1 | p | subject)
         sd(:, p) ~ r2d2(R2=Beta(2, 2), reference_scale=reference_scale)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     r2_data = (; subject=["a", "a", "b"], y=[0.1, -0.2, 0.3])
     r2_code = StanBlocks.stan_code(SBBRMI(r2_builder(r2_data); mod=@__MODULE__))
@@ -155,7 +155,7 @@ end
     builder = @brm begin
         eta ~ 1 + (1 | ri | subject)
         sd(:, ri) ~ plain_factory(0.0, 2.0)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     data = (; subject=["a", "a", "b"], y=[0.1, -0.2, 0.3])
     sb = SBBRMI(builder(data); mod=@__MODULE__)
@@ -170,7 +170,7 @@ end
         location ~ Normal(0, 1)
         scale ~ Exponential(2)
         theta ~ plain_factory(location, scale; lower=-1, upper=1)
-        y ~ Normal(theta, 1)
+        y .~ Normal.(theta, 1)
     end
     data = (; y=[0.1, -0.2])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
@@ -264,7 +264,7 @@ end)
     builder = @brm begin
         theta ~ 1 + (1 | docblock | school)
         sd(:, docblock) ~ usermod_flat_factory()
-        y ~ Normal(theta, sigma)
+        y .~ Normal.(theta, sigma)
     end
     sb = SBBRMI(builder(data); mod=UserModFull)
     code = StanBlocks.stan_code(sb)
@@ -338,7 +338,7 @@ end)
     builder = @brm begin
         theta ~ 1 + (1 | docblock | school)
         sd(:, docblock) ~ TypeModHalfNormal(2.5)
-        y ~ Normal(theta, sigma)
+        y .~ Normal.(theta, sigma)
     end
     sb = SBBRMI(builder(data); mod=UserModType)
     code = StanBlocks.stan_code(sb)
@@ -368,7 +368,7 @@ end
     smooth_builder = @brm begin
         sd(mu, s(x)) ~ usermod_flat_factory()
         mu ~ 1 + s(x)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     smooth_code = StanBlocks.stan_code(SBBRMI(smooth_builder(smooth_data); mod=UserModFull))
     @test occursin("usermod_flat_lpdf", smooth_code)
@@ -381,7 +381,7 @@ end
         mu ~ 1 + x1 + x2
         effect(mu, x1) ~ usermod_normal_factory()
         effect(mu, x2) ~ Normal(0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     pop_code = StanBlocks.stan_code(SBBRMI(pop_builder(pop_data); mod=UserModFull))
     @test occursin("usermod_normal_lpdf", pop_code)
@@ -393,7 +393,7 @@ end
     cat_builder = @brm begin
         mu ~ 1 + factor(g) + x
         effect(mu, g) ~ usermod_normal_factory()
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     cat_code = StanBlocks.stan_code(SBBRMI(cat_builder(cat_data); mod=UserModFull))
     @test occursin("usermod_normal_lpdf", cat_code)
@@ -409,7 +409,7 @@ end
     builder = @brm begin
         theta ~ 1 + (1 | selblock | school)
         sd(:, selblock) ~ selectivemod_flat_factory()
-        y ~ Normal(theta, sigma)
+        y .~ Normal.(theta, sigma)
     end
     code = StanBlocks.stan_code(SBBRMI(builder(data); mod=UserModSelective))
     @test occursin("selectivemod_flat_lpdf(x[1])", code)
@@ -422,7 +422,7 @@ end
         scale ~ Exponential(2)
         theta ~ keyword_factory(location, scale;
             shift=0.2, blend=0.3, lower=-1, upper=1)
-        y ~ keyword_factory(theta, 1; shift=0.1, blend=-0.1)
+        y .~ keyword_factory.(theta, 1; shift=0.1, blend=-0.1)
     end
     data = (; y=[0.1, -0.2])
 

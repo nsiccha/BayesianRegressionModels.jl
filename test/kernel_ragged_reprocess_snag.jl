@@ -44,8 +44,8 @@ using Distributions: Exponential, Normal
         pk = groups(pk_subject => subject)
         qt = groups(qt_subject => subject)
         @plate for i in eachindex(log_CL)
-            pk_y[pk[i]] ~ Normal(exp.(-exp(log_CL[i]) .* pk_time[pk[i]]), sigma_pk)
-            qt_y[qt[i]] ~ Normal(400.0 .- exp(log_CL[i]) .* qt_time[qt[i]], sigma_qt)
+            pk_y[pk[i]] .~ Normal.(exp.(-exp(log_CL[i]) .* pk_time[pk[i]]), sigma_pk)
+            qt_y[qt[i]] .~ Normal.(400.0 .- exp(log_CL[i]) .* qt_time[qt[i]], sigma_qt)
         end
     end
 

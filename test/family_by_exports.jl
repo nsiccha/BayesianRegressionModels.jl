@@ -149,7 +149,7 @@ end
 @stestset "family_by exports: restricted vector priors" begin
     model = @brm begin
         p[1:n] .~ restricted.(family_by.(code, LogNormal.(m,s), Gamma.(m,s), Normal.(m,s)),lo,hi)
-        y ~ Normal(p,1.0)
+        y .~ Normal.(p,1.0)
     end
     data = (;n=3,code=[1,2,3],m=[0.2,1.5,-1.0],s=[1.0,0.8,1.0],
         lo=[0.0,0.1,-Inf],hi=[Inf,3.0,0.5],y=[0.1,0.3,-0.2])
@@ -164,7 +164,7 @@ end
 @stestset "family_by exports: normalized scalar priors" begin
     model = @brm begin
         q ~ truncated(family_by(code,Normal(m,s),Gamma(a,b)),lo,hi)
-        y ~ Normal(q,1.0)
+        y .~ Normal.(q,1.0)
     end
     data = (;code=1,m=0.2,s=0.8,a=2.0,b=1.0,lo=0.1,hi=3.0,y=[0.4])
     changed = merge(data,(;code=2,lo=0.2,hi=Inf,y=[1.0,2.0]))
@@ -177,7 +177,7 @@ end
     model = @brm begin
         mu ~ LogNormal(0.0,0.5)
         phi ~ LogNormal(0.0,0.5)
-        y ~ weighted(family_by(code,Poisson(mu),NegativeBinomial2(mu,phi)),weights(w))
+        y .~ weighted.(family_by.(code,Poisson(mu),NegativeBinomial2(mu,phi)),weights(w))
     end
     data = (;code=[1,2,1],w=[1.0,0.5,1.5],y=[0,2,1])
     changed = (;code=[2,1,2,1],w=[0.5,1.0,0.0,2.0],y=[3,0,1,4])

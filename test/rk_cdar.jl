@@ -34,7 +34,7 @@ include(joinpath(@__DIR__, "rk_cdar_fixture.jl"))
 iid_model(df=WALK_DF) = @brm df begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | region) + cdar(year; by=kreis)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 instantiate(sb) = begin

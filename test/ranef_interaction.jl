@@ -30,7 +30,7 @@ const RI_DF = (;
     brmi = (@brm begin
         mu ~ 1 + Srace + Sobj + (Srace + Sobj + Srace & Sobj | subject)
         sigma ~ Exponential(1)
-        rate ~ Normal(mu, sigma)
+        rate .~ Normal.(mu, sigma)
     end)(RI_DF)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_Srace_x_Sobj] ≈ RI_SRACE .* RI_SOBJ
@@ -44,7 +44,7 @@ const RI_DF = (;
     workaround = (@brm begin
         mu ~ 1 + Srace + Sobj + (Srace + Sobj + inter | subject)
         sigma ~ Exponential(1)
-        rate ~ Normal(mu, sigma)
+        rate .~ Normal.(mu, sigma)
     end)((; RI_DF..., inter=RI_SRACE .* RI_SOBJ))
     sb_workaround = SBBRMI(workaround; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_Srace_x_Sobj] ≈ sb_workaround.data[:inter]
@@ -63,7 +63,7 @@ end
     brmi = (@brm begin
         mu ~ 1 + (x + x & g + g & h | subj)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_x_x_g_lvl_2] == df.x .* (df.g .== 2)
@@ -86,7 +86,7 @@ end
         mu ~ 1 + (1 + x & g | p | subj)
         sd(mu, p, int_x_x_g_lvl_2) ~ Exponential(2)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     margins = BRM.ranefcoefnames(brmi, :p)
     @test [m.coefficient for m in margins] ==
@@ -102,7 +102,7 @@ end
     brmi = (@brm begin
         mu ~ 1 + Srace + Sobj + (Srace + Sobj + Srace & Sobj | subject)
         sigma ~ Exponential(1)
-        rate ~ Normal(mu, sigma)
+        rate .~ Normal.(mu, sigma)
     end)(RI_DF)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     future = (;
@@ -125,7 +125,7 @@ end
     bad = (@brm begin
         mu ~ 1 + (sigma & x | subj)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(df)
     @test_throws "must be a raw data column" SBBRMI(
         bad; mod=@__MODULE__, total_groups=())

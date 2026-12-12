@@ -8,7 +8,7 @@ const spatial_season = @brm begin
     mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
                   k=(2, 3, 2), domain=((-2.0, 2.0), (-2.0, 2.0)),
                   orthogonal_to=:intercept, at=cell_pos)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "spatial × periodic HSGP JAX parity" begin
@@ -43,7 +43,7 @@ end
         mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
                       k=(2, 2, 128), domain=((-2.0, 2.0), (-2.0, 2.0)),
                       orthogonal_to=:intercept, at=cell_pos)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     data = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
         month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0],

@@ -20,7 +20,7 @@ function count_cell_builder(family)
     Core.eval(@__MODULE__, :(@brm begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
-        z ~ Normal(b, 1)
+        z .~ Normal.(b, 1)
         @plate for i in eachindex(cell)
             mu = exp.(a .+ x[i])
             y_upper[i] ~ censored($law; upper=hi[i])

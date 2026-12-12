@@ -59,7 +59,7 @@ points(D) = permutedims(hcat(zeros(D), fill(0.13, D), collect(range(-0.4, 0.5; l
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         w ~ Beta(2, 5)
-        y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
+        y .~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
     end
     b = membership_backends(builder, data)
     output = brm_output(b.rk, :y; role=:membership)
@@ -103,7 +103,7 @@ end
         mu2 ~ Normal(2, 0.1)
         sigma ~ Exponential(1)
         logit(w) ~ 1 + x
-        y ~ MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w])
+        y .~ MixtureModel.(Ref([Normal(mu1, sigma), Normal(mu2, sigma)]), vcat.(1 .- w, w))
     end
     b = membership_backends(builder, data)
     @test brm_output(b.rk, :y; role=:membership).dims == (6, 2)
@@ -119,7 +119,7 @@ end
         lambda2 ~ Gamma(5, 1)
         lambda3 ~ Gamma(20, 1)
         w ~ Dirichlet(3, 1.0)
-        y ~ MixtureModel([Poisson(lambda1), Poisson(lambda2), Poisson(lambda3)], w)
+        y .~ MixtureModel([Poisson(lambda1), Poisson(lambda2), Poisson(lambda3)], w)
     end
     b = membership_backends(builder, data)
     output = brm_output(b.rk, :y; role=:membership)
@@ -138,8 +138,8 @@ end
         c ~ Beta(2, 2)
         sigma ~ Exponential(1)
         tau ~ Exponential(1)
-        y ~ MixtureModel([Normal(mu, sigma), Normal(mu, tau), Normal(0, 5)],
-            [a * c, a * (1 - c), 1 - a])
+        y .~ MixtureModel.(vcat.(Normal.(mu, sigma), Normal.(mu, tau), Normal(0, 5)),
+            Ref([a * c, a * (1 - c), 1 - a]))
     end
     b = membership_backends(builder, data)
     @test brm_output(b.rk, :y; role=:membership).dims == (5, 3)
@@ -157,7 +157,7 @@ end
         sigma ~ Exponential(1)
         tau ~ Exponential(1)
         w ~ Beta(1, 9)
-        y ~ MixtureModel([Normal(mu, sigma), Cauchy(mu, tau)], [1 - w, w])
+        y .~ MixtureModel([Normal(mu, sigma), Cauchy(mu, tau)], [1 - w, w])
     end
     b = membership_backends(builder, data)
     check_membership(b, points(length(b.names)), 5, 2, (v, i) -> reference_membership(
@@ -170,7 +170,7 @@ end
     builder = @brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ MixtureModel([Normal(mu, sigma), Normal(0, 2)], [0.3, 0.7])
+        y .~ MixtureModel.(vcat.(Normal.(mu, sigma), Normal(0, 2)), Ref([0.3, 0.7]))
     end
     b = membership_backends(builder, data)
     @test brm_output(b.rk, :y; role=:membership).dims == (5, 2)
@@ -199,8 +199,7 @@ evidence_membership(terms) = (m = exp.(terms .- maximum(terms)); m ./ sum(m))
         mu2 ~ Normal(2, 0.5)
         sigma ~ Exponential(1)
         w ~ Beta(2, 5)
-        y ~ censored(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w]);
-                     lower=lloq, upper=uloq)
+        y .~ censored.(MixtureModel.(Ref([Normal(mu1, sigma), Normal(mu2, sigma)]), Ref([1 - w, w])), lloq, uloq)
     end
     b = membership_backends(builder, data)
     @test brm_output(b.rk, :y; role=:membership).dims == (7, 2)
@@ -232,8 +231,7 @@ end
     builder = @brm begin
         lambda1 ~ Exponential(1)
         lambda2 ~ Exponential(5)
-        y ~ censored(MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7]);
-                     lower=lo, upper=hi)
+        y .~ censored.(MixtureModel.(Ref([Poisson(lambda1), Poisson(lambda2)]), Ref([0.3, 0.7])), lo, hi)
     end
     b = membership_backends(builder, data)
     check_membership(b, points(length(b.names)), 7, 2, function (v, i)
@@ -250,7 +248,7 @@ end
     builder = @brm begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.5)
-        y ~ truncated(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)], [0.4, 0.6]);
+        y .~ truncated.(MixtureModel.(Ref([Normal(mu1, 0.8), Normal(mu2, 0.8)]), Ref([0.4, 0.6]));
                       lower=-2.5)
     end
     b = membership_backends(builder, data)
@@ -264,8 +262,8 @@ end
     builder = @brm begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.5)
-        y ~ interval_censored(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)],
-                                           [0.4, 0.6]); upper=hi)
+        y .~ interval_censored.(MixtureModel.(Ref([Normal(mu1, 0.8), Normal(mu2, 0.8)]),
+                                           Ref([0.4, 0.6])), hi)
     end
     b = membership_backends(builder, data)
     # Row `i` lies in (y_i, hi_i].
@@ -286,7 +284,7 @@ end
         mu2 ~ Normal(2, 0.1)
         sigma ~ Exponential(1)
         logit(w) ~ 1 + x
-        y ~ weighted(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w]),
+        y .~ weighted.(MixtureModel.(Ref([Normal(mu1, sigma), Normal(mu2, sigma)]), vcat.(1 .- w, w)),
                      fweights(n))
     end
     b = membership_backends(builder, data)

@@ -30,7 +30,7 @@ const record_term=DescriptionNamedRecords.record_term
     data=(;input=[.1,.4,.8],y=[.2,.5,.9])
     model=@brm data begin
         mu ~ record_term(input)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
     code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)

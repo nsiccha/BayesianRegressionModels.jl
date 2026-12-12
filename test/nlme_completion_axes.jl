@@ -8,11 +8,11 @@ include(joinpath(@__DIR__, "nlme_completion_fixture.jl"))
 function ordinary_gathered_completion(data)
     @brm data begin
         mu ~ 1 + x + (1 | subject)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
         mu_pub = mu[pos]
-        mi(v) ~ LogNormal(mu_pub, 0.5)
-        lv = log(v)
-        w ~ Normal(lv, 0.5)
+        mi(v) .~ LogNormal.(mu_pub, 0.5)
+        lv = log.(v)
+        w .~ Normal.(lv, 0.5)
     end
 end
 

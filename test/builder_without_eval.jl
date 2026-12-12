@@ -68,8 +68,8 @@ const FAMILY = quote
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subj)
     log_s = constant(log(mean(conc)) + sum(abs2, [v for v in c if v > 0]) / length(c))
-    m = mu + log_s
-    y ~ Normal(m, sigma)
+    m = mu .+ log_s
+    y .~ Normal.(m, sigma)
     effect(mu, x) ~ Normal(0, 0.5)
     sd(:, p) ~ Exponential(2)
     cor(:, p) ~ LKJCholesky(2, 2)
@@ -92,9 +92,9 @@ end
     brmi = builder(DATA)
     baked = brm(DATA, FAMILY; mod=@__MODULE__)
     merged = merge(brm(:(mu ~ 1 + x); mod=@__MODULE__),
-                   brm(:(begin sigma ~ Exponential(1); y ~ Normal(mu, sigma) end); mod=@__MODULE__))
+                   brm(:(begin sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end); mod=@__MODULE__))
     merged_brmi = merged(DATA)
-    from_text = brm("mu ~ 1 + x\nsigma ~ Exponential(1)\ny ~ Normal(mu, sigma)"; mod=@__MODULE__)
+    from_text = brm("mu ~ 1 + x\nsigma ~ Exponential(1)\ny .~ Normal.(mu, sigma)"; mod=@__MODULE__)
     @test Base.get_world_counter() == world
     @test builder isa BRMBuilder && brmi isa BRMI && baked isa BRMI && merged_brmi isa BRMI
     @test same(brmi, baked)
@@ -130,7 +130,7 @@ end
         member = quote
             sigma ~ Exponential(1)
             mu ~ $rhs
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
             optional(effect(mu, c)) ~ Normal(0, 0.1)
         end
         @test code_and_data(brm(member; mod=@__MODULE__)(DATA)) ==
@@ -164,8 +164,8 @@ square_sum(v) = sum(abs2, v)
             k = constant($expr)
             sigma ~ Exponential(1)
             mu ~ 1 + x
-            m = mu + k
-            y ~ Normal(m, sigma)
+            m = mu .+ k
+            y .~ Normal.(m, sigma)
         end
         @test code_and_data(brm(source; mod=@__MODULE__)(DATA)) ==
               code_and_data(compiled(source)(DATA))
@@ -253,7 +253,7 @@ end
         @testset "$label" begin
             source = quote
                 k = constant($expr)
-                y ~ Normal(k, 1)
+                y .~ Normal.(k, 1)
             end
             # Use the public macro, not the internal builder-code generator.
             reference = argument_outcome(Core.eval(@__MODULE__, :(@brm $source)))
@@ -291,7 +291,7 @@ end
         @testset "$label" begin
             source = quote
                 k = constant($expr)
-                y ~ Normal(k, 1)
+                y .~ Normal.(k, 1)
             end
             reference = argument_outcome(Core.eval(@__MODULE__, :(@brm $source)))
             actual = argument_outcome(brm(source; mod=@__MODULE__))
@@ -312,7 +312,7 @@ end
         source = quote
             k = constant($(Base.remove_linenums!(expr)))
             sigma ~ Exponential(1)
-            y ~ Normal(k, sigma)
+            y .~ Normal.(k, sigma)
         end
         @test_throws refused sb(brm(source; mod=@__MODULE__)(DATA))
     end
@@ -430,7 +430,7 @@ const DATA = (; x=[0.1, 0.4, 0.9, 1.3], y=[1.0, 1.2, 1.9, 2.4])
 const PREDICTOR = @brm begin mu ~ 1 + x end
 const OBSERVATION = @brm begin
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 """
@@ -443,7 +443,7 @@ slope_scale() = 0.5
 const BUILT = brm(quote
     mu ~ 1 + x
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     effect(mu, x) ~ Normal(0, \$(slope_scale()))
 end; mod=@__MODULE__)(FamilyFragments.DATA)
 const WAS_PRECOMPILED = ccall(:jl_generating_output, Cint, ()) != 0
@@ -456,7 +456,7 @@ import FamilyFragments
 const BUILT = Core.eval(FamilyFragments, BayesianRegressionModels._brm(:(begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end)))(FamilyFragments.DATA)
 end
 """
@@ -519,12 +519,12 @@ dep(name) = name => string(Base.identify_package(name).uuid)
             @test code(FamilyComposed.MERGED) == code(@brm data begin
                 mu ~ 1 + x
                 sigma ~ Exponential(1)
-                y ~ Normal(mu, sigma)
+                y .~ Normal.(mu, sigma)
             end)
             @test code(FamilyComposed.BUILT) == code(@brm data begin
                 mu ~ 1 + x
                 sigma ~ Exponential(1)
-                y ~ Normal(mu, sigma)
+                y .~ Normal.(mu, sigma)
                 effect(mu, x) ~ Normal(0, 0.5)
             end)
             """)

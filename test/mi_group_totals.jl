@@ -1,5 +1,5 @@
 # test/mi_group_totals.jl — a completion whose missing entries have known group
-# sums: `mi(x)::shares(total, rows) ~ Law(…)` with `rows = groups(g => labels)`.
+# sums: `mi(x)::shares(total, rows) .~ Law.(…)` with `rows = groups(g => labels)`.
 #
 # For every label `k`, the completed `x[rows[k]]` sums to `total[k]`. Per group
 # the missing entries are the residual (the total minus the observed entries)
@@ -40,9 +40,9 @@ totals_model(data) = @brm columns(data) begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
     rows = groups(g => cells)
-    mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+    mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
     m ~ 1 + log(v)
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 # The same model with the completion's log as an assignment, the spelling
 # RKBRMI takes (a formula transform of a completed column is refused there,
@@ -51,27 +51,27 @@ totals_assigned(data) = @brm columns(data) begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
     rows = groups(g => cells)
-    mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
-    lv = log(v)
+    mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
+    lv = log.(v)
     m ~ 1 + lv
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 # The same model with the rows written in place.
 totals_inline(data) = @brm columns(data) begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    mi(v)::shares(tot, groups(g => cells)) ~ LogNormal(mu, sigma)
+    mi(v)::shares(tot, groups(g => cells)) .~ LogNormal.(mu, sigma)
     m ~ 1 + log(v)
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 # Another positive family, with a scale per row.
 totals_gamma(data) = @brm columns(data) begin
     mu ~ 1 + x
     rows = groups(g => cells)
-    mi(v)::shares(tot, rows) ~ Gamma(4.0, exp(mu) / 4.0)
-    lv = log(v)
+    mi(v)::shares(tot, rows) .~ Gamma.(4.0, exp.(mu) ./ 4.0)
+    lv = log.(v)
     m ~ 1 + lv
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 
 # Nothing reads the completion: the free entry integrates out and is a
@@ -81,7 +81,7 @@ unread_model(data) = @brm columns(data) begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
     rows = groups(g => cells)
-    mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+    mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
 end
 
 const FOLDER = joinpath(tempdir(), "brm-mi-group-totals")
@@ -147,7 +147,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x
         rows = groups(g => cells)
-        mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+        mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
     end; mod=@__MODULE__)))
 
     message(f) = try f(); "" catch e; sprint(showerror, e) end
@@ -288,7 +288,7 @@ end
     m = @brm columns(data) begin
         mu ~ 1 + x
         rows = groups(g => cells)
-        mi(v)::shares(tot, rows) ~ Normal(mu, 1.0)
+        mi(v)::shares(tot, rows) .~ Normal.(mu, 1.0)
     end
     @test occursin("declares a positive latent", message(() -> SBBRMI(m; mod=@__MODULE__)))
 end

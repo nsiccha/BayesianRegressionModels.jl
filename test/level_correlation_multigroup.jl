@@ -37,18 +37,18 @@ const mg = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     tau ~ LogNormal(0.0, 1.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=multigroup(Omega, tau))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # A known correlation and a constant Gram scale.
 const known = @brm begin
     mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(C, 0.7))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const aniso = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     tau ~ LogNormal(0.0, 1.0)
     mu ~ 1 + hsgp(t, u; k=3, by=g, iso=false, cor=multigroup(Omega, tau))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
@@ -101,7 +101,7 @@ end
         Omega ~ LKJCholesky(4, 2.0)
         tau ~ LogNormal(0.0, 1.0)
         mu ~ 1 + hsgp(t; k=40, by=g, cor=multigroup(Omega, tau))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(dense(df); mod=@__MODULE__)
     PHI = sb.data[:PHI_hsgp_t_by_g]
@@ -163,7 +163,7 @@ end
         Omega ~ LKJCholesky(4, 2.0)
         tau ~ LogNormal(0.0, 1.0)
         mu ~ 1 + (0 + t | gr(g; cor=multigroup(Omega, tau)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "only a grouped `hsgp(...; by=..., cor=multigroup(...))` has" SBBRMI(block(df); mod=@__MODULE__)
     @test_throws "only a grouped `hsgp(...; by=..., cor=multigroup(...))` has" RKBRMI(block(df))
@@ -171,21 +171,21 @@ end
     negative = @brm begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(Omega, -0.5))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "needs a positive finite Gram scale" SBBRMI(negative(df); mod=@__MODULE__)
     # refused: `multigroup` takes exactly a correlation and a scale
     three = @brm begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(Omega, 0.5, 0.5))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "takes `multigroup(Omega, tau)`" SBBRMI(three(df); mod=@__MODULE__)
     # refused: a data column is not one Gram scale
     column = @brm begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(Omega, u))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "must be one positive number" SBBRMI(column(df); mod=@__MODULE__)
 end

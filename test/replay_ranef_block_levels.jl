@@ -38,12 +38,12 @@ block(blocks, group) = only(b for b in blocks if b.group === group)
 mu_model = @brm begin
     mu ~ 1 + x + (1 | g) + (1 | h)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 sigma_model = @brm begin
     mu ~ 1 + x + (1 | g)
     log(sigma) ~ 1 + (1 | h)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 fits = (; mu=SBBRMI(mu_model(train); mod=@__MODULE__, total_groups=()),
@@ -82,7 +82,7 @@ end
     bucket = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | p | h)
         log(sigma) ~ 1 + (1 | p | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(bucket(train); mod=@__MODULE__, total_groups=())
     for rp in (reprocess(sb, new_g; resample_groups=[:g]), reprocess(sb, same))
@@ -99,7 +99,7 @@ end
     nc = (; train..., h__nocor__1=[["u", "v", "w"][(i - 1) % 3 + 1] for i in 1:N])
     lit = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | h) + (1 | h__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(lit(nc); mod=@__MODULE__, total_groups=())
     @test block(ranef_blocks(sb), :h__nocor__1).levels == ["u", "v", "w"]
@@ -120,7 +120,7 @@ end
            h__nocor__1=[H_LEVELS[i % 3 + 1] for i in 1:N])
     m = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | h__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(m(sub); mod=@__MODULE__, total_groups=())
     for model in (sb, reprocess(sb, (; same..., h=["p", "p"], h__nocor__1=["q", "q"])),
@@ -133,7 +133,7 @@ end
 @testset "zerocorr `||` replay (todo `12u0ozx`)" begin
     zc = @brm begin
         mu ~ 1 + x + (1 | g) + (1 + x || h)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(zc(train); mod=@__MODULE__, total_groups=())
     @test [b.levels for b in ranef_blocks(sb) if b.group === :h] == [H_LEVELS, H_LEVELS]

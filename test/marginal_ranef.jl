@@ -33,9 +33,9 @@ const MR_BUILDER = @brm begin
     a_loc ~ 1 + x + (1 + x | p | subject)
     b_loc ~ 1 + (1 | p | subject)
     c_loc ~ 1 + (1 | p | subject)
-    ya ~ Normal(a_loc, 0.5)
-    yb ~ Normal(b_loc, 0.5)
-    yc ~ Normal(c_loc, 0.5)
+    ya .~ Normal.(a_loc, 0.5)
+    yb .~ Normal.(b_loc, 0.5)
+    yc .~ Normal.(c_loc, 0.5)
 end
 
 const MR_CONFIGURED = @brm begin
@@ -45,9 +45,9 @@ const MR_CONFIGURED = @brm begin
     sd(:, p) ~ Exponential(0.5)
     sd(b_loc, p) ~ Exponential(0.2)
     cor(:, p) ~ LKJCholesky(4, 2.0)
-    ya ~ Normal(a_loc, 0.5)
-    yb ~ Normal(b_loc, 0.5)
-    yc ~ Normal(c_loc, 0.5)
+    ya .~ Normal.(a_loc, 0.5)
+    yb .~ Normal.(b_loc, 0.5)
+    yc .~ Normal.(c_loc, 0.5)
 end
 
 # A linked predictor's gather is named after its linear predictor
@@ -56,9 +56,9 @@ const MR_LINKED = @brm begin
     a_loc ~ 1 + x + (1 + x | p | subject)
     log(b_loc) ~ 1 + (1 | p | subject)
     c_loc ~ 1 + (1 | p | subject)
-    ya ~ Normal(a_loc, 0.5)
-    yb ~ Normal(b_loc, 0.5)
-    yc ~ Normal(c_loc, 0.5)
+    ya .~ Normal.(a_loc, 0.5)
+    yb .~ Normal.(b_loc, 0.5)
+    yc .~ Normal.(c_loc, 0.5)
 end
 
 mr_build(builder, df; kwargs...) = SBBRMI(builder(df); mod=@__MODULE__, total_groups=(), kwargs...)
@@ -122,7 +122,7 @@ end
 
 @testset "fully observed responses keep the ordinary shared block" begin
     sb = mr_build(MR_BUILDER, MR_DF)
-    code = MR.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test occursin("cholesky_factor_corr[n_terms_p_subject] b_p_subject_L;",
                    mr_block(code, "parameters"))
     @test !occursin("b_p_subject_active", code)
@@ -130,7 +130,7 @@ end
 
 @testset "an omitted response integrates its margins out of the sampled block" begin
     sb = @test_logs (:warn, r"`yb` bind\(s\) no data column") mr_build(MR_BUILDER, MR_OMIT_B)
-    code = MR.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     params = mr_block(code, "parameters")
     @test occursin("cholesky_factor_corr[n_terms_p_subject_active] b_p_subject_active_L;", params)
@@ -195,7 +195,7 @@ end
 @testset "a linked predictor's margin is found through its emitted gather" begin
     sb = mr_build(MR_LINKED, MR_OMIT_B)
     @test sb.data[:b_p_subject_inactive_margins] == [3]
-    code = MR.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("r_log_b_loc_p_subject = b_p_subject[subject_idx, 3];",
                    mr_block(code, "generated quantities"))
@@ -204,7 +204,7 @@ end
 
 @testset "configured scale and correlation priors split by margin" begin
     sb = mr_build(MR_CONFIGURED, MR_OMIT_B)
-    code = MR.stan_code(sb)
+    code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("b_p_subject_active_L ~ lkj_corr_cholesky(b_p_subject_lkj_eta);", code)
     @test sb.data[:b_p_subject_onion_beta] == [2.0]
@@ -221,7 +221,7 @@ end
     fit_unc = BridgeStan.param_unc_names(StanBlocks.stan_instantiate(fit.model).model)
 
     centered = mr_build(MR_BUILDER, MR_OMIT_B; centered_groups=[:subject])
-    code = MR.stan_code(centered)
+    code = StanBlocks.stan_code(centered)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("b_p_subject_active_b_cols_bc", mr_block(code, "parameters"))
     @test LogDensityProblems.dimension(StanBlocks.stan_instantiate(centered.model)) == 21
@@ -231,7 +231,7 @@ end
     future = (; subject=[11, 11, 12, 12, 13, 13], x=[0.2, -0.4, 1.1, 0.3, -0.9, 0.6],
               ya=zeros(6), yc=zeros(6))
     replay = reprocess(fit, future; resample_groups=:subject)
-    code = MR.stan_code(replay)
+    code = StanBlocks.stan_code(replay)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     params = mr_block(code, "parameters")
     @test occursin("b_p_subject_active_L;", params)

@@ -86,7 +86,7 @@ builder = @brm begin
     log_rate ~ 1 + (1 | subject)
     exposure ~ decayed_events(obs_time, subject, event_time, event_subject,
                               event_amount; log_rate=log_rate)
-    y ~ Normal(exposure, sigma)
+    y .~ Normal.(exposure, sigma)
 end
 
 misnamed_builder = @brm begin
@@ -94,7 +94,7 @@ misnamed_builder = @brm begin
     log_rate ~ 1 + (1 | subject)
     exposure ~ decayed_events_misnamed(obs_time, subject, event_time, event_subject,
                                        event_amount; log_rate=log_rate)
-    y ~ Normal(exposure, sigma)
+    y .~ Normal.(exposure, sigma)
 end
 
 # Observation table (8 rows) and event table (5 rows) in one NamedTuple.
@@ -207,7 +207,7 @@ StanBlocks.@deffun _doubled(x::vector[n])::vector[n] = x .* 2.0
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(_doubled(mu), sigma)
+    y .~ Normal.(_doubled(mu), sigma)
 end
 df = (; x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0])
 end

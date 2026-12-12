@@ -51,7 +51,7 @@ end
     y = [rand(rng, Poisson(exp(0.3 + 0.4xi + ma[ai] + mb[bi]))) for (ai, bi, xi) in zip(a, b, x)]
     rk = RKBRMI(@brm (; a, b, x, y) begin
         log(mu) ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=(:a, :b))
     out = mode_checks(p)
@@ -68,7 +68,7 @@ end
     y = [rand(rng, Poisson(exp(0.2 + 0.5xi + e[gi]))) for (gi, xi) in zip(g, x)]
     rk = RKBRMI(@brm (; g, x, y) begin
         log(mu) ~ 1 + x + (1 | g)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD)
     @test p isa BRMStructuredLaplaceProblem

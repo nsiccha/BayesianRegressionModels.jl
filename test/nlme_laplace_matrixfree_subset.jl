@@ -18,7 +18,7 @@ using LogDensityProblems, LinearAlgebra
         else
             @brm d begin
                 log(mu) ~ 1 + (1 | a) + (1 | b)
-                y ~ Poisson(mu)
+                y .~ Poisson.(mu)
             end
         end)
         options = MatrixFreeLaplace(; probes=4)

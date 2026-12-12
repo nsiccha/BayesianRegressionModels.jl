@@ -7,9 +7,9 @@ const habitat = @brm begin
     eta ~ 1 + offset(log_area) + X
     effect(eta, Intercept) ~ Normal(-3., 2.)
     effect(eta, X) .~ Laplace.(0., scales)
-    intensity = exp(eta)
-    log_odds = intensity + log(-expm1(-intensity))
-    y ~ BernoulliLogit(log_odds)
+    intensity = exp.(eta)
+    log_odds = intensity + log.(-expm1.(-intensity))
+    y .~ BernoulliLogit.(log_odds)
 end
 
 function fixture(rows, width)
@@ -89,7 +89,7 @@ end
         mu ~ 0 + X
         effect(mu, X) ~ Normal(0, 2)
         effect(mu, X_col_1) ~ Normal(0, 3)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     d = (; X=reshape([0, 2, 4], 3, 1), y=[1., 2., -1.])
     m = model(d)
@@ -118,7 +118,7 @@ end
 @testset "matrix blocks retain their place among ordinary columns" begin
     builder = @brm begin
         mu ~ 1 + X + x + Z
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     data = (; X=[1 2; 3 4; 5 6], x=[0.1, 0.2, 0.3], Z=reshape([7., 8., 9.], :, 1),
         y=[0., 0.1, 0.2])

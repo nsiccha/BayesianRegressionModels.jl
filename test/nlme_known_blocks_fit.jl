@@ -32,7 +32,7 @@ known_model(data) = @brm data begin
     sd(mu, p, Intercept) = 0.6
     sd(mu, p, x) = 0.25
     cor(:, p) = [1.0 0.3; 0.3 1.0]
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const KNOWN_DATA = known_data(Xoshiro(20261108))

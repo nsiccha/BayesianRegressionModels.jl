@@ -7,17 +7,17 @@ const TEX_DESCRIPTION_DATA=(;x=[-0.4,0.2,0.8],y=[0.1,0.3,0.7])
 const TEX_DESCRIPTION_MODELS=(
     standard=@brm(TEX_DESCRIPTION_DATA, begin
         theta ~ TDist(7.0)
-        y ~ TDist(4.0)
+        y .~ TDist.(4.0)
     end),
     affine=@brm(TEX_DESCRIPTION_DATA, begin
         mu ~ 1+x
         sigma ~ Exponential(1)
-        y ~ LocationScale(mu,sigma,TDist(5.0))
+        y .~ LocationScale.(mu,sigma,TDist(5.0))
     end),
     wide=@brm(TEX_DESCRIPTION_DATA, begin
         mu ~ 1+x
         sigma ~ Exponential(1)
-        y ~ LocationScale(mu,
+        y .~ LocationScale.(mu,
             exp(sigma)+exp(sigma)^2+exp(sigma)^3+exp(sigma)^4+exp(sigma)^5,
             TDist(8.0))
     end),

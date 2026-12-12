@@ -69,10 +69,10 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(shift_param
     end))
     :done
 end
-const CHILD_FORMULA = "a ~ Normal(0, 1); sigma ~ Exponential(1); v = shift_parameter(a); mu = v + x; y ~ Normal(mu, sigma)"
+const CHILD_FORMULA = "a ~ Normal(0, 1); sigma ~ Exponential(1); v = shift_parameter(a); mu = v .+ x; y .~ Normal.(mu, sigma)"
 with_child(data) = brm(CHILD_FORMULA; mod=@__MODULE__)(data)
 fixed_child(data) = brm(replace(CHILD_FORMULA, "sigma ~ Exponential(1); " => "",
-    "Normal(mu, sigma)" => "Normal(mu, 1)"); mod=@__MODULE__)(data)
+    "Normal.(mu, sigma)" => "Normal.(mu, 1)"); mod=@__MODULE__)(data)
 
 # The cells call this module's functions and observe through `Normal`, a
 # name this module binds: the planner reads both from here.
@@ -83,7 +83,7 @@ provided(d) = @brm d begin
     sd(:, p) ~ Exponential(1)
     @plate for i in eachindex(log_CL)
         conc[i] = dosed_curve(t[i], dose[i], log_CL[i])
-        y[i] ~ Normal(conc[i], sigma)
+        y[i] .~ Normal.(conc[i], sigma)
     end
 end
 native(d) = @brm d begin
@@ -93,7 +93,7 @@ native(d) = @brm d begin
     sd(:, p) ~ Exponential(1)
     @plate for i in eachindex(log_CL)
         conc[i] = native_curve(t[i], dose[i], log_CL[i])
-        y[i] ~ Normal(conc[i], sigma)
+        y[i] .~ Normal.(conc[i], sigma)
     end
 end
 end
@@ -157,17 +157,17 @@ end
 module Second
     shift(x, a) = 2 .* x .+ a
 end
-const CALLABLE = "a ~ Normal(0, 1); sigma ~ Exponential(1); mu = shift(x, a); y ~ Normal(mu, sigma)"
+const CALLABLE = "a ~ Normal(0, 1); sigma ~ Exponential(1); mu = shift(x, a); y .~ Normal.(mu, sigma)"
 const EXPANSIONS = Ref(0)
 macro next_value()
     EXPANSIONS[] += 1
 end
-const WITH_MACRO = "c = constant(@next_value()); y ~ Normal(c, 1)"
-const FORMULA = "sigma ~ Exponential(1); mu ~ 1 + center(x); y ~ Normal(mu, sigma)"
-const WITH_CONSTANT = "c = constant(scale); shifted = x - c; sigma ~ Uniform(0, 3); mu ~ 1 + shifted; y ~ Normal(mu, sigma)"
+const WITH_MACRO = "c = constant(@next_value()); y .~ Normal.(c, 1)"
+const FORMULA = "sigma ~ Exponential(1); mu ~ 1 + center(x); y .~ Normal.(mu, sigma)"
+const WITH_CONSTANT = "c = constant(scale); shifted = x .- c; sigma ~ Uniform(0, 3); mu ~ 1 + shifted; y .~ Normal.(mu, sigma)"
 const WITH_CELL = quote
     c = constant(scale)
-    shifted = x - c
+    shifted = x .- c
     mu ~ 1 + shifted
     @plate for i in eachindex(mu)
         v[i] = mu[i] + c

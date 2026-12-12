@@ -31,8 +31,8 @@ periodic_hsgp_df = (;
     builder = @brm begin
         a ~ 0 + x + hsgp(z; k=3, cov=:periodic, period=8.0)
         b ~ 0 + x + hsgp(z; k=3, cov=:periodic, period=8.0)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     sb = SBBRMI(builder(periodic_hsgp_df); mod=@__MODULE__)
     # Each occurrence owns its basis data: same values, distinct keys.
@@ -57,7 +57,7 @@ end
 @testset "a lone periodic term keeps its historical carrier" begin
     builder = @brm begin
         mu ~ 1 + hsgp(z; k=3, cov=:periodic, period=8.0)
-        ya ~ Normal(mu, 1.0)
+        ya .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(builder(periodic_hsgp_df); mod=@__MODULE__)
     @test haskey(sb.data, :PHI_hsgp_z)
@@ -74,8 +74,8 @@ end
         builder = @brm begin
             a ~ 0 + x + hsgp(z; k=3, cov=:periodic, period=8.0)
             b ~ 0 + x + hsgp(z; k=3, cov=:periodic, period=8.0)
-            ya ~ Normal(a, 1.0)
-            yb ~ Normal(b, 1.0)
+            ya .~ Normal.(a, 1.0)
+            yb .~ Normal.(b, 1.0)
         end
         d = brm_descriptor(builder, periodic_hsgp_df; mod=@__MODULE__,
             name=:shared_periodic_hsgp)

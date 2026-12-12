@@ -22,14 +22,14 @@ const BRM = BayesianRegressionModels
 periodic_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + hsgp(t; k=2, cov=:periodic, period=24.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 mixed_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + hsgp(t; k=2, cov=:periodic, period=24.0) +
         hsgp(x; k=3, c=1.5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 periodic_df = (;

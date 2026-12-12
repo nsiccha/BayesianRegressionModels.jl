@@ -105,7 +105,7 @@ function svi_tight_model(data, K)
         sd(mu, subject) ~ LogNormal(-7.0, 0.01)
         mu ~ 0 + (1 | subject)
         @plate for i in eachindex(state)
-            y[i] ~ Normal($eta, sigma)
+            y[i] .~ Normal.($eta, sigma)
         end
     end; mod=@__MODULE__)(data)
 end

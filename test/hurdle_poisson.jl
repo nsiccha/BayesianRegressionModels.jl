@@ -52,7 +52,7 @@ end
 
 semantic_df = (; y=[0, 1, 2, 5, 0, 3])
 semantic_builder = @brm begin
-    y ~ HurdlePoisson(2.3, 0.35)
+    y .~ HurdlePoisson.(2.3, 0.35)
 end
 
 @testset "HurdlePoisson lowering is exact on every Stan path" begin
@@ -101,7 +101,7 @@ regression_df = (;
 regression_builder = @brm begin
     log(lambda) ~ 1 + x
     logit(p_zero) ~ 1
-    y ~ HurdlePoisson(lambda, p_zero)
+    y .~ HurdlePoisson.(lambda, p_zero)
 end
 
 @testset "HurdlePoisson accepts distributional lambda and p_zero" begin

@@ -8,7 +8,7 @@ builder = @brm begin
     mu ~ 1 + (1|school_effect|school)
     effect(mu,Intercept) ~ Normal(2,3)
     sd(:,school_effect) ~ Normal(0,1)
-    y ~ Normal(mu,0.5)
+    y .~ Normal.(mu,0.5)
 end
 data = (;school=repeat(1:6;inner=4),
     y=repeat(collect(range(0.5,3.5;length=6));inner=4) .+ repeat([-0.3,-0.1,0.1,0.3],6))

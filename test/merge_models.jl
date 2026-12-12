@@ -19,7 +19,7 @@ df = (; x=[-1.0, -0.5, 0.0, 0.5, 1.0, 1.5],
 # key order matches what `merge` produces: model keys, then appended priors).
 inline = @brm df begin
     log_ka ~ 1 + x + (1 | pk | subject)
-    y ~ Normal(log_ka, 0.2)
+    y .~ Normal.(log_ka, 0.2)
     effect(log_ka, Intercept) ~ Normal(log(1 / 8), 0.8)
     effect(log_ka, x) ~ Normal(0, 0.1)
     sd(:, pk) ~ Exponential(1)
@@ -28,7 +28,7 @@ end
 # The same model split into a structural fragment + a prior fragment.
 structure = @brm df begin
     log_ka ~ 1 + x + (1 | pk | subject)
-    y ~ Normal(log_ka, 0.2)
+    y .~ Normal.(log_ka, 0.2)
 end
 priors = @brm df begin
     effect(log_ka, Intercept) ~ Normal(log(1 / 8), 0.8)
@@ -90,7 +90,7 @@ end
 @testset "variadic merge folds left" begin
     a = @brm df begin
         log_ka ~ 1 + x + (1 | pk | subject)
-        y ~ Normal(log_ka, 0.2)
+        y .~ Normal.(log_ka, 0.2)
     end
     b = @brm df begin
         effect(log_ka, Intercept) ~ Normal(0, 1)

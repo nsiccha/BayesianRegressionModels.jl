@@ -12,13 +12,13 @@ const BRM = BayesianRegressionModels
     bounded ~ Uniform(.1, .9)
     z[1:length(x)] .~ Normal.(0, 1)
     derived = 2 * a
-    return x + derived + sd + bounded + z
+    return x .+ derived .+ sd .+ bounded .+ z
 end
 
 @brm function start_nested(x, center, spread)
     inner ~ start_field(x, center, spread)
     shift ~ Normal(center, .3)
-    return inner + shift
+    return inner .+ shift
 end
 
 @brm function start_rate(scale)
@@ -29,12 +29,12 @@ end
 @brm function start_shapes(x)
     simplex ~ Dirichlet([1., 2., 3.])
     L ~ LKJCholesky(3, 2.)
-    return x + simplex[1] + L[2, 1]
+    return x .+ simplex[1] .+ L[2, 1]
 end
 
 @brm function start_flat(x)
     a ~ Flat()
-    return x + a
+    return x .+ a
 end
 
 const START_DATA = (; xl=[-.4, .2, .7], xr=[.3, -.2],
@@ -45,8 +45,8 @@ const START_BUILDER = @brm begin
     first ~ start_nested(xl, center, .7)
     second ~ start_nested(xr, center, 1.2)
     shape ~ start_shapes(xl)
-    yl ~ Normal(left + first + shape, sigma)
-    yr ~ Normal(right + second, sigma)
+    yl .~ Normal.(left + first + shape, sigma)
+    yr .~ Normal.(right + second, sigma)
     center ~ Normal(.3, .4)
     sigma ~ Exponential(.6)
 end
@@ -126,7 +126,7 @@ end
         flat ~ Exponential(.5)
         scoped ~ start_rate(.5)
         dependent ~ Exponential(scoped)
-        y ~ Normal(flat + scoped + dependent, .2)
+        y .~ Normal.(flat + scoped + dependent, .2)
     end
     probe = RKBRMI(builder((; y=[.1, .2])))
     zero = BRM._rk_constrained_values(probe, brm_start(probe, (;)))
@@ -140,7 +140,7 @@ end
 
     unsupported = @brm begin
         field ~ start_flat(xl)
-        yl ~ Normal(field, 1.)
+        yl .~ Normal.(field, 1.)
     end
     flat = RKBRMI(unsupported(START_DATA))
     @test_throws "explicit initializer" brm_start(flat, (;); base=:prior_median)

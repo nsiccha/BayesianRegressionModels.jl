@@ -24,8 +24,8 @@ df = (; x=[0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
 hier_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | g)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(mu, 2 * sigma)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(mu, 2 * sigma)
 end
 
 module DescriptorFragments
@@ -40,7 +40,7 @@ StanBlocks.@deffun descriptor_fragment_outer(x::vector[n])::vector[n] =
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(descriptor_fragment_outer(mu), sigma)
+    y .~ Normal.(descriptor_fragment_outer(mu), sigma)
 end
 
 df = (; x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0])
@@ -92,7 +92,7 @@ end
     flat_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test brm_descriptor(flat_builder, df; mod=@__MODULE__).id != a.id
 end
@@ -103,7 +103,7 @@ end
         op_log_dose=collect(range(-1.0, 1.0; length=12)),
     )
     hsgp_builder = @brm begin
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
         mu ~ 1 + hsgp(op_log_dose; k=5)
         length_scale(:, hsgp(op_log_dose)) ~ LogNormal(0, 1)
         sd(:, hsgp(op_log_dose)) ~ LogNormal(0, 1)
@@ -188,7 +188,7 @@ end
     zs_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + zscale(x)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     d = brm_descriptor(zs_builder, df; mod=@__MODULE__)
 
@@ -223,7 +223,7 @@ end
     totals_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     auto = brm_descriptor(totals_builder, df; total_groups=:auto, mod=@__MODULE__)
     conventional = brm_descriptor(totals_builder, df; total_groups=(), mod=@__MODULE__)
@@ -235,7 +235,7 @@ end
     s2z_builder = @brm begin
         mu ~ 1 + (1 | g)
         effect(mu, Intercept) ~ Normal(0, 5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     s2z = brm_descriptor(SBBRMI(s2z_builder(df); mod=@__MODULE__,
         s2z_groups=[:g], s2z_rho=0.5, total_groups=()))
@@ -327,7 +327,7 @@ end
                    y=[-2.4, -2.2, -2.0, -1.8, -1.7, -1.5])
     linked_builder = @brm begin
         log(Vc) ~ 1 + weight
-        y ~ Normal(log(Vc), 0.2)
+        y .~ Normal.(log.(Vc), 0.2)
     end
     d = brm_descriptor(linked_builder, linked_df; mod=@__MODULE__, name=:linked)
     names = ["y_gen.1", "pop_log_Vc_beta_pop.1",
@@ -380,11 +380,11 @@ end
     cases = (
         (@brm(begin
             log(Vc) ~ 1 + x + (1 | g)
-            y ~ Normal(log(Vc), 0.2)
+            y .~ Normal.(log.(Vc), 0.2)
         end), :Vc, :log_Vc, "Vc = exp(log_Vc)", log),
         (@brm(begin
             logit(p) ~ 1 + x + (1 | g)
-            k ~ Binomial(n, p)
+            k .~ Binomial.(n, p)
         end), :p, :logit_p, "p = inv_logit(logit_p)", logit),
     )
     for (builder, public, eta, assignment, link) in cases
@@ -412,7 +412,7 @@ end
     categorical_builder = @brm begin
         log(Vc) ~ 1 + indication
         log(k10) ~ 1 + indication
-        y ~ Normal(log(Vc) + log(k10), 1.0)
+        y .~ Normal.(log.(Vc) + log.(k10), 1.0)
     end
     d = brm_descriptor(
         categorical_builder, categorical_df;
@@ -464,7 +464,7 @@ end
 
     reffed_builder = @brm begin
         mu ~ 0 + factor(indication; ref=3, cmc=false)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     reffed = brm_descriptor(
         reffed_builder, categorical_df;
@@ -484,7 +484,7 @@ end
     one_level_df = (; indication=fill(1, 4), y=zeros(4))
     one_level_builder = @brm begin
         mu ~ 1 + indication
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     one_level = brm_descriptor(
         one_level_builder, one_level_df;
@@ -501,7 +501,7 @@ end
     # no reference level, one coordinate per level -- here the lone level's.
     cells_builder = @brm begin
         mu ~ 0 + indication
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     one_cell = brm_population_effect_coordinates(
         brm_descriptor(cells_builder, one_level_df;
@@ -544,7 +544,7 @@ end
         op_log_dose=collect(range(-1.0, 1.0; length=n)),
     )
     term_builder = @brm begin
-        y ~ Normal(log_F, 1.0)
+        y .~ Normal.(log_F, 1.0)
         log_F ~ 0 + vessel_bottle + vessel_bottle_20 + vessel_tablet +
                     vessel_tablet_20 + mo(op_diet) + op_log_dose +
                     hsgp(op_log_dose; k=5)
@@ -717,7 +717,7 @@ end
     flat_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     d = brm_descriptor(flat_builder, df; mod=@__MODULE__)
     @test :reprocess in Symbol[op.name for op in d.operations]
@@ -728,7 +728,7 @@ end
     mm_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | mm(g1, g2; weights=(w1, w2)))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     mm_df = (;
         g1=["a", "a", "b"],
@@ -752,7 +752,7 @@ end
     mixed_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | mm(g1, g2; weights=(w1, w2))) + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     mixed_df = merge(mm_df, (; g=[1, 1, 2]))
     mixed_d = brm_descriptor(mixed_builder, mixed_df; mod=@__MODULE__)
@@ -917,7 +917,7 @@ toplevel_ragged_builder = @brm begin
         V = exp(lV)
         dd / V * exp(-(CL / V) * ts)
     end
-    dv ~ Normal(pred, sigma)
+    dv .~ Normal.(pred, sigma)
 end
 
 @testset "top-level ragged observation — carrier and segments by role" begin
@@ -1149,7 +1149,7 @@ end
     assign_builder = @brm begin
         r2_qt ~ Beta(1.0, 1.0)
         qt_scale = sqrt((1 - r2_qt) * V)
-        y ~ Normal(0, qt_scale)
+        y .~ Normal.(0, qt_scale)
     end
     d = brm_descriptor(assign_builder, assign_df; mod=@__MODULE__, name=:assigned)
 
@@ -1201,8 +1201,8 @@ end
     fold_df = (; d=[0.5, 1.0, 1.5, 2.0], y=[0.2, 0.8, 0.5, 0.9])
     fold_builder = @brm begin
         sigma ~ Exponential(1)
-        ld = log(d)
-        y ~ Normal(ld, sigma)
+        ld = log.(d)
+        y .~ Normal.(ld, sigma)
     end
     fold_d = brm_descriptor(fold_builder, fold_df; mod=@__MODULE__)
     @test isempty(brm_outputs(fold_d; logical=:ld))
@@ -1215,7 +1215,7 @@ end
     clash_builder = @brm begin
         mu ~ 1
         y_gen = mu * 2
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "reserved for the compiler's predictive twins" brm_descriptor(
         clash_builder, clash_df; mod=@__MODULE__)
@@ -1341,7 +1341,7 @@ end
     unconditioned = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     dp = brm_descriptor(unconditioned, (; x=df.x); mod=@__MODULE__)
     @test :predict in Symbol[op.name for op in dp.operations]

@@ -154,7 +154,7 @@ end
     rk = RKBRMI(@brm data begin
         mu ~ 1 + (1 | subject)
         beta ~ Normal(0, 1)
-        shared_y ~ Normal(beta, 1)
+        shared_y .~ Normal.(beta, 1)
         @plate for i in eachindex(y)
             y[i] ~ MvNormal([mu[left[i]], mu[right[i]]], C)
         end

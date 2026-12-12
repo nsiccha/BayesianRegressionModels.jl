@@ -10,27 +10,27 @@ const scalar_t_data = (; x=[-0.5, 0.0, 0.5], y=[-1.0, 0.1, 1.0],
     lo=fill(-1.0, 3), hi=fill(1.0, 3))
 const scalar_t_builder = @brm begin
     mu ~ 1 + x
-    y ~ censored(LocationScale(mu, 1, TDist(nu)); lower=lo, upper=hi)
+    y .~ censored.(LocationScale.(mu, 1, TDist(nu)), lo, hi)
 end
 const literal_t_builder = @brm begin
     mu ~ 1 + x
-    y ~ censored(LocationScale(mu, 1, TDist(6.0)); lower=lo, upper=hi)
+    y .~ censored.(LocationScale.(mu, 1, TDist(6.0)), lo, hi)
 end
 const unwrapped_t_builder = @brm begin
     mu ~ 1 + x
-    y ~ LocationScale(mu, 1, TDist(nu))
+    y .~ LocationScale.(mu, 1, TDist(nu))
 end
 const truncated_t_builder = @brm begin
     mu ~ 1 + x
-    y ~ truncated(LocationScale(mu, 1, TDist(nu)); lower=lo, upper=hi)
+    y .~ truncated.(LocationScale.(mu, 1, TDist(nu)), lo, hi)
 end
 const interval_t_builder = @brm begin
     mu ~ 1 + x
-    y ~ interval_censored(LocationScale(mu, 1, TDist(nu)); upper=hi)
+    y .~ interval_censored.(LocationScale.(mu, 1, TDist(nu)), hi)
 end
 const literal_bounds_t_builder = @brm begin
     mu ~ 1 + x
-    y ~ censored(LocationScale(mu, 1, TDist(nu)); lower=-1.0, upper=1.0)
+    y .~ censored.(LocationScale.(mu, 1, TDist(nu)); lower=-1.0, upper=1.0)
 end
 
 function scalar_t_findiff(f, u)

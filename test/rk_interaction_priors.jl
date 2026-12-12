@@ -27,7 +27,7 @@ const INTERACTION_FORMS = (
 )
 
 interaction_builder(term, priors...) = brm(Expr(:block,
-    :(mu ~ 1 + $term), priors..., :(y ~ Normal(mu, 0.8))); mod=@__MODULE__)
+    :(mu ~ 1 + $term), priors..., :(y .~ Normal.(mu, 0.8))); mod=@__MODULE__)
 
 function interaction_case(term, prior_kind, data=INTERACTION_DATA)
     seed = interaction_builder(term)(data)
@@ -68,7 +68,7 @@ end
     model = @brm begin
         mu ~ 1 + center(slope * x) + center(slope * x) & x2
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end
     brmi = model(INTERACTION_DATA)
     plan = BRM._brm_rk_plan(brmi)
@@ -81,7 +81,7 @@ end
         @testset "$term, standalone=$repeated" begin
             rhs = repeated ? :(1 + $term + x & $term) : :(1 + x & $term)
             builder = brm(Expr(:block, :(mu ~ $rhs),
-                :(effect(mu, :) ~ Normal(0, 2)), :(y ~ Normal(mu, 0.8))); mod=@__MODULE__)
+                :(effect(mu, :) ~ Normal(0, 2)), :(y .~ Normal.(mu, 0.8))); mod=@__MODULE__)
             brmi = builder(INTERACTION_DATA)
             rk, sb = RKBRMI(brmi), SBBRMI(brmi; mod=@__MODULE__)
             @test [t.label for t in only(rk.plan.predictors).terms] == popcoefnames(brmi, :mu)

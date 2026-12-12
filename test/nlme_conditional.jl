@@ -235,7 +235,7 @@ end
     other_brmi = @brm NLME_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + wt + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     other = brm_nlme_joint_map(RKBRMI(other_brmi),
         SBBRMI(other_brmi; mod=@__MODULE__, total_groups=());
@@ -248,7 +248,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + hsgp(t; k=3, domain=(-1.0, 1.0)) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     map = brm_nlme_joint_map(RKBRMI(brmi),
         SBBRMI(brmi; mod=@__MODULE__, total_groups=());
@@ -313,8 +313,8 @@ function nlme_stratified(data)
         sigma ~ Exponential(1)
         log(CL) ~ 1 + wt + (1 | gr(subject, by = arm))
         log(V) ~ 1 + (1 | subject)
-        m = dose / V * exp(-CL / V * t)
-        y ~ Normal(m, sigma)
+        m = dose ./ V .* exp.(-CL ./ V .* t)
+        y .~ Normal.(m, sigma)
     end
 end
 
@@ -323,8 +323,8 @@ function nlme_stratified_joint(data)
         sigma ~ Exponential(1)
         log(CL) ~ 1 + wt + (1 | pk | gr(subject, by = arm))
         log(V) ~ 1 + (1 | pk | gr(subject, by = arm))
-        m = dose / V * exp(-CL / V * t)
-        y ~ Normal(m, sigma)
+        m = dose ./ V .* exp.(-CL ./ V .* t)
+        y .~ Normal.(m, sigma)
     end
 end
 

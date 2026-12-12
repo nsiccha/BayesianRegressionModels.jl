@@ -53,7 +53,7 @@ const POOLED = quote
     log_gap[1:3] .~ Normal.(0.0, 1.0)
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        u ~ Normal(zero_gap[e], 0.5)
+        u .~ Normal.(zero_gap[e], 0.5)
         s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
         cuts = m .+ s .- mean(s)
         y[rows[e]] ~ Ordinal(Cumulative(), ProbitLink(), eta_data[rows[e]], cuts)
@@ -79,10 +79,10 @@ const FULL = quote
     log_disc ~ Normal(0.0, 0.3)
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        u ~ Normal(zero_gap[e], tau_gap)
+        u .~ Normal.(zero_gap[e], tau_gap)
         s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
         cuts = m .+ s .- mean(s)
-        y[rows[e]] ~ Ordinal(Cumulative(), ProbitLink(), eta[rows[e]], cuts,
+        y[rows[e]] .~ Ordinal.(Cumulative(), ProbitLink(), eta[rows[e]], cuts,
             exp(log_disc))
     end
 end
@@ -111,7 +111,7 @@ end
 const STAGES = quote
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        t ~ Normal(zero_stage[e], 1.0)
+        t .~ Normal.(zero_stage[e], 1.0)
         y[rows[e]] ~ Ordinal(StoppingRatio(), CloglogLink(), eta_data[rows[e]], t;
             discrimination = 0.7)
     end
@@ -133,7 +133,7 @@ end
 const RAW_CELL = quote
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        t ~ Normal(zero_stage[e], 1.0)
+        t .~ Normal.(zero_stage[e], 1.0)
         y[rows[e]] ~ Ordinal(Cumulative(), LogitLink(), eta_data[rows[e]], t)
     end
 end
@@ -161,7 +161,7 @@ const MODEL_SCOPE = quote
     c[1:4] .~ Normal.(0.0, 1.0)
     b ~ Normal(0.0, 1.0)
     eta = b * x
-    y ~ Ordinal(Cumulative(), ProbitLink(), eta, c)
+    y .~ Ordinal.(Cumulative(), ProbitLink(), eta, Ref(c))
 end
 
 function shared_oracle(c; b = nothing, link = LogitLink(), disc = 1.5)
@@ -313,14 +313,14 @@ end
 end
 
 # Thresholds ordered by construction, at model scope: prior draws are valid.
-# (A model-scope value applies per row, so it is written without dots.)
+# Each response takes one predictor value and the entire vector of cutpoints.
 const MODEL_SCOPE_GAPS = quote
     c1 ~ Normal(-1.0, 1.0)
     log_gap[1:3] .~ Normal.(0.0, 1.0)
-    cuts = cumsum(vcat(c1, exp(log_gap)))
+    cuts = cumsum(vcat(c1, exp.(log_gap)))
     b ~ Normal(0.0, 1.0)
     eta = b * x
-    y ~ Ordinal(Cumulative(), ProbitLink(), eta, cuts)
+    y .~ Ordinal.(Cumulative(), ProbitLink(), eta, Ref(cuts))
 end
 
 @testset "an omitted response: prior draws (SBBRMI)" begin
@@ -502,7 +502,7 @@ end
         c[1:4] .~ Normal.(0.0, 1.0)
         b ~ Normal(0.0, 1.0)
         eta = b * x
-        y ~ Ordinal(StoppingRatio(), ProbitLink(), eta, c; per_threshold = (x,))
+        y .~ Ordinal.(StoppingRatio(), ProbitLink(), eta, Ref(c); per_threshold = (x,))
     end
     err = try SBBRMI(model(effects); mod = @__MODULE__); nothing catch e; sprint(showerror, e) end
     @test err !== nothing && occursin("write threshold effects into the thresholds", err)

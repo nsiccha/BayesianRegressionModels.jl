@@ -142,30 +142,30 @@ end
         brm_correlated_group_effects=[.1,.2,.3,.4],y=[.2,-.1,.3,-.2])
     smooth_data = (; x=collect(range(-1., 1.; length=12)), y=fill(.2, 12))
     cases=(
-        ("one margin", @brm(data,begin mu ~ 0 + (1|g); y ~ Normal(mu,1.) end)),
-        ("reused definition", @brm(data,begin mu ~ 1 + (1|g) + (1|h); y ~ Normal(mu,1.) end)),
+        ("one margin", @brm(data,begin mu ~ 0 + (1|g); y .~ Normal.(mu,1.) end)),
+        ("reused definition", @brm(data,begin mu ~ 1 + (1|g) + (1|h); y .~ Normal.(mu,1.) end)),
         ("correlated", @brm(data,begin mu ~ 1 + x + (1+x|block|g)
             sd(:,block) ~ Exponential(.7); cor(:,block) ~ LKJCholesky(2,3.)
-            y ~ Normal(mu,1.) end)),
+            y .~ Normal.(mu,1.) end)),
         ("callable name collision", @brm(data,begin
             mu ~ 1 + brm_correlated_group_effects + (1+x|g)
-            y ~ Normal(mu,1.) end)),
+            y .~ Normal.(mu,1.) end)),
         ("multi-membership", @brm(data,begin
-            mu ~ 1 + (1|mm(g,membership)); y ~ Normal(mu,1.) end)),
+            mu ~ 1 + (1|mm(g,membership)); y .~ Normal.(mu,1.) end)),
         ("correlated weighted multi-membership", @brm(data,begin
             mu ~ 1 + (1+x|mm(g,membership;weights=(w1,w2)))
-            y ~ Normal(mu,1.) end)),
-        ("HSGP", @brm(data,begin mu ~ 1 + hsgp(x;k=3); y ~ Normal(mu,1.) end)),
+            y .~ Normal.(mu,1.) end)),
+        ("HSGP", @brm(data,begin mu ~ 1 + hsgp(x;k=3); y .~ Normal.(mu,1.) end)),
         ("anisotropic HSGP", @brm(data,begin mu ~ 1 + hsgp(x,w;k=(2,2),iso=false)
-            y ~ Normal(mu,1.) end)),
+            y .~ Normal.(mu,1.) end)),
         ("periodic HSGP", @brm(data,begin mu ~ 1 + hsgp(x;k=3,cov=:periodic,period=2.)
-            y ~ Normal(mu,1.) end)),
-        ("grouped HSGP", @brm(data,begin mu ~ 1 + hsgp(x;k=3,by=g); y ~ Normal(mu,1.) end)),
-        ("smooth", @brm(smooth_data,begin mu ~ 1 + s(x); y ~ Normal(mu,1.) end)),
-        ("monotonic", @brm(data,begin mu ~ 1 + mo(c); y ~ Normal(mu,1.) end)),
-        ("GP", @brm(data,begin mu ~ 1 + gp(x); y ~ Normal(mu,1.) end)),
-        ("AR(1)", @brm(data,begin mu ~ 1 + ar(t; p=1); y ~ Normal(mu,1.) end)),
-        ("differenced AR(1)", @brm(data,begin mu ~ 1 + dar(t); y ~ Normal(mu,1.) end)))
+            y .~ Normal.(mu,1.) end)),
+        ("grouped HSGP", @brm(data,begin mu ~ 1 + hsgp(x;k=3,by=g); y .~ Normal.(mu,1.) end)),
+        ("smooth", @brm(smooth_data,begin mu ~ 1 + s(x); y .~ Normal.(mu,1.) end)),
+        ("monotonic", @brm(data,begin mu ~ 1 + mo(c); y .~ Normal.(mu,1.) end)),
+        ("GP", @brm(data,begin mu ~ 1 + gp(x); y .~ Normal.(mu,1.) end)),
+        ("AR(1)", @brm(data,begin mu ~ 1 + ar(t; p=1); y .~ Normal.(mu,1.) end)),
+        ("differenced AR(1)", @brm(data,begin mu ~ 1 + dar(t); y .~ Normal.(mu,1.) end)))
     for (label,model) in cases
         @stestset "$label" begin
             println("checking statistical block: ", label)
@@ -202,36 +202,36 @@ const CASES = (
         sd(:, p) ~ Exponential(0.7)
         cor(:, p) ~ LKJCholesky(2, 3.0)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "two scalar groups share one definition" => () -> @brm(DATA, begin
         mu ~ 1 + (1 | g) + (1 | h)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     "mixed population families" => () -> @brm(DATA, begin
         mu ~ 1 + x + w
         effect(mu, x) ~ Laplace(0, 2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     "component name collision" => () -> @brm(DATA, begin
         mu ~ 1 + x + brm_population_effects + (1 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     "multi-membership" => () -> @brm(DATA, begin
         mu ~ 1 + (1 + x | mm(g, membership))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     "two HSGPs share one definition" => () -> @brm(DATA, begin
         mu ~ 1 + hsgp(x; k=3) + hsgp(w; k=3)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     "anisotropic and periodic HSGP" => () -> @brm(DATA, begin
         mu ~ 1 + hsgp(x, w; k=(2, 2), iso=false) + hsgp(w; k=2, cov=:periodic, period=2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     "stratified group" => () -> @brm(DATA, begin
         mu ~ 1 + (1 + x | gr(g; by=s))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
 )
 

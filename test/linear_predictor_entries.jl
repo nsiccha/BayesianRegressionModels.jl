@@ -27,8 +27,8 @@ lpe_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | g)
     log(spread) ~ 1 + w
-    y ~ Normal(mu, sigma)
-    z ~ Normal(mu, spread)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(mu, spread)
 end
 
 @testset "named formula terms preserve grouping metadata" begin
@@ -42,8 +42,8 @@ end
         ("1 + hsgp(x; by=g, at=pos, multiply=w)",
          "1 + (curve = hsgp(x; by=g, at=pos, multiply=w))"),
     )
-        control = brm("mu ~ $unnamed; y ~ Normal(mu, 1)"; mod=@__MODULE__)(data)
-        model = brm("mu ~ $named; y ~ Normal(mu, 1)"; mod=@__MODULE__)(data)
+        control = brm("mu ~ $unnamed; y .~ Normal.(mu, 1)"; mod=@__MODULE__)(data)
+        model = brm("mu ~ $named; y .~ Normal.(mu, 1)"; mod=@__MODULE__)(data)
         entry = only(filter(lp -> lp.name === :mu, linear_predictors(model)))
         @test grouping_factors(model, entry) == grouping_factors(control, :mu) == [:g]
         @test grouping_factors(model, :curve) == [:g]
@@ -53,7 +53,7 @@ end
 
     mixed = @brm data begin
         mu ~ 1 + (curve = hsgp(x; by=g)) + (1 | h)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test grouping_factors(mixed, :mu) == [:h, :g]
     @test [o.response for o in hierarchical_outcomes(mixed)] == [:y]
@@ -61,7 +61,7 @@ end
     repeated = @brm data begin
         mu ~ 1 + (curve = hsgp(x; by=g) + (1 + w | mm(h, k; weights=(z, z)))) +
             ((1 || h) + hsgp(w; by=k)) + offset(curve)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     # Named definitions, repeated reads and nested sums preserve the existing
     # RE-before-HSGP order, including every membership column, without duplicates.
@@ -75,7 +75,7 @@ end
 
     ungrouped = @brm data begin
         mu ~ 1 + (curve = hsgp(x))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test isempty(grouping_factors(ungrouped, :mu))
     @test isempty(hierarchical_outcomes(ungrouped))
@@ -139,7 +139,7 @@ end
 
     for rhs in ("hsgp(x; by=g)", "1 + hsgp(x; by=g)",
                 "1 + (x + hsgp(w; by=g))")
-        model = brm("mu ~ $rhs; y ~ Normal(mu, 1)"; mod=@__MODULE__)(LPE_DATA)
+        model = brm("mu ~ $rhs; y .~ Normal.(mu, 1)"; mod=@__MODULE__)(LPE_DATA)
         expected = rhs == "1 + (x + hsgp(w; by=g))" ? [:x, :w, :g] : [:x, :g]
         entry = only(filter(lp -> lp.name === :mu, linear_predictors(model)))
         @test dependencies(model, entry) == (; data=expected, intermediates=Symbol[])
@@ -148,17 +148,25 @@ end
 
     nested = @brm LPE_DATA begin
         mu ~ 1 + x
-        y ~ truncated(Normal(mu, 1); lower=-exp(w), upper=exp(z) + mu)
+        y .~ truncated.(Normal.(mu, 1), -exp.(w), exp.(z) + mu)
     end
-    # Positional reads come first, then keyword values in their authored order;
-    # repeated references to mu and its data column appear only once.
+    # The bounds vary by row. Repeated reads of mu and x appear only once.
     @test dependencies(nested, :y) ==
         (; data=[:x, :w, :z], intermediates=[:mu])
+
+    # Shared bounds are keywords. Visit them after positional arguments in
+    # the order they were written.
+    shared = @brm merge(LPE_DATA, (; lo=0.1, hi=4.5)) begin
+        mu ~ 1 + x
+        y .~ truncated.(Normal.(mu, 1); lower=-exp(lo), upper=exp(hi))
+    end
+    @test dependencies(shared, :y) ==
+        (; data=[:x, :lo, :hi], intermediates=[:mu])
 
     predicted_bound = @brm LPE_DATA begin
         mu ~ 1 + x
         log(bound) ~ 1 + w
-        y ~ truncated(Normal(mu, 1); lower=-bound, upper=bound + mu)
+        y .~ truncated.(Normal.(mu, 1), -bound, bound + mu)
     end
     @test dependencies(predicted_bound, :y) ==
         (; data=[:x, :w], intermediates=[:mu, :bound])
@@ -166,7 +174,7 @@ end
     assigned_law = @brm LPE_DATA begin
         mu ~ 1 + x
         log(bound) ~ 1 + w
-        law = truncated(Normal(mu, 1); lower=-bound, upper=bound + mu)
+        law = truncated.(Normal.(mu, 1), -bound, bound + mu)
         y ~ law
     end
     @test dependencies(assigned_law, :y) ==
@@ -179,7 +187,7 @@ end
     data = merge(LPE_DATA, (; h=repeat(["u", "v"], 6)))
     for rhs in ("hsgp(x; by=g)", "1 + hsgp(x; by=g)",
                 "1 + (x + hsgp(w; by=g))", "(hsgp(x; by=g) + w) + 1")
-        model = brm("mu ~ $rhs; y ~ Normal(mu, 1)"; mod=@__MODULE__)(data)
+        model = brm("mu ~ $rhs; y .~ Normal.(mu, 1)"; mod=@__MODULE__)(data)
         entry = only(filter(lp -> lp.name === :mu, linear_predictors(model)))
         @test grouping_factors(model, :mu) == [:g]
         @test grouping_factors(model, entry) == [:g]
@@ -188,14 +196,14 @@ end
 
     repeated = @brm data begin
         mu ~ (hsgp(x; by=g) + hsgp(w; by=h)) + hsgp(x; by=g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test grouping_factors(repeated, :mu) == [:g, :h]
     @test dependencies(repeated, :mu).data == [:x, :g, :w, :h]
 
     mixed = @brm data begin
         mu ~ 1 + (hsgp(x; by=g) + (1 | h))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     # Keep the existing order: ordinary random-effect groups before HSGP groups.
     @test grouping_factors(mixed, :mu) == [:h, :g]
@@ -203,7 +211,7 @@ end
 
     ungrouped = @brm data begin
         mu ~ 1 + (x + hsgp(w))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test isempty(grouping_factors(ungrouped, :mu))
     @test isempty(hierarchical_outcomes(ungrouped))

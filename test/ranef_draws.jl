@@ -51,8 +51,8 @@ shared_builder = @brm begin
     tau_z ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject) + (1 | site)
     nu ~ 1 + (1 | p | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, tau_z)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, tau_z)
 end
 student_builder = @brm begin
     sigma ~ Exponential(1)
@@ -60,8 +60,8 @@ student_builder = @brm begin
     mu ~ 1 + x + (1 + x | p | subject) + (1 + x | site)
     nu ~ 1 + (1 | p | subject)
     ranef(:, p) ~ TDist(4)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, tau_z)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, tau_z)
 end
 generic_builder = @brm begin
     sigma ~ Exponential(1)
@@ -70,35 +70,35 @@ generic_builder = @brm begin
     nu ~ 1 + (1 | p | subject)
     sd(mu, p, x) ~ Exponential(1 / 4)
     cor(:, p) ~ LKJCholesky(3, 2)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, tau_z)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, tau_z)
 end
 nocor_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x || subject) + (1 + x | site)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 totals_builder = @brm begin
     sigma ~ Exponential(1)
     tau_z ~ Exponential(1)
     mu ~ 1 + x + (1 + x || subject)
     nu ~ 1 + (1 | q | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, tau_z)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, tau_z)
 end
 known_mixed_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(mu, p, Intercept) = sqrt(0.1)
     sd(mu, p, x) ~ Exponential(0.5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 known_all_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(:, p) = omega_sd
     cor(:, p) = [1 0.3; 0.3 1]
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 r2d2_bucket_builder = @brm begin
     sigma ~ Exponential(1)
@@ -107,31 +107,31 @@ r2d2_bucket_builder = @brm begin
     sd(:, p) ~ r2d2(mean_R2 = 0.5, prec_R2 = 2, concentration = 1,
                     reference_scale = sigma)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(log_Vc + log_k10, sigma)
+    y .~ Normal.(log_Vc + log_k10, sigma)
 end
 r2d2_flat_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
     effect(mu, :) ~ r2d2(R2 = Beta(1, 1), tau_bsv = 0.5, alpha = 1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 mm_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 stratified_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | gr(site, by = group_of_site))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 stratified_id_builder = @brm begin
     sigma ~ Exponential(1)
     tau_z ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | gr(subject, by = arm))
     nu ~ 1 + (1 | p | gr(subject, by = arm))
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, tau_z)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, tau_z)
 end
 
 # Sum-to-zero blocks on `site` that claim one-margin `|ID|` buckets: `mu`'s
@@ -144,8 +144,8 @@ s2z_builder = @brm begin
     mu ~ 1 + x + (1 | a | site) + (0 + x | b | site) + (1 | subject)
     nu ~ 1 + (1 | q | site)
     sd(:, b) ~ Exponential(2)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, tau_z)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, tau_z)
 end
 const S2Z_SITE = (; total_groups = (), s2z_groups = [:site], s2z_rho = 0.5)
 

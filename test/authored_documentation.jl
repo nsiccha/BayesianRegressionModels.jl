@@ -11,7 +11,7 @@ const DOC_SOURCE = quote
     "Observation scale."
     sigma ~ Exponential(1)
     "Measured response."
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     "Intercept prior."
     effect(mu, Intercept) ~ Normal(0, 2)
 end
@@ -59,12 +59,12 @@ doc_signature(x) = [(d.path, d.owner, d.markdown) for d in brm_documentation(x)]
     macro_model = @brm DOC_DATA begin
         "Mean value."
         mu ~ 1 + x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test only(brm_documentation(macro_model; path=:mu)).markdown == "Mean value."
     @test nodocs(macro_model) == nodocs(brm(BRM._brm_strip_docs(quote
         mu ~ 1 + x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end); mod=@__MODULE__)(DOC_DATA))
 end
 
@@ -89,7 +89,7 @@ end
     @test only(brm_documentation(merge(m, replacement); path=:q)).markdown == "Replacement predictor."
     bare = brm(:(log(q) ~ 1); mod=@__MODULE__)(DOC_DATA)
     @test isempty(brm_documentation(merge(m, bare); path=:q))
-    read = brm(:(y ~ Normal(q, 1)); mod=@__MODULE__)(DOC_DATA)
+    read = brm(:(y .~ Normal.(q, 1)); mod=@__MODULE__)(DOC_DATA)
     @test only(brm_documentation(merge(m, read); path=:q)).markdown == "Shared predictor explanation."
     @test only(brm_documentation(brm(string(m); mod=@__MODULE__)(DOC_DATA); path=:q)).markdown == "Shared predictor explanation."
 end
@@ -125,7 +125,7 @@ end
                     h[t] ~ Normal(h[t - 1], 1)
                 end
             end
-            y[i] ~ Normal(h, 1)
+            y[i] .~ Normal.(h, 1)
         end
     end
     scan_data = (; y=[[0.1, 0.2], [0.3, 0.4]], T=2)

@@ -57,9 +57,9 @@ function check_labels(sb, data, expected)
 end
 
 @testset "categorical margins follow the fitted indicators" begin
-    cells = @brm begin mu ~ 1 + (0 + c | g); y ~ Normal(mu, 1.0) end
-    contrasts = @brm begin mu ~ 1 + (1 + c | g); y ~ Normal(mu, 1.0) end
-    independent = @brm begin mu ~ 1 + (0 + c || g); y ~ Normal(mu, 1.0) end
+    cells = @brm begin mu ~ 1 + (0 + c | g); y .~ Normal.(mu, 1.0) end
+    contrasts = @brm begin mu ~ 1 + (1 + c | g); y .~ Normal.(mu, 1.0) end
+    independent = @brm begin mu ~ 1 + (0 + c || g); y .~ Normal.(mu, 1.0) end
     for (c, levels) in ((DATA.c, ["a", "b", "c"]),
             (CA.categorical(DATA.c; levels=["c", "a", "b"]), ["c", "a", "b"]),
             (repeat([30, 10, 20], 4), [10, 20, 30]),
@@ -81,17 +81,17 @@ end
         end
     end
     for (builder, levels) in (
-            (@brm(begin mu ~ 1 + (0 + factor(c; ref="c") | g); y ~ Normal(mu, 1.0) end), ["c", "b", "a"]),
-            (@brm(begin mu ~ 1 + (1 + factor(c; ref="c") | g); y ~ Normal(mu, 1.0) end), ["b", "a"]),
-            (@brm(begin mu ~ 1 + (0 + factor(c; cmc=false) | g); y ~ Normal(mu, 1.0) end), ["b", "c"]))
+            (@brm(begin mu ~ 1 + (0 + factor(c; ref="c") | g); y .~ Normal.(mu, 1.0) end), ["c", "b", "a"]),
+            (@brm(begin mu ~ 1 + (1 + factor(c; ref="c") | g); y .~ Normal.(mu, 1.0) end), ["b", "a"]),
+            (@brm(begin mu ~ 1 + (0 + factor(c; cmc=false) | g); y .~ Normal.(mu, 1.0) end), ["b", "c"]))
         check_labels(SBBRMI(builder(DATA); mod=@__MODULE__, total_groups=()), DATA, (; mu=levels))
     end
     # Integer reference coding swaps the source values 1 and ref. The label
     # must undo that coding; reporting the dummy's numeric code is wrong.
     integer_data = merge(DATA, (; c=repeat([3, 1, 2], 4)))
     for (builder, levels) in (
-            (@brm(begin mu ~ 1 + (0 + factor(c; ref=3) | g); y ~ Normal(mu, 1.0) end), [3, 2, 1]),
-            (@brm(begin mu ~ 1 + (1 + factor(c; ref=3) | g); y ~ Normal(mu, 1.0) end), [2, 1]))
+            (@brm(begin mu ~ 1 + (0 + factor(c; ref=3) | g); y .~ Normal.(mu, 1.0) end), [3, 2, 1]),
+            (@brm(begin mu ~ 1 + (1 + factor(c; ref=3) | g); y .~ Normal.(mu, 1.0) end), [2, 1]))
         sb = SBBRMI(builder(integer_data); mod=@__MODULE__, total_groups=())
         check_labels(sb, integer_data, (; mu=levels))
         subset = (; c=[3, 1], g=["west", "east"], x=[0.1, -0.3], y=zeros(2))
@@ -105,7 +105,7 @@ end
         log(sigma) ~ 1 + (1 + c | p | g)
         atanh(phi) ~ 1 + (0 + c | p | g)
         sd(mu, p, c_dummy_2) = 0.4
-        y ~ Normal(mu + phi, sigma)
+        y .~ Normal.(mu + phi, sigma)
     end
     sb = SBBRMI(builder(DATA); mod=@__MODULE__, total_groups=())
     expected = (; mu=["a", "b", "c"], sigma=["b", "c"], phi=["a", "b", "c"])
@@ -121,10 +121,10 @@ end
 end
 
 @testset "labels do not change draws or infer categories from column names" begin
-    builder = @brm begin mu ~ 1 + (0 + c | g); y ~ Normal(mu, 1.0) end
+    builder = @brm begin mu ~ 1 + (0 + c | g); y .~ Normal.(mu, 1.0) end
     twin = @brm begin
         mu ~ 1 + (0 + c_dummy_1 + c_dummy_2 + c_dummy_3 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     data = (; DATA..., c_dummy_1=Float64.(DATA.c .== "a"),
         c_dummy_2=Float64.(DATA.c .== "b"), c_dummy_3=Float64.(DATA.c .== "c"))

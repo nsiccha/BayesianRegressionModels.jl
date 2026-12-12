@@ -51,7 +51,7 @@ end
         m ~ Normal(0.0, 1.0)
         scale ~ LogNormal(log(0.7), 0.3)
         loc ~ Normal(m + 0.5, exp(-1.0))
-        y ~ Normal(loc, scale)
+        y .~ Normal.(loc, scale)
     end
     law(p) = logpdf(Normal(), p.m) +
         logpdf(LogNormal(log(0.7), 0.3), p.scale) + log(p.scale) +
@@ -124,7 +124,7 @@ end
         s ~ truncated(Normal(1.0, 1.0), 0.0, Inf)
         half ~ truncated(Normal(0.0, 1.0), 0.0, Inf)
         loc = p + d + half
-        y ~ Normal(loc, s)
+        y .~ Normal.(loc, s)
     end
     law(q) = logpdf(truncated(Beta(1.0, 100.0), 0.0, 0.2), q.p) +
         interval_jacobian(q.p, 0.0, 0.2) +
@@ -140,7 +140,7 @@ end
     @test occursin("half ~ HalfNormal(1.0)", source)
     @test_throws "lower < upper" RKBRMI(@brm SPELLING_DATA begin
         p ~ truncated(Beta(1.0, 2.0), 0.5, 0.2)
-        y ~ Normal(p, 1.0)
+        y .~ Normal.(p, 1.0)
     end)
 
     # Sampled bounds stay live, as SBBRMI's `truncated` keeps them
@@ -148,7 +148,7 @@ end
     live = @brm SPELLING_DATA begin
         location ~ Normal(0.0, 1.0)
         bounded ~ truncated(Cauchy(0.2, 0.7); lower=location, upper=location + 2)
-        y ~ Normal(bounded, 1.0)
+        y .~ Normal.(bounded, 1.0)
     end
     live_law(q) = logpdf(Normal(), q.location) +
         logpdf(truncated(Cauchy(0.2, 0.7), q.location, q.location + 2), q.bounded) +
@@ -164,7 +164,7 @@ end
         mu ~ 1 + (1 | a | g) + (1 | b | h)
         sd(:, a) ~ Normal(0.0, 1.0; lower=0.0)
         sd(:, b) ~ Exponential(0.5; upper=2.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     law(p) = begin
         ba, bb = p.b_a_g, p.b_b_h
@@ -186,7 +186,7 @@ end
         sigma ~ Exponential(1.0)
         mu ~ 1 + (1 | a | g)
         sd(:, a) ~ truncated(Normal(0.0, 1.0), 0.0, Inf)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     truncated_law(p) = begin
         ba = p.b_a_g
@@ -204,7 +204,7 @@ end
         mu ~ 1 + x + (1 + x | a | g)
         sd(mu, a, Intercept) ~ Normal(0.0, 1.0; lower=0.0)
         sd(mu, a, x) ~ Normal(0.0, 0.5; upper=1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     source = emitted_source(check_prior_spelling(margins, "scale-margins"))
     @test occursin("restricted(Normal(0.0, 0.5), 0.0, 1.0)", source)
@@ -225,7 +225,7 @@ const SPELLING_CELL = @brm begin
     rows = groups(row_subject => subject)
     @plate for i in eachindex(base)
         m[i] = base[i] .+ amp[i] .* t[rows[i]] .+ p .+ d
-        y[rows[i]] ~ Normal(m[i], rho)
+        y[rows[i]] .~ Normal.(m[i], rho)
     end
 end
 

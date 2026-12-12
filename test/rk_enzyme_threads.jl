@@ -37,19 +37,19 @@ end
 _ranef_problem() = _sampler_problem(@brm _grouped_data() begin
     mu ~ 1 + x + z + (1 + x + z | ID | g)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end)
 
 _hsgp_problem() = _sampler_problem(@brm (; x=collect(range(-1, 1; length=40)),
         y=sin.(3 .* range(-1, 1; length=40))) begin
     mu ~ 1 + hsgp(x; k=8)
     log(sigma) ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end)
 
 _logit_problem() = _sampler_problem(@brm _grouped_data() begin
     eta ~ 1 + x + z + (1 | g)
-    yb ~ BernoulliLogit(eta)
+    yb .~ BernoulliLogit.(eta)
 end)
 
 const _PK_DATA = (; subject=["a", "b", "c", "d"], dose=[100.0, 80.0, 120.0, 90.0],

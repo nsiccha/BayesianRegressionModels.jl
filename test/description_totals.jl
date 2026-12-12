@@ -32,7 +32,7 @@ end
         sd(:, shift) ~ Normal(0.0, 0.5)
         effect(mu, Intercept) ~ Normal(0.0, 2.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     (; r, c) = totals_pair(m)
     @test r.complete && c.complete
@@ -68,7 +68,7 @@ end
     m = @brm TOTALS_DATA begin
         mu ~ 1 + (1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     (; r, c) = totals_pair(m)
     @test r.complete
@@ -89,7 +89,7 @@ end
         effect(mu, Intercept) ~ Normal(5.0, 2.0)
         effect(mu, x) ~ Normal(0.0, 0.1)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     (; auto, r, c) = totals_pair(m)
     @test occursin("pop_mu_beta_pop ~ normal([0.0]', [0.1]');", StanBlocks.stan_code(auto))
@@ -107,7 +107,7 @@ end
     m = @brm TOTALS_DATA begin
         mu ~ 1 + x + (1 + x || g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     (; r, c) = totals_pair(m)
     @test r.complete
@@ -128,7 +128,7 @@ end
         mu ~ 1 + (1 | g)
         effect(mu, Intercept) ~ TDist(3)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     r = brm_description(SBBRMI(t; mod=@__MODULE__, total_groups=:auto))
     @test r.complete
@@ -142,7 +142,7 @@ end
         mu ~ 1 + (1 | g)
         effect(mu, Intercept) ~ Flat()
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     (; r, c) = totals_pair(flat)
     @test r.complete && c.complete
@@ -163,7 +163,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
         mu ~ 1 + t2(x, z)
         sd(:, t2(x, z), rr) ~ Exponential(3)
         sd(:, t2(x, z), nr) ~ Exponential(0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(mixed; mod=@__MODULE__, total_groups=())
     mixed_code = StanBlocks.stan_code(sb)
@@ -186,7 +186,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
         sd(:, t2(x, z), rr) ~ Exponential(3)
         sd(:, t2(x, z), rn) ~ Exponential(1)
         sd(:, t2(x, z), nr) ~ Exponential(0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(same; mod=@__MODULE__, total_groups=())
     @test occursin("t2_mu_x_z_sd_pen ~ exponential([0.3333333333333333, 1.0, 2.0]');",
@@ -208,7 +208,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
         mu ~ 1 + s(x)
         sd(:, s(x)) ~ Exponential(2)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     r = brm_description(SBBRMI(m; mod=@__MODULE__, total_groups=()))
     @test r.complete
@@ -224,7 +224,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
         mu ~ 1 + s(x)
         sd(:, s(x)) ~ positive_factory()
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(custom; mod=@__MODULE__, total_groups=())
     gap = brm_description(sb)
@@ -241,7 +241,7 @@ end
         sd(:, t2(x, z), rr) ~ restricted(Normal(0.0, 1.0); lower=0.25, upper=2.5)
         sd(:, t2(x, z), rn) ~ restricted(Normal(0.5, 1.0); lower=0.25, upper=2.5)
         sd(:, t2(x, z), nr) ~ Exponential(0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(bounded; mod=@__MODULE__, total_groups=())
     code = StanBlocks.stan_code(sb)
@@ -267,7 +267,7 @@ end
     m = @brm TOTALS_DATA begin
         mu ~ 1 + (1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     r = brm_description(SBBRMI(m; mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.0, total_groups=:auto))
     @test !r.complete
@@ -282,8 +282,8 @@ end
         effect(log_CL, Intercept) ~ Normal(0.0, 2.0)
         pk = groups(pk_subject => subject)
         @plate for i in eachindex(log_CL)
-            pred[i] = exp(-exp(log_CL[i]) .* pk_time[pk[i]])
-            pk_y[pk[i]] ~ Normal(pred[i], sigma)
+            pred[i] = exp.(-exp(log_CL[i]) .* pk_time[pk[i]])
+            pk_y[pk[i]] .~ Normal.(pred[i], sigma)
         end
     end
     data = (; subject=["s1", "s2", "s3"], weight=[60.0, 75.0, 90.0],

@@ -40,7 +40,7 @@ intpred_logged(builder, df) =
 @testset "bare integer predictor warns and names the cat block" begin
     builder = df -> (@brm begin
         eta ~ 1 + len + sex
-        y ~ BernoulliLogit(eta)
+        y .~ BernoulliLogit.(eta)
     end)(df)
     logs, sb = intpred_logged(builder, intpred_data())
     @test length(logs) == 1
@@ -63,7 +63,7 @@ end
 @testset "several bare integer columns share one warning" begin
     builder = df -> (@brm begin
         mu2 ~ 1 + len + sex + grp
-        y ~ BernoulliLogit(mu2)
+        y .~ BernoulliLogit.(mu2)
     end)(merge(df, (; grp=[1, 1, 2, 2, 1, 2])))
     logs, sb = intpred_logged(builder, intpred_data())
     @test length(logs) == 1
@@ -76,7 +76,7 @@ end
     # `factor(sex)` declares the categorical intent explicitly.
     factor_builder = df -> (@brm begin
         eta_f ~ 1 + len + factor(sex)
-        y ~ BernoulliLogit(eta_f)
+        y .~ BernoulliLogit.(eta_f)
     end)(df)
     factor_logs, factor_sb = intpred_logged(factor_builder, intpred_data())
     @test isempty(factor_logs)
@@ -85,7 +85,7 @@ end
     # A `CategoricalVector` column is likewise explicit.
     cat_builder = df -> (@brm begin
         eta_c ~ 1 + len + sex
-        y ~ BernoulliLogit(eta_c)
+        y .~ BernoulliLogit.(eta_c)
     end)(df)
     cat_logs, cat_sb = intpred_logged(
         cat_builder, intpred_data(; sex=CA.categorical([1, 2, 1, 2, 1, 2])))
@@ -96,7 +96,7 @@ end
 @testset "protect keeps the numeric slope and stays silent" begin
     builder = df -> (@brm begin
         eta_p ~ 1 + len + protect(sex)
-        y ~ BernoulliLogit(eta_p)
+        y .~ BernoulliLogit.(eta_p)
     end)(df)
     logs, sb = intpred_logged(builder, intpred_data())
     @test isempty(logs)
@@ -112,7 +112,7 @@ end
 @testset "bare Bool predictor warns (Bool <: Integer)" begin
     builder = df -> (@brm begin
         eta_b ~ 1 + len + flag
-        y ~ BernoulliLogit(eta_b)
+        y .~ BernoulliLogit.(eta_b)
     end)(merge(df, (; flag=[true, false, true, false, true, false])))
     logs, sb = intpred_logged(builder, intpred_data())
     @test length(logs) == 1

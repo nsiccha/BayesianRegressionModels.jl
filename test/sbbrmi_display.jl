@@ -42,7 +42,7 @@ end
         eta ~ hsgp(x; k=5)
         length_scale(:, hsgp(x)) ~ LogNormal(0, 4)
         sd(:, hsgp(x)) ~ LogNormal(0, 4)
-        y ~ Normal(mu, exp(eta))
+        y .~ Normal.(mu, exp.(eta))
     end
     sb = SBBRMI(shared)
     text = display_roundtrip(sb)
@@ -58,7 +58,7 @@ end
         eta ~ hsgp(x; k=5)
         length_scale(mu, hsgp(x)) ~ LogNormal(0, 4)
         length_scale(eta, hsgp(x)) ~ Gamma(2, 3)
-        y ~ Normal(mu, exp(eta))
+        y .~ Normal.(mu, exp.(eta))
     end
     text = display_roundtrip(SBBRMI(distinct))
     @test length(findall("Base.merge(", text)) == 2
@@ -67,7 +67,7 @@ end
 
     unconfigured = @brm df begin
         mu ~ hsgp(x; k=5)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     default_sb = SBBRMI(unconfigured)
     text = display_roundtrip(default_sb)
@@ -79,7 +79,7 @@ end
     grouped = @brm (; df..., group=repeat(1:4; inner=6)) begin
         mu ~ 1 + (1 | site | group)
         sd(:, site) ~ Cauchy(0, 2)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     text = display_roundtrip(SBBRMI(grouped))
     @test occursin("tau ~ restricted(cauchy, ", text)
@@ -92,7 +92,7 @@ end
     correlated = @brm (; df..., group=repeat(1:4; inner=6)) begin
         mu ~ 1 + x + (1 + x | site | group)
         sd(:, site) ~ Cauchy(0, 2)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     text = display_roundtrip(SBBRMI(correlated))
     @test occursin("tau ~ restricted(cauchy, ", text)
@@ -100,7 +100,7 @@ end
     @test !occursin("_sb_single_margin_ranef", text)
     plain = @brm (; df..., group=repeat(1:4; inner=6)) begin
         mu ~ 1 + (1 | site | group)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     text = display_roundtrip(SBBRMI(plain))
     @test occursin("ranef_correlated_draws_single_margin_1 = " *
@@ -137,7 +137,7 @@ end
     configured = @brm df begin
         mu ~ hsgp(x; k=5)
         length_scale(:, hsgp(x)) ~ LogNormal(0, 4)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     text = display_roundtrip(SBBRMI(configured))
     @test occursin("rho_iso ~ restricted(lognormal, 0.0, 4.0; lower = 0.0)", text)
@@ -146,7 +146,7 @@ end
     bounded = @brm df begin
         mu ~ 1 + x
         sigma ~ restricted(Normal(0, 1); lower=0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     text = display_roundtrip(SBBRMI(bounded))
     @test occursin("sigma ~ restricted(normal, ", text)

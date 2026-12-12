@@ -12,7 +12,7 @@ include("gmrf_stan_oracle.jl")
         length_scale(field, gmrf((east, north), time, channel), time) = 1.7
         rows = groups(unit => units)
         @plate for k in eachindex(units)
-            y[rows[k]] ~ Normal(field[rows[k]], 0.2)
+            y[rows[k]] .~ Normal.(field[rows[k]], 0.2)
         end
     end
     sb = SBBRMI(model; mod=@__MODULE__)

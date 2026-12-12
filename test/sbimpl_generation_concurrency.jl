@@ -12,7 +12,7 @@ const VECTOR_X = @brm begin
     mu ~ 1 + x
     effect(mu, Intercept) ~ TDist(7)
     effect(mu, x) ~ Normal(0, 3)
-    y ~ Normal(mu, 0.9)
+    y .~ Normal.(mu, 0.9)
 end
 
 same_owner_prior(location, scale) = Normal(location, scale)
@@ -55,7 +55,7 @@ function check_same_named_modules()
         mu ~ 1 + x
         effect(mu, Intercept) ~ same_owner_prior(0, 1)
         effect(mu, x) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.9)
+        y .~ Normal.(mu, 0.9)
     end
     codes = concurrent_builds(repeat(collect(owners), 4)) do owner
         StanBlocks.stan_code(SBBRMI(builder(GENERATION_DATA); mod=owner))
@@ -73,33 +73,33 @@ const VECTOR_Z = @brm begin
     mu ~ 1 + z
     effect(mu, Intercept) ~ Normal(0, 2)
     effect(mu, z) ~ TDist(9)
-    y ~ Normal(mu, 0.9)
+    y .~ Normal.(mu, 0.9)
 end
 
 const MIXTURE_TWO = @brm begin
     mu1 ~ Normal(-1, 1)
     mu2 ~ Normal(1, 1)
-    y ~ MixtureModel([Normal(mu1, 0.9), Normal(mu2, 0.9)], [0.4, 0.6])
+    y .~ MixtureModel([Normal(mu1, 0.9), Normal(mu2, 0.9)], [0.4, 0.6])
 end
 const MIXTURE_THREE = @brm begin
     mu1 ~ Normal(-1, 1)
     mu2 ~ Normal(1, 1)
-    y ~ MixtureModel([Normal(mu1, 0.9), Normal(0, 0.9), Normal(mu2, 0.9)],
+    y .~ MixtureModel([Normal(mu1, 0.9), Normal(0, 0.9), Normal(mu2, 0.9)],
                     [0.2, 0.3, 0.5])
 end
 const MIXTURE_DISCRETE = @brm begin
-    counts ~ MixtureModel([Binomial(5, 0.2), Binomial(5, 0.5), Binomial(5, 0.8)],
+    counts .~ MixtureModel([Binomial(5, 0.2), Binomial(5, 0.5), Binomial(5, 0.8)],
                           [0.2, 0.3, 0.5])
 end
 const HORSESHOE_X = @brm begin
     mu ~ 1 + x
     effect(mu, x) ~ Horseshoe()
-    y ~ Normal(mu, 0.9)
+    y .~ Normal.(mu, 0.9)
 end
 const HORSESHOE_Z = @brm begin
     mu ~ 1 + z
     effect(mu, z) ~ Horseshoe()
-    y ~ Normal(mu, 0.9)
+    y .~ Normal.(mu, 0.9)
 end
 const GENERATION_BUILDERS = (VECTOR_X, VECTOR_Z, MIXTURE_TWO, MIXTURE_THREE,
                              HORSESHOE_X, HORSESHOE_Z, MIXTURE_DISCRETE)

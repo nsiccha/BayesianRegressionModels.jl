@@ -6,7 +6,7 @@ import Markdown
         w1=[2.,1.,0.],w2=[1.,1.,3.],y=[.2,.5,.7])
     normalized=@brm data begin
         mu ~ 1+(1|mm(g1,g2;weights=(w1,w2)))
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(normalized;mod=@__MODULE__,total_groups=()))
     @test r.complete
@@ -20,7 +20,7 @@ import Markdown
     @test occursin(raw"$\left[",Markdown.latex(Markdown.parse(weights_prose)))
     raw=@brm data begin
         mu ~ 1+(1|mm(g1,g2;weights=(w1,w2),normalize=false))
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     rr=brm_description(SBBRMI(raw;mod=@__MODULE__,total_groups=()))
     @test rr.complete
@@ -30,11 +30,11 @@ import Markdown
     # 0wliplh: a `missing` label marks an absent member, weighted 0).
     equal=@brm data begin
         mu ~ 1+(1|mm(g1,g2))
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     equal_raw=@brm data begin
         mu ~ 1+(1|mm(g1,g2;normalize=false))
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     re=brm_description(SBBRMI(equal;mod=@__MODULE__,total_groups=()))
     @test re.complete
@@ -54,7 +54,7 @@ import Markdown
         w1=[2.,1.,0.],w2=Union{Missing,Float64}[1.,missing,3.],y=[.2,.5,.7])
     absent_model=@brm absent begin
         mu ~ 1+(1|mm(g1,g2;weights=(w1,w2)))
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     ra=brm_description(SBBRMI(absent_model;mod=@__MODULE__,total_groups=()))
     @test ra.complete

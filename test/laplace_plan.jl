@@ -37,17 +37,17 @@ entry(plan, name) = only(t for t in plan.terms if t.grouping === name)
     builders = [@brm(begin
         mu ~ 1 + (1 | g)
         sigma ~ LogNormal(0,0.4)
-        y ~ Normal(mu,sigma)
+        y .~ Normal.(mu,sigma)
     end), @brm(begin
         logit(p) ~ 1 + (1 | g)
-        y ~ Bernoulli(p)
+        y .~ Bernoulli.(p)
     end), @brm(begin
         logit(p) ~ 1 + (1 | g)
-        y ~ Binomial(n,p)
+        y .~ Binomial.(n,p)
     end), @brm(begin
         shape ~ LogNormal(0,0.5)
         log(mu) ~ 1 + (1 | g)
-        y ~ NegativeBinomial2(mu,shape)
+        y .~ NegativeBinomial2.(mu,shape)
     end)]
     for (i,builder) in enumerate(builders)
         rk = RKBRMI(merge(builder,extra)(data))
@@ -60,7 +60,7 @@ entry(plan, name) = only(t for t in plan.terms if t.grouping === name)
     # direct predictor reference. The family and link must match together.
     nonlinear = @brm begin
         log(mu) ~ 1 + (1 | g)
-        y ~ Normal(mu,0.7)
+        y .~ Normal.(mu,0.7)
     end
     plan = brm_laplace_plan(RKBRMI(merge(nonlinear,extra)(data)); ad_backend=nothing)
     @test !entry(plan,:g).admitted
@@ -69,8 +69,8 @@ entry(plan, name) = only(t for t in plan.terms if t.grouping === name)
     for formula in (@brm(mu ~ 0 + offset(curved)), @brm(mu ~ 0 + curved))
         structure = @brm begin
             eta ~ 1 + (1 | g)
-            curved = eta^2
-            y ~ Normal(mu,0.7)
+            curved = eta.^2
+            y .~ Normal.(mu,0.7)
         end
         rk = RKBRMI(merge(structure,formula)(data))
         plan = brm_laplace_plan(rk; ad_backend=nothing)
@@ -86,7 +86,7 @@ end
         y=[-0.2, 0.6, 0.1, 0.9, -0.4, 0.3, 0.7, -0.6])
     stratified = RKBRMI(@brm d begin
         mu ~ 1 + (1 + x | gr(g; by=stratum))
-        y ~ Normal(mu, 0.7)
+        y .~ Normal.(mu, 0.7)
     end)
     plan = plan_of(stratified)
     t = only(plan.terms)
@@ -105,7 +105,7 @@ end
     # Filtering by grouping alone would incorrectly select the stratified one.
     mixed = RKBRMI(@brm d begin
         mu ~ 1 + (1 | ordinary | g) + (0 + x | gr(g; by=stratum))
-        y ~ Normal(mu, 0.7)
+        y .~ Normal.(mu, 0.7)
     end)
     plan = plan_of(mixed)
     @test length(plan.terms) == 2
@@ -153,7 +153,7 @@ end
     normal = RKBRMI(@brm (; d.a, d.b, d.x, d.y) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     plan = plan_of(normal)
     @test plan isa BRMLaplacePlan
@@ -175,7 +175,7 @@ end
 
     counts = RKBRMI(@brm (; d.a, d.b, d.x, y=d.count) begin
         log(mu) ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     plan = plan_of(counts; ess_floor=0.2, draws=100)
     for g in (:a, :b)
@@ -200,7 +200,7 @@ end
     d = PLAN_DATA
     counts = RKBRMI(@brm (; d.a, d.b, d.x, y=d.count) begin
         log(mu) ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     plan = plan_of(counts; sample=(:b,), integrate=(:a,))
     @test entry(plan, :b).class === :sampled && !entry(plan, :b).admitted
@@ -212,7 +212,7 @@ end
     shape = RKBRMI(@brm (; d.a, d.b, d.x, y=d.count) begin
         log(mu) ~ 1 + x + (1 | a)
         log(shape) ~ 1 + (1 | b)
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     plan = plan_of(shape; draws=50)
     @test entry(plan, :b).class === :never && !entry(plan, :b).admitted
@@ -278,7 +278,7 @@ end
     rk = RKBRMI(@brm d begin
         log(mu) ~ 1 + (1 | a)
         eta ~ 1 + (1 | b)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
         @plate for i in eachindex(v)
             v[i] ~ Normal(eta[i]^2, 0.5)
         end
@@ -302,14 +302,14 @@ end
     d = (; g=["a","a","b","b"], y=[0,1,1,0], n=fill(3,4))
     models = [@brm(d, begin
         logit(p) ~ 1 + (1 | g)
-        y ~ Bernoulli(p)
+        y .~ Bernoulli.(p)
     end), @brm(d, begin
         logit(p) ~ 1 + (1 | g)
-        y ~ Binomial(n,p)
+        y .~ Binomial.(n,p)
     end), @brm(d, begin
         shape ~ LogNormal(0,0.5)
         log(mu) ~ 1 + (1 | g)
-        y ~ NegativeBinomial2(mu,shape)
+        y .~ NegativeBinomial2.(mu,shape)
     end)]
     for model in models
         rk = RKBRMI(model)

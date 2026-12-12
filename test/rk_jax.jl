@@ -25,21 +25,21 @@ using BayesianRegressionModels, Distributions
 grouped(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x) + center(w) + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 counts(d) = @brm d begin
     log(lambda) ~ 1 + x + (1 | g)
-    c ~ Poisson(lambda)
+    c .~ Poisson.(lambda)
 end
 toy(d) = @brm d begin
     mu ~ 1 + (1 | g)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 member(d) = @brm d begin
     mu ~ 1 + (1 | mm(g, g2))
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Grouped reads through `groups(group => cells)`: dose rows and long-format
 # observation rows joined to their subject by label (`test/rk_design_binder.jl`'s

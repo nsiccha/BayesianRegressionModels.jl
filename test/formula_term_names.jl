@@ -14,14 +14,14 @@ const named_one_formula = @brm begin
                   (1 | district))[pos] +
          (season = hsgp(x, z; k=(2, 3), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept,
                         at=pos, multiply=wave))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const hand_split = @brm begin
     place ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept) + (1 | district)
     season ~ 0 + hsgp(x, z; k=(2, 3), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept)
     when ~ 1 + hsgp(month; k=3, cov=:periodic, period=12.0) + hsgp(year; k=3)
     mu = when + place[pos] + season[pos] .* wave
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 function named_term_data()
@@ -80,7 +80,7 @@ const named_assigned_wave = @brm begin
                   (1 | district))[pos] +
          (season = hsgp(x, z; k=(2, 3), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept,
                         at=pos, multiply=wave_cos))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "a named term's multiply reads a model-scope assignment" begin
@@ -128,14 +128,14 @@ const prior_named = quote
                   (1 | district))[pos] +
          (season = hsgp(x, z; k=(2, 3), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept,
                         at=pos, multiply=wave))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const prior_split = quote
     place ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept) + (1 | district)
     season ~ 0 + hsgp(x, z; k=(2, 3), domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept)
     when ~ 1 + hsgp(month; k=3, cov=:periodic, period=12.0)
     mu = when + place[pos] + season[pos] .* wave
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const term_priors = quote
     sd(place, hsgp(x, z)) ~ Exponential(0.5)
@@ -165,7 +165,7 @@ end
     source = quote
         mu ~ 1 + (field = hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)),
                                orthogonal_to=:intercept, at=pos))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     builder = brm(source; mod=@__MODULE__)
     data = named_term_data()

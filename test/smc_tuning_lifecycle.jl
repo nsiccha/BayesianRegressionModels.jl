@@ -66,7 +66,7 @@ function lifecycle_tests(progress)
             changed_frame = @brm F.DATA begin
                 mu ~ 1 + zscale(x)
                 effect(mu, :) ~ Normal(0, 1)
-                y ~ Normal(mu, 1)
+                y .~ Normal.(mu, 1)
             end
             @test_throws ArgumentError F.tune((changed_frame,),
                 merge(settings, (; init=zeros(2))); resume=early)

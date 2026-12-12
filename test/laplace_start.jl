@@ -36,7 +36,7 @@ separated(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | lv | g)
     effect(mu, Intercept) ~ Normal(0, 10)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Each group's effect and the block's SD at a Stan point.
@@ -120,8 +120,8 @@ end
         step_mean ~ Normal(0.0, 1.0)
         rows = groups(row_unit => unit)
         @plate for i in eachindex(level)
-            z_step ~ Normal(step_zero[i], 1)
-            y[rows[i]] ~ Normal(level[i] + sum(step_mean .+ z_step), 1.0)
+            z_step .~ Normal.(step_zero[i], 1)
+            y[rows[i]] .~ Normal.(level[i] + sum(step_mean .+ z_step), 1.0)
         end
     end
     rng = Xoshiro(1)
@@ -165,7 +165,7 @@ end
     rk = RKBRMI(@brm (; a, b, y) begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     us = brm_start(rk; chains=3, rng=Xoshiro(6), integrate=(:a, :b))
     @test length(us) == 3 && allunique(us)
@@ -183,7 +183,7 @@ end
     flat(data) = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     rk = RKBRMI(flat(SEPARATED.data))
     # Capability gap, not a refusal: a model with no units has no Laplace

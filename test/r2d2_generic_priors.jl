@@ -12,7 +12,7 @@ const BRM = BayesianRegressionModels
         prior_location ~ Normal(0.5, 0.1)
         mu ~ 1 + x + (1 | g)
         effect(mu, :) ~ r2d2(R2=Normal(prior_location, 0.2), tau_bsv=0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(whole(df); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -25,7 +25,7 @@ const BRM = BayesianRegressionModels
     shared = @brm begin
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ r2d2(R2=Uniform(0.1, 0.8), reference_scale=1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     shared_code = StanBlocks.stan_code(SBBRMI(shared(df); mod=@__MODULE__))
     @test StanBlocks.stanc_check(shared_code; warn_pedantic=false).ok
@@ -35,7 +35,7 @@ const BRM = BayesianRegressionModels
     impossible = @brm begin
         mu ~ 1 + x + (1 | g)
         effect(mu, :) ~ r2d2(R2=Uniform(2.0, 3.0), tau_bsv=0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "empty" SBBRMI(impossible(df); mod=@__MODULE__)
 end

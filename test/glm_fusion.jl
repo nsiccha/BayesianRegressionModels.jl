@@ -43,7 +43,7 @@ emit(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod = @__MODULE__))
     brmi = @brm df begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + z
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(brmi; mod = @__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -91,7 +91,7 @@ end
     intercept = emit(@brm df begin
         sigma ~ Exponential(1)
         mu ~ 1
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test StanBlocks.stanc_check(intercept; warn_pedantic = false).ok
     @test occursin("y ~ normal_id_glm(X_mu, 0.0, pop_mu, sigma);", intercept)
@@ -101,7 +101,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0, 0.25)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test StanBlocks.stanc_check(priors; warn_pedantic = false).ok
     @test occursin("y ~ normal_id_glm(X_mu, 0.0, pop_mu, sigma);", priors)
@@ -114,7 +114,7 @@ end
     dpar = emit(@brm df begin
         log(sigma) ~ 1 + z
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test StanBlocks.stanc_check(dpar; warn_pedantic = false).ok
     @test occursin("y ~ normal_id_glm(X_mu, 0.0, pop_mu, sigma);", dpar)
@@ -126,8 +126,8 @@ end
         s2 ~ Exponential(1)
         mu ~ 1 + x
         nu ~ 1 + z
-        y ~ Normal(mu, s1)
-        y2 ~ Normal(nu, s2)
+        y .~ Normal.(mu, s1)
+        y2 .~ Normal.(nu, s2)
     end)
     @test StanBlocks.stanc_check(multi; warn_pedantic = false).ok
     @test occursin("y ~ normal_id_glm(X_mu, 0.0, pop_mu, s1);", multi)
@@ -139,7 +139,7 @@ end
     ranef = emit(@brm df begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test occursin("y ~ normal(mu, sigma);", ranef)
     @test occursin("pop_mu = (X_mu * pop_mu_beta_pop)", ranef)
@@ -150,7 +150,7 @@ end
     linked = emit(@brm df begin
         sigma ~ Exponential(1)
         log(mu) ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test !occursin("normal_id_glm", linked)
 
@@ -159,15 +159,15 @@ end
         s1 ~ Exponential(1)
         s2 ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, s1)
-        y2 ~ Normal(mu, s2)
+        y .~ Normal.(mu, s1)
+        y2 .~ Normal.(mu, s2)
     end)
     @test !occursin("normal_id_glm", shared)
 
     # Non-Gaussian families lower to a different Stan name entirely.
     pois = emit(@brm df begin
         log(lam) ~ 1 + x
-        yc ~ Poisson(lam)
+        yc .~ Poisson.(lam)
     end)
     @test !occursin("normal_id_glm", pois)
 
@@ -175,7 +175,7 @@ end
     trunc = emit(@brm df begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ truncated(Normal(mu, sigma); lower = -4.0, upper = 4.0)
+        y .~ truncated.(Normal.(mu, sigma); lower = -4.0, upper = 4.0)
     end)
     @test !occursin("normal_id_glm", trunc)
 
@@ -185,7 +185,7 @@ end
     ints = @brm df begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        yc ~ Normal(mu, sigma)
+        yc .~ Normal.(mu, sigma)
     end
     int_code = emit(ints)
     @test !occursin("normal_id_glm", int_code)
@@ -196,7 +196,7 @@ end
     off = emit(@brm df begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + offset(z)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test !occursin("normal_id_glm", off)
 end
@@ -219,7 +219,7 @@ if FUSION_RUNTIME
         fused = SBBRMI(@brm d begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + z
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end; mod = @__MODULE__).model
         @test occursin("normal_id_glm", StanBlocks.stan_code(fused))
 

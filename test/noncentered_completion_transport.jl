@@ -36,40 +36,40 @@ columns(d) = (; d.w, d.x, d.v, d.y, d.x_loc, d.x_sd)
 # completion, so it lowers to RK's value plan, which non-centers completions.
 data_law(d) = @brm columns(d) begin
     sigma ~ Exponential(1)
-    mi(x) ~ Normal(x_loc, x_sd)
-    cx = x - 0.5
+    mi(x) .~ Normal.(x_loc, x_sd)
+    cx = x .- 0.5
     m ~ 1 + cx
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end
 # A location predictor and a scale parameter.
 parameter_law(d) = @brm columns(d) begin
     sigma_x ~ Exponential(1)
     mu_x ~ 1 + w
-    mi(x) ~ Normal(mu_x, sigma_x)
-    cx = x - 0.5
+    mi(x) .~ Normal.(mu_x, sigma_x)
+    cx = x .- 0.5
     m ~ 1 + cx
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 # SB samples the logs of LogNormal entries.
 lognormal_law(d) = @brm columns(d) begin
     sigma_v ~ Exponential(1)
     mu_v ~ 1 + w
-    mi(v) ~ LogNormal(mu_v, sigma_v)
-    lv = log(v)
+    mi(v) .~ LogNormal.(mu_v, sigma_v)
+    lv = log.(v)
     m ~ 1 + lv
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 # The second law's location reads the first completion.
 chained_law(d) = @brm columns(d) begin
     sigma_x ~ Exponential(1)
     mu_x ~ 1 + w
-    mi(x) ~ Normal(mu_x, sigma_x)
+    mi(x) .~ Normal.(mu_x, sigma_x)
     sigma_v ~ Exponential(1)
     mu_v ~ 1 + x
-    mi(v) ~ LogNormal(mu_v, sigma_v)
-    lv = log(v)
+    mi(v) .~ LogNormal.(mu_v, sigma_v)
+    lv = log.(v)
     m ~ 1 + x + lv
-    y ~ Normal(m, 0.5)
+    y .~ Normal.(m, 0.5)
 end
 
 const FOLDER = joinpath(tempdir(), "brm-noncentered-completion-transport")

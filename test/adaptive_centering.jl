@@ -8,25 +8,25 @@ using Distributions: Exponential, Normal
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x + t | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 intercept_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 slope_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 single_bucket_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 df = (; subject = repeat([11, 12], inner=3),
@@ -218,7 +218,7 @@ const UNC_STRATIFIED = [
     by_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x + t | gr(subject, by=stratum))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     by_sb = SBBRMI(by_builder(by_df); total_groups=(), mod=@__MODULE__)
     blocks = adaptive_centering_blocks(by_sb, UNC_STRATIFIED)
@@ -235,7 +235,7 @@ end
 @testset "cdar walks resolve through the cdar metadata contract" begin
     cdar_builder = @brm begin
         mu ~ 1 + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     cdar_df = (;
         week=repeat(1:2; inner=2), patch=repeat(["a", "b"]; outer=2),
@@ -254,7 +254,7 @@ end
 
     mixed_builder = @brm begin
         mu ~ 1 + (1 | subject) + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     mixed_df = (;
         subject=["s1", "s1", "s2", "s2"], week=[1, 2, 1, 2],

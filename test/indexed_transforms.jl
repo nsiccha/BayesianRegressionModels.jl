@@ -16,70 +16,70 @@ using StanBlocks
 standardized = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + standardize(age)[subject] + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 zscaled = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + zscale(age)[subject] + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 centered = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + center(age)[subject] + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 read = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + age[subject] + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 row_weighted = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + standardize(age[subject]) + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 twin = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + zage + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 slope = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + standardize(age)[subject] | site)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 slope_twin = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + zage | site)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 row_slope = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + zscale(x) | site)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 row_slope_twin = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + zx | site)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 known_scale = @brm begin
     mu ~ 1 + x + standardize(age)[subject]
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 known_scale_twin = @brm begin
     mu ~ 1 + x + zage
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 keyword = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + standardize(age; by=subject) + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 keyword_slope = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + standardize(age; by=subject) | site)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 

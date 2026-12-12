@@ -25,14 +25,14 @@ scalar_collection(data) = @brm data begin
     for record in records
         blocks[record.id] ~ checkpoint_scalar_cell(record)
     end
-    y ~ Normal(mu + blocks, 1)
+    y .~ Normal.(mu + blocks, 1)
 end
 joint_collection(data) = @brm data begin
     mu ~ 1 + (1 | subject)
     for record in records
         blocks[record.id] ~ checkpoint_joint_student_cell(record)
     end
-    y ~ Normal(mu + blocks, 1)
+    y .~ Normal.(mu + blocks, 1)
 end
 older_cells(f) = BRM._RKLawEra(6)(f)
 cell_era(rk) = BRM._rk_program_law_era(

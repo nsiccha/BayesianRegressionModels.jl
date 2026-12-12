@@ -10,7 +10,7 @@ const FIELD_OFFSET_DATA = (;
 const FIELD_OFFSET_READER = @brm begin
     log(quantity) ~ 1 + offset(latent) + offset(fixed)
     readout = quantity[read_row]
-    y ~ Normal(readout, 0.6)
+    y .~ Normal.(readout, 0.6)
     effect(quantity, Intercept) ~ Normal(0.1, 0.9)
     theta ~ Normal(0, 1)
 end
@@ -78,7 +78,7 @@ field_offset_values(theta, x) = reverse(theta .* x)
     reader = @brm begin
         latent = whole[position]
         log(quantity) ~ 1 + offset(latent) + offset(fixed)
-        y ~ Normal(quantity, 0.6)
+        y .~ Normal.(quantity, 0.6)
         effect(quantity, Intercept) ~ Normal(0.1, 0.9)
         theta ~ Normal(0, 1)
     end
@@ -179,7 +179,7 @@ end
             latent = $expression
             quantity ~ 1 + offset(latent) + offset(fixed)
             effect(quantity, Intercept) ~ Normal(0.1, 0.9)
-            y ~ Normal(quantity, 0.6)
+            y .~ Normal.(quantity, 0.6)
         end; mod=@__MODULE__)
         @test_throws r"offset of a plate output requires one real scalar per cell" begin
             rk = RKBRMI(builder(data))

@@ -27,7 +27,7 @@ end
 
 const MATRIX_NORMAL = @brm begin
     @plate for s in eachindex(y)
-        y[s] ~ Normal(W[1, 2] - W[2, 3] + sum(W[2, :]), sigma)
+        y[s] .~ Normal.(W[1, 2] - W[2, 3] + sum(W[2, :]), sigma)
     end
     W[1:m, 1:(m + 1)] .~ Normal.(0.5, 1.5)
     sigma ~ LogNormal(0, 1)
@@ -35,14 +35,14 @@ end
 
 const MATRIX_ROWS = @brm begin
     @plate for s in eachindex(y)
-        y[s] ~ Normal(G[1, 2] + 2 * G[2, 3], 0.5)
+        y[s] .~ Normal.(G[1, 2] + 2 * G[2, 3], 0.5)
     end
     eachrow(G[1:2, 1:L]) .~ Dirichlet(L, 2)
 end
 
 const MATRIX_COLS = @brm begin
     @plate for s in eachindex(y)
-        y[s] ~ Normal(G[1, 2] + 2 * G[3, 1], 0.5)
+        y[s] .~ Normal.(G[1, 2] + 2 * G[3, 1], 0.5)
     end
     eachcol(G[1:L, 1:2]) .~ Dirichlet([1.0, 2.0, 3.0])
 end
@@ -124,7 +124,7 @@ end
 @stestset "a data-sized Dirichlet(K, a)" begin
     model = @brm begin
         @plate for s in eachindex(y)
-            y[s] ~ Normal(p[1] - p[2], 0.5)
+            y[s] .~ Normal.(p[1] - p[2], 0.5)
         end
         p ~ Dirichlet(K, 1.5)
     end
@@ -141,7 +141,7 @@ end
     # "Dirichlet dimension ... must be a positive integer" while RKBRMI took it.
     data_alpha = @brm begin
         @plate for s in eachindex(y)
-            y[s] ~ Normal(G[1, 2] + 2 * G[2, 3], 0.5)
+            y[s] .~ Normal.(G[1, 2] + 2 * G[2, 3], 0.5)
         end
         eachrow(G[1:m, 1:L]) .~ Dirichlet(L, a)
     end
@@ -169,7 +169,7 @@ end
     # `matrix-parameter-27e7d911`).
     sampled_alpha = @brm begin
         @plate for s in eachindex(y)
-            y[s] ~ Normal(G[1, 2] + 2 * G[2, 3], 0.5)
+            y[s] .~ Normal.(G[1, 2] + 2 * G[2, 3], 0.5)
         end
         c ~ LogNormal(0.0, 1.0)
         eachrow(G[1:m, 1:L]) .~ Dirichlet(L, c)
@@ -202,14 +202,14 @@ end
     end); mod=@__MODULE__)
     sliced_scalar = @brm begin
         @plate for s in eachindex(y)
-            y[s] ~ Normal(G[1, 1], 1.0)
+            y[s] .~ Normal.(G[1, 1], 1.0)
         end
         eachrow(G[1:2, 1:3]) .~ Normal(0.0, 1.0)
     end
     @test_throws "draws each slice from `Dirichlet(...)`" SBBRMI(sliced_scalar(DATA); mod=@__MODULE__)
     mismatch = @brm begin
         @plate for s in eachindex(y)
-            y[s] ~ Normal(G[1, 1], 1.0)
+            y[s] .~ Normal.(G[1, 1], 1.0)
         end
         eachrow(G[1:2, 1:3]) .~ Dirichlet(2, 1)
     end

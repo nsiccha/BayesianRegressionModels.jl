@@ -7,7 +7,7 @@ const FRAME_BRM = BayesianRegressionModels
 const FRAME_MODEL = @brm begin
     mu ~ hsgp(x; k=3, centeredness=c_mu)
     log(sigma) ~ hsgp(x; k=3, centeredness=c_sigma)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 struct FrameDimensionOnly

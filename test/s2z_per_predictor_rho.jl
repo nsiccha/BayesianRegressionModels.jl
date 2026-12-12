@@ -16,7 +16,7 @@ const RHO_BUILDER = @brm begin
     effect(mu, Intercept) ~ Normal(0.0, 2.0)
     effect(mu, x) ~ Normal(0.0, 1.0)
     effect(sigma, Intercept) ~ Normal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const RHO_DATA = let rng = Xoshiro(20261026), J = 6, n = 8
@@ -82,7 +82,7 @@ end
         mu ~ 1 + x + (1 | a | g)
         sigma ~ Exponential(1.0)
         effect(mu, Intercept) ~ Normal(0.0, 2.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(one(RHO_DATA); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=:mu => 0.25)
     @test only(s2z_effect_blocks(sb)).rho == fill(0.25, length(unique(RHO_DATA.g)), 1)

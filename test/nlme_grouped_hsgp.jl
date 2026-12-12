@@ -140,7 +140,7 @@ end
     by_region(data) = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + hsgp(t; by=region, k=3, domain=(-1.0, 1.0)) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     v = brm_nlme_view(RKBRMI(by_region(GH_FLAT)))
     @test !any(==(:unclaimed), v.role)
@@ -152,7 +152,7 @@ end
     coupled(data) = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + hsgp(t; by=subject, cor=C, k=3, domain=(-1.0, 1.0)) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     v = brm_nlme_view(RKBRMI(coupled(merge(GH_FLAT, (; C=known)))))
     @test weight_family(v) === nothing
@@ -163,7 +163,7 @@ end
         sigma ~ Exponential(1)
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + x + hsgp(t; by=subject, cor=Omega, k=3, domain=(-1.0, 1.0)) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     v = brm_nlme_view(RKBRMI(declared(GH_FLAT)))
     @test weight_family(v) === nothing
@@ -176,7 +176,7 @@ end
     mixed(data) = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + hsgp(t; by=label, k=3, domain=(-1.0, 1.0)) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     label = replace(GH_FLAT.subject, "d" => "z")
     # refused: BRM joins grouping columns by label, and a column whose labels
@@ -193,7 +193,7 @@ end
     no_block(data) = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + hsgp(t; by=subject, k=3, domain=(-1.0, 1.0))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     rk = RKBRMI(no_block(GH_FLAT))
     @test_throws "no subject-level random effects" brm_nlme_view(rk)

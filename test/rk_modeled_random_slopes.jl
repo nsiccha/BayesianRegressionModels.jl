@@ -9,15 +9,15 @@ function build(data)
         eta ~ 1 + (1 | location | subject)
         effect(eta, :) ~ Normal(-0.4, 0.7)
         sd(:, location) ~ Exponential(0.8)
-        x = exp(eta)
+        x = exp.(eta)
         assay_scale ~ Exponential(0.6)
-        assay ~ censored(LogNormal(eta, assay_scale); lower=limit)
+        assay .~ censored.(LogNormal.(eta, assay_scale), limit, nothing)
         mu ~ 1 + x + (1 + x | effect | subject)
         effect(mu, :) ~ Normal(0.0, 1.2)
         sd(:, effect) ~ Exponential(0.9)
         cor(:, effect) ~ LKJCholesky(2, 2.5)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
 end
 end
@@ -134,14 +134,14 @@ end
         mu ~ 0 + eta + (0 + eta | effect | subject)
         effect(mu, eta) ~ Normal(0,1.2)
         sd(:, effect) ~ Exponential(0.9)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     completed = @brm begin
-        mi(x) ~ Normal(0,1)
+        mi(x) .~ Normal.(0,1)
         mu ~ 0 + x + (0 + x | effect | subject)
         effect(mu, x) ~ Normal(0,1.2)
         sd(:, effect) ~ Exponential(0.9)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     for (builder, slope) in ((direct,:eta), (completed,:x))
         saved = deepcopy(data)

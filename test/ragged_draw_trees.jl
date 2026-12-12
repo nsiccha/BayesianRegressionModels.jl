@@ -12,7 +12,7 @@ end
 const RAGGED_IN_CELL = @brm begin
     theta ~ Normal(0, 1)
     @plate for i in eachindex(x)
-        y[i] ~ Normal(theta .+ x[i], 0.5)
+        y[i] .~ Normal.(theta .+ x[i], 0.5)
     end
 end
 

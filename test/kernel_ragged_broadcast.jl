@@ -27,7 +27,7 @@ pred ~ kernel(t, inner_y, theta, ragged(item_log, row_subject)) do ts, cell_y, a
     cell_y ~ normal(loc, sigma)
     ts * a
 end
-y ~ Normal(pred, sigma)
+y .~ Normal.(pred, sigma)
 """
 
 function broadcast_backend(expression; data_only = false)

@@ -32,19 +32,19 @@ level_of(levels, labels) = [findfirst(==(l), levels) for l in labels]
 intercept_builder = @brm begin
     mu ~ 1 + (1 | g)
     log(sigma) ~ 1 + offset(x) + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # The block absorbs the intercept; the slope stays a sampled coefficient.
 slope_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # The block absorbs both coefficients.
 nocor_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x || g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 build(builder; kw...) = SBBRMI(builder(data); mod = @__MODULE__, kw...)

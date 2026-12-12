@@ -19,12 +19,12 @@ include("nlme_svi_laplace_collection_fixture.jl")
         dense_oracle(f)
     end
 
-    f = fixture(assignments=[:(combined = 2 * mu + exp(blocks))], mean=:combined)
+    f = fixture(assignments=[:(combined = 2 * mu + exp.(blocks))], mean=:combined)
     @test length(certificate(f).latent) == 4
     dense_oracle(f)
 
     # A conditional member may set the outer scale or multiply its design.
-    for f in (fixture(scale=:(exp(blocks))), fixture(mean=:(mu * blocks)))
+    for f in (fixture(scale=:(exp.(blocks))), fixture(mean=:(mu .* blocks)))
         @test length(certificate(f).latent) == 4
         dense_oracle(f)
     end
@@ -33,11 +33,11 @@ include("nlme_svi_laplace_collection_fixture.jl")
         records=DATA.records[[2, 3, 1]])
     dense_oracle(fixture(member=:student_member, data=reordered))
 
-    for options in ((; mean=:(exp(mu) + blocks)),
-                    (; mean=:(mu * mu + blocks)),
+    for options in ((; mean=:(exp.(mu) + blocks)),
+                    (; mean=:(mu .* mu + blocks)),
                     (; mean=:(opaque_mean(mu) + blocks)),
-                    (; scale=:(exp(mu))),
-                    (; assignments=[:(nonlinear = exp(mu))], mean=:(nonlinear + blocks)))
+                    (; scale=:(exp.(mu))),
+                    (; assignments=[:(nonlinear = exp.(mu))], mean=:(nonlinear + blocks)))
         @test_throws ArgumentError certificate(fixture(; options...))
     end
     @test !BRM._brm_svi_gaussian_scale(0, Set{Symbol}())

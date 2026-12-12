@@ -5,13 +5,13 @@ mixed=@brm begin
     mu ~ 1 + x
     effect(mu,Intercept) ~ Normal(0,2)
     effect(mu,x) ~ Flat()
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 allflat=@brm begin
     mu ~ 1 + x
     effect(mu,Intercept) ~ Flat()
     effect(mu,x) ~ Flat()
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 @testset "Retained flat population coefficients" begin
     for (builder,proper_intercept) in ((mixed,true),(allflat,false))

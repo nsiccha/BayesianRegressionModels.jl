@@ -92,15 +92,15 @@ end
 const ORDINAL_BODIES = (
     cumulative_probit=quote
         eta ~ 0 + x
-        y ~ Ordinal(Cumulative(), ProbitLink(), eta)
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta)
     end,
     stopping_cloglog=quote
         eta ~ 0 + x
-        y ~ Ordinal(StoppingRatio(), CloglogLink(), eta)
+        y .~ Ordinal.(StoppingRatio(), CloglogLink(), eta)
     end,
     cumulative_logit_ranef=quote
         eta ~ 0 + x + (1 | examiner)
-        y ~ Ordinal(Cumulative(), LogitLink(), eta)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta)
     end,
 )
 # A cell reads `Normal`, model scope `Exponential` and `groups`: names
@@ -110,7 +110,7 @@ const CELL_BODY = quote
     sigma ~ Exponential(1)
     rows = groups(examiner => exids)
     @plate for i in eachindex(exids)
-        z[rows[i]] ~ Normal(eta[rows[i]], sigma)
+        z[rows[i]] .~ Normal.(eta[rows[i]], sigma)
     end
 end
 
@@ -166,7 +166,7 @@ end
             effect(eta, :) ~ Normal(0, 2)
             log(length_scale(hsgp(x))) ~ 1
             shift = 2 * x
-            y ~ Normal(eta + shift, width)
+            y .~ Normal.(eta + shift, width)
         end
         reference = brm(body; mod=ImportOnly)(DATA)
         baked = Core.eval(ImportOnly, Expr(:macrocall, macro_head(ImportOnly),
@@ -195,7 +195,7 @@ end
         probit = ORDINAL_BODIES.cumulative_probit
         logit = quote
             eta ~ 0 + x
-            y ~ Ordinal(Cumulative(), LogitLink(), eta)
+            y .~ Ordinal.(Cumulative(), LogitLink(), eta)
         end
         own = stan(OwnBinding, brm(probit; mod=OwnBinding)(DATA))
         @test own == stan(Clean, brm(logit; mod=Clean)(DATA))

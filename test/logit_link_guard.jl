@@ -39,29 +39,29 @@ end
     df = link_data()
     @test_throws "double link" SBBRMI((@brm begin
         logit(p) ~ 1 + x
-        y ~ BernoulliLogit(p)
+        y .~ BernoulliLogit.(p)
     end)(df); mod=@__MODULE__)
     @test_throws "double link" SBBRMI((@brm begin
         logit(p) ~ 1 + x
-        count ~ BRM.BinomialLogit(trials, p)
+        count .~ BRM.BinomialLogit.(trials, p)
     end)(df); mod=@__MODULE__)
     @test_throws "double link" SBBRMI((@brm begin
         logit(p1) ~ 1 + x
         p2 ~ 1 + x
-        level ~ CategoricalLogit(p1, p2)
+        level .~ CategoricalLogit.(p1, p2)
     end)(df); mod=@__MODULE__)
     # The rule is about the scale, not the link name: any non-identity link
     # feeds a non-logit quantity to a logit-scale family.
     @test_throws "double link" SBBRMI((@brm begin
         log(p) ~ 1 + x
-        y ~ BernoulliLogit(p)
+        y .~ BernoulliLogit.(p)
     end)(df); mod=@__MODULE__)
 
     # The error names the probability-scale remedy, not just the refusal.
     try
         SBBRMI((@brm begin
             logit(p) ~ 1 + x
-            y ~ BernoulliLogit(p)
+            y .~ BernoulliLogit.(p)
         end)(df); mod=@__MODULE__)
         @test false
     catch err
@@ -76,7 +76,7 @@ end
 
     linked_prob = link_code((@brm begin
         logit(p) ~ 1 + x
-        y ~ Bernoulli(p)
+        y .~ Bernoulli.(p)
     end)(df))
     # The sanctioned pairing applies the link once: the density reads the
     # linear predictor (snag sbbrmi-logit-lin-2c4202f8), never `p` through a
@@ -87,21 +87,21 @@ end
 
     linked_binom = link_code((@brm begin
         logit(p) ~ 1 + x
-        count ~ Binomial(trials, p)
+        count .~ Binomial.(trials, p)
     end)(df))
     @test occursin("count ~ binomial_logit(trials, logit_p);", linked_binom)
     @test !occursin("binomial_logit(trials, p)", linked_binom)
 
     plain_logit = link_code((@brm begin
         eta ~ 1 + x
-        y ~ BernoulliLogit(eta)
+        y .~ BernoulliLogit.(eta)
     end)(df))
     @test occursin("y ~ bernoulli_logit(eta);", plain_logit)
     @test !occursin("inv_logit", plain_logit)
 
     plain_binom_logit = link_code((@brm begin
         eta ~ 1 + x
-        count ~ BRM.BinomialLogit(trials, eta)
+        count .~ BRM.BinomialLogit.(trials, eta)
     end)(df))
     # The density consumes linear-scale logits directly; the generated-quantities
     # RNG helper converts to probabilities at draw time, which is the correct
@@ -111,7 +111,7 @@ end
     plain_cat_logit = link_code((@brm begin
         eta2 ~ 1 + x
         eta3 ~ 1 + x
-        level ~ CategoricalLogit(eta2, eta3)
+        level .~ CategoricalLogit.(eta2, eta3)
     end)(df))
     @test occursin("categorical_logit", plain_cat_logit)
     @test !occursin("inv_logit", plain_cat_logit)
@@ -121,7 +121,7 @@ end
     relinked = link_code((@brm begin
         s ~ Exponential(1)
         log(v) ~ 1 + x
-        y ~ Normal(log(v), s)
+        y .~ Normal.(log.(v), s)
     end)(df))
     @test occursin("normal(log(v), s)", relinked)
 end

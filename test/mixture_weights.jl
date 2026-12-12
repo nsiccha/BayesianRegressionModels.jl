@@ -20,7 +20,7 @@ include("mixture_stan_values.jl")
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         w ~ Beta(2, 5)
-        y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
+        y .~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     code = StanBlocks.stan_code(descriptor.plan)
@@ -60,7 +60,7 @@ end
         mu2 ~ Normal(2, 0.1)
         sigma ~ Exponential(1)
         logit(w) ~ 1 + x
-        y ~ MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w])
+        y .~ MixtureModel.(Ref([Normal(mu1, sigma), Normal(mu2, sigma)]), vcat.(1 .- w, w))
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
@@ -81,7 +81,7 @@ end
     builder = @brm begin
         a ~ Uniform(0, 1)
         b ~ Uniform(0, 1)
-        y ~ MixtureModel([Normal(-2, 0.5), Normal(2, 0.5)], [a, b])
+        y .~ MixtureModel([Normal(-2, 0.5), Normal(2, 0.5)], [a, b])
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     problem = mixture_problem(descriptor)
@@ -96,11 +96,11 @@ end
     data = (; y=[-1.2, 0.9, -0.8])
     for builder in (
             @brm(begin
-                y ~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], [0.4, 0.6])
+                y .~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], [0.4, 0.6])
             end),
             @brm(begin
                 w ~ Dirichlet(2, 1.0)
-                y ~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], w)
+                y .~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], w)
             end))
         code = StanBlocks.stan_code(SBBRMI(builder(data); mod=@__MODULE__))
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -114,12 +114,12 @@ end
     # never be one (Distributions' `MixtureModel` rejects it too).
     @test_throws "outside [0, 1]" SBBRMI((@brm begin
         w ~ Beta(1, 1)
-        y ~ MixtureModel([Normal(0, 1), Normal(1, 1)], [1.5, w])
+        y .~ MixtureModel([Normal(0, 1), Normal(1, 1)], [1.5, w])
     end)(data); mod=@__MODULE__)
     # refused: one weight per component (Distributions' `MixtureModel`
     # rejects a length mismatch too).
     @test_throws "2 components but 3 weights" SBBRMI((@brm begin
         w ~ Beta(1, 1)
-        y ~ MixtureModel([Normal(0, 1), Normal(1, 1)], [1 - w, w, w])
+        y .~ MixtureModel([Normal(0, 1), Normal(1, 1)], [1 - w, w, w])
     end)(data); mod=@__MODULE__)
 end

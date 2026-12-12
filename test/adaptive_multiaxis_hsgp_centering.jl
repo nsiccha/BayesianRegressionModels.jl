@@ -104,7 +104,7 @@ end
 const MULTIAXIS_JOINT_BUILDER = @brm begin
     mu ~ 1 + z + hsgp(x1, x2; k=4) + (1 | blk | region)
     log(sigma) ~ 1 + hsgp(x1, x2; k=3) + (1 | blk | region)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "isotropic two-axis HSGPs adapt beside a shared block" begin
@@ -148,21 +148,21 @@ end
 const MULTIAXIS_NCP = Dict(
     :iso => @brm(begin
         mu ~ 1 + hsgp(x1, x2; k=(3, 4))
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
     :aniso => @brm(begin
         mu ~ 1 + hsgp(x1, x2; k=(3, 4), iso=false)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
 )
 const MULTIAXIS_CP = Dict(
     :iso => @brm(begin
         mu ~ 1 + hsgp(x1, x2; k=(3, 4), centeredness=1.0)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
     :aniso => @brm(begin
         mu ~ 1 + hsgp(x1, x2; k=(3, 4), iso=false, centeredness=1.0)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
 )
 
@@ -213,7 +213,7 @@ end
 
 const MULTIAXIS_GROUPED_BUILDER = @brm begin
     loc ~ 1 + hsgp(x1, x2; k=3, by=g)
-    y ~ Normal(loc, 0.5)
+    y .~ Normal.(loc, 0.5)
 end
 
 @testset "grouped isotropic two-axis HSGP cells share one length scale" begin

@@ -70,7 +70,7 @@ pk_ordered(d) = @brm d begin
     doses = groups(dose_subject => subject; order=dose_rank)
     @plate for i in eachindex(log_k)
         mu = ordered_curve(t[i], dose_time[i], log_k[i], log_F[doses[i]])
-        y[i] ~ Normal(mu, sigma)
+        y[i] .~ Normal.(mu, sigma)
         conc[i] = mu
     end
 end
@@ -117,43 +117,43 @@ end
 flat(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + g + hsgp(x; k=5) + zscale(z)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 fitted_constant(d) = @brm d begin
     sigma ~ Exponential(1)
     xbar = constant(mean(x))
     b ~ Normal(0, 1)
-    mu = b * (x - xbar)
-    y ~ Normal(mu, sigma)
+    mu = b * (x .- xbar)
+    y .~ Normal.(mu, sigma)
 end
 # A weighted likelihood and an ordered outcome: their weights and outcomes
 # bind as the design holds them.
 weighted_normal(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(z)
-    y ~ weighted(Normal(mu, sigma), fweights(n))
+    y .~ weighted.(Normal.(mu, sigma), fweights(n))
 end
 ordered(d) = @brm d begin
     eta ~ 0 + zscale(z)
-    k ~ OrderedLogistic(eta)
+    k .~ OrderedLogistic.(eta)
 end
 ordered_authored(d) = @brm d begin
     slope ~ 0 + zscale(z)
     bias ~ Normal(0, 1)
-    loc = slope + bias
-    k ~ OrderedLogistic(loc)
+    loc = slope .+ bias
+    k .~ OrderedLogistic.(loc)
 end
 # HSGPs over masked rows: the mask and the masked axis are graph values of the
 # bound `keep` and `x` columns.
 masked(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=5, rows=keep)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 masked_periodic(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=2, cov=:periodic, period=4.0, rows=keep)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Data-only definitions used by validation are read through the bound program.
 pack_rows(x, key) = hcat(x .+ 0.25, key)
@@ -186,34 +186,34 @@ derived_masked(d) = @brm d begin
     axis = missing_axis(x)
     mask = copy(keep)
     mu ~ 0 + hsgp(axis; k=4, domain=(-2.0, 2.0), rows=mask)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 derived_masked_fitted(d) = @brm d begin
     axis = missing_axis(x)
     mask = copy(keep)
     mu ~ 0 + hsgp(axis; k=4, rows=mask)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 derived_factor(d) = @brm d begin
     level = copy(g)
     mu ~ 1 + factor(level)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 derived_monotonic(d) = @brm d begin
     level = copy(g)
     mu ~ 1 + mo(level)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 derived_weighted(d) = @brm d begin
     weight = copy(n)
     mu ~ 1 + x
-    y ~ weighted(Normal(mu, 1.0), fweights(weight))
+    y .~ weighted.(Normal.(mu, 1.0), fweights(weight))
 end
 # An areal field: its graph is fitted from the training areas and edges.
 areal(d) = @brm d begin
     mu ~ 1 + car(area; edges=(from, to), type=:bym2)
     effect(mu, Intercept) ~ Normal(0, 1)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # A cell whose curve a callable-source provider claims as an RK graph,
 # counting its emissions: one per planned program.
@@ -264,56 +264,56 @@ _rk_submodel_rhs!(definitions, statements, data, bindings, target::Symbol,
 hooked_data(d) = @brm d begin
     b ~ Normal(0, 1)
     loc ~ data_scaled(x; lo=0.5, hi=2.0)
-    mu = loc + b
-    y ~ Normal(mu, 0.8)
+    mu = loc .+ b
+    y .~ Normal.(mu, 0.8)
 end
 hooked_statement(d) = @brm d begin
     b ~ Normal(0, 1)
     loc ~ statement_scaled(x; lo=0.5, hi=2.0)
-    mu = loc + b
-    y ~ Normal(mu, 0.8)
+    mu = loc .+ b
+    y .~ Normal.(mu, 0.8)
 end
 # One model per value the program fits from the training data alone.
 thin_plate(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + s(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 tensor(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + t2(x, z; k=(4, 4))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 interval(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 binding_smooth(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=4) + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 binding_linear(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 zscaled(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 shrunk(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + g + (1 | h)
     effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 grouped(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | h)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 const BM = BinderModels

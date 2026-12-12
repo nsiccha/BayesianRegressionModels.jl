@@ -74,7 +74,7 @@ hyper_prior_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ 1 + (1 | g)
     log(sd(hsgp(x))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 # Hand-built constrained axes, as in test/prior_only_coordinates.jl: the

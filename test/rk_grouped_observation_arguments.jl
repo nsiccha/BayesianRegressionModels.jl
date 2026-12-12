@@ -95,7 +95,7 @@ function grouped_join(data)
             loc[i] = x[i] * alpha[i]
             y[events[i]] ~ relative_normal(loc[i], reference[events[i]], sigma)
         end
-        z ~ Normal(reference, 1)
+        z .~ Normal.(reference, 1)
     end
 end
 

@@ -49,14 +49,14 @@ both(data) = @brm data begin
     sigma ~ Exponential(1)
     m1 = lagged(x, a)
     m2 = lagged(x, a, exp(b))
-    y1 ~ Normal(m1, sigma)
-    y2 ~ Normal(m2, sigma)
+    y1 .~ Normal.(m1, sigma)
+    y2 .~ Normal.(m2, sigma)
 end
 one(data) = @brm data begin
     a ~ Normal(0, 1)
     sigma ~ Exponential(1)
     m1 = lagged(x, a)
-    y1 ~ Normal(m1, sigma)
+    y1 .~ Normal.(m1, sigma)
 end
 
 # A plain Julia function called with two argument counts and no provider.
@@ -67,8 +67,8 @@ plain(data) = @brm data begin
     sigma ~ Exponential(1)
     m1 = shift(x, a)
     m2 = shift(x, a, 0.5)
-    y1 ~ Normal(m1, sigma)
-    y2 ~ Normal(m2, sigma)
+    y1 .~ Normal.(m1, sigma)
+    y2 .~ Normal.(m2, sigma)
 end
 
 # An operator taking a function: `weigh(x) do i ... end` passes the `do` body.
@@ -95,7 +95,7 @@ weighed(data) = @brm data begin
     m1 = weigh(x) do i
         twice(i) * a
     end
-    y1 ~ Normal(m1, sigma)
+    y1 .~ Normal.(m1, sigma)
 end
 
 # An operator with an optional keyword: `scaled(x)` and `scaled(x; by)`. A
@@ -125,8 +125,8 @@ keyworded(data) = @brm data begin
     sigma ~ Exponential(1)
     m1 = scaled(x)
     m2 = scaled(x; by = exp(a))
-    y1 ~ Normal(m1, sigma)
-    y2 ~ Normal(m2, sigma)
+    y1 .~ Normal.(m1, sigma)
+    y2 .~ Normal.(m2, sigma)
 end
 
 # Two keywords, written in either order: one signature, one entry, the values
@@ -146,14 +146,14 @@ either_order(data) = @brm data begin
     sigma ~ Exponential(1)
     m1 = affine(x; by = exp(a), plus = 0.5)
     m2 = affine(x; plus = a, by = 2.0)
-    y1 ~ Normal(m1, sigma)
-    y2 ~ Normal(m2, sigma)
+    y1 .~ Normal.(m1, sigma)
+    y2 .~ Normal.(m2, sigma)
 end
 broadcast_keywords(data) = @brm data begin
     a ~ Normal(0, 1)
     sigma ~ Exponential(1)
     m1 = affine.(x; by = 2.0, plus = a)
-    y1 ~ Normal(m1, sigma)
+    y1 .~ Normal.(m1, sigma)
 end
 
 # A plain Julia function with a keyword and no provider stays one opaque
@@ -163,7 +163,7 @@ bumped(data) = @brm data begin
     a ~ Normal(0, 1)
     sigma ~ Exponential(1)
     m1 = bump(x; by = a)
-    y1 ~ Normal(m1, sigma)
+    y1 .~ Normal.(m1, sigma)
 end
 end
 

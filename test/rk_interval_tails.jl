@@ -7,7 +7,7 @@ import Enzyme
 const INTERVAL_TAIL_MODEL = @brm begin
     mu ~ Normal(0.0, 2.0)
     log_sigma ~ Normal(0.0, 1.0)
-    y ~ interval_censored(Normal(mu, exp(log_sigma)); upper=upper)
+    y .~ interval_censored.(Normal(mu, exp(log_sigma)), upper)
 end
 
 # Independent MPFR probabilities and analytic derivatives. Direct subtraction

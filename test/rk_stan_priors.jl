@@ -21,7 +21,7 @@ const builder = @brm begin
     sd(:, shared) ~ Exponential(0.7)
     cor(:, shared) ~ LKJCholesky(2, 3.0)
     reads = shared_prior_reader(a, b, row)
-    y ~ Normal(reads, 1.0)
+    y .~ Normal.(reads, 1.0)
 end
 end
 
@@ -33,7 +33,7 @@ end
         sd(:, shared) ~ Exponential(0.7)
         cor(:, shared) ~ LKJCholesky(2, 3.0)
         reads = shared_prior_reader(a, b, row)
-        y ~ Normal(reads, 1.0)
+        y .~ Normal.(reads, 1.0)
     end
     backend = check_rk_source_roundtrip(RKBRMI(brmi))
     sb = SBBRMI(SharedPriorStanOracle.builder(data);

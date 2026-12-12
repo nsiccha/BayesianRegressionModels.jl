@@ -16,21 +16,21 @@ const MISSING_TOY = (;
 const MISSING_PLAIN = @brm begin
     mx ~ Normal(0, 1)
     sx ~ LogNormal(0, 0.3)
-    mi(x) ~ LogNormal(mx, sx)
+    mi(x) .~ LogNormal.(mx, sx)
     mu ~ 1 + x
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const MISSING_TRANSFORMS = @brm begin
-    mi(x) ~ LogNormal(0, 0.7)
+    mi(x) .~ LogNormal.(0, 0.7)
     mu ~ 1 + standardize(x) + center(x) + zscale(log(x)) + log(x)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const MISSING_CENTER = @brm begin
-    mi(x) ~ Normal(0, 1)
+    mi(x) .~ Normal.(0, 1)
     mu ~ 1 + center(x)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @stestset "missing covariate anchors reject unidentified scale" begin
@@ -103,24 +103,24 @@ end
 const MISSING_JOINT_NORMAL = @brm begin
     mx ~ Normal(0, 1)
     sx ~ LogNormal(0, 0.3)
-    mi(x) ~ Normal(mx, sx)
-    mz = 0.2 + 0.3 * x
-    zs = exp(0.1 + 0.2 * x)
-    mi(z) ~ Normal(mz, zs)
+    mi(x) .~ Normal.(mx, sx)
+    mz = 0.2 .+ 0.3 * x
+    zs = exp.(0.1 .+ 0.2 * x)
+    mi(z) .~ Normal.(mz, zs)
     combined = x + z
     mu ~ 1 + standardize(x) + center(z) + z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const MISSING_JOINT_LOGNORMAL = @brm begin
     mx ~ Normal(0, 1)
     sx ~ LogNormal(0, 0.3)
-    mi(x) ~ LogNormal(mx, sx)
-    mz = 0.2 + 0.3 * x
-    zs = exp(0.1 + 0.2 * x)
-    mi(z) ~ LogNormal(mz, zs)
+    mi(x) .~ LogNormal.(mx, sx)
+    mz = 0.2 .+ 0.3 * x
+    zs = exp.(0.1 .+ 0.2 * x)
+    mi(z) .~ LogNormal.(mz, zs)
     combined = x + z
     mu ~ 1 + standardize(x) + center(z) + log(z)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # Independent explicit observed/missing reference. Only the model parameter
@@ -199,16 +199,16 @@ const MISSING_DERIVED_TOY = merge(MISSING_TOY, (;
 const MISSING_DERIVED = @brm begin
     mx ~ Normal(0, 1)
     sx ~ LogNormal(0, 0.3)
-    mi(x) ~ LogNormal(mx, sx)
-    mi(z) ~ LogNormal(0.2 + 0.3 * x, 0.5)
+    mi(x) .~ LogNormal.(mx, sx)
+    mi(z) .~ LogNormal.(0.2 .+ 0.3 * x, 0.5)
     combined = x + z
     doubled = 2 * combined
-    ratio = x / z^2
+    ratio = x ./ z.^2
     shifted = doubled + ratio
     mu ~ 1 + standardize(x) + factor(c) + log(shifted) + combined +
          center(ratio) + standardize(log(combined))
     effect(mu, Intercept) ~ Normal(0.7, 0.4)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 function missing_derived_reference(q, names, df; anchors=MISSING_DERIVED_TOY)
@@ -301,20 +301,20 @@ end
 
 @stestset "derived missing covariate anchors require observed inputs" begin
     with_parameter = @brm begin
-        mi(x) ~ LogNormal(0, 0.5)
+        mi(x) .~ LogNormal.(0, 0.5)
         alpha ~ Normal(0, 1)
-        combined = x + alpha
+        combined = x .+ alpha
         mu ~ 1 + standardize(combined)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws r"fixed observed-only transform anchors.*alpha" SBBRMI(
         with_parameter(MISSING_TOY); mod=@__MODULE__)
     with_observation = @brm begin
-        mi(z) ~ LogNormal(0, 0.5)
-        x ~ LogNormal(0.2 + 0.3 * z, 0.5)
+        mi(z) .~ LogNormal.(0, 0.5)
+        x .~ LogNormal.(0.2 .+ 0.3 * z, 0.5)
         combined = x + z
         mu ~ 1 + standardize(combined)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     complete = merge(MISSING_TOY, (; x=[0.8, 1.2, 2.1, 1.7, 1.4],))
     sb = SBBRMI(with_observation(complete); mod=@__MODULE__)
@@ -328,11 +328,11 @@ end
 end
 
 const MISSING_SHARED = @brm begin
-    mi(x) ~ LogNormal(0, 0.5)
+    mi(x) .~ LogNormal.(0, 0.5)
     mu1 ~ 1 + standardize(x) + log(x)
     mu2 ~ 1 + standardize(x) + log(x)
-    y ~ Normal(mu1, 1)
-    y2 ~ Normal(mu2, 1)
+    y .~ Normal.(mu1, 1)
+    y2 .~ Normal.(mu2, 1)
 end
 
 @stestset "shared missing covariate transforms across two observed likelihoods" begin
@@ -377,8 +377,8 @@ end
 end
 
 const MISSING_DERIVED_SHARED_KERNEL = @brm begin
-    mi(x) ~ LogNormal(0, 0.5)
-    mi(z) ~ LogNormal(0.2 + 0.3 * x, 0.5)
+    mi(x) .~ LogNormal.(0, 0.5)
+    mi(z) .~ LogNormal.(0.2 .+ 0.3 * x, 0.5)
     combined = x + z
     doubled = 2 * combined
     mu1 ~ 1 + standardize(x) + log(doubled) + standardize(log(combined)) + (1 | p | subject)
@@ -451,10 +451,10 @@ end
 end
 
 const MISSING_COMPLETE_CONDITIONAL = @brm begin
-    mi(z) ~ LogNormal(0.1, 0.4)
-    x ~ LogNormal(0.2 + 0.3 * z, 0.5)
+    mi(z) .~ LogNormal.(0.1, 0.4)
+    x .~ LogNormal.(0.2 .+ 0.3 * z, 0.5)
     combined = x + z
-    y ~ Normal(combined, 1)
+    y .~ Normal.(combined, 1)
 end
 
 @stestset "complete observed covariate conditional on an imputed predictor" begin
@@ -501,7 +501,7 @@ end
 const MISSING_KERNEL = @brm begin
     mx ~ Normal(0, 1)
     sx ~ LogNormal(0, 0.3)
-    mi(x) ~ Normal(mx, sx)
+    mi(x) .~ Normal.(mx, sx)
     mu ~ 1 + standardize(x) + (1 | subject)
     out ~ kernel(y, mu) do yy, mm
         yy ~ normal(mm, 1.0)
@@ -512,7 +512,7 @@ end
 const MISSING_KERNEL_POSITIVE = @brm begin
     mx ~ Normal(0, 1)
     sx ~ LogNormal(0, 0.3)
-    mi(x) ~ LogNormal(mx, sx)
+    mi(x) .~ LogNormal.(mx, sx)
     mu ~ 1 + standardize(x) + (1 | subject)
     out ~ kernel(y, mu) do yy, mm
         yy ~ normal(mm, 1.0)

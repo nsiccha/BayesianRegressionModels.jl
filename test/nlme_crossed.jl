@@ -75,7 +75,7 @@ end
     nocor(data) = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | subject) + (1 + x || class)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     rk = RKBRMI(nocor(CR_FLAT))
     v = brm_nlme_view(rk; shared_groups=(:class,))

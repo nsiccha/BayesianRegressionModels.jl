@@ -8,17 +8,17 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
             @brm data begin
                 a ~ Normal(0, 1)
                 b ~ Normal(0, 2)
-                mu_y = a + x
-                mu_z = b - x
-                y ~ Normal(mu_y, 1)
-                z ~ Normal(mu_z, 1)
+                mu_y = a .+ x
+                mu_z = b .- x
+                y .~ Normal.(mu_y, 1)
+                z .~ Normal.(mu_z, 1)
             end
         else
             @brm data begin
                 a ~ Normal(0, 1)
-                mu = a + x
-                y ~ Normal(mu, 1)
-                z ~ Normal(mu, 1)
+                mu = a .+ x
+                y .~ Normal.(mu, 1)
+                z .~ Normal.(mu, 1)
             end
         end
         backend = check_rk_source_roundtrip(RKBRMI(brmi; held_out=hold))

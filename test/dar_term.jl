@@ -17,7 +17,7 @@ dar_df(n=4) = (; t=collect(1.0:n), y=zeros(n))
 function dar_model(df=dar_df())
     @brm df begin
         mu ~ 1 + dar(t; p=1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
 end
 
@@ -28,7 +28,7 @@ stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__).model)
     configured = @brm df begin
         mu ~ 1 + dar(t)
         ar(:, dar(t)) ~ Cauchy(0.5, 0.2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(configured)
     @test occursin("real<lower=0.0, upper=1.0> dar_mu_t_beta", code)
@@ -46,7 +46,7 @@ end
     configured = @brm df begin
         mu ~ 1 + dar(t)
         ar(:, dar(t)) ~ Beta(2, 2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(configured)
     @test occursin("real<lower=0.0, upper=1.0> dar_mu_t_beta", code)
@@ -58,7 +58,7 @@ end
     df = dar_df()
     ordinary = @brm df begin
         mu ~ 1 + ar(t; p=1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     differenced = dar_model(df)
 
@@ -83,7 +83,7 @@ end
         mu ~ 1 + dar(t)
         ar(:, dar(t)) ~ Normal(0.4, 0.1)
         sd(:, dar(t)) ~ Normal(0.0, 0.3)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     specs = term_priors(configured)
     @test Set(s.class for s in specs) == Set((:term_ar, :term_sd))

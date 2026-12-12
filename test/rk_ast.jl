@@ -85,7 +85,7 @@ end
 @stestset "link wrappers and triples" begin
     brmi = @brm df begin
         eta ~ 1 + x
-        b ~ BernoulliLogit(eta)
+        b .~ BernoulliLogit.(eta)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :b,
@@ -94,7 +94,7 @@ end
     # Triple 3 lowers to the T2 shape: the affine value feeds logistic.
     brmi = @brm df begin
         logit(p) ~ 1 + x
-        b ~ Bernoulli(p)
+        b .~ Bernoulli.(p)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :b,
@@ -102,7 +102,7 @@ end
             Expr(:., :logistic, Expr(:tuple, :logit_p)))))
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        c ~ Poisson(mu)
+        c .~ Poisson.(mu)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :c,
@@ -113,7 +113,7 @@ end
 @stestset "slice-1 response AST shapes" begin
     brmi = @brm df begin
         logit(p) ~ 1 + x
-        b ~ Binomial(h, p)
+        b .~ Binomial.(h, p)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :b,
@@ -122,7 +122,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         phi ~ Exponential(1)
-        c ~ NegativeBinomial2(mu, phi)
+        c .~ NegativeBinomial2.(mu, phi)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :c,
@@ -131,7 +131,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         alpha ~ Exponential(1)
-        z ~ Gamma(alpha, mu / alpha)
+        z .~ Gamma.(alpha, mu / alpha)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :z,
@@ -143,7 +143,7 @@ end
 @stestset "slice-2 group-A AST shapes" begin
     brmi = @brm df begin
         probit(p) ~ 1 + x
-        b ~ Bernoulli(p)
+        b .~ Bernoulli.(p)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :b,
@@ -151,7 +151,7 @@ end
             Expr(:., :brm_invprobit, Expr(:tuple, :probit_p)))))
     brmi = @brm df begin
         cloglog(p) ~ 1 + x
-        b ~ Binomial(h, p)
+        b .~ Binomial.(h, p)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :b,
@@ -160,7 +160,7 @@ end
     brmi = @brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     mu_log = Expr(:., :logistic, Expr(:tuple, :logit_mu))
@@ -178,7 +178,7 @@ end
         mu ~ 1 + x
         s ~ Exponential(1)
         nu ~ Gamma(2, 0.1)
-        y ~ LocationScale(mu, s, TDist(nu))
+        y .~ LocationScale.(mu, s, TDist(nu))
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :y,
@@ -187,7 +187,7 @@ end
     # either way).
     brmi = @brm df begin
         mu ~ 1 + x
-        y ~ LocationScale(mu, 2.0, TDist(4.0))
+        y .~ LocationScale.(mu, 2.0, TDist(4.0))
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :y,
@@ -199,7 +199,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         log(nu) ~ 1 + z
-        y ~ LocationScale(mu, 2.0, TDist(nu))
+        y .~ LocationScale.(mu, 2.0, TDist.(nu))
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :y,
@@ -217,7 +217,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         logit(p_zero) ~ 1 + x
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :c,
@@ -229,7 +229,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         p0 ~ Beta(2, 2)
-        c ~ HurdlePoisson(lambda, p0)
+        c .~ HurdlePoisson.(lambda, p0)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :c,
@@ -247,7 +247,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         zi ~ Beta(2, 2)
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :c,
@@ -258,7 +258,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         logit(zi) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :c,
@@ -269,7 +269,7 @@ end
     # either way).
     brmi = @brm df begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, 0.25)
+        c .~ ZeroInflatedPoisson.(lambda, 0.25)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :c,
@@ -286,7 +286,7 @@ end
     brmi = @brm df begin
         log(r) ~ 1 + x
         p ~ Beta(2, 2)
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :c,
@@ -296,7 +296,7 @@ end
     # either way).
     brmi = @brm df begin
         log(r) ~ 1 + x
-        c ~ NegativeBinomial(r, 0.4)
+        c .~ NegativeBinomial.(r, 0.4)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :c,
@@ -309,7 +309,7 @@ end
     brmi = @brm df begin
         log(r) ~ 1 + x
         logit(p) ~ 1 + x
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :c,
@@ -328,7 +328,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         k ~ LogNormal(0, 0.3)
-        z ~ Weibull(k, mu)
+        z .~ Weibull.(k, mu)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -340,7 +340,7 @@ end
     # (one head either way).
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        z ~ Weibull(2.0, mu)
+        z .~ Weibull.(2.0, mu)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -357,7 +357,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -369,7 +369,7 @@ end
     # (one head either way).
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu, 2.0)
+        z .~ InverseGaussian.(mu, 2.0)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -384,7 +384,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         log(lam) ~ 1 + x
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -401,7 +401,7 @@ end
     # (Poisson-shaped single-arg twin); no fused head.
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        z ~ Exponential(mu)
+        z .~ Exponential.(mu)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -419,7 +419,7 @@ end
     brmi = @brm df begin
         logit(mu) ~ 1 + x
         phi ~ Gamma(2, 0.1)
-        b ~ BetaBinomial2(h, mu, phi)
+        b .~ BetaBinomial2.(h, mu, phi)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :b,
@@ -431,7 +431,7 @@ end
     # flag changes nothing (one head either way).
     brmi = @brm df begin
         logit(mu) ~ 1 + x
-        c ~ BetaBinomial2(10, mu, 5.0)
+        c .~ BetaBinomial2.(10, mu, 5.0)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :c,
@@ -446,7 +446,7 @@ end
     brmi = @brm df begin
         logit(mu) ~ 1 + x
         log(precision) ~ 1 + z
-        b ~ BetaBinomial2(h, mu, precision)
+        b .~ BetaBinomial2.(h, mu, precision)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :b,
@@ -464,7 +464,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         log(kappa) ~ 1
-        y ~ VonMises(mu, kappa)
+        y .~ VonMises.(mu, kappa)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :y,
@@ -475,7 +475,7 @@ end
     # head either way).
     brmi = @brm df begin
         mu ~ 1 + x
-        y ~ CircularVonMises(mu, 1.7; interval=(-pi, pi))
+        y .~ CircularVonMises.(mu, 1.7; interval=(-pi, pi))
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :y,
@@ -492,7 +492,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -503,7 +503,7 @@ end
     # (one head either way).
     brmi = @brm df begin
         mu ~ 1 + x
-        z ~ LogNormal(mu, 0.5)
+        z .~ LogNormal.(mu, 0.5)
     end
     plan = BRM._brm_rk_plan(brmi)
     want = Expr(:call, :.~, :z,
@@ -516,7 +516,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ weighted(truncated(Normal(mu, s), 0.0, 2.0), fweights(n))
+        y .~ weighted.(truncated.(Normal.(mu, s), 0.0, 2.0), fweights(n))
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :y,
@@ -527,7 +527,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ interval_censored(Normal(mu, s); upper=2.0)
+        y .~ interval_censored.(Normal.(mu, s); upper=2.0)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :y,
@@ -537,7 +537,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ truncated(Normal(mu, s), 0, Inf)
+        y .~ truncated.(Normal.(mu, s), 0, Inf)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[end] == Expr(:call, :.~, :y,
@@ -550,7 +550,7 @@ end
     brmi = @brm df begin
         mu ~ 0 + offset(z)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     # No predictor def either (offset-only has no scalar statements),
@@ -565,7 +565,7 @@ end
     brmi = @brm df begin
         mu ~ 0 + offset(z) + offset(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     affine = only(a for a in prog.main.args if a isa Expr && a.head === :(=) &&
@@ -574,7 +574,7 @@ end
     brmi = @brm df begin
         mu ~ 0 + offset(log(z))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi), false)
     @test prog.main.args[1] == Expr(:(=), :rkd_offset_log_z,
@@ -592,8 +592,8 @@ end
         t ~ LocationScale(0, 2, TDist(4))
         u ~ Uniform(0.5, 1.5)
         s ~ Exponential(1)
-        location = mu + a + t + u
-        y ~ Normal(location, s)
+        location = mu .+ a .+ t .+ u
+        y .~ Normal.(location, s)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi))
     @test Expr(:call, :~, :a, Expr(:call, :Laplace, 0.0, 2.0)) in
@@ -610,8 +610,8 @@ end
         hn ~ truncated(Normal(0, 2), 0, Inf)
         hc ~ truncated(Cauchy(0, 2), 0, Inf)
         s ~ Exponential(1)
-        location = mu + h1 + hn + hc
-        y ~ Normal(location, s)
+        location = mu .+ h1 .+ hn .+ hc
+        y .~ Normal.(location, s)
     end
     prog = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi))
     @test Expr(:call, :~, :h1, Expr(:call, :truncated,
@@ -633,7 +633,7 @@ strip_source_lines(x::Expr) = Expr(x.head,
     model = @brm df begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     emitted = BRM._rk_emit_ast(BRM._brm_rk_plan(model))
     # The population component owns its coefficient vector, as SBBRMI's popefs.
@@ -658,8 +658,8 @@ end
         mu ~ 1 + x + x & z
         effect(mu, x) ~ Laplace(0, 2)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(mu, 1.0)
     end
     emitted = BRM._rk_emit_ast(BRM._brm_rk_plan(model))
     definition = strip_source_lines(BRM._brm_undoc(only(emitted.defs)))
@@ -671,14 +671,14 @@ end
 
 @stestset "statistical bodies emit explicit priors and ordinary algebra" begin
     cases = (
-        @brm(df, begin mu ~ 1 + (1 + x | g); sigma ~ Exponential(1); y ~ Normal(mu, sigma) end),
-        @brm(df, begin mu ~ 1 + mo(c); sigma ~ Exponential(1); y ~ Normal(mu, sigma) end),
-        @brm(df, begin mu ~ 1 + dar(x); sigma ~ Exponential(1); y ~ Normal(mu, sigma) end),
-        @brm(df, begin mu ~ 1 + x + z; effect(mu, x) ~ Horseshoe(); effect(mu, z) ~ Horseshoe(); sigma ~ Exponential(1); y ~ Normal(mu, sigma) end),
-        @brm(df, begin mu ~ 1 + x + z; effect(mu, :) ~ r2d2(); sigma ~ Exponential(1); y ~ Normal(mu, sigma) end),
-        @brm(df, begin mu ~ 1 + hsgp(x; k=3); sigma ~ Exponential(1); y ~ Normal(mu, sigma) end),
-        @brm(df, begin mu ~ 1 + gp(x); sigma ~ Exponential(1); y ~ Normal(mu, sigma) end),
-        @brm(df, begin eta ~ 0 + x; c ~ OrderedLogistic(eta) end),
+        @brm(df, begin mu ~ 1 + (1 + x | g); sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end),
+        @brm(df, begin mu ~ 1 + mo(c); sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end),
+        @brm(df, begin mu ~ 1 + dar(x); sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end),
+        @brm(df, begin mu ~ 1 + x + z; effect(mu, x) ~ Horseshoe(); effect(mu, z) ~ Horseshoe(); sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end),
+        @brm(df, begin mu ~ 1 + x + z; effect(mu, :) ~ r2d2(); sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end),
+        @brm(df, begin mu ~ 1 + hsgp(x; k=3); sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end),
+        @brm(df, begin mu ~ 1 + gp(x); sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end),
+        @brm(df, begin eta ~ 0 + x; c .~ OrderedLogistic.(eta) end),
     )
     for model in cases
         emitted = BRM._rk_emit_ast(BRM._brm_rk_plan(model))

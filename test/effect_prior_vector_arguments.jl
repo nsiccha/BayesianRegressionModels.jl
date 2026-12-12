@@ -59,7 +59,7 @@ end
 const cellmeans_bounded = @brm begin
     w ~ 0 + factor(g)
     effect(w, g) .~ Normal.(0.0, wscale; lower = 0.0)
-    y ~ Normal(w, 1.0)
+    y .~ Normal.(w, 1.0)
 end
 const cellmeans_bounded_levels = @brm begin
     w ~ 0 + factor(g)
@@ -67,7 +67,7 @@ const cellmeans_bounded_levels = @brm begin
     effect(w, g_lvl_2) ~ Normal(0.0, wscale[2]; lower = 0.0)
     effect(w, g_lvl_3) ~ Normal(0.0, wscale[3]; lower = 0.0)
     effect(w, g_lvl_4) ~ Normal(0.0, wscale[4]; lower = 0.0)
-    y ~ Normal(w, 1.0)
+    y .~ Normal.(w, 1.0)
 end
 const cellmeans_bounded_literal = @brm begin
     w ~ 0 + factor(g)
@@ -75,7 +75,7 @@ const cellmeans_bounded_literal = @brm begin
     effect(w, g_lvl_2) ~ Normal(0.0, 1.0; lower = 0.0)
     effect(w, g_lvl_3) ~ Normal(0.0, 2.0; lower = 0.0)
     effect(w, g_lvl_4) ~ Normal(0.0, 4.0; lower = 0.0)
-    y ~ Normal(w, 1.0)
+    y .~ Normal.(w, 1.0)
 end
 
 @stestset "cell means: one bounded prior per level from a data vector (SBBRMI)" begin
@@ -102,7 +102,7 @@ end
 const treatment = @brm begin
     w ~ 1 + factor(g)
     effect(w, g) .~ Normal.(wloc, 2.0)
-    y ~ Normal(w, 1.0)
+    y .~ Normal.(w, 1.0)
 end
 const WLOC = [0.1, -0.2, 0.3]
 
@@ -130,7 +130,7 @@ end
 const cellmeans_cauchy = @brm begin
     w ~ 0 + factor(g)
     effect(w, g) .~ Cauchy.(0.0, wscale)
-    y ~ Normal(w, 1.0)
+    y .~ Normal.(w, 1.0)
 end
 const cellmeans_cauchy_levels = @brm begin
     w ~ 0 + factor(g)
@@ -138,7 +138,7 @@ const cellmeans_cauchy_levels = @brm begin
     effect(w, g_lvl_2) ~ Cauchy(0.0, wscale[2])
     effect(w, g_lvl_3) ~ Cauchy(0.0, wscale[3])
     effect(w, g_lvl_4) ~ Cauchy(0.0, wscale[4])
-    y ~ Normal(w, 1.0)
+    y .~ Normal.(w, 1.0)
 end
 
 @stestset "cell means on RKBRMI: per-level scales are one vector argument" begin
@@ -155,7 +155,7 @@ end
 function per_label_twin(formula, lp, labels, law)
     lines = ["$lp ~ $formula";
              ["effect($lp, $label) ~ $(law(k))" for (k, label) in enumerate(labels)];
-             "y ~ Normal($lp, 1.0)"]
+             "y .~ Normal.($lp, 1.0)"]
     Base.invokelatest(Core.eval, @__MODULE__,
         BRM._brm(Meta.parse("begin\n" * join(lines, "\n") * "\nend")))
 end
@@ -168,7 +168,7 @@ end
     levels_model = @brm begin
         w ~ 0 + g
         effect(w, g) .~ Normal.(0.0, wscale)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     labels = popcoefnames(levels_model(data), :w)
     @test length(labels) == 4
@@ -179,7 +179,7 @@ end
     interaction = @brm begin
         w ~ 1 + x + x & h
         effect(w, x & h) .~ Normal.(0.0, iscale)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     terms = filter(l -> startswith(string(l), "int_"), popcoefnames(interaction(data), :w))
     @test length(terms) == 2
@@ -194,7 +194,7 @@ end
     expression_model = @brm begin
         w ~ 0 + factor(g)
         effect(w, g) .~ Normal.(0.0, wscale ./ 2)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     literal = @brm begin
         w ~ 0 + factor(g)
@@ -202,7 +202,7 @@ end
         effect(w, g_lvl_2) ~ Normal(0.0, 0.5)
         effect(w, g_lvl_3) ~ Normal(0.0, 1.0)
         effect(w, g_lvl_4) ~ Normal(0.0, 2.0)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     @test stan_points(expression_model(data), "halved") ==
           stan_points(literal(LEVELS), "halved_literal")
@@ -228,14 +228,14 @@ end
         w ~ 0 + factor(g)
         v ~ 0 + factor(g)
         effect(:, g) .~ Normal.(0.0, wscale)
-        y ~ Normal(w + v, 1.0)
+        y .~ Normal.(w + v, 1.0)
     end
     each = @brm begin
         w ~ 0 + factor(g)
         v ~ 0 + factor(g)
         effect(w, g) .~ Normal.(0.0, wscale)
         effect(v, g) .~ Normal.(0.0, wscale)
-        y ~ Normal(w + v, 1.0)
+        y .~ Normal.(w + v, 1.0)
     end
     @test code(wildcard(data)) == code(each(data))
 end
@@ -247,13 +247,13 @@ end
         w ~ 0 + factor(g)
         effect(w, g) .~ Normal.(0.0, wscale)
         effect(w, g_lvl_2) ~ Normal(5.0, 1.0)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     first_level = @brm begin
         w ~ 0 + factor(g)
         effect(w, g_lvl_2) ~ Normal(5.0, 1.0)
         effect(w, g) .~ Normal.(0.0, wscale)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     literal = @brm begin
         w ~ 0 + factor(g)
@@ -261,7 +261,7 @@ end
         effect(w, g_lvl_2) ~ Normal(5.0, 1.0)
         effect(w, g_lvl_3) ~ Normal(0.0, 2.0)
         effect(w, g_lvl_4) ~ Normal(0.0, 4.0)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     @test code(first_block(data)) == code(first_level(data))
     @test stan_points(first_block(data), "override") == stan_points(literal(LEVELS), "override_literal")
@@ -270,7 +270,7 @@ end
         w ~ 1 + factor(g)
         effect(w, :) ~ Normal(0.0, 3.0)
         effect(w, g) .~ Normal.(wloc, 2.0)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     wdata = merge(LEVELS, (; wloc=WLOC))
     names, points, densities = stan_points(defaulted(wdata), "defaulted")
@@ -297,7 +297,7 @@ end
     wildcard = @brm begin
         w ~ 0 + factor(g)
         effect(w, :) .~ Normal.(0.0, wscale)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     @test_throws r"name the block" sb(wildcard(data))
     # The undotted spelling with a vector stays refused and names this one:

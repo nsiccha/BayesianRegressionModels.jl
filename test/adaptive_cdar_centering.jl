@@ -36,14 +36,14 @@ const CDAR_AC_DATA = (;
 
 const CDAR_AC_BUILDER = @brm CDAR_AC_DATA begin
     mu ~ 1 + cdar(week; by=patch, cor=C)
-    y ~ Normal(mu, 0.1)
+    y .~ Normal.(mu, 0.1)
 end
 
 const CDAR_AC_CONFIGURED = @brm CDAR_AC_DATA begin
     mu ~ 1 + cdar(week; by=patch, cor=C)
     sd(:, cdar(week)) ~ Normal(0.0, 0.2)
     ar(:, cdar(week)) ~ Normal(0.8, 0.1)
-    y ~ Normal(mu, 0.1)
+    y .~ Normal.(mu, 0.1)
 end
 
 function cdar_ac_unc_names()
@@ -100,7 +100,7 @@ end
     iid_data = Base.structdiff(CDAR_AC_DATA, NamedTuple{(:C,)})
     iid = SBBRMI(@brm(iid_data, begin
         mu ~ 1 + cdar(week; by=patch)
-        y ~ Normal(mu, 0.1)
+        y .~ Normal.(mu, 0.1)
     end); mod=@__MODULE__)
     @test !haskey(iid.data, :cdar_mu_week_L)
     iid_block = only(BRM._adaptive_cdar_centering_blocks(iid, names))
@@ -365,7 +365,7 @@ end
 const CDAR_AC_MIXED_SB = SBBRMI(@brm(merge(CDAR_AC_DATA,
         (; x=[0.3, -0.2, 0.5, 0.1], subject=["s1", "s1", "s2", "s2"])), begin
     mu ~ 1 + x + (1 + x | subject) + cdar(week; by=patch, cor=C)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end); total_groups=(), mod=@__MODULE__)
 
 function cdar_ac_finite_difference(f, x; step=1e-5)

@@ -14,7 +14,7 @@ const GH_FLAT = (;
 flat_hsgp(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + hsgp(t; by=subject, k=3, domain=(-1.0, 1.0)) + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Subjects on their own axis; ECG rows labelled by `ecg_subject`, read in each
@@ -35,7 +35,7 @@ plate_hsgp(data) = @brm data begin
     qt_time ~ 0 + hsgp(ecg_time; by=ecg_subject, k=4, orthogonal_to=:intercept)
     ecg_rows = groups(ecg_subject => subject)
     @plate for i in eachindex(base)
-        qt[ecg_rows[i]] ~ Normal(base[i] .+ qt_time[ecg_rows[i]], sigma)
+        qt[ecg_rows[i]] .~ Normal.(base[i] .+ qt_time[ecg_rows[i]], sigma)
     end
 end
 
@@ -46,7 +46,7 @@ plate_hyper(data) = @brm data begin
     log(sd(hsgp(ecg_time))) ~ 1 + (1 | ecg_subject)
     ecg_rows = groups(ecg_subject => subject)
     @plate for i in eachindex(base)
-        qt[ecg_rows[i]] ~ Normal(base[i] .+ qt_time[ecg_rows[i]], sigma)
+        qt[ecg_rows[i]] .~ Normal.(base[i] .+ qt_time[ecg_rows[i]], sigma)
     end
 end
 
@@ -62,5 +62,5 @@ const GH_NESTED = (;
 nested_hsgp(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(t; by=lesion, k=2, domain=(-1.0, 1.0)) + (1 | subject) + (1 | lesion)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end

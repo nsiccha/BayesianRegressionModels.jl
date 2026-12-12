@@ -17,7 +17,7 @@ const exp_alias = Base.exp
 const dotted_builder = @brm begin
     b[1:K] .~ Normal.(0, 1)
     eta = exp_alias.(b)
-    y ~ Normal(sin.(eta), 1)
+    y .~ Normal.(sin.(eta), 1)
     z .~ Normal.(DottedValueFunctions.shift.(Base.exp.(b), delta), 1)
 end
 
@@ -27,7 +27,7 @@ end
     model = @brm data begin
         a ~ Normal(0, 1)
         shifted = DottedValueFunctions.shift.(x, delta)
-        y ~ Normal(a + shifted, 1)
+        y .~ Normal.(a .+ shifted, 1)
     end
     sb, rk = SBBRMI(model; mod=@__MODULE__), RKBRMI(model)
     for (s, r, rows) in ((sb, rk, data), (reprocess(sb, changed), reprocess(rk, changed), changed))
@@ -46,7 +46,7 @@ end
     builder = @brm begin
         b[1:K] .~ Normal.(0, 1)
         eta = caller_exp.(b)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     b = [-0.4, 0.2]
     data = (; K=2, y=[0.1, 0.5], caller_exp=23)
@@ -97,7 +97,7 @@ end
         source = string(dotted_builder(data))
         @test Set(brm_columns(dotted_builder)) == Set((:K, :y, :z, :delta))
         @test occursin("eta = exp_alias.(b)", source)
-        @test occursin("y ~ Normal(sin.(eta), 1)", source)
+        @test occursin("y .~ Normal.(sin.(eta), 1)", source)
         @test occursin("z .~ Normal.(DottedValueFunctions.shift.(Base.exp.(b), delta), 1)", source)
         for builder in (dotted_builder, brm(dotted_builder.source; mod=@__MODULE__),
                 brm(source; mod=@__MODULE__))

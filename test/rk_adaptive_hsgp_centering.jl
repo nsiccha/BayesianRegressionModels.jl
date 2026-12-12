@@ -33,29 +33,29 @@ level_shapes(data) = [
     :cor_lkj => @brm(data, begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(x; k=4, by=g, cor=Omega)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end),
-    :cor_known => @brm(data, begin mu ~ 1 + hsgp(x; k=4, by=g, cor=C); y ~ Normal(mu, 0.2) end),
+    :cor_known => @brm(data, begin mu ~ 1 + hsgp(x; k=4, by=g, cor=C); y .~ Normal.(mu, 0.2) end),
     :hyper_sd => @brm(data, begin
         mu ~ 1 + hsgp(x; k=4, by=g)
         log(sd(hsgp(x))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end),
     :hyper_rho => @brm(data, begin
         mu ~ 1 + hsgp(x; k=4, by=g)
         log(length_scale(hsgp(x))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end),
     :cor_hyper => @brm(data, begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(x; k=4, by=g, cor=Omega)
         log(sd(hsgp(x))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end),
     :cor_aniso => @brm(data, begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(x, x2; k=(3, 2), iso=false, by=g, cor=Omega)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end),
 ]
 
@@ -131,43 +131,43 @@ end
 @stestset "HSGP blocks read RK's own spectral scales, every covered shape" begin
     data = hsgp_data()
     shapes = [
-        @brm(data, begin mu ~ 1 + hsgp(x; k=6); y ~ Normal(mu, 0.2) end),
-        @brm(data, begin mu ~ 1 + hsgp(x, x2; k=(3, 4)); y ~ Normal(mu, 0.2) end),
+        @brm(data, begin mu ~ 1 + hsgp(x; k=6); y .~ Normal.(mu, 0.2) end),
+        @brm(data, begin mu ~ 1 + hsgp(x, x2; k=(3, 4)); y .~ Normal.(mu, 0.2) end),
         @brm(data, begin
             mu ~ 1 + hsgp(x, x2; k=(3, 4), c=(1.5, 2.0), iso=false)
-            y ~ Normal(mu, 0.2)
+            y .~ Normal.(mu, 0.2)
         end),
-        @brm(data, begin mu ~ 1 + hsgp(x; k=5, domain=(-4.0, 4.0)); y ~ Normal(mu, 0.2) end),
+        @brm(data, begin mu ~ 1 + hsgp(x; k=5, domain=(-4.0, 4.0)); y .~ Normal.(mu, 0.2) end),
         @brm(data, begin
             mu ~ 1 + hsgp(t; k=3, cov=:periodic, period=24.0)
-            y ~ Normal(mu, 0.2)
+            y .~ Normal.(mu, 0.2)
         end),
-        @brm(data, begin mu ~ 1 + hsgp(x; k=4, by=g); y ~ Normal(mu, 0.2) end),
+        @brm(data, begin mu ~ 1 + hsgp(x; k=4, by=g); y .~ Normal.(mu, 0.2) end),
         @brm(data, begin
             mu ~ 1 + hsgp(x, x2; k=(3, 2), iso=false, by=g)
-            y ~ Normal(mu, 0.2)
+            y .~ Normal.(mu, 0.2)
         end),
         @brm(data, begin
             mu ~ 1 + hsgp(x; k=4)
             length_scale(mu, hsgp(x)) = 0.8
-            y ~ Normal(mu, 0.2)
+            y .~ Normal.(mu, 0.2)
         end),
         @brm(data, begin
             mu ~ 1 + hsgp(x; k=4, by=g)
             sd(mu, hsgp(x)) = 0.7
-            y ~ Normal(mu, 0.2)
+            y .~ Normal.(mu, 0.2)
         end),
         @brm(data, begin
             mu ~ 1 + hsgp(x, x2; k=(3, 2), iso=false)
             length_scale(mu, hsgp(x, x2)) = [0.8, 1.2]
-            y ~ Normal(mu, 0.2)
+            y .~ Normal.(mu, 0.2)
         end),
         @brm(data, begin
             mu ~ 1 + hsgp(x; k=4)
             length_scale(mu, hsgp(x)) ~ Uniform(0.5, 3.0)
-            y ~ Normal(mu, 0.2)
+            y .~ Normal.(mu, 0.2)
         end),
-        @brm(data, begin mu ~ 1 + hsgp(x; k=4) + hsgp(x2; k=3); y ~ Normal(mu, 0.2) end),
+        @brm(data, begin mu ~ 1 + hsgp(x; k=4) + hsgp(x2; k=3); y .~ Normal.(mu, 0.2) end),
     ]
     for brmi in shapes
         rk = RKBRMI(brmi)
@@ -200,7 +200,7 @@ end
         a ~ Normal(0, 1)
         mu ~ 1 + hsgp(x; k=4)
         sd(mu, hsgp(x)) = exp(a)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end))
     @test isempty(BRM._rk_adaptive_hsgp_blocks(rk))
     @test isempty(BRM._rk_adaptive_hsgp_level_blocks(rk))
@@ -215,12 +215,12 @@ end
     for brmi in (
             @brm(data, begin
                 mu ~ 1 + hsgp(x, x2; k=(3, 2), c=(1.5, 2.0), iso=false)
-                y ~ Normal(mu, 0.2)
+                y .~ Normal.(mu, 0.2)
             end),
-            @brm(data, begin mu ~ 1 + hsgp(x; k=3, by=g); y ~ Normal(mu, 0.2) end),
+            @brm(data, begin mu ~ 1 + hsgp(x; k=3, by=g); y .~ Normal.(mu, 0.2) end),
             @brm(data, begin
                 mu ~ 1 + hsgp(t; k=2, cov=:periodic, period=24.0)
-                y ~ Normal(mu, 0.2)
+                y .~ Normal.(mu, 0.2)
             end))
         rk = RKBRMI(brmi)
         check_hsgp_cells(rk, spectral_cells(rk))
@@ -232,7 +232,7 @@ end
     rk = RKBRMI(@brm data begin
         mu ~ 1 + hsgp(x; k=4) + (1 | u)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     # The six levels' cells come first; the joint wrapper maps the HSGP cells
     # after them exactly as alone, with the block held at its compiled frame.
@@ -394,7 +394,7 @@ end
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(x; k=3, by=g, cor=Omega) + hsgp(x2; k=2) + (1 | u)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     problem = rk_logdensity_problem(rk; ad_backend=AD)
     rows = adaptive_centering_controls(adaptive_centering_problem(rk, problem, AD;
@@ -414,7 +414,7 @@ end
     rk = RKBRMI(@brm(data, begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(x; k=4, by=g, cor=multigroup(Omega, 0.7))
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end))
     problem = rk_logdensity_problem(rk; ad_backend=AD)
     @test_throws r"cor = multigroup" BRM._rk_adaptive_hsgp_level_blocks(rk)

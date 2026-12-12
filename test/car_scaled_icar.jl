@@ -41,12 +41,12 @@ sc_df_connected() = (; area=["p", "q", "r", "s", "t", "u", "p", "t"],
 sc_model(df=sc_df()) = @brm df begin
     mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=true)
     effect(mu, Intercept) ~ Normal(0, 1)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 sc_model_nodes(df=sc_df_nodes()) = @brm df begin
     mu ~ 1 + car(area; edges=(from, to), nodes=all_areas, type=:icar, scaled=true)
     effect(mu, Intercept) ~ Normal(0, 1)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 function sc_laplacian(members, from, to)
@@ -122,31 +122,31 @@ end
     # scaled = false on BYM2 changes what its mixing share means
     @test_throws "type=:bym2, scaled=false" SBBRMI(@brm(df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2, scaled=false)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test_throws "must be `true` or `false`" SBBRMI(@brm(df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test_throws "has none" SBBRMI(@brm(df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=true)
         mixing(:, car(area)) ~ Uniform(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     # BYM2 is scaled by definition: saying so changes nothing
     plain = StanBlocks.stan_code(SBBRMI(@brm(df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__).model)
     said = StanBlocks.stan_code(SBBRMI(@brm(df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2, scaled=true)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__).model)
     @test said == plain
     # and plain `:icar` keeps its unscaled law
     icar = SBBRMI(@brm(df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=false)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test !occursin("car_mu_area_theta", StanBlocks.stan_code(icar.model))
     @test !haskey(icar.data, :car_mu_area_inv_scale)

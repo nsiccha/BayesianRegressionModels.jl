@@ -31,7 +31,7 @@ function chain_builder(depth)
     end
     push!(statements, :($(tag(:sigma)) ~ Exponential(1)),
         :($(tag(:mu)) ~ 1 + $(v(depth)) + (1 | g)),
-        :(y ~ Normal($(tag(:mu)), $(tag(:sigma)))))
+        :(y .~ Normal.($(tag(:mu)), $(tag(:sigma)))))
     BRM.brm(Expr(:block, statements...); mod=@__MODULE__)
 end
 

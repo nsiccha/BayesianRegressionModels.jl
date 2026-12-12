@@ -26,9 +26,9 @@ end
         # Reader first: source order is not dependency order.
         @plate for g in eachindex(x)
             mu[g] = rate[g] .* x[g]
-            y[g] ~ Normal(mu[g], 1.0)
+            y[g] .~ Normal.(mu[g], 1.0)
         end
-        rate = exp(log_rate)
+        rate = exp.(log_rate)
         log_rate ~ 1 + (1 | subject)
         effect(log_rate, Intercept) ~ Normal(0.0, 1.0)
         sd(log_rate, subject) ~ Exponential(1.0)
@@ -75,9 +75,9 @@ end
     # A gather and concatenation deliberately change that size, so following
     # the assignment's dependencies to infer its cell axis would be wrong.
     cases = (
-        ("chain", :(rate = exp(level)), :(result = 2 * rate), [1, 2, 3], 2.0),
-        ("gather", :(rate = exp(level)), :(result = rate[pos]), [3, 1], 1.0),
-        ("concat", :(rate = exp(level)), :(result = vcat(rate, rate)),
+        ("chain", :(rate = exp.(level)), :(result = 2 * rate), [1, 2, 3], 2.0),
+        ("gather", :(rate = exp.(level)), :(result = rate[pos]), [3, 1], 1.0),
+        ("concat", :(rate = exp.(level)), :(result = vcat(rate, rate)),
             [1, 2, 3, 1, 2, 3], 1.0),
     )
     for (label, first_assignment, second_assignment, positions, multiplier) in cases
@@ -85,7 +85,7 @@ end
             @plate for g in eachindex(result)
                 mu[g] = result[g] + shift
             end
-            y ~ Normal(mu, 0.7)
+            y .~ Normal.(mu, 0.7)
             $second_assignment
             $first_assignment
             level[1:3] .~ Normal.(0.0, 0.8)

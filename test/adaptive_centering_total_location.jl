@@ -83,7 +83,7 @@ const W_DATA = (; pair = ["p$i" for i in 1:NP],
 
 const M_W = SBBRMI(merge(@brm(begin
     lw ~ 0 + factor(cov) + (1 | sec) + (1 | pair)
-    y ~ Normal(lw, sigma)
+    y .~ Normal.(lw, sigma)
 end), @brm(begin
     sigma ~ Exponential(1)
 end))(W_DATA); mod = @__MODULE__, total_groups = ())
@@ -169,7 +169,7 @@ end
 @testset "a container declared after its pairs is still mapped first" begin
     late = SBBRMI(merge(@brm(begin
         lw ~ 0 + factor(cov) + (1 | pair) + (1 | sec)
-        y ~ Normal(lw, sigma)
+        y .~ Normal.(lw, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(W_DATA); mod = @__MODULE__, total_groups = ())
@@ -184,7 +184,7 @@ end
 @testset "joint wrapper (with an HSGP term)" begin
     joint = SBBRMI(merge(@brm(begin
         lw ~ 0 + factor(cov) + hsgp(xx; k = 4) + (1 | sec) + (1 | pair)
-        y ~ Normal(lw, sigma)
+        y .~ Normal.(lw, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(W_DATA); mod = @__MODULE__, total_groups = ())
@@ -210,7 +210,7 @@ const N_DATA = (; unit = ["u$j" for j in unit_index],
 
 const M_N = SBBRMI(merge(@brm(begin
     mu ~ 1 + factor(cov) + (1 | region) + (1 | band) + (1 | unit)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end), @brm(begin
     sigma ~ Exponential(1)
 end))(N_DATA); mod = @__MODULE__, total_groups = ())
@@ -278,7 +278,7 @@ end
 @testset "learned order beside a nested chain" begin
     learned = SBBRMI(merge(@brm(begin
         mu ~ 1 + x + factor(cov) + (1 | region) + (1 | band) + (1 | unit) + (1 + x | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(N_DATA); mod = @__MODULE__, total_groups = ())
@@ -296,7 +296,7 @@ end
 @testset "a level inside a correlated grouping keeps location 0" begin
     corr = SBBRMI(merge(@brm(begin
         mu ~ 1 + x + (1 + x | band) + (1 | unit)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(N_DATA); mod = @__MODULE__, total_groups = ())

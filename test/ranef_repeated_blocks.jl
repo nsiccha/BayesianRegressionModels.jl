@@ -15,28 +15,28 @@ repeat_code(b; kwargs...) = StanBlocks.stan_code(repeat_sb(b; kwargs...))
 
 const repeated_plain = @brm REPEATED_DF begin
     mu ~ 1 + (1 + x | g) + (0 + a + b | g)
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 const repeated_prior = @brm REPEATED_DF begin
     mu ~ 1 + (1 + x | g) + (0 + a + b | g)
     sd(mu, g) ~ Normal(0, 1)
     sd(mu, g, x) = 0.7
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 const repeated_twin = @brm REPEATED_DF begin
     mu ~ 1 + (1 + x | mu__g | g) + (0 + a + b | mu__g__block__2 | g)
     sd(:, mu__g) ~ Normal(0, 1)
     sd(mu, mu__g, x) = 0.7
     sd(:, mu__g__block__2) ~ Normal(0, 1)
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 const repeated_shared = @brm REPEATED_DF begin
     mu ~ 1 + (1 + x | joint | g) + (0 + a + b | joint | g)
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 const repeated_merged = @brm REPEATED_DF begin
     mu ~ 1 + (1 + x + a + b | joint | g)
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 
 @stestset "repeated plain blocks: independent covariance and sd fanout" begin
@@ -64,7 +64,7 @@ end
     two_one = @brm REPEATED_DF begin
         mu ~ 1 + (1 + x | g) + (0 + a | g)
         sd(mu, g) ~ Normal(0, 1)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     @test length.(getproperty.(RKBRMI(two_one).plan.ranef_buckets, :margins)) == [2, 1]
     @test BRM.stan_data(repeat_sb(two_one))[:n_terms_mu__g__block__2_g] == 1
@@ -72,7 +72,7 @@ end
     # though separation uses the shared-ID implementation.
     scalar = @brm REPEATED_DF begin
         mu ~ 1 + (1 | g) + (0 + x | g)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     @test occursin("b_mu__g_g_tau ~ lognormal(0.0, 1.0);", repeat_code(scalar))
     # Two intercepts have identical public margin names in different blocks;
@@ -80,7 +80,7 @@ end
     duplicates = @brm REPEATED_DF begin
         mu ~ 1 + (1 + x | g) + (1 + a | g)
         sd(mu, g, Intercept) = 0.4
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     @test length(RKBRMI(duplicates).plan.ranef_buckets) == 2
     @test StanBlocks.stanc_check(repeat_code(duplicates); warn_pedantic=false).ok
@@ -97,15 +97,15 @@ end
     # block. Separate plain terms instead keep each term's own coding.
     split = @brm REPEATED_DF begin
         mu ~ 1 + (1 | joint | g) + (0 + c | joint | g)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     merged = @brm REPEATED_DF begin
         mu ~ 1 + (1 + c | joint | g)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     plain = @brm REPEATED_DF begin
         mu ~ 1 + (1 | g) + (0 + c | g)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     @test repeat_code(split) == repeat_code(merged)
     @test length(only(RKBRMI(split).plan.ranef_buckets).margins) == 3
@@ -121,7 +121,7 @@ end
     brmi = @brm REPEATED_DF begin
         mu ~ 1 + (1 | joint | g) + (0 + c | joint | g)
         aux ~ 1 + (0 + x | joint | g)
-        y ~ Normal(mu + aux, 1.)
+        y .~ Normal.(mu + aux, 1.)
     end
     context = BRM._brm_backend_context(brmi)
     ds = context.group_declarations
@@ -150,11 +150,11 @@ end
     plain = @brm REPEATED_DF begin
         mu ~ 1 + (1 + x | gr(g; by=stratum)) + (0 + a + b | gr(g; by=stratum))
         sd(mu, g) ~ Normal(0, 1)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     shared = @brm REPEATED_DF begin
         mu ~ 1 + (1 + x | joint | gr(g; by=stratum)) + (0 + a + b | joint | gr(g; by=stratum))
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     @test length.(getproperty.(RKBRMI(plain).plan.ranef_buckets, :margins)) == [2, 2]
     @test length(only(RKBRMI(shared).plan.ranef_buckets).margins) == 4
@@ -163,7 +163,7 @@ end
     ambiguous = @brm REPEATED_DF begin
         mu ~ 1 + (1 + x | g) + (0 + a + b | g)
         cor(mu, g) ~ LKJCholesky(2, 1.)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     # Refused: cor must identify exactly one covariance block (06ntfvg and
     # this snag's independent-block design choice 1nuuqvm).

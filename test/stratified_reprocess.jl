@@ -30,18 +30,18 @@ stan_block(c, name) = (k = findfirst("\n" * name * " {", c);
 # The plain block: one scale vector and correlation factor per stratum.
 plain = @brm begin
     mu ~ 1 + x + (1 + x | gr(g, by=b))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # One stratified block shared by two predictors.
 shared = @brm begin
     mu ~ 1 + x + (1 | p | gr(g, by=b))
     log(sigma) ~ 1 + (1 | p | gr(g, by=b))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Beside an ordinary grouping `h`.
 beside = @brm begin
     mu ~ 1 + x + (1 | gr(g, by=b)) + (1 | h)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @stestset "frozen replay onto the fitted groups" begin

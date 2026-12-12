@@ -37,27 +37,27 @@ end
         @brm(begin
             mu ~ 0 + ramp
             effect(mu, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         @brm(begin
             mu ~ 0 + ramp
             effect(mu, ramp) ~ truncated(Normal(0, 0.4), -Inf, 0)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         @brm(begin
             mu ~ 0 + ramp
             effect(mu, ramp) ~ restricted(Normal(0, 0.4); upper=0)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         @brm(begin
             mu ~ 0 + ramp
             effect(mu, ramp) ~ Normal(0, 0.4; upper=0)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end))
     workaround = (@brm begin
         b ~ truncated(Normal(0, 0.4); upper=0)
         mu = b .* ramp
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)(BOUNDED_EFFECT_DATA)
     wrk, wp = consumer_problem(workaround)
     for (i, builder) in enumerate(builders)
@@ -87,7 +87,7 @@ end
     builder = @brm begin
         mu ~ 1 + ramp
         effect(mu, ramp) ~ restricted(Normal(0.1, scale), lo, hi)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     before = deepcopy(BOUNDED_EFFECT_DATA)
     rk, problem = bounded_effect_parity(builder(before); stan=false)
@@ -117,7 +117,7 @@ end
     builder = @brm begin
         mu ~ 1 + X
         effect(mu, X) .~ restricted.(Normal.(0, scales), lows, highs)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     before = deepcopy(data)
     rk, problem = bounded_effect_parity(builder(data); stan=false)
@@ -141,32 +141,32 @@ end
         @brm(begin
             mu ~ 1 + ramp
             effect(mu, ramp) ~ Uniform(-1.3, 0.2)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         @brm(begin
             mu ~ 1 + X
             effect(mu, X) .~ truncated.(Normal.(0, scales), [-1.0, -0.4], [0.3, 0.8])
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         @brm(begin
             mu ~ 0 + factor(g)
             effect(mu, g) .~ restricted.(Normal.(0, scales), [-1.0, -0.4], [0.3, 0.8])
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         @brm(begin
             mu ~ 1 + mo(c)
             effect(mu, :) ~ truncated(Cauchy(0, 0.7), -1.3, 0.2)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         @brm(begin
             mu ~ 1 + ramp
             nu ~ 1 + ramp
             effect(:, :) ~ truncated(Normal(0, 0.4), -1.3, 0.2)
-            y ~ Normal(mu, 1)
-            z ~ Normal(nu, 1)
+            y .~ Normal.(mu, 1)
+            z .~ Normal.(nu, 1)
         end),
         @brm(begin
-            c ~ CategoricalLogit(@brm(1 + ramp))
+            c .~ CategoricalLogit.(@brm(1 + ramp))
             effect(c, ramp) ~ restricted(Normal(0, 0.4), -1.3, 0.2)
         end))
     for (i, builder) in enumerate(cases)
@@ -198,7 +198,7 @@ end
         builder = brm(quote
             mu ~ 0 + ramp
             effect(mu, ramp) ~ truncated($family, -1.3, 0.2)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end; mod=@__MODULE__)
         bounded_effect_parity(builder(data))
     end
@@ -208,7 +208,7 @@ end
     builder = @brm begin
         mu ~ 0 + ramp
         effect(mu, ramp) ~ truncated(Normal(0, 1), lo, hi)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "lower < upper" RKBRMI(builder(merge(BOUNDED_EFFECT_DATA, (; lo=1.0, hi=0.0))))
     @test_throws "NaN" RKBRMI(builder(merge(BOUNDED_EFFECT_DATA, (; lo=NaN))))
@@ -216,6 +216,6 @@ end
         bound ~ Normal(0, 1)
         mu ~ 0 + ramp
         effect(mu, ramp) ~ truncated(Normal(0, 1); upper=bound)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)(BOUNDED_EFFECT_DATA))
 end

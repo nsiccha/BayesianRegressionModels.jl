@@ -77,9 +77,9 @@ end
         sigma ~ Exponential(1.0)
         @plate for i in eachindex(total)
             loc = log.(mu[i])
-            log_T ~ Normal(loc, 0.5)
+            log_T .~ Normal.(loc, 0.5)
             T = exp.(log_T)
-            y[i] ~ Normal(T[obs[i]], sigma)
+            y[i] .~ Normal.(T[obs[i]], sigma)
             total[i] ~ Normal(sum(T), 0.01 * total[i])
         end
     end
@@ -106,8 +106,8 @@ end
                      y=[[11.0, 19.0], [6.5]], total=[36.0, 10.5]) begin
         sigma ~ Exponential(1.0)
         @plate for i in eachindex(total)
-            T::shares(total[i]) ~ LogNormal(log.(mu[i]), 0.5)
-            y[i] ~ Normal(T[obs[i]], sigma)
+            T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+            y[i] .~ Normal.(T[obs[i]], sigma)
         end
     end
     r = describe(shares)
@@ -120,7 +120,7 @@ end
         sigma ~ Exponential(1.0)
         @plate for p in groups(series)
             theta ~ Dirichlet(n, alpha0)
-            y[p] ~ Normal(theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
+            y[p] .~ Normal.(theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
         end
     end
     r = describe(simplex)
@@ -138,7 +138,7 @@ end
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(subject)
             loc[i] = exp(eta[i]) .+ time[obs[i]]
-            y[obs[i]] ~ Normal(loc[i], sigma)
+            y[obs[i]] .~ Normal.(loc[i], sigma)
         end
     end
     r = describe(model)

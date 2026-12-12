@@ -9,25 +9,25 @@ const COMPLETION_AXES_DATA = (;
 function gathered_completion(data)
     @brm data begin
         mu ~ 1 + x + (1 | subject)
-        y ~ Normal(mu, 0.5)
-        mu_shifted = mu + 0.2
+        y .~ Normal.(mu, 0.5)
+        mu_shifted = mu .+ 0.2
         mu_gathered = mu_shifted[pos]
-        mu_pub = log(exp(mu_gathered))
+        mu_pub = log.(exp.(mu_gathered))
         rows = groups(part => cells)
-        mi(v)::shares(total, rows) ~ LogNormal(mu_pub, 0.5)
-        lv = log(v)
-        w ~ Normal(lv, 0.5)
+        mi(v)::shares(total, rows) .~ LogNormal.(mu_pub, 0.5)
+        lv = log.(v)
+        w .~ Normal.(lv, 0.5)
     end
 end
 
 function bounded_gathered_completion(data)
     @brm data begin
         mu ~ 1 + x + (1 | subject)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
         mu_pub = mu[pos]
         rows = groups(part => cells)
         mi(v)::shares(total, rows) ~ restricted(LogNormal(mu_pub, 0.5); lower=lo)
-        lv = log(v)
-        w ~ Normal(lv, 0.5)
+        lv = log.(v)
+        w .~ Normal.(lv, 0.5)
     end
 end

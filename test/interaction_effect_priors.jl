@@ -45,7 +45,7 @@ end
         log(mu) ~ 0 + acad + gen + voc + mathz + gen & mathz + voc & mathz
         effect(mu, gen & mathz) ~ Normal(0, 2.5)
         phi ~ Exponential(1)
-        daysabs ~ NegativeBinomial2(mu, phi)
+        daysabs .~ NegativeBinomial2.(mu, phi)
     end)(INT_COUNT_DF)
     specs = effect_priors(brmi)
     @test length(specs) == 1
@@ -60,7 +60,7 @@ end
         log(mu) ~ 0 + acad + gen + voc + mathz + mathz & gen + voc & mathz
         effect(mu, mathz & gen) ~ Normal(0, 2.5)
         phi ~ Exponential(1)
-        daysabs ~ NegativeBinomial2(mu, phi)
+        daysabs .~ NegativeBinomial2.(mu, phi)
     end)(INT_COUNT_DF)
     @test only(effect_priors(flipped)).coefficient === Symbol("gen&mathz")
     @test popcoefnames(flipped, :mu) ==
@@ -127,7 +127,7 @@ end
         effect(mu, gen & mathz) ~ Normal(0, 2.5)
         effect(mu, voc & mathz) ~ Normal(0, 2.5)
         phi ~ Exponential(1)
-        daysabs ~ NegativeBinomial2(mu, phi)
+        daysabs .~ NegativeBinomial2.(mu, phi)
     end)(INT_COUNT_DF)
     sb = SBBRMI(brmi; mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -141,7 +141,7 @@ end
         log(mu) ~ 0 + acad + gen + voc + mathz + gen & mathz + voc & mathz
         effect(mu, gen & mathz) ~ Normal(0, 2.5)
         phi ~ Exponential(1)
-        daysabs ~ NegativeBinomial2(mu, phi)
+        daysabs .~ NegativeBinomial2.(mu, phi)
     end)(INT_COUNT_DF)
     overrides = BRM._sb_effect_prior_overrides(brmi)
     @test Set(keys(overrides)) == Set([:mu])
@@ -162,7 +162,7 @@ end
         effect(mu, gcode & mathz) ~ Normal(0, 2.5)
         effect(mu, int_mathz_x_gcode_lvl_3) ~ Normal(1, 0.5)
         phi ~ Exponential(1)
-        daysabs ~ NegativeBinomial2(mu, phi)
+        daysabs .~ NegativeBinomial2.(mu, phi)
     end)(df)
     @test popcoefnames(brmi, :mu) == [:Intercept, :mathz,
         :int_mathz_x_gcode_lvl_2, :int_mathz_x_gcode_lvl_3]
@@ -182,7 +182,7 @@ end
         mu ~ 1 + gen & mathz
         log(sigma) ~ 1 + acad
         effect(:, gen & mathz) ~ Normal(0, 2.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; y=Float64.(INT_DAYSABS), gen=INT_GEN, mathz=INT_MATHZ,
           acad=INT_ACAD))
     overrides = BRM._sb_effect_prior_overrides(brmi)
@@ -203,7 +203,7 @@ end
         log(mu) ~ 0 + acad + gen + voc + mathz + gen & mathz
         effect(mu, gen & nosuch) ~ Normal(0, 1)
         phi ~ Exponential(1)
-        daysabs ~ NegativeBinomial2(mu, phi)
+        daysabs .~ NegativeBinomial2.(mu, phi)
     end)(INT_COUNT_DF)
     msg = try
         SBBRMI(brmi; mod=@__MODULE__)
@@ -221,7 +221,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 0 + acad + gen + voc + mathz + gen & mathz + voc & mathz
         effect(mu, gen & mathz) ~ Normal(0, 2.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; y=Float64.(INT_DAYSABS), acad=INT_ACAD, gen=INT_GEN,
           voc=INT_VOC, mathz=INT_MATHZ))
     context = BRM._brm_backend_context(brmi)
@@ -246,7 +246,7 @@ end
         mu ~ 1 + gcode + mathz + gcode & mathz
         effect(mu, gcode & mathz) ~ Normal(0, 2.5)
         effect(mu, int_mathz_x_gcode_lvl_3) ~ Normal(1, 0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; y=Float64.(INT_DAYSABS), gcode=INT_GCODE, mathz=INT_MATHZ))
     context = BRM._brm_backend_context(brmi)
     _, rhs = getargs(linear_predictor_op(brmi, :mu), 2)
@@ -269,7 +269,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 0 + acad + gen + voc + mathz + gen & mathz
         effect(mu, gen & nosuch) ~ Normal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; y=Float64.(INT_DAYSABS), acad=INT_ACAD, gen=INT_GEN,
           voc=INT_VOC, mathz=INT_MATHZ))
     context = BRM._brm_backend_context(brmi)

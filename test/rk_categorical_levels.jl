@@ -48,7 +48,7 @@ labelled(levels) = (; x1, x2, y=[levels[c] for c in codes], coef_scale=1.5)
 explicit = @brm begin
     eta2 ~ 1 + x1 + x2
     eta3 ~ 1 + x1 + x2
-    y ~ CategoricalLogit(eta2, eta3)
+    y .~ CategoricalLogit.(eta2, eta3)
 end
 # The authored-location route: the class logits are assignments.
 authored = @brm begin
@@ -56,15 +56,15 @@ authored = @brm begin
     b3 ~ Normal(0, 1)
     eta2 = b2 .* x1
     eta3 = b3 .* x2
-    y ~ CategoricalLogit(eta2, eta3)
+    y .~ CategoricalLogit.(eta2, eta3)
 end
 ordinal = @brm begin
     eta ~ 0 + x1 + x2
-    y ~ Ordinal(Cumulative(), LogitLink(), eta)
+    y .~ Ordinal.(Cumulative(), LogitLink(), eta)
 end
 concise = @brm begin
     effect(y, x1) ~ Normal(0, coef_scale)
-    y ~ CategoricalLogit(@brm(1 + x1 + x2))
+    y .~ CategoricalLogit.(@brm(1 + x1 + x2))
 end
 
 # The categorical-logit density of `codes` (1 = reference) under the explicit
@@ -168,7 +168,7 @@ end
     # not against the design's own levels (before 0.2.285 a design holding two
     # classes was planned as a two-class model and refused by arity).
     plain = @brm begin
-        y ~ CategoricalLogit(@brm(1 + x1 + x2))
+        y .~ CategoricalLogit.(@brm(1 + x1 + x2))
     end
     fit = RKBRMI(plain(labelled([1, 2, 3])))
     @test fit.model.layout.total == 6
@@ -227,7 +227,7 @@ end
 
 @stestset "a JAX module codes the response in prepare_data" begin
     plain = @brm begin
-        y ~ CategoricalLogit(@brm(1 + x1 + x2))
+        y .~ CategoricalLogit.(@brm(1 + x1 + x2))
     end
     for levels in ([2, 5, 9], ["a", "b", "c"])
         rk = RKBRMI(plain(labelled(levels)))
@@ -243,14 +243,14 @@ end
     # One address on the class block's one predictor reaches every class.
     resolved = string(concise(data))
     @test occursin("effect(y_nested_arg1, x1) ~ Normal(0, coef_scale)", resolved)
-    @test occursin("y ~ CategoricalLogit(eachrow(y_nested_arg1))", resolved)
+    @test occursin("y .~ CategoricalLogit(eachrow(y_nested_arg1))", resolved)
     @test !occursin("effect(y, x1)", resolved)
     named = @brm begin
         eta2 ~ 1 + x1 + x2
         eta3 ~ 1 + x1 + x2
         effect(eta2, x1) ~ Normal(0, coef_scale)
         effect(eta3, x1) ~ Normal(0, coef_scale)
-        y ~ CategoricalLogit(eta2, eta3)
+        y .~ CategoricalLogit.(eta2, eta3)
     end
     a, b = RKBRMI(concise(data)), RKBRMI(named(data))
     # Same density as the explicit twin: x1's coefficient has scale 1.5 in both
@@ -270,7 +270,7 @@ end
     duplicate = @brm begin
         effect(y, x1) ~ Normal(0, coef_scale)
         effect(y_nested_arg1, x1) ~ Normal(0, 1)
-        y ~ CategoricalLogit(@brm(1 + x1 + x2))
+        y .~ CategoricalLogit.(@brm(1 + x1 + x2))
     end
     @test_throws "Keep only `effect(y, x1)`" duplicate(data)
     # `effect(y, …)` on a response without a concise categorical formula keeps
@@ -279,7 +279,7 @@ end
         effect(y, x1) ~ Normal(0, 1)
         eta2 ~ 1 + x1
         eta3 ~ 1 + x1
-        y ~ CategoricalLogit(eta2, eta3)
+        y .~ CategoricalLogit.(eta2, eta3)
     end
     @test_throws Exception RKBRMI(plain(data))
 end
@@ -313,7 +313,7 @@ end
     check_density(four, oracle4)
     # A formula with a factor column keeps one predictor per class.
     with_factor = @brm begin
-        y ~ CategoricalLogit(@brm(1 + x1 + g))
+        y .~ CategoricalLogit.(@brm(1 + x1 + g))
     end
     expanded = with_factor(merge(data, (; g=[1, 2, 1, 2, 1, 2, 1, 2])))
     @test haskey(expanded.operations, :y_nested_arg1_class2)

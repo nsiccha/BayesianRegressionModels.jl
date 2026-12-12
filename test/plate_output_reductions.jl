@@ -34,7 +34,7 @@ ragged_sum(data) = @brm data begin
         cnt[s] = b .* A[s]
     end
     n = sum(cnt)
-    obs ~ Normal(n, 1.0)
+    obs .~ Normal.(n, 1.0)
 end
 ragged_spelled(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
@@ -42,14 +42,14 @@ ragged_spelled(data) = @brm data begin
         cnt[s] = b .* A[s]
     end
     n = cnt[1] + cnt[2] + cnt[3]
-    obs ~ Normal(n, 1.0)
+    obs .~ Normal.(n, 1.0)
 end
 ragged_subset(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
     @plate for s in eachindex(A)
         cnt[s] = b .* A[s]
     end
-    obs ~ Normal(sum(cnt[k]) .+ cnt[2], 1.0)
+    obs .~ Normal.(sum(cnt[k]) .+ cnt[2], 1.0)
 end
 # A vector of fixed width per cell (StanBlocks stores `matrix[2, N]`).
 fixed_sum(data) = @brm data begin
@@ -58,14 +58,14 @@ fixed_sum(data) = @brm data begin
         cnt[s] = [b * a1[s], b * a2[s]]
     end
     n = sum(cnt)
-    obs ~ Normal(n, 1.0)
+    obs .~ Normal.(n, 1.0)
 end
 fixed_subset(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
     @plate for s in eachindex(a1)
         cnt[s] = [b * a1[s], b * a2[s]]
     end
-    obs ~ Normal(sum(cnt[k]) .+ cnt[2], 1.0)
+    obs .~ Normal.(sum(cnt[k]) .+ cnt[2], 1.0)
 end
 # A scalar per cell.
 scalar_reads(data) = @brm data begin
@@ -73,7 +73,7 @@ scalar_reads(data) = @brm data begin
     @plate for s in eachindex(a1)
         cnt[s] = b * a1[s]
     end
-    obs1 ~ Normal(sum(cnt) + sum(cnt[k]) + cnt[2], 1.0)
+    obs1 .~ Normal.(sum(cnt) + sum(cnt[k]) + cnt[2], 1.0)
 end
 
 prior(u) = logpdf(Normal(0, 1), u[1])
@@ -145,7 +145,7 @@ ragged_selection(data) = @brm data begin
         cnt[s] = b .* A[s]
     end
     sel = cnt[k]
-    obs ~ Normal(sel[1] .+ sel[2], 1.0)
+    obs .~ Normal.(sel[1] .+ sel[2], 1.0)
 end
 selection_oracle(u) = (c = cells(u)[CELLS.k]; prior(u) + gauss(c[1] .+ c[2], CELLS.obs))
 @stestset "RKBRMI ragged cnt[k] as a value" begin
@@ -172,7 +172,7 @@ earlier_output(data) = @brm data begin
         tot[s] = b * a1[s]
         cnt[s] = b * a2[s]
     end
-    obs1 ~ Normal(sum(tot) + tot[2] + sum(cnt[k]), 1.0)
+    obs1 .~ Normal.(sum(tot) + tot[2] + sum(cnt[k]), 1.0)
 end
 @stestset "RKBRMI reads an earlier output by cell" begin
     backend, problem = consumer_problem(earlier_output(CELLS))

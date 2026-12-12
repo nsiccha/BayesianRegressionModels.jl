@@ -17,7 +17,7 @@ function build(data)
         events = groups(event_subject => subject)
         @plate for i in eachindex(theta)
             pred[i] = theta[i] .+ t[i] .* sum(score[rows[i]])
-            y[events[i]] ~ Normal(pred[i], 0.8)
+            y[events[i]] .~ Normal.(pred[i], 0.8)
         end
     end
 end
@@ -135,7 +135,7 @@ end
     brmi = @brm data begin
         brm_monotonic_effect ~ Exponential(1)
         mu ~ 1 + mo(rank) + mo1(rank) + hsgp(x; k=3)
-        y ~ Normal(mu,brm_monotonic_effect)
+        y .~ Normal.(mu,brm_monotonic_effect)
     end
     artifact = BRM.emit_rk_artifact(brmi; case_id="monotonic-name-collision")
     names = [BRM._rk_source_definition(d).name for d in artifact.defs

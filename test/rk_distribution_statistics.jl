@@ -81,8 +81,8 @@ function ordinary_moment_model(data, in_plate)
             v = var(LogNormal(mu, exp(log_sigma)))
             logmass = logccdf(LogNormal(mu, exp(log_sigma)), 0.8)
             logcomplement = logcdf(LogNormal(mu, exp(log_sigma)), 0.8)
-            y ~ Normal(m, sqrt(v + 0.1))
-            survived ~ BernoulliLogit(logmass - logcomplement)
+            y .~ Normal.(m, sqrt(v + 0.1))
+            survived .~ BernoulliLogit.(logmass - logcomplement)
         end
     end
 end

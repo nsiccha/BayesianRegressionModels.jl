@@ -11,28 +11,28 @@ const ARRAY_SCALARS = @brm begin
     b ~ Normal(0.0, 1.0)
     v = [a, b]
     mu = sum(v)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const ARRAY_MIXED = @brm begin
     a ~ Normal(0.0, 1.0)
     b ~ Normal(0.0, 1.0)
     v = [a, b + shift, 0.5]
     mu = v[1] + sum([b, 0.5]) + v[2]
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const ARRAY_INLINE = @brm begin
     a ~ Normal(0.0, 1.0)
     b ~ Normal(0.0, 1.0)
-    y ~ Normal(sum([a, b]), 1.0)
+    y .~ Normal.(sum([a, b]), 1.0)
 end
 const ARRAY_SINGLE = @brm begin
     a ~ Normal(0.0, 1.0)
     v = [a]
-    y ~ Normal(v[1], 1.0)
+    y .~ Normal.(v[1], 1.0)
 end
 const ARRAY_CONSTANT = @brm begin
     v = [0.25, 0.5]
-    y ~ Normal(sum(v), 1.0)
+    y .~ Normal.(sum(v), 1.0)
 end
 
 @stestset "scalar arrays retain ordinary expression semantics" begin

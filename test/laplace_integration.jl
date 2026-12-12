@@ -78,7 +78,7 @@ function lint_model(; offset=false, single=false)
             scale ~ LogNormal(0, 0.4)
             field[1:n] .~ Normal.(0.2, scale)
             prediction = field[idx]
-            y ~ Normal(prediction, 0.6)
+            y .~ Normal.(prediction, 0.6)
         end
     elseif offset
         @brm data begin
@@ -86,8 +86,8 @@ function lint_model(; offset=false, single=false)
             location ~ Normal(0.2, 0.8)
             scale ~ LogNormal(0, 0.4)
             field[1:n] .~ Normal.(location, scale)
-            prediction = offset + field[idx]
-            y ~ Normal(prediction, 0.6)
+            prediction = offset .+ field[idx]
+            y .~ Normal.(prediction, 0.6)
         end
     else
         @brm data begin
@@ -95,7 +95,7 @@ function lint_model(; offset=false, single=false)
             scale ~ LogNormal(0, 0.4)
             field[1:n] .~ Normal.(location, scale)
             prediction = field[idx]
-            y ~ Normal(prediction, 0.6)
+            y .~ Normal.(prediction, 0.6)
         end
     end
     rk = RKBRMI(model)
@@ -182,7 +182,7 @@ end
     counts = [0, 1, 2, 6]
     rk = RKBRMI(@brm (; counts, group=collect(eachindex(counts))) begin
         log(mu) ~ 0 + (1 | group)
-        counts ~ Poisson(mu)
+        counts .~ Poisson.(mu)
     end)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=(:group,))
     opt = (; point=[0.0], curvature=(; hessian=fill(-3.0, 1, 1), positive_definite=true))
@@ -294,7 +294,7 @@ lint_fd(f, x; h=1e-5) = [(f(x .+ h .* (1:length(x) .== j)) - f(x .- h .* (1:leng
     rk = RKBRMI(@brm (; d.a, d.x, d.y) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=(:a, :coefficients))
     coefficient = [Symbol("pop_mu.beta_pop.1"), Symbol("pop_mu.beta_pop.2")]
@@ -321,7 +321,7 @@ lint_fd(f, x; h=1e-5) = [(f(x .+ h .* (1:length(x) .== j)) - f(x .- h .* (1:leng
     # a count model: finite marginal and its gradient
     rc = RKBRMI(@brm (; d.a, d.x, y=d.count) begin
         log(mu) ~ 1 + x + (1 | a)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     pc = brm_laplace_problem(rc; ad_backend=NLME_AD, integrate=(:a, :coefficients))
     @test length(pc.population) == 1
@@ -342,7 +342,7 @@ lint_fd(f, x; h=1e-5) = [(f(x .+ h .* (1:length(x) .== j)) - f(x .- h .* (1:leng
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a)
         effect(mu, x) ~ Cauchy(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test_throws "has the prior `Cauchy(0.0, 1.0)`" brm_laplace_problem(rt;
         ad_backend=NLME_AD, integrate=(:a, :coefficients))
@@ -355,7 +355,7 @@ lint_fd(f, x; h=1e-5) = [(f(x .+ h .* (1:length(x) .== j)) - f(x .- h .* (1:leng
     # a lone intercept is a scalar coefficient (its record has no index)
     rl = RKBRMI(@brm (; d.a, y=d.count) begin
         log(mu) ~ 1 + (1 | a)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     pl = brm_laplace_problem(rl; ad_backend=NLME_AD, integrate=(:a, :coefficients))
     @test length(pl.population) == 1
@@ -384,14 +384,14 @@ end
         mu ~ 1 + x + (1 | a)
         effect(mu, Intercept) ~ Normal(0.5, 10.0)
         effect(mu, x) ~ Normal(-0.25, 2.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     fields = RKBRMI(@brm (; d.a, d.x, d.y, loc=0.5, s=10.0, locx=-0.25, sx=2.0) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a)
         effect(mu, Intercept) ~ Normal(loc, s)
         effect(mu, x) ~ Normal(locx, sx)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     constants = RKBRMI(@brm (; d.a, d.x, d.y, half=5.0) begin
         sigma ~ Exponential(1)
@@ -400,7 +400,7 @@ end
         mu ~ 1 + x + (1 | a)
         effect(mu, Intercept) ~ Normal(0.5, s)
         effect(mu, x) ~ Normal(-0.25, sx)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     pt = brm_laplace_problem(twin; ad_backend=NLME_AD, integrate=(:a, :coefficients))
     for rk in (fields, constants)
@@ -421,7 +421,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + g + (1 | a)
         effect(mu, g) .~ Normal.(0.0, w_scale)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = brm_laplace_problem(rf; ad_backend=NLME_AD, integrate=(:a, :coefficients))
     coefficient = [b.declaration for b in p.blocks if b.group === :coefficients]
@@ -450,7 +450,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + g + (1 | a)
         effect(mu, g) .~ Cauchy.(0.0, w_scale)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test_throws "the coefficient `g_lvl_2` of `mu` has the prior `Cauchy(0.0, 1.0)`" brm_laplace_problem(rc;
         ad_backend=NLME_AD, integrate=(:a, :coefficients))
@@ -497,7 +497,7 @@ end
         log(mu) ~ 1 + x + (1 | g)
         sd(mu, g) ~ Exponential(sd_scale)
         effect(mu, :) ~ Normal(0.0, 10.0)
-        count ~ Poisson(mu)
+        count .~ Poisson.(mu)
     end)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=(:g, :coefficients))
     # the coefficients' C maps are fixed and copied; the random effects' move

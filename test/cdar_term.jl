@@ -23,7 +23,7 @@ cdar_df(; C=[1.0 0.0; 0.0 1.0], steps=2) = (;
 function cdar_model(df=cdar_df())
     @brm df begin
         mu ~ 1 + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
 end
 
@@ -55,7 +55,7 @@ end
     df = cdar_df()
     literal = @brm df begin
         mu ~ 1 + cdar(week; by=patch, cor=[1.0 0.5; 0.5 1.0])
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test SBBRMI(literal; mod=@__MODULE__).data[:cdar_mu_week_L] ≈ Matrix(cholesky(Symmetric(C)).L)
     @test_throws "positive definite" SBBRMI(cdar_model(cdar_df(; C=[1.0 2.0; 2.0 1.0])); mod=@__MODULE__)
@@ -68,7 +68,7 @@ end
         mu ~ 1 + cdar(week; by=patch, cor=C)
         sd(:, cdar(week)) ~ Normal(0.0, 0.2)
         ar(:, cdar(week)) ~ Normal(0.8, 0.1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     specs = term_priors(configured)
     @test Set(s.class for s in specs) == Set((:term_sd, :term_ar))
@@ -83,7 +83,7 @@ end
     beta_prior = @brm df begin
         mu ~ 1 + cdar(week; by=patch, cor=C)
         ar(:, cdar(week)) ~ Beta(2, 2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(beta_prior)
     @test occursin("real<lower=0.0, upper=1.0> cdar_mu_week_rho", code)
@@ -159,7 +159,7 @@ end
 # `_sb_cdar_iid` ships no `L` / `A_new` / `L_new` and runs no factor product.
 cdar_iid_model(df=cdar_df()) = @brm df begin
     mu ~ 1 + cdar(week; by=patch)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "cdar independent levels: no cor, or cor = I, forms no P × P matrix" begin
@@ -188,7 +188,7 @@ end
         mu ~ 1 + cdar(week; by=patch)
         sd(:, cdar(week)) ~ Normal(0.0, 0.3)
         ar(:, cdar(week)) ~ Beta(2, 2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     ccode = stan(configured)
     @test occursin("independent_damped_walk", ccode)

@@ -194,7 +194,7 @@ end
             traj[t] = w_state
         end
         table = reduce(hcat, traj)
-        y ~ Poisson(scale .* vec(sum(pmf .* table; dims = 1)))
+        y .~ Poisson.(scale .* vec(sum(pmf .* table; dims = 1)))
     end
     m_pre = @brm begin
         a[1:n] .~ Normal.(0.0, 1.0)
@@ -290,7 +290,7 @@ end
             end
             traj[t] = w_state
         end
-        y ~ Poisson(X48 * reduce(vcat, traj) .+ 0.1)
+        y .~ Poisson.(X48 * reduce(vcat, traj) .+ 0.1)
     end
     m_mat_scalar = @brm begin
         a[1:n] .~ Normal.(0.0, 1.0)
@@ -298,7 +298,7 @@ end
         @plate for k in eachindex(k5)
             out[k] = sum(pmf .* mu[k:(k + 3)])
         end
-        y4 ~ Poisson(X5 * out)
+        y4 .~ Poisson.(X5 * out)
     end
     brmi_scan = @test_logs m_mat_scan(BASE_DATA)
     _check_against_oracle(brmi_scan, v -> begin

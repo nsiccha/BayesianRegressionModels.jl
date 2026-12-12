@@ -198,7 +198,7 @@ using BayesianRegressionModels
 shared(data) = @brm data begin
     nu ~ LogNormal(2, 0.5); sigma ~ Exponential(1); mu ~ Normal(0, 5)
     @plate for s in eachindex(y)
-        y[s] ~ LocationScale(mu, sigma, TDist(nu))
+        y[s] .~ LocationScale.(mu, sigma, TDist(nu))
     end
 end
 # Location, scale and degrees of freedom one per entry.
@@ -220,7 +220,7 @@ end
 other_base(data) = @brm data begin
     sigma ~ Exponential(1); mu ~ Normal(0, 5)
     @plate for s in eachindex(y)
-        y[s] ~ LocationScale(mu, sigma, Normal(0, 1))
+        y[s] .~ LocationScale.(mu, sigma, Normal(0, 1))
     end
 end
 end

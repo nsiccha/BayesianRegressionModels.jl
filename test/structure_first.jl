@@ -67,7 +67,7 @@ end
         effect(mu, x) ~ Normal(0, 0.5)
         sd(:, p) ~ Exponential(1)
         cor(:, p) ~ LKJCholesky(2, 2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     data = (; subject=["a", "a", "b", "b"],
         x=[-1.0, 1.0, -1.0, 1.0], y=[0.1, 0.3, -0.2, 0.4])
@@ -137,7 +137,7 @@ end
                     h[t] ~ Normal(h[t - 1], 0.2)
                 end
             end
-            y[i] ~ Normal(h, 0.5)
+            y[i] .~ Normal.(h, 0.5)
         end
     end
     builder = @brm begin

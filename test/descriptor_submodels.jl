@@ -131,28 +131,28 @@ toy_builder = @brm begin
     effect_scale ~ Exponential(1)
     effect ~ saturating(dose)
     mu ~ 1 + x + (1 | g)
-    y ~ Normal(effect, sigma)
-    z ~ Normal(mu, effect_scale)
+    y .~ Normal.(effect, sigma)
+    z .~ Normal.(mu, effect_scale)
 end
 
 nested_builder = @brm begin
     sigma ~ Exponential(1)
     effect ~ scaled(dose)
-    y ~ Normal(effect, sigma)
+    y .~ Normal.(effect, sigma)
 end
 
 named_builder = @brm begin
     sigma ~ Exponential(1)
     n ~ named(dose)
-    y ~ Normal(n, sigma)
+    y .~ Normal.(n, sigma)
 end
 
 valued_builder = @brm begin
     sigma ~ Exponential(1)
     a ~ valued(dose)
     b ~ configured(dose)
-    y ~ Normal(a, sigma)
-    z ~ Normal(b, sigma)
+    y .~ Normal.(a, sigma)
+    z .~ Normal.(b, sigma)
 end
 
 # `inner` is the target of a top-level call AND of the call inside `scaled`.
@@ -160,22 +160,22 @@ address_builder = @brm begin
     sigma ~ Exponential(1)
     inner ~ valued(dose)
     effect ~ scaled(dose)
-    y ~ Normal(inner, sigma)
-    z ~ Normal(effect, sigma)
+    y .~ Normal.(inner, sigma)
+    z .~ Normal.(effect, sigma)
 end
 
 rated_builder = @brm begin
     sigma ~ Exponential(1)
     r ~ rated(dose)
     noisy_effect ~ noisy(dose)
-    y ~ Normal(r, sigma)
-    z ~ Normal(noisy_effect, sigma)
+    y .~ Normal.(r, sigma)
+    z .~ Normal.(noisy_effect, sigma)
 end
 
 mixed_builder = @brm begin
     sigma ~ Exponential(1)
     m ~ mixed(dose)
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end
 end
 
@@ -276,7 +276,7 @@ end
     plain = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     d = brm_descriptor(plain, TS.df; mod=TS, total_groups=())
     @test d.submodels == ()
@@ -426,7 +426,7 @@ end
                    thrown(() -> brm_output(d, :slope; submodel=other)))
     none = @brm begin
         sigma ~ Exponential(1)
-        y ~ Normal(0, sigma)
+        y .~ Normal.(0, sigma)
     end
     dn = brm_descriptor(none, TS.df; mod=TS, total_groups=())
     @test occursin("no consumer submodel call at `:effect`. It calls none.",

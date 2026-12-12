@@ -67,7 +67,7 @@ const POOLED = quote
     log_gap[1:3] .~ Normal.(0.0, 1.0)
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        u ~ Normal(zero_gap[e], 0.5)
+        u .~ Normal.(zero_gap[e], 0.5)
         s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
         cuts = m .+ s .- mean(s)
         y_min[rows[e]] ~ coarsened(Ordinal(Cumulative(), LogitLink(), eta_data[rows[e]], cuts);
@@ -86,7 +86,7 @@ end
 const STAGES = quote
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        t ~ Normal(zero_stage[e], 1.0)
+        t .~ Normal.(zero_stage[e], 1.0)
         y_min[rows[e]] ~ coarsened(Ordinal(StoppingRatio(), CloglogLink(), eta_data[rows[e]], t;
             discrimination = 0.7); upper = y_max[rows[e]])
     end
@@ -112,15 +112,14 @@ const MODEL_SCOPE = quote
     c[1:4] .~ Normal.(0.0, 1.0)
     b ~ Normal(0.0, 1.0)
     eta = b * x
-    y_min ~ coarsened(Ordinal(Cumulative(), LogitLink(), eta, c); upper = y_max)
+    y_min .~ coarsened.(Ordinal.(Cumulative(), LogitLink(), eta, Ref(c)), y_max)
 end
 
 const MODEL_SCOPE_STAGES = quote
     t[1:4] .~ Normal.(0.0, 1.0)
     b ~ Normal(0.0, 1.0)
     eta = b * x
-    y_min ~ coarsened(Ordinal(StoppingRatio(), ProbitLink(), eta, t; discrimination = 0.7);
-        upper = y_max)
+    y_min .~ coarsened.(Ordinal.(StoppingRatio(), ProbitLink(), eta, Ref(t); discrimination = 0.7), y_max)
 end
 
 function shared_oracle(c; b = nothing, structure = Cumulative(), link = LogitLink(),
@@ -224,7 +223,7 @@ end
         c[1:4] .~ Normal.(0.0, 1.0)
         b ~ Normal(0.0, 1.0)
         eta = b * x
-        y_min ~ Ordinal(Cumulative(), LogitLink(), eta, c)
+        y_min .~ Ordinal.(Cumulative(), LogitLink(), eta, Ref(c))
     end, exact), "exact plain")
     for q in ([-1.0, -0.2, 0.4, 1.3, 0.6], [-0.8, 0.1, 0.2, 0.9, -0.3])
         @test stan_lp(p, q) ≈ stan_lp(plain, q) rtol = 1e-12
@@ -303,7 +302,7 @@ end
         c[1:4] .~ Normal.(0.0, 1.0)
         b ~ Normal(0.0, 1.0)
         eta = b * x
-        y_min ~ Ordinal(Cumulative(), LogitLink(), eta, c)
+        y_min .~ Ordinal.(Cumulative(), LogitLink(), eta, Ref(c))
     end)
     rk = RKBRMI(brmi)
     problem = rk_logdensity_problem(rk; ad_backend = AutoEnzyme(; mode = Enzyme.Reverse))
@@ -375,7 +374,7 @@ end
         log_disc ~ Normal(0.0, 0.3)
         rows = groups(examiner => exids)
         @plate for e in eachindex(exids)
-            u ~ Normal(zero_gap[e], tau_gap)
+            u .~ Normal.(zero_gap[e], tau_gap)
             s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
             cuts = m .+ s .- mean(s)
             y_min[rows[e]] ~ coarsened(Ordinal(Cumulative(), LogitLink(), eta[rows[e]], cuts,

@@ -44,8 +44,8 @@ const counts = @brm begin
     logit_q ~ Normal(0.0, 1.0)
     phi_q ~ LogNormal(1.6, 1.0)
     logit_z ~ Normal(0.0, 1.0)
-    k ~ BetaBinomial2(n_k, logistic(logit_q), phi_q)
-    m ~ Binomial(n_m, logistic(logit_z))
+    k .~ BetaBinomial2.(n_k, logistic(logit_q), phi_q)
+    m .~ Binomial.(n_m, logistic(logit_z))
 end
 const count_data = (; n_k=[3, 5, 10, 0], n_m=[2, 4, 1, 6],
     k=[1, 2, 6, 0], m=[1, 3, 0, 2])
@@ -97,7 +97,7 @@ end
 
 @testset "an omitted BetaBinomial2 draws its mean/precision pmf" begin
     literal = @brm begin
-        k ~ BetaBinomial2(n, 0.3, 4.0)
+        k .~ BetaBinomial2.(n, 0.3, 4.0)
     end
     sb = @test_logs (:warn, r"unconditioned") SBBRMI(
         literal((; n=[10, 0])); mod=@__MODULE__)
@@ -118,7 +118,7 @@ end
     @test stanc_ok(mixed)
     binomial_only = @brm begin
         logit_z ~ Normal(0.0, 1.0)
-        m ~ Binomial(n_m, logistic(logit_z))
+        m .~ Binomial.(n_m, logistic(logit_z))
     end
     reference = SBBRMI(binomial_only((; n_m=count_data.n_m, m=count_data.m));
                        mod=@__MODULE__)
@@ -142,21 +142,21 @@ const rates = (; x=[-1.0, 0.0, 1.0, 2.0], w=[1.0, 2.0, 0.5, 3.0],
 @testset "omitted discrete laws draw from the bound twin's law" begin
     product = @brm begin
         eta ~ 1 + x
-        c ~ Poisson(exp(eta) * w)
+        c .~ Poisson.(exp.(eta) .* w)
     end
     logistic_product = @brm begin
         phi ~ LogNormal(1.0, 0.5)
         eta ~ 1 + x
-        c ~ NegativeBinomial2(logistic(eta) * w, phi)
+        c .~ NegativeBinomial2.(logistic.(eta) .* w, phi)
     end
     scaled = @brm begin
         a ~ Normal(0.0, 1.0)
-        c ~ Poisson(0.25 * logistic(a) * exp(x) * w)
+        c .~ Poisson.(0.25 .* logistic(a) .* exp.(x) .* w)
     end
     bounded = @brm begin
         phi ~ LogNormal(1.0, 0.5)
         eta ~ 1 + x
-        c ~ truncated(NegativeBinomial2(exp(eta), phi); lower=lo, upper=hi)
+        c .~ truncated.(NegativeBinomial2.(exp.(eta), phi), lo, hi)
     end
     # Each law as the bound program's `c_gen` draws it; the omitted program
     # sizes it by another column (`w_n`, `lo_n`) than `c_n`.
@@ -179,7 +179,7 @@ const rates = (; x=[-1.0, 0.0, 1.0, 2.0], w=[1.0, 2.0, 0.5, 3.0],
     # Draws stay in each row's window.
     bounded_draws = @brm begin
         phi ~ LogNormal(1.0, 0.5)
-        c ~ truncated(NegativeBinomial2(2.0, phi); lower=lo, upper=hi)
+        c .~ truncated.(NegativeBinomial2(2.0, phi), lo, hi)
     end
     omitted = SBBRMI(bounded_draws(omit(rates, :c)); mod=@__MODULE__)
     @test stanc_ok(omitted)
@@ -193,11 +193,11 @@ const rates = (; x=[-1.0, 0.0, 1.0, 2.0], w=[1.0, 2.0, 0.5, 3.0],
     for (label, builder, law) in (
             ("BernoulliLogit", @brm(begin
                 eta ~ 1 + x
-                c ~ BernoulliLogit(eta)
+                c .~ BernoulliLogit.(eta)
             end), "bernoulli_logit"),
             ("BinomialLogit", @brm(begin
                 eta ~ 1 + x
-                c ~ BinomialLogit(n, eta)
+                c .~ BinomialLogit.(n, eta)
             end), "binomial_logit"))
         omitted = @test_logs (:warn, r"unconditioned") SBBRMI(
             builder(omit(rates, :c)); mod=@__MODULE__)
@@ -210,7 +210,7 @@ end
     builder = @brm begin
         s ~ Exponential(1.0)
         eta ~ 1 + x
-        y ~ Normal(logistic(eta), s)
+        y .~ Normal.(logistic.(eta), s)
     end
     omitted = @test_logs (:warn, r"unconditioned") SBBRMI(
         builder(omit(rates, :c)); mod=@__MODULE__)
@@ -228,7 +228,7 @@ plate_counts(data) = @brm data begin
     logit_q ~ 1 + weight + (1 | p | subject)
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(logit_q)
-        k[obs[i]] ~ BetaBinomial2(n_k[obs[i]], logistic(logit_q[i]), phi_q)
+        k[obs[i]] .~ BetaBinomial2.(n_k[obs[i]], logistic(logit_q[i]), phi_q)
     end
 end
 # Its Stan family written out: `beta_binomial(n, mu * phi, (1 - mu) * phi)`.

@@ -10,7 +10,7 @@ include("rk_source_roundtrip.jl")
             s ~ Exponential(1.0)
             z[1:$extent] .~ Normal.(0.0, 1.0)
             mu = z[block]
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end; mod=@__MODULE__)
         training = (; n=2, axis=zeros(4), block=[1, 1, 2], y=[0.1, 0.2, -0.3])
         window = (; n=3, axis=zeros(6), block=[3, 3], y=[0.4, 0.5])
@@ -43,7 +43,7 @@ end
     builder = @brm begin
         z[1:length(axis) / 2] .~ Normal.(0.0, 1.0)
         mu = z[block] .+ offset
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     training = (; axis=zeros(4), block=[1, 2], offset=2, y=[0.0, 0.0],
         z_length=99)

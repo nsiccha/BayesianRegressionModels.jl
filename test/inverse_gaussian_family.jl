@@ -27,8 +27,8 @@ semantic_df = (;
 )
 
 semantic_builder = @brm begin
-    y_wald ~ InverseGaussian(2.0, 3.0)
-    y_unit ~ InverseGaussian(1.5)
+    y_wald .~ InverseGaussian.(2.0, 3.0)
+    y_unit .~ InverseGaussian.(1.5)
 end
 
 @testset "wald lowering matches Distributions.jl exactly" begin
@@ -86,7 +86,7 @@ regression_df = (;
 regression_builder = @brm begin
     lambda ~ LogNormal(0, 0.3)
     eta ~ 1 + x
-    y ~ InverseGaussian(exp(eta), lambda)
+    y .~ InverseGaussian.(exp.(eta), lambda)
 end
 
 @testset "InverseGaussian is a log-link regression family" begin
@@ -99,7 +99,7 @@ end
 
 @testset "inverse-Gaussian validation is early and explicit" begin
     nonpositive = @brm begin
-        y ~ InverseGaussian(1.0, 2.0)
+        y .~ InverseGaussian.(1.0, 2.0)
     end
     @test_throws ErrorException brm_descriptor(
         nonpositive, (; y=[1.2, 0.0, 1.1]); mod=@__MODULE__)
@@ -109,25 +109,25 @@ end
         nonpositive, (; y=[1.2, Inf, 1.1]); mod=@__MODULE__)
 
     zero_mu = @brm begin
-        y ~ InverseGaussian(0.0, 2.0)
+        y .~ InverseGaussian.(0.0, 2.0)
     end
     @test_throws ErrorException brm_descriptor(
         zero_mu, (; y=[1.2, 0.8, 1.1]); mod=@__MODULE__)
 
     negative_lambda = @brm begin
-        y ~ InverseGaussian(1.0, -2.0)
+        y .~ InverseGaussian.(1.0, -2.0)
     end
     @test_throws ErrorException brm_descriptor(
         negative_lambda, (; y=[1.2, 0.8, 1.1]); mod=@__MODULE__)
 
     bad_arity = @brm begin
-        y ~ InverseGaussian(1.0, 2.0, 3.0)
+        y .~ InverseGaussian.(1.0, 2.0, 3.0)
     end
     @test_throws ErrorException SBBRMI(
         bad_arity((; y=[1.2, 0.8, 1.1])); mod=@__MODULE__)
 
     no_args = @brm begin
-        y ~ InverseGaussian()
+        y .~ InverseGaussian()
     end
     @test_throws ErrorException SBBRMI(
         no_args((; y=[1.2, 0.8, 1.1])); mod=@__MODULE__)
@@ -135,28 +135,28 @@ end
     # Every `@brm` needs an observation statement (refused since 413d201).
     prior = @brm begin
         sigma ~ InverseGaussian(1.0, 2.0)
-        y ~ Normal(0.0, sigma)
+        y .~ Normal.(0.0, sigma)
     end
     prior_model = SBBRMI(prior((; y=[1.0])); mod=@__MODULE__)
     @test StanBlocks.stanc_check(StanBlocks.stan_code(prior_model)).ok
 
     prior_short = @brm begin
         sigma ~ InverseGaussian(1.5)
-        y ~ Normal(0.0, sigma)
+        y .~ Normal.(0.0, sigma)
     end
     @test StanBlocks.stanc_check(
         StanBlocks.stan_code(SBBRMI(prior_short((; y=[1.0])); mod=@__MODULE__))).ok
 
     prior_unit = @brm begin
         sigma ~ InverseGaussian()
-        y ~ Normal(0.0, sigma)
+        y .~ Normal.(0.0, sigma)
     end
     @test StanBlocks.stanc_check(
         StanBlocks.stan_code(SBBRMI(prior_unit((; y=[1.0])); mod=@__MODULE__))).ok
 
     prior_bad_arity = @brm begin
         sigma ~ InverseGaussian(1.0, 2.0, 3.0)
-        y ~ Normal(0.0, sigma)
+        y .~ Normal.(0.0, sigma)
     end
     @test_throws ErrorException SBBRMI(
         prior_bad_arity((; y=[1.0])); mod=@__MODULE__)
@@ -198,7 +198,7 @@ end
     fitted = @brm begin
         m ~ Exponential(1)
         sigma ~ InverseGaussian(m, 2.0)
-        y ~ Normal(0.0, sigma)
+        y .~ Normal.(0.0, sigma)
     end
     code = StanBlocks.stan_code(SBBRMI(fitted((; y=[0.4, -0.2])); mod=@__MODULE__))
     @test StanBlocks.stanc_check(code).ok
@@ -209,7 +209,7 @@ end
     # the model keeps the plain kernel. A bound at or below zero restates it.
     narrowed = @brm begin
         sigma ~ restricted(InverseGaussian(1.0, 2.0); lower=0.5, upper=3.0)
-        y ~ Normal(0.0, sigma)
+        y .~ Normal.(0.0, sigma)
     end
     code = StanBlocks.stan_code(SBBRMI(narrowed((; y=[0.4, -0.2])); mod=@__MODULE__))
     @test StanBlocks.stanc_check(code).ok

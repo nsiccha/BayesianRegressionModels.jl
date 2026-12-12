@@ -13,12 +13,12 @@ const HS_DF = (; y=[-0.4, 0.1, 0.7])
 
 default_builder = @brm begin
     beta ~ Horseshoe()
-    y ~ Normal(beta, 1)
+    y .~ Normal.(beta, 1)
 end
 
 scaled_builder = @brm begin
     beta ~ Horseshoe(local_scale=1 / 4, global_scale=0.1)
-    y ~ Normal(beta, 1)
+    y .~ Normal.(beta, 1)
 end
 
 @testset "scalar Horseshoe scale keywords" begin
@@ -55,7 +55,7 @@ end
 @testset "one scale defaults and invalid configurations refuse loudly" begin
     local_only = @brm HS_DF begin
         beta ~ Horseshoe(local_scale=0.3)
-        y ~ Normal(beta, 1)
+        y .~ Normal.(beta, 1)
     end
     local_code = StanBlocks.stan_code(SBBRMI(local_only; mod=@__MODULE__))
     @test occursin("beta_lambda ~ cauchy(0.0, 0.3);", local_code)
@@ -63,41 +63,41 @@ end
 
     positional = @brm HS_DF begin
         beta ~ Horseshoe(0.5, 0.1)
-        y ~ Normal(beta, 1)
+        y .~ Normal.(beta, 1)
     end
     @test_throws "accepts no positional arguments" SBBRMI(
         positional; mod=@__MODULE__)
 
     unknown = @brm HS_DF begin
         beta ~ Horseshoe(scale=0.5)
-        y ~ Normal(beta, 1)
+        y .~ Normal.(beta, 1)
     end
     @test_throws "accepts only `local_scale` and `global_scale`" SBBRMI(
         unknown; mod=@__MODULE__)
 
     zero = @brm HS_DF begin
         beta ~ Horseshoe(local_scale=0.0)
-        y ~ Normal(beta, 1)
+        y .~ Normal.(beta, 1)
     end
     @test_throws "finite and strictly positive" SBBRMI(zero; mod=@__MODULE__)
 
     negative = @brm HS_DF begin
         beta ~ Horseshoe(global_scale=-0.1)
-        y ~ Normal(beta, 1)
+        y .~ Normal.(beta, 1)
     end
     @test_throws "finite and strictly positive" SBBRMI(
         negative; mod=@__MODULE__)
 
     nonfinite = @brm HS_DF begin
         beta ~ Horseshoe(global_scale=1.0 / 0.0)
-        y ~ Normal(beta, 1)
+        y .~ Normal.(beta, 1)
     end
     @test_throws "finite and strictly positive" SBBRMI(
         nonfinite; mod=@__MODULE__)
 
     boolean = @brm HS_DF begin
         beta ~ Horseshoe(local_scale=true)
-        y ~ Normal(beta, 1)
+        y .~ Normal.(beta, 1)
     end
     @test_throws "numeric formula constant" SBBRMI(boolean; mod=@__MODULE__)
 end
@@ -115,7 +115,7 @@ const HS_COLS = (;
         effect(mu, x) ~ Horseshoe()
         effect(mu, z) ~ Normal(0, 3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -147,7 +147,7 @@ end
         mu ~ 1 + x + z
         effect(mu, :) ~ Horseshoe(local_scale=0.5, global_scale=0.25)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     code = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
     # Every column (intercept included) gets the configured triple.
@@ -163,7 +163,7 @@ end
         mu ~ 0 + x
         effect(mu, x) ~ Horseshoe()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     single_code = StanBlocks.stan_code(SBBRMI(single; mod=@__MODULE__))
     @test occursin("hs_1_x_raw ~ std_normal();", single_code)
@@ -177,7 +177,7 @@ end
         mu ~ 1 + x + factor(g)
         effect(mu, g) ~ Horseshoe()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     @test_throws "categorical contrast blocks fail" SBBRMI(cat; mod=@__MODULE__)
 
@@ -186,7 +186,7 @@ end
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Horseshoe()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     @test_throws "population coefficients only" SBBRMI(raneff; mod=@__MODULE__)
 
@@ -196,7 +196,7 @@ end
         effect(mu, :) ~ r2d2()
         effect(mu, x) ~ Horseshoe()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     @test_throws "one structured prior" SBBRMI(combo; mod=@__MODULE__)
 
@@ -205,7 +205,7 @@ end
         mu ~ 1 + x
         effect(mu, x) ~ Horseshoe(global_scale=0.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     @test_throws "finite and strictly positive" SBBRMI(zero; mod=@__MODULE__)
 
@@ -213,7 +213,7 @@ end
         mu ~ 1 + x
         effect(mu, x) ~ Horseshoe(0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     @test_throws "accepts no positional arguments" SBBRMI(
         positional; mod=@__MODULE__)
@@ -223,7 +223,7 @@ end
         mu ~ 1 + x
         effect(mu, x) ~ Horseshoe(local_scale=s)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     @test_throws "must be a numeric constant" SBBRMI(literal; mod=@__MODULE__)
 
@@ -233,7 +233,7 @@ end
         effect(mu, x) ~ Horseshoe()
         effect(mu, z) ~ LKJCovarianceFactor(2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     @test_throws "no scalar Stan translation" SBBRMI(lkj; mod=@__MODULE__)
 end

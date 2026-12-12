@@ -54,19 +54,19 @@ end
 sep_icar(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + car(area; edges=(from, to), type=:icar)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 sep_bym2(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + car(area; edges=(from, to), type=:bym2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # The variance-scaled ICAR field (snag brm-car-icar-has-d25d72ec): the island
 # r21's own `theta` is a unit draw of its subject c.
 sep_icar_scaled(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + car(area; edges=(from, to), type=:icar, scaled=true)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # A second part of the model on a row set of its own over the same areas, as
@@ -85,7 +85,7 @@ sep_two(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + car(area; edges=(from, to), type=:icar)
     mu_b ~ 1 + x_b + (1 | subject_b) + car(area_b; edges=(from, to), type=:icar)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     @plate for i in eachindex(y_b)
         y_b[i] ~ Normal(mu_b[i], sigma)
     end

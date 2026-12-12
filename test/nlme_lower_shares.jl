@@ -10,9 +10,9 @@ lower_panel(data) = @brm data begin
     mu ~ 1 + z + (1 | region) + (1 | district)
     rows = groups(dy => cells)
     mi(x)::shares(tot, rows) ~ truncated(LogNormal(mu, sigma); lower=lo)
-    lx = log(x)
+    lx = log.(x)
     m ~ 1 + lx + (1 | region)
-    w ~ Normal(m, 0.5)
+    w .~ Normal.(m, 0.5)
 end
 
 @stestset "bounded shares retain NLME density, ownership and protocol" begin

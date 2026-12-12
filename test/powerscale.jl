@@ -35,21 +35,21 @@ end
     ranef = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test occursin("`|`", gate_message(ranef, df))
 
     hsgp_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + hsgp(x)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test occursin("hsgp", gate_message(hsgp_builder, df))
 
     r2d2_builder = @brm begin
         effect(mu, :) ~ r2d2(R2=Beta(1, 1))
         mu ~ 1 + x
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test occursin("r2d2", gate_message(r2d2_builder, df))
 
@@ -57,21 +57,21 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | g)
         sd(:, p) ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test occursin("sd", gate_message(shared, df))
 
     simplex = @brm begin
         s ~ Dirichlet(3, 1.0)
         mu ~ 1 + x
-        y ~ Normal(mu, s[1])
+        y .~ Normal.(mu, s[1])
     end
     @test occursin("Dirichlet", gate_message(simplex, df))
 
     gamma_prior = @brm begin
         tau ~ Gamma(2.0, 1.0)
         mu ~ 1 + x
-        y ~ Normal(mu, tau)
+        y .~ Normal.(mu, tau)
     end
     @test occursin("Gamma", gate_message(gamma_prior, df))
 
@@ -79,7 +79,7 @@ end
     # the boundary is deliberate and this pins it until it grows.
     poisson = @brm begin
         mu ~ 1 + x
-        n ~ Poisson(mu)
+        n .~ Poisson.(mu)
     end
     @test occursin("Poisson", gate_message(poisson, df))
 
@@ -87,14 +87,14 @@ end
         tau ~ Exponential(1)
         sigma ~ Exponential(tau)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test occursin("non-constant", gate_message(hierarchical, df))
 
     gp_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + gp(x)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test occursin("gp", gate_message(gp_builder, df))
 end
@@ -153,8 +153,8 @@ end
         effect(mu2, h_lvl_2) ~ Normal(1.0, 0.5)
         mu ~ 1 + x + g
         mu2 ~ 0 + h
-        y ~ Normal(mu, sigma)
-        z ~ Normal(mu2, sigma)
+        y .~ Normal.(mu, sigma)
+        z .~ Normal.(mu2, sigma)
     end
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     d, constrained, full_names, inputs =
@@ -214,7 +214,7 @@ end
     builder = @brm begin
         effect(mu, Intercept) ~ Normal(0, 5)
         mu ~ 1 + x
-        y ~ BernoulliLogit(mu)
+        y .~ BernoulliLogit.(mu)
     end
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     battery_identity(sb, df; sigma_unc=nothing)
@@ -225,7 +225,7 @@ end
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     d = brm_descriptor(sb)

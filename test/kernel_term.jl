@@ -137,7 +137,7 @@ kernel_muout_model(df) = @brm df begin
         ke = CL / Vc
         d * Ka / (Vc * (Ka - ke)) * (exp(-ke * ts) - exp(-Ka * ts))
     end
-    dv ~ Normal(pred, sigma)
+    dv .~ Normal.(pred, sigma)
 end
 
 # Multi-output do-block (two correlated LP buckets, `|p|` and `|q|`) — the

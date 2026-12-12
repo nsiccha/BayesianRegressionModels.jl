@@ -46,10 +46,10 @@ const CAR_AC_DF = (; area=["a", "b", "c", "d", "e", "f", "g", "a", "e"],
 
 car_ac_model(type) = type === :bym2 ? (@brm CAR_AC_DF begin
     mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end) : (@brm CAR_AC_DF begin
     mu ~ 1 + car(area; edges=(from, to), type=:icar)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end)
 
 function car_ac_instantiate(sb)
@@ -175,7 +175,7 @@ end for i in eachindex(x)]
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
         sd(mu, car(area)) ~ Normal(0.0, 0.5)
         mixing(mu, car(area)) ~ Uniform(0.2, 0.9)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     narrowed = only(BRM._adaptive_car_centering_blocks(configured, names))
     @test (narrowed.rho_lower, narrowed.rho_upper) == (0.2, 0.9)
@@ -328,7 +328,7 @@ end
 # order ordinary, then car) and the learned-order wrapper.
 const CAR_AC_JOINT_SB = SBBRMI(@brm(CAR_AC_DF, begin
     mu ~ 1 + x + (1 + x | grp) + car(area; edges=(from, to), type=:bym2)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end); total_groups=(), mod=@__MODULE__)
 
 @testset "car cells join the ordinary block's wrappers" begin
@@ -433,7 +433,7 @@ end
         patch=repeat(["p", "q", "r"]; inner=3), C=[1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]))
     mixed = SBBRMI(@brm(cdar_df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar) + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     mixed_problem = car_ac_instantiate(mixed)
     mixed_names = BS.param_unc_names(mixed_problem.model)
@@ -458,7 +458,7 @@ end
     # quantities: it has no cell, and a model left without cells names it.
     omitted = SBBRMI(@brm(begin
         mu ~ 1 + x + car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)(Base.structdiff(CAR_AC_DF, (; y=nothing))); mod=@__MODULE__)
     problem = car_ac_instantiate(omitted)
     names = BS.param_unc_names(problem.model)
@@ -485,7 +485,7 @@ end
     sb = SBBRMI(@brm(df, begin
         sigma ~ Exponential(1)
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end); mod=@__MODULE__)
     problem = car_ac_instantiate(sb)
     online = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
@@ -511,7 +511,7 @@ end
 # map is written from the emitted law (`_sb_car_icar_scaled`).
 const CAR_AC_SCALED_SB = SBBRMI(@brm(CAR_AC_DF, begin
     mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=true)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end); mod=@__MODULE__)
 
 @testset "car scaled ICAR: phi cells by 1/sqrt(s_c), the island's theta on the intercept" begin

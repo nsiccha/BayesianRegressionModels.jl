@@ -92,10 +92,10 @@ end
 beta_model(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | region)
-    mi(p) ~ Beta(exp(mu), 2.0)
-    q = log(p) - log(1 - p)
+    mi(p) .~ Beta.(exp.(mu), 2.0)
+    q = log.(p) - log.(1 .- p)
     eta ~ 1 + q + (1 | region)
-    y ~ Normal(eta, sigma)
+    y .~ Normal.(eta, sigma)
 end
 
 @stestset "a Beta completion law is non-centered by its logistic transform" begin
@@ -123,11 +123,11 @@ end
 two_completions(d) = @brm d begin
     sigma ~ Exponential(1)
     mu_a ~ 1 + (1 | region)
-    mi(a) ~ Normal(mu_a, 1.0)
-    mi(b) ~ LogNormal(0.5, 0.3)
-    lb = log(b)
+    mi(a) .~ Normal.(mu_a, 1.0)
+    mi(b) .~ LogNormal.(0.5, 0.3)
+    lb = log.(b)
     eta ~ 1 + a + lb + (1 | region)
-    y ~ Normal(eta, sigma)
+    y .~ Normal.(eta, sigma)
 end
 
 @stestset "only the completion whose law reads the units is non-centered" begin
@@ -149,8 +149,8 @@ end
 population_law(d) = @brm d begin
     sigma_x ~ Exponential(0.2)
     mu_x ~ 1 + z
-    mi(x1) ~ LogNormal(mu_x, sigma_x)
-    c_x = log(x1) - c0
+    mi(x1) .~ LogNormal.(mu_x, sigma_x)
+    c_x = log.(x1) .- c0
     log_w ~ 1 + c_x + year + (1 + c_x || region) + (1 | d | district) +
         (1 | m | muni) + (1 | dy | district_year)
     sd(log_w, region) ~ truncated(Normal(0, 0.5); lower = 0)
@@ -187,7 +187,7 @@ end
     model(d) = @brm d begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g)
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end
     data = (; g, x, y)
     centred = RKBRMI(model(data))

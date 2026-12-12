@@ -130,7 +130,7 @@ end
     scaled(d) = @brm d begin
         mu ~ 1 + zscale(x) + (1 | g)
         sd(mu, g) = 0.7
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end
     d1 = (; LSMC_DATA..., x=[1.,2.,3.,4.,5.,6.])
     d2 = (; d1..., x=2 .* d1.x)
@@ -145,7 +145,7 @@ end
         to=["b","c","d"], y=[0.1,-0.2,0.6,0.3])
     carmodel = RKBRMI(@brm spatial begin
         mu ~ 1 + car(area; edges=(from,to), type=:icar)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end)
     carp = brm_laplace_problem(carmodel; ad_backend=LSMC_AD, integrate=(:area,))
     carfit = brm_smc_fit(carp; particles=8, rng=Xoshiro(12), stages=0)
@@ -166,7 +166,7 @@ end
         log(mu) ~ 1 + (1 | g)
         effect(mu, Intercept) ~ Normal(0, 1)
         sd(mu, g) = 0.5
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     p = brm_laplace_problem(rk; ad_backend=LSMC_AD, integrate=(:g,))
     v, g = LogDensityProblems.logdensity_and_gradient(p, [0.2])
@@ -207,8 +207,8 @@ end
     rk = RKBRMI(@brm data begin
         offset ~ Normal(0, 1)
         field[1:2] .~ Normal.(prior_mean, prior_scale)
-        prediction = offset + field[idx]
-        y ~ Normal(prediction, 0.6)
+        prediction = offset .+ field[idx]
+        y .~ Normal.(prediction, 0.6)
     end)
     p = brm_laplace_problem(rk; ad_backend=LSMC_AD, integrate=(:field,))
     a = SMCEXT.copy_laplace(p); b = SMCEXT.copy_laplace(p)
@@ -251,9 +251,9 @@ end
         mu ~ 1 + (1 | g)
         effect(mu, Intercept) ~ Normal(0, 1)
         sd(mu, g) = 0.7
-        exploding = exp(x * mu^2)
-        location = exploding / (1 + exploding)
-        y ~ Normal(location, 1)
+        exploding = exp.(x * mu.^2)
+        location = exploding ./ (1 .+ exploding)
+        y .~ Normal.(location, 1)
     end
     sampled(rk) = brm_laplace_problem(rk; ad_backend=LSMC_AD,
         integrate=brm_laplace_plan(rk; ad_backend=LSMC_AD,

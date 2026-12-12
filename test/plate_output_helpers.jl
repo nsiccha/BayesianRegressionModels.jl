@@ -124,8 +124,8 @@ end
                                       (true, :(a * w), (a, j) -> a * data.w[j]),
                                       (false, :(a * w), (a, j) -> a * data.w[j]))
         scale = :(addprop(out, $add, b))
-        readers = assigned ? [:(scales = $scale), :(y ~ Normal(out, scales))] :
-            [:(y ~ Normal(out, $scale))]
+        readers = assigned ? [:(scales = $scale), :(y .~ Normal.(out, scales))] :
+            [:(y .~ Normal.(out, $scale))]
         builder = brm(quote
             m ~ Normal(0.0, 1.0)
             a ~ Exponential(1.0)

@@ -11,7 +11,7 @@ const formula_product = @brm begin
     sd(b, kind) ~ Exponential(1)
     effort = exp.(log_weight) .* (A * exp.(g))
     joint = exp.(log_weight) .* (A * exp.(g .+ b))
-    y ~ Normal(effort + joint, 1)
+    y .~ Normal.(effort + joint, 1)
 end
 
 const product_data = (; A=[1.0 2.0; 0.5 3.0; 2.0 0.2; 0.3 1.2],
@@ -92,7 +92,7 @@ end
     @test occursin("A *", stan_code(SBBRMI(formula_product(repeated); mod=@__MODULE__)))
     forward = @brm begin
         effort = A * exp.(g)
-        y ~ Normal(effort, 1)
+        y .~ Normal.(effort, 1)
         g ~ 1 + (1 | kind)
     end
     @test occursin("A *", stan_code(SBBRMI(forward(product_data); mod=@__MODULE__)))
@@ -100,12 +100,12 @@ end
     declared = @brm begin
         g[1:K] .~ Normal.(0, 1)
         effort = A * exp.(g)
-        y ~ Normal(effort, 1)
+        y .~ Normal.(effort, 1)
     end
     @test occursin("A *", stan_code(SBBRMI(declared(merge(product_data, (; K=2))); mod=@__MODULE__)))
     # Population-only and linked predictors use the same row evidence.
-    for source in ("g ~ 1 + x; effort = A * exp.(g); y ~ Normal(effort, 1)",
-            "log(g) ~ 1 + x; effort = A * g; y ~ Normal(effort, 1)")
+    for source in ("g ~ 1 + x; effort = A * exp.(g); y .~ Normal.(effort, 1)",
+            "log(g) ~ 1 + x; effort = A * g; y .~ Normal.(effort, 1)")
         model = brm(source; mod=@__MODULE__)(merge(product_data, (; x=[-0.5, 0.8])))
         @test occursin("A *", stan_code(SBBRMI(model; mod=@__MODULE__)))
     end

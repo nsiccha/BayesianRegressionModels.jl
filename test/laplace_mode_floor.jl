@@ -41,7 +41,7 @@ end
     y = [0, 3]
     rk = RKBRMI(@brm (; g=["a_wall", "b_easy"], y) begin
         log(mu) ~ 1 + (1 | g)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     a, τ = 20.0, 1e10
     oracle = [floor_wall_oracle(a, τ, yi) for yi in y]
@@ -87,7 +87,7 @@ end
     a, σ = 1e6, 1e-3
     rk = RKBRMI(@brm (; g=["one"], y=[a + 0.01]) begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, 1e-3)
+        y .~ Normal.(mu, 1e-3)
     end)
     for (name, make) in FLOOR_TARGETS
         @testset "$name" begin
@@ -126,7 +126,7 @@ end
     y = reduce(vcat, [[o + 2.0^21, o - 2.0^21, o + 2.0^17 * ri] for ri in r])
     rk = RKBRMI(@brm (; g, o=fill(o, length(y)), y) begin
         mu ~ 0 + offset(o) + (1 | g)
-        y ~ Normal(mu, 4)
+        y .~ Normal.(mu, 4)
     end)
     for (name, make) in FLOOR_TARGETS
         @testset "$name" begin

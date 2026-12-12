@@ -42,14 +42,14 @@ delay(data, form) = form === :weighted ? (@brm data begin
         effect(mu, Intercept) ~ Normal(1.0, 0.5)
         effect(sigma, Intercept) ~ Normal(-0.5, 0.3)
         p = interval_prob(lwr, upr, mu, sigma)
-        observed ~ weighted(Bernoulli(p), fweights(n))
+        observed .~ weighted.(Bernoulli.(p), fweights(n))
     end) : (@brm data begin
         mu ~ 1
         log(sigma) ~ 1
         effect(mu, Intercept) ~ Normal(1.0, 0.5)
         effect(sigma, Intercept) ~ Normal(-0.5, 0.3)
         p = interval_prob(lwr, upr, mu, sigma)
-        count ~ Binomial(n, p)
+        count .~ Binomial.(n, p)
     end)
 
 scalar(data, kind) = kind === :power ? (@brm data begin
@@ -58,28 +58,28 @@ scalar(data, kind) = kind === :power ? (@brm data begin
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(Normal(loc, sigma), weights(w))
+        y .~ weighted.(Normal.(loc, sigma), weights(w))
     end) : kind === :frequency ? (@brm data begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(Normal(loc, sigma), fweights(n))
+        y .~ weighted.(Normal.(loc, sigma), fweights(n))
     end) : kind === :censored ? (@brm data begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(censored(Normal(loc, sigma); lower=lo), fweights(n))
+        y .~ weighted.(censored.(Normal.(loc, sigma), lo, nothing), fweights(n))
     end) : (@brm data begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(Normal(loc, sigma), aweights(k))
+        y .~ weighted.(Normal.(loc, sigma), aweights(k))
     end)
 
 # A formula predictor read by an assignment selects the reader route too.
@@ -87,24 +87,25 @@ predictor(data) = @brm data begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
     loc = 2 * mu
-    y ~ weighted(Normal(loc, sigma), fweights(n))
+    y .~ weighted.(Normal.(loc, sigma), fweights(n))
 end
 
 # Per-row mixture weights from a linked predictor select the reader route.
 mixture(data, form) = form === :weighted ? (@brm data begin
         mu ~ 1
         logit(q) ~ 1 + x
-        y ~ weighted(MixtureModel([Normal(mu, 1.0), Normal(0.0, 3.0)], [1 - q, q]), fweights(n))
+        y .~ weighted.(MixtureModel.(Ref([Normal(mu, 1.0), Normal(0.0, 3.0)]),
+                                     vcat.(1 .- q, q)), fweights(n))
     end) : (@brm data begin
         mu ~ 1
         logit(q) ~ 1 + x
-        y ~ MixtureModel([Normal(mu, 1.0), Normal(0.0, 3.0)], [1 - q, q])
+        y .~ MixtureModel.(Ref([Normal(mu, 1.0), Normal(0.0, 3.0)]), vcat.(1 .- q, q))
     end)
 
 missing_weighted(data) = @brm data begin
     a ~ Normal(0, 1)
     loc = a .+ x
-    mi(y) ~ weighted(Normal(loc, 1.0), fweights(n))
+    mi(y) .~ weighted.(Normal.(loc, 1.0), fweights(n))
 end
 end
 
@@ -188,7 +189,7 @@ end
         mu ~ 1 + x
         sigma ~ Exponential(1)
         loc = 2 * mu
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
     end)
     @test coordinate_names(twin.model.layout) == names
     twin_problem = rk_logdensity_problem(twin;

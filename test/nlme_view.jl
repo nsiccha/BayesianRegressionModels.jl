@@ -59,8 +59,8 @@ end
         sigma ~ Exponential(1)
         log(CL) ~ 1 + wt + (1 + wt | pk | subject)
         log(V) ~ 1 + (1 | pk | subject)
-        m = dose / V * exp(-CL / V * t)
-        y ~ Normal(m, sigma)
+        m = dose ./ V .* exp.(-CL ./ V .* t)
+        y .~ Normal.(m, sigma)
     end
     slope_view = brm_nlme_view(RKBRMI(brmi))
     slope = only(r for r in slope_view.mu_references if r.coefficient === :wt)
@@ -221,10 +221,10 @@ end
         w=Union{Missing,Float64}[0.2, missing, -0.4, missing],
         y=[0.1, -0.25, 0.4, 0.8])
     brmi = @brm data begin
-        mi(w) ~ Normal(0, 1)
+        mi(w) .~ Normal.(0, 1)
         sigma ~ Exponential(1)
         mu ~ 1 + w + hsgp(t; k=3, domain=(-1.0, 1.0)) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     backend = RKBRMI(brmi)
     view = brm_nlme_view(backend)
@@ -332,7 +332,7 @@ end
 build(data) = @brm data begin
     loc ~ shifted(x)
     mu ~ 1 + (1 | subject)
-    y ~ Normal(mu + loc, 1)
+    y .~ Normal.(mu + loc, 1)
 end
 end
 
@@ -389,7 +389,7 @@ end
     no_ranef = @brm NLME_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + wt
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     err = try brm_nlme_view(RKBRMI(no_ranef)); nothing catch e; e end
     @test err isa BRMNLMEViewError
@@ -405,7 +405,7 @@ end
     crossed = @brm crossed_data begin
         sigma ~ Exponential(1)
         mu ~ 1 + wt + (1 | subject) + (1 | site)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     err = try brm_nlme_view(RKBRMI(crossed)); nothing catch e; e end
     @test err isa BRMNLMEViewError
@@ -420,7 +420,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + s(x) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     err = try brm_nlme_view(RKBRMI(brmi)); nothing catch e; e end
     @test err isa BRMNLMEViewError
@@ -878,7 +878,7 @@ end
     backend = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | region) + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     by_name = brm_nlme_view(backend; subject_group=:region, nested_groups=(g=:region,))
     by_labels = brm_nlme_view(backend; subject_group=:region,
@@ -936,9 +936,9 @@ end
         c ~ 1 + (1 | pk | subject)
         sd(:, pk) ~ Exponential(0.7)
         cor(:, pk) ~ LKJCholesky(3, 2)
-        ya ~ Normal(a, sigma)
-        yb ~ Normal(b, sigma)
-        yc ~ Normal(c, sigma)
+        ya .~ Normal.(a, sigma)
+        yb .~ Normal.(b, sigma)
+        yc .~ Normal.(c, sigma)
     end
     m = brm_nlme_model(RKBRMI(brmi); ad_backend=NLME_AD)
     θ = fill(0.1, length(m.theta))
@@ -990,7 +990,7 @@ end
     # ordinal response has no cutpoint.
     ordinal = RKBRMI(@brm (; subject=NLME_DATA.subject, y=fill(1, 13)) begin
         eta ~ 0 + (1 | subject)
-        y ~ OrderedLogistic(eta)
+        y .~ OrderedLogistic.(eta)
     end)
     @test BRM._rk_layout_empty_declarations(ordinal) == Set([:y_cutpoints])
     @test count(==(:subject_effect), brm_nlme_view(ordinal).role) == 4

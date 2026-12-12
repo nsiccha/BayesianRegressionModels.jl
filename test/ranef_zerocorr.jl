@@ -30,11 +30,11 @@ const zc_df = (; x=[-1.0, 0.5, 2.0, 0.25], g=[2, 1, 2, 3], y=[0.2, 1.1, -0.4, 0.
 @testset "`(0 + x || g)` lone uncorrelated slope transpiles" begin
     zc = @brm begin
         mu ~ 1 + x + (0 + x || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     twin = @brm begin
         mu ~ 1 + x + (x | mu__g__nocor__1 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
 
     zc_code  = codeof(zc, zc_df)
@@ -56,7 +56,7 @@ end
     # the intercept term and expands into TWO independent nocor groups.
     multi = @brm begin
         mu ~ 1 + (1 + x || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = codeof(multi, zc_df)
     @test stanc_ok(code)
@@ -67,7 +67,7 @@ end
 @testset "zerocorr synthetic groups retain their raw grouping factor" begin
     zerocorr = @brm begin
         mu ~ 1 + x + (1 + x || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(zerocorr(zc_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -94,7 +94,7 @@ end
     # the expander must reject that loudly rather than emit a term-less ranef.
     empty = @brm begin
         mu ~ 1 + (0 || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # With totals off, the `||`-specific sbimpl wording fires (on the default
     # plan the shared preparation's "has no columns" wording fires instead).
@@ -107,7 +107,7 @@ end
     cg = @brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x + (1 + x | subject) + (1 | item) + (0 + x || site)
-        outcome ~ Normal(mu, sigma)
+        outcome .~ Normal.(mu, sigma)
     end
     cg_df = (; x=[-1.0, 0.5, 2.0, 0.25], subject=[2, 1, 2, 3],
                item=[2, 1, 1, 2], site=[10, 10, 20, 20],
@@ -119,7 +119,7 @@ end
     gnb = @brm begin
         log(mu) ~ 1 + x + (1 + x || subject)
         log(phi) ~ 1 + z + (0 + z || batch)
-        y ~ NegativeBinomial2(mu, phi)
+        y .~ NegativeBinomial2.(mu, phi)
     end
     gnb_df = (; x=[-1.0, 0.5, 2.0, 0.25], z=[0.0, 1.0, -0.5, 0.75],
                 subject=[2, 1, 2, 3], batch=[2, 1, 1, 2], y=[0, 2, 5, 1])
@@ -135,7 +135,7 @@ const lit_df = (; x=[-1.0, 0.5, 2.0, 0.25], g__nocor__1=[1, 1, 2, 2],
     # No `g` column exists at all: suffix-stripping has nothing to resolve to.
     lit = @brm begin
         mu ~ 1 + x + (1 | g__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(lit(lit_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -155,7 +155,7 @@ const both_df = (; x=[-1.0, 0.5, 2.0, 0.25], g=[2, 1, 2, 3],
 @testset "coexisting `g` and literal `g__nocor__1` keep their memberships" begin
     both = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | g__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(both(both_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -182,7 +182,7 @@ const mm_lit_df = (; x=[0.2, -0.1, 0.4], g__nocor__1=["a", "a", "b"],
     mm_lit = @brm begin
         sigma ~ Exponential(1)
         loc ~ 1 + (1 | mm(g__nocor__1, h; weights=(w1, w2)))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
     end
     sb = SBBRMI(mm_lit(mm_lit_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -199,7 +199,7 @@ const same_df = (; x=[-1.0, 0.5, 2.0, 0.25], g=[10, 20, 10, 30],
 @testset "identical membership keeps each block's own labels" begin
     same = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | g__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(same(same_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -214,7 +214,7 @@ end
     # resolve; the `|| g` blocks must still come home to `g` with `g`'s labels.
     zsame = @brm begin
         mu ~ 1 + x + g__nocor__1 + (1 + x || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(zsame(same_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -234,7 +234,7 @@ const tie_df = (; x=[-1.0, 0.5, 2.0, 0.25], g=[10, 20, 10, 30],
 @testset "identical values keep distinct grouping identities" begin
     zt = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | g__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(zt(tie_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -247,7 +247,7 @@ end
     # doublepipe does — so the synthetic blocks come home to `g`.
     ztie = @brm begin
         mu ~ 1 + x + g__nocor__1 + (1 + x || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(ztie(tie_df); mod=@__MODULE__, total_groups=())
     blocks = ranef_blocks(sb)
@@ -257,7 +257,7 @@ end
 @testset "resample replay keeps identical-membership identities" begin
     same = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | g__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(same(same_df); mod=@__MODULE__, total_groups=())
     replayed = reprocess(sb, same_df; resample_groups=[:g__nocor__1])
@@ -272,7 +272,7 @@ end
 @testset "unresolvable grouping origin fails closed" begin
     same = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | g__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(same(same_df); mod=@__MODULE__, total_groups=())
     plan = BayesianRegressionModels.generative_plan(sb)
@@ -285,7 +285,7 @@ end
     # origin, so this resolves instead of erroring.
     zt = @brm begin
         mu ~ 1 + x + (1 | g) + (1 | g__nocor__1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     tsb = SBBRMI(zt(tie_df); mod=@__MODULE__, total_groups=())
     treplay = reprocess(tsb, tie_df; resample_groups=[:g__nocor__1])

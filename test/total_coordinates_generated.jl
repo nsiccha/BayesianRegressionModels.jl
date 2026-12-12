@@ -31,8 +31,8 @@ totals_builder = @brm begin
     sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
     nu ~ 1 + (1 | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, sigma2)
 end
 
 rng = MersenneTwister(3)
@@ -189,8 +189,8 @@ end
         sigma2 ~ Exponential(1)
         mu ~ 1 + x + (1 + x | site)
         nu ~ 1 + (1 | subject)
-        y ~ Normal(mu, sigma)
-        z ~ Normal(nu, sigma2)
+        y .~ Normal.(mu, sigma)
+        z .~ Normal.(nu, sigma2)
     end
     mixed = SBBRMI(mixed_builder(merge(observed, (; site = repeat(1:4, 6))));
                    mod = @__MODULE__, total_groups = [:subject])

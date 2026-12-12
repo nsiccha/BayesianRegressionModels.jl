@@ -13,7 +13,7 @@ function gmrf_description_fixture(side)
         sd(field, gmrf((east, north), time, channel)) = 1.2
         length_scale(field, gmrf((east, north), time, channel), space) = 0.4
         length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(0.5, 0.7)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     term = only(only(values(BRM._brm_term_address_map(model, :field))))
     context = BRM._brm_backend_context(model)

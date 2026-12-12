@@ -7,12 +7,12 @@ const BridgeStan = StanBlocks.BridgeStan
     ordinary = @brm begin
         location ~ Normal(7.0, 1.0)
         theta ~ VonMises(location, 1.7)
-        y ~ Normal(theta, 0.8)
+        y .~ Normal.(theta, 0.8)
     end
     bounded = @brm begin
         location ~ Normal(7.0, 1.0)
         theta ~ VonMises(location, 1.7; lower=location - 1, upper=location + 1)
-        y ~ Normal(theta, 0.8)
+        y .~ Normal.(theta, 0.8)
     end
     data = (; y=[6.8, 7.4])
     for builder in (ordinary, bounded)

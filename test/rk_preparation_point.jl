@@ -39,12 +39,12 @@ guarded = @brm begin
     log_k ~ Normal(log(5.0), 0.2)
     sigma ~ Exponential(1)
     mu = guarded_rate(exp(log_k)) .* x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # A prior without a median (`Flat()`), at top level and in a component.
 @brm function flat_shift(x)
     a ~ Flat()
-    return x + a
+    return x .+ a
 end
 flat = @brm begin
     log_k ~ Normal(log(5.0), 0.2)
@@ -52,23 +52,23 @@ flat = @brm begin
     sigma ~ Exponential(1)
     shifted ~ flat_shift(x)
     mu = guarded_rate(exp(log_k)) .* shifted .+ b
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Two stages: `m` upstream, the guarded rate downstream.
 joint = @brm begin
     m ~ Normal(0, 1)
-    y_up ~ Normal(m, 1)
+    y_up .~ Normal.(m, 1)
     log_k ~ Normal(log(5.0), 0.2)
     sigma ~ Exponential(1)
     mu = guarded_rate(exp(log_k)) .* x .+ m
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Stage 2 alone, reading the upstream value as data `c`.
 downstream = @brm begin
     log_k ~ Normal(log(5.0), 0.2)
     sigma ~ Exponential(1)
     mu = guarded_rate(exp(log_k)) .* x .+ c
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 

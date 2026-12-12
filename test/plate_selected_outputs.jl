@@ -36,7 +36,7 @@ function selected_output_builder(; reverse_outputs=false)
         @plate for g in eachindex(y)
             selected[g] = background[trajectory[g]][hours[g]]
             selected_live[g] = live[trajectory[g]][hours[g]]
-            y[g] ~ Normal(selected[g] .+ selected_live[g], 0.6)
+            y[g] .~ Normal.(selected[g] .+ selected_live[g], 0.6)
         end
         @plate for p in eachindex(paths)
             $(outputs...)

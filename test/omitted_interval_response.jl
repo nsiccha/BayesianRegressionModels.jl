@@ -8,8 +8,8 @@ const BRM = BayesianRegressionModels
 const interval_builder = @brm begin
     location ~ Normal(0.3, 0.7)
     sigma ~ LogNormal(-0.2, 0.4)
-    mu = location + x
-    y ~ interval_censored(Normal(mu[row], sigma); upper=hi)
+    mu = location .+ x
+    y .~ interval_censored.(Normal.(mu[row], sigma), hi)
 end
 const interval_data = (; x=[-0.5, 0.2, 1.1], row=[3, 1, 3, 2],
     y=[-0.1, -0.7, 0.4, 0.1], hi=[0.7, 0.2, 1.3, 0.8])
@@ -42,7 +42,7 @@ const interval_prior_data = Base.structdiff(interval_data, NamedTuple{(:y,)})
     @test gradient ≈ finite_difference atol=1e-7
     @test_throws "strictly below" SBBRMI(interval_builder(
         merge(interval_data, (; hi=copy(interval_data.y)))); mod=@__MODULE__)
-    @test_throws "rows but response" SBBRMI(interval_builder(
+    @test_throws r"arguments of `interval_censored` have 4 entries and 2 entries, which do not line up" SBBRMI(interval_builder(
         merge(interval_data, (; hi=[1.0, 2.0]))); mod=@__MODULE__)
 end
 
@@ -89,11 +89,11 @@ end
 @testset "retained upper endpoints size scalar continuous and discrete laws" begin
     scalar = @brm begin
         location ~ Normal(0.0, 1.0)
-        y ~ interval_censored(Normal(location, 1.0); upper=hi)
+        y .~ interval_censored.(Normal.(location, 1.0), hi)
     end
     discrete = @brm begin
         rate ~ LogNormal(1.5, 0.2)
-        y ~ interval_censored(Poisson(rate); upper=hi)
+        y .~ interval_censored.(Poisson.(rate), hi)
     end
     for (builder, hi) in ((scalar, fill(-100.0, 3)), (discrete, [1, 2, 3]))
         sb = SBBRMI(builder((; hi)); mod=@__MODULE__)
@@ -120,9 +120,9 @@ end
 @testset "an omitted interval leaves the retained response density intact" begin
     builder = @brm begin
         location ~ Normal(0.0, 1.0)
-        mu = location + x
-        y ~ interval_censored(Normal(mu, 1.0); upper=hi)
-        z ~ Normal(location, 1.0)
+        mu = location .+ x
+        y .~ interval_censored.(Normal.(mu, 1.0), hi)
+        z .~ Normal.(location, 1.0)
     end
     data = (; x=[-0.5, 0.5, 1.0], hi=fill(-100.0, 3), z=[-0.1, 0.2, 0.4])
     sb = SBBRMI(builder(data); mod=@__MODULE__)
@@ -148,7 +148,7 @@ end
 @testset "upper-only ragged inputs retain empty groups" begin
     builder = @brm begin
         location ~ Normal(0.0, 1.0)
-        y ~ interval_censored(Normal(location, 1.0); upper=hi)
+        y .~ interval_censored.(Normal.(location, 1.0), hi)
     end
     sb = SBBRMI(builder((; hi=[[0.1, 0.2], Float64[], [0.3]])); mod=@__MODULE__)
     @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
@@ -168,7 +168,7 @@ end
 @testset "a sole interval predictor remains a predictor" begin
     builder = @brm begin
         mu ~ interval_censored(conc; upper=lloq)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     brmi = builder((; conc=[0.7, 0.25, 1.2], lloq=fill(0.25, 3),
         y=[0.4, 0.2, 1.1]))

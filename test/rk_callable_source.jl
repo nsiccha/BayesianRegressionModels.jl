@@ -46,14 +46,14 @@ function build(data, route)
                 shifted = original_alias(xx, a)
                 original_scale(shifted, b)
             end
-            y ~ Normal(loc, 0.8)
+            y .~ Normal.(loc, 0.8)
         end
     else
         @brm data begin
             a ~ Normal(0, 0.7)
             b ~ Normal(0, 0.4)
             loc = original_scale(original_shift(x, a), b)
-            y ~ Normal(loc, 0.8)
+            y .~ Normal.(loc, 0.8)
         end
     end
 end
@@ -102,7 +102,7 @@ end
     brmi = @brm data begin
         a ~ Normal(0, 0.7)
         loc = PublicNestedSource.original_keyword(x; shift=a)
-        y ~ Normal(loc, 0.8)
+        y .~ Normal.(loc, 0.8)
     end
     backend, problem = consumer_problem(brmi)
     @test coordinate_names(backend.model.layout) == [:a]

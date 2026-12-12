@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 const hierarchical_mixture = @brm begin
     logit(w) ~ 1 + (1 | analyte)
     mu ~ 1 + (1 | sample)
-    y ~ MixtureModel([Normal(mu, sigma), Normal(mu, tau)], [1-w, w])
+    y .~ MixtureModel.(vcat.(Normal.(mu, sigma), Normal.(mu, tau)), vcat.(1 .- w, w))
     effect(w, Intercept) ~ Normal(0, 1)
     effect(mu, Intercept) ~ Normal(0, 1)
     sd(w, analyte) ~ Exponential(1)
@@ -104,8 +104,8 @@ end
     brmi = @brm data begin
         logit(w) ~ 1 + x
         effect(w, :) ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(-1,0.5),Normal(0,1),Normal(2,0.8)],
-            [(1-w)/2, (1-w)/2, w])
+        y .~ MixtureModel.(Ref([Normal(-1,0.5),Normal(0,1),Normal(2,0.8)]),
+            vcat.((1 .- w) / 2, (1 .- w) / 2, w))
     end
     backend, problem = consumer_problem(brmi)
     @test LogDensityProblems.dimension(problem) == 2
@@ -134,8 +134,8 @@ end
     brmi = @brm data begin
         logit(w) ~ 1 + x
         effect(w, :) ~ Normal(0,1)
-        probabilities = [(1-w)/2, (1-w)/2, w]
-        y ~ MixtureModel([Normal(-1,1),Normal(0,1),Normal(2,1)], probabilities)
+        probabilities = vcat.((1 .- w) ./ 2, (1 .- w) ./ 2, w)
+        y .~ MixtureModel.(Ref([Normal(-1,1),Normal(0,1),Normal(2,1)]), probabilities)
     end
     backend, problem = consumer_problem(brmi)
     oracle(v) = sum(logpdf.(Normal(),v)) + sum(eachindex(data.y)) do j
@@ -152,7 +152,7 @@ end
     brmi = @brm (; y=[-0.3,0.2,1.1]) begin
         a ~ Normal(0,1)
         w = 1 / (1 + exp(-a))
-        y ~ MixtureModel([Normal(0,1),Normal(2,1)], [1-w,w])
+        y .~ MixtureModel([Normal(0,1),Normal(2,1)], [1-w,w])
     end
     backend, problem = consumer_problem(brmi)
     oracle(v) = logpdf(Normal(),v[1]) + sum(logpdf(MixtureModel(
@@ -168,7 +168,7 @@ end
         b ~ Normal(0,1)
         total = 1 + exp(a) + exp(b)
         probabilities = [1/total, exp(a)/total, exp(b)/total]
-        y ~ MixtureModel([Normal(-1,1),Normal(0,1),Normal(2,1)], probabilities)
+        y .~ MixtureModel([Normal(-1,1),Normal(0,1),Normal(2,1)], probabilities)
     end
     backend, problem = consumer_problem(brmi)
     @test LogDensityProblems.dimension(problem) == 2
@@ -185,13 +185,13 @@ end
     end
 end
 
-@stestset "tuple mixture probability expressions" begin
+@stestset "inline mixture probability expressions" begin
     data = (; y=[-0.3,0.2,1.1,0.6], x=[-0.5,0.0,0.7,0.2])
     brmi = @brm data begin
         logit(w) ~ 1 + x
         effect(w, :) ~ Normal(0,1)
-        y ~ MixtureModel((Normal(-1,1),Normal(0,1),Normal(2,1)),
-            ((1-w)/2,(1-w)/2,w))
+        y .~ MixtureModel.(Ref([Normal(-1,1),Normal(0,1),Normal(2,1)]),
+            vcat.((1 .- w) ./ 2, (1 .- w) ./ 2, w))
     end
     backend, problem = consumer_problem(brmi)
     oracle(v) = sum(logpdf.(Normal(),v)) + sum(eachindex(data.y)) do j
@@ -203,12 +203,17 @@ end
 end
 
 @stestset "mixture probability data and invalid live rows" begin
-    builder = @brm begin
+    shared = @brm begin
         mu ~ Normal(0,1)
-        y ~ MixtureModel([Normal(mu,1),Normal(2,1)], probabilities)
+        y .~ MixtureModel([Normal(mu,1),Normal(2,1)], probabilities)
+    end
+    per_row = @brm begin
+        mu ~ Normal(0,1)
+        y .~ MixtureModel.(Ref([Normal(mu,1),Normal(2,1)]), probabilities)
     end
     y = [-0.3,0.2,1.1]
-    for probabilities in ([0.25,0.75], [[1.0,0.0],[0.2,0.8],[0.0,1.0]])
+    for (builder, probabilities) in ((shared, [0.25,0.75]),
+            (per_row, [[1.0,0.0],[0.2,0.8],[0.0,1.0]]))
         backend, problem = consumer_problem(builder((; y, probabilities)))
         u = [0.1]
         rows = eltype(probabilities) <: Real ? fill(probabilities,3) : probabilities
@@ -220,7 +225,7 @@ end
             ([[0.2,0.8],[0.4,0.4],[0.5,0.5]], "mixture weights must sum to 1"),
             ([[0.2,0.8],[-0.1,1.1],[0.5,0.5]], "mixture weights must be nonnegative"))
         err = try
-            RKBRMI(builder((; y, probabilities)))
+            RKBRMI(per_row((; y, probabilities)))
         catch e
             e
         end
@@ -230,7 +235,7 @@ end
     invalid = @brm (; y, x=[0.0,0.5,1.0]) begin
         w ~ 1 + x
         effect(w, :) ~ Normal(0,1)
-        y ~ MixtureModel([Normal(0,1),Normal(2,1)], [1-w,w])
+        y .~ MixtureModel.(Ref([Normal(0,1),Normal(2,1)]), vcat.(1 .- w, w))
     end
     backend = RKBRMI(invalid)
     @test mixture_query(backend,:likelihood,[0.2,0.1]) > -Inf

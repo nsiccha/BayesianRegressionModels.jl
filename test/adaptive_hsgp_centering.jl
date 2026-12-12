@@ -30,12 +30,12 @@ const HSGP_C = [0.0, 0.35, 0.75, 1.0]
 
 const HSGP_PARTIAL = @brm begin
     mu ~ hsgp(x; k=4, c=1.5, centeredness=hsgp_c)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const HSGP_NCP = @brm begin
     mu ~ hsgp(x; k=4, c=1.5)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @testset "StanBlocks lowers the partial HSGP model" begin
@@ -75,7 +75,7 @@ end
     builder = @brm begin
         mu ~ hsgp(x; k=4, centeredness=hsgp_c)
         log(sigma) ~ hsgp(x; k=4, centeredness=hsgp_c)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     brmi = builder(HSGP_DATA)
     sb = SBBRMI(brmi; mod=@__MODULE__)
@@ -101,19 +101,19 @@ const HSGP_AC_EXT = Base.get_extension(
 const HSGP_BUILDER = @brm begin
     mu ~ 1 + hsgp(time; k=3)
     log_sigma ~ 1 + hsgp(time_noise; k=2)
-    y ~ Normal(mu, exp(log_sigma))
+    y .~ Normal.(mu, exp.(log_sigma))
 end
 
 const HSGP_SAME_AXIS_BUILDER = @brm begin
     mu ~ 1 + hsgp(time; k=3)
     log(sigma) ~ 1 + hsgp(time; k=2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const HSGP_OWNER_ALIAS_BUILDER = @brm begin
     mu ~ 1 + hsgp(log_sigma_time; k=3)
     log(sigma) ~ 1 + hsgp(time; k=2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const HSGP_TIME = collect(range(-1.0, 1.0; length=18))
@@ -203,17 +203,17 @@ end
 
 const GROUPED_HSGP_ONLINE_BUILDER = @brm begin
     loc ~ 1 + hsgp(x; k=4, by=g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 const GROUPED_HSGP_ONLINE_ANISO_BUILDER = @brm begin
     loc ~ 1 + hsgp(x, x2; k=(3, 4), c=(1.5, 2.0), iso=false, by=g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 const GROUPED_HSGP_ONLINE_JOINT_BUILDER = @brm begin
     loc ~ 1 + x + hsgp(x; k=4, by=g) + (1 + x | subject)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 function grouped_hsgp_online_df()
@@ -349,7 +349,7 @@ LogDensityProblems.logdensity_and_gradient(target::HSGPQuadraticTarget, x) =
 
     periodic = @brm HSGP_ONLINE_DATA begin
         mu ~ 1 + hsgp(time; k=3, cov=:periodic, period=2.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     periodic_sb = SBBRMI(periodic; mod=@__MODULE__)
     # Periodic HSGPs adapt since snag adaptive-centeri-96a06b1f (covered by
@@ -362,7 +362,7 @@ LogDensityProblems.logdensity_and_gradient(target::HSGPQuadraticTarget, x) =
     grouped_data = merge(HSGP_ONLINE_DATA, (; group=repeat([:a, :b, :c], inner=6)))
     grouped = @brm grouped_data begin
         mu ~ 1 + hsgp(time; k=3, by=group)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     grouped_sb = SBBRMI(grouped; mod=@__MODULE__)
     grouped_names = vcat(
@@ -384,7 +384,7 @@ LogDensityProblems.logdensity_and_gradient(target::HSGPQuadraticTarget, x) =
     bounded = @brm HSGP_ONLINE_DATA begin
         mu ~ 1 + hsgp(time; k=3)
         length_scale(mu, hsgp(time)) ~ Uniform(0.5, 2.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     bounded_sb = SBBRMI(bounded; mod=@__MODULE__)
     bounded_names = vcat(

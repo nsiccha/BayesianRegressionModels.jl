@@ -12,31 +12,31 @@ using CategoricalArrays: categorical
 weighted_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 raw_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | mm(g1, g2; weights=(w1, w2), normalize=false))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 equal_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | mm(g1, g2))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 slope_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 + x | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 shared_source_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + w1 + (1 | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 df = (
@@ -209,7 +209,7 @@ absent_idx = [1, 2, 2, 1, 1, 1, 3, 1]
 equal_raw_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | mm(g1, g2; normalize=false))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 @testset "a missing level marks an absent member" begin
@@ -304,7 +304,7 @@ end
 mixed_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | g1) + (1 | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 @testset "mixed ordinary and multi-membership block metadata" begin

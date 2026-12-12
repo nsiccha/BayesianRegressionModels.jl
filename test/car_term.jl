@@ -28,11 +28,11 @@ function car_model(df=car_df(); type=:bym2)
     type === :bym2 ? (@brm df begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
         effect(mu, Intercept) ~ Normal(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end) : (@brm df begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar)
         effect(mu, Intercept) ~ Normal(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
 end
 
@@ -48,11 +48,11 @@ function car_model_nodes(df=car_df_nodes(); type=:bym2)
     type === :bym2 ? (@brm df begin
         mu ~ 1 + car(area; edges=(from, to), nodes=all_areas, type=:bym2)
         effect(mu, Intercept) ~ Normal(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end) : (@brm df begin
         mu ~ 1 + car(area; edges=(from, to), nodes=all_areas, type=:icar)
         effect(mu, Intercept) ~ Normal(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
 end
 
@@ -108,7 +108,7 @@ end
     mixed = @brm df begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar)
         mixing(:, car(area)) ~ Beta(2, 2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "has none" SBBRMI(mixed; mod=@__MODULE__)
 end
@@ -119,7 +119,7 @@ end
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
         sd(:, car(area)) ~ Normal(0.0, 0.5)
         mixing(mu, car(area)) ~ Beta(2, 2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     specs = term_priors(configured)
     @test Set(s.class for s in specs) == Set((:term_sd, :term_mixing))
@@ -133,7 +133,7 @@ end
     @test_throws "mixing share bounds" stan(@brm df begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
         mixing(:, car(area)) ~ Uniform(0.2, 1.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
 end
 
@@ -159,15 +159,15 @@ end
     df = car_df()
     @test_throws "needs `type=`" SBBRMI((@brm df begin
         mu ~ 1 + car(area; edges=(from, to))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test_throws "not supported" SBBRMI((@brm df begin
         mu ~ 1 + car(area; edges=(from, to), type=:leroux)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test_throws "needs `edges=`" SBBRMI((@brm df begin
         mu ~ 1 + car(area; type=:icar)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
 end
 
@@ -217,7 +217,7 @@ end
     # the support is a data column the model reads
     declared = @brm begin
         mu ~ 1 + car(area; edges=(from, to), nodes=all_areas, type=:icar)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test :all_areas in brm_columns(declared)
     # a frozen replay maps a row onto the declared island; neither the support
@@ -244,13 +244,13 @@ end
     df = car_df_nodes()
     @test_throws "takes only" SBBRMI((@brm df begin
         mu ~ 1 + car(area; edges=(from, to), support=all_areas, type=:icar)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     # the reporter's shape: a two-area graph fitted on rows of both areas, then
     # replayed onto an island the fit had no row of
     builder = @brm begin
         mu ~ 1 + car(area; edges=(edge_from, edge_to), nodes=all_areas, type=:icar)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     train = (; area=["A", "B"], edge_from=["A"], edge_to=["B"], all_areas=["A", "B", "C"],
                y=[0.2, -0.1])
@@ -259,7 +259,7 @@ end
     @test reprocess(fit, (; area=["C"], y=[0.0])).data[:car_mu_area_row_idx] == [3]
     undeclared = @brm begin
         mu ~ 1 + car(area; edges=(edge_from, edge_to), type=:icar)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     rows = (; area=["A", "B"], edge_from=["A"], edge_to=["B"], y=[0.2, -0.1])
     @test_throws "not an area of the fitted graph" reprocess(
@@ -382,7 +382,7 @@ end
         brmi = @brm nyc begin
             log(lambda) ~ 1 + offset(log_E) + car(area; edges=(from, to), type=:bym2)
             effect(lambda, Intercept) ~ Normal(0, 1)
-            y ~ Poisson(lambda)
+            y .~ Poisson.(lambda)
         end
         sb = SBBRMI(brmi; mod=@__MODULE__)
         # the term is named after its linear predictor (`log_lambda` for a linked one)
@@ -559,11 +559,11 @@ end
         mu ~ 1
         optional(mixing(:, car(area))) ~ Beta(2, 2)
         optional(sd(:, car(area))) ~ Normal(0, 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     bare = @brm df begin
         mu ~ 1
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test stan(plain) == stan(bare)
 end

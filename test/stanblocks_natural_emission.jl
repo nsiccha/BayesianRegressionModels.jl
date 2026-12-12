@@ -24,7 +24,7 @@ natural_df = (;
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Exponential(2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(homogeneous; mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -47,7 +47,7 @@ natural_df = (;
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Exponential(2)
         sd(mu, p, x) ~ Normal(0, 0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     heterogeneous_code = StanBlocks.stan_code(SBBRMI(heterogeneous; mod=@__MODULE__))
     @test StanBlocks.stanc_check(heterogeneous_code; warn_pedantic=false).ok
@@ -70,7 +70,7 @@ natural_df = (;
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Exponential(2)
         sd(mu, p, x) ~ Exponential(0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     same_family_code = StanBlocks.stan_code(SBBRMI(same_family; mod=@__MODULE__))
     @test StanBlocks.stanc_check(same_family_code; warn_pedantic=false).ok
@@ -84,7 +84,7 @@ natural_df = (;
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Normal(0, 1)
         sd(mu, p, x) ~ Normal(0, 0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     shared_location_code = StanBlocks.stan_code(SBBRMI(shared_location; mod=@__MODULE__))
     @test StanBlocks.stanc_check(shared_location_code; warn_pedantic=false).ok
@@ -177,7 +177,7 @@ end
     prior = @brm (; x=natural_df.x, g=natural_df.g) begin
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Exponential(2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     prior_sb = SBBRMI(prior; mod=@__MODULE__)
     prior_code = StanBlocks.stan_code(prior_sb)
@@ -260,7 +260,7 @@ end
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Exponential(2)
         sd(mu, p, x) ~ Exponential(0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     exponential_sb = SBBRMI(exponential_prior; mod=@__MODULE__)
     exponential_code = StanBlocks.stan_code(exponential_sb)
@@ -276,7 +276,7 @@ end
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Normal(0, 1)
         sd(mu, p, x) ~ Normal(0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     normal_sb = SBBRMI(normal_prior; mod=@__MODULE__)
     normal_code = StanBlocks.stan_code(normal_sb)
@@ -334,7 +334,7 @@ end
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Exponential(2)
         sd(mu, p, x) ~ Normal(0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     prior_sb = SBBRMI(prior; mod=@__MODULE__)
     prior_code = StanBlocks.stan_code(prior_sb)
@@ -350,7 +350,7 @@ end
         mu ~ 1 + x + z
         effect(mu, :) ~ Cauchy(0, 1)
         effect(mu, x) ~ Cauchy(0, 2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     sb = SBBRMI(prior; mod=@__MODULE__, total_groups=())
     code = StanBlocks.stan_code(sb)

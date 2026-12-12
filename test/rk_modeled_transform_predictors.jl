@@ -8,11 +8,11 @@ function build(data)
     @brm data begin
         mu_w ~ Normal(3.0, 1.0)
         sigma_w ~ LogNormal(-1.0, 0.3)
-        mi(w) ~ LogNormal(mu_w, sigma_w)
+        mi(w) .~ LogNormal.(mu_w, sigma_w)
         mu_x ~ Normal(1.0, 1.0)
         sigma_x ~ LogNormal(-1.0, 0.3)
-        raw_x ~ LogNormal(mu_x, sigma_x)
-        transformed_x = log(raw_x * w)
+        raw_x .~ LogNormal.(mu_x, sigma_x)
+        transformed_x = log.(raw_x .* w)
         log(a) ~ 1 + transformed_x + (1 | p | subject)
         log(b) ~ 1 + (1 | p | subject)
         sd(:, p) ~ Exponential(1.0)
@@ -150,13 +150,13 @@ end
     data = (; raw_x=[0.5,1.3,2.0], y=[0.2,-0.1,0.4])
     saved = deepcopy(data)
     brmi = @brm data begin
-        raw_x ~ LogNormal(0,1)
+        raw_x .~ LogNormal.(0,1)
         delta ~ Normal(0,1)
-        x = log(raw_x)
-        shifted = x + delta
+        x = log.(raw_x)
+        shifted = x .+ delta
         mu ~ 0 + shifted
         effect(mu, shifted) ~ Normal(0.2,0.8)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     backend, problem = consumer_problem(brmi)
     names = coordinate_names(backend.model.layout)

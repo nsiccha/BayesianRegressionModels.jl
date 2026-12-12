@@ -4,7 +4,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     regression = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     direct = @brm begin
         a ~ Normal(0, 1)
@@ -100,12 +100,12 @@ end
 @stestset "unconditioned BRM starts at the empty point and refuses initial values" begin
     declared = @brm begin
         z[1:n] .~ LogNormal.(mu, sd)
-        y ~ Normal(z, obs_sd)
+        y .~ Normal.(z, obs_sd)
     end
     grouped = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     for (label, brmi, inits, given) in (
         ("declared-vector", declared((; n=2, mu=-0.2, sd=0.3, obs_sd=1.0)),
@@ -141,16 +141,16 @@ end
             @brm data begin
                 a ~ Normal(0, 1)
                 unused ~ Exponential(2)
-                loc = a + x
-                baseline ~ Normal(a, 1)
-                y ~ Normal(loc, 1)
+                loc = a .+ x
+                baseline .~ Normal.(a, 1)
+                y .~ Normal.(loc, 1)
             end
         else
             @brm data begin
                 a ~ Normal(0, 1)
                 unused ~ Exponential(2)
                 mu ~ 1
-                baseline ~ Normal(mu, 1)
+                baseline .~ Normal.(mu, 1)
                 y ~ Normal(mu, 1)
             end
         end

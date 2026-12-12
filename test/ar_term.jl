@@ -18,7 +18,7 @@ end
     df = (; t = collect(1.0:20.0), y = randn(20))
     brmi = @brm df begin
         mu ~ 1 + ar(t; p = 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test ar_stanc_ok(brmi)
 end
@@ -31,7 +31,7 @@ end
     brmi = @brm df begin
         a ~ 1 + ar(t; p = 1)
         b ~ 1 + ar(t; p = 1)
-        y ~ Normal(a + b, 1.0)
+        y .~ Normal.(a + b, 1.0)
     end
     @test ar_stanc_ok(brmi)
 end

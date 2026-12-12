@@ -31,21 +31,21 @@ end
             scale ~ Normal(0, .7)
             shift ~ Normal(0, .4)
             mu = PublicComposedSource.original_alias(eta; scale=scale, shift=shift)
-            y ~ Normal(mu, .8)
+            y .~ Normal.(mu, .8)
         end),
         "HSGP" => @brm(data, begin
             eta ~ 1 + hsgp(x; k=3)
             scale ~ Normal(0, .7)
             shift ~ Normal(0, .4)
             mu = PublicComposedSource.original_alias(eta; scale=scale, shift=shift)
-            y ~ Normal(mu, .8)
+            y .~ Normal.(mu, .8)
         end),
         "grouped HSGP" => @brm(data, begin
             eta ~ 1 + hsgp(x; k=3, by=g)
             scale ~ Normal(0, .7)
             shift ~ Normal(0, .4)
             mu = PublicComposedSource.original_alias(eta; scale=scale, shift=shift)
-            y ~ Normal(mu, .8)
+            y .~ Normal.(mu, .8)
         end))
     for (label, brmi) in cases
         @testset "$label" begin

@@ -49,7 +49,7 @@ end
             z = subtract_total(x, k)
             a ~ Normal(1, 0.5)
             mu = scale_rows(z, a)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
         builder = brm(source; mod=RuntimeConstantScope)
         rk = RKBRMI(builder(data))
@@ -93,7 +93,7 @@ end
         z = subtract_total(x, k)
         a ~ Normal(1, 0.5)
         mu = scale_rows(z, a)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end; mod=RuntimeConstantScope)(data))
     inputs = rk_bound_data(rk)
     cut = runtime_constant_cut(rk, :k)

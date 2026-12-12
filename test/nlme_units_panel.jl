@@ -73,8 +73,8 @@ end
 
 gamma_completion(data) = @brm data begin
     mu ~ 1 + z + (1 | region)
-    mi(x1) ~ Gamma(2.0, exp(mu))
-    c_x = log(x1)
+    mi(x1) .~ Gamma.(2.0, exp.(mu))
+    c_x = log.(x1)
     log_w ~ 1 + c_x
     sigma_t ~ Exponential(0.03)
     rows_t = groups(district_year => dy_obs)

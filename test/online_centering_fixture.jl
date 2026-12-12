@@ -17,7 +17,7 @@ function scalar_model(; swapped=false)
         mu ~ 1 + (1 | block | group)
         effect(mu, Intercept) ~ Normal(0, 1)
         sd(:, block) ~ LogNormal(0, 0.4)
-        y ~ Normal(loading .* mu, se)
+        y .~ Normal.(loading .* mu, se)
     end
 end
 
@@ -29,10 +29,10 @@ function correlated_model()
         effect(mu, :) ~ Normal(0, 1)
         sd(:, pair) ~ LogNormal(0, 0.4)
         cor(:, pair) ~ LKJCholesky(2, 2)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
         aux ~ 0 + (1 | scalar | site)
         sd(:, scalar) ~ LogNormal(0, 0.4)
-        y2 ~ Normal(aux, 1)
+        y2 .~ Normal.(aux, 1)
     end
 end
 

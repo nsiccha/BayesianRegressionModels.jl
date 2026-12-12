@@ -13,7 +13,7 @@ using Distributions: Exponential, Normal
 
 resample_builder = @brm begin
     mu ~ 1 + zscale(zage) + (1 + zage | p | subject)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 # NOTE (2026-09-18): these fixtures exercise the CONVENTIONAL GQ resample
@@ -24,12 +24,12 @@ end
 # and HSGP fixtures throw ArgumentError instead of resampling.
 plain_resample_builder = @brm begin
     mu ~ 1 + zage + (1 | subject)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 hsgp_resample_builder = @brm begin
     mu ~ 1 + hsgp(dose; k = 5) + (1 | subject)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 resample_train = (;
@@ -61,8 +61,8 @@ end
         for config in instruments
             readings[config.id] ~ resample_instrument(config)
         end
-        y ~ Normal(baseline + other, 1)
-        z ~ Normal(readings, 1)
+        y .~ Normal.(baseline + other, 1)
+        z .~ Normal.(readings, 1)
     end
     records(site; second_uses_reader=false) = [
         (; id=:a, use_site=true, site=site[1:2], reader=site[1:2]),

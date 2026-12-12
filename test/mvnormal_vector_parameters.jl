@@ -67,7 +67,7 @@ rw_builder(df) = @brm df begin
     init ~ Normal(0.0, 1.0)
     eps  ~ MvNormal(zeros(length(time) - 1), 1.0)
     walk = rw_path(init, sig, eps)
-    y ~ Normal(walk, 0.3)
+    y .~ Normal.(walk, 0.3)
 end
 
 @testset "MvNormal vector parameters" begin
@@ -89,7 +89,7 @@ end
         sb = SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             lI0 ~ MvNormal(seed_mean, 0.5)
-            y ~ Normal(sig + sum(lI0), 1.0)
+            y .~ Normal.(sig + sum(lI0), 1.0)
         end); mod=@__MODULE__)
         code = code_of(sb)
         @test occursin(r"vector\[\w+\] lI0;", param_block(code))
@@ -104,7 +104,7 @@ end
         sb = SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             eps ~ MvNormal(zeros(4), sig)
-            y ~ Normal(sig + sum(eps), 1.0)
+            y .~ Normal.(sig + sum(eps), 1.0)
         end); mod=@__MODULE__)
         @test occursin("eps ~ normal(eps_mu, sig)", code_of(sb))
         @test stanc_accepts(sb.model)
@@ -115,7 +115,7 @@ end
         sb = SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             eps ~ MvNormal(5, 1.0)
-            y ~ Normal(sig + sum(eps), 1.0)
+            y .~ Normal.(sig + sum(eps), 1.0)
         end); mod=@__MODULE__)
         code = code_of(sb)
         @test occursin(r"vector\[\w+\] eps;", param_block(code))
@@ -129,7 +129,7 @@ end
         sb = SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             v ~ MvNormal([0.0, 0.0], [1.0 0.5; 0.5 1.0])
-            y ~ Normal(sig + sum(v), 1.0)
+            y .~ Normal.(sig + sum(v), 1.0)
         end); mod=@__MODULE__)
         code = code_of(sb)
         @test occursin("v ~ multi_normal(v_mu, v_scale)", code)
@@ -142,7 +142,7 @@ end
         sb = SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             v ~ MvNormal([2.0 0.0; 0.0 3.0])
-            y ~ Normal(sig + sum(v), 1.0)
+            y .~ Normal.(sig + sum(v), 1.0)
         end); mod=@__MODULE__)
         code = code_of(sb)
         @test occursin("v ~ multi_normal(rep_vector(0.0, v_n), v_scale)", code) ||
@@ -155,7 +155,7 @@ end
         sb = SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             v ~ MvNormal([0.0, 1.0], Diagonal([4.0, 9.0]))
-            y ~ Normal(sig + sum(v), 1.0)
+            y .~ Normal.(sig + sum(v), 1.0)
         end); mod=@__MODULE__)
         @test occursin("v ~ normal(v_mu, v_scale)", code_of(sb))
         @test sb.data[:v_scale] == [2.0, 3.0]
@@ -166,7 +166,7 @@ end
         sb = SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             v ~ MvNormal([0.0, 1.0], [0.5, 2.0])
-            y ~ Normal(sig + sum(v), 1.0)
+            y .~ Normal.(sig + sum(v), 1.0)
         end); mod=@__MODULE__)
         @test occursin("v ~ normal(v_mu, v_scale)", code_of(sb))
         @test sb.data[:v_scale] == [0.5, 2.0]
@@ -178,13 +178,13 @@ end
         @test_throws ErrorException SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             v ~ MvNormal(sig, 1.0)
-            y ~ Normal(sig, 1.0)
+            y .~ Normal.(sig, 1.0)
         end); mod=@__MODULE__)
         err = try
             SBBRMI((@brm df begin
                 sig ~ Normal(0.0, 1.0; lower=0.0)
                 v ~ MvNormal(sig, 1.0)
-                y ~ Normal(sig, 1.0)
+                y .~ Normal.(sig, 1.0)
             end); mod=@__MODULE__)
             nothing
         catch e
@@ -195,13 +195,13 @@ end
         @test_throws ErrorException SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             v ~ MvNormal(zeros(3), [1.0 0.0; 0.0 1.0])
-            y ~ Normal(sig, 1.0)
+            y .~ Normal.(sig, 1.0)
         end); mod=@__MODULE__)
         # keywords (bounds) are not a thing on a multivariate normal parameter
         @test_throws ErrorException SBBRMI((@brm df begin
             sig ~ Normal(0.0, 1.0; lower=0.0)
             v ~ MvNormal(zeros(3), 1.0; lower=0.0)
-            y ~ Normal(sig, 1.0)
+            y .~ Normal.(sig, 1.0)
         end); mod=@__MODULE__)
     end
 end

@@ -10,7 +10,7 @@ function heterogeneous_builder(kind)
             mu ~ Normal(0, 1)
             sigma ~ Exponential(1)
             w ~ Beta(2, 3)
-            y ~ MixtureModel([Normal(mu, sigma), Cauchy(mu, 1.7)], [1 - w, w])
+            y .~ MixtureModel([Normal(mu, sigma), Cauchy(mu, 1.7)], [1 - w, w])
         end
     else
         @brm begin
@@ -19,7 +19,7 @@ function heterogeneous_builder(kind)
             w ~ Beta(2, 3)
             # TDist has one Julia argument and three Stan arguments; the
             # mixture must retain both components' own translated signatures.
-            y ~ MixtureModel([Normal(mu, sigma), TDist(4.5)], [1 - w, w])
+            y .~ MixtureModel([Normal(mu, sigma), TDist(4.5)], [1 - w, w])
         end
     end
 end
@@ -100,9 +100,9 @@ function custom_mixture_builder(row_alpha)
             shift ~ Normal(0, 1)
             log_rate ~ Normal(0, 1)
             w ~ Beta(2, 3)
-            shape = alpha + x
-            y ~ MixtureModel([centered_skew(log_scale, shape),
-                logscale_excess(shift, log_scale, log_rate)], [1 - w, w])
+            shape = alpha .+ x
+            y .~ MixtureModel.(vcat.(centered_skew.(log_scale, shape),
+                logscale_excess(shift, log_scale, log_rate)), Ref([1 - w, w]))
         end
     else
         @brm begin
@@ -111,7 +111,7 @@ function custom_mixture_builder(row_alpha)
             shift ~ Normal(0, 1)
             log_rate ~ Normal(0, 1)
             w ~ Beta(2, 3)
-            y ~ MixtureModel([centered_skew(log_scale, alpha),
+            y .~ MixtureModel([centered_skew(log_scale, alpha),
                 logscale_excess(shift, log_scale, log_rate)], [1 - w, w])
         end
     end
@@ -381,21 +381,21 @@ end
 
 @stestset "heterogeneous mixtures reject incompatible supports" begin
     for builder in (
-        @brm(begin y ~ MixtureModel([Normal(0, 1), Exponential(1)], [0.5, 0.5]) end),
-        @brm(begin y ~ MixtureModel([Normal(0, 1), Uniform(-1, 1)], [0.5, 0.5]) end),
-        @brm(begin y ~ MixtureModel([Poisson(1), Binomial(3, 0.5)], [0.5, 0.5]) end),
+        @brm(begin y .~ MixtureModel([Normal(0, 1), Exponential(1)], [0.5, 0.5]) end),
+        @brm(begin y .~ MixtureModel([Normal(0, 1), Uniform(-1, 1)], [0.5, 0.5]) end),
+        @brm(begin y .~ MixtureModel([Poisson(1), Binomial(3, 0.5)], [0.5, 0.5]) end),
         @brm(begin
             a ~ Normal(0, 1)
             location = exp(a)
-            y ~ MixtureModel([Normal(location, 1), Exponential(1)], [0.5, 0.5])
+            y .~ MixtureModel([Normal(location, 1), Exponential(1)], [0.5, 0.5])
         end),
         @brm(begin
             lo ~ Normal(0, 1)
-            y ~ MixtureModel([Normal(0, 1), lower_shift(lo)], [0.5, 0.5])
+            y .~ MixtureModel([Normal(0, 1), lower_shift(lo)], [0.5, 0.5])
         end),
         @brm(begin
             lo ~ Normal(0, 1)
-            y ~ MixtureModel([lower_shift(lo), lower_shift(0)], [0.5, 0.5])
+            y .~ MixtureModel([lower_shift(lo), lower_shift(0)], [0.5, 0.5])
         end))
         brmi = builder((; y=[0.0, 1.0]))
         @test_throws "full-real" SBBRMI(brmi)

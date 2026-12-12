@@ -70,7 +70,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + hsgp(t; k=3, domain=(-1.0, 1.0)) + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     rk = RKBRMI(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
@@ -122,8 +122,8 @@ end
         sigma ~ Exponential(1)
         a ~ 1 + (1 | aa | subject)
         b ~ 1 + (1 | bb | subject)
-        y ~ Normal(a, sigma)
-        y2 ~ Normal(b, sigma)
+        y .~ Normal.(a, sigma)
+        y2 .~ Normal.(b, sigma)
     end
     rk = RKBRMI(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
@@ -158,12 +158,12 @@ end
         sigma ~ Exponential(1)
         sigma_w ~ Exponential(1)
         mu_w ~ 1 + (1 | subject)
-        mi(wt) ~ Normal(mu_w, sigma_w)
-        cw = wt - 0.0
+        mi(wt) .~ Normal.(mu_w, sigma_w)
+        cw = wt .- 0.0
         log(CL) ~ 1 + cw + (1 | pk | subject)
         log(V) ~ 1 + (1 | pk | subject)
-        m = dose / V * exp(-CL / V * t)
-        y ~ Normal(m, sigma)
+        m = dose ./ V .* exp.(-CL ./ V .* t)
+        y .~ Normal.(m, sigma)
     end
     rk = RKBRMI(brmi; completions=:noncentered)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())

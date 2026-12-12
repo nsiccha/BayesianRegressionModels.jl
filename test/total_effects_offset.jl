@@ -20,14 +20,14 @@ data_offset = @brm begin
     effect(mu, x) ~ Normal(0, 1)
     sd(:, a) ~ Gamma(2, 0.5)
     phi ~ Exponential(1)
-    y ~ NegativeBinomial2(mu, phi)
+    y .~ NegativeBinomial2.(mu, phi)
 end
 model_offset = @brm begin
     theta ~ Normal(0, 0.5)
     log(mu) ~ 1 + x + offset(theta * w) + (1 | g)
     effect(mu, Intercept) ~ Normal(1, 2)
     phi ~ Exponential(1)
-    y ~ NegativeBinomial2(mu, phi)
+    y .~ NegativeBinomial2.(mu, phi)
 end
 
 # log p_totals(x) = log p_conventional(beta, z) - J log(tau) - log p(beta | totals)
@@ -87,7 +87,7 @@ end
                 effect(mu, x) ~ Normal(0, 1)
                 sd(:, a) ~ Gamma(2, 0.5)
                 phi ~ Exponential(1)
-                y ~ NegativeBinomial2(mu, phi)
+                y .~ NegativeBinomial2.(mu, phi)
             end); mod=@__MODULE__, total_groups=:auto)
             @test StanBlocks.stan_code(no_offset) != code
             # Replay and the population program keep the offset.
@@ -110,7 +110,7 @@ end
     m = @brm OFFSET_DATA begin
         mu ~ 1 + x + offset(w) + (1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     auto = SBBRMI(m; mod=@__MODULE__, total_groups=:auto)
     @test length(total_effect_blocks(auto)) == 1
@@ -127,7 +127,7 @@ end
         mu ~ 1 + x + (1 | g)
         log(sigma) ~ 1 + (1 | g)
         effect(sigma, Intercept) ~ Cauchy(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test isempty(total_effect_blocks(SBBRMI(mixed(data); mod=@__MODULE__, total_groups=:auto)))
     @test_throws "`sigma`" SBBRMI(mixed(data); mod=@__MODULE__, total_groups=[:g])
@@ -137,7 +137,7 @@ end
     eligible = @brm begin
         mu ~ 1 + x + (1 | g)
         log(sigma) ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(eligible(data); mod=@__MODULE__, total_groups=[:g])
     @test Set(b.predictor for b in total_effect_blocks(sb)) == Set([:mu, :sigma])

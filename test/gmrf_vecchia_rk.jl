@@ -134,7 +134,7 @@ end
         sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(3.0), 0.4)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(1.7), 0.4)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     fx = vecchia_rk_backend(model)
     f = BRM._brm_vecchia_footprint(data.east, data.north, data.time, 1; neighbors=4)
@@ -185,7 +185,7 @@ end
     model = @brm input begin
         a ~ 0 + gmrf((east, north), time; neighbors=3)
         b ~ 0 + gmrf((east2, north2), time; neighbors=2)
-        y ~ Normal(a .+ b, 0.2)
+        y .~ Normal.(a .+ b, 0.2)
     end
     plan = BRM._brm_rk_plan(model)
     supports = [only(v) for (k, v) in plan.columns if occursin("_footprint", string(k))]
@@ -203,7 +203,7 @@ end
     model = @brm data begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
         sd(field, gmrf((east, north), time)) ~ Exponential(amplitude)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     fx = vecchia_rk_backend(model; case_id="gmrf-vecchia-data-prior")
     u = 0.1 .* randn(MersenneTwister(5), fx.built.layout.total)
@@ -214,7 +214,7 @@ end
     moved = vecchia_rk_backend(@brm(other, begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
         sd(field, gmrf((east, north), time)) ~ Exponential(amplitude)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end); case_id="gmrf-vecchia-data-prior-moved")
     changed = Base.invokelatest(prepare_query(moved.built, moved.bound, :sampler), u)
     @test changed - baseline ≈ logpdf(Exponential(1.4), sigma) - logpdf(Exponential(0.7), sigma) atol=1e-9
@@ -226,7 +226,7 @@ end
         Omega ~ LKJCholesky(2, 2.0)
         field ~ 0 + gmrf((east, north), time, channel; neighbors=3, cor=Omega)
         length_scale(field, gmrf((east, north), time, channel), space) = 3.0
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     fx = vecchia_rk_backend(model; case_id="gmrf-vecchia-channels")
     rng = MersenneTwister(2)
@@ -272,7 +272,7 @@ end
     data = vecchia_rk_data()
     builder = @brm begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     model = builder(data)
     fx = vecchia_rk_backend(model; case_id="gmrf-vecchia-replay")
@@ -310,7 +310,7 @@ end
     p = randperm(rng, length(rows))
     builder = @brm begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     a = vecchia_rk_backend(builder(data); case_id="gmrf-vecchia-rows")
     b = vecchia_rk_backend(builder(map(column -> column[p], data)); case_id="gmrf-vecchia-permuted")
@@ -325,7 +325,7 @@ end
     both = (; data..., xy=[0.0 0.0; 1 0; 0 1], triangles=[1 2 3])
     @test_throws ArgumentError RKBRMI(@brm both begin
         field ~ 0 + gmrf((east, north), time; neighbors=3, mesh=(vertices=xy, cells=triangles))
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end)
     # The neighbour count is a number the model reads, from data too (user
     # principle `0ikeidi`), within the same bounds as a literal.
@@ -333,7 +333,7 @@ end
         counted = (; data..., k)
         @test_throws ArgumentError RKBRMI(@brm counted begin
             field ~ 0 + gmrf((east, north), time; neighbors=k)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end)
     end
     # One model-scope field: independent cell fields keep the mesh form.
@@ -347,7 +347,7 @@ end
     # Embedded Laplace does not integrate it; the field stays out of its latent blocks.
     model = @brm data begin
         field ~ 0 + gmrf((east, north), time; neighbors=3)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     declaration = Symbol("gmrf_field_east_north_time")
     @test_throws Exception brm_laplace_problem(RKBRMI(model);

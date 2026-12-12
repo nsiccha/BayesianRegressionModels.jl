@@ -127,7 +127,7 @@ end
             "StanLogDensityProblems"]))), ","))
         model = @brm begin
             slope ~ Normal(0.0, 1.0)
-            y ~ Normal(slope * x, 1.0)
+            y .~ Normal.(slope * x, 1.0)
         end
         brmi = model((; x=[0.0, 1.0], y=[0.1, 0.9]))
         message = try SBBRMI(brmi); "no error" catch err sprint(showerror, err) end
@@ -161,7 +161,7 @@ end
     model = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     brmi = model((; x=[0.0, 1.0, 2.0, 3.0], g=[1, 1, 2, 2], y=[1.0, 1.5, 2.0, 2.4]))
     default = SBBRMI(brmi; total_groups=())
@@ -276,7 +276,7 @@ end
             scale ~ Exponential(1.0)
             slope ~ Normal(0.0, scale)
             mu = slope * dose
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end
         prior = RKBRMI(model((; dose=[1.0, 2.0])))
         println("PLAN ", prior.plan isa BRM._RKUnconditionedPlan, " ",
@@ -302,8 +302,8 @@ end
         println("MOVING ", occursin("sampled or assigned live bounds are unsupported", message))
         two = @brm begin
             mu ~ 1 + x
-            y1 ~ Normal(mu, 1.0)
-            y2 ~ Normal(mu, 1.0)
+            y1 .~ Normal.(mu, 1.0)
+            y2 .~ Normal.(mu, 1.0)
         end
         omitted = BRM._rk_omitted_response_columns(two((; x=[0.0, 1.0], y1=[0.2, 0.4])))
         println("OMITTED ", join(sort!(collect(keys(omitted))), ","))

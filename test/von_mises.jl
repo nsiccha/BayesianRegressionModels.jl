@@ -49,9 +49,9 @@ semantic_df = (;
 )
 
 semantic_builder = @brm begin
-    y_exact ~ VonMises(0.3, 1.7)
-    y_zero ~ VonMises(1.7)
-    y_circular ~ CircularVonMises(7.0, 2.1;
+    y_exact .~ VonMises.(0.3, 1.7)
+    y_zero .~ VonMises.(1.7)
+    y_circular .~ CircularVonMises.(7.0, 2.1;
         interval=(0.0, 6.283185307179586))
 end
 
@@ -106,7 +106,7 @@ regression_df = (;
 regression_builder = @brm begin
     mu ~ 1 + x
     log(kappa) ~ 1
-    y ~ CircularVonMises(mu, kappa; interval=(-pi, pi))
+    y .~ CircularVonMises.(mu, kappa; interval=(-pi, pi))
 end
 
 @testset "CircularVonMises is a regression family" begin
@@ -119,19 +119,19 @@ end
 
 @testset "von-Mises validation is early and explicit" begin
     circular = @brm begin
-        y ~ CircularVonMises(0.0, 1.0; interval=(-pi, pi))
+        y .~ CircularVonMises.(0.0, 1.0; interval=(-pi, pi))
     end
     @test_throws ErrorException brm_descriptor(
         circular, (; y=[pi]); mod=@__MODULE__)
 
     exact = @brm begin
-        y ~ VonMises(0.0, 1.0)
+        y .~ VonMises.(0.0, 1.0)
     end
     @test_throws ErrorException brm_descriptor(
         exact, (; y=[pi + 0.01]); mod=@__MODULE__)
 
     zero_kappa = @brm begin
-        y ~ VonMises(0.0, 0.0)
+        y .~ VonMises.(0.0, 0.0)
     end
     @test_throws ErrorException brm_descriptor(
         zero_kappa, (; y=[0.0]); mod=@__MODULE__)
@@ -152,7 +152,7 @@ end
     @test_throws ErrorException bad_keyword((; y=[0.5]))
 
     bad_arity_keyword = @brm begin
-        y ~ CircularVonMises(1.0; interval=(-pi, pi))
+        y .~ CircularVonMises.(1.0; interval=(-pi, pi))
     end
     @test_throws ErrorException SBBRMI(
         bad_arity_keyword((; y=[0.5])); mod=@__MODULE__)
@@ -160,7 +160,7 @@ end
     # Every `@brm` needs an observation statement (refused since 413d201).
     prior = @brm begin
         theta ~ VonMises(0.0, 1.0)
-        y ~ Normal(theta, 1.0)
+        y .~ Normal.(theta, 1.0)
     end
     prior_model = SBBRMI(prior((; y=[0.5])); mod=@__MODULE__)
     @test StanBlocks.stanc_check(StanBlocks.stan_code(prior_model)).ok
@@ -199,7 +199,7 @@ stan_block(code, name) = something(match(Regex("(?ms)^$name \\{\\n(.*?)^\\}"), c
     fitted = @brm begin
         m ~ Normal(0, 1)
         theta ~ VonMises(m, 1.0)
-        y ~ Normal(theta, 1.0)
+        y .~ Normal.(theta, 1.0)
     end
     code = StanBlocks.stan_code(SBBRMI(fitted((; y=[0.5])); mod=@__MODULE__))
     @test StanBlocks.stanc_check(code).ok

@@ -19,13 +19,13 @@ df = (;
 
 broadcast_outcomes = @brm df begin
     mu ~ 1 + x
-    (y1, y2) ~ Normal(mu, 1)
+    (y1, y2) .~ Normal.(mu, 1)
 end
 
 repeated_outcomes = @brm df begin
     mu ~ 1 + x
-    y1 ~ Normal(mu, 1)
-    y2 ~ Normal(mu, 1)
+    y1 .~ Normal.(mu, 1)
+    y2 .~ Normal.(mu, 1)
 end
 
 @testset "broadcast over outcomes equals repeated rows" begin
@@ -39,14 +39,14 @@ end
 @testset "broadcast over linear predictors equals repeated rows" begin
     broadcast_lps = @brm df begin
         (a, b) ~ 1 + x
-        y1 ~ Normal(a, 1)
-        y2 ~ Normal(b, 1)
+        y1 .~ Normal.(a, 1)
+        y2 .~ Normal.(b, 1)
     end
     repeated_lps = @brm df begin
         a ~ 1 + x
         b ~ 1 + x
-        y1 ~ Normal(a, 1)
-        y2 ~ Normal(b, 1)
+        y1 .~ Normal.(a, 1)
+        y2 .~ Normal.(b, 1)
     end
     @test sprint(show, broadcast_lps) == sprint(show, repeated_lps)
     @test [lp.name for lp in linear_predictors(broadcast_lps)] == [:a, :b]
@@ -55,25 +55,25 @@ end
 @testset "broadcast keeps LHS decorators and ranef IDs shielded" begin
     broadcast_mi = @brm df begin
         mu ~ 1 + x
-        (mi(y1), mi(y2)) ~ Normal(mu, 1)
+        (mi(y1), mi(y2)) .~ Normal.(mu, 1)
     end
     repeated_mi = @brm df begin
         mu ~ 1 + x
-        mi(y1) ~ Normal(mu, 1)
-        mi(y2) ~ Normal(mu, 1)
+        mi(y1) .~ Normal.(mu, 1)
+        mi(y2) .~ Normal.(mu, 1)
     end
     @test sprint(show, broadcast_mi) == sprint(show, repeated_mi)
 
     broadcast_ranef = @brm df begin
         (a, b) ~ 1 + x + (1 | p | g)
-        y1 ~ Normal(a, 1)
-        y2 ~ Normal(b, 1)
+        y1 .~ Normal.(a, 1)
+        y2 .~ Normal.(b, 1)
     end
     repeated_ranef = @brm df begin
         a ~ 1 + x + (1 | p | g)
         b ~ 1 + x + (1 | p | g)
-        y1 ~ Normal(a, 1)
-        y2 ~ Normal(b, 1)
+        y1 .~ Normal.(a, 1)
+        y2 .~ Normal.(b, 1)
     end
     # The brms `|p|` ID is structural, never a data column.
     @test :p ∉ data_columns(broadcast_ranef)

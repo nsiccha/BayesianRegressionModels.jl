@@ -58,7 +58,7 @@ has_optional(brmi) = any(BRM._brm_is_optional_prior ∘ first ∘ (op -> getargs
     optional = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subj)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         optional(effect(mu, weight)) ~ Normal(0, 0.1)      # absent covariate
         optional(effect(mu, x)) ~ Normal(0, 0.5)
         optional(effect(nolp, :)) ~ Normal(0, 0.5)         # absent predictor
@@ -76,7 +76,7 @@ has_optional(brmi) = any(BRM._brm_is_optional_prior ∘ first ∘ (op -> getargs
     plain = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subj)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, x) ~ Normal(0, 0.5)
         sd(:, p) ~ Exponential(2)
         sd(mu, p, x) ~ Exponential(1.5)
@@ -99,7 +99,7 @@ has_optional(brmi) = any(BRM._brm_is_optional_prior ∘ first ∘ (op -> getargs
     categorical_model = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + factor(c) + (1 | p | subj)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         optional(effect(mu, c)) ~ Normal(0, 0.3)
         optional(effect(mu, ind)) ~ Normal(0, 0.3)
         optional(sd(:, p)) = 0.4
@@ -108,7 +108,7 @@ has_optional(brmi) = any(BRM._brm_is_optional_prior ∘ first ∘ (op -> getargs
     categorical_plain = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + factor(c) + (1 | p | subj)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, c) ~ Normal(0, 0.3)
         sd(:, p) = 0.4
     end
@@ -136,7 +136,7 @@ has_optional(brmi) = any(BRM._brm_is_optional_prior ∘ first ∘ (op -> getargs
     no_intercept = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 0 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         optional(effect(mu, Intercept)) ~ Normal(0, 1)
     end
     @test_throws "Intercept" sb_code(no_intercept)
@@ -157,7 +157,7 @@ end
     model = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subj)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, x) ~ Normal(0, 0.5)
         sd(:, p) ~ Exponential(2)
         sd(mu, p, x) ~ Exponential(1)
@@ -174,14 +174,14 @@ end
     @test occursin("optional(effect(mu, weight)) ~ Normal(0, 0.1)", shown)
     @test split(sprint(show, structure_of(model)), '\n') == [
         "sigma ~ Exponential(1)", "mu ~ 1 + x + (1 + x | p | subj)",
-        "y ~ Normal(mu, sigma)"]
+        "y .~ Normal.(mu, sigma)"]
     @test sprint(show, structure_of(model)) * "\n" * sprint(show, priors_of(model)) ==
           shown
     # Term, interaction and standardized-law heads print as written.
     terms = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + x & y2 + mo1(z) + (1 | p | subj)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, x & y2) ~ Normal(0, 0.2)
         simplex(mu, mo1(z)) ~ Dirichlet(2, 1)
         ranef(:, p) ~ TDist(4)
@@ -198,22 +198,22 @@ end
         x_loc = constant(mean(x) + 1)
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        m = mu + x_loc
-        y ~ Normal(m, sigma)
+        m = mu .+ x_loc
+        y .~ Normal.(m, sigma)
     end
     shown_assigned = sprint(show, assigned)
-    @test occursin("\nm = mu + x_loc\n", shown_assigned)
+    @test occursin("\nm = mu .+ x_loc\n", shown_assigned)
     @test startswith(shown_assigned, "x_loc = constant(mean(x) + 1)\n")
 
     # A Symbol keyword value prints as the literal it is, on the built model and
     # on the builder (snag print-a-built-mo-d1f838f3).
     symbol_source = "sigma ~ Exponential(1)\n" *
         "mu ~ 1 + x + hsgp(x; k=5, cov=:exp_quad, extrapolate=:clamp)\n" *
-        "y ~ Normal(mu, sigma)"
+        "y .~ Normal.(mu, sigma)"
     symbol_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + hsgp(x; k=5, cov=:exp_quad, extrapolate=:clamp)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     symbols = symbol_builder(FAMILY_DATA)
     @test sprint(show, symbol_builder) == symbol_source
@@ -226,17 +226,17 @@ end
     # brm-print-author-33b0b41d).
     indexed_source = "m ~ 1 + x\n" *
         "field ~ 0 + y2\n" *
-        "mu = m + field[subj] * x\n" *
+        "mu = m + field[subj] .* x\n" *
         "sigma ~ Exponential(1 / 2)\n" *
         "nu ~ Gamma(2.0, 10.0)\n" *
-        "y ~ LocationScale(mu, sigma, TDist(nu))"
+        "y .~ LocationScale.(mu, sigma, TDist(nu))"
     indexed_builder = @brm begin
         m ~ 1 + x
         field ~ 0 + y2
-        mu = m + field[subj] * x
+        mu = m + field[subj] .* x
         sigma ~ Exponential(1 / 2)
         nu ~ Gamma(2.0, 10.0)
-        y ~ LocationScale(mu, sigma, TDist(nu))
+        y .~ LocationScale.(mu, sigma, TDist(nu))
     end
     indexed = indexed_builder(FAMILY_DATA)
     @test sprint(show, indexed_builder) == indexed_source
@@ -249,19 +249,19 @@ end
     # statement side keeps its parentheses only around a random-effect bar.
     written_source = "k ~ Exponential(1)\n" *
         "p ~ Dirichlet(3, 1)\n" *
-        "mu = -k * x + (-k) ^ 2 + x ^ -k + -(k + x) + -(-k) + (-1) ^ c\n" *
+        "mu = -k * x .+ (-k) ^ 2 .+ x .^ -k .+ -(k .+ x) .+ -(-k) .+ (-1) .^ c\n" *
         "v = x[1:2:9] + (-mu)[1:3] + state.a\n" *
         "r = y - mu\n" *
         "eta ~ (1 | subj)\n" *
-        "z ~ Categorical(p)"
+        "z .~ Categorical(p)"
     written_builder = @brm begin
         k ~ Exponential(1)
         p ~ Dirichlet(3, 1)
-        mu = -k * x + (-k)^2 + x^-k + -(k + x) + -(-k) + (-1)^c
+        mu = -k * x .+ (-k)^2 .+ x.^-k .+ -(k .+ x) .+ -(-k) .+ (-1).^c
         v = x[1:2:9] + (-mu)[1:3] + state.a
         r = y - mu
         eta ~ (1 | subj)
-        z ~ Categorical(p)
+        z .~ Categorical(p)
     end
     written = written_builder(FAMILY_DATA)
     @test sprint(show, written_builder) == written_source
@@ -286,19 +286,19 @@ end
 
 @testset "typed builder: data-free columns, merge, show" begin
     cases = [
-        "simple" => (@brm begin sigma ~ Exponential(1); mu ~ 1 + x; y ~ Normal(mu, sigma) end),
+        "simple" => (@brm begin sigma ~ Exponential(1); mu ~ 1 + x; y .~ Normal.(mu, sigma) end),
         "ranef and string factor" => (@brm begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + factor(ind; cmc=false) + (1 | p | subj)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
-        "distributional" => (@brm begin mu ~ 1 + x; log(sigma) ~ 1 + c; y ~ Normal(mu, sigma) end),
+        "distributional" => (@brm begin mu ~ 1 + x; log(sigma) ~ 1 + c; y .~ Normal.(mu, sigma) end),
         "imputed covariate" => (@brm begin
             sigma ~ Exponential(1)
-            mi(zm) ~ Normal(0, 1)
-            squared = zm * zm
+            mi(zm) .~ Normal.(0, 1)
+            squared = zm .* zm
             mu ~ 1 + x + zm + squared
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         "joint response" => (@brm begin
             mu1 ~ 1 + x; mu2 ~ 1 + x
@@ -324,8 +324,8 @@ end
             x_loc = constant(k * mean(y2) + pi)
             sigma ~ Exponential(1)
             mu ~ 1 + x
-            m = mu + x_loc
-            y ~ Normal(m, sigma)
+            m = mu .+ x_loc
+            y .~ Normal.(m, sigma)
         end
     end
     @test brm_columns(calibrated) == (:x, :y, :y2)
@@ -344,15 +344,15 @@ end
     # brm-translation-cac32d2f).
     self_scaled = @brm begin
         mu ~ 1 + x
-        y ~ Normal(mu, 0.1 * y)
+        y .~ Normal.(mu, 0.1 * y)
     end
     @test brm_columns(self_scaled) == (:x, :y)
     @test brm_columns(self_scaled) ==
           brm_columns(brm_descriptor(self_scaled, FAMILY_DATA; mod=@__MODULE__))
     read_later = @brm begin
         mu ~ 1 + x
-        y ~ Normal(mu, 0.1 * y)
-        y2 ~ Normal(y, 1.0)
+        y .~ Normal.(mu, 0.1 * y)
+        y2 .~ Normal.(y, 1.0)
     end
     @test brm_columns(read_later) == (:x, :y2)
     # A cell that only observes ends in a no-result marker, which is no column;
@@ -393,15 +393,15 @@ end
             sigma ~ Exponential(1)
             rows = groups(row_g => g)
             @plate for i in eachindex(mu)
-                z ~ Normal(zero_i[i], 1)
-                y[rows[i]] ~ Normal(mu[i] .+ sum(z), sigma)
+                z .~ Normal.(zero_i[i], 1)
+                y[rows[i]] .~ Normal.(mu[i] .+ sum(z), sigma)
             end
         end),
         "with a given total" => ((:mu, :obs, :total, :y), shares_data, @brm begin
             sigma ~ Exponential(1.0)
             @plate for i in eachindex(total)
-                T::shares(total[i]) ~ LogNormal(log.(mu[i]), 0.5)
-                y[i] ~ Normal(T[obs[i]], sigma)
+                T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+                y[i] .~ Normal.(T[obs[i]], sigma)
             end
         end),
         "read by nothing" => ((:mu0, :y), latent_data, @brm begin
@@ -423,7 +423,7 @@ end
     # Fragments compose into one builder exactly as one block written in the
     # fragments' order; the grouping and the cell may sit in different fragments.
     predictor = @brm begin mu ~ 1 + x end
-    observation = @brm begin sigma ~ Exponential(1); y ~ Normal(mu, sigma) end
+    observation = @brm begin sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end
     priors = @brm begin
         optional(effect(mu, weight)) ~ Normal(0, 1)
         optional(effect(mu, x)) ~ Normal(0, 0.5)
@@ -431,7 +431,7 @@ end
     inline = @brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, x) ~ Normal(0, 0.5)
     end
     merged = merge(predictor, observation, priors)
@@ -440,7 +440,7 @@ end
     @test sb_code(merged(FAMILY_DATA)) == sb_code(inline(FAMILY_DATA))
     reversed = @brm begin
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         mu ~ 1 + x
     end
     @test sb_code(merge(observation, predictor)(FAMILY_DATA)) ==
@@ -468,27 +468,27 @@ end
     # `Expr` fragments compose into a builder without strings.
     covariates = (:x, :c)
     rhs = Expr(:call, :+, 1, covariates...)
-    expr = Expr(:block, :(sigma ~ Exponential(1)), :(mu ~ $rhs), :(y ~ Normal(mu, sigma)))
+    expr = Expr(:block, :(sigma ~ Exponential(1)), :(mu ~ $rhs), :(y .~ Normal.(mu, sigma)))
     built = Core.eval(@__MODULE__, BRM._brm(expr))
     @test built isa BRMBuilder
     @test brm_columns(built) == (:c, :x, :y)
-    @test sprint(show, built) == "sigma ~ Exponential(1)\nmu ~ 1 + x + c\ny ~ Normal(mu, sigma)"
+    @test sprint(show, built) == "sigma ~ Exponential(1)\nmu ~ 1 + x + c\ny .~ Normal.(mu, sigma)"
 end
 
 @testset "string categorical columns" begin
     # SBBRMI: every String spelling lowers; `factor(...)` over strings codes
     # exactly like the same levels integer-coded in `sort(unique)` order.
     variants = [
-        "1 + ind" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 1 + ind; y ~ Normal(mu, sigma) end),
-        "1 + ind + x" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 1 + ind + x; y ~ Normal(mu, sigma) end),
-        "0 + ind + x" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 0 + ind + x; y ~ Normal(mu, sigma) end),
-        "factor(ind; ref)" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 1 + factor(ind; ref="b") + x; y ~ Normal(mu, sigma) end),
-        "factor(ind; cmc=false)" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 0 + factor(ind; cmc=false) + x; y ~ Normal(mu, sigma) end),
-        "factor(indc; cmc=false)" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 0 + factor(indc; cmc=false) + x; y ~ Normal(mu, sigma) end),
+        "1 + ind" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 1 + ind; y .~ Normal.(mu, sigma) end),
+        "1 + ind + x" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 1 + ind + x; y .~ Normal.(mu, sigma) end),
+        "0 + ind + x" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 0 + ind + x; y .~ Normal.(mu, sigma) end),
+        "factor(ind; ref)" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 1 + factor(ind; ref="b") + x; y .~ Normal.(mu, sigma) end),
+        "factor(ind; cmc=false)" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 0 + factor(ind; cmc=false) + x; y .~ Normal.(mu, sigma) end),
+        "factor(indc; cmc=false)" => (@brm FAMILY_CATEGORICAL begin sigma ~ Exponential(1); mu ~ 0 + factor(indc; cmc=false) + x; y .~ Normal.(mu, sigma) end),
         "ranef + ref + prior" => (@brm FAMILY_CATEGORICAL begin
             sigma ~ Exponential(1)
             mu ~ 0 + factor(ind; cmc=false, ref="c") + x + (1 | p | subj)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
             effect(mu, ind) ~ Normal(0, 0.5)
         end),
     ]
@@ -498,11 +498,11 @@ end
         end
     end
     string_factor = @brm FAMILY_CATEGORICAL begin
-        sigma ~ Exponential(1); mu ~ 1 + factor(ind; ref="b") + x; y ~ Normal(mu, sigma)
+        sigma ~ Exponential(1); mu ~ 1 + factor(ind; ref="b") + x; y .~ Normal.(mu, sigma)
     end
     integer_twin = @brm merge(FAMILY_CATEGORICAL,
             (; code=[findfirst(==(v), ["a", "b", "c"]) for v in FAMILY_CATEGORICAL.ind])) begin
-        sigma ~ Exponential(1); mu ~ 1 + factor(code; ref=2) + x; y ~ Normal(mu, sigma)
+        sigma ~ Exponential(1); mu ~ 1 + factor(code; ref=2) + x; y .~ Normal.(mu, sigma)
     end
     _, string_density = stan_density_points(string_factor, "family_string_factor")
     _, integer_density = stan_density_points(integer_twin, "family_integer_factor")
@@ -513,7 +513,7 @@ end
     bare = @brm FAMILY_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + ind + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, x) ~ Normal(0, 0.5)
         effect(mu, ind) ~ Normal(0, 0.7)
         effect(mu, ind_lvl_3) ~ Normal(1, 0.2)
@@ -529,14 +529,14 @@ end
 
     # RKBRMI accepts the string-leveled `CategoricalVector` spelling.
     @test RKBRMI(@brm FAMILY_CATEGORICAL begin
-        sigma ~ Exponential(1); mu ~ 0 + factor(indc; cmc=false) + x; y ~ Normal(mu, sigma)
+        sigma ~ Exponential(1); mu ~ 0 + factor(indc; cmc=false) + x; y .~ Normal.(mu, sigma)
     end) isa RKBRMI
 end
 
 @testset "structural merge is order-free" begin
     predictor = @brm FAMILY_DATA begin mu ~ 1 + x end
-    observation = @brm FAMILY_DATA begin sigma ~ Exponential(1); y ~ Normal(mu, sigma) end
-    inline = @brm FAMILY_DATA begin mu ~ 1 + x; sigma ~ Exponential(1); y ~ Normal(mu, sigma) end
+    observation = @brm FAMILY_DATA begin sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end
+    inline = @brm FAMILY_DATA begin mu ~ 1 + x; sigma ~ Exponential(1); y .~ Normal.(mu, sigma) end
     # Either order keeps `mu`'s formula (the reader's placeholder never
     # overrides it) and gives the inline program up to declaration order.
     lines(code) = sort(split(code, '\n'))
@@ -549,7 +549,7 @@ end
 
 @testset "effect(<unknown predictor>, :) is refused on SBBRMI" begin
     model = @brm FAMILY_DATA begin
-        sigma ~ Exponential(1); mu ~ 1 + x; y ~ Normal(mu, sigma)
+        sigma ~ Exponential(1); mu ~ 1 + x; y .~ Normal.(mu, sigma)
         effect(nolp, :) ~ Normal(0, 0.5)
     end
     @test_throws "names no linear predictor" sb_code(model)

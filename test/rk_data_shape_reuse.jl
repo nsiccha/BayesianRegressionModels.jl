@@ -19,7 +19,7 @@ secondary_axis(data) = @brm data begin
     events = groups(event_subject => subject)
     @plate for i in eachindex(theta)
         pred[i] = theta[i] .+ t[i] .* sum(score[rows[i]])
-        y[events[i]] ~ Normal(pred[i], 0.8)
+        y[events[i]] .~ Normal.(pred[i], 0.8)
     end
 end
 # Event entries read per subject through a binding, with a per-entry argument
@@ -32,7 +32,7 @@ joined(data) = @brm data begin
     events = groups(event_subject => subject)
     @plate for i in eachindex(alpha)
         loc[i] = x[i] * alpha[i]
-        y[events[i]] ~ Normal(loc[i] .- reference[events[i]], sigma)
+        y[events[i]] .~ Normal.(loc[i] .- reference[events[i]], sigma)
     end
 end
 # Per-subject response cells with a per-subject singleton argument, which
@@ -45,7 +45,7 @@ nested(data) = @brm data begin
     loc ~ kernel(x, alpha) do xs, a
         xs * a
     end
-    y ~ Normal(loc - reference, sigma)
+    y .~ Normal.(loc .- reference, sigma)
 end
 # Per-subject response cells under a location-dependent scale, which keeps
 # the response on the flat route: one flatten of the bound cells, and of the
@@ -57,7 +57,7 @@ flat_scale(data) = @brm data begin
     @plate for i in eachindex(t)
         loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
     end
-    y ~ Normal(loc - reference, addprop(loc, a, b))
+    y .~ Normal.(loc - reference, addprop(loc, a, b))
 end
 # The same response with an argument holding one value per flattened row: it
 # keeps the flattened route.
@@ -67,7 +67,7 @@ flat_rows(data) = @brm data begin
     @plate for i in eachindex(t)
         loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
     end
-    y ~ Normal(loc - offset, a)
+    y .~ Normal.(loc .- offset, a)
 end
 # Superposed decaying pulses read at per-subject times: the events arrive on a
 # secondary row axis, and a fresh output buffer keeps the cell ordinary Julia.

@@ -24,38 +24,38 @@ lognormal_scale(data) = @brm data begin
     log(sigma) ~ 1
     effect(sigma, Intercept) ~ Normal(-0.5, 0.5)
     mu ~ 1 + x + (1 | g)
-    mi(y) ~ LogNormal(mu, sigma)
+    mi(y) .~ LogNormal.(mu, sigma)
 end
 lognormal_scale_twin(data) = @brm data begin
     log_sigma ~ Normal(-0.5, 0.5)
     sigma = exp(log_sigma)
     mu ~ 1 + x + (1 | g)
-    mi(y) ~ LogNormal(mu, sigma)
+    mi(y) .~ LogNormal.(mu, sigma)
 end
 
 normal_scale(data) = @brm data begin
     log(sigma) ~ 1
     effect(sigma, Intercept) ~ Normal(-0.5, 0.5)
     mu ~ 1 + x
-    mi(y) ~ Normal(mu, sigma)
+    mi(y) .~ Normal.(mu, sigma)
 end
 normal_scale_twin(data) = @brm data begin
     log_sigma ~ Normal(-0.5, 0.5)
     sigma = exp(log_sigma)
     mu ~ 1 + x
-    mi(y) ~ Normal(mu, sigma)
+    mi(y) .~ Normal.(mu, sigma)
 end
 
 normal_location(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1
     effect(mu, Intercept) ~ Normal(1, 2)
-    mi(y) ~ Normal(mu, sigma)
+    mi(y) .~ Normal.(mu, sigma)
 end
 normal_location_twin(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ Normal(1, 2)
-    mi(y) ~ Normal(mu, sigma)
+    mi(y) .~ Normal.(mu, sigma)
 end
 
 # A covariate model's scale, read by an outcome that is fully observed.
@@ -65,17 +65,17 @@ covariate_scale(data) = @brm data begin
     mx ~ Normal(0, 1)
     log(sx) ~ 1
     effect(sx, Intercept) ~ Normal(-0.5, 0.5)
-    mi(x) ~ LogNormal(mx, sx)
+    mi(x) .~ LogNormal.(mx, sx)
     mu ~ 1 + x
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 covariate_scale_twin(data) = @brm data begin
     mx ~ Normal(0, 1)
     log_sx ~ Normal(-0.5, 0.5)
     sx = exp(log_sx)
-    mi(x) ~ LogNormal(mx, sx)
+    mi(x) .~ LogNormal.(mx, sx)
     mu ~ 1 + x
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const STAN_DIR = mkpath(joinpath(tempdir(), "brm-mi-intercept-only"))
@@ -138,7 +138,7 @@ end
     both = build(@brm COLS begin
         log(sigma) ~ 1
         mu ~ 1
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end)
     code = StanBlocks.stan_code(both)
     @test count("rep_vector(1.0, n_rows_y)", code) == 2
@@ -147,7 +147,7 @@ end
     with_covariate = build(@brm COLS begin
         log(sigma) ~ 1 + x
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end)
     @test !haskey(with_covariate.data, :n_rows_y)
     @test !haskey(with_covariate.preproc, :n_rows_y)
@@ -160,7 +160,7 @@ end
     @test_throws "data column `n_rows_y` collides with the row count" build(@brm clash begin
         log(sigma) ~ 1
         mu ~ 1 + n_rows_y
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end)
 end
 

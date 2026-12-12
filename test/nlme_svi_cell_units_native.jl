@@ -93,9 +93,9 @@ global_rows_model(data) = @brm data begin
     center ~ Normal(0, 1)
     mu ~ 1 + (1 | effect | subject)
     @plate for i in eachindex(mu)
-        y[i] ~ Normal(mu[i] .+ center, sigma)
+        y[i] .~ Normal.(mu[i] .+ center, sigma)
     end
-    extra ~ Normal(center, sigma)
+    extra .~ Normal.(center, sigma)
 end
 
 @stestset "rows reading only globals are grouped into zero-dimensional units" begin
@@ -200,19 +200,19 @@ whole_read_model(data) = @brm data begin
     scale_sd ~ Exponential(0.2)
     gain_z[1:nsensor] .~ Normal(0, 1)
     scale_z[1:nsensor] .~ Normal(0, 1)
-    log_gain = gain_mean + gain_sd * gain_z
-    log_scale = scale_mean + scale_sd * scale_z
-    row_gain = exp(log_gain[row_sensor])
-    row_scale = exp(log_scale[row_sensor])
+    log_gain = gain_mean .+ gain_sd * gain_z
+    log_scale = scale_mean .+ scale_sd * scale_z
+    row_gain = exp.(log_gain[row_sensor])
+    row_scale = exp.(log_scale[row_sensor])
     level ~ 1 + (1 | effect | site)
     slope ~ 1 + (1 | effect | site)
     @plate for g in eachindex(level)
-        site_y[g] ~ Normal(level[g] .+ slope[g] .* site_x[g] .+ site_phi[g] * field, noise)
+        site_y[g] .~ Normal.(level[g] .+ slope[g] .* site_x[g] .+ site_phi[g] * field, noise)
     end
     @plate for i in eachindex(row_state)
         row_mean[i] = row_gain[i] * sum(row_weight[i] .* field[row_state[i]])
     end
-    row_y ~ Normal(row_mean, row_scale)
+    row_y .~ Normal.(row_mean, row_scale)
 end
 
 # BRM computes the whole `row_mean` from its cells (`flatten_cells`), which reads

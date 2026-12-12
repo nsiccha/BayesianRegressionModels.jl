@@ -10,7 +10,7 @@ const BridgeStan = StanBlocks.BridgeStan
         bounded ~ truncated(Cauchy(0.2, 0.7); lower=location, upper=location + 2)
         positive ~ truncated(Gamma(2.0, 0.6); lower=0.2)
         affine ~ truncated(LocationScale(0.3, 1.2, Laplace(0.1, 0.8)); upper=1.5)
-        y ~ Normal(bounded + positive + affine, 0.8)
+        y .~ Normal.(bounded + positive + affine, 0.8)
     end
     data = (; y=[0.1, 0.5])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())

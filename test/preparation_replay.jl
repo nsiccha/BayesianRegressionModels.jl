@@ -28,7 +28,7 @@ replay_calibration(x; shift=0.0, gain=1.0) = gain * x + shift
     builder = @brm begin
         mu ~ 1 + replay_calibration(x; shift=shift, gain=2.0) +
                  zscale(replay_calibration(x; shift=shift))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     training = (; x=[-1.0, 0.0, 2.0, 3.0],
                  shift=[0.2, -0.1, 0.3, 0.5], y=zeros(4))

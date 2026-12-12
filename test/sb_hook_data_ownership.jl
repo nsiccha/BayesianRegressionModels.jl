@@ -54,26 +54,26 @@ shapes = (
     hook_first = d -> @brm(d, begin
         eff ~ group_term(subjects, z)
         mu ~ 1 + (1 | subjects)
-        y ~ Normal(mu, 1.0)
-        y2 ~ Normal(eff, 1.0)
+        y .~ Normal.(mu, 1.0)
+        y2 .~ Normal.(eff, 1.0)
     end),
     group_first = d -> @brm(d, begin
         mu ~ 1 + (1 | subjects)
         eff ~ group_term(subjects, z)
-        y ~ Normal(mu, 1.0)
-        y2 ~ Normal(eff, 1.0)
+        y .~ Normal.(mu, 1.0)
+        y2 .~ Normal.(eff, 1.0)
     end),
     id_bucket = d -> @brm(d, begin
         eff ~ group_term(subjects, z)
         mu ~ 1 + (1 | p | subjects)
-        y ~ Normal(mu, 1.0)
-        y2 ~ Normal(eff, 1.0)
+        y .~ Normal.(mu, 1.0)
+        y2 .~ Normal.(eff, 1.0)
     end),
     by_stratum = d -> @brm(d, begin
         eff ~ group_term(subjects, z)
         mu ~ 1 + (1 | gr(subjects, by=arm))
-        y ~ Normal(mu, 1.0)
-        y2 ~ Normal(eff, 1.0)
+        y .~ Normal.(mu, 1.0)
+        y2 .~ Normal.(eff, 1.0)
     end),
 )
 
@@ -132,7 +132,7 @@ end
     STORE[] = :codes
     plain = d -> @brm(d, begin
         mu ~ 1 + (1 | subjects)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     for labels in (SUBJECTS, string.("s", SUBJECTS))
         sb, code = stan_of(plain(base_data(labels)))
@@ -165,7 +165,7 @@ end
 @testset "a categorical predictor on the grouping column still builds" begin
     sb = build(@brm(base_data(SUBJECTS), begin
         mu ~ 1 + factor(subjects) + (1 | subjects)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end))
     @test sb.data[:subjects_idx] == SUBJECTS
     @test !isempty(String(StanBlocks.stan_code(sb.model)))

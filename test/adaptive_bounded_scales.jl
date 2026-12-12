@@ -116,7 +116,7 @@ const BOUNDED_JOINT_BUILDER = @brm begin
     length_scale(mu, hsgp(x)) ~ Uniform(0.5, 2.0)
     sd(mu, hsgp(x)) ~ Uniform(0.1, 3.0)
     length_scale(mu, hsgp(t)) ~ Uniform(0.8, 5.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 function bounded_joint_df()
@@ -182,7 +182,7 @@ end
 const BOUNDED_GROUPED_BUILDER = @brm begin
     loc ~ 1 + x + hsgp(x; k=3, by=g)
     length_scale(loc, hsgp(x)) ~ Uniform(0.4, 3.0)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 function bounded_grouped_df()
@@ -230,14 +230,14 @@ end
 const BOUNDED_LATENT_BUILDER = @brm begin
     log(x) ~ 1 + factor(period) + (1 | a | unit)
     x_sd ~ Exponential(1)
-    z_obs ~ censored(LogNormal(log(x), x_sd); lower=z_floor)
+    z_obs .~ censored.(LogNormal.(log.(x), x_sd), z_floor, nothing)
     mu ~ 1 + factor(period) + flag + x +
          hsgp(x; k=4, domain=(0.02, 4.0), orthogonal_to=:linear) +
          (1 + x | b | unit)
     length_scale(:, hsgp(x)) ~ Uniform(1.2, 3.5)
     sd(:, hsgp(x)) ~ Normal(0, 0.8)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "bounded HSGP over a model-derived orthogonal axis adapts" begin
@@ -268,7 +268,7 @@ const BOUNDED_CDAR_BUILDER = @brm BOUNDED_CDAR_DATA begin
     mu ~ 1 + cdar(week; by=patch, cor=C)
     sd(:, cdar(week)) ~ Uniform(0.05, 2.0)
     ar(:, cdar(week)) ~ Uniform(0.2, 0.9)
-    y ~ Normal(mu, 0.1)
+    y .~ Normal.(mu, 0.1)
 end
 
 @testset "bounded cdar scale and persistence adapt" begin
@@ -308,7 +308,7 @@ const BOUNDED_FLOOR_BUILDER = @brm begin
     length_scale(sigma, hsgp(x)) ~
         truncated(LogNormal(0, 4); lower=length_scale_floor, upper=24.0)
     sd(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=sd_floor)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "floor-keeping and data-valued truncated scale bounds adapt" begin
@@ -369,14 +369,14 @@ end
 const BOUNDED_DEFAULT_FLOOR_BUILDER = @brm begin
     mu ~ 0 + hsgp(x; k=6, domain=(-1.5, 1.5))
     log(sigma) ~ 0 + hsgp(x; k=4, domain=(-1.5, 1.5))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const BOUNDED_TRUNCATED_DEFAULT_BUILDER = @brm begin
     mu ~ 0 + hsgp(x; k=6, domain=(-1.5, 1.5))
     log(sigma) ~ 0 + hsgp(x; k=4, domain=(-1.5, 1.5))
     length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
     length_scale(sigma, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "a floor-truncated default prior adapts exactly like the default" begin
@@ -410,7 +410,7 @@ end
 const BOUNDED_ANISO_FLOOR_BUILDER = @brm begin
     mu ~ 0 + hsgp(x1, x2; k=(3, 3), iso=false)
     length_scale(mu, hsgp(x1, x2)) ~ truncated(LogNormal(0, 4); lower=length_scale_floor)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 
 function bounded_aniso_df()
@@ -447,7 +447,7 @@ const BOUNDED_ARITHMETIC_BUILDER = @brm begin
     mu ~ 0 + hsgp(x; k=6, domain=(-1.5, 1.5))
     length_scale(mu, hsgp(x)) ~
         truncated(LogNormal(0, 4); lower=2 * length_scale_floor)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 
 @testset "a truncated scale bound written as arithmetic over data adapts" begin

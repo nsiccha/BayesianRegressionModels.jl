@@ -40,7 +40,7 @@ const MIXED = @brm begin
     g1 = g[p1]
     g2 = g[p2]
     f = mu .+ u .+ b .* z .+ theta[s, 1] .* g1 .+ theta[s, 2] .* g2
-    y ~ Normal(f, sigma)
+    y .~ Normal.(f, sigma)
 end
 
 const WALK_DATA = (; y=round.(randn(30); digits=3), x=round.(randn(30); digits=3),
@@ -50,13 +50,13 @@ const CDAR = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + cdar(step; by=g, cor=C)
     ar(:, cdar(step)) ~ Beta(2.0, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const RW = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + rw(t)
     sd(:, rw(t)) ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const AD = AutoEnzyme(; mode=Enzyme.Reverse)

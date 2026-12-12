@@ -17,12 +17,12 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         pa ~ 1 + x + w
         pb ~ 1 + x + w
         s ~ Exponential(1)
-        y1 ~ Normal(mu, s)
-        y2 ~ Normal(nu, s)
-        y3 ~ Normal(eta, s)
-        y4 ~ Normal(zeta, s)
-        y5 ~ Normal(pa, s)
-        y6 ~ Normal(pb, s)
+        y1 .~ Normal.(mu, s)
+        y2 .~ Normal.(nu, s)
+        y3 .~ Normal.(eta, s)
+        y4 .~ Normal.(zeta, s)
+        y5 .~ Normal.(pa, s)
+        y6 .~ Normal.(pb, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     main = string(BRM._rk_emit_ast(plan).main)

@@ -8,7 +8,7 @@ using .SMCTuningFixture
 
 normal_model(d) = @brm d begin
     mu ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @testset "brm_smc_runs and brm_smc_compare on an analytic Normal posterior" begin

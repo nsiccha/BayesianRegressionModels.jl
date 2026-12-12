@@ -18,7 +18,7 @@ const MATRIX_START_BUILDER = @brm begin
     noise ~ Exponential(0.8)
     z[1:2] .~ Normal.(0, 1)
     copy_L = L
-    y ~ Normal(L[2, 1] + scoped[2, 1] + center + z[1], noise)
+    y .~ Normal.(L[2, 1] + scoped[2, 1] + center + z[1], noise)
 end
 
 matrix_start_factor(K) = K == 2 ? [1.0 0; -0.3 sqrt(0.91)] :

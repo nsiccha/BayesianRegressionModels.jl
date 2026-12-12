@@ -37,7 +37,7 @@ end
     backend = RKBRMI(@brm data begin
         mu ~ 1
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     source = check_printed_roundtrip(backend)
     @test occursin("mu_Intercept ~ Normal", source)
@@ -69,7 +69,7 @@ end
     scaled = RKBRMI(@brm data begin
         mu ~ 1
         log(sigma) ~ 1
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     source = check_printed_roundtrip(scaled)
     @test !occursin("fill(", source)
@@ -85,7 +85,7 @@ lone_intercept_rows(m, x) = m[eachindex(x)] .+ x
         mu ~ 1
         sigma ~ Exponential(1)
         shifted = lone_intercept_rows(mu, x)
-        y ~ Normal(shifted, sigma)
+        y .~ Normal.(shifted, sigma)
     end)
     source = check_printed_roundtrip(backend)
     @test occursin("fill(mu_Intercept, length(", source)
@@ -108,32 +108,32 @@ end
         @brm(data, begin
             mu ~ 1 + s(x)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + t2(x, z; k=(4, 4))
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + hsgp(x; k=4)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + hsgp(x, z; k=(3, 3), iso=false)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + hsgp(x; k=3, cov=:periodic, period=2.0)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + gp(x)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)))
         @testset "smooth $i" begin
         backend = RKBRMI(brmi)
@@ -154,7 +154,7 @@ end
         effect(mu, Intercept) ~ Normal(0.3, 1.2)
         effect(mu, x) ~ Laplace(-0.1, 0.7)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     emitted = BRM._rk_emit_ast(backend.plan)
     # Mixed coefficient families keep one named statement each inside the
@@ -189,30 +189,30 @@ end
         @brm(data, begin
             mu ~ 1 + x + (1 + x | g)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + x + z
             effect(mu, x) ~ Horseshoe()
             effect(mu, z) ~ Horseshoe(local_scale=0.5, global_scale=0.25)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + x + z
             effect(mu, :) ~ r2d2(R2=Beta(2, 5), alpha=0.5)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + mo(c)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(data, begin
             mu ~ 1 + dar(t)
             sigma ~ Exponential(1)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)))
         @testset "structural $i" begin
             backend = RKBRMI(brmi)
@@ -234,7 +234,7 @@ end
     for (i, brmi) in enumerate((
         @brm(data, begin
             eta ~ 0 + x
-            y ~ OrderedLogistic(eta)
+            y .~ OrderedLogistic.(eta)
         end),
         @brm(data, begin
             eta ~ 0 + x
@@ -243,12 +243,12 @@ end
         end),
         @brm(data, begin
             eta ~ 0 + x
-            y ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(z,))
+            y .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(z,))
         end),
         @brm((; x=data.x, y=Union{Missing,Float64}[0.3, missing, 0.1, missing, 0.4, 0.2]), begin
             mu ~ 1 + x
             sigma ~ Exponential(1)
-            mi(y) ~ Normal(mu, sigma)
+            mi(y) .~ Normal.(mu, sigma)
         end)))
         @testset "ordinal/observed $i" begin
             backend = RKBRMI(brmi)
@@ -267,7 +267,7 @@ public_prior_reader(a, b, row) = a[row] .+ b[row]
         a ~ 1 + (1 | shared | group)
         b ~ 1 + (1 | shared | group)
         reads = public_prior_reader(a, b, row)
-        y ~ Normal(reads, 1.0)
+        y .~ Normal.(reads, 1.0)
     end
     explicit = @brm data begin
         a ~ 1 + (1 | shared | group)
@@ -275,7 +275,7 @@ public_prior_reader(a, b, row) = a[row] .+ b[row]
         sd(:, shared) ~ Exponential(0.7)
         cor(:, shared) ~ LKJCholesky(2, 3.0)
         reads = public_prior_reader(a, b, row)
-        y ~ Normal(reads, 1.0)
+        y .~ Normal.(reads, 1.0)
     end
     default_backend, backend = RKBRMI(control), RKBRMI(explicit)
     check_printed_roundtrip(default_backend)

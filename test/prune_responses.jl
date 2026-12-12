@@ -24,46 +24,46 @@ shared = @brm begin
     sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     nu ~ 1 + (1 | p | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, sigma2)
 end
 shared_cor = @brm begin
     sigma  ~ Exponential(1)
     sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     nu ~ 1 + (1 | p | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, sigma2)
     cor(:, p) ~ LKJCholesky(3, 2.0)
 end
 # The same model written without `z`, with each correlation prior pruning gives.
 only_y = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 only_y_lkj15 = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     cor(:, p) ~ LKJCholesky(2, 1.5)
 end
 only_y_lkj20 = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     cor(:, p) ~ LKJCholesky(2, 2.0)
 end
 only_y_lkj25 = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     cor(:, p) ~ LKJCholesky(2, 2.5)
 end
 only_z = @brm begin
     sigma2 ~ Exponential(1)
     nu ~ 1 + (1 | p | subject)
-    z ~ Normal(nu, sigma2)
+    z .~ Normal.(nu, sigma2)
 end
 
 rng = MersenneTwister(3)
@@ -128,7 +128,7 @@ kernel_model = @brm begin
         ys ~ normal(mu, sigma)
         mu
     end
-    w ~ Normal(eta, sigma2)
+    w .~ Normal.(eta, sigma2)
 end
 kernel_only = @brm begin
     sigma ~ Exponential(1)
@@ -166,8 +166,8 @@ end
         nu ~ 1 + (1 | p | subject)
         sd(:, p) ~ r2d2(mean_R2 = 0.5, prec_R2 = 2, concentration = 1,
                         reference_scale = sigma)
-        y ~ Normal(mu, sigma)
-        z ~ Normal(nu, sigma2)
+        y .~ Normal.(mu, sigma)
+        z .~ Normal.(nu, sigma2)
     end
     @test_throws "joint R2D2 budget" prune_responses(r2d2_model(observed))
 end
@@ -342,7 +342,7 @@ end
             ys ~ normal(mu, sigma)
             mu
         end
-        w ~ Normal(pred, sigma2)
+        w .~ Normal.(pred, sigma2)
     end
     @test stan(prune_responses(coupled(kernel_data); keep = :w)) == stan(coupled(kernel_data))
 end
@@ -390,8 +390,8 @@ end
         effect(mu, Intercept) ~ Normal(mu_loc, 1.0)
         effect(nu, Intercept) ~ Normal(nu_loc, 1.0)
         sd(:, p) ~ Exponential(tau)
-        y ~ Normal(mu, sigma)
-        z ~ Normal(nu, sigma2)
+        y .~ Normal.(mu, sigma)
+        z .~ Normal.(nu, sigma2)
     end
     priored_y = @brm begin
         mu_loc = constant(mean(x))
@@ -400,14 +400,14 @@ end
         mu ~ 1 + x + (1 | p | subject)
         effect(mu, Intercept) ~ Normal(mu_loc, 1.0)
         sd(:, p) ~ Exponential(tau)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     priored_z = @brm begin
         nu_loc = constant(mean(x) + 1)
         sigma2 ~ Exponential(1)
         nu ~ 1 + x
         effect(nu, Intercept) ~ Normal(nu_loc, 1.0)
-        z ~ Normal(nu, sigma2)
+        z .~ Normal.(nu, sigma2)
     end
     pruned = prune_responses(priored(observed))
     @test stan(pruned) == stan(priored_y(observed))
@@ -424,14 +424,14 @@ end
         mu ~ 1 + x
         nu ~ 1 + x
         effect(mu, x) ~ truncated(Normal(0, 1), 0, Inf)
-        y ~ Normal(mu, sigma)
-        z ~ Normal(nu, sigma2)
+        y .~ Normal.(mu, sigma)
+        z .~ Normal.(nu, sigma2)
     end
     bounded_y = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
         effect(mu, x) ~ truncated(Normal(0, 1), 0, Inf)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test stan(prune_responses(bounded(observed))) == stan(bounded_y(observed))
 end
@@ -439,11 +439,11 @@ end
 @testset "optional priors apply only to addresses in the kept model" begin
     linear = @brm begin
         mu ~ 1 + x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     smooth = @brm begin
         nu ~ 1 + hsgp(x; k=5)
-        z ~ Normal(nu, 1)
+        z .~ Normal.(nu, 1)
     end
     priors = @brm begin
         scale_limit = constant(3.0)

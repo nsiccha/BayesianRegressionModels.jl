@@ -13,16 +13,16 @@ const BRM = BayesianRegressionModels
     normal = @brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end
     gamma = @brm begin
         log(rate) ~ 1 + x
-        mi(y) ~ Gamma(2, 1 / rate)
+        mi(y) .~ Gamma.(2, 1 ./ rate)
     end
     student = @brm begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        mi(y) ~ LocationScale(mu + 0.5, sigma, TDist(4))
+        mi(y) .~ LocationScale.(mu .+ 0.5, sigma, TDist(4))
     end
     # The Student location-scale adapter is not the same call shape as Normal:
     # a generic missing-row rewrite must use its translated arguments.
@@ -42,7 +42,7 @@ end
 @testset "objective weights wrap the translated observation call" begin
     df = (; y=[-0.2, 0.5, 1.1], power=[0.5, 2.0, 1.25])
     builder = @brm begin
-        y ~ weighted(LocationScale(0.3, 0.7, TDist(4)), weights(power))
+        y .~ weighted.(LocationScale(0.3, 0.7, TDist(4)), weights(power))
     end
     descriptor = brm_descriptor(builder, df; mod=@__MODULE__, highlights=())
     code = StanBlocks.stan_code(descriptor.plan)

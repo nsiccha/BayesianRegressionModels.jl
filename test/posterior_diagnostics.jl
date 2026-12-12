@@ -11,7 +11,7 @@ const MODEL = @brm begin
     sd(:, hsgp(x)) ~ LogNormal(0, 4)
     mu ~ hsgp(x; k=3, domain=(-1.5, 1.5), centeredness=cm)
     log(sigma) ~ hsgp(x; k=3, domain=(-1.5, 1.5), centeredness=cs)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "native posterior diagnostics use descriptor-owned values" begin

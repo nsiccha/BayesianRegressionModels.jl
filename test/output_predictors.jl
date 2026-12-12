@@ -45,7 +45,7 @@ sampled(d) = [o for o in d.outputs if o.kind === :parameter]
 const MIXED = @brm begin
     mu ~ 1 + x + treatment + mo(dose) + hsgp(t) + (1 | subject)
     log(scale) ~ 1 + treatment + site
-    y ~ Normal(mu, scale)
+    y .~ Normal.(mu, scale)
 end
 
 @testset "categorical, mo, hsgp and population blocks name their predictor" begin
@@ -96,7 +96,7 @@ end
     d = brm_descriptor(@brm(begin
         mu ~ 1 + x + rw(t) + (1 | p | subject)
         log(scale) ~ 1 + (1 | p | subject)
-        y ~ Normal(mu, scale)
+        y .~ Normal.(mu, scale)
     end), DF; mod=@__MODULE__)
     shared = brm_outputs(d; role=:random_effect)
     @test !isempty(shared) && all(o -> o.predictors == (:mu, :scale), shared)
@@ -111,7 +111,7 @@ end
     d = brm_descriptor(@brm(begin
         mu ~ 1 + factor(g; ref=3) + mo1(dose) + dar(t) + s(x)
         nu ~ 0 + treatment
-        y ~ Normal(mu + nu, 1.0)
+        y .~ Normal.(mu + nu, 1.0)
     end), DF; mod=@__MODULE__)
     # `factor(g; ref=3)` is addressed by its column, as `coefficient=:g` is.
     @test one_output(d; term=:g, component=:contrasts).predictors == (:mu,)
@@ -128,7 +128,7 @@ end
 
     d = brm_descriptor(@brm(begin
         mu ~ 1 + gp(x) + t2(x, z) + ar(t) + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), DF; mod=@__MODULE__)
     for term in (Symbol("gp(x)"), Symbol("t2(x,z)"), Symbol("ar(t)"))
         @test any(o -> o.kind === :parameter, brm_outputs(d; predictor=:mu, term))
@@ -142,7 +142,7 @@ end
     d = brm_descriptor(@brm(begin
         mu ~ 1 + me(x, 0.5) + hsgp(t; by=grp) + s(z) + mo(dose)
         log(scale) ~ 1 + s(z) + mo(dose)
-        y ~ Normal(mu, scale)
+        y .~ Normal.(mu, scale)
     end), DF; mod=@__MODULE__)
     @test one_output(d; term=:hsgp_t_by_grp, component=:basis_weights, kind=:parameter).predictors ==
           (:mu,)
@@ -160,7 +160,7 @@ end
     flat = brm_descriptor(SBBRMI(@brm(DF, begin
         mu ~ 1 + x + z + (1 | g)
         effect(mu, :) ~ r2d2(R2=Beta(2, 3), tau_bsv=0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__, total_groups=()))
     @test all(o -> o.predictors == (:mu,), sampled(flat))
 
@@ -169,7 +169,7 @@ end
         a ~ 1 + (1 | p | subject)
         b ~ 1 + (1 | p | subject)
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=4, concentration=0.7, reference_scale=sigma_y)
-        y ~ Normal(a + b, sigma_y)
+        y .~ Normal.(a + b, sigma_y)
     end); mod=@__MODULE__, total_groups=()))
     # The budget spans both predictors; the author's reference scale is the author's.
     @test one_output(joint; logical=:sigma_y, kind=:parameter).predictors == ()
@@ -179,7 +179,7 @@ end
     hs = brm_descriptor(SBBRMI(@brm(DF, begin
         mu ~ 1 + x
         effect(mu, x) ~ Horseshoe(local_scale=0.5, global_scale=0.2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__, total_groups=()))
     @test all(o -> o.predictors == (:mu,), sampled(hs))
     # The horseshoe's local and global scales are internals of the population block.
@@ -189,7 +189,7 @@ end
     totals = brm_descriptor(@brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), DF; mod=@__MODULE__, total_groups=:auto)
     @test !isempty(total_effect_blocks(totals.plan))
     @test all(o -> o.predictors == (:mu,), [o for o in sampled(totals) if o.logical !== :sigma])
@@ -198,13 +198,13 @@ end
     s2z = brm_descriptor(SBBRMI(@brm(DF, begin
         mu ~ 1 + (1 | g)
         effect(mu, Intercept) ~ Normal(0, 5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.5, total_groups=()))
     @test all(o -> o.predictors == (:mu,), sampled(s2z))
 
     strat = brm_descriptor(SBBRMI(@brm(DF, begin
         mu ~ 1 + x + (1 + x | gr(subject, by=arm))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__, total_groups=()))
     @test all(o -> o.predictors == (:mu,), brm_outputs(strat; role=:random_effect))
 end
@@ -241,7 +241,7 @@ if RUNTIME
             "families" => @brm(begin
                 mu ~ 1 + factor(g; ref=3) + mo1(dose) + dar(t) + treatment
                 nu ~ 0 + site + rw(t)
-                y ~ Normal(mu + nu, 1.0)
+                y .~ Normal.(mu + nu, 1.0)
             end))
         @testset "round trip: $label" begin
             sb = SBBRMI(builder(DF); mod=@__MODULE__)

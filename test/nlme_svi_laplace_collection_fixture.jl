@@ -22,7 +22,7 @@ end
 @brm function nonlinear_member(record)
     value ~ 0 + (1 | q | record.g)
     ranef(:, q) ~ TDist(4)
-    return sum(exp(value))
+    return sum(exp.(value))
 end
 @brm function coupled_member(record, center)
     value ~ Normal(center, 1)
@@ -39,7 +39,7 @@ function fixture(; member=:scalar_member, mean=:(mu + blocks), scale=1,
             blocks[record.id] ~ $call
         end
         $(assignments...)
-        y ~ Normal($mean, $scale)
+        y .~ Normal.($mean, $scale)
     end
     backend = RKBRMI(BRM.brm(source; mod=@__MODULE__)(data))
     view = brm_nlme_view(backend; subject_group=:subject)

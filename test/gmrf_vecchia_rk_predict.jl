@@ -24,7 +24,7 @@ end
         sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(3.0), 0.4)
         length_scale(field, gmrf((east, north), time), time) = 1.7
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     rk = RKBRMI(model)
     names = BRM._rk_layout_coordinate_names(rk)
@@ -69,7 +69,7 @@ end
         Omega ~ LKJCholesky(2, 2.0)
         field ~ 0 + gmrf((east, north), time, channel; neighbors=3, cor=Omega)
         length_scale(field, gmrf((east, north), time, channel), space) = 3.0
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     rk = RKBRMI(model)
     names = BRM._rk_layout_coordinate_names(rk)
@@ -88,7 +88,7 @@ end
     input = (; east=[0.2, 0.7], north=[0.3, 0.6], time=[0.0, 1.0], y=[0.1, -0.1], xy, triangles)
     model = @brm input begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     rk = RKBRMI(model)
     U = zeros(length(BRM._rk_layout_coordinate_names(rk)), 1)

@@ -25,8 +25,8 @@ function build(data=DATA; joint=false, categorical=false, latent=false, partial=
     $override
     $extra_prior
     cor(:, shared) ~ LKJCholesky(2, 2.0)
-    ya ~ Normal(mu_a, scale_a)
-    yb ~ Normal(mu_b, scale_b)
+    ya .~ Normal.(mu_a, scale_a)
+    yb .~ Normal.(mu_b, scale_b)
     """
     Core.eval(@__MODULE__, BayesianRegressionModels._brm(body; df=data))
 end

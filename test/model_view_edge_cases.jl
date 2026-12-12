@@ -7,7 +7,7 @@ module UndocumentedModelViewHelper
 using BayesianRegressionModels
 helper(x) = error("inspection evaluated an undocumented helper")
 builder = @brm begin
-    y ~ Normal(helper(x), 1)
+    y .~ Normal.(helper(x), 1)
 end
 end
 
@@ -26,7 +26,7 @@ joint = @brm begin
     [y1, y2] ~ MvNormalCholesky([mu1, mu2], L)
 end
 mixture = @brm begin
-    y ~ MixtureModel([Normal(mixture_location(location), scale), Normal(other, 1)], [0.5, 0.5])
+    y .~ MixtureModel([Normal(mixture_location(location), scale), Normal(other, 1)], [0.5, 0.5])
 end
 transformed = @brm begin
     log(y) ~ Normal(location, 1)

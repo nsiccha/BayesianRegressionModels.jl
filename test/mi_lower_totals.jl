@@ -51,15 +51,15 @@ lower_data() = (; x=Union{Missing,Float64}[missing, missing, 3, missing, missing
     models = (
         @brm(data, begin
             mi(x) ~ truncated(Exponential(); lower=lo)
-            y ~ Normal(x, 1)
+            y .~ Normal.(x, 1)
         end),
         @brm(data, begin
             mi(x) ~ truncated(Exponential(2.); lower=lo)
-            y ~ Normal(x, 1)
+            y .~ Normal.(x, 1)
         end),
         @brm(data, begin
             mi(x) ~ truncated(Normal(0., 2.); lower=lo)
-            y ~ Normal(x, 1)
+            y .~ Normal.(x, 1)
         end))
     # At u=0, x=lo+1. Add the authored law's score, the response's score
     # (y-x), and the log-Jacobian derivative; the bounds are fixed data.
@@ -86,13 +86,13 @@ function lower_model(data; normalized=true)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
         mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo)
-        y ~ Normal(x, 0.7)
+        y .~ Normal.(x, 0.7)
     end) : (@brm data begin
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
         mi(x)::shares(total, rows) ~ restricted(LogNormal(mu, sigma); lower=lo)
-        y ~ Normal(x, 0.7)
+        y .~ Normal.(x, 0.7)
     end)
 end
 
@@ -102,14 +102,14 @@ lower_cells(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     @plate for i in eachindex(total)
         T::shares(total[i]) ~ truncated(LogNormal(loc[i], sigma); lower=lo[i])
-        y[i] ~ Normal(T, 0.7)
+        y[i] .~ Normal.(T, 0.7)
     end
 end
 lower_support_cells(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     @plate for i in eachindex(total)
         T::shares(total[i]) ~ truncated(Exponential(sigma); lower=lo[i])
-        y[i] ~ Normal(T, 0.7)
+        y[i] .~ Normal.(T, 0.7)
     end
 end
 
@@ -161,12 +161,12 @@ end
     grouped = @brm data begin
         mu ~ Normal(0, 1)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, 1); lower=1.)
+        mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, 1); lower=1.)
     end
     ordinary = @brm merge(data, (; y=[1.5,2.5,3.])) begin
         mu ~ Normal(0, 1)
-        mi(x) ~ truncated(LogNormal(mu, 1); lower=1.)
-        y ~ Normal(x, .7)
+        mi(x) .~ truncated.(LogNormal(mu, 1); lower=1.)
+        y .~ Normal.(x, .7)
     end
     for (label, model) in (("scalar_unread", grouped), ("ordinary", ordinary))
         sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
@@ -236,7 +236,7 @@ end
     m = @brm data begin
         scale ~ LogNormal(0, .3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(Exponential(scale); lower=0.)
+        mi(x)::shares(total, rows) .~ truncated.(Exponential(scale); lower=0.)
     end
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
     stan = consumer_stan(m, "lower_singleton_zero")
@@ -289,7 +289,7 @@ end
         @test_throws ErrorException backend(lower_model(merge(complete, (; total=[10.,2.]))))
         upper = @brm data begin
             rows = groups(g => cells)
-            mi(x)::shares(total, rows) ~ truncated(LogNormal(0, 1); lower=lo, upper=10.)
+            mi(x)::shares(total, rows) .~ truncated.(LogNormal(0, 1), lo, 10.0)
         end
         @test_throws ErrorException backend(upper)
     end
@@ -300,7 +300,7 @@ lower_normal(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     rows = groups(g => cells)
     mi(x)::shares(total, rows) ~ truncated(Normal(mu, sigma); lower=lo)
-    y ~ Normal(x, 0.7)
+    y .~ Normal.(x, 0.7)
 end
 lower_live(data) = @brm data begin
     mu ~ Normal(0, 1)
@@ -308,7 +308,7 @@ lower_live(data) = @brm data begin
     bound ~ LogNormal(-2, 0.1)
     rows = groups(g => cells)
     mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo + bound)
-    y ~ Normal(x, 0.7)
+    y .~ Normal.(x, 0.7)
 end
 function lower_unread(data; normalized=true)
     normalized ? (@brm data begin

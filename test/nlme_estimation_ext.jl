@@ -85,9 +85,9 @@ end
         c ~ 1 + (1 | pk | subject)
         sd(:, pk) ~ Exponential(0.7)
         cor(:, pk) ~ LKJCholesky(3, 2)
-        ya ~ Normal(a, sigma)
-        yb ~ Normal(b, sigma)
-        yc ~ Normal(c, sigma)
+        ya .~ Normal.(a, sigma)
+        yb .~ Normal.(b, sigma)
+        yc .~ Normal.(c, sigma)
     end
     m = brm_nlme_model(RKBRMI(brmi); ad_backend=NLME_AD)
     θ = fill(0.1, length(m.theta))
@@ -120,9 +120,9 @@ end
         c ~ 1 + (1 | pk | subject)
         sd(:, pk) ~ Exponential(0.7)
         cor(:, pk) ~ LKJCholesky(3, 2)
-        ya ~ Normal(a, sigma)
-        yb ~ Normal(b, sigma)
-        yc ~ Normal(c, sigma)
+        ya .~ Normal.(a, sigma)
+        yb .~ Normal.(b, sigma)
+        yc .~ Normal.(c, sigma)
     end
     m = brm_nlme_model(RKBRMI(brmi); ad_backend=NLME_AD)
     layout = NLMEEstimation.nlme_layout(m)
@@ -457,7 +457,7 @@ end
         daily ~ 0 + hsgp(t; k=2, cov=:periodic, period=24.0)
         rows = groups(row_subject => subject)
         @plate for i in eachindex(base)
-            y[rows[i]] ~ Normal(base[i] .+ daily[rows[i]], sigma)
+            y[rows[i]] .~ Normal.(base[i] .+ daily[rows[i]], sigma)
         end
     end
     ReactiveKernels._with_type_stability(:error, :all) do
@@ -809,7 +809,7 @@ end
     brmi = @brm d begin
         mu ~ 1 + (1 | subject)
         log(sigma) ~ 1 + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     m = brm_nlme_model(RKBRMI(brmi); ad_backend=NLME_AD)
     @test observation_model(m) isa GaussianObservations
@@ -880,7 +880,7 @@ end
         b ~ Normal(0.0, 1.0)
         @plate for p in groups(series)
             m ~ Normal(0.0, 1.0)
-            y[p] ~ Normal(m .+ b .* x[p], sigma)
+            y[p] .~ Normal.(m .+ b .* x[p], sigma)
         end
     end
     m = brm_nlme_model(RKBRMI(model); ad_backend=NLME_AD, subject_group=:series)

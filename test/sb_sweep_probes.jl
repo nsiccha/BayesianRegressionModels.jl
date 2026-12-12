@@ -75,7 +75,7 @@ function probe_r1()
     df = (; k=[6], n=[10])
     builder = @brm begin
         theta ~ Beta(1, 1)
-        k ~ Binomial(n, theta)
+        k .~ Binomial.(n, theta)
     end
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     oracle = DL(Beta(1.0, 1.0), 0.6) + DL(Binomial(10, 0.6), 6) + log(0.6 * 0.4)
@@ -87,7 +87,7 @@ function probe_r3()
     df = (; k=[6, 8], n=[10, 12])
     builder = @brm begin
         theta ~ Beta(1, 1)
-        k ~ Binomial(n, theta)
+        k .~ Binomial.(n, theta)
     end
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     oracle = DL(Beta(1.0, 1.0), 0.6) + DL(Binomial(10, 0.6), 6) +
@@ -108,7 +108,7 @@ function probe_ark()
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, lag1) ~ Normal(0, 10)
         effect(mu, lag2) ~ Normal(0, 10)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     # x_phys in [sigma, pop.1, pop.2, pop.3] order (asserted at runtime).

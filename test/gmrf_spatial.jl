@@ -25,28 +25,28 @@ function spatial_model(input=spatial_data; support=:mesh, component=false)
             field ~ 0 + gmrf((east, north); neighbors=2)
             sd(field, gmrf((east, north))) ~ Exponential(0.7)
             length_scale(field, gmrf((east, north))) ~ LogNormal(0.5, 0.8)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end
     elseif support === :multiresolution
         return @brm input begin
             field ~ 0 + gmrf((east, north); multiresolution=2)
             sd(field, gmrf((east, north))) ~ Exponential(0.7)
             length_scale(field, gmrf((east, north))) ~ LogNormal(0.5, 0.8)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end
     elseif component
         return @brm input begin
             field ~ 0 + gmrf((east, north); mesh=(vertices=xy, cells=triangles))
             sd(field, gmrf((east, north))) ~ Exponential(0.7)
             length_scale(field, gmrf((east, north)), space) ~ LogNormal(0.5, 0.8)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end
     end
     @brm input begin
         field ~ 0 + gmrf((east, north); mesh=(vertices=xy, cells=triangles))
         sd(field, gmrf((east, north))) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north))) ~ LogNormal(0.5, 0.8)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
 end
 
@@ -58,7 +58,7 @@ function one_time_model(input=spatial_data; support=:mesh)
             sd(field, gmrf((east, north), t0)) ~ Exponential(0.7)
             length_scale(field, gmrf((east, north), t0), space) ~ LogNormal(0.5, 0.8)
             length_scale(field, gmrf((east, north), t0), time) = 1.0
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end
     elseif support === :multiresolution
         return @brm input begin
@@ -66,7 +66,7 @@ function one_time_model(input=spatial_data; support=:mesh)
             sd(field, gmrf((east, north), t0)) ~ Exponential(0.7)
             length_scale(field, gmrf((east, north), t0), space) ~ LogNormal(0.5, 0.8)
             length_scale(field, gmrf((east, north), t0), time) = 1.0
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end
     end
     @brm input begin
@@ -74,7 +74,7 @@ function one_time_model(input=spatial_data; support=:mesh)
         sd(field, gmrf((east, north), t0)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), t0), space) ~ LogNormal(0.5, 0.8)
         length_scale(field, gmrf((east, north), t0), time) = 1.0
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
 end
 
@@ -136,18 +136,18 @@ hyper_logprior(a, b) = logpdf(Exponential(0.7), exp(a)) + a + logpdf(LogNormal(0
     timed = @brm spatial_data begin
         field ~ 0 + gmrf((east, north); mesh=(vertices=xy, cells=triangles))
         length_scale(field, gmrf((east, north)), time) ~ LogNormal(0.5, 0.8)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     message = error_text(() -> BRM._brm_resolve_term_priors(timed))
     @test occursin("valid components are `space`", message)
     with_cor = merge(spatial_data, (; Omega=ones(1, 1)))
     cor_term() = only(only(values(BRM._brm_term_address_map(@brm(with_cor, begin
         field ~ 0 + gmrf((east, north); mesh=(vertices=xy, cells=triangles), cor=Omega)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end), :field))))
     temporal_term() = only(only(values(BRM._brm_term_address_map(@brm(spatial_data, begin
         field ~ 0 + gmrf((east, north); mesh=(vertices=xy, cells=triangles), temporal=:ou)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end), :field))))
     @test occursin("`cor=` correlates", error_text(() -> BRM._brm_gmrf_arguments(cor_term())))
     @test occursin("takes no `temporal=`", error_text(() -> BRM._brm_gmrf_arguments(temporal_term())))
@@ -379,7 +379,7 @@ end
 @testset "Spatial gmrf beside an intercept (the docs example)" begin
     model = @brm spatial_data begin
         mu ~ 1 + gmrf((east, north); mesh=(vertices=xy, cells=triangles))
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
         sd(mu, gmrf((east, north))) ~ Exponential(0.7)
         length_scale(mu, gmrf((east, north))) ~ LogNormal(log(0.4), 0.4)
     end

@@ -7,7 +7,7 @@ using BayesianRegressionModels
 build(data) = @brm data begin
     mu ~ 0 + zscale(x)
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 0.7)
+    y .~ Normal.(mu, 0.7)
 end
 end
 

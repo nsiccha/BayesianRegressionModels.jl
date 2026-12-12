@@ -31,7 +31,7 @@ selection_builder = @brm begin
     sd(:, cw) ~ truncated(Normal(0.0, 0.2); lower = 0.0)
     @plate for i in eachindex(base)
         mu[i] = base[i] .+ c1[i] .* h[i] .+ amp[i] .* w[i]
-        y[i] ~ Normal(mu[i], noise[i])
+        y[i] .~ Normal.(mu[i], noise[i])
     end
 end
 
@@ -146,7 +146,7 @@ end
         effect(base, Intercept) ~ Normal(0.5, 1)
         sd(:, lv) ~ truncated(Normal(0.0, 1.0), 0.0, Inf)
         @plate for i in eachindex(base)
-            y[i] ~ Normal(base[i] .+ 0.2 .* w[i], 0.5)
+            y[i] .~ Normal.(base[i] .+ 0.2 .* w[i], 0.5)
         end
     end
     sb = SBBRMI(positional; mod=@__MODULE__, total_groups=:auto)
@@ -164,7 +164,7 @@ end
         base ~ 1 + (1 | lv | unit)
         sd(:, lv) ~ truncated(Normal(0.0, 1.0); lower = 0.5)
         @plate for i in eachindex(base)
-            y[i] ~ Normal(base[i] .* w[i], 1.0)
+            y[i] .~ Normal.(base[i] .* w[i], 1.0)
         end
     end
     @test_throws "`sd(:, lv)` prior" SBBRMI(shifted; mod=@__MODULE__, total_groups=[:unit])

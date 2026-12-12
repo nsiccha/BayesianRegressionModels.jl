@@ -115,7 +115,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=:auto)
     blocks = total_effect_blocks(sb)
@@ -228,7 +228,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + arm + (1 | e | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     inits = (; mu=(; Intercept=-0.5, arm=["q" => 0.25, "r" => -0.4]),
         e=fill(0.04, 1, 1), sigma=0.2)
@@ -266,7 +266,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 0 + arm + (1 | e | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     inits = (; mu=(; arm=["p" => 0.3, "q" => 0.25, "r" => -0.4]),
         e=fill(0.04, 1, 1), sigma=0.2)
@@ -291,7 +291,7 @@ end
     brmi = @brm linked begin
         log(w) ~ 0 + factor(kind) + (1 | e | subject)
         effect(w, kind) .~ Normal.(w_loc, 0.7)
-        n ~ Poisson(w)
+        n .~ Poisson.(w)
     end
     inits = (; w=(; kind=["x" => log(1.5), "y" => log(2.0), "z" => log(3.0)]),
         e=fill(0.09, 1, 1))
@@ -305,7 +305,7 @@ end
     brmi = @brm linked begin
         sigma ~ Exponential(1)
         mu ~ 0 + kind
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     inits = (; mu=(; kind=["x" => 1.0, "y" => 2.0, "z" => 3.0]))
     (; rk, sb, model, t, u, s) = same_point(brmi, inits, "cellmeans_string")
@@ -322,8 +322,8 @@ end
     brmi = @brm data begin
         s ~ Dirichlet([1.0, 2.0, 1.5])
         mu ~ 1 + x
-        loc = mu + 0.8 * s[1] - s[3]
-        y ~ Normal(loc, 1)
+        loc = mu .+ 0.8 * s[1] .- s[3]
+        y .~ Normal.(loc, 1)
     end
     inits = (; s=[0.5, 0.3, 0.2], mu=(; x=-0.3))
     (; rk, sb, model, t, u, s) = same_point(brmi, inits, "simplex")
@@ -348,9 +348,9 @@ const CELL_LATENT_DATA = (; mu=[[10.0, 20.0, 5.0], [7.0, 3.0]], obs=[[1, 2], [1]
         sigma ~ Exponential(1.0)
         @plate for i in eachindex(total)
             loc = log.(mu[i])
-            log_T ~ Normal(loc, 0.5)
+            log_T .~ Normal.(loc, 0.5)
             T = exp.(log_T)
-            y[i] ~ Normal(T[obs[i]], sigma)
+            y[i] .~ Normal.(T[obs[i]], sigma)
             total[i] ~ Normal(sum(T), 0.01 * total[i])
         end
     end
@@ -389,8 +389,8 @@ end
     brmi = @brm CELL_LATENT_DATA begin
         sigma ~ Exponential(1.0)
         @plate for i in eachindex(total)
-            T ~ LogNormal(log.(mu[i]), 0.5)
-            y[i] ~ Normal(T[obs[i]], sigma)
+            T .~ LogNormal.(log.(mu[i]), 0.5)
+            y[i] .~ Normal.(T[obs[i]], sigma)
             total[i] ~ Normal(sum(T), 0.01 * total[i])
         end
     end
@@ -414,8 +414,8 @@ end
     brmi = @brm data begin
         s ~ Dirichlet([1.0, 2.0, 1.5])
         mu ~ 1 + x
-        loc = mu + 0.8 * s[1] - s[3]
-        y ~ Normal(loc, 1)
+        loc = mu .+ 0.8 * s[1] .- s[3]
+        y .~ Normal.(loc, 1)
     end
     # refused: `s` is one vector, not a `@plate` cell latent.
     @test_throws ErrorException brm_start(RKBRMI(brmi), (; s=[[0.5], [0.3], [0.2]]))
@@ -510,8 +510,8 @@ function student_t_blocks(data)
         eta ~ 1 + (1 | site_block | site)
         ranef(:, site_block) ~ TDist(4)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(eta, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(eta, sigma)
     end
 end
 
@@ -553,11 +553,11 @@ const LEVEL_COR_DATA = (; t=collect(range(0.0, 10.0; length=24)), g=repeat(1:4, 
     sampled = @brm LEVEL_COR_DATA begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + t + (1 + t | r | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     known = @brm LEVEL_COR_DATA begin
         mu ~ 1 + t + (1 + t | r | gr(g; cor=C))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # Two of the four levels: the levels' factor couples them to the others,
     # which keep their standardized draws.
@@ -593,7 +593,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | gr(subject, by = arm))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test !isnothing(only(ranef_blocks(brm_descriptor(sb))).by)
@@ -647,7 +647,7 @@ end
     brmi = @brm STRATA_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | gr(subject, by = arm))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     model = compiled(sb, "stratified_scales")
@@ -711,7 +711,7 @@ end
     plain = @brm STRATA_DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plain_sb = SBBRMI(plain; mod=@__MODULE__, total_groups=())
     plain_model = compiled(plain_sb, "unstratified_scales")
@@ -725,7 +725,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | gr(subject, by = arm))
         sd(mu, p) ~ LogNormal(-1, 0.75)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test only(ranef_blocks(brm_descriptor(sb))).family === :ranef_correlated_by_draws_generic
@@ -782,7 +782,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a | site)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     effects = ["s1" => 0.5, "s2" => -0.3, "s3" => 0.9, "s4" => 0.1]
     for s2z_rho in (0.0, 0.5, 1.0)

@@ -25,13 +25,13 @@ end
 smooth_distributional_model(df) = @brm df begin
     log(mu) ~ 1 + s(h)
     log(alpha) ~ 1 + s(h)
-    count ~ NegativeBinomial2(mu, alpha)
+    count .~ NegativeBinomial2.(mu, alpha)
 end
 
 # Single use keeps the historical carrier names byte-identically.
 smooth_single_model(df) = @brm df begin
     mu ~ 1 + s(h)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # A same-predictor repeat disambiguates by the same mechanism. (Statistically
@@ -39,14 +39,14 @@ end
 # exactly as for a repeated `gp` axis; the assertion below pins the mechanism.)
 smooth_duplicate_model(df) = @brm df begin
     mu ~ 1 + s(h) + s(h)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # Per-predictor smoothing-scale priors still bind their own smooth.
 smooth_distributional_priors_model(df) = @brm df begin
     log(mu) ~ 1 + s(h)
     log(alpha) ~ 1 + s(h)
-    count ~ NegativeBinomial2(mu, alpha)
+    count .~ NegativeBinomial2.(mu, alpha)
     sd(mu, s(h)) ~ Exponential(2)
     sd(alpha, s(h)) ~ Exponential(3)
 end

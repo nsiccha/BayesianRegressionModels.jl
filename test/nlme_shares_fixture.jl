@@ -37,10 +37,10 @@ shares_model(data) = @brm data begin
     sigma ~ Exponential(0.5)
     mu ~ 1 + z + (1 | region) + (1 | district)
     rows = groups(dy => cells)
-    mi(x)::shares(tot, rows) ~ LogNormal(mu, sigma)
-    lx = log(x)
+    mi(x)::shares(tot, rows) .~ LogNormal.(mu, sigma)
+    lx = log.(x)
     m ~ 1 + lx + (1 | region)
-    w ~ Normal(m, 0.5)
+    w .~ Normal.(m, 0.5)
 end
 
 const SHARES_NESTED = (; subject_group=:region, nested_groups=(district=:region,))

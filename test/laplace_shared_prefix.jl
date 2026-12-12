@@ -55,7 +55,7 @@ function shared_fixture(n; helper=true)
         @brm data begin
             beta ~ Normal(0,1)
             z[1:n] .~ Normal.(0,1)
-            field = exp(beta*grid)
+            field = exp.(beta*grid)
             @plate for i in eachindex(grid)
                 y[i] ~ Poisson(exp(z[i])*field[i])
             end
