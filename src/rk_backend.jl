@@ -517,6 +517,15 @@ _RKStructuralPlan(responses, predictors, population_priors, parameters, assignme
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
         horseshoe_priors, inputs, Dict{Symbol,Any}())
 
+# A callable a prior argument or bound calls that RK source does not spell by
+# name (`eps`, a caller's own function), in the head of its lowered call
+# (`_rk_lower_assignment_expr`). The emitted program binds it as it binds any
+# opaque callable (`_rk_bind_unbound_callees`, `_rk_value_callee!`).
+struct _RKUnboundCallee
+    callable::Any
+end
+Base.show(io::IO, callee::_RKUnboundCallee) = print(io, callee.callable)
+
 # A submodel-bearing emitted program: `defs` are surface-spelling
 # `sm(args...) = begin ... end` definitions (the extension evaluates
 # each through `@rkppl` in a fresh module per lowering); `main` is the
@@ -7026,18 +7035,20 @@ end
 
 function _rk_walk_assignment_expr!(node, name::Symbol,
         data::AbstractDict, parameters::Set{Symbol}, assign_names::Set{Symbol};
-        origin::String="assignment `$name`")
+        origin::String="assignment `$name`", any_callable::Bool=false)
     problem = _rk_assignment_expr_problem(node, name, data, parameters,
-        assign_names; origin)
+        assign_names; origin, any_callable)
     problem === nothing || error(problem)
     nothing
 end
 
 # Why the structural route cannot lower `node` as a slice-1 scalar assignment
-# expression, or `nothing` when it can.
+# expression, or `nothing` when it can. With `any_callable` (a prior argument or
+# bound, `_rk_prior_argument_expr`) a call may name any callable: the program
+# binds one RK source cannot spell (`_RKUnboundCallee`), as the value route does.
 function _rk_assignment_expr_problem(node, name::Symbol,
         data::AbstractDict, parameters::Set{Symbol}, assign_names::Set{Symbol};
-        origin::String="assignment `$name`")
+        origin::String="assignment `$name`", any_callable::Bool=false)
     prefix = "RK backend"
     node isa Number && return nothing
     if node isa _BRMPreparedRef
@@ -7068,7 +7079,7 @@ function _rk_assignment_expr_problem(node, name::Symbol,
         return "$prefix: $origin reads data array `$(first(node.args).name)` at a " *
             "computed index; slice 1 reads a data array at integer literals"
     end
-    callable in _RK_ASSIGNMENT_CALLABLES || return (
+    any_callable || callable in _RK_ASSIGNMENT_CALLABLES || return (
         "$prefix: $origin calls `$callable`; slice 1 admits {" *
         join(sort!(string.(nameof.(collect(_RK_ASSIGNMENT_CALLABLES)))), ",") * "} only")
     isempty(node.kwargs) || return (
@@ -7088,7 +7099,7 @@ function _rk_assignment_expr_problem(node, name::Symbol,
     end
     for arg in node.args
         problem = _rk_assignment_expr_problem(arg, name, data, parameters,
-            assign_names; origin)
+            assign_names; origin, any_callable)
         problem === nothing || return problem
     end
     nothing
@@ -7304,14 +7315,16 @@ _rk_gate_literal_args(family::Symbol, name::Symbol) =
 # whole data column, is that number. One reading a data scalar, a sampled
 # parameter or an assignment is a live scalar expression in the emitted prior,
 # which the RK graph evaluates, so one program serves every value of the scalar
-# (`fold` asks for the number: a family whose layout reads it).
+# (`fold` asks for the number: a family whose layout reads it). Either may call
+# any function, as in Julia (`tau + eps()`, a caller's own function): the live
+# expression calls it in the graph as written.
 function _rk_prior_argument_expr(arg, name::Symbol, data::AbstractDict,
         consts, aliases, parameters, assign_names;
         origin::String="parameter `$name` prior", fold::Bool=false)
     rewritten = _rk_rewrite_assignment_refs!(arg, consts, aliases,
         parameters, assign_names, data, origin)
     _rk_walk_assignment_expr!(rewritten, name, data, parameters,
-        assign_names; origin)
+        assign_names; origin, any_callable=true)
     refs = _brm_prepared_references(rewritten)
     if all(ref -> haskey(data, ref) && !(ref in parameters) &&
             !(ref in assign_names), refs)

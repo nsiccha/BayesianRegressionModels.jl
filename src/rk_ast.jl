@@ -301,14 +301,15 @@ function _rk_lower_assignment_expr(node, name::Symbol)
     isempty(node.kwargs) || error(
         "RK backend: internal: assignment `$name` carries keywords " *
         "(slice 1 admits pure positional calls)")
-    node.callable isa Function || error(
-        "RK backend: internal: assignment `$name` calls a non-function " *
-        "callable")
     lowered = map(node.args) do arg
         _rk_lower_assignment_expr(arg, name)
     end
     node.callable === getindex && return Expr(:ref, lowered...)
-    Expr(:call, nameof(node.callable), lowered...)
+    # A call outside the names RK source spells (a prior argument's `eps()`)
+    # keeps its callable; the emitted program binds it.
+    head = node.callable in _RK_ASSIGNMENT_CALLABLES ? nameof(node.callable) :
+        _RKUnboundCallee(node.callable)
+    Expr(:call, head, lowered...)
 end
 
 function _rk_ast_coef_name(base::String, taken::Set{Symbol})
