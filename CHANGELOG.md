@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.569
+
+- On RKBRMI, a response can use `sum(series)` across `@plate` cells when
+  each series starts from a cell latent with a sampled scale. The scale can
+  enter the latent's prior or multiply the latent in the `@scan` seed.
+  This requires ReactiveKernelsPPL 0.1.404 or later.
+
 ## 0.2.568
 
 - RKBRMI now requires ReactiveKernels 0.1.672. Its C++ entries accept nested

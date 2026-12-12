@@ -181,6 +181,54 @@ end
 
 
 @testset "plate scan on RK" begin
+    # BRM names the sum before using it as a response location. It is a
+    # model-level vector, even when the seed depends on a sampled scale.
+    @testset "sum of trajectories with scale in the $location" for location in (:prior, :seed)
+        data = (; cells=[1, 2], T=3, y=[0.2, -0.5, 0.7])
+        prior_sd, seed = location === :prior ? (:s, :level) : (1.0, :(s * level))
+        model = brm(quote
+            s ~ Exponential(1.0)
+            @plate for i in eachindex(cells)
+                level ~ Normal(0.0, $prior_sd)
+                z[1:T] .~ Normal.(0.0, 1.0)
+                @scan begin
+                    h[1] = $seed
+                    for t in 2:T
+                        h[t] = 0.5 * h[t - 1] + z[t]
+                    end
+                end
+                series[i] = h
+            end
+            y .~ Normal.(sum(series), 1.0)
+        end; mod=@__MODULE__)(data)
+        backend, problem = consumer_problem(model)
+        inventory = recipe_inventory(kernel_graph(backend.model.spec))
+        @test any(entry -> entry.kind === :scan && entry.depth >= 1, inventory)
+        names = coordinate_names(backend.model.layout)
+        scale = coordinate(names, :s)
+        levels = [coordinate(names, Symbol("level.", i)) for i in data.cells]
+        steps = [coordinate(names, Symbol("z.", i, ".", t)) for t in 1:data.T, i in data.cells]
+        @test length(names) == 1 + length(levels) + length(steps)
+
+        # Sum the innovations first and evolve a single aggregate trajectory.
+        function oracle(u)
+            s = exp(u[scale])
+            lp = logpdf(Exponential(), s) + u[scale] + sum(logpdf.(Normal(), u[steps]))
+            lp += sum(logpdf.(Normal(0, location === :prior ? s : 1.0), u[levels]))
+            total = sum(u[levels]) * (location === :seed ? s : 1.0)
+            lp += logpdf(Normal(total, 1), data.y[1])
+            for t in 2:data.T
+                total = 0.5 * total + sum(u[steps[t, :]])
+                lp += logpdf(Normal(total, 1), data.y[t])
+            end
+            lp
+        end
+        n = length(names)
+        for u in (zeros(n), collect(range(-0.4, 0.6; length=n)), fill(0.2, n))
+            check_consumer_point(problem, u, oracle)
+        end
+    end
+
     @testset "latent recurrence: density and gradient" begin
         brmi = latent_ar(SCAN_PANEL)
         backend, problem = consumer_problem(brmi)

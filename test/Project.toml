@@ -669,8 +669,10 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # `@plate` definition cell read a matrix entry at the loop index, so a lone
 # `M[i, 2]` builds on RKBRMI (snag plate-cell-entry-0ee25c6b;
 # test/plate_matrix_rows.jl).
+# RKPPL 0.1.404 treats a named sum of plate trajectories as a model-level
+# response location even when a scan starts from a latent with a sampled scale.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "6aa1779c77ec2037c08acc9234d2b61920ba2b60"
+rev = "e3519030df95081ab2bd09e80cef0a46b4751244"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

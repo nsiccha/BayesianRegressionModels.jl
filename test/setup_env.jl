@@ -718,7 +718,9 @@ const PINS = [
     # lets a `@plate` definition cell read a matrix entry at the loop index, so
     # a lone `M[i, 2]` builds on RKBRMI (snag plate-cell-entry-0ee25c6b;
     # test/plate_matrix_rows.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "6aa1779c77ec2037c08acc9234d2b61920ba2b60"),  # master
+    # RKPPL 0.1.404 keeps sums of scan trajectories at model scope even when
+    # their initial values depend on a sampled scale (test/plate_scan.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e3519030df95081ab2bd09e80cef0a46b4751244"),  # master
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
