@@ -734,10 +734,9 @@ function block_centering_models(data)
     )
 end
 
-@stestset "correlated, Student-t and derived-scale blocks" begin
-    data = centering_data(; seed=11)
+function check_block_centering_models(models)
     python = brm_jax_require_python()
-    @testset "$label" for (label, rk) in pairs(block_centering_models(data))
+    @testset "$label" for (label, rk) in pairs(models)
         rows = adaptive_centering_cells(rk)
         before = rkppl_source(rk)
         identity_before = BRM._brm_rk_binding_identity(rk, "block-test")
@@ -773,6 +772,17 @@ end
         label in (:student1,) && @test terms == [1]
         label === :split && @test terms == [1, 1]
         label === :zero && @test only(values(c.cells)).location == 0.0
+        if label in (:assigned, :linked, :unmatched)
+            @test !haskey(rk.plan.columns, :w)
+            @test length(c.cells) == 2
+            d = only(d for d in values(c.design) if :w in d.columns)
+            @test d.columns == (label === :linked ? (:w,) : (nothing, :w))
+            for i in d.rows
+                row = rows.cells[i]
+                @test isempty(row.location.terms)
+                @test iszero(row.location.coefficient) == (label === :unmatched && row.term == 2)
+            end
+        end
         label in (:slopes, :split) && @test all(d -> d.grouping === :g, values(c.design))
         names = Tuple(unique!(Symbol[v for cell in values(c.cells)
             for v in (cell.location, cell.log_scale) if v isa Symbol]))
@@ -824,6 +834,40 @@ end
             end
         end
     end
+end
+
+@stestset "random slopes on model values" begin
+    data = centering_data(; seed=11)
+    check_block_centering_models((;
+        # A slope can multiply another block's output. Its location must
+        # still read only the matching population coefficient, even beside
+        # other population terms. Exercise both ways of naming that output.
+        assigned=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + t + (1 | source | g)
+            w = exp.(a)
+            mu ~ 1 + x + w + factor(h) + (1 + w | response | g)
+            y ~ Normal(mu, sigma)
+        end),
+        linked=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            log(w) ~ 1 + t + (1 | source | g)
+            mu ~ 0 + w + (0 + w | response | g)
+            y ~ Normal(mu, sigma)
+        end),
+        # Only the intercept has a population coefficient.
+        unmatched=RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + t + (1 | source | g)
+            w = exp.(a)
+            mu ~ 1 + (1 + w | response | g)
+            y ~ Normal(mu, sigma)
+        end),
+    ))
+end
+
+@stestset "correlated, Student-t and derived-scale blocks" begin
+    check_block_centering_models(block_centering_models(centering_data(; seed=11)))
 end
 
 # Grouped HSGP terms (`hsgp(t; by = h)`) on toy data. A term's levels share its

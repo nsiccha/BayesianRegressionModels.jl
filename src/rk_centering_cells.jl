@@ -11,7 +11,8 @@
 # data (`rkppl_in_graph`): a random-effect cell's location reads the population
 # coefficients through least-squares weights that data-only definitions compute
 # from the program's level index, random-effect design columns and population
-# design; its log scale reads the block's scales (sampled, bounded, known or
+# design, or directly for a model-valued slope with no such projection.
+# Its log scale reads the block's scales (sampled, bounded, known or
 # R2D2-derived), its correlation factor's diagonal and its Student-t mixing
 # weights; an HSGP cell's log scale reads the spectral
 # scale the program multiplies the weights by. Sizes stay inputs of those
@@ -348,7 +349,8 @@ const _RK_CENTERING_NOT_WHOLE = "its cells are not one whole identity-transforme
 # How the program reads term `k` of a block: `R = B[L, k]` or `R = B[L, k] .* C`,
 # or that read as one summand of `R` (a grouping's several columns on one
 # predictor, `R = B[L, 1] .+ B[L, 2] .* x`), with `L` a level index computed by
-# `brm_level_indices` and `C` a data column (`nothing` for an intercept).
+# `brm_level_indices` and `C` a data column or named model value (`nothing` for
+# an intercept). Only a data column can enter the data-only projection.
 # `nothing` when it reads the term otherwise.
 function _rk_centering_ranef_read(cx::_RKCenteringContext, binding::Symbol, k::Int=1)
     found = nothing
@@ -367,7 +369,8 @@ function _rk_centering_ranef_read(cx::_RKCenteringContext, binding::Symbol, k::I
     found === nothing && return nothing
     index = get(cx.assignments, found.level, nothing)
     Meta.isexpr(index, :call) && index.args[1] === :brm_level_indices || return nothing
-    found.column === nothing || haskey(cx.rk.plan.columns, found.column) || return nothing
+    # The multiplier is also part of the public design metadata. Keep it
+    # even if the row map needs no projection (including a zero location).
     found
 end
 
@@ -477,10 +480,25 @@ function _rk_centering_component_coordinates(cx::_RKCenteringContext, c)
     coordinates
 end
 
+function _rk_centering_matched(cx::_RKCenteringContext, margin, i)
+    # Use the record's indices, including both axes of a joint block.
+    for r in cx.records
+        r.kind === :population && r.predictor === margin.predictor &&
+            r.coefficient === margin.coefficient || continue
+        index = get(r, :index, ())
+        name = isempty(index) ? String(r.declaration) :
+            string(r.declaration, ".", join(index, "."))
+        name == cx.names[i] && cx.entries[r.declaration].transform === :identity || continue
+        path = _rk_centering_path(r.declaration)
+        return isempty(index) ? path : Expr(:ref, path, index...)
+    end
+    return "its matched coefficient `$(cx.names[i])` is not an unbounded population value"
+end
+
 # The level design adaptive centring projects term `k` of block `b` on: every
 # random-effect column of `b`'s grouping on `predictor` (`_adaptive_grouping_
 # designs`: ordinary and R2D2-scaled blocks, a correlated block's terms and
-# `||` blocks included, in record and term order), as the data columns the
+# `||` blocks included, in record and term order), as the columns the
 # program reads them by (`nothing` for an intercept), and term `k`'s position
 # `m` among them. `nothing` for the grouping's only column (the one-column
 # projection), a reason when the program reads a column otherwise. A stratified
@@ -582,7 +600,7 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
     reads = Set{Int}(j for c in cells for j in Iterators.flatten(((c.location.coefficient,),
         (t.coordinate for t in c.location.terms))) if j != 0)
     read = _rk_centering_ranef_read(cx, b.binding, k)
-    isempty(reads) && return (; k, read, population=nothing, joint=nothing)
+    isempty(reads) && return (; k, read, population=nothing, joint=nothing, matched=nothing)
     read === nothing && return "the program reads the block in a form the bridge " *
         "does not parse (not `b[level, $k]` or `b[level, $k] .* column`)"
     table === nothing && return "its levels are not read from a fitted level table"
@@ -592,6 +610,20 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
     predictor = margin.predictor
     joint = _rk_centering_joint_design(cx, b, k, predictor, read)
     joint isa AbstractString && return joint
+    # A model-valued slope has no fitted numerical design. The row map then
+    # gives each term its matching coefficient alone (or zero above). Reading
+    # the slope's multiplier here could make the endpoint depend on another
+    # charted latent, even for the intercept of the same grouping.
+    columns = joint === nothing ? (read.column,) : joint.columns
+    if any(c -> c !== nothing && !haskey(cx.rk.plan.columns, c), columns)
+        i = first(cells).location.coefficient
+        i != 0 && all(c -> c.location.coefficient == i && isempty(c.location.terms), cells) ||
+            return "its location projects other terms onto a model-valued random-effect " *
+                "column on `$predictor`, which has no data-only design"
+        matched = _rk_centering_matched(cx, margin, i)
+        matched isa AbstractString && return matched
+        return (; k, read, population=nothing, joint=nothing, matched)
+    end
     population = _rk_centering_population(cx, read.name)
     population === nothing && return "the program's population summands are not in " *
         "a form the bridge reads"
@@ -618,7 +650,7 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
         c.transform === :identity || return "the population coefficient " *
             "`$(cx.names[j])` its location would read is not an unbounded coordinate"
     end
-    (; k, read, population, covered, joint)
+    (; k, read, population, covered, joint, matched=nothing)
 end
 
 # `log L[k, k]` of a correlated block's correlation factor, per term: 0 for the
@@ -759,7 +791,8 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
     columns = Any[]
     for t in p.terms
         if t.population === nothing
-            push!(columns, nothing)
+            push!(columns, t.matched === nothing ? nothing :
+                Expr(:call, :.+, Expr(:call, :zeros, n_levels), t.matched))
             continue
         end
         level = t.read.level
@@ -812,8 +845,8 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
         Expr(:call, :hcat, (c === nothing ? Expr(:call, :zeros, n_levels) : c
                             for c in columns)...)
     location = define!("centering_location", value,
-        "The location of `$(p.latent)`'s adaptive-centring cells: the population " *
-        "summands projected on each level's design" * (K > 1 ? ", one column per term" : "") * ".")
+        "The location of `$(p.latent)`'s adaptive-centring cells at each level" *
+        (K > 1 ? ", one column per term" : "") * ".")
     defs, location, log_scale
 end
 
@@ -1013,7 +1046,11 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   population summands projected on its level's design, with least-squares
   weights that data-only definitions compute from the program's level index,
   design column and population design (the module's `prepare_data` computes
-  them); its log scale is the log of the block's scale; an HSGP cell's log scale
+  them). When a slope multiplies a model value, the rows have no fitted
+  design to project on. Each term then reads its matching unbounded
+  population coefficient directly, or centres on zero without one. The
+  multiplier stays in the predictor and never enters the chart endpoints.
+  The block's log scale is the log of its scale; an HSGP cell's log scale
   is the log of the spectral scales the program multiplies its basis weights
   by, floored smoothly at `exp(-150)` as the map states (for a grouped term a
   levels × basis functions array, each level's row those scales, which its
@@ -1055,7 +1092,7 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   for a random-effect block `(; family = :ranef, rows, grouping, level_index,
   levels, column, n_terms, columns, margins, mixing, correlation)`:
   `level_index` the per-row level index (`g_level`), `levels` the fitted level
-  table, `column` (one-term blocks only) the data column of a slope (`nothing`
+  table, `column` (one-term blocks only) the data column or model value of a slope (`nothing`
   for an intercept), `columns` that column per term, `margins` the rows'
   margins per term, `mixing` the Student-t mixing weights' program value
   (`nothing` for a Gaussian block) and `correlation` the sampled correlation

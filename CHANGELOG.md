@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.576
+
+- `rk_centering_cells(rk::RKBRMI)` now covers random slopes on named model
+  values. For example, with `w = exp.(a)`, the intercept and slope in
+  `mu ~ 1 + w + (1 + w | g)` centre on their population coefficients at
+  every level. A term without a matching unbounded coefficient centres on
+  zero. The chart keeps the model value out of its endpoints, so `a` can
+  have charted effects of its own.
+
 ## 0.2.575
 
 - RKBRMI now reads all comma-separated generator ranges in their enclosing
