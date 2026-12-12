@@ -190,9 +190,10 @@ last days into the next patch's first.
 
 ## Two delays in a row
 
-An infection becomes a symptom onset after one delay and a report after a
-second; the infection-to-report delay is their sum, and its daily masses are
-the convolution of the two:
+The time from infection to reporting is the sum of two delays, from infection
+to symptom onset and from onset to reporting. If the delays are independent
+given the model parameters, convolve their daily masses to get the distribution
+of the total delay.
 
 ```julia
 inc_pmf    = censored_pmf(LogNormal(inc_mu, inc_sigma); D = 15)       # lags 0 â€¦ 14
@@ -201,16 +202,17 @@ inf_report = convolve_delays(inc_pmf, report_pmf)                     # lags 0 â
 Y          = delay(inf_report, I, past)
 ```
 
-`convolve_delays(a, b)` returns all `length(a) + length(b) - 1` masses as they
-are, `P(X + Y = k)`; the order of `a` and `b` does not matter. Each vector's
-first entry is its first lag, so the result's is the sum of the two: lag 0 for
-two `censored_pmf` delays, lag 1 when one of them is a generation interval
-(`drop_zero = true`). `convolve_delays(a, b; D)` keeps the first `D` masses and
-renormalises them, `P(X + Y = k | X + Y < D)`, which is what `D` means in
-`censored_pmf(dist; D)`; a `D` past the support pads with zeros, and `D = 0`,
-the default, is no cap. Both vectors
-may carry sampled parameters, and the gradient reaches both, on SBBRMI and
-RKBRMI alike.
+`convolve_delays(a, b)` returns all `length(a) + length(b) - 1` masses.
+Swapping the inputs gives the same distribution. Both SBBRMI and RKBRMI
+differentiate through both vectors when their parameters are sampled.
+
+`convolve_delays(a, b; D = 12)` keeps the first 12 masses and divides by
+their sum, which must be positive. For two inputs starting at lag 0 this
+gives the distribution conditional on a total delay below 12 days. If one
+input starts at lag 1 (`drop_zero = true`), the first output lag is 1 and
+the same call keeps lags 1 through 12. In general the first lags add.
+A cap beyond the support pads the result with zeros. Omitting `D` or setting
+`D = 0` keeps the full convolution without rescaling it.
 
 ## Line lists and counts that share one delay
 

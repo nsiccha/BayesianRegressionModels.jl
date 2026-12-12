@@ -14,15 +14,11 @@ instead of failing at run time.
 
 ## 0.2.569
 
-- The EpiRenewal example package's `convolve_delays(a, b)` is the distribution
-  of the sum of two delays: all `length(a) + length(b) - 1` daily masses of
-  their convolution, each vector's first entry its first lag (lag 0 for
-  `censored_pmf` delays). `convolve_delays(a, b; D)` keeps the first `D`
-  masses and renormalises them, `P(X + Y = k | X + Y < D)`, the meaning `D`
-  has in `censored_pmf`. On both backends (a Stan function, and an RK graph
-  through a two-argument provider and a `; D` one), differentiable in both
-  vectors. It replaces reading one distribution as a series in `delay`,
-  padded with zeros to the sum's support.
+- EpiRenewal's `convolve_delays(a, b)` returns the daily distribution of the
+  sum of two independent delays. The first lags add. A positive `D` keeps
+  the first `D` entries and renormalises them. The default returns all
+  `length(a) + length(b) - 1` masses. Both SBBRMI and RKBRMI differentiate
+  through both inputs.
 - A model that names `convolve_delays`' result needs StanBlocks 0.2.102, which
   evaluates its size `D > 0 ? D : A + B - 1` in `stan_descriptor`. The
   EpiRenewal project and the test environment raise their StanBlocks floor to

@@ -52,10 +52,10 @@ per patch; beside one population's past vector or seed number it is refused.
 
 ## Two delays in a row
 
-`convolve_delays(inc_pmf, report_pmf)` is the distribution of the sum of two
-delays, all `length(a) + length(b) - 1` daily masses; `; D` keeps the first `D`
-and renormalises them, as `censored_pmf(dist; D)` reads `D` (`D = 0`, the
-default, is no cap).
+`convolve_delays(a, b)` returns all `length(a) + length(b) - 1` daily masses
+of the sum of two independent delays. Its first lag is the sum of their
+first lags. A positive `D` in `convolve_delays(a, b; D)` keeps the first `D`
+entries and renormalises them. The default `D = 0` keeps the full distribution.
 """
 module EpiRenewal
 
@@ -434,12 +434,8 @@ StanBlocks.@deffun begin
     end
 
     # ── convolve_delays: the distribution of the sum of two delays ──
-    # P(X + Y = k) = sum_i a[i] * b[k - i + 1]; each vector's first entry is its first lag (lag 0 for
-    # a delay's daily masses), so the result's is the sum of the two. `D = 0` (the default, and any
-    # D <= 0): the whole support, A + B - 1 masses as they are. A cap `D > 0`: the first D of them,
-    # renormalised, P(X + Y = k | X + Y < D) as `censored_pmf(dist; D)` reads `D` (past the support
-    # the masses are 0). `@juliacompat` also defines it as a Julia method, which a data-only call
-    # evaluates.
+    # Entries i and j contribute to entry i + j - 1. Beyond the full support the inner
+    # range is empty. A data-only call uses the Julia method supplied by @juliacompat.
     @juliacompat convolve_delays(a::vector[A], b::vector[B]; D::int = 0)::vector[D > 0 ? D : A + B - 1] = begin
         K = D > 0 ? D : A + B - 1
         out::vector[K]

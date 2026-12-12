@@ -448,18 +448,17 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(per_patch))
 end
 
 # ── convolve_delays: the distribution of the sum of two delays ──
-# The first K masses of P(X + Y = k), each a sum over the first vector's lags up to k, the second's
-# lag guarded as `delay` guards the day before its series: the loop starts at 1 and stops at
-# most at length(a), the static bound a JAX module needs. Both vectors are ports, so a gradient
-# reaches each. `convolve_delays(a, b)` asks with two ports and keeps the whole support;
-# `convolve_delays(a, b; D)` asks with the cap as a third and, as the Stan function does,
-# renormalises the D masses it keeps, or keeps the whole support for D <= 0 (the Stan keyword's
-# default, 0, is no cap).
+# At entry k the contributing indices of a run from 1 + max(0, k - B) to min(k, A).
+# Shift that interval to start at 1 and bound its width by the shorter vector for JAX.
+# This visits just the overlapping lags in either argument order.
 const RK_CONVOLVE_DELAYS = :(ReactiveKernels.@kernel epirenewal_convolve_delays(a, b, K) = begin
     A = length(a)
     B = length(b)
+    width = min(A, B)
     out = plate(1:K) do k
-        sum((k - i + 1 <= B ? a[i] * b[k - i + 1] : 0.0) for i in 1:min(k, A); init = 0.0)
+        offset = max(0, k - B)
+        n = min(k, A) - offset
+        sum(a[offset + i] * b[k - offset - i + 1] for i in 1:min(n, width); init = 0.0)
     end
     return out
 end)
