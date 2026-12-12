@@ -106,7 +106,7 @@ end
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(subject)
             loc[i] = exp(eta[i]) .+ time[obs[i]]
-            y[i] ~ truncated(Normal(loc[i], 0.3); lower=0.0)
+            y[i] .~ truncated.(Normal.(loc[i], 0.3), 0.0, nothing)
         end
     end
     weighted_token = @brm begin
