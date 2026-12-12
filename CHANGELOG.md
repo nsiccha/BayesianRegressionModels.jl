@@ -64,6 +64,10 @@ instead of failing at run time.
     a square matrix, `v / w` of two vectors and `v == w` (one `Bool`). 0.2.x
     applied these to each entry. RKBRMI refuses such a call over a sampled
     value that it has no derivative for (`exp(M)`, `sqrt(M)`, `M / N`).
+  - Generator ranges separated by commas all read the enclosing scope.
+    In `[i + j for i in 1:2, j in 1:i]` with data `i = 3`, the result is
+    a 2 × 3 matrix. A second `for` introduces a nested scope, so
+    `[i + j for i in 1:2 for j in 1:i]` reads the loop variable in `1:i`.
   - `@plate for` cells follow the same rule, evaluated on the first cell when
     the model is built: `cells[i] = a + paths[i]` with a vector `paths[i]` is
     refused (`a .+ paths[i]`), and so is `obs[i] ~ Normal(mu, sigma)` over a
