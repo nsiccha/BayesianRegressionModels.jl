@@ -5,6 +5,7 @@ using BayesianRegressionModels, Distributions
 
 function build(data, law; nested=false)
     if nested
+        law === censored || error("nested bounds are exercised with censored")
         return @brm data begin
             theta ~ 1 + (1 | p | subject)
             effect(theta, Intercept) ~ Normal(0, 0.7)
@@ -12,8 +13,10 @@ function build(data, law; nested=false)
             pred ~ kernel(t, theta) do ts, a
                 ts * a
             end
-            y ~ law(Normal(pred, 0.8); lower=lo, upper=hi)
-            z ~ Normal(0, 1)
+            @plate for i in eachindex(theta)
+                y[i] .~ censored.(Normal.(pred[i], 0.8), lo[i], hi[i])
+                z[i] .~ Normal.(0, 1)
+            end
         end
     end
     # An event-axis response observed per subject in the cell through a
@@ -27,9 +30,9 @@ function build(data, law; nested=false)
             events = groups(event_subject => subject)
             @plate for i in eachindex(theta)
                 pred[i] = t[i] * theta[i]
-                y[events[i]] ~ censored(Normal(pred[i], 0.8); lower=lo, upper=hi)
+                y[events[i]] .~ censored.(Normal.(pred[i], 0.8), lo, hi)
             end
-            z ~ Normal(lo, 1)
+            z .~ Normal.(lo, 1)
         end
     elseif law === censored
         return @brm data begin
@@ -39,10 +42,10 @@ function build(data, law; nested=false)
             events = groups(event_subject => subject)
             @plate for i in eachindex(theta)
                 pred[i] = t[i] * theta[i]
-                y[events[i]] ~ censored(Normal(pred[i], 0.8);
-                    lower=lo[events[i]], upper=hi[events[i]])
+                y[events[i]] .~ censored.(Normal.(pred[i], 0.8),
+                    lo[events[i]], hi[events[i]])
             end
-            z ~ Normal(lo, 1)
+            z .~ Normal.(lo, 1)
         end
     end
     law === truncated || error("unexpected law $law")
@@ -53,10 +56,10 @@ function build(data, law; nested=false)
         events = groups(event_subject => subject)
         @plate for i in eachindex(theta)
             pred[i] = t[i] * theta[i]
-            y[events[i]] ~ truncated(Normal(pred[i], 0.8);
-                lower=lo[events[i]], upper=hi[events[i]])
+            y[events[i]] .~ truncated.(Normal.(pred[i], 0.8),
+                lo[events[i]], hi[events[i]])
         end
-        z ~ Normal(lo, 1)
+        z .~ Normal.(lo, 1)
     end
 end
 
@@ -68,9 +71,9 @@ function interval(data)
         events = groups(event_subject => subject)
         @plate for i in eachindex(theta)
             pred[i] = t[i] * theta[i]
-            y[events[i]] ~ interval_censored(Normal(pred[i], 0.8); upper=hi[events[i]])
+            y[events[i]] .~ interval_censored.(Normal.(pred[i], 0.8), hi[events[i]])
         end
-        z ~ Normal(lo, 1)
+        z .~ Normal.(lo, 1)
     end
 end
 end

@@ -182,6 +182,7 @@ function _rk_kernel_observation_law(scope, expression, kernel)
     callable = _rk_kernel_observation_callee(scope, expression, kernel)
     kind = _rk_kernel_bounded_kind(callable)
     kind === nothing && return expression, nothing
+    expression = _brm_cell_bound_arguments(callable, expression)
     kind === :coarsened && return _rk_kernel_coarsened_law(scope, expression, kernel)
     args = expression.args[2:end]
     parameters = filter(arg -> Meta.isexpr(arg, :parameters), args)

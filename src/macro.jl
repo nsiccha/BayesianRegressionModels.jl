@@ -1645,6 +1645,27 @@ function _brm_check_cell_broadcast_family(scope, head)
     nothing
 end
 
+# After _brm_cell_draw strips the outer broadcast, a bounded observation
+# still has its base constructor and positional bounds. Both emitters take
+# a scalar family expression and named bounds. Keep the arguments intact,
+# including any dotted computations on the cell's slices.
+function _brm_cell_bound_arguments(f, law::Expr)
+    names = _brm_julia_bound_arguments(f)
+    (isempty(names) || length(law.args) != length(names) + 2) && return law
+    head, base = law.args[1:2]
+    if _brm_is_broadcast_call(base)
+        base = Expr(:call, first(base.args), last(base.args).args...)
+    end
+    Meta.isexpr(base, :call) || return law
+    bounds = Expr(:parameters)
+    for (name, value) in zip(names, law.args[3:end])
+        Meta.isexpr(value, (:kw, :parameters)) && return law
+        value === :nothing || value === nothing ||
+            push!(bounds.args, Expr(:kw, name, value))
+    end
+    Expr(:call, head, bounds, base)
+end
+
 # Strip only the outer broadcast. Dots in the arguments are Julia operations
 # on a cell's actual values (for example, log.(scale[i])).
 function _brm_cell_draw(stmt, checks)
