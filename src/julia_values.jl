@@ -453,6 +453,14 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             push!(entries, _brm_julia_whole_operand(value))
         end
     end
+    # Categorical accepts a vararg of probabilities, so a method check alone
+    # misses the scalar call Categorical.(p) makes for each element of p.
+    # This still splits the simplex if its length equals the response length.
+    if dotted && f === Categorical && length(entries) == 1 &&
+            !isempty(only(shapes)) && only(entries) isa Number
+        return _BRMLawProblem("each call of `Categorical.(...)` gets one number " *
+            "from the probability vector, but BRM needs the whole vector")
+    end
     problem = _brm_julia_law_entry(f, entries, dotted)
     isnothing(problem) || return problem
     # One law's weights are one number per component; weights that differ by
@@ -589,7 +597,9 @@ function _brm_julia_law_target(@nospecialize(lhs), state::_BRMJuliaValues)
     backing = parent(column)
     backing isa MissingColumn && return (; name=name(column), observed=false, size=nothing)
     value = backing isa DataColumn ? parent(backing) : _brm_julia_operand(column, state)
-    (ismissing(value) || isnothing(value)) &&
+    # A prediction replay keeps the fitted response role but has no observed
+    # array to measure. Its new row count can come from the law's arguments.
+    (value isa _BRMAbsentResponse || ismissing(value) || isnothing(value)) &&
         return (; name=name(column), observed=true, size=nothing)
     (; name=name(column), observed=true, size=_brm_julia_size(value))
 end
@@ -744,7 +754,9 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
         shape = _brm_julia_law_shape(candidate, state)
         shape isa Tuple || continue
         isnothing(target) || _brm_julia_broadcasts_to(shape, target) || continue
-        outer && isempty(shape) && !isempty(wrapped) && return law
+        # Preserve a shared law already written undotted. For an incorrect
+        # dotted call the candidate adds the missing Ref around its argument.
+        outer && isempty(shape) && !isempty(wrapped) && !_brm_is_dotted(law) && return law
         return candidate
     end
     _brm_spelled_column(getf(law), Tuple(args), kwargs, _BRM_DOTTED | bounds)
