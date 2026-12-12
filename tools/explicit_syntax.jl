@@ -7,19 +7,19 @@
 # statement that has to change:
 #
 #     BRM=$(julia --project=ENV -e 'using BayesianRegressionModels; print(pkgdir(BayesianRegressionModels))')
-#     BRM_SYNTAX_REPORT=/tmp/brm-syntax.tsv julia --project=ENV $BRM/tools/syntax_harvest.jl FILES...
-#     julia $BRM/tools/explicit_syntax.jl /tmp/brm-syntax.tsv
+#     report=$(mktemp)
+#     BRM_SYNTAX_REPORT="$report" julia --project=ENV "$BRM/tools/syntax_harvest.jl" FILES...
+#     julia "$BRM/tools/explicit_syntax.jl" "$report" --dry-run
+#     julia "$BRM/tools/explicit_syntax.jl" "$report"
 #
-# The second command builds every model the files write, past the ones it
-# refuses, and appends one line per statement to the report (use a fresh
-# report file). Any run of your code with `BRM_SYNTAX_REPORT` set appends the
-# same lines, for each model it builds before the first refusal stops it. The
-# third inserts the dots, `Ref(...)` and `[1:n]` into the sources, and prints
-# what it could not place. Run both again until the report stays empty: a
-# statement can need a second pass once its first rewrite changed what Julia
-# makes of it.
+# The harvest executes trusted files and reports the models it reaches.
+# Check for errors and skipped builds even when the report is empty. A run
+# of your own code with `BRM_SYNTAX_REPORT` set appends the same lines.
+# The last command inserts dots, `Ref(...)` and `[1:n]` into the sources and
+# prints what it could not place. Review the diff and repeat with a fresh
+# report. One rewrite can reveal another.
 #
-# Options: `--dry-run` prints the edits without writing; `--root DIR` resolves
+# Options: `--dry-run` prints file names and edit counts without writing. `--root DIR` resolves
 # relative file names of the report against `DIR`.
 #
 # It needs Julia 1.10 or later and no package.
@@ -158,14 +158,19 @@ function statements(tree)
     found
 end
 
-# The statement an issue names: the one with its key that starts at its line,
-# else the only one in the file with its key that holds the call it names.
-function find_statement(tree, issue::Issue, holds)
+# A line and key locate candidates, but a stale report can name a different
+# statement there. Always check the reported expression, even for one match.
+function find_edits(f, tree, issue::Issue)
     candidates = [s for s in statements(tree) if issue.key in statement_keys(s)]
     at_line = [s for s in candidates if JS.source_line(children(s)[1]) == issue.line]
-    length(at_line) == 1 && return only(at_line)
-    holding = [s for s in (isempty(at_line) ? candidates : at_line) if holds(s)]
-    length(holding) == 1 ? only(holding) : nothing
+    result = nothing
+    for s in (isempty(at_line) ? candidates : at_line)
+        edits = f(s)
+        isnothing(edits) && continue
+        isnothing(result) || return nothing
+        result = edits
+    end
+    result
 end
 
 # ---- edits ----------------------------------------------------------------------
@@ -198,7 +203,23 @@ function dot_edits(source::String, node)
     is_call(node) || return nothing
     if is_infix(node)
         positions = operator_positions(source, node)
-        isnothing(positions) ? nothing : [Edit(p, ".") for p in positions]
+        isnothing(positions) && return nothing
+        op = callee_name(node)
+        edits = Edit[]
+        for p in positions
+            # After a digit, `1.-w` would read as the number `1.`: Julia refuses
+            # it. The dotted operator gets spaces on both sides, `1 .- w`, which
+            # also stays one entry inside `[1 .- w, w]`.
+            if p > 1 && isdigit(source[prevind(source, p)])
+                push!(edits, Edit(p, " ."))
+                after = p + ncodeunits(op)
+                after <= ncodeunits(source) && !isspace(source[after]) &&
+                    push!(edits, Edit(after, " "))
+            else
+                push!(edits, Edit(p, "."))
+            end
+        end
+        edits
     elseif is_prefix_op(node)
         [Edit(first_byte(children(node)[1]), ".")]
     else
@@ -209,21 +230,53 @@ end
 const LAW_WRAPPERS = ("truncated", "censored", "weighted", "restricted", "coarsened",
     "interval_censored")
 
-# A value call that has to be dotted: every undotted call of the statement
-# that reads as the reported one.
-function value_edits(source::String, statement, issue::Issue)
-    want = parsed(issue.written)
-    isnothing(want) && return nothing
+# Nested predictor markers and legacy kernel bodies have their own syntax.
+# A call in a marker can be identical to one in the surrounding law.
+function each_value_call(f, node)
+    kind(node) in ("macrocall", "do", "quote") && return
+    is_call(node) && f(node)
+    foreach(child -> each_value_call(f, child), children(node))
+end
+
+function value_edits(source::String, statement, want)
+    rhs = last(children(statement))
+    # A formula such as `mu ~ 1 + log(x)` has no distribution arguments.
+    is_tilde(statement) && (is_infix(rhs) || !(is_call(rhs) || is_dotcall(rhs))) &&
+        return nothing
     edits = Edit[]
-    matched = false
-    each_node(statement) do node
-        is_call(node) && node_expr(node) == want || return
+    each_value_call(rhs) do node
+        node_expr(node) == want || return
         found = dot_edits(source, node)
         isnothing(found) && return
-        matched = true
         append!(edits, found)
     end
-    matched ? edits : nothing
+    isempty(edits) ? nothing : edits
+end
+
+# The live report names a nested formula by its path, e.g. y_nested_arg1.
+# Compare that name at the exact argument position. Never substitute it into
+# the source or accept a different call just because the target still matches.
+function matches_argument(actual, written, path)
+    actual == written && return true
+    actual isa Expr || return false
+    if actual.head === :macrocall && actual.args[1] === Symbol("@brm")
+        return written === Symbol(path)
+    end
+    written isa Expr && actual.head === written.head === :call &&
+        length(actual.args) == length(written.args) && actual.args[1] == written.args[1] ||
+        return false
+    all(i -> matches_argument(actual.args[i], written.args[i], string(path, "_arg", i - 1)),
+        2:length(actual.args))
+end
+
+function matches_law(statement, written, key)
+    is_tilde(statement) || return false
+    actual = node_expr(statement)
+    actual == written && return true
+    actual isa Expr && written isa Expr && actual.head === written.head === :call &&
+        length(actual.args) == length(written.args) == 3 &&
+        actual.args[1:2] == written.args[1:2] &&
+        matches_argument(actual.args[3], written.args[3], string(key, "_nested"))
 end
 
 # A law per entry: `y ~ F(a, b)` becomes `y .~ F.(a, b)`, through the wrappers
@@ -265,27 +318,38 @@ function law_chain_edits!(edits, source::String, law, want)
             for a in wanted[length(args)+1:end]), "")
         push!(edits, Edit(from, text, last_byte(law) - from))
     end
+    name = callee_name(law)
     for (i, arg) in enumerate(args)
         target = i <= length(wanted) ? wanted[i] : nothing
-        if target isa Expr && target.head === :call && target.args[1] === :Ref &&
-                !(is_call(arg) && callee_name(arg) == "Ref")
+        shared = target isa Expr && target.head === :call && target.args[1] === :Ref
+        if shared && !(is_call(arg) && callee_name(arg) == "Ref")
             push!(edits, Edit(first_byte(arg), "Ref("), Edit(last_byte(arg) + 1, ")"))
         end
-        # `[a, b]` becomes `vcat.(a, b)`: each entry's list of laws, as the
-        # components of a mixture that differ by entry.
+        # Julia takes vectors for both mixture arguments, including a list
+        # held whole by Ref. Older declarations also allowed tuples.
+        if name == "MixtureModel" && kind(arg) == "tuple" && shared
+            push!(edits, Edit(first_byte(arg), "[", 1), Edit(last_byte(arg), "]", 1))
+        end
+        # A mixture may vary in either its components or its weights. Only
+        # the former are laws. The report lists arithmetic in weights as
+        # value edits, and a bare weight such as `w` needs no edit at all.
         if target isa Expr && target.head === :. && target.args[1] === :vcat &&
-                target.args[2] isa Expr && kind(arg) == "vect"
+                target.args[2] isa Expr && kind(arg) in ("vect", "tuple")
             elements = collect(children(arg))
             length(elements) == length(target.args[2].args) || return false
             push!(edits, Edit(first_byte(arg), "vcat.(", 1), Edit(last_byte(arg), ")", 1))
+            name == "MixtureModel" && i == 2 && continue
             for (element, wanted_element) in zip(elements, target.args[2].args)
                 law_chain_edits!(edits, source, element, wanted_element) || return false
             end
         end
-    end
-    if callee_name(law) in LAW_WRAPPERS && !isempty(args) &&
-            (is_call(args[1]) || is_dotcall(args[1])) && !is_infix(args[1])
-        return law_chain_edits!(edits, source, args[1], isempty(wanted) ? nothing : wanted[1])
+        # A wrapper can have several child laws. Each may be shared or
+        # broadcast independently of its siblings and of the outer law.
+        child = (name in LAW_WRAPPERS && i == 1) || (name == "LocationScale" && i == 3) ||
+            (name == "family_by" && i > 1)
+        if child && (is_call(arg) || is_dotcall(arg)) && !is_infix(arg)
+            law_chain_edits!(edits, source, arg, target) || return false
+        end
     end
     true
 end
@@ -335,17 +399,14 @@ function migrate(report::AbstractString; dry_run::Bool=false, root::AbstractStri
         end
         edits = Edit[]
         for issue in file_issues
-            found = if issue.kind === :law
-                statement = find_statement(tree, issue, is_tilde)
-                isnothing(statement) ? nothing : law_edits(source, statement, issue)
-            else
-                want = parsed(issue.written)
-                statement = find_statement(tree, issue, s -> begin
-                    holds = false
-                    each_node(n -> holds |= is_call(n) && node_expr(n) == want, s)
-                    holds
-                end)
-                isnothing(statement) ? nothing : value_edits(source, statement, issue)
+            written = parsed(issue.written)
+            found = find_edits(tree, issue) do statement
+                isnothing(written) && return nothing
+                if issue.kind === :law
+                    matches_law(statement, written, issue.key) || return nothing
+                    return law_edits(source, statement, issue)
+                end
+                value_edits(source, statement, written)
             end
             isnothing(found) ? push!(unplaced, issue) : append!(edits, found)
         end
