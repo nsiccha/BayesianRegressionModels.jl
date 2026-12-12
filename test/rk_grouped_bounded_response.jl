@@ -115,8 +115,14 @@ end
         partition = [[2, 3], Int[], [1]]
         @test BRM.brm_flatten_cells(partition) == permutation
         @test backend.plan.columns[:y] == (nested ? data.y : [data.y[rows] for rows in partition])
-        nested && @test occursin("y[i] .~ censored.(Normal.(pred_cells[i], 0.8), lo[i], hi[i])",
-            sprint(Base.show_unquoted, BRM._rk_emit_ast(backend.plan).main))
+        if nested
+            # The explicit plate binds the shared scale outside the loop.
+            main = BRM._rk_emit_ast(backend.plan).main
+            scale = only(stmt.args[1] for stmt in main.args if
+                Meta.isexpr(stmt, :(=), 2) && stmt.args[2] === 0.8)
+            @test occursin("y[i] .~ censored.(Normal.(pred_cells[i], $scale), lo[i], hi[i])",
+                sprint(Base.show_unquoted, main))
+        end
         raw_lower = nested ? reduce(vcat, data.lo) : data.lo
         @test backend.plan.columns[:lo] == data.lo
         # An independent likelihood still reads the original lower-bound axis.
