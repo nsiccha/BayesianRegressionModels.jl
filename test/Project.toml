@@ -629,7 +629,8 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # test/scan_deterministic.jl).
 # RK 0.1.689 includes numeric label operations and nested array results
 # for the C++ walk data entry (test/rk_rw_data.jl).
-rev = "1491795566b36add1695a43499c3684bc35a322c"
+# RK 0.1.691 retains the original symbols of prepare_data inputs.
+rev = "0eae2499336a879689696cdaea13b31281aa00f2"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -658,7 +659,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "1491795566b36add1695a43499c3684bc35a322c"
+rev = "0eae2499336a879689696cdaea13b31281aa00f2"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -688,7 +689,7 @@ rev = "3ab017e69e899b2ec08d5d3f9f1621325dfbe725"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "1491795566b36add1695a43499c3684bc35a322c"
+rev = "0eae2499336a879689696cdaea13b31281aa00f2"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.584
+
+- `rk_bound_data(rk, source)` now supplies the correct values when JAX
+  renames a submodel field or a generated input. This includes data-only
+  vectors returned by collection members on a fit or replay. The native
+  binding keeps its Julia names. Requires ReactiveKernels 0.1.691 or later.
+
 ## 0.2.583
 
 - `rk_centering_cells(rk)` now charts record-member HSGP basis weights

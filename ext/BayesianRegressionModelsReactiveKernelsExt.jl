@@ -876,8 +876,12 @@ Base.@nospecializeinfer BRM.rk_bound_data(@nospecialize(backend::BRM.RKBRMI),
     BRM._rk_jax_bound_data(BRM.rk_bound_plan(backend), source)
 
 function BRM._rk_jax_bound_data(plan, source::ReactiveKernels.JAXSource)
-    prepare = only(f for f in source.functions if f.name == "prepare_data")
-    _rk_named_bound_values(plan, Tuple(Symbol(first(input)) for input in prepare.inputs))
+    # Scoped and generated names can lose parts or collide in Python. Only
+    # the emitter knows which Julia symbol supplied each prepare_data key.
+    inputs = ReactiveKernels.jax_data_inputs(source)
+    names = Tuple(Symbol(key) for (key, _) in inputs)
+    native = _rk_named_bound_values(plan, Tuple(name for (_, name) in inputs))
+    NamedTuple{names}(values(native))
 end
 
 # The values of `names` in a binding, data or data-only definitions. JAX names
