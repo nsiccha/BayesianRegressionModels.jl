@@ -879,7 +879,13 @@ const PINS = [
     # registers `reverse_phi_anything_bytes` (Enzyme snag reverse-through-f22f5200).
     # Reverse can differentiate the flattened generator collected by a nested
     # `for` comprehension in test/model_comprehensions.jl.
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "0b1958ee91c595a01e94d7d53bb948f3726fc9ba"),  # dogfood
+    # a7ab0d08 (0.13.224) / libEnzyme 9d03586d contains 0b1958ee and registers
+    # `boxed_union_layouts` (Enzyme snag reverse-illegal-aea2c249): Reverse on
+    # Julia 1.10 keeps the layouts of a boxed union's arms apart, so a helper
+    # that returns its view argument or a fresh vector differentiates. A
+    # declared cell vector whose law reads a sampled model vector needs it
+    # (test/rk_cell_latents.jl).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "a7ab0d0816fe912a5a317dc8058070dd5a7dcac4"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag

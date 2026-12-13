@@ -247,29 +247,38 @@ end
     # Both backends give the same density and gradient under the transport.
     check_against_stan(cell(:(z[1:K] .~ Normal.(b, s)), data), "declared_width_sampled_scalars")
     # A sampled model vector as an argument, which the unsized form refuses
-    # (its shape is not known before sampling). The density matches a hand
-    # oracle. Its Enzyme Reverse gradient raises IllegalTypeAnalysisException
-    # on `_brm_cell_vector_arg`'s `Union{SubArray,Vector}` result: Enzyme snag
-    # `reverse-illegal-aea2c249`, to be fixed in Enzyme. When it passes, make
-    # this `@test` and compare the gradient with the oracle's.
-    vector_model = brm(quote
+    # (its shape is not known before sampling): one entry per entry of the cell
+    # vector, or a single entry they all share. The density and its Enzyme
+    # Reverse gradient match a hand oracle. `_brm_cell_vector_arg` returns the
+    # argument's view in the first case and a fresh vector in the second, a
+    # boxed `Union{SubArray,Vector}` that Reverse differentiates on Julia 1.10
+    # from the repair below on (Enzyme snag `reverse-illegal-aea2c249`).
+    Enzyme.require_dogfood_repairs(:boxed_union_layouts;
+        requester="BRM sampled-vector cell latent gradient test")
+    vector_model(width) = brm(quote
         s ~ Exponential(1.0)
-        w[1:K] .~ Normal.(0.0, 1.0)
+        w[1:$width] .~ Normal.(0.0, 1.0)
         @plate for i in eachindex(y)
             z[1:K] .~ Normal.(w, s)
             y[i] ~ Normal(sum(z), 0.7)
         end
     end; mod=@__MODULE__)(data)
-    backend = check_rk_source_roundtrip(RKBRMI(vector_model))
-    @test coordinate_names(backend.model.layout) == [:s; [Symbol("w.", k) for k in 1:4]; entries]
-    u = collect(range(-0.6, 0.8; length=13))
-    s, w, z = exp(u[1]), u[2:5], (u[6:9], u[10:13])
-    oracle = logpdf(Exponential(1.0), s) + u[1] + sum(logpdf.(Normal(0.0, 1.0), w)) +
-        sum(sum(logpdf.(Normal.(w, s), zi)) for zi in z) +
-        sum(logpdf(Normal(sum(z[i]), 0.7), data.y[i]) for i in 1:2)
-    fitted = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-    @test LogDensityProblems.logdensity(fitted, u) ≈ oracle
-    @test_broken (LogDensityProblems.logdensity_and_gradient(fitted, u); true)
+    for width in (4, 1)
+        function sampled_vector_oracle(u)
+            s, w = exp(u[1]), u[2:(1 + width)]
+            z = (u[(2 + width):(5 + width)], u[(6 + width):(9 + width)])
+            logpdf(Exponential(1.0), s) + u[1] + sum(logpdf.(Normal(0.0, 1.0), w)) +
+                sum(sum(logpdf.(Normal.(w, s), zi)) for zi in z) +
+                sum(logpdf(Normal(sum(z[i]), 0.7), data.y[i]) for i in 1:2)
+        end
+        backend = check_rk_source_roundtrip(RKBRMI(vector_model(width)))
+        @test coordinate_names(backend.model.layout) ==
+            [:s; [Symbol("w.", k) for k in 1:width]; entries]
+        fitted = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        for u in (collect(range(-0.6, 0.8; length=9 + width)), 0.3 .* randn(Xoshiro(11), 9 + width))
+            check_consumer_point(fitted, u, sampled_vector_oracle)
+        end
+    end
     # A sampled vector that does not fit the declared width is refused.
     narrow = brm(quote
         s ~ Exponential(1.0)
