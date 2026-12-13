@@ -61,6 +61,7 @@ end
 module ImportOwnBindings
 import BayesianRegressionModels
 Normal(args...) = BayesianRegressionModels.Normal(args...)
+BayesianRegressionModels.brm_distribution_type(::typeof(Normal)) = BayesianRegressionModels.Normal
 macro keep(x)
     esc(x)
 end
@@ -176,17 +177,26 @@ end
     end
 
     @testset "import-only callers keep their family and constant macros" begin
-        body = quote
+        scalar = quote
             width = constant(@keep 2.0)
             eta = 2 * x
             y ~ Normal(eta, width)
         end
+        rows = quote
+            width = constant(@keep 2.0)
+            eta = 2 * x
+            y .~ Normal.(eta, width)
+        end
         for build in (body -> brm(body; mod=ImportOwnBindings),
                 body -> compiled(ImportOwnBindings, body))
-            brmi = build(body)(DATA)
-            @test brmi isa BRMI
-            law = last(getargs(parent(brmi.operations.y), 2))
-            @test getf(law) === ImportOwnBindings.Normal
+            for (body, data, dotted) in ((scalar, (; x=0.3, y=3), false), (rows, DATA, true))
+                brmi = build(body)(data)
+                @test brmi isa BRMI
+                law = last(getargs(parent(brmi.operations.y), 2))
+                @test getf(law) === ImportOwnBindings.Normal
+                @test BRM._brm_is_dotted(law) == dotted
+            end
+            @test_throws "one draw of `Normal` is a number" build(scalar)(DATA)
         end
     end
 
