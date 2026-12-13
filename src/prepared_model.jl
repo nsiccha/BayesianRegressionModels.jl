@@ -28,6 +28,11 @@ struct _BRMPreparedExpr{F}
         @nospecialize(kwargs::NamedTuple)) = new{typeof(callable)}(callable, args, kwargs)
 end
 
+# Row gathers of a broadcast law must leave a shared numeric input intact.
+# The same axis applies to a free data reference in a component.
+_brm_data_reference_axis(::Number) = :scalar
+_brm_data_reference_axis(_) = :observation
+
 _brm_has_row_ref(x) = false
 _brm_has_row_ref(x::_BRMPreparedRef) =
     x.axis in (:observation, :observation_row)
@@ -104,7 +109,8 @@ Base.@nospecializeinfer function _brm_prepare_model(@nospecialize(brmi::BRMI);
                             program=_brm_prepare_program(brmi),
                             additional_parameters=(), observation_overrides=Dict())
     context = program.context
-    axes = Dict{Symbol,Symbol}(key => :observation for key in keys(context.data))
+    axes = Dict{Symbol,Symbol}(key => _brm_data_reference_axis(value)
+        for (key, value) in context.data)
     parameters = Any[]
     predictors = Any[]
     assignments = Any[]
@@ -306,7 +312,7 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
         # Keep a literal open endpoint out of the prepared input list.
         _brm_is_nothing_column(x) && return nothing
         key = name(x)
-        fallback = parent(x) isa DataColumn ? :observation :
+        fallback = parent(x) isa DataColumn ? _brm_data_reference_axis(parent(parent(x))) :
             parent(x) isa _BRMComponentInput ? _brm_component_input_axis(parent(x)) : :scalar
         axis = get(axes, key, fallback)
         if axis === :observation && parent(x) isa DataColumn &&

@@ -41,6 +41,23 @@ const BRM = BayesianRegressionModels
     @test only(model.observations).distribution.args[2].axis === :scalar
 end
 
+@testset "broadcast laws keep scalar data shared through assignments" begin
+    for (s, axis) in ((0.25, :scalar), ([0.25, 0.5, 0.75], :observation))
+        data = (; s, y=[0.1, 0.4, 0.6])
+        model = @brm data begin
+            width = 2 * s
+            y .~ Normal.(s, width)
+        end
+        prepared = BRM._brm_prepare_model(model)
+        location, scale = only(prepared.observations).distribution.args
+        free = BRM.NamedColumn(:s, BRM.DataColumn(s))
+        @test BRM._brm_prepare_expr(free).axis === axis
+        @test location.axis === axis
+        @test scale.axis === axis
+        @test BRM._brm_eval_prepared_expr(location, data, 2) == (s isa Number ? s : s[2])
+    end
+end
+
 @testset "preparation types are shared across declaration and predictor widths" begin
     data = (; x=[-1.0, 0.0, 1.0], y=[0.1, -0.2, 0.3])
     narrow = (@brm begin

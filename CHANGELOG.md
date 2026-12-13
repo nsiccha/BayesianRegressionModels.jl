@@ -133,6 +133,9 @@ instead of failing at run time.
   was traced ("tracetype not defined for (::matrix .* ::row_vector)"). A
   dotted power is Stan's `.^`. A model prints `v'` and a literal of model
   values, `[b, c]`, as they were written.
+- A single number in a dotted law, such as the shared lower bound `lo` in
+  `mi(x)::shares(total, rows) .~ truncated.(LogNormal.(mu, sigma), lo, nothing)`,
+  is one input for every entry. The backends no longer gather it by row.
 - Every dotted operator broadcasts the operator it dots: `.%`, `.==`, `.!=`,
   `.<`, `.<=`, `.>`, `.>=` and `.!` join `.*`, `./`, `.+`, `.-` and `.^`. A
   model prints its dotted operators, calls and laws as they were written.
