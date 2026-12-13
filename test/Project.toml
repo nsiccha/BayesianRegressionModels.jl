@@ -92,7 +92,7 @@ SequentialMonteCarlo = "0.7.0"
 StanBlocks = "0.2.102"
 StatsBase = "0.34"
 Treebars = "0.1.12"
-WarmupHMC = "0.3.36"
+WarmupHMC = "0.3.39"
 julia = "1.10"
 DocStringExtensions = "0.10.2"
 SciMLBase = "3.59.1"
@@ -248,7 +248,11 @@ url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # 0.2.19 satisfies ReactiveKernelsPPL 0.1.168's SMC extension floor.
 # 0.3.0: accessors read earlier pairs at their model values, which BRM's
 # centering accessors require (todo 08c6jet).
-rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
+# 0.3.38: compose cdar's fixed model-coordinate map with native indexed
+# pair and chain adaptation. 0.3.39: ordered adaptive stages, so the cdar level
+# chains read adapted rw pairs and BRM's learned order at their model values
+# (published on WarmupHMC dev).
+rev = "e159560de6058be2a7fee3166a65bead15277727"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"
@@ -623,7 +627,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # (RK 0.1.665) in C++. It contains 86a9b699d (RK 0.1.661), which runs
 # deterministic `@scan` seeds in authored order (snag deterministic-sc-82bb6b74;
 # test/scan_deterministic.jl).
-rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
+# RK 0.1.689 includes numeric label operations and nested array results
+# for the C++ walk data entry (test/rk_rw_data.jl).
+rev = "1491795566b36add1695a43499c3684bc35a322c"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -652,7 +658,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
+rev = "1491795566b36add1695a43499c3684bc35a322c"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -674,12 +680,15 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # test/plate_matrix_rows.jl).
 # RKPPL 0.1.404 treats a named sum of plate trajectories as a model-level
 # response location even when a scan starts from a latent with a sampled scale.
+# RKPPL 0.1.411 (3ab017e6) charts scoped plate vectors (0.1.408) and plate
+# matrices with a shared column count and varying rows in JAX (0.1.411), used
+# by `rk_centering_cells` for record-member HSGP and random-effect blocks.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "e3519030df95081ab2bd09e80cef0a46b4751244"
+rev = "3ab017e69e899b2ec08d5d3f9f1621325dfbe725"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "306f13e34688c47adaccccf7826b3c1e831ef803"
+rev = "1491795566b36add1695a43499c3684bc35a322c"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

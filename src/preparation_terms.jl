@@ -639,33 +639,36 @@ function _brm_car_fitted_graph(names::Tuple{Vararg{Symbol}}, columns::Tuple)
 end
 
 # The position of `value` among sorted `levels` (an RK `car` field's node
-# labels, read per row in-graph by `brm_sorted_positions`).
+# labels, read per row in-graph by `brm_sorted_positions`). Interpolate the
+# label directly: `repr` calls `sprint`, which JAX's `prepare_data` cannot emit.
 function _brm_sorted_position(levels::AbstractVector, value)
     k = searchsortedfirst(levels, value)
     k <= length(levels) && isequal(levels[k], value) || error(
-        "RK backend: `car` area $(repr(value)) is not an area of the fitted graph")
+        "RK backend: `car` area `$value` is not an area of the fitted graph")
     k
 end
-# The position of `value` among a `cdar` walk's sorted fitted groups or steps
+# The position of `value` among a walk's sorted fitted groups or steps
 # (read per row in-graph by `brm_walk_positions`).
-function _brm_walk_position(levels::AbstractVector, value)
+@_brm_source function _brm_walk_position(levels::AbstractVector, value)
     k = searchsortedfirst(levels, value)
-    k <= length(levels) && isequal(levels[k], value) || error(
-        "RK backend: `cdar` value $(repr(value)) is not a fitted group or step of the walk")
+    if k > length(levels) || !isequal(levels[k], value)
+        throw(ErrorException("RK backend: value `$value` is not a fitted group or step of the walk"))
+    end
     k
 end
-# Each group's positions in a `cdar` walk's column-major groups × steps grid
+# Each group's positions in the column-major groups × steps grid
 # (`g, g + P, …`). An RK program binds them as data, so the group plate of
 # `brm_cdar_walk` gathers each group's innovations at its own positions and a
-# cell reads only its group's. Host code for `jax_source`'s `prepare_data`.
-@_brm_traceable function brm_walk_rows(P::Integer, W::Integer)
-    rows = [Vector{Int}(undef, W) for g in 1:P]
-    for g in 1:P
-        for w in 1:W
-            rows[g][w] = g + P * (w - 1)
-        end
+# cell reads only its group's. Construct each row in the comprehension:
+# C++ treats a row read back from the outer vector as read-only. For `rw`,
+# P = 1 even when W = 0 (one fitted step and no innovations).
+@_brm_source function brm_walk_rows(P::Integer, W::Integer)
+    # An empty fitted axis gives W = -1. A range alone would hide the
+    # invalid dimension that allocating the row used to catch.
+    if W < 0
+        throw(ArgumentError("a walk needs at least one fitted step"))
     end
-    rows
+    [[Int(g + P * (w - 1)) for w in 1:W] for g in 1:P]
 end
 
 function _brm_car_row_idx(nodes, area_labels; prefix="BRM term preparation")

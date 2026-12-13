@@ -1844,11 +1844,11 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 
 [[deps.WarmupHMC]]
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
-git-tree-sha1 = "2d2850eae1005e3efb963bd8e0b366b934c0f50e"
-repo-rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
+git-tree-sha1 = "f46fdf71a5d8a12709bc6c3a8d4ed0a1ddcf59b6"
+repo-rev = "e159560de6058be2a7fee3166a65bead15277727"
 repo-url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.36"
+version = "0.3.39"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

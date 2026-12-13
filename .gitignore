@@ -35,6 +35,9 @@ Manifest*.toml
 # It now materializes them in a per-host store outside the checkout.
 test/.bootstrap/
 
+# Temporary Pkg projects left by a hard stop during test resolution.
+test/.resolve-*/
+
 # Reproducible plotting checkouts materialized by
 # research/radon_centering/plots/setup_plots_env.sh.
 research/radon_centering/plots/.bootstrap/

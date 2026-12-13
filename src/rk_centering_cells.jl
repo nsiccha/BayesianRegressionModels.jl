@@ -352,9 +352,9 @@ const _RK_CENTERING_NOT_WHOLE = "its cells are not one whole identity-transforme
 # `brm_level_indices` and `C` a data column or named model value (`nothing` for
 # an intercept). Only a data column can enter the data-only projection.
 # `nothing` when it reads the term otherwise.
-function _rk_centering_ranef_read(cx::_RKCenteringContext, binding::Symbol, k::Int=1)
+function _rk_centering_ranef_read_in(assignments, binding::Symbol, k::Int=1)
     found = nothing
-    for (name, rhs) in cx.assignments, summand in _rk_centering_summands(rhs)
+    for (name, rhs) in assignments, summand in _rk_centering_summands(rhs)
         column = nothing
         ref = summand
         if Meta.isexpr(summand, :call, 3) && summand.args[1] === :.* &&
@@ -367,12 +367,14 @@ function _rk_centering_ranef_read(cx::_RKCenteringContext, binding::Symbol, k::I
         found = (; name, level=ref.args[2], column)
     end
     found === nothing && return nothing
-    index = get(cx.assignments, found.level, nothing)
+    index = get(assignments, found.level, nothing)
     Meta.isexpr(index, :call) && index.args[1] === :brm_level_indices || return nothing
     # The multiplier is also part of the public design metadata. Keep it
     # even if the row map needs no projection (including a zero location).
     found
 end
+_rk_centering_ranef_read(cx::_RKCenteringContext, binding::Symbol, k::Int=1) =
+    _rk_centering_ranef_read_in(cx.assignments, binding, k)
 
 # The level table a block's call reads its levels from (`b ~ f(g_fit_levels)`),
 # when it is a fitted level table.
@@ -395,31 +397,32 @@ end
 # `:population_block` coefficient `D` (`V` is `D` or `vcat(0.0, D)`) at integer
 # codes `I`. A component's `column` is its predictor's column `t` of a joint
 # block's coefficients, `nothing` for coefficients of its own.
-function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
-    sums = [rhs for rhs in values(cx.assignments) if read in _rk_centering_summands(rhs)]
+function _rk_centering_population_in(assignments, calls, records, entries, read::Symbol;
+                                     entry_name=identity)
+    sums = [rhs for rhs in values(assignments) if read in _rk_centering_summands(rhs)]
     length(sums) == 1 || return nothing
     components = NamedTuple[]
     factors = NamedTuple[]
     for s in _rk_centering_summands(only(sums))
         if s isa Symbol && any(r -> r.kind === :population &&
                 r.declaration === s && isempty(get(r, :index, ())) &&
-                r.coefficient === :Intercept, cx.records)
+                r.coefficient === :Intercept, records)
             # The row map uses only unbounded population coordinates.
-            cx.entries[s].transform === :identity || continue
+            entries[entry_name(s)].transform === :identity || continue
             push!(components, (; call=s, design=nothing, declaration=s, ncoef=1,
                                  column=nothing))
-        elseif s isa Symbol && haskey(cx.calls, s)
+        elseif s isa Symbol && haskey(calls, s)
             declaration = Symbol(s, ".beta_pop")
-            indices = [r.index for r in cx.records if r.kind === :population &&
+            indices = [r.index for r in records if r.kind === :population &&
                        r.declaration === declaration]
             isempty(indices) && continue
-            design = cx.calls[s].args[2]
+            design = calls[s].args[2]
             design isa Symbol || return nothing
             sort(indices) == [(j,) for j in 1:length(indices)] || return nothing
             push!(components, (; call=s, design, declaration, ncoef=length(indices),
                                  column=nothing))
-        elseif s isa Symbol && Meta.isexpr(get(cx.assignments, s, nothing), :ref, 3)
-            component = _rk_centering_joint_column(cx, s)
+        elseif s isa Symbol && Meta.isexpr(get(assignments, s, nothing), :ref, 3)
+            component = _rk_centering_joint_column_in(assignments, calls, records, s)
             component === nothing && continue
             component === false && return nothing
             push!(components, component)
@@ -431,8 +434,8 @@ function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
                     (vector.args[3], 1) : (nothing, 0)
             declaration === nothing && continue
             any(r -> r.kind === :population_block && r.declaration === declaration,
-                cx.records) || continue
-            rhs = get(cx.assignments, codes, nothing)
+                records) || continue
+            rhs = get(assignments, codes, nothing)
             Meta.isexpr(rhs, :call) && rhs.args[1] in (:brm_prepared_indices,
                 :brm_level_indices) || return nothing
             push!(factors, (; declaration, vector, codes, offset))
@@ -440,25 +443,29 @@ function _rk_centering_population(cx::_RKCenteringContext, read::Symbol)
     end
     (; components, factors)
 end
+_rk_centering_population(cx::_RKCenteringContext, read::Symbol) =
+    _rk_centering_population_in(cx.assignments, cx.calls, cx.records, cx.entries, read)
 
 # The component of a population summand `s = J[:, t]`: predictor `t`'s column of
 # the joint block `J ~ f(X, ncoef, ntargets, ...)` whose coefficients RK's
 # records name `J.beta_pop[j, t]`. `nothing` when `s` is not such a column (or
 # its coefficients are not population coordinates), `false` when it is one in
 # a form the bridge does not read.
-function _rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol)
-    rhs = cx.assignments[s]
+function _rk_centering_joint_column_in(assignments, calls, records, s::Symbol)
+    rhs = assignments[s]
     joint, colon, t = rhs.args
-    joint isa Symbol && colon === :(:) && t isa Integer && haskey(cx.calls, joint) ||
+    joint isa Symbol && colon === :(:) && t isa Integer && haskey(calls, joint) ||
         return nothing
     declaration = Symbol(joint, ".beta_pop")
-    indices = [first(r.index) for r in cx.records if r.kind === :population &&
+    indices = [first(r.index) for r in records if r.kind === :population &&
                r.declaration === declaration && length(r.index) == 2 && last(r.index) == t]
     isempty(indices) && return nothing
-    design = cx.calls[joint].args[2]
+    design = calls[joint].args[2]
     design isa Symbol && sort(indices) == 1:length(indices) || return false
     (; call=joint, design, declaration, ncoef=length(indices), column=Int(t))
 end
+_rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol) =
+    _rk_centering_joint_column_in(cx.assignments, cx.calls, cx.records, s)
 
 # A population component's coordinates, in coefficient order: its declaration's
 # whole layout entry, or for predictor `t`'s column of a joint block's
@@ -503,27 +510,29 @@ end
 # `m` among them. `nothing` for the grouping's only column (the one-column
 # projection), a reason when the program reads a column otherwise. A stratified
 # or multi-membership block on the grouping is no column of that design.
-function _rk_centering_joint_design(cx::_RKCenteringContext, b, k, predictor, read)
+function _rk_centering_joint_design_in(assignments, records, target_binding, group, k, predictor, read)
     columns = Any[]
     m = 0
-    for r in cx.records
-        r.kind in (:ranef, :r2d2_ranef) && r.group == b.group || continue
+    for r in records
+        r.kind in (:ranef, :r2d2_ranef) && r.group == group || continue
         binding = _rk_adaptive_binding(r)
         for (j, margin) in enumerate(get(r, :margins, ()))
             first(margin) === predictor || continue
-            other = _rk_centering_ranef_read(cx, binding, j)
-            other === nothing && return "its grouping `$(b.group)` has a random-effect " *
+            other = _rk_centering_ranef_read_in(assignments, binding, j)
+            other === nothing && return "its grouping `$(group)` has a random-effect " *
                 "column on `$predictor` the program reads in a form the bridge does not parse"
-            other.level === read.level || return "its grouping `$(b.group)`'s " *
+            other.level === read.level || return "its grouping `$(group)`'s " *
                 "columns on `$predictor` read different level indices"
             push!(columns, other.column)
-            binding === b.binding && j == k && (m = length(columns))
+            binding === target_binding && j == k && (m = length(columns))
         end
     end
     m == 0 && return "its term is not among its grouping's random-effect columns on " *
         "`$predictor`"
     length(columns) == 1 ? nothing : (; columns, m)
 end
+_rk_centering_joint_design(cx::_RKCenteringContext, b, k, predictor, read) =
+    _rk_centering_joint_design_in(cx.assignments, cx.records, b.binding, b.group, k, predictor, read)
 
 _rk_centering_weighted(weight, ex) = weight == 1 ? ex : Expr(:call, :*, Float64(weight), ex)
 
@@ -749,7 +758,8 @@ function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
     levels = [t.read.level for t in terms if t.read !== nothing]
     allequal(levels) || return "its terms read different level indices"
     (; kind=:ranef, b, ids, latent, record, log_scale, log_diagonal, mixing, table, terms,
-       level_index=isempty(levels) ? nothing : first(levels))
+       level_index=isempty(levels) ? nothing : first(levels), plate=nothing, sub=nothing,
+       n_terms=K)
 end
 
 # The definitions of a covered block: its weights (data-only), location and log
@@ -954,10 +964,720 @@ function _rk_centering_hsgp(cx::_RKCenteringContext, rows, b, ids)
         table === nothing && return "its levels are not read from a fitted level table"
     end
     (; kind=:hsgp, b, ids, latent, record, basis, table, n_levels=G,
+       plate=nothing, local_term=nothing, sub=nothing, term=b.term,
        spectral=Symbol(b.term, ".", record.spectral))
 end
 
+# ---- Record-member plate blocks ----------------------------------------------
+
+# Split `<plate>.<member_index>.<local_name>` for a record component's block.
+function _rk_centering_plate_part(name::Symbol, plates::Set{Symbol})
+    parts = split(String(name), '.'; limit=3)
+    length(parts) == 3 || return nothing
+    plate = Symbol(parts[1])
+    plate in plates && !isempty(parts[2]) && all(isdigit, parts[2]) || return nothing
+    (; plate, index=parse(Int, parts[2]), local_name=Symbol(parts[3]))
+end
+
+# Parse a `:cell_component` plate's submodel definition and call arguments from
+# the retained program so member-local blocks share the bridge's analysis and
+# emit `plate[ivar].<local> = ...` definitions via RKPPL's `Base.merge`.
+function _rk_centering_plate_submodel(emitted, r)
+    plate = r.declaration
+    ivar, callee, actuals = nothing, nothing, nothing
+    for raw in emitted.main.args
+        s = _brm_undoc(raw)
+        Meta.isexpr(s, :macrocall) && s.args[1] === Symbol("@plate") || continue
+        loop = last(s.args)
+        Meta.isexpr(loop, :for, 2) && Meta.isexpr(loop.args[1], :(=), 2) &&
+            loop.args[1].args[1] isa Symbol && Meta.isexpr(loop.args[2], :block) || continue
+        cand_ivar = loop.args[1].args[1]
+        for st_raw in loop.args[2].args
+            st = _brm_undoc(st_raw)
+            Meta.isexpr(st, :call, 3) && st.args[1] === :~ &&
+                Meta.isexpr(st.args[2], :ref, 2) && st.args[2].args[1] === plate &&
+                st.args[2].args[2] === cand_ivar && Meta.isexpr(st.args[3], :call) &&
+                st.args[3].args[1] isa Symbol || continue
+            ivar = cand_ivar
+            callee = st.args[3].args[1]
+            actuals = collect(Any, st.args[3].args[2:end])
+            break
+        end
+        ivar === nothing || break
+    end
+    callee === nothing && return nothing
+    sig, body = nothing, nothing
+    for raw in emitted.defs
+        def = _brm_undoc(raw)
+        if Meta.isexpr(def, :macrocall)
+            vals = filter(a -> !(a isa LineNumberNode), def.args[2:end])
+            length(vals) == 1 || continue
+            def = only(vals)
+        end
+        def isa Expr && def.head in (:(=), :function) && length(def.args) == 2 &&
+            Meta.isexpr(def.args[1], :call) && def.args[1].args[1] === callee || continue
+        sig, body = def.args[1], def.args[2]
+        break
+    end
+    sig === nothing && return nothing
+    formals = Symbol[Meta.isexpr(a, :(::)) ? a.args[1] : a for a in sig.args[2:end]]
+    length(formals) == length(actuals) || return nothing
+    param_map = Dict{Symbol,Any}(f => a for (f, a) in zip(formals, actuals))
+    param_outer = Dict{Symbol,Tuple{Symbol,Bool}}()
+    for (f, a) in param_map
+        if Meta.isexpr(a, :ref, 2) && a.args[1] isa Symbol && a.args[2] === ivar
+            param_outer[f] = (a.args[1], true)
+        elseif a isa Symbol
+            param_outer[f] = (a, false)
+        end
+    end
+    body_args = Meta.isexpr(body, :block) ? body.args : Any[body]
+    statements = Any[_brm_undoc(s) for s in body_args if !(s isa LineNumberNode)]
+    assignments = Dict{Symbol,Any}()
+    calls = Dict{Symbol,Expr}()
+    locals = Set{Symbol}()
+    for s in statements
+        if Meta.isexpr(s, :(=), 2) && s.args[1] isa Symbol
+            assignments[s.args[1]] = s.args[2]
+            push!(locals, s.args[1])
+        elseif Meta.isexpr(s, :call, 3) && s.args[1] in (:~, :.~)
+            lhs = s.args[2]
+            root = lhs isa Symbol ? lhs :
+                Meta.isexpr(lhs, :ref) && lhs.args[1] isa Symbol ? lhs.args[1] : nothing
+            root === nothing || push!(locals, root)
+            s.args[1] === :~ && lhs isa Symbol && Meta.isexpr(s.args[3], :call) &&
+                (calls[lhs] = s.args[3])
+        end
+    end
+    taken = _rk_source_symbols!(Set{Symbol}(), body_args)
+    union!(taken, formals)
+    level_tables = Dict{Symbol,Symbol}(t.block => t.level_set for t in r.member_levels)
+    hsgps = Dict{Symbol,Any}(m.declaration => m for m in r.members if m.kind === :hsgp)
+    ranefs = Dict{Symbol,Any}(_rk_adaptive_binding(m) => m
+        for m in r.members if m.kind in (:ranef, :r2d2_ranef))
+    (; plate, record=r, ivar, formals, param_map, param_outer, statements, assignments,
+       calls, locals, taken, level_tables, hsgps, ranefs,
+       n_members=length(r.member_adaptive))
+end
+
+# Record components indexed by plate declaration.
+function _rk_centering_plate_info(cx::_RKCenteringContext)
+    emitted = _rk_retained_program(cx.rk)
+    info = Dict{Symbol,NamedTuple}()
+    for r in cx.records
+        r.kind === :cell_component && !isempty(r.member_adaptive) || continue
+        sub = _rk_centering_plate_submodel(emitted, r)
+        sub === nothing || (info[r.declaration] = sub)
+    end
+    info
+end
+
+# A fresh local name inside a component submodel, avoiding both its existing
+# locals and its formal arguments (which RKPPL forbids shadowing in `merge`).
+function _rk_centering_member_name!(sub, base)
+    name = Symbol(base)
+    k = 1
+    while name in sub.taken
+        k += 1
+        name = Symbol(base, "_", k)
+    end
+    push!(sub.taken, name)
+    push!(sub.locals, name)
+    name
+end
+
+_rk_centering_subst_symbol(ex, old::Symbol, new::Symbol) =
+    ex === old ? new :
+    ex isa Expr ? Expr(ex.head, (_rk_centering_subst_symbol(a, old, new) for a in ex.args)...) :
+    ex
+
+# Rewrite an expression written in a component submodel's local vocabulary into
+# one valid inside `plate[idx].<local> = ...`: formal parameters map to their
+# call actuals at `idx`, component locals map to `plate[idx].<local>`, and
+# top-level names/callables stay as-is.
+function _rk_centering_plate_expr(sub, idx::Symbol, ex)
+    if ex isa Symbol
+        haskey(sub.param_map, ex) && return _rk_centering_subst_symbol(sub.param_map[ex], sub.ivar, idx)
+        ex in sub.locals && return Expr(:., Expr(:ref, sub.plate, idx), QuoteNode(ex))
+        return ex
+    elseif !(ex isa Expr)
+        return ex
+    elseif Meta.isexpr(ex, :., 2)
+        return ex.args[2] isa QuoteNode ?
+            Expr(:., _rk_centering_plate_expr(sub, idx, ex.args[1]), ex.args[2]) :
+            Expr(:., ex.args[1], _rk_centering_plate_expr(sub, idx, ex.args[2]))
+    elseif Meta.isexpr(ex, :kw, 2)
+        return Expr(:kw, ex.args[1], _rk_centering_plate_expr(sub, idx, ex.args[2]))
+    elseif Meta.isexpr(ex, :call)
+        return Expr(:call, ex.args[1], (_rk_centering_plate_expr(sub, idx, a) for a in ex.args[2:end])...)
+    end
+    Expr(ex.head, (_rk_centering_plate_expr(sub, idx, a) for a in ex.args)...)
+end
+
+# Program expression (in component-local vocabulary, or top-level for a shared
+# parameter) holding coordinate `i` of member `m`. `nothing` if `i` belongs to
+# another member or has no layout entry.
+function _rk_centering_member_coordinate(cx::_RKCenteringContext, sub, m::Int, i::Int)
+    prefix = string(sub.plate, ".")
+    for (name, e) in cx.entries
+        e.offset <= i < e.offset + e.size || continue
+        sname = String(name)
+        if !startswith(sname, prefix)
+            expr = cx.names[i] == sname ? _rk_centering_path(name) :
+                Expr(:ref, _rk_centering_path(name), i - e.offset + 1)
+            return (; entry=name, local_entry=nothing, expr, e.transform)
+        end
+        local_name = Symbol(sname[ncodeunits(prefix)+1:end])
+        cname = cx.names[i]
+        startswith(cname, sname) || return nothing
+        member_tag = string(".", m)
+        suffix = cname[ncodeunits(sname)+1:end]
+        if suffix == member_tag
+            return (; entry=name, local_entry=local_name,
+                      expr=_rk_centering_path(local_name), e.transform)
+        elseif startswith(suffix, string(member_tag, "."))
+            rest = suffix[ncodeunits(member_tag)+2:end]
+            idxs = parse.(Int, split(rest, '.'))
+            return (; entry=name, local_entry=local_name,
+                      expr=Expr(:ref, _rk_centering_path(local_name), idxs...), e.transform)
+        end
+        return nothing
+    end
+    nothing
+end
+
+function _rk_centering_member_log_scale(cx::_RKCenteringContext, sub, m::Int, ls)
+    parts = Any[]
+    ls.constant == 0 || push!(parts, Float64(ls.constant))
+    for a in Iterators.flatten((ls.linear, ls.bounded))
+        v = _rk_centering_member_coordinate(cx, sub, m, a.coordinate)
+        v !== nothing && v.transform in _RK_CENTERING_POSITIVE ||
+            return "its scale coordinate does not name a positive program value"
+        push!(parts, _rk_centering_weighted(a.weight, Expr(:call, :log, v.expr)))
+    end
+    for a in ls.unit
+        v = _rk_centering_member_coordinate(cx, sub, m, a.coordinate)
+        v !== nothing && v.transform in (:logistic, :interval) ||
+            return "its scale reads a coordinate that is not a unit-interval program value"
+        a.log_weight == 0 ||
+            push!(parts, _rk_centering_weighted(a.log_weight, Expr(:call, :log, v.expr)))
+        a.log1m_weight == 0 || push!(parts, _rk_centering_weighted(a.log1m_weight,
+            Expr(:call, :log1p, Expr(:call, :-, v.expr))))
+    end
+    for a in ls.simplex
+        v = _rk_centering_member_coordinate(cx, sub, m, first(a.coordinates))
+        v === nothing && return "its scale reads a simplex the layout does not name"
+        e = cx.entries[v.entry]
+        if v.local_entry === nothing
+            e.transform === :simplex && a.coordinates == collect(e.offset:(e.offset + e.size - 1)) ||
+                return "its scale reads a share that is not one whole simplex program value"
+            push!(parts, _rk_centering_weighted(a.weight, Expr(:call, :log,
+                Expr(:ref, _rk_centering_path(v.entry), a.entry))))
+        else
+            n = length(a.coordinates)
+            e.transform === :simplex && e.size == sub.n_members * n &&
+                a.coordinates == collect((e.offset + (m - 1) * n):(e.offset + m * n - 1)) ||
+                return "its scale reads a share that is not one whole simplex program value"
+            push!(parts, _rk_centering_weighted(a.weight, Expr(:call, :log,
+                Expr(:ref, _rk_centering_path(v.local_entry), a.entry))))
+        end
+    end
+    isempty(parts) ? 0.0 : length(parts) == 1 ? only(parts) : Expr(:call, :+, parts...)
+end
+
+function _rk_centering_member_matched(cx::_RKCenteringContext, sub, m::Int, margin, i::Int)
+    for r in sub.record.members
+        r.kind === :population && r.predictor === margin.predictor &&
+            r.coefficient === margin.coefficient || continue
+        index = get(r, :index, ())
+        entry_name = Symbol(sub.plate, ".", r.declaration)
+        name = isempty(index) ? string(entry_name, ".", m) :
+            string(entry_name, ".", m, ".", join(index, "."))
+        name == cx.names[i] && haskey(cx.entries, entry_name) &&
+            cx.entries[entry_name].transform === :identity || continue
+        path = _rk_centering_path(r.declaration)
+        return isempty(index) ? path : Expr(:ref, path, index...)
+    end
+    return "its matched coefficient `$(cx.names[i])` is not an unbounded population value"
+end
+
+function _rk_centering_member_component_coordinates(cx::_RKCenteringContext, sub, m::Int, c)
+    entry_name = Symbol(sub.plate, ".", c.declaration)
+    haskey(cx.entries, entry_name) || return "population coefficients `$(entry_name)` have no layout entry"
+    e = cx.entries[entry_name]
+    if c.column === nothing
+        e.size == sub.n_members * c.ncoef || return "population coefficients `$(entry_name)` have " *
+            "$(e.size) coordinates for $(sub.n_members) members of $(c.ncoef) records"
+        base = e.offset + (m - 1) * c.ncoef
+        coords = collect(base:(base + c.ncoef - 1))
+        ok = (c.ncoef == 1 && cx.names[base] == "$(entry_name).$m") ||
+            all(cx.names[i] == "$(entry_name).$m.$j" for (j, i) in enumerate(coords))
+        ok || return "population coefficients `$(entry_name)` are not packed in member order"
+        return coords
+    end
+    t = c.column
+    e.size % (sub.n_members * c.ncoef) == 0 || return "joint population coefficients `$(entry_name)` " *
+        "are not packed coefficients × predictors per member"
+    ntargets = e.size ÷ (sub.n_members * c.ncoef)
+    t <= ntargets || return "joint population coefficients `$(entry_name)` have no column $t"
+    base = e.offset + (m - 1) * (c.ncoef * ntargets) + (t - 1) * c.ncoef
+    coords = collect(base:(base + c.ncoef - 1))
+    all(cx.names[i] == "$(entry_name).$m.$j.$t" for (j, i) in enumerate(coords)) ||
+        return "joint population coefficients `$(entry_name)` are not packed " *
+            "coefficients × predictors as their records name them"
+    coords
+end
+
+# An HSGP term (ungrouped or grouped `by = g`) inside a record component
+# (`curves[e.id] ~ trend(e)`): one chart cell over the plate's packed weights
+# `<plate>.<term>.beta_raw` (vector per member) or `<plate>.<term>.<weights>`
+# (levels × basis functions matrix per member) in plate-then-column order
+# (RKPPL 0.1.408 / 0.1.411+).
+function _rk_centering_member_hsgp(cx::_RKCenteringContext, rows, b, ids,
+                                   sub, local_term::Symbol, plates::Set{Symbol})
+    haskey(sub.hsgps, local_term) || return "no HSGP record names the member term"
+    record = sub.hsgps[local_term]
+    plate = sub.plate
+    scoped_term = Symbol(plate, ".", local_term)
+    latent = record.grouped ? Symbol(scoped_term, ".", record.locals.weights) :
+        Symbol(scoped_term, ".beta_raw")
+    ids = sort(ids; by=i -> rows.cells[i].effect)
+    cells = rows.cells[ids]
+    _rk_centering_whole(cx, latent, [c.effect for c in cells]) ||
+        return _RK_CENTERING_NOT_WHOLE
+    record.spectral isa Symbol || return "no program value holds its spectral scales"
+    all(c -> c.target == first(b.target), cells) || return "its basis functions have " *
+        "different compiled frames"
+    raw_basis = record.fit isa Pair ? first(record.fit) : record.fit
+    basis = raw_basis === nothing ? nothing : get(sub.record.member_fits, raw_basis, raw_basis)
+    table = nothing
+    member_n_levels = 1
+    if record.grouped
+        table = get(sub.level_tables, local_term, nothing)
+        table === nothing && return "its levels are not read from a fitted level table"
+        by_member = [Int[] for _ in 1:sub.n_members]
+        for id in ids
+            part = _rk_centering_plate_part(rows.blocks[rows.cells[id].block].term, plates)
+            part !== nothing && 1 <= part.index <= sub.n_members ||
+                return "its cells are not indexed by member in plate order"
+            push!(by_member[part.index], id)
+        end
+        reduce(vcat, by_member; init=Int[]) == ids ||
+            return "its cells are not packed in plate order"
+        member_n_levels = zeros(Int, sub.n_members)
+        for m in 1:sub.n_members
+            m_ids = by_member[m]
+            isempty(m_ids) && continue
+            m_cells = rows.cells[m_ids]
+            G_m = maximum(c.level_index for c in m_cells)
+            n_basis_m = rows.blocks[first(m_cells).block].n_basis
+            length(m_cells) == G_m * n_basis_m &&
+                all(c.term == (pos - 1) ÷ G_m + 1 && c.level_index == mod1(pos, G_m)
+                    for (pos, c) in enumerate(m_cells)) ||
+                return "its member cells are not levels × basis functions in packed order"
+            member_n_levels[m] = G_m
+        end
+    end
+    (; kind=:hsgp, b, ids, latent, record, basis, table, n_levels=member_n_levels,
+       plate, local_term, sub, term=scoped_term,
+       spectral=Symbol(scoped_term, ".", record.spectral))
+end
+
+# A random-effect block inside a record component (`curves[e.id] ~ shift(e)`):
+# one chart cell over the plate's packed matrix `<plate>.<z>` (levels × terms
+# per member, in plate-then-column order; RKPPL 0.1.411+). Every non-empty
+# member must agree on the symbolic scale, correlation and location expressions;
+# per-member level counts and population projection weights are verified against
+# `adaptive_centering_cells` for every member.
+function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
+                                    local_binding::Symbol, ids, plates::Set{Symbol})
+    haskey(sub.ranefs, local_binding) || return "its random-effect record is not an ordinary " *
+        "or R2D2-scaled block"
+    record = sub.ranefs[local_binding]
+    plate = sub.plate
+    latent = Symbol(plate, ".", record.z)
+    ids = sort(ids; by=i -> rows.cells[i].effect)
+    cells = rows.cells[ids]
+    _rk_centering_whole(cx, latent, [c.effect for c in cells]) ||
+        return _RK_CENTERING_NOT_WHOLE
+    any(c -> !isempty(c.location.containers), cells) && return "centred on the cells " *
+        "of a containing grouping (nested cells)"
+    any(c -> !isempty(c.location.walks), cells) && return "centred on rw walk cells " *
+        "(nested cells)"
+    any(c -> any(t -> t.log_scale != 0, c.location.terms), cells) && return "centred " *
+        "on a sum-to-zero rw walk's path, scaled by the walk's SD"
+    K = length(record.margins)
+    by_member = [Int[] for _ in 1:sub.n_members]
+    member_blocks = Vector{Any}(fill(nothing, sub.n_members))
+    for id in ids
+        c = rows.cells[id]
+        b = rows.blocks[c.block]
+        part = _rk_centering_plate_part(b.binding, plates)
+        part !== nothing && 1 <= part.index <= sub.n_members ||
+            return "its cells are not indexed by member in plate order"
+        m = part.index
+        push!(by_member[m], id)
+        if member_blocks[m] === nothing
+            member_blocks[m] = b
+        elseif member_blocks[m].block != b.block
+            return "its member has multiple random-effect blocks for one latent"
+        end
+    end
+    reduce(vcat, by_member; init=Int[]) == ids ||
+        return "its cells are not packed in plate order"
+    active = [m for m in 1:sub.n_members if member_blocks[m] !== nothing]
+    isempty(active) && return _RK_CENTERING_NOT_WHOLE
+    ref_b = member_blocks[first(active)]
+    all(m -> member_blocks[m].target == ref_b.target, active) ||
+        return "its members have different compiled frames"
+    member_n_levels = zeros(Int, sub.n_members)
+    for m in active
+        b_m = member_blocks[m]
+        G_m = b_m.n_levels
+        m_cells = rows.cells[by_member[m]]
+        b_m.n_terms == K && length(m_cells) == G_m * K &&
+            all(c.term == (pos - 1) ÷ G_m + 1 && c.level_index == mod1(pos, G_m)
+                for (pos, c) in enumerate(m_cells)) ||
+            return "its member cells are not the latent's levels × terms in packed order"
+        member_n_levels[m] = G_m
+    end
+    log_scale = Any[]
+    for k in 1:K
+        first_ls = nothing
+        for m in active
+            ls = _rk_centering_member_log_scale(cx, sub, m, member_blocks[m].log_scales[k])
+            ls isa AbstractString && return ls
+            if first_ls === nothing
+                first_ls = ls
+            elseif first_ls != ls
+                return "its members have different scale expressions"
+            end
+        end
+        push!(log_scale, first_ls)
+    end
+    log_diagonal = Any[0.0 for _ in 1:K]
+    if K > 1
+        if all(m -> !isempty(member_blocks[m].correlation.free), active)
+            L = get(record, :L, nothing)
+            e = L === nothing ? nothing : get(cx.entries, Symbol(plate, ".", L), nothing)
+            nfree = K * (K - 1) ÷ 2
+            e !== nothing && e.size == sub.n_members * nfree &&
+                all(m -> member_blocks[m].correlation.free ==
+                    collect((e.offset + (m - 1) * nfree):(e.offset + m * nfree - 1)), active) ||
+                return "its correlation factor is neither the program's sampled `L` " *
+                    "nor a known correlation the rows state"
+            for k in 2:K
+                log_diagonal[k] = Expr(:call, :log, Expr(:ref, _rk_centering_path(L), k, k))
+            end
+        elseif all(m -> isempty(member_blocks[m].correlation.free) &&
+                length(member_blocks[m].correlation.cpc) == K * (K - 1) ÷ 2, active)
+            first_diag = nothing
+            for m in active
+                cpc = member_blocks[m].correlation.cpc
+                diag_m = Any[0.0 for _ in 1:K]
+                for k in 2:K
+                    first_idx = (k - 1) * (k - 2) ÷ 2
+                    diag_m[k] = sum(log1p(-cpc[first_idx + j]^2) for j in 1:(k - 1)) / 2
+                end
+                if first_diag === nothing
+                    first_diag = diag_m
+                elseif first_diag != diag_m
+                    return "its members have different known correlations"
+                end
+            end
+            log_diagonal = first_diag
+        else
+            return "its correlation factor is neither the program's sampled `L` " *
+                "nor a known correlation the rows state"
+        end
+    end
+    mixing = nothing
+    if any(m -> !isempty(member_blocks[m].mixing), active)
+        mixing = get(record, :mixing, nothing)
+        e = mixing === nothing ? nothing : get(cx.entries, Symbol(plate, ".", mixing), nothing)
+        all_mixing = reduce(vcat, (member_blocks[m].mixing for m in active); init=Int[])
+        e !== nothing && e.transform === :exp &&
+            all_mixing == collect(e.offset:(e.offset + e.size - 1)) ||
+            return "its Student-t mixing weights are not one program value `w` " *
+                "sampled as `exp` of the rows' coordinates"
+    end
+    table = get(sub.level_tables, local_binding, nothing)
+    local_table = nothing
+    if table !== nothing
+        call = get(sub.calls, local_binding, nothing)
+        if call !== nothing && length(call.args) >= 2 && call.args[2] isa Symbol &&
+                get(sub.param_outer, call.args[2], nothing) == (table, true)
+            local_table = call.args[2]
+        else
+            table = nothing
+        end
+    end
+    # A plate matrix's named log-scale endpoint must match each member's shape
+    # (G_i × K), even for K = 1; only a constant literal avoids sizing by table.
+    (K > 1 || mixing !== nothing || !(only(log_scale) isa Real)) && table === nothing &&
+        return "its levels are not read from a fitted level table"
+    is_data_col(col) = col === nothing ||
+        (haskey(sub.param_outer, col) && haskey(cx.rk.plan.columns, first(sub.param_outer[col])))
+    terms = NamedTuple[]
+    for k in 1:K
+        m_ids_k = Dict{Int,Vector{Int}}()
+        reads_k = Dict{Int,Set{Int}}()
+        for m in active
+            G_m = member_n_levels[m]
+            slice = by_member[m][((k - 1) * G_m + 1):(k * G_m)]
+            m_ids_k[m] = slice
+            reads_k[m] = Set{Int}(j for id in slice
+                for c in (rows.cells[id],)
+                for j in Iterators.flatten(((c.location.coefficient,),
+                    (t.coordinate for t in c.location.terms))) if j != 0)
+        end
+        read = _rk_centering_ranef_read_in(sub.assignments, local_binding, k)
+        if all(m -> isempty(reads_k[m]), active)
+            push!(terms, (; k, read, population=nothing, joint=nothing, matched=nothing,
+                member_ids=m_ids_k, member_covered=nothing))
+            continue
+        end
+        read === nothing && return "the program reads the block in a form the bridge " *
+            "does not parse (not `b[level, $k]` or `b[level, $k] .* column`)"
+        table === nothing && return "its levels are not read from a fitted level table"
+        margin = rows.cells[first(m_ids_k[first(active)])].margin
+        margin === nothing && return "its cells name no margin whose population the location reads"
+        predictor = margin.predictor
+        joint = _rk_centering_joint_design_in(sub.assignments, sub.record.members,
+            local_binding, record.group, k, predictor, read)
+        joint isa AbstractString && return joint
+        columns = joint === nothing ? (read.column,) : joint.columns
+        if any(c -> !is_data_col(c), columns)
+            first_matched = nothing
+            for m in active
+                m_cells_k = rows.cells[m_ids_k[m]]
+                i_m = first(m_cells_k).location.coefficient
+                i_m != 0 && all(c -> c.location.coefficient == i_m && isempty(c.location.terms),
+                                m_cells_k) ||
+                    return "its location projects other terms onto a model-valued random-effect " *
+                        "column on `$predictor`, which has no data-only design"
+                matched = _rk_centering_member_matched(cx, sub, m, margin, i_m)
+                matched isa AbstractString && return matched
+                if first_matched === nothing
+                    first_matched = matched
+                elseif first_matched != matched
+                    return "its members match different population coefficients"
+                end
+            end
+            push!(terms, (; k, read, population=nothing, joint=nothing, matched=first_matched,
+                member_ids=m_ids_k, member_covered=nothing))
+            continue
+        end
+        population = _rk_centering_population_in(sub.assignments, sub.calls, sub.record.members,
+            cx.entries, read.name; entry_name=s -> Symbol(plate, ".", s))
+        population === nothing && return "the program's population summands are not in " *
+            "a form the bridge reads"
+        member_covered = Dict{Int,Dict{Int,Any}}()
+        for m in active
+            covered_m = Dict{Int,Any}()
+            for (ci, c) in enumerate(population.components)
+                coords = _rk_centering_member_component_coordinates(cx, sub, m, c)
+                coords isa AbstractString && return coords
+                transform = cx.entries[Symbol(plate, ".", c.declaration)].transform
+                for (j, x) in enumerate(coords)
+                    covered_m[x] = (; kind=:component, k=ci, j, transform)
+                end
+            end
+            for (fi, f) in enumerate(population.factors)
+                entry_name = Symbol(plate, ".", f.declaration)
+                haskey(cx.entries, entry_name) ||
+                    return "population factor `$(entry_name)` has no layout entry"
+                e = cx.entries[entry_name]
+                fprefix = "$(entry_name).$m."
+                for idx in e.offset:(e.offset + e.size - 1)
+                    startswith(cx.names[idx], fprefix) || continue
+                    l = parse(Int, cx.names[idx][ncodeunits(fprefix)+1:end])
+                    covered_m[idx] = (; kind=:factor, k=fi, code=l + f.offset, e.transform)
+                end
+            end
+            for j in sort!(collect(reads_k[m]))
+                haskey(covered_m, j) || return "its location reads `$(cx.names[j])`, which is " *
+                    "not a population coefficient the bridge expresses"
+            end
+            for (_, c) in covered_m
+                c.transform === :identity || return "the population coefficient " *
+                    "its location would read is not an unbounded coordinate"
+            end
+            member_covered[m] = covered_m
+        end
+        push!(terms, (; k, read, population, joint, matched=nothing,
+            member_ids=m_ids_k, member_covered))
+    end
+    levels = [t.read.level for t in terms if t.read !== nothing]
+    allequal(levels) || return "its terms read different level indices"
+    (; kind=:ranef, b=ref_b, ids, latent, record, log_scale, log_diagonal, mixing,
+       table, local_table, terms, level_index=isempty(levels) ? nothing : first(levels),
+       plate, sub, member_n_levels, active, n_terms=K)
+end
+
+function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key)
+    sub = p.sub
+    idx = sub.ivar
+    defs = Any[]
+    define!(base, rhs, doc) = begin
+        local_name = _rk_centering_member_name!(sub, string(base, "_", key))
+        lhs = Expr(:., Expr(:ref, sub.plate, idx), QuoteNode(local_name))
+        scoped_rhs = _rk_centering_plate_expr(sub, idx, rhs)
+        push!(defs, _rk_documented_definition(Expr(:(=), lhs, scoped_rhs),
+            _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl")))))
+        local_name
+    end
+    K = p.n_terms
+    n_levels = p.local_table === nothing ? nothing : Expr(:call, :length, p.local_table)
+    log_scale = if K == 1 && p.mixing === nothing && only(p.log_scale) isa Real
+        Float64(only(p.log_scale))
+    elseif K == 1 && p.mixing === nothing
+        local_ls = define!("centering_log_scale",
+            Expr(:call, :.+, Expr(:call, :reshape, Expr(:call, :zeros, n_levels), :(:), 1),
+                 only(p.log_scale)),
+            "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
+            "levels × 1: the log of the block's scale.")
+        Symbol(sub.plate, ".", local_ls)
+    else
+        per_term = [d == 0 ? s : Expr(:call, :+, s, d)
+                    for (s, d) in zip(p.log_scale, p.log_diagonal)]
+        by_level = p.mixing === nothing ? Expr(:call, :zeros, n_levels) :
+            Expr(:call, :.*, 0.5, Expr(:., :log, Expr(:tuple, _rk_centering_path(p.mixing))))
+        local_ls = define!("centering_log_scale", Expr(:call, :.+,
+                Expr(:call, :reshape, by_level, :(:), 1),
+                Expr(:call, :reshape, Expr(:vect, per_term...), 1, :(:))),
+            "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
+            "levels × terms: per term the log of its scale" * (K > 1 ? " and of its " *
+            "correlation factor's diagonal entry" : "") * (p.mixing === nothing ? "" :
+            ", and per level half the log of its Student-t mixing weight") * ".")
+        Symbol(sub.plate, ".", local_ls)
+    end
+    columns = Any[]
+    for t in p.terms
+        if t.population === nothing
+            push!(columns, t.matched === nothing ? nothing :
+                Expr(:call, :.+, Expr(:call, :zeros, n_levels), t.matched))
+            continue
+        end
+        level = t.read.level
+        ones_column = Expr(:call, :ones, Expr(:call, :length, level))
+        design = t.read.column === nothing ? ones_column : t.read.column
+        joint = t.joint === nothing ? nothing : define!("centering_design",
+            Expr(:call, :hcat, (c === nothing ? ones_column : c for c in t.joint.columns)...),
+            "The per-member random-effect design of `$(p.b.group)` on the predictor " *
+            "term $(t.k) of `$(p.latent)` enters (data-only): one column per random-effect term.")
+        summands = Any[]
+        for c in t.population.components
+            population_design = c.design === nothing ?
+                Expr(:call, :ones, Expr(:call, :length, level), 1) : c.design
+            described = c.design === nothing ? "the constant intercept column" :
+                "`$(c.design)`'s columns"
+            weights = define!("centering_weights", joint === nothing ?
+                Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
+                Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
+                     population_design, n_levels),
+                "Per-member least-squares weights of $described on each level's design " *
+                "(data-only), the weights of `$(p.latent)`'s cell locations.")
+            coefficient = c.column === nothing ? _rk_centering_path(c.declaration) :
+                Expr(:ref, _rk_centering_path(c.declaration), :(:), c.column)
+            push!(summands, c.design === nothing ?
+                Expr(:call, :.*, Expr(:call, :vec, weights), coefficient) :
+                Expr(:call, :*, weights, coefficient))
+        end
+        for f in t.population.factors
+            index = define!("centering_share_index",
+                Expr(:call, :brm_level_share_index, level, f.codes, n_levels),
+                "Per-member codes of `$(f.declaration)` each level's rows hold (data-only).")
+            weights = define!("centering_share_weights", joint === nothing ?
+                Expr(:call, :brm_level_share_weights, level, design, f.codes, n_levels) :
+                Expr(:call, :brm_level_joint_share_weights, level, joint, t.joint.m,
+                     f.codes, n_levels),
+                "Per-member least-squares weights of those codes on each level's design (data-only).")
+            push!(summands, Expr(:call, :vec, Expr(:call, :sum,
+                Expr(:parameters, Expr(:kw, :dims, 2)),
+                Expr(:call, :.*, weights, Expr(:ref, f.vector, index)))))
+        end
+        push!(columns, length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...))
+    end
+    all(isnothing, columns) && return defs, 0.0, log_scale
+    value = K == 1 ? Expr(:call, :reshape, only(columns), :(:), 1) :
+        Expr(:call, :hcat, (c === nothing ? Expr(:call, :zeros, n_levels) : c
+                            for c in columns)...)
+    local_loc = define!("centering_location", value,
+        "The per-member location of `$(p.latent)`'s adaptive-centring cells at each level" *
+        (K > 1 ? ", one column per term" : "") * ".")
+    defs, Symbol(sub.plate, ".", local_loc), log_scale
+end
+
+# Program port name holding a member-local data symbol (a formal parameter's
+# outer vector/value, or a plate-scoped local).
+_rk_centering_member_port(sub, sym::Symbol) =
+    haskey(sub.param_outer, sym) ? first(sub.param_outer[sym]) : Symbol(sub.plate, ".", sym)
+
+function _rk_centering_member_data_value(sub, sym::Symbol, values, m::Int)
+    if haskey(sub.param_outer, sym)
+        outer, sliced = sub.param_outer[sym]
+        return sliced ? values[outer][m] : values[outer]
+    end
+    values[Symbol(sub.plate, ".", sym)][m]
+end
+
+function _rk_centering_check_member_weights(rows, p, values)
+    sub = p.sub
+    if p.table !== nothing && haskey(values, p.table)
+        tables = values[p.table]
+        length(tables) == sub.n_members || return "its program's level table holds " *
+            "$(length(tables)) members for $(sub.n_members) record members"
+        for m in 1:sub.n_members
+            n_m = length(tables[m])
+            n_m == p.member_n_levels[m] || return "member $m's level table holds $n_m " *
+                "levels for $(p.member_n_levels[m]) cells"
+        end
+    end
+    for t in p.terms
+        t.population === nothing && continue
+        syms = Symbol[t.read.level]
+        t.read.column === nothing || push!(syms, t.read.column)
+        t.joint === nothing || append!(syms, (c for c in t.joint.columns if c !== nothing))
+        append!(syms, (c.design for c in t.population.components if c.design !== nothing))
+        append!(syms, (f.codes for f in t.population.factors))
+        unique!(syms)
+        for m in p.active
+            G_m = p.member_n_levels[m]
+            mvals = Dict{Symbol,Any}(s => _rk_centering_member_data_value(sub, s, values, m)
+                for s in syms)
+            mt = (; t..., ids=t.member_ids[m], covered=t.member_covered[m])
+            why = _rk_centering_check_term_weights(rows, mt, mvals, G_m)
+            why === nothing || return "member $m: $why"
+        end
+    end
+    nothing
+end
+
 function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
+    if p.plate !== nothing
+        idx = p.sub.ivar
+        local_log = :brm_centering_log_scale_value
+        lhs = Expr(:., Expr(:., Expr(:ref, p.plate, idx), QuoteNode(p.local_term)),
+            QuoteNode(local_log))
+        spec_expr = Expr(:., Expr(:., Expr(:ref, p.plate, idx), QuoteNode(p.local_term)),
+            QuoteNode(p.record.spectral))
+        log_scale = Expr(:call, :brm_centering_log_scale, spec_expr)
+        doc = "The per-member log scale of `$(p.latent)`'s adaptive-centring cells: " *
+            "the log of the spectral scales `$(p.spectral)`, floored smoothly at `exp(-150)`."
+        if p.table !== nothing
+            log_scale = Expr(:call, :.+,
+                Expr(:call, :reshape, Expr(:call, :zeros,
+                    Expr(:call, :length, Expr(:ref, p.table, idx))), :(:), 1),
+                Expr(:call, :reshape, log_scale, 1, :(:)))
+            doc = "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
+                "levels × basis functions: in every level of `$(p.table)` the log of the " *
+                "spectral scales `$(p.spectral)` the levels share, floored smoothly at `exp(-150)`."
+        end
+        def = _rk_documented_definition(Expr(:(=), lhs, log_scale),
+            _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
+        return Any[def], 0.0, Symbol(p.term, ".", local_log)
+    end
     name = _rk_centering_name!(cx, string("centering_log_scale_", key))
     log_scale = Expr(:call, :brm_centering_log_scale, _rk_centering_path(p.spectral))
     doc = "The log scale of `$(p.latent)`'s adaptive-centring cells: the log of the " *
@@ -980,6 +1700,17 @@ end
 # Check the program's level table against the coordinate record.
 function _rk_centering_check_levels(p, values)
     p.table === nothing && return nothing
+    if p.plate !== nothing
+        tables = values[p.table]
+        length(tables) == length(p.n_levels) || return "its program's level table holds " *
+            "$(length(tables)) members for $(length(p.n_levels)) record members"
+        for (m, expected) in enumerate(p.n_levels)
+            n = length(tables[m])
+            n == expected || return "member $m's level table holds $n levels for " *
+                "$expected levels of cells"
+        end
+        return nothing
+    end
     n = length(values[p.table])
     n == p.n_levels || return "its program's level table holds $n levels for " *
         "$(p.n_levels) levels of cells"
@@ -990,14 +1721,24 @@ end
 # slope column; `columns`, `margins`, `mixing` and `correlation` describe every
 # block, a correlated block's terms in order.
 function _rk_centering_ranef_design(p)
-    columns = Tuple(t.read === nothing ? nothing : t.read.column for t in p.terms)
-    common = (; family=:ranef, rows=p.ids, grouping=p.b.group, level_index=p.level_index,
+    columns = Tuple(t.read === nothing ? nothing :
+        p.plate === nothing ? t.read.column :
+        t.read.column === nothing ? nothing :
+        _rk_centering_member_port(p.sub, t.read.column) for t in p.terms)
+    level_index = p.level_index === nothing ? nothing :
+        p.plate === nothing ? p.level_index : Symbol(p.plate, ".", p.level_index)
+    mixing = p.mixing === nothing ? nothing :
+        p.plate === nothing ? p.mixing : Symbol(p.plate, ".", p.mixing)
+    corr = p.n_terms > 1 && !isempty(p.b.correlation.free) ?
+        get(p.record, :L, nothing) : nothing
+    correlation = corr === nothing ? nothing :
+        p.plate === nothing ? corr : Symbol(p.plate, ".", corr)
+    common = (; family=:ranef, rows=p.ids, grouping=p.b.group, level_index,
         levels=p.table)
-    rest = (; n_terms=p.b.n_terms, columns,
+    rest = (; n_terms=p.n_terms, columns,
         margins=Tuple(p.b.margins),
-        mixing=p.mixing, correlation=p.b.n_terms > 1 && !isempty(p.b.correlation.free) ?
-            get(p.record, :L, nothing) : nothing)
-    p.b.n_terms == 1 ? merge(common, (; column=only(columns)), rest) : merge(common, rest)
+        mixing, correlation)
+    p.n_terms == 1 ? merge(common, (; column=only(columns)), rest) : merge(common, rest)
 end
 
 # ---- The public call ---------------------------------------------------------
@@ -1006,13 +1747,30 @@ _rk_centering_key(latent::Symbol) = replace(String(latent), r"[^A-Za-z0-9_]" => 
 
 # Index each row once. A grouped HSGP term has a basis block per level but
 # one latent, so collect all of its rows at the first block for that term.
-function _rk_centering_block_rows(rows)
+# An HSGP or random-effect block inside a record component shares one
+# plate-scoped latent across all members, so collect every member's rows at
+# the first member's block.
+function _rk_centering_block_rows(rows, plate_info)
+    plates = Set(keys(plate_info))
     ids = [Int[] for _ in rows.blocks]
-    first_basis = Dict{Symbol,Int}()
+    first_group = Dict{Any,Int}()
     for c in rows.cells
         b = rows.blocks[c.block]
-        block = b.family === :hsgp && b.kind === :basis ?
-            get!(first_basis, b.term, b.block) : b.block
+        block = if b.family === :hsgp && b.kind === :basis
+            part = _rk_centering_plate_part(b.term, plates)
+            key = part !== nothing && haskey(plate_info[part.plate].hsgps, part.local_name) ?
+                (:hsgp, part.plate, part.local_name) : (:hsgp, b.term)
+            get!(first_group, key, b.block)
+        elseif b.family === :ranef
+            part = _rk_centering_plate_part(b.binding, plates)
+            if part !== nothing && haskey(plate_info[part.plate].ranefs, part.local_name)
+                get!(first_group, (:ranef, part.plate, part.local_name), b.block)
+            else
+                b.block
+            end
+        else
+            b.block
+        end
         push!(ids[block], c.cell)
     end
     ids
@@ -1125,24 +1883,32 @@ the term's hyperparameters). Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,
-`car` and `cdar` cells.
+`car` and `cdar` cells. Rows are read as `adaptive_centering_cells(rk;
+cdar_coordinates = :innovations)` gives them: the cdar level frame has no
+cells, and its walks stay in the emitted frame here.
 Walks with derived scales and sum-to-zero walks have no innovation rows in
 `adaptive_centering_cells`, so this bridge does not add cells for them.
 
-For a record component such as `curves[e.id] ~ trend(e)`, each member's
-HSGP and random-effect rows appear in `skipped`: ReactiveKernelsPPL
-cannot select a plate submodel's array of draws as a packed chart latent,
-even when the members have equal sizes. Omitting these cells does not
-remove any separate plain-JAX restriction on per-member matrix draws with
-unequal column widths.
+For a record component such as `curves[e.id] ~ trend(e)`, each member-level
+HSGP basis-weight block (ungrouped vector `<plate>.<term>.beta_raw` or grouped
+`by = g` matrix `<plate>.<term>.<weights>`, with `coupled = true`) and each
+covered member random-effect block (`<plate>.<z>`) becomes one plate-scoped
+chart cell over all members' packed draws in plate-then-column order (matching
+ReactiveKernelsPPL's plate vector and matrix chart endpoints). Other
+record-member rows (such as grouped HSGP level cells or unsupported block
+forms) appear in `skipped` with their reason.
 
 The keywords are those of `adaptive_centering_cells`. Needs ReactiveKernelsPPL
-≥ 0.1.396 (Boolean `coupled` metadata in `jax_source`'s `cells`) and the
-ReactiveKernels extension.
+≥ 0.1.411 (scoped plate vector and matrix chart endpoints in `jax_source`'s
+`cells`) and the ReactiveKernels extension.
 """
 function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
     names = String.(_rk_layout_coordinate_names(rk))
-    rows = adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields)
+    # This chart leaves every cdar walk in its emitted frame (below), so read
+    # the per-innovation rows: there, a block on the walk's predictor is a plain
+    # random-effect row, not a contrast of the level frame.
+    rows = adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
+                                    cdar_coordinates=:innovations)
     cx = _rk_centering_context(rk, names)
     skipped = NamedTuple[]
     skip!(ids, reason) = for id in ids
@@ -1150,12 +1916,26 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         push!(skipped, (; cell=c.cell, family=c.family, block=c.block, name=c.name, reason))
     end
     covered = NamedTuple[]
-    plates = Set(r.declaration for r in cx.records if r.kind === :cell_component)
-    for (b, ids) in zip(rows.blocks, _rk_centering_block_rows(rows))
+    plate_info = _rk_centering_plate_info(cx)
+    plates = Set(keys(plate_info))
+    all_plates = Set(r.declaration for r in cx.records if r.kind === :cell_component)
+    for (b, ids) in zip(rows.blocks, _rk_centering_block_rows(rows, plate_info))
         isempty(ids) && continue
-        if b.family in (:ranef, :hsgp) && _rk_record_root(b.binding) in plates
-            skip!(ids, "record member `$(b.binding)` draws an array inside a plate " *
-                "submodel. RKPPL centering cannot select that array as a packed latent.")
+        part = b.family === :hsgp && b.kind === :basis ?
+            _rk_centering_plate_part(b.term, plates) :
+            b.family === :ranef ? _rk_centering_plate_part(b.binding, plates) : nothing
+        if part !== nothing
+            sub = plate_info[part.plate]
+            p = b.family === :hsgp ?
+                _rk_centering_member_hsgp(cx, rows, b, ids, sub, part.local_name, plates) :
+                _rk_centering_member_ranef(cx, rows, sub, part.local_name, ids, plates)
+            p isa AbstractString ? skip!(ids, p) : push!(covered, p)
+            continue
+        end
+        if b.family in (:ranef, :hsgp) && _rk_record_root(b.binding) in all_plates
+            skip!(ids, b.family === :hsgp && b.kind !== :basis ?
+                "a grouped HSGP term's level cells (correlated levels)" :
+                "record member `$(b.binding)` has no plate submodel layout the bridge reads")
             continue
         end
         p = b.family === :ranef ? _rk_centering_ranef(cx, rows, b, ids) :
@@ -1166,19 +1946,30 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         p isa AbstractString ? skip!(ids, p) : push!(covered, p)
     end
     # The location weights, checked against the rows on the program's data.
-    needed = unique!(Symbol[s for p in covered if p.kind === :ranef
-        for s in Iterators.flatten((p.table === nothing ? () : (p.table,),
-            (s for t in p.terms if t.population !== nothing
-             for s in Iterators.flatten(((t.read.level,),
-                t.read.column === nothing ? () : (t.read.column,),
-                t.joint === nothing ? () : (c for c in t.joint.columns if c !== nothing),
-                (c.design for c in t.population.components if c.design !== nothing),
-                (f.codes for f in t.population.factors))))))])
-    union!(needed, (p.table for p in covered if p.kind === :hsgp && p.table !== nothing))
+    needed = Symbol[]
+    for p in covered
+        if p.kind === :ranef
+            p.table === nothing || push!(needed, p.table)
+            for t in p.terms
+                t.population === nothing && continue
+                port = p.plate === nothing ? identity : s -> _rk_centering_member_port(p.sub, s)
+                push!(needed, port(t.read.level))
+                t.read.column === nothing || push!(needed, port(t.read.column))
+                t.joint === nothing || append!(needed, (port(c) for c in t.joint.columns if c !== nothing))
+                append!(needed, (port(c.design) for c in t.population.components if c.design !== nothing))
+                append!(needed, (port(f.codes) for f in t.population.factors))
+            end
+        elseif p.kind === :hsgp && p.table !== nothing
+            push!(needed, p.table)
+        end
+    end
+    unique!(needed)
     values = isempty(needed) ? (;) : _rk_centering_values(rk, Tuple(needed))
     kept = NamedTuple[]
     for p in covered
-        why = p.kind === :ranef ? _rk_centering_check_weights(cx, rows, p, values) :
+        why = p.kind === :ranef ?
+                (p.plate === nothing ? _rk_centering_check_weights(cx, rows, p, values) :
+                    _rk_centering_check_member_weights(rows, p, values)) :
             p.kind === :hsgp ? _rk_centering_check_levels(p, values) : nothing
         why === nothing ? push!(kept, p) : skip!(p.ids, why)
     end
@@ -1190,7 +1981,9 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     designs = Pair{Symbol,Any}[]
     for p in kept
         key = _rk_centering_key(p.latent)
-        defs, location, log_scale = p.kind in (:ranef, :rw) ?
+        defs, location, log_scale = p.kind === :ranef && p.plate !== nothing ?
+            _rk_centering_member_ranef_definitions!(cx, p, key) :
+            p.kind in (:ranef, :rw) ?
             _rk_centering_ranef_definitions!(cx, p, key) :
             _rk_centering_hsgp_definitions!(cx, p, key)
         append!(definitions, defs)
@@ -1204,7 +1997,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
             p.kind === :rw ?
             (; family=:rw, rows=p.ids, term=p.b.binding, time=p.record.time,
                steps=p.record.steps, order=p.record.order) :
-            (; family=:hsgp, rows=p.ids, term=p.b.term, axes=p.record.axes,
+            (; family=:hsgp, rows=p.ids, term=p.term, axes=p.record.axes,
                basis=p.basis, spectral_scale=p.spectral, group=p.record.group,
                levels=p.table)))
     end

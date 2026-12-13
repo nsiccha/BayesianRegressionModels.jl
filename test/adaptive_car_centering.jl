@@ -438,7 +438,8 @@ end
     mixed_problem = car_ac_instantiate(mixed)
     mixed_names = BS.param_unc_names(mixed_problem.model)
     walk = BRM._adaptive_cdar_centering_blocks(mixed, mixed_names)
-    wrapped = adaptive_centering_problem(mixed, mixed_problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(mixed, mixed_problem, DI.AutoEnzyme();
+                                         cdar_coordinates=:innovations)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test ir.pairs[1][2].args[1].state isa CAR_AC_EXT.BRMJointAdaptiveCenteringState
     @test first.(ir.pairs) ==

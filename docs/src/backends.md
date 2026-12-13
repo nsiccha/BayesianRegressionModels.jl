@@ -184,18 +184,73 @@ and numerical settings remain runtime inputs; keep them in the model's data.
 The model's existing in-graph preparation does not need to be rewritten.
 
 Compile gradient entries with the static Enzyme plugin, following the
-[ReactiveKernels C++ guide](https://nsiccha.github.io/ReactiveKernels.jl/dev/cpp-rkppl).
+[ReactiveKernelsPPL C++ guide](https://nsiccha.github.io/ReactiveKernelsPPL.jl/dev/cpp-rkppl).
 Use `entry_data(rk_bound_plan(rk))` for the bound data inputs and
 `cpp_header(entry)` for their ABI. A C++ value/gradient check does not establish
 exported-C or WebAssembly parity; validate those artifacts in their own runtime.
 
 ## C++ export of random walks
 
-With ReactiveKernels 0.1.672 or later, use the same `cpp_entry` call above
-for `mu ~ 1 + rw(week)`. It accepts the walk's nested row indices and a
-range-valued response such as `0.2 .* (1:nt) ./ nt`. The bound Julia model
-keeps the range. Pass its values as a contiguous vector at the C interface.
+With ReactiveKernels 0.1.689 or later, export two entries for a walk over
+numeric week labels. Call `week_data` once per dataset, then reuse its
+results at every sampler position.
 
-The same library handles one week (no innovations) and multiple weeks.
-For static gradients through these inputs, use an LLVM 21 Enzyme plugin
-built from libEnzyme `f9225657` or later.
+```@eval
+Main.BRMDocsComparisons.comparison(
+    Main.BRMDocsComparisons.example_module(:WeeklyWalk), raw"""
+model = (@brm begin
+    mu ~ 0 + rw(week)
+    sd(mu, rw(week)) = 0.3
+    y .~ Normal.(mu, 1.0)
+end)((; week=[12, 3, 7, 3, 12], y=[1., 2., 3., 4., 5.]))
+""", :model; title="A weekly random walk with repeated observations")
+```
+
+```@example week_export
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+model = Main.BRMDocsComparisons.example_module(:WeeklyWalk).model # hide
+rk = RKBRMI(model)
+plan = rk_bound_plan(rk)
+raw = entry_data(plan; derived=false)
+data_entry = cpp_entry(rk.model, plan; want=:data, name=:week_data)
+target = cpp_entry(rk.model, plan; want=:sampler, name=:week_sampler)
+entries = [data_entry, target]
+r = cpp_r_bindings(entries)
+wasm = cpp_wasm_bindings(entries)
+prepare_data = prepare(entry_kernel(rk.model, plan; want=:data))
+prepare_data(raw)
+```
+
+The last line evaluates the same preparation in Julia. The fitted weeks
+`[3, 7, 12]` give three steps, one row of innovation indices `[[1, 2]]`
+and observation positions `[3, 1, 2, 1, 3]`. A single fitted week keeps
+one empty row. The same compiled library handles both sizes.
+
+In the [generated bindings](https://nsiccha.github.io/ReactiveKernels.jl/dev/cpp-bindings),
+give `week_data` the fields of `raw`, including the fitted labels
+`week_fit`. Join the returned fields with the raw inputs and the current
+`unconstrained` vector for `week_sampler`. Keep the nested rows intact.
+
+In R, the generated `.Call` functions take named lists.
+
+```r
+derived <- .Call("rk_r_week_data", raw)
+.Call("rk_r_week_sampler", c(list(unconstrained = z), raw, derived))
+```
+
+In JavaScript, use the object returned by `bind(instance.exports)`.
+
+```js
+const derived = api.week_data(raw)
+api.week_sampler({ ...raw, ...derived, unconstrained: z })
+```
+
+The sampler also accepts a range-valued response such as
+`0.2 .* (1:nt) ./ nt`. The bound Julia model keeps the range. Pass its
+values as a contiguous vector at the C interface.
+
+For native sampler gradients, add `gradient=:unconstrained` to the
+`week_sampler` entry and use an LLVM 21 Enzyme plugin built from
+libEnzyme `f9225657` or later. On wasm32 that build rejects the sampler
+gradient at a pointer store. The data entry and sampler value in the
+example above require no differentiation.

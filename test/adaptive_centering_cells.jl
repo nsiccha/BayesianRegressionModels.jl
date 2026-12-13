@@ -321,16 +321,20 @@ function check_parity(model, problem, names; trials=2, rng=Xoshiro(7), fd=true,
     kw = isnothing(fields) ? (;) : (; fields)
     isnothing(hsgp) || (kw = merge(kw, (; hsgp)))
     isnothing(hsgp_levels) || (kw = merge(kw, (; hsgp_levels)))
+    # The rows describe per-innovation `cdar` cells, the wrapper's explicit
+    # `cdar_coordinates = :innovations` frame; both read the same keywords.
+    kw = merge(kw, (; cdar_coordinates=:innovations))
     plan = adaptive_centering_cells(model, names; kw...)
+    wkw = kw
     n = length(plan.cells)
     check_rows(plan, adaptive_centering_controls(
-        adaptive_centering_problem(model, problem, AD; unc_names=names, kw...), model;
+        adaptive_centering_problem(model, problem, AD; unc_names=names, wkw...), model;
         unc_names=names), names)
     d = length(names)
     for controls in (rand(rng, [0.0, 0.3, 0.7, 1.0], n),
                      [rand(rng, 0:0.1:1) for _ in 1:n])[1:trials]
         adaptive = adaptive_centering_problem(model, problem, AD; unc_names=names,
-                                              centeredness=controls, kw...)
+                                              centeredness=controls, wkw...)
         x = 0.3 .* randn(rng, d)
         ljac, y = WarmupHMC.reparametrizer(adaptive)(copy(x))
         pljac, py = public_map(x, plan, controls)
@@ -383,7 +387,8 @@ function rk_parity(brmi; fields=false, hsgp=true, hsgp_levels=false)
     # The RK layout's coordinate names (brm-use, "RK readers").
     names = String.(ReactiveKernelsPPL.coordinate_names(rk.model.layout))
     # The default `unc_names` of the RKBRMI method is that layout.
-    default = adaptive_centering_cells(rk; fields, hsgp, hsgp_levels)
+    default = adaptive_centering_cells(rk; fields, hsgp, hsgp_levels,
+                                       cdar_coordinates=:innovations)
     plan = check_parity(rk, problem, names; fields, hsgp, hsgp_levels)
     @test default == plan
     rk, plan, names
@@ -470,6 +475,11 @@ end
     walk = [c for c in plan.cells if c.family === :cdar]
     @test length(ranef) == 12 && length(walk) == 60
     @test all(c -> occursin(".eta.", c.name), walk)
+    # The wrapper's default level frame has no cells (decision 08pzxwi): the
+    # rows refuse it by name rather than describe a map it does not build.
+    @test_throws r"cdar_coordinates = :innovations" adaptive_centering_cells(rk; fields=true)
+    @test adaptive_centering_cells(rk) == adaptive_centering_cells(rk;
+        cdar_coordinates=:innovations)
     @test maximum(c.cell for c in ranef) < minimum(c.cell for c in walk)
     @test [c.scale.step for c in walk[1:7]] == [1, 1, 1, 1, 1, 1, 2]
     @test all(c -> c.scale.cdiag ≈ 1.0, walk)
@@ -893,6 +903,10 @@ end
     cells = [c for c in plan.cells if c.family === :cdar]
     @test length(cells) == length(plan.cells) == 4
     @test all(c -> c.scale.cdiag ≈ 1.0, cells)
+    @test_throws r"no plain-data description of the cdar level frame" adaptive_centering_cells(
+        model, names)
+    @test_throws r"cdar_coordinates must be" adaptive_centering_cells(model, names;
+        cdar_coordinates=:levels)
 end
 
 @stestset "SBBRMI: HSGP cells at their compiled centeredness, and grouped levels" begin

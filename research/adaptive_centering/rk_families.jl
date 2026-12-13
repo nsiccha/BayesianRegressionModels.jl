@@ -238,8 +238,11 @@ function main(families)
         rk = RKBRMI(FAMILIES[family](df))
         problem = rk_logdensity_problem(rk; ad_backend=AD)
         # Field families adapt their car / cdar cells only under `fields = true`,
-        # grouped HSGP level cells only under `hsgp_levels = true`.
-        kw = family in (:car_bym2, :cdar) ? (; fields=true) :
+        # grouped HSGP level cells only under `hsgp_levels = true`. The recorded
+        # `cdar` measurement used per-innovation cells; `RK_CDAR_COORDINATES=level`
+        # measures the level frame, the wrapper's default.
+        cdar = Symbol(get(ENV, "RK_CDAR_COORDINATES", "innovations"))
+        kw = family in (:car_bym2, :cdar) ? (; fields=true, cdar_coordinates=cdar) :
              family in (:hsgp_cor, :hsgp_hyper) ? (; hsgp_levels=true) : (;)
         cells = length(adaptive_centering_controls(
             adaptive_centering_problem(rk, problem, AD; kw...), rk))

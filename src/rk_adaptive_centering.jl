@@ -695,7 +695,7 @@ end
 #
 # RK emits both as SBBRMI does, so their cells are SBBRMI's block types over RK
 # positions and the extension's car and cdar maps apply unchanged. A BYM2 field
-# is `sigma .* (sqrt.(rho .* inv_scale) .* phi_full .+ sqrt.(1 .- rho .* is_struct)
+# is `sigma .* (sqrt(rho) .* sqrt.(inv_scale) .* phi_full .+ sqrt.(1 .- rho .* is_struct)
 # .* theta)` (`_rk_ast_car_block!`), the SBBRMI emission with `inv_scale = 1 / s_c`,
 # an ICAR field `sigma .* phi_full`, and a scaled ICAR field
 # `sigma .* (sqrt.(inv_scale) .* phi_full .+ vcat(theta, 0.0)[island_pos])`; a `cdar` walk reads its standard-normal
@@ -797,7 +797,7 @@ function _rk_adaptive_cdar_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
         L = r.cor_factor
         cdiag = L === nothing ? ones(P) : [sum(abs2, view(L, p, :)) for p in 1:P]
         push!(out, _CDARAdaptiveCenteringBlock(r.predictor, r.declaration, P, W, effects,
-            sigma..., rho..., cdiag))
+            sigma..., rho..., cdiag, isnothing(L) ? nothing : Matrix{Float64}(L)))
     end
     out
 end

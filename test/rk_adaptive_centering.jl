@@ -290,8 +290,11 @@ end
     adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
     @test all(r -> r.family === :ranef, adaptive_centering_controls(adaptive, rk))
     check_exact(rk, adaptive, blocks, controls, loc)
-    # `fields = true`: the walk's innovations are cells after the block's.
-    adaptive = adaptive_centering_problem(rk, problem, AD; fields=true)
+    # `fields = true`: the walk's innovations are cells after the block's, in
+    # the per-innovation frame (test/adaptive_cdar_level_policy.jl checks the
+    # default level frame).
+    adaptive = adaptive_centering_problem(rk, problem, AD; fields=true,
+                                          cdar_coordinates=:innovations)
     rows = adaptive_centering_controls(adaptive, rk)
     @test [r.family for r in rows] == vcat(fill(:ranef, 12), fill(:cdar, 60))
     @test all(r -> occursin(".eta.", r.name), rows[13:end])
@@ -299,7 +302,8 @@ end
     # map exactly as without the walk; the walk's own map is checked below.
     controls = vcat(rand(Xoshiro(10), 12), zeros(60))
     check_exact(rk, adaptive_centering_problem(rk, problem, AD; centeredness=controls,
-                                               fields=true), blocks, controls, loc)
+                                               fields=true, cdar_coordinates=:innovations),
+                blocks, controls, loc)
 end
 
 # The scalar cells of `car` fields and `cdar` walks (`fields = true`), against an independent map
@@ -321,7 +325,7 @@ function check_scalar_cells(rk, cells; seeds=(31, 32))
     for seed in seeds
         controls = rand(Xoshiro(seed), n)
         adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls,
-                                              fields=true)
+                                              fields=true, cdar_coordinates=:innovations)
         @test length(adaptive_centering_controls(adaptive, rk)) == n
         x = 0.3 .* randn(Xoshiro(seed + 100), d)
         ljac, y = WarmupHMC.reparametrizer(adaptive)(copy(x))

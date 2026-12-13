@@ -1,4 +1,4 @@
-using Test
+using Test, Pkg, TOML
 
 include("dependency_floors.jl")
 
@@ -27,6 +27,52 @@ end
 # the test environment or clone any dependencies.
 module BootstrapConfig
 include("setup_env.jl")
+end
+
+@testset "bootstrap never replaces the authored project" begin
+    mktempdir() do root
+        file = joinpath(root, "Project.toml")
+        authored = """
+            [deps]
+            Example = "7876af07-990d-54b4-ab0e-23690620f79a"
+            [compat]
+            Example = "0.5"
+            [sources.Example]
+            url = "https://example.invalid/Example.jl.git"
+            rev = "local-pin" # keep this comment
+            """
+        write(file, authored)
+        original = Base.active_project()
+        manifest = joinpath(root, "Manifest.toml")
+        BootstrapConfig.with_resolve_project(root) do
+            # Inspect the file *during* resolution. A finally block cannot
+            # restore it if the process is terminated here.
+            @test read(file, String) == authored
+            resolved = TOML.parsefile(Base.active_project())
+            @test !haskey(resolved, "sources")
+            for key in ("deps", "compat")
+                @test resolved[key] == TOML.parse(authored)[key]
+            end
+            write(Pkg.Types.EnvCache().manifest_file, "# resolved\n")
+            @test !isfile(manifest)
+        end
+        @test Base.active_project() == original
+        @test read(file, String) == authored
+        @test read(manifest, String) == "# resolved\n"
+
+        # A concurrent edit must survive even if the resolver fails.
+        edited = replace(authored, "local-pin" => "next-pin")
+        @test_throws "resolution failed" BootstrapConfig.with_resolve_project(root) do
+            staged = Pkg.Types.EnvCache().manifest_file
+            @test read(staged, String) == "# resolved\n"
+            write(staged, "# incomplete\n")
+            write(file, edited)
+            error("resolution failed")
+        end
+        @test Base.active_project() == original
+        @test read(file, String) == edited
+        @test read(manifest, String) == "# resolved\n"
+    end
 end
 
 @testset "every bootstrap pin can use its host mirror" begin

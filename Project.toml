@@ -100,9 +100,9 @@ NLMEEstimation = "0.2.12"
 Optim = "2"
 Pathfinder = "0.10.9"
 PowerScaling = "0.1.1"
-ReactiveKernels = "0.1.672"
+ReactiveKernels = "0.1.689"
 ReactiveKernelsDistributionKernels = "0.1.28"
-ReactiveKernelsPPL = "0.1.404"
+ReactiveKernelsPPL = "0.1.411"
 ReparametrizableDistributions = "0.3.1"
 SequentialMonteCarlo = "0.7.0"
 SelectedInversion = "0.2.2"
@@ -110,7 +110,7 @@ SparseMatrixColorings = "0.4.25"
 StanBlocks = "0.2.101"
 StaticArrays = "1"
 Treebars = "0.1.12"
-WarmupHMC = "0.3.36"
+WarmupHMC = "0.3.39"
 julia = "1.10"
 
 [extras]
@@ -174,7 +174,7 @@ rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
+rev = "e159560de6058be2a7fee3166a65bead15277727"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"

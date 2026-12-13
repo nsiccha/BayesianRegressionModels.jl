@@ -48,15 +48,18 @@ const TWIN_PROBLEM = instantiate(TWIN)
 # The joint model's wrapper equals the twin's, which never declared what the
 # joint model emits in generated quantities. `rename` maps a twin coordinate
 # name to the joint model's spelling; coordinates are matched by name, never by
-# position.
-function same_as_twin(joint, twin, twin_problem; rename = identity, centeredness = 0.3)
+# position. The pair-by-pair comparison reads per-innovation `cdar` cells.
+function same_as_twin(joint, twin, twin_problem; rename = identity, centeredness = 0.3,
+                      cdar_coordinates = :innovations)
     problem = instantiate(joint)
     unc = BS.param_unc_names(problem.model)
     twin_unc = rename.(BS.param_unc_names(twin_problem.model))
     @test sort(unc) == sort(twin_unc)
     perm = [findfirst(==(name), twin_unc) for name in unc]
-    rp = adaptive_centering_problem(joint, problem, AutoEnzyme(); centeredness)
-    rt = adaptive_centering_problem(twin, twin_problem, AutoEnzyme(); centeredness)
+    rp = adaptive_centering_problem(joint, problem, AutoEnzyme(); centeredness,
+                                    cdar_coordinates)
+    rt = adaptive_centering_problem(twin, twin_problem, AutoEnzyme(); centeredness,
+                                    cdar_coordinates)
     ir, it = WarmupHMC.reparametrizer(rp), WarmupHMC.reparametrizer(rt)
     @test !isempty(ir.pairs)
     @test unc[first.(ir.pairs)] == twin_unc[first.(it.pairs)]
