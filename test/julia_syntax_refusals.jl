@@ -693,3 +693,45 @@ end
     @test occursin("location_cell = a + sum(cells_cell) - axis[i]", program)
     @test !occursin("stan_add", program) && !occursin("stan_sub", program)
 end
+
+@testset "a law over groups needs a second plate or an explicit concatenation" begin
+    # Decisions 0qvzfus and 020nslb. One dot visits groups, even if the
+    # total number of entries equals the number of groups.
+    x = [[0.2, 0.7], Float64[], [-0.4]]
+    grouped = [[0.1, -0.2], Float64[], [0.4]]
+    flat = reduce(vcat, grouped)
+    @test_throws MethodError Normal.(x, 0.5)
+    for statement in (:(y ~ Normal(loc, 0.5)), :(y .~ Normal.(loc, 0.5)))
+        builder = brm(quote
+            a ~ Normal(0, 1)
+            @plate for i in eachindex(x)
+                loc[i] = a .* x[i]
+            end
+            $statement
+        end; mod=@__MODULE__)
+        for backend in (RKBRMI, model -> SBBRMI(model; mod=@__MODULE__))
+            message = refusal(() -> backend(builder((; x, y=grouped))))
+            @test occursin("@plate for i in eachindex(y)", message)
+            @test occursin("y[i] .~ Normal.(loc[i], 0.5)", message)
+            @test !occursin("Write `y .~ Normal.(loc, 0.5)`", message)
+            message = refusal(() -> backend(builder((; x, y=flat))))
+            @test occursin("reduce(vcat, loc)", message)
+            @test !occursin("Write `y .~ Normal.(loc, 0.5)`", message)
+        end
+    end
+    # Different inner lengths admit neither correction, even though the
+    # group count and total are unchanged.
+    mismatched = (; x, y=[[0.1], [-0.2], [0.4]])
+    message = refusal(() -> @brm(mismatched, begin
+        y .~ Normal.(x, 0.5)
+    end))
+    @test occursin("each entry of `Normal.(...)` would get", message)
+    @test occursin("Check the lengths", message)
+    @test !occursin("Write", message)
+    @test !occursin("@plate", message)
+    @test !occursin("reduce(vcat", message)
+    message = refusal(() -> @brm((; x, y=grouped, i=0.5), begin
+        y .~ Normal.(x, i)
+    end))
+    @test occursin("y[i_] .~ Normal.(x[i_], i)", message)
+end

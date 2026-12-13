@@ -292,7 +292,12 @@ function _brm_probe_value(x::NamedColumn, cache)
     backing isa MissingColumn && return _brm_probe_unbound(x, cache)
     backing isa DataColumn && return parent(backing)
     get!(cache, backing) do
-        backing isa _BRMComponentInput && return _brm_probe_value(backing.value, cache)
+        if backing isa _BRMComponentInput
+            # A cell input represented by its name alone has no known value
+            # yet. Its name cannot stand in for the vector that a member indexes.
+            backing.value isa Symbol && return nothing
+            return _brm_probe_value(backing.value, cache)
+        end
         backing isa ExprColumn{typeof(assign)} &&
             return _brm_probe_value(last(getargs(backing)), cache)
         _brm_is_plate_declaration(backing) &&

@@ -684,10 +684,56 @@ function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprCo
     isnothing(detail) && return nothing
     # Dots cannot fix a mismatch between the law and the response axes.
     statement = _brm_julia_law_text(lhs, written, explicit, nothing)
-    replacement = explicit && shape isa Tuple ? "" :
-        _brm_julia_law_suggestion(state, lhs, law, target)
-    push!(state.issues, _BRMSyntaxIssue(:law, state.key, statement, statement, replacement, detail))
+    hint = shape isa _BRMLawProblem ? _brm_julia_grouped_hint(state, lhs, law) : ""
+    replacement = if (explicit && shape isa Tuple) || !isempty(hint)
+        ""
+    else
+        proposed = _brm_julia_law_suggestion(state, lhs, law, target)
+        proposed == statement ? "" : proposed
+    end
+    push!(state.issues, _BRMSyntaxIssue(:law, state.key, statement, statement,
+        replacement, detail * hint))
     nothing
+end
+
+# A single broadcast over a vector of vectors passes one vector to each
+# constructor. Grouping and concatenation are different model edits, so keep
+# this advice out of the syntax report's automatic replacement field.
+function _brm_julia_grouped_hint(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprColumn)
+    y = _brm_julia_data(lhs)
+    y isa AbstractVector && !isempty(y) && isempty(getkwargs(law)) || return ""
+    args = getargs(law)
+    all(arg -> arg isa Union{Number,NamedColumn}, args) || return ""
+    values = Any[_brm_julia_operand(arg, state) for arg in args]
+    arrays = findall(v -> !(v isa Number), values)
+    length(arrays) == 1 || return ""
+    j = only(arrays)
+    groups = values[j]
+    groups isa AbstractVector && !isempty(groups) &&
+        all(v -> v isa AbstractVector{<:Number}, groups) || return ""
+    values[j] = _BRM_PROBE_PLACEHOLDER
+    applicable(getf(law), values...) || return ""
+    # Check the inner lengths too. The number of groups can coincide with
+    # the number of observations even when some groups are empty.
+    column = name(args[j])
+    response = name(lhs)
+    if all(v -> v isa AbstractVector, y) && length.(y) == length.(groups)
+        names = Set(name(arg) for arg in args if arg isa NamedColumn)
+        push!(names, response)
+        index = :i
+        while index in names
+            index = Symbol(index, :_)
+        end
+        parts = [sprint(_show_bare, arg) for arg in args]
+        parts[j] = "$column[$index]"
+        call = "$(_brm_julia_law_name(getf(law))).($(join(parts, ", ")))"
+        return ". Inside `@plate for $index in eachindex($response)`, " *
+            "use `$response[$index] .~ $call`"
+    elseif all(v -> v isa Number, y) && length(y) == sum(length, groups)
+        return ". For the flat response `$response`, concatenate the groups " *
+            "with `reduce(vcat, $column)`"
+    end
+    ". Check the lengths of the groups in `$column` against `$response`"
 end
 
 _brm_julia_broadcasts_to(shape::Tuple, target::Tuple) = try

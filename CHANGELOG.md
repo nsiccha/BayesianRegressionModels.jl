@@ -80,6 +80,12 @@ instead of failing at run time.
     `y[i] .~ LocationScale.(loc, scale, TDist.(nu .* w[i]))` or
     `y[i] .~ weighted.(Normal.(loc, scale), fweights(n[i]))`.
     A shared Student-t base stays `TDist(nu)` for scalar `nu`.
+  - If each plate cell writes a vector `loc[i]`, then `Normal.(loc, sigma)`
+    passes a vector to each constructor. For grouped observations, put
+    `y[i] .~ Normal.(loc[i], sigma)` in the same plate or a second plate
+    over the groups. For a flat response in group order, use
+    `y .~ Normal.(reduce(vcat, loc), sigma)`. Empty groups keep their
+    place in the grouped response and contribute no entries to the flat one.
   - To replay a 0.2.x fitted state, add the required broadcast dots to the
     original declaration. BRM checks the entire emitted program, including
     older spellings of cell addition and subtraction, before accepting it.
