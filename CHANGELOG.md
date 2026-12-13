@@ -136,6 +136,14 @@ instead of failing at run time.
 - A single number in a dotted law, such as the shared lower bound `lo` in
   `mi(x)::shares(total, rows) .~ truncated.(LogNormal.(mu, sigma), lo, nothing)`,
   is one input for every entry. The backends no longer gather it by row.
+- A frozen `reprocess` keeps a shared scalar prior input such as that `lo`
+  whether the new data repeat or omit it, and refuses a changed value (rebuild
+  with `freeze_constants=false`). With `completions = :noncentered`, RKBRMI
+  previously accepted the changed value silently. The completion's density
+  terms, like a `car_units` field's unit terms, are observed through
+  placeholder data, and the frozen check counted those placeholders as
+  responses, also inside the submodel they are passed to. A checkpoint of such
+  a model now also records the prior inputs those terms read.
 - Every dotted operator broadcasts the operator it dots: `.%`, `.==`, `.!=`,
   `.<`, `.<=`, `.>`, `.>=` and `.!` join `.*`, `./`, `.+`, `.-` and `.^`. A
   model prints its dotted operators, calls and laws as they were written.

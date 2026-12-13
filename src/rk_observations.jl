@@ -668,23 +668,34 @@ function _rk_emit_ast(plan::_RKHeldOutPlan; kwargs...)
 end
 
 _rk_observed_names(plan::_RKStructuralPlan) = (_rk_structural_responses(plan)...,
-    _rk_car_term_placeholders(plan)...)
+    _rk_placeholder_names(plan)...)
 # The responses alone: what the fitted source keeps the statements of
 # (`_rk_fitted_source`). A regression inside a value plan has none, and is
 # then kept whole for the value plan to prune.
 _rk_structural_responses(plan::_RKStructuralPlan) = Tuple(unique(
     [name for response in plan.responses for name in
         (response.response, response.extra_responses...)]))
-# With the placeholders whose observation carries a non-centered
-# `mi(x)::shares(total, rows)` completion's group terms (`_rk_mi_grouped_arguments!`).
+# With the placeholders (`_rk_placeholder_names`).
 _rk_observed_names(plan::_RKValuePlan) = (Tuple(o.name for o in plan.observations)...,
     (name for assignment in plan.assignments if assignment isa _RKPreparedSubmodelAssignment
         for name in assignment.observed)...,
     (name for kernel in _rk_plan_kernels(plan) for statement in kernel.body
         if _rk_is_cell_component(statement) for name in _rk_cell_component_observations(statement))...,
+    _rk_placeholder_names(plan)...)
+
+# Bound data that a submodel observes only to carry part of a prior's density,
+# because a submodel may observe only an argument bound to data: a non-centered
+# `mi(x)::shares(total, rows)` completion's group terms
+# (`_rk_mi_grouped_arguments!`), a non-centered completion's free entry
+# remainder (`_rk_mi_free_part`) and a `car_units` field's unit terms
+# (`_rk_ast_car_separated!`). They are observed like data but are not data.
+_rk_placeholder_names(plan) = ()
+_rk_placeholder_names(plan::_RKStructuralPlan) = _rk_car_term_placeholders(plan)
+_rk_placeholder_names(plan::_RKValuePlan) = (
     (c.totals.weights for c in plan.completions if c.noncentered && c.totals !== nothing)...,
     (_rk_mi_free_weight_name(c) for c in plan.completions if _rk_mi_free_weight_name(c) !== nothing)...,
     _rk_car_term_placeholders(plan)...)
+_rk_placeholder_names(plan::_RKHeldOutPlan) = _rk_placeholder_names(plan.parent)
 
 function _rk_mi_free_weight_name(c::_RKMissingValueSpec)
     c.noncentered ? c.free_weights : nothing

@@ -313,7 +313,7 @@ component_model(data) = @brm data begin
     a ~ subject_levels(subject)
     b ~ 1 + (1 | subject)
     @plate for i in eachindex(b)
-        y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* x[i], sigma)
     end
 end
 
