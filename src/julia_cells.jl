@@ -254,6 +254,21 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
         _brm_lookup(scope, array) isa Vector{Any}
     latent = lhs isa Symbol && !_brm_isdefined(scope, lhs)
     stored = Meta.isexpr(lhs, :ref) && created(lhs.args[1])
+    # A component binds its return value in the cell. Calling the component
+    # object like a distribution would give a MethodError, yet broadcasting
+    # that same call over an empty input succeeds without calling it once.
+    # Read the body in its own scope and resume checking the caller's uses.
+    component = latent ? _brm_component_cell_head(law, scope.mod) : nothing
+    if !isnothing(component)
+        get(task_local_storage(), _BRM_BINDING_SYNTAX, true) && throw(_BRMDeferredCall())
+        args, kwargs = _brm_arguments(@view(law.args[2:end]), scope)
+        result = task_local_storage(_BRM_CELL_READER, nothing) do
+            _brm_probe_component(ExprColumn(component, args...; kwargs...))
+        end
+        (isnothing(result) || ismissing(result)) && throw(_BRMDeferredCall())
+        _brm_assign!(scope, lhs, result)
+        return nothing
+    end
     authored = get(reader.aligned, stmt, nothing)
     undotted = isxcall(authored, :~) && authored !== stmt
     # The authored law without the bijection's keywords, read beside `law`.
