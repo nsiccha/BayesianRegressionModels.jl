@@ -7,6 +7,7 @@ function check_terms(rk, u, means, y)
     plan = rk_bound_plan(rk)
     terms = logpdf.(Normal.(means, 1), y)
     pointwise = Base.invokelatest(prepare_query(rk.model, plan, :pointwise), u)
+    @test size(pointwise.y) == size(y)
     @test pointwise.y ≈ terms
     @test Base.invokelatest(prepare_query(rk.model, plan, :likelihood), u) ≈ sum(terms)
 end
@@ -37,9 +38,12 @@ end
     end
 
     @testset "model columns and the executable program agree" begin
-        data = (; i=3, y=collect(1:6) ./ 3)
-        a = 0.25
-        expected = [k+j+a for k in 1:2, j in 1:data.i]
+        observations(width) = (; i=width, y=collect(1:(2 * width)) ./ 3)
+        function check_matrix(rk, data, a)
+            expected = [k+j+a for k in 1:2, j in 1:data.i]
+            check_terms(rk, [a], vec(expected), data.y)
+        end
+        data = observations(3)
         for builder in (
             @brm(begin
                 a ~ Normal(0, 1)
@@ -55,7 +59,18 @@ end
             model = builder(data)
             artifact = BRM.emit_rk_artifact(model; case_id="generator-scope")
             @test BRM.rk_artifact_inputs(artifact)[:i] == data.i
-            check_terms(RKBRMI(model), [a], vec(expected), data.y)
+            original = RKBRMI(model)
+            check_matrix(original, data, 0.25)
+            # Only the body sees the iterator i. The second range reads the
+            # input on every replay, including when its new width is one.
+            for width in (4, 1)
+                moved = observations(width)
+                replay = reprocess(original, moved)
+                for a in (0.25, -0.5)
+                    check_matrix(replay, moved, a)
+                    check_matrix(original, data, a)
+                end
+            end
         end
     end
 
