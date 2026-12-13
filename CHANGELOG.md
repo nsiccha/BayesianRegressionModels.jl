@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.589
+
+- `hsgp(x...; cov = cov_by(code, K1, K2, …))` chooses the term's kernel from
+  data: the integer `code` (a data field, or `constant(expr)`) in `1:K`
+  selects one of the listed literal kernels (`:exp_quad`, `:matern12`,
+  `:matern32`, `:matern52`, `:periodic`; `:exponential` names `:matern12`).
+  One RKBRMI program and one Stan program serve every code, and at each code
+  the term has the literal kernel's density, gradient and length-scale floor.
+  Without `:periodic` in the list the term takes every Matérn option except
+  `centeredness=` and `cor = multigroup(...)`. With `:periodic` it needs one
+  raw-data isotropic axis and `period=` (plus `c=`, default 1.5, or
+  `domain=`, for the sine kernels), and refuses `by=`, `orthogonal_to=`,
+  `extrapolate=`, hyper-predictors and `centeredness=`. A frozen replay keeps
+  the fitted code. `cov_by` is exported.
+- `hsgp(...; k = 0)` (on any axis) leaves the basis empty: the term adds zero,
+  its length-scale floor is 0, and its `sd(...)` and `length_scale(...)` stay
+  in the model, informed by their priors alone. A `k` read from data emits one
+  program for every value, `0` and `1` included, so it switches the term off
+  without another program. A term whose `k` is a literal positive number
+  emits the program it did before.
+
 ## 0.2.588
 
 - Bare `*` between a value built from `@plate` outputs (or declared below the

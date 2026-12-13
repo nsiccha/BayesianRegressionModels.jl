@@ -5716,11 +5716,17 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
               "is out of slice 1 (the thin-layer surface is exp_quad, periodic " *
               "and the Matérn kernels)")
     # A Matérn term postdates the smooth-program spelling through 0.2.440, so no
-    # stored program of that spelling holds one.
-    _brm_hsgp_matern(state.cov) && _rk_legacy_smooth() && error(
-        "$prefix: predictor `$target` `hsgp(...; cov=$(repr(state.cov)))` has " *
+    # stored program of that spelling holds one; nor does a kernel chosen by data.
+    choice = get(state, :choice, nothing)
+    cyclic = _brm_hsgp_cyclic(choice)
+    (_brm_hsgp_matern(state.cov) || choice !== nothing) && _rk_legacy_smooth() && error(
+        "$prefix: predictor `$target` `hsgp(...; cov=$(choice === nothing ?
+            repr(state.cov) : "cov_by(…)"))` has " *
         "no program in the smooth-term spelling through BRM 0.2.440")
-    if state.cov === :periodic
+    cyclic && !isempty(hyper_plans) && error(
+        "$prefix: predictor `$target` `hsgp(...; cov = cov_by(…))` lists " *
+        "`:periodic`, whose term takes no hyper-predictors")
+    if state.cov === :periodic && !cyclic
         (state.iso && length(prepared.source) == 1) || error(
             "$prefix: predictor `$target` periodic `hsgp(...)` needs one " *
             "isotropic axis (the thin-layer periodic surface is 1D isotropic)")
@@ -5785,7 +5791,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     # mask, so a frozen `reprocess` keeps the training fits while the basis
     # reads the new rows.
     fit_axes, fit_mask = nothing, nothing
-    if !state.latent && state.cov !== :periodic &&
+    if !state.latent && (state.cov !== :periodic || cyclic) &&
             (!state.explicit_domain || orthogonal !== nothing)
         fit_axes = Tuple(_rk_fit_twin!(derived, columns, taken, data, axis)
             for axis in axes)
@@ -5807,9 +5813,19 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     end
     projection_fit_sources = map(g ->
         _rk_fit_twin!(derived, columns, taken, data, g.source), projection_groups)
+    # A default floor the data can move from zero (a data `k`, which may be 0
+    # or 1, or a kernel chosen by data) is always emitted, so one program serves
+    # every value; a literal single-function basis has none, and a stated
+    # length-scale prior replaces the floor.
+    floor_moves = (choice !== nothing || get(state, :k_data, false)) &&
+        get(state, :rho_floor_default, false)
+    # A basis that may have no function (`k = 0`, or `k` from data, which may be
+    # 0) is built by graphs that admit one; every other keeps its graphs.
+    empty_basis = get(state, :k_data, false) || any(iszero, state.K)
     common = (; rho_prior=state.rho_prior, sigma_prior=state.sigma_prior,
-        rho_truncated=!rho_floor_named &&
-            any(>(0), state.rho_lower isa Real ? (state.rho_lower,) : state.rho_lower),
+        empty_basis,
+        rho_truncated=!rho_floor_named && (floor_moves ||
+            any(>(0), state.rho_lower isa Real ? (state.rho_lower,) : state.rho_lower)),
         rho_floor_named, anchor=get(state, :anchor, nothing), mask,
         mask_source=isnothing(rows) ? nothing : rows.source,
         hyper_plans, rho_stated, sigma_stated, fit_axes, fit_mask,
@@ -5831,7 +5847,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         (; modes, settings=_rk_fit_input!(derived, columns, taken, Symbol(id, :_settings),
             _rk_hsgp_setting_values(state))) :
         (; modes, inputs=_rk_plan_hsgp_inputs!(derived, columns, taken, id, state)))
-    if state.cov === :periodic
+    if state.cov === :periodic && !cyclic
         return _RKTermSpec(:hsgp, collect(axes),
             (; id, k=only(state.K), cov=:periodic, period=state.period, common...), id, id)
     end
@@ -5875,7 +5891,37 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         (; id, k, c, iso=state.iso, fits=state.fits,
             fixed_fits=state.explicit_domain ? state.fits : nothing,
             latent=state.latent, orthogonal, common..., grouped...,
-            _rk_plan_hsgp_spectrum!(columns, taken, id, state.cov, length(axes))...), id, id)
+            (choice === nothing ?
+                _rk_plan_hsgp_spectrum!(columns, taken, id, state.cov, length(axes)) :
+                _rk_plan_hsgp_kernels!(derived, columns, taken, id, choice,
+                    length(axes)))...), id, id)
+end
+
+# `cov = cov_by(code, K1, …, KK)` (decision 0a7g2lw): one program for every
+# code. `kernel_input` is the fit-role input holding the code (a frozen replay
+# keeps the fit's) and `spectrum_input` the generated input `kernels`, one column
+# per listed kernel: `[nu, c, floor factor, family]` as a Matérn term's
+# `spectrum`, then the kernel's family, 1 squared exponential, 2 Matérn and 3
+# periodic (`_RK_HSGP_KERNEL_FAMILY`). The program selects the code's column
+# (`brm_hsgp_kernel_spectrum`) and weights the basis by that kernel. A
+# non-Matérn column holds Matérn 1/2's `nu` and `c`, so each branch the weights
+# evaluate is finite; only the selected one enters the term. The listed kernels
+# are fixed by the formula, so the table is no fit-role input.
+const _RK_HSGP_KERNEL_FAMILY = (; exp_quad=1.0, matern12=2.0, matern32=2.0,
+    matern52=2.0, periodic=3.0)
+function _rk_plan_hsgp_kernels!(derived, columns, taken, id, choice, d::Integer)
+    table = map(choice.kernels) do kernel
+        nu = _brm_hsgp_matern(kernel) ? _brm_hsgp_matern_nu(kernel) : 0.5
+        Float64[nu, _brm_hsgp_matern_log_constant(nu, d),
+            kernel === :periodic ? 1.0 : _brm_hsgp_floor_factor(kernel),
+            _RK_HSGP_KERNEL_FAMILY[kernel]]
+    end
+    (; cov=:cov_by, selection=(; kernels=choice.kernels, code=choice.code,
+            selected=_brm_hsgp_selected(choice), cyclic=_brm_hsgp_cyclic(choice)),
+       kernel_input=_rk_fit_input!(derived, columns, taken, Symbol(id, :_kernel),
+           [choice.code]),
+       spectrum_input=_rk_mint_generated!(taken, columns, string(id, "_kernels")),
+       spectrum=reduce(hcat, table))
 end
 
 # A Matérn term's kernel (decision 0l5dowx): `cov`, and the generated input
@@ -5904,7 +5950,12 @@ function _rk_plan_hsgp_inputs!(derived, columns, taken, id, state)
     anchor = get(state, :anchor, nothing)
     anchor = anchor === nothing ? nothing : input(:anchor, anchor)
     none = (; boundary=nothing, center=nothing, width=nothing, period=nothing, anchor)
-    state.cov === :periodic && return merge(none, (; period=input(:period, (state.period,))))
+    # A `cov_by` that lists `:periodic` reads the period and the sine interval
+    # whichever kernel its code selects.
+    cyclic = _brm_hsgp_cyclic(get(state, :choice, nothing))
+    state.cov === :periodic && !cyclic &&
+        return merge(none, (; period=input(:period, (state.period,))))
+    cyclic && (none = merge(none, (; period=input(:period, (state.period,)))))
     state.explicit_domain || return merge(none, (; boundary=input(:boundary, state.c)))
     merge(none, (; center=input(:center, first.(state.fits)),
         width=input(:width, last.(state.fits))))

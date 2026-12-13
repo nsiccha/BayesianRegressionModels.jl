@@ -232,7 +232,7 @@ function _brm_replay_periodic_hsgp(entry, input, prefix)
     (; axes, mask) = input
     length(axes) == 1 || error(
         "$prefix: periodic `hsgp` expects exactly one axis")
-    K = entry.const_.K
+    K = only(entry.const_.K)
     basis = _brm_hsgp_basis_state(axes, (K,), :periodic, true,
         entry.const_.period; anchor=get(entry.const_, :anchor, nothing), mask)
     floor_upper = get(entry.const_, :floor_upper, nothing)
@@ -240,8 +240,10 @@ function _brm_replay_periodic_hsgp(entry, input, prefix)
         basis.rho_lower, get(input, :floor_upper, floor_upper.upper), floor_upper.statement,
         _brm_hsgp_periodic_floor_geometry((K,), entry.const_.period),
         _BRM_HSGP_PERIODIC_FLOOR_REMEDY; prefix)
+    # A data-chosen kernel (`cov_by`) that selected the periodic one also
+    # reads the harmonics as the one column of `omega2`.
     values = (primary=basis.PHI, harmonics=basis.harmonics,
-              rho_lower=basis.rho_lower)
+              omega2=reshape(basis.harmonics, :, 1), rho_lower=basis.rho_lower)
     _BRMPreprocessResult(values,
         _BRMPreprocEntry(:hsgp, entry.const_, entry.raw_ref, false))
 end
