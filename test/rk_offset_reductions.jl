@@ -103,9 +103,11 @@ end
     builder = @brm begin
         a ~ Normal(0, 1)
         mu ~ 0 + offset(sum(offset_numeric_operator(a, w; scale=2)))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     data = (; w=[0.1, 0.4, -0.2, 0.5], y=[-0.1, 0.2, 0.3])
+    @test :w in brm_columns(builder)
+    @test isempty(BRM._brm_kernel_lp_data_lengths(BRM._brm_operation(builder(data), :mu)))
     rk, problem = consumer_problem(builder(data))
     oracle(u) = logpdf(Normal(), only(u)) +
         sum(logpdf.(Normal(sum(offset_numeric_operator(only(u), data.w)), 1), data.y))
@@ -116,6 +118,20 @@ end
     replay_oracle(u) = logpdf(Normal(), only(u)) +
         sum(logpdf.(Normal(4only(u) - 0.2, 1), [0.1, 0.4]))
     check_consumer_point(replay_problem, [0.2], replay_oracle)
+end
+
+@stestset "only unreduced inputs determine the predictor row count" begin
+    builder = @brm begin
+        mu ~ 0 + x + offset(sum(w))
+        y .~ Normal.(mu, 1)
+    end
+    data = (; x=[0.2, 0.5, 0.1], w=[0.1, 0.4, -0.2, 0.5], y=[-0.1, 0.2, 0.3])
+    mu = BRM._brm_operation(builder(data), :mu)
+    @test BRM._brm_kernel_lp_data_lengths(mu) == [(:x, 3)]
+    short = merge(data, (; x=data.x[1:2]))
+    for backend in (RKBRMI, SBBRMI)
+        @test_throws "has 3 entries and the laws have 2" backend(builder(short))
+    end
 end
 
 @brm function offset_reduced_component(w)
