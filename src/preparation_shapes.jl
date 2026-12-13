@@ -156,8 +156,9 @@ function _brm_value_matrix_product(x, b, probe=_BRMShapeProbe())
     (left === () || right === ()) && return nothing
     if ismissing(left) || ismissing(right)
         # An operand read before its declaration, or one reading a `@plate`
-        # output. Next to a known matrix the product is Julia's, which the
-        # finished model checks (`_brm_rebind_value`). Next to anything else
+        # output. Next to a known matrix the product is Julia's `*`
+        # (`_brm_matvec`; beside a data matrix the finished model checks a
+        # plate read's length, `_brm_rebind_value`). Next to anything else
         # but a scalar it may still be a matrix product, so the finished
         # model decides it (`_brm_pending_product`).
         known = ismissing(left) ? right : left
