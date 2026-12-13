@@ -1021,9 +1021,12 @@ matrix, vector and higher-dimensional plate cells. Independent normalized
 density and finite-difference gradient oracles cover positional and keyword
 arguments, likelihood arguments, non-last outputs, reader-first order,
 data-only cells, replay with empty cells and changed row counts, and ordinary
-Reverse AD. Complete printed-source replay and flattened rowwise observation
-controls guard the surrounding contracts, including `addprop` over a plate
-output, assigned or in the law, with a shared or per-row additive scale. Run with
+Reverse AD. For a flat response, `reduce(vcat, out)` concatenates the entries
+of vector cells. The tests compare RK and compiled Stan values and gradients
+with an empty cell and reject a single broadcast over whole vectors even when
+cell and observation counts agree. They also check printed-source replay and
+`addprop` on the concatenated locations, assigned or in the law, with a shared
+or per-row additive scale. Run with
 `julia --project=test test/plate_output_helpers.jl`; testset substring filters
 are supported.
 
