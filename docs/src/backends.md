@@ -249,8 +249,12 @@ The sampler also accepts a range-valued response such as
 `0.2 .* (1:nt) ./ nt`. The bound Julia model keeps the range. Pass its
 values as a contiguous vector at the C interface.
 
-For native sampler gradients, add `gradient=:unconstrained` to the
-`week_sampler` entry and use an LLVM 21 Enzyme plugin built from
-libEnzyme `f9225657` or later. On wasm32 that build rejects the sampler
-gradient at a pointer store. The data entry and sampler value in the
-example above require no differentiation.
+The example above needs no differentiation. For gradients, add
+`gradient=:unconstrained` to the `week_sampler` entry before generating
+the bindings. With the same sampler inputs, call `rk_r_week_sampler_gradient`
+via `.Call` in R or `api.week_sampler_gradient` in JavaScript.
+
+For wasm32, build the LLVM 21 plugin from the `dogfood` branch of
+[`nsiccha/Enzyme`](https://github.com/nsiccha/Enzyme/commit/cdada2f71cde615e2bf63d4bc9dcf05b96fdd600)
+at `cdada2f7` or later. That revision fixes how Enzyme tracks copies
+of indexed rows. Native gradients also work with the earlier `f9225657` build.
