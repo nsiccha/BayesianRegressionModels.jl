@@ -132,8 +132,8 @@ inactive_axis(data) = @brm data begin
     rows = groups(obs_subject => subject)
     @plate for i in eachindex(c_loc)
         c_mu = c_loc[i] .+ t[rows[i]]
-        yc[rows[i]] ~ Normal(c_mu, 1.0)
-        ya[i] ~ Normal(a_loc[i], 0.5)
+        yc[rows[i]] .~ Normal.(c_mu, 1.0)
+        ya[i] .~ Normal.(a_loc[i], 0.5)
     end
 end
 
@@ -144,8 +144,8 @@ inactive_latent(data) = @brm data begin
     rows = groups(obs_subject => subject)
     @plate for i in eachindex(a_loc)
         zc ~ Normal(0.0, 1.0)
-        yc[rows[i]] ~ Normal(c_loc[i] .+ zc, 1.0)
-        ya[i] ~ Normal(a_loc[i], 0.5)
+        yc[rows[i]] .~ Normal.(c_loc[i] .+ zc, 1.0)
+        ya[i] .~ Normal.(a_loc[i], 0.5)
     end
 end
 
@@ -160,7 +160,7 @@ inactive_cell(data) = @brm data begin
     @plate for i in eachindex(a_loc)
         ya[i] .~ Normal.(a_loc[i], 0.5)
     end
-    yc ~ Normal(c_cell, 1.0)
+    yc .~ Normal.(reduce(vcat, c_cell), 1.0)
 end
 
 StanBlocks.@deffun rk_marginal_helper(x::vector[n])::vector[n] = 2.0 .* x
@@ -413,6 +413,8 @@ end
 @stestset "an omitted response's plate axis, cell latent and cell leave the program" begin
     for (name, builder) in (("inactive_axis", RKM.inactive_axis),
             ("inactive_latent", RKM.inactive_latent), ("inactive_cell", RKM.inactive_cell))
+        @test rk_margins(rk_bucket(builder(RKM.LONG))) ==
+            [(:a_loc, :Intercept), (:c_loc, :Intercept)]
         brmi = builder(RKM.LONG_OMIT_C)
         @test rk_margins(rk_bucket(brmi)) == [(:a_loc, :Intercept)]
         same_rk_stan_target(brmi, name)
