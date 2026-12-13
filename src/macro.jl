@@ -3365,7 +3365,12 @@ function _brm_formula_broadcast(owner, head, f, args...; kwargs...)
         _brm_prior_constructor(owner)
     # A law written `Normal.(mu, sigma)` is one law per entry: the law's own
     # node, spelled dotted, whatever its arguments read.
-    valued && _brm_prior_constructor(f) && return _brm_dotted_law(f, args...; kwargs...)
+    # A dotted interval wrapper inside another law also needs its positional
+    # endpoint. The predictor term of the same name has no base law.
+    if valued && (_brm_prior_constructor(f) ||
+            _brm_keyword_bound_wrapper(f) && !isempty(args) && _brm_prior_expression(first(args)))
+        return _brm_dotted_law(f, args...; kwargs...)
+    end
     if valued && (any(_brm_broadcast_reads_model, args) ||
             any(_brm_broadcast_reads_model, values(kwargs)))
         return _brm_dotted_call(head, f, args...; kwargs...)

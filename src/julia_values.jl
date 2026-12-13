@@ -471,7 +471,7 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             push!(entries, _BRM_PROBE_PLACEHOLDER)
             continue
         end
-        if arg isa ExprColumn && _brm_prior_expression(arg)
+        if _brm_julia_is_law(arg)
             # The law a wrapper modifies.
             shape = _brm_julia_law_shape(arg, state)
             shape isa Tuple || return shape
@@ -518,9 +518,9 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
         return _BRMLawProblem("each entry of `MixtureModel.(...)` would get one number " *
             "of the weights; all of them go to every entry as `Ref(weights)`")
     end
-    if dotted
-        # Julia's broadcast passes a keyword whole to every call. A bound
-        # written as an argument is broadcast like one.
+    if dotted || !isempty(_brm_julia_bound_arguments(f))
+        # A keyword is one bound even on a shared law inside a dotted
+        # wrapper. A bound written as an argument broadcasts with its law.
         by_argument = _brm_has_bound_arguments(law)
         for (key, kwarg) in pairs(getkwargs(law))
             _brm_julia_is_nothing(kwarg) && continue
@@ -528,6 +528,9 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             ismissing(value) && return missing
             extent = isnothing(value) ? () : _brm_julia_size(value)
             by_argument && (push!(shapes, extent); continue)
+            !dotted && !isempty(extent) && return _BRMLawProblem(
+                "one `$(_brm_julia_law_name(f))` needs one `$key` bound, " *
+                "but it would get $(prod(extent)) entries")
             isempty(extent) || return _BRMLawProblem(
                 "a broadcast passes a keyword whole, so each entry of " *
                 "`$(_brm_julia_law_name(f)).(...)` would get all $(prod(extent)) " *
@@ -775,10 +778,17 @@ _brm_julia_law_suggestion(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprC
         isnothing(target) ? nothing : target.size), true, nothing)
 _brm_julia_has_array(state::_BRMJuliaValues, @nospecialize(arg)) =
     !isempty(_brm_julia_size(something(_brm_julia_operand(arg, state), 0.0)))
-_brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn) = any(getargs(law)) do arg
-    arg isa ExprColumn && _brm_prior_expression(arg) ? _brm_julia_law_has_array(state, arg) :
-    _brm_is_law_list(arg) ? any(entry -> _brm_julia_law_has_array(state, entry), arg) :
-        _brm_julia_has_array(state, arg)
+function _brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn)
+    # A varying endpoint can be the only array in a nested law, as in
+    # weighted(interval_censored(Normal(0, 1); upper=hi), weights(w)).
+    bounds = _brm_julia_bound_arguments(getf(law))
+    any(key -> key in bounds && _brm_julia_has_array(state, getkwargs(law)[key]),
+        keys(getkwargs(law))) && return true
+    any(getargs(law)) do arg
+        _brm_julia_is_law(arg) ? _brm_julia_law_has_array(state, arg) :
+        _brm_is_law_list(arg) ? any(entry -> _brm_julia_law_has_array(state, entry), arg) :
+            _brm_julia_has_array(state, arg)
+    end
 end
 # A list of values some of which differ by entry, as per-row mixture weights
 # `[1 .- w, w]` are: under a broadcast, each entry's list is `vcat.(1 .- w, w)`.
@@ -812,7 +822,7 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
     mixture = f isa Type && f <: MixtureModel
     raw = mixture ? Any[arg isa Tuple ? Any[arg...] : arg for arg in getargs(law)] :
         getargs(law)
-    args = Any[arg isa ExprColumn && _brm_prior_expression(arg) ?
+    args = Any[_brm_julia_is_law(arg) ?
             _brm_julia_dotted_law(state, arg, false) :
         _brm_is_law_list(arg) ? [_brm_julia_law_varies(state, entry) ?
             _brm_julia_dotted_law(state, entry, true) : entry for entry in arg] :
@@ -830,7 +840,7 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
     isempty(args) && isempty(kwargs) && return law
     # The arguments that may have to be passed whole: arrays, and a list of laws.
     arrays = [i for (i, arg) in enumerate(args) if i <= 7 && !_brm_julia_is_nothing(arg) &&
-        !(arg isa ExprColumn && _brm_prior_expression(arg)) &&
+        !_brm_julia_is_law(arg) &&
         (_brm_is_law_list(arg) || _brm_julia_has_array(state, arg))]
     # The fewest arguments passed whole with which Julia builds each entry.
     for count in 0:length(arrays), wrapped in _brm_julia_subsets(arrays, count)

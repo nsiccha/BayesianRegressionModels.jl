@@ -195,7 +195,7 @@ end
     bounded_builder = @brm begin
         y_censored .~ weighted.(censored.(Normal(0.3, 1.2), lloq, nothing), weights(w))
         y_truncated .~ weighted.(truncated(Normal(-0.2, 0.8), -1.0, 1.0), fweights(n))
-        y_interval .~ weighted.(interval_censored(Normal(0.1, 0.5); upper=y_upper),
+        y_interval .~ weighted.(interval_censored.(Normal(0.1, 0.5), y_upper),
             weights(w))
     end
     bounded_df = (;

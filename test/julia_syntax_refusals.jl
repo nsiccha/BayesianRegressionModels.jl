@@ -175,6 +175,17 @@ end
             y .~ interval_censored.(Normal.(mu, s); upper=hi)
         end), "y .~ interval_censored.(Normal.(mu, s); upper=hi)",
             "y .~ interval_censored.(Normal.(mu, s), hi)"),
+        # A varying end of the interval is positional even if the Normal
+        # is shared by every row and only the outer law has a dot.
+        (() -> @brm(d, begin
+            y .~ weighted.(interval_censored(Normal(0, 1); upper=hi), weights(w))
+        end), "y .~ weighted.(interval_censored(Normal(0, 1); upper=hi), weights(w))",
+            "y .~ weighted.(interval_censored.(Normal(0, 1), hi), weights(w))"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            y ~ weighted(interval_censored(Normal(mu, 1); upper=hi), weights(w))
+        end), "y ~ weighted(interval_censored(Normal(mu, 1); upper=hi), weights(w))",
+            "y .~ weighted.(interval_censored.(Normal.(mu, 1), hi), weights(w))"),
         # A mixture: `vcat.(A, B)` is each row's list of laws, and the weights
         # go whole to every row.
         (() -> @brm(d, begin
