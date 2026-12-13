@@ -50,7 +50,7 @@ b_c = @brm begin
     effect(mu, Intercept) ~ Normal(0, 5)
     effect(mu, distz) ~ Normal(0, 2.5)
     log(kappa) ~ 1
-    direction ~ CircularVonMises(mu, kappa; interval=(-pi, pi))
+    direction .~ CircularVonMises.(mu, kappa; interval=(-pi, pi))
 end
 sb = SBBRMI(b_c((; direction=dirc, distz=distz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "circ.stan"))

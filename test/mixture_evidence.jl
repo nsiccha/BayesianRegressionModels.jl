@@ -39,8 +39,7 @@ fd_gradient(f, q; h=1e-6) = [(f(q .+ h .* (1:length(q) .== i)) -
         mu2 ~ Normal(2, 0.5)
         sigma ~ Exponential(1)
         w ~ Beta(2, 5)
-        y ~ censored(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w]);
-                     lower=lloq, upper=uloq)
+        y .~ censored.(MixtureModel.(Ref([Normal(mu1, sigma), Normal(mu2, sigma)]), Ref([1 - w, w])), lloq, uloq)
     end
     _, problem = evidence_program(builder, data)
     @test LogDensityProblems.dimension(problem) == 4
@@ -70,7 +69,7 @@ end
     builder = @brm begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.5)
-        y ~ truncated(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)], [0.4, 0.6]);
+        y .~ truncated.(MixtureModel.(Ref([Normal(mu1, 0.8), Normal(mu2, 0.8)]), Ref([0.4, 0.6]));
                       lower=-2.5)
     end
     _, problem = evidence_program(builder, data)
@@ -90,8 +89,8 @@ end
     builder = @brm begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.5)
-        y ~ interval_censored(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)],
-                                           [0.4, 0.6]); upper=hi)
+        y .~ interval_censored.(MixtureModel.(Ref([Normal(mu1, 0.8), Normal(mu2, 0.8)]),
+                                           Ref([0.4, 0.6])), hi)
     end
     _, problem = evidence_program(builder, data)
     q = [-0.7, 2.2]
@@ -112,8 +111,7 @@ end
     builder = @brm begin
         lambda1 ~ Exponential(1)
         lambda2 ~ Exponential(5)
-        y ~ censored(MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7]);
-                     lower=lo, upper=hi)
+        y .~ censored.(MixtureModel.(Ref([Poisson(lambda1), Poisson(lambda2)]), Ref([0.3, 0.7])), lo, hi)
     end
     _, problem = evidence_program(builder, data)
     q = [log(1.2), log(4.5)]
@@ -135,14 +133,14 @@ end
     plain = @brm begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.5)
-        y ~ weighted(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)], [0.4, 0.6]),
-                     fweights(f))
+        y .~ weighted.(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)], [0.4, 0.6]),
+                       fweights(f))
     end
     bounded = @brm begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.5)
-        y ~ weighted(censored(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)],
-                                           [0.4, 0.6]); lower=lloq), fweights(f))
+        y .~ weighted.(censored.(MixtureModel([Normal(mu1, 0.8), Normal(mu2, 0.8)],
+                                               [0.4, 0.6]), lloq, nothing), fweights(f))
     end
     q = [-0.7, 2.2]
     components(v) = [Normal(v[1], 0.8), Normal(v[2], 0.8)]

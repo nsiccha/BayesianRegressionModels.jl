@@ -19,8 +19,8 @@ function epirenewal_single_model(data = page.renewal_single_data())
         log_R   ~ 1 + rw(time)
         effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
         sd(:, rw(time)) ~ Normal(0.0, 0.05)
-        past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14)    # infections on days -13 … 0
-        I       = renewal(gen_pmf, exp(log_R), past)
+        past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)    # infections on days -13 … 0
+        I       = renewal(gen_pmf, exp.(log_R), past)
         Y       = delay(delay_pmf, I, past)
         cases   ~ nb_cases(Y, cluster, observed)
     end
@@ -34,8 +34,8 @@ function epirenewal_single_model_functions(data = page.renewal_single_data())
         log_R   ~ 1 + rw(time)
         effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
         sd(:, rw(time)) ~ Normal(0.0, 0.05)
-        past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
-        I       = renewal(exp(log_R), past, 13) do s
+        past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+        I       = renewal(exp.(log_R), past, 13) do s
             gen_pmf[s]
         end
         Y       = delay(I, past, 15) do d
@@ -55,8 +55,8 @@ function epirenewal_estimated_delay_model(data = page.renewal_single_data())
         log_R   ~ 1 + rw(time)
         effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
         sd(:, rw(time)) ~ Normal(0.0, 0.05)
-        past    = seeded_history(log_I0, exp(log_R), gen_pmf, 14)
-        I       = renewal(gen_pmf, exp(log_R), past)
+        past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+        I       = renewal(gen_pmf, exp.(log_R), past)
         Y       = delay(I, past, 15) do d                            # d = 0 … 14
             censored_lognormal_mass(d, mu_delay, sigma_delay, 15)
         end
@@ -77,8 +77,8 @@ function epirenewal_patch_model(data = page.renewal_patch_data())
         effect(log_I0, patch) ~ Normal(0.0, 0.5)
         seeds   = per_patch(log_I0, pop)                             # one seed per patch
         mixing  = gravity(pop, dist_flat, gamma)                     # P × P mixing weights
-        past    = seeded_history(seeds, exp(log_R), gen_pmf, 14)     # 14 × P
-        I       = renewal(gen_pmf, exp(log_R), past, mixing)
+        past    = seeded_history(seeds, exp.(log_R), gen_pmf, 14)     # 14 × P
+        I       = renewal(gen_pmf, exp.(log_R), past, mixing)
         Y       = delay(delay_pmf, I, past)
         cases   ~ nb_cases(Y, cluster, observed)
     end
@@ -105,8 +105,8 @@ function epirenewal_shared_delay_model(data = shared_delay_data())
         log_I0  ~ 0 + offset(seed_mean) + factor(zone)
         effect(log_I0, zone) ~ Normal(0.0, 0.5)
         seeds   = per_patch(log_I0, pop)                              # one seed per zone
-        past    = seeded_history(seeds, exp(log_R), gen_pmf, 14)      # 14 × zones
-        I       = renewal(gen_pmf, exp(log_R), past, mixing)
+        past    = seeded_history(seeds, exp.(log_R), gen_pmf, 14)      # 14 × zones
+        I       = renewal(gen_pmf, exp.(log_R), past, mixing)
         Y       = delay(delay_pmf, I, past)
         cases   ~ nb_cases(Y, cluster, observed)
     end

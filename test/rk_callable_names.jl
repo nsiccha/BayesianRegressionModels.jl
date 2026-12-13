@@ -19,13 +19,13 @@ reader(data) = @brm data begin
     @plate for i in eachindex(t)
         loc[i] = cell_decay(t[i], dose[i], exp(log_k))
     end
-    y ~ Normal(loc, scale_alias(loc, a, b))
+    y .~ Normal.(loc, scale_alias(loc, a, b))
 end
 
 fixed(data) = @brm data begin
     a ~ Normal(0, 1)
     reads = anonymous_shift(mean(x), a)
-    y ~ Normal(reads, 0.7)
+    y .~ Normal.(reads, 0.7)
 end
 end
 

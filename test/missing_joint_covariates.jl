@@ -20,10 +20,10 @@ const JOINT_MISSING_FORMULA = @brm begin
     effect(x_loc, Intercept) ~ Normal(0.2, 0.7)
     effect(z_loc, u) ~ Normal(-0.1, 0.4)
     mi([x, z]) ~ MvNormalCholesky([x_loc, z_loc], L)
-    positive = exp(x)
-    derived = positive + exp(z)
+    positive = exp.(x)
+    derived = positive + exp.(z)
     log(mu) ~ 1 + center(x) + z + positive
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 
 const JOINT_POSITIVE_FORMULA = @brm begin
@@ -31,11 +31,11 @@ const JOINT_POSITIVE_FORMULA = @brm begin
     x_loc ~ 1 + u
     z_loc ~ 1 + u
     mi([x, z]) ~ MvNormalCholesky([x_loc, z_loc], L)
-    physical_x = exp(x)
-    physical_z = exp(z)
-    area = sqrt(physical_x * physical_z)
+    physical_x = exp.(x)
+    physical_z = exp.(z)
+    area = sqrt.(physical_x .* physical_z)
     mu ~ 1 + standardize(physical_x) + zscale(log(physical_z)) + center(area)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @stestset "log-space completed assignments shadow raw columns with frozen anchors" begin
@@ -90,7 +90,7 @@ const JOINT_ROW_VECTOR_FORMULA = @brm begin
     locations ~ MvNormal(loc_prior, 0.5)
     mi([x, z]) ~ MvNormalCholesky([locations, 0.2 + u], L)
     mu ~ 1 + x + z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @stestset "joint block complete and entirely missing columns with vector locations" begin
@@ -117,7 +117,7 @@ const JOINT_REPLAY_FORMULA = @brm begin
     z_loc ~ 1 + u
     mi([x, z]) ~ MvNormalCholesky([x_loc, z_loc], L)
     mu ~ 1 + standardize(exp(x)) + z + (1 | subject)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @stestset "joint missing coordinates remain fitted during same-cohort group resampling" begin

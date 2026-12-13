@@ -9,16 +9,16 @@ const DATA = (;
 const BUILDERS = (
     @brm(DATA, begin
         mu ~ 0 + cdar(t; by=g, cor=C)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end),
     @brm(DATA, begin
         mu ~ 1 + x + (1 + x | g) + rw(t) + cdar(t; by=g, cor=C)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end),
     @brm(DATA, begin
         mu ~ 0 + (1 | g) + cdar(t; by=g)
         log(sigma) ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end))
 
 @testset "descriptor-built cdar frames retain model coordinates" begin
@@ -84,8 +84,8 @@ end
             curves[e.id] ~ member_shift(e)
         end
         mu ~ 1 + (1 | g) + cdar(t; by=world)
-        y ~ Normal(mu, 1)
-        w ~ Normal(curves, 1)
+        y .~ Normal.(mu, 1)
+        w .~ Normal.(curves, 1)
     end
     records = [(; id=:a, unit=["u1", "u2", "u3", "u1"]),
                (; id=:b, unit=["u1", "u2", "u1", "u2"])]

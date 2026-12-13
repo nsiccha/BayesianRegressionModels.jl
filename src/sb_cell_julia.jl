@@ -145,6 +145,30 @@ _sb_julia_stan_call(::typeof(diagm), args) =
 # the row-stochastic one a hidden Markov chain takes).
 _sb_julia_stan_call(::typeof(permutedims), args) =
     length(args) == 1 ? Expr(:call, :transpose, args...) : nothing
+# A real array's adjoint (`v'`) is its transpose, and Julia's `dot` is Stan's
+# `dot_product`.
+_sb_julia_stan_call(::typeof(adjoint), args) =
+    length(args) == 1 ? Expr(:call, :transpose, args...) : nothing
+_sb_julia_stan_call(::typeof(dot), args) =
+    length(args) == 2 ? Expr(:call, :dot_product, args...) : nothing
+
+# Julia's whole-array call of an operator the backends otherwise read by entry
+# (`_brm_julia_values` marks it): the matrix functions Stan has, under their
+# Stan names. Stan has no other one, and the model says so when SBBRMI builds
+# it; nothing is read by entry in its place (user decision
+# `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`).
+function _sb_julia_stan_call(call::_BRMJuliaCall, args)
+    f = call.f
+    f === (*) && length(args) >= 2 && return foldl((x, y) -> Expr(:call, :*, x, y), args)
+    f === exp && length(args) == 1 && return Expr(:call, :matrix_exp, args...)
+    f === (^) && length(args) == 2 && last(args) isa Integer &&
+        return Expr(:call, :matrix_power, args...)
+    name = nameof(f)
+    throw(ArgumentError(
+        "SBBRMI: Julia's undotted `$name` acts on these operands as whole arrays, and " *
+        "Stan has no such `$name`. RKBRMI builds this model. For one value per entry, " *
+        "write the dotted call (`$(Base.isoperator(name) ? "x .$name y" : "$name.(x)")`)."))
+end
 
 _sb_cell_combinator(head) =
     head in (:censored, :truncated, :interval_censored, :weighted)
@@ -222,6 +246,7 @@ function _sb_cell_family(x, scope; lhs=nothing)
     Meta.isexpr(x, :call) || return _sb_cell_value(x, scope)
     head = first(x.args)
     callable = _sb_cell_binding(scope, head)
+    x = _brm_cell_bound_arguments(callable, x)
     callable isa BRMComponent && return _sb_component_cell_call(callable, x, _sb_cell_module(scope))
     callable === family_by && return _sb_cell_family_by(x, scope, lhs)
     callable === LocationScale && return _sb_cell_location_scale(x, scope)
@@ -301,6 +326,7 @@ function _sb_cell_location_scale(x, scope)
     length(raw) == 3 && !any(_sb_cell_keyword_argument, raw) || error(
         "sbimpl: an in-cell `LocationScale` takes a location, a scale and a base law; $usage")
     location, scale, base = raw
+    base = _brm_cell_base_call(base)
     constructor = Meta.isexpr(base, :call) ? _sb_cell_binding(scope, first(base.args)) : nothing
     constructor isa Type && constructor <: Distribution &&
         _brm_distribution_shape(constructor, ()) ==
@@ -344,7 +370,8 @@ function _sb_cell_ordinal(x, scope)
     discrimination = length(positional) == 5 ? positional[5] :
         isempty(keywords) ? 1.0 : last(only(keywords))
     Expr(:call, brm_ordinal_explicit, _sb_cell_value(positional[3], scope),
-        _sb_cell_value(positional[4], scope), _sb_cell_value(discrimination, scope),
+        _sb_cell_value(_brm_cell_thresholds(scope, positional[4]), scope),
+        _sb_cell_value(discrimination, scope),
         _sb_ordinal_structure_code(structure), _sb_ordinal_link_code(link))
 end
 

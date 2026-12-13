@@ -31,14 +31,14 @@ end
 latent_hsgp_model(df) = @brm df begin
     log(x) ~ 1 + factor(visit) + (1 | xg | subject)
     obs_sd ~ Exponential(1)
-    x_obs ~ censored(LogNormal(log(x), obs_sd); lower=lod)
+    x_obs .~ censored.(LogNormal.(log.(x), obs_sd), lod, nothing)
     mu ~ 1 + factor(visit) + below_lod + x +
          hsgp(x; k=6, domain=(0.02, 4.0), orthogonal_to=:linear) +
          (1 + x | grp | subject)
     length_scale(:, hsgp(x)) ~ Uniform(1.2, 3.0)
     sd(:, hsgp(x)) ~ Normal(0, 0.5)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "HSGP over a model-derived axis" begin
@@ -109,26 +109,26 @@ end
 
     missing_domain = @brm df begin
         log_x ~ 1 + t
-        x = exp(log_x)
+        x = exp.(log_x)
         mu ~ 1 + x + hsgp(x; k=6, orthogonal_to=:linear)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "requires an explicit fixed `domain" SBBRMI(
         missing_domain; mod=@__MODULE__)
 
     domain_and_c = @brm df begin
         log_x ~ 1 + t
-        x = exp(log_x)
+        x = exp.(log_x)
         mu ~ 1 + hsgp(x; k=6, c=1.5, domain=(0.02, 4.0))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "cannot also specify" SBBRMI(domain_and_c; mod=@__MODULE__)
 
     invalid_domain = @brm df begin
         log_x ~ 1 + t
-        x = exp(log_x)
+        x = exp.(log_x)
         mu ~ 1 + hsgp(x; k=6, domain=(4.0, 0.02))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "needs lower < upper" SBBRMI(invalid_domain; mod=@__MODULE__)
 end
@@ -138,7 +138,7 @@ end
     brmi = @brm df begin
         loc ~ 1 + x + hsgp(x; k=4, domain=(-2.0, 2.0),
                            orthogonal_to=:linear)
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__)
     PHI = sb.data[:PHI_hsgp_x]
@@ -166,7 +166,7 @@ end
     grouped_orthogonal = @brm df begin
         loc ~ 1 + x + hsgp(x; k=4, domain=(-2.0, 2.0),
                            orthogonal_to=:linear, by=g)
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end
     grouped_sb = SBBRMI(grouped_orthogonal; mod=@__MODULE__)
     grouped_PHI = grouped_sb.data[:PHI_hsgp_x_by_g]
@@ -179,39 +179,39 @@ end
     bad = @brm outside begin
         loc ~ 1 + x + hsgp(x; k=4, domain=(-1.5, 1.5),
                            orthogonal_to=:linear)
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end
     @test_throws "outside its fixed domain" SBBRMI(bad; mod=@__MODULE__)
 end
 
 exact_gp_model(df) = @brm df begin
     loc ~ 1 + gp(x, x2; iso=false)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hsgp_model(df) = @brm df begin
     loc ~ 1 + hsgp(x, x2; k=(3, 4), c=(1.5, 2.0), iso=false)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 grouped_hsgp_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 bad_exact_k(df) = @brm df begin
     loc ~ gp(x; k=10)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 bad_exact_by(df) = @brm df begin
     loc ~ gp(x; by=g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 bad_hsgp_k_arity(df) = @brm df begin
     loc ~ hsgp(x, x2; k=(3,))
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 @testset "exact gp and Hilbert-space hsgp are separate terms" begin

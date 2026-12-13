@@ -31,19 +31,19 @@ end
 const poisson_reading = @brm begin
     theta ~ 0 + factor(day_type) + (1 | prof_g) + (1 | slot)
     log(m_prev) ~ 0 + offset(theta) + offset(log_n_prev)
-    prev_total ~ Poisson(m_prev)
+    prev_total .~ Poisson.(m_prev)
     shape ~ Exponential(10.)
     log(mu) ~ 0 + factor(day_type) + offset(theta) + (1 | trip_season) + offset(log_n)
-    total ~ NegativeBinomial2(mu, shape)
+    total .~ NegativeBinomial2.(mu, shape)
 end
 
 const nb2_reading = @brm begin
     theta ~ 0 + factor(day_type) + (1 | prof_g) + (1 | slot)
     log(m_prev) ~ 0 + offset(theta) + offset(log_n_prev)
     shape ~ Exponential(10.)
-    prev_total ~ NegativeBinomial2(m_prev, n_prev .* shape)
+    prev_total .~ NegativeBinomial2.(m_prev, n_prev .* shape)
     log(mu) ~ 0 + factor(day_type) + offset(theta) + (1 | trip_season) + offset(log_n)
-    total ~ NegativeBinomial2(mu, shape)
+    total .~ NegativeBinomial2.(mu, shape)
 end
 
 const gaussian_reading = @brm begin
@@ -51,7 +51,7 @@ const gaussian_reading = @brm begin
     lprev .~ Normal.(theta, e_prev)
     shape ~ Exponential(10.)
     log(mu) ~ 0 + factor(day_type) + offset(theta) + (1 | trip_season) + offset(log_n)
-    total ~ NegativeBinomial2(mu, shape)
+    total .~ NegativeBinomial2.(mu, shape)
 end
 
 sparse_of(t) = hasproperty(t, :cells) ? t : (hasproperty(t, :problem) ? sparse_of(t.problem) : t)

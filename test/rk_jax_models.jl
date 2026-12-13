@@ -60,32 +60,32 @@ regression = @brm begin
     effect(mu, Intercept) ~ Normal(b0_loc, b0_scale)
     sd(mu, g) ~ Exponential(sd_rate)
     "Measured response."
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 counts = @brm begin
     log(lambda) ~ 1 + x + (1 | g)
     effect(lambda, Intercept) ~ Normal(b0_loc, b0_scale)
-    c ~ Poisson(lambda)
+    c .~ Poisson.(lambda)
 end
 positive = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | g)
-    yp ~ LogNormal(mu, sigma)
+    yp .~ LogNormal.(mu, sigma)
 end
 missing_covariate = @brm begin
     rain_loc ~ Normal(0, 1)
     rain_scale ~ Exponential(1)
-    mi(rain) ~ Normal(rain_loc, rain_scale)
+    mi(rain) .~ Normal.(rain_loc, rain_scale)
     sigma ~ Exponential(1)
     mu ~ 1 + rain + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 bounded = @brm begin
     a ~ Uniform(-1, 1)
     b ~ Normal(0, 1; lower = 0.0)
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Ragged per-subject series read in a `@plate` cell.
 series = @brm begin
@@ -102,23 +102,23 @@ end
 detection_limit = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ censored(Normal(mu, sigma); lower = lod)
+    y .~ censored.(Normal.(mu, sigma), lod, nothing)
 end
 rounded = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y_lo ~ interval_censored(Normal(mu, sigma); upper = y_hi)
+    y_lo .~ interval_censored.(Normal.(mu, sigma), y_hi)
 end
 truncated_response = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ truncated(Normal(mu, sigma); lower = 0.0)
+    y .~ truncated.(Normal.(mu, sigma); lower = 0.0)
 end
 differenced_walk = @brm begin
     sigma ~ Exponential(1)
     level ~ 1 + dar(day_grid; p = 1)
     mu = level[day_idx]
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 ar1_residuals = @brm begin
     sigma ~ Exponential(1)
@@ -132,23 +132,23 @@ station_daily = @brm begin
     "Residual scale of the log daily mean."
     sigma ~ Exponential(sigma_scale)
     "Annual cycle over a period held as data."
-    cycle_sin = sinpi(2 * day / period)
-    cycle_cos = cospi(2 * day / period)
+    cycle_sin = sinpi.(2 * day / period)
+    cycle_cos = cospi.(2 * day / period)
     "Day on the scale of the series."
-    trend = (day - day_center) / day_span
+    trend = (day .- day_center) / day_span
     "Log daily mean: network level, annual cycle, station level and trend, and each station's AR(1) deviations."
     mu ~ 1 + cycle_sin + cycle_cos + (1 + trend | p | station) + cdar(day; by = station, cor = I_station)
     sd(:, p) ~ Exponential(station_scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 station_daily_censored = @brm begin
     sigma ~ Exponential(sigma_scale)
-    cycle_sin = sinpi(2 * day / period)
-    cycle_cos = cospi(2 * day / period)
-    trend = (day - day_center) / day_span
+    cycle_sin = sinpi.(2 * day / period)
+    cycle_cos = cospi.(2 * day / period)
+    trend = (day .- day_center) / day_span
     mu ~ 1 + cycle_sin + cycle_cos + (1 + trend | p | station)
     sd(:, p) ~ Exponential(station_scale)
-    y ~ censored(Normal(mu, sigma); lower = lod)
+    y .~ censored.(Normal.(mu, sigma), lod, nothing)
 end
 end
 const JMS = JaxModelSet
@@ -289,7 +289,7 @@ end
         RKBRMI(@brm (; y = sin.(t), t) begin
             s ~ Exponential(1)
             mu ~ 1 + hsgp(t)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end))
     for rk in rks
         emitted = BayesianRegressionModels._rk_emit_ast(rk.plan)
@@ -424,28 +424,28 @@ end
     check_model(RKBRMI(@brm (; y, t) begin
         s ~ Exponential(1)
         mu ~ 1 + hsgp(t)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end))
     check_model(RKBRMI(@brm (; y, t, region, K = 3, eta = 2.0) begin
         s ~ Exponential(1)
         Omega ~ LKJCholesky(K, eta)
         mu ~ 1 + hsgp(t; by = region, cor = Omega)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end))
     check_model(RKBRMI(@brm (; y, t, region, cb = 5, cc = 1.5) begin
         s ~ Exponential(1)
         mu ~ 1 + t + hsgp(t; k = cb, c = cc, by = region, orthogonal_to = :linear)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end))
     check_model(RKBRMI(@brm (; y, e, nn) begin
         s ~ Exponential(1)
         mu ~ 1 + hsgp(e, nn)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end))
     check_model(RKBRMI(@brm (; y, e, nn, t) begin
         s ~ Exponential(1)
         mu ~ 1 + hsgp(e, nn, t; iso = false)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end))
 end
 
@@ -459,11 +459,11 @@ module JaxCarModels
 using BayesianRegressionModels, Distributions
 icar = @brm begin
     mu ~ 1 + car(area; edges = (from, to), type = :icar)
-    y ~ Normal(mu, se)
+    y .~ Normal.(mu, se)
 end
 bym2 = @brm begin
     mu ~ 1 + car(area; edges = (from, to), type = :bym2)
-    y ~ Normal(mu, se)
+    y .~ Normal.(mu, se)
 end
 end
 
@@ -512,7 +512,7 @@ end
         pos = [2, 1, 2], y = [1, 0, 1])
     check_model(RKBRMI(@brm data begin
         logit(p) ~ 1 + (place = car(area; edges = (from, to), type = :bym2))[pos]
-        y ~ Bernoulli(p)
+        y .~ Bernoulli.(p)
     end))
 end
 
@@ -524,7 +524,7 @@ end
     check_model(RKBRMI(@brm data begin
         mu ~ 1 + car(area; edges = (from, to), type = :bym2) +
             hsgp(x; k = 3, orthogonal_to = (:intercept, year, area))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end))
 end
 

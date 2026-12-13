@@ -33,7 +33,7 @@ nested_poisson(data) = @brm data begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(mu)
         pred[i] = mu[i] .+ unit_shift[obs[i]]
-        y[obs[i]] ~ Poisson(exp.(pred[i]))
+        y[obs[i]] .~ Poisson.(exp.(pred[i]))
     end
 end
 
@@ -44,7 +44,7 @@ end
 nested_rows(data) = @brm (; data.obs_subject, data.unit, data.y) begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | p | obs_subject) + (1 | u | unit)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # `ns` subjects with `units` nested units of `rows` rows each, interleaved.

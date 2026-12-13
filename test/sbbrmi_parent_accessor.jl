@@ -22,7 +22,7 @@ df = (; x=[-1.0, -0.5, 0.0, 0.5, 1.0, 1.5],
 brmi = @brm df begin
     log_ka ~ 1 + x + (1 | pk | subject)
     sigma ~ Exponential(1)
-    y ~ Normal(log_ka, sigma)
+    y .~ Normal.(log_ka, sigma)
     effect(log_ka, Intercept) ~ Normal(log(1 / 8), 0.8)
     sd(:, pk) ~ Exponential(1)
 end

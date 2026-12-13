@@ -10,7 +10,7 @@ const model = @brm begin
     noise = sqrt.(se .* se .+ coarse .* extra_sd .* extra_sd)
     reading .~ Normal.(level, noise)
     log(mu) ~ 0 + offset(level) + coarse + (1 | batch) + offset(log_n)
-    count ~ NegativeBinomial2(mu, 4.)
+    count .~ NegativeBinomial2.(mu, 4.)
 end
 const train = (; kind=["a","b","a","b"], area=[1,2,1,2], site=1:4, batch=[1,1,2,2],
                se=fill(.5,4), coarse=[0.,1.,0.,0.], log_n=fill(log(3.),4),
@@ -93,7 +93,7 @@ end
         level ~ 0 + (1 | site)
         reading .~ Normal.(level, 0.5)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end
     sb = SBBRMI(direct(train); mod=@__MODULE__, total_groups=())
     replay(x) = reprocess(sb, (; site=[42], reading=[x]); condition_groups=(site=:reading,))
@@ -135,25 +135,25 @@ const count_readings = (
     poisson = @brm(begin
         level ~ 0 + factor(kind) + (1 | site)
         log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
-        prev_total ~ Poisson(m_prev)
+        prev_total .~ Poisson.(m_prev)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end),
     nb2 = @brm(begin
         level ~ 0 + factor(kind) + (1 | site)
         log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
-        prev_total ~ NegativeBinomial2(m_prev, 2.)
+        prev_total .~ NegativeBinomial2.(m_prev, 2.)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end),
     # The shape grows with the effort, through a fitted parameter.
     nb2_effort = @brm(begin
         level ~ 0 + factor(kind) + (1 | site)
         log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
         phi ~ Exponential(1.)
-        prev_total ~ NegativeBinomial2(m_prev, n_prev .* phi)
+        prev_total .~ NegativeBinomial2.(m_prev, n_prev .* phi)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end),
 )
 const count_train = (; kind=["a","b","a","b"], site=1:4, n_prev=[3.,4.,5.,6.],
@@ -265,9 +265,9 @@ end
     profiled = @brm begin
         level ~ 0 + factor(kind) + (1 | prof) + (1 | site)
         log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
-        prev_total ~ Poisson(m_prev)
+        prev_total .~ Poisson.(m_prev)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end
     sb = SBBRMI(profiled(merge(count_train, (; prof=[1,1,2,2]))); mod=@__MODULE__,
                 total_groups=())
@@ -305,9 +305,9 @@ end
         level ~ 0 + factor(kind) + (1 | prof) + (1 | site)
         log(m_prev) ~ 0 + offset(level) + offset(log_n_prev) + (0 + near | reading) +
             (0 + coarse | reading)
-        prev_total ~ Poisson(m_prev)
+        prev_total .~ Poisson.(m_prev)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end
     sb = SBBRMI(deviated(merge(count_train, (; prof=[1,1,2,2], reading=1:4, near=[0.,1.,0.,0.],
         coarse=[0.,0.,1.,0.]))); mod=@__MODULE__, total_groups=())
@@ -371,9 +371,9 @@ end
         sd(m_prev, n) ~ Gamma(2, 0.15)
         sd(m_prev, c) ~ Gamma(2, 0.5)
         phi ~ Exponential(1.)
-        prev_total ~ NegativeBinomial2(m_prev, phi .* n_prev)
+        prev_total .~ NegativeBinomial2.(m_prev, phi .* n_prev)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end
     sb = SBBRMI(nb2dev((; kind=["a","b","a","b"], prof=[1,1,2,2], site=1:4, reading=1:4,
         near=[0.,1.,0.,0.], coarse=[0.,0.,1.,0.], n_prev=[3.,4.,5.,6.],
@@ -476,9 +476,9 @@ end
     sloped = @brm begin
         level ~ 0 + (1 | site)
         log(m_prev) ~ 0 + level + offset(log_n_prev)
-        prev_total ~ Poisson(m_prev)
+        prev_total .~ Poisson.(m_prev)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end
     sb = SBBRMI(sloped(count_train); mod=@__MODULE__, total_groups=())
     rows = (; site=[42], log_n_prev=[0.], prev_total=[3])
@@ -487,9 +487,9 @@ end
     binomial = @brm begin
         level ~ 0 + (1 | site)
         logit(p_prev) ~ 0 + offset(level)
-        prev_total ~ Binomial(trials, p_prev)
+        prev_total .~ Binomial.(trials, p_prev)
         log(mu) ~ 0 + offset(level)
-        count ~ NegativeBinomial2(mu, 3.)
+        count .~ NegativeBinomial2.(mu, 3.)
     end
     sb = SBBRMI(binomial(merge(count_train, (; trials=fill(9, 4)))); mod=@__MODULE__, total_groups=())
     @test_throws "is not supported" reprocess(sb, (; site=[42], trials=[9], prev_total=[3]);

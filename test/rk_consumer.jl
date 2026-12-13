@@ -6,7 +6,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     brmi = @brm data begin
         mu ~ 1 + g
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     backend, problem = consumer_problem(brmi)
     @test LogDensityProblems.dimension(problem) == 3
@@ -39,7 +39,7 @@ end
         data=(;g, y=[0.1,0.2,0.7,0.8]); before=deepcopy(data)
         model=@brm data begin
             mu ~ 1 + g
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end
         backend, problem=consumer_problem(model)
         @test LogDensityProblems.dimension(problem) == 1 + size(rows,2)
@@ -59,12 +59,12 @@ end
             ("reference", @brm(data, begin
                 mu ~ 1 + factor(g;ref=3)
                 effect(mu,g) ~ Normal(0.2,0.7)
-                y ~ Normal(mu,1)
+                y .~ Normal.(mu,1)
             end), Float64[1 0 1; 1 1 0; 1 0 0; 1 1 0],
                 (Normal(),Normal(.2,.7),Normal(.2,.7))),
             ("cell-means", @brm(data, begin
                 mu ~ 0 + g + h
-                y ~ Normal(mu,1)
+                y .~ Normal.(mu,1)
             end), Float64[1 0 0 0; 0 1 0 0; 0 0 1 1; 0 1 0 1],
                 (Normal(),Normal(),Normal(),Normal())))
         backend, problem=consumer_problem(model)
@@ -85,7 +85,7 @@ end
     data=(;g=[1,1,2,2],y=[-1.,.1,1.,.4]); before=deepcopy(data)
     brmi=@brm data begin
         mu ~ 1 + (1|g)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     backend, problem=consumer_problem(brmi)
     stan=consumer_stan(brmi,"scalar-intercept")
@@ -111,15 +111,15 @@ end
     for (label, model) in (
             ("named",@brm(data,begin
                 eta ~ 0 + (1|p|subject)
-                y ~ Normal(eta,1)
+                y .~ Normal.(eta,1)
             end)),
             ("unnamed",@brm(data,begin
                 eta ~ 0 + (1|subject)
-                y ~ Normal(eta,1)
+                y .~ Normal.(eta,1)
             end)),
             ("slope",@brm(data,begin
                 eta ~ 0 + (0+x|subject)
-                y ~ Normal(eta,1)
+                y .~ Normal.(eta,1)
             end)))
         @test isempty(popcoefnames(model,:eta))
         backend, problem=consumer_problem(model)
@@ -153,33 +153,33 @@ consumer_shift(x,beta)=x .+ beta
 const censored_lower_builder = @brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ censored(Normal(mu,1);lower=lo)
+    y .~ censored.(Normal.(mu,1), lo, nothing)
 end
 const censored_both_builder = @brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ censored(Normal(mu,1);lower=lo,upper=hi)
+    y .~ censored.(Normal.(mu,1), lo, hi)
 end
 const censored_upper_builder = @brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ censored(Normal(mu,1);upper=hi)
+    y .~ censored.(Normal.(mu,1), nothing, hi)
 end
 const censored_assignment_builder = @brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
     lower=consumer_shift(lo,0.0)
-    y ~ censored(Normal(mu,1);lower=lower,upper=hi)
+    y .~ censored.(Normal.(mu,1), lower, hi)
 end
 const truncated_reader_builder=@brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ truncated(Normal(mu,1);lower=lo,upper=hi)
+    y .~ truncated.(Normal.(mu,1), lo, hi)
 end
 const interval_reader_builder=@brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ interval_censored(Normal(mu,1);upper=hi)
+    y .~ interval_censored.(Normal.(mu,1), hi)
 end
 
 module ConsumerCensorStan
@@ -188,17 +188,17 @@ using BayesianRegressionModels,StanBlocks
 const lower=@brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ censored(Normal(mu,1);lower=lo)
+    y .~ censored.(Normal.(mu,1), lo, nothing)
 end
 const upper=@brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ censored(Normal(mu,1);upper=hi)
+    y .~ censored.(Normal.(mu,1), nothing, hi)
 end
 const both=@brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ censored(Normal(mu,1);lower=lo,upper=hi)
+    y .~ censored.(Normal.(mu,1), lo, hi)
 end
 const assigned=@brm begin
     beta ~ Normal(0,1)
@@ -209,12 +209,12 @@ end
 const truncated_reader=@brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ truncated(Normal(mu,1);lower=lo,upper=hi)
+    y .~ truncated.(Normal.(mu,1), lo, hi)
 end
 const interval_reader=@brm begin
     beta ~ Normal(0,1)
     mu=consumer_shift(x,beta)
-    y ~ interval_censored(Normal(mu,1);upper=hi)
+    y .~ interval_censored.(Normal.(mu,1), hi)
 end
 end
 
@@ -260,8 +260,8 @@ const censored_multiple_builder=@brm begin
     beta ~ Normal(0,1)
     a=consumer_shift(x,beta)
     b=consumer_shift(x2,beta)
-    y ~ censored(Normal(a,1);lower=lo)
-    y2 ~ censored(Normal(b,1);upper=hi)
+    y .~ censored.(Normal.(a,1);lower=lo)
+    y2 .~ censored.(Normal.(b,1);upper=hi)
 end
 
 @stestset "reader evidence independent row axes and attributed invalid data" begin

@@ -7,7 +7,7 @@ collection_saved(x) = deserialize(seekstart((io=IOBuffer(); serialize(io,x); io)
 
 @testset "first-order collection conditional Gaussian engine" begin
     for options in ((;), (;member=:student_member),
-            (;mean=:(mu * blocks), scale=:(exp(blocks))))
+            (;mean=:(mu .* blocks), scale=:(exp.(blocks))))
         f=fixture(;options...)
         m=brm_nlme_model(f.backend;subject_group=:subject,ad_backend=COLLECTION_AD)
         t=BRM._brm_svi_laplace_target(m,GaussianBlockLaplace())

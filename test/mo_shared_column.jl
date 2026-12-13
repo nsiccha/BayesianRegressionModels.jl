@@ -32,8 +32,8 @@ mo_df = (;
     builder = @brm begin
         a ~ 0 + x + mo(g)
         b ~ 0 + x + mo(g)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     brmi = builder(mo_df)
     # Public beta labels are unchanged: one `mo_g` magnitude per predictor.
@@ -67,9 +67,9 @@ end
         a ~ 1 + x + mo(g)
         b ~ 1 + x + mo(g)
         log(c) ~ 1 + x + mo(g)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
-        yc ~ Normal(c, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
+        yc .~ Normal.(c, 1.0)
     end
     brmi = builder(df)
     blocks = (a=:pop_a, b=:pop_b, c=:pop_log_c)
@@ -111,8 +111,8 @@ end
         effect(b, :) ~ Normal(0.0, 2.0)
         simplex(a, mo(g)) ~ Dirichlet(1, 2, 3)
         simplex(b, mo(g)) ~ Dirichlet(4, 5, 6)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -134,8 +134,8 @@ end
     builder = @brm begin
         p ~ 0 + x + mo1(g)
         q ~ 0 + x + mo1(g)
-        yp ~ Normal(p, 1.0)
-        yq ~ Normal(q, 1.0)
+        yp .~ Normal.(p, 1.0)
+        yq .~ Normal.(q, 1.0)
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -151,7 +151,7 @@ end
 @testset "same-predictor repeats disambiguate" begin
     builder = @brm begin
         a ~ 0 + mo(g) + mo(g)
-        ya ~ Normal(a, 1.0)
+        ya .~ Normal.(a, 1.0)
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -184,7 +184,7 @@ end
     rdf = (; mo_df..., subject=[1, 1, 2, 2, 3, 3, 4, 4])
     builder = @brm begin
         a ~ 0 + mo(g) + (mo(g) | subject)
-        ya ~ Normal(a, 1.0)
+        ya .~ Normal.(a, 1.0)
     end
     sb = SBBRMI(builder(rdf); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -209,8 +209,8 @@ end
     builder = @brm begin
         a ~ 0 + (mo(g) | subject)
         b ~ 0 + (mo(g) | subject)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     sb = SBBRMI(builder(rdf); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -243,16 +243,16 @@ end
     fixed = @brm mo_df begin
         a ~ 0 + x + mo(g)
         b ~ 0 + x + mo(g)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     work_df = (;
         x=mo_df.x, ga=mo_df.g, gb=mo_df.g, ya=mo_df.ya, yb=mo_df.yb)
     workaround = @brm work_df begin
         a ~ 0 + x + mo(ga)
         b ~ 0 + x + mo(gb)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     sb_fixed = SBBRMI(fixed; mod=@__MODULE__)
     sb_work = SBBRMI(workaround; mod=@__MODULE__)
@@ -271,8 +271,8 @@ end
     builder = @brm begin
         a ~ 0 + x + mo(g)
         b ~ 0 + x + mo(g)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     sb = SBBRMI(builder(mo_df); mod=@__MODULE__)
     again = reprocess(sb, mo_df)
@@ -294,10 +294,10 @@ end
             b ~ 0 + x + mo(g)
             p ~ 0 + x + mo1(g)
             q ~ 0 + x + mo1(g)
-            ya ~ Normal(a, 1.0)
-            yb ~ Normal(b, 1.0)
-            yp ~ Normal(p, 1.0)
-            yq ~ Normal(q, 1.0)
+            ya .~ Normal.(a, 1.0)
+            yb .~ Normal.(b, 1.0)
+            yp .~ Normal.(p, 1.0)
+            yq .~ Normal.(q, 1.0)
         end
         d = brm_descriptor(builder, mo_df; mod=@__MODULE__, name=:shared_mo)
         prob = brm_execute(d, :fit)

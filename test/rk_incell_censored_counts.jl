@@ -14,18 +14,18 @@ count_cell_law(::Val{:nb}, mu, b) = NegativeBinomial(exp(b), exp(b)/(exp(b)+mu))
 count_cell_law(::Val{:nb2}, mu, b) = NegativeBinomial2(mu, exp(b))
 
 function count_cell_builder(family)
-    law = family === :poisson ? :(Poisson(mu)) :
-        family === :nb ? :(NegativeBinomial(exp(b), exp(b) ./ (exp(b) .+ mu))) :
-        :(NegativeBinomial2(mu, exp(b)))
+    law = family === :poisson ? :(Poisson.(mu)) :
+        family === :nb ? :(NegativeBinomial.(exp(b), exp(b) ./ (exp(b) .+ mu))) :
+        :(NegativeBinomial2.(mu, exp(b)))
     Core.eval(@__MODULE__, :(@brm begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
-        z ~ Normal(b, 1)
+        z .~ Normal.(b, 1)
         @plate for i in eachindex(cell)
             mu = exp.(a .+ x[i])
-            y_upper[i] ~ censored($law; upper=hi[i])
-            y_lower[i] ~ censored($law; lower=lo[i])
-            y_both[i] ~ censored($law; lower=lo[i], upper=hi[i])
+            y_upper[i] .~ censored.($law, nothing, hi[i])
+            y_lower[i] .~ censored.($law, lo[i], nothing)
+            y_both[i] .~ censored.($law, lo[i], hi[i])
         end
     end))
 end
@@ -35,9 +35,9 @@ end
         a ~ Normal(0, 1)
         @plate for i in eachindex(cell)
             mu = exp.(a .+ x[i])
-            yt[i] ~ truncated(Poisson(mu); lower=lo[i], upper=hi[i])
-            yi[i] ~ interval_censored(Poisson(mu); upper=hi[i])
-            yc[i] ~ censored(LogNormal(a .+ x[i], 0.7); upper=cap[i])
+            yt[i] .~ truncated.(Poisson.(mu), lo[i], hi[i])
+            yi[i] .~ interval_censored.(Poisson.(mu), hi[i])
+            yc[i] .~ censored.(LogNormal.(a .+ x[i], 0.7), nothing, cap[i])
         end
     end
     data = (; cell=[1, 2], x=[[0.2, 0.7], [-0.1]], yt=[[0, 2], [4]],
@@ -129,8 +129,8 @@ const SCAN_COUNT_CELL = @brm begin
                 stock[t] = 0.6 * stock[t-1] + exp(a)
             end
         end
-        y[i] ~ weighted(censored(NegativeBinomial2(stock[days[i]], 3.0);
-            upper=ceiling[i]), weight[i])
+        y[i] .~ weighted.(censored.(NegativeBinomial2.(stock[days[i]], 3.0),
+            nothing, ceiling[i]), weight[i])
     end
 end
 

@@ -48,7 +48,7 @@ const CUMGP_BUILDERS = [
         gp_rt = gp_path .- sum(gp_path[centre_pos]) / n_centre
         sigma ~ Exponential(1)
         mu ~ 1 + offset(gp_rt)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "the window mean subtracted before the hold" => @brm(begin
         gp_step ~ 0 + hsgp(step; k = 8, c = 1.5)
@@ -57,17 +57,17 @@ const CUMGP_BUILDERS = [
         gp_rt = gp_centred[hold_pos]
         sigma ~ Exponential(1)
         mu ~ 1 + offset(gp_rt)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "the hold and the window built from the days" => @brm(begin
         gp_step ~ 0 + hsgp(step; k = 8, c = 1.5)
         gp_level = vcat(0.0, cumsum(gp_step))
         gp_path = gp_level[min.(day, n_gp + 1)]
-        window = (day <= n_centre) / n_centre
+        window = (day .<= n_centre) / n_centre
         gp_rt = gp_path .- sum(window .* gp_path)
         sigma ~ Exponential(1)
         mu ~ 1 + offset(gp_rt)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
 ]
 
@@ -164,7 +164,7 @@ end
         gp_rt = gp_level[hold_pos] .- sum(gp_level) / (n_gp + 1)
         sigma ~ Exponential(1)
         mu ~ 1 + offset(gp_rt)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(CUMGP_DATA)
     rk = RKBRMI(unplaced)
     problem = rk_logdensity_problem(rk; ad_backend=NLME_AD)

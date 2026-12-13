@@ -26,13 +26,13 @@ const members = @brm begin
     for item in items
         arms[item.id] ~ logit_arm(item)
     end
-    y ~ Normal(arms, 1)
+    y .~ Normal.(arms, 1)
 end
 const scope = @brm begin
     frac ~ Beta(1.0, 1.0)
     shift ~ Normal(0.0, 2.0)
     p = logistic.(logit(frac) .+ shift .* x)
-    y ~ Normal(p, 1.0)
+    y .~ Normal.(p, 1.0)
 end
 const cell = @brm begin
     frac ~ Beta(1.0, 1.0)

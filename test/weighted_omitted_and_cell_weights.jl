@@ -24,15 +24,15 @@ weighted_builder(kind) =
     kind === :power ? (@brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ weighted(Normal(mu, sigma), weights(w))
+        y .~ weighted.(Normal.(mu, sigma), weights(w))
     end) : kind === :frequency ? (@brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ weighted(Normal(mu, sigma), fweights(n))
+        y .~ weighted.(Normal.(mu, sigma), fweights(n))
     end) : (@brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ weighted(Normal(mu, sigma), aweights(k))
+        y .~ weighted.(Normal.(mu, sigma), aweights(k))
     end)
 
 # The emitted call that draws `y`, wherever it sits in the program.
@@ -67,7 +67,7 @@ end
     # The unweighted base law would give 0.5^2 * 2.
     twin = @brm begin
         mu ~ 1 + x
-        y ~ weighted(Normal(mu, 0.5), aweights(k))
+        y .~ weighted.(Normal.(mu, 0.5), aweights(k))
     end
     sb = SBBRMI(twin((; x=[0.3, 0.3], k=[1.0, 100.0])); mod=@__MODULE__)
     problem = StanBlocks.stan_instantiate(sb.model)
@@ -90,20 +90,20 @@ end
         mu ~ 1 + x
         sigma ~ Exponential(1)
         nu ~ 1 + x
-        z ~ Normal(nu, 1.0)
-        y ~ Normal(mu, sigma)
+        z .~ Normal.(nu, 1.0)
+        y .~ Normal.(mu, sigma)
     end) : kind === :power ? (@brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
         nu ~ 1 + x
-        z ~ Normal(nu, 1.0)
-        y ~ weighted(Normal(mu, sigma), weights(w))
+        z .~ Normal.(nu, 1.0)
+        y .~ weighted.(Normal.(mu, sigma), weights(w))
     end) : (@brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
         nu ~ 1 + x
-        z ~ Normal(nu, 1.0)
-        y ~ weighted(Normal(mu, sigma), aweights(k))
+        z .~ Normal.(nu, 1.0)
+        y .~ weighted.(Normal.(mu, sigma), aweights(k))
     end)
     dimension(kind) = LogDensityProblems.dimension(
         StanBlocks.stan_instantiate(SBBRMI(mixed(kind)(omit(flat, :y));
@@ -139,42 +139,42 @@ cell_builder(kind) =
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), aweights(k[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), aweights(k[i]))
         end
     end) : kind === :analytic_spelled ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ Normal(m, sigma ./ sqrt.(k[i]))
+            y[i] .~ Normal.(m, sigma ./ sqrt.(k[i]))
         end
     end) : kind === :power ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), weights(w[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), weights(w[i]))
         end
     end) : kind === :power_bare ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), w[i])
+            y[i] .~ weighted.(Normal.(m, sigma), w[i])
         end
     end) : kind === :frequency ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), fweights(n[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), fweights(n[i]))
         end
     end) : kind === :frequency_bare ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), n[i])
+            y[i] .~ weighted.(Normal.(m, sigma), n[i])
         end
     end) : kind === :token_analytic ? (@brm begin
         s ~ Normal(0, 1)
@@ -202,7 +202,7 @@ cell_builder(kind) =
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), pweights(k[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), pweights(k[i]))
         end
     end)
 

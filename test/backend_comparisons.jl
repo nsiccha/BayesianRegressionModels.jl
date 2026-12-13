@@ -10,7 +10,7 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "..", "docs", "backend_comparisons.
             sigma ~ LogNormal(-0.2, 0.3)
             mu ~ 1 + x
             effect(mu, x) ~ Cauchy(0, 0.5)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)(data)
         """,
         """
@@ -18,7 +18,7 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "..", "docs", "backend_comparisons.
         model = (@brm begin
             shape ~ LogNormal(0, 0.3)
             eta ~ 1 + x
-            y ~ Gamma(shape, exp(eta))
+            y .~ Gamma.(shape, exp.(eta))
         end)(data)
         """,
         """
@@ -26,8 +26,8 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "..", "docs", "backend_comparisons.
         model = (@brm begin
             sigma ~ LogNormal(-0.2, 0.3)
             mu ~ 1 + x
-            y ~ Normal(mu, sigma)
-            y2 ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
+            y2 .~ Normal.(mu, sigma)
         end)(data)
         """,
     )

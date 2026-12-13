@@ -22,7 +22,7 @@ builder = @brm begin
     log_ka ~ 1 + x + (1 | pk | subject)
     effect(log_ka, Intercept) ~ Normal(log(1 / 8), 0.8)
     effect(log_ka, x) ~ Normal(0, 0.1)
-    y ~ Normal(log_ka, 0.2)
+    y .~ Normal.(log_ka, 0.2)
 end
 
 @testset "effect prior capture and lowering" begin
@@ -77,7 +77,7 @@ end
 @testset "bounded scalar priors retain their Stan declaration support" begin
     bounded = @brm df begin
         sigma ~ Normal(0, 2; lower=0.0)
-        y ~ Normal(0, sigma)
+        y .~ Normal.(0, sigma)
     end
     bounded_sb = SBBRMI(bounded; mod=@__MODULE__, total_groups=())
     bounded_code = StanBlocks.stan_code(bounded_sb)
@@ -87,11 +87,11 @@ end
 
     @test_throws "requires `lower < upper`" SBBRMI((@brm df begin
         sigma ~ Normal(0, 2; lower=1.0, upper=0.0)
-        y ~ Normal(0, sigma)
+        y .~ Normal.(0, sigma)
     end); mod=@__MODULE__, total_groups=())
     @test_throws "constructor keywords (:typo,)" SBBRMI((@brm df begin
         sigma ~ Normal(0, 2; typo=0.0)
-        y ~ Normal(0, sigma)
+        y .~ Normal.(0, sigma)
     end); mod=@__MODULE__, total_groups=())
 end
 
@@ -108,7 +108,7 @@ end
         mu ~ 1 + x
         effect(mu, Intercept) ~ Uniform(0.2, 0.8)
         effect(mu, x) ~ Normal(0.5, 1; lower=0.3, upper=0.9)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     bounded_sb = SBBRMI(bounded; mod=@__MODULE__, total_groups=())
     bounded_code = StanBlocks.stan_code(bounded_sb)
@@ -124,7 +124,7 @@ end
         mu ~ 1 + (1 + x | p | subject)
         sd(mu, p, Intercept) ~ Uniform(0, 2)
         sd(mu, p, x) ~ Uniform(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     margins_code = StanBlocks.stan_code(
         SBBRMI(margins; mod=@__MODULE__, total_groups=()))
@@ -140,7 +140,7 @@ end
     mixed = @brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Uniform(0, 2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     mixed_sb = SBBRMI(mixed; mod=@__MODULE__, total_groups=())
     mixed_code = StanBlocks.stan_code(mixed_sb)
@@ -149,14 +149,14 @@ end
     keyword_code = StanBlocks.stan_code(SBBRMI((@brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0.75, 0.5; lower=0.0, upper=2.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end); mod=@__MODULE__, total_groups=()))
     @test declaration(keyword_code, "pop_mu_beta_pop") == mixed_declaration
     @test StanBlocks.stanc_check(keyword_code; warn_pedantic=false).ok
     one_margin_code = StanBlocks.stan_code(SBBRMI((@brm df begin
         mu ~ 1 + (1 + x | p | subject)
         sd(mu, p, x) ~ Uniform(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end); mod=@__MODULE__, total_groups=()))
     @test declaration(one_margin_code, "b_p_subject_tau") ==
         "vector<lower=0.0, upper=[positive_infinity(), 1.0]'>[n_terms_p_subject] b_p_subject_tau;"
@@ -217,7 +217,7 @@ end
         slope_prior_sd ~ Exponential(10.0)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0.0, slope_prior_sd)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
 
     sb = SBBRMI(sampled_scale; mod=@__MODULE__, total_groups=())
@@ -235,7 +235,7 @@ end
     data_arg = @brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0.0, y)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "model-level prior references `y`" SBBRMI(data_arg; mod=@__MODULE__, total_groups=())
 
@@ -245,7 +245,7 @@ end
         simplex_scale ~ Dirichlet([1.0, 1.0])
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0.0, simplex_scale)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "needs scalar location and scale" SBBRMI(
         vector_arg; mod=@__MODULE__, total_groups=())
@@ -269,7 +269,7 @@ end
 @testset "defaults, `:` default layer, and validation" begin
     default = @brm df begin
         mu ~ 1 + x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test occursin("pop_mu_beta_pop ~ std_normal();",
                    StanBlocks.stan_code(SBBRMI(default; mod=@__MODULE__, total_groups=())))
@@ -280,7 +280,7 @@ end
     colon_lp = @brm df begin
         mu ~ 1 + x
         effect(:, x) ~ Normal(0, 0.25)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test occursin("[1.0, 0.25]'",
                    StanBlocks.stan_code(SBBRMI(colon_lp; mod=@__MODULE__, total_groups=())))
@@ -291,7 +291,7 @@ end
         a ~ 1
         b ~ 1
         effect(:, Intercept) ~ Normal(0, 2)
-        y ~ Normal(a + b, 1)
+        y .~ Normal.(a + b, 1)
     end
     both_code = StanBlocks.stan_code(SBBRMI(both; mod=@__MODULE__, total_groups=()))
     @test occursin("pop_a_beta_pop ~ normal([0]', [2]');", both_code)
@@ -300,14 +300,14 @@ end
     excluded = @brm df begin
         mu ~ 1 + x + (1 | subject)
         effect(mu, subject) ~ Normal(0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "not a population coefficient" SBBRMI(excluded; mod=@__MODULE__, total_groups=())
 
     generic = @brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Cauchy(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     generic_sb = SBBRMI(generic; mod=@__MODULE__, total_groups=())
     generic_code = StanBlocks.stan_code(generic_sb)
@@ -327,7 +327,7 @@ end
         mu ~ 1 + x
         effect(mu, :) ~ Cauchy(0, 1)
         effect(mu, x) ~ Cauchy(0, 2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     same_family_code = StanBlocks.stan_code(
         SBBRMI(same_family; mod=@__MODULE__, total_groups=()))
@@ -338,7 +338,7 @@ end
     bounded_vector = @brm df begin
         mu ~ 1 + x
         effect(mu, :) ~ Uniform(0.2, 0.8)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     bounded_vector_code = StanBlocks.stan_code(
         SBBRMI(bounded_vector; mod=@__MODULE__, total_groups=()))
@@ -352,7 +352,7 @@ end
         mu ~ 1 + x
         effect(mu, Intercept) ~ Uniform(0.2, 0.8)
         effect(mu, x) ~ Uniform(0.3, 0.9)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     heterogeneous_code = StanBlocks.stan_code(
         SBBRMI(heterogeneous_bounds; mod=@__MODULE__, total_groups=()))
@@ -367,7 +367,7 @@ end
     prior_only = @brm df begin
         mu ~ 1 + x
         effect(mu, :) ~ Uniform(0.2, 0.8)
-        y ~ Normal(0, 1)
+        y .~ Normal.(0, 1)
     end
     prior_only_sb = SBBRMI(prior_only; mod=@__MODULE__, total_groups=())
     prior_only_code = StanBlocks.stan_code(prior_only_sb)
@@ -400,7 +400,7 @@ end
         @brm begin
             mu ~ 1 + x
             effect(x) ~ Normal(0, 1)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
     end)
 
@@ -415,7 +415,7 @@ end
         @brm begin
             eta ~ 1 + (1 + x | p | subject)
             cor(eta, p) ~ LKJCholesky(2, 2)
-            y ~ Normal(eta, 1)
+            y .~ Normal.(eta, 1)
         end
     end)
     @test_throws "correlation priors are block-wide" SBBRMI(
@@ -428,14 +428,14 @@ end
         @brm begin
             mu ~ 1 + x + z
             effect(mu, (x, z)) ~ Normal(0, 1)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
     end)
     @test_throws "are not supported yet" eval(quote
         @brm begin
             mu ~ 1 + x + z
             effect(mu, [x, z]) ~ Normal(0, 1)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
     end)
 
@@ -449,7 +449,7 @@ end
     not_a_prior_head = @brm begin
         mu ~ 1 + x
         nugget(mu, x) ~ InverseGamma(5, 5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "nugget" not_a_prior_head(df)
 
@@ -460,7 +460,7 @@ end
         @brm begin
             mu ~ 1 + x
             length_scale(mu, x) ~ InverseGamma(5, 5)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
     end)
 end
@@ -477,7 +477,7 @@ end
         log_F_bottle ~ Normal(0, 0.5)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0, 0.25)
-        y ~ Normal(mu + log_F_bottle, 1)
+        y .~ Normal.(mu .+ log_F_bottle, 1)
     end
     @test [lp.name for lp in linear_predictors(explicit)] == [:log_F_bottle, :mu]
     @test popcoefnames(explicit, :mu) == [:Intercept, :x]
@@ -491,7 +491,7 @@ end
         slope ~ Normal(0, 0.5)
         mu ~ 1 + x
         total = mu + slope * x
-        y ~ Normal(total, 1)
+        y .~ Normal.(total, 1)
     end
     @test popcoefnames(assigned, :total) === nothing
     # So scanning `linear_predictors` needs no prior filtering.
@@ -513,7 +513,7 @@ end
         log_F_bottle ~ Normal(0, 0.5)
         mu ~ 1 + x
         effect(:, x) ~ Normal(0, 0.25)
-        y ~ Normal(mu + log_F_bottle, 1)
+        y .~ Normal.(mu .+ log_F_bottle, 1)
     end
     @test occursin("pop_mu_beta_pop ~ normal([0.0, 0]', [1.0, 0.25]');",
                    StanBlocks.stan_code(SBBRMI(colon_lp; mod=@__MODULE__, total_groups=())))
@@ -524,7 +524,7 @@ end
         log_F_bottle ~ Normal(0, 0.5)
         mu ~ 1 + x
         effect(log_F_bottle, x) ~ Normal(0, 0.25)
-        y ~ Normal(mu + log_F_bottle, 1)
+        y .~ Normal.(mu .+ log_F_bottle, 1)
     end
     @test_throws "names no linear predictor with population coefficients" SBBRMI(
         at_prior; mod=@__MODULE__, total_groups=())
@@ -534,7 +534,7 @@ end
         log_F_bottle ~ Normal(0, 0.5)
         mu ~ 1 + x
         effect(:, nope) ~ Normal(0, 0.25)
-        y ~ Normal(mu + log_F_bottle, 1)
+        y .~ Normal.(mu .+ log_F_bottle, 1)
     end
     @test_throws "matches no population coefficient" SBBRMI(unknown; mod=@__MODULE__, total_groups=())
 end
@@ -607,7 +607,7 @@ end
         effect(Vc, x) ~ Normal(0, 0.1)
         sd(:, p) ~ Exponential(0.3)
         cor(:, p) ~ LKJCholesky(2, 2.0)
-        y ~ Normal(log(Vc), 0.2)
+        y .~ Normal.(log.(Vc), 0.2)
     end
 
     # The public address is the BARE name; the link is reported beside it.
@@ -653,7 +653,7 @@ end
         effect(log_Vc, x) ~ Normal(0, 0.1)
         sd(:, p) ~ Exponential(0.3)
         cor(:, p) ~ LKJCholesky(2, 2.0)
-        y ~ Normal(log_Vc, 0.2)
+        y .~ Normal.(log_Vc, 0.2)
     end
     inert_code = StanBlocks.stan_code(SBBRMI(inert; mod=@__MODULE__, total_groups=()))
     params(code) = begin
@@ -668,7 +668,7 @@ end
     wrong_underscore = @brm link_df begin
         log(Vc) ~ 1 + x
         effect(log_Vc, Intercept) ~ Normal(log(10), 0.8)
-        y ~ Normal(log(Vc), 0.2)
+        y .~ Normal.(log.(Vc), 0.2)
     end
     @test_throws "Available predictors: Vc" SBBRMI(wrong_underscore; mod=@__MODULE__, total_groups=())
     @test_throws "must be bare symbols" @eval @brm $link_df begin
@@ -749,7 +749,7 @@ end
     # Unconfigured: the hardcoded default, byte for byte as before.
     plain = @brm cat_df begin
         mu ~ 1 + factor(g) + x
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test occursin("cat_mu_g_beta ~ std_normal();", code_of(plain))
     # The categorical is still deliberately absent from `beta_pop`'s labels.
@@ -758,7 +758,7 @@ end
     configured = @brm cat_df begin
         mu ~ 1 + factor(g) + x
         effect(mu, g) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     sb = SBBRMI(configured; mod=@__MODULE__, total_groups=())
     code = StanBlocks.stan_code(sb)
@@ -774,12 +774,12 @@ end
     concise = @brm cat_df begin
         mu ~ 1 + factor(g) + x
         effect(:, g) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     bare = @brm cat_df begin
         mu ~ 1 + g + x
         effect(mu, g) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test code_of(concise) == code
     @test code_of(bare) == code
@@ -789,7 +789,7 @@ end
     reffed = @brm cat_df begin
         mu ~ 1 + factor(g; ref=3) + x
         effect(mu, g) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test occursin("cat_mu_g__ref_3_beta ~ normal(0.0, 0.5);", code_of(reffed))
 
@@ -800,7 +800,7 @@ end
     no_intercept = @brm cat_df begin
         mu ~ 0 + factor(g)
         effect(mu, g) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test popcoefnames(no_intercept, :mu) == Symbol[]
     @test occursin("cat_mu_g_beta ~ normal(0.0, 0.5);", code_of(no_intercept))
@@ -812,7 +812,7 @@ end
         mu ~ 1 + factor(g) + factor(g; ref=3)
         effect(mu, g) ~ Normal(0.0, 0.5)
         effect(mu, g__ref_3) ~ Normal(0.0, 0.25)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     both_code = code_of(both)
     @test occursin("cat_mu_g_beta ~ normal(0.0, 0.5);", both_code)
@@ -822,7 +822,7 @@ end
     ambiguous_ref = @brm cat_df begin
         mu ~ 1 + factor(g; ref=2) + factor(g; ref=3)
         effect(mu, g) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "g__ref_2" SBBRMI(ambiguous_ref; mod=@__MODULE__, total_groups=())
 
@@ -830,7 +830,7 @@ end
     emitted_guess = @brm cat_df begin
         mu ~ 1 + factor(g) + x
         effect(mu, cat_g) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "address one by that name" SBBRMI(emitted_guess; mod=@__MODULE__, total_groups=())
 
@@ -840,7 +840,7 @@ end
         mu ~ 1 + factor(g) + x
         effect(:, g) ~ Normal(0.0, 0.5)
         effect(mu, g) ~ Normal(0.0, 0.25)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     layered_code = StanBlocks.stan_code(SBBRMI(layered; mod=@__MODULE__, total_groups=()))
     @test occursin("cat_mu_g_beta ~ normal(0.0, 0.25);", layered_code)
@@ -852,14 +852,14 @@ end
         mu ~ 1 + factor(g) + x
         effect(:, g) ~ Normal(0.0, 0.5)
         effect(mu, :) ~ Normal(0.0, 0.25)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "equally specific" SBBRMI(tied; mod=@__MODULE__, total_groups=())
 
     generic_family = @brm cat_df begin
         mu ~ 1 + factor(g) + x
         effect(mu, g) ~ Cauchy(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     generic_family_sb = SBBRMI(generic_family; mod=@__MODULE__, total_groups=())
     generic_family_code = StanBlocks.stan_code(generic_family_sb)
@@ -873,7 +873,7 @@ end
         mu ~ 1 + factor(g) + x
         effect(mu, g) ~ Normal(0.0, 0.5)
         effect(mu, x) ~ Normal(0.0, 0.25)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     mixed_code = code_of(mixed)
     @test occursin("cat_mu_g_beta ~ normal(0.0, 0.5);", mixed_code)
@@ -904,7 +904,7 @@ end
         effect(qt_base, indication) ~ Normal(0.0, 0.16)
         effect(qt_slope, indication) ~ Normal(0.0, 0.17)
 
-        y ~ Normal(Vc + k10 + k12 + k21 + ka + qt_base + qt_slope, 1.0)
+        y .~ Normal.(Vc + k10 + k12 + k21 + ka + qt_base + qt_slope, 1.0)
     end
     repeated_sb = SBBRMI(repeated; mod=@__MODULE__, total_groups=())
     repeated_code = StanBlocks.stan_code(repeated_sb)

@@ -31,7 +31,12 @@
 const _BRM_CELL_BIJECTIONS = (:shares,)
 
 # `@plate` cells' `name::shares(total) ~ Law(args…)` become `name ~ Law(args…;
-# _brm_bijection = :shares, _brm_total = total)`; everything else is unchanged.
+# _brm_bijection = :shares, _brm_total = total)`, and the per-entry law
+# `name::shares(total) .~ Law.(args…)` becomes `name .~ Law.(args…,
+# _brm_bijection = :shares, _brm_total = total)`, which `_brm_cell_draw` lowers
+# to the same draw; everything else is unchanged. The latent has an entry per
+# entry of the law's arguments, so in 0.3.0 its law is the dotted one: the
+# syntax pass refuses the undotted `~` with that spelling (`julia_cells.jl`).
 function _brm_desugar_cell_bijections(x)
     x isa Expr || return x
     _is_brm_plate(x) && return Expr(x.head, map(_brm_desugar_plate_loop, x.args)...)
@@ -44,10 +49,17 @@ _brm_desugar_cell_body(x) = Meta.isexpr(x, :block) ?
 
 function _brm_desugar_cell_statement(x)
     _brm_is_cell_dirichlet(x) && return _brm_desugar_cell_dirichlet(x)
-    Meta.isexpr(x, :call, 3) && x.args[1] === :~ && Meta.isexpr(x.args[2], :(::), 2) ||
+    Meta.isexpr(x, :call, 3) && x.args[1] in (:~, :.~) && Meta.isexpr(x.args[2], :(::), 2) ||
         return x
+    dotted = x.args[1] === :.~
     name, type = x.args[2].args
     law = x.args[3]
+    if dotted
+        _brm_is_broadcast_call(law) || error(
+            "@brm: `$(x.args[2]) .~ $law` draws each entry from its law: write the law " *
+            "dotted, `$(x.args[2]) .~ LogNormal.(location, scale)`")
+        law = Expr(:call, law.args[1], law.args[2].args...)
+    end
     name isa Symbol || error(
         "@brm: a typed left-hand side `$(x.args[2])` names a cell latent and its " *
         "bijection, `T::shares(total) ~ …`; `$name` is not a bare name")
@@ -60,8 +72,27 @@ function _brm_desugar_cell_statement(x)
         "@brm: `$name::$type` takes the total the latent sums to: `$name::shares(total)`")
     Meta.isexpr(law, :call) || error(
         "@brm: `$name::$type ~ $law` needs a law call such as `LogNormal(location, scale)`")
-    Expr(:call, :~, name, Expr(:call, law.args...,
-        Expr(:kw, :_brm_bijection, QuoteNode(bijection)), Expr(:kw, :_brm_total, type.args[2])))
+    keywords = (Expr(:kw, :_brm_bijection, QuoteNode(bijection)), Expr(:kw, :_brm_total, type.args[2]))
+    dotted && return Expr(:call, :.~, name,
+        Expr(:., law.args[1], Expr(:tuple, law.args[2:end]..., keywords...)))
+    Expr(:call, :~, name, Expr(:call, law.args..., keywords...))
+end
+
+# The authored spelling of a cell latent through a bijection, for listings and
+# messages: `name ~ Law(args…; _brm_bijection = :shares, _brm_total = t)` is
+# `name::shares(t) ~ Law(args…)`, its dotted form `name::shares(t) .~
+# Law.(args…)`, and a simplex latent `name ~ Dirichlet(…)`. Any other
+# expression is returned as it is.
+_brm_cell_resugar(x) = x
+function _brm_cell_resugar(x::Expr)
+    (isxcall(x, :~) || isxcall(x, :.~)) && length(x.args) == 3 || return x
+    lhs, law = x.args[2], x.args[3]
+    dotted = _brm_is_broadcast_call(law)
+    spec = _brm_cell_bijection(dotted ? Expr(:call, law.args[1], law.args[2].args...) : law)
+    spec === nothing && return x
+    written = dotted ? Expr(:., spec.law.args[1], Expr(:tuple, spec.law.args[2:end]...)) : spec.law
+    spec.bijection === :simplex && return Expr(:call, x.args[1], lhs, written)
+    Expr(:call, x.args[1], Expr(:(::), lhs, Expr(:call, spec.bijection, spec.total)), written)
 end
 
 # ---- A simplex per cell: `theta ~ Dirichlet(K, a)` ---------------------------
@@ -422,10 +453,12 @@ end
 # which `_brm_missing_response_plan` turns into `_BRMMissingTotals`.
 const _BRM_MI_TOTAL_KEYS = (:_brm_shares_group, :_brm_shares_cells, :_brm_shares_total)
 
+# `mi(x)::shares(total, rows) .~ Law.(args…)`, the 0.3.0 spelling of a law per
+# entry, becomes `mi(x; …) .~ Law.(args…)` the same way.
 function _brm_desugar_mi_totals(x, groupings, grouped_reads)
     Meta.isexpr(x, :block) && return Expr(:block,
         map(s -> _brm_desugar_mi_totals(s, groupings, grouped_reads), x.args)...)
-    Meta.isexpr(x, :call, 3) && x.args[1] === :~ && Meta.isexpr(x.args[2], :(::), 2) &&
+    Meta.isexpr(x, :call, 3) && x.args[1] in (:~, :.~) && Meta.isexpr(x.args[2], :(::), 2) &&
         isxcall(x.args[2].args[1], :mi) || return x
     shown = sprint(Base.show_unquoted, x.args[2])
     completion, type = x.args[2].args
@@ -452,11 +485,28 @@ function _brm_desugar_mi_totals(x, groupings, grouped_reads)
             "`rows = groups(g => labels)` or that call with data names `g` and `labels`")
         call
     end
-    Expr(:call, :~, Expr(:call, :mi, Expr(:parameters,
+    Expr(:call, x.args[1], Expr(:call, :mi, Expr(:parameters,
             Expr(:kw, :_brm_shares_group, binding.group),
             Expr(:kw, :_brm_shares_cells, binding.cells),
             Expr(:kw, :_brm_shares_total, total)), completion.args[2]),
         x.args[3])
+end
+
+# A completion with group totals prints as written,
+# `mi(x)::shares(total, groups(g => labels))`, in listings and messages.
+Base.show(io::IO, x::ExprColumn{typeof(mi)}) = begin
+    kwargs = getkwargs(x)
+    all(k -> haskey(kwargs, k), _BRM_MI_TOTAL_KEYS) && length(getargs(x)) == 1 ||
+        return _brm_show_call(io, x)
+    print(io, "mi(")
+    _brm_show_operand(io, only(getargs(x)), 0)
+    print(io, ")::shares(")
+    _brm_show_operand(io, kwargs[:_brm_shares_total], 0)
+    print(io, ", groups(")
+    _brm_show_operand(io, kwargs[:_brm_shares_group], 0)
+    print(io, " => ")
+    _brm_show_operand(io, kwargs[:_brm_shares_cells], 0)
+    print(io, "))")
 end
 
 # The completion statement `mi(x; _brm_shares_… = …)`: its inner column and the

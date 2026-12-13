@@ -8,30 +8,30 @@ const BRM = BayesianRegressionModels
 gaussian = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 independent = @brm begin
     mu ~ 1 + x + (1 + x || subject)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 student = @brm begin
     sigma ~ Exponential(1)
     nu ~ Gamma(2, 3)
     mu ~ 1 + x + (1 + x | p | subject)
     ranef(:, p) ~ TDist(nu)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 curves = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | subject) + hsgp(x; by=series, k=4, c=2.0)
     log(sd(hsgp(x))) ~ 1 + (1 | series)
     log(length_scale(hsgp(x))) ~ 1 + (1 | series)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 membership = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | mm(g1, g2))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const training = (; subject=[1,1,2,2,3,3], series=[1,1,2,2,3,3],
     x=[0.,0.2,0.4,0.6,0.8,1.], y=[0.,1.,0.,1.,0.,1.])

@@ -24,15 +24,15 @@ const NEW = (; age = 20 .+ 60 .* rand(7), w = 40 .+ 50 .* rand(7), p = rand(7), 
 plain = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + standardize(age) + center(w) + zscale(log(w)) + p & zscale(age)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 completed = @brm begin
     sigma ~ Exponential(1)
     ma ~ Normal(50, 10)
     sa ~ LogNormal(2, 0.5)
-    mi(age) ~ Normal(ma, sa)
+    mi(age) .~ Normal.(ma, sa)
     mu ~ 1 + standardize(age) + center(w)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const AGE_MISSING = let a = Vector{Union{Missing,Float64}}(TRAIN.age)
     a[3] = missing; a[7] = missing; a

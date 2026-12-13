@@ -85,7 +85,7 @@ end
 # Part A — the measurement + factor layer, pure `@brm` formula surface
 # ============================================================================ #
 
-# BRM idiom: a data-column response takes an explicit `response ~ Distribution(
+# BRM idiom: a data-column response takes an explicit `response .~ Distribution.(
 # linpred, ...)`; the linear predictor is a SEPARATE named `~` statement. (BRM
 # does not use brms's implicit `y ~ 1 + x`.)
 
@@ -93,7 +93,7 @@ end
 inc1(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + workload + age + treatment + (1 + workload | subject)
-    stressReport ~ Normal(mu, sigma)
+    stressReport .~ Normal.(mu, sigma)
 end
 
 # 2. One latent AR(1) trend, observed with Normal error.  OK, dim 83.
@@ -101,7 +101,7 @@ end
 inc2_ar(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + ar(time; p = 1) + (1 | subject)
-    stressReport ~ Normal(mu, sigma)
+    stressReport .~ Normal.(mu, sigma)
 end
 
 # 2'. dAR trend — WALL on a multi-subject panel: "dar time axis must be strictly
@@ -109,7 +109,7 @@ end
 inc2_dar(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + dar(time; p = 1) + (1 | subject)
-    stressReport ~ Normal(mu, sigma)
+    stressReport .~ Normal.(mu, sigma)
 end
 
 # 3. Two INDEPENDENT latent trends -> two Normal indicators.  OK, dim 166.
@@ -117,16 +117,16 @@ inc3(d) = @brm d begin
     sigma_s ~ Exponential(1); sigma_m ~ Exponential(1)
     mu_s ~ 1 + ar(time; p = 1) + (1 | subject)
     mu_m ~ 1 + ar(time; p = 1) + (1 | subject)
-    stressReport ~ Normal(mu_s, sigma_s)
-    moodReport   ~ Normal(mu_m, sigma_m)
+    stressReport .~ Normal.(mu_s, sigma_s)
+    moodReport   .~ Normal.(mu_m, sigma_m)
 end
 
 # 4a. ONE latent shared across two MIXED-family responses.  OK, dim 83.
 inc4a(d) = @brm d begin
     sigma ~ Exponential(1)
     stress ~ 1 + ar(time; p = 1) + (1 | subject)
-    stressReport ~ Normal(stress, sigma)
-    smoked ~ BernoulliLogit(stress)
+    stressReport .~ Normal.(stress, sigma)
+    smoked .~ BernoulliLogit.(stress)
 end
 
 # 4b. Shared latent + FREE loading + threshold (a factor / LAMBDA row).  OK, dim 85.
@@ -134,8 +134,8 @@ inc4b(d) = @brm d begin
     sigma ~ Exponential(1)
     l31 ~ Normal(0, 1); smoke_threshold ~ Normal(0, 1)
     stress ~ 1 + ar(time; p = 1) + (1 | subject)
-    stressReport ~ Normal(stress, sigma)
-    smoked ~ BernoulliLogit(l31 * stress + smoke_threshold)
+    stressReport .~ Normal.(stress, sigma)
+    smoked .~ BernoulliLogit.(l31 * stress .+ smoke_threshold)
 end
 
 # 5. Coupling probe — WALL: "cyclic model declarations". A mutual same-time
@@ -146,8 +146,8 @@ inc5_coupled(d) = @brm d begin
     sigma_s ~ Exponential(1); sigma_m ~ Exponential(1)
     stress ~ 1 + mood + ar(time; p = 1) + (1 | subject)
     mood   ~ 1 + stress + ar(time; p = 1) + (1 | subject)
-    stressReport ~ Normal(stress, sigma_s)
-    moodReport   ~ Normal(mood, sigma_m)
+    stressReport .~ Normal.(stress, sigma_s)
+    moodReport   .~ Normal.(mood, sigma_m)
 end
 
 # ============================================================================ #

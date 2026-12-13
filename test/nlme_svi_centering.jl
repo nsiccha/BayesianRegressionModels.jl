@@ -40,7 +40,7 @@ end
 svi_centering_pois_model(data) = @brm data begin
     a ~ 1 + (1 | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Poisson(exp.(a[i]))
+        y[i] .~ Poisson.(exp.(a[i]))
     end
 end
 
@@ -143,7 +143,7 @@ svi_constant_law_model(data) = @brm data begin
     w[1:ncoeff] .~ Normal(0.0, 2.0)
     mu ~ 1 + (1 | unit | subject)
     @plate for i in eachindex(mu)
-        y[i] ~ Normal(mu[i] .+ z[c1[i]] .+ w[c2[i]] .* x[i], sigma)
+        y[i] .~ Normal.(mu[i] .+ z[c1[i]] .+ w[c2[i]] .* x[i], sigma)
     end
 end
 
@@ -233,7 +233,7 @@ end
 svi_centering_device_model(data) = @brm data begin
     mu ~ 1 + (1 | device) + (0 + x | subject)
     sd(mu, device) ~ LogNormal(log(0.5), 0.4)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 
 # Here the units' block absorbs the intercept, so the device block's cells are
@@ -241,7 +241,7 @@ end
 svi_centering_device_subject_model(data) = @brm data begin
     mu ~ 1 + (1 | subject) + (1 | device)
     sd(mu, device) ~ LogNormal(log(0.5), 0.4)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 
 const SVI_CENTERING_DEVICES = (; subject_group=:subject, shared_groups=(:device,))
@@ -373,7 +373,7 @@ svi_centering_strat_model(data) = @brm data begin
     sigma ~ Exponential(1)
     a ~ 1 + (1 | gr(subject, by=stratum))
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i], sigma)
+        y[i] .~ Normal.(a[i], sigma)
     end
 end
 
@@ -512,7 +512,7 @@ end
 svi_centering_curve_model(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(t; by=subject, k=5, domain=(-1.0, 1.0)) + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Measured with this data against 4x1000 NUTS draws (seeds 5, 6, 7, 2026-11-08).

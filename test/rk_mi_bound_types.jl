@@ -61,9 +61,9 @@ const Y = 0.3 .* X .+ 0.1 .* sin.(1:N)
     data = (; x=X, xm=XM, y=Y)
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
-        mi(xm) ~ LogNormal(0.5, 0.6)
+        mi(xm) .~ LogNormal.(0.5, 0.6)
         mu ~ 1 + standardize(xm)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     check_bound(rk, (:xm => XM,), [merge(data, (; xm=scaled(XM, 1.1))),
         merge(data, (; x=X .+ 0.2, xm=scaled(XM, 0.9), y=Y .- 0.1))])
@@ -72,9 +72,9 @@ end
 @stestset "an unread mi() column binds its values and presence" begin
     data = (; xm=XM, y=Y)
     rk = RKBRMI(@brm data begin
-        mi(xm) ~ LogNormal(0.5, 0.6)
+        mi(xm) .~ LogNormal.(0.5, 0.6)
         mu ~ Normal(0, 1)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end)
     check_bound(rk, (:xm => XM,), [merge(data, (; xm=scaled(XM, 1.2)))])
 end
@@ -85,7 +85,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end)
     check_bound(rk, (:y => y,), [merge(data, (; y=scaled(y, 1.1))),
         merge(data, (; x=X .+ 0.2, y=scaled(y, 0.9)))])
@@ -103,10 +103,10 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x
         rows = groups(g => cells)
-        mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
-        lv = log(v)
+        mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
+        lv = log.(v)
         m ~ 1 + lv
-        y ~ Normal(m, 0.5)
+        y .~ Normal.(m, 0.5)
     end)
     check_bound(rk, (:v => v,), [data])
 end
@@ -116,9 +116,9 @@ end
     data = (; x=X, xm=complete, y=Y)
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
-        mi(xm) ~ LogNormal(0.5, 0.6)
+        mi(xm) .~ LogNormal.(0.5, 0.6)
         mu ~ 1 + standardize(xm)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     check_bound(rk, (:xm => complete,), [merge(data, (; xm=1.1 .* complete))])
 end
@@ -134,16 +134,16 @@ end
     gapped = Union{Missing,Float64}[i % 4 == 0 ? missing : v for (i, v) in enumerate(complete)]
     builder = @brm begin
         sigma ~ Exponential(1)
-        mi(xm) ~ LogNormal(0.5, 0.6)
+        mi(xm) .~ LogNormal.(0.5, 0.6)
         mu ~ 1 + xm
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     twin = @brm (; x=X, xm=complete, y=Y) begin
         sigma ~ Exponential(1)
         xo = copy(xm)
-        xo ~ LogNormal(0.5, 0.6)
+        xo .~ LogNormal.(0.5, 0.6)
         mu ~ 1 + xm
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     rk = RKBRMI(builder((; x=X, xm=Union{Missing,Float64}[complete...], y=Y)))
     @test string(rk.model.program) == string(RKBRMI(builder((; x=X, xm=gapped, y=Y))).model.program)

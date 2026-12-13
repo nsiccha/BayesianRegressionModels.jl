@@ -58,45 +58,45 @@ const CASES = [
         quote
             st ~ 0 + hsgp(t; k=4, by=g, cor=multigroup((sx, sy); k=4))
             @plate for p in groups(g; order=t)
-                y[p] ~ Normal(st[p], 0.7)
+                y[p] .~ Normal.(st[p], 0.7)
             end
         end,
         quote
             st ~ 0 + hsgp(t; k=4, by=g, cor=multigroup((sx, sy); k=4))
-            y ~ Normal(st, 0.7)
+            y .~ Normal.(st, 0.7)
         end, (;)),
     "hsgp with a known cor = C" => (
         quote
             st ~ 0 + hsgp(t; k=4, by=g, cor=C)
             @plate for p in groups(g; order=t)
-                y[p] ~ Normal(st[p], 0.7)
+                y[p] .~ Normal.(st[p], 0.7)
             end
         end,
         quote
             st ~ 0 + hsgp(t; k=4, by=g, cor=C)
-            y ~ Normal(st, 0.7)
+            y .~ Normal.(st, 0.7)
         end, (;)),
     "gr(g; cor = C)" => (
         quote
             st ~ 0 + (1 | gr(g; cor=C))
             @plate for p in groups(g; order=t)
-                y[p] ~ Normal(st[p], 0.7)
+                y[p] .~ Normal.(st[p], 0.7)
             end
         end,
         quote
             st ~ 0 + (1 | gr(g; cor=C))
-            y ~ Normal(st, 0.7)
+            y .~ Normal.(st, 0.7)
         end, (;)),
     "car edges" => (
         quote
             st ~ 0 + car(g; edges=(from, to), type=:icar)
             @plate for p in groups(g; order=t)
-                y[p] ~ Normal(st[p], 0.7)
+                y[p] .~ Normal.(st[p], 0.7)
             end
         end,
         quote
             st ~ 0 + car(g; edges=(from, to), type=:icar)
-            y ~ Normal(st, 0.7)
+            y .~ Normal.(st, 0.7)
         end, (;)),
     # The reported spelling against the one that already built: the term as a
     # predictor of its own beside a random-effect predictor, or inside it. On
@@ -112,14 +112,14 @@ const CASES = [
             st ~ 0 + hsgp(t; k=4, by=g, cor=multigroup((sx, sy); k=4))
             @plate for p in groups(g; order=t)
                 m = mu[p] .+ st[p]
-                y[p] ~ Normal(m, sigma)
+                y[p] .~ Normal.(m, sigma)
             end
         end,
         quote
             sigma ~ Exponential(1.0)
             mu ~ 1 + (1 | lv | g) + hsgp(t; k=4, by=g, cor=multigroup((sx, sy); k=4))
             @plate for p in groups(g; order=t)
-                y[p] ~ Normal(mu[p], sigma)
+                y[p] .~ Normal.(mu[p], sigma)
             end
         end, (; total_groups=())),
 ]
@@ -132,12 +132,12 @@ const CDAR_CASES = [
         quote
             st ~ 0 + cdar(t; by=g, cor=C)
             @plate for p in groups(g; order=t)
-                y[p] ~ Normal(st[p], 0.7)
+                y[p] .~ Normal.(st[p], 0.7)
             end
         end,
         quote
             st ~ 0 + cdar(t; by=g, cor=C)
-            y ~ Normal(st, 0.7)
+            y .~ Normal.(st, 0.7)
         end, (;)),
     # The reported spelling: `cdar` beside other terms, its predictor summed per
     # step through a `groups(t => steps)` binding (each cell crosses the

@@ -279,7 +279,8 @@ end
 # sliced `reference` alone and StanBlocks rejected `loc - <cell>` as arithmetic
 # on a whole RaggedVector. `@plate for` and `kernel(...) do` both lower to the
 # same kernel IR, so both spellings failed and both must now equal the in-cell
-# law exactly, including an empty subject.
+# law exactly, including an empty subject. The second plate reads both
+# vectors at the same subject index before broadcasting the law.
 const V2_ARG_DATA = (;
     t         = [[0.5, 1.5], Float64[], [0.7, 1.1, 2.0]],
     dose      = [1.0, 2.0, 1.5],
@@ -293,7 +294,9 @@ v2_arg_plate(data) = @brm data begin
     @plate for i in eachindex(t)
         loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
     end
-    y ~ Normal(loc - reference, sigma)
+    @plate for i in eachindex(t)
+        y[i] .~ Normal.(loc[i] - reference[i], sigma)
+    end
 end
 
 v2_arg_kernel(data) = @brm data begin
@@ -302,7 +305,9 @@ v2_arg_kernel(data) = @brm data begin
     loc ~ kernel(t, dose) do ts, d
         d .* exp.(-exp(log_k) .* ts)
     end
-    y ~ Normal(loc - reference, sigma)
+    @plate for i in eachindex(t)
+        y[i] .~ Normal.(loc[i] - reference[i], sigma)
+    end
 end
 
 v2_arg_scaled(data) = @brm data begin
@@ -311,7 +316,9 @@ v2_arg_scaled(data) = @brm data begin
     @plate for i in eachindex(t)
         loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
     end
-    y ~ Normal(2 * loc, sigma)
+    @plate for i in eachindex(t)
+        y[i] .~ Normal.(2 * loc[i], sigma)
+    end
 end
 
 v2_arg_in_cell(data) = @brm data begin
@@ -319,7 +326,7 @@ v2_arg_in_cell(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(t)
         loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
-        y[i] ~ normal(loc[i] - reference[i], sigma)
+        y[i] .~ Normal.(loc[i] - reference[i], sigma)
     end
 end
 

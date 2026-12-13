@@ -32,40 +32,40 @@ end
 const MODELS = (
     shared = (@brm begin
         mu ~ 1 + hsgp(t; k=5, by=g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     aniso = (@brm begin
         mu ~ 0 + hsgp(t, u; k=3, by=g, iso=false)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     icm = (@brm begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 0 + hsgp(t, u; k=3, by=g, cor=Omega, orthogonal_to=:intercept)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     multigroup = (@brm begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(Omega, 0.7))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     # The reporter's shape: per-level amplitudes of correlated levels.
     icm_amplitude = (@brm begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 0 + hsgp(t, u; k=3, by=g, cor=Omega, orthogonal_to=:intercept)
         log(sd(hsgp(t, u))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     multigroup_amplitude = (@brm begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(Omega, 0.7))
         log(sd(hsgp(t))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     amplitude_length_scale = (@brm begin
         mu ~ 1 + hsgp(t; k=5, by=g)
         log(sd(hsgp(t))) ~ 1 + (1 | g)
         log(length_scale(hsgp(t))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
 )
 

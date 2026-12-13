@@ -35,7 +35,7 @@ const intercept_builder = @brm begin
     mu ~ 1 + w + z + x + almost + (1 | a | g)
     effect(mu, :) ~ Normal(0, 2)
     sd(:, a) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const slope_builder = @brm begin
@@ -43,7 +43,7 @@ const slope_builder = @brm begin
     effect(mu, :) ~ Normal(0, 2)
     sd(:, a) ~ Normal(0, 1)
     sd(:, b) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 instantiate(sb, name) = StanBlocks.stan_instantiate(sb.model; path=joinpath(mktempdir(), name))
@@ -254,7 +254,7 @@ end
         mu ~ 1 + w + wc + (1 | a | g)
         effect(mu, :) ~ Normal(0, 2)
         sd(:, a) ~ Normal(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=:auto)
     block = only(total_effect_blocks(sb))

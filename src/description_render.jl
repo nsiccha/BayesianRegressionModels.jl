@@ -145,6 +145,13 @@ _brmd_call_math(::typeof(+), args, _kwargs, _c) = "\\left(" * join(args," + ") *
 _brmd_call_math(::typeof(-), args, _kwargs, _c) = "\\left(" *
     (length(args)==1 ? "-" * only(args) : join(args," - ")) * "\\right)"
 _brmd_call_math(::typeof(*), args, _kwargs, _c) = "\\left(" * join(args," \\cdot ") * "\\right)"
+# The products `*` and `.*` are resolved to once their operands' shapes are
+# read (preparation_shapes.jl): Julia's product, of entries or of a matrix and
+# a vector.
+for f in (_brm_julia_product, _brm_dotted_product, _brm_matvec, _brm_broadcast_matvec)
+    @eval _brmd_call_math(::$(typeof(f)), args, kwargs, c) = _brmd_call_math(*, args, kwargs, c)
+    @eval _brmd_builtin_call(::$(typeof(f)), c) = BRMDescriptionFragment(covers=(c.id,))
+end
 _brmd_call_math(::typeof(/), args, _kwargs, _c) = length(args)==2 ?
     "\\frac{" * args[1] * "}{" * args[2] * "}" : join(args,"/")
 _brmd_call_math(::typeof(^), args, _kwargs, _c) = "{" * args[1] * "}^{" * args[2] * "}"

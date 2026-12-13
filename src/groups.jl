@@ -43,7 +43,7 @@ group of the data vector `probe`, and `p` is that group's indices: a read
 A plate over subjects reads another vector's entries per subject through a
 model-scope binding, `events = groups(event_subject => subject)`, as
 `x[events[i]]`; an entry whose label names no cell is read by no cell. A
-response observed through a binding, `y[events[i]] ~ …`, must have every entry
+response observed through a binding, `y[events[i]] .~ …`, must have every entry
 in a cell. Either way the cell means what the same loop computes in Julia. See
 [`kernel`](@ref).
 """

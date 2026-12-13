@@ -14,7 +14,7 @@ import ReactiveKernels as RK
 end
 const collection_model = @brm begin
     mu ~ 0 + (1 | p | subject)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
     for entry in records
         sensors[entry.id] ~ replay_sensor(entry)
     end
@@ -135,7 +135,7 @@ end
 # no linear predictor has an `hsgp(dose)` term, so the backend drops both.
 const optional_collection_model = @brm begin
     mu ~ 0 + (1 | p | subject)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
     optional(length_scale(:, hsgp(dose))) ~ Uniform(0.1, 2.0)
     optional(sd(:, hsgp(dose))) ~ Normal(0, 1)
     for entry in records
@@ -297,7 +297,7 @@ const curve_collection = @brm begin
     for entry in records
         curves[entry.id] ~ replay_curve(entry)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @stestset "Member grouped HSGPs use the same zero and population inputs" begin

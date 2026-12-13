@@ -76,31 +76,31 @@ const data = (;
 const builder = @brm begin
     logit(mu) ~ 1 + x
     phi ~ Gamma(2, 0.1)
-    c ~ BetaBinomial2(n, mu, phi)
+    c .~ BetaBinomial2.(n, mu, phi)
 end
 # The probit and softplus links, and a model-scope `logistic` call.
 const others = @brm begin
     norminvcdf(q) ~ 1 + x
     logexpm1(s) ~ 1
     eta ~ 1 + x
-    k ~ Binomial(n, q)
-    c ~ Binomial(n, logistic(eta))
-    z ~ Normal(0, s)
+    k .~ Binomial.(n, q)
+    c .~ Binomial.(n, logistic.(eta))
+    z .~ Normal.(0, s)
 end
 const inverse_softplus = @brm begin
     eta ~ 1 + x
-    q = logexpm1(exp(eta))
-    event ~ BernoulliLogit(q)
+    q = logexpm1.(exp.(eta))
+    event .~ BernoulliLogit.(q)
     rows = groups(group => labels)
     @plate for k in eachindex(y)
         y[k] ~ BernoulliLogit(logexpm1(sum(exp.(eta[rows[k]]))))
-        measurements[k] ~ Normal(logexpm1.(exp.(eta[rows[k]])), 1.0)
+        measurements[k] .~ Normal.(logexpm1.(exp.(eta[rows[k]])), 1.0)
     end
 end
 const source = quote
     logit(mu) ~ 1 + x
     phi ~ Gamma(2, 0.1)
-    c ~ BetaBinomial2(n, mu, phi)
+    c .~ BetaBinomial2.(n, mu, phi)
 end
 end
 

@@ -24,7 +24,7 @@ learned(data) = @brm data begin
     length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(3.0), 0.4)
     length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(13.0), 0.4)
     mu ~ 1 + (0 + x | site)
-    y ~ Normal(mu .+ field, sigma)
+    y .~ Normal.(mu .+ field, sigma)
 end
 
 fixed(data) = @brm data begin
@@ -34,7 +34,7 @@ fixed(data) = @brm data begin
     length_scale(field, gmrf((east, north), time), space) = 3.0
     length_scale(field, gmrf((east, north), time), time) = 13.0
     mu ~ 1 + (0 + x | site)
-    y ~ Normal(mu .+ field, sigma)
+    y .~ Normal.(mu .+ field, sigma)
 end
 
 function probe(label, build)

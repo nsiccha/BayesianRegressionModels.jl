@@ -94,38 +94,54 @@ firstentry_total(cells::AbstractVector{<:AbstractArray}) = sum(first, cells)
     end
 end
 
-@stestset "RKBRMI rowwise plate arithmetic keeps its flattened inputs" begin
-    for location in (:out, :(out + 0.2))
+@stestset "a flat response reads the concatenated entries of vector cells" begin
+    data = (; xs=[[0.2, 0.7], Float64[], [-0.4]], y=[0.1, -0.2, 0.4])
+    # Decision 0qvzfus. One broadcast over these three cells would pass a
+    # vector to each Normal, even though there are also three observations.
+    @test_throws MethodError Normal.(data.xs, 1.0)
+    bad = @brm begin
+        a ~ Normal(0.0, 1.0)
+        @plate for g in eachindex(xs)
+            out[g] = a .* xs[g]
+        end
+        y .~ Normal.(out, 1.0)
+    end
+    for backend in (RKBRMI, m -> SBBRMI(m; mod=@__MODULE__, total_groups=()))
+        @test_throws "each entry of `Normal.(...)` would get" backend(bad(data))
+    end
+    for (offset, location) in ((0.0, :(reduce(vcat, out))), (0.2, :(reduce(vcat, out) .+ 0.2)))
         builder = brm(quote
             a ~ Normal(0.0, 1.0)
             @plate for g in eachindex(xs)
                 out[g] = a .* xs[g]
             end
-            y ~ Normal($location, 1.0)
+            y .~ Normal.($location, 1.0)
         end; mod=@__MODULE__)
-        data = (; xs=[[0.2, 0.7], [-0.4]], y=[0.1, -0.2, 0.4])
-        backend, problem = consumer_problem(builder(data))
-        offset = location === :out ? 0.0 : 0.2
+        model = builder(data)
+        _, problem = consumer_problem(model)
+        stan = consumer_stan(model, iszero(offset) ? "plate_flat" : "plate_flat_shift")
         oracle(u) = logpdf(Normal(), only(u)) +
             sum(logpdf.(Normal.(only(u) .* [0.2, 0.7, -0.4] .+ offset, 1), data.y))
         for u in ([0.0], [0.6], [-0.7])
-            check_consumer_point(problem, u, oracle)
+            value, gradient = check_consumer_point(problem, u, oracle)
+            sv, sg = BridgeStan.log_density_gradient(stan.model, u; propto=false)
+            @test sv ≈ value atol=1e-10
+            @test sg ≈ gradient atol=2e-8
         end
     end
 end
 
-# `addprop` is row-wise, so it reads a plate output's rows as arithmetic does:
-# its law squares each location, which a whole cell cannot do. Assigned first or
-# written in the law, with a shared or a per-row additive scale.
+# The mean and the scale both read the same flat locations. Compute the scale
+# before or inside the law, with a shared or a per-row additive scale.
 @stestset "RKBRMI addprop over a plate output keeps its flattened inputs" begin
     data = (; xs=[[0.2, 0.7], [-0.4]], w=[1.0, 2.0, 0.5], y=[0.1, -0.2, 0.4])
     rows = reduce(vcat, data.xs)
     for (assigned, add, additive) in ((true, :a, (a, j) -> a), (false, :a, (a, j) -> a),
                                       (true, :(a * w), (a, j) -> a * data.w[j]),
                                       (false, :(a * w), (a, j) -> a * data.w[j]))
-        scale = :(addprop(out, $add, b))
-        readers = assigned ? [:(scales = $scale), :(y ~ Normal(out, scales))] :
-            [:(y ~ Normal(out, $scale))]
+        scale = :(addprop(flat, $add, b))
+        readers = assigned ? [:(scales = $scale), :(y .~ Normal.(flat, scales))] :
+            [:(y .~ Normal.(flat, $scale))]
         builder = brm(quote
             m ~ Normal(0.0, 1.0)
             a ~ Exponential(1.0)
@@ -133,6 +149,7 @@ end
             @plate for g in eachindex(xs)
                 out[g] = m .* xs[g]
             end
+            flat = reduce(vcat, out)
             $(readers...)
         end; mod=@__MODULE__)
         backend, problem = consumer_problem(builder(data))

@@ -6,19 +6,19 @@ using Statistics: mean
 const matvec_builder = @brm begin
     b[1:K] .~ Normal.(0, 1)
     eta = X * b
-    y ~ Normal(eta, 1)
+    y .~ Normal.(eta, 1)
 end
 
 const broadcast_builder = @brm begin
     b[1:K] .~ Normal.(0, 1)
     scaled = X .* b
-    y ~ Normal(sum(scaled), 1)
+    y .~ Normal.(sum(scaled), 1)
 end
 
 const bare_builder = @brm begin
     b[1:K] .~ Normal.(0, 1)
     scaled = X * b
-    y ~ Normal(sum(scaled), 1)
+    y .~ Normal.(sum(scaled), 1)
 end
 
 @brm function assignment_linear_map(design, coef)
@@ -66,7 +66,7 @@ end
         component = @brm data begin
             b[1:K] .~ Normal.(0, 1)
             mu ~ assignment_linear_map(X, b)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
         residual = data.y - X * b
         for (model, file) in ((matvec_builder(integer_data), "integer"),
@@ -96,7 +96,7 @@ end
             # build says so), refused naming `.*` where it does not
             # (decision `0qvzfus`).
             if size(matrix, 2) == length(v)
-                bare = @test_logs (:warn, r"is Julia's matrix product") min_level=Logging.Warn bare_builder(rows)
+                bare = @test_logs min_level=Logging.Warn bare_builder(rows)
                 sb, rk = SBBRMI(bare; mod=@__MODULE__), RKBRMI(bare)
                 @test occursin("X * b", string(BayesianRegressionModels._rk_emit_ast(rk.plan).main))
                 residual = rows.y .- sum(matrix * v)
@@ -122,7 +122,7 @@ end
     fixed = @brm data begin
         eta = X * v
         sigma ~ Exponential(1)
-        y ~ Normal(eta, sigma)
+        y .~ Normal.(eta, sigma)
     end
     sb, rk = SBBRMI(fixed; mod=@__MODULE__), RKBRMI(fixed)
     @test sb.data[:eta] ≈ data.X * data.v
@@ -136,13 +136,13 @@ end
     later = @brm data begin
         eta = X * b
         b[1:K] .~ Normal.(0, 1)
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test stan_code(SBBRMI(later; mod=@__MODULE__)) ==
         stan_code(SBBRMI(matvec_builder(data); mod=@__MODULE__))
     predictor = @brm data begin
         eta ~ 1 + X
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     @test popcoefnames(predictor, :eta) == [:Intercept, :X_col_1, :X_col_2]
 end
@@ -152,10 +152,10 @@ end
     square = merge(training, (; X=[2. -1.; 0.5 3.], y=[0.2, -0.7]))
     model = @brm training begin
         b[1:K] .~ Normal.(0, 1)
-        scale = sqrt(1 .+ b .^ 2)
+        scale = sqrt.(1 .+ b .^ 2)
         coef = tau .* b ./ scale
         eta = X * coef
-        y ~ Normal(eta, 1)
+        y .~ Normal.(eta, 1)
     end
     b = [0.25, -0.4]
     sb, rk = SBBRMI(model; mod=@__MODULE__), RKBRMI(model)
@@ -178,12 +178,12 @@ end
     source = """
         coef = b .* tau
         b[1:K] .~ Normal.(0, 1)
-        y ~ Normal(sum(X * coef), 1)
+        y .~ Normal.(sum(X * coef), 1)
     """
     builder = brm(source; mod=@__MODULE__)
     @test occursin("X * coef", stan_code(SBBRMI(builder(training); mod=@__MODULE__)))
-    square_code = stan_code(SBBRMI(@test_logs((:warn, r"is Julia's matrix product"),
-        min_level=Logging.Warn, builder(square)); mod=@__MODULE__))
+    square_code = stan_code(SBBRMI(@test_logs(min_level=Logging.Warn, builder(square));
+        mod=@__MODULE__))
     @test occursin("X * coef", square_code)
     explicit_rows = brm(square, replace(source, "X * coef" => "X .* coef"); mod=@__MODULE__)
     @test square_code != stan_code(SBBRMI(explicit_rows; mod=@__MODULE__))
@@ -205,7 +205,7 @@ end
 
 const inline_matvec = @brm begin
     b[1:K] .~ Normal.(0, 1)
-    y ~ Normal(X * b, 1)
+    y .~ Normal.(X * b, 1)
 end
 const explicit_matvec = @brm begin
     b[1:K] .~ Normal.(0, 1)
@@ -213,7 +213,7 @@ const explicit_matvec = @brm begin
 end
 
 @brm function inline_normal_map(design, coef, response)
-    response ~ Normal(design * coef, 1)
+    response .~ Normal.(design * coef, 1)
     return coef
 end
 
@@ -232,7 +232,7 @@ end
         check_product(sb, rk, b, lp, rows.X' * residual - b, path)
     end
     mktempdir() do dir
-        for (builder, spelling) in ((inline_matvec, "y ~ Normal(X * b, 1)"),
+        for (builder, spelling) in ((inline_matvec, "y .~ Normal.(X * b, 1)"),
                 (explicit_matvec, "y .~ Normal.(X * b, 1)"))
             for make in (builder, brm(builder.source; mod=@__MODULE__))
                 model = make(data)
@@ -264,8 +264,8 @@ end
                 joinpath(dir, "component.stan"))
         end
 
-        # The two spellings use the existing omitted-response route. They
-        # keep the response separate from the declared coefficient vector.
+        # Both builders now use the same explicit observation. Replay each
+        # without y to check that the coefficient vector remains separate.
         unobserved = (; data.X, data.K)
         for builder in (inline_matvec, explicit_matvec)
             omitted = builder(unobserved)

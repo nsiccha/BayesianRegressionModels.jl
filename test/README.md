@@ -1018,24 +1018,27 @@ covers interleaved rows, shared random effects, empty groups, raw-data controls
 and preservation of field and keyword names. Run it with
 `julia --project=. test/kernel_ragged_broadcast.jl` or the test environment above.
 
-`plate_output_reads.jl` checks that the model reads every indexed output of an
-`@plate for` cell by its name, not only the cell's last: a model-scope
-observation of a non-last output (written after or above the cell), both
-outputs of one cell read by the model, another cell reading it, and per-cell
-reads (`sum(tot)`, `tot[2]`) of scalar and vector cells. Each has the
-BridgeStan and RK log density and gradient of the spelling with that output
-collected last (the RK gradient of vector-cell reads is `@test_broken`, todo
-`1svm4l1`). It also covers the omitted response, `reprocess`, and
-the refusal of a name two cells write. Snag `model-scope-read-3649ae8a`.
+`plate_output_reads.jl` checks that a model can read each indexed output of
+an `@plate for` cell by name. It covers observations written above and below
+the cell, a model reading both outputs, one cell reading another's output,
+and per-cell reads (`sum(tot)`, `tot[2]`) of scalar and vector cells.
+The tests compare log densities and gradients as the output order changes.
+For vector cells, they also compare RK's Enzyme gradient with BridgeStan
+at three shared points for each output order (todo `1svm4l1`). Other cases
+cover an omitted response, `reprocess`, and rejection of a name written by
+two cells. Snag `model-scope-read-3649ae8a`.
 
 `plate_output_helpers.jl` checks model-scope whole-value helpers receiving
 matrix, vector and higher-dimensional plate cells. Independent normalized
 density and finite-difference gradient oracles cover positional and keyword
 arguments, likelihood arguments, non-last outputs, reader-first order,
 data-only cells, replay with empty cells and changed row counts, and ordinary
-Reverse AD. Complete printed-source replay and flattened rowwise observation
-controls guard the surrounding contracts, including `addprop` over a plate
-output, assigned or in the law, with a shared or per-row additive scale. Run with
+Reverse AD. For a flat response, `reduce(vcat, out)` concatenates the entries
+of vector cells. The tests compare RK and compiled Stan values and gradients
+with an empty cell and reject a single broadcast over whole vectors even when
+cell and observation counts agree. They also check printed-source replay and
+`addprop` on the concatenated locations, assigned or in the law, with a shared
+or per-row additive scale. Run with
 `julia --project=test test/plate_output_helpers.jl`; testset substring filters
 are supported.
 
@@ -2677,8 +2680,8 @@ julia --startup-file=no --project=test test/description_link_callables.jl
 ```
 
 `description_comparisons.jl` describes comparisons: model-scope numeric
-indicators `1.0 * (vessel == 2)` with each of `==`, `!=`, `<`, `<=`, `>` and
-`>=` written as the indicator `\mathbf 1\{…\}`, in both languages, and `|`
+indicators `1.0 * (vessel .== 2)` with each of `.==`, `.!=`, `.<`, `.<=`, `.>` and
+`.>=` written as the indicator `\mathbf 1\{…\}`, in both languages, and `|`
 and `&` of comparisons in a `@plate` cell as one indicator of their logical
 or/and, a nested connective parenthesized. A formula's `(1 | g)` keeps its
 group term. It runs under the test project:
@@ -3742,8 +3745,8 @@ declared-matrix products also on SBBRMI against BridgeStan. Run it with
 `plate_derived_matrix_products.jl` checks bare `*` whose matrix operand is
 known only once the model is finished, times a vector (snag
 `rkbrmi-plate-der-ba22f660`): `stack(cells) * exp.(w)` from `@plate` cells,
-a square matrix (Julia's matrix-vector product, with the warning naming the
-earlier elementwise meaning) beside its explicit `.*`, an AR(1) `@scan` per
+a square matrix (Julia's matrix-vector product, built without a warning
+from 0.3.0) beside its explicit `.*`, an AR(1) `@scan` per
 direction laid out as a matrix and exponentiated, a matrix declared below
 its product, a scalar a call reveals times a model matrix, merged fragments
 in either order, the builder's decision for a function passed by name in a

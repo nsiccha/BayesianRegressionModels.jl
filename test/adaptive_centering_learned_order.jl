@@ -411,12 +411,12 @@ const LEARNED_DATA = (
 const LEARNED_CORRELATED = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x + t | p | group)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const LEARNED_SCALAR = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | group)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # BridgeStan's own scales and `L`, independent of BRM's accessors.
@@ -537,11 +537,11 @@ const ORDER_S_FIRST = @brm begin
     sigma_r ~ Exponential(1)
     sigma_i ~ Exponential(1)
     @plate for k in eachindex(y_s)
-        y_s[k] ~ Normal(off_s[k] .+ alpha_s[s_kreis[k]], sigma_s)
+        y_s[k] .~ Normal.(off_s[k] .+ alpha_s[s_kreis[k]], sigma_s)
     end
     @plate for d in eachindex(alpha_r)
-        y_r[d] ~ Normal(off_r[d] .+ alpha_r[d], sigma_r)
-        y_i[d] ~ Normal(off_i[d] .+ alpha_i[d], sigma_i)
+        y_r[d] .~ Normal.(off_r[d] .+ alpha_r[d], sigma_r)
+        y_i[d] .~ Normal.(off_i[d] .+ alpha_i[d], sigma_i)
     end
 end
 const ORDER_S_LAST = @brm begin
@@ -554,11 +554,11 @@ const ORDER_S_LAST = @brm begin
     sigma_r ~ Exponential(1)
     sigma_i ~ Exponential(1)
     @plate for k in eachindex(y_s)
-        y_s[k] ~ Normal(off_s[k] .+ alpha_s[s_kreis[k]], sigma_s)
+        y_s[k] .~ Normal.(off_s[k] .+ alpha_s[s_kreis[k]], sigma_s)
     end
     @plate for d in eachindex(alpha_r)
-        y_r[d] ~ Normal(off_r[d] .+ alpha_r[d], sigma_r)
-        y_i[d] ~ Normal(off_i[d] .+ alpha_i[d], sigma_i)
+        y_r[d] .~ Normal.(off_r[d] .+ alpha_r[d], sigma_r)
+        y_i[d] .~ Normal.(off_i[d] .+ alpha_i[d], sigma_i)
     end
 end
 

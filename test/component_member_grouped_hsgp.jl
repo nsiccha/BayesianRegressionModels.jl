@@ -40,8 +40,8 @@ const curve_builder = @brm begin
     for entry in blocks
         readings[entry.id] ~ curve_block(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 curve_record(id, subjects) = (; id, subject = subjects,
@@ -222,7 +222,7 @@ const site_builder = @brm begin
     for entry in blocks
         readings[entry.id] ~ site_block(entry)
     end
-    y ~ Normal(readings, 1)
+    y .~ Normal.(readings, 1)
 end
 
 @testset "a member's own plain random-effect block resamples by its field" begin

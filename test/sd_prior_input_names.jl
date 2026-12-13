@@ -31,7 +31,7 @@ block(name, law...; kwargs...) = @eval SBBRMI((@brm BLOCK_DF begin
     dof ~ Gamma(2, 0.1)
     mu ~ 1 + x + (1 + x | effect | subject)
     $(law...)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end); mod=@__MODULE__, total_groups=(),
     $((Expr(:kw, k, v) for (k, v) in kwargs)...))
 
@@ -60,7 +60,7 @@ const SHAPES = [
             $n ~ Gamma(2, 2)
             mu ~ 1 + s(x)
             sd(:, s(x)) ~ Exponential($n)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end); mod=@__MODULE__, total_groups=())),
         (:sd_pen, :b_pen, :Zpen, :Xnull)),
     "marginal completion" => (n -> @eval(SBBRMI((@brm MARGINAL_DF begin
@@ -69,9 +69,9 @@ const SHAPES = [
             b_loc ~ 1 + (1 | p | subject)
             c_loc ~ 1 + (1 | p | subject)
             sd(:, p) ~ Exponential($n)
-            ya ~ Normal(a_loc, 0.5)
-            yb ~ Normal(b_loc, 0.5)
-            yc ~ Normal(c_loc, 0.5)
+            ya .~ Normal.(a_loc, 0.5)
+            yb .~ Normal.(b_loc, 0.5)
+            yc .~ Normal.(c_loc, 0.5)
         end); mod=@__MODULE__, total_groups=())),
         (:tau_inactive, :tau_active, :b_active, :n_inactive, :z)),
 ]

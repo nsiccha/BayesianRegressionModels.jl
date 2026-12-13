@@ -11,7 +11,7 @@ linear(data) = @brm data begin
                 state[t] ~ Normal(0.6state[t-1], 1)
             end
         end
-        y[i] ~ Normal(theta .+ state, 1)
+        y[i] .~ Normal.(theta .+ state, 1)
     end
 end
 
@@ -24,7 +24,7 @@ changed(data) = @brm data begin
                 state[t] ~ Normal(0.6state[t-1], 1)
             end
         end
-        y[i] ~ Normal(theta .+ state, 1)
+        y[i] .~ Normal.(theta .+ state, 1)
     end
 end
 

@@ -53,8 +53,8 @@ const component = @brm begin
     dev ~ devices(device, cal_scale)
     CL = kin.CL
     V = kin.V
-    m = dev + dose / V * exp(-CL / V * t)
-    y ~ Normal(m, sigma)
+    m = dev + dose ./ V .* exp.(-CL ./ V .* t)
+    y .~ Normal.(m, sigma)
 end
 
 const nested = @brm begin
@@ -63,8 +63,8 @@ const nested = @brm begin
     dev ~ instrument(device, cal_scale)
     CL = kin.CL
     V = kin.V
-    m = dev + dose / V * exp(-CL / V * t)
-    y ~ Normal(m, sigma)
+    m = dev + dose ./ V .* exp.(-CL ./ V .* t)
+    y .~ Normal.(m, sigma)
 end
 
 const twin = @brm begin
@@ -79,8 +79,8 @@ const twin = @brm begin
     sd(V, pk) ~ Exponential(2)
     sd(gain, cal) ~ Exponential(cal_scale)
     cor(:, pk) ~ LKJCholesky(2, 2)
-    m = gain + dose / V * exp(-CL / V * t)
-    y ~ Normal(m, sigma)
+    m = gain + dose ./ V .* exp.(-CL ./ V .* t)
+    y .~ Normal.(m, sigma)
 end
 end
 

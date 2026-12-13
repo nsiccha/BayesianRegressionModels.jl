@@ -16,17 +16,17 @@ const prior_data = (; x=collect(range(-1., 1.; length=12)),
     wrong_address = @brm begin
             sd(mu, s(misspelled)) ~ Exponential(3)
             mu ~ 1 + s(x)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
     end
     wrong_slot = @brm begin
             simplex(mu, s(x)) ~ Dirichlet(1)
             mu ~ 1 + s(x)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
     end
     ambiguous = @brm begin
             sd(mu, s(x)) ~ Exponential(3)
             mu ~ 1 + s(x) + s(x)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
     end
     builders = (wrong_address, wrong_slot, ambiguous)
     for builder in builders, backend in (SBBRMI, RKBRMI)
@@ -36,7 +36,7 @@ const prior_data = (; x=collect(range(-1., 1.; length=12)),
         sd(:, s(x)) ~ Exponential(3)
         sd(mu, s(x)) ~ Exponential(2)
         mu ~ 1 + s(x)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)(prior_data)
     context = BRM._brm_backend_context(valid)
     slot = context.term_priors[:mu][Symbol("s(x)")][:sd]

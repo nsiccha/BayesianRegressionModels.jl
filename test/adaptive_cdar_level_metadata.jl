@@ -8,7 +8,7 @@ const DATA = (;
     C=[1.0 0.4; 0.4 2.0], y=[0.1, 0.2, -0.3, 0.4, 0.1])
 const BUILDER = @brm DATA begin
     mu ~ 1 + x + factor(f) + rw(t) + cdar(t; by=g, cor=C)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @testset "cdar level metadata and predictor projections agree across backends" begin

@@ -26,7 +26,7 @@ Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:BackendGuide), raw"""
 model = (@brm begin
     mu ~ 1 + x + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 
     effect(mu, Intercept) ~ Normal(0, 1)
     effect(mu, x) ~ Normal(0, 0.5)
@@ -82,7 +82,7 @@ model = (@brm begin
     scale ~ Exponential(1.0)
     slope ~ Normal(0.0, scale)
     mu = slope * dose
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end)((; dose=[1.0, 2.0]))
 """, :model; title="Joint prior for a dose response", require_stan=true)
 ```
@@ -201,7 +201,7 @@ Main.BRMDocsComparisons.comparison(
 model = (@brm begin
     mu ~ 0 + rw(week)
     sd(mu, rw(week)) = 0.3
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end)((; week=[12, 3, 7, 3, 12], y=[1., 2., 3., 4., 5.]))
 """, :model; title="A weekly random walk with repeated observations")
 ```

@@ -13,14 +13,14 @@ end
 normal_builder_intercept() = eval(:(@brm begin
     mu ~ 1 + (1 | g)
     effect(mu, Intercept) ~ Normal(0, 5)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end))
 
 normal_builder() = eval(:(@brm begin
     mu ~ 1 + x + (1 + x || g)
     effect(mu, Intercept) ~ Normal(0, 5)
     effect(mu, x) ~ Normal(0, 2)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end))
 
 const SEL_DATA = (; x=[0.0, 1.0, 0.0, 1.0, 2.0, 3.0], g=[1, 1, 2, 2, 3, 3],

@@ -7,16 +7,16 @@ using BayesianRegressionModels, StanBlocks, BridgeStan, Statistics, Printf
 const pois = @brm begin
     level ~ 0 + (1 | site)
     log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
-    prev_total ~ Poisson(m_prev)
+    prev_total .~ Poisson.(m_prev)
     log(mu) ~ 0 + offset(level)
-    count ~ NegativeBinomial2(mu, 3.)
+    count .~ NegativeBinomial2.(mu, 3.)
 end
 const nb2 = @brm begin
     level ~ 0 + (1 | site)
     log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
-    prev_total ~ NegativeBinomial2(m_prev, 2.)
+    prev_total .~ NegativeBinomial2.(m_prev, 2.)
     log(mu) ~ 0 + offset(level)
-    count ~ NegativeBinomial2(mu, 3.)
+    count .~ NegativeBinomial2.(mu, 3.)
 end
 const train = (; site=1:4, log_n_prev=log.([3., 4., 5., 6.]), prev_total=[3, 0, 7, 2], count=[3, 2, 4, 1])
 

@@ -13,20 +13,20 @@ const DATA = (;
 const BUILDERS = (
     @brm(DATA, begin
         mu ~ 0 + cdar(t; by=g, cor=C)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end),
     @brm(DATA, begin
         mu ~ 1 + x + (1 + x | g) + cdar(t; by=g, cor=C)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end),
     @brm(DATA, begin
         mu ~ 0 + (1 | g) + cdar(t; by=g)
         log(sigma) ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     @brm(DATA, begin
         mu ~ 1 + (1 | g) + cdar(t; by=g, cor=C) + cdar(t2; by=world)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end))
 
 function build_problem(builder, backend)

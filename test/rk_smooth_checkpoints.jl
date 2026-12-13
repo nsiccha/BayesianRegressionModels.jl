@@ -43,7 +43,7 @@ smooth_model(data) = @brm data begin
     f ~ 0 + hsgp(w; k=4)
     c ~ 1 + hsgp(w; k=3)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ f[i] .+ 0.1 .* c[i] .+ b[i] .* x[i], sigma)
+        y[i] .~ Normal.(a[i] .+ f[i] .+ 0.1 .* c[i] .+ b[i] .* x[i], sigma)
     end
 end
 

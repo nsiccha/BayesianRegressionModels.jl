@@ -38,14 +38,14 @@ nb_inline(d) = @brm d begin
     phi ~ Exponential(1)
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    y ~ NegativeBinomial2(exp(dev) * (exp(w) * x + z), phi)
+    y .~ NegativeBinomial2.(exp.(dev) .* (exp(w) * x + z), phi)
 end
 nb_assigned(d) = @brm d begin
     phi ~ Exponential(1)
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    mu = exp(dev) * (exp(w) * x + z)
-    y ~ NegativeBinomial2(mu, phi)
+    mu = exp.(dev) .* (exp(w) * x + z)
+    y .~ NegativeBinomial2.(mu, phi)
 end
 # The reporter's shape: another assignment over a predictor already puts the
 # model on the value route, and the location stays inline.
@@ -53,58 +53,58 @@ nb_inline_beside(d) = @brm d begin
     phi ~ Exponential(1)
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    e = exp(dev)
-    y ~ NegativeBinomial2(e * (exp(w) * x + z), phi)
+    e = exp.(dev)
+    y .~ NegativeBinomial2.(e .* (exp(w) * x + z), phi)
 end
 poisson_inline(d) = @brm d begin
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    y ~ Poisson(exp(dev) * (exp(w) * x + z))
+    y .~ Poisson.(exp.(dev) .* (exp(w) * x + z))
 end
 poisson_assigned(d) = @brm d begin
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    lam = exp(dev) * (exp(w) * x + z)
-    y ~ Poisson(lam)
+    lam = exp.(dev) .* (exp(w) * x + z)
+    y .~ Poisson.(lam)
 end
 normal_inline(d) = @brm d begin
     sigma ~ Exponential(1)
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    v ~ Normal(exp(dev) * (exp(w) * x + z), sigma)
+    v .~ Normal.(exp.(dev) .* (exp(w) * x + z), sigma)
 end
 normal_assigned(d) = @brm d begin
     sigma ~ Exponential(1)
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    m = exp(dev) * (exp(w) * x + z)
-    v ~ Normal(m, sigma)
+    m = exp.(dev) .* (exp(w) * x + z)
+    v .~ Normal.(m, sigma)
 end
 normal_scale_inline(d) = @brm d begin
     sigma ~ Exponential(1)
     m ~ 1 + x
     dev ~ 0 + (1 | g)
-    v ~ Normal(m, sigma * exp(dev))
+    v .~ Normal.(m, sigma * exp.(dev))
 end
 normal_scale_assigned(d) = @brm d begin
     sigma ~ Exponential(1)
     m ~ 1 + x
     dev ~ 0 + (1 | g)
-    s = sigma * exp(dev)
-    v ~ Normal(m, s)
+    s = sigma * exp.(dev)
+    v .~ Normal.(m, s)
 end
 # The Bernoulli probability avoids a unary minus: its printed RK source does not
 # round-trip yet (todo 1cf1xzb).
 bernoulli_inline(d) = @brm d begin
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    b ~ Bernoulli(1 / (1 + exp(dev + w) * x))
+    b .~ Bernoulli.(1 ./ (1 .+ exp.(dev .+ w) .* x))
 end
 bernoulli_assigned(d) = @brm d begin
     w ~ Normal(0, 1)
     dev ~ 0 + (1 | g)
-    p = 1 / (1 + exp(dev + w) * x)
-    b ~ Bernoulli(p)
+    p = 1 ./ (1 .+ exp.(dev .+ w) .* x)
+    b .~ Bernoulli.(p)
 end
 
 # Families whose inline location RKPPL lowers today, and the count families
@@ -127,25 +127,25 @@ const FORMULA = (
     (name="normal_exp_scale", roundtrip=true, model=d -> @brm d begin
         m ~ 1 + x
         log_sigma ~ 1 + z
-        v ~ Normal(m, exp(log_sigma))
+        v .~ Normal.(m, exp.(log_sigma))
     end),
     (name="inverse_gaussian_exp", roundtrip=true, model=d -> @brm d begin
         eta ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        pos ~ InverseGaussian(exp(eta), lam)
+        pos .~ InverseGaussian.(exp.(eta), lam)
     end),
     (name="exponential_exp", roundtrip=true, model=d -> @brm d begin
         eta ~ 1 + x
-        pos ~ Exponential(exp(eta))
+        pos .~ Exponential.(exp.(eta))
     end),
     (name="bernoulli_cloglog", roundtrip=false, model=d -> @brm d begin
         eta ~ 1 + x
-        b ~ Bernoulli(1 - exp(-exp(eta)))
+        b .~ Bernoulli.(1 .- exp.(-exp.(eta)))
     end),
     (name="beta_sum_shape", roundtrip=true, model=d -> @brm d begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 5.0)
-        prop ~ Beta(mu + kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu .+ kappa, (1 .- mu) * kappa)
     end),
 )
 

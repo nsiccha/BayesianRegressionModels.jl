@@ -30,8 +30,8 @@ cross_builder = @brm begin
     log_mu ~ 1 + (1 | fac | facility)
     sd(:, fac) ~ Exponential(1)
     cor(:, fac) ~ LKJCholesky(3, 2)
-    y_count ~ Poisson(lambda)
-    hours ~ LogNormal(log_mu, sigma_h)
+    y_count .~ Poisson.(lambda)
+    hours .~ LogNormal.(log_mu, sigma_h)
 end
 
 @testset "cross-margin block spans Poisson and LogNormal predictors" begin

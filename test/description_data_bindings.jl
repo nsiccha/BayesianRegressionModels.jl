@@ -34,7 +34,7 @@ const prepared_term=DescriptionPreparedInputs.prepared_term
         y=collect(range(1.2,2.4;length=40)))
     m=@brm data begin
         mu ~ prepared_term(input,observed)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     d=brm_descriptor(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     simple=c->BRMDescriptionFragment(covers=(c.id,))

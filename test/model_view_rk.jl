@@ -17,12 +17,12 @@ simplex = @brm begin
     sigma ~ Exponential(1)
     p ~ Dirichlet([1., 2., 3.])
     theta[1:n] .~ Normal.(0, 1)
-    y ~ Normal(sum(theta) + sum(p), sigma)
+    y .~ Normal.(sum(theta) + sum(p), sigma)
 end
 cells = @brm begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(total)
-        latent ~ Normal(loc[i], 0.5)
+        latent .~ Normal.(loc[i], 0.5)
         center = cell_total(latent)
         total[i] ~ Normal(center, sigma)
     end
@@ -31,7 +31,7 @@ grouped = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 + x | block | group)
     cor(:, block) ~ LKJCholesky(2, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 @brm function vector_local(x)
     z[1:length(x)] .~ Normal.(0, 1)
@@ -40,7 +40,7 @@ end
 vector_parent = @brm begin
     z[1:n] .~ Normal.(0, 1)
     left ~ vector_local(x)
-    y ~ Normal(left .+ sum(z), 1)
+    y .~ Normal.(left .+ sum(z), 1)
 end
 end
 

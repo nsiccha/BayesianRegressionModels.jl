@@ -16,13 +16,13 @@ end
 
 const sensor_model = @brm begin
     location ~ Normal(0, 1)
-    mi(x) ~ Normal(location, 1)
+    mi(x) .~ Normal.(location, 1)
     mu ~ 1 + x + (1 | unit)
-    primary ~ Normal(mu, 1)
+    primary .~ Normal.(mu, 1)
     for entry in sensors
         readings[entry.id] ~ sensor_curve(entry)
     end
-    y ~ Normal(readings, 1)
+    y .~ Normal.(readings, 1)
 end
 
 const training = (; x=Union{Missing,Float64}[0.2, missing, 0.8], unit=[1, 2, 3],

@@ -38,8 +38,8 @@ const toy_term=DescriptionScientificComponent.toy_term
         s ~ Exponential(1)
         u ~ Exponential(1)
         z ~ Normal(0,1)
-        mu = b+r*(s/u)*z*x
-        y ~ Normal(mu,1)
+        mu = b.+r*(s/u)*z*x
+        y .~ Normal.(mu,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
     code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
@@ -61,7 +61,7 @@ end
     data=merge(DESCRIPTION_DATA,(;input=DESCRIPTION_DATA.x))
     m=@brm data begin
         mu ~ toy_term(input;anchor=1.7,input=input)
-        y ~ Normal(mu,0.5)
+        y .~ Normal.(mu,0.5)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     c=only(filter(c->c.callable===toy_term,brm_description_components(r)))
@@ -90,7 +90,7 @@ end
         mu ~ 1 + x + (1 + x | q | g)
         effect(:,x) ~ Normal(0,0.8)
         effect(mu,x) ~ Normal(1.2,0.4)
-        y ~ Normal(mu,sigma)
+        y .~ Normal.(mu,sigma)
     end
     sb=SBBRMI(m;total_groups=())
     d=brm_descriptor(sb)
@@ -143,11 +143,11 @@ end
 
 @testset "population priors follow the prepared monotonic design" begin
     builder = @brm begin
-        band = g + 1
+        band = g .+ 1
         mu ~ 1 + mo(band) + x
         effect(mu, :) ~ Normal(0, 2)
         effect(mu, x) ~ Normal(1, 0.25)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     for g in (DESCRIPTION_DATA.g, ones(Int, length(DESCRIPTION_DATA.g)))
         model = builder(merge(DESCRIPTION_DATA, (; g)))
@@ -167,7 +167,7 @@ end
 @testset "included scientific submodel parameters and calls" begin
     m=@brm DESCRIPTION_DATA begin
         mu ~ toy_term(x;anchor=1.7)
-        y ~ Normal(mu,0.5)
+        y .~ Normal.(mu,0.5)
     end
     d=brm_descriptor(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     gap=brm_description(d)
@@ -243,7 +243,7 @@ end
     independent=@brm DESCRIPTION_DATA begin
         sigma ~ Exponential(2)
         mu ~ 1 + x + (1 + x || g)
-        y ~ Normal(mu,sigma)
+        y .~ Normal.(mu,sigma)
     end
     r=brm_description(SBBRMI(independent;total_groups=()))
     @test r.complete
@@ -257,7 +257,7 @@ end
     m=@brm DESCRIPTION_DATA begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        y ~ Normal(curve(mu),sigma)
+        y .~ Normal.(curve(mu),sigma)
     end
     d=brm_descriptor(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     gap=brm_description(d)

@@ -198,7 +198,7 @@ using BayesianRegressionModels
 shared(data) = @brm data begin
     nu ~ LogNormal(2, 0.5); sigma ~ Exponential(1); mu ~ Normal(0, 5)
     @plate for s in eachindex(y)
-        y[s] ~ LocationScale(mu, sigma, TDist(nu))
+        y[s] .~ LocationScale.(mu, sigma, TDist(nu))
     end
 end
 # Location, scale and degrees of freedom one per entry.
@@ -207,7 +207,7 @@ per_entry(data) = @brm data begin
     @plate for s in eachindex(y)
         loc = mu .+ x[s]
         scale = sigma .* (1 .+ abs.(x[s]))
-        y[s] ~ LocationScale(loc, scale, TDist(nu .* w[s]))
+        y[s] .~ LocationScale.(loc, scale, TDist.(nu .* w[s]))
     end
 end
 # One response value per cell.
@@ -220,7 +220,7 @@ end
 other_base(data) = @brm data begin
     sigma ~ Exponential(1); mu ~ Normal(0, 5)
     @plate for s in eachindex(y)
-        y[s] ~ LocationScale(mu, sigma, Normal(0, 1))
+        y[s] .~ LocationScale.(mu, sigma, Normal(0, 1))
     end
 end
 end
@@ -241,6 +241,14 @@ function cell_t_oracle(names, data, law)
 end
 
 @stestset "plate cell observes LocationScale(location, scale, TDist(nu))" begin
+    # Decision 0qvzfus. The inner constructor also needs a dot when
+    # degrees of freedom vary within the cell.
+    @test_throws "TDist.(nu .* w[s])" @brm CELL_T begin
+        nu ~ LogNormal(2, 0.5)
+        @plate for s in eachindex(y)
+            y[s] .~ LocationScale.(0.0, 1.0, TDist(nu .* w[s]))
+        end
+    end
     cases = (
         (PublicCellStudentT.shared, CELL_T,
             [(y,) for ys in CELL_T.y for y in ys],

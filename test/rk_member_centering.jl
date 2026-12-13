@@ -21,7 +21,7 @@ const trends = @brm begin
     for e in records
         curves[e.id] ~ trend(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function shift(config)
@@ -33,7 +33,7 @@ const shifts = @brm begin
     for e in records
         curves[e.id] ~ shift(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function slope_member(config)
@@ -45,7 +45,7 @@ const member_slopes = @brm begin
     for e in records
         curves[e.id] ~ slope_member(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 # The budget sets the slope's prior, so only the intercept has a population
@@ -60,7 +60,7 @@ const member_r2d2 = @brm begin
     for e in records
         curves[e.id] ~ r2d2_member(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function student_member(config)
@@ -73,7 +73,7 @@ const member_student_t = @brm begin
     for e in records
         curves[e.id] ~ student_member(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function known_sd_member(config)
@@ -86,7 +86,7 @@ const member_known_sd = @brm begin
     for e in records
         curves[e.id] ~ known_sd_member(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function uncorr_slope_member(config)
@@ -98,7 +98,7 @@ const member_uncorr_slopes = @brm begin
     for e in records
         curves[e.id] ~ uncorr_slope_member(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function bounded_sd_member(config)
@@ -111,7 +111,7 @@ const member_bounded_sd = @brm begin
     for e in records
         curves[e.id] ~ bounded_sd_member(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function corr_zero_loc_member(config)
@@ -123,7 +123,7 @@ const member_corr_zero_loc = @brm begin
     for e in records
         curves[e.id] ~ corr_zero_loc_member(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function ungrouped_trend(config)
@@ -135,7 +135,7 @@ const ungrouped_trends = @brm begin
     for e in records
         curves[e.id] ~ ungrouped_trend(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 @brm function simple_grouped_trend(config)
@@ -147,7 +147,7 @@ const simple_grouped_trends = @brm begin
     for e in records
         curves[e.id] ~ simple_grouped_trend(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 function check_accounting(rk, rows; nskipped=0)
@@ -414,8 +414,8 @@ end
             curves[e.id] ~ shift(e)
         end
         top ~ 0 + hsgp(t; k=3, c=1.5, by=g)
-        y ~ Normal(curves, 1)
-        z ~ Normal(top, 1)
+        y .~ Normal.(curves, 1)
+        z .~ Normal.(top, 1)
     end
     records = [(; id=:a, unit=["u1", "u2", "u3", "u1"]),
                (; id=:b, unit=["u1", "u2", "u1", "u2"])]
@@ -654,8 +654,8 @@ end
                 curves[e.id] ~ shift(e)
             end
             top ~ 0 + hsgp(t; k=3, c=1.5, by=g)
-            y ~ Normal(curves, 1)
-            z ~ Normal(top, 1)
+            y .~ Normal.(curves, 1)
+            z .~ Normal.(top, 1)
         end
         @testset "$label" for (label, rk) in (
                 ("shift", RKBRMI(shifts((; records=records_shift, y=[0.1, -0.2])))),

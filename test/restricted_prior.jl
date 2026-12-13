@@ -24,8 +24,8 @@ operations(brmi) = sprint(show, getfield(brmi, :operations))
 # observations"), and its keywords bound its draw; they are not deprecated.
 @testset "an omitted response's lower/upper keywords do not warn" begin
     omitted = @brm begin
-        a ~ Normal(0.0, ws; lower=0.0)
-        y ~ Normal(sum(a), 1.0)
+        a .~ Normal.(0.0, ws; lower=0.0)
+        y .~ Normal.(sum(a), 1.0)
     end
     @test_logs omitted((; ws=[0.5, 0.7, 0.9], y=[1.0]))
 end
@@ -34,17 +34,17 @@ end
     restricted_form = @test_logs @brm begin
         location ~ Normal(0, 1)
         bounded ~ restricted(Normal(0.2, 0.7), location, location + 2)
-        y ~ Normal(bounded, 1)
+        y .~ Normal.(bounded, 1)
     end
     keyword_form = @brm begin
         location ~ Normal(0, 1)
         bounded ~ Normal(0.2, 0.7; lower=location, upper=location + 2)
-        y ~ Normal(bounded, 1)
+        y .~ Normal.(bounded, 1)
     end
     by_keywords = @brm begin
         location ~ Normal(0, 1)
         bounded ~ restricted(Normal(0.2, 0.7); lower=location, upper=location + 2)
-        y ~ Normal(bounded, 1)
+        y .~ Normal.(bounded, 1)
     end
     brmi = @test_logs restricted_form(DATA)
     deprecated = @test_logs (:warn, r"`lower`/`upper` keywords on a prior.*deprecated") keyword_form(DATA)
@@ -52,7 +52,7 @@ end
     # `truncated` is the normalized law and stays as written.
     normalized = @brm begin
         bounded ~ truncated(Normal(0.2, 0.7), 0.0, 1.0)
-        y ~ Normal(bounded, 1)
+        y .~ Normal.(bounded, 1)
     end
     @test_logs normalized(DATA)
 end
@@ -66,7 +66,7 @@ end
         sd(:, g) ~ restricted(Exponential(0.5); upper=2.0)
         effect(mu, x) ~ restricted(Normal(0.75, 0.5), 0.0, 2.0)
         latent(mu, me(xo)) ~ restricted(Cauchy(center, 1); lower=-0.5, upper=0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     with_keywords = @brm begin
         center ~ Normal(0, 1)
@@ -74,7 +74,7 @@ end
         sd(:, g) ~ Exponential(0.5; upper=2.0)
         effect(mu, x) ~ Normal(0.75, 0.5; lower=0.0, upper=2.0)
         latent(mu, me(xo)) ~ Cauchy(center, 1; lower=-0.5, upper=0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test operations(@test_logs with_restricted(data)) == operations(with_keywords(data))
 end
@@ -83,7 +83,7 @@ end
     model = @brm begin
         location ~ Normal(0, 1)
         bounded ~ restricted(Normal(location, 0.7), -1.0, 3.0)
-        y ~ Normal(bounded, 1)
+        y .~ Normal.(bounded, 1)
     end
     main = sprint(Base.show_unquoted, BRM._rk_emit_ast(BRM._brm_rk_plan(model(DATA))).main)
     @test occursin("bounded ~ restricted(Normal(location, 0.7), -1.0, 3.0)", main)
@@ -93,7 +93,7 @@ end
     model = @brm begin
         location ~ Normal(0, 1)
         bounded ~ restricted(Normal(0.2, 0.7), location, location + 2)
-        y ~ Normal(bounded, 1)
+        y .~ Normal.(bounded, 1)
     end
     sb = SBBRMI(model(DATA); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
@@ -115,7 +115,7 @@ end
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) ~ Exponential(2)
         sd(mu, p, x) ~ Normal(h, 0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     vector_code = StanBlocks.stan_code(SBBRMI(blocks; mod=@__MODULE__))
     model_block = vector_code[first(findfirst(r"\nmodel \{", vector_code)):end]

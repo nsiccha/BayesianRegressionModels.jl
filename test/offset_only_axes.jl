@@ -24,7 +24,7 @@ function offset_axis_builder(component, form; observed=true)
         :(log(quantity) ~ 0 + offset(level) + offset(latent))
     reader = observed ? quote
         readout = quantity[position]
-        y ~ Normal(readout, 0.4)
+        y .~ Normal.(readout, 0.4)
     end : quote
         @plate for j in eachindex(position)
             y[j] ~ Normal(quantity[position[j]], 0.4)
@@ -105,7 +105,7 @@ end
         level ~ Normal(0, 1)
         log(quantity) ~ 0 + offset(level) + offset(-0.02 * fixed)
         readout = quantity[position]
-        y ~ Normal(readout, 0.4)
+        y .~ Normal.(readout, 0.4)
     end
     rk = RKBRMI(builder(data))
     u = brm_start(rk, (; level=0.2))
@@ -127,7 +127,7 @@ end
             latent[i] = theta .* x[i]
         end
         quantity ~ 0 + offset(latent)
-        y ~ Normal(quantity, 0.4)
+        y .~ Normal.(quantity, 0.4)
     end
     @test_throws r"offset of a plate output requires one real scalar per cell" begin
         rk = RKBRMI(invalid((; x=[[0.2, 0.4], Float64[], [0.8]], y=ones(3))))
@@ -141,7 +141,7 @@ end
         level ~ Normal(0, 1)
         log(quantity) ~ 0 + offset(level) + offset(fixed[producer_row])
         readout = quantity[position]
-        y ~ Normal(readout, 0.4)
+        y .~ Normal.(readout, 0.4)
     end
     data = (; fixed=[0.2, -0.4, 0.7, 0.5, -0.1], producer_row=[5, 2, 2],
         position=[3, 1, 1, 2], y=[1.0, 1.1, 0.9, 1.2])
@@ -189,7 +189,7 @@ end
         position = observed ? [1, 2, 3, 4] : [2, 4, 4, 1, 3]
         data = (; unit=["u", "v", "w"], pick=[3, 1, 1, 2], primary=[0.2, -0.1, 0.4],
             position, y=[0.1, 0.3, -0.2, 0.5, 0.0][eachindex(position)])
-        reader = observed ? :(y ~ Normal(mu, 0.5)) : quote
+        reader = observed ? :(y .~ Normal.(mu, 0.5)) : quote
             @plate for j in eachindex(position)
                 y[j] ~ Normal(mu[position[j]], 0.5)
             end
@@ -198,7 +198,7 @@ end
             level ~ 0 + (1 | g | unit)
             mu ~ 1 + offset(level[pick])
             effect(mu, Intercept) ~ Normal(0.2, 0.7)
-            primary ~ Normal(level, 1)
+            primary .~ Normal.(level, 1)
             $reader
         end; mod=@__MODULE__)(data)
         rk = RKBRMI(model)

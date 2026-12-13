@@ -35,7 +35,7 @@ bucket_builder = @brm begin
     eta_Vc ~ 0 + male + zage + diseased + (1 | p | subject)
     eta_Q  ~ 0 + diseased + (1 | p | subject)
     eta_ka ~ 0 + (1 | p | subject)
-    y ~ Normal(eta_CL + eta_Vc + eta_Q + eta_ka, 1.0)
+    y .~ Normal.(eta_CL + eta_Vc + eta_Q + eta_ka, 1.0)
 end
 
 bucket_df(; n_subj=6, per=4) = begin
@@ -50,11 +50,11 @@ end
 # Plain `(… | g)` counterpart, for the centered non-bucket path.
 plain_builder = @brm begin
     mu ~ 1 + zage + (1 + zage | subject)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 intercept_builder = @brm begin
     mu ~ 1 + zage + (1 | subject)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "cv-contagious `(… |ID| g)` buckets" begin
@@ -201,7 +201,7 @@ end
     # routing instead of erroring.
     slope_builder = @brm begin
         mu ~ 1 + zage + (0 + zage | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     df = bucket_df()
     base = StanBlocks.stan_code(SBBRMI(slope_builder(df); mod=@__MODULE__).model)
@@ -282,7 +282,7 @@ end
             y       = collect(range(-0.5, 0.5, length=n)))
     by_builder = @brm begin
         mu ~ 1 + zage + (1 + zage | gr(subject, by = arm))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     brmi = by_builder(df)
 
@@ -334,7 +334,7 @@ end
             y       = collect(range(-0.5, 0.5, length=n)))
     bucket_builder = @brm begin
         mu ~ 1 + zage + (1 + zage |p| gr(subject, by = arm))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     brmi = bucket_builder(df)
     sb = SBBRMI(brmi; mod=@__MODULE__, cv_groups=[:subject])
@@ -369,7 +369,7 @@ end
             y       = collect(range(-0.5, 0.5, length=n)))
     builder = @brm begin
         mu ~ 1 + zage + (1 + zage | gr(subject, by = arm))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     brmi = builder(df)
     sb = SBBRMI(brmi; mod=@__MODULE__)
@@ -500,7 +500,7 @@ end
             y = [0.1, 0.2, 0.3, -0.2, 0.15, 0.05])
     builder = @brm begin
         loc ~ 1 + (1 | gr(g, by = b))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end

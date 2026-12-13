@@ -37,27 +37,27 @@ end
 addressed = @brm JDF begin
     mu ~ 1 + x + z + (1 + x + z || g)
     sd(:, g) ~ Exponential(2.0)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 unaddressed = @brm JDF begin
     mu ~ 1 + x + z + (1 + x + z || g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # Its law spelled with plain per-term blocks, each on its own copy of `g`: a
 # lone intercept samples `log_scale ~ std_normal()`, a lone slope a half-normal
 # `tau`, which are the defaults of the `|ID|` blocks `||` lowers under.
 per_term = @brm JDF begin
     mu ~ 1 + x + z + (1 | g) + (0 + x | g2) + (0 + z | g3)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # Two shared blocks on one grouping, and the same blocks on two codings of it.
 shared = @brm JDF begin
     mu ~ 1 + x + (1 | a | g) + (0 + x + z | b | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 apart = @brm JDF begin
     mu ~ 1 + x + (1 | a | g) + (0 + x + z | b | g2)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @stestset "an addressed `||` block is one product per row" begin
@@ -92,7 +92,7 @@ end
         mu ~ 1 + x + z + (1 | mu__g__nocor__1 | g) + (x | mu__g__nocor__2 | g) +
              (z | mu__g__nocor__3 | g)
         sd(:, mu__g__nocor__1) ~ LogNormal(0.0, 1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test code(build(twin)) == c
     # `centered_groups` and `cv_groups` name the real grouping column (todo
@@ -109,7 +109,7 @@ end
     # one correlated block.
     two = @brm JDF begin
         mu ~ 1 + x + (1 || g) + (0 + x || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = build(two)
     @test stanc_ok(sb)
@@ -121,7 +121,7 @@ end
     c = code(build(shared))
     @test stanc_ok(build(shared))
     @test length(lines_with(c, "rows_dot_product(")) == 1
-    @test occursin("E_mu_g__joint = hcat(b_a_g[:, 1], b_b_g[:, 1], b_b_g[:, 2]);",
+    @test occursin("E_mu_g__joint = append_col(append_col(b_a_g[:, 1], b_b_g[:, 1]), b_b_g[:, 2]);",
                    only(lines_with(c, "E_mu_g__joint = ")))
     c2 = code(build(apart))
     @test isempty(lines_with(c2, "__joint"))
@@ -132,7 +132,7 @@ end
 @stestset "a lone slice keeps its emission" begin
     lone = @brm JDF begin
         mu ~ 1 + x + (1 + x | a | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     c = code(build(lone))
     @test isempty(lines_with(c, "__joint"))

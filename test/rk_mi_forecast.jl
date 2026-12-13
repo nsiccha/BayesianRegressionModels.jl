@@ -17,9 +17,9 @@ model = @brm begin
     sigma ~ Exponential(1)
     rain_loc ~ Normal(0, 1)
     rain_scale ~ Exponential(1)
-    mi(rain) ~ Normal(rain_loc, rain_scale)
+    mi(rain) .~ Normal.(rain_loc, rain_scale)
     mu ~ 1 + rain + (1 | station)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 const FM = ForecastModels

@@ -11,7 +11,7 @@ using WarmupHMC: MatrixFactorization, SuccessiveReflections
 model(data) = @brm data begin
     mu ~ 0 + x1 + x2
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 0.1)
+    y .~ Normal.(mu, 0.1)
 end
 
 function data(; rows=32, separation=0.02)

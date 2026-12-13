@@ -3,7 +3,7 @@
 
     default_formula = """loc ~ 1
 log(err) ~ 1
-y1 ~ Normal(loc, err)
+y1 .~ Normal.(loc, err)
 """
 
     # Per-stage display labels, in the order they should appear in the UI

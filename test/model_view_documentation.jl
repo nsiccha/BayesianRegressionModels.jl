@@ -21,7 +21,7 @@ builder = @brm begin
     """
     sigma ~ Gamma(2, 1)
     total = sum(x) + documented_helper(x)
-    y ~ Normal(total, sigma)
+    y .~ Normal.(total, sigma)
 end
 
 # A callable whose docstring has its own outline, as `Distributions.censored`'s
@@ -45,7 +45,7 @@ outlined_helper(x) = error("inspection must not execute outlined_helper")
 
 outlined = @brm begin
     sigma ~ Exponential(1)
-    y ~ Normal(outlined_helper(x), sigma)
+    y .~ Normal.(outlined_helper(x), sigma)
 end
 end
 

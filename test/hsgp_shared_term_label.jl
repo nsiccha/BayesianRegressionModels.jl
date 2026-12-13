@@ -36,8 +36,8 @@ hsgp_label_builder = @brm begin
     alpha_i ~ 1 + hsgp(x_d, y_d; k=3)
     sd(alpha_r, hsgp(x_d, y_d)) ~ Exponential(0.5)
     sd(alpha_i, hsgp(x_d, y_d)) ~ Exponential(1)
-    yr ~ Normal(alpha_r, 1.0)
-    yi ~ Normal(alpha_i, 1.0)
+    yr .~ Normal.(alpha_r, 1.0)
+    yi .~ Normal.(alpha_i, 1.0)
 end
 
 @testset "repeated 2-D HSGP: one public term label per predictor" begin
@@ -119,7 +119,7 @@ end
               g=repeat(["a", "b"]; inner=4), y=zeros(8))
         builder = @brm begin
             loc ~ 1 + hsgp(x; k=3, by=g)
-            y ~ Normal(loc, 1.0)
+            y .~ Normal.(loc, 1.0)
         end
         d = brm_descriptor(builder, df; mod=@__MODULE__, name=:hsgp_grouped_value)
         prob = brm_execute(d, :fit)
@@ -144,8 +144,8 @@ hsgp_grouped_builder = @brm begin
     a ~ 1 + hsgp(x; k=3, by=g)
     b ~ 1 + hsgp(x; k=3, by=g)
     sd(b, hsgp(x)) ~ Exponential(1)
-    ya ~ Normal(a, 1.0)
-    yb ~ Normal(b, 1.0)
+    ya .~ Normal.(a, 1.0)
+    yb .~ Normal.(b, 1.0)
 end
 
 @testset "repeated grouped HSGP: own carriers and weight block per predictor" begin
@@ -180,8 +180,8 @@ end
     builder = @brm begin
         a ~ 1 + hsgp(x; k=3)
         b ~ 1 + hsgp(x; k=3, by=g)
-        ya ~ Normal(a, 1.0)
-        yb ~ Normal(b, 1.0)
+        ya .~ Normal.(a, 1.0)
+        yb .~ Normal.(b, 1.0)
     end
     sb = SBBRMI(builder(hsgp_grouped_df); mod=@__MODULE__)
     d = brm_descriptor(sb)

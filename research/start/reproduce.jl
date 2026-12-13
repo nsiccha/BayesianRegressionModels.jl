@@ -2,7 +2,7 @@ using BayesianRegressionModels
 
 function intro_model()
     (@brm begin
-        y ~ Normal(loc, err)
+        y .~ Normal.(loc, err)
         loc ~ 1 + x + (1 | subj)
         sd(loc, subj) ~ LogNormal(-1, 0.35)
         err ~ LogNormal(-1, 0.35)

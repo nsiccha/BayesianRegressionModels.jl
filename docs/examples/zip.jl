@@ -66,7 +66,7 @@ b_za = @brm begin
     effect(lambda, persz) ~ Normal(0, 2.5)
     effect(lambda, chz) ~ Normal(0, 2.5)
     zi0 ~ Beta(2, 2)
-    count ~ ZeroInflatedPoisson(lambda, zi0)
+    count .~ ZeroInflatedPoisson.(lambda, zi0)
 end
 sb = SBBRMI(b_za((; count=yf, livebait=lb, camper=camp, persz=persz, chz=chz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "zip_a.stan"))
@@ -91,7 +91,7 @@ b_zb = @brm begin
     effect(zi, camper) ~ Normal(0, 1)
     effect(zi, persz) ~ Normal(0, 1)
     effect(zi, chz) ~ Normal(0, 1)
-    count ~ ZeroInflatedPoisson(lambda, zi)
+    count .~ ZeroInflatedPoisson.(lambda, zi)
 end
 sb = SBBRMI(b_zb((; count=yf, livebait=lb, camper=camp, persz=persz, chz=chz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "zip_b.stan"))

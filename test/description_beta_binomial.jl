@@ -8,7 +8,7 @@ const BB_DESCRIPTION_MODELS = (
     @brm(BB_DESCRIPTION_DATA, begin
         p ~ Beta(2, 3)
         phi ~ Exponential(0.5)
-        hits ~ BetaBinomial2(trials, p, phi)
+        hits .~ BetaBinomial2.(trials, p, phi)
     end),
     @brm(BB_DESCRIPTION_DATA, begin
         eta ~ 1 + x
@@ -54,7 +54,7 @@ const BB_DESCRIPTION_MODELS = (
 end
 
 @testset "BetaBinomial2 argument order and count moments" begin
-    sb = SBBRMI(@brm((; hits=[1, 4, 6]), hits ~ BetaBinomial2(8, 0.35, 6.5)))
+    sb = SBBRMI(@brm((; hits=[1, 4, 6]), hits .~ BetaBinomial2.(8, 0.35, 6.5)))
     r = brm_description(sb)
     @test r.complete
     @test any(e -> occursin("\\operatorname{BetaBinomial}_{\\mathrm{trials,mean,precision}}(8,0.35,6.5)", e), r.equations)

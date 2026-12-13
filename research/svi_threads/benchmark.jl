@@ -27,7 +27,7 @@ end
 flat_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | g | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 function plate_data(rng, N, n)

@@ -35,7 +35,7 @@ r2d2_bucket_builder = @brm begin
     sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1,
                     reference_scale=sigma)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(log_Vc + log_k10, sigma)
+    y .~ Normal.(log_Vc + log_k10, sigma)
 end
 
 r2d2_joint_builder = @brm begin
@@ -45,7 +45,7 @@ r2d2_joint_builder = @brm begin
     sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1,
                     reference_scale=sigma)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(log_Vc + log_k10, sigma)
+    y .~ Normal.(log_Vc + log_k10, sigma)
 end
 
 r2d2_icc_builder = @brm begin
@@ -54,14 +54,14 @@ r2d2_icc_builder = @brm begin
     log_k10 ~ 1 + (1 | p | subject)
     sd(log_Vc, p) ~ r2d2(reference_scale=sigma)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(log_Vc + log_k10, sigma)
+    y .~ Normal.(log_Vc + log_k10, sigma)
 end
 
 r2d2_flat_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
     effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 r2d2_unbounded_reference_builder = @brm begin
@@ -72,7 +72,7 @@ r2d2_unbounded_reference_builder = @brm begin
     sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1,
                     reference_scale=s0)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(log_Vc + log_k10, sigma)
+    y .~ Normal.(log_Vc + log_k10, sigma)
 end
 
 r2d2_df = (;
@@ -204,19 +204,19 @@ mm_df = (;
 mm_intercept_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 mm_slope_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 + x | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 mm_slope_only_builder = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (0 + x | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 @testset "intercept-only mm blocks adapt like ordinary intercepts" begin

@@ -20,28 +20,28 @@ const sampled = @brm begin
         domain=((-2.0, 2.0), (-1.0, 3.0)), by=g, cor=Omega)
     sd(mu, hsgp(x, t)) ~ Exponential(0.7)
     length_scale(mu, hsgp(x, t)) ~ LogNormal(-0.2, 0.6)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 const defaults = @brm begin
     mu ~ 0 + hsgp(x, t; iso=false, k=(2, 3), by=g)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 const floor_prior = @brm begin
     mu ~ 0 + hsgp(x, t; iso=false, k=(2, 3), by=g, cor=C)
     length_scale(mu, hsgp(x, t)) ~ Uniform(length_scale_floor, 12.0)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 const truncated_prior = @brm begin
     mu ~ 0 + hsgp(x, t; iso=false, k=(2, 3), by=g)
     length_scale(mu, hsgp(x, t)) ~ truncated(LogNormal(-0.2, 0.6);
         lower=length_scale_floor, upper=12.0)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 const fixed = @brm begin
     mu ~ 0 + hsgp(x, t; iso=false, k=(2, 3), by=g, cor=C)
     length_scale(mu, hsgp(x, t)) = [0.7, 1.2]
     sd(mu, hsgp(x, t)) = 0.6
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 const multigroup_model = @brm begin
     Omega ~ LKJCholesky(2, 2.0)
@@ -49,12 +49,12 @@ const multigroup_model = @brm begin
     mu ~ 0 + hsgp(x, t; iso=false, k=(2, 3), by=g,
         cor=multigroup(Omega, tau))
     length_scale(mu, hsgp(x, t)) ~ LogNormal(-0.2, 0.6)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 const one_axis = @brm begin
     mu ~ 0 + hsgp(x; iso=false, k=3, by=g)
     length_scale(mu, hsgp(x)) ~ Uniform(length_scale_floor, 12.0)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 
 function check_pair(rk, sb, tag; finite_differences=true)

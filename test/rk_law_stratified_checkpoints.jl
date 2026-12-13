@@ -18,7 +18,7 @@ stratified_scalar(data) = @brm data begin
     sigma ~ Exponential(1)
     a ~ 1 + (1 | gr(subject, by=stratum))
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i], sigma)
+        y[i] .~ Normal.(a[i], sigma)
     end
 end
 stratified_correlated(data) = @brm data begin
@@ -26,7 +26,7 @@ stratified_correlated(data) = @brm data begin
     a ~ 1 + (1 | p | gr(subject, by=stratum))
     b ~ 1 + (1 | p | gr(subject, by=stratum))
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* x[i], sigma)
     end
 end
 const STRAT_AD = AutoEnzyme(; mode=Enzyme.Reverse)

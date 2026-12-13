@@ -60,9 +60,9 @@ end
     source=SBBRMI(@brm(data,begin
         mx ~ Normal(0,1)
         sx ~ LogNormal(0,.3)
-        x ~ Normal(mx,sx)
+        x .~ Normal.(mx,sx)
         mu ~ 1+standardize(x)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end);mod=@__MODULE__,total_groups=())
     target=reprocess(source,merge(data,(;x=[10.,20.,30.,40.]));resample_covariates=[:x])
     @test target.data[:standardize_x_mean] ≈ mean(data.x)
@@ -76,10 +76,10 @@ end
 @stestset "selected source masks and unchanged fitted completion contracts" begin
     scalar_builder=@brm begin
         mx ~ Normal(0,1)
-        mi(x) ~ Normal(mx,1)
-        physical=exp(x)
+        mi(x) .~ Normal.(mx,1)
+        physical=exp.(x)
         mu=physical
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     for new_x in (Union{Missing,Float64}[.2,missing,.8,missing,1.1],
                   Union{Missing,Float64}[.2,.5,.8,.9,1.1],

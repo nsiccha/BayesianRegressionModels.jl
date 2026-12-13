@@ -19,7 +19,7 @@ using BayesianRegressionModels
 builder = @brm begin
     mu ~ 1 + x + (1 + x | person | subject)
     log(sigma) ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 
     effect(mu, :) ~ Normal(0, 1)
     effect(sigma, Intercept) ~ Normal(-1, 0.5)
@@ -59,7 +59,7 @@ model = Main.BRMDocsComparisons.example_module(:SyntaxGuide).model
 | `(1 \| p \| subject)` in two predictors | One correlation block spanning both predictors |
 | `(1 \| gr(subject; by=arm))` | Separate group-effect distributions by stratum |
 | Two response statements | A joint model; shared names share parameters |
-| `y ~ Normal(@brm(1 + x), exp(@brm(1)))` | Nested mean and log-scale formulas |
+| `y .~ Normal.(@brm(1 + x), exp.(@brm(1)))` | Nested mean and log-scale formulas |
 
 Integer, string and categorical columns are factors; use floating-point values
 for a numeric trend. With an intercept, factors use treatment contrasts.
@@ -67,6 +67,54 @@ Without one, the first eligible factor uses one coefficient per level.
 `factor(g; cmc=false)` keeps treatment coding; `factor(g; ref=k)` chooses a
 reference level. [The reference](terms-reference.md#Columns-and-formula-operators) gives
 the interaction and ordinal exceptions.
+
+## Model code is Julia
+
+In BRM 0.3, operators and function calls outside a predictor formula follow
+Julia's rules.
+
+- An undotted call takes its arguments whole. A dotted call broadcasts over
+  their entries, as in `mu = a .+ x .* w .- exp.(x) ./ 2`. `A * v` is a
+  matrix product and `x .* w` multiplies entry by entry.
+- `lhs ~ Law(args...)` is one law and one draw. One law per entry is
+  `y .~ Normal.(mu, sigma)`, and `z[1:4] .~ Normal.(0, 1)` declares a vector
+  of four draws.
+- An argument that each entry's law takes whole is written `Ref(arg)`, as in
+  `k .~ Categorical.(Ref(p))`. Equivalently, the law stays undotted under
+  `.~`: `k .~ Categorical(p)` draws every entry from the one law.
+- Pass a bound that differs by row as a positional argument, as in
+  `y .~ censored.(Normal.(mu, s), lloq, nothing)` or
+  `y .~ interval_censored.(Normal.(mu, s), upper)`. Julia passes a keyword
+  whole to each call, so `y .~ truncated.(Normal.(mu, s); lower=0.0)`
+  uses the same lower bound for all rows.
+- Predictor formulas keep their own operators. In `mu ~ 1 + x * z + (1 | g)`,
+  `*` is the interaction and `|` the grouping.
+
+### Migrating a model from BRM 0.2
+
+Run the following commands from the BRM checkout with a fresh report file.
+Replace `ENV` with the project that loads BRM and the model's dependencies.
+The harvest command **executes the input files**. Use trusted code and supply
+the data that the models need.
+
+```sh
+report=$(mktemp)
+BRM_SYNTAX_REPORT="$report" julia --project=ENV tools/syntax_harvest.jl model.jl
+julia tools/explicit_syntax.jl "$report" --dry-run
+julia tools/explicit_syntax.jl "$report"
+```
+
+Check the harvest for errors and confirm that it reached your models. An
+empty report alone cannot tell you that. The dry run lists files and edit
+counts. The last command edits the source and lists unplaced statements.
+Use the report only with the source that produced it. If the reported law
+no longer matches the source, regenerate the report. The tool leaves nested
+predictor formulas intact. In `y .~ Normal.(@brm(1 + log(x)), log.(x))`,
+only the second `log` needs a dot.
+
+Review the diff, then repeat with a fresh report. One rewrite can reveal
+another. Run the models with their backends afterwards. The report only
+covers the model builds reached during the harvest.
 
 ## Nonlinear models and plates
 
@@ -132,7 +180,7 @@ Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:ComponentGuide), raw"""
 "A calibration curve; every call owns its intercept and slope."
 @brm function calibration(x, shared_scale)
-    value = a + b * x
+    value = a .+ b * x
     a ~ Normal(0, shared_scale)
     b ~ Normal(1, 0.2)
     return value
@@ -141,8 +189,8 @@ end
 joint = @brm begin
     left ~ calibration(x_left, shared_scale)
     right ~ calibration(x_right, shared_scale)
-    y_left ~ Normal(left, noise)
-    y_right ~ Normal(right, noise)
+    y_left .~ Normal.(left, noise)
+    y_right .~ Normal.(right, noise)
     shared_scale ~ Exponential(1)
     noise ~ Exponential(0.5)
 end
@@ -190,7 +238,7 @@ signals = @brm begin
     for item in sensors
         channels[item.id] ~ sensor(item)
     end
-    y ~ Normal(channels, 1)
+    y .~ Normal.(channels, 1)
 end
 
 sensors = [(id=:left, calibrated=true, offset=0.4, scale=0.7),
@@ -232,7 +280,7 @@ survey = @brm begin
     for sensor in sensors
         channels[sensor.id] ~ calibration(sensor)
     end
-    y ~ Normal(channels, 1)
+    y .~ Normal.(channels, 1)
 end
 
 sensors = [(id=:left, formula="1 + standardize(temp)", temp=[8., 10., 12.],
@@ -282,7 +330,7 @@ survey = @brm begin
     for item in instruments
         estimates[item.id] ~ drift(item)
     end
-    reading ~ Normal(estimates, 1)
+    reading .~ Normal.(estimates, 1)
 end
 
 instruments = [(id=:early, smooth=true, time=[0.1, 0.4, 0.7], k=3),

@@ -38,7 +38,7 @@ const call_product = @brm begin
     a ~ Normal(0, 1)
     v = twice(exp.(a .+ x))
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const call_data = (; x=[0.1, 0.2, 0.3, 0.4, 0.5],
@@ -57,7 +57,7 @@ const operator_product = @brm begin
     a ~ Normal(0, 1)
     v = lagged(exp.(x), a)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 operator_oracle(a, data) = call_oracle(a, data; v=lagged_julia(exp.(data.x), a))
 
@@ -101,19 +101,19 @@ end
 @testset "a call result contracts in likelihoods, with keywords and forward reads" begin
     direct = @brm begin
         a ~ Normal(0, 1)
-        y ~ Normal(X * twice(exp.(a .+ x)), 1)
+        y .~ Normal.(X * twice(exp.(a .+ x)), 1)
     end
     keyword = @brm begin
         a ~ Normal(0, 1)
         v = scaled_by(exp.(a .+ x); by=2.0)
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     # `a` is declared after the product reads it.
     forward = @brm begin
         v = twice(exp.(a .+ x))
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         a ~ Normal(0, 1)
     end
     for builder in (direct, keyword, forward)
@@ -135,12 +135,12 @@ end
         seed = exp(a)
         v = twice([seed, a + 1, 0.3, a, -2.0])
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     forward_literal = @brm begin
         v = twice([exp(a), a + 1, 0.3, a, -2.0])
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         a ~ Normal(0, 1)
     end
     oracle(a, d) = call_oracle(a, d; v=2 .* [exp(a), a + 1, 0.3, a, -2.0])
@@ -162,26 +162,26 @@ const distribution_call_product = @brm begin
     q = censored_pmf(Gamma(exp(a), 1.0); D=4)
     v = delay(q, twice(exp.(a .+ x)), past)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const data_pmf_product = @brm begin
     a ~ Normal(0, 1)
     v = delay(pmf, twice(exp.(a .+ x)), past)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const scaled_distribution_product = @brm begin
     a ~ Normal(0, 1)
     q = censored_pmf(Gamma(exp(a), 1.0); D=4, drop_zero=true)
     v = exp(a) .* delay(q, exp.(a .+ x), past) .+ 0.1
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const pmf_product = @brm begin
     a ~ Normal(0, 1)
     v = censored_pmf(Gamma(exp(a), 1.0); D=5)
     mu = X * v
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # An independent convolution, including nonzero pre-observation history.
@@ -257,7 +257,7 @@ end
     end
     square = merge(call_data, (; X=[1.0 0 0 0 0; 0 1 0 0 0; 0 0 1 0 0; 0 0 0 1 0; 0 0 0 0 1],
         y=2.0))
-    square_model = @test_logs (:warn, r"`X \* v` is Julia's matrix product of a 5 × 5 matrix and a vector of 5 entries") min_level=Logging.Warn square_builder(square)
+    square_model = @test_logs min_level=Logging.Warn square_builder(square)
     @test occursin("X * v", rkppl_source(RKBRMI(square_model); part=:main))
     # A call that fails on the placeholder values (exp(0.5 + x) > 1) tells
     # no shape: bare `*` stays Julia's, which checks the shapes when the
@@ -266,7 +266,7 @@ end
         a ~ Normal(0, 1)
         v = picky(exp.(a .+ x))
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     model = @test_logs min_level=Logging.Warn failing(call_data)
     @test occursin("X * v", rkppl_source(RKBRMI(model); part=:main))
@@ -277,7 +277,7 @@ end
         a ~ Normal(0, 1)
         v = no_probe_value(a)
         mu = X * v
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_logs min_level=Logging.Warn unknown(call_data)
 end

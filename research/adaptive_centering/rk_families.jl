@@ -117,34 +117,34 @@ const FAMILIES = Dict(
     :hsgp_mcycle => df -> @brm(df, begin
         mu ~ 1 + hsgp(times; k=20)
         sigma ~ Exponential(1.0)
-        accel ~ Normal(mu, sigma)
+        accel .~ Normal.(mu, sigma)
     end),
     # One smooth per group, the weights of each level pinned by its rows.
     :hsgp_grouped => df -> @brm(df, begin
         mu ~ 1 + hsgp(x; k=10, by=g)
-        y ~ Normal(mu, 0.1)
+        y .~ Normal.(mu, 0.1)
     end),
     # Correlated group curves: the level cells of a `cor = Omega` term.
     :hsgp_cor => df -> @brm(df, begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + hsgp(x; k=10, by=g, cor=Omega)
-        y ~ Normal(mu, 0.1)
+        y .~ Normal.(mu, 0.1)
     end),
     # Group curves of different amplitudes: a per-level SD's level cells.
     :hsgp_hyper => df -> @brm(df, begin
         mu ~ 1 + hsgp(x; k=10, by=g)
         log(sd(hsgp(x))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 0.1)
+        y .~ Normal.(mu, 0.1)
     end),
     # BYM2 areal field on a data-rich grid: theta cells centred on area totals.
     :car_bym2 => df -> @brm(df, begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, 0.3)
+        y .~ Normal.(mu, 0.3)
     end),
     # A grouped AR(1) walk whose steps the data pin.
     :cdar => df -> @brm(df, begin
         mu ~ 1 + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end),
     # Student-t intercepts: each level's factor is `sqrt(w[g]) * tau`.
     :student_t => df -> @brm(df, begin
@@ -152,7 +152,7 @@ const FAMILIES = Dict(
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         ranef(:, g) ~ TDist(4.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end),
     # A known intercept SD: the ridge is `level_g = beta + 30 * z_g`.
     :known => df -> @brm(df, begin
@@ -160,42 +160,42 @@ const FAMILIES = Dict(
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) = 30.0
         sd(mu, g, t) ~ Exponential(2.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end),
     # A bounded intercept SD (`:interval` on RK).
     :bounded => df -> @brm(df, begin
         mu ~ 1 + t + (1 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g) ~ Uniform(0.0, 100.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end),
     # Three strata of four groups, each with its own intercept SD.
     :stratified => df -> @brm(df, begin
         mu ~ 1 + t + (1 | gr(g, by=b))
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end),
     # Multi-membership intercepts: each row averages its own and the next
     # group's effect. As on SBBRMI, these cells stay centred on 0.
     :mm => df -> @brm(df, begin
         mu ~ 1 + t + (1 | mm(gm, h))
         effect(mu, Intercept) ~ Normal(100, 50)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end),
     # An R2D2-scaled intercept SD with a constant reference scale.
     :r2d2 => df -> @brm(df, begin
         mu ~ 1 + t + (1 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end),
     # A factor constant within each group: the ridge also runs through its level.
     :factor => df -> @brm(df, begin
         mu ~ 1 + t + factor(f) + (1 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end),
 )
 

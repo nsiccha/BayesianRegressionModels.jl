@@ -12,16 +12,16 @@ end
     data=(;x=Union{Missing,Float64}[.4,missing,-.8,1.3,missing],
         z=[1.1,.6,1.4,.5,.9],y=[.2,-.3,.7,.1,-.6])
     products=@brm data begin
-        mi(x) ~ Normal(0,1)
-        squared=x*x
+        mi(x) .~ Normal.(0,1)
+        squared=x.*x
         mu ~ 1+x*z+squared
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     interactions=@brm data begin
-        mi(x) ~ Normal(0,1)
-        squared=x*x
+        mi(x) .~ Normal.(0,1)
+        squared=x.*x
         mu ~ 1+x&z+squared
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     for model in (products,interactions)
         sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
@@ -40,7 +40,7 @@ end
     m=@brm DESCRIPTION_DATA begin
         mu ~ 1 + mo(g) + hsgp(x;k=3)
         length_scale(:,hsgp(x)) ~ Uniform(0.8,2.0)
-        y ~ LocationScale(mu,addprop(mu,0.5,0.2),TDist(5.0))
+        y .~ LocationScale.(mu,addprop(mu,0.5,0.2),TDist(5.0))
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete
@@ -61,7 +61,7 @@ end
     m=@brm DESCRIPTION_DATA begin
         sigma ~ Exponential(2)
         log(mu) ~ 0 + factor(g;ref=2,cmc=false) + zscale(x) + x & g
-        y ~ Normal(mu,sigma)
+        y .~ Normal.(mu,sigma)
     end
     sb=SBBRMI(m;total_groups=())
     d=brm_descriptor(sb)
@@ -87,7 +87,7 @@ end
     # requires an emitted factor carrier, unrelated to description.
     simple=@brm DESCRIPTION_DATA begin
         mu ~ 1 + zscale(x)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     prepared=SBBRMI(simple;total_groups=())
     original=brm_description(prepared)
@@ -102,8 +102,8 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + x + (1 | shared | g)
         nu ~ 1 + x + (1 | shared | g)
-        y ~ Normal(mu,sigma)
-        z ~ Normal(nu,sigma)
+        y .~ Normal.(mu,sigma)
+        z .~ Normal.(nu,sigma)
     end
     sb=SBBRMI(builder(DESCRIPTION_DATA);held_out=:z,total_groups=())
     r=brm_description(sb)
@@ -124,8 +124,8 @@ end
     df=merge(DESCRIPTION_DATA,(;w=[1.,2.,1.,3.,2.,1.],y_upper=DESCRIPTION_DATA.z .+ 0.5))
     m=@brm df begin
         mu ~ 1 + x
-        y ~ weighted(Normal(mu,1.5),aweights(w))
-        z ~ interval_censored(Normal(mu,1.0);upper=y_upper)
+        y .~ weighted.(Normal.(mu,1.5),aweights(w))
+        z .~ interval_censored.(Normal.(mu,1.0), y_upper)
     end
     r=brm_description(SBBRMI(m;total_groups=()))
     @test r.complete
@@ -134,8 +134,8 @@ end
     @test any(e->occursin("F(L_j-1)",e),r.equations)
     wrappers=@brm DESCRIPTION_DATA begin
         mu ~ 1 + x
-        y ~ censored(Normal(mu,1.0);lower=0.0,upper=3.0)
-        z ~ truncated(Normal(mu,1.0);lower=0.0)
+        y .~ censored.(Normal.(mu,1.0);lower=0.0,upper=3.0)
+        z .~ truncated.(Normal.(mu,1.0);lower=0.0)
     end
     wr=brm_description(SBBRMI(wrappers;total_groups=()))
     @test wr.complete
@@ -143,7 +143,7 @@ end
     @test any(e->occursin("\\frac{f(y)",e),wr.equations)
     generic=@brm df begin
         mu ~ 1 + x
-        y ~ weighted(Normal(mu,1.5),fweights(w))
+        y .~ weighted.(Normal.(mu,1.5),fweights(w))
     end
     gr=brm_description(SBBRMI(generic;total_groups=()))
     @test gr.complete
@@ -154,7 +154,7 @@ end
     smoothdata=(;x=collect(range(-2.,4.;length=12)),y=sin.(range(-2.,4.;length=12)))
     smooth=@brm smoothdata begin
         mu ~ 0 + s(x)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(smooth;total_groups=()))
     @test r.complete
@@ -165,9 +165,9 @@ end
     @test any(c->any(k->k.kind===:spline,c.fitted_constants),r.components)
     missingdf=merge(DESCRIPTION_DATA,(;x=Union{Missing,Float64}[-2.,missing,.7,2.5,missing,4.2]))
     missingmodel=@brm missingdf begin
-        mi(x) ~ Normal(0,1)
+        mi(x) .~ Normal.(0,1)
         mu ~ 1 + center(x)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     mr=brm_description(SBBRMI(missingmodel;total_groups=()))
     @test mr.complete

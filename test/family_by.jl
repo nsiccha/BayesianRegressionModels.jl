@@ -80,7 +80,7 @@ end
 @stestset "declared vector priors, per element" begin
     model = @brm begin
         p[1:n] .~ family_by.(code, LogNormal.(mu, sd), Gamma.(mu, sd), Normal.(mu, sd))
-        z ~ Normal(p, 1.0)
+        z .~ Normal.(p, 1.0)
     end
     base = (; n=4, mu=[0.5, 0.2, 2.0, 1.5], sd=[1.0, 0.7, 1.3, 0.9], z=[0.4, 1.0, -0.5, 2.0])
     laws = (LogNormal, Gamma, Normal)
@@ -101,7 +101,7 @@ end
         w[1:n] .~ family_by.(code, truncated.(Normal.(0.0, 1.0), lo, 5.0), Gamma.(2.0, 1.0))
         # Or restricted by it: the law's density on its own bounds.
         v[1:n] .~ family_by.(code, restricted.(Normal.(1.0, 2.0), lo, Inf), Gamma.(2.0, 1.0))
-        z ~ Normal(p .+ r .+ w .+ v, 1.0)
+        z .~ Normal.(p .+ r .+ w .+ v, 1.0)
     end
     base = (; n=3, lo=[0.5, -1.0, 0.2], z=[1.2, 0.4, 2.0])
     oracle(d) = nt -> sum(logpdf((c == 1 ? LogNormal(0.3, 0.8) : Normal(1.0, 2.0)), x)
@@ -131,7 +131,7 @@ end
         u ~ family_by(k, Normal(0.0, 1.0), Laplace(0.3, 0.8))
         # A law restricted to its bounds: its density there, not renormalized.
         v ~ family_by(k, restricted(Normal(0.5, 1.0), 0.0, Inf), Gamma(2.0, 1.0))
-        z ~ Normal(q + s + u + v, 1.0)
+        z .~ Normal.(q + s + u + v, 1.0)
     end
     pick(d, a, b) = d.k == 1 ? a : b
     oracle(d) = nt -> logpdf(pick(d, LogNormal(0.2, 0.5), Gamma(2.0, 1.0)), nt.q) +
@@ -145,7 +145,7 @@ end
     # A bound the code chooses: RKBRMI declares it from the code.
     chosen = @brm begin
         q ~ family_by(k, LogNormal(0.2, 0.5), Normal(0.1, 1.0))
-        z ~ Normal(q, 1.0)
+        z .~ Normal.(q, 1.0)
     end
     for k in (1, 2)
         d = merge(base, (; k))
@@ -158,7 +158,7 @@ end
     mixed = @brm begin
         mu ~ Normal(0, 1)
         sigma ~ Exponential(1)
-        y ~ family_by(ycode, Normal(mu + x, sigma), LocationScale(mu + x, sigma, TDist(4.0)))
+        y .~ family_by.(ycode, Normal.(mu .+ x, sigma), LocationScale.(mu .+ x, sigma, TDist(4.0)))
     end
     md = (; y=[0.3, -0.2, 1.1, 0.8, 0.1], x=[0.1, 0.2, 0.3, 0.5, -0.2])
     mixed_oracle(d) = nt -> logpdf(Normal(0, 1), nt.mu) + logpdf(Exponential(1), nt.sigma) +
@@ -171,7 +171,7 @@ end
     counts = @brm begin
         lambda ~ LogNormal(1.0, 0.5)
         phi ~ Exponential(0.2)
-        y ~ weighted(family_by(model_type, Poisson(lambda), NegativeBinomial2(lambda, phi)),
+        y .~ weighted.(family_by(model_type, Poisson(lambda), NegativeBinomial2(lambda, phi)),
                      weights(w))
     end
     cd = (; y=[2, 5, 3, 0, 7], w=[1.0, 0.5, 1.0, 1.0, 0.25])
@@ -185,7 +185,7 @@ end
 
     bounded = @brm begin
         mu ~ LogNormal(0, 0.5)
-        y ~ truncated(family_by(ycode, Normal(mu, 1.0), Gamma(2.0, mu)), 0.0, 5.0)
+        y .~ truncated.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)), 0.0, 5.0)
     end
     td = (; y=[0.3, 1.2, 4.1, 0.8])
     bounded_oracle(d) = nt -> logpdf(LogNormal(0, 0.5), nt.mu) +
@@ -263,8 +263,8 @@ end
     model = @brm begin
         p[1:n] .~ family_by.(code, LogNormal.(mu, sd), Gamma.(mu, sd))
         q ~ family_by(k, LogNormal(0.2, 0.5), Gamma(2.0, 1.0))
-        z ~ Normal(p .+ q, 1.0)
-        y ~ family_by(ycode, Normal(q, 1.0), Normal(q, 2.0))
+        z .~ Normal.(p .+ q, 1.0)
+        y .~ family_by.(ycode, Normal(q, 1.0), Normal(q, 2.0))
     end
     data = (; n=3, mu=[0.5, 0.2, 2.0], sd=[1.0, 0.7, 1.3], code=[1, 2, 1], k=2,
         z=[0.4, 1.0, -0.5], y=[0.3, -0.2], ycode=[2, 1])
@@ -289,7 +289,7 @@ end
         p[1:n] .~ restricted.(family_by.(code, LogNormal.(mu, sd), Gamma.(mu, sd), Normal.(mu, sd)),
                               lo, Inf)
         q ~ family_by(k, LogNormal(0.2, 0.5), Gamma(2.0, 1.0))
-        z ~ Normal(p .+ q, 1.0)
+        z .~ Normal.(p .+ q, 1.0)
     end
     data = (; n=4, mu=[0.5, 0.2, 2.0, 1.5], sd=[1.0, 0.7, 1.3, 0.9], code=[1, 2, 3, 1], k=2,
         lo=[0.1, 0.2, -1.0, 0.3])
@@ -322,12 +322,12 @@ end
     prior = @brm begin
         p[1:n] .~ family_by.(code, LogNormal.(0.0, 1.0), Gamma.(2.0, 1.0), Normal.(0.0, 1.0))
         q ~ family_by(k, LogNormal(0.2, 0.5), Gamma(2.0, 1.0))
-        z ~ Normal(p .+ q, 1.0)
+        z .~ Normal.(p .+ q, 1.0)
     end
     base = (; n=4, z=[0.4, 1.0, -0.5, 2.0], k=1, code=[1, 2, 3, 1])
     response = @brm begin
         mu ~ Normal(0, 1)
-        y ~ family_by(ycode, Normal(mu, 1.0), Laplace(mu, 1.0))
+        y .~ family_by.(ycode, Normal(mu, 1.0), Laplace(mu, 1.0))
     end
     rbase = (; y=[0.3, -0.2, 1.1, 0.8, 0.1])
     for backend in (RKBRMI, brmi -> StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__)))
@@ -336,11 +336,11 @@ end
         @test occursin("is 0, outside 1:2", refusal(() -> backend(prior(merge(base, (; k=0))))))
         @test occursin("must be integer data",
             refusal(() -> backend(prior(merge(base, (; code=[1.0, 2.0, 3.0, 1.0]))))))
-        @test occursin("has 3 entries, not one per element (4)",
+        @test occursin("the declared size is 4 and the laws have 3 entries",
             refusal(() -> backend(prior(merge(base, (; code=[1, 2, 3]))))))
         @test occursin("is 3 at entry 3, outside 1:2",
             refusal(() -> backend(response(merge(rbase, (; ycode=[1, 2, 3, 1, 1]))))))
-        @test occursin("has 2 entries, not one per element (5)",
+        @test occursin("`y` has 5 entries and the laws have 2",
             refusal(() -> backend(response(merge(rbase, (; ycode=[1, 2]))))))
     end
     # In a cell too: the generated Stan family would score a code past K by
@@ -359,7 +359,7 @@ end
     # A code must be data: a parameter is refused.
     sampled = @brm begin
         c ~ Normal(1.0, 0.1)
-        y ~ family_by(c, Normal(0.0, 1.0), Laplace(0.0, 1.0))
+        y .~ family_by.(c, Normal(0.0, 1.0), Laplace(0.0, 1.0))
     end
     @test occursin("must be", refusal(() -> RKBRMI(sampled(rbase))))
 end

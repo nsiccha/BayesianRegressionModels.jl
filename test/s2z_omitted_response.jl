@@ -32,20 +32,20 @@ intercept_only = @brm begin
     sigma ~ Exponential(1); sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 + x | subject)
     nu ~ 1 + (1 | site)
-    y ~ Normal(mu, sigma); z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma); z .~ Normal.(nu, sigma2)
 end
 shared = @brm begin
     sigma ~ Exponential(1); sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 | site)
     nu ~ 1 + w + (1 | site)
-    y ~ Normal(mu, sigma); z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma); z .~ Normal.(nu, sigma2)
 end
 # `nu` reads a copy of the grouping column, which S2Z on `site` cannot select.
 shared_twin = @brm begin
     sigma ~ Exponential(1); sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 | site)
     nu ~ 1 + w + (1 | site_nu)
-    y ~ Normal(mu, sigma); z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma); z .~ Normal.(nu, sigma2)
 end
 renamed(sb) = (replace(code(sb), "site_nu" => "site"),
     Dict(Symbol(replace(String(k), "site_nu" => "site")) => v for (k, v) in sb.data))
@@ -87,7 +87,7 @@ end
         sigma ~ Exponential(1); sigma2 ~ Exponential(1)
         mu ~ 1 + x + (1 | site)
         nu ~ 1 + w + (1 + w | site)
-        y ~ Normal(mu, sigma); z ~ Normal(nu, sigma2)
+        y .~ Normal.(mu, sigma); z .~ Normal.(nu, sigma2)
     end
     # refused: the selected block itself must be scalar and independent
     # (`s2z_plan.jl` first scope); `z` makes `nu`'s block a sampled one.
@@ -120,10 +120,10 @@ plate = @brm begin
     alpha_r ~ 1 + x + (1 | region_g) + (1 | district_g)
     alpha_i ~ 1 + x + (1 | region_g) + (1 | district_g)
     @plate for d in eachindex(alpha_r)
-        count_r[d] ~ Poisson(exp.(log_exposure[d] .+ alpha_r[d]))
+        count_r[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha_r[d]))
     end
     @plate for d in eachindex(alpha_i)
-        count_i[d] ~ Poisson(exp.(log_exposure[d] .+ alpha_i[d]))
+        count_i[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha_i[d]))
     end
 end
 

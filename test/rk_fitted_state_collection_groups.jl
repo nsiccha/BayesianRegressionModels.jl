@@ -16,7 +16,7 @@ const grouped_total_model = @brm begin
     for record in records
         blocks[record.id] ~ grouped_total(record)
     end
-    y ~ Normal(mu + blocks, 1)
+    y .~ Normal.(mu + blocks, 1)
 end
 
 @brm function grouped_centered(record)
@@ -29,7 +29,7 @@ const grouped_centered_model = @brm begin
     for record in records
         blocks[record.id] ~ grouped_centered(record)
     end
-    y ~ Normal(sum(blocks), 1)
+    y .~ Normal.(sum(blocks), 1)
 end
 
 @brm function smooth_total(record)
@@ -40,7 +40,7 @@ const smooth_total_model = @brm begin
     for record in records
         blocks[record.id] ~ smooth_total(record)
     end
-    y ~ Normal(blocks, 1)
+    y .~ Normal.(blocks, 1)
 end
 
 @brm function centered_expression_total(record)
@@ -52,7 +52,7 @@ const centered_expression_model = @brm begin
     for record in records
         blocks[record.id] ~ centered_expression_total(record)
     end
-    y ~ Normal(blocks, 1)
+    y .~ Normal.(blocks, 1)
 end
 
 function serialized_state(state)

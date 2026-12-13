@@ -4,4 +4,4 @@
 # stages_pass: brmi,parse,slic_model,stan_code,stan_compile,stan_eval,stan_generate,stan_instantiate,stan_shapes,transform,wrap
 
 loc ~ 1 + s(a) + t2(a, b; k=(5, 5), basis=(:cr, :cr), full=false)
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

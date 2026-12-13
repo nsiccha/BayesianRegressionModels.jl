@@ -16,7 +16,7 @@ const signals = @brm begin
     for item in sensors
         channels[item.id] ~ sensor(item)
     end
-    y ~ Normal(channels, 1)
+    y .~ Normal.(channels, 1)
 end
 
 @testset "Indexed component declarations and fitted label identity" begin
@@ -94,24 +94,24 @@ const model = @brm begin
     for e in records
         curves[e.id] ~ trend(e)
     end
-    y ~ Normal(curves, 1)
+    y .~ Normal.(curves, 1)
 end
 
 const population_reference = @brm begin
     curve ~ 0 + hsgp(time; k=k, c=1.5)
-    y ~ Normal(sum(curve), 1)
+    y .~ Normal.(sum(curve), 1)
 end
 const periodic_reference = @brm begin
     curve ~ 0 + hsgp(time; k=k, c=1.5)
     seasonal ~ 0 + hsgp(time; k=kp, cov=:periodic, period=period)
-    y ~ Normal(sum(curve + seasonal), 1)
+    y .~ Normal.(sum(curve + seasonal), 1)
 end
 
 const grouped_reference = @brm begin
     population ~ 0 + hsgp(time; k=k, c=1.5)
     seasonal ~ 0 + hsgp(time; k=period_modes, cov=:periodic, period=period)
     deviations ~ 0 + hsgp(time; k=k, by=unit, anchor=0.0)
-    y ~ Normal(sum(population + seasonal + deviations), 1)
+    y .~ Normal.(sum(population + seasonal + deviations), 1)
 end
 
 @testset "Each configured time smooth matches a model on its own clock" begin

@@ -53,7 +53,7 @@ end
 component_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ held_component(subject, x, sd_known)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # The reported shape: one scale held at a data input, the others estimated, with
@@ -66,7 +66,7 @@ held_first(data) = @brm data begin
     sd(mu, p, Intercept) = sd_known
     sd(mu, p, x) ~ Exponential(2)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # The held margin is not the first: a free row precedes a held one.
@@ -78,7 +78,7 @@ held_second(data) = @brm data begin
     sd(mu, p, Intercept) ~ Exponential(2)
     sd(mu, p, x) = sd_slope
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Every scale known, the correlation estimated.
@@ -90,7 +90,7 @@ held_both(data) = @brm data begin
     sd(mu, p, Intercept) = sd_known
     sd(mu, p, x) = sd_slope
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # The correlation known, the scales estimated.
@@ -102,7 +102,7 @@ known_correlation(data) = @brm data begin
     sd(mu, p, Intercept) ~ Exponential(2)
     sd(mu, p, x) ~ Exponential(3)
     cor(:, p) = R_known
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # The correlation and one scale known.
@@ -114,7 +114,7 @@ known_correlation_one_scale(data) = @brm data begin
     sd(mu, p, Intercept) = sd_known
     sd(mu, p, x) ~ Exponential(3)
     cor(:, p) = R_known
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const DATA = block_data(Xoshiro(20261108))
@@ -515,7 +515,7 @@ svi_model(data) = @brm data begin
     sd(mu, p, x) ~ Exponential(rate)
     cor(:, p) ~ LKJCholesky(2, eta)
     sd(mu, cal) = sd_device
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "brm_svi_fit reads the block and matches NUTS" begin

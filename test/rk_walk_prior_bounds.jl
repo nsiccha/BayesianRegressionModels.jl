@@ -5,37 +5,37 @@ const walk_plain = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + rw(week)
     sd(mu, rw(week)) ~ Normal(0, 0.5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const walk_restricted = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + rw(week)
     sd(mu, rw(week)) ~ restricted(Normal(0, 0.5); lower=0.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const walk_positional = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + rw(week)
     sd(mu, rw(week)) ~ restricted(Normal(0, 0.5), 0.0, Inf)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const walk_bounded = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + rw(week)
     sd(mu, rw(week)) ~ Normal(0.2, 0.5; lower=lo, upper=hi)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const walk_truncated = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + rw(week)
     sd(mu, rw(week)) ~ truncated(Normal(0.2, 0.5); lower=lo, upper=hi)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const walk_lognormal = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + rw(week)
     sd(mu, rw(week)) ~ restricted(LogNormal(0, 0.5); lower=lo, upper=hi)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 function walk_oracle(names, data, law, lo, hi)
@@ -100,32 +100,32 @@ end
 const cdar_plain = @brm begin
     mu ~ 1 + cdar(week; by=g)
     sd(mu, cdar(week)) ~ Normal(0, 0.5)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const cdar_restricted = @brm begin
     mu ~ 1 + cdar(week; by=g)
     sd(mu, cdar(week)) ~ restricted(Normal(0, 0.5); lower=0.0)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const cdar_truncated = @brm begin
     mu ~ 1 + cdar(week; by=g)
     sd(mu, cdar(week)) ~ truncated(Normal(0, 0.5); lower=0.0)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const car_plain = @brm begin
     mu ~ 1 + car(g; edges=(edge_from, edge_to), type=:icar)
     sd(mu, car(g)) ~ Normal(0, 0.5)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const car_restricted = @brm begin
     mu ~ 1 + car(g; edges=(edge_from, edge_to), type=:icar)
     sd(mu, car(g)) ~ restricted(Normal(0, 0.5); lower=0.0)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const car_truncated = @brm begin
     mu ~ 1 + car(g; edges=(edge_from, edge_to), type=:icar)
     sd(mu, car(g)) ~ truncated(Normal(0, 0.5); lower=0.0)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @stestset "CAR and grouped AR scales share restriction and truncation semantics" begin

@@ -36,7 +36,7 @@ declaration(code, name) = only(
     df = cells_df()
     cells = @brm df begin
         mu ~ 0 + factor(patch)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(cells)
     @test declaration(code, "cat_mu_patch_beta") == "vector[patch_n_levels] cat_mu_patch_beta;"
@@ -51,7 +51,7 @@ declaration(code, name) = only(
     # with or without the marker, is the same formula.
     bare = @brm df begin
         mu ~ patch
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test stan(bare) == code
 end
@@ -60,7 +60,7 @@ end
     df = cells_df()
     treated = @brm df begin
         mu ~ 1 + factor(patch)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(treated)
     @test declaration(code, "cat_mu_patch_beta") ==
@@ -72,7 +72,7 @@ end
     df = cells_df()
     two = @brm df begin
         mu ~ x + patch + arm
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(two)
     @test declaration(code, "cat_mu_patch_beta") == "vector[patch_n_levels] cat_mu_patch_beta;"
@@ -82,7 +82,7 @@ end
     # A random intercept is not a population intercept.
     grouped = @brm df begin
         mu ~ 0 + patch + (1 | arm)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test declaration(stan(grouped), "cat_mu_patch_beta") ==
           "vector[patch_n_levels] cat_mu_patch_beta;"
@@ -92,7 +92,7 @@ end
     df = cells_df()
     pinned = @brm df begin
         mu ~ 0 + factor(patch; cmc=false)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(pinned)
     @test declaration(code, "cat_mu_patch_beta") ==
@@ -101,13 +101,13 @@ end
     # `cmc=true` is the default, spelled out.
     explicit = @brm df begin
         mu ~ 0 + factor(patch; cmc=true)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test declaration(stan(explicit), "cat_mu_patch_beta") ==
           "vector[patch_n_levels] cat_mu_patch_beta;"
     wrong = @brm df begin
         mu ~ 0 + factor(patch; cmc=0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "expects `true` or `false`" sbbrmi(wrong)
 
@@ -116,13 +116,13 @@ end
     # with `cmc=false` it is K-1 contrasts against that reference.
     releveled = @brm df begin
         mu ~ 0 + factor(patch; ref=3)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test declaration(stan(releveled), "cat_mu_patch__ref_3_beta") ==
           "vector[patch__ref_3_n_levels] cat_mu_patch__ref_3_beta;"
     reffed = @brm df begin
         mu ~ 0 + factor(patch; ref=3, cmc=false)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test declaration(stan(reffed), "cat_mu_patch__ref_3_beta") ==
           "vector[(patch__ref_3_n_levels - 1)] cat_mu_patch__ref_3_beta;"
@@ -130,7 +130,7 @@ end
     # The cell means then pass to the next categorical term.
     passed = @brm df begin
         mu ~ 0 + factor(patch; cmc=false) + arm
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     passed_code = stan(passed)
     @test declaration(passed_code, "cat_mu_patch_beta") ==
@@ -145,7 +145,7 @@ end
     ordinal = @brm od begin
         eta ~ 0 + x + period
         log(disc) ~ 0 + factor(group; cmc=false)
-        y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)
     end
     code = stan(ordinal)
     @test declaration(code, "cat_eta_period_beta") ==
@@ -159,14 +159,14 @@ end
     free_disc = @brm od begin
         eta ~ 0 + x
         log(disc) ~ 0 + group
-        y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)
     end
     @test declaration(stan(free_disc), "cat_log_disc_group_beta") ==
           "vector[group_n_levels] cat_log_disc_group_beta;"
 
     legacy = @brm od begin
         eta ~ 0 + period
-        y ~ OrderedLogistic(eta)
+        y .~ OrderedLogistic.(eta)
     end
     @test declaration(stan(legacy), "cat_eta_period_beta") ==
           "vector[(period_n_levels - 1)] cat_eta_period_beta;"
@@ -177,7 +177,7 @@ end
     block = @brm df begin
         mu ~ 0 + factor(patch)
         effect(mu, patch) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # One shared Normal keeps the scalar statement a treatment block emits.
     @test occursin("cat_mu_patch_beta ~ normal(0.0, 0.5);", stan(block))
@@ -186,7 +186,7 @@ end
         mu ~ 0 + factor(patch)
         effect(mu, patch) ~ Normal(0.0, 2.0)
         effect(mu, patch_lvl_3) ~ Normal(log(50), 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     code = stan(levelled)
     @test occursin("cat_mu_patch_beta ~ normal([0.0, 0.0, $(log(50))]', [2.0, 2.0, 0.5]');", code)
@@ -196,7 +196,7 @@ end
     lone = @brm df begin
         mu ~ 0 + factor(patch)
         effect(mu, patch_lvl_2) ~ Normal(1.0, 0.25)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test occursin("cat_mu_patch_beta ~ normal([0.0, 1.0, 0.0]', [1.0, 0.25, 1.0]');", stan(lone))
 
@@ -206,7 +206,7 @@ end
         mu ~ 0 + factor(patch)
         effect(:, :) ~ Normal(0.0, 3.0)
         effect(:, patch_lvl_1) ~ Normal(0.0, 0.1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test occursin("cat_mu_patch_beta ~ normal([0.0, 0.0, 0.0]', [0.1, 3.0, 3.0]');", stan(layered))
 
@@ -214,7 +214,7 @@ end
         mu ~ 0 + factor(patch)
         effect(:, patch) ~ Normal(0.0, 0.5)
         effect(mu, :) ~ Normal(0.0, 0.25)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "equally specific" sbbrmi(tied)
 
@@ -222,7 +222,7 @@ end
     heavy = @brm df begin
         mu ~ 0 + factor(patch)
         effect(mu, patch_lvl_1) ~ Cauchy(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     heavy_code = stan(heavy)
     @test occursin("cat_mu_patch_beta[1] ~ cauchy(0.0, 1.0);", heavy_code)
@@ -235,7 +235,7 @@ end
         mu ~ 0 + factor(patch)
         effect(mu, patch) ~ Cauchy(0, 1)
         effect(mu, patch_lvl_2) ~ Cauchy(0, 2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     heavy_cells_code = stan(heavy_cells)
     @test occursin("cat_mu_patch_beta ~ cauchy(0.0, [1.0, 2.0, 1.0]');", heavy_cells_code)
@@ -248,14 +248,14 @@ end
     treated = @brm df begin
         mu ~ 1 + factor(patch)
         effect(mu, patch_lvl_2) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "not a population coefficient" sbbrmi(treated)
 
     beyond = @brm df begin
         mu ~ 0 + factor(patch)
         effect(mu, patch_lvl_4) ~ Normal(0.0, 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "patch_lvl_4" sbbrmi(beyond)
 end
@@ -264,7 +264,7 @@ end
     df = cells_df()
     cells = @brm df begin
         mu ~ 0 + factor(patch)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = sbbrmi(cells)
     @test sb.data[:patch_n_levels] == 3
@@ -280,7 +280,7 @@ end
     levelled = @brm df begin
         mu ~ 0 + factor(patch)
         effect(mu, patch_lvl_3) ~ Normal(log(50), 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     levelled_sb = sbbrmi(levelled)
     subset = reprocess(levelled_sb, (; patch=[3, 1], y=[0.0, 0.0]))
@@ -294,7 +294,7 @@ end
     heavy = @brm df begin
         mu ~ 1 + factor(patch)
         effect(mu, patch) ~ Cauchy(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     heavy_sb = sbbrmi(heavy)
     @test stan(reprocess(heavy_sb, (; patch=[2, 2], y=[0.0, 0.0]))) == stan(heavy_sb)
@@ -306,7 +306,7 @@ end
     builder = @brm begin
         mu ~ 0 + factor(patch)
         effect(mu, patch_lvl_3) ~ Normal(log(50), 0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     plan = generative_plan(builder, df; mod=@__MODULE__, total_groups=())
     rebuilt = generative_plan(plan, (; patch=[3, 1, 2], y=[0.0, 0.0, 0.0]))
@@ -322,7 +322,7 @@ end
         cells = @brm df begin
             mu ~ 0 + factor(patch)
             effect(mu, patch_lvl_3) ~ Normal(log(50), 0.5)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end
         sb = sbbrmi(cells)
         code = stan(sb)
@@ -366,7 +366,7 @@ end
 
         treated = @brm df begin
             mu ~ 1 + factor(patch)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end
         tsb = sbbrmi(treated)
         tcode = stan(tsb)
@@ -408,7 +408,7 @@ end
     df = ranef_df()
     cells = @brm df begin
         mu ~ 1 + (0 + c | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = sbbrmi(cells)
     code = stan(sb)
@@ -422,13 +422,13 @@ end
     # independent blocks; sharing `|p|` is what merges these declarations.
     treated = @brm df begin
         mu ~ 1 + (1 + c | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test endswith(zcols(stan(treated), "Z_mu_g"), ", c_dummy_2, c_dummy_3)")
     @test !haskey(sbbrmi(treated).data, :c_dummy_1)
     merged = @brm df begin
         mu ~ 1 + (1 | p | g) + (0 + c | p | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test endswith(zcols(stan(merged), "Z_mu_p_g"), ", c_dummy_2, c_dummy_3)")
     @test !haskey(sbbrmi(merged).data, :c_dummy_1)
@@ -437,12 +437,12 @@ end
     # first FACTOR.
     pinned = @brm df begin
         mu ~ 1 + (0 + factor(c; cmc=false) | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test zcols(stan(pinned), "Z_mu_g") == "hcat(c_dummy_2, c_dummy_3)"
     sloped = @brm df begin
         mu ~ 1 + (0 + x + c | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test zcols(stan(sloped), "Z_mu_g") == "hcat(x, c_dummy_1, c_dummy_2, c_dummy_3)"
 
@@ -451,12 +451,12 @@ end
     # left-hand side.
     free = @brm df begin
         mu ~ 1 + (0 + c || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test zcols(stan(free), "Z_mu_mu__g__nocor__1_g") == "hcat(c_dummy_1, c_dummy_2, c_dummy_3)"
     withint = @brm df begin
         mu ~ 1 + (1 + c || g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # The intercept block and the treatment-coded `c` block share one product.
     @test endswith(zcols(stan(withint), "Z_mu_g__joint"), ", c_dummy_2, c_dummy_3)")
@@ -467,7 +467,7 @@ end
     shared = @brm df begin
         mu ~ 1 + (0 + c | p | g)
         sd(mu, p, c_dummy_1) ~ Exponential(0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test ranefcoefnames(shared, :p) == [
         (predictor=:mu, coefficient=:c_dummy_1, level=1),
@@ -481,7 +481,7 @@ end
 
     treated = @brm df begin
         mu ~ 1 + (1 + c | p | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test ranefcoefnames(treated, :p) == [
         (predictor=:mu, coefficient=:Intercept, level=nothing),
@@ -494,7 +494,7 @@ end
     df = ranef_df()
     sb = sbbrmi(@brm df begin
         mu ~ 1 + (0 + c | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     subset = (; c=[3, 1], g=[2, 4], x=[0.0, 0.0], y=[0.0, 0.0])
     replay = reprocess(sb, subset)
@@ -515,7 +515,7 @@ end
         df = ranef_df()
         sb = sbbrmi(@brm df begin
             mu ~ 1 + (0 + c | g)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end)
         code = stan(sb)
         isdir(CELLS_CACHE) || mkpath(CELLS_CACHE)

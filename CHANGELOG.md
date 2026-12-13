@@ -12,6 +12,158 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.0
+
+- **Breaking:** model code follows Julia, and nothing else (user decisions
+  `0qvzfus` and `020nslb`). Outside a predictor formula, an undotted operator
+  or function call means what Julia makes of it for its operands, a dotted one
+  broadcasts as in Julia, and a law is one law with one draw. A form Julia
+  rejects is refused when the model is built, with a message that names each
+  statement, its line and its explicit spelling. Nothing is reinterpreted, and
+  there is no warning phase. Predictor formulas (`mu ~ 1 + x * z + (1 | g)`,
+  `log(sigma) ~ 1 + x`) keep their formula meaning.
+  - One law per entry is `y .~ Normal.(mu, sigma)`. `y ~ Normal(mu, sigma)`
+    with a vector `y` or `mu` is refused: Julia has no `Normal` of a vector,
+    and one draw of a `Normal` is a number. This holds for every univariate
+    family and for the wrappers `truncated`, `censored`, `weighted`,
+    `interval_censored` and `coarsened`
+    (`y .~ truncated.(Normal.(mu, sigma); lower=0.0)`), for a response with
+    missing entries (`mi(y) .~ Normal.(mu, sigma)`), and for several responses
+    at once (`(y, z) .~ Normal.(mu, 1)`). A bound that differs by entry is an
+    argument, because Julia's broadcast passes a keyword whole:
+    `y .~ censored.(Normal.(mu, sigma), lloq, nothing)`, the same for
+    `truncated`, `y .~ interval_censored.(Normal.(mu, sigma), upper)` and
+    `y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)`.
+    When BRM estimates ordinal thresholds and discrimination varies by row,
+    replace `discrimination=disc` with a fifth argument
+    (`y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)`).
+    The fourth argument `nothing` requests estimated thresholds. Use
+    `Ref(cuts)` there for a shared vector of supplied thresholds.
+    A shared scalar can stay a keyword.
+    `Ref(arg)` passes an argument whole to every entry's law
+    (`b .~ Categorical.(Ref(p))`), and an undotted law under `.~` is one law
+    every entry is drawn from (`b .~ Categorical(p)`). For a probability
+    vector `p`, BRM refuses `b .~ Categorical.(p)` even when the number of
+    observations equals the number of categories. That broadcast passes
+    just one probability to each call. A mixture whose
+    components differ by entry lists each entry's laws with `vcat.`:
+    `y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))`; one
+    whose components are the same for every entry is
+    `y .~ MixtureModel([Normal(0, 1), Normal(3, 1)], w)`. Weights that
+    differ by entry are each entry's list, `vcat.`, and the components every
+    entry shares are passed whole:
+    `y .~ MixtureModel.(Ref([Normal(0, 1), Normal(2, 1)]), vcat.(1 .- w, w))`,
+    or `probabilities = vcat.(1 .- w, w)` and then
+    `y .~ MixtureModel.(Ref([...]), probabilities)`. Julia's `MixtureModel`
+    takes a vector of components and one number per component as its weights,
+    so the 0.2.x per-row weights `MixtureModel(comps, [1 - w, w])` and a
+    mixture of tuples, `MixtureModel((A, B), (1 - w, w))`, are refused with
+    that spelling. SBBRMI reads `vcat.(...)` weights written in the law; a
+    named list per entry is RKBRMI's only (StanBlocks has no per-entry list as
+    a value). A law of no arguments is the one law every entry is drawn from:
+    `y .~ Arcsine()`.
+  - A call Julia has no method for is refused, naming its dotted spelling:
+    `v + 1`, `v * w`, `v ^ 2`, `exp(v)`, `abs(v)` on vectors become
+    `v .+ 1`, `v .* w`, `v .^ 2`, `exp.(v)`, `abs.(v)`. 0.2.x applied these to
+    each entry.
+  - A call Julia defines on whole arrays is that call: `M ^ 2` and `exp(M)` of
+    a square matrix, `v / w` of two vectors and `v == w` (one `Bool`). 0.2.x
+    applied these to each entry. RKBRMI refuses such a call over a sampled
+    value that it has no derivative for (`exp(M)`, `sqrt(M)`, `M / N`).
+  - Generator ranges separated by commas all read the enclosing scope.
+    In `[i + j for i in 1:2, j in 1:i]` with data `i = 3`, the result is
+    a 2 × 3 matrix. A second `for` introduces a nested scope, so
+    `[i + j for i in 1:2 for j in 1:i]` reads the loop variable in `1:i`.
+  - `@plate for` cells follow the same rule, evaluated on the first cell when
+    the model is built: `cells[i] = a + paths[i]` with a vector `paths[i]` is
+    refused (`a .+ paths[i]`), and so is `obs[i] ~ Normal(mu, sigma)` over a
+    vector `obs[i]` (`obs[i] .~ Normal.(mu, sigma)`). A cell's `+` and `-` are
+    Julia's: RKBRMI no longer emits Stan's scalar-with-array `stan_add` and
+    `stan_sub` for them. Per-entry bounds in a plate take the same positional
+    form as in the model, for example
+    `y[i] .~ censored.(Normal.(pred[i], 0.8), lo[i], hi[i])`.
+    Dot a nested law when it varies within the cell, as in
+    `y[i] .~ LocationScale.(loc, scale, TDist.(nu .* w[i]))` or
+    `y[i] .~ weighted.(Normal.(loc, scale), fweights(n[i]))`.
+    A shared Student-t base stays `TDist(nu)` for scalar `nu`.
+  - If each plate cell writes a vector `loc[i]`, then `Normal.(loc, sigma)`
+    passes a vector to each constructor. For grouped observations, put
+    `y[i] .~ Normal.(loc[i], sigma)` in the same plate or a second plate
+    over the groups. For a flat response in group order, use
+    `y .~ Normal.(reduce(vcat, loc), sigma)`. Empty groups keep their
+    place in the grouped response and contribute no entries to the flat one.
+  - To replay a 0.2.x fitted state, add the required broadcast dots to the
+    original declaration. BRM checks the entire emitted program, including
+    older spellings of cell addition and subtraction, before accepting it.
+    A new export records the explicit declaration and the current program.
+  - Binding a declaration for inspection defers calls to user helpers in
+    the syntax check. The backend checks the surrounding expression when
+    the helper's result is available.
+  - A latent through `shares` has an entry per entry of its law's arguments,
+    so its law is one law per entry, written dotted, with the typed left-hand
+    side as before: `T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)`.
+    The same holds for a completion with group totals,
+    `mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)`. The undotted `~` of
+    either is refused with that spelling. For a varying lower bound, write
+    `T::shares(total[i]) .~ truncated.(LogNormal.(loc[i], s), lo[i], nothing)`.
+    The last argument leaves the upper end open. Use `restricted.` in place
+    of `truncated.` to omit the truncation normalizer. In 0.2.x the dotted spellings
+    stopped when the model or its RKBRMI backend was built, and the syntax
+    pass did not read the rest of a cell with a `shares` latent. A model and
+    its messages print both forms as written, not as BRM's internal
+    keywords. A message of `brm_nlme_view` that suggests moving a cell's
+    location out of its law now writes the rewrite as
+    `d .~ Normal.(loc[i], s)`.
+  - A value read from `constant(expr)` is read with the constant's value, so
+    `t_loc = constant(median(y))` then `t_loc + mu` is refused
+    (`t_loc .+ mu`).
+  - The statements of a component, `@brm function f(x) ... return value
+    end`, follow the same rule when a backend expands the component. A
+    message about one of them, or about the value returned, names its file
+    and line. A call written twice in one statement is listed once.
+  - A product in a dotted law, `m .~ Normal.(b * x, 1)`, is described as a
+    product: `brm_description` is complete for it.
+  - The one-time warning of 0.2.556 for a bare `*` whose meaning changed is
+    removed.
+- A matrix and a vector broadcast against one another as in Julia on SBBRMI
+  too: `X .* v'` repeats the row `v'` for each row of `X`, and `X .+ v` repeats
+  the column `v` for each column. SBBRMI hands StanBlocks a dotted `+`, `-` or
+  `^` as written, and BRM requires StanBlocks 0.2.101, which writes the
+  repetition out (`rep_matrix`). Before, both stopped when the Stan program
+  was traced ("tracetype not defined for (::matrix .* ::row_vector)"). A
+  dotted power is Stan's `.^`. A model prints `v'` and a literal of model
+  values, `[b, c]`, as they were written.
+- A single number in a dotted law, such as the shared lower bound `lo` in
+  `mi(x)::shares(total, rows) .~ truncated.(LogNormal.(mu, sigma), lo, nothing)`,
+  is one input for every entry. The backends no longer gather it by row.
+- A frozen `reprocess` keeps a shared scalar prior input such as that `lo`
+  whether the new data repeat or omit it, and refuses a changed value (rebuild
+  with `freeze_constants=false`). With `completions = :noncentered`, RKBRMI
+  previously accepted the changed value silently. The completion's density
+  terms, like a `car_units` field's unit terms, are observed through
+  placeholder data, and the frozen check counted those placeholders as
+  responses, also inside the submodel they are passed to. A checkpoint of such
+  a model now also records the prior inputs those terms read.
+- Every dotted operator broadcasts the operator it dots: `.%`, `.==`, `.!=`,
+  `.<`, `.<=`, `.>`, `.>=` and `.!` join `.*`, `./`, `.+`, `.-` and `.^`. A
+  model prints its dotted operators, calls and laws as they were written.
+- The web formula editor accepts per-entry statements such as
+  `y1 .~ Normal.(loc, err)` and nested broadcasts such as `exp.(log_rate)`.
+  Calls still require a bare, approved function name. Model statements
+  belong at the top level of the formula.
+- Migrating 0.2.x model code: `BRM_SYNTAX_REPORT=<file>` makes every model
+  built in the process append one tab-separated line per statement to
+  `<file>`: the kind (`refused`, `law`, `meaning` for a whole-array call 0.2.x
+  read by entry, `unread` for a call whose operand shapes could not be
+  learned), the source file and line, the statement's name, the call or
+  statement as written, its explicit spelling and the reason; a refused model
+  is still refused. `julia tools/syntax_harvest.jl FILES...` reports the
+  models it reaches. Rerun after correcting an error that prevented a later
+  model in the same function from running. The command
+  `julia tools/explicit_syntax.jl <file>` writes the explicit spellings into
+  the sources (`--dry-run` lists the changes) and names the statements it
+  could not place. The header of `tools/explicit_syntax.jl` has the commands.
+
 ## 0.2.590
 
 - A `@plate` cell's `inv_logit`, the Stan spelling RKBRMI accepts, now runs

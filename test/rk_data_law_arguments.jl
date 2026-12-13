@@ -37,42 +37,42 @@ end
 
 const SCALAR = @brm begin
     mu ~ 1 + x
-    y ~ Normal(mu, s)
+    y .~ Normal.(mu, s)
 end
 const CONSTANT = @brm begin
     sd_obs = constant(2 * half)
     mu ~ 1 + x
-    y ~ Normal(mu, sd_obs)
+    y .~ Normal.(mu, sd_obs)
 end
 const ALIAS = @brm begin
     sd_obs = s
     mu ~ 1 + x
-    y ~ Normal(mu, sd_obs)
+    y .~ Normal.(mu, sd_obs)
 end
 const PER_ROW = @brm begin
     mu ~ 1 + x
-    y ~ Normal(mu, sv)
+    y .~ Normal.(mu, sv)
 end
 const CENSORED = @brm begin
     mu ~ 1 + x
-    y ~ censored(Normal(mu, s); lower=lo, upper=hi)
+    y .~ censored.(Normal.(mu, s), lo, hi)
 end
 const STUDENT = @brm begin
     mu ~ 1 + x
-    y ~ LocationScale(mu, s, TDist(4.0))
+    y .~ LocationScale.(mu, s, TDist(4.0))
 end
 const LOGNORMAL = @brm begin
     mu ~ 1 + x
-    pos ~ LogNormal(mu, s)
+    pos .~ LogNormal.(mu, s)
 end
 const STUDENT_ROW_NU = @brm begin
     mu ~ 1 + x
-    y ~ LocationScale(mu, s, TDist(nuv))
+    y .~ LocationScale.(mu, s, TDist.(nuv))
 end
 # A data shape inside Gamma's mean-shape spelling `Gamma(alpha, mu / alpha)`.
 const GAMMA_SHAPE = @brm begin
     log(mu) ~ 1 + x
-    pos ~ Gamma(alpha, mu / alpha)
+    pos .~ Gamma.(alpha, mu / alpha)
 end
 
 # The linear predictor `beta_pop[1] + beta_pop[2] * x`, whatever its link names
@@ -147,9 +147,9 @@ const GMRF_FIELD = quote
     length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(1.7), 0.4)
 end
 const GMRF_SCALAR = brm(Expr(:block, GMRF_FIELD.args...,
-    :(y ~ Normal(field, observation_sd))); mod=@__MODULE__)
+    :(y .~ Normal.(field, observation_sd))); mod=@__MODULE__)
 const GMRF_CONSTANT = brm(Expr(:block, GMRF_FIELD.args...,
-    :(field_sd_obs = constant(observation_sd)), :(y ~ Normal(field, field_sd_obs))); mod=@__MODULE__)
+    :(field_sd_obs = constant(observation_sd)), :(y .~ Normal.(field, field_sd_obs))); mod=@__MODULE__)
 
 # The further arguments of the other response families, against an independent
 # oracle of the linear predictor and the bound value.
@@ -165,19 +165,19 @@ const FAMILIES = (
     (label="negative binomial", field=:phi, other=4.0,
         builder=(@brm begin
             log(mu) ~ 1 + x
-            k ~ NegativeBinomial2(mu, phi)
+            k .~ NegativeBinomial2.(mu, phi)
         end),
         oracle=(eta, v, d) -> sum(logpdf.(NegativeBinomial.(v, v ./ (v .+ exp.(eta))), d.k))),
     (label="weibull", field=:shape, other=2.2,
         builder=(@brm begin
             log(mu) ~ 1 + x
-            pos ~ Weibull(shape, mu)
+            pos .~ Weibull.(shape, mu)
         end),
         oracle=(eta, v, d) -> sum(logpdf.(Weibull.(v, exp.(eta)), d.pos))),
     (label="beta mean-precision", field=:kappa, other=11.0,
         builder=(@brm begin
             logit(mu) ~ 1 + x
-            frac ~ Beta(mu * kappa, (1 - mu) * kappa)
+            frac .~ Beta.(mu * kappa, (1 .- mu) * kappa)
         end),
         oracle=(eta, v, d) -> let p = law_inverse_logit.(eta)
             sum(logpdf.(Beta.(p .* v, (1 .- p) .* v), d.frac))
@@ -185,19 +185,19 @@ const FAMILIES = (
     (label="von mises", field=:kappa, other=11.0,
         builder=(@brm begin
             mu ~ 1 + x
-            ang ~ VonMises(mu, kappa)
+            ang .~ VonMises.(mu, kappa)
         end),
         oracle=(eta, v, d) -> sum(logpdf.(VonMises.(eta, v), d.ang))),
     (label="inverse gaussian", field=:shape, other=2.2,
         builder=(@brm begin
             log(mu) ~ 1 + x
-            pos ~ InverseGaussian(mu, shape)
+            pos .~ InverseGaussian.(mu, shape)
         end),
         oracle=(eta, v, d) -> sum(logpdf.(InverseGaussian.(exp.(eta), v), d.pos))),
     (label="beta binomial precision", field=:phi, other=4.0,
         builder=(@brm begin
             logit(mu) ~ 1 + x
-            k ~ BetaBinomial2(trials, mu, phi)
+            k .~ BetaBinomial2.(trials, mu, phi)
         end),
         oracle=(eta, v, d) -> let p = law_inverse_logit.(eta)
             sum(logpdf.(BetaBinomial.(d.trials, p .* v, (1 .- p) .* v), d.k))
@@ -205,7 +205,7 @@ const FAMILIES = (
     (label="hurdle per-row", field=:zv, other=fill(0.5, 6),
         builder=(@brm begin
             log(lambda) ~ 1 + x
-            c ~ HurdlePoisson(lambda, zv)
+            c .~ HurdlePoisson.(lambda, zv)
         end),
         oracle=(eta, v, d) -> sum(map(d.c, exp.(eta), v) do c, lambda, p
             c == 0 ? log(p) : log1p(-p) + logpdf(Poisson(lambda), c) - log1p(-exp(-lambda))
@@ -213,7 +213,7 @@ const FAMILIES = (
     (label="zero inflated scalar", field=:zi, other=0.5,
         builder=(@brm begin
             log(lambda) ~ 1 + x
-            c ~ ZeroInflatedPoisson(lambda, zi)
+            c .~ ZeroInflatedPoisson.(lambda, zi)
         end),
         oracle=(eta, v, d) -> sum(map(d.c, exp.(eta)) do c, lambda
             c == 0 ? log(v + (1 - v) * exp(-lambda)) : log1p(-v) + logpdf(Poisson(lambda), c)
@@ -221,14 +221,14 @@ const FAMILIES = (
     (label="negative binomial success probability", field=:pv, other=fill(0.6, 6),
         builder=(@brm begin
             log(r) ~ 1 + x
-            c ~ NegativeBinomial(r, pv)
+            c .~ NegativeBinomial.(r, pv)
         end),
         oracle=(eta, v, d) -> sum(logpdf.(NegativeBinomial.(exp.(eta), v), d.c))),
     # A deterministic wrapper of data is data: `exp(nu)` is computed at run time.
     (label="wrapped student-t", field=:nu, other=2.0,
         builder=(@brm begin
             mu ~ 1 + x
-            y ~ LocationScale(mu, s, TDist(exp(nu)))
+            y .~ LocationScale.(mu, s, TDist(exp(nu)))
         end),
         oracle=(eta, v, d) -> sum(logpdf.(LocationScale.(eta, d.s, TDist(exp(v))), d.y))),
 )
@@ -324,7 +324,7 @@ end
     family, data = law_family_data(), law_data()
     zip_row = @brm begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, zv)
+        c .~ ZeroInflatedPoisson.(lambda, zv)
     end
     lp(backend) = Base.invokelatest(law_likelihood(backend),
         zeros(length(coordinate_names(backend.model.layout))))
@@ -348,12 +348,12 @@ end
     zip_named = @brm begin
         log(lambda) ~ 1 + x
         zz = zv .- 0.1
-        c ~ ZeroInflatedPoisson(lambda, zz)
+        c .~ ZeroInflatedPoisson.(lambda, zz)
     end
     offset_scale = @brm begin
         mu ~ 1 + x
         sd_obs = sv .- 3
-        y ~ Normal(mu, sd_obs)
+        y .~ Normal.(mu, sd_obs)
     end
     @test isfinite(lp(RKBRMI(zip_named(family))))
     @test_throws "zi data zz must lie in [0, 1]" RKBRMI(
@@ -372,12 +372,12 @@ end
         level=[1, 1, 2, 2, 3, 3], outcome=[1, 2, 3, 4, 1, 2])
     @test_throws "needs one argument" BRM._brm_rk_plan((@brm begin
         eta ~ 0 + x
-        level ~ OrderedLogistic(eta, x2)
+        level .~ OrderedLogistic.(eta, x2)
     end)(data))
     @test_throws "not a declared linear predictor" BRM._brm_rk_plan((@brm begin
         eta1 ~ 1 + x
         eta2 ~ 1 + x
-        outcome ~ CategoricalLogit(eta1, eta2, x2)
+        outcome .~ CategoricalLogit.(eta1, eta2, x2)
     end)(data))
 end
 
@@ -405,13 +405,13 @@ end
         residual ~ LogNormal(0, 1)
         batch = unit .* exposure
         shape = 1 ./ (1 ./ batch .+ 1 ./ residual)
-        count ~ NegativeBinomial2(mu, shape)
+        count .~ NegativeBinomial2.(mu, shape)
     end
     inline = @brm begin
         log(mu) ~ 0 + offset(log_mean)
         unit ~ LogNormal(0, 1)
         residual ~ LogNormal(0, 1)
-        count ~ NegativeBinomial2(mu, 1 ./ (1 ./ (unit .* exposure) .+ 1 ./ residual))
+        count .~ NegativeBinomial2.(mu, 1 ./ (1 ./ (unit .* exposure) .+ 1 ./ residual))
     end
     data = (; log_mean=log.([1.2, 2.5, 3.0]), exposure=[1, 3, 8], count=[0, 3, 1])
     new_rows = (; log_mean=log.([1.8, 0.5]), exposure=[5, 2], count=[2, 0])
@@ -421,12 +421,12 @@ end
         log(mu) ~ 0 + offset(log_mean)
         unit ~ LogNormal(0, 1)
         shape = unit * multiplier * sum(exposure)
-        count ~ NegativeBinomial2(mu, shape)
+        count .~ NegativeBinomial2.(mu, shape)
     end
     @test BRM._brm_rk_plan(scalar(merge(data, (; multiplier=0.5)))) isa BRM._RKStructuralPlan
     fit = check_rk_source_roundtrip(RKBRMI(named(data)))
     twin = RKBRMI(inline(data))
-    @test_throws "column length" RKBRMI(named(merge(data, (; exposure=[1, 2]))))
+    @test_throws "the arguments of `NegativeBinomial2` have 3 entries and 2 entries, which do not line up" RKBRMI(named(merge(data, (; exposure=[1, 2]))))
     @test_throws "kernel has no port :shape" rk_draw_values(twin, zeros(2, 1), (:shape,))
     ad = AutoEnzyme(; mode=Enzyme.Reverse)
     for (rk, reference, rows) in ((fit, twin, data),
@@ -484,7 +484,7 @@ end
     # Binomial trials keep their formula spelling, already bound at run time.
     trials = @brm begin
         logit(p) ~ 1 + x
-        k ~ Binomial(trials, p)
+        k .~ Binomial.(trials, p)
     end
     a = RKBRMI(trials(data))
     b = RKBRMI(trials(merge(data, (; trials=fill(9, length(data.k))))))

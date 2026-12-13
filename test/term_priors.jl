@@ -57,23 +57,23 @@ end
 @testset "unconfigured terms keep their historical density" begin
     unconfigured = [
         :s => (@brm term_df() begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + s(x)
         end),
         :t2 => (@brm term_df() begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + t2(x, z)
         end),
         :mo1 => (@brm term_df() begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + mo1(c)
         end),
         :mo => (@brm term_df() begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + mo(c)
         end),
         :me => (@brm term_df() begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + me(xo, 0.3)
         end),
     ]
@@ -102,7 +102,7 @@ end
 
 @testset "sd(<lp|:>, s(x)) sets the smoothing scale" begin
     m = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + s(x)
         sd(:, s(x)) ~ Exponential(2)
     end
@@ -127,7 +127,7 @@ end
 
 @testset "smoothing scales accept an arbitrary translated scalar prior" begin
     m = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + s(x)
         sd(:, s(x)) ~ Cauchy(0, 2)
     end
@@ -139,7 +139,7 @@ end
 
 @testset "sd(<lp|:>, t2(x, z), <block>) sets one tensor penalty" begin
     m = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + t2(x, z)
         sd(mu, t2(x, z), rr) ~ Exponential(3)
         sd(:, t2(x, z), nr) ~ Exponential(0.5)
@@ -163,7 +163,7 @@ end
 
 @testset "same-family tensor penalties are one native statement" begin
     m = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + t2(x, z)
         sd(mu, t2(x, z), rr) ~ Exponential(3)
         sd(:, t2(x, z), rn) ~ Exponential(1)
@@ -181,7 +181,7 @@ end
 
 @testset "simplex(<lp|:>, mo(c)) sets the Dirichlet concentration" begin
     symmetric = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + mo1(c)
         simplex(:, mo1(c)) ~ Dirichlet(2)
     end
@@ -194,7 +194,7 @@ end
 
     # One concentration per increment, in increment order.
     elementwise = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + mo(c)
         simplex(mu, mo(c)) ~ Dirichlet(1, 2, 3)
     end
@@ -206,7 +206,7 @@ end
 
     sampled = @brm term_df() begin
         concentration ~ Exponential(1)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + mo(c)
         simplex(mu, mo(c)) ~ Dirichlet(concentration)
     end
@@ -225,7 +225,7 @@ end
 
 @testset "latent(<lp|:>, me(x)) sets the latent covariate prior" begin
     m = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + me(xo, 0.3)
         latent(:, me(xo)) ~ Normal(1, 4)
     end
@@ -241,7 +241,7 @@ end
 
     bounded = @brm term_df() begin
         center ~ Normal(0, 1)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + me(xo, 0.3)
         latent(mu, me(xo)) ~ Cauchy(center, 1; lower=-0.5, upper=0.5)
     end
@@ -254,7 +254,7 @@ end
 
 @testset "one me latent column is reused by population and random slopes" begin
     m = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + me(xo, 0.3) + (1 + me(xo, 0.3) | p | subject)
         latent(mu, me(xo)) ~ Normal(0, 2)
     end
@@ -281,7 +281,7 @@ end
     # alone, so the same term in two predictors collides in StanBlocks before
     # any prior is involved; that predates this surface.)
     m = @brm term_df() begin
-        y ~ Normal(mu + nu, 1.)
+        y .~ Normal.(mu + nu, 1.)
         mu ~ 1 + t2(x, z)
         nu ~ 0 + t2(x, z)
         sd(:, t2(x, z), rr) ~ Exponential(2)
@@ -300,7 +300,7 @@ end
 
 @testset "several terms in one predictor stay independent" begin
     m = @brm term_df() begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + s(x) + mo(c) + me(xo, 0.3)
         sd(:, s(x)) ~ Exponential(4)
         latent(mu, me(xo)) ~ Normal(0, 10)
@@ -327,7 +327,7 @@ end
     for (stmt, fragment) in cases
         expr = Meta.parse("""
             code_of(@brm term_df() begin
-                y ~ Normal(mu, 1.)
+                y .~ Normal.(mu, 1.)
                 mu ~ 1 + s(x)
                 $stmt
             end)""")
@@ -349,7 +349,7 @@ end
     for (stmt, fragment) in t2_cases
         expr = Meta.parse("""
             code_of(@brm term_df() begin
-                y ~ Normal(mu, 1.)
+                y .~ Normal.(mu, 1.)
                 mu ~ 1 + t2(x, z)
                 $stmt
             end)""")
@@ -366,7 +366,7 @@ end
     # one symmetric value nor one per increment.
     bad_arity = Meta.parse("""
         code_of(@brm term_df() begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + mo1(c)
             simplex(:, mo1(c)) ~ Dirichlet(1, 2)
         end)""")
@@ -382,7 +382,7 @@ end
     # whichever copy the walker reached first.
     ambiguous = Meta.parse("""
         code_of(@brm term_df() begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + s(x) + s(x)
             sd(:, s(x)) ~ Exponential(2)
         end)""")
@@ -409,7 +409,7 @@ end
     ]
         expr = Meta.parse("""
             @brm term_df() begin
-                y ~ Normal(mu, 1.)
+                y .~ Normal.(mu, 1.)
                 mu ~ 1 + s(x) + mo1(c)
                 $stmt
             end""")
@@ -430,7 +430,7 @@ end
         m = @brm term_df() begin
             concentration ~ Exponential(1)
             center ~ Normal(0, 1)
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + s(x) + t2(x, z) + mo(c) + me(xo, 0.3) +
                  (1 + me(xo, 0.3) | p | subject)
             sd(:, s(x)) ~ Exponential(2)

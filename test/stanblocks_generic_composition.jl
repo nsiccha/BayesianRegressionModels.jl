@@ -7,9 +7,9 @@ const BRM = BayesianRegressionModels
     data = (; y_gamma=[0.5, 1.0, 2.0], y_student=[-0.5, 0.2, 1.0],
              y_affine=[0.2, 0.6, 1.3])
     builder = @brm begin
-        y_gamma ~ truncated(Gamma(2.0, 0.7); lower=0.3, upper=2.5)
-        y_student ~ censored(TDist(4.0); lower=-0.5, upper=1.0)
-        y_affine ~ truncated(LocationScale(0.2, 1.3, Laplace(0.3, 0.6));
+        y_gamma .~ truncated.(Gamma(2.0, 0.7); lower=0.3, upper=2.5)
+        y_student .~ censored.(TDist(4.0); lower=-0.5, upper=1.0)
+        y_affine .~ truncated.(LocationScale(0.2, 1.3, Laplace(0.3, 0.6));
                              lower=0.0, upper=1.5)
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())

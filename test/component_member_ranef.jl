@@ -41,21 +41,21 @@ const grouped_panels = @brm begin
     for entry in records
         panels[entry.id] ~ grouped(entry)
     end
-    y ~ Normal(panels, 1)
+    y .~ Normal.(panels, 1)
 end
 
 const correlated_panels = @brm begin
     for entry in records
         panels[entry.id] ~ known_correlation(entry)
     end
-    y ~ Normal(panels, 1)
+    y .~ Normal.(panels, 1)
 end
 
 const heavy_panels = @brm begin
     for entry in records
         panels[entry.id] ~ heavy_tailed(entry)
     end
-    y ~ Normal(panels, 1)
+    y .~ Normal.(panels, 1)
 end
 
 const shared_panels = @brm begin
@@ -63,8 +63,8 @@ const shared_panels = @brm begin
     for entry in records
         panels[entry.id] ~ shared_and_local(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(panels, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(panels, 1)
 end
 
 # Unequal level counts force segmented carriers. Reversed input keys and

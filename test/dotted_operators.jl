@@ -2,10 +2,13 @@
 #
 # Run: julia --project=test test/dotted_operators.jl   (no sampling)
 #
-# Arithmetic on row-aligned vectors keeps the 0.2.x elementwise behavior.
-# Decision `0iefgns` admitted the dotted spellings `.* ./ .+ .- .^` for
-# these operands in assignments and likelihoods. Matrix-vector assignments
-# have separate coverage in matrix_vector_assignment.jl.
+# Model code follows Julia (decision `0qvzfus`): a dotted operator broadcasts,
+# and an undotted one means what Julia makes of it, so an entrywise operation
+# Julia does not define without a dot (`v * w`, `v ^ 2` on vectors) is refused
+# when the model is built. Decision `0iefgns` admitted the dotted spellings
+# `.* ./ .+ .- .^` in assignments and likelihoods; every other dotted operator
+# followed. Matrix-vector assignments have separate coverage in
+# matrix_vector_assignment.jl.
 
 using Test
 using BayesianRegressionModels, StanBlocks
@@ -24,6 +27,14 @@ dotted_error(expr) = try
 catch err
     err
 end
+# The message a model's build is refused with, or `nothing` when it builds.
+dotted_refusal(build) = try
+    build()
+    nothing
+catch err
+    err isa ArgumentError || rethrow()
+    sprint(showerror, err)
+end
 
 @testset "dotted multiplicative composition (2PL shape)" begin
     dot = @brm dotted_df begin
@@ -31,45 +42,49 @@ end
         theta ~ 1 + x
         b ~ 1 + x
         eta = a .* (theta .- b)
-        y ~ Normal(eta, sigma)
+        y .~ Normal.(eta, sigma)
         sigma ~ Exponential(1)
     end
-    plain = @brm dotted_df begin
+    # Julia has no `*` of two vectors.
+    plain = dotted_refusal(() -> @brm dotted_df begin
         a ~ 1 + x
         theta ~ 1 + x
         b ~ 1 + x
         eta = a * (theta - b)
-        y ~ Normal(eta, sigma)
+        y .~ Normal.(eta, sigma)
         sigma ~ Exponential(1)
-    end
-    # `.*` normalizes to `*` at parse time.
+    end)
+    @test plain !== nothing && occursin("Write `a .* (theta - b)`", plain)
+    # The node is the product, and remembers that it was written dotted.
     @test getf(getargs(parent(dot.operations.eta))[2]) === (*)
-    dot_code, plain_code = dotted_stan(dot), dotted_stan(plain)
+    dot_code = dotted_stan(dot)
     @test dotted_line(dot_code, " eta =") == "vector[x_n] eta = (a .* (theta - b));"
-    # Exact alias: the whole emitted program matches the plain spelling.
-    @test dot_code == plain_code
     @test dotted_stanc_ok(dot_code)
 end
 
 @testset "remaining dotted arithmetic operators" begin
+    # The undotted spelling is what Julia makes of it: the same entrywise
+    # operation for `+`, `-` and unary `-`, refused for `^` of a vector, and
+    # the whole-array `/` (test/julia_syntax_refusals.jl) for two vectors.
     cases = (
-        (:(a .+ b), :(a + b), "(a + b)"),
-        (:(a .- b), :(a - b), "(a - b)"),
-        (:(a ./ b), :(a / b), "(a ./ b)"),
-        (:(a .^ 2), :(a ^ 2), "(a ^ 2)"),
-        (:(.-a), :(-a), "(-a)"),
+        (:(a .+ b), :(a + b), "(a + b)", :same),
+        (:(a .- b), :(a - b), "(a - b)", :same),
+        (:(a ./ b), :(a / b), "(a ./ b)", :whole),
+        (:(a .^ 2), :(a ^ 2), "(a .^ 2)", :refused),
+        (:(.-a), :(-a), "(-a)", :same),
     )
     model(rhs) = Core.eval(@__MODULE__, :(@brm dotted_df begin
         a ~ 1 + x
         b ~ 1 + x
         eta = $rhs
-        y ~ Normal(eta, sigma)
+        y .~ Normal.(eta, sigma)
         sigma ~ Exponential(1)
     end))
-    for (dotted, plain, stan) in cases
+    for (dotted, plain, stan, undotted) in cases
         code = dotted_stan(model(dotted))
         @test dotted_line(code, " eta =") == "vector[x_n] eta = $stan;"
-        @test code == dotted_stan(model(plain))
+        undotted === :same && @test code == dotted_stan(model(plain))
+        undotted === :refused && @test dotted_refusal(() -> model(plain)) !== nothing
         @test dotted_stanc_ok(code)
     end
 end
@@ -82,57 +97,37 @@ end
     dot = @brm cells begin
         mu ~ 1 + (1 | g)
         log(sigma) ~ 1 + (1 | g)
-        mittel ~ Normal(mu, sigma)
-        streuung ~ Gamma(halb_fg, 2 .* sigma .^ 2)
+        mittel .~ Normal.(mu, sigma)
+        streuung .~ Gamma.(halb_fg, 2 .* sigma .^ 2)
     end
-    plain = @brm cells begin
+    # Julia has no `^` of a vector.
+    plain = dotted_refusal(() -> @brm cells begin
         mu ~ 1 + (1 | g)
         log(sigma) ~ 1 + (1 | g)
-        mittel ~ Normal(mu, sigma)
-        streuung ~ Gamma(halb_fg, 2 * sigma ^ 2)
-    end
+        mittel .~ Normal.(mu, sigma)
+        streuung .~ Gamma.(halb_fg, 2 * sigma ^ 2)
+    end)
+    @test plain !== nothing && occursin("Write `sigma .^ 2`", plain)
     dot_code = dotted_stan(dot)
     @test dotted_line(dot_code, "streuung ~") ==
-        "streuung ~ gamma(halb_fg, (1.0 ./ (2 .* (sigma ^ 2))));"
-    @test dot_code == dotted_stan(plain)
+        "streuung ~ gamma(halb_fg, (1.0 ./ (2 .* (sigma .^ 2))));"
     @test dotted_stanc_ok(dot_code)
 end
 
-@testset "other dotted operators fail at parse time" begin
-    for (rhs, op) in ((:(a .% 2), ".%"), (:(a .== b), ".=="))
-        err = dotted_error(:(@brm dotted_df begin
+@testset "every dotted operator is Julia's broadcast and keeps its spelling" begin
+    # Model code follows Julia (user decision
+    # `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`):
+    # a dotted operator broadcasts whichever operator it dots, so the
+    # comparisons and `.%` are admitted like `.* ./ .+ .- .^`.
+    for (rhs, printed) in ((:(a .% 2), "rem.(a, 2)"), (:(a .== b), "a .== b"),
+            (:(a .>= b), "a .>= b"), (:(.!(a .> b)), ".!(a .> b)"))
+        model = Core.eval(@__MODULE__, :(@brm dotted_df begin
             a ~ 1 + x
             b ~ 1 + x
-            eta = $rhs
-            y ~ Normal(eta, sigma)
+            flag = $rhs
+            y .~ Normal.(a, sigma)
             sigma ~ Exponential(1)
         end))
-        @test err isa LoadError && err.error isa ErrorException
-        msg = sprint(showerror, err)
-        @test occursin("the dotted operator `$op` is not admitted", msg)
-        @test occursin(".* ./ .+ .- .^", msg)
+        @test occursin("flag = $printed", sprint(show, model))
     end
-end
-
-@testset "dotted spellings outside `_x` are unchanged" begin
-    # A `.~` declaration reads its right-hand side as Julia broadcasting.
-    vec = @brm dotted_df begin
-        s ~ Exponential(1)
-        w[1:3] .~ Normal.(0.0, 2 .* s; lower=0.0)
-        y ~ Normal(w[1] * x, s)
-    end
-    @test dotted_stanc_ok(dotted_stan(vec))
-    # A constant is evaluated once over whole columns, as Julia.
-    con = @brm dotted_df begin
-        m0 = constant(mean(log.(x) .- 1.0))
-        y ~ Normal(m0 + 0.0 * x, 1.0)
-    end
-    @test occursin("m0", dotted_stan(con))
-    # Predictor terms retain their per-row formula syntax (decision 1lzes1r).
-    err = dotted_error(:(@brm dotted_df begin
-        mu ~ 1 + abs2.(x)
-        y ~ Normal(mu, 1.0)
-    end))
-    @test err !== nothing &&
-        occursin("A formula call already applies per row", sprint(showerror, err))
 end

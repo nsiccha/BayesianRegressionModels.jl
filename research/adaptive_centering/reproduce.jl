@@ -59,7 +59,7 @@ const MOTORCYCLE_NCP = @brm begin
     sd(sigma, hsgp(x)) ~ LogNormal(0, 4)
     mu ~ hsgp(x; k=20, domain=(-1.5, 1.5))
     log(sigma) ~ hsgp(x; k=20, domain=(-1.5, 1.5))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const MOTORCYCLE_PARTIAL = @brm begin
@@ -69,7 +69,7 @@ const MOTORCYCLE_PARTIAL = @brm begin
     sd(sigma, hsgp(x)) ~ LogNormal(0, 4)
     mu ~ hsgp(x; k=20, domain=(-1.5, 1.5), centeredness=c_mu)
     log(sigma) ~ hsgp(x; k=20, domain=(-1.5, 1.5), centeredness=c_sigma)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # END ADAPTIVE MOTORCYCLE MODEL
 

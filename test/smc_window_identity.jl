@@ -70,7 +70,7 @@ function window_callable_backend(source)
         mu ~ 1 + (1 | g)
         effect(mu, Intercept) ~ Normal(0, 1)
         sd(mu, g) ~ LogNormal(log(0.7), 0.2)
-        y ~ Normal(window_shift(mu), 0.8)
+        y .~ Normal.(window_shift(mu), 0.8)
     end; mod=@__MODULE__)((; g=repeat(["a", "b", "c"], inner=2),
         y=[0.3, 0.9, -0.5, 0.1, 1.1, 0.7])))
 end
@@ -82,7 +82,7 @@ function window_callable_cell_backend(source)
         effect(mu, Intercept) ~ Normal(0, 1)
         sd(mu, subject) ~ LogNormal(log(0.7), 0.2)
         @plate for i in eachindex(mu)
-            y[i] ~ Normal(window_shift(mu[i]), 0.8)
+            y[i] .~ Normal.(window_shift(mu[i]), 0.8)
         end
     end; mod=@__MODULE__)((; subject=["a", "b", "c"],
         y=[[0.3, 0.9], [-0.5, 0.1], [1.1, 0.7]])))

@@ -36,8 +36,8 @@ const sampled_join = @brm begin
     sd(a, p) = 1.0
     sd(b, p) = 2.0
     cor(:, p) ~ LKJCholesky(2, 2.0)
-    ya ~ Normal(a, 1)
-    yb ~ Normal(b, 1)
+    ya .~ Normal.(a, 1)
+    yb .~ Normal.(b, 1)
 end
 const join_train = (; left=["A", "B"], right=["B", "C"], ya=[0.1, 0.2], yb=[0.3, 0.4])
 const join_design = (; left=["B", "A"], right=["B", "D", "D"], ya=zeros(2), yb=zeros(3))

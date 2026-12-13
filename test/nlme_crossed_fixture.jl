@@ -24,7 +24,7 @@ end
 crossed_flat(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + (1 + x | class)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Subjects on their own axis; observation rows labelled by `obs_subject`, read
@@ -41,7 +41,7 @@ crossed_plate(data) = @brm data begin
     row ~ 0 + x + (1 | class)
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(base)
-        y[obs[i]] ~ Normal(base[i] .+ row[obs[i]], sigma)
+        y[obs[i]] .~ Normal.(base[i] .+ row[obs[i]], sigma)
     end
 end
 
@@ -56,7 +56,7 @@ const CR_CAR = merge(CR_FLAT, (;
 crossed_car(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + car(area; edges=(from, to), type=:icar)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 class_record(rk) = only(r for r in BRM._brm_nlme_records(rk.plan)
@@ -81,19 +81,19 @@ crossed_stratified(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + (1 | gr(class, by = size)) + (1 | region)
     ranef(mu, region) ~ TDist(4.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 crossed_declared(data) = @brm data begin
     sigma ~ Exponential(1)
     Omega ~ LKJCholesky(2, 2.0)
     mu ~ 1 + x + (1 | subject) + (1 | gr(region; cor = Omega)) + (1 | class)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 crossed_known(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + (1 | gr(region; cor = C)) + (1 | class)
     sd(mu, class) = 0.4
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end

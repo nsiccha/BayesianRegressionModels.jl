@@ -13,7 +13,7 @@ const INTERCEPT = @brm begin
     effect(mu, center_log_sat) ~ Flat()
     sd(:, regional_intercept) ~ LocationScale(0.,2.5,TDist(3))
     sigma ~ LocationScale(0.,2.5,TDist(3);lower=0.)
-    log_pm25 ~ Normal(mu,sigma)
+    log_pm25 .~ Normal.(mu,sigma)
 end
 const INDEPENDENT = @brm begin
     mu ~ 1 + center(log_sat) + (1 | regional_intercept | region) + (0 + log_sat | regional_slope | region)
@@ -22,7 +22,7 @@ const INDEPENDENT = @brm begin
     sd(:, regional_intercept) ~ LocationScale(0.,2.5,TDist(3))
     sd(:, regional_slope) ~ LocationScale(0.,2.5,TDist(3))
     sigma ~ LocationScale(0.,2.5,TDist(3);lower=0.)
-    log_pm25 ~ Normal(mu,sigma)
+    log_pm25 .~ Normal.(mu,sigma)
 end
 
 function load_data(grouping,hierarchy)

@@ -14,13 +14,13 @@ const CASES = (
         tau ~ Exponential(1.0)
         mu ~ 1 + (1 | p | g)
         sd(:,p) ~ Exponential(tau)
-        y ~ Normal(mu,tau)
+        y .~ Normal.(mu,tau)
     end),
     "HSGP caller sigma" => @brm(DATA, begin
         sigma ~ Exponential(1.0)
         mu ~ 1 + hsgp(x;k=3)
         sd(:,hsgp(x)) ~ Exponential(sigma)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end),
 
 )

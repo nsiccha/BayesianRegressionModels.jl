@@ -71,7 +71,7 @@ function define_member(index; curve_function=:shifted_curve)
                 $gain ~ Normal(1, 0.2)
                 $reads = scaled_sum($curve, $gain)
                 log($scale) ~ 1 + $z
-                $y ~ Normal($reads, $scale)
+                $y .~ Normal.($reads, $scale)
             end
         end
     end)
@@ -196,7 +196,7 @@ function define_design_member(index)
                 $xbar = constant(mean($x))
                 $mu ~ 1 + zscale($x) + (1 + $z | $subject)
                 effect($mu, Intercept) ~ Normal($xbar, 1)
-                $y ~ Normal($mu, $sigma)
+                $y .~ Normal.($mu, $sigma)
             end
         end
     end)

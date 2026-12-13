@@ -44,44 +44,44 @@ end
     # it joins the case tuple.
     anchor_model = @brm begin
         location ~ 0 + hsgp(t; k=3, anchor=0.0)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     rows_model = @brm begin
         location ~ 0 + hsgp(t; k=3, rows=carried)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     anchor_rows_model = @brm begin
         location ~ 0 + hsgp(t; k=3, rows=carried, anchor=0.0)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     floor_prior_model = @brm begin
         location ~ 0 + hsgp(t; k=3)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 5.0)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     floor_truncated_model = @brm begin
         location ~ 0 + hsgp(t; k=3)
         length_scale(:, hsgp(t)) ~ truncated(LogNormal(0.0, 1.0); lower=length_scale_floor, upper=5.0)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     floor_anisotropic_model = @brm begin
         location ~ 0 + hsgp(t, u; k=2, iso=false)
         length_scale(:, hsgp(t, u)) ~ Uniform(length_scale_floor, 20.0)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     floor_grouped_model = @brm begin
         location ~ 0 + hsgp(t; k=3, by=g)
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, 5.0)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     periodic_anchor_rows_model = @brm begin
         location ~ 0 + hsgp(t; k=2, cov=:periodic, period=4.0, anchor=0.0, rows=carried)
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     empty_domain_model = @brm begin
         location ~ 0 + hsgp(t; k=3)
         drift ~ 0 + hsgp(p; k=2, domain=(-1.5, 1.5))
-        y ~ Normal(location, 1.0)
+        y .~ Normal.(location, 1.0)
     end
     with_u = merge(data, (; u=data.t .^ 2))
     with_g = merge(data, (; g=["a", "b", "a", "b"]))
@@ -128,7 +128,7 @@ end
         builder = eval(:(@brm begin
             location ~ 0 + hsgp(t; k=3)
             length_scale(:, hsgp(t)) ~ $prior
-            y ~ Normal(location, 1.0)
+            y .~ Normal.(location, 1.0)
         end))
         @test_throws "(k=3, c=1.5, L=2.625) is not below the upper bound 1.0" RKBRMI(
             builder(RK_HSGP_OPTION_DATA))
@@ -138,7 +138,7 @@ end
         builder = eval(:(@brm begin
             location ~ 0 + hsgp(t; k=3)
             length_scale(:, hsgp(t)) ~ $prior
-            y ~ Normal(location, 1)
+            y .~ Normal.(location, 1)
         end))
         data = (; RK_HSGP_OPTION_DATA..., span=5.0)
         sb = SBBRMI(builder(data); mod=@__MODULE__)

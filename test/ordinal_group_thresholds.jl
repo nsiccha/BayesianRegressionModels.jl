@@ -53,10 +53,10 @@ const POOLED = quote
     log_gap[1:3] .~ Normal.(0.0, 1.0)
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        u ~ Normal(zero_gap[e], 0.5)
+        u .~ Normal.(zero_gap[e], 0.5)
         s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
         cuts = m .+ s .- mean(s)
-        y[rows[e]] ~ Ordinal(Cumulative(), ProbitLink(), eta_data[rows[e]], cuts)
+        y[rows[e]] .~ Ordinal.(Cumulative(), ProbitLink(), eta_data[rows[e]], Ref(cuts))
     end
 end
 
@@ -79,10 +79,10 @@ const FULL = quote
     log_disc ~ Normal(0.0, 0.3)
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        u ~ Normal(zero_gap[e], tau_gap)
+        u .~ Normal.(zero_gap[e], tau_gap)
         s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
         cuts = m .+ s .- mean(s)
-        y[rows[e]] ~ Ordinal(Cumulative(), ProbitLink(), eta[rows[e]], cuts,
+        y[rows[e]] .~ Ordinal.(Cumulative(), ProbitLink(), eta[rows[e]], Ref(cuts),
             exp(log_disc))
     end
 end
@@ -111,9 +111,8 @@ end
 const STAGES = quote
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        t ~ Normal(zero_stage[e], 1.0)
-        y[rows[e]] ~ Ordinal(StoppingRatio(), CloglogLink(), eta_data[rows[e]], t;
-            discrimination = 0.7)
+        t .~ Normal.(zero_stage[e], 1.0)
+        y[rows[e]] .~ Ordinal.(StoppingRatio(), CloglogLink(), eta_data[rows[e]], Ref(t), 0.7)
     end
 end
 
@@ -133,8 +132,8 @@ end
 const RAW_CELL = quote
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        t ~ Normal(zero_stage[e], 1.0)
-        y[rows[e]] ~ Ordinal(Cumulative(), LogitLink(), eta_data[rows[e]], t)
+        t .~ Normal.(zero_stage[e], 1.0)
+        y[rows[e]] .~ Ordinal.(Cumulative(), LogitLink(), eta_data[rows[e]], Ref(t))
     end
 end
 
@@ -152,8 +151,7 @@ const SHARED_IN_CELL = quote
     c[1:4] .~ Normal.(0.0, 1.0)
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        y[rows[e]] ~ Ordinal(Cumulative(), LogitLink(), eta_data[rows[e]], c;
-            discrimination = 1.5)
+        y[rows[e]] .~ Ordinal.(Cumulative(), LogitLink(), eta_data[rows[e]], Ref(c), 1.5)
     end
 end
 
@@ -161,7 +159,7 @@ const MODEL_SCOPE = quote
     c[1:4] .~ Normal.(0.0, 1.0)
     b ~ Normal(0.0, 1.0)
     eta = b * x
-    y ~ Ordinal(Cumulative(), ProbitLink(), eta, c)
+    y .~ Ordinal.(Cumulative(), ProbitLink(), eta, Ref(c))
 end
 
 function shared_oracle(c; b = nothing, link = LogitLink(), disc = 1.5)
@@ -241,7 +239,7 @@ points(dim, k; scale = 0.4) = [scale .* randn(Random.Xoshiro(10 + j), dim) for j
                 stan_vector(p, q, "log_gap"), U) rtol = 1e-10
         end
     end
-    @testset "per-examiner stopping-ratio thresholds and a discrimination keyword" begin
+    @testset "per-examiner stopping-ratio thresholds and shared discrimination" begin
         p = stan_problem(model(STAGES), "stages")
         for q in points(length(p.names), 3)
             @test stan_lp(p, q) ≈ stages_oracle(reshape(stan_vector(p, q, "t"), 4, N_EX)) rtol = 1e-10
@@ -313,14 +311,14 @@ end
 end
 
 # Thresholds ordered by construction, at model scope: prior draws are valid.
-# (A model-scope value applies per row, so it is written without dots.)
+# Each response takes one predictor value and the entire vector of cutpoints.
 const MODEL_SCOPE_GAPS = quote
     c1 ~ Normal(-1.0, 1.0)
     log_gap[1:3] .~ Normal.(0.0, 1.0)
-    cuts = cumsum(vcat(c1, exp(log_gap)))
+    cuts = cumsum(vcat(c1, exp.(log_gap)))
     b ~ Normal(0.0, 1.0)
     eta = b * x
-    y ~ Ordinal(Cumulative(), ProbitLink(), eta, cuts)
+    y .~ Ordinal.(Cumulative(), ProbitLink(), eta, Ref(cuts))
 end
 
 @testset "an omitted response: prior draws (SBBRMI)" begin
@@ -435,7 +433,7 @@ end
             (; m, log_gap, u = vec(U)), pooled_oracle(m, log_gap, U)
         end
     end
-    @testset "per-examiner stopping-ratio thresholds and a discrimination keyword" begin
+    @testset "per-examiner stopping-ratio thresholds and shared discrimination" begin
         check_rk_cells(STAGES, "stages") do p, q
             T = reshape(stan_vector(p, q, "t"), 4, N_EX)
             (; t = vec(T)), stages_oracle(T)
@@ -482,6 +480,41 @@ end
     end
 end
 
+# Decisions 0qvzfus and 020nslb. Even with as many thresholds as observations,
+# broadcasting over the thresholds would hand each call just one cutpoint.
+@testset "each ordinal observation receives a whole threshold vector" begin
+    data = (; y=[1, 2, 3], eta_data=[-0.2, 0.1, 0.4], cuts=[-0.5, 0.0, 0.5],
+        examiner=[1, 1, 1], exids=[1])
+    split = quote
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta_data, cuts)
+    end
+    split_cell = quote
+        rows = groups(examiner => exids)
+        @plate for e in eachindex(exids)
+            y[rows[e]] .~ Ordinal.(Cumulative(), ProbitLink(), eta_data[rows[e]], cuts)
+        end
+    end
+    fitted_cell = quote
+        rows = groups(examiner => exids)
+        @plate for e in eachindex(exids)
+            y[rows[e]] .~ Ordinal.(Cumulative(), ProbitLink(), eta_data[rows[e]], nothing, 1.0)
+        end
+    end
+    undotted = quote
+        rows = groups(examiner => exids)
+        @plate for e in eachindex(exids)
+            y[rows[e]] ~ Ordinal(Cumulative(), ProbitLink(), eta_data[rows[e]], cuts;
+                discrimination=0.7)
+        end
+    end
+    for build in (b -> SBBRMI(b; mod = @__MODULE__), RKBRMI)
+        @test_throws "Ref(cuts)" build(model(split, data))
+        @test_throws "Ref(cuts)" build(model(split_cell, data))
+        @test_throws "takes its thresholds explicitly" build(model(fitted_cell, data))
+        @test_throws "Ref(cuts), 0.7" build(model(undotted, data))
+    end
+end
+
 @testset "refusals name the explicit-threshold contract" begin
     bad = merge(DATA, (; y = vcat(0, DATA.y[2:end])))
     for build in (b -> SBBRMI(b; mod = @__MODULE__), RKBRMI)
@@ -502,7 +535,7 @@ end
         c[1:4] .~ Normal.(0.0, 1.0)
         b ~ Normal(0.0, 1.0)
         eta = b * x
-        y ~ Ordinal(StoppingRatio(), ProbitLink(), eta, c; per_threshold = (x,))
+        y .~ Ordinal.(StoppingRatio(), ProbitLink(), eta, Ref(c); per_threshold = (x,))
     end
     err = try SBBRMI(model(effects); mod = @__MODULE__); nothing catch e; sprint(showerror, e) end
     @test err !== nothing && occursin("write threshold effects into the thresholds", err)

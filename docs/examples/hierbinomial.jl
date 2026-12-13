@@ -55,7 +55,7 @@ end
 cols = Dict(Symbol("d$k") => D[:, k] for k in 1:15)
 b_nh = @brm begin
     logit(p) ~ 0 + d1 + d2 + d3 + d4 + d5 + d6 + d7 + d8 + d9 + d10 + d11 + d12 + d13 + d14 + d15
-    H ~ Binomial(ABv, p)
+    H .~ Binomial.(ABv, p)
 end
 sb = SBBRMI(b_nh((; H=Hv, ABv=ABv, cols...)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "hb_nonhier.stan"))
@@ -70,7 +70,7 @@ flush(stdout)
 b_h = @brm begin
     logit(p) ~ 1 + (1 | player)
     effect(p, Intercept) ~ Normal(0, 1)
-    H ~ Binomial(ABv, p)
+    H .~ Binomial.(ABv, p)
 end
 sb = SBBRMI(b_h((; H=Hv, ABv=ABv, player=pc)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "hb_hier.stan"))

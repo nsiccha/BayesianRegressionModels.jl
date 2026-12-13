@@ -38,7 +38,7 @@ model(d) = @brm d begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(y)
         m[i] = scaled_mean(mu, s[i])
-        y[i] ~ Normal(m[i], sigma)
+        y[i] .~ Normal.(m[i], sigma)
     end
 end
 end
@@ -142,7 +142,7 @@ const CELL_MODELS = """
 end
 const located_model = @brm begin
     mu ~ 0 + (1 | p | subject)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
     for entry in records
         sensors[entry.id] ~ located_sensor(entry)
     end
@@ -186,7 +186,7 @@ declaration_listing(x) = sprint(show, x; context=:brm_documentation => false)
     replay = RKBRMI(b, typeof(state)(fields...))
     @test brm_fitted_state(replay).program == state.program
     # A changed model is still refused.
-    changed = replace(located, "y ~ Normal(mu, 1)" => "y ~ Normal(mu, 2)")
+    changed = replace(located, "y .~ Normal.(mu, 1)" => "y .~ Normal.(mu, 2)")
     @test changed != located
     fields = map(f -> f === :declaration ? changed : getfield(state, f),
         fieldnames(typeof(state)))

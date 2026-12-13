@@ -11,6 +11,9 @@
 #
 # It does not check Documenter cross-references, VitePress dead links or rendering.
 
+# Match make.jl so the areal examples can prepare scaled CAR models.
+import SelectedInversion
+
 include(joinpath(@__DIR__, "backend_comparisons.jl"))
 include(joinpath(@__DIR__, "centering_examples.jl"))
 using Markdown

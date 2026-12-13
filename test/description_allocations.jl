@@ -7,7 +7,7 @@ const ALLOCATION_DATA=(;x=[-1.,0.,1.,2.,3.,4.],g=[1,1,2,2,3,3],y=[.2,.3,.5,.6,.9
     m=@brm ALLOCATION_DATA begin
         mu ~ 1+x+(1|g)
         effect(mu,:) ~ r2d2(R2=Beta(2,3),tau_bsv=0.5)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete
@@ -24,7 +24,7 @@ const ALLOCATION_DATA=(;x=[-1.,0.,1.,2.,3.,4.],g=[1,1,2,2,3,3],y=[.2,.3,.5,.6,.9
     hs=@brm ALLOCATION_DATA begin
         mu ~ 1+x
         effect(mu,x) ~ Horseshoe(local_scale=0.5,global_scale=0.2)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     sb=SBBRMI(hs;mod=@__MODULE__,total_groups=())
     before=StanBlocks.stan_code(sb)
@@ -43,7 +43,7 @@ end
     empty_model=@brm ALLOCATION_DATA begin
         mu ~ 1+(1|g)
         effect(mu,:) ~ r2d2(tau_bsv=0.6)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     empty_result=brm_description(SBBRMI(empty_model;mod=@__MODULE__,total_groups=()))
     @test empty_result.complete
@@ -54,7 +54,7 @@ end
         mu ~ 1+x+z+(1|g)
         effect(mu,:) ~ r2d2(tau_bsv=0.5)
         effect(mu,x) ~ Normal(0.2,0.4)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     er=brm_description(SBBRMI(excluded;mod=@__MODULE__,total_groups=()))
     @test er.complete
@@ -68,7 +68,7 @@ end
     shared=@brm data begin
         mu ~ 1+x+(1+x|p|g)
         sd(:,p) ~ r2d2(R2=Uniform(0.1,0.8),reference_scale=0.7)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(shared;mod=@__MODULE__,total_groups=()))
     @test r.complete
@@ -83,8 +83,8 @@ end
         b ~ 1+x+(1|p|g)
         sd(:,p) ~ r2d2(mean_R2=0.4,prec_R2=5.0,concentration=0.3,
             reference_scale=sigma,include=(:population,:contrasts))
-        y ~ Normal(a,sigma)
-        z ~ Normal(b,sigma)
+        y .~ Normal.(a,sigma)
+        z .~ Normal.(b,sigma)
     end
     sb=SBBRMI(joint;mod=@__MODULE__,total_groups=())
     before=StanBlocks.stan_code(sb)
@@ -105,14 +105,14 @@ end
 @testset "exact GP and periodic spectral conventions" begin
     m=@brm ALLOCATION_DATA begin
         mu ~ 1+gp(x;jitter=0.002)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete
     @test any(e->occursin("0.002",e) && occursin("\\ell_r^2",e),r.equations)
     periodic=@brm ALLOCATION_DATA begin
         mu ~ 1+hsgp(x;k=3,cov=:periodic,period=4.0)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     pr=brm_description(SBBRMI(periodic;mod=@__MODULE__,total_groups=()))
     @test pr.complete
@@ -125,7 +125,7 @@ end
     data=(;axis_time=ALLOCATION_DATA.x,y=ALLOCATION_DATA.y)
     underscored=@brm data begin
         mu ~ 1+hsgp(axis_time;k=3,cov=:exp_quad)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     ur=brm_description(SBBRMI(underscored;mod=@__MODULE__,total_groups=()))
     @test ur.complete

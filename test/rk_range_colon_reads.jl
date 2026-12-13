@@ -42,40 +42,40 @@ const likelihood_rows = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
-    y ~ Normal(v .+ sum(M[a:b, :]), 1.0)
+    y .~ Normal.(v .+ sum(M[a:b, :]), 1.0)
 end
 const likelihood_literal_rows = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
-    y ~ Normal(v .+ sum(M[2:3, :]), 1.0)
+    y .~ Normal.(v .+ sum(M[2:3, :]), 1.0)
 end
 const likelihood_columns = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
-    y ~ Normal(v .+ sum(M[:, a:b]), 1.0)
+    y .~ Normal.(v .+ sum(M[:, a:b]), 1.0)
 end
 const assigned_rows = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
     s = sum(M[a:b, :])
-    y ~ Normal(v .+ s, 1.0)
+    y .~ Normal.(v .+ s, 1.0)
 end
 const assigned_block = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
     R = M[a:b, :]
-    y ~ Normal(v .+ sum(R), 1.0)
+    y .~ Normal.(v .+ sum(R), 1.0)
 end
 const assigned_columns = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
     s = sum(M[:, a:b])
-    y ~ Normal(v .+ s, 1.0)
+    y .~ Normal.(v .+ s, 1.0)
 end
 # A declared vector read by a range, in a block whose other statement indexes
 # with a bare `:`.
@@ -84,7 +84,7 @@ const declared_range = @brm begin
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
     s = sum(v[a:b])
-    y ~ Normal(v .+ s .+ sum(M[rows, :]), 1.0)
+    y .~ Normal.(v .+ s .+ sum(M[rows, :]), 1.0)
 end
 
 rows_of(v, w, d) = sum((v * transpose(w))[d.a:d.b, :])
@@ -134,20 +134,20 @@ const assigned_literal_rows = @brm begin
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
     s = sum(M[2:3, :])
-    y ~ Normal(v .+ s, 1.0)
+    y .~ Normal.(v .+ s, 1.0)
 end
 const assigned_literal_columns = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
     s = sum(M[:, 2:3])
-    y ~ Normal(v .+ s, 1.0)
+    y .~ Normal.(v .+ s, 1.0)
 end
 const assigned_literal_declared = @brm begin
     v[1:n4] .~ Normal.(0.0, 1.0)
     w[1:n3] .~ Normal.(0.0, 1.0)
     s = sum(v[2:3]) + sum(w)
-    y ~ Normal(v .+ s, 1.0)
+    y .~ Normal.(v .+ s, 1.0)
 end
 
 @stestset "literal range slices in model-scope assignments" begin

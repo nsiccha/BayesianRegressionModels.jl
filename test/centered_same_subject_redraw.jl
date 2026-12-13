@@ -34,7 +34,7 @@ csd_builder = @brm begin
     eta_CL ~ 0 + zscale(x) + (1 | p | subject)
     eta_V  ~ 0 + zscale(x) + (1 | p | subject)
     mu     ~ 1 + zscale(t) + (1 + x | subject)
-    y      ~ Normal(mu + eta_CL + eta_V, sigma)
+    y      .~ Normal.(mu + eta_CL + eta_V, sigma)
 end
 
 function csd_df(subjects; seed, xshift = 0.0)

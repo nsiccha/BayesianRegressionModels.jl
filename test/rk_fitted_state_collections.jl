@@ -14,7 +14,7 @@ const measured_model = @brm begin
     for record in records
         readings[record.id] ~ measured(record)
     end
-    y ~ Normal(readings, 1)
+    y .~ Normal.(readings, 1)
 end
 
 @brm function observed(record)

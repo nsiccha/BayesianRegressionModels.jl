@@ -35,7 +35,7 @@ using WarmupHMC
         noise ~ Gamma(3.0, 0.5)
         mu ~ 1 + (1 | p | subject)
         sd(:, p) ~ Gamma(3.0, 0.5)
-        y ~ Normal(mu, noise)
+        y .~ Normal.(mu, noise)
     end
     sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
     problem = StanBlocks.stan_instantiate(sb)

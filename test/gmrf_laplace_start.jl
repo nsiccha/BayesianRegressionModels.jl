@@ -25,25 +25,25 @@ end
         sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(0.5, 0.8)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, 0.6)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     known = @brm input begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         length_scale(field, gmrf((east, north), time), space) = 0.4
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, 0.6)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     reader = @brm input begin
         s0 ~ LogNormal(1, 0.5)
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         sd(field, gmrf((east, north), time)) ~ Exponential(s0)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     scaled_input = merge(input, (; rate=0.7))
     scaled = @brm scaled_input begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         sd(field, gmrf((east, north), time)) ~ Exponential(rate)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     expected = (
         ([:sigma, :spatial_length, :temporal_length], declared,
@@ -69,7 +69,7 @@ end
         sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(0.2), 0.5)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(2 * log(5.0) - log(5.0), 0.5)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     rk, _, _ = gmrf_rk_build(spelled)
     target = brm_laplace_problem(rk; ad_backend=START_AD, integrate=(FIELD,))
@@ -91,7 +91,7 @@ end
         sd(field, gmrf((east, north), time)) ~ Exponential(0.2)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(0.5, 0.8)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, 0.6)
-        count ~ Poisson(field)
+        count .~ Poisson.(field)
     end
     rk, _, _ = gmrf_rk_build(model)
     target = brm_laplace_problem(rk; ad_backend=START_AD, integrate=(FIELD,))

@@ -15,15 +15,15 @@ string_ranef_sb(builder, data=STRING_RANEF_DATA) =
 
 @testset "String random slopes: cells, contrasts and block composition" begin
     builders = (
-        @brm(begin mu ~ 1 + (0 + c | g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (1 + c | g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (1 | g) + (0 + c | g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (0 + x + c | g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (0 + c || g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (1 + c || g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (0 + factor(c; cmc=false) | g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (0 + factor(c; ref="c") | g); y ~ Normal(mu, 1.0) end),
-        @brm(begin mu ~ 1 + (1 + factor(c; ref="c") | g); y ~ Normal(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (0 + c | g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (1 + c | g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (1 | g) + (0 + c | g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (0 + x + c | g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (0 + c || g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (1 + c || g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (0 + factor(c; cmc=false) | g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (0 + factor(c; ref="c") | g); y .~ Normal.(mu, 1.0) end),
+        @brm(begin mu ~ 1 + (1 + factor(c; ref="c") | g); y .~ Normal.(mu, 1.0) end),
     )
     data = STRING_RANEF_DATA
     declared = merge(data, (; c=CA.categorical(data.c; levels=["a", "b", "c"])))
@@ -78,7 +78,7 @@ end
 @testset "String random slopes: one level and string subtypes" begin
     builder = @brm begin
         mu ~ 1 + (0 + c | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     for c in (fill("only", 12), SubString.(STRING_RANEF_DATA.c, 1, 1))
         data = merge(STRING_RANEF_DATA, (; c))
@@ -97,7 +97,7 @@ end
         mu ~ 1 + (0 + c | p | g)
         log(sigma) ~ 1 + (1 + c | p | g)
         sd(mu, p, c_dummy_1) ~ Exponential(0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     brmi = builder(STRING_RANEF_DATA)
     @test ranefcoefnames(brmi, :p) == [
@@ -125,11 +125,11 @@ end
 @testset "String random slopes: explicit indicator twin and runtime" begin
     builder = @brm begin
         mu ~ 1 + x + (0 + c | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     twin = @brm begin
         mu ~ 1 + x + (0 + c_dummy_1 + c_dummy_2 + c_dummy_3 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     data = STRING_RANEF_DATA
     indicators = (; c_dummy_1=Float64.(data.c .== "a"),

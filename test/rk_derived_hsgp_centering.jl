@@ -19,7 +19,7 @@ const pooled = @brm begin
     for record in records
         curves[record.id] ~ pooled_curve(record, s)
     end
-    y ~ Normal(curves, 1.0)
+    y .~ Normal.(curves, 1.0)
 end
 
 @brm function scaled_curve(record, amplitude)
@@ -38,7 +38,7 @@ const scaled = @brm begin
     for record in records
         curves[record.id] ~ scaled_curve(record, s)
     end
-    y ~ Normal(curves, 1.0)
+    y .~ Normal.(curves, 1.0)
 end
 
 # Compare with the original program at several points. The compiled frame
@@ -119,7 +119,7 @@ end
         f ~ 0 + hsgp(x; k=4, cov=:matern32)
         length_scale(f, hsgp(x)) = exp(w)
         sd(f, hsgp(x)) = 0.8
-        y ~ Normal(f, 1)
+        y .~ Normal.(f, 1)
     end))
     names = String.(PPL.coordinate_names(rk.model.layout))
     x = fill(0.1, length(names))
@@ -139,7 +139,7 @@ end
         f ~ 0 + hsgp(x; k=3, by=g)
         sd(f, hsgp(x)) = exp(a)
         length_scale(f, hsgp(x)) = exp(w)
-        y ~ Normal(f, 1)
+        y .~ Normal.(f, 1)
     end))
     names = String.(PPL.coordinate_names(rk.model.layout))
     x = fill(0.1, length(names))
@@ -158,7 +158,7 @@ end
         f ~ 0 + hsgp(x; k=3, by=g)
         sd(f, hsgp(x)) = exp(a)
         u ~ 0 + (1 | g)
-        y ~ Normal(u + f, 1)
+        y .~ Normal.(u + f, 1)
     end))
     native = adaptive_centering_cells(rk)
     c = rk_centering_cells(rk)
@@ -180,7 +180,7 @@ end
         a = exp(sum(u))
         f ~ 0 + hsgp(x; k=3)
         sd(f, hsgp(x)) = a
-        y ~ Normal(f, 1)
+        y .~ Normal.(f, 1)
     end))
     native = adaptive_centering_cells(rk)
     names = String.(PPL.coordinate_names(rk.model.layout))
@@ -204,7 +204,7 @@ end
         for record in records
             curves[record.id] ~ pooled_curve(record, amplitude)
         end
-        y ~ Normal(curves, 1)
+        y .~ Normal.(curves, 1)
     end))
     # The derivative at zero vanishes. The dependency still exists.
     c = rk_centering_cells(rk)

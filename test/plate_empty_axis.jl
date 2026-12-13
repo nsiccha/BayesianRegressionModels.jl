@@ -113,7 +113,7 @@ observed_output(data) = @brm data begin
     @plate for i in eachindex(log_CL)
         ploc[i] = exp(log_CL[i]) .* p_time[placebo_rows[i]]
         y[obs[i]] ~ normal(exp(log_CL[i]), sigma)
-        py[placebo_rows[i]] ~ Normal(ploc[i], sigma)
+        py[placebo_rows[i]] .~ Normal.(ploc[i], sigma)
     end
 end
 

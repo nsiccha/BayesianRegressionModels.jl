@@ -59,11 +59,11 @@ end
 reporter = @brm DF begin
     mu ~ 1 + x + (0 + z | ch | mm(g1, g2; weights=(w1, w2), normalize=false))
     sd(mu, ch) ~ Normal(0.0, 0.2)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 reporter_default = @brm DF begin
     mu ~ 1 + x + (0 + z | ch | mm(g1, g2; weights=(w1, w2), normalize=false))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 # Per-margin scale priors (a block-wide one and a more specific one) and a
@@ -73,15 +73,15 @@ slope = @brm DF begin
     sd(mu, p) ~ Exponential(2.0)
     sd(mu, p, z) ~ Normal(0.0, 0.2)
     cor(:, p) ~ LKJCholesky(2, 3.0)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 slope_default = @brm DF begin
     mu ~ 1 + x + (1 + z | p | mm(g1, g2; weights=(w1, w2), normalize=false))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 slope_idless = @brm DF begin
     mu ~ 1 + x + (1 + z | mm(g1, g2; weights=(w1, w2), normalize=false))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 # One block shared by two predictors, equal weights.
@@ -90,12 +90,12 @@ shared = @brm DF begin
     log(sigma) ~ 1 + (1 | p | mm(g1, g2))
     sd(:, p) ~ Exponential(1.5)
     cor(:, p) ~ LKJCholesky(2, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 shared_default = @brm DF begin
     mu ~ 1 + x + (1 | p | mm(g1, g2))
     log(sigma) ~ 1 + (1 | p | mm(g1, g2))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "an `|ID|` addresses a multi-membership block" begin
@@ -121,7 +121,7 @@ end
     law_only = @brm DF begin
         mu ~ 1 + x + (0 + z | ch | mm(g1, g2; weights=(w1, w2), normalize=false))
         ranef(:, ch) ~ Normal()
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test code(build(law_only)) == code(default_sb)
     # The scientific description names the configured law.
@@ -136,7 +136,7 @@ end
     by_member = @brm DF begin
         mu ~ 1 + x + (0 + z | mm(g1, g2; weights=(w1, w2), normalize=false))
         sd(mu, g1) ~ Normal(0.0, 0.2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     for make in (() -> build(by_member), () -> RKBRMI(by_member))
         msg = error_message(make)
@@ -149,7 +149,7 @@ end
     both = @brm DF begin
         mu ~ 1 + x + (1 | g1) + (0 + z | mm(g1, g2))
         sd(mu, g1) ~ Exponential(2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test stanc_ok(build(both))
 end
@@ -193,12 +193,12 @@ end
     conflict = @brm DF begin
         mu ~ 1 + x + (1 | p | mm(g1, g2))
         log(sigma) ~ 1 + (1 | p | mm(g1, g2; weights=(w1, w2)))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     with_column = @brm DF begin
         mu ~ 1 + x + (1 | p | mm(g1, g2))
         log(sigma) ~ 1 + (1 | p | g1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     for model in (conflict, with_column), make in (build, RKBRMI)
         msg = error_message(() -> make(model))
@@ -213,17 +213,17 @@ end
     known = @brm DF begin
         mu ~ 1 + x + (1 | p | mm(g1, g2))
         sd(:, p) = 0.5
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     student = @brm DF begin
         mu ~ 1 + x + (1 | p | mm(g1, g2))
         ranef(:, p) ~ TDist(4.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     decomposed = @brm DF begin
         mu ~ 1 + x + (1 | p | mm(g1, g2))
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2.0, reference_scale=1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     for model in (known, student, decomposed)
         @test_broken (build(model); true)

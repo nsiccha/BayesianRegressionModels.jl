@@ -128,9 +128,8 @@ const _RK_ELEMENTWISE_MATH = (log, log10, log1p, log2, exp, expm1, exp2, sqrt,
     cbrt, hypot, abs, abs2, sin, cos, tan, sinpi, cospi, sinh, cosh, tanh, asin,
     acos, atan)
 const _RK_ASSIGNMENT_CALLABLES = Set{Any}([+, -, *, /, ^, _RK_ELEMENTWISE_MATH...,
-    sum, mean, std, var, minimum, maximum, length])
-const _RK_ASSIGNMENT_REDUCTIONS = Set{Any}(
-    [sum, mean, std, var, minimum, maximum, length])
+    _brm_whole_reductions()...])
+const _RK_ASSIGNMENT_REDUCTIONS = Set{Any}(_brm_whole_reductions())
 
 # BRM scalar data-expression heads admitted in predictor terms, mapped to the
 # dotted spelling RKBRMI emits.
@@ -3769,7 +3768,7 @@ function _rk_bounded_effect_prior(expression, target, label; prefix, spell)
                   "`truncated(D, lower, upper)` or `truncated(D; lower, upper)`")
         end
     else
-        ExprColumn(getf(expression), args...;
+        _brm_respelled(expression, args...;
             (k => v for (k, v) in pairs(kwargs) if !(k in (:lower, :upper)))...),
             get(kwargs, :lower, nothing), get(kwargs, :upper, nothing)
     end

@@ -11,8 +11,8 @@ function svi_slice_model(data)
         mu ~ 0 + (1 | subject) + (1 | class)
         sd(mu, subject) ~ LogNormal(log(0.7), 0.4)
         sd(mu, class) ~ LogNormal(log(0.5), 0.4)
-        mean_y = a + mu
-        y ~ Normal(mean_y, 0.5)
+        mean_y = a .+ mu
+        y .~ Normal.(mean_y, 0.5)
     end
 end
 
@@ -23,8 +23,8 @@ function svi_slice_scaled_model(data)
         mu ~ 0 + standardize(x) + (1 | subject) + (1 | class)
         sd(mu, subject) ~ LogNormal(log(0.7), 0.4)
         sd(mu, class) ~ LogNormal(log(0.5), 0.4)
-        mean_y = a + mu
-        y ~ Normal(mean_y, 0.5)
+        mean_y = a .+ mu
+        y .~ Normal.(mean_y, 0.5)
     end
 end
 
@@ -63,7 +63,7 @@ function svi_slice_intercept_model(data)
         mu ~ 1 + (1 | subject) + (1 | class)
         sd(mu, subject) ~ LogNormal(log(0.7), 0.4)
         sd(mu, class) ~ LogNormal(log(0.5), 0.4)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end
 end
 
@@ -71,7 +71,7 @@ end
 function svi_slice_slope_model(data)
     @brm data begin
         mu ~ 1 + x + (1 + x | subject)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end
 end
 
@@ -81,8 +81,8 @@ function svi_slice_rate_model(data)
     @brm data begin
         mu ~ 1 + (1 | subject)
         sd(mu, subject) ~ LogNormal(log(0.3), 1.0)
-        mean_y = exp(mu)
-        y ~ Normal(mean_y, 0.05)
+        mean_y = exp.(mu)
+        y .~ Normal.(mean_y, 0.05)
     end
 end
 
@@ -105,7 +105,7 @@ end
 function svi_slice_stratified_model(data)
     @brm data begin
         mu ~ 1 + (1 | gr(subject, by = kind))
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end
 end
 svi_slice_kinds(data) = merge(data, (; kind=[isodd(sum(Int, codeunits(s))) ? "a" : "b"
@@ -118,7 +118,7 @@ function svi_slice_device_model(data)
     @brm data begin
         mu ~ 1 + (1 | device) + (0 + x | subject)
         sd(mu, device) ~ LogNormal(log(0.5), 0.4)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end
 end
 svi_slice_devices(data) = merge(data, (; device=["d" * s for s in data.subject]))
@@ -133,8 +133,8 @@ function svi_slice_ridge_model(data)
         b ~ Normal(0, 3)
         mu ~ 0 + (1 | subject)
         sd(mu, subject) ~ LogNormal(log(0.3), 0.3)
-        mean_y = a + b * x + mu
-        y ~ Normal(mean_y, 0.3)
+        mean_y = a .+ b * x .+ mu
+        y .~ Normal.(mean_y, 0.3)
     end
 end
 

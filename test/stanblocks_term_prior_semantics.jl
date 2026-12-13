@@ -35,7 +35,7 @@ end
 
 @testset "StanBlocks monotonic simplex prior semantics" begin
     scalar = @brm term_semantics_df begin
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         mu ~ 0 + mo1(c)
         simplex(mu, mo1(c)) ~ Dirichlet(2)
     end
@@ -47,7 +47,7 @@ end
         "mo1_c_simplex_incr ~ dirichlet(mo1_c_alpha);", scalar_code)
 
     variadic = @brm term_semantics_df begin
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         mu ~ 0 + mo1(c)
         simplex(mu, mo1(c)) ~ Dirichlet(1, 2, 4)
     end
@@ -60,7 +60,7 @@ end
 
     vector_data = merge(term_semantics_df, (; alpha=[1.0, 2.0, 4.0]))
     vector_concentration = @brm vector_data begin
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         mu ~ 1 + mo1(c)
         simplex(mu, mo1(c)) ~ Dirichlet(alpha)
     end
@@ -72,7 +72,7 @@ end
     @test StanBlocks.stanc_check(vector_sb_code; warn_pedantic=false).ok
 
     fitted = @brm term_semantics_df begin
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         mu ~ 0 + mo1(c)
         simplex(mu, mo1(c)) ~ asymmetric_simplex_prior(1, 2, 4)
     end
@@ -103,7 +103,7 @@ end
     # A prior program keeps its observation statement with the response
     # omitted from the data (a statement-free `@brm` is refused since 413d201).
     prior = @brm (; c=term_semantics_df.c) begin
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
         mu ~ 0 + mo1(c)
         simplex(mu, mo1(c)) ~ asymmetric_simplex_prior(1, 2, 4)
     end

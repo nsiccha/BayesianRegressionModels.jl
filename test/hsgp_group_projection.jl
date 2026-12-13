@@ -57,11 +57,11 @@ end
 @testset "unsupported group-projection combinations fail explicitly" begin
     by_model = @brm begin
         mu ~ 1 + hsgp(time; k=4, by=cell, orthogonal_to=(year, cell))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     anchor_model = @brm begin
         mu ~ 1 + hsgp(time; k=4, anchor=0.0, orthogonal_to=(year, cell))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     for backend in (RKBRMI, SBBRMI)
         @test_throws "cannot yet be combined" backend(by_model(TABLE))
@@ -73,21 +73,21 @@ grouped = @brm begin
     mu ~ 1 + hsgp(east, north, time; k=(3, 2, 3), iso=false,
         domain=((-2.0, 2.0), (-2.0, 2.0), (-1.0, 1.0)),
         orthogonal_to=(:intercept, year, cell))
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 gathered = @brm begin
     mu ~ 1 + (change = hsgp(east, north, time; k=(3, 2, 3), iso=false,
         domain=((-2.0, 2.0), (-2.0, 2.0), (-1.0, 1.0)),
         orthogonal_to=(year, cell)))[position]
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 single = @brm begin
     mu ~ 1 + hsgp(time; k=4, orthogonal_to=year)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 masked = @brm begin
     mu ~ 1 + hsgp(east, north; k=(3, 3), rows=keep, orthogonal_to=(year, cell))
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 basis(sb) = sb.data[only(k for k in keys(sb.data) if startswith(string(k), "PHI_hsgp"))]
@@ -146,19 +146,19 @@ end
 @testset "projection descriptions distinguish literal choices from factor names" begin
     factor_intercept = @brm begin
         mu ~ 1 + hsgp(time; k=4, orthogonal_to=intercept)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     literal_intercept = @brm begin
         mu ~ 1 + hsgp(time; k=4, orthogonal_to=:intercept)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     factor_linear = @brm begin
         mu ~ 1 + hsgp(time; k=4, orthogonal_to=linear)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     literal_linear = @brm begin
         mu ~ 1 + hsgp(time; k=4, orthogonal_to=:linear)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     data = merge(TABLE, (; intercept=TABLE.year, linear=TABLE.cell))
     for model in (factor_intercept, factor_linear)

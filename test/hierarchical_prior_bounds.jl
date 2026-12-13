@@ -7,12 +7,12 @@ const BridgeStan = StanBlocks.BridgeStan
     dependent_location = @brm begin
         location ~ Normal(0, 1)
         bounded ~ Normal(0.2, 0.7; lower=location, upper=location + 2)
-        y ~ Normal(bounded + location, 0.8)
+        y .~ Normal.(bounded + location, 0.8)
     end
     constraint_only = @brm begin
         location ~ Normal(0, 1)
         bounded ~ Normal(0.2, 0.7; lower=location, upper=location + 2)
-        y ~ Normal(bounded, 0.8)
+        y .~ Normal.(bounded, 0.8)
     end
     data = (; y=[0.1, 0.5])
     for (builder, use_location) in ((dependent_location, true), (constraint_only, false))

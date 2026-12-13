@@ -102,7 +102,7 @@ end
 """
     outcomes(brmi::BRMI) -> Vector{NamedTuple}
 
-Return one entry per `<response> ~ Family(args...)` likelihood (i.e. every
+Return one entry per `<response> .~ Family.(args...)` likelihood (i.e. every
 `~` op whose LHS is a NamedColumn over a `DataColumn`):
 
     (; response::Symbol, family, args::Vector{NamedTuple})
@@ -110,9 +110,9 @@ Return one entry per `<response> ~ Family(args...)` likelihood (i.e. every
 `args` is the family-arg list, classified per arg into one of:
 - `(; role=:data, name)` -- e.g. `Binomial`'s trials column.
 - `(; role=:linear_predictor, link_fn, link_lp)` -- a latent LP referenced
-  bare (link_fn=identity) or via a unary wrap like `exp(eta)` /
-  `logistic(odds)`. Distributional models with multiple LPs (e.g.
-  `Normal(loc, err)` where both `loc ~ ...` and `log(err) ~ ...`)
+  bare (link_fn=identity) or via a unary wrap like `exp.(eta)` /
+  `logistic.(odds)`. Distributional models with multiple LPs (e.g.
+  `Normal.(loc, err)` where both `loc ~ ...` and `log(err) ~ ...`)
   produce one entry per LP.
 - `(; role=:joint_means, names)` -- the ordered row-aligned predictors of an
   `MvNormalCholesky` joint response.
@@ -599,7 +599,7 @@ julia> using BayesianRegressionModels
 
 julia> brmi = @brm (; x=[1.0, 2.0], y=[0.1, 0.2]) begin
            mu ~ 1 + x
-           y ~ Normal(mu, 0.5)
+           y .~ Normal.(mu, 0.5)
            effect(mu, Intercept) ~ Normal(0, 1)
        end;
 
@@ -647,12 +647,12 @@ julia> using BayesianRegressionModels
 julia> builder = @brm begin
            mu ~ 1 + x
            effect(mu, Intercept) ~ Normal(0, 1)
-           y ~ Normal(mu, 0.5)
+           y .~ Normal.(mu, 0.5)
        end;
 
 julia> structure_of(builder)
 mu ~ 1 + x
-y ~ Normal(mu, 0.5)
+y .~ Normal.(mu, 0.5)
 
 julia> priors_of(builder)
 effect(mu, Intercept) ~ Normal(0, 1)
@@ -922,7 +922,7 @@ Recursively walk the `~` body of `name`, collecting every data column
 
     (; data::Vector{Symbol}, intermediates::Vector{Symbol})
 
-For `y1 ~ Normal(loc, err)` with `loc ~ 1 + a + (1|g1)` and
+For `y1 .~ Normal.(loc, err)` with `loc ~ 1 + a + (1|g1)` and
 `log(err) ~ 1 + b`, `dependencies(brmi, :y1)` returns
 `(; data=[:a, :g1, :b], intermediates=[:loc, :err])`. RE grouping
 factors count as data deps, including keyword values such as `hsgp(x; by=g)`.

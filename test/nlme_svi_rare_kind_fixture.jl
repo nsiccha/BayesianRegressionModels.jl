@@ -3,7 +3,7 @@
 # `shade` act on flags that are zero on every row), per-kind prior vectors, and a rare
 # event kind: kind 3 occurs once in the panel, at unit `rare_unit` on day `rare_day`, so
 # its population mean and spread are read by that unit alone. TOY_RARE and its data
-# generator are copied unchanged from the reporter's toy_rare.jl (lines 20-145),
+# generator are adapted to explicit Julia syntax from the reporter's toy_rare.jl (lines 20-145),
 # SHA256 07aca3f0cfc841b49cbe1758767647df4e60ab4c0abd274c8e0abcc2e9bcfc0d.
 # Synthetic data only. Include after `using BayesianRegressionModels, ReactiveKernels,
 # ReactiveKernelsPPL` and `import Random`.
@@ -45,8 +45,8 @@ const TOY_RARE = @brm begin
     offset_spread[1:K] .~ Exponential.(offset_sd_prior)
     rows = groups(row_unit => unit)
     @plate for i in eachindex(level)
-        z_gain ~ Normal(event_zero[i], 1)
-        z_offset ~ Normal(event_zero[i], 1)
+        z_gain .~ Normal.(event_zero[i], 1)
+        z_offset .~ Normal.(event_zero[i], 1)
         z_sigma ~ Normal(zero_loc[i], 1)
         gain_steps = gain_mean[event_kind[i]] .+ gain_spread[event_kind[i]] .* z_gain
         offset_steps = offset_mean[event_kind[i]] .+ offset_spread[event_kind[i]] .* z_offset
@@ -94,7 +94,7 @@ const TOY_RARE = @brm begin
             end
         end
         state_pred = vcat(0.0, decays .* filt[1:(n_days - 1)])
-        y[rows[i]] ~ Normal(expected .+ state_pred, sqrt.(innovation_var))
+        y[rows[i]] .~ Normal.(expected .+ state_pred, sqrt.(innovation_var))
     end
 end
 

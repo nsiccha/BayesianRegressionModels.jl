@@ -53,28 +53,28 @@ const vp_cov = [1.0 0.5 0.0 0.0; 0.5 1.0 0.0 0.0; 0.0 0.0 1.0 0.2; 0.0 0.0 0.2 1
 
 const vp_bounded = @brm begin
     phi[1:n] .~ Normal.(0.0, 0.5; lower = 0.0, upper = 2.0)
-    y ~ Normal(phi, 1.0)
+    y .~ Normal.(phi, 1.0)
 end
 const vp_elementwise = @brm begin
     w[1:length(ws)] .~ Normal.(0.0, ws; lower = 0.0)
-    y ~ Normal(w, 1.0)
+    y .~ Normal.(w, 1.0)
 end
 const vp_hierarchical = @brm begin
     tau ~ Exponential(1.0)
     z[1:4] .~ Normal.(-0.5, tau)
-    y ~ Normal(z, 0.5)
+    y .~ Normal.(z, 0.5)
 end
 const vp_truncated = @brm begin
     s[1:n] .~ truncated.(Normal.(0.0, 1.0), 0.0, Inf)
-    y ~ Normal(0.0, s)
+    y .~ Normal.(0.0, s)
 end
 const vp_mvnormal = @brm begin
     rho ~ MvNormal(fill(-0.5, 4), 1.0)
-    y ~ Normal(rho, 1.0)
+    y .~ Normal.(rho, 1.0)
 end
 const vp_mvnormal_cov = @brm begin
     rho ~ MvNormal(zeros(4), [1.0 0.5 0.0 0.0; 0.5 1.0 0.0 0.0; 0.0 0.0 1.0 0.2; 0.0 0.0 0.2 1.0])
-    y ~ Normal(rho, 1.0)
+    y .~ Normal.(rho, 1.0)
 end
 
 likelihood(mu, sigma) = sum(logpdf.(Normal.(mu, sigma), vp_data.y))
@@ -89,7 +89,7 @@ likelihood(mu, sigma) = sum(logpdf.(Normal.(mu, sigma), vp_data.y))
         declaration=(; name=:phi, text="vector<lower=0.0, upper=2.0>[phi_n] phi;"),
         statement="phi ~ normal(0.0, 0.5);",
         rk_source="phi[1:phi_length] .~ restricted.(Normal.(0.0, 0.5), 0.0, 2.0)")
-    @test string(brmi) == "phi[1:n] .~ Normal.(0.0, 0.5; lower=0.0, upper=2.0)\ny ~ Normal(phi, 1.0)"
+    @test string(brmi) == "phi[1:n] .~ Normal.(0.0, 0.5; lower=0.0, upper=2.0)\ny .~ Normal.(phi, 1.0)"
     # A declaration is model structure, like a scalar parameter's.
     @test occursin("phi[1:n] .~", string(structure_of(brmi)))
     sb = SBBRMI(brmi; mod=@__MODULE__)
@@ -117,7 +117,7 @@ end
     # A data-only expression is evaluated at build time and shipped as data.
     computed = @brm begin
         w[1:n] .~ Normal.(fill(0.5, n), ws ./ 2)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     code = StanBlocks.stan_code(SBBRMI(computed(vp_data); mod=@__MODULE__))
     @test occursin("w ~ normal(w_arg1, w_arg2);", code)
@@ -242,7 +242,11 @@ end
     expected = sum(logpdf.(Normal(), z)) + sum(logpdf.(Normal.(z, 1), data.y)) +
         sum(uniform_logjac.(u, data.lo, data.hi))
     derivative = (data.y .- 2 .* z) .* dz .+ 1 .- 2 .* p
-    for law in ("Normal.(0, 1; lower=lo, upper=hi)", "restricted.(Normal.(0, 1), lo, hi)")
+    # Broadcast passes keyword bounds whole. Each coordinate needs its own pair.
+    by_keyword = "z[1:n] .~ Normal.(0, 1; lower=lo, upper=hi)\ny .~ Normal.(z, 1)"
+    @test_throws r"a broadcast passes a keyword whole.*all 3 entries of `lower`" SBBRMI(
+        brm(data, by_keyword; mod=@__MODULE__); mod=@__MODULE__)
+    for law in ("restricted.(Normal(0, 1), lo, hi)", "restricted.(Normal.(0, 1), lo, hi)")
         model = brm(data, "z[1:n] .~ $law\ny .~ Normal.(z, 1)"; mod=@__MODULE__)
         stan = consumer_stan(model, "vector-margins-per-coordinate").model
         @test BridgeStan.param_unc_names(stan) == ["z.1", "z.2", "z.3"]
@@ -299,10 +303,11 @@ end
     # `n` elements, each with one element of the argument.
     short = @brm begin
         w[1:3] .~ Normal.(0.0, ws)
-        y ~ Normal(sum(w), 1.0)
+        y .~ Normal.(sum(w), 1.0)
     end
-    @test_throws r"argument `ws` has 4 elements, not 3" SBBRMI(short(vp_data); mod=@__MODULE__)
-    @test_throws r"argument `ws` has 4 elements, not 3" RKBRMI(short(vp_data))
+    mismatch = r"w\[1:3\] \.~ Normal\.\(0.0, ws\).*the declared size is 3 and the laws have 4 entries"
+    @test_throws mismatch SBBRMI(short(vp_data); mod=@__MODULE__)
+    @test_throws mismatch RKBRMI(short(vp_data))
     # refused: a typed left-hand side is Stan syntax; the user chose Distributions-style
     # spellings over it (decisions `1c18vfn`, `187g4va`, `19ssmud`).
     @test_throws r"typed left-hand side `rho::vector\[3\]` is not @brm syntax.*rho\[1:n\] \.~" Core.eval(
@@ -314,8 +319,8 @@ end
 # "Which unbound statements are observations").
 @stestset "an undeclared name over a data vector stays an omitted response" begin
     undeclared = @brm begin
-        a ~ Normal(0.0, ws; lower = 0.0)
-        y ~ Normal(sum(a), 1.0)
+        a .~ Normal.(0.0, ws; lower = 0.0)
+        y .~ Normal.(sum(a), 1.0)
     end
     sb = @test_logs (:warn, r"^sbimpl: `a` bind\(s\) no data column") SBBRMI(
         undeclared(vp_data); mod=@__MODULE__)

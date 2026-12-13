@@ -8,13 +8,13 @@ import StanBlocks
         mu ~ gp(x)
         length_scale(mu, gp(x)) ~ Uniform(rho, rho + 1)
         sd(mu, gp(x)) ~ Normal(0, 1; lower=0.2, upper=0.8)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     r2_builder = @brm begin
         hyper ~ Uniform(0.1, 0.2)
         mu ~ 1 + x
         effect(mu, :) ~ r2d2(R2=Normal(0.5, 0.2; lower=hyper, upper=0.9), tau_bsv=0.5)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     cache = joinpath(tempdir(), "brm-term-prior-bounds")
     mkpath(cache)

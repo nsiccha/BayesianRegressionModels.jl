@@ -63,92 +63,92 @@ const SM_CASES = [
         mu ~ 1 + x1 + x2 + (0 + x1 + x2 || g)
         sd(mu, g) = 0.3
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "(1 | g) with sd = value" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | g)
         sd(mu, g) = 0.3
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "|ID| default" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "|ID| default, cv" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (; cv_groups=[:g])),
     "|ID| default, centered" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (; centered_groups=[:g])),
     "|ID| sd ~ prior" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         sd(:, p) ~ Exponential(2)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "|ID| sd ~ custom-family prior" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         sd(:, p) ~ SMScaledInvChiScale(4.0, log(1.3))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "|ID| sd ~ prior, centered" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         sd(:, p) ~ Exponential(2)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (; centered_groups=[:g])),
     "|ID| sd = value, centered" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         sd(:, p) = 0.3
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (; centered_groups=[:g])),
     "|ID| Student-t" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         ranef(:, p) ~ TDist(4)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "|ID| Student-t, sd ~ prior" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         ranef(:, p) ~ TDist(4)
         sd(:, p) ~ Exponential(2)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "|ID| Student-t, sd = value" => ((@brm SM_DATA begin
         mu ~ 1 + x1 + (1 | p | g)
         ranef(:, p) ~ TDist(4)
         sd(:, p) = 0.3
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "centered slope (0 + x1 | g)" => ((@brm SM_DATA begin
         mu ~ 1 + (0 + x1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (; centered_groups=[:g])),
     "stratified slope gr(g, by=h)" => ((@brm SM_DATA begin
         mu ~ 1 + (0 + x1 | gr(g, by=h))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "stratified |ID| slope" => ((@brm SM_DATA begin
         mu ~ 1 + (0 + x1 | p | gr(g, by=h))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
     "mm(...) slope" => ((@brm SM_DATA begin
         mu ~ 1 + (0 + x1 | mm(m1, m2))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), (;)),
 ]
 
@@ -168,7 +168,7 @@ const SM_CASES = [
     two = sm_build(@brm SM_DATA begin
         mu ~ 1 + x1 + (1 + x1 | p | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test length(sm_factor_lines(two)) == 2
     @test sm_cor_outputs(two) == [:b_p_g_L]
@@ -179,7 +179,7 @@ end
         mu ~ 1 + x1 + (1 | p | g)
         effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test any(b -> b.family === :ranef_correlated_draws_r2d2, ranef_blocks(sb))
     @test isempty(sm_factor_lines(sb))
@@ -190,8 +190,8 @@ end
     builder = @brm begin
         b_loc ~ 1 + (1 | p | g)
         c_loc ~ 1 + (1 | p | g)
-        y ~ Normal(b_loc, 0.5)
-        y2 ~ Normal(c_loc, 0.5)
+        y .~ Normal.(b_loc, 0.5)
+        y2 .~ Normal.(c_loc, 0.5)
     end
     # `y2` omitted: the `c_loc` margin is inactive, `b_loc` the one active margin.
     sb = sm_build(builder((; SM_DATA.y, SM_DATA.g)))
@@ -207,12 +207,12 @@ SM_RUNTIME && @testset "BridgeStan: a one-margin |ID| block is the plain block's
     shared = @brm SM_DATA begin
         mu ~ 1 + (0 + x1 | p | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plain = @brm SM_DATA begin
         mu ~ 1 + (0 + x1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     folder = mktempdir()
     model(brmi, name) = StanBlocks.stan_instantiate(sm_build(brmi);

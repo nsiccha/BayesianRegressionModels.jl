@@ -62,7 +62,7 @@ field_known = @brm begin
     sd(field, hsgp(x, u)) ~ Exponential(2.0)
     length_scale(field, hsgp(x, u)) = 0.7
     mu = m .+ field .* t
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 field_sampled = @brm begin
     m ~ Normal(0.0, 1.0)
@@ -71,7 +71,7 @@ field_sampled = @brm begin
     sd(field, hsgp(x, u)) ~ Exponential(2.0)
     length_scale(field, hsgp(x, u)) ~ LogNormal(0.0, 1.0)
     mu = m .+ field .* t
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # One axis, the length scale from a data field and the amplitude known.
@@ -80,14 +80,14 @@ both_known = @brm begin
     mu ~ 1 + hsgp(x; k = 5, c = 1.5)
     length_scale(:, hsgp(x)) = ell
     sd(:, hsgp(x)) = 0.4
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 both_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x; k = 5, c = 1.5)
     length_scale(:, hsgp(x)) ~ LogNormal(0.0, 1.0)
     sd(:, hsgp(x)) ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Anisotropic: one value per axis.
@@ -95,13 +95,13 @@ aniso_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x, u; k = 3, c = 1.5, iso = false)
     length_scale(mu, hsgp(x, u)) = [0.6, 0.9]
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 aniso_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x, u; k = 3, c = 1.5, iso = false)
     length_scale(mu, hsgp(x, u)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # A grouped field shares the known length scale across its levels.
@@ -109,52 +109,52 @@ grouped_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x; k = 4, c = 1.5, by = g)
     length_scale(mu, hsgp(x)) = 0.8
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 grouped_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(x; k = 4, c = 1.5, by = g)
     length_scale(mu, hsgp(x)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 periodic_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(t; k = 3, cov = :periodic, period = 12.0)
     length_scale(:, hsgp(t; cov = :periodic)) = 1.2
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 periodic_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + hsgp(t; k = 3, cov = :periodic, period = 12.0)
     length_scale(:, hsgp(t; cov = :periodic)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 gp_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + gp(x)
     length_scale(:, gp(x)) = 0.5
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 gp_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + gp(x)
     length_scale(:, gp(x)) ~ LogNormal(0.0, 1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 dar_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + dar(t)
     ar(:, dar(t)) = 0.6
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 dar_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + dar(t)
     ar(:, dar(t)) ~ Beta(2.0, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # A smooth's smoothing SD, a random walk's innovation scale, a damped walk's
@@ -163,49 +163,49 @@ smooth_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + s(x)
     sd(:, s(x)) = 0.3
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + s(x)
     sd(:, s(x)) ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 rw_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + rw(t)
     sd(:, rw(t)) = 0.3
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 rw_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + rw(t)
     sd(:, rw(t)) ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 cdar_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + cdar(step; by=g, cor=C)
     ar(:, cdar(step)) = 0.5
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 cdar_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + cdar(step; by=g, cor=C)
     ar(:, cdar(step)) ~ Beta(2.0, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 car_known = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + car(g; edges=(from, to), type=:bym2)
     mixing(:, car(g)) = 0.4
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 car_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + car(g; edges=(from, to), type=:bym2)
     mixing(:, car(g)) ~ Beta(2.0, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # One known length scale and one known amplitude per model, so the twins'
@@ -234,14 +234,14 @@ t2_known = @brm begin
     mu ~ 1 + t2(x, u)
     sd(:, t2(x, u), rr) = 0.3
     sd(:, t2(x, u), nr) ~ Exponential(2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 t2_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + t2(x, u)
     sd(:, t2(x, u), rr) ~ Exponential(1.0)
     sd(:, t2(x, u), nr) ~ Exponential(2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "parse and refusals" begin
@@ -251,45 +251,45 @@ end
         mu ~ 1 + hsgp(x)
         length_scale(:, hsgp(x)) = 0.5
         length_scale(:, hsgp(x)) ~ LogNormal(0.0, 1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end))
     # refused: a measurement-error latent is what the term infers; known, the
     # term is the plain covariate (stated in the parse error).
     @test_throws "nothing to infer" eval(:(@brm begin
         mu ~ 1 + me(x, 0.1)
         latent(:, me(x, 0.1)) = x
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end))
     # refused: known monotonic shares are a fixed scoring of the levels, which a
     # data covariate already writes (stated in the parse error).
     @test_throws "fixed scoring" eval(:(@brm begin
         mu ~ 1 + mo(g)
         simplex(:, mo(g)) = [0.5, 0.5]
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end))
     # refused: not a length scale (a length scale is finite and positive).
     @test_throws "strictly positive" build(@brm begin
         mu ~ 1 + hsgp(x; k = 3)
         length_scale(:, hsgp(x)) = -1.0
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     # refused: an isotropic term has one length scale.
     @test_throws "holds one number" build(@brm begin
         mu ~ 1 + hsgp(x, u; k = 3)
         length_scale(:, hsgp(x, u)) = [1.0, 2.0]
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     # refused: an anisotropic term's values are one per axis.
     @test_throws "one per axis" build(@brm begin
         mu ~ 1 + hsgp(x, u; k = 3, iso = false)
         length_scale(:, hsgp(x, u)) = [1.0, 2.0, 3.0]
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     # refused: a persistence coefficient lies in [0, 1].
     @test_throws "[0, 1]" build(@brm begin
         mu ~ 1 + x + dar(t)
         ar(:, dar(t)) = 1.5
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     # A sampled quantity is not a known value: the length scale is then that
     # parameter (snag gp-raw-scale-hyp-2a375503; test/derived_term_parameters.jl).
@@ -298,12 +298,12 @@ end
         tau ~ Exponential(1.0)
         mu ~ 1 + hsgp(x; k = 3)
         length_scale(:, hsgp(x)) = tau
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end))
     @test_throws "A distribution is not a value" build(@brm begin
         mu ~ 1 + hsgp(x; k = 3)
         length_scale(:, hsgp(x)) = LogNormal(0.0, 1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     # refused: a known length scale and a hyper-predictor of the same length
     # scale contradict each other.
@@ -311,7 +311,7 @@ end
         mu ~ 1 + hsgp(x; k = 3, by = g)
         log(length_scale(mu, hsgp(x))) ~ 1 + (1 | g)
         length_scale(mu, hsgp(x)) = 0.5
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "keep one of the two" build(hyper)
     @test_throws "keep one of the two" RKBRMI(hyper(DF))
@@ -480,7 +480,7 @@ dar_rk_sampled = @brm begin
     sigma ~ Exponential(1.0)
     mu ~ 1 + x + dar(t)
     ar(:, dar(t)) ~ Normal(0.5, 0.2)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Every shape on RK alone: the known model is its sampled twin with the known

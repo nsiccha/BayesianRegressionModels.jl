@@ -37,7 +37,7 @@ Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:CenteringGuide), raw"""
 model = (@brm begin
     theta ~ 1 + (1 | schools | school)
-    y ~ Normal(theta, sigma)
+    y .~ Normal.(theta, sigma)
 
     effect(theta, Intercept) ~ Normal(0, 5)
     sd(:, schools) ~ Cauchy(0, 5)
@@ -99,7 +99,7 @@ Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:CenteringSurfaceGuide), raw"""
 model = (@brm begin
     mu ~ 1 + hsgp(time; k=8, domain=(-1.5, 1.5))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 
     effect(mu, Intercept) ~ Normal(0, 1)
     sd(mu, hsgp(time)) ~ Exponential(1)

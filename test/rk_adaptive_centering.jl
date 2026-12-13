@@ -37,14 +37,14 @@ uncorrelated(df) = @brm df begin
     mu ~ 1 + t + (1 + t || g)
     effect(mu, Intercept) ~ Normal(100, 50)
     sd(:, g) ~ Exponential(30.0)
-    y ~ Normal(mu, se)
+    y .~ Normal.(mu, se)
 end
 
 correlated(df) = @brm df begin
     mu ~ 1 + t + (1 + t | g)
     effect(mu, Intercept) ~ Normal(100, 50)
     sd(:, g) ~ Exponential(30.0)
-    y ~ Normal(mu, se)
+    y .~ Normal.(mu, se)
 end
 
 function nested_panel(; seed=2)
@@ -61,7 +61,7 @@ nested(df) = @brm df begin
     mu ~ 1 + (1 | band) + (1 | unit)
     effect(mu, Intercept) ~ Normal(50, 20)
     sigma ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 layout_names(rk) = String.(BRM._rk_layout_coordinate_names(rk))
@@ -275,7 +275,7 @@ end
         mu ~ 1 + t + (1 + t || g) + cdar(step; by = g, cor = I_g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(brmi)
     names = layout_names(rk)
@@ -357,10 +357,10 @@ car_data() = (; area=["a", "b", "c", "d", "e", "f", "g", "a", "e"],
     for type in (:bym2, :icar)
         brmi = type === :bym2 ? (@brm data begin
             mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end) : (@brm data begin
             mu ~ 1 + car(area; edges=(from, to), type=:icar)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end)
         rk = RKBRMI(brmi)
         names = layout_names(rk)
@@ -403,7 +403,7 @@ end
     data = car_data()
     rk = RKBRMI(@brm data begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=true)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     names = layout_names(rk)
     record = only(r for r in BRM._rk_coordinate_records(rk.plan) if r.kind === :car)
@@ -433,7 +433,7 @@ end
                                     0.0 0.2 1.0 0.1; 0.0 0.0 0.1 1.0])
     rk = RKBRMI(@brm data begin
         mu ~ 1 + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     names = layout_names(rk)
     record = only(r for r in BRM._rk_coordinate_records(rk.plan) if r.kind === :cdar)
@@ -508,7 +508,7 @@ end
         mu ~ 1 + t + t2 + (1 + t + t2 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(wide)
     b = only(adaptive_centering_blocks(rk))
@@ -553,7 +553,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         ranef(:, g) ~ TDist(4.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(student)
     names = layout_names(rk)
@@ -580,7 +580,7 @@ end
         mu ~ 1 + t + (1 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         ranef(:, g) ~ TDist(4.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(scalar)
     b = only(adaptive_centering_blocks(rk))
@@ -601,7 +601,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Exponential(30.0)
         sd(mu, g, t) = 0.5
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     # A known correlation beside sampled SDs.
     correlation = @brm df begin
@@ -609,7 +609,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         cor(:, g) = [1 0.3; 0.3 1]
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     for (brmi, known, known_cor) in ((partly, Dict(2 => 0.5), nothing),
                                      (correlation, Dict{Int,Float64}(), [1 0.3; 0.3 1]))
@@ -641,7 +641,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Uniform(0.0, 100.0)
         sd(mu, g, t) ~ truncated(Normal(0.0, 5.0); lower=0.1)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(bounded)
     names = layout_names(rk)
@@ -671,7 +671,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Exponential(30.0)
         sd(mu, g, t) ~ Exponential(2.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(stratified)
     names = layout_names(rk)
@@ -705,7 +705,7 @@ end
         mu ~ 1 + t + factor(f) + (1 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(model)
     names = layout_names(rk)
@@ -741,7 +741,7 @@ end
         sd(mu, unit) ~ Exponential(1.0)
         sd(mu, batch) ~ Exponential(1.0)
         ranef(mu, batch) ~ TDist(3)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     rk = RKBRMI(model)
     target = brm_laplace_problem(rk; ad_backend=AD, integrate=(:unit,))
@@ -814,11 +814,11 @@ end
         brmi = K == 1 ? (@brm data begin
                 mu ~ 1 + t + (1 | mm(g, h))
                 effect(mu, Intercept) ~ Normal(100, 50)
-                y ~ Normal(mu, se)
+                y .~ Normal.(mu, se)
             end) : (@brm data begin
                 mu ~ 1 + t + x + (1 + x | mm(g, h))
                 effect(mu, Intercept) ~ Normal(100, 50)
-                y ~ Normal(mu, se)
+                y .~ Normal.(mu, se)
             end)
         rk = RKBRMI(brmi)
         names = layout_names(rk)
@@ -868,13 +868,13 @@ end
         mu ~ 1 + x + (1 + x | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     constant = @brm data begin
         mu ~ 1 + x + (1 + x | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     # A partial ICC statement: the slope margin samples its own scale.
     partial = @brm data begin
@@ -882,7 +882,7 @@ end
         mu ~ 1 + x + (1 + x | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ r2d2(reference_scale=sigma)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     for (label, brmi) in (("sampled reference", sampled), ("constant reference", constant),
                           ("partial ICC", partial))
@@ -916,7 +916,7 @@ end
     df = panel()
     none = @brm df begin
         mu ~ 1 + t
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     rk = RKBRMI(none)
     @test isempty(adaptive_centering_blocks(rk))
@@ -928,7 +928,7 @@ end
     levels = @brm data begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + t + (0 + t | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws r"correlates the levels" adaptive_centering_blocks(RKBRMI(levels))
 end

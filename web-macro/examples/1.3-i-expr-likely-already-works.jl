@@ -3,4 +3,4 @@
 # status: done
 
 loc ~ 1 + a + protect(a^2) + protect(sqrt(abs(b))) + log(exposure)
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

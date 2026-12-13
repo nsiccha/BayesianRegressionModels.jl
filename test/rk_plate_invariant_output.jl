@@ -30,7 +30,7 @@ invariant_decay_model(data) = @brm data begin
     end
     @plate for g in eachindex(path)
         m[g] = exp(log_rate[g]) .* exp.(-decay[g] .* t[g])
-        y[g] ~ Normal(m[g], sigma)
+        y[g] .~ Normal.(m[g], sigma)
     end
 end
 
@@ -43,7 +43,7 @@ fill_decay_model(data) = @brm data begin
     decay = fill(exp(log_a), length(path))
     @plate for g in eachindex(path)
         m[g] = exp(log_rate[g]) .* exp.(-decay[g] .* t[g])
-        y[g] ~ Normal(m[g], sigma)
+        y[g] .~ Normal.(m[g], sigma)
     end
 end
 
@@ -56,7 +56,7 @@ invariant_total_model(data) = @brm data begin
     end
     total = sum(decay)
     n_decay = length(decay)
-    w ~ Normal(total, sigma)
+    w .~ Normal.(total, sigma)
 end
 
 invariant_draw(rk, u, names) = map(only, rk_draw_values(rk, reshape(u, :, 1), names))

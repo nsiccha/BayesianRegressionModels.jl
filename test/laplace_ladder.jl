@@ -29,7 +29,7 @@ end
     rk = RKBRMI(@brm (; d.a, d.b, d.x, d.y) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     fit = brm_ladder_fit(rk; ad_backend=NLME_AD, upto=5, draws=50, rng=Xoshiro(3))
     p = fit.problem
@@ -121,7 +121,7 @@ end
     rk = RKBRMI(@brm (; d.a, d.b, d.x, d.y) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     sampler(q, init, rng) = Matrix(adaptive_warmup_mcmc(rng, q; init,
         n_draws=100).posterior_position)
@@ -162,7 +162,7 @@ end
     d = LADDER_DATA
     rk = RKBRMI(@brm (; d.a, d.b, d.x, y=d.count) begin
         log(mu) ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     first2 = brm_ladder_fit(rk; ad_backend=NLME_AD, upto=2)
     @test [r.rung for r in first2.rungs] == [1, 2]

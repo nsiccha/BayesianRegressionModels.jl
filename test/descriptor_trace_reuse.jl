@@ -67,8 +67,8 @@ const BUILDER = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | g) + (1 | h)
     nu ~ 1 + (1 | p | g)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, sigma)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, sigma)
 end
 
 @testset "fitted program: descriptor queries need no re-trace" begin

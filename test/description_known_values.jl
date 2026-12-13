@@ -31,7 +31,7 @@ fragment_prose(r, needle) = filter(p -> occursin(needle, p), r.prose)
         mu ~ 1 + x + z + (1 + x + z | gs | g)
         sd(:, gs) ~ truncated(Normal(0, 0.5); lower = 0)
         cor(:, gs) = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = SBBRMI(model)
     r = brm_description(sb)
@@ -68,7 +68,7 @@ end
         sd(mu, p, Intercept) = 0.3
         sd(mu, p, x) ~ Exponential(2)
         cor(:, p) = [1.0 0.4; 0.4 1.0]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     r = brm_description(SBBRMI(model))
     @test r.complete
@@ -90,7 +90,7 @@ end
     model = @brm DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     r = brm_description(SBBRMI(model))
     @test r.complete
@@ -103,7 +103,7 @@ end
     model = @brm DATA begin
         phi ~ Exponential(1)
         log(mu) ~ 1 + x
-        count ~ NegativeBinomial2(mu, phi)
+        count .~ NegativeBinomial2.(mu, phi)
     end
     r = brm_description(SBBRMI(model))
     @test r.complete

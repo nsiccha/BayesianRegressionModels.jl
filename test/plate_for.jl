@@ -109,7 +109,7 @@ plate_terminal_top_level_annotated(data) = @brm data begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         loc[i] = exp.(-exp(log_CL[i]) .* obs_time[obs[i]])
-        obs_y[obs[i]] ~ Normal(loc[i], sigma)
+        obs_y[obs[i]] .~ Normal.(loc[i], sigma)
     end
 end
 

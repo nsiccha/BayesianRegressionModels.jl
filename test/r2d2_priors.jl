@@ -33,7 +33,7 @@ builder = @brm begin
     effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
     effect(log_V, :)  ~ r2d2(R2=Beta(2, 3), tau_bsv=0.25, alpha=0.5)
 
-    conc ~ Normal(exp(log_CL - log_V) * time, 1)
+    conc .~ Normal.(exp.(log_CL - log_V) .* time, 1)
 end
 
 @testset "r2d2 capture, introspection, and lowering" begin
@@ -98,7 +98,8 @@ end
     @test occursin("sqrt(((1.0 - r2d2_log_CL_R2) * (r2d2_log_CL_tau_bsv ^ 2)))", code)
     @test occursin("sqrt(((1.0 - r2d2_log_V_R2) * (r2d2_log_V_tau_bsv ^ 2)))", code)
     @test occursin("vector[2] b_p_subject_r2d2_tau = [", code)
-    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(1.0);", code)
+    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(b_p_subject_lkj_eta);", code)
+    @test BayesianRegressionModels.stan_data(sb)[:b_p_subject_lkj_eta] == 1.0
     # No sampled SD prior survives -- the decomposition derives the scales.
     @test !occursin("brm_ranef_sd", code)
 
@@ -136,7 +137,7 @@ end
     plain_builder = @brm begin
         eta ~ 1 + wt + age + (1 | subject)
         effect(:, :) ~ r2d2(R2=Beta(1, 1))
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     plain = SBBRMI(plain_builder(df); mod=@__MODULE__)
     plain_code = StanBlocks.stan_code(plain)
@@ -152,7 +153,7 @@ end
 @testset "byte-identical emission when no r2d2 statement is present" begin
     control_builder = @brm begin
         eta ~ 1 + wt + age + (1 | subject)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     control = SBBRMI(control_builder(df); mod=@__MODULE__)
     control_code = StanBlocks.stan_code(control)
@@ -180,7 +181,7 @@ end
         sd(qt_base, p)  ~ r2d2(reference_scale=sigma_qt)
         sd(qt_slope, p) ~ r2d2(reference_scale=sigma_qt)
         cor(:, p) ~ LKJCholesky(7, 2)
-        conc ~ Normal(log_Vc + log_k10 + log_k12 + log_k21 + log_ka +
+        conc .~ Normal.(log_Vc + log_k10 + log_k12 + log_k21 + log_ka +
                       qt_base + qt_slope, sigma_pk)
     end
     joint_brmi = joint_builder(df)
@@ -197,7 +198,8 @@ end
     @test occursin("simplex[b_p_subject_r2d2_1_alpha_n] b_p_subject_r2d2_1_phi;",
                    joint_code)
     @test joint.data[:b_p_subject_r2d2_1_alpha] == fill(0.7, 7)
-    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(2.0);", joint_code)
+    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(b_p_subject_lkj_eta);", joint_code)
+    @test BayesianRegressionModels.stan_data(joint)[:b_p_subject_lkj_eta] == 2.0
     @test occursin("sigma_pk", joint_code)
     @test occursin("sigma_qt", joint_code)
     @test count("sigma_pk ~ exponential", joint_code) == 1
@@ -223,13 +225,14 @@ end
         effect(eta_a, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(eta_b, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         cor(:, p) ~ LKJCholesky(2, 3)
-        conc ~ Normal(eta_a + eta_b, 1)
+        conc .~ Normal.(eta_a + eta_b, 1)
     end
     flat_cor = SBBRMI(flat_cor_builder(df); mod=@__MODULE__)
     flat_cor_code = StanBlocks.stan_code(flat_cor)
     @test StanBlocks.stan.transpiles(flat_cor.model)
     @test StanBlocks.stanc_check(flat_cor_code; warn_pedantic=false).ok
-    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(3.0);", flat_cor_code)
+    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(b_p_subject_lkj_eta);", flat_cor_code)
+    @test BayesianRegressionModels.stan_data(flat_cor)[:b_p_subject_lkj_eta] == 3.0
 
     # Without a block-wide statement each address owns an independent R².
     # A one-margin simplex is deterministic, so each addressed margin is the
@@ -245,7 +248,7 @@ end
         sd(eta_c, p) ~ r2d2(mean_R2=0.25, prec_R2=4,
                             reference_scale=sigma_qt)
         cor(:, p) ~ LKJCholesky(3, 2)
-        conc ~ Normal(eta_a + eta_b + eta_c, sigma_pk)
+        conc .~ Normal.(eta_a + eta_b + eta_c, sigma_pk)
     end
     icc = SBBRMI(icc_builder(df); mod=@__MODULE__)
     icc_code = StanBlocks.stan_code(icc)
@@ -254,7 +257,8 @@ end
     @test occursin("b_p_subject_r2d2_1_R2 ~ beta(1.0, 1.0);", icc_code)
     @test occursin("b_p_subject_r2d2_2_R2 ~ beta(1.0, 3.0);", icc_code)
     @test occursin("b_p_subject_r2d2_free_tau_2 ~ std_normal();", icc_code)
-    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(2.0);", icc_code)
+    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(b_p_subject_lkj_eta);", icc_code)
+    @test BayesianRegressionModels.stan_data(icc)[:b_p_subject_lkj_eta] == 2.0
 end
 
 @testset "explicit per-column Normal priors compose with r2d2 -- until they exclude every column" begin
@@ -270,7 +274,7 @@ end
         effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(log_V, :)  ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(:, wt) ~ Normal(0.2, 0.1)
-        conc ~ Normal(exp(log_CL - log_V) * time, 1)
+        conc .~ Normal.(exp.(log_CL - log_V) .* time, 1)
     end
     partial = SBBRMI(partial_builder(df); mod=@__MODULE__)
     partial_code = StanBlocks.stan_code(partial)
@@ -303,7 +307,7 @@ end
         effect(log_V, :)  ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(:, wt) ~ Normal(0, 0.1)
         effect(log_CL, age) ~ Normal(0, 0.1)
-        conc ~ Normal(exp(log_CL - log_V) * time, 1)
+        conc .~ Normal.(exp.(log_CL - log_V) .* time, 1)
     end
     @test_throws "nothing to allocate" SBBRMI(all_excluded(df); mod=@__MODULE__)
     @test_throws "reference_scale" SBBRMI(all_excluded(df); mod=@__MODULE__)
@@ -315,7 +319,7 @@ end
         effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(log_V, :)  ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(log_V, wt) ~ Normal(0, 0.1)
-        conc ~ Normal(exp(log_CL - log_V) * time, 1)
+        conc .~ Normal.(exp.(log_CL - log_V) .* time, 1)
     end
     @test_throws "log_V" SBBRMI(one_excluded(df); mod=@__MODULE__)
 
@@ -329,7 +333,7 @@ end
         log_ka ~ 1 + (1 | p | subject)
         effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(log_ka, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.25)
-        conc ~ Normal(exp(log_CL - log_ka) * time, 1)
+        conc .~ Normal.(exp.(log_CL - log_ka) .* time, 1)
     end
     noop = SBBRMI(covariate_free(df); mod=@__MODULE__)
     noop_code = StanBlocks.stan_code(noop)
@@ -352,7 +356,7 @@ end
     not_whole = @brm begin
         eta ~ 1 + wt
         effect(:, eta) ~ r2d2(R2=Beta(1, 1))
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "must end in" SBBRMI(not_whole(df); mod=@__MODULE__)
 
@@ -362,14 +366,14 @@ end
         eta_a ~ 1 + wt
         eta_b ~ 1 + age
         effect(:, :) ~ r2d2(R2=Beta(1, 1))
-        conc ~ Normal(eta_a + eta_b, 1)
+        conc .~ Normal.(eta_a + eta_b, 1)
     end
     @test_throws "linear predictor" SBBRMI(ambiguous(df); mod=@__MODULE__)
 
     unknown_kwarg = @brm begin
         eta ~ 1 + wt
         effect(eta, :) ~ r2d2(R2=Beta(1, 1), nope=1)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "nope" SBBRMI(unknown_kwarg(df); mod=@__MODULE__)
 
@@ -379,7 +383,7 @@ end
         eta_a ~ 1 + wt + (1 | p | subject)
         eta_b ~ 1 + age + (1 | p | subject)
         effect(eta_a, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
-        conc ~ Normal(eta_a + eta_b, 1)
+        conc .~ Normal.(eta_a + eta_b, 1)
     end
     @test_throws "all-or-nothing" SBBRMI(partial_bucket(df); mod=@__MODULE__)
 
@@ -388,14 +392,14 @@ end
         eta ~ 1 + wt + (1 | p | subject)
         effect(eta, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         sd(:, p) ~ Exponential(1)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "DERIVES" SBBRMI(sd_conflict(df); mod=@__MODULE__)
 
     missing_reference = @brm begin
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ r2d2(R2=Beta(1, 1))
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "reference_scale" SBBRMI(missing_reference(df); mod=@__MODULE__)
 
@@ -403,7 +407,7 @@ end
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ r2d2(R2=Beta(1, 1), reference_scale=1)
         sd(eta, p) ~ Exponential(1)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "direct-scale" SBBRMI(competing_ranef_scales(df); mod=@__MODULE__)
 
@@ -412,7 +416,7 @@ end
         eta_b ~ 1 + (1 | p | subject)
         sd(:, p) ~ r2d2(R2=Beta(1, 1), reference_scale=1)
         sd(eta_a, p) ~ r2d2(R2=Beta(2, 2), reference_scale=2)
-        conc ~ Normal(eta_a + eta_b, 1)
+        conc .~ Normal.(eta_a + eta_b, 1)
     end
     @test_throws "may override only" SBBRMI(second_global_r2(df); mod=@__MODULE__)
 
@@ -421,14 +425,14 @@ end
     multi_margin = @brm begin
         eta ~ 1 + wt + (1 + wt | subject)
         effect(eta, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "single intercept" SBBRMI(multi_margin(df); mod=@__MODULE__)
 
     multi_margin_id = @brm begin
         eta ~ 1 + wt + (1 + wt | p | subject)
         effect(eta, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "second simplex" SBBRMI(multi_margin_id(df); mod=@__MODULE__)
 
@@ -437,7 +441,7 @@ end
     centered = @brm begin
         eta ~ 1 + wt + (1 | subject)
         effect(eta, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "centered" SBBRMI(centered(df); mod=@__MODULE__,
                                    centered_groups=[:subject])
@@ -448,7 +452,7 @@ end
     stratified = @brm begin
         eta ~ 1 + wt + (1 | p | gr(subject, by=stratum))
         effect(eta, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
-        conc ~ Normal(eta, 1)
+        conc .~ Normal.(eta, 1)
     end
     @test_throws "stratified" SBBRMI(stratified(stratified_df); mod=@__MODULE__)
 end

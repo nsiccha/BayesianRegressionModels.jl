@@ -24,13 +24,13 @@ const CONSTANT_AXIS_TRAIN =
 constant_axis_builder = @brm begin
     mu ~ 1 + hsgp(log_dose; k=5)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 domain_axis_builder = @brm begin
     mu ~ 1 + hsgp(log_dose; k=5, domain=(2.0, 8.0))
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 constant_axis_model(builder, df) = SBBRMI(builder(df); mod=@__MODULE__)

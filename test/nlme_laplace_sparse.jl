@@ -91,11 +91,11 @@ end
             @brm((; g, x, y), begin
                 sigma ~ Exponential(1)
                 mu ~ 1 + x + (1 + x | g)
-                y ~ Normal(mu, sigma)
+                y .~ Normal.(mu, sigma)
             end),
             @brm((; g, x, y=counts), begin
                 log(mu) ~ 1 + x + (1 | g)
-                y ~ Poisson(mu)
+                y .~ Poisson.(mu)
             end))
         rk = RKBRMI(brmi)
         sparse = spl_problem(rk, :g)
@@ -119,7 +119,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     for integrate in ((:a, :b), :a)
         p = spl_problem(rk, integrate)
@@ -141,7 +141,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g) + (1 | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = spl_problem(rk, (:g, :h))
     @test length(p.components) == 4
@@ -164,16 +164,16 @@ end
     cases = (
         (@brm((; c.a, c.b, c.x, y=counts_c), begin
             log(mu) ~ 1 + x + (1 + x | a) + (1 | b)
-            y ~ Poisson(mu)
+            y .~ Poisson.(mu)
         end), ((:a, :b), :b)),
         (@brm((; n.g, n.h, n.x, y=counts_n), begin
             phi ~ Exponential(1)
             log(mu) ~ 1 + x + (1 | g) + (1 | h)
-            y ~ NegativeBinomial2(mu, phi)
+            y .~ NegativeBinomial2.(mu, phi)
         end), ((:g, :h), :h)),
         (@brm((; n.g, n.h, n.x, H=shares_n, trials=fill(10, length(shares_n))), begin
             logit(p) ~ 1 + x + (1 | g) + (1 | h)
-            H ~ Binomial(trials, p)
+            H .~ Binomial.(trials, p)
         end), ((:g, :h),)),
     )
     for (brmi, integrates) in cases, integrate in integrates
@@ -219,7 +219,7 @@ end
         0.7, 1.8, 1.3, 1.2, 2.1, 1.6])
     fixed = RKBRMI(@brm data begin
         log(mu) ~ 1 + (1 | g)
-        y ~ Gamma(2.0, mu / 2.0)
+        y .~ Gamma.(2.0, mu / 2.0)
     end)
     plan = brm_laplace_plan(fixed; ad_backend=NLME_AD, draws=16, ess_floor=0)
     term = only(plan.terms)
@@ -230,12 +230,12 @@ end
         shape ~ Gamma(2, 1)
         log(mu) ~ 1 + (1 | g)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Gamma(shape, mu / shape)
+        y .~ Gamma.(shape, mu / shape)
     end)
     moving = RKBRMI(@brm data begin
         log(mu) ~ 1 + (1 | loc | g)
         log(shape) ~ 1 + (1 | dispersion | g)
-        y ~ Gamma(shape, mu / shape)
+        y .~ Gamma.(shape, mu ./ shape)
     end)
     for (rk, integrate) in ((sampled, (:g,)), (sampled, (:g, :coefficients)), (moving, (:g,)))
         p = spl_problem(rk, integrate)
@@ -266,7 +266,7 @@ end
     rk = RKBRMI(@brm (; n.g, n.h, n.x, y=counts) begin
         log(mu) ~ 1 + x + (1 | um | g) + (1 | h)
         log(shape) ~ 1 + (1 | us | g)
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     p = spl_problem(rk, (:g, :h))
     scales = findall(m -> occursin(".tau.", String(m)), p.names)
@@ -285,7 +285,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = spl_problem(rk, (:a, :b))
     φ = 0.3 .* randn(SPL_RNG, length(p.population))
@@ -327,7 +327,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = spl_problem(rk, (:a, :b))
     φ = 0.3 .* randn(SPL_RNG, length(p.population))
@@ -399,13 +399,13 @@ end
         (RKBRMI(@brm((; c.a, c.b, c.x, y=counts_c), begin
             log(mu) ~ 1 + x + (1 + x | a) + (1 | b)
             effect(mu, :) ~ Normal(0.0, 10.0)
-            y ~ Poisson(mu)
+            y .~ Poisson.(mu)
         end)), (:a, :b, :coefficients)),
         # a second parameter that moves with the effects
         (RKBRMI(@brm((; n.g, n.h, n.x, y=counts_n), begin
             log(mu) ~ 1 + x + (1 | um | g) + (1 | h)
             log(shape) ~ 1 + (1 | us | g)
-            y ~ NegativeBinomial2(mu, shape)
+            y .~ NegativeBinomial2.(mu, shape)
         end)), (:g, :h)),
     )
     refused = Bool[]
@@ -534,7 +534,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + car(area; edges=(from, to), type=:icar)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = spl_problem(rk, :area)
     @test length(p.integrated) == 7
@@ -589,11 +589,11 @@ end
             (@brm((; data.area, data.x, data.y, data.from, data.to), begin
                 sigma ~ Exponential(1)
                 mu ~ 1 + x + car(area; edges=(from, to), type=:bym2)
-                y ~ Normal(mu, sigma)
+                y .~ Normal.(mu, sigma)
             end), 7 + 8),
             (@brm((; data.area, data.x, y=counts, data.from, data.to), begin
                 log(mu) ~ 1 + x + car(area; edges=(from, to), type=:icar)
-                y ~ Poisson(mu)
+                y .~ Poisson.(mu)
             end), 7))
         q = spl_problem(RKBRMI(brmi), :area)
         @test length(q.integrated) == nint
@@ -636,7 +636,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + car(area; edges=(from, to), type=:icar, scaled=true)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = spl_problem(rk, :area)
     @test length(p.integrated) == 7 + 1
@@ -676,13 +676,13 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x + car(area; edges=(from, to), type=:icar)
         effect(mu, :) ~ Normal(0.0, 10.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     counts = let rng = Xoshiro(44); [rand(rng, Poisson(exp(e))) for e in data.η]; end
     rc = RKBRMI(@brm((; data.area, data.x, y=counts, data.from, data.to), begin
         log(mu) ~ 1 + x + car(area; edges=(from, to), type=:icar)
         effect(mu, :) ~ Normal(0.0, 10.0)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end))
     point(p, logscale) = (φ = fill(0.1, length(p.population));
         φ[findfirst(==(Symbol("car_mu_area.sigma")), p.names)] = logscale; φ)
@@ -732,7 +732,7 @@ end
     rw = RKBRMI(@brm walk begin
         log(mu) ~ 1 + rw(t; sum_to_zero = true)
         effect(mu, :) ~ Normal(0.0, 10.0)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     for integrate in ((:t,), (:t, :coefficients))
         q = spl_problem(rw, integrate)
@@ -796,7 +796,7 @@ end
     q = spl_problem(RKBRMI(@brm((; data.kreis, data.year, data.region, data.x, y=counts,
             data.C), begin
         log(mu) ~ 1 + x + (1 | region) + cdar(year; by=kreis, cor=C)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)), (:kreis, :region))
     @test length(q.components) == 3
     φ = 0.3 .* randn(rng, length(q.population))
@@ -812,7 +812,7 @@ end
     rk = RKBRMI(@brm SPL_CROSSED begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a) + (1 | b)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     p = spl_problem(rk, (:a, :b))
     @test length(p.components) == 1
@@ -821,7 +821,7 @@ end
     rk = RKBRMI(@brm SPL_NESTED begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | g) + (1 | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     q = spl_problem(rk, (:g, :h))
     @test length(q.sblocks) == length(q.components) == 4
@@ -830,7 +830,7 @@ end
     c = spl_problem(RKBRMI(@brm SPL_CAR begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + car(area; edges=(from, to), type=:icar)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), :area)
     @test length(c.sblocks) == 6
     # A non-concave density over crossed groupings (a random effect on the
@@ -842,7 +842,7 @@ end
     r = spl_problem(RKBRMI(@brm (; SPL_CROSSED.a, SPL_CROSSED.b, SPL_CROSSED.x, y=counts) begin
         log(mu) ~ 1 + x + (1 | a) + (1 | b)
         log(shape) ~ 1 + (1 | b)
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end), (:a, :b))
     scales = findall(m -> occursin(".tau.", String(m)), r.names)
     for scale in (0.5, 1.5, 2.5)
@@ -907,7 +907,7 @@ spl_plate_exp(data) = @brm data begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(mu)
         pred[i] = mu[i] .+ unit_shift[obs[i]]
-        y[obs[i]] ~ Normal(exp.(pred[i]), sigma)
+        y[obs[i]] .~ Normal.(exp.(pred[i]), sigma)
     end
 end
 
@@ -987,7 +987,7 @@ end
     data = (; c.a, c.x, y=[rand(rng, Poisson(exp(0.2 + 0.4e))) for e in c.η])
     rk = RKBRMI(@brm data begin
         log(mu) ~ 1 + x + (1 + x | a)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     p = spl_problem(rk, :a)
     level = Dict(l => k for (k, l) in enumerate(unique(data.a)))
@@ -1024,7 +1024,7 @@ end
     rk = RKBRMI(@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | a)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test_throws r"groups no random-effect block" spl_problem(rk, :b)
     @test_throws r"groups no random-effect block, `cdar` or `rw` walk or `car` field" spl_problem(rk, :x)

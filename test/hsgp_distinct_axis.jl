@@ -61,7 +61,7 @@ end
         a ~ 0 + hsgp(t; k=8, domain=(-1.5, 1.5))
         b ~ 0 + hsgp(t; k=6, cov=:periodic, period=2.0)
         m = a + b
-        y ~ Normal(m, sigma)
+        y .~ Normal.(m, sigma)
     end
     df = (; t=repeat(GRID, 3), y=sin.(repeat(GRID, 3)))
     brmi = model(df)

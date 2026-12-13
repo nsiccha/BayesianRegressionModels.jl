@@ -20,29 +20,29 @@ counted(v) = (CALLS[] += 1; 2 .* v)
 # Value route: an assignment reading a formula predictor.
 decayed(d) = @brm d begin
     mu ~ 1 + x
-    q = exp(mu - decay * elapsed)
-    y ~ Normal(mu, 0.4)
+    q = exp.(mu - decay * elapsed)
+    y .~ Normal.(mu, 0.4)
 end
 chained(d) = @brm d begin
     mu ~ 1 + x
-    a = exp(mu)
+    a = exp.(mu)
     q = a .* 2
-    y ~ Normal(mu, 0.4)
+    y .~ Normal.(mu, 0.4)
 end
 mixed(d) = @brm d begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
     q = mu .* sigma
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 called(d) = @brm d begin
     mu ~ 1 + x
     q = counted(mu)
-    y ~ Normal(mu, 0.4)
+    y .~ Normal.(mu, 0.4)
 end
 plain(d) = @brm d begin
     mu ~ 1 + x
-    y ~ Normal(mu, 0.4)
+    y .~ Normal.(mu, 0.4)
 end
 # Structural route: scalar assignments over a sampled parameter.
 scalars(d) = @brm d begin
@@ -52,12 +52,12 @@ scalars(d) = @brm d begin
     two = 2.0
     scale = sigma
     doubled = two * sigma
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 plain_scale(d) = @brm d begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Stays out: a value of a declaration no response reaches (a parameter, a
 # formula predictor's coefficients). Reading a predictor puts this model on the
@@ -67,9 +67,9 @@ unreached(d) = @brm d begin
     z ~ Normal(0, 1)
     q = exp(z)
     other ~ 1 + x
-    p = exp(other)
+    p = exp.(other)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Stays out: a structural-route assignment reading data. That route writes
 # the data a statement reads into the program as a literal, so keeping it would
@@ -81,7 +81,7 @@ column_scale(d) = @brm d begin
     w = sigma .* elapsed
     spread = sigma * sum(elapsed)
     scaled = sigma * decay
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 const UM = UnreadModels

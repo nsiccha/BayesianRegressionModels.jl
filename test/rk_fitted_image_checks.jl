@@ -118,7 +118,7 @@
         @test mean_prediction(reopened) == mean_prediction(reprocess(fit, design))
     end
 
-    grouped = brm("sigma ~ Exponential(1); mu ~ 1 + (1 | g); y ~ Normal(mu, sigma)"; mod=W)
+    grouped = brm("sigma ~ Exponential(1); mu ~ 1 + (1 | g); y .~ Normal.(mu, sigma)"; mod=W)
     group_fits = map(([1, 2, 1], [1, 2, 3])) do g
         model = grouped((; g, data.y))
         fit = RKBRMI(model)

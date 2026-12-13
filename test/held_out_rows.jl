@@ -19,8 +19,8 @@ const joint = @brm begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
     nu ~ 1 + x
-    z ~ Normal(nu, 1.0)
-    y ~ Normal(mu, sigma)
+    z .~ Normal.(nu, 1.0)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "per-row held_out masks are refused" begin
@@ -72,7 +72,7 @@ const decay = @brm begin
     log_k ~ 1 + zscale(wt) + (1 | subject)
     @plate for i in eachindex(log_k)
         m = exp.(-exp(log_k[i]) .* t[i])
-        y[i] ~ Normal(m, sigma)
+        y[i] .~ Normal.(m, sigma)
     end
 end
 before_cutoff(t) = [ti .<= 1.5 for ti in t]
@@ -278,7 +278,7 @@ const grouped_response = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         pred[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        obs_y[obs[i]] ~ Normal(pred[i], sigma)
+        obs_y[obs[i]] .~ Normal.(pred[i], sigma)
     end
 end
 

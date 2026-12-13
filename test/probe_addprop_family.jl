@@ -1,25 +1,20 @@
 #!/usr/bin/env julia
 # test/probe_addprop_family.jl — add+prop obs-family seam probe
 #
-# GOAL: confirm (with Stan evidence) whether the NATURAL add+prop form:
-#   sigma = sqrt(add^2 + (mu_pk * prop)^2)
-#   y ~ Normal(mu_pk, sigma)
-# already transpiles, and if not, identify the exact owning-layer gap(s).
+# Check Stan emission for three equivalent ways to write a scale per row.
 #
-# THREE FORMULATIONS (A = intended end-state; B/C = diagnostics):
+#   A squares each proportional term.
+#     sigma = sqrt.(add^2 .+ (mu_pk * prop).^2)
+#     y .~ Normal.(mu_pk, sigma)
 #
-#   A (NATURAL, intended end-state):
-#     sigma = sqrt(add^2 + (mu_pk * prop)^2)
-#     y ~ Normal(mu_pk, sigma)
-#
-#   B (diagnostic — localize ^ gap by replacing ^ with *):
+#   B multiplies each term by itself.
 #     add_sq   = add * add
 #     prop_eta = mu_pk * prop
-#     sigma    = sqrt(add_sq + prop_eta * prop_eta)
-#     y ~ Normal(mu_pk, sigma)
+#     sigma    = sqrt.(add_sq .+ prop_eta .* prop_eta)
+#     y .~ Normal.(mu_pk, sigma)
 #
-#   C (diagnostic — sigma inline in Normal arg, using * only):
-#     y ~ Normal(mu_pk, sqrt(add*add + mu_pk*prop*mu_pk*prop))
+#   C computes the same scale inline.
+#     y .~ Normal.(mu_pk, sqrt.(add*add .+ mu_pk.*prop.*mu_pk.*prop))
 #
 # SCOPE: mechanism only (computed-sigma Normal + bare scalar params).
 # Does NOT port addpropnormal_lpdfs (LLOQ/cens/multi-assay — separate concern).
@@ -85,17 +80,15 @@ function try_probe(label, brmi)
 end
 
 # ── Formulation A: NATURAL form — intended end-state ──────────────────────
-# add^2 uses ^ operator; (mu_pk*prop)^2 applies ^ to a vector expression.
-# _sb_scalar_expr translates * → .* but NOT ^ → .^.
-# If ^ on vectors errors in Stan, this is the gap we need to fix.
+# The additive term is scalar. The proportional term has one entry per row.
 brmi_A = @brm df begin
     add  ~ Exponential(1)
     prop ~ Exponential(1)
-    sigma = sqrt(add^2 + (mu_pk * prop)^2)
-    y ~ Normal(mu_pk, sigma)
+    sigma = sqrt.(add^2 .+ (mu_pk * prop).^2)
+    y .~ Normal.(mu_pk, sigma)
 end
 
-code_A = try_probe("A (NATURAL: sqrt(add^2 + (mu_pk*prop)^2))", brmi_A)
+code_A = try_probe("A (NATURAL: sqrt.(add^2 .+ (mu_pk * prop).^2))", brmi_A)
 
 # ── Formulation B: diagnostic — replace ^ with * ──────────────────────────
 # Avoids ^ operator entirely. If this passes while A fails, the gap is ^ only.
@@ -105,8 +98,8 @@ brmi_B = @brm df begin
     prop ~ Exponential(1)
     add_sq   = add * add
     prop_eta = mu_pk * prop
-    sigma    = sqrt(add_sq + prop_eta * prop_eta)
-    y ~ Normal(mu_pk, sigma)
+    sigma    = sqrt.(add_sq .+ prop_eta .* prop_eta)
+    y .~ Normal.(mu_pk, sigma)
 end
 
 code_B = try_probe("B (diagnostic: ^ replaced with *)", brmi_B)
@@ -118,7 +111,7 @@ code_B = try_probe("B (diagnostic: ^ replaced with *)", brmi_B)
 brmi_C = @brm df begin
     add  ~ Exponential(1)
     prop ~ Exponential(1)
-    y ~ Normal(mu_pk, sqrt(add*add + mu_pk*prop*mu_pk*prop))
+    y .~ Normal.(mu_pk, sqrt.(add*add .+ mu_pk.*prop.*mu_pk.*prop))
 end
 
 code_C = try_probe("C (diagnostic: sigma inline in Normal)", brmi_C)
@@ -132,9 +125,7 @@ println("  B (diagnostic * form):        $(isnothing(code_B) ? "FAIL" : "PASS")"
 println("  C (diagnostic inline sigma):  $(isnothing(code_C) ? "FAIL" : "PASS")")
 println()
 if isnothing(code_A) && !isnothing(code_B)
-    println("DIAGNOSIS: ^ on vectors is a real gap in BRM._sb_scalar_expr.")
-    println("  Natural form (A) fails; diagnostic (B, using * only) passes.")
-    println("  Fix: translate ^ -> .^ in _sb_scalar_expr (sbimpl.jl:2229).")
+    println("The power form failed and the product form passed. Check the emitted powers.")
 elseif !isnothing(code_A)
     println("Natural form A PASSES — no BRM-core gap for add+prop mechanism.")
 else

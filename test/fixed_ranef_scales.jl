@@ -29,7 +29,7 @@ const R = [1 0.3; 0.3 1]
 sampled_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # One known SD next to a sampled one, with its own prior.
@@ -38,13 +38,13 @@ mixed_builder = @brm begin
     mu ~ 1 + x + (1 + x | p | subject)
     sd(mu, p, Intercept) = sqrt(0.1)
     sd(mu, p, x) ~ Exponential(0.5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 mixed_sampled_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(mu, p, x) ~ Exponential(0.5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Every SD from a data field, and the correlation.
@@ -53,7 +53,7 @@ known_builder = @brm begin
     mu ~ 1 + x + (1 + x | p | subject)
     sd(:, p) = omega_sd
     cor(:, p) = [1 0.3; 0.3 1]
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Only the correlation.
@@ -61,7 +61,7 @@ cor_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     cor(:, p) = [1 0.3; 0.3 1]
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # nlmixr2's `eta.ka ~ fix(0.1)`: a one-margin ID'd block.
@@ -69,12 +69,12 @@ single_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | ka | subject)
     sd(:, ka) = sqrt(0.1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 single_sampled_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | ka | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 studentt_builder = @brm begin
@@ -82,7 +82,7 @@ studentt_builder = @brm begin
     mu ~ 1 + x + (1 + x | p | subject)
     sd(mu, p, Intercept) = 0.3
     ranef(:, p) ~ TDist(4)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # A per-subject `@plate` cell reading predictors of a block with
@@ -96,7 +96,7 @@ plate_builder = @brm begin
     sd(log_v, pk) = sqrt(0.1)
     @plate for i in eachindex(log_cl)
         cp[i] = exp(log_cl[i] - log_v[i]) .* exp.(-time[i])
-        dv[i] ~ LogNormal(log.(cp[i]), sigma)
+        dv[i] .~ LogNormal.(log.(cp[i]), sigma)
     end
 end
 
@@ -145,7 +145,7 @@ stan_data_of(sb) = BRM.stan_data(sb)
         mu ~ 1 + x + (1 | p | subject)
         sd(:, p) ~ Exponential(1)
         sd(:, p) = 0.3
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     # refused: only random-effect `sd`/`cor` addresses and a term's own
     # parameters take a known value (`1kicac2`; term parameters in
@@ -153,12 +153,12 @@ stan_data_of(sb) = BRM.stan_data(sb)
     @test_throws "offset(...)" @eval @brm $DF begin
         mu ~ 1 + x
         effect(mu, x) = 0.5
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "only random-effect `sd(...)` / `cor(...)`" @eval @brm $DF begin
         mu ~ 1 + (1 | p | subject)
         ranef(:, p) = 0.5
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
 end
 
@@ -221,21 +221,21 @@ end
         mu ~ 1 + x + (1 + x | p | subject)
         sd(:, p) ~ r2d2(reference_scale=sigma)
         sd(mu, p, x) = 0.3
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)); mod=@__MODULE__)
     @test_throws "r2d2" SBBRMI(eval(:(@brm $DF begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
         sd(:, p) ~ r2d2(reference_scale=sigma)
         cor(:, p) = [1 0.3; 0.3 1]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)); mod=@__MODULE__)
     # refused: a known value is a number or a correlation matrix (`1kicac2`).
     bad(stmt) = eval(:(@brm $DF begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
         $stmt
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end))
     @test_throws "strictly positive" SBBRMI(bad(:(sd(:, p) = -0.1)); mod=@__MODULE__)
     @test_throws "needs a known value" SBBRMI(bad(:(sd(:, p) = sigma)); mod=@__MODULE__)
@@ -246,7 +246,7 @@ end
     @test_throws "no correlation to fix" SBBRMI(eval(:(@brm $DF begin
         mu ~ 1 + (1 | ka | subject)
         cor(:, ka) = [1;;]
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)); mod=@__MODULE__)
 end
 

@@ -17,7 +17,7 @@ rw_df(n=4) = (; t=collect(1.0:n), y=zeros(n))
 function rw_model(df=rw_df())
     @brm df begin
         mu ~ 1 + rw(t)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
 end
 
@@ -41,7 +41,7 @@ end
     configured = @brm df begin
         mu ~ 1 + rw(t)
         sd(:, rw(t)) ~ Normal(0.0, 0.05)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     specs = term_priors(configured)
     @test Set(s.class for s in specs) == Set((:term_sd,))
@@ -54,7 +54,7 @@ end
     refused = @brm df begin
         mu ~ 1 + rw(t)
         ar(:, rw(t)) ~ Normal(0.4, 0.1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "no bounded persistence coefficient" SBBRMI(refused; mod=@__MODULE__)
 end

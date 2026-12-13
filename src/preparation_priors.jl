@@ -56,6 +56,9 @@ function _brm_distribution_shape(::Type{<:MixtureModel}, args)
     length(args) >= 1 || error(
         "BRM preparation: MixtureModel needs at least one component")
     components = first(args)
+    components isa Tuple && throw(ArgumentError(
+        "@brm: Julia's `MixtureModel` takes its components and its weights as " *
+        "vectors `[...]`, not as tuples"))
     components isa AbstractVector && !isempty(components) || error(
         "BRM preparation: MixtureModel components must be a nonempty vector")
     shapes = map(_brm_mixture_component_shape, components)
@@ -148,7 +151,7 @@ function _brm_r2d2_prior_normalize(::Type{<:Beta}, prior)
     if all(x -> x isa Real, args)
         Beta(args...)
     end
-    ExprColumn(getf(prior), args...; getkwargs(prior)...)
+    _brm_respelled(prior, args...; getkwargs(prior)...)
 end
 
 struct _BRMR2D2Plan{P,A,T}

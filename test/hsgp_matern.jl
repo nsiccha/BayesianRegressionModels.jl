@@ -181,23 +181,23 @@ code_of(sb) = StanBlocks.stan_code(sb.model)
 
 const MATERN_BUILDERS = (
     exp_quad=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7)
     end),
     matern12=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern12)
     end),
     matern32=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern32)
     end),
     matern52=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern52)
     end),
     exponential=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:exponential)
     end),
 )
@@ -213,7 +213,7 @@ matern_builder(cov) = MATERN_BUILDERS[cov]
     # Both refusals are raised where the formula meets its data, before either
     # backend builds.
     exact = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + gp(x; cov=:matern32)
     end
     @test_throws "hsgp(...; cov=:matern32)" exact(matern_df())
@@ -221,12 +221,12 @@ matern_builder(cov) = MATERN_BUILDERS[cov]
     @test_throws "meaningful only with" BRM._brm_gp_period((; period=3.0), :hsgp, :matern32)
     coherent = @brm begin
         Omega ~ LKJCholesky(2, 2.0)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; by=g, cov=:matern52, cor=multigroup(Omega, 0.5))
     end
     @test_throws "with `cor=multigroup(...)` is not supported" coherent(matern_df())
     partial = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern32, centeredness=0.5)
     end
     @test_throws "partial centering" sbb(partial(matern_df()))
@@ -306,7 +306,7 @@ end
 @testset "RKBRMI: anisotropic and grouped Matérn weights" begin
     df = matern_df()
     aniso = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x, z; k=(4, 3), iso=false, cov=:matern52)
     end
     rk = RKBRMI(aniso(df))
@@ -319,7 +319,7 @@ end
     @test q(u) ≈ state.PHI * (weights .* draw.beta_raw) rtol=1e-11 atol=1e-12
 
     grouped = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, by=g, cov=:matern12)
     end
     rk = RKBRMI(grouped(df))
@@ -344,31 +344,31 @@ const MATERN_SHAPES = (
     levelcor=@brm(begin
         Omega ~ LKJCholesky(2, 2.0)
         mu ~ 1 + hsgp(x, z; k=(3, 3), iso=false, by=g, cor=Omega, cov=:matern32)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
     hyper=@brm(begin
         mu ~ 1 + hsgp(x; k=5, by=g, cov=:matern52)
         log(sd(hsgp(x))) ~ 1 + (1 | g)
         log(length_scale(hsgp(x))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
     projected=@brm(begin
         mu ~ 1 + hsgp(x; k=6, cov=:matern12, orthogonal_to=:intercept, at=pos, multiply=w)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
     anchored=@brm(begin
         mu ~ 1 + hsgp(x; k=6, by=g, anchor=0.0, cov=:matern52)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
     masked=@brm(begin
         mu ~ 1 + hsgp(x; k=5, rows=keep, cov=:matern12)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
     latent=@brm(begin
         log(xl) ~ 1 + (1 | g)
-        xl_obs ~ LogNormal(log(xl), 0.2)
+        xl_obs .~ LogNormal.(log.(xl), 0.2)
         mu ~ 1 + xl + hsgp(xl; k=6, domain=(0.02, 6.0), orthogonal_to=:linear, cov=:matern32)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end),
 )
 

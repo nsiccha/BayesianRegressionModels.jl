@@ -26,7 +26,7 @@ function build(data)
         amp ~ Normal(0, 1)
         @plate for i in eachindex(c)
             loc[i] = base .+ amp .* saturating(c[i], exp(log_s))
-            y[i] ~ Normal(loc[i], sigma)
+            y[i] .~ Normal.(loc[i], sigma)
         end
     end
 end
@@ -91,7 +91,7 @@ julia_cell(data) = @brm data begin
     @plate for i in eachindex(c)
         effect = 2.0 .* logistic.(exp(log_s) .* c[i]) .- 1.0
         loc[i] = base .+ amp .* effect
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -161,7 +161,7 @@ cell(data) = @brm data begin
     @plate for i in eachindex(c)
         effect = 2.0 .* inv_logit.(exp(log_s) .* c[i]) .- 1.0
         loc[i] = base .+ amp .* effect
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 # One scalar `inv_logit` per row, as the reported cell calls it.
@@ -257,7 +257,7 @@ prims_cell(data) = @brm data begin
         w = fill(base, length(c[i])) .+ zeros(length(c[i]))
         loc[i] = w .+ amp .* z[2:(length(c[i]) + 1)] .+
             exp(log_s) .* logsumexp(c[i]) .+ 0.1 .* log1pexp.(c[i])
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -286,7 +286,7 @@ normcdf_cell(data) = @brm data begin
         below = normcdf((0.05 - base) / exp(log_s))
         share = normcdf.((c[i] .- base) ./ exp(log_s)) .- below
         loc[i] = amp .* share .+ norminvcdf(logistic(base))
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 
@@ -350,7 +350,7 @@ joined_fields(data) = @brm data begin
     u_c ~ 0 + car(zone; edges=(from, to), type=:bym2)
     u = vcat(u_a, u_b, u_c)
     @plate for s in eachindex(y)
-        y[s] ~ Normal(u[uidx[s]], sigma)
+        y[s] .~ Normal.(u[uidx[s]], sigma)
     end
 end
 
@@ -360,7 +360,7 @@ joined_in_cell(data) = @brm data begin
     u_b ~ 0 + car(zone; edges=(from, to), type=:bym2)
     u_c ~ 0 + car(zone; edges=(from, to), type=:bym2)
     @plate for s in eachindex(y)
-        y[s] ~ Normal(vcat(u_a, u_b, u_c)[uidx[s]], sigma)
+        y[s] .~ Normal.(vcat(u_a, u_b, u_c)[uidx[s]], sigma)
     end
 end
 
@@ -374,7 +374,7 @@ joined_lps(data) = @brm data begin
     m_b ~ 1 + x
     m = vcat(m_a, m_b)
     @plate for s in eachindex(y)
-        y[s] ~ Normal(m[idx[s]], sigma)
+        y[s] .~ Normal.(m[idx[s]], sigma)
     end
 end
 
@@ -384,9 +384,9 @@ scope_calls(data) = @brm data begin
     b ~ Normal(0, 1)
     steps = cumsum([a, b, a])
     level = fill(a, 3) + zeros(3)
-    p = logistic([a, b, a])
-    q = normcdf([a, b, a])
-    y ~ Normal(steps + level + p + q + logsumexp([a, b]), sigma)
+    p = logistic.([a, b, a])
+    q = normcdf.([a, b, a])
+    y .~ Normal.(steps .+ level .+ p .+ q .+ logsumexp([a, b]), sigma)
 end
 
 function check_transported(brmi, name)
@@ -441,24 +441,24 @@ scope_logistic(data) = @brm data begin
     sigma ~ Exponential(1)
     a ~ Normal(0, 1)
     b ~ Normal(0, 1)
-    q = logistic(x)
-    p = logistic(a + q[rows])
+    q = logistic.(x)
+    p = logistic.(a .+ q[rows])
     e = logistic(b) * exp(a)
-    y ~ Normal(p + e + b * logistic(a), sigma)
+    y .~ Normal.(p .+ e .+ b * logistic(a), sigma)
 end
 
 # A location summand computed from `logistic` and multiplied by a parameter's
-# `exp`: RKBRMI emits `p .+ e .* exp.(a)`, which binds from ReactiveKernelsPPL
+# `exp`: RKBRMI emits `p .+ e * exp.(a)`, which binds from ReactiveKernelsPPL
 # 0.1.3 (RK snag rkppl-leaf-colum-59c22941; before, `bind_data` raised `term
 # references missing column _rkppl_leaf_1`).
 scope_logistic_product(data) = @brm data begin
     sigma ~ Exponential(1)
     a ~ Normal(0, 1)
     b ~ Normal(0, 1)
-    q = logistic(x)
-    p = logistic(a + q[rows])
+    q = logistic.(x)
+    p = logistic.(a .+ q[rows])
     e = logistic(b) * exp(a)
-    y ~ Normal(p + e * exp(a), sigma)
+    y .~ Normal.(p .+ e * exp(a), sigma)
 end
 
 @stestset "model-scope logistic is elementwise on RKBRMI" begin
@@ -469,7 +469,7 @@ end
     main = sprint(Base.show_unquoted, BRM._rk_emit_ast(BRM._brm_rk_plan(brmi)).main)
     @test occursin("p = logistic.(a .+ q[rows])", main)
     @test occursin("e = logistic.(b) .* exp.(a)", main)
-    @test occursin("y .~ Normal.(.+(p, e, b .* logistic.(a)), sigma)", main)
+    @test occursin("y .~ Normal.((p .+ e) .+ b * logistic.(a), sigma)", main)
     @test !occursin(r"(?<![\w.])logistic\(", main)
     # `logistic` of a data column is data on both backends, like `exp(x)`.
     @test :q in map(a -> a.name, last(BRM._brm_resolve_data_assignments(brmi)))
@@ -477,7 +477,7 @@ end
     product = scope_logistic_product((; x=[-0.6, 0.1, 0.8, 1.4], rows=[1, 3, 2, 4, 3],
         y=[0.9, 1.6, 1.1, 1.8, 1.4]))
     main = sprint(Base.show_unquoted, BRM._rk_emit_ast(BRM._brm_rk_plan(product)).main)
-    @test occursin("y .~ Normal.(p .+ e .* exp.(a), sigma)", main)
+    @test occursin("y .~ Normal.(p .+ e * exp.(a), sigma)", main)
     check_transported(product, "model-scope-logistic-product")
 end
 

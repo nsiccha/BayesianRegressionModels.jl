@@ -21,7 +21,7 @@ const BUILDER = @brm begin
     sd(:, mean_intercept) ~ LocationScale(0.,2026.1,TDist(3))
     sd(:, mean_slope) ~ LocationScale(0.,2026.1,TDist(3))
     sd(:, scale_intercept) ~ LocationScale(0.,2026.1,TDist(3))
-    p_size ~ Normal(mu,exp(logsigma))
+    p_size .~ Normal.(mu,exp.(logsigma))
 end
 
 function total_model(out)

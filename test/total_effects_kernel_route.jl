@@ -24,8 +24,8 @@ kernel_totals_builder = @brm begin
     log_CL ~ 1 + weight + (1 | p | subject)
     pk = groups(pk_subject => subject)
     @plate for i in eachindex(log_CL)
-        pred[i] = exp(-exp(log_CL[i]) .* pk_time[pk[i]])
-        pk_y[pk[i]] ~ Normal(pred[i], sigma)
+        pred[i] = exp.(-exp(log_CL[i]) .* pk_time[pk[i]])
+        pk_y[pk[i]] .~ Normal.(pred[i], sigma)
     end
 end
 

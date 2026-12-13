@@ -40,7 +40,7 @@ function check_gaussian_emission(n)
         mu ~ 1 + x
         effect(mu, :) ~ Normal(0, 1)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     backend = check_rk_source_roundtrip(RKBRMI(brmi))
     names = coordinate_names(backend.model.layout)

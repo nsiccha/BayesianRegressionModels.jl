@@ -1,10 +1,9 @@
 # The fixtures are complete format-2 exports from BRM 0.2.351 (8f1add0e).
-# Regenerate them by running this file against that revision with --write-fixture.
+# Regenerate them by running that revision's file with --write-fixture.
 using Test, Serialization, Distributions, BayesianRegressionModels
 using ReactiveKernels, ReactiveKernelsPPL
-# The models below are written as they were at 0.2.351, Stan token
-# `normal(...)` in a cell included, because a replay checks the exported
-# state's authored model text. An RK cell resolves that token only while
+# Keep the 0.2.351 names, including the Stan token `normal` in a cell,
+# and make the broadcasts explicit. An RK cell resolves that token only while
 # BRM's StanBlocks extension is loaded (StanBlocks is a weak dependency
 # since 0.2.443).
 import StanBlocks
@@ -15,7 +14,7 @@ const cell_fixture = joinpath(@__DIR__, "fitted_state_programs", "cell_arithmeti
 curves(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; by=site, k=2, c=1.5) + hsgp(w; by=batch, k=3, c=1.5) + (1 | batch)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const training = (; site=repeat(["west", "east"], 6), batch=repeat([7, 2, 5], 4),
     x=collect(range(-1, 1; length=12)), w=sin.(1.0:12.0), y=cos.(1.0:12.0))
@@ -25,8 +24,8 @@ offsets(d) = @brm d begin
     b ~ Normal(0, 1)
     sigma ~ Exponential(1)
     @plate for i in eachindex(x)
-        loc[i] = (a + x[i] + 0.5) - b
-        y[i] ~ normal(loc[i], sigma)
+        loc[i] = (a .+ x[i] .+ 0.5) .- b
+        y[i] .~ normal.(loc[i], sigma)
     end
 end
 const cell_data = (; x=[[0.1, 0.2], [1.0]], y=[[0.3, 0.4], [0.8]])
@@ -40,7 +39,7 @@ visits(d) = @brm d begin
     effect(rate, Intercept) ~ Normal(0, 1)
     @plate for i in eachindex(time)
         loc[i] = exp.(-exp(rate[i]) .* time[i])
-        y[i] ~ normal(loc[i], sigma)
+        y[i] .~ normal.(loc[i], sigma)
     end
 end
 shifted_visits(d) = @brm d begin
@@ -49,7 +48,7 @@ shifted_visits(d) = @brm d begin
     effect(rate, Intercept) ~ Normal(0, 1)
     @plate for i in eachindex(time)
         loc[i] = exp.(-exp(rate[i] + 0.5) .* time[i])
-        y[i] ~ normal(loc[i], sigma)
+        y[i] .~ normal.(loc[i], sigma)
     end
 end
 const plate_models = (; visits, shifted_visits)
@@ -66,7 +65,7 @@ readings(d) = @brm d begin
     drift ~ 0 + hsgp(visit_time; by=visit_subject, k=2)
     visit_rows = groups(visit_subject => subject)
     @plate for i in eachindex(base)
-        level[visit_rows[i]] ~ Normal(base[i] .+ drift[visit_rows[i]], sigma)
+        level[visit_rows[i]] .~ Normal.(base[i] .+ drift[visit_rows[i]], sigma)
     end
 end
 const readings_data = (; subject=["a", "b", "c", "d"],
@@ -202,14 +201,14 @@ end
         old = deserialize(plate_fixture(name))
         current = brm_fitted_state(RKBRMI(build(plate_data)))
         @test old.format == current.format == 2
-        # Only the loop of the observation differs, and the helpers where the
-        # cell adds.
+        # The observation now loops over cells. The shifted model's scalar
+        # addition now appears directly in the program.
         k = findfirst(startswith(over_response), old.program)
         @test k !== nothing
         @test !any(startswith(over_response), current.program)
         @test replace(old.program[k], over_response => over_cells) in current.program
         @test ("binding: _rk_kernel_stan_add" in old.program) == (name === :shifted_visits)
-        @test any(contains("stan_add(x, y)"), current.program) == (name === :shifted_visits)
+        @test any(contains("exp(rate[i] + 0.5)"), current.program) == (name === :shifted_visits)
 
         # Two of the fitted subjects in another order, with other visits.
         design = (; subject=["s3", "s1"], weight=[68.0, 61.0],

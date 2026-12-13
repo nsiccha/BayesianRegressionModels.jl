@@ -22,37 +22,37 @@ hyper_grouped_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ 1 + (1 | g)
     log(sd(hsgp(x))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_smooth_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ 1 + s(x)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_ungrouped_ranef_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4)
     log(length_scale(hsgp(x))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_unmatched_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(z))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_prior_rhs_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ LogNormal(0, 1)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_ungrouped_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4)
     log(length_scale(hsgp(x))) ~ 1
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_intercept_prior_model(df) = @brm df begin
@@ -61,20 +61,20 @@ hyper_intercept_prior_model(df) = @brm df begin
     log(sd(hsgp(x))) ~ 1 + (1 | g)
     length_scale(:, hsgp(x)) ~ Normal(0, 0.5)
     sd(:, hsgp(x)) ~ Normal(0, 0.5)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_mixed_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_prior_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ 1 + (1 | g)
     log(sd(hsgp(x))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 # Hand-built constrained axes, as in test/prior_only_coordinates.jl: the

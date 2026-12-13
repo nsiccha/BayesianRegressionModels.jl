@@ -11,7 +11,7 @@ end
     dotted = @brm begin
         sigma ~ Exponential(1)
         scale = hypot.(sigma, extra)
-        y ~ Normal(0, scale)
+        y .~ Normal.(0, scale)
     end
     model = dotted((; y=[0.1], extra=[0.2]))
     @test occursin("hypot.(sigma, extra)", string(model))
@@ -29,7 +29,7 @@ end
                 log_sigma ~ Normal(0, 1)
                 sigma = exp(log_sigma) * gain
                 scale = hypot.(sigma, extra)
-                y ~ Normal(0, scale)
+                y .~ Normal.(0, scale)
             end
             model = builder(data)
             backend, problem = consumer_problem(model)
@@ -62,14 +62,14 @@ end
     control = @brm data begin
         log_sigma ~ Normal(0, 1)
         sigma = exp(log_sigma)
-        scale = sqrt(sigma^2 + extra^2)
-        y ~ Normal(0, scale)
+        scale = sqrt.(sigma^2 .+ extra.^2)
+        y .~ Normal.(0, scale)
     end
     stable = @brm data begin
         log_sigma ~ Normal(0, 1)
         sigma = exp(log_sigma)
-        scale = hypot(sigma, extra)
-        y ~ Normal(0, scale)
+        scale = hypot.(sigma, extra)
+        y .~ Normal.(0, scale)
     end
     _, control_problem = consumer_problem(control)
     _, stable_problem = consumer_problem(stable)
@@ -80,7 +80,7 @@ end
     @test isfinite(LogDensityProblems.logdensity(stable_problem, [360.0]))
     inline = @brm data begin
         log_sigma ~ Normal(0, 1)
-        y ~ Normal(0, hypot(exp(log_sigma), extra))
+        y .~ Normal.(0, hypot.(exp(log_sigma), extra))
     end
     _, inline_problem = consumer_problem(inline)
     for u in ([0.0], [360.0])
@@ -89,8 +89,8 @@ end
     end
     # A fitted data-only assignment follows the same elementwise contract.
     data_only = @brm (; x=[1e200, 1e-200], z=[2e200, 2e-200], y=[0.0, 0.0]) begin
-        scale = hypot(x, z)
-        y ~ Normal(0, scale)
+        scale = hypot.(x, z)
+        y .~ Normal.(0, scale)
     end
     _, data_problem = consumer_problem(data_only)
     @test isfinite(LogDensityProblems.logdensity(data_problem, Float64[]))
@@ -103,11 +103,11 @@ end
     data = (; x=[-0.4, 0.2, 0.7], z=[0.2, -0.3, 0.5], y=[0.1, -0.2, 0.3])
     for (label, builder) in (("data-term", @brm(begin
                 mu ~ 1 + hypot(x, z)
-                y ~ Normal(mu, 1)
+                y .~ Normal.(mu, 1)
             end)), ("offset", @brm(begin
                 a ~ Normal(0, 1)
                 mu ~ 1 + offset(hypot(a, x))
-                y ~ Normal(mu, 1)
+                y .~ Normal.(mu, 1)
             end)))
         @testset "$label" begin
             model = builder(data)

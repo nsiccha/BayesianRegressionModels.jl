@@ -35,39 +35,39 @@ enzyme_problem(rk) = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzy
 # The sine kernels in code order, and the literal terms they must reproduce.
 const SINE = (:exp_quad, :matern12, :matern32, :matern52)
 const CHOSEN = @brm begin
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
     mu ~ 0 + hsgp(x; k=7, cov=cov_by(kernel, :exp_quad, :matern12, :matern32, :matern52))
 end
 const LITERAL = (
     exp_quad=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7)
     end),
     matern12=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern12)
     end),
     matern32=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern32)
     end),
     matern52=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern52)
     end),
     periodic=@brm(begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:periodic, period=6.0)
     end),
 )
 # With the periodic kernel listed, the period is the term's, whatever the code.
 const CYCLIC_KERNELS = (:exp_quad, :periodic, :matern32)
 const CYCLIC = @brm begin
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
     mu ~ 0 + hsgp(x; k=7, period=6.0, cov=cov_by(kernel, :exp_quad, :periodic, :matern32))
 end
 const DATA_K = @brm begin
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
     mu ~ 0 + hsgp(x; k=kk, cov=cov_by(kernel, :exp_quad, :matern32))
 end
 
@@ -96,17 +96,17 @@ end
     @test_throws "must be one integer" sbb(CHOSEN(kernel_df(; kernel=1.5)))
     # `:exponential` is brms's name for `:matern12`, so it is listed once.
     aliased = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, cov=cov_by(kernel, :exponential, :matern52))
     end
     @test sbb(aliased(kernel_df(; kernel=1))).data[:nu_hsgp_x] == 0.5
     twice = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, cov=cov_by(kernel, :matern12, :exponential))
     end
     @test_throws "each kernel once" sbb(twice(kernel_df()))
     unknown = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, cov=cov_by(kernel, :exp_quad, :matern42))
     end
     @test_throws "lists literal kernels" sbb(unknown(kernel_df()))
@@ -114,19 +114,19 @@ end
     df = kernel_df()
     # The exact GP has no data-chosen kernel; the Hilbert-space term does.
     exact = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + gp(x; cov=cov_by(kernel, :exp_quad, :periodic), period=6.0)
     end
     @test_throws "hsgp(...; cov=cov_by(…))" sbb(exact(df))
     # The period belongs to the periodic kernel: required when it is listed,
     # refused when it is not.
     no_period = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, cov=cov_by(kernel, :exp_quad, :periodic))
     end
     @test_throws "requires a numeric `period=`" sbb(no_period(df))
     stray_period = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, period=6.0, cov=cov_by(kernel, :exp_quad, :matern32))
     end
     @test_throws "meaningful only with" sbb(stray_period(df))
@@ -134,12 +134,12 @@ end
     # literal-kernel constructions; a list with the periodic kernel takes that
     # kernel's one-axis surface.
     partial = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, centeredness=0.5, cov=cov_by(kernel, :exp_quad, :matern32))
     end
     @test_throws "centeredness" sbb(partial(df))
     extrapolated = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=5, period=6.0, extrapolate=:clamp,
             cov=cov_by(kernel, :exp_quad, :periodic))
     end
@@ -193,14 +193,14 @@ end
     @test allequal(programs)
     # At k >= 2 the data-k program has the literal term's density.
     literal = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=7, cov=:matern32)
     end
     same_density(enzyme_problem(RKBRMI(DATA_K(kernel_df(; kernel=2, kk=7)))),
         enzyme_problem(RKBRMI(literal(kernel_df()))))
     # A literal `k = 0` is the same empty term.
     off = @brm begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 0 + hsgp(x; k=0)
     end
     rk = RKBRMI(off(kernel_df()))

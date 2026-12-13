@@ -1,18 +1,20 @@
 using Test, BayesianRegressionModels, StanBlocks, BridgeStan
 using TreeArrays, Statistics, Tables, LogDensityProblems
 
-const RAGGED_TOPLEVEL = @brm begin
+const RAGGED_OUTPUT = @brm begin
     theta ~ Normal(0, 1)
     @plate for i in eachindex(x)
         mu[i] = theta .+ x[i]
     end
-    y ~ Normal(mu, 0.5)
+    @plate for i in eachindex(x)
+        y[i] .~ Normal.(mu[i], 0.5)
+    end
 end
 
 const RAGGED_IN_CELL = @brm begin
     theta ~ Normal(0, 1)
     @plate for i in eachindex(x)
-        y[i] ~ Normal(theta .+ x[i], 0.5)
+        y[i] .~ Normal.(theta .+ x[i], 0.5)
     end
 end
 
@@ -117,8 +119,8 @@ function check_ragged_outputs(sb, data)
     @test bytes < sizeof(backing) ÷ 10
 end
 
-@testset "ragged draw trees: top-level and in-cell responses" begin
-    for builder in (RAGGED_TOPLEVEL, RAGGED_IN_CELL)
+@testset "ragged draw trees: a second plate and an in-cell response" begin
+    for builder in (RAGGED_OUTPUT, RAGGED_IN_CELL)
         sb = SBBRMI(builder(RAGGED_DATA); mod=@__MODULE__)
         check_ragged_outputs(sb, RAGGED_DATA)
     end
@@ -126,7 +128,7 @@ end
 
 @testset "ragged draw trees: changed design and omitted response" begin
     design = (; x=[[0.1, 0.3, 0.6], [-0.2], [0.8, 1.0]])
-    for builder in (RAGGED_TOPLEVEL, RAGGED_IN_CELL)
+    for builder in (RAGGED_OUTPUT, RAGGED_IN_CELL)
         fitted = SBBRMI(builder(RAGGED_DATA); mod=@__MODULE__)
         replayed = reprocess(fitted, design)
         d = brm_descriptor(replayed)

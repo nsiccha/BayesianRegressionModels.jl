@@ -84,17 +84,17 @@ end
 b0 = @brm begin
     mu ~ 1
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 btrue = @brm begin
     mu ~ 1 + x1 + x2 + x5
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 bfull = @brm begin
     mu ~ 1 + x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 sample_fit(b0, data, "m0", 43001)

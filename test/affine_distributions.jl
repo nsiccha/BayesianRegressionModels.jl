@@ -9,8 +9,8 @@ const BRM = BayesianRegressionModels
 
 @testset "affine composition retains the complete base distribution" begin
     builder = @brm begin
-        y_normal ~ LocationScale(0.1, 2.0, Normal(5.0, 0.3))
-        y_laplace ~ LocationScale(-0.2, 1.5, Laplace(0.7, 0.4))
+        y_normal .~ LocationScale.(0.1, 2.0, Normal(5.0, 0.3))
+        y_laplace .~ LocationScale.(-0.2, 1.5, Laplace(0.7, 0.4))
     end
     data = (; y_normal=[9.7, 10.2, 10.8], y_laplace=[0.2, 0.7, 1.1])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
@@ -32,7 +32,7 @@ end
 @testset "affine prior uses the same transformation and Jacobian" begin
     builder = @brm begin
         beta ~ LocationScale(0.1, 2.0, Normal(5.0, 0.3))
-        y ~ Normal(beta, 1.0)
+        y .~ Normal.(beta, 1.0)
     end
     descriptor = brm_descriptor(builder, (; y=[9.8, 10.6]);
         mod=@__MODULE__, highlights=())

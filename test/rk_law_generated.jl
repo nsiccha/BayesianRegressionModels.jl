@@ -49,22 +49,22 @@ const DATA = (; x=collect(range(-1.0, 1.0; length=12)),
 const MODELS = [
     "HSGP" => data -> @brm(data, begin
         a ~ Normal(0, 1)
-        kept ~ Normal(a + x, 1)
+        kept .~ Normal.(a .+ x, 1)
         mu ~ 0 + hsgp(x; k=3, extrapolate=:clamp, anchor=0.0)
         length_scale(mu, hsgp(x)) ~ Uniform(length_scale_floor, 2.0)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end),
     "group effects" => data -> @brm(data, begin
         a ~ Normal(0, 1)
-        kept ~ Normal(a + x, 1)
+        kept .~ Normal.(a .+ x, 1)
         mu ~ 0 + (1 | g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end),
     "component" => data -> @brm(data, begin
         a ~ Normal(0, 1)
-        kept ~ Normal(a + x, 1)
+        kept .~ Normal.(a .+ x, 1)
         mu ~ generated_smooth(x)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end),
 ]
 

@@ -38,7 +38,7 @@ arguments remain ordinary expressions.
 
 ```julia
 brmi = @brm df begin
-    y ~ Normal(loc, err)
+    y .~ Normal.(loc, err)
     loc ~ 1 + age + (1 | subj)
     err ~ Exponential(1)
 end
@@ -392,7 +392,7 @@ response column supplies each interval's lower endpoint and `upper` supplies
 its upper endpoint:
 
 ```julia
-y_lower ~ interval_censored(Normal(mu, sigma); upper=y_upper)
+y_lower .~ interval_censored.(Normal.(mu, sigma), y_upper)
 ```
 
 Each row contributes the base family's probability over `(y_lower, y_upper]`,
@@ -432,7 +432,7 @@ The observed response column holds the lowest category the record allows,
 and `upper` names a column holding the highest:
 
 ```julia
-y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta); upper=y_max)
+y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)
 ```
 
 Each row contributes `log P(y_min ≤ Y ≤ y_max)`, the summed probability of its
@@ -697,7 +697,7 @@ function factor end
 """
     mi(y)
 
-Missing-data marker. Wrap a response LHS (`mi(y) ~ Normal(...)`) to opt
+Missing-data marker. Wrap a response LHS (`mi(y) .~ Normal.(...)`) to opt
 into the brms-style observed/imputed split: observed rows feed the
 likelihood, missing rows become parameters drawn from the same family.
 For a correlated continuous block, use
@@ -783,7 +783,7 @@ except that a column only a `constant(...)` reads is listed here but not in
 the descriptor's replay schema, because replay keeps the fitted constant. A
 name read but declared nowhere is listed as a column. A `@plate` cell's own
 names, its `=` locals and the latents it declares with `~` on a bare name
-(`z ~ Normal(m[i], s)`, `T::shares(total[i]) ~ …`), are never columns.
+(`z ~ Normal(m[i], s)`, `T::shares(total[i]) .~ …`), are never columns.
 """
 brm_columns(b::BRMBuilder) = b.columns
 
@@ -1014,7 +1014,8 @@ function _brm_builder_code(x::Expr; df=nothing)
             key in inventory.responses || key in inventory.latent ||
             key in inventory.data)]))
     finalize = :($_brm_with_documentation($_brm_finalize_operations(
-        (;$(keys(alllocals)...)), __caps__, $forward), $(QuoteNode(documentation))))
+        (;$(keys(alllocals)...)), __caps__, $forward,
+        $(QuoteNode(_brm_statement_locations(source)))), $(QuoteNode(documentation))))
     # ONE shared builder body, parameterised on the `__df__` symbol. Nonlocals
     # bind via the @getproperty (hasproperty→MissingColumn) fallback so a name
     # that isn't a df column (e.g. a multi-equation predictor/param like
@@ -1139,9 +1140,9 @@ elseif isxcall(x, :~) && isxcall(x.args[2], :mi) &&
        length(x.args[2].args) == 2 && Meta.isexpr(x.args[2].args[2], :vect)
     _, lhs, rhs = x.args
     _parse_joint_response!(lhs.args[2], rhs; info, impute=true)
-elseif isxcall(x, :~) && Meta.isexpr(x.args[2], :tuple)
-    _, lhs, rhs = x.args
-    _parse_broadcast_lhs!(lhs, rhs; info)
+elseif (isxcall(x, :~) || isxcall(x, :.~)) && Meta.isexpr(x.args[2], :tuple)
+    head, lhs, rhs = x.args
+    _parse_broadcast_lhs!(lhs, rhs; info, head)
 elseif isxcall(x, :~) && _is_hyper_lhs(x.args[2])
     _, lhs, rhs = x.args
     _parse_hyper!(lhs, rhs; info)
@@ -1150,14 +1151,18 @@ elseif isxcall(x, :.~) && _is_optional_prior_lhs(x.args[2])
                    info, optional=true)
 elseif isxcall(x, :.~) && _is_effect_lhs(x.args[2])
     _parse_effect!(x.args[2], _brm_elementwise_law(x); info)
-elseif isxcall(x, :.~) && !(x.args[2] isa Symbol)
+elseif isxcall(x, :.~) && !(x.args[2] isa Symbol) && !_brm_is_response_call(x.args[2])
     parse!(_brm_vector_declaration(x); info)
 elseif _brm_sampling_statement(x)
     head, lhs, rhs = x.args
+    # Under `.~`, `Family.(args...)` is one law per entry and `Family(args...)`
+    # one law every entry is drawn from. The analyses below read the law's
+    # call; the statement keeps which of the two was written.
+    dotted_law = head === :.~ && _brm_is_broadcast_call(rhs)
     if head === :.~
-        _brm_is_broadcast_call(rhs) || throw(ArgumentError(
+        dotted_law || Meta.isexpr(rhs, :call) || throw(ArgumentError(
             "@brm: write an elementwise observation as `$lhs .~ Family.(args...)`"))
-        rhs = Expr(:call, rhs.args[1], rhs.args[2].args...)
+        dotted_law && (rhs = Expr(:call, rhs.args[1], rhs.args[2].args...))
     end
     legacy_kernel_doblock = _is_brm_legacy_kernel_doblock(rhs)
     # Shield brms-style `(e | ID | g)` ranef IDs from parselocals! so the bare
@@ -1176,8 +1181,10 @@ elseif _brm_sampling_statement(x)
     parselocals!(response; info, val=:maybelocal)
     hasproperty(info, :inventory) &&
         _brm_inventory_statement!(info.inventory, response, rhs, legacy_kernel_doblock, read_before)
-    operation = head === :.~ ? _brm_broadcast_observation : :~
-    value = _brm_plumbing_call(Symbol("@x"), Expr(:call, operation, lhs, rhs))
+    statement = head === :.~ ?
+        Expr(:call, _brm_broadcast_observation, lhs, rhs, dotted_law) :
+        Expr(:call, :~, lhs, rhs)
+    value = _brm_plumbing_call(Symbol("@x"), statement)
     parsed = _brm_plumbing_call(Symbol("@n"), Expr(:(=), lhs, value))
     legacy_kernel_doblock ?
         Expr(:block, :($_brm_depwarn_kernel_doblock()), parsed) : parsed
@@ -1241,7 +1248,7 @@ _is_brm_scan(x) = Meta.isexpr(x, :macrocall) && !isempty(x.args) &&
 # entries by literal index and its one `for` loop steps the rest at a fixed
 # lag; every array the block writes at an index (`stock[t] = …`) is carried,
 # and after the block each is a model value under its own name, read like an
-# assignment's (`y ~ Poisson(stock)`). A bare `=` local of the loop stays a
+# assignment's (`y .~ Poisson.(stock)`). A bare `=` local of the loop stays a
 # local of the step.
 #
 # The block is one assignment of its first carried array, whose value is the
@@ -1667,13 +1674,67 @@ function _brm_plate_check_observed(lhs, i, bare_bindings, output_set)
 end
 
 _brm_sampling_statement(x) = isxcall(x, :~) || isxcall(x, :.~)
+# A response that is a column read through a marker, `mi(y)` or `ragged(y)`:
+# `mi(y) .~ Normal.(mu, sigma)` is an observation by entry, not a declared
+# vector.
+_brm_is_response_call(lhs) = isxcall(lhs, :mi) || isxcall(lhs, :ragged)
 
-function _brm_check_cell_broadcast_family(scope, head)
+_brm_cell_ref(scope, arg) = Meta.isexpr(arg, :call, 2) &&
+    _sb_cell_binding(scope, first(arg.args)) === Ref
+
+# Each ordinal cell supplies a single vector of cutpoints. Both emitters
+# receive that vector as a whole value after the broadcast is lowered.
+function _brm_cell_thresholds(scope, arg)
+    cuts = _brm_cell_ref(scope, arg) ? arg.args[2] : arg
+    (cuts === :nothing || cuts === nothing) && throw(ArgumentError(
+        "@brm: an in-cell `Ordinal` takes its thresholds explicitly. " *
+        "Only a model-scope response has a fitted level table."))
+    cuts
+end
+
+function _brm_check_cell_broadcast_family(scope, law)
+    head, tuple = law.args
     family = _sb_cell_binding(scope, head)
     _rk_joint_observation(family) && throw(ArgumentError(
         "@brm: a broadcast cell draw requires an elementwise law. " *
         "For one joint event write `x ~ $head(...)`."))
+    if family === coarsened && !isempty(tuple.args) && _brm_is_broadcast_call(first(tuple.args))
+        return _brm_check_cell_broadcast_family(scope, first(tuple.args))
+    end
+    if family === Ordinal
+        args = filter(arg -> !Meta.isexpr(arg, (:kw, :parameters)), tuple.args)
+        if length(args) in (4, 5) && !_brm_cell_ref(scope, args[4])
+            cuts = args[4]
+            _brm_cell_thresholds(scope, cuts)
+            throw(ArgumentError("@brm: a cell's `Ordinal` takes one threshold vector " *
+                "for the cell. Write `Ref($cuts)` in position four so every observation " *
+                "receives the whole vector."))
+        end
+    end
     nothing
+end
+
+# The two emitters read a wrapper's base constructor one entry at a time.
+# Keep the dots inside its arguments, e.g. the product in TDist.(nu .* w[i]).
+_brm_cell_base_call(base) = _brm_is_broadcast_call(base) ?
+    Expr(:call, first(base.args), last(base.args).args...) : base
+
+# After _brm_cell_draw strips the outer broadcast, a bounded observation
+# still has its base constructor and positional bounds. Both emitters take
+# a scalar family expression and named bounds.
+function _brm_cell_bound_arguments(f, law::Expr)
+    names = _brm_julia_bound_arguments(f)
+    (isempty(names) || length(law.args) != length(names) + 2) && return law
+    head, base = law.args[1:2]
+    base = _brm_cell_base_call(base)
+    Meta.isexpr(base, :call) || return law
+    bounds = Expr(:parameters)
+    for (name, value) in zip(names, law.args[3:end])
+        Meta.isexpr(value, (:kw, :parameters)) && return law
+        value === :nothing || value === nothing ||
+            push!(bounds.args, Expr(:kw, name, value))
+    end
+    Expr(:call, head, bounds, base)
 end
 
 # Strip only the outer broadcast. Dots in the arguments are Julia operations
@@ -1684,11 +1745,15 @@ function _brm_cell_draw(stmt, checks)
     _brm_is_broadcast_call(rhs) || throw(ArgumentError(
         "@brm: write an elementwise cell law as `$lhs .~ Family.(args...)`"))
     head, tuple = rhs.args
-    args = copy(tuple.args)
+    # A latent through a bijection (`T::shares(total) .~ Law.(args…)`) carries
+    # it as internal keywords (`_brm_desugar_cell_statement`), kept on the draw.
+    internal(arg) = Meta.isexpr(arg, :kw, 2) && arg.args[1] in (:_brm_bijection, :_brm_total)
+    bijection = filter(internal, tuple.args)
+    args = filter(!internal, tuple.args)
     any(arg -> Meta.isexpr(arg, :parameters) || Meta.isexpr(arg, :kw), args) &&
         throw(ArgumentError("@brm: a broadcast cell law takes positional arguments"))
     scope = Expr(:macrocall, Symbol("@__MODULE__"), LineNumberNode(0))
-    push!(checks, Expr(:call, _brm_check_cell_broadcast_family, scope, QuoteNode(head)))
+    push!(checks, Expr(:call, _brm_check_cell_broadcast_family, scope, QuoteNode(rhs)))
     if Meta.isexpr(lhs, :ref, 2) && isxcall(lhs.args[2], :(:))
         lhs.args[1] isa Symbol || throw(ArgumentError("@brm: a declared cell vector needs a name"))
         n = _brm_declared_extent(lhs.args[2], sprint(Base.show_unquoted, stmt))
@@ -1705,7 +1770,7 @@ function _brm_cell_draw(stmt, checks)
         end
         lhs = lhs.args[1]
     end
-    Expr(:call, :~, lhs, Expr(:call, head, args...))
+    Expr(:call, :~, lhs, Expr(:call, head, args..., bijection...))
 end
 
 function _brm_plate_outputs(body, i)
@@ -2062,9 +2127,13 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     cell = _brm_plate_loop(authored)[3]
     authored_stmts = Meta.isexpr(cell, :block) ? cell.args : Any[cell]
     source = _brm_plate_source(i, range, authored_stmts, cell_groupings, groupings)
+    # `statements` are the statements `rewritten` was lowered from, position by
+    # position: what a reader of the cell quotes, and where it sees which of
+    # `~` and `.~` the model wrote (`julia_cells.jl`).
     plate = (; index=i, anchor, first_axis,
         header, bindings=Tuple((; name, groupings[name]...) for name in cell_groupings),
-        authored_reads=_brm_plate_authored_reads(cell, i, groupings))
+        authored_reads=_brm_plate_authored_reads(cell, i, groupings),
+        statements=Tuple(stmts))
     block = Expr(:block, rewritten...)
     params = _brm_plate_formals(positionals, aliases, body, block)
     lambda = Expr(:->, Expr(:tuple, params...), _brm_plate_bind_inputs(block, params),
@@ -2160,6 +2229,8 @@ _brm_print_source(io::IO, x::Real, outer::Int=0; left::Bool=false) =
 _brm_print_source(io::IO, x::QuoteNode, outer::Int=0; left::Bool=false) = print(io, x)
 _brm_print_source(io::IO, x::LineNumberNode, outer::Int=0; left::Bool=false) = nothing
 function _brm_print_source(io::IO, x::Expr, outer::Int=0; left::Bool=false)
+    # A cell latent through a bijection as written (`T::shares(total) .~ …`).
+    x = _brm_cell_resugar(x)
     if _brm_is_doc(x)
         get(io, :brm_documentation, true) && _brm_print_doc(io, x.args[3])
         return _brm_print_source(io, x.args[4], outer; left)
@@ -2327,7 +2398,7 @@ function _parse_joint_response!(lhs::Expr, rhs; info, impute=false)
     Expr(:block, declaration, aliases...)
 end
 
-function _parse_broadcast_lhs!(lhs::Expr, rhs; info)
+function _parse_broadcast_lhs!(lhs::Expr, rhs; info, head::Symbol=:~)
     Meta.isexpr(lhs, :tuple) || error(
         "@brm: a broadcast LHS must use tuple syntax `(x, y)`")
     isempty(lhs.args) && error(
@@ -2344,7 +2415,7 @@ function _parse_broadcast_lhs!(lhs::Expr, rhs; info)
             "`effect(...)/sd(...)/cor(...) ~ ...` statement per target.")
     end
     Expr(:block, map(lhs.args) do elem
-        parse!(Expr(:call, :~, elem, deepcopy(rhs)); info)
+        parse!(Expr(:call, head, elem, deepcopy(rhs)); info)
     end...)
 end
 
@@ -2780,7 +2851,8 @@ function _brm_matrix_declaration(x::Expr)
         marker = lhs.args[1] === :eachrow ? _brm_matrix_rows_prior : _brm_matrix_cols_prior
         return Expr(:call, :~, array.args[1], Expr(:call, marker, m, n, law))
     end
-    Expr(:call, :~, array.args[1], Expr(:call, _brm_matrix_prior, m, n, _brm_element_law(x)))
+    Expr(:call, :~, array.args[1],
+        Expr(:call, _brm_matrix_prior, m, n, _brm_declared_element_law(x)))
 end
 
 function _brm_vector_declaration(x::Expr)
@@ -2796,7 +2868,17 @@ function _brm_vector_declaration(x::Expr)
         "@brm: `$spelled`: the declared index range must be `1:n`, with `n` an " *
         "integer, a scalar data field or an expression over data")
     Expr(:call, :~, lhs.args[1],
-         Expr(:call, _brm_vector_prior, range.args[3], _brm_element_law(x)))
+         Expr(:call, _brm_vector_prior, range.args[3], _brm_declared_element_law(x)))
+end
+# The element law of a declared vector or matrix, as written: `Normal.(log.(m),
+# s)` is Julia's broadcast, lowered like any value, so each dotted call applies
+# per entry and each undotted one is the call Julia makes of it.
+function _brm_declared_element_law(x::Expr)
+    law = x.args[3]
+    Meta.isexpr(law, :call) || _brm_is_broadcast_call(law) || error(
+        "@brm: `$(sprint(Base.show_unquoted, x))`: the right-hand side must be a " *
+        "scalar distribution, such as `Normal.(0.0, 1.0)`")
+    law
 end
 function _brm_element_law(x::Expr)
     law = _brm_undot(x.args[3])
@@ -3329,16 +3411,60 @@ struct _BRMBroadcastCall{F} <: Function
 end
 (call::_BRMBroadcastCall)(args...; kwargs...) = call.f.(args...; kwargs...)
 
+"""
+    _BRMJuliaCall(f)
+
+The undotted call `f(args...)` of an operator or math function on operands
+for which Julia gives it a whole-array meaning: the matrix power `M ^ 2`, the
+matrix exponential `exp(M)`, the solve `v / w`, the comparison `v == w` of two
+arrays as wholes. Calling it calls `f`; it prints as the call it is. The plain
+node of such a function is its entrywise call (`_brm_is_elementwise_builtin`).
+"""
+struct _BRMJuliaCall{F} <: Function
+    f::F
+end
+(call::_BRMJuliaCall)(args...; kwargs...) = call.f(args...; kwargs...)
+
 _brm_broadcast_reads_model(x) = x isa AbstractColumn
 _brm_broadcast_reads_model(x::Union{Tuple,AbstractArray}) = any(_brm_broadcast_reads_model, x)
 _brm_broadcast_reads_model(::AbstractArray{<:Number}) = false
 
 function _brm_formula_broadcast(owner, head, f, args...; kwargs...)
-    if (owner === assign || owner === _brm_broadcast_observation || _brm_prior_constructor(owner)) &&
-            (any(_brm_broadcast_reads_model, args) || any(_brm_broadcast_reads_model, values(kwargs)))
-        return ExprColumn(_BRMBroadcastCall(f, head), args...; kwargs...)
+    valued = owner === assign || owner === _brm_broadcast_observation ||
+        _brm_prior_constructor(owner)
+    # A law written `Normal.(mu, sigma)` is one law per entry: the law's own
+    # node, spelled dotted, whatever its arguments read.
+    # A dotted interval wrapper inside another law also needs its positional
+    # endpoint. The predictor term of the same name has no base law.
+    if valued && (_brm_prior_constructor(f) ||
+            _brm_keyword_bound_wrapper(f) && !isempty(args) && _brm_prior_expression(first(args)))
+        return _brm_dotted_law(f, args...; kwargs...)
+    end
+    if valued && (any(_brm_broadcast_reads_model, args) ||
+            any(_brm_broadcast_reads_model, values(kwargs)))
+        return _brm_dotted_call(head, f, args...; kwargs...)
     end
     f.(args...; kwargs...)
+end
+
+# The dotted call `f.(args...)` over model values. An operator or function
+# whose node already means the entrywise call (`_brm_is_elementwise_builtin`)
+# keeps that node, so `exp.(v)` and `a .+ b` reach every backend and analysis
+# as the entrywise `exp` and `+` they have always read; the node records the
+# dotted spelling. Any other callable broadcasts as Julia does.
+function _brm_dotted_call(head, f, args...; kwargs...)
+    # A call written under another name (`exp_alias.(v)`, `Base.exp.(v)`) keeps
+    # that name, as Julia's broadcast of the callable it binds.
+    isempty(kwargs) && _brm_is_elementwise_builtin(f) && head === nameof(f) &&
+        return _brm_dotted(f, args...)
+    ExprColumn(_BRMBroadcastCall(f, head), args...; kwargs...)
+end
+
+# A dotted operator as the model wrote it, `a .+ b`. One over literals alone
+# is the value Julia computes.
+function _brm_dotted_operator(head::Symbol, f, args...)
+    any(_brm_broadcast_reads_model, args) || return f.(args...)
+    _brm_is_elementwise_builtin(f) ? _brm_dotted(f, args...) : _brm_dotted_call(head, f, args...)
 end
 
 function _x_sampling_rhs(rhs, explicit)
@@ -3359,7 +3485,7 @@ _x(x::Expr, owner=nothing) = if isxcall(x, :~) || isxcall(x, _brm_broadcast_obse
     op, lhs, rhs = x.args
     explicit = op === _brm_broadcast_observation
     law = _x_sampling_rhs(rhs, explicit)
-    explicit ? Expr(:call, op, _x(lhs), law) :
+    explicit ? Expr(:call, op, _x(lhs), law, x.args[4:end]...) :
         Expr(:call, ExprColumn, _brm_formula_callee_expr(op), _x(lhs), law)
 elseif owner !== nothing && _brm_is_comprehension(x)
     # A comprehension in a value expression, or a call consuming a generator,
@@ -3368,7 +3494,10 @@ elseif owner !== nothing && _brm_is_comprehension(x)
     _brm_comprehension_column(x)
 elseif x.head == :call
     head = first(x.args)
-    callee = _brm_formula_callee_expr(_x(_brm_formula_call_head(x)))
+    # A dotted operator is the entrywise call of its plain operator, and the
+    # node records which of the two the model wrote (`_brm_is_dotted`).
+    plain = _brm_plain_operator(head)
+    callee = _brm_formula_callee_expr(_x(something(plain, head)))
     # An offset is a value expression inside a formula: its arithmetic has
     # the same meaning as a model-scope assignment, including matrix products.
     argument_owner = head === assign || head === :offset ? assign : owner
@@ -3376,8 +3505,10 @@ elseif x.head == :call
     if owner !== nothing && head in (:*, :.*) && length(args) == 2 &&
             !any(a -> Meta.isexpr(a, (:kw, :parameters)), args)
         Expr(:call, _brm_value_product, owner, callee, head === :.*, args...)
-    else
+    elseif isnothing(plain)
         fixcall(Expr(:call, ExprColumn, callee, args...))
+    else
+        fixcall(Expr(:call, _brm_dotted_operator, QuoteNode(head), callee, args...))
     end
 elseif owner !== nothing && _brm_is_broadcast_call(x)
     callee = _brm_formula_callee_expr(x.args[1])
@@ -3401,6 +3532,9 @@ elseif x.head == :do
     else
         Expr(x.head, _x.(x.args)...)
     end
+elseif x.head === Symbol("'") && length(x.args) == 1
+    # Julia's postfix `x'` is `adjoint(x)`.
+    _x(Expr(:call, :adjoint, only(x.args)), owner)
 elseif x.head == :->
     # The folded-in do-block lambda: capture it VERBATIM as an Expr rather than
     # recursing — its body is SLIC to splice into the emitted plate, NOT more @brm
@@ -3642,11 +3776,119 @@ struct ExprColumn{F} <: AbstractColumn
     f::F
     args::Tuple
     kwargs::NamedTuple
+    # The call as the model wrote it, which no backend reads. Bit 1: the call
+    # is dotted, `a .+ b`, `exp.(v)`, `Normal.(mu, s)` (`_brm_is_dotted`); model
+    # code follows Julia (BRM 0.3.0), so a dotted and an undotted call differ
+    # wherever an operand is an array. Bit `i + 1`: argument `i` of a dotted
+    # law was written `Ref(arg)`, one value shared by every entry
+    # (`_brm_is_shared`).
+    spelling::UInt8
     ExprColumn(@nospecialize(f), @nospecialize(args...); kwargs...) =
-        (kw = (;kwargs...); _check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw))
+        (kw = (;kwargs...); _check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw, 0x00))
     ExprColumn(@nospecialize(f::Type), @nospecialize(args...); kwargs...) =
-        (kw = (;kwargs...); _check_term_kwargs(f, kw); new{Type{f}}(f, args, kw))
+        (kw = (;kwargs...); _check_term_kwargs(f, kw); new{Type{f}}(f, args, kw, 0x00))
+    global _brm_spelled_column(@nospecialize(f), args::Tuple, kw::NamedTuple, spelling::UInt8) =
+        (_check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw, spelling))
+    global _brm_spelled_column(@nospecialize(f::Type), args::Tuple, kw::NamedTuple, spelling::UInt8) =
+        (_check_term_kwargs(f, kw); new{Type{f}}(f, args, kw, spelling))
 end
+
+const _BRM_DOTTED = 0x01
+_brm_spelling(x::ExprColumn) = getfield(x, :spelling)
+
+"""
+    _brm_is_dotted(x) -> Bool
+
+Whether the call `x` was written with a dot: `a .+ b`, `exp.(v)`,
+`Normal.(mu, sigma)`. A dotted call broadcasts; an undotted one has the
+meaning Julia gives the call for its operands (`julia_values.jl`).
+"""
+_brm_is_dotted(@nospecialize(_x)) = false
+_brm_is_dotted(x::ExprColumn) = _brm_spelling(x) & _BRM_DOTTED != 0x00
+
+# Whether argument `i` of the dotted law `x` was written `Ref(arg)`: Julia's
+# broadcast then hands every entry the whole of `arg`, as the cutpoints of
+# `OrderedLogistic.(eta, Ref(c))`.
+_brm_is_shared(@nospecialize(_x), ::Int) = false
+_brm_is_shared(x::ExprColumn, i::Int) =
+    1 <= i <= 7 && _brm_spelling(x) & (_BRM_DOTTED << i) != 0x00
+
+# The backends read the upper endpoint of a range and discrimination for an
+# estimated-threshold ordinal as keywords. A varying value must be positional
+# in the broadcast. Keep its spelling for shape checks and printing. Neither
+# family has a seventh argument, so its Ref bit is free.
+const _BRM_POSITIONAL_KEYWORD = 0x80
+_brm_keyword_bound_wrapper(@nospecialize(f)) = f === interval_censored || f === coarsened
+function _brm_positional_keyword(x::ExprColumn)
+    _brm_spelling(x) & _BRM_POSITIONAL_KEYWORD == 0x00 && return nothing
+    _brm_keyword_bound_wrapper(getf(x)) && return :upper
+    getf(x) === Ordinal && return :discrimination
+    nothing
+end
+
+# The dotted call `f.(args...; kwargs...)`, as a model writes it.
+_brm_dotted(@nospecialize(f), @nospecialize(args...); kwargs...) =
+    _brm_spelled_column(f, args, (; kwargs...), _BRM_DOTTED)
+
+# The dotted law `f.(args...; kwargs...)`. An argument written `Ref(arg)` is
+# the law's argument `arg`, as it is in the undotted law of one entry; the
+# node keeps that it was written so.
+function _brm_dotted_law(@nospecialize(f), @nospecialize(args...); kwargs...)
+    spelling = _BRM_DOTTED
+    unwrapped = Any[args...]
+    for (i, arg) in enumerate(args)
+        arg isa ExprColumn && getf(arg) === Ref && length(getargs(arg)) == 1 &&
+            isempty(getkwargs(arg)) || continue
+        i <= 7 || throw(ArgumentError(
+            "@brm: `Ref(...)` is read in the first seven arguments of a dotted law; " *
+            "`$f` has it in argument $i"))
+        unwrapped[i] = only(getargs(arg))
+        spelling |= _BRM_DOTTED << i
+    end
+    for (i, arg) in enumerate(unwrapped)
+        laws = _brm_stacked_laws(arg)
+        isnothing(laws) || (unwrapped[i] = laws)
+    end
+    if _brm_keyword_bound_wrapper(f) && length(unwrapped) == 2 && isempty(kwargs)
+        return _brm_spelled_column(f, (unwrapped[1],), (; upper=unwrapped[2]),
+            _BRM_DOTTED | _BRM_POSITIONAL_KEYWORD)
+    end
+    if f === Ordinal && length(args) == 5 && _brm_julia_is_nothing(args[4])
+        haskey(kwargs, :discrimination) && throw(ArgumentError(
+            "@brm: `Ordinal` got its discrimination twice, as the fifth argument and as `discrimination=`"))
+        # With thresholds estimated from the response, use the same three
+        # operands and fitted level table as Ordinal(structure, link, eta).
+        return _brm_spelled_column(f, Tuple(unwrapped[1:3]),
+            (; discrimination=unwrapped[5], kwargs...), spelling | _BRM_POSITIONAL_KEYWORD)
+    end
+    _brm_spelled_column(f, Tuple(unwrapped), (; kwargs...), spelling)
+end
+
+# A list of laws, as the components of a mixture are: `[Normal(m1, s), Normal(m2, s)]`.
+_brm_is_law_list(@nospecialize(x)) =
+    x isa AbstractVector && !isempty(x) && all(entry -> entry isa ExprColumn, x)
+# `vcat.(A, B)` in a dotted law is, for each entry, the list of that entry's
+# laws from `A` and `B`: the components of `MixtureModel.(vcat.(Normal.(m1, s),
+# Normal.(m2, s)), Ref(w))`. The node holds the list `[A, B]` every backend
+# reads, with `A` and `B` spelled as written; `nothing` for any other argument.
+function _brm_stacked_laws(@nospecialize(arg))
+    arg isa ExprColumn || return nothing
+    f = getf(arg)
+    f isa _BRMBroadcastCall && f.f === vcat && isempty(getkwargs(arg)) || return nothing
+    laws = getargs(arg)
+    !isempty(laws) && all(law -> law isa ExprColumn && _brm_prior_expression(law), laws) ||
+        return nothing
+    [laws...]
+end
+
+# `x`'s call with other operands, spelled as `x` is. Every pass that rebuilds
+# a call from an existing one uses this, so that the written spelling survives
+# rebinding, replay and merging.
+_brm_respelled(x::ExprColumn, @nospecialize(args...); kwargs...) =
+    _brm_spelled_column(getf(x), args, (; kwargs...), _brm_spelling(x))
+# The same, for a pass that also replaces the callable.
+_brm_respelled_as(x::ExprColumn, @nospecialize(f), @nospecialize(args...); kwargs...) =
+    _brm_spelled_column(f, args, (; kwargs...), _brm_spelling(x))
 
 """
     MultiMembershipTerm
@@ -3918,7 +4160,7 @@ model with one `@brm` block and its priors with another, then compose:
 ```julia
 model  = @brm df begin
     log_ka ~ 1 + x + (1 | pk | subject)
-    y ~ Normal(log_ka, 0.2)
+    y .~ Normal.(log_ka, 0.2)
 end
 priors = @brm df begin
     effect(log_ka, Intercept) ~ Normal(log(1 / 8), 0.8)
@@ -3934,7 +4176,7 @@ combine: an address is validated against the model it configures at backend
 lowering (`SBBRMI(...)`), exactly as for an inline prior — never here.
 
 Structural fragments compose the same way, in any order. A fragment that only
-READS a name another fragment declares (`y ~ Normal(mu, sigma)` without a `mu`
+READS a name another fragment declares (`y .~ Normal.(mu, sigma)` without a `mu`
 formula, or `m ~ 1 + y` beside `y`'s likelihood) carries a read binding for it
 (a bare placeholder, or the data column), and a read binding never overrides a
 declaration: `merge(lp_fragment, obs_fragment)` and
@@ -3942,11 +4184,12 @@ declaration: `merge(lp_fragment, obs_fragment)` and
 likelihood. The fragment's reads then refer to the declaration, as they would
 in one block.
 """
-Base.merge(a::BRMI, b::BRMI) = _brm_bind_plate_products(_brm_resolve_forward_reads(
-    BRMI(Base.merge(a.operations,
-        _brm_drop_shadowing_reads(b.operations, a.operations)),
-        _brm_merge_documentation(a, b)),
-    _brm_read_binding_names(a, b)))
+Base.merge(a::BRMI, b::BRMI) = _brm_julia_values(_brm_bind_plate_products(
+    _brm_resolve_forward_reads(
+        BRMI(Base.merge(a.operations,
+            _brm_drop_shadowing_reads(b.operations, a.operations)),
+            _brm_merge_documentation(a, b)),
+        _brm_read_binding_names(a, b))))
 Base.merge(a::BRMI, b::BRMI, rest::BRMI...) =
     foldl(Base.merge, rest; init=Base.merge(a, b))
 
@@ -4080,7 +4323,7 @@ function _nested_rewrite!(x::ExprColumn, target, path, pending, occupied)
                          pending, occupied)
     end
     new_kwargs = NamedTuple{kw_names}(new_kw_values)
-    ExprColumn(getf(x), new_args...; new_kwargs...)
+    _brm_respelled(x, new_args...; new_kwargs...)
 end
 _nested_rewrite!(x, _target, _path, _pending, _occupied) = x
 
@@ -4241,11 +4484,35 @@ end
 # the model's own NamedTuple and BRMI specializes on it.
 Base.@nospecializeinfer function _brm_finalize_operations(
         @nospecialize(operations::NamedTuple), @nospecialize(captures::NamedTuple),
-        forward::Tuple{Vararg{Symbol}}=())
+        forward::Tuple{Vararg{Symbol}}=(), locations::Tuple=())
     isempty(captures) || (operations = Base.merge(operations, captures))
     operations = _brm_restricted_operations(operations)
-    _brm_bind_plate_products(
-        _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward))
+    _brm_julia_values(_brm_bind_plate_products(
+        _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward));
+        locations)
+end
+
+# Where each statement of a `@brm` block is written, `(name, file, line)`, for
+# the message that refuses one (`_brm_julia_values`).
+function _brm_statement_locations(source)
+    locations = Tuple{Symbol,Union{Nothing,Symbol},Int}[]
+    Meta.isexpr(source, :block) || return ()
+    location = LineNumberNode(0)
+    for statement in source.args
+        if statement isa LineNumberNode
+            location = statement
+            continue
+        end
+        targets = try
+            _brm_documentation_targets(statement)
+        catch
+            ()
+        end
+        for target in targets
+            target isa Symbol && push!(locations, (target, location.file, location.line))
+        end
+    end
+    Tuple(locations)
 end
 
 # A prior `x ~ restricted(D(args...), lower, upper)` is the declaration-bound
@@ -4369,7 +4636,7 @@ function _brm_restricted_law(rhs::ExprColumn)
     # only the sides that actually constrain the parameter.
     declared_bounds = (key => value for (key, value) in pairs(bounds)
                        if !_brm_open_endpoint(value, key === :lower ? -Inf : Inf))
-    ExprColumn(getf(base), getargs(base)...; getkwargs(base)..., declared_bounds...)
+    _brm_respelled(base, getargs(base)...; getkwargs(base)..., declared_bounds...)
 end
 
 _brm_open_endpoint(value, endpoint) = value isa Real && value == endpoint
@@ -4449,7 +4716,7 @@ _show_top(io::IO, key, op::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = begi
     if get(getkwargs(op), :broadcast_observation, false)
         _show_bare(io, first(args))
         print(io, " .~ ")
-        _brm_show_call(io, last(args); dotted=true)
+        _show_bare(io, last(args))
         return
     end
     # A declared vector parameter prints as written: `phi[1:n] .~ Normal.(...)`.
@@ -4459,7 +4726,7 @@ _show_top(io::IO, key, op::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = begi
         print(io, "[1:")
         _brm_show_operand(io, len, 0)
         print(io, "] .~ ")
-        _brm_show_dotted(io, law)
+        _brm_show_element_law(io, law)
         return
     end
     # A declared matrix prints as written: `W[1:m, 1:n] .~ Normal.(...)` or
@@ -4475,7 +4742,7 @@ _show_top(io::IO, key, op::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = begi
         print(io, ", 1:")
         _brm_show_operand(io, n, 0)
         print(io, sliced ? "]) .~ " : "] .~ ")
-        sliced ? _show_bare(io, law) : _brm_show_dotted(io, law)
+        sliced ? _show_bare(io, law) : _brm_show_element_law(io, law)
         return
     end
     # An elementwise coefficient prior prints as written: `effect(w, g) .~ Normal.(...)`.
@@ -4512,6 +4779,8 @@ end
 _show_bare(io::IO, x) = show(io, x)
 # The name an `=` statement assigns, as written (`m = mu + b`, not `:m = …`).
 _show_bare(io::IO, x::Symbol) = print(io, x)
+# A literal vector of model values, `v = [b, c]`, as written.
+_show_bare(io::IO, x::AbstractVector) = _brm_show_operand(io, x, 0)
 function _show_bare(io::IO, x::ExprColumn)
     op = _brm_infix_symbol(x)
     isnothing(op) || _brm_bar_side(op) ? show(io, x) : _brm_show_infix(io, x, op, 0)
@@ -4537,10 +4806,16 @@ function _brm_infix_symbol(x::ExprColumn)
     f === doublepipe && return :||
     f isa _BRMMatrixProduct && return :*
     (f === _brm_broadcast_matvec || f === _brm_dotted_product) && return :.*
+    # A dotted operator prints as written, `a .+ b`: the entrywise node of a
+    # builtin, or Julia's broadcast of any other operator (`a .÷ b`).
+    dotted = _brm_is_dotted(x)
+    f isa _BRMBroadcastCall && ((f, dotted) = (f.f, true))
+    f isa _BRMJuliaCall && (f = f.f)
     f isa Function && length(getargs(x)) >= 2 && isempty(getkwargs(x)) || return nothing
     # A range `1:n` lowers to a call of `Colon()`, whose name is `Colon`.
     op = f isa Colon ? :(:) : nameof(f)
-    Base.isbinaryoperator(op) ? op : nothing
+    Base.isbinaryoperator(op) || return nothing
+    dotted ? Symbol(:., op) : op
 end
 function _brm_show_infix(io::IO, x, op::Symbol, outer::Int; left::Bool=false)
     precedence = Base.operator_precedence(op)
@@ -4556,9 +4831,14 @@ end
 # A one-operand `-x`, `+x` or `!x` prints prefix, as written, parenthesized
 # where Julia needs it (`_brm_prefix_parens`).
 _brm_prefix_symbol(_) = nothing
-_brm_prefix_symbol(x::ExprColumn) =
-    any(op -> getf(x) === op, (-, +, !)) && length(getargs(x)) == 1 &&
-        isempty(getkwargs(x)) ? nameof(getf(x)) : nothing
+function _brm_prefix_symbol(x::ExprColumn)
+    f, dotted = getf(x), _brm_is_dotted(x)
+    # Julia's broadcast of an operator with no entrywise node, `.!flag`.
+    f isa _BRMBroadcastCall && ((f, dotted) = (f.f, true))
+    any(op -> f === op, (-, +, !)) && length(getargs(x)) == 1 &&
+        isempty(getkwargs(x)) || return nothing
+    dotted ? Symbol(:., nameof(f)) : nameof(f)
+end
 function _brm_show_prefix(io::IO, x, op::Symbol, outer::Int; left::Bool=false)
     parens = _brm_prefix_parens(outer, left)
     parens && print(io, "(")
@@ -4580,6 +4860,17 @@ function _brm_show_operand(io::IO, x, outer::Int; left::Bool=false)
 end
 # A bare symbol argument is a name as written (a `|ID|`, an address slot).
 _brm_show_operand(io::IO, x::Symbol, _outer::Int; left::Bool=false) = print(io, x)
+# A literal vector of model values prints as written: the components of
+# `MixtureModel([Normal(mu1, s), Normal(mu2, s)], w)`.
+function _brm_show_operand(io::IO, x::AbstractVector, _outer::Int; left::Bool=false)
+    any(entry -> entry isa Union{ExprColumn,NamedColumn}, x) || return show(io, x)
+    print(io, "[")
+    for (i, entry) in enumerate(x)
+        i == 1 || print(io, ", ")
+        _brm_show_operand(io, entry, 0)
+    end
+    print(io, "]")
+end
 _brm_show_operand(io::IO, x::Real, outer::Int; left::Bool=false) =
     _brm_show_number(io, x, outer, left)
 function _brm_show_number(io::IO, x::Real, outer::Int, left::Bool)
@@ -4659,27 +4950,73 @@ Base.show(io::IO, x::ExprColumn) = begin
     isnothing(op) || return _brm_show_infix(io, x, op, typemax(Int))
     prefix = _brm_prefix_symbol(x)
     isnothing(prefix) || return _brm_show_prefix(io, x, prefix, 0)
+    _brm_is_postfix_adjoint(x) && return _brm_show_postfix_adjoint(io, x)
     _brm_show_call(io, x)
+end
+# `v'` is Julia's `adjoint(v)` and prints postfix, as written; its operand is
+# parenthesized unless it is a name, a call or an index (`(a .* v)'`).
+function _brm_is_postfix_adjoint(x::ExprColumn)
+    f = getf(x)
+    f isa _BRMJuliaCall && (f = f.f)
+    f === adjoint && length(getargs(x)) == 1 && isempty(getkwargs(x)) && !_brm_is_dotted(x)
+end
+function _brm_show_postfix_adjoint(io::IO, x::ExprColumn)
+    _brm_show_operand(io, only(getargs(x)), typemax(Int))
+    print(io, "'")
 end
 
 function _brm_show_call(io::IO, x::ExprColumn; dotted=false)
     _show_call_head(io, getf(x))
-    print(io, dotted ? ".(" : "(")
+    print(io, dotted || _brm_is_dotted(x) ? ".(" : "(")
     for (i, arg) in enumerate(getargs(x))
         i == 1 || print(io, ", ")
-        _brm_show_operand(io, arg, 0)
+        shared = _brm_is_shared(x, i)
+        shared && print(io, "Ref(")
+        if !shared && _brm_is_dotted(x) && _brm_is_law_list(arg)
+            # One list of laws per entry, as written.
+            print(io, "vcat.(")
+            for (j, law) in enumerate(arg)
+                j == 1 || print(io, ", ")
+                _brm_show_operand(io, law, 0)
+            end
+            print(io, ")")
+        else
+            _brm_show_operand(io, arg, 0)
+        end
+        shared && print(io, ")")
     end
-    for (i, (key, value)) in enumerate(pairs(getkwargs(x)))
-        print(io, i == 1 ? "; " : ", ", key, "=")
-        _brm_show_keyword_value(io, value)
-    end
+    _brm_show_keywords(io, x)
     print(io, ")")
+end
+# Restore the positional value before any ordinary keywords.
+function _brm_show_keywords(io::IO, x::ExprColumn)
+    positional = _brm_positional_keyword(x)
+    kwargs = getkwargs(x)
+    if positional !== nothing
+        print(io, positional === :discrimination ? ", nothing, " : ", ")
+        shared = positional === :discrimination && _brm_is_shared(x, 5)
+        shared && print(io, "Ref(")
+        _brm_show_keyword_value(io, kwargs[positional])
+        shared && print(io, ")")
+    end
+    first = true
+    for (key, value) in pairs(kwargs)
+        key === positional && continue
+        print(io, first ? "; " : ", ", key, "=")
+        _brm_show_keyword_value(io, value)
+        first = false
+    end
 end
 # A keyword's Symbol value is a literal, as in `extrapolate=:clamp`: a name
 # written as a keyword value is bound like any other read and is never stored
 # as a Symbol, so the value keeps its colon and re-parses to the same keyword.
 _brm_show_keyword_value(io::IO, x) = _brm_show_operand(io, x, 0)
 _brm_show_keyword_value(io::IO, x::Symbol) = show(io, x)
+# The element law of a declared vector or matrix prints as the model wrote it,
+# `Normal.(log.(m), s)`. One a program built, which records no spelling, prints
+# broadcast at every depth.
+_brm_show_element_law(io::IO, law) =
+    _brm_is_dotted(law) ? _show_bare(io, law) : _brm_show_dotted(io, law)
 # The element law of a declared vector prints broadcast, as written:
 # `Normal.(0.0, w_scale; lower=0.0)`, `truncated.(Normal.(0.0, 1.0), 0.0, 2.0)`.
 _brm_show_dotted(io::IO, x) = _brm_show_operand(io, x, 0)
@@ -4708,10 +5045,7 @@ function _brm_show_dotted(io::IO, x::ExprColumn)
         i == 1 || print(io, ", ")
         _brm_show_dotted(io, arg)
     end
-    for (i, (key, value)) in enumerate(pairs(getkwargs(x)))
-        print(io, i == 1 ? "; " : ", ", key, "=")
-        _brm_show_keyword_value(io, value)
-    end
+    _brm_show_keywords(io, x)
     print(io, ")")
 end
 # A resolved call head prints as the name the user wrote. Julia prints a
@@ -4724,6 +5058,7 @@ _show_call_head(io::IO, f) = print(io, f)
 _show_call_head(io::IO, f::Union{Function,DataType,UnionAll}) =
     print(io, _brm_exported_name(f))
 _show_call_head(io::IO, g::GlobalRef) = print(io, g.name)
+_show_call_head(io::IO, call::_BRMJuliaCall) = _show_call_head(io, call.f)
 function _show_call_head(io::IO, call::_BRMBroadcastCall)
     if call.head isa Union{Symbol,Expr,GlobalRef}
         Base.show_unquoted(io, call.head)

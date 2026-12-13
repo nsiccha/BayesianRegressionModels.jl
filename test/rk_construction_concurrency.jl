@@ -9,12 +9,12 @@ include("concurrent_builds.jl")
 const RK_SMALL = @brm begin
     mu ~ 1 + x
     s ~ Exponential(1)
-    y ~ Normal(mu, s)
+    y .~ Normal.(mu, s)
 end
 const RK_LARGE = @brm begin
     mu ~ 1 + x + z
     s ~ Exponential(1)
-    y ~ Normal(mu, s)
+    y .~ Normal.(mu, s)
 end
 
 rk_construction_result(index) = rk_construction_result_for(

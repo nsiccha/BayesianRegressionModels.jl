@@ -76,7 +76,7 @@ end
         "The mean of `y`: a slope, a smooth trend and a subject effect."
         mu ~ 1 + x + hsgp(t; k=4) + (1 | subject)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     rk = RKBRMI(brmi)
     text = check_source_text(rk)
@@ -105,7 +105,7 @@ end
         level ~ 1 + (1 | subject)
         mu = level + field + 0.5 * x
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     text = check_source_text(RKBRMI(brmi))
     @test occursin(r"^mu = .* \.\+ .* \.\+ "m, text.main)

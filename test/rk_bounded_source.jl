@@ -59,7 +59,7 @@ end
     end
     invalid = @brm bounded_data begin
         scale ~ Normal(0.0, 1.0; lower=0.0, unrelated=2.0)
-        y ~ Normal(0.0, scale)
+        y .~ Normal.(0.0, scale)
     end
     @test_throws ErrorException BRM._brm_rk_plan(invalid)
 end

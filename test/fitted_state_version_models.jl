@@ -63,30 +63,30 @@ end
 zscaled(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 factors(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + g + gs + mo(r)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 grouped(d) = @brm d begin
     sigma ~ Exponential(1)
     xbar = constant(mean(x))
     mu ~ 1 + zscale(x) + (1 + z | subject)
     effect(mu, Intercept) ~ Normal(xbar, 1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 shrunk(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + gs + (1 | subject)
     effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Subjects with uneven dose and observation rows, listed out of subject order;

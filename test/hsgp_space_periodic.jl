@@ -10,7 +10,7 @@ const space_periodic = @brm begin
     mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
                   k=(2, 3, 2), domain=((-2.0, 2.0), (-2.0, 2.0)),
                   orthogonal_to=:intercept, at=cell_pos)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "separable spatial × periodic HSGP" begin
@@ -95,7 +95,7 @@ end
         mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
                       k=(2, 2, 128), domain=((-2.0, 2.0), (-2.0, 2.0)),
                       orthogonal_to=:intercept, at=cell_pos)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     cell_pos = [1, 2, 3, 1, 2, 3, 2]
     data = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],

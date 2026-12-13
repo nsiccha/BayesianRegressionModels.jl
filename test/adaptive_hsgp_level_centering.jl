@@ -43,35 +43,35 @@ const icm_sd = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t, u; k=4, by=g, cor=Omega, orthogonal_to=:intercept)
     log(sd(hsgp(t, u))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 const icm = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t; k=5, by=g, cor=Omega)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 const icm_both = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t; k=5, by=g, cor=Omega)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
     log(length_scale(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 const icm_aniso = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t, u; k=(3, 4), iso=false, by=g, cor=Omega)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 const known_sd = @brm begin
     mu ~ 1 + hsgp(t; k=5, by=g, cor=C)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 # Independent levels with their own amplitudes: no `cor=`, still per level.
 const hyper_only = @brm begin
     mu ~ 1 + hsgp(t; k=5, by=g)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 # Beside a correlated random-effect block, an ungrouped HSGP and a known
 # length scale.
@@ -80,12 +80,12 @@ const joint = @brm begin
     mu ~ 1 + u + (1 + u | subject) + hsgp(t; k=5, by=g, cor=Omega) + hsgp(u; k=4)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
     length_scale(mu, hsgp(u)) = 1.5
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 const multigroup_tau = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(Omega, 0.7))
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 
 # The Matérn kernels (decision 0l5dowx): the level map reads their spectrum, for
@@ -93,19 +93,19 @@ end
 const icm_matern = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t; k=5, by=g, cor=Omega, cov=:matern32)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 const icm_both_matern = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t; k=5, by=g, cor=Omega, cov=:matern52)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
     log(length_scale(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 const icm_aniso_matern = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t, u; k=(3, 4), iso=false, by=g, cor=Omega, cov=:matern12)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 
 const MODELS = (; icm_sd, icm, icm_both, icm_aniso, known_sd, hyper_only, joint,

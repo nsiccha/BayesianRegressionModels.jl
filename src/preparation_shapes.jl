@@ -27,19 +27,23 @@ _brm_pending_product(x, b) = x * b
 
 const _BRMRowScale = typeof(_brm_broadcast_matvec)
 
-function _brm_broadcast_observation(lhs, law::ExprColumn)
+# `lhs .~ Family.(args...)`: one law per entry, Julia's broadcast of the
+# constructor over its arguments and of `~` over the entries. It is the
+# statement `lhs ~ Family(args...)` of 0.2.x for a scalar family, which every
+# backend reads by entry; the law keeps that it was written dotted, and an
+# argument written `Ref(arg)` is one value every entry shares
+# (`_brm_dotted_law`, applied where the dotted constructor is lowered).
+# Whether the entries fit is Julia's to say (`_brm_julia_values`).
+function _brm_broadcast_observation(lhs, law::ExprColumn, dotted::Bool=true)
+    target = sprint(_show_bare, lhs)
+    # The law keeps its spelling: `Family.(args...)` is one law per entry, and
+    # an undotted `Family(args...)` one law every entry is drawn from.
+    dotted && (law = _brm_dotted_law(getf(law), getargs(law)...; getkwargs(law)...))
     shape = _brm_distribution_shape(law)
     isnothing(shape) && throw(ArgumentError(
-        "@brm: `$(name(lhs)) .~` needs a constructor with a known scalar distribution type"))
+        "@brm: `$target .~` needs a constructor with a known scalar distribution type"))
     first(shape) === Distributions.Univariate || throw(ArgumentError(
-        "@brm: `$law` is a joint law. Write `$(name(lhs)) ~ $law` for one event."))
-    # A scalar event alone does not make each constructor argument scalar:
-    # Categorical takes a whole probability vector. Add families here only
-    # with their broadcast argument roles and both backend lowerings.
-    family = getf(law)
-    family isa Type && family <: Normal || throw(ArgumentError(
-        "@brm: model-scope `$(name(lhs)) .~` currently supports `Normal.(mean, scale)`; " *
-        "the broadcast argument roles of `$family` are not implemented here"))
+        "@brm: `$law` is a joint law. Write `$target ~ $law` for one event."))
     ExprColumn(~, lhs, law; broadcast_observation=true)
 end
 
@@ -51,7 +55,7 @@ _brm_assignment_product(f, dotted, x, b) = _brm_value_product(assign, f, dotted,
 
 function _brm_value_product(owner, f, dotted, x, b)
     explicit = owner === _brm_broadcast_observation
-    f === (*) || return ExprColumn(f, x, b)
+    f === (*) || return dotted ? _brm_dotted(f, x, b) : ExprColumn(f, x, b)
     # The new dotted likelihood has no legacy meaning to preserve, even
     # when a square design would also allow a row broadcast.
     explicit && !dotted && return ExprColumn(_brm_julia_product, x, b)
@@ -83,27 +87,19 @@ function _brm_value_product(owner, f, dotted, x, b)
         product = _brm_value_matrix_product(x, b)
         isnothing(product) || return product
     end
-    ExprColumn(explicit && dotted ? _brm_dotted_product : f, x, b)
+    explicit && dotted && return ExprColumn(_brm_dotted_product, x, b)
+    # `x .* b` and `x * b` between scalars and vectors are the same entrywise
+    # node; it records which one the model wrote.
+    dotted ? _brm_dotted(f, x, b) : ExprColumn(f, x, b)
 end
 
 # Bare `*` with a matrix operand, given both operands' shapes: Julia's `*`.
 # A product Julia defines is that product, square and same-size shapes
 # included; one Julia has none for is refused here rather than at the first
-# evaluation, naming `.*` when the shapes broadcast. `reread` marks shapes that
-# earlier BRM releases broadcast instead: where that gave another value, the
-# build says so (snag `rkbrmi-data-matr-1e10eb6b`).
-function _brm_shaped_product(x, b, left::Tuple, right::Tuple; reread=true)
+# evaluation, naming `.*` when the shapes broadcast.
+function _brm_shaped_product(x, b, left::Tuple, right::Tuple)
     broadcasts = _brm_shapes_broadcast(left, right)
-    if !isnothing(_brm_product_shape(left, right))
-        # With an inner extent of one the product is an outer product, the
-        # broadcast's value too.
-        reread && broadcasts && _brm_inner_extent(left) > 1 &&
-            @warn "@brm: `$x * $b` is Julia's matrix product of a " *
-                "$(_brm_shape_text(left)) and a $(_brm_shape_text(right)). Earlier BRM " *
-                "releases broadcast these shapes elementwise; write " *
-                "`$x .* $b` for that." maxlog=1 _id=(:brm_reread, string(x), string(b), left, right)
-        return ExprColumn(_brm_matvec, x, b)
-    end
+    isnothing(_brm_product_shape(left, right)) || return ExprColumn(_brm_matvec, x, b)
     need = length(left) == 2 ? "a right operand with $(last(left)) " *
         "$(last(left) == 1 ? "row" : "rows")" : "a one-row matrix on the right"
     otherwise = broadcasts ? "Write `$x .* $b` for the elementwise product." :
@@ -112,8 +108,6 @@ function _brm_shaped_product(x, b, left::Tuple, right::Tuple; reread=true)
         "by a $(_brm_shape_text(right)), which Julia's `*` does not define: it " *
         "needs $need. $otherwise"))
 end
-_brm_inner_extent(left::Tuple{Int,Int}) = last(left)
-_brm_inner_extent(::Tuple) = 1
 
 function _brm_shapes_broadcast(left::Tuple, right::Tuple)
     try
@@ -191,6 +185,14 @@ function _brm_operand_shape(x::NamedColumn)
     backing isa _BRMComponentInput && return _brm_operand_shape(backing.value)
     backing isa ExprColumn{typeof(assign)} && return _brm_operand_shape(last(getargs(backing)))
     backing isa ExprColumn{typeof(~)} || return nothing
+    lhs, prior = getargs(backing, 2)
+    if lhs isa ExprColumn{typeof(mi)} && length(getargs(lhs)) == 1
+        # A read of mi(x)'s result sees the completed vector in the original
+        # row order, including both observed and imputed entries.
+        source = only(getargs(lhs))
+        raw = source isa NamedColumn ? _brm_data_value(source) : nothing
+        return raw isa AbstractVector ? size(raw) : nothing
+    end
     if _brm_operation_role(backing) === :predictor && !_brm_kernel_value_input(x)
         # A formula returns one value per row of its terms, not one per
         # distinct grouping level. Reuse the row-axis reader so gathers and
@@ -200,7 +202,6 @@ function _brm_operand_shape(x::NamedColumn)
         n = last(first(lengths))
         return all(pair -> last(pair) == n, lengths) ? (n,) : nothing
     end
-    lhs, prior = getargs(backing, 2)
     lhs isa NamedColumn && parent(lhs) isa MissingColumn && prior isa ExprColumn ||
         return nothing
     n = _brm_parameter_length(name(x), getf(prior), prior)
@@ -234,10 +235,9 @@ function _brm_operand_shape(x::ExprColumn)
     isempty(shapes) ? () : Base.Broadcast.broadcast_shape(shapes...)
 end
 
-# Whether a `@plate` read next to this matrix is probed for its shape
-# (`preparation_plate_shapes.jl`): a matrix with more than one row and column,
-# and not square, contracts a read of its width and broadcasts others. A square
-# matrix contracts the read unprobed, as Julia does for a vector of its width.
+# Probe a plate output beside a rectangular matrix to check the contracted
+# dimension and distinguish a scalar factor. Bare `*` always uses Julia's
+# product, including for a square matrix.
 function _brm_shape_decides(matrix::AbstractMatrix)
     rows, cols = size(matrix)
     rows > 1 && cols > 1 && rows != cols
@@ -285,6 +285,7 @@ const _BRM_PROBE_PLACEHOLDER = 0.5
 
 _brm_probe_value(_x, _cache) = nothing
 _brm_probe_value(x::Union{Number,AbstractString,Symbol,Function}, _cache) = x
+_brm_probe_value(x::QuoteNode, _cache) = x.value
 _brm_probe_value(x::AbstractArray{<:Number}, _cache) = x
 function _brm_probe_value(x::AbstractArray, cache)
     # A literal such as [seed] contains model columns until the builder binds
@@ -308,11 +309,20 @@ function _brm_probe_value(x::NamedColumn, cache)
     backing isa MissingColumn && return _brm_probe_unbound(x, cache)
     backing isa DataColumn && return parent(backing)
     get!(cache, backing) do
-        backing isa _BRMComponentInput && return _brm_probe_value(backing.value, cache)
+        if backing isa _BRMComponentInput
+            # A cell input represented by its name alone has no known value
+            # yet. Its name cannot stand in for the vector that a member indexes.
+            backing.value isa Symbol && return nothing
+            return _brm_probe_value(backing.value, cache)
+        end
         backing isa ExprColumn{typeof(assign)} &&
             return _brm_probe_value(last(getargs(backing)), cache)
         _brm_is_plate_declaration(backing) &&
             return _brm_probe_plate_output(name(x), backing, cache)
+        if backing isa ExprColumn{typeof(~)}
+            call = last(getargs(backing))
+            call isa ExprColumn{BRMComponent} && return _brm_probe_component(call)
+        end
         # A sampled value or a formula predictor.
         shape = _brm_operand_shape(x)
         ismissing(shape) && return missing
@@ -320,8 +330,8 @@ function _brm_probe_value(x::NamedColumn, cache)
         isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)
     end
 end
-# Each operator keeps its model-scope meaning: `exp(v)` and `v * w` act per
-# entry, a chosen matrix product contracts and a row scaling broadcasts.
+# Whole-array calls and products have their own nodes. The remaining
+# elementwise nodes already passed the Julia syntax check on their operands.
 function _brm_probe_value(x::ExprColumn, cache)
     f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f)) && return nothing
@@ -337,8 +347,32 @@ function _brm_probe_value(x::ExprColumn, cache)
     f === _brm_pending_product && return any(arg -> arg isa AbstractMatrix, args) ?
         args[1] * args[2] : args[1] .* args[2]
     (f isa _BRMRowScale || f === _brm_dotted_product) && return args[1] .* args[2]
+    _brm_check_probe_call(f, args, kwargs)
     isempty(kwargs) && _brm_is_elementwise_builtin(f) && return broadcast(f, args...)
     _brm_probe_call(f, args, kwargs)
+end
+
+# A constant is Julia source over the data (`constant(median(y))`): the probe
+# evaluates it as a backend does (`_brm_evaluate_constant`), on the data as
+# bound, so what reads it knows its shape. A read the data does not supply yet
+# is `missing`; an expression that fails or gives no constant tells nothing.
+function _brm_probe_value(x::ExprColumn{typeof(constant)}, _cache)
+    spec = first(getargs(x))
+    inputs = map(Base.tail(getargs(x))) do input
+        input isa _BRMConstantScopeValue && return input.value
+        input isa NamedColumn || return nothing
+        backing = parent(input)
+        backing isa DataColumn ? parent(backing) : backing isa MissingColumn ? missing : nothing
+    end
+    any(isnothing, inputs) && return nothing
+    any(ismissing, inputs) && return missing
+    value = try
+        Base.invokelatest(spec.evaluate, inputs...)
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+    _brm_constant_value(value)
 end
 
 # A library operator written as a StanBlocks `@deffun` is Stan-only: it has no

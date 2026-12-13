@@ -1,5 +1,5 @@
 # The public event/Kalman toy of snags brm-svi-fit-defa-afacf161, brm-svi-fit-unco-182711a4
-# and brm-svi-fit-cost-568aea45: TOY3 and its data generator, copied unchanged from the
+# and brm-svi-fit-cost-568aea45: TOY3 and its data generator, adapted to explicit Julia syntax from the
 # reporter's toy_events.jl, SHA256 05f376543fbc89a2e0058445374384c94107dbea00016b67066d6f51ae4234d3.
 # Each unit's `@plate` cell declares latents (z_gain, z_offset, z_sigma), so SVI's units
 # own coordinates the NLME view leaves shared. Synthetic data only.
@@ -34,8 +34,8 @@ const TOY3 = @brm begin
     offset_spread[1:K] .~ Exponential.(offset_sd_prior)
     rows = groups(row_unit => unit)
     @plate for i in eachindex(level)
-        z_gain ~ Normal(event_zero[i], 1)
-        z_offset ~ Normal(event_zero[i], 1)
+        z_gain .~ Normal.(event_zero[i], 1)
+        z_offset .~ Normal.(event_zero[i], 1)
         z_sigma ~ Normal(zero_loc[i], 1)
         gain_steps = gain_mean[event_kind[i]] .+ gain_spread[event_kind[i]] .* z_gain
         offset_steps = offset_mean[event_kind[i]] .+ offset_spread[event_kind[i]] .* z_offset
@@ -82,7 +82,7 @@ const TOY3 = @brm begin
             end
         end
         state_pred = vcat(0.0, decays .* filt[1:(n_days - 1)])
-        y[rows[i]] ~ Normal(expected .+ state_pred, sqrt.(innovation_var))
+        y[rows[i]] .~ Normal.(expected .+ state_pred, sqrt.(innovation_var))
     end
 end
 

@@ -50,16 +50,16 @@ lower_data() = (; x=Union{Missing,Float64}[missing, missing, 3, missing, missing
     data = (; x=fill(missing, 3), lo=[0.5, 1., 2.], y=ones(3))
     models = (
         @brm(data, begin
-            mi(x) ~ truncated(Exponential(); lower=lo)
-            y ~ Normal(x, 1)
+            mi(x) .~ truncated.(Exponential(), lo, nothing)
+            y .~ Normal.(x, 1)
         end),
         @brm(data, begin
-            mi(x) ~ truncated(Exponential(2.); lower=lo)
-            y ~ Normal(x, 1)
+            mi(x) .~ truncated.(Exponential(2.), lo, nothing)
+            y .~ Normal.(x, 1)
         end),
         @brm(data, begin
-            mi(x) ~ truncated(Normal(0., 2.); lower=lo)
-            y ~ Normal(x, 1)
+            mi(x) .~ truncated.(Normal(0., 2.), lo, nothing)
+            y .~ Normal.(x, 1)
         end))
     # At u=0, x=lo+1. Add the authored law's score, the response's score
     # (y-x), and the log-Jacobian derivative; the bounds are fixed data.
@@ -85,14 +85,14 @@ function lower_model(data; normalized=true)
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo)
-        y ~ Normal(x, 0.7)
+        mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, sigma), lo, nothing)
+        y .~ Normal.(x, 0.7)
     end) : (@brm data begin
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ restricted(LogNormal(mu, sigma); lower=lo)
-        y ~ Normal(x, 0.7)
+        mi(x)::shares(total, rows) .~ restricted.(LogNormal(mu, sigma), lo, nothing)
+        y .~ Normal.(x, 0.7)
     end)
 end
 
@@ -101,19 +101,25 @@ const LOWER_CELLS = (; loc=[[1., 1.5], [1.]], lo=[[1., 2.], [2.]],
 lower_cells(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ truncated(LogNormal(loc[i], sigma); lower=lo[i])
-        y[i] ~ Normal(T, 0.7)
+        T::shares(total[i]) .~ truncated.(LogNormal.(loc[i], sigma), lo[i], nothing)
+        y[i] .~ Normal.(T, 0.7)
     end
 end
 lower_support_cells(data) = @brm data begin
     sigma ~ LogNormal(0, 0.3)
     @plate for i in eachindex(total)
-        T::shares(total[i]) ~ truncated(Exponential(sigma); lower=lo[i])
-        y[i] ~ Normal(T, 0.7)
+        T::shares(total[i]) .~ truncated.(Exponential(sigma), lo[i], nothing)
+        y[i] .~ Normal.(T, 0.7)
     end
 end
 
 @stestset "bounded cell construction" begin
+    unset = BRM.NamedColumn(:nothing, BRM.MissingColumn())
+    @test BRM._brm_prepare_expr(unset) === nothing
+    supplied = BRM.NamedColumn(:nothing, BRM.DataColumn([1.0]))
+    @test BRM._brm_prepare_expr(supplied).name === :nothing
+    @test_throws "finite upper bound" BRM._brm_cell_lower_parts(
+        :(truncated(LogNormal.(loc, sigma), lo, 10.0)), @__MODULE__)
     m = lower_cells(LOWER_CELLS)
     @test occursin("brm_lower_cell", StanBlocks.stan_code(SBBRMI(m; mod=@__MODULE__, total_groups=())))
     @test RKBRMI(m) isa RKBRMI
@@ -161,12 +167,12 @@ end
     grouped = @brm data begin
         mu ~ Normal(0, 1)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, 1); lower=1.)
+        mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, 1); lower=1.)
     end
     ordinary = @brm merge(data, (; y=[1.5,2.5,3.])) begin
         mu ~ Normal(0, 1)
-        mi(x) ~ truncated(LogNormal(mu, 1); lower=1.)
-        y ~ Normal(x, .7)
+        mi(x) .~ truncated.(LogNormal(mu, 1); lower=1.)
+        y .~ Normal.(x, .7)
     end
     for (label, model) in (("scalar_unread", grouped), ("ordinary", ordinary))
         sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
@@ -236,7 +242,7 @@ end
     m = @brm data begin
         scale ~ LogNormal(0, .3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(Exponential(scale); lower=0.)
+        mi(x)::shares(total, rows) .~ truncated.(Exponential(scale); lower=0.)
     end
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
     stan = consumer_stan(m, "lower_singleton_zero")
@@ -252,6 +258,51 @@ end
         sv, sg = BridgeStan.log_density_gradient(stan.model, brm_rk_point_to_stan(t,u); propto=false)
         @test rv ≈ sv atol=1e-10
         @test rg ≈ brm_stan_gradient_to_rk(t,u,sg) atol=2e-8
+    end
+end
+
+@stestset "shared scalar lower bound on grouped and free rows is a prior input" begin
+    data = merge(lower_data(), (; lo=0.1))
+    moved = merge(data, (; y=copy(data.y)))
+    moved.y[3] += 0.2
+    fresh = merge(data, (; lo=0.3))
+    # The independent oracle accepts one bound per row.
+    as_rows = merge(fresh, (; lo=fill(fresh.lo, length(fresh.x))))
+    m = lower_model(data)
+    sb = reprocess(SBBRMI(m; mod=@__MODULE__, total_groups=()), fresh; freeze_constants=false)
+    folder = mkpath(joinpath(tempdir(), "brm-rk-consumer"))
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(folder, "lower_shared_bound.stan"))
+    for mode in (:centered, :noncentered)
+        rk = RKBRMI(m; completions=mode)
+        u = collect(range(-0.3, 0.4; length=rk.model.layout.total))
+        original = prepare_query(rk.model, rk_bound_plan(rk), :pointwise)
+        training = copy(Base.invokelatest(original, u).y)
+        # A frozen fit keeps the scalar prior even when the design omits it.
+        expected = copy(training)
+        expected[3] = logpdf(Normal(data.x[3], 0.7), moved.y[3])
+        for design in (moved, Base.structdiff(moved, (; lo=nothing)))
+            frozen = reprocess(rk, design)
+            @test frozen.model === rk.model
+            query = prepare_query(frozen.model, rk_bound_plan(frozen), :pointwise)
+            @test Base.invokelatest(query, u).y ≈ expected
+        end
+        @test_throws "prior input: lo = 0.3" reprocess(rk, fresh)
+        replay = reprocess(rk, fresh; freeze_constants=false)
+        @test coordinate_names(replay.model.layout) == coordinate_names(rk.model.layout)
+        p = rk_logdensity_problem(replay; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        # Each backend's rebuild binds its own BRMI. Pair the RK replay with
+        # an SB on that same BRMI, whose program is the compiled Stan replay.
+        paired = SBBRMI(parent(replay); mod=@__MODULE__, total_groups=())
+        @test StanBlocks.stan_code(paired) == StanBlocks.stan_code(sb)
+        t = brm_coordinate_transport(replay, paired, String.(BridgeStan.param_unc_names(stan.model)))
+        oracle = point -> lower_oracle(stan.model, as_rows, brm_rk_point_to_stan(t, point))
+        rv, rg = check_consumer_point(p, u, oracle)
+        sv, sg = BridgeStan.log_density_gradient(stan.model, brm_rk_point_to_stan(t, u); propto=false)
+        @test rv ≈ brm_stan_logdensity_to_rk(t, u, sv) atol=1e-10
+        @test rg ≈ brm_stan_gradient_to_rk(t, u, sg) atol=2e-8
+        updated = prepare_query(replay.model, rk_bound_plan(replay), :pointwise)
+        @test Base.invokelatest(updated, u).y != training
+        @test Base.invokelatest(original, u).y ≈ training
     end
 end
 
@@ -289,9 +340,9 @@ end
         @test_throws ErrorException backend(lower_model(merge(complete, (; total=[10.,2.]))))
         upper = @brm data begin
             rows = groups(g => cells)
-            mi(x)::shares(total, rows) ~ truncated(LogNormal(0, 1); lower=lo, upper=10.)
+            mi(x)::shares(total, rows) .~ truncated.(LogNormal(0, 1), lo, 10.0)
         end
-        @test_throws ErrorException backend(upper)
+        @test_throws "finite upper bound" backend(upper)
     end
 end
 
@@ -299,28 +350,28 @@ lower_normal(data) = @brm data begin
     mu ~ Normal(0, 1)
     sigma ~ LogNormal(0, 0.3)
     rows = groups(g => cells)
-    mi(x)::shares(total, rows) ~ truncated(Normal(mu, sigma); lower=lo)
-    y ~ Normal(x, 0.7)
+    mi(x)::shares(total, rows) .~ truncated.(Normal(mu, sigma), lo, nothing)
+    y .~ Normal.(x, 0.7)
 end
 lower_live(data) = @brm data begin
     mu ~ Normal(0, 1)
     sigma ~ LogNormal(0, 0.3)
     bound ~ LogNormal(-2, 0.1)
     rows = groups(g => cells)
-    mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo + bound)
-    y ~ Normal(x, 0.7)
+    mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, sigma), lo .+ bound, nothing)
+    y .~ Normal.(x, 0.7)
 end
 function lower_unread(data; normalized=true)
     normalized ? (@brm data begin
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ truncated(LogNormal(mu, sigma); lower=lo)
+        mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, sigma), lo, nothing)
     end) : (@brm data begin
         mu ~ Normal(0, 1)
         sigma ~ LogNormal(0, 0.3)
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ restricted(LogNormal(mu, sigma); lower=lo)
+        mi(x)::shares(total, rows) .~ restricted.(LogNormal(mu, sigma), lo, nothing)
     end)
 end
 @stestset "unread restricted free rows retain their parameter-dependent mass" begin

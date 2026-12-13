@@ -28,7 +28,7 @@ data = (; doy=dy ./ 100, year=(yr .- sum(yr) / length(yr)) ./ 100)
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + s(year)
-    doy ~ Normal(mu, sigma)
+    doy .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "cherry.stan"))

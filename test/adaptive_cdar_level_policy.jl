@@ -25,11 +25,11 @@ const DATA = (;
 # same predictor. Then correlated group coefficients beside a correlated walk.
 const SHARED = @brm(DATA, begin
     mu ~ 1 + (1 | g) + cdar(t; by=world)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 const CORRELATED = @brm(DATA, begin
     mu ~ 1 + x + (1 + x | g) + cdar(t; by=g, cor=C)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 function build(builder, backend)
@@ -137,7 +137,7 @@ end
 
 const WALKED = @brm(DATA, begin
     mu ~ 1 + rw(t) + cdar(t; by=g, cor=C)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 # Exact density, Jacobian and gradient of a wrapper against its original target.
@@ -271,12 +271,12 @@ const BOUNDED = @brm(DATA, begin
     mu ~ 1 + (1 | g) + cdar(t; by=g, cor=C)
     sd(:, cdar(t)) ~ Uniform(0.05, 2.0)
     ar(:, cdar(t)) ~ Uniform(0.2, 0.9)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 const STUDENT = @brm(DATA, begin
     mu ~ 1 + (1 | g) + cdar(t; by=world)
     ranef(:, g) ~ TDist(4)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end)
 
 @testset "bounded and Student-t scales in the level frame ($backend)" for backend in (:sb, :rk)

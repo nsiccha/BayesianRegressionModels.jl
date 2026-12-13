@@ -31,8 +31,8 @@ panel(data) = @brm data begin
     mu_x ~ 1 + z + (1 + z || region) + (1 | d | district) + (1 | gr(muni, by = sclass))
     sd(mu_x, region) ~ truncated(Normal(0, 0.5); lower = 0)
     sd(mu_x, muni) ~ LogNormal(-1, 0.75)
-    mi(x1) ~ LogNormal(mu_x, sigma_x)
-    c_x = log(x1) - c0
+    mi(x1) .~ LogNormal.(mu_x, sigma_x)
+    c_x = log.(x1) .- c0
     log_w ~ 1 + c_x + year + (1 + c_x || region) + (1 | d | district) +
         (1 | m | muni) + (1 | dy | district_year)
     sd(log_w, region) ~ truncated(Normal(0, 0.5); lower = 0)

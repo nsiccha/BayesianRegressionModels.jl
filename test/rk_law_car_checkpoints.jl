@@ -12,7 +12,7 @@ const CAR_DATA = let rng = Xoshiro(20261202)
 end
 car_model(data) = @brm data begin
     mu ~ 1 + (1 | subject) + car(area; edges=(from, to), type=:icar)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const CAR_AD = AutoEnzyme(; mode=Enzyme.Reverse)
 const CAR_OPT = (; batch_size=2, window=20, min_windows=6, patience=3,

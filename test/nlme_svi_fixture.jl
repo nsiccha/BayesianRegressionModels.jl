@@ -73,7 +73,7 @@ svi_gauss_model(data) = @brm data begin
     a ~ 1 + (1 | g | subject)
     b ~ 1 + (1 | g | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* x[i], sigma)
     end
 end
 
@@ -84,7 +84,7 @@ svi_callable_model(data, shift=:svi_shift) = BayesianRegressionModels.brm(quote
     a ~ 1 + (1 | g | subject)
     b ~ 1 + (1 | g | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal($shift(a[i] .+ b[i] .* x[i]), sigma)
+        y[i] .~ Normal.($shift(a[i] .+ b[i] .* x[i]), sigma)
     end
 end; mod=@__MODULE__)(data)
 

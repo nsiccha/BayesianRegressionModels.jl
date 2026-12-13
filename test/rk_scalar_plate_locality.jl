@@ -11,7 +11,7 @@ const collected_scalar_model = @brm begin
         signal[i] = beta * x[i]
     end
     location = signal + shift
-    y ~ Normal(location, 1.0)
+    y .~ Normal.(location, 1.0)
 end
 const direct_scalar_model = @brm begin
     beta ~ Normal(0, 1)

@@ -18,12 +18,12 @@ end
     readers = (
         ("direct", quote
             @plate for g in eachindex(y)
-                y[g] ~ Normal(mu[g], 0.2)
+                y[g] .~ Normal.(mu[g], 0.2)
             end
         end, 1.0),
         ("expression", quote
             @plate for g in eachindex(y)
-                y[g] ~ Normal(2.0 .* mu[g], 0.2)
+                y[g] .~ Normal.(2.0 .* mu[g], 0.2)
             end
         end, 2.0),
         ("deterministic", quote
@@ -31,7 +31,7 @@ end
                 twice[g] = 2.0 .* mu[g]
             end
             @plate for g in eachindex(y)
-                y[g] ~ Normal(twice[g], 0.2)
+                y[g] .~ Normal.(twice[g], 0.2)
             end
         end, 2.0),
     )
@@ -66,7 +66,7 @@ end
 const vector_plate_positive = @brm begin
     x[1:n] .~ LogNormal.(-0.4, 0.7)
     @plate for i in eachindex(y)
-        y[i] ~ Normal(x[i], 0.6)
+        y[i] .~ Normal.(x[i], 0.6)
     end
 end
 

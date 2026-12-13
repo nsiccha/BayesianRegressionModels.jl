@@ -12,7 +12,7 @@
 #
 # `fitted_state_programs/smooth_terms_0.2.424.jls` holds complete format-2
 # exports of the models below from BRM 0.2.424 (3dfa94d1), the release before
-# the rewrite. Regenerate it by running this file against that revision with
+# the rewrite. Regenerate it by running that revision's test file with
 # `--write-fixture`. Oracle: each replays, its converted state is the state this
 # BRM exports from the same fit, value for value, and the replay has the fit's
 # density on the training rows and the training fit's replay on new rows.
@@ -50,75 +50,75 @@ const MODELS = Dict{Symbol,Any}()
 MODELS[:interval] = @brm begin
     mu ~ 1 + x + hsgp(t; k=5)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # A predictor that is the term alone: the term takes its name.
 MODELS[:one_term_fixed_two_axes] = @brm begin
     mu ~ 0 + hsgp(x, z; k=k2, domain=box2, iso=false)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 MODELS[:linear_projection] = @brm begin
     mu ~ 1 + t + hsgp(t; k=5, orthogonal_to=:linear)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 MODELS[:clamped] = @brm begin
     mu ~ 1 + hsgp(t; k=4, extrapolate=:clamp)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 MODELS[:anchored_one_term] = @brm begin
     mu ~ 0 + hsgp(t; k=4, anchor=1.0)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 MODELS[:masked_intercept_projection] = @brm begin
     mu ~ 1 + hsgp(t; k=4, rows=keep, orthogonal_to=:intercept)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 MODELS[:periodic_anchored_masked] = @brm begin
     mu ~ 0 + hsgp(month; k=harmonics, cov=:periodic, period=months, anchor=3.0, rows=keep)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Groups: one projection per level over two axes, and a per-level linear one.
 MODELS[:by_group_two_axes_intercept] = @brm begin
     mu ~ 1 + hsgp(x, z; k=(3, 3), by=g, orthogonal_to=:intercept)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 MODELS[:by_group_linear] = @brm begin
     mu ~ 1 + x + hsgp(x; k=4, by=g, orthogonal_to=:linear)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 MODELS[:hyper_by_group] = @brm begin
     mu ~ 1 + hsgp(t; k=3, by=g)
     log(length_scale(hsgp(t))) ~ 1 + (1 | g)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 # A coordinate field: the planner keys its level map by the term's name.
 MODELS[:coordinate_field_one_term] = @brm begin
     mu ~ 0 + hsgp(t; k=4, by=g, cor=multigroup((sx, sy), 2.0; k=2))
     length_scale(mu, hsgp(t)) = 0.8
     sd(mu, hsgp(t)) = 0.7
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # Two predictors, each a sum that holds a term over the same axis.
 MODELS[:repeat_in_sums] = @brm begin
     mu ~ 1 + x + hsgp(t; k=4)
     log(err) ~ 1 + hsgp(t; k=3)
-    y ~ Normal(mu, err)
+    y .~ Normal.(mu, err)
 end
 # A one-term tensor spline beside another over the same axes.
 MODELS[:tensor_spline_one_term_and_repeat] = @brm begin
     surface ~ 0 + t2(x, z)
     log(err) ~ 1 + t2(x, z)
-    mu = 1.5 + surface
-    y ~ Normal(mu, err)
+    mu = 1.5 .+ surface
+    y .~ Normal.(mu, err)
 end
 # Fields over space and space-time with a seasonal wave: three one-term
 # predictors over the same two axes, a three-axis anisotropic one, and a sum of
@@ -132,9 +132,9 @@ MODELS[:fields] = @brm begin
     wave_cos = cos.(2π .* month ./ months)
     wave_sin = sin.(2π .* month ./ months)
     season = season_cos[pos] .* wave_cos + season_sin[pos] .* wave_sin
-    p = logistic(when + place[pos] + season + change[pos])
+    p = logistic.(when + place[pos] + season + change[pos])
     phi ~ LogNormal(phi_location, phi_scale)
-    hits ~ BetaBinomial2(trials, p, phi)
+    hits .~ BetaBinomial2.(trials, p, phi)
 end
 
 if ARGS == ["--write-fixture"]
@@ -182,7 +182,11 @@ end
         @test old.program != current.program
         replay = RKBRMI(build(DATA), old)
         converted = replay.fitted.state
+        @test converted.declaration == current.declaration
         @test converted.program == current.program
+        if name === :periodic_anchored_masked
+            @test any(s -> occursin("ReactiveKernels.rk_logbesselix(", s), converted.program)
+        end
         @test converted.coordinates == current.coordinates ==
             BRM._rk_layout_coordinate_names(replay)
         # The fitted values, regrouped and renamed, are the ones this BRM fits.
@@ -230,6 +234,12 @@ end
 end
 
 @stestset "an older program is recognised whole" begin
+    @test BRM._rk_explicit_declaration("μ = 1.5 .+ surface", "μ = 1.5 + surface")
+    @test !BRM._rk_explicit_declaration("μ = 1.5 .+ surface", "μ = 15 + surface")
+    @test !BRM._rk_explicit_declaration("μ = x.a", "μ = xa")
+    @test !BRM._rk_explicit_declaration("μ = \".+\"", "μ = \"+\"")
+    @test !BRM._rk_explicit_declaration("μ = helper.(x)", "μ = helper(x)")
+    @test !BRM._rk_explicit_declaration("μ = x + a", "μ = x .+ a")
     old = STATES[:interval]
     # One statement that is neither spelling's: the state is refused, by the
     # current program's first differing statement.
@@ -238,6 +248,25 @@ end
     tampered = with_program(old, [i == at ? replace(statement, "t_fit" => "x_fit") : statement
         for (i, statement) in enumerate(old.program)])
     @test_throws "emits this model differently" RKBRMI(MODELS[:interval](DATA), tampered)
+    # The historical Bessel expression must also match, including its factor.
+    periodic = STATES[:periodic_anchored_masked]
+    changed = [replace(s, "log(2) + log(besselix(" => "log(3) + log(besselix(")
+        for s in periodic.program]
+    @test changed != periodic.program
+    @test_throws "emits this model differently" RKBRMI(MODELS[:periodic_anchored_masked](DATA),
+        with_program(periodic, changed))
+    # Even with an identical stored program, only the newly explicit
+    # broadcasts may differ in the declaration.
+    for (name, change) in ((:interval, "Normal(" => "LogNormal("),
+            (:coordinate_field_one_term, "1.0)" => "10)"),
+            (:fields, "cos.(" => "other.("))
+        state = STATES[name]
+        declaration = replace(state.declaration, change)
+        @test declaration != state.declaration
+        altered = BRM.BRMFittedState((f === :declaration ? declaration : getfield(state, f)
+            for f in fieldnames(BRM.BRMFittedState))...)
+        @test_throws "exported from another model" RKBRMI(MODELS[name](DATA), altered)
+    end
     # Another model's state is refused by its declaration.
     @test_throws "exported from another model" RKBRMI(MODELS[:clamped](DATA), old)
 end

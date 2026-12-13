@@ -156,7 +156,7 @@ term_df() = (;
 nested_model(df=term_df()) = @brm df begin
     sigma ~ Exponential(1)
     mu ~ 1 + transient(logt; series)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 composed_model(df=term_df()) = @brm df begin
@@ -164,8 +164,8 @@ composed_model(df=term_df()) = @brm df begin
     base ~ Normal(0, 1)
     bump ~ 0 + transient(logt; series)
     resp ~ 0 + saturating(logd; series)
-    mu = base + bump * resp
-    y ~ Normal(mu, sigma)
+    mu = base .+ bump .* resp
+    y .~ Normal.(mu, sigma)
 end
 
 # The prepared term of the downstream callable `f` on predictor `target`.

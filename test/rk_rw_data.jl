@@ -7,7 +7,7 @@ const BRM = BayesianRegressionModels
 const weekly = @brm begin
     mu ~ 0 + rw(week)
     sd(mu, rw(week)) = 0.3
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "weekly walk preparation from raw labels" begin

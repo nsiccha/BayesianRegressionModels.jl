@@ -16,7 +16,7 @@ const model_scope = @brm begin
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[i])
     end
-    y ~ censored(Normal(loc, addprop(loc, sigma_add, sigma_prop)); lower=lloq)
+    y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
 end
 
 # The same law observed inside the cell: the reference density.
@@ -38,7 +38,7 @@ const uncensored_model_scope = @brm begin
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[i])
     end
-    y ~ Normal(loc, addprop(loc, sigma_add, sigma_prop))
+    y .~ Normal.(loc, addprop(loc, sigma_add, sigma_prop))
 end
 
 # The censored model observed beside a per-subject response `qt`, and the
@@ -50,12 +50,12 @@ const with_qt = @brm begin
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[i])
     end
-    y ~ censored(Normal(loc, addprop(loc, sigma_add, sigma_prop)); lower=lloq)
-    qt ~ Normal(log_k, 1.0)
+    y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
+    qt .~ Normal.(log_k, 1.0)
 end
 const qt_only = @brm begin
     log_k ~ 1 + (1 | p | subject)
-    qt ~ Normal(log_k, 1.0)
+    qt .~ Normal.(log_k, 1.0)
 end
 
 # A flat response observed per subject in the cell through a `groups`
@@ -78,7 +78,7 @@ const joined_scaled = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[obs[i]])
-        y[obs[i]] ~ Normal(2 * loc[i], sigma)
+        y[obs[i]] .~ Normal.(2 * loc[i], sigma)
     end
 end
 

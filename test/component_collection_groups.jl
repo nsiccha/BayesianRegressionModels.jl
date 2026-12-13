@@ -21,9 +21,9 @@ const separate = @brm begin
     root ~ 0 + (1 | p | site)
     a ~ independent(a_site)
     b ~ independent(b_site)
-    primary ~ Normal(root, 1)
-    ya ~ Normal(a, 1)
-    yb ~ Normal(b, 1)
+    primary .~ Normal.(root, 1)
+    ya .~ Normal.(a, 1)
+    yb .~ Normal.(b, 1)
 end
 
 const panels = @brm begin
@@ -31,26 +31,26 @@ const panels = @brm begin
     for entry in records
         readings[entry.id] ~ panel(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 const explicit = @brm begin
     root ~ 0 + (1 | p | site)
     a ~ 0 + (1 | p | a_site)
     b ~ 0 + (1 | p | b_site)
-    primary ~ Normal(root, 1)
-    ya ~ Normal(sum(a), 1)
-    yb ~ Normal(sum(b), 1)
+    primary .~ Normal.(root, 1)
+    ya .~ Normal.(sum(a), 1)
+    yb .~ Normal.(sum(b), 1)
 end
 
 const mixed = @brm begin
     root ~ 0 + (1 | p | site)
     a ~ 0 + (1 | p | a_site)
     b ~ independent(b_site)
-    primary ~ Normal(root, 1)
-    ya ~ Normal(sum(a), 1)
-    yb ~ Normal(b, 1)
+    primary .~ Normal.(root, 1)
+    ya .~ Normal.(sum(a), 1)
+    yb .~ Normal.(b, 1)
 end
 
 @stestset "Explicit parent-block margins share the parent's factor" begin
@@ -182,8 +182,8 @@ const centred_panels = @brm begin
     for entry in records
         readings[entry.id] ~ centred_panel(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 @brm function calibrated_panel(settings, center, width)
@@ -199,8 +199,8 @@ const calibrated_panels = @brm begin
     for entry in records
         readings[entry.id] ~ calibrated_panel(entry, midpoint, spread)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 const supplied_panels = @brm begin
@@ -208,8 +208,8 @@ const supplied_panels = @brm begin
     for entry in records
         readings[entry.id] ~ calibrated_panel(entry, midpoint, spread)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 @stestset "Record member intercept priors read the caller's scalars on fit and replay" begin
@@ -252,9 +252,9 @@ const centred_explicit = @brm begin
     effect(a, Intercept) ~ Normal(0.3, 0.7)
     b ~ 1 + (1 | p | b_site)
     effect(b, Intercept) ~ Normal(-0.4, 0.7)
-    primary ~ Normal(root, 1)
-    ya ~ Normal(sum(a), 1)
-    yb ~ Normal(sum(b), 1)
+    primary .~ Normal.(root, 1)
+    ya .~ Normal.(sum(a), 1)
+    yb .~ Normal.(sum(b), 1)
 end
 
 @brm function dosed_panel(settings)
@@ -268,8 +268,8 @@ const dosed_panels = @brm begin
     for entry in records
         readings[entry.id] ~ dosed_panel(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end
 
 const dosed_explicit = @brm begin
@@ -278,9 +278,9 @@ const dosed_explicit = @brm begin
     effect(a, Intercept) ~ Normal(0.3, 0.7)
     b ~ 1 + b_dose + (1 | p | b_site)
     effect(b, Intercept) ~ Normal(-0.4, 0.7)
-    primary ~ Normal(root, 1)
-    ya ~ Normal(sum(a), 1)
-    yb ~ Normal(sum(b), 1)
+    primary .~ Normal.(root, 1)
+    ya .~ Normal.(sum(a), 1)
+    yb .~ Normal.(sum(b), 1)
 end
 
 # The shared block's coordinates have the same names and positions in a
@@ -387,7 +387,7 @@ observed_readings(component) = brm(quote
     for entry in records
         channels[entry.id] ~ $component(entry)
     end
-    primary ~ Normal(level, 1)
+    primary .~ Normal.(level, 1)
     @plate for i in eachindex(level)
         trajectory[i] = 0.5 * level[i]
         observe(channels, i, trajectory[i])

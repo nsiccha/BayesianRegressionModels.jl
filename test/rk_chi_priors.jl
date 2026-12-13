@@ -18,17 +18,17 @@ using Random
 
 const BARTLETT = @brm begin
     bd[1:n3] .~ Chi.(df)
-    y ~ Normal(bd, 1.0)
+    y .~ Normal.(bd, 1.0)
 end
 
 const CHISQ_SCALE = @brm begin
     s ~ Chisq(nu)
-    y ~ Normal(0.0, s)
+    y .~ Normal.(0.0, s)
 end
 
 const TRUNCATED_CHI = @brm begin
     t ~ truncated(Chi(3.0), 0.5, 2.5)
-    y ~ Normal(t, 1.0)
+    y .~ Normal.(t, 1.0)
 end
 
 const BARTLETT_DATA = (; df=[3.0, 2.0, 1.0], n3=3, y=[0.5, 1.0, 2.0])
@@ -137,12 +137,12 @@ end
     chi = @brm begin
         mu ~ 1 + (1 | g)
         sd(mu, g) ~ Chi(2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     expo = @brm begin
         mu ~ 1 + (1 | g)
         sd(mu, g) ~ Exponential(1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     a, b = RKBRMI(chi(data)), RKBRMI(expo(data))
     source = sprint(Base.show_unquoted, BRM._rk_emit_ast(a.plan).main) *
@@ -167,7 +167,7 @@ end
 @stestset "Chi and Chisq take one argument" begin
     @test_throws "prior `Chi` needs 1 argument(s), got 2" BRM._brm_rk_plan(@brm(begin
         c ~ Chi(3.0, 1.0)
-        y ~ Normal(c, 1.0)
+        y .~ Normal.(c, 1.0)
     end)((; y=[0.1])))
 end
 

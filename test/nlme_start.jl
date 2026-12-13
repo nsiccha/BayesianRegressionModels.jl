@@ -30,7 +30,7 @@ function start_model(data)
         @plate for i in eachindex(mu)
             pred[i] = mu[i] .+ rate[i] .* t[obs[i]] .+
                 unit_shift[obs[i]]
-            y[obs[i]] ~ Normal(pred[i], sigma)
+            y[obs[i]] .~ Normal.(pred[i], sigma)
         end
     end
 end
@@ -241,7 +241,7 @@ function stratified_model(data)
     @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | gr(subject, by = arm))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
 end
 

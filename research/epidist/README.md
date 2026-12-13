@@ -145,7 +145,7 @@ probability), kept here as the "stopgap" targets:
     effect(mu, Intercept) ~ Normal(prior_mu_location, prior_mu_scale)
     effect(sigma, Intercept) ~ Normal(prior_sigma_location, prior_sigma_scale)
     p = epidist_marginal_prob(delay_lwr, delay_upr, pwindow, relative_obs_time, mu, sigma)
-    count ~ Binomial(n, p)
+    count .~ Binomial.(n, p)
 end
 ```
 

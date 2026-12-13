@@ -6,34 +6,34 @@ using DifferentiationInterface: AutoEnzyme
 const mapped = @brm begin
     mu ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)),
                   orthogonal_to=:intercept, at=pos)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const explicit = @brm begin
     field ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)),
                      orthogonal_to=:intercept)
     mu = field[pos]
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 const periodic_mapped = @brm begin
     mu ~ 0 + hsgp(month; k=3, cov=:periodic, period=12.0, at=month_pos)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const periodic_explicit = @brm begin
     field ~ 0 + hsgp(month; k=3, cov=:periodic, period=12.0)
     mu = field[month_pos]
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const multiplied_mapped = @brm begin
     mu ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)),
                   orthogonal_to=:intercept, at=pos, multiply=wave)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const multiplied_explicit = @brm begin
     field ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)),
                      orthogonal_to=:intercept)
     mu = field[pos] .* wave
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 function compare_mapped(a, b, data)
@@ -89,14 +89,14 @@ const one_formula = @brm begin
                    orthogonal_to=:intercept, at=pos) +
              hsgp(month; k=3, cov=:periodic, period=12.0) +
              hsgp(year; k=3) + (1 | district_row)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const split_formula = @brm begin
     place ~ 0 + hsgp(x, z; k=(3, 4), domain=((-2.0, 2.0), (-2.0, 2.0)),
                       orthogonal_to=:intercept) + (1 | district)
     when ~ 1 + hsgp(month; k=3, cov=:periodic, period=12.0) + hsgp(year; k=3)
     mu = when + place[pos]
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @testset "one observation formula keeps district-field density" begin

@@ -14,7 +14,7 @@ using StanBlocks
     effect(value, Intercept) ~ Normal(center, 0.4)
     effect(value, x) ~ Normal(0, slope_scale)
     a ~ Normal(center, 0.2)
-    return value + a
+    return value .+ a
 end
 
 @brm function nested_located(x, center, slope_scale)
@@ -25,8 +25,8 @@ end
 const located_model = @brm begin
     left ~ located(x_left, center, slope_scale)
     right ~ nested_located(x_right, center, 0.5)
-    y_left ~ Normal(left, 0.7)
-    y_right ~ Normal(right, 0.7)
+    y_left .~ Normal.(left, 0.7)
+    y_right .~ Normal.(right, 0.7)
     center ~ Normal(0.3, 0.4)
     slope_scale ~ Exponential(1)
 end
@@ -39,14 +39,14 @@ end
     effect(rise, Intercept) ~ Normal(center, 0.4)
     sd(rise, rates) ~ Exponential(spread)
     a ~ Normal(center, 0.2)
-    return rise + fall + a
+    return rise + fall .+ a
 end
 
 const rates_model = @brm begin
     left ~ scaled_rates(unit_l, center, spread)
     right ~ scaled_rates(unit_r, center, 0.5)
-    y_l ~ Normal(left, sigma)
-    y_r ~ Normal(right, sigma)
+    y_l .~ Normal.(left, sigma)
+    y_r .~ Normal.(right, sigma)
     center ~ Normal(0.3, 0.4)
     spread ~ Exponential(1)
     sigma ~ Exponential(1)
@@ -63,8 +63,8 @@ end
 const sd_model = @brm begin
     left ~ unit_field(unit_l, scale)
     right ~ unit_field(unit_r, 0.5)
-    y_l ~ Normal(left, 0.7)
-    y_r ~ Normal(right, 0.7)
+    y_l .~ Normal.(left, 0.7)
+    y_r .~ Normal.(right, 0.7)
     scale ~ Exponential(1)
 end
 end

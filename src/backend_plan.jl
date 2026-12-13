@@ -83,7 +83,7 @@ function _brm_rebind_value(x::ExprColumn, df)
     kwargs = getkwargs(x)
     rebound_kwargs = NamedTuple{keys(kwargs)}(
         map(value -> _brm_rebind_value(value, df), values(kwargs)))
-    ExprColumn(getf(x), args...; rebound_kwargs...)
+    _brm_respelled(x, args...; rebound_kwargs...)
 end
 function _brm_rebind_value(x::ExprColumn{typeof(assign)}, df)
     lhs, rhs = getargs(x, 2)
@@ -979,6 +979,14 @@ function _brm_cell_typed_weight(callable, law, prefix; normal=(c -> c === Normal
     positions = [i for i in 2:length(law.args) if !keyword(law.args[i])]
     length(positions) >= 2 || return law
     family, weight = law.args[positions[1]], law.args[positions[2]]
+    # Both bare weights and StatsBase weights can wrap a broadcast law.
+    # Keep its arguments intact for nested wrappers and cell calculations.
+    if _brm_is_broadcast_call(family)
+        family = _brm_cell_base_call(family)
+        args = copy(law.args)
+        args[positions[1]] = family
+        law = Expr(:call, args...)
+    end
     Meta.isexpr(weight, :call) || return law
     constructor = callable(first(weight.args))
     kind = _brm_observation_weight_kind(constructor)
@@ -3317,8 +3325,8 @@ end
 
 function _brm_law_element(x, k::Int)
     if _brm_is_element_law(x)
-        law = ExprColumn(getf(x), map(arg -> _brm_law_element(arg, k), getargs(x))...;
-                         getkwargs(x)...)
+        law = _brm_respelled(x, map(arg -> _brm_law_element(arg, k), getargs(x))...;
+                             getkwargs(x)...)
         # Match an ordinary scalar `restricted` statement after selecting the
         # coefficient's arguments, so every backend receives declaration bounds.
         return getf(law) === restricted ? _brm_restricted_law(law) : law

@@ -27,10 +27,10 @@ const model = @brm begin
     sin_i = season_sin[cell_pos]
     year_i = place_year[cy_pos]
     eta = when + place_i + cos_i .* cos_m + sin_i .* sin_m + year_i
-    p = logistic(eta)
+    p = logistic.(eta)
     "Precision of the beta-binomial: how far checklists in one cell and month scatter beyond the model."
     phi ~ LogNormal(3.0, 1.5)
-    wren ~ BetaBinomial2(checklists, p, phi)
+    wren .~ BetaBinomial2.(checklists, p, phi)
 end
 
 # Independent squared-exponential HSGP simulation: tensor Dirichlet

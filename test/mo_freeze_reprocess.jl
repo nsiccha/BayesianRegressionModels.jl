@@ -28,7 +28,7 @@ const BS = StanBlocks.BridgeStan
 
 builder = @brm begin
     mu ~ 1 + mo(op_diet) + (1 | subject)
-    y  ~ Normal(mu, 1.0)
+    y  .~ Normal.(mu, 1.0)
 end
 # Training: op_diet levels {1,2,3} all present.
 train  = (; subject = repeat([1, 2, 3], inner = 2),

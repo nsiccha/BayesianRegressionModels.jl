@@ -23,37 +23,37 @@ end
 walk_model(df=WALK_DF) = @brm df begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | region) + cdar(year; by=kreis, cor=C)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 correlated_model(df=WALK_DF) = @brm df begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | region) + cdar(year; by=kreis, cor=C2)
     sd(mu, cdar(year)) ~ Exponential(2.0)
     ar(mu, cdar(year)) ~ Beta(2.0, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 across_model(df=WALK_DF) = @brm df begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | region) + cdar(year; by=kreis, cor=C3)
     ar(mu, cdar(year)) ~ Normal(0.7, 0.1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 known_model(df=WALK_DF) = @brm df begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | region) + cdar(year; by=kreis, cor=C)
     sd(mu, cdar(year)) = 0.4
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # Grouped by the units themselves.
 region_model(df=WALK_DF) = @brm (; df..., C=Matrix{Float64}(I, 3, 3)) begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | region) + cdar(year; by=region, cor=C)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # The walk alone, for the recurrence oracle.
 bare_model(df=WALK_DF) = @brm df begin
     mu ~ 0 + cdar(year; by=kreis, cor=C2)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 const NESTED = (; subject_group=:region, nested_groups=(kreis=:region,))

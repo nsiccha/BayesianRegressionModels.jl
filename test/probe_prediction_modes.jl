@@ -40,7 +40,7 @@ mixed_builder = @brm begin
     eta_CL ~ 0 + x + (1 | p | subject)
     eta_V  ~ 0 + x + (1 | p | subject)
     mu     ~ 1 + t + (1 | site) + (1 + x | subject)
-    y      ~ Normal(mu + eta_CL + eta_V, sigma)
+    y      .~ Normal.(mu + eta_CL + eta_V, sigma)
 end
 
 # `subjects` are LABELS, so a replay frame can permute the old ones — the thing
@@ -147,25 +147,25 @@ end
 centered_int_builder = @brm begin
     sigma ~ Exponential(1)
     mu    ~ 1 + x + (1 | subject)
-    y     ~ Normal(mu, sigma)
+    y     .~ Normal.(mu, sigma)
 end
 centered_corr_builder = @brm begin
     sigma ~ Exponential(1)
     mu    ~ 1 + x + (1 + x + t | subject)
-    y     ~ Normal(mu, sigma)
+    y     .~ Normal.(mu, sigma)
 end
 centered_bucket_builder = @brm begin
     sigma  ~ Exponential(1)
     eta_CL ~ 0 + x + (1 | p | subject)
     eta_V  ~ 0 + x + (1 | p | subject)
     eta_Q  ~ 0 + x + (1 | p | subject)
-    y      ~ Normal(eta_CL + eta_V + eta_Q, sigma)
+    y      .~ Normal.(eta_CL + eta_V + eta_Q, sigma)
 end
 centered_generic_builder = @brm begin
     eta_CL ~ 1 + (1 | p | subject)
     eta_Vc ~ 1 + x + (1 + x | p | subject)
     sd(eta_Vc, p, x) ~ Exponential(1 / 4)
-    y ~ Normal(eta_CL + eta_Vc, 1)
+    y .~ Normal.(eta_CL + eta_Vc, 1)
 end
 
 # Synthetic unconstrained names for declaration-level replay checks: each
@@ -388,7 +388,7 @@ end
     cv_builder = @brm begin
         sigma ~ Exponential(1)
         mu    ~ 1 + x + (1 + x | subject)
-        y     ~ Normal(mu, sigma)
+        y     .~ Normal.(mu, sigma)
     end
     cv_sb = SBBRMI(cv_builder(train_df); mod = @__MODULE__, cv_groups = [:subject])
     cv = only(ranef_blocks(cv_sb))
@@ -421,7 +421,7 @@ end
     int_cv_sb = SBBRMI((@brm begin
         sigma ~ Exponential(1)
         mu    ~ 1 + x + (1 | subject)
-        y     ~ Normal(mu, sigma)
+        y     .~ Normal.(mu, sigma)
     end)(train_df); mod = @__MODULE__, cv_groups = [:subject])
     int_cv = only(ranef_blocks(int_cv_sb))
     @test int_cv.family === :ranef_intercept
@@ -433,7 +433,7 @@ end
     by_sb = SBBRMI((@brm begin
         sigma ~ Exponential(1)
         mu    ~ 1 + x + (1 + x | gr(subject, by = stratum))
-        y     ~ Normal(mu, sigma)
+        y     .~ Normal.(mu, sigma)
     end)(by_df); mod = @__MODULE__)
     st = only(ranef_blocks(by_sb))
     @test st.family === :ranef_correlated_by
@@ -451,12 +451,12 @@ end
 strat_by_builder = @brm begin
     sigma ~ Exponential(1)
     mu    ~ 1 + x + (1 + x | gr(subject, by = stratum))
-    y     ~ Normal(mu, sigma)
+    y     .~ Normal.(mu, sigma)
 end
 strat_bucket_builder = @brm begin
     sigma ~ Exponential(1)
     mu    ~ 1 + x + (1 + x | p | gr(subject, by = stratum))
-    y     ~ Normal(mu, sigma)
+    y     .~ Normal.(mu, sigma)
 end
 
 @testset "stratified by-blocks — matrix[K, G] coordinates without compiling" begin
@@ -721,7 +721,7 @@ centered_mixed_builder = @brm begin
     eta_CL ~ 0 + x + (1 | p | subject)
     eta_V  ~ 0 + x + (1 | p | subject)
     mu     ~ 1 + t + (1 | site) + (1 + x | subject)
-    y      ~ Normal(mu + eta_CL + eta_V, sigma)
+    y      .~ Normal.(mu + eta_CL + eta_V, sigma)
 end
 cmixed_sb = SBBRMI(centered_mixed_builder(train_df); mod = @__MODULE__,
                    centered_groups = [:subject], total_groups = ())
@@ -913,7 +913,7 @@ end
         eta_CL ~ 0 + x + (1 | p | subject)
         eta_V  ~ 0 + x + (1 | p | subject)
         mu     ~ 1 + t + x + (1 | site) + (1 + x | subject)
-        y      ~ Normal(mu + eta_CL + eta_V, sigma)
+        y      .~ Normal.(mu + eta_CL + eta_V, sigma)
     end
     wider = generative_plan(wider_builder, train_df; mod = @__MODULE__)
     wider_p = StanBlocks.stan_instantiate(wider.model)
@@ -926,12 +926,12 @@ end
         eta_CL ~ 0 + x + (1 | p | subject)
         eta_V  ~ 0 + x + (1 | p | subject)
         mu     ~ 1 + t + (1 | site) + (1 + x | subject)
-        y      ~ Normal(mu + eta_CL + eta_V, sigma)
+        y      .~ Normal.(mu + eta_CL + eta_V, sigma)
     end
     simpler = SBBRMI((@brm begin
         sigma ~ Exponential(1)
         mu    ~ 1 + t + (1 | site)
-        y     ~ Normal(mu, sigma)
+        y     .~ Normal.(mu, sigma)
     end)(train_df); mod = @__MODULE__, total_groups = ())
     simpler_p = StanBlocks.stan_instantiate(simpler.model)
     unc_simpler = BS.param_unc_names(simpler_p.model)

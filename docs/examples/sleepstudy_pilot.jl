@@ -23,7 +23,7 @@ data = (;
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + Days + (1 + Days | Subject)
-    Reaction ~ Normal(mu, sigma)
+    Reaction .~ Normal.(mu, sigma)
 end
 brmi = builder(data)
 sb = SBBRMI(brmi; mod=@__MODULE__)

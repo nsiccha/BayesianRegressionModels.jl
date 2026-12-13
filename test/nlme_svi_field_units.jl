@@ -287,7 +287,7 @@ end
         length_scale(field, gmrf((east, north), time), time) = 3.0
         mu ~ 1 + (0 + x | site)
         @plate for s in groups(site)
-            y[s] ~ Normal(mu[s] .+ field[s], sigma)
+            y[s] .~ Normal.(mu[s] .+ field[s], sigma)
         end
     end
     rk_fixed = RKBRMI(fixed)
@@ -401,7 +401,7 @@ end
     plain = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + (0 + x | site)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     m0 = brm_nlme_model(RKBRMI(plain); ad_backend=FIELD_AD, subject_group=:site)
     err = try BRM._brm_svi_target(m0; field_states=:units); nothing catch e; e end

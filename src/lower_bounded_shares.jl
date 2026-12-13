@@ -80,6 +80,9 @@ function _brm_lower_parts(f, args, kwargs)
         "@brm: a bounded completion cannot mix positional and keyword bounds")
     lo, hi = length(args) == 3 ? args[2:3] :
         (get(kwargs, :lower, nothing), get(kwargs, :upper, nothing))
+    # A model writes an open endpoint as `nothing` in a positional
+    # broadcast. Before preparation that literal is an unbound name.
+    lo, hi = _brm_normalize_response_bound(lo), _brm_normalize_response_bound(hi)
     (hi === nothing || hi === Inf) || error(
         "@brm: shares with a finite upper bound need a box-constrained simplex; " *
         "the lower-bounded shares geometry requires an open upper end")
@@ -92,6 +95,7 @@ _brm_lower_parts(d::_BRMPreparedExpr) = _brm_lower_parts(d.callable, d.args, d.k
 function _brm_cell_lower_parts(law, scope)
     f = _sb_cell_binding(scope, first(law.args))
     f in (truncated, restricted) || return nothing
+    law = _brm_cell_bound_arguments(f, law)
     args, kwargs = Any[], Pair{Symbol,Any}[]
     for arg in law.args[2:end]
         if Meta.isexpr(arg, :parameters)

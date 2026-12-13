@@ -109,17 +109,17 @@ plain_model(data) = @brm data begin
     sigma ~ Exponential(1)
     tau ~ Exponential(1)
     mu ~ 1 + x + g
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     nu ~ 1 + x
-    z ~ Normal(nu, tau)
+    z .~ Normal.(nu, tau)
 end
 plain_fewer(data) = @brm data begin
     sigma ~ Exponential(1)
     tau ~ Exponential(1)
     mu ~ 1 + x + g
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     nu ~ 1
-    z ~ Normal(nu, tau)
+    z .~ Normal.(nu, tau)
 end
 plain_data = (; x=[-1.0, 0.5, 2.0, 0.25, 1.0, -0.3],
     g=categorical(["a", "b", "a", "c", "b", "c"]),
@@ -170,10 +170,10 @@ end
 
 mi_model(data) = @brm data begin
     mx ~ Normal(0, 1)
-    mi(x) ~ Normal(mx, 1.0)
+    mi(x) .~ Normal.(mx, 1.0)
     sigma ~ Exponential(1)
     mu ~ 1 + x
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 mi_data = (; x=Union{Missing,Float64}[0.3, missing, -0.5, 1.2, missing, 0.1],
     y=[0.2, 1.1, -0.4, 0.8, 1.6, 0.3])
@@ -192,7 +192,7 @@ end
 grouped_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + center(x) + (1 | site)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 grouped_data = (; x=[-1.0, 0.5, 2.0, 0.25, 1.0, -0.3, 0.8, -0.6],
     site=["b", "a", "c", "a", "b", "c", "a", "b"],
@@ -245,8 +245,8 @@ end
 component_model(data) = @brm data begin
     left ~ unit_field(unit_l, scale)
     right ~ unit_field(unit_r, 0.5)
-    y_l ~ Normal(left, 0.7)
-    y_r ~ Normal(right, 0.7)
+    y_l .~ Normal.(left, 0.7)
+    y_r .~ Normal.(right, 0.7)
     scale ~ Exponential(1)
 end
 component_data = (; unit_l=["a", "a", "b", "c"], unit_r=["p", "q", "q"],

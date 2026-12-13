@@ -12,15 +12,15 @@ const BRM = BayesianRegressionModels
 
 ar_model(d) = @brm d begin
     mu ~ 1 + ar(t; p=1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 dar_model(d) = @brm d begin
     mu ~ 1 + dar(t)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 scaled_model(d) = @brm d begin
     mu ~ 1 + zscale(x)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 function accumulated_input(x, gain)
     carry = 0.0
@@ -41,7 +41,7 @@ end
 provider_model(d) = @brm d begin
     gain ~ Normal(0, 1)
     loc = accumulated_input(x, gain)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 end
 

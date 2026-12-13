@@ -37,8 +37,8 @@ joint(d) = @brm d begin
     b ~ 1 + xb + (1 | k | kreis_b)
     sd(:, k) ~ Exponential(1)
     cor(:, k) ~ LKJCholesky(3, 2.0)
-    ya ~ Normal(a, sa)
-    yb ~ Normal(b, sb_)
+    ya .~ Normal.(a, sa)
+    yb .~ Normal.(b, sb_)
 end
 aligned(d) = @brm d begin
     sa ~ Exponential(1)
@@ -47,8 +47,8 @@ aligned(d) = @brm d begin
     b ~ 1 + xb + (1 | k | kreis)
     sd(:, k) ~ Exponential(1)
     cor(:, k) ~ LKJCholesky(3, 2.0)
-    ya ~ Normal(a, sa)
-    yb ~ weighted(Normal(b, sb_), weights(w))
+    ya .~ Normal.(a, sa)
+    yb .~ weighted.(Normal.(b, sb_), weights(w))
 end
 
 # `b`'s rows also name a Kreis `a` never reads (E), and `b` is observed through
@@ -65,7 +65,7 @@ cells(d) = @brm d begin
     b ~ 1 + xb + (1 | k | kreis_b)
     sd(:, k) ~ Exponential(1)
     cor(:, k) ~ LKJCholesky(3, 2.0)
-    ya ~ Normal(a, sa)
+    ya .~ Normal.(a, sa)
     rows = groups(cell_b => cells)
     @plate for j in eachindex(cells)
         tb[j] ~ Normal(sum(b[rows[j]]), st)
@@ -93,8 +93,8 @@ atlas(d) = @brm d begin
     sa ~ Exponential(1)
     st ~ Exponential(1)
     a ~ 1 + x + (1 | k | kreis) + (1 | gr(unit, by=size))
-    mi(ya) ~ LogNormal(a, sa)
-    c = log(ya) - c0
+    mi(ya) .~ LogNormal.(a, sa)
+    c = log.(ya) .- c0
     c_b = c[pos_b]
     b ~ 1 + xb + c_b + (1 | k | kreis_b) + (1 | ko | ky_b)
     sd(:, k) ~ Exponential(1)
@@ -118,8 +118,8 @@ student(d) = @brm d begin
     sd(:, k) ~ Exponential(1)
     cor(:, k) ~ LKJCholesky(3, 2.0)
     ranef(:, k) ~ TDist(4)
-    ya ~ Normal(a, sa)
-    yb ~ Normal(b, sb_)
+    ya .~ Normal.(a, sa)
+    yb .~ Normal.(b, sb_)
 end
 # The atlas's shape: `b` also walks per Kreis, `cdar(...; by = kreis_b)`, the
 # column it reads its margin of the joined block through.
@@ -134,8 +134,8 @@ walk(d) = @brm d begin
     sd(:, k) ~ Exponential(1)
     cor(:, k) ~ LKJCholesky(3, 2.0)
     sd(b, cdar(year_b)) ~ LogNormal(-1, 0.5)
-    ya ~ Normal(a, sa)
-    yb ~ Normal(b, sb_)
+    ya .~ Normal.(a, sa)
+    yb .~ Normal.(b, sb_)
 end
 end
 
@@ -226,7 +226,7 @@ end
         a ~ 1 + x + (1 + x | k | kreis)
         b ~ 1 + xb + (1 | k | kreis_b)
         ranef(:, k) ~ TDist(4)
-        ya ~ Normal(a, sa)
+        ya .~ Normal.(a, sa)
         rows = groups(cell_b => cells)
         @plate for j in eachindex(cells)
             tb[j] ~ Normal(sum(b[rows[j]]), st)
@@ -239,7 +239,7 @@ end
         b ~ 1 + xb + (1 | k | kreis_b)
         sd(b, k) = 0.4
         cor(:, k) = [1.0 0.3 0.2; 0.3 1.0 -0.1; 0.2 -0.1 1.0]
-        ya ~ Normal(a, sa)
+        ya .~ Normal.(a, sa)
         rows = groups(cell_b => cells)
         @plate for j in eachindex(cells)
             tb[j] ~ Normal(sum(b[rows[j]]), st)
@@ -599,8 +599,8 @@ end
         Omega ~ LKJCholesky(4, 2.0)
         a ~ 1 + (1 | k | gr(kreis; cor = Omega))
         b ~ 1 + (1 | k | gr(kreis_b; cor = Omega))
-        ya ~ Normal(a, 1)
-        yb ~ Normal(b, 1)
+        ya .~ Normal.(a, 1)
+        yb .~ Normal.(b, 1)
     end
     @test_throws "level correlation over joined columns is not implemented" SBBRMI(
         levelcor; mod=SR, total_groups=())
@@ -608,7 +608,7 @@ end
     # column, so a row gathers one level (decision 05d6dw7 joins predictors).
     two_columns = @brm SR.ALIGNED begin
         a ~ 1 + x + (1 | k | kreis) + (0 + x | k | w)
-        ya ~ Normal(a, 1)
+        ya .~ Normal.(a, 1)
     end
     @test_throws "groups its `|k|` terms by both" SBBRMI(two_columns; mod=SR, total_groups=())
     # refused: `kreis_b` (no Kreis C) is coded into the 5 joint levels for
@@ -617,7 +617,7 @@ end
     alone = @brm SR.CELLS begin
         a ~ 1 + x + (1 + x | k | kreis)
         b ~ 1 + xb + (1 | k | kreis_b) + (0 + xb | kreis_b)
-        ya ~ Normal(a, 1)
+        ya .~ Normal.(a, 1)
         rows = groups(cell_b => cells)
         @plate for j in eachindex(cells)
             tb[j] ~ Normal(sum(b[rows[j]]), 1)
@@ -629,7 +629,7 @@ end
     # grouping factor (mirrors RK, test/rk_emitter.jl).
     stratified = @brm merge(SR.ALIGNED, (; arm=[1, 1, 1, 1, 2, 2, 2, 2])) begin
         a ~ 1 + x + (1 | k | kreis) + (0 + x | k | gr(kreis, by=arm))
-        ya ~ Normal(a, 1)
+        ya .~ Normal.(a, 1)
     end
     @test_throws "conflicting grouping factors" SBBRMI(stratified; mod=SR, total_groups=())
 end

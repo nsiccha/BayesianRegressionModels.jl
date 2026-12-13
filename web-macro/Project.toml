@@ -29,7 +29,7 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
 AlgebraOfVega = "0.2.108"
-BayesianRegressionModels = "0.2.179"
+BayesianRegressionModels = "0.3"
 HTMXObjects = "0.1.232"
 BridgeStan = "2.9"
 

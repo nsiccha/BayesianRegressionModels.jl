@@ -29,7 +29,7 @@ const RUNTIME = get(ENV, "BRM_RESAMPLE_HSGP_RUNTIME", "1") != "0"
 shared_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(t; by = subject, k = 6, c = 1.5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # A per-level amplitude beside an ordinary random intercept on the same
@@ -38,7 +38,7 @@ hyper_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(t; by = subject, k = 6, c = 1.5) + (1 | subject)
     log(sd(hsgp(t))) ~ 1 + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # The option set of a per-subject time deviation as a downstream consumer
@@ -48,20 +48,20 @@ anchored_builder = @brm begin
     mu ~ 1 + hsgp(t; by = subject, k = 16, c = 1.5, extrapolate = :clamp, anchor = 0.0) +
         (1 | subject)
     log(sd(hsgp(t))) ~ 1 + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 cor_builder = @brm begin
     sigma ~ Exponential(1)
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(t; by = subject, k = 6, c = 1.5, cor = Omega)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 projected_builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(t; by = subject, k = 6, c = 1.5, orthogonal_to = :intercept)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const T_GRID = collect(range(0.0, 10.0; length = 6))

@@ -58,12 +58,12 @@ const CASES = (
        model=@brm(begin
            w ~ 0 + factor(g)
            effect(w, g) ~ Normal(0.0, wscale; lower=0.0)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        literal=@brm(begin
            w ~ 0 + factor(g)
            effect(w, g) ~ Normal(0.0, 2.0; lower=0.0)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        data=LEVELS),
     # A field whose name BRM's module also binds to a function.
@@ -72,12 +72,12 @@ const CASES = (
        model=@brm(begin
            w ~ 0 + factor(g)
            effect(w, g) ~ Normal(0.0, scale; lower=0.0)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        literal=@brm(begin
            w ~ 0 + factor(g)
            effect(w, g) ~ Normal(0.0, 2.0; lower=0.0)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        data=LEVELS),
     (; name="treatment_contrasts_cauchy",
@@ -85,12 +85,12 @@ const CASES = (
        model=@brm(begin
            w ~ 1 + factor(g)
            effect(w, g) ~ Cauchy(wloc, wscale)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        literal=@brm(begin
            w ~ 1 + factor(g)
            effect(w, g) ~ Cauchy(0.5, 1.5)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        data=LEVELS),
     # Per-level addresses sharing one bounded family: one native statement
@@ -101,13 +101,13 @@ const CASES = (
            w ~ 0 + factor(g)
            effect(w, g_lvl_1) ~ Normal(0.0, s1; lower=0.0)
            effect(w, g_lvl_2) ~ Normal(0.0, s2; lower=0.0)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        literal=@brm(begin
            w ~ 0 + factor(g)
            effect(w, g_lvl_1) ~ Normal(0.0, 0.5; lower=0.0)
            effect(w, g_lvl_2) ~ Normal(0.0, 3.0; lower=0.0)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        data=LEVELS),
     # Per-level addresses of differing families: the generated family.
@@ -117,13 +117,13 @@ const CASES = (
            w ~ 0 + factor(g)
            effect(w, g_lvl_1) ~ Normal(0.0, s1; lower=0.0)
            effect(w, g_lvl_2) ~ Exponential(rate)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        literal=@brm(begin
            w ~ 0 + factor(g)
            effect(w, g_lvl_1) ~ Normal(0.0, 0.5; lower=0.0)
            effect(w, g_lvl_2) ~ Exponential(3.0)
-           y ~ Normal(w, 1.0)
+           y .~ Normal.(w, 1.0)
        end),
        data=LEVELS),
     (; name="population_bounded",
@@ -131,12 +131,12 @@ const CASES = (
        model=@brm(begin
            mu ~ 1 + x
            effect(mu, x) ~ Normal(m, s; lower=0.0)
-           y ~ Normal(mu, 1.0)
+           y .~ Normal.(mu, 1.0)
        end),
        literal=@brm(begin
            mu ~ 1 + x
            effect(mu, x) ~ Normal(0.5, 2.0; lower=0.0)
-           y ~ Normal(mu, 1.0)
+           y .~ Normal.(mu, 1.0)
        end),
        data=PANEL),
     (; name="population_student_t",
@@ -144,12 +144,12 @@ const CASES = (
        model=@brm(begin
            mu ~ 1 + x
            effect(mu, x) ~ LocationScale(0.0, s, TDist(3.0))
-           y ~ Normal(mu, 1.0)
+           y .~ Normal.(mu, 1.0)
        end),
        literal=@brm(begin
            mu ~ 1 + x
            effect(mu, x) ~ LocationScale(0.0, 2.0, TDist(3.0))
-           y ~ Normal(mu, 1.0)
+           y .~ Normal.(mu, 1.0)
        end),
        data=PANEL),
 )
@@ -180,12 +180,12 @@ const GROUPED = (; x=[0.0, 1.0, 0.0, 1.0, 2.0, 3.0], g=[1, 1, 2, 2, 3, 3],
     model = @brm begin
         mu ~ 1 + x + (1 + x || g)
         sd(mu, g) ~ Exponential(rate)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     literal = @brm begin
         mu ~ 1 + x + (1 + x || g)
         sd(mu, g) ~ Exponential(0.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     forms = ((; name="total", kwargs=(; total_groups=[:g]), blocks=total_effect_blocks),
              (; name="s2z", kwargs=(; s2z_groups=[:g], s2z_rho=0.4, total_groups=()),
@@ -207,7 +207,7 @@ end
         wscale = constant(2.0 * maximum(abs.(y)))
         w ~ 0 + factor(g)
         effect(w, g) ~ Normal(0.0, wscale; lower=0.0)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     supplied = first(c for c in CASES if c.name == "cell_means_bounded").model
     value = 2.0 * maximum(abs.(LEVELS.y))
@@ -219,7 +219,7 @@ end
     per_level = @brm begin
         w ~ 0 + factor(g)
         effect(w, g) ~ Normal(0.0, wscale; lower=0.0)
-        y ~ Normal(w, 1.0)
+        y .~ Normal.(w, 1.0)
     end
     data = merge(LEVELS, (; wscale=[1.0, 2.0, 3.0, 4.0]))
     # refused: one undotted prior covers every coefficient its address

@@ -61,7 +61,7 @@ ref_kernel(x, sigma, rho, period) =
      for xi in x, xj in x]
 
 periodic_builder = @brm begin
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
     mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=24.0)
 end
 
@@ -97,37 +97,37 @@ end
 
     cases = [
         ("requires a numeric `period=`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic) end)),
         ("meaningful only with `cov=:periodic`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, period=24.0) end)),
         ("finite positive numeric", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=-24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=-24.0) end)),
         ("finite positive numeric", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=0) end)),
         # `hsgp` also takes the Matérn kernels (decision 0l5dowx); another
         # kernel is refused with the list.
         ("supports `:exp_quad`, `:periodic`, `:matern12`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:rational_quadratic) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, cov=:rational_quadratic) end)),
         ("supports exactly one axis", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x, z; k=5, cov=:periodic, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x, z; k=5, cov=:periodic, period=24.0) end)),
         ("does not accept `c=`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, c=1.5, cov=:periodic, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, c=1.5, cov=:periodic, period=24.0) end)),
         ("does not accept `domain=`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, domain=(0.0, 24.0), cov=:periodic, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, domain=(0.0, 24.0), cov=:periodic, period=24.0) end)),
         ("does not accept `orthogonal_to=`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + x + hsgp(x; k=5, orthogonal_to=:linear, cov=:periodic, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + x + hsgp(x; k=5, orthogonal_to=:linear, cov=:periodic, period=24.0) end)),
         ("does not accept `by=`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, by=g, cov=:periodic, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, by=g, cov=:periodic, period=24.0) end)),
         ("`iso=false` has no meaning", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=5, iso=false, cov=:periodic, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=5, iso=false, cov=:periodic, period=24.0) end)),
         ("requires a numeric `period=`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + gp(x; cov=:periodic) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + gp(x; cov=:periodic) end)),
         ("periodic gp requires one isotropic axis", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + gp(x, z; cov=:periodic, period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + gp(x, z; cov=:periodic, period=24.0) end)),
         ("periodic gp requires one isotropic axis", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + gp(x; cov=:periodic, period=24.0, iso=false) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + gp(x; cov=:periodic, period=24.0, iso=false) end)),
         ("meaningful only with `cov=:periodic`", () -> sbb(@brm df begin
-            y ~ Normal(mu, 1.); mu ~ 1 + gp(x; period=24.0) end)),
+            y .~ Normal.(mu, 1.); mu ~ 1 + gp(x; period=24.0) end)),
     ]
     for (fragment, build) in cases
         err = try
@@ -145,9 +145,9 @@ end
     # exp-quad latent path.
     latent = @brm df begin
         log_x ~ 1 + z
-        w = exp(log_x)
+        w = exp.(log_x)
         mu ~ 1 + hsgp(w; k=5, cov=:periodic, period=24.0)
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
     end
     @test_throws "requires a raw-data axis" sbb(latent)
 end
@@ -176,14 +176,14 @@ end
     @test besselix(5, a5) / besselix(1, a5) ≈ 1e-4 rtol=1e-8
 
     floor10 = sbb(@brm df begin
-        y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=10, cov=:periodic, period=24.0)
+        y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=10, cov=:periodic, period=24.0)
     end).data[:rho_lower_hsgp_x]
     a10 = 1 / floor10^2
     @test besselix(10, a10) / besselix(1, a10) ≈ 1e-4 rtol=1e-8
     @test floor10 < floor5                     # more harmonics reach smaller scales
 
     @test sbb(@brm df begin
-        y ~ Normal(mu, 1.); mu ~ 1 + hsgp(x; k=1, cov=:periodic, period=24.0)
+        y .~ Normal.(mu, 1.); mu ~ 1 + hsgp(x; k=1, cov=:periodic, period=24.0)
     end).data[:rho_lower_hsgp_x] == 0.0        # nothing truncated to bound
 end
 
@@ -201,7 +201,7 @@ end
     @test transpiles_and_stanc(sb)
 
     exact = sbb(@brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + gp(x; cov=:periodic, period=24.0)
     end)
     exact_code = code_of(exact)
@@ -214,7 +214,7 @@ end
     # The term-prior addresses are the same as for the exp-quad basis, and
     # the default density is REPLACED, floor included.
     configured = sbb(@brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=24.0)
         length_scale(:, hsgp(x)) ~ Uniform(0.5, 3.0)
         sd(mu, hsgp(x)) ~ Normal(0, 0.5)
@@ -230,14 +230,14 @@ end
     specs = term_priors(periodic_builder(df))
     @test isempty(specs)
     @test length(term_priors(@brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5, cov=:periodic, period=24.0)
         length_scale(:, hsgp(x)) ~ Uniform(0.5, 3.0)
         sd(mu, hsgp(x)) ~ Normal(0, 0.5)
     end)) == 2
 
     exact_configured = sbb(@brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + gp(x; cov=:periodic, period=24.0)
         length_scale(:, gp(x)) ~ LogNormal(0.0, 0.5)
     end)
@@ -284,7 +284,7 @@ end
         isdir(PERIODIC_CACHE) || mkpath(PERIODIC_CACHE)
         df = periodic_df()
         exact = sbb(@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + gp(x; cov=:periodic, period=24.0)
         end)
         exact_code = code_of(exact)

@@ -5,4 +5,4 @@
 
 loc ~ 1 + a + (1 + a | g1)
 log(err) ~ 1
-y1 ~ Normal(loc, err)
+y1 .~ Normal.(loc, err)

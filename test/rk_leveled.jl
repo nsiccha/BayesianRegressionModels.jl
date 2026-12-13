@@ -31,7 +31,7 @@ end
     model = @brm data begin
         a ~ 1 + x
         b ~ 1 + x
-        y ~ CategoricalLogit(a, b)
+        y .~ CategoricalLogit.(a, b)
     end
     # Four named, unconstrained Normal coefficients in authored order.
     function oracle(u)

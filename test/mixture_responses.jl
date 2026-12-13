@@ -15,10 +15,10 @@ const BRM = BayesianRegressionModels
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ MixtureModel([
-            Normal(mu1, exp(log(sigma))),
-            Normal(mu2, exp(log(sigma))),
-        ], [0.4, 0.6])
+        y .~ MixtureModel.(vcat.(
+            Normal.(mu1, exp(log(sigma))),
+            Normal.(mu2, exp(log(sigma))),
+        ), Ref([0.4, 0.6]))
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     @test StanBlocks.stanc_check(
@@ -69,7 +69,7 @@ end
     poisson_builder = @brm begin
         lambda1 ~ Exponential(1)
         lambda2 ~ Exponential(1)
-        y ~ MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7])
+        y .~ MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7])
     end
     poisson_mixture = MixtureModel([Poisson(1.5), Poisson(4.0)], [0.3, 0.7])
     poisson_expected = logpdf.(poisson_mixture, poisson_data.y)
@@ -100,7 +100,7 @@ end
     binomial_builder = @brm begin
         p1 ~ Beta(2, 2)
         p2 ~ Beta(2, 2)
-        y ~ MixtureModel([Binomial(n, p1), Binomial(n, p2)], [0.5, 0.5])
+        y .~ MixtureModel.(vcat.(Binomial.(n, p1), Binomial.(n, p2)), Ref([0.5, 0.5]))
     end
     binomial_mixture = MixtureModel(
         [Binomial(10, 0.2), Binomial(10, 0.8)], [0.5, 0.5])
@@ -127,7 +127,7 @@ end
     bernoulli_builder = @brm begin
         p1 ~ Beta(2, 2)
         p2 ~ Beta(2, 2)
-        y ~ MixtureModel([Bernoulli(p1), Bernoulli(p2)], [0.5, 0.5])
+        y .~ MixtureModel([Bernoulli(p1), Bernoulli(p2)], [0.5, 0.5])
     end
     bernoulli_data = (; y=[0, 1, 1, 0])
     bernoulli_code = StanBlocks.stan_code(SBBRMI(bernoulli_builder(bernoulli_data)))
@@ -141,61 +141,61 @@ end
 
 @testset "mixture contract rejects incompatible inputs loudly" begin
     @test_throws "full-real" SBBRMI((@brm begin
-        y ~ MixtureModel([Normal(0, 1), Exponential(1)], [0.5, 0.5])
+        y .~ MixtureModel([Normal(0, 1), Exponential(1)], [0.5, 0.5])
     end)((; y=[0.1])))
     @test_throws "is not scalar" SBBRMI((@brm begin
         y ~ MixtureModel([MvNormal([0.0, 0.0], [1.0 0.0; 0.0 1.0])], [1.0])
     end)((; y=[[0.1, 0.2]])))
     @test_throws "simplex" SBBRMI((@brm begin
-        y ~ MixtureModel([Categorical([0.5, 0.5])], [1.0])
+        y .~ MixtureModel([Categorical([0.5, 0.5])], [1.0])
     end)((; y=[1, 2])))
     @test_throws "parameter-dependent" SBBRMI((@brm begin
-        y ~ MixtureModel([Uniform(0, 1), Uniform(0, 1)], [0.5, 0.5])
+        y .~ MixtureModel([Uniform(0, 1), Uniform(0, 1)], [0.5, 0.5])
     end)((; y=[0.5])))
     @test_throws "has no Stan translation" SBBRMI((@brm begin
-        y ~ MixtureModel([ZeroInflatedPoisson(1.0, 0.2)], [1.0])
+        y .~ MixtureModel([ZeroInflatedPoisson(1.0, 0.2)], [1.0])
     end)((; y=[0, 1])))
     @test_throws "has no Stan translation" SBBRMI((@brm begin
-        y ~ MixtureModel([LocationScale(0, 1, TDist(3))], [1.0])
+        y .~ MixtureModel([LocationScale(0, 1, TDist(3))], [1.0])
     end)((; y=[0.1])))
     @test_throws "must sum to 1" SBBRMI((@brm begin
-        y ~ MixtureModel([Normal(0, 1), Normal(1, 1)], [0.5, 0.6])
+        y .~ MixtureModel([Normal(0, 1), Normal(1, 1)], [0.5, 0.6])
     end)((; y=[0.1])))
     @test_throws "2 components but 3 weights" SBBRMI((@brm begin
-        y ~ MixtureModel([Normal(0, 1), Normal(1, 1)], [0.3, 0.3, 0.4])
+        y .~ MixtureModel([Normal(0, 1), Normal(1, 1)], [0.3, 0.3, 0.4])
     end)((; y=[0.1])))
     @test_throws "must be nonnegative" SBBRMI((@brm begin
-        y ~ MixtureModel([Normal(0, 1), Normal(1, 1)], [-0.5, 1.5])
+        y .~ MixtureModel([Normal(0, 1), Normal(1, 1)], [-0.5, 1.5])
     end)((; y=[0.1])))
     @test_throws "at least one component" SBBRMI((@brm begin
         y ~ MixtureModel([], Float64[])
     end)((; y=[0.1])))
     @test_throws "identical trial-count" SBBRMI((@brm begin
-        y ~ MixtureModel([Binomial(n1, 0.2), Binomial(n2, 0.8)], [0.5, 0.5])
+        y .~ MixtureModel.(vcat.(Binomial.(n1, 0.2), Binomial.(n2, 0.8)), Ref([0.5, 0.5]))
     end)((; y=[1, 8], n1=[10, 10], n2=[10, 10])))
     @test_throws "only integer values" SBBRMI((@brm begin
-        y ~ MixtureModel([Poisson(1.0)], [1.0])
+        y .~ MixtureModel([Poisson(1.0)], [1.0])
     end)((; y=[1.5])))
     @test_throws "must be nonnegative" SBBRMI((@brm begin
-        y ~ MixtureModel([Poisson(1.0)], [1.0])
+        y .~ MixtureModel([Poisson(1.0)], [1.0])
     end)((; y=[-1])))
     @test_throws "Dirichlet" SBBRMI((@brm begin
         w ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(0, 1), Normal(1, 1)], w)
+        y .~ MixtureModel([Normal(0, 1), Normal(1, 1)], w)
     end)((; y=[0.1])))
     @test_throws "AnalyticWeights" SBBRMI((@brm begin
-        y ~ weighted(MixtureModel([Normal(0, 1), Normal(1, 1)], [0.5, 0.5]),
+        y .~ weighted.(MixtureModel.(Ref([Normal(0, 1), Normal(1, 1)]), Ref([0.5, 0.5])),
                      aweights(w))
     end)((; y=[0.1, 0.2], w=[1.0, 1.0])))
     # Degenerate single-component and objective-weighted mixtures transpile.
     k1 = @brm begin
-        y ~ MixtureModel([Normal(0, 1)], [1.0])
+        y .~ MixtureModel([Normal(0, 1)], [1.0])
     end
     @test StanBlocks.stanc_check(
         StanBlocks.stan_code(SBBRMI(k1((; y=[0.1, -0.2])))); warn_pedantic=false).ok
     weighted_builder = @brm begin
-        y ~ weighted(MixtureModel([Normal(0, 1), Normal(3, 1)], [0.5, 0.5]),
-                     fweights(w))
+        y .~ weighted.(MixtureModel([Normal(0, 1), Normal(3, 1)], [0.5, 0.5]),
+                       fweights(w))
     end
     @test StanBlocks.stanc_check(StanBlocks.stan_code(
         SBBRMI(weighted_builder((; y=[0.1, 2.9], w=[1.0, 2.0]))));

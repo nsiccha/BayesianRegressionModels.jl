@@ -811,7 +811,8 @@ end
 # another value replays in full, and `reprocess` refuses it or plans it.
 Base.@nospecializeinfer function _rk_design_kept_scalars(@nospecialize(rk::RKBRMI), @nospecialize(replay::RKBRMI),
         @nospecialize(design), @nospecialize(columns))
-    priors = _rk_prior_reads(_rk_retained_program(rk), _rk_response_names(replay.plan))
+    priors = _rk_prior_reads(_rk_retained_program(rk), _rk_data_response_names(replay.plan),
+        _rk_placeholder_names(replay.plan))
     kept = Pair{Symbol,Any}[]
     for name in keys(_rk_fitted_scalars(rk))
         _brm_df_has_column(design, name) && (name in priors || !haskey(columns, name)) &&

@@ -12,15 +12,15 @@ function build(data, route)
         return Core.eval(@__MODULE__, BayesianRegressionModels._brm(priors * """
             theta ~ Normal(0.0, 1.0)
             reads = theta + x
-            y ~ Normal(reads, scale_alias(reads, a, b))
+            y .~ Normal.(reads, scale_alias(reads, a, b))
             """; df=data))
     end
     tail = route === :assignment ? """
         scales = scale_alias(reads, a, b)
-        y ~ censored(Normal(reads, scales); lower=lo)
-        """ : "y ~ censored(Normal(reads, addprop(reads, a, b)); lower=lo)"
+        y .~ censored.(Normal.(reads, scales), lo, nothing)
+        """ : "y .~ censored.(Normal.(reads, addprop(reads, a, b)), lo, nothing)"
     cell = route === :cell ? "scale_alias(xs .+ t, a, b)" : "xs .+ t"
-    route === :cell && (tail = "y ~ Normal(reads, 0.8)")
+    route === :cell && (tail = "y .~ Normal.(reads, 0.8)")
     Core.eval(@__MODULE__, BayesianRegressionModels._brm(priors * """
         theta ~ 1 + (1 | p | subject)
         effect(theta, Intercept) ~ Normal(0.0, 1.0)
@@ -263,9 +263,9 @@ end
         a ~ Exponential(1)
         b ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, addprop(mu, a * w, b * w))
+        y .~ Normal.(mu, addprop(mu, a * w, b * w))
     end
     code = StanBlocks.stan_code(SBBRMI(plain; mod=@__MODULE__))
-    @test occursin("addprop(mu, (a .* w), (b .* w))", code)
+    @test occursin("addprop(mu, (a * w), (b * w))", code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end

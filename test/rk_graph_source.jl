@@ -57,7 +57,7 @@ function build(data, route, object)
                 loc ~ kernel(x) do xx
                     original_object_scan(xx, a)
                 end
-                y ~ Normal(loc, 0.8)
+                y .~ Normal.(loc, 0.8)
             end
         else
             @brm data begin
@@ -65,20 +65,20 @@ function build(data, route, object)
                 loc ~ kernel(x) do xx
                     original_scan(xx, a)
                 end
-                y ~ Normal(loc, 0.8)
+                y .~ Normal.(loc, 0.8)
             end
         end
     elseif object
         @brm data begin
             a ~ Normal(0, 0.7)
             loc = original_object_scan(x, a)
-            y ~ Normal(loc, 0.8)
+            y .~ Normal.(loc, 0.8)
         end
     else
         @brm data begin
             a ~ Normal(0, 0.7)
             loc = original_scan(x, a)
-            y ~ Normal(loc, 0.8)
+            y .~ Normal.(loc, 0.8)
         end
     end
 end

@@ -25,7 +25,7 @@ function standard_vector_model(data)
         z[1:12] .~ Normal(0., 1.)
         mu ~ 1 + (1 | unit | subject)
         @plate for i in eachindex(mu)
-            y[i] ~ Normal(mu[i] .+ tau .* (z[c1[i]] .+ z[c2[i]] .* x[i]), sigma)
+            y[i] .~ Normal.(mu[i] .+ tau .* (z[c1[i]] .+ z[c2[i]] .* x[i]), sigma)
         end
     end
 end
@@ -39,7 +39,7 @@ function dependent_constrained_model(data)
         bounded[1:6] .~ Beta(2., 3.)
         mu ~ 1 + (1 | unit | subject)
         @plate for i in eachindex(mu)
-            y[i] ~ Normal(mu[i] .+ z[c1[i]] .+ z[c2[i]] .* x[i] .+
+            y[i] .~ Normal.(mu[i] .+ z[c1[i]] .+ z[c2[i]] .* x[i] .+
                 positive[i] .* bounded[i], sigma)
         end
     end
@@ -59,7 +59,7 @@ function joint_simplex_model(data)
         s ~ Dirichlet([1.0, 2.0, 1.5])
         mu ~ 1 + (1 | unit | subject)
         @plate for i in eachindex(mu)
-            y[i] ~ Normal(mu[i] .+ tau .* (z[c1[i]] .+ z[c2[i]] .* x[i]) .+ s[1], sigma)
+            y[i] .~ Normal.(mu[i] .+ tau .* (z[c1[i]] .+ z[c2[i]] .* x[i]) .+ s[1], sigma)
         end
     end
 end
@@ -367,7 +367,7 @@ end
             mu ~ 1 + (1 | g)
             effect(mu, Intercept) ~ Normal(0, 2)
             sd(:, g) ~ Exponential(1)
-            y ~ Normal(mu, 0.3)
+            y .~ Normal.(mu, 0.3)
         end)
         m = brm_nlme_model(rk; subject_group=:g, ad_backend=FACTOR_AD)
         target = BRM._brm_svi_target(m)
@@ -394,7 +394,7 @@ end
             sd(mu, series) ~ restricted(Normal(0.0, 0.5); lower=0.0)
             @plate for p in groups(series)
                 theta ~ Dirichlet(n, alpha)
-                y[p] ~ Normal(mu[p] .+ G[p, :] * theta, 0.2)
+                y[p] .~ Normal.(mu[p] .+ G[p, :] * theta, 0.2)
             end
         end
         rk = RKBRMI(clustered(data))

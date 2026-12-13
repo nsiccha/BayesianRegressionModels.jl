@@ -20,69 +20,69 @@ summand(data) = @brm data begin
     mu_base ~ 1 + (1 | g)
     slope ~ 1 + (1 | g)
     shift ~ factor(src; cmc=false)
-    mu = mu_base + slope * x + shift
-    y ~ Normal(mu, 1.0)
+    mu = mu_base + slope .* x + shift
+    y .~ Normal.(mu, 1.0)
 end
 summand_free(data) = @brm data begin
     mu_base ~ 1 + (1 | g)
     slope ~ 1 + (1 | g)
-    mu = mu_base + slope * x
-    y ~ Normal(mu, 1.0)
+    mu = mu_base + slope .* x
+    y .~ Normal.(mu, 1.0)
 end
 observed(data) = @brm data begin
     mu ~ factor(src; cmc=false)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 observed_free(data) = @brm data begin
     sigma ~ Exponential(1)
-    y ~ Normal(0.0, sigma)
+    y .~ Normal.(0.0, sigma)
 end
 beside(data) = @brm data begin
     mu ~ 1 + x + factor(isrc; cmc=false)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 beside_free(data) = @brm data begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 budget(data) = @brm data begin
     mu ~ 1 + x + z + factor(src; cmc=false)
     effect(mu, :) ~ r2d2()
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 budget_free(data) = @brm data begin
     mu ~ 1 + x + z
     effect(mu, :) ~ r2d2()
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 shrunk(data) = @brm data begin
     mu ~ 1 + x + factor(src; cmc=false)
     effect(mu, x) ~ Horseshoe()
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 shrunk_free(data) = @brm data begin
     mu ~ 1 + x
     effect(mu, x) ~ Horseshoe()
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 summand_int(data) = @brm data begin
     mu_base ~ 1 + x
     shift ~ factor(isrc; cmc=false)
     mu = mu_base + shift
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 observed_int(data) = @brm data begin
     mu ~ factor(isrc; cmc=false)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 

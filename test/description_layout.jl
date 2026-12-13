@@ -118,7 +118,7 @@ end
         wide_parameter ~ Normal(
             exp(location_component)+exp(location_component)^2+exp(location_component)^3,
             sqrt(scale_component+scale_component^2+scale_component^3))
-        y ~ Normal(wide_parameter,1)
+        y .~ Normal.(wide_parameter,1)
     end
     sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
     code=StanBlocks.stan_code(sb); frozen=deepcopy(sb.data)
@@ -153,8 +153,8 @@ end
     data=(;y=[.2,.4,.6],x=[1.,2.,3.])
     model=@brm data begin
         b ~ Normal(0,1)
-        m ~ Normal(b*x,1)
-        y ~ Normal(m,1)
+        m .~ Normal.(b*x,1)
+        y .~ Normal.(m,1)
     end
     r=brm_description(SBBRMI(model;mod=@__MODULE__,total_groups=()))
     @test r.complete
@@ -211,7 +211,7 @@ end
         y=[.1,.2,.3,.5,.7])
     model=@brm data begin
         mu ~ 1+zscale(exposure_measure)+zscale(baseline_measure)+zscale(duration_measure)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     sb=SBBRMI(model;total_groups=())
     code=StanBlocks.stan_code(sb); prepared=deepcopy(sb.data)
@@ -279,7 +279,7 @@ end
     data=(;y=[.2,.4,.6])
     model=@brm data begin
         extraordinarily_long_authored_parameter_name ~ Exponential(.7)
-        y ~ Normal(extraordinarily_long_authored_parameter_name,1)
+        y .~ Normal.(extraordinarily_long_authored_parameter_name,1)
     end
     r=brm_description(SBBRMI(model;mod=@__MODULE__,total_groups=()))
     @test r.complete

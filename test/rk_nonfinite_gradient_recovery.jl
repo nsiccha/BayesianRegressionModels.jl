@@ -39,14 +39,14 @@ end
 const mixed = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x1 + x2 + (1 + x1 | p | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const guarded = @brm begin
     log_k ~ Normal(log(5.0), 0.2)
     sigma ~ Exponential(1)
     eta ~ 1 + x1 + x2
     mu = guarded_rate(exp(log_k)) .* eta
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 

@@ -34,34 +34,34 @@ base_df() = (;
 const BASIC_GAUSSIAN = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + z
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const TRANSFORMED_GROUPED = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x) + center(z) + zscale(x) & center(z) +
           (1 + zscale(x) | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 const CATEGORICAL_ZEROCORR = @brm begin
     mu ~ 1 + factor(cat; ref=2) + (1 + factor(cat; ref=2) | g) +
          (0 + x || h)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 const SHARED_ID = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | shared | g)
     log(rate) ~ 1 + z + (1 | shared | g)
-    y ~ Normal(mu, sigma)
-    count ~ Poisson(rate)
+    y .~ Normal.(mu, sigma)
+    count .~ Poisson.(rate)
 end
 
 const MM_MODEL = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 mm_df() = (;
@@ -75,30 +75,30 @@ const SIMPLE_PRIORS = @brm begin
     sigma ~ Exponential(2)
     effect(mu, x) ~ Normal(0, 0.4)
     mu ~ 1 + x
-    y ~ Normal(mu + beta, sigma)
+    y .~ Normal.(mu .+ beta, sigma)
 end
 
 const R2D2_MODEL = @brm begin
     mu ~ 1 + x + z + (1 | g)
     effect(mu, :) ~ r2d2(R2=Beta(2, 3), tau_bsv=0.5, alpha=0.7)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 const HSGP_MODEL = @brm begin
     mu ~ 1 + hsgp(x; k=4, c=1.5) + (1 | g)
     length_scale(:, hsgp(x)) ~ LogNormal(0, 0.5)
     sd(:, hsgp(x)) ~ Normal(0, 0.7)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 const WEIGHTED_MODEL = @brm begin
     mu ~ 1 + x
-    y ~ weighted(Normal(mu, 1.2), weights(weight))
+    y .~ weighted.(Normal.(mu, 1.2), weights(weight))
 end
 
 const WRAPPED_MODEL = @brm begin
     mu ~ 1 + x
-    y ~ interval_censored(Normal(mu, 1.0); upper=y_upper)
+    y .~ interval_censored.(Normal.(mu, 1.0), y_upper)
 end
 
 const JOINT_MODEL = @brm begin
@@ -110,7 +110,7 @@ end
 
 const ORDINAL_MODEL = @brm begin
     eta ~ 0 + x
-    count ~ Ordinal(Cumulative(), ProbitLink(), eta)
+    count .~ Ordinal.(Cumulative(), ProbitLink(), eta)
 end
 
 ordinal_df() = (; x=base_df().x, count=[1, 2, 3, 1, 2, 3])
@@ -121,7 +121,7 @@ const RAGGED_KERNEL = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         pred[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        obs_y[obs[i]] ~ Normal(pred[i], sigma)
+        obs_y[obs[i]] .~ Normal.(pred[i], sigma)
     end
 end
 
@@ -135,7 +135,7 @@ ragged_df() = (;
 const REPLAY_MODEL = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x) + factor(cat) + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 replay_df() = (;

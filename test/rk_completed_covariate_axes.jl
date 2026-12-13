@@ -9,7 +9,7 @@ function build(data)
     @brm data begin
         mu_age ~ Normal(3.0, 1.0)
         sigma_age ~ LogNormal(-1.0, 0.3)
-        mi(age_yr) ~ LogNormal(mu_age, sigma_age)
+        mi(age_yr) .~ LogNormal.(mu_age, sigma_age)
         log(a) ~ 1 + standardize(age_yr) + (1 | p | subject)
         log(b) ~ 1 + (1 | p | subject)
         sd(:, p) ~ Exponential(1.0)
@@ -20,7 +20,9 @@ function build(data)
             vv ~ normal(location, scale)
             location[indices]
         end
-        y ~ Normal(reads, scale)
+        @plate for i in eachindex(values)
+            y[i] .~ Normal.(reads[i], scale)
+        end
     end
 end
 end
@@ -103,10 +105,10 @@ end
         w=Union{Missing,Float64}[missing,2.,missing,4.], y=zeros(4))
     brmi = @brm data begin
         brm_completed_covariate ~ Normal(0,1)
-        mi(x) ~ Normal(0,1)
-        mi(w) ~ Normal(0,1)
+        mi(x) .~ Normal.(0,1)
+        mi(w) .~ Normal.(0,1)
         mu ~ 1 + x + w + (1 | p | subject)
-        y ~ Normal(mu,exp(brm_completed_covariate))
+        y .~ Normal.(mu,exp(brm_completed_covariate))
     end
     artifact = BRM.emit_rk_artifact(brmi; case_id="completion-name-collision")
     definition = only(filter(d -> Meta.isexpr(d, :macrocall) &&

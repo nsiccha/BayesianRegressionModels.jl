@@ -7,7 +7,7 @@ using LinearAlgebra
     before=deepcopy(data)
     model=@brm data begin
         mu ~ 1 + group_line(x;group=g)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     backend,problem=consumer_problem(model)
     names=coordinate_names(backend.model.layout)
@@ -64,7 +64,7 @@ end
     data=(;x=[-.5,0.,.5,1.],g=[1,1,2,2],y=[-1.,.1,1.,.4])
     model=@brm data begin
         mu ~ 1 + group_line(x;group=g)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     backend,problem=consumer_problem(model)
     u=zeros(backend.model.layout.total);before=copy(u)
@@ -85,19 +85,19 @@ end
 
 const grouped_hsgp_default_builder=@brm begin
     mu ~ 1 + hsgp(x;k=3,by=g)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 const grouped_hsgp_hyper_builder=@brm begin
     mu ~ 1 + hsgp(x;k=3,by=g)
     log(length_scale(hsgp(x))) ~ 1 + (1|g)
     log(sd(hsgp(x))) ~ 1 + (1|g)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 const grouped_hsgp_explicit_builder=@brm begin
     mu ~ 1 + hsgp(x;k=3,by=g)
     length_scale(:,hsgp(x)) ~ Exponential(.7)
     sd(:,hsgp(x)) ~ Exponential(1.3)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 
 @stestset "grouped HSGP shared and authored hyper predictors native acceptance" begin
@@ -180,19 +180,19 @@ end
     builders=(
         "default" => @brm(begin
             mu ~ 1+hsgp(x;k=3)
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end),
         "lognormal" => @brm(begin
             mu ~ 1+hsgp(x;k=3)
             length_scale(:,hsgp(x)) ~ LogNormal(0.,1.)
             sd(:,hsgp(x)) ~ LogNormal(0.,1.)
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end),
         "bounded" => @brm(begin
             mu ~ 1+hsgp(x;k=3)
             length_scale(:,hsgp(x)) ~ Uniform(.2,2.)
             sd(:,hsgp(x)) ~ truncated(Normal(0.,1.);lower=0.)
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end))
     for (label,builder) in builders
         model=builder(data)

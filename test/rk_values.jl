@@ -64,7 +64,7 @@ const mixed_axes = (;
         multiplier ~ Normal(0, 1)
         reads = synthetic_reader(t, a, b, c, subject_row, secondary_row; multiplier)
         sigma ~ Exponential(1)
-        y ~ Normal(reads, sigma)
+        y .~ Normal.(reads, sigma)
     end
     backend = RKBRMI(brmi)
     @test backend.plan isa BRM._RKValuePlan
@@ -136,8 +136,8 @@ end
         reads = shared_reader(t, h, f, theta)
         reads2 = shared_reader(t, h, f, theta; direction=-1.0)
         sigma ~ Exponential(1)
-        y ~ Normal(reads, sigma)
-        y2 ~ Normal(reads2, sigma)
+        y .~ Normal.(reads, sigma)
+        y2 .~ Normal.(reads2, sigma)
     end)
     u = check_value_gradient(backend)
     nt = constrain(backend.model.layout, u)
@@ -188,9 +188,9 @@ end
         r1 = ReaderOne.readout(times, a)
         r2 = ReaderTwo.readout(times, a)
         r3 = fixed_reader(times, a)
-        y ~ Normal(r1, 1)
-        y2 ~ Normal(r2, 1)
-        y3 ~ Normal(r3, 1)
+        y .~ Normal.(r1, 1)
+        y2 .~ Normal.(r2, 1)
+        y3 .~ Normal.(r3, 1)
     end)
     u = check_value_gradient(backend)
     expected = reverse(df.t) .* only(u)
@@ -210,11 +210,11 @@ read_rows(value, rows) = value[rows]
         brmi = kind === :ar ? (@brm df begin
             mu ~ 1 + ar(t; p=1)
             reads = read_rows(mu, rows)
-            y ~ Normal(reads, 1)
+            y .~ Normal.(reads, 1)
         end) : (@brm df begin
             mu ~ 1 + dar(t)
             reads = read_rows(mu, rows)
-            y ~ Normal(reads, 1)
+            y .~ Normal.(reads, 1)
         end)
         backend = RKBRMI(brmi)
         u = check_value_gradient(backend)
@@ -258,7 +258,7 @@ end
     backend = RKBRMI(@brm df begin
         mu ~ s(x) + t2(x, z; k=(4, 4)) + hsgp(x, z; k=(2, 2), iso=false)
         reads = read_rows(mu, rows)
-        y ~ Normal(reads, 1)
+        y .~ Normal.(reads, 1)
     end)
     u = check_value_gradient(backend)
     pointwise = value_query(backend, :pointwise, u)
@@ -274,11 +274,11 @@ end
         brmi = grouped === :membership ? (@brm df begin
             mu ~ 1 + (1 | mm(g, h))
             reads = read_rows(mu, rows)
-            y ~ Normal(reads, 1)
+            y .~ Normal.(reads, 1)
         end) : (@brm df begin
             mu ~ 1 + (1 + x | gr(g; by=stratum))
             reads = read_rows(mu, rows)
-            y ~ Normal(reads, 1)
+            y .~ Normal.(reads, 1)
         end)
         backend = RKBRMI(brmi)
         u = check_value_gradient(backend)
@@ -316,7 +316,7 @@ blend_values(p, q, r, rows) = p[rows] .+ q[rows] .+ r[rows]
         probit(q) ~ 1 + x
         cloglog(r) ~ 1 + x
         reads = blend_values(p, q, r, rows)
-        y ~ Normal(reads, 1)
+        y .~ Normal.(reads, 1)
     end)
     u = check_value_gradient(backend)
     nt = constrain(backend.model.layout, u)
@@ -346,14 +346,14 @@ inverse_link_collision_reader(p, q, r, rows, logistic, brm_value_function) =
             probit(q) ~ 1 + x
             cloglog(r) ~ 1 + x
             reads = blend_values(p, q, r, rows)
-            y ~ Normal(reads, 1)
+            y .~ Normal.(reads, 1)
         end)),
         "caller name collisions" => (collision, @brm(collision, begin
             logit(p) ~ 1 + x
             probit(q) ~ 1 + x
             cloglog(r) ~ 1 + x
             reads = inverse_link_collision_reader(p, q, r, rows, logistic, brm_value_function)
-            y ~ Normal(reads, 1)
+            y .~ Normal.(reads, 1)
         end)))
     for (label, (data, brmi)) in models
         @testset "$label" begin
@@ -412,7 +412,7 @@ end
     backend = RKBRMI(@brm df begin
         mu ~ 1 + (1 + c | g)
         reads = read_rows(mu, rows)
-        y ~ Normal(reads, 1)
+        y .~ Normal.(reads, 1)
     end)
     u = check_value_gradient(backend)
     nt = constrain(backend.model.layout, u)
@@ -439,8 +439,8 @@ end
     brmi = @brm df begin
         slope ~ 0 + x
         bias ~ Normal(0, 1)
-        loc = slope + bias
-        y ~ OrderedLogistic(loc)
+        loc = slope .+ bias
+        y .~ OrderedLogistic.(loc)
     end
     backend = RKBRMI(brmi)
     @test backend.plan isa BRM._RKValuePlan
@@ -500,20 +500,20 @@ end
         ("cumulative logit", BRM.Cumulative(), BRM.LogitLink(), 1.0, false, @brm(df, begin
             slope ~ 0 + x
             bias ~ Normal(0, 1)
-            loc = slope + bias
-            y ~ Ordinal(Cumulative(), LogitLink(), loc)
+            loc = slope .+ bias
+            y .~ Ordinal.(Cumulative(), LogitLink(), loc)
         end)),
         ("cumulative probit discrimination", BRM.Cumulative(), BRM.ProbitLink(), 2.0, false, @brm(df, begin
             slope ~ 0 + x
             bias ~ Normal(0, 1)
-            loc = slope + bias
-            y ~ Ordinal(Cumulative(), ProbitLink(), loc; discrimination=2.0)
+            loc = slope .+ bias
+            y .~ Ordinal.(Cumulative(), ProbitLink(), loc; discrimination=2.0)
         end)),
         ("stopping ratio threshold effects", BRM.StoppingRatio(), BRM.LogitLink(), 1.0, true, @brm(df, begin
             slope ~ 0 + x
             bias ~ Normal(0, 1)
-            loc = slope + bias
-            y ~ Ordinal(StoppingRatio(), LogitLink(), loc; per_threshold=(z,))
+            loc = slope .+ bias
+            y .~ Ordinal.(StoppingRatio(), LogitLink(), loc; per_threshold=(z,))
         end)))
     for (label, structure, link, d, effects, brmi) in cases
         @testset "$label" begin
@@ -557,9 +557,9 @@ end
     brmi = @brm df begin
         s2 ~ 0 + x
         b2 ~ Normal(0, 1)
-        e2 = s2 + b2
+        e2 = s2 .+ b2
         e3 = 0.5 * s2
-        c ~ CategoricalLogit(e2, e3)
+        c .~ CategoricalLogit.(e2, e3)
     end
     backend = RKBRMI(brmi)
     @test backend.plan isa BRM._RKValuePlan

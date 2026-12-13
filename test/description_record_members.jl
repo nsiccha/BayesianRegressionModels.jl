@@ -142,7 +142,7 @@ const offsets = @brm begin
     for row in devices
         location[row.key] ~ offset(row)
     end
-    y ~ Normal(location,1)
+    y .~ Normal.(location,1)
 end
 
 @testset "Members without a fitted plate retain their own prior" begin
@@ -176,7 +176,7 @@ end
 const network = @brm begin
     ambient ~ Normal(0, 1)
     baseline ~ 1 + (1 | joint | site)
-    y ~ Normal(baseline, 1)
+    y .~ Normal.(baseline, 1)
     for r in sensors
         readings[r.id] ~ meter(r, ambient)
     end

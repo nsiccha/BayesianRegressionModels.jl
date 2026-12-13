@@ -57,7 +57,7 @@ data_times_model(data) = @brm data begin
     shares = vcat(1.0, sf) ./ (1 + sum(sf))
     outer = sqrt.(bsq) * transpose(shares)
     s = sum((sel * outer) .^ 2)
-    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+    y .~ Normal.(S * sqrt.(bsq) .+ s, 1.0)
 end
 data_times_model_oracle = outer_oracle((outer, _, _) -> sum((DATA.sel * outer) .^ 2))
 
@@ -68,7 +68,7 @@ model_times_data(data) = @brm data begin
     shares = vcat(1.0, sf) ./ (1 + sum(sf))
     outer = sqrt.(bsq) * transpose(shares)
     s = sum((transpose(outer) * transpose(sel)) .^ 2)
-    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+    y .~ Normal.(S * sqrt.(bsq) .+ s, 1.0)
 end
 model_times_data_oracle =
     outer_oracle((outer, _, _) -> sum((transpose(outer) * transpose(DATA.sel)) .^ 2))
@@ -80,7 +80,7 @@ declared_below(data) = @brm data begin
     s = sum((sel * outer) .^ 2) + sum(transpose(outer) * transpose(sel))
     shares = vcat(1.0, sf) ./ (1 + sum(sf))
     outer = sqrt.(bsq) * transpose(shares)
-    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+    y .~ Normal.(S * sqrt.(bsq) .+ s, 1.0)
 end
 declared_below_oracle = outer_oracle((outer, _, _) ->
     sum((DATA.sel * outer) .^ 2) + sum(transpose(outer) * transpose(DATA.sel)))
@@ -92,7 +92,7 @@ square_times_model(data) = @brm data begin
     sf[1:2] .~ LogNormal.(log(0.05), 1.0)
     series = sqrt.(bsq) * transpose(sf)
     s = sum(K * series)
-    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+    y .~ Normal.(S * sqrt.(bsq) .+ s, 1.0)
 end
 square_times_model_oracle = outer_oracle((_, bsq, sf) ->
     sum(DATA.K * (sqrt.(bsq) * transpose(sf))))
@@ -105,7 +105,7 @@ square_product(data) = @brm data begin
     shares = vcat(1.0, sf) ./ (1 + sum(sf))
     outer = sqrt.(bsq) * transpose(shares)
     s = sum(K * outer)
-    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+    y .~ Normal.(S * sqrt.(bsq) .+ s, 1.0)
 end
 square_product_oracle = outer_oracle((outer, _, _) -> sum(DATA.K * outer))
 
@@ -116,7 +116,7 @@ square_times_vector(data) = @brm data begin
     sf[1:2] .~ LogNormal.(log(0.05), 1.0)
     v = sqrt.(bsq) .* vcat(1.0, sf) ./ (1 + sum(sf))
     s = sum(K * v)
-    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+    y .~ Normal.(S * sqrt.(bsq) .+ s, 1.0)
 end
 square_times_vector_oracle = outer_oracle((_, bsq, sf) ->
     sum(DATA.K * (sqrt.(bsq) .* vcat(1.0, sf) ./ (1 + sum(sf)))))
@@ -127,7 +127,7 @@ gram(data) = @brm data begin
     sf[1:2] .~ LogNormal.(log(0.05), 1.0)
     A = reshape(S * sqrt.(bsq), 2, 2) .* (1 + sum(sf))
     s = sum(transpose(A) * A)
-    y ~ Normal(S * sqrt.(bsq) .+ s, 1.0)
+    y .~ Normal.(S * sqrt.(bsq) .+ s, 1.0)
 end
 function gram_oracle(u)
     bsq, sf, lp = positives(u)
@@ -135,21 +135,18 @@ function gram_oracle(u)
     lp + observe(bsq, sum(transpose(A) * A))
 end
 
-# The warning a product gives where 0.2.x broadcast the same shapes.
-reread(product, left, right) = (:warn, Regex("`" * replace(product, r"([()*.])" => s"\\\1") *
-    "` is Julia's matrix product of a $left and a $right\\. Earlier BRM releases broadcast"))
 const OUTER_CASES = (
     ("(2 × 3 data) * (3 × 3 model)", data_times_model, data_times_model_oracle, ()),
     ("(3 × 3 model) * (3 × 2 data)", model_times_data, model_times_data_oracle, ()),
     ("the matrix operand declared below the product", declared_below, declared_below_oracle, ()),
     ("(3 × 3 data) * (3 × 2 model) contracts", square_times_model, square_times_model_oracle, ()),
     ("(3 × 3 data) * (3 × 3 model) is Julia's matrix product", square_product,
-        square_product_oracle, (reread("K * outer", "3 × 3 matrix", "3 × 3 matrix"),)),
+        square_product_oracle, ()),
     ("(3 × 3 data) * (vector of 3) is Julia's matrix-vector product", square_times_vector,
         square_times_vector_oracle,
-        (reread("K * v", "3 × 3 matrix", "vector of 3 entries"),)),
+        ()),
     ("transpose(A) * A of a 2 × 2 model matrix", gram, gram_oracle,
-        (reread("transpose(A) * A", "2 × 2 matrix", "2 × 2 matrix"),)),
+        ()),
 )
 
 # Construction decides the product without a warning.
@@ -175,12 +172,12 @@ end
 interpolated(data) = @brm data begin
     knots[1:2, 1:3] .~ Normal.(0.0, 1.0)
     curve = interp * transpose(knots)
-    y10 ~ Normal(vec(curve), 1.0)
+    y10 .~ Normal.(vec(curve), 1.0)
 end
 interpolated_back(data) = @brm data begin
     knots[1:2, 1:3] .~ Normal.(0.0, 1.0)
     curve = knots * transpose(interp)
-    y10 ~ Normal(vec(transpose(curve)), 1.0)
+    y10 .~ Normal.(vec(transpose(curve)), 1.0)
 end
 function knots_oracle(knots)
     sum(logpdf.(Normal(0.0, 1.0), knots)) +
@@ -213,7 +210,7 @@ declared_products(data) = @brm data begin
     V[1:3, 1:2] .~ Normal.(0.0, 0.5)
     s = sum((sel * W) .^ 2) + sum(transpose(W) * transpose(sel)) +
         sum(K * V) + sum((interp * V) .^ 2) + sum(transpose(V) * transpose(interp))
-    y ~ Normal(S * b .+ s, 1.0)
+    y .~ Normal.(S * b .+ s, 1.0)
 end
 function declared_products_oracle(b, W, V)
     s = sum((DATA.sel * W) .^ 2) + sum(transpose(W) * transpose(DATA.sel)) +
@@ -282,7 +279,7 @@ probed_chain(data) = @brm data begin
     bart = reshape(g, 3, 3)
     dev = 0.5 .* (basis * bart)
     series = vec(sum(dev; dims=2))
-    z2 ~ Normal(reads * series, 1.0)
+    z2 .~ Normal.(reads * series, 1.0)
 end
 function probed_chain_oracle(names)
     function (u)
@@ -298,7 +295,7 @@ model_times_vector(data) = @brm data begin
     w[1:n3] .~ Normal.(0.0, 1.0)
     M = v * transpose(w)
     t = M * w
-    y ~ Normal(t, 1.0)
+    y .~ Normal.(t, 1.0)
 end
 function model_times_vector_oracle(names)
     function (u)
@@ -340,7 +337,7 @@ function_results(data) = @brm data begin
     A = tri_factor(exp.(dg), lo)
     E = ar1_columns(u, 0.3 .* reshape(z, n3, 3), logistic(ph))
     K = A * E
-    y3 ~ Normal(vec(sum(K; dims=2)), 1.0)
+    y3 .~ Normal.(vec(sum(K; dims=2)), 1.0)
 end
 function function_results_oracle(names)
     function (x)
@@ -362,7 +359,7 @@ function_results_square(data) = @brm data begin
     A = tri_factor(exp.(dg), lo)
     E = ar1_columns(u, 0.3 .* reshape(z, n3, 2), logistic(ph))
     K = A * E
-    y3 ~ Normal(vec(sum(K; dims=2)), 1.0)
+    y3 .~ Normal.(vec(sum(K; dims=2)), 1.0)
 end
 function function_results_square_oracle(names)
     function (x)
@@ -378,7 +375,7 @@ end
 row_scaling(data) = @brm data begin
     w[1:n4] .~ Normal.(0.0, 1.0)
     R = basis .* w
-    z2 ~ Normal(reads * vec(sum(R; dims=2)), 1.0)
+    z2 .~ Normal.(reads * vec(sum(R; dims=2)), 1.0)
 end
 function row_scaling_oracle(names)
     function (u)
@@ -399,7 +396,7 @@ for (label, build, oracle, logs) in (
             function_results_oracle, ()),
         ("(3 × 3 function result) * (3 × 3 function result) is Julia's matrix product",
             function_results_square, function_results_square_oracle,
-            (reread("A * E", "3 × 3 matrix", "3 × 3 matrix"),)),
+            ()),
         ("(4 × 3 data) .* (vector of 4) scales rows", row_scaling, row_scaling_oracle, ()))
     @stestset "RKBRMI $label" begin
         backend, problem = consumer_problem(coreport_build(build, logs))
@@ -417,13 +414,13 @@ neither(data) = @brm data begin
     sf[1:2] .~ LogNormal.(log(0.05), 1.0)
     M = sf * transpose(sf)
     s = sum(sel * M)
-    y ~ Normal(S * [1.0, 1.0, 1.0] .+ s, 1.0)
+    y .~ Normal.(S * [1.0, 1.0, 1.0] .+ s, 1.0)
 end
 neither_left(data) = @brm data begin
     sf[1:2] .~ LogNormal.(log(0.05), 1.0)
     M = sf * transpose(sf)
     s = sum(M * K)
-    y ~ Normal(S * [1.0, 1.0, 1.0] .+ s, 1.0)
+    y .~ Normal.(S * [1.0, 1.0, 1.0] .+ s, 1.0)
 end
 function construction_error(build, data=DATA)
     try
@@ -439,12 +436,12 @@ end
 bare_row_scaling(data) = @brm data begin
     w[1:n4] .~ Normal.(0.0, 1.0)
     R = basis * w
-    z2 ~ Normal(reads * vec(sum(R; dims=2)), 1.0)
+    z2 .~ Normal.(reads * vec(sum(R; dims=2)), 1.0)
 end
 # A vector that is neither the matrix's width nor its height nor one entry.
 neither_vector(data) = @brm data begin
     u[1:2] .~ Normal.(0.0, 1.0)
-    z2 ~ Normal(reads * (basis * u), 1.0)
+    z2 .~ Normal.(reads * (basis * u), 1.0)
 end
 @stestset "products Julia's `*` does not define are refused" begin
     error = construction_error(neither)
@@ -475,20 +472,20 @@ end
 # used in boolean context` here, which broke the documentation build
 # (`docs/src/model-syntax.md`, "Independent calls with a shared prior scale").
 @brm function forward_calibration(x, scale)
-    value = a + b * x
+    value = a .+ b * x
     a ~ Normal(0, scale)
     b ~ Normal(1, 0.2)
     return value
 end
 forward_scalar(data) = @brm data begin
-    value = a + b * x
+    value = a .+ b * x
     a ~ Normal(0, 1)
     b ~ Normal(1, 0.2)
-    y ~ Normal(value, 1)
+    y .~ Normal.(value, 1)
 end
 forward_component(data) = @brm data begin
     curve ~ forward_calibration(x, 1.0)
-    y ~ Normal(curve, 1)
+    y .~ Normal.(curve, 1)
 end
 @stestset "a scalar declared below its product with a data vector" begin
     data = (; x=[-0.4, 0.2, 0.7], y=[0.1, 0.4, 0.8])

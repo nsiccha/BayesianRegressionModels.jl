@@ -57,8 +57,8 @@ function scalar_bounded_model(data)
         logmass = logccdf(LogNormal(mu, exp(log_sigma)), 0.8)
         logcomplement = logcdf(LogNormal(mu, exp(log_sigma)), 0.8)
         unbounded = mean(LogNormal(mu, exp(log_sigma)))
-        y ~ Normal(m + 0.01 * unbounded, sqrt(v + 0.1))
-        survived ~ BernoulliLogit(logmass - logcomplement)
+        y .~ Normal.(m + 0.01 * unbounded, sqrt(v + 0.1))
+        survived .~ BernoulliLogit.(logmass - logcomplement)
     end
 end
 
@@ -152,8 +152,8 @@ function grouped_bounded_plate(data)
             v = var(truncated(LogNormal(mu[i], sigma); lower=bound[i]))
             logmass = logccdf(LogNormal(mu[i], sigma), bound[i])
             logcomplement = logcdf(LogNormal(mu[i], sigma), bound[i])
-            y[obs[i]] ~ Normal(m, sqrt(v + noise[i]^2))
-            survived[obs[i]] ~ BernoulliLogit(logmass - logcomplement)
+            y[obs[i]] .~ Normal.(m, sqrt(v + noise[i]^2))
+            survived[obs[i]] .~ BernoulliLogit.(logmass - logcomplement)
         end
     end
 end

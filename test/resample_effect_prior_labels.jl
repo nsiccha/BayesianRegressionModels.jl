@@ -49,17 +49,17 @@ cases = [
         mu ~ 0 + a + b + mo(c) + x + hsgp(x; k=5, extrapolate=:clamp) + (1 | subject)
         effect(mu, :) ~ Normal(0.0, 0.5)
         effect(mu, x) ~ Normal(0.0, 0.6)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), (;)),
     ("Normal effect prior, string level columns", @brm(begin
         mu ~ 0 + g + x + (1 | subject)
         effect(mu, x) ~ Normal(0, 1)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), (;)),
     ("Horseshoe, mo", @brm(begin
         mu ~ 1 + a + mo(c) + x + (1 | subject)
         effect(mu, x) ~ Horseshoe()
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), (;)),
     # The flat decomposition lives on a predictor without the resampled group:
     # a group carrying a derived R2D2 scale refuses `cv_groups` on its own, and
@@ -68,12 +68,12 @@ cases = [
         mu ~ 1 + (1 | subject)
         log_s ~ 1 + a + mo(c) + x
         effect(log_s, :) ~ r2d2(R2=Beta(1, 1))
-        y ~ Normal(mu, exp(log_s))
+        y .~ Normal.(mu, exp.(log_s))
     end), (; total_groups=())),
     ("joint r2d2 over population and contrasts, mo", @brm(begin
         mu ~ 1 + h + mo(c) + x + (1 | p | subject)
         sd(:, p) ~ r2d2(R2=Beta(1, 1), include=(:population, :contrasts))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), (;)),
 ]
 

@@ -1,9 +1,9 @@
 # Run: julia --startup-file=no --project=test test/description_comparisons.jl
 #
-# Comparisons are described (snag description-cove-e12e9953). `==`, `!=`, `<`,
-# `<=`, `>` and `>=` are built-in descriptions, so a model deriving numeric
-# indicators the documented way, `bottle = 1.0 * (vessel == 2) + 1.0 *
-# (vessel == 3)`, is complete. A comparison used as a value reads as the
+# Comparisons are described (snag description-cove-e12e9953). `.==`, `.!=`, `.<`,
+# `.<=`, `.>` and `.>=` are built-in descriptions, so a model deriving numeric
+# indicators the documented way, `bottle = 1.0 * (vessel .== 2) + 1.0 *
+# (vessel .== 3)`, is complete. A comparison used as a value reads as the
 # indicator 1{P}, as `factor` dummies do; `|` and `&` joining comparisons (in a
 # `@plate` cell, on scalars) read as one indicator of their logical or/and, a
 # nested connective parenthesized. A formula's `(1 | g)` keeps its group term.
@@ -22,13 +22,13 @@ equation(r, lhs) = only(filter(e -> startswith(e, lhs), r.equations))
 
 @testset "model-scope indicators of comparisons are described" begin
     model = @brm DATA begin
-        bottle = 1.0 * (vessel == 2) + 1.0 * (vessel == 3)
-        large = 1.0 * (vessel == 3)
-        other = 1.0 * (vessel != 1)
-        window = 1.0 * (dose > 1) * (dose <= 5) + 1.0 * (dose < 0.75) + 1.0 * (dose >= 5.5)
+        bottle = 1.0 * (vessel .== 2) + 1.0 * (vessel .== 3)
+        large = 1.0 * (vessel .== 3)
+        other = 1.0 * (vessel .!= 1)
+        window = 1.0 * (dose .> 1) .* (dose .<= 5) + 1.0 * (dose .< 0.75) + 1.0 * (dose .>= 5.5)
         sigma ~ Exponential(1)
         mu ~ 1 + bottle + large + other + window
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     r = describe(model)
     @test r.complete
@@ -37,9 +37,14 @@ equation(r, lhs) = only(filter(e -> startswith(e, lhs), r.equations))
         "\\mathbf 1\\{\\mathrm{vessel} = 2\\}\\right) + \\left(1.0 \\cdot \\mathbf 1\\{\\mathrm{vessel} = 3\\}\\right)\\right)"
     @test equation(r, "\\mathrm{large}=") == "\\mathrm{large}=\\left(1.0 \\cdot \\mathbf 1\\{\\mathrm{vessel} = 3\\}\\right)"
     @test equation(r, "\\mathrm{other}=") == "\\mathrm{other}=\\left(1.0 \\cdot \\mathbf 1\\{\\mathrm{vessel} \\ne 1\\}\\right)"
-    window = equation(r, "\\begin{aligned}\\mathrm{window}")
-    for indicator in ("\\mathbf 1\\{\\mathrm{dose} > 1\\} \\cdot \\mathbf 1\\{\\mathrm{dose} \\le 5\\}",
-            "\\mathbf 1\\{\\mathrm{dose} < 0.75\\}", "\\mathbf 1\\{\\mathrm{dose} \\ge 5.5\\}")
+    # The description gives the product its own equation. Check the reference
+    # and both factors without depending on the assigned equation number.
+    window = equation(r, "\\mathrm{window}=")
+    product = equation(r, "\\xi_{")
+    @test occursin(first(split(product, '=')), window)
+    @test endswith(product, "\\left(\\left(1.0 \\cdot \\mathbf 1\\{\\mathrm{dose} > 1\\}\\right)" *
+        " \\cdot \\mathbf 1\\{\\mathrm{dose} \\le 5\\}\\right)")
+    for indicator in ("\\mathbf 1\\{\\mathrm{dose} < 0.75\\}", "\\mathbf 1\\{\\mathrm{dose} \\ge 5.5\\}")
         @test occursin(indicator, window)
     end
     @test !occursin("\\mathrm{==}", brm_description_markdown(r))
@@ -57,7 +62,7 @@ end
         @plate for i in eachindex(subject)
             $statement
             loc[i] = eta[i] + ind
-            y[obs[i]] ~ Normal(loc[i], sigma)
+            y[obs[i]] .~ Normal.(loc[i], sigma)
         end
     end))
     for (statement, expected) in (
@@ -77,7 +82,7 @@ end
     r = describe(@brm DATA begin
         sigma ~ Exponential(1)
         mu ~ 1 + dose + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test r.complete
     @test equation(r, "\\mathrm{mu}=") == "\\mathrm{mu}=\\beta_{mu,Intercept} + \\beta_{mu,dose}\\,\\mathrm{dose} + " *

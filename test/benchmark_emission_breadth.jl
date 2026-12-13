@@ -30,7 +30,7 @@ function define_case(index)
             @brm df begin
                 scale ~ Exponential(1)
                 $mu ~ 1 + $x
-                $y ~ Normal($mu, scale)
+                $y .~ Normal.($mu, scale)
             end
         end
     end)

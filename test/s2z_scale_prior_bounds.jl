@@ -26,7 +26,7 @@ intercept(prior) = brm(quote
     g ~ 1 + (1 | klasse)
     sd(g, klasse) ~ $prior
     sigma ~ Exponential(1)
-    y ~ Normal(g, sigma)
+    y .~ Normal.(g, sigma)
 end; mod=@__MODULE__)
 
 # Two one-margin `|ID|` buckets on the S2Z grouping, each with its own law.
@@ -35,7 +35,7 @@ buckets(prior_a, prior_b) = brm(quote
     sd(:, a) ~ $prior_a
     sd(:, b) ~ $prior_b
     sigma ~ Exponential(1)
-    y ~ Normal(g, sigma)
+    y .~ Normal.(g, sigma)
 end; mod=@__MODULE__)
 
 s2z(builder) = SBBRMI(builder(DATA); mod=@__MODULE__, s2z_groups=[:klasse], s2z_rho=0.5)

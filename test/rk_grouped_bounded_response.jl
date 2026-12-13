@@ -5,6 +5,7 @@ using BayesianRegressionModels, Distributions
 
 function build(data, law; nested=false)
     if nested
+        law === censored || error("nested bounds are exercised with censored")
         return @brm data begin
             theta ~ 1 + (1 | p | subject)
             effect(theta, Intercept) ~ Normal(0, 0.7)
@@ -12,8 +13,10 @@ function build(data, law; nested=false)
             pred ~ kernel(t, theta) do ts, a
                 ts * a
             end
-            y ~ law(Normal(pred, 0.8); lower=lo, upper=hi)
-            z ~ Normal(0, 1)
+            @plate for i in eachindex(theta)
+                y[i] .~ censored.(Normal.(pred[i], 0.8), lo[i], hi[i])
+                z[i] .~ Normal.(0, 1)
+            end
         end
     end
     # An event-axis response observed per subject in the cell through a
@@ -27,9 +30,9 @@ function build(data, law; nested=false)
             events = groups(event_subject => subject)
             @plate for i in eachindex(theta)
                 pred[i] = t[i] * theta[i]
-                y[events[i]] ~ censored(Normal(pred[i], 0.8); lower=lo, upper=hi)
+                y[events[i]] .~ censored.(Normal.(pred[i], 0.8), lo, hi)
             end
-            z ~ Normal(lo, 1)
+            z .~ Normal.(lo, 1)
         end
     elseif law === censored
         return @brm data begin
@@ -39,10 +42,10 @@ function build(data, law; nested=false)
             events = groups(event_subject => subject)
             @plate for i in eachindex(theta)
                 pred[i] = t[i] * theta[i]
-                y[events[i]] ~ censored(Normal(pred[i], 0.8);
-                    lower=lo[events[i]], upper=hi[events[i]])
+                y[events[i]] .~ censored.(Normal.(pred[i], 0.8),
+                    lo[events[i]], hi[events[i]])
             end
-            z ~ Normal(lo, 1)
+            z .~ Normal.(lo, 1)
         end
     end
     law === truncated || error("unexpected law $law")
@@ -53,10 +56,10 @@ function build(data, law; nested=false)
         events = groups(event_subject => subject)
         @plate for i in eachindex(theta)
             pred[i] = t[i] * theta[i]
-            y[events[i]] ~ truncated(Normal(pred[i], 0.8);
-                lower=lo[events[i]], upper=hi[events[i]])
+            y[events[i]] .~ truncated.(Normal.(pred[i], 0.8),
+                lo[events[i]], hi[events[i]])
         end
-        z ~ Normal(lo, 1)
+        z .~ Normal.(lo, 1)
     end
 end
 
@@ -68,9 +71,9 @@ function interval(data)
         events = groups(event_subject => subject)
         @plate for i in eachindex(theta)
             pred[i] = t[i] * theta[i]
-            y[events[i]] ~ interval_censored(Normal(pred[i], 0.8); upper=hi[events[i]])
+            y[events[i]] .~ interval_censored.(Normal.(pred[i], 0.8), hi[events[i]])
         end
-        z ~ Normal(lo, 1)
+        z .~ Normal.(lo, 1)
     end
 end
 end
@@ -112,8 +115,14 @@ end
         partition = [[2, 3], Int[], [1]]
         @test BRM.brm_flatten_cells(partition) == permutation
         @test backend.plan.columns[:y] == (nested ? data.y : [data.y[rows] for rows in partition])
-        nested && @test occursin("y[i] .~ censored.(Normal.(pred_cells[i], 0.8), lo[i], hi[i])",
-            sprint(Base.show_unquoted, BRM._rk_emit_ast(backend.plan).main))
+        if nested
+            # The explicit plate binds the shared scale outside the loop.
+            main = BRM._rk_emit_ast(backend.plan).main
+            scale = only(stmt.args[1] for stmt in main.args if
+                Meta.isexpr(stmt, :(=), 2) && stmt.args[2] === 0.8)
+            @test occursin("y[i] .~ censored.(Normal.(pred_cells[i], $scale), lo[i], hi[i])",
+                sprint(Base.show_unquoted, main))
+        end
         raw_lower = nested ? reduce(vcat, data.lo) : data.lo
         @test backend.plan.columns[:lo] == data.lo
         # An independent likelihood still reads the original lower-bound axis.
@@ -155,8 +164,12 @@ end
         merge(data, (; y=[0.1, -0.1, 0.4])), censored))
     @test_throws "lower bounds must not exceed" RKBRMI(PublicGroupedBoundedResponse.build(
         merge(data, (; hi=[1.0, -0.1, 1.0])), censored))
-    @test_throws "grouping column must label EVERY entry" RKBRMI(PublicGroupedBoundedResponse.build(
+    # The independent observation of z reads lo directly. Shortening lo
+    # alone fails its broadcast before the grouped read (decision 0qvzfus).
+    @test_throws r"`z` has 3 entries and the laws have 2\.$" RKBRMI(PublicGroupedBoundedResponse.build(
         merge(data, (; lo=zeros(2))), censored))
+    @test_throws "grouping column must label EVERY entry" RKBRMI(PublicGroupedBoundedResponse.build(
+        merge(data, (; lo=zeros(2), z=zeros(2))), censored))
     @test_throws "strictly below" RKBRMI(PublicGroupedBoundedResponse.interval(
         merge(data, (; hi=[1.0, 0.0, 1.0]))))
     # Per-subject responses and bounds are validated on the same entries.

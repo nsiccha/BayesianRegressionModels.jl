@@ -53,30 +53,30 @@ const NO_LO = fill(-Inf, length(INF_BOUND_Y))
 
 const INF_BOUND_LOWER = @brm begin
     mu ~ 1 + x
-    y ~ censored(Normal(mu, 1); lower=lo)
+    y .~ censored.(Normal.(mu, 1), lo, nothing)
 end
 const INF_BOUND_UPPER = @brm begin
     mu ~ 1 + x
-    y ~ censored(Normal(mu, 1); upper=hi)
+    y .~ censored.(Normal.(mu, 1), nothing, hi)
 end
 const INF_BOUND_BOTH = @brm begin
     mu ~ 1 + x
-    y ~ censored(Normal(mu, 1); lower=lo, upper=hi)
+    y .~ censored.(Normal.(mu, 1), lo, hi)
 end
 const INF_BOUND_TRUNCATED = @brm begin
     mu ~ 1 + x
-    y ~ truncated(Normal(mu, 1); lower=lo)
+    y .~ truncated.(Normal.(mu, 1), lo, nothing)
 end
 const INF_BOUND_INTERVAL_MODEL = @brm begin
     mu ~ 1 + x
-    y ~ interval_censored(Normal(mu, 1); upper=ceiling)
+    y .~ interval_censored.(Normal.(mu, 1), ceiling)
 end
 # The reporter's second case: sampled scale and degrees of freedom.
 const INF_BOUND_STUDENT = @brm begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
     nu ~ Gamma(2, 10)
-    y ~ censored(LocationScale(mu, sigma, TDist(nu)); lower=lo)
+    y .~ censored.(LocationScale.(mu, sigma, TDist(nu)), lo, nothing)
 end
 
 # The formula's population coefficients (intercept, then `x`) carry the default
@@ -159,7 +159,7 @@ end
     # A bound column the model also reads as a covariate keeps the finite rule.
     covariate = @brm begin
         mu ~ 1 + x + lo
-        y ~ censored(Normal(mu, 1); lower=lo)
+        y .~ censored.(Normal.(mu, 1), lo, nothing)
     end
     message = refused(covariate, inf_bound_data())
     @test occursin("column `lo` must be finite: the model reads it as a " *
@@ -167,8 +167,8 @@ end
     # So does a column read as a lower bound and as an upper bound.
     both_sides = @brm begin
         mu ~ 1 + x
-        y ~ censored(Normal(mu, 1); lower=lo)
-        z ~ censored(Normal(mu, 1); upper=lo)
+        y .~ censored.(Normal.(mu, 1), lo, nothing)
+        z .~ censored.(Normal.(mu, 1), nothing, lo)
     end
     message = refused(both_sides, inf_bound_data(; z=fill(-2.0, 6)))
     @test occursin("column `lo` must be finite: the model reads it as both " *

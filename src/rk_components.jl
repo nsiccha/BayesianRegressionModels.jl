@@ -247,7 +247,7 @@ end
 
 """Class-block population effects: one coefficient per design column and non-reference class.
 
-A concise `y ~ CategoricalLogit(@brm(formula))` over population terms is one
+A concise `y .~ CategoricalLogit.(@brm(formula))` over population terms is one
 predictor with a column per non-reference class (`_brm_class_logits`). Its
 component draws `beta_pop[1:ncoef, 1:nclass]` and returns `X * beta_pop`, the
 response's `CategoricalLogit.(eachrow(...))` logits. `nclass` is a value of the

@@ -37,12 +37,12 @@ model = @brm begin
     rain_loc ~ Normal(0, 1)
     "Spread of the rain covariate."
     rain_scale ~ Exponential(1)
-    mi(rain) ~ Normal(rain_loc, rain_scale)
+    mi(rain) .~ Normal.(rain_loc, rain_scale)
     "Log dose rate: a network-wide seasonal course, rain washout, and station levels and rain sensitivities that vary together."
     mu ~ 1 + rain + hsgp(day; k = day_basis, c = day_boundary) + (1 + rain | p | station)
     effect(mu, Intercept) ~ Normal(level_loc, level_scale)
     "Measured dose rate."
-    y ~ LogNormal(mu, sigma)
+    y .~ LogNormal.(mu, sigma)
 end
 end
 

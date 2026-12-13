@@ -3,5 +3,5 @@
 # status: deprioritized
 
 loc ~ 1 + a + (1 | g1)
-y1 ~ Normal(loc, 1)
-y2 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)
+y2 .~ Normal.(loc, 1)

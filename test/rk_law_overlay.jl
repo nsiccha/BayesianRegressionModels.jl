@@ -121,66 +121,66 @@ const MODELS = [
     "(1 | g)" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | g) correlated" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 + x | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 | g) + (1 | h)" => () -> @brm(DATA, begin
         mu ~ 1 + (1 | g) + (1 | h)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "mi(xm) + (1 | g)" => () -> @brm(DATA, begin
         sigma_x ~ Exponential(1)
         mu_x ~ 1
-        mi(xm) ~ Normal(mu_x, sigma_x)
+        mi(xm) .~ Normal.(mu_x, sigma_x)
         mu ~ 1 + xm + (1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "mi(xm) + (1 + xm | g) correlated" => () -> @brm(DATA, begin
         sigma_x ~ Exponential(1)
         mu_x ~ 1
-        mi(xm) ~ Normal(mu_x, sigma_x)
+        mi(xm) .~ Normal.(mu_x, sigma_x)
         mu ~ 1 + xm + (1 + xm | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     # Law era 2.
     "(1 | p | g) Student-t, constant nu" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 | p | g)
         ranef(:, p) ~ TDist(4)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 | p | g) Student-t, sampled nu, beside (1 | h)" => () -> @brm(DATA, begin
         nu ~ Gamma(2, 10; lower=1.0)
         mu ~ 1 + x + (1 | p | g) + (1 | h)
         ranef(:, p) ~ TDist(nu)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | p | g) known correlation" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 + x | p | g)
         cor(:, p) = [1 0.3; 0.3 1]
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | p | g) known scale and correlation" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 + x | p | g)
         sd(:, p) = 0.4
         cor(:, p) = [1 0.3; 0.3 1]
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 | p | g) R2D2 scale" => () -> @brm(DATA, begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | g)
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "two-margin R2D2 block" => () -> @brm(DATA, begin
         sigma ~ Exponential(1)
@@ -188,178 +188,178 @@ const MODELS = [
         mu2 ~ 1 + (1 | p | g)
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
         cor(:, p) ~ LKJCholesky(2, 2)
-        y ~ Normal(mu1 + mu2, sigma)
+        y .~ Normal.(mu1 + mu2, sigma)
     end),
     # Law era 3: HSGP basis weights.
     "hsgp(x)" => () -> @brm(DATA, begin
         mu ~ 1 + hsgp(x; k=5)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "hsgp(x; by=g)" => () -> @brm(DATA, begin
         mu ~ 1 + hsgp(x; k=4, by=g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "periodic hsgp(x)" => () -> @brm(DATA, begin
         mu ~ 1 + hsgp(x; k=3, cov=:periodic, period=2.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "anisotropic hsgp(x, h)" => () -> @brm(DATA, begin
         mu ~ 1 + hsgp(x, h; k=3, iso=false)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "hsgp(x; by=g) with sd by level" => () -> @brm(DATA, begin
         mu ~ 1 + hsgp(x; k=4, by=g)
         log(sd(hsgp(x))) ~ 1 + (1 | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "hsgp(x; by=g, cor=Omega), not converted" => () -> @brm(DATA, begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + hsgp(x; k=3, by=g, cor=Omega)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     # Law era 4: correlated Student-t blocks.
     "(1 + x | p | g) Student-t" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 + x | p | g)
         ranef(:, p) ~ TDist(4)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | p | g) Student-t, sampled nu, beside (1 | h)" => () -> @brm(DATA, begin
         nu ~ Gamma(2, 10; lower=1.0)
         mu ~ 1 + x + (1 + x | p | g) + (1 | h)
         ranef(:, p) ~ TDist(nu)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | p | g) Student-t, known correlation" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 + x | p | g)
         cor(:, p) = [1 0.3; 0.3 1]
         ranef(:, p) ~ TDist(4)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | p | g) Student-t, one known scale" => () -> @brm(DATA, begin
         mu ~ 1 + x + (1 + x | p | g)
         sd(mu, p, Intercept) = 0.3
         ranef(:, p) ~ TDist(4)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     # Law era 5: blocks inside a component's submodel.
     "component with a correlated block" => () -> @brm(DATA, begin
         mu ~ linked_rates(g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "nested component" => () -> @brm(DATA, begin
         mu ~ wrapped_rates(g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "component with an hsgp term" => () -> @brm(DATA, begin
         mu ~ smooth_level(x)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
-    "mi(v)::shares(tot, rows) ~ LogNormal, read" => () -> @brm(TOTALS, begin
+    "mi(v)::shares(tot, rows) .~ LogNormal, read" => () -> @brm(TOTALS, begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
         rows = groups(g => cells)
-        mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
-        lv = log(v)
+        mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
+        lv = log.(v)
         m ~ 1 + lv
-        y ~ Normal(m, 0.5)
+        y .~ Normal.(m, 0.5)
     end),
-    "mi(v)::shares(tot, rows) ~ LogNormal, unread" => () -> @brm(TOTALS, begin
+    "mi(v)::shares(tot, rows) .~ LogNormal, unread" => () -> @brm(TOTALS, begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
         rows = groups(g => cells)
-        mi(v)::shares(tot, rows) ~ LogNormal(mu, sigma)
+        mi(v)::shares(tot, rows) .~ LogNormal.(mu, sigma)
     end),
-    "mi(v)::shares(tot, rows) ~ Gamma, read" => () -> @brm(TOTALS, begin
+    "mi(v)::shares(tot, rows) .~ Gamma, read" => () -> @brm(TOTALS, begin
         mu ~ 1 + x
         rows = groups(g => cells)
-        mi(v)::shares(tot, rows) ~ Gamma(4.0, exp(mu) / 4.0)
-        lv = log(v)
+        mi(v)::shares(tot, rows) .~ Gamma.(4.0, exp.(mu) ./ 4.0)
+        lv = log.(v)
         m ~ 1 + lv
-        y ~ Normal(m, 0.5)
+        y .~ Normal.(m, 0.5)
     end),
-    "mi(v)::shares(tot, rows) ~ Gamma, unread" => () -> @brm(TOTALS, begin
+    "mi(v)::shares(tot, rows) .~ Gamma, unread" => () -> @brm(TOTALS, begin
         mu ~ 1 + x
         rows = groups(g => cells)
-        mi(v)::shares(tot, rows) ~ Gamma(4.0, exp(mu) / 4.0)
+        mi(v)::shares(tot, rows) .~ Gamma.(4.0, exp.(mu) ./ 4.0)
     end),
     "Student-t component beside (1 | h)" => () -> @brm(DATA, begin
         a ~ t_levels(g)
         mu ~ 1 + x + (1 | h)
         sigma ~ Exponential(1)
-        y ~ Normal(mu + a, sigma)
+        y .~ Normal.(mu + a, sigma)
     end),
     "collection scalar block" => () -> @brm(RECORDS, begin
         for record in records
             blocks[record.id] ~ collection_level(record)
         end
-        y ~ Normal(blocks, 1)
+        y .~ Normal.(blocks, 1)
     end),
     "collection nested correlated block" => () -> @brm(RECORDS, begin
         for record in records
             blocks[record.id] ~ collection_nested(record)
         end
-        y ~ Normal(blocks, 1)
+        y .~ Normal.(blocks, 1)
     end),
     "collection Student-t block" => () -> @brm(RECORDS, begin
         for record in records
             blocks[record.id] ~ collection_student(record)
         end
-        y ~ Normal(blocks, 1)
+        y .~ Normal.(blocks, 1)
     end),
     "collection nested scalar block" => () -> @brm(RECORDS, begin
         for record in records
             blocks[record.id] ~ collection_nested_scalar(record)
         end
-        y ~ Normal(blocks, 1)
+        y .~ Normal.(blocks, 1)
     end),
     "collection HSGP block" => () -> @brm(RECORDS, begin
         for record in records
             blocks[record.id] ~ collection_smooth(record)
         end
-        y ~ Normal(blocks, 1)
+        y .~ Normal.(blocks, 1)
     end),
     "ordinary component beside collection blocks" => () -> @brm(RECORDS, begin
         shift ~ t_levels(g)
         for record in records
             blocks[record.id] ~ collection_level(record)
         end
-        y ~ Normal(blocks + shift, 1)
+        y .~ Normal.(blocks + shift, 1)
     end),
     "collection correlated block" => () -> @brm(RECORDS, begin
         for record in records
             blocks[record.id] ~ collection_correlated(record)
         end
-        y ~ Normal(blocks, 1)
+        y .~ Normal.(blocks, 1)
     end),
     "collection correlated Student-t block" => () -> @brm(RECORDS, begin
         for record in records
             blocks[record.id] ~ collection_correlated_student(record)
         end
-        y ~ Normal(blocks, 1)
+        y .~ Normal.(blocks, 1)
     end),
     # Law era 9: stratified blocks.
     "(1 | gr(g, by=st)) stratified" => () -> @brm(STRATA, begin
         mu ~ 1 + x + (1 | gr(g, by=st))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | gr(g, by=st)) stratified" => () -> @brm(STRATA, begin
         mu ~ 1 + x + (1 + x | gr(g, by=st))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 + x | gr(g, by=st)) stratified, distinct margin priors" => () -> @brm(STRATA, begin
         mu ~ 1 + x + (1 + x | gr(g, by=st))
@@ -367,17 +367,17 @@ const MODELS = [
         sd(mu, g, x) ~ LogNormal(0, 0.5)
         cor(mu, g) ~ LKJCholesky(2, 3.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "(1 | gr(i, by=st)) stratified, grouping column i" => () -> @brm(STRATA, begin
         mu ~ 1 + x + (1 | gr(i, by=st))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "component with a stratified block" => () -> @brm(STRATA, begin
         mu ~ stratified_level(g, st, x)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
 ]
 
@@ -482,15 +482,15 @@ end
     models = [
         "icar" => @brm(data, begin
             mu ~ 1 + car(area; edges=(from, to), type=:icar)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         "scaled icar" => @brm(data, begin
             mu ~ 1 + car(area; edges=(from, to), type=:icar, scaled=true)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
         "bym2" => @brm(data, begin
             mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end),
     ]
     for (label, model) in models
@@ -821,7 +821,7 @@ end
 @stestset "law era 6: completions with known group totals" begin
     # The completion's call states the centred law; the overlay re-spells it
     # non-centred and observes the groups' placeholder in the caller's name.
-    model = model_named("mi(v)::shares(tot, rows) ~ LogNormal, read")
+    model = model_named("mi(v)::shares(tot, rows) .~ LogNormal, read")
     backend = RKBRMI(model; completions=:noncentered)
     emitted = EXT._rk_program(backend).emitted
     @test collect(law_names(backend)) == [:brm_missing_totals]
@@ -837,11 +837,11 @@ end
     @test !any(n -> startswith(string(n), "v.z_shares."), written_coordinates(backend))
     @test any(n -> startswith(string(n), "v.z_shares."), coordinate_names(backend.model.layout))
     # Nothing reads the completion: only the grouped entries, stated alike.
-    unread = RKBRMI(model_named("mi(v)::shares(tot, rows) ~ LogNormal, unread"); completions=:noncentered)
+    unread = RKBRMI(model_named("mi(v)::shares(tot, rows) .~ LogNormal, unread"); completions=:noncentered)
     @test collect(law_names(unread)) == [:brm_missing_shares]
     # A bounded free part keeps the whole completion non-centred; centred
     # completions are the law itself.
-    @test isempty(law_names(RKBRMI(model_named("mi(v)::shares(tot, rows) ~ Gamma, read");
+    @test isempty(law_names(RKBRMI(model_named("mi(v)::shares(tot, rows) .~ Gamma, read");
         completions=:noncentered)))
     @test isempty(law_names(RKBRMI(model; completions=:centered)))
     # Eras 1-5 wrote the completion non-centred, the spelling of era 0, which a
@@ -978,11 +978,11 @@ end
     @test rkppl_overlay(RKBRMI(@brm(DATA, begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end))) === nothing
     @test rkppl_source(RKBRMI(@brm(DATA, begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)); part=:overlay) == ""
 end

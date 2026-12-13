@@ -400,7 +400,7 @@ end
         mu ~ 1 + t + (1 + t || g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     @test length(plan.blocks) == 2 && length(plan.cells) == 24
     @test all(b -> b.target == 0.0 && b.n_terms == 1 && isempty(b.mixing) &&
@@ -421,7 +421,7 @@ end
         mu ~ 1 + t + (1 + t | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     b = only(plan.blocks)
     @test b.n_terms == 2 && length(b.correlation.free) == 1 && isempty(b.correlation.cpc)
@@ -432,7 +432,7 @@ end
         mu ~ 1 + t + t2 + (1 + t + t2 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     @test only(wide.blocks).n_terms == 3 && length(only(wide.blocks).correlation.free) == 3
     @test wide.cells[3].conditioning == [1, 2]
@@ -444,7 +444,7 @@ end
         mu ~ 1 + (1 | band) + (1 | unit)
         effect(mu, Intercept) ~ Normal(50, 20)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test [b.group for b in plan.blocks] == [:band, :unit]   # containers first
     band = [c for c in plan.cells if c.group === :band]
@@ -465,7 +465,7 @@ end
         mu ~ 1 + t + (1 + t || g) + cdar(step; by = g, cor = C_g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end
     # By default the walk passes through.
     _, plan, _ = rk_parity(brmi)
@@ -497,7 +497,7 @@ car_data() = (; area=["a", "b", "c", "d", "e", "f", "g", "a", "e"],
     data = car_data()
     rk, plan, names = rk_parity(@brm(data, begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); fields=true)
     cells = [c for c in plan.cells if c.family === :car]
     @test length(cells) == 8 && all(c -> c.term == 2, cells)
@@ -508,7 +508,7 @@ car_data() = (; area=["a", "b", "c", "d", "e", "f", "g", "a", "e"],
     @test all(c -> c.location.intercept != 0, cells)
     _, plan, _ = rk_parity(@brm(data, begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); fields=true)
     cells = [c for c in plan.cells if c.family === :car]
     @test length(cells) == 7 && all(c -> c.term == 1 && c.location.intercept == 0, cells)
@@ -521,7 +521,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         ranef(:, g) ~ TDist(4.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     b = only(plan.blocks)
     @test [names[j] for j in b.mixing] == ["$(b.binding).w.$g" for g in 1:12]
@@ -535,7 +535,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Exponential(30.0)
         sd(mu, g, t) = 0.5
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     s = only(partly.blocks).log_scales
     @test s[2].constant == log(0.5) && isempty(s[2].linear) && length(s[1].linear) == 1
@@ -544,7 +544,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         cor(:, g) = [1 0.3; 0.3 1]
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     c = only(known.blocks).correlation
     @test isempty(c.free) && only(c.cpc) ≈ 0.3
@@ -557,7 +557,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Uniform(0.0, 100.0)
         sd(mu, g, t) ~ truncated(Normal(0.0, 5.0); lower=0.1)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     atoms = [only(only(b.log_scales).bounded) for b in plan.blocks]
     @test sort([(a.lower, a.upper) for a in atoms]) == [(0.0, 100.0), (0.1, Inf)]
@@ -572,7 +572,7 @@ end
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Exponential(30.0)
         sd(mu, g, t) ~ Exponential(2.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     @test length(plan.blocks) == 3 && all(b -> b.by === :b && b.n_levels == 4, plan.blocks)
 end
@@ -585,7 +585,7 @@ end
         mu ~ 1 + t + factor(f) + (1 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     @test any(c -> !isempty(c.location.terms), plan.cells)
     @test all(c -> length(c.location.terms) <= 1 && c.location.coefficient != 0,
@@ -604,7 +604,7 @@ end
         effect(mu, Intercept) ~ Normal(50, 20)
         ranef(:, unit) ~ TDist(4.0)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test [b.group for b in plan.blocks] == [:band, :unit]   # ordinary blocks first
     @test isempty(plan.blocks[1].mixing) && length(plan.blocks[2].mixing) == 12
@@ -630,7 +630,7 @@ end
     _, plan, _ = rk_parity(@brm data begin
         mu ~ 1 + t + x + (1 + x | mm(g, h))
         effect(mu, Intercept) ~ Normal(100, 50)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     b = only(plan.blocks)
     @test b.group == (:g, :h) && b.n_terms == 2 && length(b.correlation.free) == 1
@@ -646,7 +646,7 @@ end
         mu ~ 1 + x + (1 + x | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
-        y ~ Normal(mu, se)
+        y .~ Normal.(mu, se)
     end)
     b = only(plan.blocks)
     for s in b.log_scales
@@ -671,18 +671,18 @@ end
     for (brmi, n_cells, spectrum) in (
             (@brm(data, begin
                 mu ~ 1 + hsgp(x, x2; k=(3, 2), c=(1.5, 2.0), iso=false)
-                y ~ Normal(mu, 0.2)
+                y .~ Normal.(mu, 0.2)
             end), 6, :exp_quad),
-            (@brm(data, begin mu ~ 1 + hsgp(x; k=3, by=g); y ~ Normal(mu, 0.2) end),
+            (@brm(data, begin mu ~ 1 + hsgp(x; k=3, by=g); y .~ Normal.(mu, 0.2) end),
              9, :exp_quad),
             (@brm(data, begin
                 mu ~ 1 + hsgp(t; k=2, cov=:periodic, period=24.0)
-                y ~ Normal(mu, 0.2)
+                y .~ Normal.(mu, 0.2)
             end), 4, :periodic),
             (@brm(data, begin
                 mu ~ 1 + hsgp(x; k=4)
                 length_scale(mu, hsgp(x)) = 0.8
-                y ~ Normal(mu, 0.2)
+                y .~ Normal.(mu, 0.2)
             end), 4, :exp_quad))
         _, plan, _ = rk_parity(brmi)
         @test length(plan.cells) == n_cells
@@ -692,14 +692,14 @@ end
     # A grouped term is one block per level, in the grouping's level order.
     _, plan, _ = rk_parity(@brm data begin
         mu ~ 1 + hsgp(x; k=3, by=g)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end)
     @test [b.level_index for b in plan.blocks] == 1:3
     # A known length scale is coordinate 0 at both bounds.
     _, plan, _ = rk_parity(@brm data begin
         mu ~ 1 + hsgp(x; k=4)
         length_scale(mu, hsgp(x)) = 0.8
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end)
     @test all(c -> only(c.scale.length_scales) == (; coordinate=0, lower=0.8, upper=0.8),
               plan.cells)
@@ -710,7 +710,7 @@ end
     brmi = @brm data begin
         mu ~ 1 + hsgp(x; k=4) + (1 | u)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     _, plan, _ = rk_parity(brmi)
     @test [c.family for c in plan.cells] == vcat(fill(:ranef, 5), fill(:hsgp, 4))
@@ -720,7 +720,7 @@ end
     rk = RKBRMI(@brm data begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(x; k=3, by=g, cor=Omega) + (1 | u)
-        y ~ Normal(mu, 0.3)
+        y .~ Normal.(mu, 0.3)
     end)
     @test count(c -> c.family === :hsgp, adaptive_centering_cells(rk; hsgp_levels=true).cells) == 9
     @test all(c -> c.family === :ranef, adaptive_centering_cells(rk).cells)
@@ -746,7 +746,7 @@ end
     brmi = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 0 + factor(dtype) + near + lprev + (1 + pos || trip) + rw(year)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     _, rk_plan, rk_names = rk_parity(brmi)
     sb_plan, _ = sb_parity(SBBRMI(brmi; mod=@__MODULE__))
@@ -802,7 +802,7 @@ end
     walk_only = @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + near + rw(year)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     _, rk_walk, _ = rk_parity(walk_only)
     sb_walk, _ = sb_parity(SBBRMI(walk_only; mod=@__MODULE__))
@@ -812,7 +812,7 @@ end
     s2z_plan, _ = sb_parity(SBBRMI((@brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + near + (1 | trip) + rw(year)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end); mod=@__MODULE__, total_groups=(), s2z_groups=[:trip], s2z_rho=0.0))
     @test [c.family for c in s2z_plan.cells] == vcat([:rw, :rw], fill(:scalar, NT - 1))
 end
@@ -824,7 +824,7 @@ end
               cov = ["c$(cld(i, 6))" for i in 1:NP], y = randn(rng, NP))
     model = SBBRMI(merge(@brm(begin
         lw ~ 0 + factor(cov) + (1 | sec) + (1 | pair)
-        y ~ Normal(lw, sigma)
+        y .~ Normal.(lw, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(data); mod=@__MODULE__, total_groups=())
@@ -845,7 +845,7 @@ end
     data = (; g, band, h, x=randn(rng, 72), y=randn(rng, 72))
     model = SBBRMI(merge(@brm(begin
         mu ~ 1 + x + (1 | band) + (1 + x | p | g) + (1 + x | q | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
         ranef(:, p) ~ TDist(4)
@@ -875,7 +875,7 @@ end
         log_k10 ~ 1 + (1 | p | subject)
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
         cor(:, p) ~ LKJCholesky(2, 2)
-        y ~ Normal(log_Vc + log_k10, sigma)
+        y .~ Normal.(log_Vc + log_k10, sigma)
     end)(data); mod=@__MODULE__, total_groups=())
     plan, names = sb_parity(model)
     b = only(plan.blocks)
@@ -888,7 +888,7 @@ end
                                 x=[0.1, -0.4, 0.8, 0.3, -1.0, 0.5, 0.2, -0.3, 0.6]))
     model = SBBRMI(@brm(data, begin
         mu ~ 1 + x + (1 + x | grp) + car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__, total_groups=())
     plan, names = sb_parity(model)
     @test count(c -> c.family === :ranef, plan.cells) == 4
@@ -897,7 +897,7 @@ end
               y=data.y, C=[1.0 0.3; 0.3 1.0])
     model = SBBRMI(@brm(walk, begin
         mu ~ 1 + cdar(week; by=patch, cor=C)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__, total_groups=())
     plan, names = sb_parity(model)
     cells = [c for c in plan.cells if c.family === :cdar]
@@ -913,7 +913,7 @@ end
     data = merge(hsgp_data(; seed=35), (; hsgp_c=[0.0, 0.35, 0.75, 1.0]))
     model = SBBRMI(@brm(data, begin
         mu ~ 1 + hsgp(x; k=4, c=1.5, centeredness=hsgp_c) + (1 | u)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end); mod=@__MODULE__, total_groups=())
     plan, names = sb_parity(model)
     weights = [c for c in plan.cells if c.family === :hsgp]
@@ -921,7 +921,7 @@ end
     @test count(c -> c.family === :ranef, plan.cells) == 5
     model = SBBRMI(@brm(data, begin
         mu ~ 1 + hsgp(x; k=3, by=g)
-        y ~ Normal(mu, 0.2)
+        y .~ Normal.(mu, 0.2)
     end); mod=@__MODULE__, total_groups=())
     plan, names = sb_parity(model)
     @test length(plan.cells) == 9 && all(c -> c.family === :hsgp, plan.cells)
@@ -933,7 +933,7 @@ end
               y = randn(Xoshiro(3), 12))
     model = SBBRMI(merge(@brm(begin
         mu ~ 1 + (1 | band) + (1 | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
     end))(data); mod=@__MODULE__, total_groups=(), s2z_groups=[:band], s2z_rho=1.0)
@@ -949,17 +949,17 @@ function level_models()
          mu ~ 1 + hsgp(x; k=2, by=g, cor=Omega) + hsgp(x2; k=2) + (1 | u)
          log(sd(hsgp(x))) ~ 1 + (1 | g)
          log(length_scale(hsgp(x))) ~ 1 + (1 | g)
-         y ~ Normal(mu, 0.3)
+         y .~ Normal.(mu, 0.3)
      end),
      @brm(data, begin
          mu ~ 1 + hsgp(x, x2; k=(2, 2), by=g, cor=C, iso=false)
-         y ~ Normal(mu, 0.3)
+         y .~ Normal.(mu, 0.3)
      end),
      @brm(data, begin
          mu ~ 1 + hsgp(x; k=2, by=g)
          log(sd(hsgp(x))) ~ 1 + (1 | g)
          length_scale(mu, hsgp(x)) = 0.8
-         y ~ Normal(mu, 0.3)
+         y .~ Normal.(mu, 0.3)
      end)]
 end
 
@@ -1006,7 +1006,7 @@ end
         length_scale(surface, hsgp(x, x2)) ~
             truncated(LogNormal(0.0, 0.7); lower=length_scale_floor)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test value_plan(rk)
     @test [c.family for c in plan.cells] == vcat(fill(:ranef, 5), fill(:hsgp, 6 + 9))
@@ -1022,16 +1022,16 @@ end
     rk, plan, _ = rk_parity(@brm(data, begin
         Omega ~ LKJCholesky(3, 2.0)
         field ~ 0 + hsgp(x; k=2, by=g, cor=Omega)
-        mu = 0.5 + field
-        y ~ Normal(mu, 0.3)
+        mu = 0.5 .+ field
+        y .~ Normal.(mu, 0.3)
     end); hsgp_levels=true)
     @test value_plan(rk)
     check_level_rows(plan)
     # A car field (`fields = true`), one cell per area as on a formula model.
     rk, plan, _ = rk_parity(@brm(car_data(), begin
         field ~ 1 + car(area; edges=(from, to), type=:bym2)
-        mu = 0.5 + field
-        y ~ Normal(mu, 1.0)
+        mu = 0.5 .+ field
+        y .~ Normal.(mu, 1.0)
     end); fields=true)
     @test value_plan(rk)
     @test count(c -> c.family === :car, plan.cells) == 8
@@ -1054,16 +1054,16 @@ end
     for (brmi, widths) in (
             (@brm(data, begin
                 mu ~ 1 + x + (1 | g)
-                y ~ Normal(mu, 0.7)
+                y .~ Normal.(mu, 0.7)
             end), [1]),
             (@brm(data, begin
                 mu ~ 1 + w + x + xw + (1 | a | g) + (0 + x | b | g)
-                y ~ Normal(mu, 0.7)
+                y .~ Normal.(mu, 0.7)
             end), [2, 2]),
             (@brm(data, begin
                 mu ~ 1 + (1 | h) + hsgp(x; k=2)
                 log(sigma) ~ 1 + (1 | g)
-                y ~ Normal(mu, sigma)
+                y .~ Normal.(mu, sigma)
             end), [1]))
         model = SBBRMI(brmi; mod=@__MODULE__, total_groups=[:g])
         plan, _ = sb_parity(model)
@@ -1081,7 +1081,7 @@ end
               y=randn(Xoshiro(41), 16))
     brmi = @brm data begin
         mu ~ 1 + x + (1 + x || g)
-        y ~ Normal(mu, 0.6)
+        y .~ Normal.(mu, 0.6)
     end
     targets = reshape(collect(range(0.0, 1.0; length=8)), 4, 2)
     for (kwargs, expected) in (( (; s2z_rho=[0.0, 1.0]), vcat(zeros(3), ones(3))),
@@ -1103,7 +1103,7 @@ end
     brmi = @brm data begin
         mu ~ 1 + (1 | g)
         log(sigma) ~ 1 + (1 | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     model = SBBRMI(brmi; mod=@__MODULE__, total_groups=[:g], s2z_groups=[:h], s2z_rho=1.0)
     plan, _ = sb_parity(model)

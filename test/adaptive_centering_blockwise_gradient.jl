@@ -101,25 +101,25 @@ const BLOCKWISE_VARIANTS = [
     "ordinary, three margins and many one-margin levels" => (@brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + t + (1 + x + t | g) + (1 | h)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), true),
     "stratified gr(g, by = b) beside a correlated block" => (@brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + t + (1 + x + t | h) + (1 | gr(g, by=b))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), true),
     "joint plan: known correlation beside ordinary blocks" => (@brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + t + (1 + x + t | p | g) + (1 | h)
         cor(:, p) = [1 0 0; 0 1 0; 0 0 1]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), true),
     "joint plan: known SD and correlation" => (@brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | g) + (1 | h)
         sd(:, p) = 0.4
         cor(:, p) = [1 0.3; 0.3 1]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), true),
     "joint plan: R2D2 scale over a five-margin block" => (@brm(begin
         sigma ~ Exponential(1)
@@ -130,7 +130,7 @@ const BLOCKWISE_VARIANTS = [
         mu5 ~ 1 + (1 | p | g)
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
         cor(:, p) ~ LKJCholesky(5, 2)
-        y ~ Normal(mu1 + mu2 + mu3 + mu4 + mu5, sigma)
+        y .~ Normal.(mu1 + mu2 + mu3 + mu4 + mu5, sigma)
     end), true),
     "joint plan: a joint R2D2 prior per margin of a five-margin block" => (@brm(begin
         sigma ~ Exponential(1)
@@ -144,13 +144,13 @@ const BLOCKWISE_VARIANTS = [
         effect(mu3, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
         effect(mu4, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
         effect(mu5, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
-        y ~ Normal(mu1 + mu2 + mu3 + mu4 + mu5, sigma)
+        y .~ Normal.(mu1 + mu2 + mu3 + mu4 + mu5, sigma)
     end), true),
     "joint plan with Student-t mixing keeps the generic path" => (@brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | g) + (1 | h)
         ranef(:, p) ~ TDist(4)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), false),
 ]
 
@@ -212,7 +212,7 @@ generic_gradient(wrapped, x) = invoke(LogDensityProblems.logdensity_and_gradient
         builder = @brm begin
             sigma ~ Exponential(1)
             mu ~ 1 + hsgp(x; k=4) + (1 + x | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end
         sb = SBBRMI(builder(BLOCKWISE_DF); total_groups=(), mod=@__MODULE__)
         problem = StanBlocks.stan_instantiate(sb.model)

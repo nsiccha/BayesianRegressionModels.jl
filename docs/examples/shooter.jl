@@ -60,7 +60,7 @@ b_subj = @brm begin
     effect(mu, Sobj) ~ Normal(0, 1)
     effect(mu, Srace & Sobj) ~ Normal(0, 1)
     sigma ~ Exponential(1)
-    rate ~ Normal(mu, sigma)
+    rate .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(b_subj((; rate=rate[m], Srace=Srace[m], Sobj=Sobj[m],
     subject=subject[m])); mod=@__MODULE__)
@@ -78,7 +78,7 @@ b_stim = @brm begin
     effect(mu, Sobj) ~ Normal(0, 1)
     effect(mu, Srace & Sobj) ~ Normal(0, 1)
     sigma ~ Exponential(1)
-    rate ~ Normal(mu, sigma)
+    rate .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(b_stim((; rate=rate[m], Srace=Srace[m], Sobj=Sobj[m],
     subject=subject[m], tgt=tgt[m])); mod=@__MODULE__)
@@ -103,7 +103,7 @@ b_resp = @brm begin
     effect(eta, Srace) ~ Normal(0, 1)
     effect(eta, Sobj) ~ Normal(0, 1)
     effect(eta, Srace & Sobj) ~ Normal(0, 1)
-    shoot ~ BernoulliLogit(eta)
+    shoot .~ BernoulliLogit.(eta)
 end
 sb = SBBRMI(b_resp((; shoot=shoot[m2], Srace=Srace[m2], Sobj=Sobj[m2],
     subject=subject[m2], tgt=tgt[m2])); mod=@__MODULE__)

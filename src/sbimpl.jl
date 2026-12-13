@@ -2648,7 +2648,7 @@ Use the reusable-builder form when future schedules may contain new groups:
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 plan = generative_plan(builder, schedule; mod=@__MODULE__)
 new_population_plan = generative_plan(plan, new_schedule)
@@ -5556,7 +5556,7 @@ function _sb_family_by_component(component, target)
     any(in((:lower, :upper)), keys(kwargs)) || return (; base=component, kind=:plain,
         lower=nothing, upper=nothing)
     rest = (; (k => v for (k, v) in pairs(kwargs) if !(k in (:lower, :upper)))...)
-    (; base=ExprColumn(getf(component), getargs(component)...; rest...), kind=:restricted,
+    (; base=_brm_respelled(component, getargs(component)...; rest...), kind=:restricted,
        lower=get(kwargs, :lower, nothing), upper=get(kwargs, :upper, nothing))
 end
 
@@ -5564,7 +5564,7 @@ function _sb_family_by_law(c)
     c.kind === :plain && return c.base
     bounds = (; (k => v for (k, v) in ((:lower, c.lower), (:upper, c.upper)) if !isnothing(v))...)
     c.kind === :truncated && return ExprColumn(truncated, c.base; bounds...)
-    ExprColumn(getf(c.base), getargs(c.base)...; getkwargs(c.base)..., bounds...)
+    _brm_respelled(c.base, getargs(c.base)...; getkwargs(c.base)..., bounds...)
 end
 
 # The code as the Stan program reads it: a data column by its own name, an
@@ -5837,7 +5837,7 @@ end
 
 function _sb_vector_prior_element(data, target, law::ExprColumn, n, counter)
     arg(x) = _sb_vector_prior_arg(data, target, x, n, counter)
-    ExprColumn(getf(law), map(arg, getargs(law))...; map(arg, getkwargs(law))...)
+    _brm_respelled(law, map(arg, getargs(law))...; map(arg, getkwargs(law))...)
 end
 _sb_vector_prior_arg(_data, _target, x, _n, _counter) = x
 function _sb_vector_prior_arg(_data, target, x::NamedColumn, n, _counter)
@@ -14424,7 +14424,17 @@ end
 # only weights that are not a probability vector by construction need it.
 _sb_mixture_indexed_weights(expr, K) = Any[Expr(:ref, expr, k) for k in 1:K]
 
+# `vcat.(1 .- w, w)`: each row's list of weights, one expression per component,
+# as the list `[1 - w, w]` of per-row values is.
+_sb_stacked_weights(@nospecialize(weights)) = weights
+function _sb_stacked_weights(weights::ExprColumn)
+    f = getf(weights)
+    f isa _BRMBroadcastCall && f.f === vcat && isempty(getkwargs(weights)) || return weights
+    Any[getargs(weights)...]
+end
+
 function _sb_mixture_weights_exprs!(target, weights, K, data)
+    weights = _sb_stacked_weights(weights)
     if weights isa Union{AbstractVector,Tuple} && all(w -> w isa Real, weights)
         _sb_mixture_check_weights(weights, K, target)
         key = Symbol(target, :_mixture_weights)
@@ -14759,12 +14769,9 @@ function _sb_scalar_expr(x::ExprColumn{F}, data) where {F<:Union{_BRMMatrixProdu
     end
     _sb_julia_stan_call(getf(x), (left, right))
 end
-# Formula arithmetic is element-wise by intent -- `loc = loc_loc + loc_slope * cdslope`
-# on two length-n vectors means Stan's `.*`, not matrix/dot product. Translate `*`
-# and `/` to their dotted variants so Stan's typechecker accepts vector-vector
-# operands (and scalar operands broadcast correctly in either form). Addition /
-# subtraction already element-wise-broadcast in Stan between vectors, no change
-# needed there.
+# The Julia syntax pass separates whole-array calls and matrix products.
+# Only scalar scaling and explicit entrywise products reach the elementwise
+# multiply below. In particular `v * w` for two vectors fails at model build.
 _sb_scalar_expr(x::ExprColumn, data) = begin
     # A plate output reads one value per cell (`sb_plate_outputs.jl`).
     read = _sb_plate_output_read(x, data)
@@ -14800,7 +14807,12 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
         stan = _sb_julia_stan_call(f, args)
         stan === nothing || return stan
     end
-    op = f === (*) ? Symbol(".*") :
+    # A dotted `+`, `-` or `^` is Julia's broadcast and keeps its dot, so a
+    # matrix and a vector meet as Julia's broadcast does (StanBlocks 0.2.101
+    # repeats the singleton axis); `*` and `/` are elementwise either way.
+    op = _brm_is_dotted(x) && length(args) == 2 && (f === (+) || f === (-) || f === (^)) ?
+             Symbol(".", nameof(f)) :
+         f === (*) ? Symbol(".*") :
          f === (/) ? Symbol("./") :
          f
     # Julia parses a flat product as one variadic call. StanBlocks' dotted

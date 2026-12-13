@@ -44,7 +44,7 @@ end
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + floor + (1 + floor || county)
-    log_radon ~ Normal(mu, sigma)
+    log_radon .~ Normal.(mu, sigma)
 end
 
 # Build + trace entirely inside compiled frames: the FIRST lowering of this

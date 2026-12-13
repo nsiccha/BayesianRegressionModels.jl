@@ -13,8 +13,8 @@ stanc_ok(model) = StanBlocks.stanc_check(
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
-        z ~ Normal(mu, 2 * sigma)
+        y .~ Normal.(mu, sigma)
+        z .~ Normal.(mu, 2 * sigma)
     end
     sb = SBBRMI(builder(df); mod=@__MODULE__)
     plan = generative_plan(sb)
@@ -123,7 +123,7 @@ end
     ranef_plan = generative_plan((@brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), df; mod=@__MODULE__)
     r = only(filter(d -> d.family === :ranef_correlated, ranef_plan.declarations))
     @test keys(r.keywords) == (:Z, :group_idx, :n_groups, :n_terms)

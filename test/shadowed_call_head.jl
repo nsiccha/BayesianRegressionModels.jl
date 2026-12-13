@@ -23,11 +23,11 @@ const BRM = BayesianRegressionModels
 const DATA = (; y=[0.1, 0.2, 0.3], x=[1.0, 2.0, 3.0], lo=[0.1, -Inf, -Inf])
 const BODY = quote
     mu ~ 1 + x
-    y ~ censored(Normal(mu, 1); lower=lo)
+    y .~ censored.(Normal.(mu, 1), lo, nothing)
 end
 const QUALIFIED = quote
     mu ~ 1 + x
-    y ~ BayesianRegressionModels.censored(Normal(mu, 1); lower=lo)
+    y .~ BayesianRegressionModels.censored.(Normal.(mu, 1), lo, nothing)
 end
 
 module Clean

@@ -16,17 +16,17 @@ const PUBLIC_CENTERING_DATA = (
 const PUBLIC_SCALAR_BUILDER = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | group)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const PUBLIC_BUCKET_BUILDER = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | p | group)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const PUBLIC_CORRELATED_BUILDER = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x + t | p | group)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const PUBLIC_CENTERING_BUILDERS = (
     ("scalar intercept", PUBLIC_SCALAR_BUILDER),

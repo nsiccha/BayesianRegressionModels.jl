@@ -59,21 +59,21 @@ const readings = @brm begin
     for entry in records
         blocks[entry.id] ~ reading_block(entry)
     end
-    y ~ Normal(blocks, 1)
+    y .~ Normal.(blocks, 1)
 end
 
 const guarded = @brm begin
     for entry in records
         blocks[entry.id] ~ guarded_block(entry)
     end
-    y ~ Normal(blocks, 1)
+    y .~ Normal.(blocks, 1)
 end
 
 const blocks2 = @brm begin
     for entry in records
         blocks[entry.id] ~ two_blocks(entry)
     end
-    y ~ Normal(blocks, 1)
+    y .~ Normal.(blocks, 1)
 end
 
 const plain = @brm begin

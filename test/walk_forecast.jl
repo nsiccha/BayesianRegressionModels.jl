@@ -37,7 +37,7 @@ end
 const CDAR_BUILDER = @brm begin
     mu ~ 1 + cdar(year; by = kreis, cor = C)
     sd(:, cdar(year)) ~ LogNormal(-1, 0.5)
-    y ~ Normal(mu, 0.3)
+    y .~ Normal.(mu, 0.3)
 end
 
 rw_rows(times; with_y=true) = with_y ? (; t=collect(Float64, times),
@@ -45,7 +45,7 @@ rw_rows(times; with_y=true) = with_y ? (; t=collect(Float64, times),
 
 const RW_BUILDER = @brm begin
     mu ~ 1 + rw(t)
-    y ~ Normal(mu, 0.3)
+    y .~ Normal.(mu, 0.3)
 end
 
 stan(sb) = StanBlocks.stan_code(sb.model)
@@ -170,7 +170,7 @@ end
 @testset "cdar forecast through resample_groups keeps the walk's fitted state" begin
     builder = @brm begin
         mu ~ 1 + (1 | gem) + cdar(year; by = kreis, cor = C)
-        y ~ Normal(mu, 0.3)
+        y .~ Normal.(mu, 0.3)
     end
     sb = SBBRMI(builder(cdar_rows(2018:2021)); mod=@__MODULE__)
     rows = (; year=[2022, 2022], kreis=["a", "b"], gem=["a9", "b9"], C=Matrix(1.0I, 3, 3))
@@ -367,7 +367,7 @@ end
 @testset "cdar resample beside a random effect: new groups of both" begin
     builder = @brm begin
         mu ~ 1 + (1 | gem) + cdar(year; by = kreis, cor = C)
-        y ~ Normal(mu, 0.3)
+        y .~ Normal.(mu, 0.3)
     end
     sb = SBBRMI(builder(cdar_rows(2018:2021)); mod=@__MODULE__)
     rows = (; year=[2020, 2021, 2022], kreis=["d", "d", "e"], gem=["d1", "d2", "e1"],
@@ -405,7 +405,7 @@ end
 const CDAR_IID_BUILDER = @brm begin
     mu ~ 1 + cdar(year; by = kreis)
     sd(:, cdar(year)) ~ LogNormal(-1, 0.5)
-    y ~ Normal(mu, 0.3)
+    y .~ Normal.(mu, 0.3)
 end
 
 @testset "cdar independent levels: forecast and redraw equal the dense C = I walk" begin

@@ -27,7 +27,7 @@ import CategoricalArrays as CA
 builder = @brm begin
     mu ~ 1 + x + (1 | subject)
     log_sigma ~ 1 + ecg_source
-    y ~ Normal(mu, exp(log_sigma))
+    y .~ Normal.(mu, exp.(log_sigma))
 end
 train = (;
     subject = repeat([1, 2, 3], inner = 2),

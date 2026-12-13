@@ -6,7 +6,7 @@ using Random, Serialization
 
 build(d) = @brm d begin
     mu ~ 1 + zscale(x)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 training = (; x=[-2.0, 0.0, 2.0], y=[-0.3, 0.4, 0.9])
 cumulative = (; x=[-2.0, 0.0, 2.0, 4.0], y=[-0.3, 0.4, 0.9, 1.1])

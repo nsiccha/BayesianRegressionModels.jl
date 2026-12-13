@@ -6,13 +6,13 @@ import StanBlocks
 
 builder = @brm begin
     mu ~ Normal(0.0, 1.0)
-    interval_y ~ interval_censored(LogNormal(mu, 0.5); upper=interval_upper)
-    normal_left ~ censored(Normal(mu, 0.5); lower=left_limit)
-    student_left ~ censored(LocationScale(mu, 0.5, TDist(4.0)); lower=left_limit)
-    normal_right ~ censored(Normal(mu, 0.5); upper=right_limit)
-    student_right ~ censored(LocationScale(mu, 0.5, TDist(4.0)); upper=right_limit)
-    normal_both ~ censored(Normal(mu, 0.5); lower=both_lower, upper=both_upper)
-    student_both ~ censored(LocationScale(mu, 0.5, TDist(4.0)); lower=both_lower, upper=both_upper)
+    interval_y .~ interval_censored.(LogNormal(mu, 0.5), interval_upper)
+    normal_left .~ censored.(Normal(mu, 0.5), left_limit, nothing)
+    student_left .~ censored.(LocationScale(mu, 0.5, TDist(4.0)), left_limit, nothing)
+    normal_right .~ censored.(Normal(mu, 0.5), nothing, right_limit)
+    student_right .~ censored.(LocationScale(mu, 0.5, TDist(4.0)), nothing, right_limit)
+    normal_both .~ censored.(Normal(mu, 0.5), both_lower, both_upper)
+    student_both .~ censored.(LocationScale(mu, 0.5, TDist(4.0)), both_lower, both_upper)
 end
 
 function evidence(mu)

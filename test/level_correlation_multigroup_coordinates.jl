@@ -48,23 +48,23 @@ end
 const mgc = @brm begin
     lambda ~ LogNormal(5.7, 0.3; lower=230.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), lambda; k=6))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # A constant spatial scale and the default grid.
 const fixed = @brm begin
     mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 80.0))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # Inducing points.
 const mgi = @brm begin
     lambda ~ LogNormal(5.7, 0.3; lower=230.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), lambda; k=6, method=:inducing))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # The term's own spatial scale (decision `100gkpq`): `lambda` left out.
 const mgd = @brm begin
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=multigroup((sx, sy); k=6))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # Free inducing positions (decision `0yrmmdq`): data, and declared vector
 # parameters an approximate-inference loop would optimize.
@@ -72,7 +72,7 @@ const mgp = @brm begin
     lambda ~ LogNormal(5.8, 0.3; lower=260.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g,
                       cor=multigroup((sx, sy), lambda; method=:inducing, inducing=(ux, uy)))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const mgq = @brm begin
     lambda ~ LogNormal(5.8, 0.3; lower=260.0)
@@ -80,7 +80,7 @@ const mgq = @brm begin
     py[1:16] .~ Normal.(75.0, 40.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g,
                       cor=multigroup((sx, sy), lambda; method=:inducing, inducing=(px, py)))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
@@ -328,71 +328,71 @@ end
     # depend on (decision `0w54lkq`, scope)
     refused(@brm(begin
         mu ~ 1 + (1 | gr(g; cor=multigroup((sx, sy), 400.0)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "only a grouped `hsgp(...; by=..., cor=multigroup(...))` has")
     # refused: one coordinate per level (decision `1ug0391`, spelling)
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((t, u), 40.0))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "has 96 coordinates per axis, but grouping `g` has 12 levels")
     # refused: free positions need `method = :inducing`, replace `k`, give one
     # field per axis of one length, each a data vector or a declared vector
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; inducing=(ux, uy)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "takes `inducing` positions only with `method = :inducing`")
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g,
                       cor=multigroup((sx, sy), 400.0; k=4, method=:inducing, inducing=(ux, uy)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "takes either `k`")
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; method=:inducing, inducing=(ux,)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "one field per coordinate axis (2)")
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; method=:inducing, inducing=(ux, sx)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "positions have different lengths (16, 12)")
     refused(@brm(begin
         px ~ Normal(50.0, 30.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; method=:inducing, inducing=(px, uy)))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "neither a data vector nor a declared vector parameter")
     # refused: the range `lambda / (rho omega)` needs lambda > 0
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), -1.0))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "needs a positive finite spatial scale `lambda`")
     # refused: the grid needs at least two points per axis
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; k=1))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "integer `k >= 2`")
     # refused: the inducing grid spans the coordinates, so it has no box factor
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; method=:inducing, c=1.5))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "takes the box factor `c` only with `method = :hsgp`")
     # refused: the box must contain the coordinates with a margin
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; c=0.9))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "needs a box factor `c > 1`")
     # refused: the two approximations of decision `0u9tpd6` only
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; method=:fourier))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "takes `method = :inducing` or `method = :hsgp`")
     # refused: no maximum spatial range (decision `1ug0391`, range)
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 400.0; range=100.0))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "takes the keywords `k` (functions per axis)")
     # refused: at most three coordinate axes (decision `1ug0391`, scope)
     refused(@brm(begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy, sx, sy), 40.0; k=2))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end), "one to three coordinate axes")
 end
 

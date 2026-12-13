@@ -6,7 +6,7 @@ using Random, Serialization, LogDensityProblems, Treebars
 
 diagnostic_model(d) = @brm d begin
     mu ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # Deliberately unstable sigmoid arithmetic overflows at distant proposals,
@@ -15,7 +15,7 @@ mutation_failure_model(d) = @brm d begin
     mu ~ Normal(0, 1)
     exploding = exp(1e4 * mu^2)
     location = exploding / (1 + exploding)
-    y ~ Normal(location, 1)
+    y .~ Normal.(location, 1)
 end
 
 function capture_smc_failure(f)

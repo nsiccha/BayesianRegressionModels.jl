@@ -22,7 +22,7 @@ regression_model(df) = @brm df begin
     mu ~ 1 + x + (1 + x | site)
     effect(mu, Intercept) ~ Normal(0, 2)
     effect(mu, x) ~ Normal(0, 1)
-    y ~ Normal(mu, scale)
+    y .~ Normal.(mu, scale)
 end
 
 panel_data() = (;

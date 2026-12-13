@@ -170,7 +170,7 @@ BRM adds:
 
   For a predictive or pointwise-loglik twin it is StanBlocks' `source` — the
   OBSERVED QUANTITY — which is not always a declaration target. A top-level
-  `y ~ Normal(mu, sigma)` gives `y_gen` `logical == :y`, where `:y` is also the
+  `y .~ Normal.(mu, sigma)` gives `y_gen` `logical == :y`, where `:y` is also the
   declaration; a plate-nested `yy ~ normal(...)` over column `dv` gives
   `dv_gen` `logical == :dv`, where the declaration is the cell-local `yy` and
   `:dv` is a data column. Both twins of one observation share it, so
@@ -2377,7 +2377,7 @@ which is how to address a fitted noise-free in-cell location, with no
 annotation on the term.
 
 **One logical target legitimately has several carriers, and `role` is how you
-pick one.** An observation `pk_conc ~ Normal(loc, sigma)` emits a
+pick one.** An observation `pk_conc .~ Normal.(loc, sigma)` emits a
 posterior-predictive twin *and* a pointwise-log-likelihood twin, both carrying
 `logical === :pk_conc`. Ask for the one you mean:
 

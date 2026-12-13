@@ -15,7 +15,7 @@ const MATRIX_OFFSET_FORMS = (
         walk = l0 .+ interp * lr
         log_Rt ~ 0 + offset(walk) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
     inline=@brm(begin
         l0 ~ Normal(0.3, 0.1)
@@ -23,7 +23,7 @@ const MATRIX_OFFSET_FORMS = (
         sd(:, rw(knot)) ~ Normal(0, 0.1)
         log_Rt ~ 0 + offset(l0) + offset(interp * lr) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
     composed=@brm(begin
         l0 ~ Normal(0.3, 0.1)
@@ -31,7 +31,7 @@ const MATRIX_OFFSET_FORMS = (
         sd(:, rw(knot)) ~ Normal(0, 0.1)
         log_Rt ~ 0 + offset(l0 .+ interp * lr) + ramp
         effect(log_Rt, ramp) ~ truncated(Normal(0, 0.4); upper=0)
-        y ~ Normal(log_Rt, 1)
+        y .~ Normal.(log_Rt, 1)
     end),
 )
 
@@ -44,7 +44,7 @@ const MATRIX_OFFSET_TWIN = @brm begin
     shift ~ 0 + ramp
     effect(shift, ramp) ~ truncated(Normal(0, 0.4); upper=0)
     log_Rt = l0 .+ interp * lr .+ shift
-    y ~ Normal(log_Rt, 1)
+    y .~ Normal.(log_Rt, 1)
 end
 
 @stestset "interpolated walk offsets equal the separate-predictor formulation" begin
@@ -87,7 +87,7 @@ end
         b[1:K] .~ Normal.(0, 1)
         a ~ Normal(0, 1)
         mu ~ 0 + offset(a .+ X * exp.(b))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     rk, problem = consumer_problem(builder(data))
     names = coordinate_names(rk.model.layout)
@@ -105,8 +105,8 @@ end
 
     # An offset supplies one value per predictor row, never an entire matrix.
     # Bare `*` is Julia's matrix product for a fresh square design too (up to
-    # BRM 0.2.550 it scaled rows there, giving a matrix, and the build says
-    # so); explicit row scaling stays distinct from contraction.
+    # BRM 0.2.550 it scaled rows there, giving a matrix); explicit row scaling
+    # stays distinct from contraction.
     square = merge(data, (; X=[1.0 0.2; 0.3 0.8], y=[0.2, -0.1]))
     # A fitted contraction stays a contraction when the new design is square.
     # Use declared coefficients here: random-walk terms themselves prohibit
@@ -117,7 +117,7 @@ end
     for u in (zeros(3), [0.2, -0.3, 0.1])
         check_consumer_point(replay_problem, u, x -> oracle(x, square))
     end
-    fresh_model = @test_logs (:warn, r"`X \* exp\.\(b\)` is Julia's matrix product of a 2 × 2 matrix") min_level=Logging.Warn builder(square)
+    fresh_model = @test_logs min_level=Logging.Warn builder(square)
     fresh, fresh_problem = consumer_problem(fresh_model)
     @test coordinate_names(fresh.model.layout) == names
     for u in (zeros(3), [0.2, -0.3, 0.1])
@@ -126,7 +126,7 @@ end
     dotted = @brm begin
         b[1:K] .~ Normal.(0, 1)
         mu ~ 0 + offset(X .* b)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "neither a scalar nor a value on data rows" RKBRMI(dotted(data))
 end

@@ -34,8 +34,8 @@ joint_builder = @brm begin
     sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     nu ~ 1 + (1 | q | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, sigma2)
 end
 
 rng = MersenneTwister(3)
@@ -52,8 +52,8 @@ totals_builder = @brm begin
     sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
     nu ~ 1 + (1 | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, sigma2)
 end
 totals_sb = SBBRMI(totals_builder(observed); mod = @__MODULE__, total_groups = :auto)
 
@@ -257,8 +257,8 @@ shared_builder = @brm begin
     sigma2 ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     nu ~ 1 + (1 | p | subject)
-    y ~ Normal(mu, sigma)
-    z ~ Normal(nu, sigma2)
+    y .~ Normal.(mu, sigma)
+    z .~ Normal.(nu, sigma2)
 end
 population_cases = [
     "conventional" => (conv_sb, ("r_mu_p_subject.", "r_nu_q_subject.")),

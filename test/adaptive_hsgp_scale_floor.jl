@@ -42,7 +42,7 @@ LogDensityProblems.logdensity_and_gradient(p::FloorGaussian, q) =
 
 const FLOOR_MODEL = @brm begin
     mu ~ hsgp(x1, x2; k=6)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 const FLOOR_K = 36

@@ -21,54 +21,54 @@ const TEXT_MODELS=(
         sigma ~ Exponential(2)
         mu ~ 1 + zscale(x) + (1 + x | shared | g)
         effect(mu, zscale_x) ~ Normal(0, 0.4)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     structured=@brm(TEXT_DATA, begin
         mu ~ 1 + mo(g) + hsgp(x;k=3)
         length_scale(:,hsgp(x)) ~ Uniform(0.8,2.0)
-        y ~ LocationScale(mu,addprop(mu,0.5,0.2),TDist(5.0))
+        y .~ LocationScale.(mu,addprop(mu,0.5,0.2),TDist(5.0))
     end),
     allocation=@brm(TEXT_DATA, begin
         mu ~ 1+x+(1|g)
         effect(mu,:) ~ r2d2(R2=Beta(2,3),tau_bsv=0.5)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end),
     evidence=@brm(TEXT_DATA, begin
         mu ~ 1 + x
-        y ~ weighted(Normal(mu,1.5),aweights(w))
-        z ~ interval_censored(Normal(mu,1.0);upper=z_upper)
+        y .~ weighted.(Normal.(mu,1.5),aweights(w))
+        z .~ interval_censored.(Normal.(mu,1.0), z_upper)
     end),
     wrappers=@brm(TEXT_DATA, begin
         mu ~ 1 + x
-        y ~ censored(Normal(mu,1.0);lower=0.0,upper=3.0)
-        z ~ truncated(Normal(mu,1.0);lower=0.0)
+        y .~ censored.(Normal.(mu,1.0);lower=0.0,upper=3.0)
+        z .~ truncated.(Normal.(mu,1.0);lower=0.0)
     end),
     smooth=@brm((;x=collect(range(-2.,4.;length=12)),y=sin.(range(-2.,4.;length=12))), begin
         mu ~ 0 + s(x)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end),
     imputation=@brm(merge(TEXT_DATA,(;x=Union{Missing,Float64}[-2.,missing,.7,2.5,missing,4.2])), begin
-        mi(x) ~ Normal(0,1)
-        squared=x*x
+        mi(x) .~ Normal.(0,1)
+        squared=x.*x
         mu ~ 1 + center(x) + squared
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end),
     membership=@brm((;g1=["a","a","b"],g2=["b","c","c"],w1=[2.,1.,0.],w2=[1.,1.,3.],y=[.2,.5,.7]), begin
         mu ~ 1+(1|mm(g1,g2;weights=(w1,w2)))
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end),
     bym2=@brm(AREA_DATA, begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     icar=@brm(AREA_DATA, begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     horseshoe=@brm(TEXT_DATA, begin
         mu ~ 1+x
         effect(mu,x) ~ Horseshoe(local_scale=0.5,global_scale=0.2)
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end),
 )
 const TEXT_DESCRIPTORS=map(m->brm_descriptor(SBBRMI(m;mod=@__MODULE__,total_groups=())),TEXT_MODELS)

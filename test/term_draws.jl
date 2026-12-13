@@ -46,7 +46,7 @@ term_df = (;
 )
 
 term_builder = @brm begin
-    y ~ Normal(log_F, 1.0)
+    y .~ Normal.(log_F, 1.0)
     log_F ~ 0 + vessel_bottle + vessel_bottle_20 + vessel_tablet +
                 vessel_tablet_20 + mo(op_diet) + op_log_dose +
                 hsgp(op_log_dose; k = 5)
@@ -88,7 +88,7 @@ end
         subject     = repeat(1:2, 3),
     )
     grouped = @brm begin
-        y ~ Normal(log_F, 1.0)
+        y .~ Normal.(log_F, 1.0)
         log_F ~ 0 + op_log_dose + hsgp(op_log_dose; k = 4, by = subject)
     end
     dg = brm_descriptor(grouped, grouped_df; mod = @__MODULE__, highlights = ())
@@ -226,7 +226,7 @@ pop_builder = @brm begin
     mu ~ 1 + age + site
     shift ~ factor(source; cmc = false)
     loc = mu + shift + gain * exposure
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 dp = brm_descriptor(pop_builder, pop_df; mod = @__MODULE__, highlights = ())
@@ -359,7 +359,7 @@ end
 floored = @brm begin
     sigma ~ truncated(Exponential(1); lower = 2 * sigma_floor)
     mu ~ 1 + age
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 dfl = brm_descriptor(floored, merge(pop_df, (; sigma_floor = 0.1));
                      mod = @__MODULE__, highlights = ())
@@ -388,7 +388,7 @@ end
 bounded = @brm begin
     mu ~ 1 + age
     effect(mu, :) ~ Exponential(1)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 db = brm_descriptor(bounded, pop_df; mod = @__MODULE__, highlights = ())
 bunc = BS.param_unc_names(brm_execute(db, :fit).model)
@@ -402,7 +402,7 @@ end
 totals_df = merge(pop_df, (; group = repeat(1:6, 3)))
 totals = @brm begin
     mu ~ 1 + age + (1 | group)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 dt = brm_descriptor(totals, totals_df; mod = @__MODULE__, highlights = (), total_groups = :auto)
 tprob = brm_execute(dt, :fit)

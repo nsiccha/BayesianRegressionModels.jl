@@ -69,7 +69,7 @@ brmi = @brm df begin
     log_Vc  ~ 1 + male + zage + diseased + (1|p|subject)
     log_k10 ~ 1 + (1|p|subject)
     result ~ probe_kwarg_consumer(; log_Vc=log_Vc, log_k10=log_k10)
-    y ~ Normal(result, 0.1)
+    y .~ Normal.(result, 0.1)
 end
 
 # ── Build SBBRMI + transpile ────────────────────────────────────────────────

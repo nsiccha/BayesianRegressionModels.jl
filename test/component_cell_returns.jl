@@ -26,6 +26,19 @@ end
     return alias
 end
 
+@brm function shifted(xs)
+    bias ~ Normal(0, 1)
+    return (; values=xs .+ bias)
+end
+
+const invalid_reader = @brm begin
+    @plate for i in eachindex(x)
+        member ~ shifted(x[i])
+        loc = member.values + 1
+        y[i] ~ Normal(sum(loc), 1)
+    end
+end
+
 const model = @brm begin
     field ~ nested(x, scale)
     scale ~ Exponential(1)
@@ -33,6 +46,15 @@ const model = @brm begin
         y[i] ~ Normal(field[row[i]][channel[i]], 0.3)
     end
 end
+end
+
+@stestset "a cell checks arithmetic on a component return even for an empty input" begin
+    for cell in (Float64[], [0.1, -0.5])
+        data = (; x=[cell], y=[0.1])
+        for build in (RKBRMI, model -> SBBRMI(model; mod=ComponentCellReturns))
+            @test_throws "Write `member.values .+ 1`" build(ComponentCellReturns.invalid_reader(data))
+        end
+    end
 end
 
 @stestset "component cell returns follow direct and aliased outputs" begin

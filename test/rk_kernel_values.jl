@@ -14,7 +14,9 @@ function build(data)
         pred ~ kernel(t, theta) do ts, a
             return public_cell(ts, a)
         end
-        y ~ Normal(pred, sigma)
+        @plate for i in eachindex(t)
+            y[i] .~ Normal.(pred[i], sigma)
+        end
     end
 end
 end
@@ -60,14 +62,27 @@ end
     @test values ≈ expected rtol=1e-12
 end
 
-@stestset "only operator calls with two operands take Stan's scalar-with-array semantics" begin
-    function bind(ex; defs=nothing)
+@stestset "a cell's + and - are Julia's; a saved 0.2.x program's binary ones are Stan's" begin
+    function bind(ex; defs=nothing, julia=false)
         bindings = Pair{Symbol,Any}[]
-        BRM._rk_kernel_bind_calls(ex, @__MODULE__, bindings, Set{Symbol}(); defs),
+        BRM._rk_kernel_bind_calls(ex, @__MODULE__, bindings, Set{Symbol}(); defs, julia),
             last.(bindings)
     end
-    # Unary `+`/`-` mean the same in Julia and Stan and keep their spelling,
-    # and so does a broadcast, which already combines a scalar with each entry.
+    # A cell follows Julia (decision `0qvzfus`): every `+`/`-` keeps its
+    # spelling, and a number added to an array is refused when the model is
+    # built (test/julia_syntax_refusals.jl).
+    for ex in (:(-x), :(+x), :((-).(x)), :(exp.(-x)), :((-).(a, b)), :(a .+ b),
+            :(a + b), :(a - b - c), :(x[i - 1] + 1))
+        @test bind(ex) == (ex, [])
+        @test bind(ex; defs=Expr[]) == (ex, [])
+    end
+    # A fitted state saved by BRM 0.2.x holds Stan's `+`/`-` for a cell's
+    # binary calls, and is compared in that spelling (src/rk_fitted_state.jl).
+    task_local_storage(BRM._RK_STAN_CELL_ARITHMETIC, true) do
+    # Even during that comparison, a comprehension outside the cell keeps
+    # Julia's arithmetic throughout its body.
+    ex = :([x[i] + a - b for i in 1:n])
+    @test bind(ex; julia=true) == (ex, [])
     for ex in (:(-x), :(+x), :((-).(x)), :(exp.(-x)), :((-).(a, b)), :(a .+ b))
         @test bind(ex) == (ex, [])
         @test bind(ex; defs=Expr[]) == (ex, [])
@@ -91,11 +106,27 @@ end
     end
     @test BRM._rk_kernel_stan_sub(1.0, [2.0, 3.0]) == [-1.0, -2.0]
     @test BRM._rk_kernel_stan_sub([1.0]...) == -1.0
+    end
 end
 
 module StanArithmeticScope
 using BayesianRegressionModels, Distributions
 function build(data)
+    @brm data begin
+        a ~ Normal(0, 1)
+        c ~ Normal(0, 1)
+        sigma ~ Exponential(1)
+        @plate for i in eachindex(t)
+            m = a .+ t[i] .* exp(c) .+ 0.5
+            d = m .- a
+            w = d - t[i]
+            loc = w .+ 0.01 * sum(t[i] * t[i]' * t[i])
+            y[i] ~ normal(loc, sigma)
+        end
+    end
+end
+# The cell as BRM 0.2.x read it, with Stan's scalar-with-array `+` and `-`.
+function build_undotted(data)
     @brm data begin
         a ~ Normal(0, 1)
         c ~ Normal(0, 1)
@@ -111,18 +142,32 @@ function build(data)
 end
 end
 
-@stestset "a cell's Stan + and - are kernels RK splices: scalar with array, Julia otherwise" begin
+@stestset "a cell's + and - are Julia's: a number with an array is dotted" begin
     data = (; t=[[0.5, 1.0, 1.5], [2.0], [0.25, 0.75]],
         y=[[0.1, -0.2, 0.3], [0.4], [-0.1, 0.2]])
+    # Julia has no `+` of a number and a vector: each such call is refused,
+    # naming its dotted spelling.
+    message = try
+        StanArithmeticScope.build_undotted(data)
+        nothing
+    catch err
+        err isa ArgumentError || rethrow()
+        sprint(showerror, err)
+    end
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("Write `(a .+ t[i] .* exp(c)) .+ 0.5`", message)
+        @test occursin("Write `m .- a`", message)
+    end
     brmi = StanArithmeticScope.build(data)
     program = BRM._rk_emit_ast(BRM._brm_rk_plan(brmi))
     main = sprint(Base.show_unquoted, program.main)
-    # Scalar with array (`a + v + 0.5`, `m - a`, `w + …`) and array with
-    # array (`d - t[i]`) each call the program's kernel; no helper is bound.
-    @test occursin("m = stan_add(stan_add(a, t[i] .* exp(c)), 0.5)", main)
-    @test occursin("w = stan_sub(d, t[i])", main)
+    # The program holds the cell's calls as written: no Stan kernel, no helper.
+    @test occursin("m = (a .+ t[i] .* exp(c)) .+ 0.5", main) ||
+        occursin("m = a .+ t[i] .* exp(c) .+ 0.5", main)
+    @test occursin("w = d - t[i]", main)
+    @test !occursin("stan_add", main) && !occursin("stan_sub", main)
     @test !occursin("_rk_kernel_stan", main)
-    @test count(d -> occursin("@kernel", string(d)), program.defs) >= 2
     backend, problem = consumer_problem(brmi)
     names = coordinate_names(backend.model.layout)
     ia, ic, is = (coordinate(names, n) for n in (:a, :c, :sigma))
@@ -238,7 +283,9 @@ end
                 pred ~ kernel(t, theta) do ts, a
                     ts * a
                 end
-                y ~ Normal(pred, sigma)
+                @plate for i in eachindex(t)
+                    y[i] .~ Normal.(pred[i], sigma)
+                end
             end
         elseif mode === :ragged
             @brm data begin
@@ -249,7 +296,10 @@ end
                 pred ~ kernel(ragged(event_time, event_subject), theta) do ts, a
                     ts * a
                 end
-                y ~ Normal(pred, sigma)
+                # One vector of observations per subject, in `subject` order.
+                @plate for i in eachindex(y)
+                    y[i] .~ Normal.(pred[i], sigma)
+                end
             end
         else
             PublicKernelScope.build(data)
@@ -413,7 +463,9 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
         @plate for i in eachindex(t)
             loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
         end
-        y ~ Normal(loc, sigma)
+        @plate for i in eachindex(t)
+            y[i] .~ Normal.(loc[i], sigma)
+        end
     end
     data = (; t=[[0.5, 1.5], Float64[], [0.7, 1.1, 2.0]], dose=[1.0, 2.0, 1.5],
         y=[[0.6, 0.2], Float64[], [1.0, 0.8, 0.3]])
@@ -424,9 +476,12 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
     main = sprint(Base.show_unquoted, emitted.main)
     # Each data input is read through its own column, and the per-subject
     # response is bound as authored with no flattened copy (snag
-    # rk-emission-grou-9dac9bc6, todo 1jocaai).
-    @test sort!(collect(keys(plan.columns)); by=string) == [:dose, :t, :y]
+    # rk-emission-grou-9dac9bc6, todo 1jocaai). The observing plate keeps the
+    # response's raw source port (`_rk_kernel_input_port`), which the emitted
+    # program does not read.
+    @test sort!(collect(keys(plan.columns)); by=string) == [:dose, :t, :y, :y_cell_input_y]
     @test isequal(plan.columns[:y], data.y)
+    @test isequal(plan.columns[:y_cell_input_y], data.y)
     @test BRM._rk_flatten_cells!(Any[], Set{Symbol}(), :loc_cells) == :(flatten_cells(loc_cells))
     @test emitted.defs == flatten_definitions()
     # The cell reads its per-subject inputs at the subject index and the model
@@ -488,7 +543,7 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
         @plate for i in eachindex(t)
             values = t[i] .* exp(log_k)
             cells = dose[i] .* exp.(-values)
-            y[i] ~ normal(cells, sigma)
+            y[i] .~ Normal.(cells, sigma)
             loc[i] = cells
         end
     end
@@ -524,7 +579,7 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
             @plate for i in eachindex(dose)
                 loc[i] = dose[i] * exp(-exp(log_k))
             end
-            y ~ Normal(loc, sigma)
+            y .~ Normal.(loc, sigma)
         end
         backend, problem = consumer_problem(scalar)
         names = coordinate_names(backend.model.layout)
@@ -549,11 +604,13 @@ build(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(t)
         m = counted_live(t[i], picks[i], log_a)
-        z[i] ~ normal(2 .* m, sigma)
-        w[i] ~ normal(m .- 1, sigma)
+        z[i] .~ Normal.(2 .* m, sigma)
+        w[i] .~ Normal.(m .- 1, sigma)
         loc[i] = m
     end
-    y ~ Normal(loc, sigma)
+    @plate for i in eachindex(t)
+        y[i] .~ Normal.(loc[i], sigma)
+    end
 end
 end
 
@@ -605,8 +662,8 @@ end
 # A response holding one array per subject is observed per subject: RKPPL
 # nested subject and entry plates over the kernel's subject cells, with the
 # response bound as authored and no flattened response, row geometry port or
-# row-aligned argument reader (todo 1jocaai). Covers a formula observation of
-# a cell output, the same with grouped-data arithmetic, and an in-cell
+# row-aligned argument reader (todo 1jocaai). A second plate reads the
+# output directly or subtracts a grouped reference. Compare with an in-cell
 # observation, each against an independent oracle, finite differences, the
 # compiled Stan program, its per-subject pointwise densities and withholding.
 @stestset "per-subject observations are RK nested plates" begin
@@ -615,13 +672,15 @@ end
         reference=[[0.1, 0.0], Float64[], [0.2, -0.1, 0.05]])
     saved = deepcopy(data)
     models = (
-        formula=(@brm data begin
+        reader=(@brm data begin
             log_k ~ Normal(0, 1)
             sigma ~ Exponential(1)
             @plate for i in eachindex(t)
                 loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
             end
-            y ~ Normal(loc, sigma)
+            @plate for i in eachindex(t)
+                y[i] .~ Normal.(loc[i], sigma)
+            end
         end),
         arithmetic=(@brm data begin
             log_k ~ Normal(0, 1)
@@ -629,19 +688,21 @@ end
             @plate for i in eachindex(t)
                 loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
             end
-            y ~ Normal(loc - reference, sigma)
+            @plate for i in eachindex(t)
+                y[i] .~ Normal.(loc[i] - reference[i], sigma)
+            end
         end),
         cell=(@brm data begin
             log_k ~ Normal(0, 1)
             sigma ~ Exponential(1)
             @plate for i in eachindex(t)
                 m = dose[i] .* exp.(-exp(log_k) .* t[i])
-                y[i] ~ normal(m, sigma)
+                y[i] .~ Normal.(m, sigma)
                 loc[i] = m
             end
         end))
-    observed = (formula="y[i] .~ Normal.(loc_cells[i], sigma)",
-        arithmetic="y[i] .~ Normal.(loc_argument_y_1[i], sigma)",
+    observed = (reader="y[i] .~ Normal.(loc_cells[i], sigma)",
+        arithmetic="y[i] .~ Normal.(y_cell_argument_y_1[i], sigma)",
         cell="y[i] .~ Normal.(loc_argument_y_1[i], sigma)")
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     structure(program) = [(e.kind, e.depth) for e in recipe_inventory(program)
@@ -699,8 +760,10 @@ end
         @plate for i in eachindex(t)
             loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
         end
-        y ~ Normal(loc, sigma)
-        z ~ Normal(log_k, 1)
+        @plate for i in eachindex(t)
+            y[i] .~ Normal.(loc[i], sigma)
+        end
+        z .~ Normal.(log_k, 1)
     end
     for (hold, active) in ((:y, :z), (:z, :y))
         held = check_rk_source_roundtrip(RKBRMI(both; held_out=hold))

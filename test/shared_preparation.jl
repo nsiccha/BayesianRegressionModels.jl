@@ -36,20 +36,20 @@ end
     z = x .^ 2 .+ 0.2 .* x
     data = (; x, z, y=zeros(12))
 
-    s_builder = @brm begin mu ~ 1 + s(x); y ~ Normal(mu, 1) end
+    s_builder = @brm begin mu ~ 1 + s(x); y .~ Normal.(mu, 1) end
     spline, spline_expr = prepared_term(s_builder, data, :mu, s)
     @test size(spline.state.Xnull) == (12, 1)
     @test size(spline.state.Zpen) == (12, 8)
 
     t2_builder = @brm begin
         mu ~ 1 + t2(x, z; k=(5, 5), basis=(:cr, :cr), full=false)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     tensor, tensor_expr = prepared_term(t2_builder, data, :mu, t2)
     @test size(tensor.state.Xfixed) == (12, 3)
     @test size(tensor.state.Zrr, 1) == 12
 
-    me_builder = @brm begin mu ~ 1 + me(x, 0.2); y ~ Normal(mu, 1) end
+    me_builder = @brm begin mu ~ 1 + me(x, 0.2); y .~ Normal.(mu, 1) end
     measured, _ = prepared_term(me_builder, data, :mu, me)
     @test measured.state.x_obs ≈ data.x
     @test measured.state.sd_x == 0.2
@@ -58,7 +58,7 @@ end
         sd(mu, s(x)) ~ Exponential(2)
         latent(mu, me(x)) ~ Normal(1, 3)
         mu ~ 1 + s(x) + me(x, 0.2)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     prior_spline, _ = prepared_term(prior_builder, data, :mu, s)
     prior_measured, _ = prepared_term(prior_builder, data, :mu, me)
@@ -93,7 +93,7 @@ end
     data = (; g=["a", "b", "a"], x=[1.0, 2.0, 3.0])
     brmi = @brm data begin
         mu ~ sb_group_demo(g)
-        x ~ Normal(mu, 1)
+        x .~ Normal.(mu, 1)
     end
     call = BRM.getargs(BRM.parent(brmi.operations.mu), 2)[2]
     column = BRM._brm_structured_group_column(

@@ -23,7 +23,7 @@ end
 function lattice_problem(data; solver=:matrixfree)
     rk = RKBRMI(@brm data begin
         log(mu) ~ 1 + x + car(area; edges=(from,to), type=:icar)
-        y ~ Poisson(mu)
+        y .~ Poisson.(mu)
     end)
     brm_laplace_problem(rk; integrate=:area,
         ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), solver)

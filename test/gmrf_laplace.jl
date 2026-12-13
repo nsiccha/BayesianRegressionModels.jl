@@ -20,7 +20,7 @@ using Random
                 sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
                 length_scale(field, gmrf((east, north), time, channel), space) ~ LogNormal(0.5, 0.8)
                 length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(0.7, 0.6)
-                y ~ Normal(field, 0.2)
+                y .~ Normal.(field, 0.2)
             end
         else
             @brm input begin
@@ -29,7 +29,7 @@ using Random
                 sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
                 length_scale(field, gmrf((east, north), time, channel), space) ~ LogNormal(0.5, 0.8)
                 length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(0.7, 0.6)
-                y ~ Normal(field, 0.2)
+                y .~ Normal.(field, 0.2)
             end
         end
         rk, _, _ = gmrf_rk_build(model)
@@ -168,7 +168,7 @@ end
         sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time, channel), space) ~ LogNormal(0.5, 0.8)
         length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(0.7, 0.6)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     rk, _, _ = gmrf_rk_build(model)
     declaration = :gmrf_field_east_north_time_channel
@@ -293,7 +293,7 @@ end
         sd(field, gmrf((east, north), time)) ~ Exponential(1.0)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(0.2), 0.5)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(5.0), 0.5)
-        y ~ Normal(field, 0.5)
+        y .~ Normal.(field, 0.5)
     end
     rk, _, _ = gmrf_rk_build(model)
     declaration = :gmrf_field_east_north_time
@@ -337,7 +337,7 @@ end
         sd(fast, gmrf((east, north), time)) ~ Exponential(1.0)
         length_scale(fast, gmrf((east, north), time), space) ~ LogNormal(log(0.2), 0.3)
         length_scale(fast, gmrf((east, north), time), time) ~ LogNormal(log(1.5), 0.3)
-        y ~ Normal(slow + fast, 0.5)
+        y .~ Normal.(slow + fast, 0.5)
     end
     rk, _, _ = gmrf_rk_build(model)
     declarations = (:gmrf_slow_east_north_time, :gmrf_fast_east_north_time)

@@ -45,8 +45,8 @@ panels(component) = brm(quote
     for entry in records
         readings[entry.id] ~ $component(entry)
     end
-    primary ~ Normal(root, 1)
-    y ~ Normal(readings, 1)
+    primary .~ Normal.(root, 1)
+    y .~ Normal.(readings, 1)
 end; mod=@__MODULE__)
 
 const site = ["x", "y"]

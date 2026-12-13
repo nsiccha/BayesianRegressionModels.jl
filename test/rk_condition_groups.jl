@@ -13,9 +13,9 @@ const model = @brm begin
     level ~ 0 + factor(kind) + (1 | prof) + (1 | site)
     log(m_prev) ~ 0 + offset(level) + offset(log_n_prev)
     phi ~ Exponential(1.)
-    prev_total ~ NegativeBinomial2(m_prev, n_prev .* phi)
+    prev_total .~ NegativeBinomial2.(m_prev, n_prev .* phi)
     log(mu) ~ 0 + offset(level) + (1 | batch)
-    count ~ NegativeBinomial2(mu, 3.)
+    count .~ NegativeBinomial2.(mu, 3.)
 end
 const train = (; kind=["a","b","a","b"], prof=[1,1,2,2], site=1:4, batch=[1,1,2,2],
                n_prev=[3.,4.,5.,6.], log_n_prev=log.([3.,4.,5.,6.]), prev_total=[3,0,7,2],
@@ -100,7 +100,7 @@ const gaussian = @brm begin
     noise = sqrt.(se .* se .+ coarse .* extra_sd .* extra_sd)
     reading .~ Normal.(level, noise)
     log(mu) ~ 0 + offset(level) + coarse + (1 | batch) + offset(log_n)
-    count ~ NegativeBinomial2(mu, 4.)
+    count .~ NegativeBinomial2.(mu, 4.)
 end
 
 @testset "a Normal reading's new levels, in closed form" begin

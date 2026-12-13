@@ -51,7 +51,7 @@ b_raw = @brm begin
     effect(mu, t) ~ Normal(0, 2.5)
     effect(mu, t2) ~ Normal(0, 2.5)
     sigma ~ Exponential(1)
-    x ~ Normal(mu, sigma)
+    x .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(b_raw((; x=x, t=t, t2=t .^ 2)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "orth_raw.stan"))
@@ -73,7 +73,7 @@ b_orth = @brm begin
     effect(mu, q1) ~ Normal(0, 2.5)
     effect(mu, q2) ~ Normal(0, 2.5)
     sigma ~ Exponential(1)
-    x ~ Normal(mu, sigma)
+    x .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(b_orth((; x=x, q1=q1, q2=q2)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "orth_q.stan"))

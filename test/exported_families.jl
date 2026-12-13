@@ -85,7 +85,7 @@ build() = @brm data begin
     lnorm_sd ~ Exponential(1)
     @plate for i in eachindex(time)
         cp[i] = exp(tv) .* exp.(-0.1 .* time[i])
-        dv[i] ~ LogNormal(log.(cp[i]), lnorm_sd)
+        dv[i] .~ LogNormal.(log.(cp[i]), lnorm_sd)
     end
 end
 end

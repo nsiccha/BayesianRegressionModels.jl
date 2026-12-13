@@ -29,9 +29,9 @@ joint(d) = @brm d begin
     log_Emax ~ Normal(0, 1)
     log_EC50 ~ Normal(0, 1)
     @plate for i in eachindex(log_k)
-        y_pk[i] ~ Normal(log(dose[i]) .- exp(log_k[i]) .* t_pk[i], sigma_pk)
+        y_pk[i] .~ Normal.(log(dose[i]) .- exp(log_k[i]) .* t_pk[i], sigma_pk)
         c_pd = dose[i] .* exp.(-exp(log_k[i]) .* t_pd[i])
-        y_pd[i] ~ Normal(E0 .+ exp(log_Emax) .* c_pd ./ (exp(log_EC50) .+ c_pd), sigma_pd)
+        y_pd[i] .~ Normal.(E0 .+ exp(log_Emax) .* c_pd ./ (exp(log_EC50) .+ c_pd), sigma_pd)
     end
 end
 # Stage 2 alone, on the concentrations at the PD reads (one row per read).
@@ -40,8 +40,8 @@ pd_reads(d) = @brm d begin
     E0 ~ Normal(0, 1)
     log_Emax ~ Normal(0, 1)
     log_EC50 ~ Normal(0, 1)
-    mu = E0 + exp(log_Emax) * c / (exp(log_EC50) + c)
-    y_pd ~ Normal(mu, sigma_pd)
+    mu = E0 .+ exp(log_Emax) * c ./ (exp(log_EC50) .+ c)
+    y_pd .~ Normal.(mu, sigma_pd)
 end
 # Stage 2 alone, on each subject's elimination rate, as data.
 pd_rates(d) = @brm d begin
@@ -51,7 +51,7 @@ pd_rates(d) = @brm d begin
     log_EC50 ~ Normal(0, 1)
     @plate for i in eachindex(log_k)
         c_pd = dose[i] .* exp.(-exp(log_k[i]) .* t_pd[i])
-        y_pd[i] ~ Normal(E0 .+ exp(log_Emax) .* c_pd ./ (exp(log_EC50) .+ c_pd), sigma_pd)
+        y_pd[i] .~ Normal.(E0 .+ exp(log_Emax) .* c_pd ./ (exp(log_EC50) .+ c_pd), sigma_pd)
     end
 end
 # Stage 1 (PK: log_k, log_V) and stage 2 (E0) share one correlated block.
@@ -63,14 +63,14 @@ shared(d) = @brm d begin
     E0 ~ 1 + (1 | p | subject)
     sd(:, p) ~ Exponential(1)
     @plate for i in eachindex(log_k)
-        y_pk[i] ~ Normal(log(dose[i]) .- log_V[i] .- exp(log_k[i]) .* t_pk[i], sigma_pk)
-        y_pd[i] ~ Normal(E0[i] .+ 0.5 .* exp(-exp(log_k[i])), sigma_pd)
+        y_pk[i] .~ Normal.(log(dose[i]) .- log_V[i] .- exp(log_k[i]) .* t_pk[i], sigma_pk)
+        y_pd[i] .~ Normal.(E0[i] .+ 0.5 .* exp(-exp(log_k[i])), sigma_pd)
     end
 end
 # A model sharing no declaration with the joint one.
 unrelated(d) = @brm d begin
     s_other ~ Exponential(1)
-    z ~ Normal(0, s_other)
+    z .~ Normal.(0, s_other)
 end
 end
 

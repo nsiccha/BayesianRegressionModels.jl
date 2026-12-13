@@ -41,16 +41,16 @@ end
 intercept = @brm DF begin
     mu ~ 1 + x + (1 | gr(g, by=b))
     sd(mu, g) ~ LogNormal(-1, 0.75)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 intercept_twin = @brm DF begin
     mu ~ 1 + x + (1 | mu__g__by__b | gr(g, by=b))
     sd(mu, mu__g__by__b) ~ LogNormal(-1, 0.75)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 intercept_default = @brm DF begin
     mu ~ 1 + x + (1 | mu__g__by__b | gr(g, by=b))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 # Per-margin scale priors and a correlation prior.
@@ -59,11 +59,11 @@ slope = @brm DF begin
     sd(mu, g, Intercept) ~ Exponential(2.0)
     sd(mu, g, x) ~ LogNormal(0, 0.5)
     cor(mu, g) ~ LKJCholesky(2, 3.0)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 slope_default = @brm DF begin
     mu ~ 1 + x + (1 + x | mu__g__by__b | gr(g, by=b))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 # One stratified block shared by two predictors.
@@ -72,12 +72,12 @@ shared = @brm DF begin
     log(sigma) ~ 1 + (1 | p | gr(g, by=b))
     sd(:, p) ~ Exponential(1.5)
     cor(:, p) ~ LKJCholesky(2, 2.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 shared_default = @brm DF begin
     mu ~ 1 + x + (1 | p | gr(g, by=b))
     log(sigma) ~ 1 + (1 | p | gr(g, by=b))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "a grouping-column address reaches every stratum" begin
@@ -96,7 +96,7 @@ end
     law_only = @brm DF begin
         mu ~ 1 + x + (1 | gr(g, by=b))
         ranef(mu, g) ~ Normal()
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test code(build(law_only)) == code(build(intercept_default))
     # The unconfigured block keeps the default emission.
@@ -139,28 +139,28 @@ end
     known = @brm DF begin
         mu ~ 1 + x + (1 | gr(g, by=b))
         sd(mu, g) = 0.5
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     student = @brm DF begin
         mu ~ 1 + x + (1 | gr(g, by=b))
         ranef(mu, g) ~ TDist(4.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     decomposed = @brm DF begin
         mu ~ 1 + x + (1 | gr(g, by=b))
         sd(mu, g) ~ r2d2(mean_R2=0.5, prec_R2=2.0, reference_scale=1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # The same statements on an `|ID|` block.
     known_id = @brm DF begin
         mu ~ 1 + x + (1 | p | gr(g, by=b))
         sd(:, p) = 0.5
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     student_id = @brm DF begin
         mu ~ 1 + x + (1 | p | gr(g, by=b))
         ranef(:, p) ~ TDist(4.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     for model in (known, student, decomposed, known_id, student_id)
         @test_broken (build(model); true)

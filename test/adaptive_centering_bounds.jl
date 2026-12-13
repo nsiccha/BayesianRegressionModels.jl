@@ -14,7 +14,7 @@ const BOUNDED = @brm begin
     mu ~ 1 + x + (1 + x | g)
     effect(mu, :) ~ Normal(0, 2)
     sd(mu, g) ~ Uniform(0.3, 4.7)
-    y ~ Normal(mu, 0.8)
+    y .~ Normal.(mu, 0.8)
 end
 
 fd(f, q; h=1e-6) = [begin

@@ -19,7 +19,7 @@ const flat = (; x=[1.0, 2.0, 0.5, 1.5], y=[0.4, 0.25, 0.3, 0.5],
 const censored_builder = @brm begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
-    y ~ censored(Normal(mu, sigma); lower=lloq)
+    y .~ censored.(Normal.(mu, sigma), lloq, nothing)
 end
 
 @testset "an omitted censored response forward-simulates its fitted predictive law" begin
@@ -62,15 +62,15 @@ end
         mu ~ 1 + x
         sigma ~ Exponential(1)
         nu ~ 1 + x
-        z ~ Normal(nu, 1.0)
-        y ~ censored(Normal(mu, sigma); lower=lloq)
+        z .~ Normal.(nu, 1.0)
+        y .~ censored.(Normal.(mu, sigma), lloq, nothing)
     end
     plain = @brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
         nu ~ 1 + x
-        z ~ Normal(nu, 1.0)
-        y ~ Normal(mu, sigma)
+        z .~ Normal.(nu, 1.0)
+        y .~ Normal.(mu, sigma)
     end
     sb = @test_logs (:warn, r"`y` bind\(s\) no data column") SBBRMI(
         mixed(omit(flat, :y)); mod=@__MODULE__)
@@ -91,13 +91,13 @@ end
 const self_bound_builders = (
     @brm(begin
         mu ~ Normal(0.0, 1.0)
-        location = mu + x
-        y ~ censored(Normal(location, 0.8); lower=y)
+        location = mu .+ x
+        y .~ censored.(Normal.(location, 0.8), y, nothing)
     end),
     @brm(begin
         mu ~ Normal(0.0, 1.0)
-        location = mu + x
-        y ~ censored(Normal(location, 0.8); upper=y)
+        location = mu .+ x
+        y .~ censored.(Normal.(location, 0.8), nothing, y)
     end))
 const self_bound_data = (; x=[-0.5, 0.2, 1.1], y=[-0.2, 0.4, 1.5])
 
@@ -118,7 +118,7 @@ const self_bound_data = (; x=[-0.5, 0.2, 1.1], y=[-0.2, 0.4, 1.5])
         @test only(gradient) ≈ (expected(0.3 + h) - expected(0.3 - h)) / (2h) atol=1e-7
     end
     independent_bound = @brm begin
-        y ~ censored(Normal(x, 0.8); lower=cutoff)
+        y .~ censored.(Normal.(x, 0.8); lower=cutoff)
     end
     @test_throws "must be backed by observed data" SBBRMI(
         independent_bound((; x=self_bound_data.x)); mod=@__MODULE__)

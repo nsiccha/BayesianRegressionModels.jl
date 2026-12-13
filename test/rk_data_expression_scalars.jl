@@ -40,7 +40,7 @@ changed_scalars(d) = merge(d, (; slope=1.7 * d.slope, pos=1.3 * d.pos, count=3))
 
 # A one-coordinate model: `mu ~ 1 + <one offset>` over Normal(mu, 0.8) rows.
 offset_builder(lines...) = brm(Expr(:block, lines...,
-    :(effect(mu, Intercept) ~ Normal(0, 2)), :(y ~ Normal(mu, 0.8))); mod=@__MODULE__)
+    :(effect(mu, Intercept) ~ Normal(0, 2)), :(y .~ Normal.(mu, 0.8))); mod=@__MODULE__)
 const OFFSETS = (
     (label="scalar times column", offset=d -> d.slope .* d.x,
         builder=offset_builder(:(mu ~ 1 + offset(slope * x)))),
@@ -88,60 +88,60 @@ const COMPOSED = (
     (label="an interaction operand", builder=@brm begin
         mu ~ 1 + (slope * x) & x2
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="a coefficient's column", builder=@brm begin
         mu ~ 1 + slope * x
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="center of a form", builder=@brm begin
         mu ~ 1 + center(slope * x)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="standardize of a form", builder=@brm begin
         mu ~ 1 + standardize(slope * x)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="standardize of an assignment", builder=@brm begin
         sx = slope * x
         mu ~ 1 + standardize(sx)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="a data call's keyword", builder=@brm begin
         mu ~ 1 + scalar_scaled(x; s=slope)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="a predictor of a scalar alone", builder=@brm begin
         sigma ~ Exponential(1)
         mu ~ 0 + offset(slope)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     (label="a random slope", builder=@brm begin
         mu ~ 1 + (0 + slope * x | g)
         effect(mu, :) ~ Normal(0, 2)
         sd(:, g) ~ Exponential(1)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="a random intercept beside it", builder=@brm begin
         mu ~ 1 + offset(slope * x) + (1 | g)
         effect(mu, :) ~ Normal(0, 2)
         sd(:, g) ~ Exponential(1)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="an offset-only predictor", builder=@brm begin
         sigma ~ Exponential(1)
         mu ~ 0 + offset(slope * x)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     (label="a linked predictor of two offsets", builder=@brm begin
         log(rate) ~ 1 + offset(log(x2)) + offset(slope * x)
         effect(rate, :) ~ Normal(0, 2)
-        k ~ Poisson(rate)
+        k .~ Poisson.(rate)
     end),
     # The reported composition: a linked predictor of offsets alone, with a sampled
     # value beside the scalar, read through a gather by a Normal law.
@@ -150,12 +150,12 @@ const COMPOSED = (
         level ~ Normal(0, 1)
         log(q) ~ 0 + offset(level) + offset(log(x2)) + offset(slope * x)
         readout = q[row]
-        y ~ Normal(readout, sigma)
+        y .~ Normal.(readout, sigma)
     end),
     (label="a data law scale beside it", builder=@brm begin
         mu ~ 1 + offset(slope * x)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, pos)
+        y .~ Normal.(mu, pos)
     end),
     (label="a plate reader", builder=@brm begin
         mu ~ 1 + offset(slope * x)
@@ -166,19 +166,19 @@ const COMPOSED = (
     end),
     (label="a component's argument", builder=@brm begin
         field ~ offset_component(x, slope)
-        y ~ Normal(field, 0.8)
+        y .~ Normal.(field, 0.8)
     end),
     (label="a sampled value times the scalar", builder=@brm begin
         theta ~ Normal(0, 1)
         mu ~ 1 + offset(theta * slope * x)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
     (label="a row-less sampled offset", builder=@brm begin
         theta ~ Normal(0, 1)
         mu ~ 1 + x + offset(theta * slope)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end),
 )
 
@@ -299,12 +299,12 @@ end
     scalar = @brm begin
         mu ~ 1 + (slope * x) & x2
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end
     column = @brm begin
         mu ~ 1 + slope_x & x2
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end
     for d in (data, other)
         rs = check_rk_source_roundtrip(RKBRMI(scalar(d)); ad_backend=REVERSE)
@@ -331,14 +331,14 @@ end
         level ~ Normal(0, 1)
         log(q) ~ 0 + offset(level) + offset(log(x2)) + offset(slope * x)
         readout = q[row]
-        y ~ Normal(readout, sigma)
+        y .~ Normal.(readout, sigma)
     end
     column = @brm begin
         sigma ~ Exponential(1)
         level ~ Normal(0, 1)
         log(q) ~ 0 + offset(level) + offset(log(x2)) + offset(slope_x)
         readout = q[row]
-        y ~ Normal(readout, sigma)
+        y .~ Normal.(readout, sigma)
     end
     for slope in (-0.4, 0.9)
         d = merge(data, (; slope))
@@ -389,13 +389,13 @@ end
         (label="a staged form", builder=@brm begin
             mu ~ 0 + standardize(slope * x)
             effect(mu, :) ~ Normal(0, 2)
-            y ~ Normal(mu, 0.8)
+            y .~ Normal.(mu, 0.8)
         end),
         (label="an assignment", builder=@brm begin
             sx = slope * x
             mu ~ 0 + standardize(sx)
             effect(mu, :) ~ Normal(0, 2)
-            y ~ Normal(mu, 0.8)
+            y .~ Normal.(mu, 0.8)
         end),
     )
     training = data.slope .* data.x
@@ -437,7 +437,7 @@ end
         sigma ~ Exponential(pos)
         mu ~ 1 + offset(pos * x)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     brmi = builder(data)
     fit = check_rk_source_roundtrip(RKBRMI(brmi); ad_backend=REVERSE)
@@ -487,7 +487,7 @@ end
     transform = @brm begin
         mu ~ 0 + standardize(slope * x)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end
     fit = RKBRMI(transform(data))
     free = RKBRMI(transform(merge(rows, (; slope=0.9))), brm_fitted_state(fit))
@@ -503,8 +503,8 @@ end
     builder = @brm begin
         mu ~ 1 + offset(slope * x)
         effect(mu, :) ~ Normal(0, 2)
-        y ~ Normal(mu, 0.8)
-        y2 ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
+        y2 .~ Normal.(mu, 0.8)
     end
     backend = check_rk_source_roundtrip(RKBRMI(builder(data); held_out=(:y2,)))
     likelihood = scalar_likelihood(backend)
@@ -523,7 +523,7 @@ end
     @test_throws "a numeric scalar" BRM._brm_rk_plan((@brm begin
         theta ~ Normal(0, 1)
         mu ~ 1 + offset(theta * flag * x)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end)(data))
 end
 

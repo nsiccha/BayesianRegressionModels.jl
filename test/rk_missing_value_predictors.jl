@@ -6,21 +6,21 @@ using BayesianRegressionModels, Distributions
 using StanBlocks
 function build(data)
     @brm data begin
-        mi(age) ~ LogNormal(1.4, 0.4)
-        mi(weight) ~ LogNormal(2.0, 0.3)
+        mi(age) .~ LogNormal.(1.4, 0.4)
+        mi(weight) .~ LogNormal.(2.0, 0.3)
         log(Vc) ~ 1 + standardize(age) + standardize(weight) + (1 | p | subject)
         log(k10) ~ 1 + standardize(age) + (1 | p | subject)
         effect(Vc, :) ~ Normal(0, 0.4)
         effect(k10, :) ~ Normal(0, 0.4)
         sd(:, p) ~ Exponential(0.9)
-        y ~ Normal(Vc, 0.8)
-        z ~ Normal(k10, 0.7)
+        y .~ Normal.(Vc, 0.8)
+        z .~ Normal.(k10, 0.7)
     end
 end
 function build_kernel(data)
     @brm data begin
-        mi(age) ~ LogNormal(1.4, 0.4)
-        mi(weight) ~ LogNormal(2.0, 0.3)
+        mi(age) .~ LogNormal.(1.4, 0.4)
+        mi(weight) .~ LogNormal.(2.0, 0.3)
         log(Vc) ~ 1 + standardize(age) + standardize(weight) + (1 | p | subject)
         log(k10) ~ 1 + standardize(age) + (1 | p | subject)
         effect(Vc, :) ~ Normal(0, 0.4)
@@ -29,15 +29,15 @@ function build_kernel(data)
         locations ~ kernel(Vc, k10) do vc, k
             vc
         end
-        y ~ Normal(locations, 0.8)
-        z ~ Normal(k10, 0.7)
+        y .~ Normal.(locations, 0.8)
+        z .~ Normal.(k10, 0.7)
     end
 end
 function build_observed_only_mi(data)
     @brm data begin
-        mi(age) ~ LogNormal(1.4, 0.4)
+        mi(age) .~ LogNormal.(1.4, 0.4)
         mu ~ Normal(0, 1)
-        y ~ Normal(mu, 0.8)
+        y .~ Normal.(mu, 0.8)
     end
 end
 end

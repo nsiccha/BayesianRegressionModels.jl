@@ -40,13 +40,13 @@ end
 nocor = @brm DF begin
     mu ~ 1 + c1 + s1 + (1 + c1 + s1 || probe)
     log(sigma) ~ 1 + (1 | probe)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 addressed = @brm DF begin
     mu ~ 1 + c1 + s1 + (1 + c1 + s1 || probe)
     log(sigma) ~ 1 + (1 | probe)
     sd(:, probe) ~ Exponential(50.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # The same model written with the IDs the addressed blocks lower under.
 twin = @brm DF begin
@@ -57,7 +57,7 @@ twin = @brm DF begin
     sd(:, mu__probe__nocor__2) ~ Exponential(50.0)
     sd(:, mu__probe__nocor__3) ~ Exponential(50.0)
     sd(:, sigma__probe) ~ Exponential(50.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "address resolution and the rewritten parent" begin
@@ -65,7 +65,7 @@ end
     # written.
     correlated = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 | probe)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test BRM._brm_resolve_prior_addresses(correlated) === correlated
     # An unaddressed `||` block lowers under its generated IDs all the same,
@@ -103,7 +103,7 @@ end
         sd(:, probe) ~ Exponential(50.0)
         sd(sigma, probe) ~ Exponential(1.0)
         sd(mu, probe, s1) = 0.5
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     c = code(build(layered))
     @test "b_mu__probe__nocor__1_probe_tau ~ exponential((1.0 ./ 50.0));" in lines_with(c, "~")
@@ -119,7 +119,7 @@ end
         mu ~ 1 + c1 + s1 + (1 + c1 + s1 || probe)
         log(sigma) ~ 1 + (1 | probe)
         sd(sigma, probe) ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     c = code(build(only_sigma))
     @test "b_mu__probe__nocor__1_probe_tau ~ lognormal(0.0, 1.0);" in lines_with(c, "~")
@@ -128,7 +128,7 @@ end
         mu ~ 1 + c1 + s1 + (1 + c1 + s1 || probe)
         log(sigma) ~ 1 + (1 | probe)
         sd(mu, probe) ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test "r_log_sigma_probe_log_scale ~ std_normal();" in lines_with(code(build(only_mu)), "~")
 
@@ -136,7 +136,7 @@ end
     one_slope = @brm DF begin
         mu ~ 1 + c1 + s1 + (1 + c1 + s1 || probe)
         sd(mu, probe, c1) ~ Exponential(2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     c = code(build(one_slope))
     @test "b_mu__probe__nocor__1_probe_tau ~ lognormal(0.0, 1.0);" in lines_with(c, "~")
@@ -148,25 +148,25 @@ end
         mu ~ 1 + c1 + (1 + c1 | probe)
         sd(:, probe, c1) ~ Exponential(1.0)
         sd(mu, probe) ~ Exponential(2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "equally specific" build(tie)
     no_margin = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 || probe)
         sd(mu, probe, s1) ~ Exponential(1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "`sd(mu, probe, s1)` matches no random-effect margin" build(no_margin)
     bad_value = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 || probe)
         sd(mu, probe, c1) = -1.0
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "`sd(mu, probe, c1) = -1.0` must be a finite, strictly positive" build(bad_value)
     unknown = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 || probe)
         sd(:, nope) ~ Exponential(1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "matches no shared" build(unknown)
 end
@@ -175,7 +175,7 @@ end
     correlated = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 | probe)
         cor(:, probe) ~ LKJCholesky(2, 2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb_correlated = build(correlated)
     c = code(sb_correlated)
@@ -188,7 +188,7 @@ end
         mu ~ 1 + c1 + (1 + c1 | probe)
         log(sigma) ~ 1 + s1 + (1 + s1 | probe)
         cor(sigma, probe) = [1 0.3; 0.3 1]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     sb = build(two)
     @test BRM.stan_data(sb)[:b_sigma__probe_probe_L_known] ≈ Matrix(cholesky([1 0.3; 0.3 1]).L)
@@ -200,20 +200,20 @@ end
         mu ~ 1 + c1 + (1 + c1 | probe)
         log(sigma) ~ 1 + s1 + (1 + s1 | probe)
         cor(:, probe) ~ LKJCholesky(2, 2.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test_throws "`cor(:, probe)` is ambiguous" build(ambiguous)
     # refused: a `||` block has one margin and no correlation.
     uncorrelated = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 || probe)
         cor(:, probe) ~ LKJCholesky(2, 2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "`||` blocks are uncorrelated" build(uncorrelated)
     wide = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 | probe)
         cor(mu, probe) ~ LKJCholesky(3, 2.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "does not match the addressed random-effect block width 2" build(wide)
 
@@ -222,7 +222,7 @@ end
         log(sigma) ~ 1 + (1 | probe)
         ranef(:, probe) ~ TDist(4.0)
         ranef(sigma, probe) ~ Normal()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     c = code(build(student))
     @test "b_mu__probe_probe_w ~ inv_gamma((0.5 * 4.0), (0.5 * 4.0));" in lines_with(c, "~")
@@ -238,14 +238,14 @@ end
         mu ~ 1 + c1 + (1 | probe)
         log(sigma) ~ 1 + (1 | probe | site)
         sd(:, probe) ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test_throws "is both a shared `|probe|` random-effect ID and the grouping column" build(both)
     # An `|ID|` block grouped by the column is not reached by the column.
     by_id = @brm DF begin
         mu ~ 1 + c1 + (1 | probe) + (0 + c1 | p | probe)
         sd(:, probe) ~ Exponential(3.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     c = code(build(by_id))
     @test "b_mu__probe_probe_tau ~ exponential((1.0 ./ 3.0));" in lines_with(c, "~")
@@ -256,7 +256,7 @@ end
         sigma ~ Exponential(1.0)
         optional(sd(mu, probe)) ~ Exponential(2.0)
         optional(sd(tau, probe)) ~ Exponential(2.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test [s.id for s in ranef_effect_priors(parent(build(optional_model)))] ==
           [:mu__probe__nocor__1, :mu__probe__nocor__2]
@@ -264,7 +264,7 @@ end
     stratified = @brm DF begin
         mu ~ 1 + c1 + (1 | gr(probe, by=site))
         sd(:, probe) ~ Exponential(1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # A stratified block takes the statement in every stratum
     # (test/stratified_ranef_priors.jl).
@@ -273,14 +273,14 @@ end
     joint = @brm DF begin
         mu ~ 1 + c1 + (1 + c1 || probe)
         sd(:, probe) ~ r2d2(mean_R2=0.5, prec_R2=2.0, reference_scale=1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # One R2D2 allocation across several independent blocks is not built.
     @test_broken (build(joint); true)
     single = @brm DF begin
         mu ~ 1 + c1 + (1 | probe)
         sd(:, probe) ~ r2d2(mean_R2=0.5, prec_R2=2.0, reference_scale=1.0)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test stanc_ok(build(single))
 end
@@ -312,7 +312,7 @@ GROUPING_RUNTIME && @stestset "BridgeStan: restated defaults are the unaddressed
         log(sigma) ~ 1 + (1 | probe)
         sd(mu, probe, c1) ~ Normal(0, 1)
         sd(sigma, probe) ~ LogNormal(0, 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plain = instantiate(build(nocor)).model
     lowered = instantiate(build(restated)).model
@@ -360,7 +360,7 @@ GROUPING_RUNTIME && @stestset "RKBRMI: the same law as SBBRMI" begin
         sd(mu, probe) ~ Exponential(2.0)
         cor(mu, probe) ~ LKJCholesky(2, 2.0)
         ranef(sigma, probe) ~ TDist(5.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     # A `||` block lowers as `|ID|` blocks, which RK samples, addressed or not.
     for (name, brmi) in (("addressed", addressed), ("nocor", nocor), ("student", student))

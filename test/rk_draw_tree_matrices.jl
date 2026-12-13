@@ -32,7 +32,7 @@ const MATRIX_MODEL = @brm begin
     theta ~ Normal(0, 1)
     mu = theta .+ x
     grid = hcat(mu, 2 .* mu)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @testset "Ordinary model-scope matrices have row and column coordinates" begin
@@ -71,7 +71,7 @@ end
             mu[i] = theta .+ x[i]
             grid[i] = hcat(mu[i], 2 .* mu[i])
             total[i] = sum(mu[i])
-            y[i] ~ Normal(mu[i], 1)
+            y[i] .~ Normal.(mu[i], 1)
         end
     end)
     U = reshape([-0.2, 0.4], 1, :)

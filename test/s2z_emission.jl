@@ -11,13 +11,13 @@ normal_builder = @brm begin
     mu ~ 1 + x + (1 + x || g)
     effect(mu, Intercept) ~ Normal(0, 5)
     effect(mu, x) ~ Normal(0, 2)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 flat_builder = @brm begin
     mu ~ 1 + x + (1 + x || g)
     effect(mu, Intercept) ~ Normal(0, 5)
     effect(mu, x) ~ Flat()
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 s2z_stanc_ok(sb) = begin
@@ -62,7 +62,7 @@ end
     student = @brm begin
         mu ~ 1 + x + (1 + x || g)
         effect(mu, Intercept) ~ LocationScale(2., 3., TDist(3))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws ArgumentError SBBRMI(student(data); mod=@__MODULE__,
         s2z_groups=[:g], s2z_rho=0.5, total_groups=())
@@ -71,7 +71,7 @@ end
     # `s2z_mixed_terms.jl`). A bucket shared with another block stays refused.
     idmodel = @brm begin
         mu ~ 1 + x + (1 | a | g) + (0 + x | b | g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     idblock = only(s2z_effect_blocks(SBBRMI(idmodel(data); mod=@__MODULE__,
         s2z_groups=[:g], s2z_rho=0.5, total_groups=())))
@@ -79,13 +79,13 @@ end
     shared = @brm begin
         mu ~ 1 + x + (1 | a | g)
         log(sigma) ~ 1 + (1 | a | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     @test_throws ArgumentError SBBRMI(shared(data); mod=@__MODULE__,
         s2z_groups=[:g], s2z_rho=0.5, total_groups=())
     unmatched = @brm begin
         mu ~ 1 + (1 + x || g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws ArgumentError SBBRMI(unmatched(data); mod=@__MODULE__,
         s2z_groups=[:g], s2z_rho=0.5, total_groups=())
@@ -225,7 +225,7 @@ end
         mu ~ 1 + (1 | u) + (1 | g)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
-        y ~ LocationScale(mu, sigma, TDist(4))
+        y .~ LocationScale.(mu, sigma, TDist(4))
     end
     sb = SBBRMI(builder(train); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=1.0,
                 total_groups=())

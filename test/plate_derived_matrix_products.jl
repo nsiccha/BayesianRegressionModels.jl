@@ -8,8 +8,8 @@
 # (3 × 2 times 2 entries) failed at the first RKBRMI evaluation with
 # `DimensionMismatch`, and a square matrix silently broadcast (snag
 # `rkbrmi-plate-der-ba22f660`). The finished model now decides it as any
-# product whose shapes are known: Julia's `*`, with the once-per-product
-# warning where earlier releases broadcast the same shapes. `.*` stays the
+# product whose shapes are known: Julia's `*`, without a warning where
+# 0.2.587 and earlier broadcast the same shapes (0.3.0). `.*` stays the
 # entrywise product. A scalar that only a call reveals (`sum(w) * M`) scales
 # the matrix instead of being refused. Each model matches an independent
 # plain-Julia oracle on RKBRMI (density and gradient), on synthetic data.
@@ -50,12 +50,14 @@ stacked(data) = @brm data begin
     M = stack(cells)
     V = exp.(w)
     simple = M * V
-    y3 ~ Normal(simple, 1.0)
+    y3 .~ Normal.(simple, 1.0)
 end
 stacked_density(v, w) = gauss(stack(cells_of(DATA.X, v)) * exp.(w), DATA.y3)
 
 # A square matrix: Julia's matrix-vector product, which differs from the
-# broadcast `M .* V` that earlier releases computed, so the build says so.
+# broadcast `M .* V` that 0.2.587 and earlier computed. From 0.3.0 the build
+# does not warn about it: bare `*` is Julia's `*` (user decisions 0qvzfus and
+# 020nslb, no warning phase).
 square(data) = @brm data begin
     v[1:p] .~ Normal.(0.0, 1.0)
     w[1:p] .~ Normal.(0.0, 1.0)
@@ -64,7 +66,7 @@ square(data) = @brm data begin
     end
     M = stack(cells)
     V = exp.(w)
-    y2 ~ Normal(sum(M * V) .+ v, 1.0)
+    y2 .~ Normal.(sum(M * V) .+ v, 1.0)
 end
 square_value(v, w) = sum(stack(cells_of(DATA.Q, v)) * exp.(w))
 square_density(v, w) = gauss(square_value(v, w) .+ v, DATA.y2)
@@ -78,7 +80,7 @@ square_dotted(data) = @brm data begin
     end
     M = stack(cells)
     V = exp.(w)
-    y2 ~ Normal(sum(M .* V) .+ v, 1.0)
+    y2 .~ Normal.(sum(M .* V) .+ v, 1.0)
 end
 square_dotted_value(v, w) = sum(stack(cells_of(DATA.Q, v)) .* exp.(w))
 square_dotted_density(v, w) = gauss(square_dotted_value(v, w) .+ v, DATA.y2)
@@ -112,7 +114,7 @@ ar1(data) = @brm data begin
     level = reshape(reduce(vcat, paths), n, p)
     infections = exp.(level)
     exported = infections * exp.(w)
-    y3 ~ Normal(exported, 1.0)
+    y3 .~ Normal.(exported, 1.0)
 end
 ar1_density(v, w) =
     gauss(exp.(reshape(reduce(vcat, ar1_paths(v)), DATA.n, DATA.p)) * exp.(w), DATA.y3)
@@ -121,7 +123,7 @@ ar1_density(v, w) =
 declared_below(data) = @brm data begin
     v[1:p] .~ Normal.(0.0, 1.0)
     w[1:p] .~ Normal.(0.0, 1.0)
-    y3 ~ Normal(M * exp.(w), 1.0)
+    y3 .~ Normal.(M * exp.(w), 1.0)
     M = X .* transpose(v)
 end
 declared_below_density(v, w) = gauss((DATA.X .* transpose(v)) * exp.(w), DATA.y3)
@@ -132,21 +134,17 @@ call_scalar(data) = @brm data begin
     w[1:p] .~ Normal.(0.0, 1.0)
     M = X .* transpose(v)
     s = sum(w)
-    y3 ~ Normal((s * M) * exp.(w), 1.0)
+    y3 .~ Normal.((s * M) * exp.(w), 1.0)
 end
 call_scalar_density(v, w) = gauss((sum(w) * (DATA.X .* transpose(v))) * exp.(w), DATA.y3)
 
-# The reread warning of a product whose shapes earlier releases broadcast.
-reread(product, left, right) = (:warn, Regex("`" * replace(product, r"([()*.])" => s"\\\1") *
-    "` is Julia's matrix product of a $left and a $right\\. Earlier BRM releases broadcast"))
 const CASES = (
-    ("stack(cells) * V, 3 × 2 times 2 entries", stacked, stacked_density, ()),
-    ("square stack(cells) * V is the matrix-vector product", square, square_density,
-        (reread("M * V", "2 × 2 matrix", "vector of 2 entries"),)),
-    ("square stack(cells) .* V stays entrywise", square_dotted, square_dotted_density, ()),
-    ("an AR(1) @scan per direction, exp.(reshape(...)) * vector", ar1, ar1_density, ()),
-    ("a matrix declared below its product", declared_below, declared_below_density, ()),
-    ("a call's scalar times a model matrix", call_scalar, call_scalar_density, ()),
+    ("stack(cells) * V, 3 × 2 times 2 entries", stacked, stacked_density),
+    ("square stack(cells) * V is the matrix-vector product", square, square_density),
+    ("square stack(cells) .* V stays entrywise", square_dotted, square_dotted_density),
+    ("an AR(1) @scan per direction, exp.(reshape(...)) * vector", ar1, ar1_density),
+    ("a matrix declared below its product", declared_below, declared_below_density),
+    ("a call's scalar times a model matrix", call_scalar, call_scalar_density),
 )
 
 # No product is left undecided once the model is finished.
@@ -161,9 +159,8 @@ function pending_products(node, seen=Base.IdSet{Any}())
 end
 pending_products(brmi::BRM.BRMI) = sum(pending_products, values(brmi.operations))
 
-logged_build(build, logs) = isempty(logs) ?
-    @test_logs(min_level=Logging.Warn, build(DATA)) :
-    @test_logs(logs..., min_level=Logging.Warn, build(DATA))
+# Every case builds without a warning, the square one included (0.3.0).
+logged_build(build) = @test_logs(min_level=Logging.Warn, build(DATA))
 
 @stestset "the square case is a case where broadcasting gives another value" begin
     # Guards the square fixture: were `*` and `.*` equal here, that case
@@ -182,9 +179,9 @@ end
     @test pending_products(brmi) == 0
 end
 
-for (label, build, density, logs) in CASES
+for (label, build, density) in CASES
     @stestset "RKBRMI $label" begin
-        brmi = logged_build(build, logs)
+        brmi = logged_build(build)
         @test pending_products(brmi) == 0
         backend, problem = consumer_problem(brmi)
         oracle = by_name(coordinate_names(backend.model.layout), density)
@@ -205,7 +202,7 @@ plate_fragment(data) = @brm data begin
     M = stack(cells)
 end
 product_fragment(data) = @brm data begin
-    y3 ~ Normal(M * exp.(w), 1.0)
+    y3 .~ Normal.(M * exp.(w), 1.0)
 end
 @stestset "RKBRMI merged fragments" begin
     for (first, second) in ((plate_fragment, product_fragment),
@@ -221,7 +218,9 @@ end
 end
 
 # A product Julia's `*` does not define is refused once the shape is known,
-# as for any other operand: 3 × 2 cells times a vector of 3.
+# as for any other operand: 3 × 2 cells times a vector of 3. From 0.3.0 the
+# finished model's Julia reading refuses it, with the statement, its line and
+# Julia's own error.
 mismatched(data) = @brm data begin
     v[1:p] .~ Normal.(0.0, 1.0)
     w[1:n] .~ Normal.(0.0, 1.0)
@@ -229,7 +228,7 @@ mismatched(data) = @brm data begin
         cells[j] = X[:, j] .* v[j]
     end
     M = stack(cells)
-    y3 ~ Normal(M * exp.(w), 1.0)
+    y3 .~ Normal.(M * exp.(w), 1.0)
 end
 @stestset "a product Julia's `*` does not define is refused at construction" begin
     error = try
@@ -239,8 +238,11 @@ end
         err
     end
     @test error isa ArgumentError
-    @test occursin("3 × 2 matrix by a vector of 3 entries", error.msg)
-    @test occursin("a right operand with 2 rows", error.msg)
+    @test occursin("`y3 .~ Normal.(M * exp.(w), 1.0)` (plate_derived_matrix_products.jl:",
+        error.msg)
+    @test occursin("Julia does not define `*` for a 3 × 2 matrix and a vector of 3 entries",
+        error.msg)
+    @test occursin("second dimension of A, 2, does not match length of x, 3", error.msg)
 end
 
 # No plate: the matrix's shape comes through a function passed by name
@@ -254,11 +256,14 @@ passed_by_name(data) = @brm data begin
     v[1:p] .~ Normal.(0.0, 1.0)
     w[1:p] .~ Normal.(0.0, 1.0)
     M = reshape(reduce(vcat, [X[:, 1] .* v[1], X[:, 2] .* v[2]]), n, p)
-    y3 ~ Normal(M * exp.(w), 1.0)
+    y3 .~ Normal.(M * exp.(w), 1.0)
 end
 @stestset "no plate: a function passed by name, decided in the finished model" begin
     brmi = @test_logs min_level=Logging.Warn passed_by_name(DATA)
     @test pending_products(brmi) == 0
     law = last(BRM.getargs(parent(brmi.operations.y3)))
-    @test BRM.getf(first(BRM.getargs(law))) === BRM._brm_matvec
+    # Julia's `*`: inside a dotted law 0.3.0 reads a bare `*` as Julia's
+    # product at once (`_brm_julia_product`); elsewhere the finished model
+    # decides it (`_brm_matvec`).
+    @test BRM.getf(first(BRM.getargs(law))) in (BRM._brm_matvec, BRM._brm_julia_product)
 end

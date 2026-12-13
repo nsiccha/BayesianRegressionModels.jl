@@ -193,7 +193,7 @@ svi_weak_field_model(data) = @brm data begin
     z[1:64] .~ Normal.(0.0, 1.0)
     a ~ 1 + (1 | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ 0.001 .* exp.(level .+ field_sd .* (Φ[i] * z)), 0.05)
+        y[i] .~ Normal.(a[i] .+ 0.001 .* exp.(level .+ field_sd .* (Φ[i] * z)), 0.05)
     end
 end
 

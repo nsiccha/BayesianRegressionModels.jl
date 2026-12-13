@@ -29,13 +29,13 @@ function mf_crossed(; counts=false)
     RKBRMI(if counts
         @brm data begin
             log(mu) ~ 1 + x + (1 | a) + (1 | b)
-            y ~ Poisson(mu)
+            y .~ Poisson.(mu)
         end
     else
         @brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | a) + (1 | b)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end
     end)
 end
@@ -177,7 +177,7 @@ end
     rk = RKBRMI(@brm data begin
         log(mu) ~ 1 + x + (1 | mean | a) + (1 | b)
         log(shape) ~ 1 + (1 | dispersion | a)
-        y ~ NegativeBinomial2(mu,shape)
+        y .~ NegativeBinomial2.(mu,shape)
     end)
     p = brm_laplace_problem(rk; integrate=(:a,:b), ad_backend=NLME_AD,
         solver=:matrixfree, matrixfree=MatrixFreeLaplace(; probes=4))

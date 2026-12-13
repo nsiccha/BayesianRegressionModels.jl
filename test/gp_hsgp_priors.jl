@@ -87,23 +87,23 @@ end
     df = gp_prior_df()
     unconfigured = [
         :gp => (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + gp(x)
         end),
         :gp_aniso => (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + gp(x, x2; iso=false)
         end),
         :hsgp => (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + hsgp(x; k=5)
         end),
         :hsgp_aniso => (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + hsgp(x, x2; k=(3, 4), c=(1.5, 2.0), iso=false)
         end),
         :hsgp_by => (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + hsgp(x; k=4, by=g)
         end),
     ]
@@ -139,7 +139,7 @@ end
     df = gp_prior_df()
 
     m = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ hsgp(x; k=5, c=1.5)
     end
     code = code_of(m)
@@ -153,7 +153,7 @@ end
     # The default is a DEFAULT: an explicit declaration replaces the whole
     # statement, bound included, and the floor does not apply.
     over = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ hsgp(x; k=5, c=1.5)
         length_scale(:, hsgp(x)) ~ LogNormal(0, 1)
     end
@@ -164,7 +164,7 @@ end
 
     # One shared `rho` across several axes must satisfy the STRICTEST axis.
     iso2 = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ hsgp(x, x2; k=5, c=1.5)
     end
     @test rho_lower_data(iso2) ≈ max(hsgp_validity_bound(df.x, 5, 1.5),
@@ -172,7 +172,7 @@ end
 
     # The anisotropic spelling bounds each axis separately.
     aniso = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ hsgp(x, x2; k=5, c=1.5, iso=false)
     end
     @test rho_lower_data(aniso) ≈ [hsgp_validity_bound(df.x, 5, 1.5),
@@ -184,7 +184,7 @@ end
     # that degenerate basis stays unbounded instead of emitting an
     # impossible-to-satisfy declaration.
     k1 = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ hsgp(x; k=1, c=1.5)
     end
     @test rho_lower_data(k1) == 0.0
@@ -192,7 +192,7 @@ end
 
     # Exact GP has no truncation and so no floor.
     exact = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ gp(x)
     end
     @test !occursin("rho_lower", code_of(exact))
@@ -204,7 +204,7 @@ end
     df = gp_prior_df()
 
     m_gp = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + gp(x)
         length_scale(:, gp(x)) ~ InverseGamma(5, 5)
     end
@@ -220,7 +220,7 @@ end
     # The isotropic HSGP samples ONE length scale named `rho_iso` and broadcasts
     # it with `rep_vector`; the override has to name that parameter, not `rho`.
     m_hsgp = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5)
         length_scale(:, hsgp(x)) ~ InverseGamma(5, 5)
     end
@@ -238,12 +238,12 @@ end
     df = gp_prior_df()
     for (label, m, prefix) in (
         (:gp, (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + gp(x, x2; iso=false)
             length_scale(:, gp(x, x2)) ~ LogNormal(1.0, 0.3)
         end), "gp_x_x2"),
         (:hsgp, (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + hsgp(x, x2; k=(3, 4), c=(1.5, 2.0), iso=false)
             length_scale(:, hsgp(x, x2)) ~ LogNormal(1.0, 0.3)
         end), "hsgp_x_x2"),
@@ -263,7 +263,7 @@ end
 @testset "a Uniform length scale bounds the declaration to its support" begin
     df = gp_prior_df()
     m = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5)
         length_scale(:, hsgp(x)) ~ Uniform(0.8366, 2.0)
         sd(:, hsgp(x)) ~ Normal(0, 0.5)
@@ -282,7 +282,7 @@ end
 @testset "a per-group hsgp shares one configured length scale" begin
     df = gp_prior_df()
     m = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=4, by=g)
         length_scale(:, hsgp(x)) ~ Uniform(0.5, 2.0)
         sd(:, hsgp(x)) ~ Exponential(2.0)
@@ -312,7 +312,7 @@ end
     ]
     for (call, expected) in cases
         m = @eval @brm $df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + gp(x)
             length_scale(:, gp(x)) ~ $call
         end
@@ -329,7 +329,7 @@ end
     df = gp_prior_df()
     # A named linear predictor beats the `:` default layer.
     m = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5)
         length_scale(:, hsgp(x)) ~ InverseGamma(5, 5)
         length_scale(mu, hsgp(x)) ~ Uniform(0.5, 2.0)
@@ -345,7 +345,7 @@ end
 @testset "term_priors reports the new class" begin
     df = gp_prior_df()
     m = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5)
         length_scale(:, hsgp(x)) ~ Uniform(0.8366, 2.0)
         sd(mu, hsgp(x)) ~ Normal(0, 0.5)
@@ -369,7 +369,7 @@ end
     df = gp_prior_df()
     # Parse-time refusals: the target slot must be a term, not a bare symbol.
     @test_throws "must be a term as the formula spells it" (@eval @brm $df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5)
         length_scale(:, g) ~ Uniform(0.5, 2.0)
     end)
@@ -377,7 +377,7 @@ end
     # Resolve-time refusals: the class reaches a term with no such parameter, or
     # explicit bounds are not usable for a positive scale.
     generic = @brm df begin
-        y ~ Normal(mu, 1.)
+        y .~ Normal.(mu, 1.)
         mu ~ 1 + hsgp(x; k=5)
         length_scale(:, hsgp(x)) ~ Beta(2, 2)
     end
@@ -388,17 +388,17 @@ end
 
     cases = [
         ("has no length scale to configure", (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + s(x)
             length_scale(:, s(x)) ~ Uniform(0.5, 2.0)
         end)),
         ("0 <= lower < upper", (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + hsgp(x; k=5)
             length_scale(:, hsgp(x)) ~ Uniform(-1.0, 2.0)
         end)),
         ("matches no `hsgp(x)` term", (@brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + gp(x)
             length_scale(:, hsgp(x)) ~ Uniform(0.5, 2.0)
         end)),
@@ -421,7 +421,7 @@ end
     if GP_PRIOR_RUNTIME
         df = gp_prior_df()
         m = @brm df begin
-            y ~ Normal(mu, 1.)
+            y .~ Normal.(mu, 1.)
             mu ~ 1 + hsgp(x; k=5)
             length_scale(:, hsgp(x)) ~ Uniform(0.8366, 2.0)
             sd(:, hsgp(x)) ~ Normal(0, 0.5)

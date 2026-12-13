@@ -417,7 +417,7 @@ _ref_lkj_k2(eta, L) = -logbeta(0.5, eta) + 2 * (eta - 1) * log(L[2, 2])
     brmi = @brm _parity_cols_mo begin
         mu ~ 1 + mo(c)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -449,7 +449,7 @@ end
         mu ~ 1 + mo1(c)
         simplex(mu, mo1(c)) ~ Dirichlet(1, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -586,7 +586,7 @@ end
         mu ~ 1 + x + z
         effect(mu, :) ~ r2d2(R2=Beta(2, 5), alpha=0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -625,7 +625,7 @@ end
         effect(mu, :) ~ r2d2(tau_bsv=2.0)
         effect(mu, x) ~ Normal(0, 3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -657,7 +657,7 @@ end
         mu ~ 0 + g
         effect(mu, :) ~ r2d2()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -689,7 +689,7 @@ end
         effect(mu, x1) ~ Horseshoe()
         effect(mu, x2) ~ Horseshoe(local_scale=0.5, global_scale=0.25)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -728,7 +728,7 @@ end
     brmi = @brm _parity_cols_dar begin
         mu ~ 1 + dar(t)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -762,7 +762,7 @@ end
         ar(mu, dar(t)) ~ Normal(0.6, 0.1)
         sd(mu, dar(t)) ~ Normal(0, 0.3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -792,7 +792,7 @@ end
 @stestset "rk parity K=1 intercept" begin
     brmi = @brm _parity_cols begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -818,7 +818,7 @@ end
 @stestset "rk parity K=1 intercept categorical grouping" begin
     brmi = @brm _parity_cols_cat begin
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -846,7 +846,7 @@ end
 @stestset "rk parity K=1 slope" begin
     brmi = @brm _parity_cols begin
         mu ~ 1 + (0 + x | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -879,7 +879,7 @@ end
         mu ~ 1 + (1 + x | g)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -914,7 +914,7 @@ end
 @stestset "rk parity K=2 correlated (+ joint anchor)" begin
     brmi = @brm _parity_cols begin
         mu ~ 1 + (1 + x | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -952,7 +952,7 @@ end
 @stestset "rk parity ranef interaction" begin
     brmi = @brm _parity_cols_xz begin
         mu ~ 1 + (1 + x & z | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -985,8 +985,8 @@ end
     brmi = @brm _parity_cols_multi begin
         mu1 ~ 1 + (1 | ID | g)
         mu2 ~ 1 + (0 + x | ID | g)
-        y ~ Normal(mu1, s)
-        y2 ~ Normal(mu2, s)
+        y .~ Normal.(mu1, s)
+        y2 .~ Normal.(mu2, s)
         effect(mu1, Intercept) ~ Normal(0, 5)
         effect(mu2, Intercept) ~ Normal(0, 5)
         s ~ Exponential(1)
@@ -1022,7 +1022,7 @@ end
 @stestset "rk parity treatment-dummy correlated" begin
     brmi = @brm _parity_cols_dummy begin
         mu ~ 1 + (1 + c | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -1082,7 +1082,7 @@ end
     )
     brmi = @brm ar_cols begin
         mu ~ 1 + ar(t; p=1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -1127,7 +1127,7 @@ end
         mu ~ 1 + me(x, 0.5)
         latent(mu, me(x)) ~ Normal(0.5, 1.5)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1162,7 +1162,7 @@ end
         mu ~ 1 + x
         sigma ~ Exponential(1)
         nu ~ Gamma(2, 0.1)
-        y ~ LocationScale(mu, sigma, TDist(nu))
+        y .~ LocationScale.(mu, sigma, TDist(nu))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1190,7 +1190,7 @@ end
     brmi = @brm t_cols begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ LocationScale(mu, sigma, TDist(4.0))
+        y .~ LocationScale.(mu, sigma, TDist(4.0))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1221,7 +1221,7 @@ end
     brmi = @brm nu_cols begin
         mu ~ 1 + x
         log(nu) ~ 1 + z
-        y ~ LocationScale(mu, 2.0, TDist(nu))
+        y .~ LocationScale.(mu, 2.0, TDist.(nu))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1252,7 +1252,7 @@ end
         mu ~ 1 + x
         s ~ Exponential(1)
         log(nu) ~ 1 + z
-        y ~ LocationScale(mu, s, TDist(nu))
+        y .~ LocationScale.(mu, s, TDist.(nu))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1288,7 +1288,7 @@ end
         logit(p_zero) ~ 1 + x
         effect(p_zero, Intercept) ~ Normal(0, 2)
         effect(p_zero, x) ~ Normal(0, 1)
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1324,7 +1324,7 @@ end
     brmi = @brm z2_cols begin
         log(lambda) ~ 1 + x
         logit(p_zero) ~ 1 + z
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1356,7 +1356,7 @@ end
         effect(lambda, Intercept) ~ Normal(0, 5)
         effect(lambda, x) ~ Normal(0, 2.5)
         p0 ~ Beta(2, 2)
-        c ~ HurdlePoisson(lambda, p0)
+        c .~ HurdlePoisson.(lambda, p0)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1386,7 +1386,7 @@ end
         log(lambda) ~ 1 + x
         effect(lambda, Intercept) ~ Normal(0, 5)
         effect(lambda, x) ~ Normal(0, 2.5)
-        c ~ HurdlePoisson(lambda, 0.35)
+        c .~ HurdlePoisson.(lambda, 0.35)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1412,7 +1412,7 @@ end
     brmi = @brm z_cols begin
         log(lambda) ~ 1 + x
         zi ~ Beta(2, 2)
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1441,7 +1441,7 @@ end
     brmi = @brm w_cols begin
         log(mu) ~ 1 + x
         lam ~ Exponential(1)
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1467,7 +1467,7 @@ end
     )
     brmi = @brm z_cols begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, 0.25)
+        c .~ ZeroInflatedPoisson.(lambda, 0.25)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1497,7 +1497,7 @@ end
     brmi = @brm z_cols begin
         log(lambda) ~ 1 + x
         logit(zi) ~ 1 + z
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1527,7 +1527,7 @@ end
     brmi = @brm nb_cols begin
         log(r) ~ 1 + x
         p ~ Beta(2, 2)
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1555,7 +1555,7 @@ end
     )
     brmi = @brm nb_cols begin
         log(r) ~ 1 + x
-        c ~ NegativeBinomial(r, 0.4)
+        c .~ NegativeBinomial.(r, 0.4)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1585,7 +1585,7 @@ end
     brmi = @brm nb_cols begin
         log(r) ~ 1 + x
         logit(p) ~ 1 + z
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1614,7 +1614,7 @@ end
     )
     brmi = @brm w_cols begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu, 2.0)
+        z .~ InverseGaussian.(mu, 2.0)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1646,7 +1646,7 @@ end
     brmi = @brm w_cols begin
         log(mu) ~ 1 + x
         log(lam) ~ 1 + z
-        y ~ InverseGaussian(mu, lam)
+        y .~ InverseGaussian.(mu, lam)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1675,7 +1675,7 @@ end
     )
     brmi = @brm e_cols begin
         log(mu) ~ 1 + x
-        z ~ Exponential(mu)
+        z .~ Exponential.(mu)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1704,7 +1704,7 @@ end
         effect(mu, Intercept) ~ Normal(0, 5)
         effect(mu, x) ~ Normal(0, 2.5)
         phi ~ Gamma(2, 0.1)
-        c ~ BetaBinomial2(n, mu, phi)
+        c .~ BetaBinomial2.(n, mu, phi)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1732,7 +1732,7 @@ end
     brmi = @brm bb_cols begin
         logit(mu) ~ 1
         effect(mu, Intercept) ~ Normal(0, 5)
-        c ~ BetaBinomial2(10, mu, 5.0)
+        c .~ BetaBinomial2.(10, mu, 5.0)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1766,7 +1766,7 @@ end
         logit(mu) ~ 1
         effect(mu, Intercept) ~ Normal(0, 2.5)
         kappa ~ Gamma(2.0, 1000.0)
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu * kappa, (1 - mu) * kappa)
     end
     backend = _parity_backend(sampled)
     layout = backend.model.layout
@@ -1787,7 +1787,7 @@ end
     literal = @brm beta_cols begin
         logit(mu) ~ 1
         effect(mu, Intercept) ~ Normal(0, 2.5)
-        prop ~ Beta(mu * 60.0, (1 - mu) * 60.0)
+        prop .~ Beta.(mu * 60.0, (1 - mu) * 60.0)
     end
     backend = _parity_backend(literal)
     layout = backend.model.layout
@@ -1818,7 +1818,7 @@ end
         log(mu) ~ 1
         effect(mu, Intercept) ~ Normal(0, 2.5)
         shape ~ Gamma(2.0, 1.0)
-        y ~ Gamma(shape, mu / shape)
+        y .~ Gamma.(shape, mu / shape)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1847,7 +1847,7 @@ end
         logit(mu) ~ 1 + x
         effect(mu, Intercept) ~ Normal(0, 5)
         effect(mu, x) ~ Normal(0, 2.5)
-        c ~ BetaBinomial2(n, mu, 5.0)
+        c .~ BetaBinomial2.(n, mu, 5.0)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -1878,7 +1878,7 @@ end
     brmi = @brm bb_cols begin
         logit(mean) ~ 1 + x
         log(precision) ~ 1 + z
-        c ~ BetaBinomial2(n, mean, precision)
+        c .~ BetaBinomial2.(n, mean, precision)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2026,7 +2026,7 @@ end
 @stestset "rk parity ordinal cumulative literal scale" begin
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
-        y ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=2.0)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta; discrimination=2.0)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2050,7 +2050,7 @@ end
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        y ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2078,7 +2078,7 @@ end
         eta ~ 0 + x
         log(disc) ~ 0 + g
         effect(disc, g) ~ Normal(0, 1)
-        y ~ Ordinal(Cumulative(), CloglogLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), CloglogLink(), eta, nothing, disc)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2105,7 +2105,7 @@ end
 @stestset "rk parity ordinal cumulative column scale" begin
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
-        y ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=d)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, d)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2128,7 +2128,7 @@ end
 @stestset "rk parity ordinal stopping per_threshold p=1" begin
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
-        y ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(z1,))
+        y .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(z1,))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2153,7 +2153,7 @@ end
 @stestset "rk parity ordinal stopping per_threshold p=2" begin
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
-        y ~ Ordinal(StoppingRatio(), ProbitLink(), eta;
+        y .~ Ordinal.(StoppingRatio(), ProbitLink(), eta;
             per_threshold=(z1, z2))
     end
     backend = _parity_backend(brmi)
@@ -2182,8 +2182,7 @@ end
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        y ~ Ordinal(StoppingRatio(), LogitLink(), eta;
-            discrimination=disc, per_threshold=(z1,))
+        y .~ Ordinal.(StoppingRatio(), LogitLink(), eta, nothing, disc; per_threshold=(z1,))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2211,7 +2210,7 @@ end
     brmi = @brm _ord_cols1 begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        y ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2231,7 +2230,7 @@ end
 @stestset "rk parity ordinal K=1 per_threshold" begin
     brmi = @brm _ord_cols1 begin
         eta ~ 0 + x
-        y ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(z1,))
+        y .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(z1,))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2361,7 +2360,7 @@ end
 @stestset "rk parity hsgp 1d" begin
     brmi = @brm _parity_cols_hsgp begin
         mu ~ 1 + hsgp(x; k = 4)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -2387,7 +2386,7 @@ end
 @stestset "rk parity hsgp aniso" begin
     brmi = @brm _parity_cols_hsgp begin
         mu ~ 1 + hsgp(x, z; k = (4, 3), c = (1.5, 2.0), iso = false)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -2418,7 +2417,7 @@ end
 @stestset "rk parity hsgp 2d intercept projection" begin
     brmi = @brm _parity_cols_hsgp begin
         mu ~ 1 + hsgp(x, z; k = (4, 3), orthogonal_to = :intercept)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -2447,7 +2446,7 @@ end
 @stestset "rk parity hsgp k1" begin
     brmi = @brm _parity_cols_hsgp begin
         mu ~ 1 + hsgp(x; k = 1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -2473,7 +2472,7 @@ end
 @stestset "rk parity hsgp periodic" begin
     brmi = @brm _parity_cols_hsgp begin
         mu ~ 1 + hsgp(x; k = 4, cov = :periodic, period = 2.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -2619,7 +2618,7 @@ end
 @stestset "rk parity exact gp iso" begin
     brmi = @brm _parity_cols_gp begin
         mu ~ 1 + gp(x)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -2668,7 +2667,7 @@ end
 @stestset "rk parity periodic gp iso" begin
     brmi = @brm _parity_cols_gp begin
         mu ~ 1 + gp(x; cov=:periodic, period=1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         effect(mu, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -2704,7 +2703,7 @@ end
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [0.4, 0.6])
+        y .~ MixtureModel.(vcat.(Normal.(mu1, sigma), Normal.(mu2, sigma)), Ref([0.4, 0.6]))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2729,7 +2728,7 @@ end
     brmi = @brm df begin
         lambda1 ~ Exponential(1)
         lambda2 ~ Exponential(1)
-        y ~ MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7])
+        y .~ MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7])
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2758,22 +2757,22 @@ end
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ censored(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)],
-            [0.4, 0.6]); lower = lloq)
+        y .~ censored.(MixtureModel.(vcat.(Normal.(mu1, sigma), Normal.(mu2, sigma)),
+            Ref([0.4, 0.6])), lloq, nothing)
     end
     truncated_brmi = @brm df begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ truncated(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)],
-            [0.4, 0.6]); lower = -2.5)
+        y .~ truncated.(MixtureModel.(vcat.(Normal.(mu1, sigma), Normal.(mu2, sigma)),
+            Ref([0.4, 0.6])); lower = -2.5)
     end
     interval_brmi = @brm df begin
         mu1 ~ Normal(-1, 0.5)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ interval_censored(MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)],
-            [0.4, 0.6]); upper = 3.0)
+        y .~ interval_censored.(MixtureModel.(vcat.(Normal.(mu1, sigma), Normal.(mu2, sigma)),
+            Ref([0.4, 0.6])); upper = 3.0)
     end
     for (kind, brmi) in ((:censored, censored_brmi), (:truncated, truncated_brmi),
                          (:interval_censored, interval_brmi))
@@ -2804,8 +2803,7 @@ end
     brmi = @brm df begin
         lambda1 ~ Exponential(1)
         lambda2 ~ Exponential(5)
-        y ~ censored(MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7]);
-            upper = hi)
+        y .~ censored.(MixtureModel.(Ref([Poisson(lambda1), Poisson(lambda2)]), Ref([0.3, 0.7])), nothing, hi)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2824,12 +2822,12 @@ end
             mu1 ~ Normal(-2, 0.1)
             mu2 ~ Normal(2, 0.1)
             w ~ Beta(2, 5)
-            y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
+            y .~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
         end) : (@brm df begin
             mu1 ~ Normal(-2, 0.1)
             mu2 ~ Normal(2, 0.1)
             w ~ Beta(2, 5)
-            y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [w, 1 - w])
+            y .~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [w, 1 - w])
         end)
         backend = _parity_backend(brmi)
         layout = backend.model.layout
@@ -2861,7 +2859,7 @@ end
     brmi = @brm cols begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2881,7 +2879,7 @@ end
     twin = _parity_backend(@brm (; x=[-1.0, 2.0], y=[0.2, -0.4]) begin
         sigma ~ Exponential(2)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     # The observed-only twin retains the same coordinate names and point.
     u_twin = copy(u)
@@ -2901,7 +2899,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + x + z
         effect(mu, x) ~ Horseshoe()
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end
     backend = _parity_backend(brmi)
     translated = _rk_translated(backend)
@@ -2914,7 +2912,7 @@ end
         sigma ~ Exponential(2)
         mu ~ 1 + x + z
         effect(mu, x) ~ Horseshoe()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     names = coordinate_names(backend.model.layout)
     twin_names = coordinate_names(twin.model.layout)
@@ -2939,7 +2937,7 @@ end
     brmi = @brm cols begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ interval_censored(Normal(mu, s); upper=2.0)
+        y .~ interval_censored.(Normal.(mu, s); upper=2.0)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2969,7 +2967,7 @@ end
     brmi = @brm cols begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ interval_censored(Normal(mu, s); upper=hi)
+        y .~ interval_censored.(Normal.(mu, s), hi)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3001,7 +2999,7 @@ end
     )
     brmi = @brm cols begin
         log(lambda) ~ 1 + x
-        c ~ interval_censored(Poisson(lambda); upper=5)
+        c .~ interval_censored.(Poisson.(lambda); upper=5)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3029,7 +3027,7 @@ end
     )
     brmi = @brm cols begin
         log(lambda) ~ 1 + x
-        c ~ interval_censored(Poisson(lambda); upper=hi)
+        c .~ interval_censored.(Poisson.(lambda), hi)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3056,7 +3054,7 @@ end
     brmi = @brm v_cols begin
         mu ~ 1 + x
         log(kappa) ~ 1
-        y ~ CircularVonMises(mu, kappa; interval=(-pi, pi))
+        y .~ CircularVonMises.(mu, kappa; interval=(-pi, pi))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3086,7 +3084,7 @@ end
     brmi = @brm v_cols begin
         mu ~ 1 + x
         k ~ LogNormal(0, 1)
-        y ~ VonMises(mu, k)
+        y .~ VonMises.(mu, k)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3112,7 +3110,7 @@ end
     )
     brmi = @brm v_cols begin
         mu ~ 1 + x
-        y ~ CircularVonMises(mu, 1.7; interval=(0.0, 6.283185307179586))
+        y .~ CircularVonMises.(mu, 1.7; interval=(0.0, 6.283185307179586))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3143,7 +3141,7 @@ end
     brmi = @brm p2_cols begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3177,7 +3175,7 @@ _ref_mm_gather(b, gidx, w) =
 @stestset "rk parity mm intercept (equal weights)" begin
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (1 | mm(g1, g2))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3205,7 +3203,7 @@ end
 @stestset "rk parity mm intercept (equal weights, normalize=false)" begin
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (1 | mm(g1, g2; normalize = false))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3231,7 +3229,7 @@ end
 @stestset "rk parity mm intercept (weighted)" begin
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2)))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3258,7 +3256,7 @@ end
 @stestset "rk parity mm intercept (raw weights)" begin
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2), normalize = false))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3324,7 +3322,7 @@ end
 
 _parity_mm_weighted(cols) = @brm cols begin
     loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
     effect(loc, Intercept) ~ Normal(0, 5)
     sigma ~ Exponential(1)
 end
@@ -3345,7 +3343,7 @@ end
     @test_throws "data column `w1` contains `missing` values" BRM.RKBRMI(
         @brm _parity_cols_mm_absent begin
             loc ~ 1 + w1 + (1 | mm(g1, g2; weights=(w1, w2)))
-            y ~ Normal(loc, sigma)
+            y .~ Normal.(loc, sigma)
             sigma ~ Exponential(1)
         end)
 end
@@ -3353,7 +3351,7 @@ end
 @stestset "rk parity mm intercept (raw weights, absent members)" begin
     backend = _parity_backend(@brm _parity_cols_mm_none begin
         loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2), normalize = false))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end)
@@ -3367,7 +3365,7 @@ end
     # Normalized: present members share the row equally.
     backend = _parity_backend(@brm _parity_cols_mm_absent begin
         loc ~ 1 + (1 | mm(g1, g2))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end)
@@ -3378,7 +3376,7 @@ end
     # gets no contribution.
     raw = _parity_backend(@brm _parity_cols_mm_none begin
         loc ~ 1 + (1 | mm(g1, g2; normalize = false))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end)
@@ -3390,7 +3388,7 @@ end
     @test_throws "every `mm(...)` member is missing at row 2" BRM.RKBRMI(
         @brm _parity_cols_mm_none begin
             loc ~ 1 + (1 | mm(g1, g2))
-            y ~ Normal(loc, sigma)
+            y .~ Normal.(loc, sigma)
             sigma ~ Exponential(1)
         end)
     @test_throws "every `mm(...)` member is missing at row 2" reprocess(
@@ -3426,7 +3424,7 @@ end
     )
     brmi = @brm cols begin
         loc ~ 1 + (1 | mm(g1, g2; weights = (w1, w2), normalize = false))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3456,7 +3454,7 @@ end
 @stestset "rk parity mm correlated" begin
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (1 + x | mm(g1, g2; weights = (w1, w2)))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3495,7 +3493,7 @@ end
     # (vacuous 1x1 LKJ + normalizer) — never the plain slope geometry.
     brmi = @brm _parity_cols_mm begin
         loc ~ 1 + (0 + x | mm(g1, g2; weights = (w1, w2)))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3529,7 +3527,7 @@ end
     # the documented layout order [beta, sigma, tau_s1, tau_s2, z_g].
     brmi = @brm _parity_cols_gr begin
         loc ~ 1 + (1 | gr(g, by = b))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3559,7 +3557,7 @@ end
 @stestset "rk parity gr correlated (stratified)" begin
     brmi = @brm _parity_cols_gr begin
         loc ~ 1 + (1 + x | gr(g, by = b))
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
         effect(loc, Intercept) ~ Normal(0, 5)
         sigma ~ Exponential(1)
     end
@@ -3615,7 +3613,7 @@ end
         effect(mu, Intercept) ~ LocationScale(0, 2, TDist(4))
         effect(mu, x) ~ Laplace(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3647,7 +3645,7 @@ end
         effect(mu, Intercept) ~ Cauchy(0, 1)
         effect(mu, x) ~ Flat()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3679,7 +3677,7 @@ end
         mu ~ 0 + g + x
         effect(mu, g) ~ LocationScale(0, 2, TDist(3))
         effect(mu, x) ~ Cauchy(0, 1)
-        y ~ Normal(mu, 1.5)
+        y .~ Normal.(mu, 1.5)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3711,7 +3709,7 @@ end
     brmi = @brm p_cols begin
         mu ~ 1 + x
         s ~ Uniform(0.5, 1.5)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3745,7 +3743,7 @@ end
     brmi = @brm p_cols begin
         mu ~ 1 + x
         s ~ truncated(LocationScale(0, 1, TDist(4)); lower=0.0)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3775,7 +3773,7 @@ end
     brmi = @brm ln_cols begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3801,7 +3799,7 @@ end
     )
     brmi = @brm ln_cols begin
         mu ~ 1 + x
-        z ~ LogNormal(mu, 0.5)
+        z .~ LogNormal.(mu, 0.5)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3830,7 +3828,7 @@ end
     brmi = @brm w_cols begin
         log(mu) ~ 1 + x
         k ~ LogNormal(0, 0.3)
-        y ~ Weibull(k, mu)
+        y .~ Weibull.(k, mu)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -3857,7 +3855,7 @@ end
     )
     brmi = @brm w_cols begin
         log(mu) ~ 1 + x
-        y ~ Weibull(2.0, mu)
+        y .~ Weibull.(2.0, mu)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout

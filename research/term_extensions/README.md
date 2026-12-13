@@ -158,11 +158,10 @@ Shapes compose two ways. Additively, as ordinary predictor summands:
 mu ~ 1 + transient(logt; series) + saturating(logd; series)
 ```
 
-Multiplicatively — baseline plus bump times response —
-through intercept-free named predictors combined by assignment (write `*`
-or `.*`: the formula layer is element-wise by intent and sbimpl dots it —
-the dotted spellings `.* ./ .+ .- .^` are exact aliases of the plain
-operators):
+To multiply the two predictors at each row, name each one in an
+intercept-free formula and combine them in an assignment. The dotted
+operators multiply corresponding entries and add the scalar baseline to
+each result.
 
 ```text
 brmi = (@brm df begin
@@ -170,8 +169,8 @@ brmi = (@brm df begin
     base ~ Normal(0, 1)
     bump ~ 0 + transient(logt; series)
     resp ~ 0 + saturating(logd; series)
-    mu = base + bump * resp
-    y ~ Normal(mu, sigma)
+    mu = base .+ bump .* resp
+    y .~ Normal.(mu, sigma)
 end)
 sb = SBBRMI(brmi; mod=DownstreamTerms)
 ```

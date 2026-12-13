@@ -35,14 +35,14 @@ symmetric(data) = @brm data begin
     sigma ~ Exponential(1.0)
     @plate for p in groups(series)
         theta ~ Dirichlet(n, alpha0)
-        y[p] ~ Normal(theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
+        y[p] .~ Normal.(theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
     end
 end
 concentration_vector(data) = @brm data begin
     sigma ~ Exponential(1.0)
     @plate for p in groups(series)
         theta ~ Dirichlet(alpha)
-        y[p] ~ Normal(theta[1] .* x1[p] .+ theta[2] .* x2[p] .+ theta[3] .* x3[p], sigma)
+        y[p] .~ Normal.(theta[1] .* x1[p] .+ theta[2] .* x2[p] .+ theta[3] .* x3[p], sigma)
     end
 end
 per_cell(data) = @brm data begin
@@ -50,7 +50,7 @@ per_cell(data) = @brm data begin
     rows = groups(series => labels)
     @plate for i in eachindex(alpha_cells)
         theta ~ Dirichlet(alpha_cells[i])
-        y[rows[i]] ~ Normal(theta[1] .* x1[rows[i]] .+ theta[2] .* x2[rows[i]] .+
+        y[rows[i]] .~ Normal.(theta[1] .* x1[rows[i]] .+ theta[2] .* x2[rows[i]] .+
             theta[3] .* x3[rows[i]], sigma)
     end
 end
@@ -60,7 +60,7 @@ sampled(data) = @brm data begin
     a ~ LogNormal(0.0, 0.5)
     @plate for p in groups(series)
         theta ~ Dirichlet(n, a)
-        y[p] ~ Normal(theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
+        y[p] .~ Normal.(theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
     end
 end
 
@@ -148,7 +148,7 @@ end
         conc[1:n] .~ LogNormal.(0, 1)
         @plate for p in groups(series)
             theta ~ Dirichlet(conc)
-            y[p] ~ Normal(theta[1] .* x1[p], 1)
+            y[p] .~ Normal.(theta[1] .* x1[p], 1)
         end
     end
     @test_throws "must depend only on bound data" RKBRMI(model)
@@ -198,7 +198,7 @@ with_levels(data) = @brm data begin
     mu ~ 0 + (1 | series)
     @plate for p in groups(series)
         theta ~ Dirichlet(n, alpha0)
-        y[p] ~ Normal(mu[p] .+ theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
+        y[p] .~ Normal.(mu[p] .+ theta[1] .* x1[p] .+ theta[2] .* x2[p], sigma)
     end
 end
 

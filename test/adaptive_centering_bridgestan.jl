@@ -305,7 +305,7 @@ end
 const MM_INTERCEPT_BUILDER = @brm begin
     sigma ~ Exponential(1)
     loc ~ 1 + (1 | mm(g1, g2; weights=(w1, w2)))
-    y ~ Normal(loc, sigma)
+    y .~ Normal.(loc, sigma)
 end
 
 const MM_DF = (;
@@ -376,7 +376,7 @@ end
 
 const JOINT_HSGP_BUILDER = @brm begin
     loc ~ 1 + x + hsgp(x; k=3, by=g) + (1 + x | subject)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 function joint_hsgp_df()
@@ -478,7 +478,7 @@ const JOINT_PERIODIC_BUILDER = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject) + hsgp(t; k=2, cov=:periodic, period=24.0) +
         hsgp(x; k=2, c=1.5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 function joint_periodic_df()
@@ -587,7 +587,7 @@ const R2D2_VARIANTS = [
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1,
                         reference_scale=sigma)
         cor(:, p) ~ LKJCholesky(2, 2)
-        y ~ Normal(log_Vc + log_k10, sigma)
+        y .~ Normal.(log_Vc + log_k10, sigma)
     end),
     "partial per-margin ICC" => @brm(begin
         sigma ~ Exponential(1)
@@ -595,7 +595,7 @@ const R2D2_VARIANTS = [
         log_k10 ~ 1 + (1 | p | subject)
         sd(log_Vc, p) ~ r2d2(reference_scale=sigma)
         cor(:, p) ~ LKJCholesky(2, 2)
-        y ~ Normal(log_Vc + log_k10, sigma)
+        y .~ Normal.(log_Vc + log_k10, sigma)
     end),
     "joint include= budget beside an ordinary block" => @brm(begin
         sigma ~ Exponential(1)
@@ -604,19 +604,19 @@ const R2D2_VARIANTS = [
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1,
                         include=(:population, :contrasts))
         cor(:, p) ~ LKJCholesky(2, 2)
-        y ~ Normal(log_Vc + log_k10, sigma)
+        y .~ Normal.(log_Vc + log_k10, sigma)
     end),
     "whole-predictor intercept, constant tau_bsv" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | subject)
         effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "whole-predictor intercept, sampled tau_bsv" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | subject)
         effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
 ]
 
@@ -795,7 +795,7 @@ const R2D2_HSGP_BUILDER = @brm begin
     loc ~ 1 + x + hsgp(x; k=3, by=g) + (1 + x | p | subject)
     sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=1.0)
     cor(:, p) ~ LKJCholesky(2, 2)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 @testset "joint R2D2+HSGP wrapper orders R2D2 cells before HSGP cells" begin
@@ -858,26 +858,26 @@ const KNOWN_VARIANTS = [
         mu ~ 1 + x + (1 + x | p | subject)
         sd(mu, p, Intercept) = sqrt(0.1)
         sd(mu, p, x) ~ Exponential(0.5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "known SDs and correlation" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
         sd(:, p) = 0.4
         cor(:, p) = [1 0.3; 0.3 1]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "known correlation, sampled SDs" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
         cor(:, p) = [1 -0.4; -0.4 1]
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "plain (1 | g) with a known SD" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | subject)
         sd(mu, subject) = 3.0
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
 ]
 
@@ -954,7 +954,7 @@ const STUDENT_T_VARIANTS = [
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
         ranef(:, p) ~ TDist(4)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "configured scales, declared nu" => @brm(begin
         sigma ~ Exponential(1)
@@ -963,13 +963,13 @@ const STUDENT_T_VARIANTS = [
         sd(:, p) ~ Exponential(1)
         cor(:, p) ~ LKJCholesky(2, 2)
         ranef(:, p) ~ TDist(nu)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "one margin" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | subject)
         ranef(:, p) ~ TDist(3)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
 ]
 # Known values have no centered Student-t emission; non-centered only.
@@ -978,7 +978,7 @@ const KNOWN_STUDENT_T = @brm begin
     mu ~ 1 + x + (1 + x | p | subject)
     sd(mu, p, Intercept) = 0.3
     ranef(:, p) ~ TDist(4)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 student_t_sb(builder; centered=false) = SBBRMI(builder(STUDENT_T_DF); total_groups=(),
@@ -1160,17 +1160,17 @@ const STRATIFIED_VARIANTS = [
     "one margin" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | gr(g, by=b))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "three margins" => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x + t | gr(g, by=b))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "one |ID| block over two predictors" => @brm(begin
         mu ~ 1 + x + (1 + x | p | gr(g, by=b))
         log(sigma) ~ 1 + (1 | p | gr(g, by=b))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     "configured sd and cor" => @brm(begin
         sigma ~ Exponential(1)
@@ -1178,7 +1178,7 @@ const STRATIFIED_VARIANTS = [
         sd(mu, g, Intercept) ~ Exponential(2.0)
         sd(mu, g, x) ~ LogNormal(0, 0.5)
         cor(mu, g) ~ LKJCholesky(2, 3.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
 ]
 

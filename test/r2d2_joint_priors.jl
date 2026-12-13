@@ -46,7 +46,7 @@ joint_builder = @brm begin
     sd(qt_base, p) ~ r2d2(reference_scale=sigma_qt)
     cor(:, p) ~ LKJCholesky(3, 2)
 
-    conc ~ Normal(log_Vc + log_k10 + qt_base, sigma_pk)
+    conc .~ Normal.(log_Vc + log_k10 + qt_base, sigma_pk)
 end
 
 @testset "joint R2D2M2 budget: capture, lowering, descriptor, replay" begin
@@ -123,7 +123,8 @@ end
     # The block's derived margins and free LKJ factor are the plain M2 ones.
     @test occursin("vector[3] b_p_subject_r2d2_tau = [", code)
     @test occursin("sigma_qt *", code)
-    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(2.0);", code)
+    @test occursin("b_p_subject_L ~ lkj_corr_cholesky(b_p_subject_lkj_eta);", code)
+    @test BayesianRegressionModels.stan_data(sb)[:b_p_subject_lkj_eta] == 2.0
     @test !occursin("brm_ranef_sd", code)
     @test !occursin("b_p_subject_tau ~", code)
 
@@ -177,7 +178,7 @@ end
         log_k10 ~ 1 + wt + age + (1 | p | subject)
         effect(log_Vc, Intercept) ~ Normal(1, 2)
         sd(:, p) ~ r2d2(R2=Beta(1, 1), include=:population)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     latent = SBBRMI(latent_builder(df); mod=@__MODULE__)
     latent_code = StanBlocks.stan_code(latent)
@@ -204,7 +205,7 @@ end
         log_Vc  ~ 1 + wt + indication + (1 | p | subject)
         log_k10 ~ 1 + wt + age + (1 | p | subject)
         sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=4, reference_scale=sigma_pk)
-        conc ~ Normal(log_Vc + log_k10, sigma_pk)
+        conc .~ Normal.(log_Vc + log_k10, sigma_pk)
     end
     plain = SBBRMI(plain_builder(df); mod=@__MODULE__)
     plain_code = StanBlocks.stan_code(plain)
@@ -225,7 +226,7 @@ end
         log_k10 ~ 1 + age + (1 | p | subject)
         effect(log_Vc, wt) ~ Normal(0, 1)
         sd(:, p) ~ r2d2(reference_scale=1.0, include=:population)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "conflicts with the joint decomposition" SBBRMI(
         column_override(df); mod=@__MODULE__)
@@ -235,7 +236,7 @@ end
         log_k10 ~ 1 + age + (1 | p | subject)
         effect(log_Vc, indication) ~ Normal(0, 1)
         sd(:, p) ~ r2d2(reference_scale=1.0, include=(:population, :contrasts))
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "conflicts with the joint decomposition" SBBRMI(
         contrast_override(df); mod=@__MODULE__)
@@ -246,7 +247,7 @@ end
         log_k10 ~ 1 + age + (1 | p | subject)
         effect(:, :) ~ Normal(0, 1)
         sd(:, p) ~ r2d2(reference_scale=1.0, include=:population)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "conflicts with the joint decomposition" SBBRMI(
         default_layer(df); mod=@__MODULE__)
@@ -257,7 +258,7 @@ end
         log_k10 ~ 1 + age + (1 | p | subject)
         sd(:, p) ~ r2d2(reference_scale=1.0, include=:population)
         sd(log_Vc, p) ~ r2d2(reference_scale=2.0, include=:population)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "may override only" SBBRMI(include_on_override(df); mod=@__MODULE__)
 
@@ -265,7 +266,7 @@ end
         log_Vc  ~ 1 + wt + (1 | p | subject)
         log_k10 ~ 1 + age + (1 | p | subject)
         sd(log_Vc, p) ~ r2d2(reference_scale=1.0, include=:population)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "requires the block-wide address" SBBRMI(
         include_on_icc(df); mod=@__MODULE__)
@@ -274,7 +275,7 @@ end
         log_Vc  ~ 1 + wt + (1 | p | subject)
         log_k10 ~ 1 + age + (1 | p | subject)
         sd(:, p) ~ r2d2(reference_scale=1.0, include=:nope)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "unknown `include=` member" SBBRMI(
         unknown_member(df); mod=@__MODULE__)
@@ -283,7 +284,7 @@ end
         log_Vc  ~ 1 + wt + (1 | p | subject)
         log_k10 ~ 1 + age + (1 | p | subject)
         sd(:, p) ~ r2d2(reference_scale=1.0, include=:ranef)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "names no population component" SBBRMI(
         ranef_only(df); mod=@__MODULE__)
@@ -294,7 +295,7 @@ end
         log_k10 ~ 1 + age + (1 | p | subject)
         effect(log_Vc, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         sd(:, p) ~ r2d2(reference_scale=1.0, include=:population)
-        conc ~ Normal(log_Vc + log_k10, 1)
+        conc .~ Normal.(log_Vc + log_k10, 1)
     end
     @test_throws "choose one" SBBRMI(double_budget(df); mod=@__MODULE__)
 
@@ -302,7 +303,7 @@ end
     missing_reference = @brm begin
         log_Vc  ~ 1 + wt + (1 | p | subject)
         sd(:, p) ~ r2d2(R2=Beta(1, 1))
-        conc ~ Normal(log_Vc, 1)
+        conc .~ Normal.(log_Vc, 1)
     end
     @test_throws "reference_scale" SBBRMI(missing_reference(df); mod=@__MODULE__)
 end

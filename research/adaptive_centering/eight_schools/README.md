@@ -42,7 +42,7 @@ function eight_schools_model()
         theta ~ 1 + (1 | eight_schools | school)
         effect(theta, Intercept) ~ Normal(0, 5)
         sd(:, eight_schools) ~ Cauchy(0, 5)
-        y ~ Normal(theta, sigma)
+        y .~ Normal.(theta, sigma)
     end)((; school=1:8,
              y=Float64[28, 8, -3, 7, -1, 1, 18, 12],
              sigma=Float64[15, 10, 16, 11, 9, 11, 10, 18]))

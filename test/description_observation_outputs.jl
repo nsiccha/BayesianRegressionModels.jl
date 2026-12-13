@@ -9,7 +9,7 @@ import StanBlocks
             yy ~ normal(signal,0.2)
             signal
         end
-        other ~ Normal(1.0,0.5)
+        other .~ Normal.(1.0,0.5)
     end
     for held in ((),(:response,))
         d=brm_descriptor(SBBRMI(m;mod=@__MODULE__,held_out=held,total_groups=()))
@@ -36,7 +36,7 @@ end
             yy ~ normal(signal,0.2)
             signal
         end
-        other ~ Normal(level,0.5)
+        other .~ Normal.(level,0.5)
     end
     plate=@brm begin
         @plate for i in eachindex(ts)
@@ -44,7 +44,7 @@ end
             response[i] ~ normal(signal,0.2)
             pred[i]=signal
         end
-        other ~ Normal(level,0.5)
+        other .~ Normal.(level,0.5)
     end
     ts=[[0.1,0.4],[0.2,0.5,0.7]]; level=[1.0,1.3]
     for (builder,cell) in ((legacy,:yy),(plate,:response)),
@@ -78,7 +78,7 @@ end
             yy ~ normal(signal,0.2)
             signal
         end
-        other ~ Normal(0,1)
+        other .~ Normal.(0,1)
     end
     for held in ((),(:yy,))
         d=brm_descriptor(SBBRMI(model;mod=@__MODULE__,held_out=held,total_groups=()))
@@ -98,7 +98,7 @@ end
         y=[.3,.6,.4,.7,.5,.8])
     m=@brm data begin
         mu ~ 1+tier
-        y ~ Normal(mu,1.0)
+        y .~ Normal.(mu,1.0)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete

@@ -21,12 +21,12 @@ const OFFSET_DF = (;
 const SAMPLED_OFFSET_BUILDER = @brm begin
     log_ka_pop ~ Normal(-2.0, 1.0)
     eta_ka ~ offset(log_ka_pop) + (1 | p | subject)
-    y ~ Normal(eta_ka, 1.0)
+    y .~ Normal.(eta_ka, 1.0)
 end
 
 const DATA_OFFSET_BUILDER = @brm begin
     log_rate ~ 1 + offset(log(exposure))
-    count ~ Poisson(exp(log_rate))
+    count .~ Poisson.(exp.(log_rate))
 end
 
 const OFFSET_CACHE = joinpath(tempdir(), "brm-formula-offset")
@@ -62,7 +62,7 @@ end
     brmi = @brm OFFSET_DF begin
         log_ka_pop ~ Normal(-2.0, 1.0)
         eta_ka ~ protect(log_ka_pop) + (1 | p | subject)
-        y ~ Normal(eta_ka, 1.0)
+        y .~ Normal.(eta_ka, 1.0)
     end
     @test_throws "cannot materialize NamedColumn `log_ka_pop`" SBBRMI(brmi)
 end

@@ -20,7 +20,7 @@ default_centering_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | g)
     effect(mu, Intercept) ~ Normal(0, prior_sd)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "default centering: disjoint slices and factor-level starts" begin
@@ -52,7 +52,7 @@ end
     model = @brm data begin
         mu ~ 1 + (1 | g)
         sd(mu, g) = known_sd
-        y ~ Normal(mu, known_sigma)
+        y .~ Normal.(mu, known_sigma)
     end
     fit = brm_svi_fit(model; subject_group=:g, max_iterations=2, ndraws=5)
     @test isempty(fit.diagnostics.centering.cells)

@@ -20,7 +20,7 @@ analytic_df = (;
 
 analytic_builder = @brm begin
     mu ~ 1 + x
-    y ~ weighted(Normal(mu, 1.5), aweights(replicate_k))
+    y .~ weighted.(Normal.(mu, 1.5), aweights(replicate_k))
 end
 
 @testset "weighted(distribution, weights) is retained in the BRMI" begin
@@ -63,12 +63,12 @@ end
 
 frequency_builder = @brm begin
     mu ~ 1
-    y ~ weighted(Normal(mu, 1.0), fweights(repeats))
+    y .~ weighted.(Normal(mu, 1.0), fweights(repeats))
 end
 
 power_builder = @brm begin
     log(rate) ~ 1
-    counts ~ weighted(Poisson(rate), weights(power))
+    counts .~ weighted.(Poisson(rate), weights(power))
 end
 
 @testset "frequency and power weights use the StanBlocks weighted HOF" begin
@@ -100,13 +100,13 @@ end
     @test_throws ErrorException SBBRMI(frequency_builder(mismatched))
 
     probability_builder = @brm begin
-        y ~ weighted(Normal(0.0, 1.0), pweights(sampling_weight))
+        y .~ weighted.(Normal(0.0, 1.0), pweights(sampling_weight))
     end
     @test_throws ErrorException SBBRMI(probability_builder((;
         y=[0.1, 0.2], sampling_weight=[1.0, 2.0])))
 
     analytic_poisson = @brm begin
-        counts ~ weighted(Poisson(1.0), aweights(precision))
+        counts .~ weighted.(Poisson(1.0), aweights(precision))
     end
     @test_throws ErrorException SBBRMI(analytic_poisson((;
         counts=[0, 1], precision=[1.0, 2.0])))
@@ -114,8 +114,8 @@ end
 
 @testset "compiled pointwise and predictive semantics follow the weight type" begin
     runtime_builder = @brm begin
-        y_analytic ~ weighted(Normal(0.3, 1.2), aweights(precision))
-        y_power ~ weighted(Normal(-0.2, 0.8), weights(power))
+        y_analytic .~ weighted.(Normal(0.3, 1.2), aweights(precision))
+        y_power .~ weighted.(Normal(-0.2, 0.8), weights(power))
     end
     runtime_df = (;
         y_analytic=[0.7], precision=[4.0],
@@ -153,12 +153,12 @@ end
     weighted_repeated_builder = @brm begin
         mu ~ 1
         log(sigma) ~ 1
-        y ~ weighted(Normal(mu, sigma), fweights(repeats))
+        y .~ weighted.(Normal(mu, sigma), fweights(repeats))
     end
     repeated_builder = @brm begin
         mu ~ 1
         log(sigma) ~ 1
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     freq_df = (; y=[-0.2, 0.1, 0.7], repeats=[1, 3, 2])
     repeated_df = (; y=reduce(vcat,
@@ -193,9 +193,9 @@ end
     # likelihood is its weight times the bounded law's, while the prediction
     # is the bounded law's own unweighted draw.
     bounded_builder = @brm begin
-        y_censored ~ weighted(censored(Normal(0.3, 1.2); lower=lloq), weights(w))
-        y_truncated ~ weighted(truncated(Normal(-0.2, 0.8), -1.0, 1.0), fweights(n))
-        y_interval ~ weighted(interval_censored(Normal(0.1, 0.5); upper=y_upper),
+        y_censored .~ weighted.(censored.(Normal(0.3, 1.2), lloq, nothing), weights(w))
+        y_truncated .~ weighted.(truncated(Normal(-0.2, 0.8), -1.0, 1.0), fweights(n))
+        y_interval .~ weighted.(interval_censored.(Normal(0.1, 0.5), y_upper),
             weights(w))
     end
     bounded_df = (;

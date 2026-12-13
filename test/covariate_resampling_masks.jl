@@ -18,9 +18,9 @@ end
     builder=@brm begin
         mx ~ Normal(0,1)
         sx ~ LogNormal(0,.3)
-        x ~ Normal(mx,sx)
+        x .~ Normal.(mx,sx)
         mu ~ 1+x
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     baseline=SBBRMI(builder(data);mod=@__MODULE__,total_groups=(),held_out=:y)
     problem=StanBlocks.stan_instantiate(baseline.model)
@@ -54,10 +54,10 @@ end
         scalar_lhs=observed ? :x : :(mi(x))
         scalar_model=Core.eval(@__MODULE__,:(@brm begin
             mx ~ Normal(0,1)
-            $scalar_lhs ~ $family(mx,.7)
-            physical=exp(x)
+            $scalar_lhs .~ $family.(mx,.7)
+            physical=exp.(x)
             mu=x
-            y ~ Normal(mu,1)
+            y .~ Normal.(mu,1)
         end))
         fitted=SBBRMI(scalar_model(data);mod=@__MODULE__,total_groups=())
         prediction=reprocess(fitted,data;resample_covariates=[:x])
@@ -80,9 +80,9 @@ end
     joint_builder=@brm begin
         L ~ LKJCovarianceFactor(2;scale_prior=Exponential(1))
         mi([x,z]) ~ MvNormalCholesky([.2,.4],L)
-        physical=exp(x)
+        physical=exp.(x)
         mu=x+z
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     for observed in (true,false)
         x=observed ? [.3,.6,.9,1.2] : Union{Missing,Float64}[missing,missing,missing,missing]
@@ -114,8 +114,8 @@ end
 @stestset "fresh covariates feed the original native kernel observations" begin
     builder=@brm begin
         mx ~ Normal(0,1)
-        mi(x) ~ Normal(mx,.7)
-        physical=exp(x)
+        mi(x) .~ Normal.(mx,.7)
+        physical=exp.(x)
         mu ~ 1+standardize(x)+physical+(1|subject)
         out ~ kernel(y,mu) do yy,mm
             yy ~ normal(mm,1.)

@@ -181,7 +181,7 @@ end
         mu ~ 1 + (1 | g)
         sd(mu, g) = known_sd
         effect(mu, Intercept) ~ Normal(0, prior_sd)
-        y ~ Normal(mu, known_sigma)
+        y .~ Normal.(mu, known_sigma)
     end
     rk = RKBRMI(model)
     exact = sqrt(1 / (1 / s0^2 + G / (τ^2 + σ^2 / m)))
@@ -224,9 +224,9 @@ noncentred_cell_model(data) = @brm data begin
     step_spread ~ Exponential(1)
     rows = groups(row_unit => unit)
     @plate for i in eachindex(level)
-        z ~ Normal(zero_loc[i], 1)
+        z .~ Normal.(zero_loc[i], 1)
         steps = step_mean .+ step_spread .* z
-        y[rows[i]] ~ Normal(level[i] .+ sum(steps) .* after[rows[i]], sigma)
+        y[rows[i]] .~ Normal.(level[i] .+ sum(steps) .* after[rows[i]], sigma)
     end
 end
 
@@ -240,9 +240,9 @@ deviation_cell_model(data) = @brm data begin
     step_spread ~ Exponential(1)
     rows = groups(row_unit => unit)
     @plate for i in eachindex(level)
-        d ~ Normal(zero_loc[i], step_spread)
+        d .~ Normal.(zero_loc[i], step_spread)
         steps = step_mean .+ d
-        y[rows[i]] ~ Normal(level[i] .+ sum(steps) .* after[rows[i]], sigma)
+        y[rows[i]] .~ Normal.(level[i] .+ sum(steps) .* after[rows[i]], sigma)
     end
 end
 

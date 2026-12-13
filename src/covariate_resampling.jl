@@ -134,7 +134,7 @@ function _sb_covariate_value(x::ExprColumn, selected)
     kwargs = getkwargs(x)
     converted = NamedTuple{keys(kwargs)}(
         map(v -> _sb_covariate_value(v,selected),values(kwargs)))
-    ExprColumn(getf(x),args...;converted...)
+    _brm_respelled(x,args...;converted...)
 end
 function _sb_covariate_value(x::JointResponseColumn, selected)
     JointResponseColumn(map(c -> _sb_covariate_value(c,selected),joint_response_columns(x)),

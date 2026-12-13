@@ -74,8 +74,8 @@ end
         g=[1, 1], cells=[1], y=[1.1, 1.8])
     model = @brm data begin
         rows = groups(g => cells)
-        mi(x)::shares(total, rows) ~ Weibull(2., 3.)
-        y ~ Normal(x, 0.5)
+        mi(x)::shares(total, rows) .~ Weibull.(2., 3.)
+        y .~ Normal.(x, 0.5)
     end
     oracle(u) = begin
         x = BRM._brm_shares_values(u, 3.)

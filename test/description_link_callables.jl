@@ -48,7 +48,7 @@ const LINK_CASES = (
      model=@brm(LINK_DATA, begin
          logit(p) ~ 1 + x
          phi ~ Exponential(0.5)
-         hits ~ BetaBinomial2(trials, p, phi)
+         hits .~ BetaBinomial2.(trials, p, phi)
      end),
      callables=(LogExpFunctions.logit,), math=("\\operatorname{logit}\\left(",)),
     (label="cell logistic(eta[i])",
@@ -131,7 +131,7 @@ end
     data = (; w=LINK_DATA.w, y=LINK_DATA.y)
     model = @brm data begin
         mu ~ link_term(w)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
     # The term itself is the consumer's to describe; its body's calls are not.

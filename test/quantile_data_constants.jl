@@ -31,13 +31,13 @@ quantile_vecs() = (
 quantile_builder() = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + agez
-    bmi ~ SkewDoubleExponential(mu, sigma, tau)
+    bmi .~ SkewDoubleExponential.(mu, sigma, tau)
 end
 
 quantile_literal_builder() = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + agez
-    bmi ~ SkewDoubleExponential(mu, sigma, 0.5)
+    bmi .~ SkewDoubleExponential.(mu, sigma, 0.5)
 end
 
 function quantile_code(brmi)
@@ -121,7 +121,7 @@ end
         builder = @brm begin
             sigma ~ Exponential(1)
             mu ~ 1 + agez
-            bmi ~ SkewDoubleExponential(mu, sigma, 0.5)
+            bmi .~ SkewDoubleExponential.(mu, sigma, 0.5)
         end
         brmi = builder(quantile_vecs())
         mu, brmi

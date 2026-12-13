@@ -58,14 +58,14 @@ AS_MODEL = @brm begin                      # binomial-logit gMAP, AS priors
     eta ~ 1 + (1 | map | study)
     effect(eta, Intercept) ~ Normal(0, 2)  # beta.prior = 2
     sd(:, map) ~ Normal(0, 1)              # tau.dist = "HalfNormal", tau.prior = 1
-    r ~ BinomialLogit(n, eta)
+    r .~ BinomialLogit.(n, eta)
 end
 
 CROHN_MODEL = @brm begin                   # Gaussian known-SE gMAP, crohn priors
     theta ~ 1 + (1 | map | study)
     effect(theta, Intercept) ~ Normal(0, 88)
     sd(:, map) ~ Normal(0, 44)
-    y ~ Normal(theta, y_se)                # y_se = 88 / sqrt(n) as a data column
+    y .~ Normal.(theta, y_se)                # y_se = 88 / sqrt(n) as a data column
 end
 ```
 

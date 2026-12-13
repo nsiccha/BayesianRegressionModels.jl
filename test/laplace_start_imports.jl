@@ -10,7 +10,7 @@ const brmi = @brm (; g=group_ids, y=observations) begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | g)
     effect(mu, Intercept) ~ Normal(0, 10)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 const sb = SBBRMI(brmi; mod=@__MODULE__)
 const model = stan_instantiate(sb; path=joinpath(mktempdir(), "groups.stan")).model

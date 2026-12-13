@@ -32,7 +32,7 @@ matrix_cells(data) = @brm data begin
     b1 ~ Normal(0.0, 1.0)
     b2 ~ Normal(0.0, 1.0)
     @plate for i in eachindex(y)
-        y[i] ~ Normal(X[i] * [b1, b2], 1.0)
+        y[i] .~ Normal.(X[i] * [b1, b2], 1.0)
     end
 end
 
@@ -40,7 +40,7 @@ reshaped_cells(data) = @brm data begin
     b1 ~ Normal(0.0, 1.0)
     b2 ~ Normal(0.0, 1.0)
     @plate for i in eachindex(y)
-        y[i] ~ Normal(reshape(Xf[i], n[i], 2) * [b1, b2], 1.0)
+        y[i] .~ Normal.(reshape(Xf[i], n[i], 2) * [b1, b2], 1.0)
     end
 end
 

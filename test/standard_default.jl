@@ -11,7 +11,7 @@ const BRM = BayesianRegressionModels
 const DEFAULT_BUILDER = @brm begin
     mu ~ 1 + x + (1 | g)
     effect(mu, Intercept) ~ Normal(0.0, 2.0)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 const DEFAULT_DATA = let rng = Xoshiro(7), J = 5, n = 6

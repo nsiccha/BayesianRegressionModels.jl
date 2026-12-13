@@ -15,7 +15,7 @@ const CONTROLS = (; pilot=:adaptive, pilot_steps=8, max_reflections=0,
 model(data=DATA) = @brm data begin
     mu ~ 0 + zscale(x)
     effect(mu, :) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 function roundtrip(value)
@@ -45,7 +45,7 @@ function targets(kind)
             mu ~ 1 + (1 | g)
             effect(mu, Intercept) ~ Normal(0, 1)
             sd(mu, g) = 0.7
-            y ~ Normal(mu, 1)
+            y .~ Normal.(mu, 1)
         end
         problem = brm_laplace_problem(RKBRMI(brmi);
             ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), integrate=(:g,))

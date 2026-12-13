@@ -56,7 +56,7 @@ y = [1.0, 1.5, 2.0, 2.4, 3.1, 3.4]
 factor_model = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + factor(src; cmc=false)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "one-level treatment factor: empty contrast carrier" begin
@@ -142,7 +142,7 @@ end
     cells = @brm begin
         sigma ~ Exponential(1)
         mu ~ 0 + factor(src)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     d = brm_descriptor(cells, (; src=fill(1, 6), y);
                        mod=@__MODULE__, name=:zero_element_cells)
@@ -156,7 +156,7 @@ end
 @stestset "one-level ordinal outcome: empty thresholds" begin
     ordinal = @brm begin
         eta ~ 0 + x
-        y ~ OrderedLogistic(eta)
+        y .~ OrderedLogistic.(eta)
     end
     d = brm_descriptor(ordinal, (; x, y=fill(1, 6));
                        mod=@__MODULE__, name=:zero_element_ordinal)
@@ -173,7 +173,7 @@ end
     grouped = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     d = brm_descriptor(grouped, (; g=[1, 1, 2, 2, 3, 3], x, y);
                        mod=@__MODULE__, name=:zero_element_grouped)

@@ -21,15 +21,15 @@ end
 provider(d) = @brm d begin
     gain ~ Normal(0, 1)
     loc = accumulated_input(x, gain)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 ar_model(d) = @brm d begin
     mu ~ 1 + ar(t; p=1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 scaled(d) = @brm d begin
     mu ~ 1 + zscale(x)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 observed_groups(d) = @brm d begin
     @plate for i in eachindex(y)

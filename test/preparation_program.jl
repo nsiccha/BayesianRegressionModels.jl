@@ -11,9 +11,9 @@ const BRM = BayesianRegressionModels
         location ~ Normal(0, 1)
         spread ~ LogNormal(location, 0.3)
         mean ~ 1 + x
-        shifted = mean + location
+        shifted = mean .+ location
         effect(mean, x) ~ Cauchy(0, 2)
-        y ~ Normal(shifted, spread)
+        y .~ Normal.(shifted, spread)
     end)(df)
     program = BRM._brm_prepare_program(brmi)
     byname = Dict(op.name => op for op in program.operations)
@@ -41,16 +41,33 @@ const BRM = BayesianRegressionModels
     @test only(model.observations).distribution.args[2].axis === :scalar
 end
 
+@testset "broadcast laws keep scalar data shared through assignments" begin
+    for (s, axis) in ((0.25, :scalar), ([0.25, 0.5, 0.75], :observation))
+        data = (; s, y=[0.1, 0.4, 0.6])
+        model = @brm data begin
+            width = 2 * s
+            y .~ Normal.(s, width)
+        end
+        prepared = BRM._brm_prepare_model(model)
+        location, scale = only(prepared.observations).distribution.args
+        free = BRM.NamedColumn(:s, BRM.DataColumn(s))
+        @test BRM._brm_prepare_expr(free).axis === axis
+        @test location.axis === axis
+        @test scale.axis === axis
+        @test BRM._brm_eval_prepared_expr(location, data, 2) == (s isa Number ? s : s[2])
+    end
+end
+
 @testset "preparation types are shared across declaration and predictor widths" begin
     data = (; x=[-1.0, 0.0, 1.0], y=[0.1, -0.2, 0.3])
     narrow = (@brm begin
         mu ~ 1
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)(data)
     wide = (@brm begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(data)
     a, b = BRM._brm_prepare_program(narrow), BRM._brm_prepare_program(wide)
     @test length(a.operations) < length(b.operations)
@@ -79,7 +96,7 @@ end
     @test occursin("multinomial", lowercase(StanBlocks.stan_code(emitted)))
 
     weighted_vector = (@brm begin
-        y ~ weighted(Normal(0, 1), aweights(w))
+        y .~ weighted.(Normal(0, 1), aweights(w))
     end)((; y=zeros(3), w=ones(3)))
     weighted_rhs = last(getargs(parent(weighted_vector.operations.y)))
     @test_throws "must be a one-dimensional observation vector" BRM._brm_observation_weight_plan(
@@ -90,7 +107,7 @@ end
     brmi = (@brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end)((; x=[0., 1.], y=Union{Missing,Float64}[0.1, missing]))
     model = BRM._brm_prepare_model(brmi)
     @test only(operation for operation in model.program.operations
@@ -117,7 +134,7 @@ end
     brmi = (@brm begin
         mu ~ 1 + x
         hyper ~ Normal(0, 1)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)((; x=[-1.0, 0.0, 1.0], y=[0.1, 0.2, 0.3]))
     program = BRM._brm_prepare_program(brmi)
     prior = ExprColumn(Normal, brmi.operations.hyper, 1.0)

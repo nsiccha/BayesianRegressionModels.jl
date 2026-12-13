@@ -21,8 +21,8 @@ function nlme_pk(data)
         sigma ~ Exponential(1)
         log(CL) ~ 1 + wt + (1 | pk | subject)
         log(V) ~ 1 + (1 | pk | subject)
-        m = dose / V * exp(-CL / V * t)
-        y ~ Normal(m, sigma)
+        m = dose ./ V .* exp.(-CL ./ V .* t)
+        y .~ Normal.(m, sigma)
     end
 end
 
@@ -149,7 +149,7 @@ function nlme_ragged_pk(data)
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(CL)
             conc[i] = dose[i] / V[i] .* exp.((-CL[i] / V[i]) .* t[obs[i]])
-            y[obs[i]] ~ Normal(conc[i], sigma)
+            y[obs[i]] .~ Normal.(conc[i], sigma)
         end
     end
 end
@@ -228,7 +228,7 @@ const NLME_IMPUTED_JOIN_DATA = (; subject=["s2", "s1", "s3", "s4"],
 
 function nlme_imputed_join(data)
     @brm data begin
-        mi(w) ~ Normal(0, 1)
+        mi(w) .~ Normal.(0, 1)
         sigma ~ Exponential(1)
         marker_scale ~ Exponential(1)
         log(CL) ~ 1 + w + (1 | pk | subject)
@@ -237,7 +237,7 @@ function nlme_imputed_join(data)
         @plate for i in eachindex(CL)
             pred[i] = dose[i] / V[i] .* exp.((-CL[i] / V[i]) .* t[obs[i]])
             marker[i] ~ normal(fill(CL[i] / 10, length(marker[i])), marker_scale)
-            conc[obs[i]] ~ Normal(pred[i], sigma)
+            conc[obs[i]] .~ Normal.(pred[i], sigma)
         end
     end
 end
@@ -279,7 +279,7 @@ function nested_model(data)
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(mu)
             pred[i] = mu[i] .+ unit_shift[obs[i]]
-            y[obs[i]] ~ Normal(pred[i], sigma)
+            y[obs[i]] .~ Normal.(pred[i], sigma)
         end
     end
 end
@@ -291,11 +291,11 @@ function nested_mixed_observations(data)
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | p | subject)
         unit_shift ~ 0 + (1 | u | unit)
-        subject_y ~ Normal(mu, sigma)
+        subject_y .~ Normal.(mu, sigma)
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(mu)
             pred[i] = mu[i] .+ unit_shift[obs[i]]
-            y[obs[i]] ~ Normal(pred[i], sigma)
+            y[obs[i]] .~ Normal.(pred[i], sigma)
         end
     end
 end
@@ -311,14 +311,14 @@ function flat_level(data)
     @brm data begin
         log(s) ~ 1 + g
         mu ~ 1 + (1 | subject)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
 end
 function flat_no_level(data)
     @brm data begin
         log(s) ~ 1
         mu ~ 1 + (1 | subject)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
 end
 function plate_level(data)

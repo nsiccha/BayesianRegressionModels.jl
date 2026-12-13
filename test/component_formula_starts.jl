@@ -35,11 +35,11 @@ end
     effect(rise, Intercept) ~ Normal(-1.0, .4)
     sd(rise, rates) ~ Exponential(1)
     a ~ Normal(center, .2)
-    return rise + a
+    return rise .+ a
 end
 const SHIFTED_BUILDER = @brm begin
     left ~ shifted_rates(unit_l, center)
-    y_l ~ Normal(left, sigma)
+    y_l .~ Normal.(left, sigma)
     center ~ Normal(.3, .4)
     sigma ~ Exponential(1)
 end
@@ -54,10 +54,10 @@ const FORMULA_BUILDER = @brm begin
     right ~ linked_rates(unit_r)
     nested ~ wrapped_rates(unit_n)
     mu ~ 1 + (1 | g)
-    y_l ~ Normal(left, sigma)
-    y_r ~ Normal(right, sigma)
-    y_n ~ Normal(nested, sigma)
-    z ~ Normal(mu, sigma)
+    y_l .~ Normal.(left, sigma)
+    y_r .~ Normal.(right, sigma)
+    y_n .~ Normal.(nested, sigma)
+    z .~ Normal.(mu, sigma)
     sigma ~ Exponential(1)
 end
 

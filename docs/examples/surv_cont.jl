@@ -67,7 +67,7 @@ b_sim = @brm begin
     effect(mu, treatment) ~ Normal(0, 5)
     effect(mu, age) ~ Normal(0, 2.5)
     alpha ~ Gamma(2.0, 1.0)
-    time ~ censored(Weibull(alpha, mu); upper=u)
+    time .~ censored.(Weibull.(alpha, mu), nothing, u)
 end
 sb = SBBRMI(b_sim((; time=times, treatment=treatment, age=age, u=u)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "sc_sim.stan"))

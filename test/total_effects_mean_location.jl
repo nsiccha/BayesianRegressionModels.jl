@@ -36,7 +36,7 @@ const PLAIN = @brm begin
     mu ~ 1 + x + (1 | a | g)
     effect(mu, :) ~ Normal(0, 2)
     sd(:, a) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 # Group-level predictors: the intercept column's design is [1 w z], the slope
@@ -46,7 +46,7 @@ const GROUP_LEVEL = @brm begin
     effect(mu, :) ~ Normal(0, 2)
     sd(:, a) ~ Normal(0, 1)
     sd(:, b) ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 function setup(builder, name)
@@ -250,7 +250,7 @@ const MIXED = @brm begin
     log(sigma) ~ 1 + (1 | g)
     effect(mu, :) ~ Normal(0, 2)
     effect(sigma, Intercept) ~ Normal(0, 1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @testset "totals beside ordinary cells: $order" for order in (:declared, :learned)

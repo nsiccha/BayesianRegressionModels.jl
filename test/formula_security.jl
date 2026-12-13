@@ -42,6 +42,30 @@ screen(source) = FormulaSecurity.walk(Meta.parse("begin\n$source\nend"))
     @test screen("y ~ Normal(@brm(@brm(1 + x)), 1)") isa FormulaSecurity.FormulaSecurityError
 end
 
+@testset "broadcast calls and per-entry statements" begin
+    @test isnothing(screen("Normal.(mu, sigma)"))
+    @test isnothing(screen("y .~ Normal(0, 1)"))
+    @test isnothing(screen("loc ~ 1; log(err) ~ 1; y1 .~ Normal.(loc, err)"))
+    @test isnothing(screen("k1 .~ Poisson.(exp.(loc + log.(exposure)))"))
+    @test isnothing(screen("y .~ Normal.(@brm(1 + x), 1)"))
+
+    for source in (
+        "unlisted.(mu)",
+        "Base.identity",
+        "Base.identity.(mu)",
+        "Normal.(Base.identity(mu), 1)",
+        "Normal.(unlisted.(mu), 1)",
+        "[Normal][1].(mu, 1)",
+        "Normal(0, 1).(mu)",
+        "y .~ Normal.(mu, 1; extra=unlisted(x))",
+        "y .~ Normal.(@brm(z .~ Normal.(mu, 1)), 1)",
+        "y .~ Normal.(@brm(1 + (z ~ x)), 1)",
+        "y .~ Normal.((z .~ x), 1)",
+    )
+        @test screen(source) isa FormulaSecurity.FormulaSecurityError
+    end
+end
+
 @testset "built-in web formulas retain admission" begin
     examples = joinpath(@__DIR__, "..", "web-macro", "examples")
     files = filter(path -> endswith(path, ".jl"), sort(readdir(examples; join=true)))

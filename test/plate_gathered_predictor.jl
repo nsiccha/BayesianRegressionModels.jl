@@ -44,9 +44,9 @@ const BY_HAND = merge(DATA, (; w2=DATA.w[DATA.pos2], v2=DATA.v[DATA.pos2]))
 gathered(d) = @brm d begin
     mu1 ~ 1 + x1
     sigma1 ~ Exponential(1)
-    mi(y1) ~ LogNormal(mu1, sigma1)
-    c = log(y1) - 0.2
-    z = w * (v - log(y1) - 0.5) / 2.0
+    mi(y1) .~ LogNormal.(mu1, sigma1)
+    c = log.(y1) .- 0.2
+    z = w .* (v .- log.(y1) .- 0.5) / 2.0
     c2 = c[pos2]
     z2 = z[pos2]
     log_other ~ 1 + t2 + c2 + z2
@@ -61,10 +61,10 @@ end
 by_hand(d) = @brm d begin
     mu1 ~ 1 + x1
     sigma1 ~ Exponential(1)
-    mi(y1) ~ LogNormal(mu1, sigma1)
-    c = log(y1) - 0.2
+    mi(y1) .~ LogNormal.(mu1, sigma1)
+    c = log.(y1) .- 0.2
     c2 = c[pos2]
-    z2 = w2 * (v2 - c2 - 0.2 - 0.5) / 2.0
+    z2 = w2 .* (v2 .- c2 .- 0.2 .- 0.5) / 2.0
     log_other ~ 1 + t2 + c2 + z2
     sigma2 ~ Exponential(1)
     rows = groups(g2 => ky)
@@ -77,8 +77,8 @@ end
 misaligned(d) = @brm d begin
     mu1 ~ 1 + x1
     sigma1 ~ Exponential(1)
-    mi(y1) ~ LogNormal(mu1, sigma1)
-    c = log(y1) - 0.2
+    mi(y1) .~ LogNormal.(mu1, sigma1)
+    c = log.(y1) .- 0.2
     c2 = c[pos2]
     log_other ~ 1 + t2 + c2 + v
     sigma2 ~ Exponential(1)
@@ -99,7 +99,7 @@ const OFFSET = (; g=repeat(1:3, inner=4), z=collect(range(-1, 1; length=12)),
 predictor_offset(d) = @brm d begin
     sigma ~ Exponential(0.5)
     mu ~ 1 + z + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     f_off = 0.4 * mu[main]
     log_f ~ 0 + offset(f_off) + (1 | fg | m)
     h = groups(hid => cells)

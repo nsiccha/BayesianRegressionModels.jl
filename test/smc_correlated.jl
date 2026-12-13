@@ -7,7 +7,7 @@ include("smc_tuning_fixture.jl")
 correlated_model(data) = @brm data begin
     a ~ Normal(0, 1)
     b ~ Normal(a, 0.2)
-    y ~ Normal(b, 1)
+    y .~ Normal.(b, 1)
 end
 
 @testset "BRM explicit correlated reference and mutation metric" begin

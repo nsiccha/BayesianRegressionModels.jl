@@ -8,7 +8,7 @@ const explicit_log_hyper_model = @brm begin
     log(sd(hsgp(x))) ~ 1+(1|g)
     length_scale(:,hsgp(x)) ~ Normal(.2,.7)
     sd(:,hsgp(x)) ~ Normal(-.1,.8)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 
 const ungrouped_log_hyper_model = @brm begin
@@ -17,7 +17,7 @@ const ungrouped_log_hyper_model = @brm begin
     log(sd(hsgp(x))) ~ 1
     length_scale(:,hsgp(x)) ~ Normal(.2,.7)
     sd(:,hsgp(x)) ~ Normal(-.1,.8)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 
 const bounded_log_hyper_model = @brm begin
@@ -26,7 +26,7 @@ const bounded_log_hyper_model = @brm begin
     log(sd(hsgp(x))) ~ 1+(1|g)
     length_scale(:,hsgp(x)) ~ Uniform(-1.2,1.4)
     sd(:,hsgp(x)) ~ Normal(-.1,.8;lower=-.8,upper=1.6)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 
 const truncated_log_hyper_model = @brm begin
@@ -35,7 +35,7 @@ const truncated_log_hyper_model = @brm begin
     log(sd(hsgp(x))) ~ 1+(1|g)
     length_scale(:,hsgp(x)) ~ truncated(Normal(.2,.7);lower=-1.,upper=.9)
     sd(:,hsgp(x)) ~ LogNormal(0.,.3)
-    y ~ Normal(mu,1)
+    y .~ Normal.(mu,1)
 end
 
 function log_hyper_basis(x,k,c)

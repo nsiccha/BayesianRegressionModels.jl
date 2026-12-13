@@ -30,8 +30,8 @@ function growing_model(data=(; U=2, unit=[1, 2], y=[6, 14],
     @brm data begin
         level ~ Normal(level_location, level_scale)
         log_rate[1:U] .~ Normal.(level, offset_scale)
-        rate = exp(log_rate[unit])
-        y ~ Poisson(rate)
+        rate = exp.(log_rate[unit])
+        y .~ Poisson.(rate)
     end
 end
 

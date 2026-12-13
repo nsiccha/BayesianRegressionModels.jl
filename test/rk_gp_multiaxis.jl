@@ -20,19 +20,19 @@ end
             location ~ 0 + gp(x,w;jitter=.03)
             length_scale(:,gp(x,w)) ~ LogNormal(.1,.7)
             sd(:,gp(x,w)) ~ Exponential(1.3)
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end)),
         ("anisotropic", (:x,:w,:t), false, @brm(data, begin
             location ~ 0 + gp(x,w,t;iso=false,jitter=.03)
             length_scale(:,gp(x,w,t)) ~ LogNormal(.1,.7)
             sd(:,gp(x,w,t)) ~ Exponential(1.3)
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end)),
         ("one-axis-anisotropic", (:x,), false, @brm(data, begin
             location ~ 0 + gp(x;iso=false,jitter=.03)
             length_scale(:,gp(x)) ~ LogNormal(.1,.7)
             sd(:,gp(x)) ~ Exponential(1.3)
-            y ~ Normal(location,1.)
+            y .~ Normal.(location,1.)
         end)))
     for (label,columns,iso,model) in cases
         backend,problem = consumer_problem(model)
@@ -101,8 +101,8 @@ multiaxis_gp_reader(f,x;scale=1.) = scale .* f .+ x
             sd(:,gp(x,w,t)) = 1.1
             first_reader = multiaxis_gp_reader(field,x)
             second_reader = multiaxis_gp_reader(field,w;scale=-.5)
-            y ~ Normal(first_reader,1.)
-            y2 ~ Normal(second_reader,1.)
+            y .~ Normal.(first_reader,1.)
+            y2 .~ Normal.(second_reader,1.)
         end
         backend,problem = consumer_problem(builder(merge(data,(;known_scales=known))))
         @test LogDensityProblems.dimension(problem) == 3
@@ -132,7 +132,7 @@ end
         effect(mu, Intercept) ~ Normal(0.0, 1.0)
         sd(mu, gp(east, north, time)) ~ Exponential(1.0)
         length_scale(mu, gp(east, north, time)) ~ LogNormal(0.0, 0.7)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     backend, problem = consumer_problem(model)
     @test LogDensityProblems.dimension(problem) == 7

@@ -45,23 +45,23 @@ function scalar_intercept_models(data)
         intercept=RKBRMI(@brm data begin
             sigma ~ restricted(Normal(0, 1); lower=0.0)
             mu ~ 1 + (1 | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         slope=RKBRMI(@brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + (0 + x | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         factor=RKBRMI(@brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + factor(h) + (1 | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         renamed=RKBRMI(@brm data begin
             sigma ~ Exponential(1)
             eta ~ 1 + (1 | g)
             mu = eta
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
     )
 end
@@ -161,34 +161,34 @@ function walk_centering_models()
         walk=RKBRMI(@brm(data, begin
             mu ~ 1 + rw(week)
             sd(:, rw(week)) ~ Normal(0, 0.5)
-            y ~ Poisson(exp(mu))
+            y .~ Poisson.(exp.(mu))
         end)),
         order2=RKBRMI(@brm(data, begin
             mu ~ 1 + rw(week; order=2)
-            y ~ Poisson(exp(mu))
+            y .~ Poisson.(exp.(mu))
         end)),
         mixed=RKBRMI(@brm(data, begin
             eta ~ 1 + (1 | g)
             sd(eta, g) ~ truncated(Normal(0, 0.5); lower=1e-4)
             log_R ~ 0 + rw(knot)
             mu = eta + W * log_R
-            y ~ Poisson(exp(mu))
+            y .~ Poisson.(exp.(mu))
         end)),
         lower=RKBRMI(@brm(binary, begin
             eta ~ 1 + (1 | g)
             effect(eta, Intercept) ~ Normal(0, 1)
             sd(eta, g) ~ truncated(Normal(0, 0.5); lower=1e-4)
-            y ~ BernoulliLogit(eta)
+            y .~ BernoulliLogit.(eta)
         end)),
         interval=RKBRMI(@brm(data, begin
             eta ~ 1 + (1 | g)
             sd(eta, g) ~ Uniform(0.1, 0.8)
-            y ~ Poisson(exp(eta))
+            y .~ Poisson.(exp.(eta))
         end)),
         upper=RKBRMI(@brm(data, begin
             eta ~ 1 + (1 | g)
             sd(eta, g) ~ truncated(Normal(0, 0.5); lower=0.0, upper=0.8)
-            y ~ Poisson(exp(eta))
+            y .~ Poisson.(exp.(eta))
         end)),
     )
 end
@@ -210,7 +210,7 @@ end
 centering_model(data) = @brm data begin
     mu ~ 1 + x + factor(f) + hsgp(t; k=4) + (1 | g)
     sigma ~ Exponential(1.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 # Unconstrained points: two near the prior's centre, and one whose length scale
@@ -273,7 +273,7 @@ end
     rk = RKBRMI(@brm data begin
         mu ~ 1 + x + factor(h) + (0 + x | g)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     c = rk_centering_cells(rk)
     rows = adaptive_centering_cells(rk)
@@ -300,7 +300,7 @@ end
     rk = RKBRMI(@brm data begin
         mu ~ 1 + x + (1 + x || g) + (1 | f) + hsgp(t; k=3, by=h)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     rows = adaptive_centering_cells(rk)
     c = rk_centering_cells(rk)
@@ -323,7 +323,7 @@ end
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(t; k=3, by=h, cor=Omega)
         sigma ~ Exponential(1.0)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     c = rk_centering_cells(none; hsgp_levels=true)
     @test c.cells === nothing && c.model === none.model
@@ -530,7 +530,7 @@ end
             f ~ 0 + hsgp(x; k=4, cov=:matern32)
             sd(f, hsgp(x)) = exp(z)
             length_scale(f, hsgp(x)) = exp(w)
-            y ~ Normal(f, 1)
+            y .~ Normal.(f, 1)
         end))
         c = rk_centering_cells(rk)
         key, d = only(pairs(c.design))
@@ -691,7 +691,7 @@ function block_centering_models(data)
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + factor(h) + (1 | p | g)
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
         three=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
@@ -699,32 +699,32 @@ function block_centering_models(data)
             b ~ 1 + x + (1 | p | g)
             c ~ 1 + (1 | p | g)
             cor(:, p) ~ LKJCholesky(3, 2)
-            y ~ Normal(a + b + c, sigma)
+            y .~ Normal.(a + b + c, sigma)
         end),
         zero=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 0 + (1 + x | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         student=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + (1 | p | g)
             ranef(:, p) ~ TDist(4.0)
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
         student1=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + (1 | g)
             ranef(:, g) ~ TDist(4.0)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         r2d2=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + (1 | p | g)
             sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
         # The two predictors share X but the budget gives each slope a
         # different prior scale. Only the intercept in each beta_pop vector
@@ -735,7 +735,7 @@ function block_centering_models(data)
             b ~ 1 + x + t + factor(h) + (1 | p | g)
             sd(:, p) ~ r2d2(mean_R2=0.4, prec_R2=3, concentration=1.2,
                             reference_scale=sigma, include=(:population, :contrasts))
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
         # Without :contrasts, the factor still contributes its level shares.
         r2d2population=RKBRMI(@brm data begin
@@ -743,7 +743,7 @@ function block_centering_models(data)
             a ~ 1 + x + factor(h) + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
             sd(:, p) ~ r2d2(reference_scale=sigma, include=:population)
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
         # The budget over a matrix column's coefficients: the design's width
         # comes from the layout, and again only the intercepts are located.
@@ -752,13 +752,13 @@ function block_centering_models(data)
             a ~ 1 + M + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
             sd(:, p) ~ r2d2(reference_scale=sigma, include=:population)
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
         r2d2slopes=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + (1 + x | g)
             sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         known=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
@@ -766,18 +766,18 @@ function block_centering_models(data)
             b ~ 1 + (1 | p | g)
             sd(:, p) = 0.5
             cor(:, p) = [1 0.3; 0.3 1]
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
         slopes=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + factor(h) + (1 + x | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         split=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + factor(h) + (1 + x || g)
             ranef(:, g) ~ TDist(4.0)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         # `a` and `b` share the design `1 + x`, so their coefficients are one
         # joint block's coefficients × predictors matrix and each reads its
@@ -787,14 +787,14 @@ function block_centering_models(data)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
             c ~ 1 + factor(h) + (1 | p | g)
-            y ~ Normal(a + b + c, sigma)
+            y .~ Normal.(a + b + c, sigma)
         end),
         # Two predictors on one design, each with a one-term block of its own.
         joint1=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | g)
             b ~ 1 + x + (1 | g)
-            y ~ Normal(a + b, sigma)
+            y .~ Normal.(a + b, sigma)
         end),
     )
 end
@@ -925,13 +925,13 @@ end
             a ~ 1 + t + (1 | source | g)
             w = exp.(a)
             mu ~ 1 + x + w + factor(h) + (1 + w | response | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         linked=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             log(w) ~ 1 + t + (1 | source | g)
             mu ~ 0 + w + (0 + w | response | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         # Only the intercept has a population coefficient.
         unmatched=RKBRMI(@brm data begin
@@ -939,7 +939,7 @@ end
             a ~ 1 + t + (1 | source | g)
             w = exp.(a)
             mu ~ 1 + (1 + w | response | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
     ))
 end
@@ -962,28 +962,28 @@ function grouped_hsgp_models(data)
             curve ~ 0 + hsgp(t; k=4, by=h)
             length_scale(curve, hsgp(t)) ~ Uniform(0.2, 4.0)
             sd(curve, hsgp(t)) ~ Normal(0.0, 1.0)
-            y ~ Normal(eta + curve, sigma)
+            y .~ Normal.(eta + curve, sigma)
         end),
         beside=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + hsgp(x; k=3) + hsgp(t; k=4, by=h)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         anchored=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             curve ~ 0 + hsgp(t; k=4, c=1.5, by=h, extrapolate=:clamp, anchor=0.0)
             mu ~ 1
-            y ~ Normal(mu + curve, sigma)
+            y .~ Normal.(mu .+ curve, sigma)
         end),
         two_axes=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + hsgp(t, x; k=(3, 2), c=(1.5, 1.5), iso=false, by=h)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         paired=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + hsgp(x; k=3, by=g) + hsgp(t; k=4, by=h)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
     )
 end

@@ -43,7 +43,7 @@ builder = @brm begin
     right ~ shifted_curve(x)
     mu = beta * (left + right)
     """Response likelihood. This authored prose must survive HTML and PDF export."""
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 model = builder((; x=[-1., 0., 1.], y=[0.1, 0.2, 0.3]))
 end

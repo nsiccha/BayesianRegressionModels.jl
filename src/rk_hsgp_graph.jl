@@ -587,6 +587,12 @@ function _rk_ast_hsgp_periodic_floor!(definitions, statements, term, taken, bind
 end
 
 function _rk_ast_hsgp_weight_cell(::Val{:periodic}, options, D, bindings, taken)
+    # Recreate the pre-0.2.441 graph only for the whole-program comparison
+    # of a saved fit. The graph we bind keeps the log-space weights of 0.2.528.
+    if _rk_legacy_smooth()
+        bessel = _rk_value_callee!(bindings, SpecialFunctions.besselix, taken)
+        return :(exp(log(sigma) + (log(2) + log($bessel(omega2[b], inv(rho^2)))) / 2))
+    end
     :(exp(log(sigma) + (log(2.0) + ReactiveKernels.rk_logbesselix(omega2[b], inv(rho^2))) / 2))
 end
 

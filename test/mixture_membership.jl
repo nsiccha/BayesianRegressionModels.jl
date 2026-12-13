@@ -25,7 +25,7 @@ membership_matrix(values, name, n, K) = [values["$name.$i.$k"] for i in 1:n, k i
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         w ~ Beta(2, 5)
-        y ~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
+        y .~ MixtureModel([Normal(mu1, 0.5), Normal(mu2, 0.5)], [1 - w, w])
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
@@ -70,7 +70,7 @@ end
         mu2 ~ Normal(2, 0.1)
         sigma ~ Exponential(1)
         logit(w) ~ 1 + x
-        y ~ MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [1 - w, w])
+        y .~ MixtureModel.(Ref([Normal(mu1, sigma), Normal(mu2, sigma)]), vcat.(1 .- w, w))
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     problem = mixture_problem(descriptor)
@@ -94,7 +94,7 @@ end
         lambda2 ~ Gamma(5, 1)
         lambda3 ~ Gamma(20, 1)
         w ~ Dirichlet(3, 1.0)
-        y ~ MixtureModel([Poisson(lambda1), Poisson(lambda2), Poisson(lambda3)], w)
+        y .~ MixtureModel([Poisson(lambda1), Poisson(lambda2), Poisson(lambda3)], w)
     end
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())
     @test StanBlocks.stanc_check(StanBlocks.stan_code(descriptor.plan); warn_pedantic=false).ok
@@ -119,11 +119,11 @@ end
     # be a second binding of one name.
     @test_throws "collides with a model/data column" SBBRMI((@brm begin
         mu ~ Normal(-2, 0.1)
-        y ~ MixtureModel([Normal(mu + y_membership, 0.5), Normal(2, 0.5)], [0.5, 0.5])
+        y .~ MixtureModel.(vcat.(Normal.(mu .+ y_membership, 0.5), Normal(2, 0.5)), Ref([0.5, 0.5]))
     end)((; data..., y_membership=[0.1, 0.2, 0.3])); mod=@__MODULE__)
     @test_throws "reserved for the component-membership probabilities" SBBRMI((@brm begin
         mu ~ Normal(-2, 0.1)
-        y ~ MixtureModel([Normal(mu, 0.5), Normal(2, 0.5)], [0.5, 0.5])
+        y .~ MixtureModel([Normal(mu, 0.5), Normal(2, 0.5)], [0.5, 0.5])
         y_membership = mu + 1
     end)(data); mod=@__MODULE__)
 end

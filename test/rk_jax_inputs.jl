@@ -30,7 +30,7 @@ untranslated(d) = @brm d begin
     calibration = constant(opaque_scale(x))
     scaled = x / calibration
     mu ~ 1 + scaled
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 vector_constant(d) = @brm d begin
     calibration = constant(anchor .+ 0.5)
@@ -155,27 +155,27 @@ const SOURCES = (
     scalar_fields=quote
         loc = constant(x_loc)
         scale = constant(x_scale)
-        xs = (x - loc) / scale
+        xs = (x .- loc) / scale
         mu ~ 1 + xs
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end,
     column_moments=quote
         loc = constant(mean(x))
         scale = constant(std(x))
-        xs = (x - loc) / scale
+        xs = (x .- loc) / scale
         mu ~ 1 + xs
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end,
     array_constant=quote
         centre = constant([mean(x), x_scale])
-        xs = (x - sum(centre)) / x_scale
+        xs = (x .- sum(centre)) / x_scale
         mu ~ 1 + xs
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end,
     plate=quote
         loc = constant(w_loc)
         scale = constant(w_scale)
-        ws = (w - loc) / scale
+        ws = (w .- loc) / scale
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         @plate for i in eachindex(t)
@@ -188,27 +188,27 @@ const MACROS = (
     scalar_fields=d -> @brm(d, begin
         loc = constant(x_loc)
         scale = constant(x_scale)
-        xs = (x - loc) / scale
+        xs = (x .- loc) / scale
         mu ~ 1 + xs
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     column_moments=d -> @brm(d, begin
         loc = constant(mean(x))
         scale = constant(std(x))
-        xs = (x - loc) / scale
+        xs = (x .- loc) / scale
         mu ~ 1 + xs
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     array_constant=d -> @brm(d, begin
         centre = constant([mean(x), x_scale])
-        xs = (x - sum(centre)) / x_scale
+        xs = (x .- sum(centre)) / x_scale
         mu ~ 1 + xs
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end),
     plate=d -> @brm(d, begin
         loc = constant(w_loc)
         scale = constant(w_scale)
-        ws = (w - loc) / scale
+        ws = (w .- loc) / scale
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         @plate for i in eachindex(t)
@@ -220,12 +220,12 @@ const MACROS = (
 # The same models with each constant supplied as a data field.
 const TWINS = (
     scalar_fields=quote
-        xs = (x - loc) / scale
+        xs = (x .- loc) / scale
         mu ~ 1 + xs
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end,
     plate=quote
-        ws = (w - loc) / scale
+        ws = (w .- loc) / scale
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         @plate for i in eachindex(t)

@@ -40,7 +40,7 @@ bounded_latent(data) = @brm data begin
     sigma ~ Exponential(1.0)
     @plate for i in eachindex(total)
         T .~ LogNormal.(log.(mu[i]), 0.5)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        y[i] .~ Normal.(T[obs[i]], sigma)
         total[i] ~ Normal(sum(T), 0.01 * total[i])
     end
 end
@@ -53,7 +53,7 @@ parameter_law_latent(data) = @brm data begin
     @plate for i in eachindex(total)
         log_T .~ Normal.(log.(mu[i]) .+ b, s)
         T = exp.(log_T)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        y[i] .~ Normal.(T[obs[i]], sigma)
         total[i] ~ Normal(sum(T), 0.01 * total[i])
     end
 end
@@ -64,9 +64,9 @@ predictor_law_latent(data) = @brm data begin
     sigma ~ Exponential(1.0)
     m ~ 1 + x
     @plate for i in eachindex(total)
-        log_T ~ Normal(log.(mu[i]) .+ m[i], 0.5)
+        log_T .~ Normal.(log.(mu[i]) .+ m[i], 0.5)
         T = exp.(log_T)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        y[i] .~ Normal.(T[obs[i]], sigma)
         total[i] ~ Normal(sum(T), 0.01 * total[i])
     end
 end
@@ -77,9 +77,9 @@ vector_parameter_law_latent(data) = @brm data begin
     sigma ~ Exponential(1.0)
     b[1:2] .~ Normal(0.0, 1.0)
     @plate for i in eachindex(total)
-        log_T ~ Normal(log.(mu[i]) .+ b[i], 0.5)
+        log_T .~ Normal.(log.(mu[i]) .+ b[i], 0.5)
         T = exp.(log_T)
-        y[i] ~ Normal(T[obs[i]], sigma)
+        y[i] .~ Normal.(T[obs[i]], sigma)
         total[i] ~ Normal(sum(T), 0.01 * total[i])
     end
 end
@@ -158,11 +158,11 @@ end
     end
     names = [Symbol("z.", i, ".", k) for i in 1:2 for k in 1:4]
     for (law, control) in (
-            (:(z[1:4] .~ Normal.(0, 1)), :(z ~ Normal(zeros(K), 1))),
-            (:(z[1:K] .~ Normal.(0, 1)), :(z ~ Normal(zeros(K), 1))),
-            (:(z .~ Normal.(mu[i], scale)), :(z ~ Normal(mu[i], scale))),
-            (:(z[1:K] .~ Normal.(mu[i], scale)), :(z ~ Normal(mu[i], scale))),
-            (:(z[1:K] .~ Normal.(one_mu[i], scale)), :(z ~ Normal(fill(first(one_mu[i]), K), scale))))
+            (:(z[1:4] .~ Normal.(0, 1)), :(z .~ Normal.(zeros(K), 1))),
+            (:(z[1:K] .~ Normal.(0, 1)), :(z .~ Normal.(zeros(K), 1))),
+            (:(z .~ Normal.(mu[i], scale)), :(z[1:4] .~ Normal.(mu[i], scale))),
+            (:(z[1:K] .~ Normal.(mu[i], scale)), :(z .~ Normal.(mu[i], scale))),
+            (:(z[1:K] .~ Normal.(one_mu[i], scale)), :(z .~ Normal.(fill(first(one_mu[i]), K), scale))))
         reference = RKBRMI(cell(control, data))
         @test coordinate_names(reference.model.layout) == names
         problem = rk_logdensity_problem(reference; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
@@ -239,7 +239,7 @@ end
             $law
             v[i] = z
         end
-        y ~ Normal(sum(v), 1.0)
+        y .~ Normal.(sum(v), 1.0)
     end; mod=@__MODULE__)((; g=[1, 2, 3], K=4, y=[0.5, 1.0, 2.0, 1.5],
         zero=[zeros(4) for _ in 1:3]))
     check_equal(summed(:(z[1:K] .~ Normal.(0.0, s))), summed(:(z .~ Normal.(zero[i], s))),

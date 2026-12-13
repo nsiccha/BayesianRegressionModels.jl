@@ -23,7 +23,7 @@ flat_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         pred[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        obs_y[obs[i]] ~ Normal(pred[i], sigma)
+        obs_y[obs[i]] .~ Normal.(pred[i], sigma)
     end
 end
 
@@ -34,7 +34,7 @@ grouped_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         pred[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        obs_y[i] ~ Normal(pred[i], sigma)
+        obs_y[i] .~ Normal.(pred[i], sigma)
     end
 end
 

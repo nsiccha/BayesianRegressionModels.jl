@@ -32,9 +32,9 @@ cell_latent_model(data) = @brm data begin
     sd(mu, win) ~ LogNormal(-1.0, 0.5)
     mu ~ 1 + (1 | win)
     @plate for i in eachindex(mu)
-        x ~ Normal(loc[i], s)
+        x .~ Normal.(loc[i], s)
         a ~ Normal(0.0, 1.0)
-        y[i] ~ Normal(mu[i] .+ a .+ x, sigma)
+        y[i] .~ Normal.(mu[i] .+ a .+ x, sigma)
     end
 end
 
@@ -60,8 +60,8 @@ positive_cell_latent_model(data) = @brm data begin
     s ~ Exponential(1)
     mu ~ 1 + (1 | win)
     @plate for i in eachindex(mu)
-        x ~ LogNormal(loc[i], s)
-        y[i] ~ Normal(mu[i] .+ log.(x), sigma)
+        x .~ LogNormal.(loc[i], s)
+        y[i] .~ Normal.(mu[i] .+ log.(x), sigma)
     end
 end
 
@@ -71,8 +71,8 @@ population_reading_latent_model(data) = @brm data begin
     m ~ 1 + wc
     mu ~ 1 + (1 | win)
     @plate for i in eachindex(mu)
-        x ~ Normal(m[i] .+ loc[i], 1.0)
-        y[i] ~ Normal(mu[i] .+ x, sigma)
+        x .~ Normal.(m[i] .+ loc[i], 1.0)
+        y[i] .~ Normal.(mu[i] .+ x, sigma)
     end
 end
 
@@ -81,8 +81,8 @@ unit_reading_latent_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | win)
     @plate for i in eachindex(mu)
-        x ~ Normal(mu[i] .+ loc[i], 1.0)
-        y[i] ~ Normal(x, sigma)
+        x .~ Normal.(mu[i] .+ loc[i], 1.0)
+        y[i] .~ Normal.(x, sigma)
     end
 end
 
@@ -91,9 +91,9 @@ deviation_latent_model(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | win)
     @plate for i in eachindex(mu)
-        d ~ Normal(loc[i], 1.0)
+        d .~ Normal.(loc[i], 1.0)
         x = mu[i] .+ d
-        y[i] ~ Normal(x, sigma)
+        y[i] .~ Normal.(x, sigma)
     end
 end
 
@@ -104,8 +104,8 @@ optional_step_model(data) = @brm data begin
     step ~ Normal(0.0, 1.0)
     mu ~ 1 + (1 | win)
     @plate for i in eachindex(mu)
-        x ~ Normal(loc[i], 1.0)
-        y[i] ~ Normal(mu[i] .+ sum(step .+ x), sigma)
+        x .~ Normal.(loc[i], 1.0)
+        y[i] .~ Normal.(mu[i] .+ sum(step .+ x), sigma)
     end
 end
 
@@ -301,7 +301,7 @@ end
         end
         @test err isa BRM.BRMNLMEViewError
         @test occursin("cell latent `x`", sprint(showerror, err))
-        @test occursin("`d ~ Normal(loc[i], s)`", sprint(showerror, err))
+        @test occursin("`d .~ Normal.(loc[i], s)`", sprint(showerror, err))
     end
     # The rewrite the message names is the same model and has a reading.
     m = brm_nlme_model(RKBRMI(deviation_latent_model(data)); ad_backend=NLME_AD)
@@ -324,7 +324,7 @@ unit_latent_model(data) = @brm data begin
     b ~ Normal(0.0, 1.0)
     @plate for p in groups(series)
         m ~ Normal(0.0, 1.0)
-        y[p] ~ Normal(m .+ b .* x[p], sigma)
+        y[p] .~ Normal.(m .+ b .* x[p], sigma)
     end
 end
 
@@ -335,7 +335,7 @@ unit_block_model(data) = @brm data begin
     mu ~ 0 + (1 | series)
     sd(mu, series) = 1.0
     @plate for p in groups(series)
-        y[p] ~ Normal(mu[p] .+ b .* x[p], sigma)
+        y[p] .~ Normal.(mu[p] .+ b .* x[p], sigma)
     end
 end
 
@@ -417,7 +417,7 @@ mg_unit_model(data) = @brm data begin
     @plate for p in groups(series)
         m ~ Normal(0.0, 1.0)
         theta ~ Dirichlet(n, alpha)
-        y[p] ~ Normal(m .+ G[p, :] * theta, sigma)
+        y[p] .~ Normal.(m .+ G[p, :] * theta, sigma)
     end
 end
 

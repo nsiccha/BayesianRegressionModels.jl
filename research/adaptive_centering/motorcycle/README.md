@@ -89,7 +89,7 @@ function adaptive_motorcycle_model()
         sd(sigma, hsgp(x)) ~ LogNormal(0, 4)
         mu ~ hsgp(x; k=20, domain=(-1.5, 1.5))
         log(sigma) ~ hsgp(x; k=20, domain=(-1.5, 1.5))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)((; x, y))
 end
 ```

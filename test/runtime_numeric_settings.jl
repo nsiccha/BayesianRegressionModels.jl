@@ -30,7 +30,7 @@ const FIELD_PRIORS = quote
     sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
     length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(3.0), 0.4)
     length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(1.7), 0.4)
-    y ~ Normal(field, 0.2)
+    y .~ Normal.(field, 0.2)
 end
 footprint(m) = brm(:(begin
     field ~ 0 + gmrf((east, north), time; neighbors=$m)
@@ -43,239 +43,239 @@ end); mod=@__MODULE__)
 hsgp_model(k, c) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(t; k=$k, c=$c)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 tensor_model(k) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(t, s; k=$k, iso=false)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 lkj_model(K, eta) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(:, p) ~ Exponential(1)
     cor(:, p) ~ LKJCholesky($K, $eta)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 domain_model(k, domain) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(t; k=$k, domain=$domain)
     length_scale(:, hsgp(t)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor, upper=24.0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 isolator() = brm(:(begin
     z[1:n] .~ LogNormal.(mu, sd)
-    y ~ Normal(z[idx], 0.2)
+    y .~ Normal.(z[idx], 0.2)
 end); mod=@__MODULE__)
 isolator_literal(mu, sd) = brm(:(begin
     z[1:n] .~ LogNormal.($mu, $sd)
-    y ~ Normal(z[idx], 0.2)
+    y .~ Normal.(z[idx], 0.2)
 end); mod=@__MODULE__)
 # A prior's scalar argument on each route that plans one.
 scale_prior() = brm(:(begin
     sigma ~ Exponential(s)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 scale_prior_literal(s) = brm(:(begin
     sigma ~ Exponential($s)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 value_route_prior() = brm(:(begin
     sigma ~ Exponential(s)
     a ~ Normal(0, 1)
     c = a + 1
-    y ~ Normal(c, sigma)
+    y .~ Normal.(c, sigma)
 end); mod=@__MODULE__)
 derived_prior() = brm(:(begin
     sigma ~ LogNormal(log(s), 0.3)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 derived_prior_literal(s) = brm(:(begin
     sigma ~ LogNormal(log($s), 0.3)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 assigned_prior() = brm(:(begin
     rate = 2 * s
     sigma ~ Exponential(rate)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 population_prior() = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
     effect(mu, x) ~ Normal(loc, scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 population_prior_literal(loc, scale) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
     effect(mu, x) ~ Normal($loc, $scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 term_priors() = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(x; k=5)
     sd(:, hsgp(x)) ~ Exponential(rate)
     length_scale(:, hsgp(x)) ~ LogNormal(lm, ls)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 term_priors_literal(rate, lm, ls) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(x; k=5)
     sd(:, hsgp(x)) ~ Exponential($rate)
     length_scale(:, hsgp(x)) ~ LogNormal($lm, $ls)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 block_sd_prior() = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(:, p) ~ Exponential(rate)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 stratified_lkj(K, eta) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | gr(subject, by=stratum))
     sd(:, p) ~ Exponential(1)
     cor(:, p) ~ LKJCholesky($K, $eta)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 truncated_prior(lo, hi) = brm(:(begin
     sigma ~ truncated(Normal(0.2, 1.1); lower=$lo, upper=$hi)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 restricted_prior(lo) = brm(:(begin
     sigma ~ restricted(Normal(0.2, 1.1), $lo, Inf)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 uniform_prior(lo, hi) = brm(:(begin
     sigma ~ Uniform($lo, $hi)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 mvnormal_scale(s) = brm(:(begin
     w ~ MvNormal(zeros(3), $s)
-    y ~ Normal(sum(w), 0.5)
+    y .~ Normal.(sum(w), 0.5)
 end); mod=@__MODULE__)
 dirichlet_prior(a) = brm(:(begin
     p ~ Dirichlet(3, $a)
-    y ~ Categorical(p)
+    y .~ Categorical(p)
 end); mod=@__MODULE__)
 factor_effects() = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + f
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 known_cor(C) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(:, p) ~ Exponential(1)
     cor(:, p) = $C
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 known_sd(s) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(mu, p, Intercept) = $s
     sd(mu, p, x) ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 known_sd_all(s) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | p | subject)
     sd(:, p) = $s
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 tensor_smooth(k) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + t2(t, s; k=$k)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 multigroup_field(scale; k=3, c=1.5) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(t; k=3, by=g, cor=multigroup((sx, sy), $scale; k=$k, c=$c))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 summary_prior(; location) = brm(:(begin
     sigma ~ Exponential(1)
     b ~ Normal($location, 1)
     m ~ 1 + x
-    y ~ Normal(m + b, sigma)
+    y .~ Normal.(m .+ b, sigma)
 end); mod=@__MODULE__)
 bounded_summary(lower) = brm(:(begin
     sigma ~ truncated(Exponential(1); lower=$lower)
     m ~ 1 + x
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 whole_covariance(mean, covariance) = brm(:(begin
     rho ~ MvNormal($mean, $covariance)
-    y ~ Normal(sum(rho), 1)
+    y .~ Normal.(sum(rho), 1)
 end); mod=@__MODULE__)
 whole_scale(scale) = brm(:(begin
     rho ~ MvNormal(zeros(2), $scale)
-    y ~ Normal(sum(rho), 1)
+    y .~ Normal.(sum(rho), 1)
 end); mod=@__MODULE__)
 whole_concentration(concentration) = brm(:(begin
     w ~ Dirichlet($concentration)
-    y ~ Categorical(w)
+    y .~ Categorical(w)
 end); mod=@__MODULE__)
 clashing_summary() = brm(:(begin
     prior_sum_v ~ Exponential(1)
     b ~ Normal(sum(v), 1)
-    y ~ Normal(b, prior_sum_v)
+    y .~ Normal.(b, prior_sum_v)
 end); mod=@__MODULE__)
 # Level counts (todo `1rv5dd8`): a monotonic term's increments and an ordinal
 # response's thresholds are sized by the data.
 monotonic(head) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + $head(op)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 joint_monotonic() = brm(:(begin
     sigma ~ Exponential(1)
     a ~ 0 + x + mo(op)
     b ~ 0 + x + mo(op)
-    y ~ Normal(a + b, sigma)
+    y .~ Normal.(a + b, sigma)
 end); mod=@__MODULE__)
 cumulative() = brm(:(begin
     eta ~ 0 + x
-    c ~ Ordinal(Cumulative(), LogitLink(), eta)
+    c .~ Ordinal.(Cumulative(), LogitLink(), eta)
 end); mod=@__MODULE__)
 stopping() = brm(:(begin
     eta ~ 0 + x
-    c ~ Ordinal(StoppingRatio(), CloglogLink(), eta; per_threshold=(t,))
+    c .~ Ordinal.(StoppingRatio(), CloglogLink(), eta; per_threshold=(t,))
 end); mod=@__MODULE__)
 ordered_logit() = brm(:(begin
     eta ~ 0 + x
-    c ~ OrderedLogistic(eta)
+    c .~ OrderedLogistic.(eta)
 end); mod=@__MODULE__)
 horseshoe_effect(; local_scale=1.0, global_scale=1.0) = brm(:(begin
     sigma ~ Exponential(1)
     m ~ 1 + x
     effect(m, x) ~ Horseshoe(local_scale=$local_scale, global_scale=$global_scale)
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 horseshoe_two(g1, g2) = brm(:(begin
     sigma ~ Exponential(1)
     m ~ 1 + x + z
     effect(m, x) ~ Horseshoe(global_scale=$g1)
     effect(m, z) ~ Horseshoe(global_scale=$g2)
-    y ~ Normal(m, sigma)
+    y .~ Normal.(m, sigma)
 end); mod=@__MODULE__)
 multigroup_gram(tau) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(t; k=3, by=g, cor=multigroup(Omega, $tau))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 multigroup_method(method) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 0 + hsgp(t; k=3, by=g, cor=multigroup((sx, sy), 0.7; k=3, method=$(QuoteNode(method))))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
 # A channelled field of each form, without `cor` or with a known `Omega`.
 const CHANNEL_FORMS = (; mesh=:(mesh = (vertices=xy, cells=triangles)),
@@ -289,12 +289,12 @@ function channel_field(form::Symbol; cor::Bool=false)
         sd(field, gmrf((east, north), time, channel)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time, channel), space) ~ LogNormal(log(0.4), 0.4)
         length_scale(field, gmrf((east, north), time, channel), time) ~ LogNormal(log(1.7), 0.4)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end); mod=@__MODULE__)
 end
 car_field(type) = brm(:(begin
     mu ~ 1 + car(area; edges=(from, to), type=$(QuoteNode(type)))
-    y ~ Normal(mu, se)
+    y .~ Normal.(mu, se)
 end); mod=@__MODULE__)
 periodic_cell_model(k, period) = brm(:(begin
     sigma ~ Exponential(1)
@@ -302,7 +302,7 @@ periodic_cell_model(k, period) = brm(:(begin
     daily ~ 0 + hsgp(t; k=$k, cov=:periodic, period=$period)
     rows = groups(row_subject => subject)
     @plate for i in eachindex(base)
-        y[rows[i]] ~ Normal(base[i] .+ daily[rows[i]], sigma)
+        y[rows[i]] .~ Normal.(base[i] .+ daily[rows[i]], sigma)
     end
 end); mod=@__MODULE__)
 end
@@ -684,7 +684,7 @@ end
     # A number only the observation reads is the data's: it identifies no prior.
     observed = brm(:(begin
         z[1:n] .~ LogNormal.(0.1, 0.5)
-        y ~ Normal(z[idx], noise)
+        y .~ Normal.(z[idx], noise)
     end); mod=RSM)
     x1, x2 = RKBRMI(observed(merge(ISOLATOR, (; noise=0.2)))), RKBRMI(observed(merge(ISOLATOR, (; noise=0.4))))
     @test BRM._rk_identity_statements(x1) == BRM._rk_identity_statements(x2)

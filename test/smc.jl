@@ -8,16 +8,16 @@ const PPL = ReactiveKernelsPPL
 
 normal_model(d) = @brm d begin
     mu ~ Normal(0, 1)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 scaled_model(d) = @brm d begin
     mu ~ 1 + zscale(x)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 grouped_model(d) = @brm d begin
     mu ~ 1 + (1 | subject)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 function accumulated_input(x, gain)
@@ -39,7 +39,7 @@ end
 scan_model(d) = @brm d begin
     gain ~ Normal(0, 1)
     loc = accumulated_input(x, gain)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 options = SMCOptions(; moves=2, stepsize=0.35, max_tree_depth=4, history_limit=8)

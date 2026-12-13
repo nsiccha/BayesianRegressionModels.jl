@@ -31,9 +31,9 @@ main_statements(brmi) = filter(s -> !(s isa LineNumberNode), emitted_main(brmi).
         c ~ 0 + x1 + mo(rank) + (1 | subject)
         d ~ 0 + x2 + mo(rank)
         e ~ 0 + x2 + mo(rank) + (1 | mm(g1, g2))
-        mu = a * b + c + d + e
+        mu = a .* b + c + d + e
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     stmts = main_statements(brmi)
     main = string(emitted_main(brmi))
@@ -117,7 +117,7 @@ end
     brmi = @brm NAMES_DATA begin
         mu ~ 1 + x1 + mo(rank) + mo1(rank)
         log(sigma) ~ 1 + x2 + mo(rank)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     stmts = main_statements(brmi)
     main = string(emitted_main(brmi))
@@ -140,8 +140,8 @@ end
         mu ~ 1 + x1 + x2 + (1 | p | subject)
         nu ~ 1 + x1 + x2 + (1 | p | subject)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(nu, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(nu, sigma)
     end
     stmts = main_statements(brmi)
     main = string(emitted_main(brmi))
@@ -161,11 +161,11 @@ end
     brmi = @brm data begin
         log(mu) ~ 1 + x1 + (1 + x1 | subject)
         log(shape) ~ 1 + x2
-        count ~ NegativeBinomial2(mu, shape)
+        count .~ NegativeBinomial2.(mu, shape)
         logit(p) ~ 1 + x2
-        hit ~ Bernoulli(p)
+        hit .~ Bernoulli.(p)
         log(lam) ~ 1
-        w ~ Poisson(lam)
+        w .~ Poisson.(lam)
     end
     stmts = main_statements(brmi)
     main = string(emitted_main(brmi))

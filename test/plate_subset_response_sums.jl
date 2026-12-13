@@ -34,7 +34,7 @@ columns(d) = (; d.x, d.g, d.pos_pub, d.y_pub, d.g_sup, d.cells, d.R)
 poisson_model(d) = @brm columns(d) begin
     log(lam) ~ 1 + x + (1 | g)
     lam_pub = lam[pos_pub]
-    y_pub ~ Poisson(lam_pub)
+    y_pub .~ Poisson.(lam_pub)
     rows = groups(g_sup => cells)
     @plate for k in eachindex(R)
         R[k] ~ Poisson(sum(lam[rows[k]]))
@@ -44,7 +44,7 @@ nb_model(d) = @brm columns(d) begin
     phi ~ Exponential(0.2)
     log(lam) ~ 1 + x + (1 | g)
     lam_pub = lam[pos_pub]
-    y_pub ~ NegativeBinomial2(lam_pub, phi)
+    y_pub .~ NegativeBinomial2.(lam_pub, phi)
     rows = groups(g_sup => cells)
     @plate for k in eachindex(R)
         R[k] ~ NegativeBinomial2(sum(lam[rows[k]]), phi)

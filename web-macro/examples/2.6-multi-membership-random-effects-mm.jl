@@ -3,4 +3,4 @@
 # status: deprioritized
 
 loc ~ 1 + (1 | mm(g1, g2))
-y1 ~ Normal(loc, 1)
+y1 .~ Normal.(loc, 1)

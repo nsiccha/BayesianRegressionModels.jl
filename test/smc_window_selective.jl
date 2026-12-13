@@ -147,7 +147,7 @@ end
 positive_window(data) = @brm data begin
     z[1:nb] .~ Exponential(2)
     mu = z[block]
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 
 @stestset "Repeated selective carries retain bounded summaries" begin

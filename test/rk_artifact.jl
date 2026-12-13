@@ -44,7 +44,7 @@ function _gaussian_brmi()
     return @brm _DF begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
 end
 
@@ -127,7 +127,7 @@ end
     brmi = @brm data begin
         offset ~ Normal(0, 1)
         mu = ArtifactGensymBindingSource.original_affine(x, offset)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end
     artifact = BRM.emit_rk_artifact(brmi; case_id="gensym-provider-binding")
     # Emission also retains distribution constructors. Select the provider's
@@ -168,7 +168,7 @@ end
     brmi = @brm wdf begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ weighted(Normal(mu, sigma), fweights(n))
+        y .~ weighted.(Normal.(mu, sigma), fweights(n))
     end
     a = BRM.emit_rk_artifact(brmi; case_id="fixture-weighted")
     @test [BRM._rk_source_definition(d).name for d in a.defs] == [:brm_population_effects]
@@ -252,7 +252,7 @@ end
     ranef_brmi = @brm ranef_df begin
         mu ~ 1 + x + (1 + x | ID | g)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     ranef_plan = BRM._brm_rk_plan(ranef_brmi)
     @test length(ranef_plan.ranef_buckets) == 1
@@ -313,7 +313,7 @@ function _write_probe(dir::AbstractString)
         println(io, "builder = @brm begin")
         println(io, "    mu ~ 1 + x")
         println(io, "    sigma ~ Exponential(1)")
-        println(io, "    y ~ Normal(mu, sigma)")
+        println(io, "    y .~ Normal.(mu, sigma)")
         println(io, "end")
         println(io, "# APPEND-LAYER1-END")
         println(io, "PROBE = (; builder, data,")

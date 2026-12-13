@@ -23,13 +23,13 @@ function producer_plate_model(indirect)
                 signal[p] = exp(a[p]) .* paths[p] .+ b[p]
             end
             @plate for i in eachindex(y)
-                y[i] ~ Normal(signal[reader[i]][positions[i]], 1.0)
+                y[i] .~ Normal.(signal[reader[i]][positions[i]], 1.0)
             end
         end
     else
         quote
             @plate for i in eachindex(y)
-                y[i] ~ Normal(exp(a[reader[i]]) .* paths[reader[i]][positions[i]] .+ b[reader[i]], 1.0)
+                y[i] .~ Normal.(exp(a[reader[i]]) .* paths[reader[i]][positions[i]] .+ b[reader[i]], 1.0)
             end
         end
     end

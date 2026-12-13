@@ -61,7 +61,7 @@ end
         @plate for i in eachindex(subject)
             loc[i] = exp(eta[i]) .+ time[obs[i]]
         end
-        y ~ censored(Normal(loc, addprop(loc, sigma_add, sigma_prop)); lower=lloq)
+        y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
     end
     data = merge(combinator_data, (; lloq=[[0.1, 0.1], [0.1]]))
     top = describe(formula, data)
@@ -106,7 +106,7 @@ end
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(subject)
             loc[i] = exp(eta[i]) .+ time[obs[i]]
-            y[i] ~ truncated(Normal(loc[i], 0.3); lower=0.0)
+            y[i] .~ truncated.(Normal.(loc[i], 0.3), 0.0, nothing)
         end
     end
     weighted_token = @brm begin

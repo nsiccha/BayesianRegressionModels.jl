@@ -41,7 +41,7 @@ const icm_sd = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=Omega)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # Per-level amplitudes and length scales under a constant level correlation.
 const icm_both = @brm begin
@@ -49,32 +49,32 @@ const icm_both = @brm begin
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=Omega)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
     log(length_scale(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const icm_known = @brm begin
     mu ~ 1 + hsgp(t; k=5, by=g, cor=C)
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # The reporter's shape: one two-dimensional field per level.
 const icm_2d = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     mu ~ 0 + hsgp(t, u; k=4, by=g, cor=Omega)
     log(sd(hsgp(t, u))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const mg_sd = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     tau ~ LogNormal(0.0, 1.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=multigroup(Omega, tau))
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const mg_2d = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     mu ~ 0 + hsgp(t, u; k=4, by=g, cor=multigroup(Omega, 0.7))
     log(sd(hsgp(t, u))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 # The multigroup coherence over the levels' coordinates, with a declared
@@ -83,12 +83,12 @@ const mgc_sd = @brm begin
     lambda ~ LogNormal(5.7, 0.3; lower=230.0)
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), lambda; k=6))
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const mgd_sd = @brm begin
     mu ~ 1 + t + hsgp(t; k=5, by=g, cor=multigroup((sx, sy); k=6))
     log(sd(hsgp(t))) ~ 1 + (1 | g)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
@@ -126,7 +126,7 @@ end
         tau ~ LogNormal(0.0, 1.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup(Omega, tau))
         log(length_scale(hsgp(t))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "with a hyper-predicted length scale is refused" SBBRMI(mg_rho(df); mod=@__MODULE__)
     @test_throws "with a hyper-predicted length scale is refused" RKBRMI(mg_rho(df))
@@ -135,7 +135,7 @@ end
     mgc_rho = @brm begin
         mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy); k=6))
         log(length_scale(hsgp(t))) ~ 1 + (1 | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "with a hyper-predicted length scale is refused" SBBRMI(mgc_rho(df); mod=@__MODULE__)
     @test_throws "with a hyper-predicted length scale is refused" RKBRMI(mgc_rho(df))

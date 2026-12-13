@@ -28,17 +28,17 @@ df = (;
 )
 
 concise_builder = @brm begin
-    y_cat ~ CategoricalLogit(@brm(1 + x + prog))
+    y_cat .~ CategoricalLogit.(@brm(1 + x + prog))
 end
 
 explicit_builder = @brm begin
     cat_eta2 ~ 1 + x + prog
     cat_eta3 ~ 1 + x + prog
-    y_cat ~ CategoricalLogit(cat_eta2, cat_eta3)
+    y_cat .~ CategoricalLogit.(cat_eta2, cat_eta3)
 end
 
 distributional_builder = @brm begin
-    y ~ Normal(@brm(1 + x), exp(@brm(1)))
+    y .~ Normal.(@brm(1 + x), exp(@brm(1)))
 end
 
 keyword_builder = @brm begin
@@ -66,7 +66,7 @@ end
     @test outcome.family === CategoricalLogit
     @test [x.link_lp for x in linear_predictor_args(outcome)] == collect(lp_names)
     @test [x.link_fn for x in linear_predictor_args(outcome)] == [identity]
-    @test occursin("y_cat ~ CategoricalLogit(eachrow(y_cat_nested_arg1))",
+    @test occursin("y_cat .~ CategoricalLogit(eachrow(y_cat_nested_arg1))",
                    string(brmi))
     # Another class count is the same declaration.
     four = concise_builder(merge(df, (; y_cat=[20, 10, 30, 40, 30, 10])))
@@ -74,7 +74,7 @@ end
 
     # A factor column keeps one scalar predictor per class.
     factor_builder = @brm begin
-        y_cat ~ CategoricalLogit(@brm(1 + x + g))
+        y_cat .~ CategoricalLogit.(@brm(1 + x + g))
     end
     factored = factor_builder(merge(df, (; g=[1, 2, 1, 2, 1, 2])))
     @test [x.name for x in linear_predictors(factored)] ==
@@ -123,7 +123,7 @@ end
     @test SBBRMI(explicit; mod=@__MODULE__) isa SBBRMI
 
     unmarked_expression = @brm begin
-        y_cat ~ CategoricalLogit(1 + x)
+        y_cat .~ CategoricalLogit.(1 .+ x)
     end
     # Unmarked arguments keep ordinary expression semantics: one expression is
     # one predictor, so three outcome levels against one predictor fails the

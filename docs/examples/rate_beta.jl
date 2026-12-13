@@ -67,7 +67,7 @@ b_g = @brm begin
     effect(mu, areaE) ~ Normal(0, 2.5)
     effect(mu, areaF) ~ Normal(0, 2.5)
     phi ~ Exponential(1)
-    claim ~ Gamma(phi, mu / phi)
+    claim .~ Gamma.(phi, mu / phi)
 end
 sb = SBBRMI(b_g((; claim=ck, dummies...)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "gamma_claim.stan"))
@@ -85,7 +85,7 @@ b_b0 = @brm begin
     logit(mu) ~ 1
     effect(mu, Intercept) ~ Normal(0, 2.5)
     kappa ~ Gamma(2.0, 1000.0)
-    p ~ Beta(mu * kappa, (1 - mu) * kappa)
+    p .~ Beta.(mu * kappa, (1 .- mu) * kappa)
 end
 sb = SBBRMI(b_b0((; p=psim)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "beta_sim.stan"))
@@ -113,7 +113,7 @@ b_bd = @brm begin
     effect(mu, Intercept) ~ Normal(0, 2.5)
     effect(mu, ddz) ~ Normal(0, 2.5)
     kappa ~ Gamma(2.0, 1000.0)
-    p ~ Beta(mu * kappa, (1 - mu) * kappa)
+    p .~ Beta.(mu * kappa, (1 .- mu) * kappa)
 end
 sb = SBBRMI(b_bd((; p=pdirt, ddz=ddz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "beta_dirt.stan"))
@@ -149,7 +149,7 @@ b_ba = @brm begin
     logit(mu) ~ 1
     effect(mu, Intercept) ~ Normal(0, 2.5)
     kappa ~ Gamma(2.0, 1000.0)
-    bavg ~ Beta(mu * kappa, (1 - mu) * kappa)
+    bavg .~ Beta.(mu * kappa, (1 .- mu) * kappa)
 end
 sb = SBBRMI(b_ba((; bavg=Float64.(bdf.bavg))); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "beta_bat.stan"))
@@ -165,7 +165,7 @@ b_bl = @brm begin
     effect(mu, Intercept) ~ Normal(0, 2.5)
     effect(mu, shz) ~ Normal(0, 2.5)
     kappa ~ Gamma(2.0, 1000.0)
-    bavg ~ Beta(mu * kappa, (1 - mu) * kappa)
+    bavg .~ Beta.(mu * kappa, (1 .- mu) * kappa)
 end
 sb = SBBRMI(b_bl((; bavg=Float64.(bdf0.bavg), shz=shz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "beta_lag.stan"))

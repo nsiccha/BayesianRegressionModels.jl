@@ -11,7 +11,7 @@ include(joinpath(@__DIR__, "testset_filter.jl"))
         scale ~ Exponential(1.0)
         slope ~ Normal(0.0, scale)
         mu = slope * dose
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     prior = RKBRMI(model((; dose=[1.0, 2.0])))
     draws = rk_prior_draws(prior, 2048; seed=839)
@@ -45,7 +45,7 @@ end
         sigma ~ Exponential(1.0)
         slope ~ Normal(0.0, sigma)
         mu = slope * dose
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     prior = RKBRMI(model((; dose=[1.0, 2.0])))
     batch = rk_prior_draws(prior, 4; seed=723)
@@ -101,7 +101,7 @@ end
 @stestset "prior replay keeps the fitted HSGP basis on constant designs" begin
     model = @brm begin
         mu ~ 0 + hsgp(t; k=3)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     times = [-1.0, 0.5, 2.0, 3.0]
     prior = RKBRMI(model((; t=times)))
@@ -122,7 +122,7 @@ end
         scale ~ Exponential(1.0)
         slope ~ Normal(0.0, scale)
         mu = slope * dose
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     prior = RKBRMI(model((; dose=[1.0, 2.0])))
     fit = BRM._rk_prior_values(prior).backend
@@ -204,7 +204,7 @@ end
     model_regression = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     model_direct = @brm begin
         a ~ Normal(0, 1)
@@ -214,7 +214,7 @@ end
         scale ~ Exponential(1.0)
         slope ~ Normal(0.0, scale)
         mu = slope * dose
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     model_scalar_constant_prior = @brm begin
         a ~ Normal(a0, 1)
@@ -223,11 +223,11 @@ end
     model_group_effects = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     model_hsgp = @brm begin
         mu ~ 0 + hsgp(t; k=3)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     model_restricted_moving = @brm begin
         center ~ Normal(0, 1)
@@ -252,12 +252,12 @@ end
     model_measurement_error = @brm begin
         mu ~ 1 + me(x, 0.5)
         latent(mu, me(x)) ~ Normal(0.5, 1.5)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     model_bound_and_omitted = @brm begin
         mu ~ 1 + x
-        y1 ~ Normal(mu, 1.0)
-        y2 ~ Normal(mu, 1.0)
+        y1 .~ Normal.(mu, 1.0)
+        y2 .~ Normal.(mu, 1.0)
     end
     cases = Pair{String,Any}[
         "regression" => model_regression((; x=[-0.2, 0.4, 0.8])),

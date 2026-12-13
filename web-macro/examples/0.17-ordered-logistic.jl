@@ -3,4 +3,4 @@
 # status: open
 
 loc ~ 1 + a
-c1 ~ OrderedLogistic(loc)
+c1 .~ OrderedLogistic.(loc)

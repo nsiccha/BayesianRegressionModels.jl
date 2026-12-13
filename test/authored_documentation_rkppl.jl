@@ -9,7 +9,7 @@ const DOC_NATIVE_EXT = Base.get_extension(DOC_NATIVE_BRM, :BayesianRegressionMod
         "Expected response."
         mu = theta .* x
         "Measured response."
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     data = (; x=[-.4, .2, .8], y=[.1, .3, .7])
     model = brm(source; mod=@__MODULE__)(data)

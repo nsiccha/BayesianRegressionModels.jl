@@ -5,4 +5,4 @@
 
 loc ~ 1 + ztime
 log(y_scale) ~ 0 + assay_idx
-y ~ Normal(loc, y_scale)
+y .~ Normal.(loc, y_scale)

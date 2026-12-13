@@ -50,8 +50,8 @@ const JOINT = @brm begin
                     reference_scale=sigma_pk, include=(:population, :contrasts))
     sd(qt_base, p) ~ r2d2(reference_scale=sigma_qt)
     cor(:, p) ~ LKJCholesky(2, 2)
-    conc ~ Normal(log_Vc, sigma_pk)
-    qt ~ Normal(qt_base, sigma_qt)
+    conc .~ Normal.(log_Vc, sigma_pk)
+    qt .~ Normal.(qt_base, sigma_qt)
 end
 const JOINT_SUPPLIED = @brm begin
     sigma_pk ~ Exponential(1)
@@ -64,8 +64,8 @@ const JOINT_SUPPLIED = @brm begin
                     reference_scale=sigma_pk, include=(:population, :contrasts))
     sd(qt_base, p) ~ r2d2(reference_scale=sigma_qt)
     cor(:, p) ~ LKJCholesky(2, 2)
-    conc ~ Normal(log_Vc, sigma_pk)
-    qt ~ Normal(qt_base, sigma_qt)
+    conc .~ Normal.(log_Vc, sigma_pk)
+    qt .~ Normal.(qt_base, sigma_qt)
 end
 joint_literal(loc, scale) = eval(:(@brm begin
     sigma_pk ~ Exponential(1)
@@ -78,8 +78,8 @@ joint_literal(loc, scale) = eval(:(@brm begin
                     reference_scale=sigma_pk, include=(:population, :contrasts))
     sd(qt_base, p) ~ r2d2(reference_scale=sigma_qt)
     cor(:, p) ~ LKJCholesky(2, 2)
-    conc ~ Normal(log_Vc, sigma_pk)
-    qt ~ Normal(qt_base, sigma_qt)
+    conc .~ Normal.(log_Vc, sigma_pk)
+    qt .~ Normal.(qt_base, sigma_qt)
 end))
 
 # The whole-predictor form: the intercept and `wt` keep their own Normal and
@@ -91,21 +91,21 @@ const FLAT = @brm begin
     effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
     effect(log_CL, Intercept) ~ Normal(qt_loc, qt_scale)
     effect(log_CL, wt) ~ Normal(0.0, qt_scale)
-    conc ~ Normal(log_CL, 1)
+    conc .~ Normal.(log_CL, 1)
 end
 const FLAT_SUPPLIED = @brm begin
     log_CL ~ 1 + wt + age + (1 | p | subject)
     effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
     effect(log_CL, Intercept) ~ Normal(qt_loc, qt_scale)
     effect(log_CL, wt) ~ Normal(0.0, qt_scale)
-    conc ~ Normal(log_CL, 1)
+    conc .~ Normal.(log_CL, 1)
 end
 flat_literal(loc, scale) = eval(:(@brm begin
     log_CL ~ 1 + wt + age + (1 | p | subject)
     effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
     effect(log_CL, Intercept) ~ Normal($loc, $scale)
     effect(log_CL, wt) ~ Normal(0.0, $scale)
-    conc ~ Normal(log_CL, 1)
+    conc .~ Normal.(log_CL, 1)
 end))
 
 const FORMS = (
@@ -166,7 +166,7 @@ end
         log_CL ~ 1 + wt + age + (1 | p | subject)
         effect(log_CL, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5)
         effect(log_CL, Intercept) ~ Normal(0.0, intercept_scale)
-        conc ~ Normal(log_CL, 1)
+        conc .~ Normal.(log_CL, 1)
     end
     code = stan_code(sb(sampled(PANEL)))
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok

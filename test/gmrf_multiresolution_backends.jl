@@ -32,7 +32,7 @@ function multiresolution_model(data; channels=false)
             sd(field, gmrf((east, north), time, channel)) = 1.1
             length_scale(field, gmrf((east, north), time, channel), space) = 3.0
             length_scale(field, gmrf((east, north), time, channel), time) = 13.0
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end
     end
     @brm data begin
@@ -40,7 +40,7 @@ function multiresolution_model(data; channels=false)
         sd(field, gmrf((east, north), time)) ~ Exponential(0.7)
         length_scale(field, gmrf((east, north), time), space) ~ LogNormal(log(3.0), 0.4)
         length_scale(field, gmrf((east, north), time), time) ~ LogNormal(log(13.0), 0.4)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
 end
 function multiresolution_native(model; id="gmrf-multiresolution")
@@ -333,7 +333,7 @@ end
     model = @brm input begin
         a ~ 0 + gmrf((east,north),time,channel; multiresolution=3, cor=corr)
         b ~ 0 + gmrf((east2,north2),time,channel; multiresolution=2, cor=corr)
-        y ~ Normal(a .+ b, .2)
+        y .~ Normal.(a .+ b, .2)
     end
     fx = multiresolution_native(model; id="gmrf-multiresolution-two-fields")
     terms = [t for p in BRM._rk_replay_predictors(fx.rk.plan) for t in p.terms if t.kind === :gmrf]
@@ -364,18 +364,18 @@ end
     data = multiresolution_data()
     builder = @brm begin
         field ~ 0 + gmrf((east,north),time; multiresolution=3)
-        y ~ Normal(field,.2)
+        y .~ Normal.(field,.2)
     end
     d = brm_descriptor(builder,data;mod=@__MODULE__,name=:shared_ou)
     @test occursin("temporal exponential covariance is exact",string(brm_description(d)))
     @test occursin("zeitliche Kovarianz",string(brm_description(d;texts=description_texts(:de))))
     @test_throws ArgumentError SBBRMI(@brm data begin
         field ~ 0 + gmrf((east,north),time; multiresolution=3,neighbors=3)
-        y ~ Normal(field,.2)
+        y .~ Normal.(field,.2)
     end)
     @test_throws ArgumentError SBBRMI(@brm data begin
         field ~ 0 + gmrf((east,north),time; multiresolution=0)
-        y ~ Normal(field,.2)
+        y .~ Normal.(field,.2)
     end)
 end
 
@@ -387,7 +387,7 @@ end
         sd(field,gmrf((east,north),time,channel)) = 1.2
         length_scale(field,gmrf((east,north),time,channel),space) = .4
         length_scale(field,gmrf((east,north),time,channel),time) = 13.0
-        y ~ Normal(field,.2)
+        y .~ Normal.(field,.2)
     end
     sb = SBBRMI(model;mod=@__MODULE__)
     problem = StanBlocks.stan_instantiate(sb)

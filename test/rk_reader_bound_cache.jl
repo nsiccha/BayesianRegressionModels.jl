@@ -19,7 +19,7 @@ function build(data)
             selected = positions[picks]
             return exp(rate) .* selected
         end
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
     end
 end
 
@@ -55,7 +55,7 @@ function build_events(data)
         loc ~ kernel(log_k, log_v, log_a, observed_reads, kinds, gaps, amounts) do lk, lv, la, observed_reads, kinds, gaps, amounts
             return event_subject(observed_reads, kinds, gaps, amounts, lk, lv, la)
         end
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
     end
 end
 end

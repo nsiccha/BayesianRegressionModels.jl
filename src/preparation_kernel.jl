@@ -38,11 +38,19 @@ end
 # declaration — broadcasts over whatever frame reads it, so it names no row axis.
 _brm_push_data_column!(acc, column::Symbol, values) = push!(acc, (column, values))
 _brm_push_data_column!(_acc, ::Symbol, ::Number) = nothing
+
+# The entries consumed by a whole-value reduction supply no row axis for
+# its result. For example, the window in offset(sum(f(a, window))) can have
+# any length. A dotted call or a reduction with dims still has output axes.
+_brm_whole_reductions() = (sum, mean, std, var, minimum, maximum, length)
 _brm_collect_data_columns!(acc, x::ExprColumn) = begin
-    getf(x) === (~) && return nothing
+    f = getf(x)
+    f === (~) && return nothing
+    f isa Function && f in _brm_whole_reductions() && length(getargs(x)) == 1 &&
+        isempty(getkwargs(x)) && return nothing
     for a in getargs(x); _brm_collect_data_columns!(acc, a); end
     for (key, v) in pairs(getkwargs(x))
-        _brm_row_keyword(getf(x), Val(key)) && _brm_collect_data_columns!(acc, v)
+        _brm_row_keyword(f, Val(key)) && _brm_collect_data_columns!(acc, v)
     end
     nothing
 end

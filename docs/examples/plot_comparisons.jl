@@ -32,7 +32,7 @@ b = @brm begin
     effect(lambda, persons) ~ Normal(0, 2.5)
     effect(lambda, child) ~ Normal(0, 2.5)
     zi0 ~ Beta(2, 2)
-    count ~ ZeroInflatedPoisson(lambda, zi0)
+    count .~ ZeroInflatedPoisson.(lambda, zi0)
 end
 sb = SBBRMI(b(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb;

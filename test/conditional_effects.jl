@@ -61,17 +61,17 @@ cond_builder = @brm begin
     muE ~ 1 + x
     log(muLN) ~ 1 + x
     log(muNB2) ~ 1 + x
-    yN ~ Normal(muN, sigma)
-    yB ~ BernoulliLogit(muB)
-    yNB ~ NegativeBinomial2(exp(muNB), phi)
-    yG ~ Gamma(exp(aA), theta)
-    yBi ~ BinomialLogit(n, muBi)
-    yBi2 ~ BinomialLogit(10, muBi2)
-    yP ~ Poisson(exp(muP))
-    yE ~ Exponential(exp(muE))
-    yBe ~ Bernoulli(p)
-    yLN ~ Normal(muLN, sigma)
-    yNB2 ~ NegativeBinomial2(muNB2, phi)
+    yN .~ Normal.(muN, sigma)
+    yB .~ BernoulliLogit.(muB)
+    yNB .~ NegativeBinomial2.(exp.(muNB), phi)
+    yG .~ Gamma.(exp.(aA), theta)
+    yBi .~ BinomialLogit.(n, muBi)
+    yBi2 .~ BinomialLogit.(10, muBi2)
+    yP .~ Poisson.(exp.(muP))
+    yE .~ Exponential.(exp.(muE))
+    yBe .~ Bernoulli.(p)
+    yLN .~ Normal.(muLN, sigma)
+    yNB2 .~ NegativeBinomial2.(muNB2, phi)
 end
 
 d = brm_descriptor(cond_builder, cond_df; mod=@__MODULE__, name=:cond_fixture)
@@ -128,7 +128,7 @@ end
     int_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + zscale(k)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     di = brm_descriptor(int_builder, int_df; mod=@__MODULE__, name=:cond_int)
     grid = brm_prediction_grid(di; focal=:k, n=25)
@@ -145,7 +145,7 @@ end
     mi_builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        mi(y) ~ Normal(mu, sigma)
+        mi(y) .~ Normal.(mu, sigma)
     end
     dm = brm_descriptor(mi_builder, mi_df; mod=@__MODULE__, name=:cond_mi)
     grid_mi = brm_prediction_grid(dm; focal=:x, n=3)
@@ -244,7 +244,7 @@ end
     w_df = (; x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 1.5])
     w_builder = @brm begin
         mu ~ 1 + x
-        y ~ Weibull(2.0, mu)
+        y .~ Weibull.(2.0, mu)
     end
     dw = brm_descriptor(w_builder, w_df; mod=@__MODULE__, name=:cond_weibull)
     grid_w = brm_prediction_grid(dw; focal=:x, n=3)
@@ -257,7 +257,7 @@ end
     t_sum = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu + x, sigma)
+        y .~ Normal.(mu + x, sigma)
     end
     dt = brm_descriptor(t_sum, t_df; mod=@__MODULE__, name=:cond_tangled)
     grid_t = brm_prediction_grid(dt; focal=:x, n=3)
@@ -265,7 +265,7 @@ end
     t_log = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(log(mu), sigma)
+        y .~ Normal.(log.(mu), sigma)
     end
     dl2 = brm_descriptor(t_log, t_df; mod=@__MODULE__, name=:cond_loglink)
     grid_l2 = brm_prediction_grid(dl2; focal=:x, n=3)
@@ -277,8 +277,8 @@ end
     ch_builder = @brm begin
         s ~ Exponential(1)
         mu ~ 1 + x
-        y1 ~ Normal(mu, s)
-        y2 ~ Normal(y1, s)
+        y1 .~ Normal.(mu, s)
+        y2 .~ Normal.(y1, s)
     end
     dch = brm_descriptor(ch_builder, ch_df; mod=@__MODULE__, name=:cond_chain)
     grid_ch = brm_prediction_grid(dch; focal=:x, n=3)
@@ -566,7 +566,7 @@ end
     fb = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     fd = brm_descriptor(fb, fdf; mod=@__MODULE__, name=:cond_fused)
     fgrid = brm_prediction_grid(fd; focal=:x, n=6)

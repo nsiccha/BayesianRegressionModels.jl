@@ -4,7 +4,7 @@ using StanBlocks
     data=(;x=[-1.,0.,1.,2.,3.,4.],g=[1,1,2,2,3,3],y=[.2,.3,.5,.6,.9,1.1])
     m=@brm data begin
         mu ~ 1+(1|a|g)+(1+x|b|g)
-        y ~ censored(Normal(mu,1.0);lower=0.0)
+        y .~ censored.(Normal.(mu,1.0);lower=0.0)
     end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete

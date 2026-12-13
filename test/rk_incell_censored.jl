@@ -19,9 +19,9 @@ const CENSORED_CELL = @brm begin
     rows = groups(row_subject => subject)
     @plate for i in eachindex(location)
         mean[i] = location[i] .+ time[rows[i]]
-        y[rows[i]] ~ censored(
-            Normal(mean[i], addprop(mean[i], sigma_add, sigma_prop));
-            lower=limit[rows[i]])
+        y[rows[i]] .~ censored.(
+            Normal.(mean[i], addprop(mean[i], sigma_add, sigma_prop)),
+            limit[rows[i]], nothing)
     end
 end
 
@@ -81,9 +81,9 @@ const WEIGHTED_CENSORED_CELL = @brm begin
     rows = groups(row_subject => subject)
     @plate for i in eachindex(location)
         mean[i] = location[i] .+ time[rows[i]]
-        y[rows[i]] ~ weighted(censored(
-            Normal(mean[i], addprop(mean[i], sigma_add, sigma_prop));
-            lower=limit[rows[i]]), w[rows[i]])
+        y[rows[i]] .~ weighted.(censored.(
+            Normal.(mean[i], addprop(mean[i], sigma_add, sigma_prop)),
+            limit[rows[i]], nothing), w[rows[i]])
     end
 end
 

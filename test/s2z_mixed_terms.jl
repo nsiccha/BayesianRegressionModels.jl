@@ -145,21 +145,21 @@ end
 
 two_groupings = @brm begin
     mu ~ 1 + x + (1 | region_g) + (1 | district_g)
-    y ~ Poisson(exp(mu))
+    y .~ Poisson.(exp.(mu))
 end
 
 # Intercept and slope as two one-margin `|ID|` buckets on the S2Z grouping.
 id_two_groupings = @brm begin
     mu ~ 1 + x + (1 | a | region_g) + (0 + x | b | region_g) + (1 | district_g)
     sd(:, b) ~ Exponential(2)
-    y ~ Poisson(exp(mu))
+    y .~ Poisson.(exp.(mu))
 end
 
 # Uncorrelated intercept and slope (`||` splits them into `region_g__nocor__k`
 # margins) beside a second grouping.
 nocor_two_groupings = @brm begin
     mu ~ 1 + x + (1 + x || region_g) + (1 | district_g)
-    y ~ Poisson(exp(mu))
+    y .~ Poisson.(exp.(mu))
 end
 
 # The consumer's shape on flat rows: a categorical block, an HSGP and a nested
@@ -168,8 +168,8 @@ margins = @brm begin
     alpha_r ~ 1 + x + factor(c3) + hsgp(xc, yc; k=3) + (1 | region_g) +
         (1 | kreis | district_g)
     alpha_i ~ 1 + x + hsgp(xc, yc; k=3) + (1 | region_g) + (1 | kreis | district_g)
-    yr ~ Poisson(exp(alpha_r))
-    yi ~ Poisson(exp(alpha_i))
+    yr .~ Poisson.(exp.(alpha_r))
+    yi .~ Poisson.(exp.(alpha_i))
 end
 
 @testset "S2Z beside a second grouping" begin
@@ -237,10 +237,10 @@ plate_margins(data) = @brm data begin
     sd(:, region_r) ~ Exponential(0.5)
     sd(:, region_i) ~ Exponential(1)
     @plate for d in eachindex(alpha_r)
-        count_r[d] ~ Poisson(exp.(log_exposure[d] .+ alpha_r[d]))
+        count_r[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha_r[d]))
     end
     @plate for d in eachindex(alpha_i)
-        count_i[d] ~ Poisson(exp.(log_exposure[d] .+ alpha_i[d]))
+        count_i[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha_i[d]))
     end
 end
 
@@ -341,7 +341,7 @@ end
     # refused: the selected block itself must be scalar and independent.
     correlated = @brm begin
         mu ~ 1 + x + (1 + x | region_g) + (1 | district_g)
-        y ~ Poisson(exp(mu))
+        y .~ Poisson.(exp.(mu))
     end
     @test_throws ArgumentError SBBRMI(correlated(FLAT); mod=@__MODULE__,
         s2z_groups=[:region_g], s2z_rho=0.0)
@@ -350,8 +350,8 @@ end
     shared = @brm begin
         alpha_r ~ 1 + x + (1 | region | region_g)
         alpha_i ~ 1 + x + (1 | region | region_g)
-        yr ~ Poisson(exp(alpha_r))
-        yi ~ Poisson(exp(alpha_i))
+        yr .~ Poisson.(exp.(alpha_r))
+        yi .~ Poisson.(exp.(alpha_i))
     end
     err = try
         SBBRMI(shared(FLAT); mod=@__MODULE__, s2z_groups=[:region_g], s2z_rho=0.0)
@@ -439,7 +439,7 @@ end
 @testset "S2Z and total cells share the joint adaptive wrapper" begin
     mixed = @brm begin
         mu ~ 1 + x + hsgp(xc, yc; k=3) + (1 | region_g) + (1 | district_g)
-        y ~ Poisson(exp(mu))
+        y .~ Poisson.(exp.(mu))
     end
     sb = SBBRMI(mixed(FLAT); mod=@__MODULE__, s2z_groups=[:region_g], s2z_rho=1.0, total_groups=:auto)
     problem = StanBlocks.stan_instantiate(sb.model;
@@ -457,7 +457,7 @@ end
     totals = @brm begin
         mu ~ 1 + x + (1 | district_g)
         log(sigma) ~ 1 + (1 | region_g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     df = (; FLAT..., y=randn(Xoshiro(9), length(FLAT.x)))
     sbt = SBBRMI(totals(df); mod=@__MODULE__, total_groups=[:region_g])

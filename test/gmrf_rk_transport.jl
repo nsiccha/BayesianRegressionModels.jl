@@ -15,7 +15,7 @@ function gmrf_transport_model(known, sampled_correlation)
         sd(field, gmrf((east, north), time, channel)) = 1.2
         length_scale(field, gmrf((east, north), time, channel), space) = 0.4
         length_scale(field, gmrf((east, north), time, channel), time) = 1.7
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
 end
 

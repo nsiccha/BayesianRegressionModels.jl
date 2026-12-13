@@ -24,107 +24,107 @@ using BayesianRegressionModels, Distributions, Statistics
 zscaled(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 centered(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + center(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 standardized(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + standardize(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 zscaled_log(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(log(x))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 factors(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + g + gs + mo(r)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 grouped(d) = @brm d begin
     sigma ~ Exponential(1)
     xbar = constant(mean(x))
     mu ~ 1 + zscale(x) + (1 + z | subject)
     effect(mu, Intercept) ~ Normal(xbar, 1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=5)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_rows(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=5, rows=keep)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_2d(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x, z; k=(3, 3))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_orthogonal(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + hsgp(x; k=5, orthogonal_to=:linear)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_orthogonal_domain(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + hsgp(x; k=5, domain=(0.0, 7.0), orthogonal_to=:linear)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_2d_centered(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x, z; k=(3, 3), orthogonal_to=:intercept)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_rows_centered(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=5, rows=keep, orthogonal_to=:intercept)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 # `by=`: each level's projection is fitted on that level's rows.
 smooth_grouped_centered(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x, z; k=(3, 3), by=gs, orthogonal_to=:intercept)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_grouped_linear(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + hsgp(x; k=5, by=gs, orthogonal_to=:linear)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 smooth_clamped(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=5, extrapolate=:clamp)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 thin_plate(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + s(x)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 tensor(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + t2(x, z)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 shrunk(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + gs + (1 | subject)
     effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 completed(d) = @brm d begin
     sigma ~ Exponential(1)
-    mi(xm) ~ LogNormal(0.5, 0.6)
+    mi(xm) .~ LogNormal.(0.5, 0.6)
     mu ~ 1 + standardize(xm)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 end
 const FM = FittedStateModels
@@ -314,12 +314,12 @@ end
     end
     linear = @brm begin
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     smooth = @brm begin
         mu ~ 1 + x + hsgp(x; k=5)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
         sigma ~ Exponential(1)
     end
     for structure in (linear, smooth)
@@ -362,7 +362,7 @@ end
     build = brm(quote
         sigma ~ Exponential(prior_scale)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end; mod=FM)
     train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1], prior_scale=1.7)
     design = (; x=[2.0, 5.0], y=[0.3, -0.4])
@@ -395,7 +395,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
         sd(:, p) ~ Exponential(prior_sd_scale)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end; mod=FM)
     train = (; subject=[1, 1, 2, 2], x=[-2.0, 1.0, 4.0, 2.5], y=[0.2, 0.7, -0.1, 0.4],
         prior_sd_scale=1.7)
@@ -413,8 +413,8 @@ end
         mu ~ 1 + x + (1 + x | p | subject)
         eta ~ 1 + (1 | p | subject)
         sd(:, p) ~ Exponential(prior_sd_scale)
-        y ~ Normal(mu, sigma)
-        z ~ Normal(eta, sigma)
+        y .~ Normal.(mu, sigma)
+        z .~ Normal.(eta, sigma)
     end
     @test rk_bound_data(RKBRMI(joint; held_out=(:z,))).prior_sd_scale == 1.7
     predictive = RKBRMI(build((; subject=train.subject, x=train.x,
@@ -462,120 +462,120 @@ end
     field_scale = @brm(field_data, begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         sd(field, gmrf((east, north), time)) ~ Exponential(1.7)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end)
     twins = (
         "gmrf scale" => (@brm(field_data, begin
             field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
             sd(field, gmrf((east, north), time)) ~ Exponential(scale)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end), field_scale),
         "gmrf scale from a vector element" => (@brm(field_data, begin
             field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
             sd(field, gmrf((east, north), time)) ~ Exponential(rates[1])
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end), field_scale),
         "gmrf scale from an assignment" => (@brm(field_data, begin
             rate = 1.7
             field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
             sd(field, gmrf((east, north), time)) ~ Exponential(rate)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end), field_scale),
         "gmrf scale from a constant" => (@brm(field_data, begin
             rate = constant(scale)
             field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
             sd(field, gmrf((east, north), time)) ~ Exponential(rate)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end), field_scale),
         "gmrf lengths" => (@brm(field_data, begin
             field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
             length_scale(field, gmrf((east, north), time), space) ~ LogNormal(scale, 0.8)
             length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, scale)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end), @brm(field_data, begin
             field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
             length_scale(field, gmrf((east, north), time), space) ~ LogNormal(1.7, 0.8)
             length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, 1.7)
-            y ~ Normal(field, 0.2)
+            y .~ Normal.(field, 0.2)
         end)),
         "gp scale" => (@brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 0 + gp(x, w; jitter=.03)
             sd(:, gp(x, w)) ~ Exponential(scale)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), @brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 0 + gp(x, w; jitter=.03)
             sd(:, gp(x, w)) ~ Exponential(1.7)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)),
         "dar scale" => (@brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + dar(t)
             sd(mu, dar(t)) ~ Normal(0, scale)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), @brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + dar(t)
             sd(mu, dar(t)) ~ Normal(0, 1.7)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)),
         "car scale and mixing share" => (@brm(area_data, begin
             mu ~ 1 + car(area; edges=(from, to), type=:bym2)
             sd(mu, car(area)) ~ Normal(0, half)
             mixing(mu, car(area)) ~ Uniform(low, 0.9)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end), @brm(area_data, begin
             mu ~ 1 + car(area; edges=(from, to), type=:bym2)
             sd(mu, car(area)) ~ Normal(0, 0.5)
             mixing(mu, car(area)) ~ Uniform(0.2, 0.9)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end)),
         "cdar scale and persistence" => (@brm(panel_data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + cdar(year; by=kreis, cor=C)
             sd(mu, cdar(year)) ~ Exponential(scale)
             ar(mu, cdar(year)) ~ Beta(scale, 2.0)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), @brm(panel_data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + cdar(year; by=kreis, cor=C)
             sd(mu, cdar(year)) ~ Exponential(1.7)
             ar(mu, cdar(year)) ~ Beta(1.7, 2.0)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)),
         "R2D2 reference scale" => (@brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | p | subject)
             sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=scale)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), @brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | p | subject)
             sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=1.7)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)),
         "block scale from a vector element" => (@brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | p | subject)
             sd(:, p) ~ Exponential(rates[1])
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), @brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | p | subject)
             sd(:, p) ~ Exponential(1.7)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)),
         "block scale from a vector reduction" => (@brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | p | subject)
             sd(:, p) ~ Exponential(maximum(rates) - 0.3)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end), @brm(data, begin
             sigma ~ Exponential(1)
             mu ~ 1 + x + (1 | p | subject)
             sd(:, p) ~ Exponential(1.7)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end)))
     for (label, (read, stated)) in twins
         @testset "$label" begin
@@ -595,7 +595,7 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | subject)
         sd(:, p) ~ Exponential(length(rates))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end))
 end
 
@@ -606,7 +606,7 @@ end
         sigma ~ Exponential(scale)
         mu ~ 1 + x
         effect(mu, x) ~ Normal(0, scale)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     main = BRM._rk_emit_ast(BRM._brm_rk_plan(folded)).main
     @test !any(s -> Meta.isexpr(s, :(=)) && first(s.args) in (:scale, :unused), main.args)
@@ -640,7 +640,7 @@ end
         sigma=1.7)
     local_named = @brm field_data begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     emitted = BRM._rk_emit_ast(BRM._brm_rk_plan(local_named))
     @test any(d -> :sigma in BRM._rk_source_outputs!(Set{Symbol}(),
@@ -652,7 +652,7 @@ end
     build = @brm begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
         sd(field, gmrf((east, north), time)) ~ Exponential(scale)
-        y ~ Normal(field, 0.2)
+        y .~ Normal.(field, 0.2)
     end
     train = (; east=[0.1, 0.9, 0.7, 0.3], north=[0.2, 0.4, 0.8, 0.5],
         time=[0.0, 0.3, 0.3, 1.7], y=[0.4, -0.3, 0.2, 0.1],
@@ -685,18 +685,18 @@ end
     source = quote
         anchor_fit = constant(anchor)
         offset = abs(anchor_fit)
-        shifted = x - offset
+        shifted = x .- offset
         sigma ~ Exponential(1)
         mu ~ 1 + shifted
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     macro_build = @brm begin
         anchor_fit = constant(anchor)
         offset = abs(anchor_fit)
-        shifted = x - offset
+        shifted = x .- offset
         sigma ~ Exponential(1)
         mu ~ 1 + shifted
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1], anchor=-0.8)
     design = (; x=[2.0, 5.0], y=[0.3, -0.4])
@@ -719,10 +719,10 @@ end
 @stestset "scalar replay re-exports mixed constants and resampled groups" begin
     build = brm(quote
         anchor_fit = constant(mean(reference) + anchor)
-        shifted = x - abs(anchor_fit)
+        shifted = x .- abs(anchor_fit)
         sigma ~ Exponential(prior_scale)
         mu ~ 1 + shifted + (1 | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end; mod=FM)
     train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1], subject=[1, 1, 2],
         reference=[-3.0, 4.0, 5.0, 2.0], anchor=-0.8, prior_scale=1.7)
@@ -818,14 +818,14 @@ end
     # on a data-free replay alike.
     build = brm(quote
         anchor_fit = constant(anchor)
-        shifted = w - anchor_fit
+        shifted = w .- anchor_fit
         sigma ~ Exponential(1)
         log_a ~ 1 + shifted + (1 | p | subject)
         log_b ~ 1 + (1 | p | subject)
         sd(:, p) ~ Exponential(prior_sd_scale)
         @plate for i in eachindex(log_a)
             mu = log_a[i] .+ log_b[i] .* t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM)
     train = (; subject=[1, 2, 3], w=[1.0, 2.0, 3.0], t=[[0.5, 1.0], [0.25], [1.0, 2.0]],
@@ -901,7 +901,7 @@ const PRIOR_READS = (
         sd(:, p) ~ Exponential(s)
         @plate for i in eachindex(log_a)
             mu = log_a[i] .+ log_b[i] .* t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM),
     "one block's scale" => brm(quote
@@ -910,7 +910,7 @@ const PRIOR_READS = (
         sd(log_a, subject) ~ Exponential(s)
         @plate for i in eachindex(log_a)
             mu = log_a[i] .+ t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM),
     "through an assignment" => brm(quote
@@ -921,7 +921,7 @@ const PRIOR_READS = (
         sd(:, p) ~ Exponential(doubled)
         @plate for i in eachindex(log_a)
             mu = log_a[i] .+ log_b[i] .* t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM),
     "read by a cell as well" => brm(quote
@@ -931,7 +931,7 @@ const PRIOR_READS = (
         sd(:, p) ~ Exponential(s)
         @plate for i in eachindex(log_a)
             mu = s .* log_a[i] .+ log_b[i] .* t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM),
     "a cell latent's law" => brm(quote
@@ -940,7 +940,7 @@ const PRIOR_READS = (
         @plate for i in eachindex(log_a)
             z ~ Normal(0, s)
             mu = log_a[i] .+ z .* t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM),
 )
@@ -999,7 +999,7 @@ end
         log_a ~ 1 + w + (1 | subject)
         @plate for i in eachindex(log_a)
             mu = log_a[i] .+ t[i]
-            y[i] ~ Normal(mu, s)
+            y[i] .~ Normal.(mu, s)
         end
     end; mod=FM)
     dosed = brm(quote
@@ -1007,7 +1007,7 @@ end
         log_a ~ 1 + w + (1 | subject)
         @plate for i in eachindex(log_a)
             mu = s .* exp.(log_a[i]) .* t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM)
     for build in (noise, dosed)
@@ -1037,7 +1037,7 @@ end
     build = brm(quote
         sigma ~ Exponential(s)
         mu ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end; mod=FM)
     train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1], s=1.7)
     design = (; x=[2.0, 5.0], y=[0.3, -0.4], s=1.7)
@@ -1062,7 +1062,7 @@ end
         sd(:, p) ~ Exponential(scale)
         @plate for i in eachindex(log_a)
             mu = log_a[i] .+ log_b[i] .* t[i]
-            y[i] ~ Normal(mu, sigma)
+            y[i] .~ Normal.(mu, sigma)
         end
     end; mod=FM)
     rk = RKBRMI(build(merge(SCALAR_TRAIN, (; anchor=-0.8))))
@@ -1125,12 +1125,12 @@ end
 two_completions(d) = @brm d begin
     sigma_x ~ Exponential(1)
     mu_x ~ 1
-    mi(xm) ~ Normal(mu_x, sigma_x)
+    mi(xm) .~ Normal.(mu_x, sigma_x)
     sigma_z ~ Exponential(1)
-    mi(zm) ~ Normal(0, sigma_z)
+    mi(zm) .~ Normal.(0, sigma_z)
     mu ~ 1 + xm + zm
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "a fit with non-centred completions replays from its fitted state" begin

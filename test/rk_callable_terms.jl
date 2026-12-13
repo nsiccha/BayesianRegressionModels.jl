@@ -19,21 +19,21 @@ public_keyword_rows(x; shift) = x + shift
                 b ~ Normal(0.0, 1.0)
                 mu ~ 0 + public_keyword_shift(x; shift=0.25)
                 effect(mu, :) ~ Normal(0.0, 1.0)
-                y ~ Normal(mu, 1.0)
+                y .~ Normal.(mu, 1.0)
             end
         elseif mode === :nested
             @brm data begin
                 b ~ Normal(0.0, 1.0)
                 mu ~ 0 + 3 * public_keyword_shift(x; shift=0.25)
                 effect(mu, :) ~ Normal(0.0, 1.0)
-                y ~ Normal(mu, 1.0)
+                y .~ Normal.(mu, 1.0)
             end
         else
             @brm data begin
                 b ~ Normal(0.0, 1.0)
                 mu ~ 0 + public_keyword_rows(x; shift=shift)
                 effect(mu, :) ~ Normal(0.0, 1.0)
-                y ~ Normal(mu, 1.0)
+                y .~ Normal.(mu, 1.0)
             end
         end
         backend, problem = consumer_problem(brmi)

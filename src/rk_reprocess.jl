@@ -734,6 +734,10 @@ end
 # Every response the fit conditions on, held out or not.
 _rk_response_names(plan) = _rk_observed_names(plan)
 _rk_response_names(plan::_RKHeldOutPlan) = _rk_observed_names(plan.parent)
+# The responses without the placeholders, whose laws carry prior density
+# (`_rk_placeholder_names`). A scalar such a law reads is a prior input.
+_rk_data_response_names(plan) =
+    Tuple(setdiff(_rk_response_names(plan), _rk_placeholder_names(plan)))
 
 _rk_held_out_names(plan) = ()
 _rk_held_out_names(plan::_RKHeldOutPlan) = Tuple(sort!(collect(plan.held_out)))
@@ -816,10 +820,13 @@ end
 # The names the laws of a program's sampled declarations read, directly or
 # through the assignments they read. An observation's law is no prior, and a
 # callee's arguments count only where its own laws read them: a component's
-# design matrix reads no prior, its location and scale do.
-_rk_prior_reads(emitted::_RKEmittedProgram, observed) = _rk_law_inputs(emitted.main,
-    Set{Symbol}(observed), Dict{Symbol,Any}(part.name => part
-        for part in map(_rk_definition_parts, emitted.defs)), Dict{Symbol,Set{Symbol}}())
+# design matrix reads no prior, its location and scale do. A placeholder
+# (`_rk_placeholder_names`) is observed only to carry prior density, so its
+# law, in the program or in the callee it is passed to, reads priors.
+_rk_prior_reads(emitted::_RKEmittedProgram, observed, placeholders=()) =
+    _rk_law_inputs(emitted.main, Set{Symbol}(observed), Dict{Symbol,Any}(part.name => part
+        for part in map(_rk_definition_parts, emitted.defs)), Dict{Any,Set{Symbol}}(),
+        Set{Symbol}(placeholders))
 
 function _rk_definition_parts(definition)
     definition = _brm_undoc(definition)
@@ -830,10 +837,10 @@ function _rk_definition_parts(definition)
     (; name=first(signature.args), parameters=map(parameter, signature.args[2:end]), statements)
 end
 
-function _rk_law_inputs(statements, observed, callees, inputs)
+function _rk_law_inputs(statements, observed, callees, inputs, placeholders)
     reads = Set{Symbol}()
     assigned = Dict{Symbol,Vector{Any}}()
-    _rk_scan_laws!(reads, assigned, statements, observed, callees, inputs)
+    _rk_scan_laws!(reads, assigned, statements, observed, callees, inputs, placeholders)
     pending = collect(reads)
     while !isempty(pending)
         for value in get(assigned, pop!(pending), ()), name in _rk_value_names!(Symbol[], value)
@@ -843,13 +850,13 @@ function _rk_law_inputs(statements, observed, callees, inputs)
     reads
 end
 
-_rk_scan_laws!(_reads, _assigned, _statement, _observed, _callees, _inputs) = nothing
-function _rk_scan_laws!(reads, assigned, statement::Expr, observed, callees, inputs)
-    scan(s) = _rk_scan_laws!(reads, assigned, s, observed, callees, inputs)
+_rk_scan_laws!(_reads, _assigned, _statement, _observed, _callees, _inputs, _placeholders) = nothing
+function _rk_scan_laws!(reads, assigned, statement::Expr, observed, callees, inputs, placeholders)
+    scan(s) = _rk_scan_laws!(reads, assigned, s, observed, callees, inputs, placeholders)
     if statement.head === :call && length(statement.args) == 3 &&
             first(statement.args) in (:~, :.~)
         _rk_emitted_observation_name(statement.args[2]) in observed ||
-            _rk_law_reads!(reads, statement.args[3], callees, inputs)
+            _rk_law_reads!(reads, statement.args[3], callees, inputs, placeholders)
     elseif statement.head === :(=)
         for name in _rk_source_lhs!(Set{Symbol}(), first(statement.args))
             push!(get!(assigned, name, Any[]), last(statement.args))
@@ -862,12 +869,18 @@ function _rk_scan_laws!(reads, assigned, statement::Expr, observed, callees, inp
     nothing
 end
 
-function _rk_law_reads!(reads, law, callees, inputs)
+function _rk_law_reads!(reads, law, callees, inputs, placeholders)
     callee = Meta.isexpr(law, :call) ? get(callees, first(law.args), nothing) : nothing
     callee === nothing && return _rk_value_names!(reads, law)
-    # Inside a definition, `~` on a parameter observes what the caller passes.
-    used = get!(inputs, callee.name) do
-        _rk_law_inputs(callee.statements, Set{Symbol}(callee.parameters), callees, inputs)
+    arguments = law.args[2:end]
+    # Inside a definition, `~` on a parameter observes what the caller passes,
+    # unless the caller passes a placeholder.
+    carried = length(arguments) == length(callee.parameters) ?
+        Set{Symbol}(parameter for (parameter, argument) in zip(callee.parameters, arguments)
+            if argument isa Symbol && argument in placeholders) : Set{Symbol}()
+    used = get!(inputs, (callee.name, sort!(collect(carried)))) do
+        _rk_law_inputs(callee.statements, setdiff(Set{Symbol}(callee.parameters), carried),
+            callees, inputs, carried)
     end
     # What its laws read that it neither takes nor defines is the caller's value:
     # a block's law reads a prior's input freely (`_RKBlockBody`).
@@ -875,7 +888,6 @@ function _rk_law_reads!(reads, law, callees, inputs)
     _rk_source_assignments!(locals, callee.statements)
     _rk_source_outputs!(locals, callee.statements)
     union!(reads, setdiff(used, locals))
-    arguments = law.args[2:end]
     length(arguments) == length(callee.parameters) || return _rk_value_names!(reads, law)
     for (parameter, argument) in zip(callee.parameters, arguments)
         parameter in used && _rk_value_names!(reads, argument)
@@ -898,7 +910,7 @@ end
 # with that check's error. A scalar no law reads is a design input.
 Base.@nospecializeinfer function _rk_check_replay_priors(emitted, plan, scalars,
         @nospecialize(new_data); prefix)
-    reads = _rk_prior_reads(emitted, _rk_response_names(plan))
+    reads = _rk_prior_reads(emitted, _rk_data_response_names(plan), _rk_placeholder_names(plan))
     fitted, replay = String[], String[]
     for name in sort!(collect(intersect(reads, keys(scalars))))
         _brm_df_has_column(new_data, name) || continue
@@ -1109,7 +1121,7 @@ _rk_replay_statements(emitted, plan) =
 function _rk_identity_statements(rk)
     emitted = _rk_retained_program(rk)
     scalars = _rk_fitted_scalars(rk)
-    reads = _rk_prior_reads(emitted, _rk_response_names(rk.plan))
+    reads = _rk_prior_reads(emitted, _rk_data_response_names(rk.plan), _rk_placeholder_names(rk.plan))
     vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan),
         String["prior input: $name = $(repr(scalars[name]))"
             for name in sort!(collect(intersect(reads, keys(scalars))))])

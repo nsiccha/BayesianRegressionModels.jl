@@ -22,8 +22,8 @@ function overflow_fixture(sumcell)
         @brm data begin
             shift ~ Normal(0,1)
             field[1:n] .~ Normal.(0,1)
-            prediction = exp(-exp(shift + baseline + field[idx]))
-            y ~ Normal(prediction,noise)
+            prediction = exp.(-exp.(shift .+ baseline .+ field[idx]))
+            y .~ Normal.(prediction,noise)
         end
     end
     (; rk=RKBRMI(model), data)

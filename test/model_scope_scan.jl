@@ -31,7 +31,7 @@ stock_model(data) = @brm data begin
             stock[t] = 0.8 * stock[t - 1] + mu[t]
         end
     end
-    y ~ Poisson(stock)
+    y .~ Poisson.(stock)
 end
 function stock_recurrence(mu)
     stock = similar(mu)
@@ -60,7 +60,7 @@ flow_model(data) = @brm data begin
         end
     end
     total = stock .+ out
-    y ~ Normal(total, sigma)
+    y .~ Normal.(total, sigma)
 end
 function flow_recurrence(rate, s0, inflow)
     stock, out = zeros(typeof(s0), length(inflow)), zeros(typeof(s0), length(inflow))
@@ -102,23 +102,23 @@ end
 family_stock(u) = stock_recurrence(exp.(u))
 family_q(u) = half_recurrence(1 ./ (1 .+ exp.(-u)))
 const FAMILY_LAWS = (
-    ("Poisson", :(cnt ~ Poisson(stock)),
+    ("Poisson", :(cnt .~ Poisson.(stock)),
         u -> sum(logpdf.(Poisson.(family_stock(u)), FAMILY_DATA.cnt))),
-    ("Bernoulli", :(bin ~ Bernoulli(q)),
+    ("Bernoulli", :(bin .~ Bernoulli.(q)),
         u -> sum(logpdf.(Bernoulli.(family_q(u)), FAMILY_DATA.bin))),
-    ("Binomial", :(k ~ Binomial(N, q)),
+    ("Binomial", :(k .~ Binomial.(N, q)),
         u -> sum(logpdf.(Binomial.(FAMILY_DATA.N, family_q(u)), FAMILY_DATA.k))),
-    ("Exponential", :(pos ~ Exponential(stock)),
+    ("Exponential", :(pos .~ Exponential.(stock)),
         u -> sum(logpdf.(Exponential.(family_stock(u)), FAMILY_DATA.pos))),
-    ("Gamma", :(pos ~ Gamma(2.0, stock)),
+    ("Gamma", :(pos .~ Gamma.(2.0, stock)),
         u -> sum(logpdf.(Gamma.(2.0, family_stock(u)), FAMILY_DATA.pos))),
-    ("Weibull", :(pos ~ Weibull(2.0, stock)),
+    ("Weibull", :(pos .~ Weibull.(2.0, stock)),
         u -> sum(logpdf.(Weibull.(2.0, family_stock(u)), FAMILY_DATA.pos))),
-    ("Beta", :(unit ~ Beta(stock, 2.0)),
+    ("Beta", :(unit .~ Beta.(stock, 2.0)),
         u -> sum(logpdf.(Beta.(family_stock(u), 2.0), FAMILY_DATA.unit))),
-    ("Geometric", :(cnt ~ Geometric(q)),
+    ("Geometric", :(cnt .~ Geometric.(q)),
         u -> sum(logpdf.(Geometric.(family_q(u)), FAMILY_DATA.cnt))),
-    ("NegativeBinomial", :(cnt ~ NegativeBinomial(3.0, q)),
+    ("NegativeBinomial", :(cnt .~ NegativeBinomial.(3.0, q)),
         u -> sum(logpdf.(NegativeBinomial.(3.0, family_q(u)), FAMILY_DATA.cnt))),
 )
 
@@ -162,7 +162,7 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
                     stock[t] = 0.8 * stock[t - 1] + mu[t]
                 end
             end
-            y ~ Poisson(stock)""", sprint(show, stock_model(COUNTS)))
+            y .~ Poisson.(stock)""", sprint(show, stock_model(COUNTS)))
         # One statement for the block, whatever it carries.
         shown = sprint(show, flow_model(FLOWS))
         @test count("@scan begin", shown) == 1
@@ -172,12 +172,15 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
     @testset "RK: one scan, observed by Poisson at the array" begin
         backend, problem = consumer_problem(stock_model(COUNTS))
         @test scans_at_model_scope(backend) == 1
+        # From 0.3.0 the recurrence is Julia's `+` on two numbers, as written
+        # (user decision 0qvzfus), not the 0.2.x `stan_add` kernel.
+        main = rkppl_source(RKBRMI(stock_model(COUNTS)); part=:main)
         @test occursin("""
             @scan begin
                 stock[1] = mu[1]
                 for t in 2:n
-                    stock[t] = stan_add(0.8 * stock[t - 1], mu[t])""",
-            rkppl_source(RKBRMI(stock_model(COUNTS)); part=:main))
+                    stock[t] = 0.8 * stock[t - 1] + mu[t]""", main)
+        @test !occursin("stan_add", main)
         names = coordinate_names(backend.model.layout)
         a = [coordinate(names, Symbol("a.$t")) for t in 1:COUNTS.n]
         @test length(names) == COUNTS.n
@@ -302,14 +305,14 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
                         h[t] ~ Normal(h[t - 1], 1)
                     end
                 end
-                y ~ Poisson(exp.(h))
+                y .~ Poisson.(exp.(h))
             end))
         end
         @test_throws "found no loop" macroexpand(@__MODULE__, :(@brm COUNTS begin
             @scan begin
                 h[1] = 1.0
             end
-            y ~ Poisson(h)
+            y .~ Poisson.(h)
         end))
         @test_throws "got a second loop" macroexpand(@__MODULE__, :(@brm COUNTS begin
             @scan begin
@@ -321,7 +324,7 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
                     h[t] = h[t - 1]
                 end
             end
-            y ~ Poisson(h)
+            y .~ Poisson.(h)
         end))
         @test_throws "after the loop" macroexpand(@__MODULE__, :(@brm COUNTS begin
             @scan begin
@@ -331,7 +334,7 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
                 end
                 g[1] = 1.0
             end
-            y ~ Poisson(h)
+            y .~ Poisson.(h)
         end))
     end
 end

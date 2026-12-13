@@ -44,7 +44,7 @@ function build(data)
         effect(a, :) ~ Normal(0, 0.7)
         shift ~ Normal(0, 0.4)
         loc ~ source_marker(x; location=a, shift=shift)
-        y ~ Normal(loc, 0.8)
+        y .~ Normal.(loc, 0.8)
     end
 end
 end
@@ -130,8 +130,8 @@ function build(data)
         b ~ Normal(0, 0.5)
         first_loc ~ first_events(x; gain=a)
         second_loc ~ second_events(z; gain=b)
-        y ~ Normal(first_loc, 0.8)
-        w ~ Normal(second_loc, 0.6)
+        y .~ Normal.(first_loc, 0.8)
+        w .~ Normal.(second_loc, 0.6)
     end
 end
 end
@@ -204,7 +204,7 @@ function build(data)
         a ~ 0 + x
         effect(a, :) ~ Normal(0, 0.7)
         loc ~ shifted(x; location=a)
-        y ~ Normal(loc, 0.8)
+        y .~ Normal.(loc, 0.8)
     end
 end
 end

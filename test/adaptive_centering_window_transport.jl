@@ -83,7 +83,7 @@ LogDensityProblems.logdensity(::FlatTarget, y) = -sum(abs2, y) / 2
     builder = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x + t | subject)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     df = (; subject = repeat([11, 12], inner=3), x = collect(range(-1.0, 1.0, length=6)),
           t = repeat([0.0, 1.0, 2.0], 2), y = zeros(6))
@@ -119,7 +119,7 @@ ranef_groups(rp, model) =
 
 const NESTED = SBBRMI(merge(@brm(begin
     mu ~ 1 + (1 | band) + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end), @brm(begin
     sigma ~ Exponential(1)
 end))(data); mod = @__MODULE__, total_groups = ())
@@ -137,7 +137,7 @@ end
 @testset "joint wrapper, Student-t (1 + x | p | g): later margins keep their model point" begin
     tblock = SBBRMI(merge(@brm(begin
         mu ~ 1 + x + (1 + x | p | g)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), @brm(begin
         sigma ~ Exponential(1)
         ranef(:, p) ~ TDist(4)
@@ -156,7 +156,7 @@ end
     icm = @brm begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + hsgp(t; k=5, by=g, cor=Omega)
-        y ~ Normal(mu, 0.5)
+        y .~ Normal.(mu, 0.5)
     end
     t = repeat(collect(range(0.0, 10.0; length=16)), 3)
     levels = repeat(["c", "a", "b"]; inner=16)

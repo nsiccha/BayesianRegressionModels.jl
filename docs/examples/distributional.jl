@@ -52,7 +52,7 @@ b_gc = @brm begin
     effect(mu, Intercept) ~ Normal(0, 2.5)
     effect(mu, x) ~ Normal(0, 2.5)
     alpha ~ Exponential(1)
-    y ~ Gamma(alpha, mu / alpha)
+    y .~ Gamma.(alpha, mu / alpha)
 end
 sb = SBBRMI(b_gc((; y=yg, x=xg)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "dist_gamma_const.stan"))
@@ -71,7 +71,7 @@ b_gv = @brm begin
     log(alpha) ~ 1 + x
     effect(alpha, Intercept) ~ Normal(0, 1)
     effect(alpha, x) ~ Normal(0, 1)
-    y ~ Gamma(alpha, mu / alpha)
+    y .~ Gamma.(alpha, mu ./ alpha)
 end
 sb = SBBRMI(b_gv((; y=yg, x=xg)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "dist_gamma_vary.stan"))
@@ -121,7 +121,7 @@ println("BIKE_N=", length(hour))
 b_bk = @brm begin
     log(mu) ~ 1 + s(hour)
     log(alpha) ~ 1 + s(hour)
-    count ~ NegativeBinomial2(mu, alpha)
+    count .~ NegativeBinomial2.(mu, alpha)
 end
 sb = SBBRMI(b_bk((; count=cnt, hour=hour)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "dist_bikes.stan"))

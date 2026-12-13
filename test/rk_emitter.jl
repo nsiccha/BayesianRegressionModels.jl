@@ -77,7 +77,7 @@ end
         effect(mu, x) ~ Normal(0, 2)
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test plan.n_obs == 6
@@ -127,7 +127,7 @@ end
         mu ~ 1 + factor(g; ref=3)
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     factor_term = only(plan.predictors).terms[2]
@@ -140,7 +140,7 @@ end
         mu ~ 0 + gs
         effect(mu, gs) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     bare_term = only(bare.predictors).terms[1]
     @test bare_term.kind === :factor
@@ -154,7 +154,7 @@ end
         mu ~ 1 + factor(gs; ref="b")
         effect(mu, gs) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     explicit_term = only(explicit.predictors).terms[2]
     @test explicit_term.kind === :factor
@@ -166,7 +166,7 @@ end
         mu ~ 0 + factor(g; ref=3, cmc=false)
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     pinned_term = only(pinned.predictors).terms[1]
     @test pinned_term.kind === :factor
@@ -177,14 +177,14 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + factor(gs; ref=1.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Under `0 +`, the declared reference moves its cell mean first.
     releveled = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + factor(g; ref=3)
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test factor_design(releveled,only(only(releveled.predictors).terms)) ==
         hcat(df.g .== 3,df.g .== 2,df.g .== 1)
@@ -193,7 +193,7 @@ end
         mu ~ 1 + g
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test factor_design(defaulted,only(defaulted.predictors).terms[2]) ==
         hcat(df.g .== 2,df.g .== 3)
@@ -201,7 +201,7 @@ end
     default_prior = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(default_prior.population_priors).family === :Normal
     @test only(default_prior.population_priors).args == (0.,1.)
@@ -210,7 +210,7 @@ end
         mu ~ 1 + factor(g; ref=3, cmc=false)
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     inert_term = only(inert.predictors).terms[2]
     @test factor_design(inert,inert_term) == hcat(df.g .== 2,df.g .== 1)
@@ -219,7 +219,7 @@ end
         mu ~ 0 + factor(g)
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test factor_design(noref,only(noref.predictors).terms[1]) ==
         hcat((df.g .== j for j in 1:3)...)
@@ -228,7 +228,7 @@ end
         mu ~ 0 + x + g
         effect(mu, :) ~ Normal(0, 3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test sort!([p.addressee for p in global_prior.population_priors]) ==
         [:g, :x]
@@ -240,7 +240,7 @@ end
         effect(mu, g) ~ Normal(0, 2)
         effect(mu, h) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test factor_design(two,only(two.predictors).terms[2]) == hcat(df.g .== 2,df.g .== 3)
     @test factor_design(two,only(two.predictors).terms[3]) == reshape(df.h .== 2,:,1)
@@ -252,13 +252,13 @@ end
         mu ~ 1 + factor(k1; ref=1)
         effect(mu, k1) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     one = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + k1
         effect(mu, k1) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test factor_design(one,only(one.predictors).terms[1]) == ones(6,1)
     @test sort!([p.addressee for p in one.population_priors]) == [:k1]
@@ -269,7 +269,7 @@ end
         mu ~ 1 + x + x & z
         effect(mu, int_x_x_z) ~ Normal(0, 5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test length(plan.derived) == 1
@@ -293,7 +293,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test [d.name for d in plan.derived] ==
@@ -317,19 +317,19 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x & factor(g; ref=3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Factor-factor crosses level comparisons; the full cross covers
     # every row, so it needs an intercept-free predictor.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + g & h
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     crossed = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + g & h
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [d.name for d in crossed.derived] ==
         [:int_g_lvl_1_x_h_lvl_1, :int_g_lvl_1_x_h_lvl_2,
@@ -344,7 +344,7 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x & gs
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
 end
 
@@ -352,7 +352,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + center(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     # `x_fit` is bound data holding `x` (the training column on a frozen
@@ -366,7 +366,7 @@ end
     scaled = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + zscale(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [d.name for d in scaled.derived] == [:x_fit, :zscale_x]
     @test scaled.derived[2].expression == Expr(:call, :./,
@@ -375,7 +375,7 @@ end
     standardized = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + standardize(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [d.name for d in standardized.derived] == [:x_fit, :standardize_x]
     @test standardized.derived[2].expression == scaled.derived[2].expression
@@ -385,7 +385,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + log(z)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     # The shared protect label carries a process hash: assert structure,
@@ -404,7 +404,7 @@ end
     arithmetic = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x * 2
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(arithmetic.derived).expression ==
         Expr(:call, :.*, :x, 2)
@@ -413,7 +413,7 @@ end
     trigonometric = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + sind(z)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test length(trigonometric.derived) == 1
     @test only(trigonometric.predictors).terms[2].columns ==
@@ -422,13 +422,13 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mean(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Nested specials fail closed: shared materialization would crash.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + log(center(x))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
 end
 
@@ -436,7 +436,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x + offset(log(z))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test [d.name for d in plan.derived] == [:rkd_offset_log_z]
@@ -450,14 +450,14 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + offset(center(x))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
 end
 
 @stestset "bernoulli-logit spellings" begin
     direct = @brm df begin
         eta ~ 1 + x
-        b ~ BernoulliLogit(eta)
+        b .~ BernoulliLogit.(eta)
     end
     plan = BRM._brm_rk_plan(direct)
     likelihood = only(plan.responses)
@@ -467,7 +467,7 @@ end
 
     wrapped = @brm df begin
         eta ~ 1 + x
-        b ~ Bernoulli(logistic(eta))
+        b .~ Bernoulli.(logistic.(eta))
     end
     plan = BRM._brm_rk_plan(wrapped)
     likelihood = only(plan.responses)
@@ -475,7 +475,7 @@ end
 
     linked = @brm df begin
         logit(p) ~ 1 + x
-        b ~ Bernoulli(p)
+        b .~ Bernoulli.(p)
     end
     plan = BRM._brm_rk_plan(linked)
     likelihood = only(plan.responses)
@@ -486,7 +486,7 @@ end
 @stestset "poisson-log plan shape" begin
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        c ~ Poisson(mu)
+        c .~ Poisson.(mu)
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -497,7 +497,7 @@ end
 @stestset "slice-1 count/positive plan shapes" begin
     brmi = @brm df begin
         logit(p) ~ 1 + x
-        b ~ Binomial(h, p)
+        b .~ Binomial.(h, p)
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -506,13 +506,13 @@ end
     @test plan.columns[:h] == [1, 2, 1, 2, 1, 2]
     brmi = @brm df begin
         logit(p) ~ 1 + x
-        b ~ Binomial(2, p)
+        b .~ Binomial.(2, p)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).trials == 2
     # Relocated from fail-closed: the logistic-expression twin is admitted.
     brmi = @brm df begin
         eta ~ 1 + x
-        b ~ Binomial(10, logistic(eta))
+        b .~ Binomial.(10, logistic.(eta))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:binomial_logit, :logit)
@@ -520,27 +520,27 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         phi ~ Exponential(1)
-        c ~ NegativeBinomial2(mu, phi)
+        c .~ NegativeBinomial2.(mu, phi)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:nb2_log, :log)
     @test likelihood.scale === :phi
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        c ~ NegativeBinomial2(mu, 2.0)
+        c .~ NegativeBinomial2.(mu, 2.0)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).scale == 2.0
     brmi = @brm df begin
         log(mu) ~ 1 + x
         alpha ~ Exponential(1)
-        z ~ Gamma(alpha, mu / alpha)
+        z .~ Gamma.(alpha, mu / alpha)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:gamma_log, :log)
     @test likelihood.scale === :alpha
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        z ~ Gamma(2.0, mu / 2.0)
+        z .~ Gamma.(2.0, mu / 2.0)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).scale == 2.0
 end
@@ -548,34 +548,34 @@ end
 @stestset "slice-2 group-A plan shapes" begin
     brmi = @brm df begin
         probit(p) ~ 1 + x
-        b ~ Binomial(h, p)
+        b .~ Binomial.(h, p)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:binomial_probit, :probit)
     @test likelihood.trials === :h
     brmi = @brm df begin
         cloglog(p) ~ 1 + x
-        b ~ Binomial(2, p)
+        b .~ Binomial.(2, p)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:binomial_cloglog, :cloglog)
     @test likelihood.trials == 2
     brmi = @brm df begin
         probit(p) ~ 1 + x
-        b ~ Bernoulli(p)
+        b .~ Bernoulli.(p)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:bernoulli_probit, :probit)
     brmi = @brm df begin
         cloglog(p) ~ 1 + x
-        b ~ Bernoulli(p)
+        b .~ Bernoulli.(p)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:bernoulli_cloglog, :cloglog)
     brmi = @brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:beta_logit, :logit)
@@ -583,7 +583,7 @@ end
     # Either multiplication order admits; the plan normalizes.
     brmi = @brm dfp begin
         logit(mu) ~ 1 + x
-        prop ~ Beta(10.0 * mu, (1 - mu) * 10.0)
+        prop .~ Beta.(10.0 * mu, (1 .- mu) * 10.0)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).scale == 10.0
 end
@@ -595,7 +595,7 @@ end
         mu ~ 1 + x
         s ~ Exponential(1)
         nu ~ Gamma(2, 0.1)
-        y ~ LocationScale(mu, s, TDist(nu))
+        y .~ LocationScale.(mu, s, TDist(nu))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:student_t, :identity)
@@ -606,7 +606,7 @@ end
     # Literal scale + literal nu.
     brmi = @brm df begin
         mu ~ 1 + x
-        y ~ LocationScale(mu, 2.0, TDist(4.0))
+        y .~ LocationScale.(mu, 2.0, TDist(4.0))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:student_t, :identity)
@@ -617,7 +617,7 @@ end
         mu ~ 1 + x
         log(sigma) ~ 1 + z
         nu ~ Gamma(2, 0.1)
-        y ~ LocationScale(mu, sigma, TDist(nu))
+        y .~ LocationScale.(mu, sigma, TDist(nu))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:student_t, :identity)
@@ -628,7 +628,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         log(nu) ~ 1 + z
-        y ~ LocationScale(mu, 2.0, TDist(nu))
+        y .~ LocationScale.(mu, 2.0, TDist.(nu))
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -645,7 +645,7 @@ end
         mu ~ 1 + x
         s ~ Exponential(1)
         log(nu) ~ 1 + z
-        y ~ LocationScale(mu, s, TDist(nu))
+        y .~ LocationScale.(mu, s, TDist.(nu))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:student_t, :identity)
@@ -660,7 +660,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         logit(p_zero) ~ 1 + x
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:hurdle_poisson, :log)
@@ -671,7 +671,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         logit(p_zero) ~ 1
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:hurdle_poisson, :log)
@@ -681,7 +681,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         logit(p_zero) ~ 1 + z
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:hurdle_poisson, :log)
@@ -692,7 +692,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         p0 ~ Beta(2, 2)
-        c ~ HurdlePoisson(lambda, p0)
+        c .~ HurdlePoisson.(lambda, p0)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:hurdle_poisson, :log)
@@ -701,7 +701,7 @@ end
     # Literal p_zero inlines.
     brmi = @brm df begin
         log(lambda) ~ 1 + x
-        c ~ HurdlePoisson(lambda, 0.35)
+        c .~ HurdlePoisson.(lambda, 0.35)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:hurdle_poisson, :log)
@@ -715,7 +715,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         zi ~ Beta(2, 2)
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) ===
@@ -725,7 +725,7 @@ end
     # Literal zi.
     brmi = @brm df begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, 0.25)
+        c .~ ZeroInflatedPoisson.(lambda, 0.25)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) ===
@@ -736,7 +736,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         zi = 0.25
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test only(plan.responses).zero_inflation == 0.25
@@ -744,7 +744,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         zi = 1 / 4
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test likelihood.zero_inflation === :zi
@@ -753,7 +753,7 @@ end
     brmi = @brm df begin
         log(lambda) ~ 1 + x
         logit(zi) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) ===
@@ -769,7 +769,7 @@ end
     brmi = @brm df begin
         log(r) ~ 1 + x
         p ~ Beta(2, 2)
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:negative_binomial, :log)
@@ -779,7 +779,7 @@ end
     # Literal p inlines.
     brmi = @brm df begin
         log(r) ~ 1 + x
-        c ~ NegativeBinomial(r, 0.4)
+        c .~ NegativeBinomial.(r, 0.4)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:negative_binomial, :log)
@@ -790,7 +790,7 @@ end
     brmi = @brm df begin
         log(r) ~ 1 + x
         p = 0.4
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test only(plan.responses).scale == 0.4
@@ -798,7 +798,7 @@ end
     brmi = @brm df begin
         log(r) ~ 1 + x
         p = 2 / 5
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test likelihood.scale === :p
@@ -807,7 +807,7 @@ end
     brmi = @brm df begin
         log(r) ~ 1 + x
         logit(p) ~ 1 + x
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:negative_binomial, :log)
@@ -822,7 +822,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         k ~ LogNormal(0, 0.3)
-        z ~ Weibull(k, mu)
+        z .~ Weibull.(k, mu)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:weibull, :log)
@@ -832,7 +832,7 @@ end
     # Literal shape inlines.
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        z ~ Weibull(2.0, mu)
+        z .~ Weibull.(2.0, mu)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:weibull, :log)
@@ -843,7 +843,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         k = 2.0
-        z ~ Weibull(k, mu)
+        z .~ Weibull.(k, mu)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test only(plan.responses).scale == 2.0
@@ -851,7 +851,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         k = 4 / 2
-        z ~ Weibull(k, mu)
+        z .~ Weibull.(k, mu)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test likelihood.scale === :k
@@ -863,7 +863,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:wald, :log)
@@ -873,7 +873,7 @@ end
     # Literal shape inlines.
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu, 2.0)
+        z .~ InverseGaussian.(mu, 2.0)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:wald, :log)
@@ -883,7 +883,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         lam = 1.5
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:wald, :log)
@@ -894,7 +894,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         log(lam) ~ 1 + x
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:wald, :log)
@@ -908,7 +908,7 @@ end
     # no scale slot at all — the location IS the scale.
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        z ~ Exponential(mu)
+        z .~ Exponential.(mu)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:exponential_log, :log)
@@ -926,7 +926,7 @@ end
         phi ~ Gamma(2, 0.1)
         effect(mu, Intercept) ~ Normal(0, 5)
         effect(mu, x) ~ Normal(0, 2.5)
-        b ~ BetaBinomial2(h, mu, phi)
+        b .~ BetaBinomial2.(h, mu, phi)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:beta_binomial_logit, :logit)
@@ -938,7 +938,7 @@ end
     # literal precision.
     brmi = @brm df begin
         logit(mu) ~ 1
-        c ~ BetaBinomial2(10, mu, 5.0)
+        c .~ BetaBinomial2.(10, mu, 5.0)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:beta_binomial_logit, :logit)
@@ -951,7 +951,7 @@ end
         logit(mu) ~ 1 + x
         kappa ~ Exponential(1)
         phi = kappa + 1.0
-        b ~ BetaBinomial2(h, mu, phi)
+        b .~ BetaBinomial2.(h, mu, phi)
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -963,7 +963,7 @@ end
     brmi = @brm df begin
         logit(mu) ~ 1 + x
         phi = 4.0
-        b ~ BetaBinomial2(h, mu, phi)
+        b .~ BetaBinomial2.(h, mu, phi)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:beta_binomial_logit, :logit)
@@ -977,7 +977,7 @@ end
     brmi = @brm df begin
         logit(mu) ~ 1 + x
         log(precision) ~ 1 + z
-        b ~ BetaBinomial2(h, mu, precision)
+        b .~ BetaBinomial2.(h, mu, precision)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:beta_binomial_logit, :logit)
@@ -994,7 +994,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         log(kappa) ~ 1
-        y ~ CircularVonMises(mu, kappa; interval=(-pi, pi))
+        y .~ CircularVonMises.(mu, kappa; interval=(-pi, pi))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:von_mises, :identity)
@@ -1006,7 +1006,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         k ~ LogNormal(0, 1)
-        y ~ VonMises(mu, k)
+        y .~ VonMises.(mu, k)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:von_mises, :identity)
@@ -1017,7 +1017,7 @@ end
     # Literal kappa inlines.
     brmi = @brm df begin
         mu ~ 1 + x
-        y ~ VonMises(mu, 1.7)
+        y .~ VonMises.(mu, 1.7)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:von_mises, :identity)
@@ -1027,7 +1027,7 @@ end
     # Omitted interval defaults to (-pi, pi) (SB `_brm_circular_interval`).
     brmi = @brm df begin
         mu ~ 1 + x
-        y ~ CircularVonMises(mu, 1.7)
+        y .~ CircularVonMises.(mu, 1.7)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test likelihood.interval == (-Float64(pi), Float64(pi))
@@ -1035,7 +1035,7 @@ end
     dfc = merge(df, (; y=[0.5, 2.0, 6.0, 1.0, 5.5, 0.1]))
     brmi = @brm dfc begin
         mu ~ 1 + x
-        y ~ CircularVonMises(mu, 1.7; interval=(0.0, 6.283185307179586))
+        y .~ CircularVonMises.(mu, 1.7; interval=(0.0, 6.283185307179586))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test likelihood.interval == (0.0, 6.283185307179586)
@@ -1048,7 +1048,7 @@ end
     brmi = @brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:beta_logit, :logit)
@@ -1059,7 +1059,7 @@ end
     brmi = @brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
-        prop ~ Beta(kappa * mu, kappa * (1 - mu))
+        prop .~ Beta.(kappa .* mu, kappa .* (1 .- mu))
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:beta_logit, :logit)
@@ -1074,7 +1074,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:lognormal, :identity)
@@ -1084,7 +1084,7 @@ end
     # Literal scale inlines.
     brmi = @brm df begin
         mu ~ 1 + x
-        z ~ LogNormal(mu, 0.5)
+        z .~ LogNormal.(mu, 0.5)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:lognormal, :identity)
@@ -1094,7 +1094,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         sigma = 1.5
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:lognormal, :identity)
@@ -1106,7 +1106,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ weighted(Normal(mu, s), fweights(n))
+        y .~ weighted.(Normal.(mu, s), fweights(n))
     end
     plan = BRM._brm_rk_plan(brmi)
     @test only(plan.responses).weights === :n
@@ -1115,7 +1115,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ truncated(Normal(mu, s); lower=0.0, upper=2.0)
+        y .~ truncated.(Normal.(mu, s); lower=0.0, upper=2.0)
     end
     plan = BRM._brm_rk_plan(brmi)
     evidence = only(plan.responses).evidence
@@ -1125,8 +1125,8 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
-        z ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
+        z .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test length(plan.responses) == 2
@@ -1137,7 +1137,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ truncated(Normal(0, 1); lower=0)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     parameter = only(plan.parameters)
@@ -1148,7 +1148,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ truncated(Normal(0, 1), 0, Inf)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     parameter = only(BRM._brm_rk_plan(brmi).parameters)
     @test parameter.family === :Normal
@@ -1158,7 +1158,7 @@ end
         mu ~ 1 + x
         half = 0.5
         s ~ Exponential(half)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test only(plan.parameters).args == (0.5,)
@@ -1171,34 +1171,34 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + x & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + x + x & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Two crosses over the same leaf both sum to it.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x & g + x & h
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + x & g + x & h
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # An affine cousin (z-scored main) collides only with an intercept.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + zscale(x) + x & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     free = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + zscale(x) + x & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test length(only(free.predictors).terms) == 4
     # Identical data-expression mains collide by expression equality,
@@ -1206,31 +1206,31 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + log(z) + log(z) & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     nonaffine = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + z + log(z) & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test length(only(nonaffine.predictors).terms) == 5
     # Nested crosses splice their leaves: (x & g) & h still sums to x.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (x & g) & h
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Product mains meet product sums: (x & g) & z sums to x * z.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x * z + (x & g) & z
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Negated affine cousins collide with an intercept (1 - x).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + (1 - x) + x & g
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
 end
 
@@ -1238,13 +1238,13 @@ end
     treatment = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + g
         s ~ Exponential(1)
-        y ~ Normal(mu,s)
+        y .~ Normal.(mu,s)
     end)
     @test BRM._rk_num_coefficients(treatment) == 3
     cellmeans = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + g + h
         s ~ Exponential(1)
-        y ~ Normal(mu,s)
+        y .~ Normal.(mu,s)
     end)
     @test BRM._rk_num_coefficients(cellmeans) == 4
     @test [t.options.coding for t in only(cellmeans.predictors).terms] == [:fullrank,:subset]
@@ -1261,7 +1261,7 @@ end
     brmi = @brm sdf begin
         mu ~ 1 + s(x)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -1278,7 +1278,7 @@ end
     brmi = @brm sdf begin
         mu ~ 1 + t2(x, z)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :spline)
@@ -1290,7 +1290,7 @@ end
     brmi = @brm sdf begin
         mu ~ 1 + t2(x, z; k=(4, 6))
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :spline)
@@ -1300,7 +1300,7 @@ end
     brmi = @brm sdf begin
         mu ~ 1 + s(x) + s(z)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     ids = [t.options.id for t in only(plan.predictors).terms
@@ -1312,8 +1312,8 @@ end
         mu ~ 1 + s(x)
         nu ~ 1 + s(x)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
-        w ~ Normal(nu, sigma)
+        y .~ Normal.(mu, sigma)
+        w .~ Normal.(nu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     ids = Set(t.options.id for p in plan.predictors for t in p.terms
@@ -1323,7 +1323,7 @@ end
     brmi = @brm sdf begin
         mu ~ 1 + s(x)
         s_x ~ Exponential(1)
-        y ~ Normal(mu, s_x)
+        y .~ Normal.(mu, s_x)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :spline)
@@ -1332,7 +1332,7 @@ end
     brmi = @brm sdf begin
         mu ~ s(x)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test [t.kind for t in only(plan.predictors).terms] == [:spline]
@@ -1346,13 +1346,13 @@ end
         mu ~ 1 + s(x)
         sd(mu, s(x)) ~ Exponential(3)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test_throws "smoothing-scale priors" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + t2(x, z)
         sd(mu, t2(x, z), rr) ~ Exponential(3)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
 end
 
@@ -1362,7 +1362,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + mo(c)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -1388,7 +1388,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mo1(c)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] ==
         [:intercept, :monotonic_summand]
@@ -1403,7 +1403,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ mo1(c)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] ==
         [:monotonic_summand]
@@ -1413,7 +1413,7 @@ end
         mu ~ 1 + mo(c)
         simplex(mu, mo(c)) ~ Dirichlet(1, 2, 3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(plan.vector_parameters).args == ([1.0, 2.0, 3.0],)
     # Scalar Dirichlet expands over the increments (SB `rep_vector`).
@@ -1421,7 +1421,7 @@ end
         mu ~ 1 + mo(c)
         simplex(mu, mo(c)) ~ Dirichlet(2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(plan.vector_parameters).args == ([2.0, 2.0, 2.0],)
     # Non-Dirichlet simplex priors stay closed (thin-layer increments are
@@ -1430,7 +1430,7 @@ end
         mu ~ 1 + mo(c)
         simplex(mu, mo(c)) ~ MvNormal([0.0, 0.0, 0.0], 1.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # ... as do sampled (non-literal) concentrations.
     @test_throws "not a literal vector" BRM._brm_rk_plan(@brm df begin
@@ -1438,13 +1438,13 @@ end
         mu ~ 1 + mo(c)
         simplex(mu, mo(c)) ~ Dirichlet(concentration)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # K=1 `mo` vanishes (SB: no column, no beta, no `simplex[0]`).
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mo(k1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] == [:intercept]
     @test isempty(plan.vector_parameters)
@@ -1453,7 +1453,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + mo(k1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] == [:offset]
     @test plan.columns[:mo_k1_zero] == zeros(6)
@@ -1461,7 +1461,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mo1(k1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] ==
         [:intercept, :offset]
@@ -1474,7 +1474,7 @@ end
         @brm df begin
             mu ~ 1 + mo(c) + mo(c)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     # ... while the same column across predictors plans two independent
     # increments vectors (snag mo-term-in-sever-fe459870: SB suffixes `mo`
@@ -1482,7 +1482,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mo(c)
         log(sigma) ~ 1 + mo(c)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test [(v.name, v.family, v.size) for v in plan.vector_parameters] == [
         (:mo_c_simplex_incr, :simplex_dirichlet, 3),
@@ -1495,7 +1495,7 @@ end
         log(sigma) ~ 1 + mo(c)
         simplex(sigma, mo(c)) ~ Dirichlet(4, 5, 6)
         s ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test [only(v.args) for v in plan.vector_parameters] ==
         [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
@@ -1503,7 +1503,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mo(c) + mo1(c)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] ==
         [:intercept, :monotonic, :monotonic_summand]
@@ -1514,7 +1514,7 @@ end
         mu ~ 1 + x + mo(c)
         effect(mu, :) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [(p.addressee, p.family, p.args)
         for p in plan.population_priors] ==
@@ -1525,7 +1525,7 @@ end
         mu ~ 1 + x + mo(c)
         effect(mu, x) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [(p.addressee, p.family, p.args)
         for p in plan.population_priors] ==
@@ -1537,13 +1537,13 @@ end
         mu ~ 1 + mo(c)
         effect(mu, mo_c) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # String ordinals code by sorted level (shared `_brm_fit_levels`).
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mo(gs)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test plan.columns[:gs_idx] == [1, 1, 2, 2, 3, 3]
     @test only(plan.vector_parameters).size == 2
@@ -1551,7 +1551,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + mo(c)
         mo_c_simplex_incr ~ Exponential(1)
-        y ~ Normal(mu, mo_c_simplex_incr)
+        y .~ Normal.(mu, mo_c_simplex_incr)
     end)
     @test only(plan.vector_parameters).name == :mo_c_simplex_incr_2
     # A raw `<c>_idx` column colliding with the codes fails loud: sharing
@@ -1562,7 +1562,7 @@ end
         @brm dfc begin
             mu ~ 1 + c_idx + mo(c)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
 end
 
@@ -1573,7 +1573,7 @@ end
         mu ~ 1 + x + z
         effect(mu, :) ~ r2d2(R2=Beta(2, 5), alpha=0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     rp = only(plan.r2d2_priors)
     @test (rp.predictor, rp.r2, rp.phi, rp.tau) ==
@@ -1595,7 +1595,7 @@ end
         mu ~ 1 + x + z
         effect(mu, :) ~ r2d2(tau_bsv=2.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     rp = only(plan.r2d2_priors)
     @test rp.tau == 2.0
@@ -1608,7 +1608,7 @@ end
         effect(mu, :) ~ r2d2()
         effect(mu, x) ~ Normal(0, 3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     rp = only(plan.r2d2_priors)
     @test rp.overrides == Dict(:x => (0.0, 3.0))
@@ -1619,7 +1619,7 @@ end
         effect(mu, :) ~ r2d2()
         effect(mu, Intercept) ~ Normal(1, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(plan.r2d2_priors).overrides ==
         Dict(:Intercept => (1.0, 2.0))
@@ -1628,7 +1628,7 @@ end
         mu ~ 0 + g
         effect(mu, :) ~ r2d2()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(plan.vector_parameters).size == 3
     # A subset-coded block rides share 0 with an explicit Normal (the
@@ -1638,7 +1638,7 @@ end
         effect(mu, :) ~ r2d2()
         effect(mu, g) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     rp = only(plan.r2d2_priors)
     @test rp.overrides == Dict(:g => (0.0, 2.0))
@@ -1648,7 +1648,7 @@ end
         mu ~ 1 + x
         effect(mu, :) ~ r2d2()
         r2d2_mu_R2 ~ Exponential(1)
-        y ~ Normal(mu, r2d2_mu_R2)
+        y .~ Normal.(mu, r2d2_mu_R2)
     end)
     @test only(plan.r2d2_priors).r2 == :r2d2_mu_R2_2
     # Non-Beta R2 stays closed (SB would need a Stan translation too).
@@ -1656,7 +1656,7 @@ end
         mu ~ 1 + x
         effect(mu, :) ~ r2d2(R2=Normal(0.5, 0.2), tau_bsv=0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Non-Normal overrides stay closed under a decomposition (R2D2
     # override columns are Normal-only, thin-layer rule).
@@ -1666,7 +1666,7 @@ end
             effect(mu, :) ~ r2d2()
             effect(mu, x) ~ Cauchy(0, 1)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     # Every column excluded: SB mirror (`_sb_r2d2_overrides` refuses it).
     @test_throws "has nothing to allocate" BRM._brm_rk_plan(@brm df begin
@@ -1674,7 +1674,7 @@ end
         effect(mu, :) ~ r2d2()
         effect(mu, x) ~ Normal(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Intercept-only decomposes nothing (SB's tau-only no-op has no
     # thin-layer form).
@@ -1682,21 +1682,21 @@ end
         mu ~ 1
         effect(mu, :) ~ r2d2()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # The mo contrast is parameter-derived: no data variance exists.
     @test_throws "combines `mo` with `r2d2`" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + mo(c)
         effect(mu, :) ~ r2d2()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # ... while beta-free `mo1` summands coexist (peer skips them).
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + mo1(c)
         effect(mu, :) ~ r2d2()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test Set(v.name for v in plan.vector_parameters) ==
         Set([:r2d2_mu_phi, :mo1_c_simplex_incr])
@@ -1708,14 +1708,14 @@ end
         mu ~ 1 + gp(x)
         effect(mu, :) ~ r2d2()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Shared contrast geometry supplies the exact R2D2 design width.
     subset = BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + factor(g; ref=3)
             effect(mu, :) ~ r2d2()
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     @test BRM._rk_num_coefficients(subset) == 3
 end
@@ -1726,7 +1726,7 @@ end
         effect(mu, x) ~ Horseshoe()
         effect(mu, z) ~ Horseshoe(local_scale=0.5, global_scale=0.25)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     hs = plan.horseshoe_priors
     @test length(hs) == 2
@@ -1745,14 +1745,14 @@ end
         effect(mu, :) ~ r2d2()
         effect(mu, x) ~ Horseshoe()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Factors fail closed in slice 1 (flatness gate).
     @test_throws "with a `factor` term" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + factor(g; ref=3)
         effect(mu, g) ~ Horseshoe()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # The shared scale validator applies (SB mirror).
     @test_throws "finite and strictly positive" BRM._brm_rk_plan(
@@ -1760,21 +1760,21 @@ end
             mu ~ 1 + x
             effect(mu, x) ~ Horseshoe(local_scale=0.0)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     @test_throws "accepts no positional arguments" BRM._brm_rk_plan(
         @brm df begin
             mu ~ 1 + x
             effect(mu, x) ~ Horseshoe(0.5)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     # Slice 1 needs literal scales (SB mirror).
     @test_throws "must be a numeric constant" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Horseshoe(global_scale=s)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Non-flat predictors fail closed (thin flat-slice mirror).
     @test_throws "intercept/continuous/offset predictors" BRM._brm_rk_plan(
@@ -1782,7 +1782,7 @@ end
             mu ~ 1 + x + (1 | g)
             effect(mu, x) ~ Horseshoe()
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
 end
 
@@ -1796,7 +1796,7 @@ end
     plan = BRM._brm_rk_plan(@brm tdf begin
         mu ~ 1 + dar(t)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] ==
         [:intercept, :dar]
@@ -1819,7 +1819,7 @@ end
         mu ~ 1 + dar(t)
         ar(mu, dar(t)) ~ Normal(0.6, 0.1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     term = only(t for t in only(plan.predictors).terms if t.kind === :dar)
     @test term.options.beta_param.args == (0.6, 0.1)
@@ -1828,7 +1828,7 @@ end
         mu ~ 1 + dar(t)
         sd(mu, dar(t)) ~ Normal(0, 0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     term = only(t for t in only(plan.predictors).terms if t.kind === :dar)
     @test (term.options.sigma_param.family, term.options.sigma_param.args,
@@ -1841,14 +1841,14 @@ end
         mu ~ 1 + dar(t)
         ar(mu, dar(t)) ~ Normal(a, 0.1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "must be finite literals" BRM._brm_rk_plan(@brm tdf begin
         a ~ Exponential(1)
         mu ~ 1 + dar(t)
         sd(mu, dar(t)) ~ Normal(0, a)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Non-Normal persistence stays closed (thin-layer beta is
     # truncated-Normal on [0, 1]).
@@ -1856,7 +1856,7 @@ end
         mu ~ 1 + dar(t)
         ar(mu, dar(t)) ~ Beta(2, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Non-half-normal scales stay closed (thin-layer sigma is
     # HalfNormal/truncated-positive).
@@ -1864,39 +1864,39 @@ end
         mu ~ 1 + dar(t)
         sd(mu, dar(t)) ~ Exponential(1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "must have location 0" BRM._brm_rk_plan(@brm tdf begin
         mu ~ 1 + dar(t)
         sd(mu, dar(t)) ~ Normal(0.1, 0.2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # One dar summand per predictor (thin-layer v1 state scoping).
     @test_throws "one dar summand per predictor" BRM._brm_rk_plan(
         @brm tdf begin
             mu ~ 1 + dar(t) + dar(u)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     # Coefficient-free dar predictors stay closed (the surface fails
     # latent-only shapes — dar needs a sibling coefficient).
     @test_throws "no estimated coefficients" BRM._brm_rk_plan(@brm tdf begin
         mu ~ dar(t)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "no estimated coefficients" BRM._brm_rk_plan(@brm tdf begin
         mu ~ 0 + dar(t)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # T=1: SB's path is identically 0 — a zeros offset (mo1-K=1 shape).
     tdf1 = (; t=[1.0], y=[0.5])
     plan = BRM._brm_rk_plan(@brm tdf1 begin
         mu ~ 1 + dar(t)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] ==
         [:intercept, :offset]
@@ -1908,7 +1908,7 @@ end
     plan = BRM._brm_rk_plan(@brm tdf begin
         mu ~ 1 + dar(t)
         log(sigma) ~ 1 + dar(t)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test [t.options.beta for p in plan.predictors for t in p.terms
         if t.kind === :dar] == [:dar_mu_t_beta, :dar_sigma_t_beta]
@@ -1919,42 +1919,42 @@ end
             mu ~ 1 + dar(t)
             effect(mu, dar_mu_t_beta) ~ Normal(0, 2)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     # Trajectory names disambiguate against user parameters.
     plan = BRM._brm_rk_plan(@brm tdf begin
         mu ~ 1 + dar(t)
         dar_mu_t_beta ~ Exponential(1)
-        y ~ Normal(mu, dar_mu_t_beta)
+        y .~ Normal.(mu, dar_mu_t_beta)
     end)
     term = only(t for t in only(plan.predictors).terms if t.kind === :dar)
     @test term.options.beta == :dar_mu_t_beta_2
 end
 
 @stestset "unused simplex prior is pruned while fitted scalar scales stay closed" begin
-    # `mo1(c)` used to fail here; it plans now (thin-layer monotonic
-    # surface landed, covered in "monotonic plan shape"). `dar(t)` used to
-    # fail here too; it plans now (thin-layer dar surface, covered in
-    # "differenced-AR plan shape"). `ar` plans now as well (thin-layer
-    # scan-ar slice landed, covered in "ar plan shape"). The LKJ
-    # declaration and joint response plan now too (thin-layer correlated
-    # slice landed, covered in "LKJ factor + joint plan shape"). `me`
-    # plans now as well (thin-layer plate-vector slice landed, covered
-    # in "me plan shape").
-    # Unreferenced declarations do not become fitted coordinates.
-    # Response-linked simplexes remain the categorical lane's open shape.
+    # An unreferenced simplex contributes no fitted coordinates.
+    # Only the scalar scale is used by this response.
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Dirichlet(3, 1.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test [p.name for p in plan.parameters] == [:sigma]
     @test isempty(plan.vector_parameters)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+
+    # Broadcasting rejects three scales for the six rows before RK planning.
+    @test_throws "the arguments of `Normal` have 6 entries and 3 entries" (@brm df begin
         mu ~ 1 + x
         s ~ Dirichlet(3, 1.0)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
+    end)
+
+    # Matching the row count reaches the RK restriction on simplex parameters.
+    @test_throws "is declared `Dirichlet`-sampled" BRM._brm_rk_plan(@brm df begin
+        mu ~ 1 + x
+        s ~ Dirichlet(6, 1.0)
+        y .~ Normal.(mu, s)
     end)
 end
 
@@ -2040,7 +2040,7 @@ end
         L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
         s ~ Exponential(1)
         [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
-        y3 ~ Normal(mu3, s)
+        y3 .~ Normal.(mu3, s)
     end)
     @test [r.family for r in plan.responses] ==
         [:mvnormal_cholesky, :gaussian]
@@ -2106,14 +2106,14 @@ end
         mu ~ 1 + x
         L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
         s ~ Exponential(1)
-        y1 ~ Normal(mu, s)
+        y1 .~ Normal.(mu, s)
     end)
     @test [p.name for p in unused_factor.parameters] == [:s]
     unused_single_factor = BRM._brm_rk_plan(@brm dfj begin
         mu ~ 1 + x
         L1 ~ LKJCovarianceFactor(1; scale_prior=Exponential(1))
         s ~ Exponential(1)
-        y1 ~ Normal(mu, s)
+        y1 .~ Normal.(mu, s)
     end)
     @test [p.name for p in unused_single_factor.parameters] == [:s]
     # Factor linkage: unknown stem, scalar-backed stem, width mismatch.
@@ -2232,7 +2232,7 @@ end
         L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
         L_res_scales ~ Exponential(1)
         [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
-        y3 ~ Normal(mu1, L_res_scales)
+        y3 .~ Normal.(mu1, L_res_scales)
     end)
 end
 
@@ -2240,7 +2240,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + ar(x; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -2264,7 +2264,7 @@ end
         mu ~ 1 + ar(x; p=1)
         effect(mu, :) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     got = Dict(p.addressee => (p.family, p.args)
@@ -2277,7 +2277,7 @@ end
         effect(:, :) ~ Normal(1, 3)
         effect(mu, :) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     prior = only(p for p in plan.population_priors
@@ -2290,25 +2290,25 @@ end
         mu ~ 1 + ar(x; p=1)
         effect(mu, ar_x) ~ Normal(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "sequenced" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + ar(x; p=1)
         effect(:, ar_x) ~ Normal(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "not a population coefficient" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + ar(x; p=1)
         effect(mu, ar_mu_x) ~ Normal(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Two time axes mint two states.
     brmi = @brm df begin
         mu ~ 1 + ar(x; p=1) + ar(z; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     states = [t.options.state for t in only(plan.predictors).terms
@@ -2319,15 +2319,15 @@ end
     @test_throws "already taken" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + ar(x; p=1) + ar(x; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # The same axis on a second predictor namespaces by predictor.
     brmi = @brm df begin
         mu ~ 1 + ar(x; p=1)
         nu ~ 1 + ar(x; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
-        n ~ Normal(nu, s)
+        y .~ Normal.(mu, s)
+        n .~ Normal.(nu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     states = Set(t.options.state for p in plan.predictors for t in p.terms
@@ -2337,38 +2337,38 @@ end
     @test_throws "p=1" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + ar(x; p=2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # A non-numeric time axis stays closed.
     dfb = merge(df, (; flag=[true, false, true, false, true, false]))
     @test_throws "plain numeric vector" BRM._brm_rk_plan(@brm dfb begin
         mu ~ 1 + ar(flag; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # A scan summand needs a sibling coefficient.
     @test_throws "sibling population coefficient" BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + ar(x; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "sibling population coefficient" BRM._brm_rk_plan(@brm df begin
         mu ~ ar(x; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Offsets are not coefficients.
     @test_throws "sibling population coefficient" BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + offset(z) + ar(x; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # A data column holding the deterministic name fails closed too.
     dfc = merge(df, (; ar_mu_x=[0.5, -0.2, 0.1, 0.9, 1.4, 1.1]))
     @test_throws "already taken" BRM._brm_rk_plan(@brm dfc begin
         mu ~ 1 + ar_mu_x + ar(x; p=1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
 end
 
@@ -2376,7 +2376,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + me(x, 0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -2412,7 +2412,7 @@ end
         mu ~ 1 + me(x, 0.5)
         effect(mu, :) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     got = Dict(p.addressee => (p.family, p.args)
@@ -2425,7 +2425,7 @@ end
         effect(:, :) ~ Normal(1, 3)
         effect(mu, :) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     prior = only(p for p in plan.population_priors
@@ -2436,7 +2436,7 @@ end
         mu ~ 1 + me(x, 0.5)
         latent(mu, me(x)) ~ Normal(0.5, 1.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :me)
@@ -2445,7 +2445,7 @@ end
         mu ~ 1 + me(x, 0.5)
         latent(:, me(x)) ~ Normal(1, 4)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :me)
@@ -2457,7 +2457,7 @@ end
             mu ~ 1 + me(x, 0.5)
             latent(mu, me(x)) ~ Cauchy(0, 1)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     # Explicit addresses on the latent column stay sequenced (SB's
     # `popcoefnames` spelling `me_x`).
@@ -2465,19 +2465,19 @@ end
         mu ~ 1 + me(x, 0.5)
         effect(mu, me_x) ~ Normal(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "sequenced" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + me(x, 0.5)
         effect(:, me_x) ~ Normal(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Two error sizes mint two latents (and two observations).
     brmi = @brm df begin
         mu ~ 1 + me(x, 0.5) + me(z, 0.25)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     latents = [t.options.latent for t in only(plan.predictors).terms
@@ -2490,7 +2490,7 @@ end
     @test_throws "a second `me(x)` term" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + me(x, 0.5) + me(x, 0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # The same source on a second predictor fails closed too (SB shares
     # the one latent across predictors as well).
@@ -2498,8 +2498,8 @@ end
         mu ~ 1 + me(x, 0.5)
         nu ~ 1 + me(x, 0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
-        n ~ Normal(nu, s)
+        y .~ Normal.(mu, s)
+        n .~ Normal.(nu, s)
     end)
     # The latent needs no sibling coefficient: `0 + me(x)` is a valid
     # single-summand scaled design (`b .* me_x` classifies thin-layer
@@ -2507,39 +2507,39 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + me(x, 0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] == [:me]
     # A non-positive sd stays closed (shared preparation).
     @test_throws "requires finite numeric sd" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + me(x, 0.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "requires finite numeric sd" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + me(x, -0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # A non-numeric source column stays closed (shared preparation).
     dfg = merge(df, (; gi=["a", "a", "b", "b", "c", "c"]))
     @test_throws "numeric observations" BRM._brm_rk_plan(@brm dfg begin
         mu ~ 1 + me(gi, 0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # A sampled parameter holding the latent name fails closed.
     @test_throws "already taken" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + me(x, 0.5)
         me_x ~ Exponential(1)
-        y ~ Normal(mu, me_x)
+        y .~ Normal.(mu, me_x)
     end)
     # The observed column doubles as an ordinary term (SB binds it once;
     # both the data column and the latent take betas).
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + me(x, 0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(plan.predictors).terms] ==
         [:intercept, :continuous, :me]
@@ -2549,7 +2549,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + gp(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -2575,7 +2575,7 @@ end
         length_scale(:, gp(x)) ~ Gamma(2, 1)
         sd(:, gp(x)) ~ Exponential(2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :gp)
@@ -2587,7 +2587,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + gp(x)
         rho_gp ~ Exponential(1)
-        y ~ Normal(mu, rho_gp)
+        y .~ Normal.(mu, rho_gp)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :gp)
@@ -2597,7 +2597,7 @@ end
     brmi = @brm df begin
         mu ~ gp(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test [t.kind for t in only(plan.predictors).terms] == [:gp]
@@ -2607,7 +2607,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + gp(x; cov=:periodic, period=2.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -2628,12 +2628,12 @@ end
     anisotropic = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + gp(x, z; iso=false)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     isotropic = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + gp(x, z)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     for (plan, iso) in ((anisotropic, false), (isotropic, true))
         term = only(t for t in only(plan.predictors).terms if t.kind === :gp)
@@ -2645,7 +2645,7 @@ end
     gp_only = BRM._brm_rk_plan(@brm df begin
         mu ~ gp(x, z)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [t.kind for t in only(gp_only.predictors).terms] == [:gp]
 end
@@ -2656,7 +2656,7 @@ end
         mu ~ 1 + gp(x)
         length_scale(:, gp(x)) ~ Uniform(0.5, 2.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
 end
 
@@ -2665,7 +2665,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + hsgp(x; k=4)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -2682,7 +2682,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + hsgp(x)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :hsgp)
@@ -2692,7 +2692,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + hsgp(x, z; k=(4, 3), c=(1.5, 2.0), iso=false)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :hsgp)
@@ -2704,7 +2704,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + hsgp(x, z; k=4)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :hsgp)
@@ -2715,7 +2715,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + hsgp(x; k=4) + hsgp(z; k=3)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     ids = [t.options.id for t in only(plan.predictors).terms
@@ -2727,8 +2727,8 @@ end
         mu ~ 1 + hsgp(x; k=4)
         nu ~ 1 + hsgp(x; k=4)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
-        z ~ Normal(nu, s)
+        y .~ Normal.(mu, s)
+        z .~ Normal.(nu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     ids = Set(t.options.id for p in plan.predictors for t in p.terms
@@ -2738,7 +2738,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + hsgp(x; k=4)
         hsgp_x ~ Exponential(1)
-        y ~ Normal(mu, hsgp_x)
+        y .~ Normal.(mu, hsgp_x)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :hsgp)
@@ -2747,7 +2747,7 @@ end
     brmi = @brm df begin
         mu ~ hsgp(x; k=4)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test [t.kind for t in only(plan.predictors).terms] == [:hsgp]
@@ -2755,7 +2755,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + hsgp(x; k=4, cov=:periodic, period=2.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     term = only(t for t in only(plan.predictors).terms if t.kind === :hsgp)
@@ -2773,7 +2773,7 @@ end
         length_scale(:,hsgp(x)) ~ Gamma(2,1)
         sd(:,hsgp(x)) ~ Exponential(2)
         s ~ Exponential(1)
-        y ~ Normal(mu,s)
+        y .~ Normal.(mu,s)
     end)
     term = only(t for t in only(override.predictors).terms if t.kind===:hsgp)
     @test term.options.rho_stated && term.options.sigma_stated
@@ -2781,7 +2781,7 @@ end
     grouped = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x;k=4,by=g)
         s ~ Exponential(1)
-        y ~ Normal(mu,s)
+        y .~ Normal.(mu,s)
     end)
     term = only(t for t in only(grouped.predictors).terms if t.kind===:hsgp)
     @test term.options.n_groups == 3
@@ -2791,28 +2791,28 @@ end
     @test_throws "does not accept `c=`" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x; k=4, c=1.5, cov=:periodic, period=1.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "does not accept `domain=`" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x; k=4, domain=(0.0, 2.0), cov=:periodic, period=1.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "does not accept `orthogonal_to=`" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x; k=4, orthogonal_to=:linear, cov=:periodic, period=1.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "does not accept `by=`" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x; k=4, by=g, cov=:periodic, period=1.0)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Partial centering stays closed (non-centered surface only).
     @test_throws "partially-centered" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x; k=4, centeredness=0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Fixed domains, linear orthogonalization and model-derived axes plan;
     # numerical acceptance lives in test/rk_hsgp_domains.jl and
@@ -2822,7 +2822,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x; k=4, domain=(-2.0, 2.0))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     term = hsgp_term(plan)
     @test term.options.fixed_fits == ((0.0, 2.0),)
@@ -2830,7 +2830,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + hsgp(x; k=4, orthogonal_to=:linear)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     term = hsgp_term(plan)
     @test term.options.orthogonal === :linear
@@ -2842,10 +2842,10 @@ end
     plan = BRM._brm_rk_plan(@brm ldf begin
         xlat ~ 1
         xob_sd ~ Exponential(1)
-        x_obs ~ Normal(xlat, xob_sd)
+        x_obs .~ Normal.(xlat, xob_sd)
         mu ~ 1 + hsgp(xlat; k=4, domain=(0.0, 2.0))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     term = hsgp_term(plan)
     @test term.columns == [:xlat] && term.options.latent
@@ -2857,70 +2857,70 @@ end
 @stestset "fail closed: response side" begin
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ Gamma(2, mu)
+        y .~ Gamma.(2, mu)
     end)
     # NOTE: `Binomial(10, logistic(eta))` lived here until slice 1 admitted
     # Binomial; it now plans in "slice-1 count/positive plan shapes".
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(p) ~ 1 + x
-        b ~ Binomial(n, p)
+        b .~ Binomial.(n, p)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(p) ~ 1 + x
-        b ~ Binomial(2.5, p)
+        b .~ Binomial.(2.5, p)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(p) ~ 1 + x
-        b ~ Binomial(-1, p)
+        b .~ Binomial.(-1, p)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(p) ~ 1 + x
-        c ~ Binomial(h, p)
+        c .~ Binomial.(h, p)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(p) ~ 1 + x
-        y ~ Binomial(h, p)
+        y .~ Binomial.(h, p)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        b ~ Binomial(h, mu)
+        b .~ Binomial.(h, mu)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         eta ~ 1 + x
-        b ~ BinomialLogit(2, eta)
+        b .~ BinomialLogit.(2, eta)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        c ~ NegativeBinomial2(mu)
+        c .~ NegativeBinomial2.(mu)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ Gamma(2.0, mu / 3.0)
+        z .~ Gamma.(2.0, mu / 3.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         alpha ~ Exponential(1)
-        z ~ Gamma(alpha, mu)
+        z .~ Gamma.(alpha, mu)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         phi ~ Exponential(1)
-        c ~ truncated(NegativeBinomial2(mu, phi); lower=0, upper=5)
+        c .~ truncated.(NegativeBinomial2.(mu, phi); lower=0, upper=5)
     end)
     logit_eta = @brm df begin
         logit(eta) ~ 1 + x
-        b ~ BernoulliLogit(eta)
+        b .~ BernoulliLogit.(eta)
     end
     @test_throws ErrorException BRM._brm_rk_plan(logit_eta)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ truncated(BernoulliLogit(mu); lower=0, upper=1)
+        y .~ truncated.(BernoulliLogit.(mu); lower=0, upper=1)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ weighted(Normal(mu, s), aweights(n))
+        y .~ weighted.(Normal.(mu, s), aweights(n))
     end)
     # NOTE: `Normal(mu, s)` with `s ~ 1 + x` lived here until the
     # distributional lift admitted a scale predictor; it now plans in
@@ -2928,7 +2928,7 @@ end
     scalar_response = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ Normal(0, s)
+        y .~ Normal.(0, s)
     end)
     @test isempty(scalar_response.regression.predictors)
     @test only(scalar_response.regression.parameters).name === :s
@@ -2955,11 +2955,11 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfu begin
         log(mu) ~ 1 + x
         alpha ~ Exponential(1)
-        y ~ censored(Weibull(alpha, mu); upper=u)
+        y .~ censored.(Weibull.(alpha, mu), nothing, u)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfu begin
         log(mu) ~ 1 + x
-        y ~ censored(Exponential(mu); upper=u)
+        y .~ censored.(Exponential.(mu), nothing, u)
     end)
     # Group C: hurdle Poisson (hurdle_only.jl) is admitted — see
     # "group-C hurdle-poisson plan shapes" above.
@@ -2972,20 +2972,20 @@ end
     @test value_observation(@brm df begin
         eta ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ InverseGaussian(exp(eta), lam)
+        z .~ InverseGaussian.(exp.(eta), lam)
     end) == "z .~ InverseGaussian.(exp.(eta), lam)"
     # Group C: Exponential is admitted — see "group-C exponential
     # plan shapes" above. The inline `exp` spelling: as InverseGaussian.
     @test value_observation(@brm df begin
         eta ~ 1 + x
-        z ~ Exponential(exp(eta))
+        z .~ Exponential.(exp.(eta))
     end) == "z .~ Exponential.(exp.(eta))"
     # Group C: SkewDoubleExponential (quantile.jl).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
         tau ~ Beta(2, 2)
-        y ~ SkewDoubleExponential(mu, s, tau)
+        y .~ SkewDoubleExponential.(mu, s, tau)
     end)
     # Group C: CircularVonMises (circular.jl) is admitted — see
     # "group-C von-Mises plan shapes" above.
@@ -2999,45 +2999,45 @@ end
 @stestset "fail closed: group-A scope edges" begin
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         probit(p) ~ 1 + x
-        b ~ weighted(Bernoulli(p), fweights(n))
+        b .~ weighted.(Bernoulli.(p), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
-        prop ~ weighted(Beta(mu * kappa, (1 - mu) * kappa), fweights(n))
+        prop .~ weighted.(Beta.(mu * kappa, (1 .- mu) * kappa), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         cloglog(p) ~ 1 + x
-        b ~ truncated(Binomial(h, p); lower=0, upper=2)
+        b .~ truncated.(Binomial.(h, p); lower=0, upper=2)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         probit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)
     end)
     # An inline inverse cloglog is a computed probability: the value route.
     @test value_observation(@brm df begin
         eta ~ 1 + x
-        b ~ Bernoulli(1 - exp(-exp(eta)))
+        b .~ Bernoulli.(1 .- exp.(-exp.(eta)))
     end) == "b .~ Bernoulli.(1 .- exp.(-(exp.(eta))))"
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
         kappa2 ~ Gamma(2.0, 1000.0)
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa2)
+        prop .~ Beta.(mu * kappa, (1 .- mu) * kappa2)
     end)
     # Shapes that are not the mean-concentration form are ordinary values.
     @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
-        prop ~ Beta(mu + kappa, (1 - mu) * kappa)
-    end) == "prop .~ Beta.(mu .+ kappa, (1 .- mu) .* kappa)"
+        prop .~ Beta.(mu .+ kappa, (1 .- mu) * kappa)
+    end) == "prop .~ Beta.(mu .+ kappa, (1 .- mu) * kappa)"
     # A use-site `probit(eta)` is the caller's function, as in its assigned
     # twin `p = probit(eta)`: a renamed callable, never RKPPL's peeled
     # `probit.` link word.
     probit_inline = value_observation(@brm df begin
         eta ~ 1 + x
-        b ~ Bernoulli(probit(eta))
+        b .~ Bernoulli.(probit(eta))
     end)
     @test startswith(probit_inline, "b .~ Bernoulli.(")
     @test !occursin("probit.(", probit_inline)
@@ -3046,44 +3046,44 @@ end
     @test startswith(value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
-        prop ~ Beta(logistic(mu) * kappa, (1 - logistic(mu)) * kappa)
+        prop .~ Beta.(logistic.(mu) * kappa, (1 .- logistic.(mu)) * kappa)
     end), "prop .~ Beta.(")
     # Kappa submodel must be log-link (only log inverts into (0, Inf)).
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ 1 + z
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
         logit(kappa) ~ 1 + z
-        prop ~ Beta(mu * kappa, (1 - mu) * kappa)
+        prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
     end)
     # The complement names the location: a swapped complement fails closed.
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
-        prop ~ Beta(mu * kappa, (1 - kappa) * kappa)
+        prop .~ Beta.(mu .* kappa, (1 .- kappa) .* kappa)
     end)
     # The location predictor cannot feed the kappa slot too (the
     # log-link pin fires first).
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
-        prop ~ Beta(mu * mu, (1 - mu) * mu)
+        prop .~ Beta.(mu .* mu, (1 .- mu) .* mu)
     end)
     # A third referenced predictor fits neither slot.
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
         log(extra) ~ 1 + x
-        prop ~ Beta(mu * kappa, (1 - extra) * kappa)
+        prop .~ Beta.(mu .* kappa, (1 .- extra) .* kappa)
     end)
 end
 
 @stestset "Student-t numeric scalar data degrees of freedom" begin
     builder = @brm begin
         mu ~ 1 + x
-        y ~ LocationScale(mu, 1, TDist(nu))
+        y .~ LocationScale.(mu, 1, TDist(nu))
     end
     # Scalar-data `nu` is a runtime input of the program (user principle
     # `0ikeidi`; snag use-a-named-scal-99c4babc): the value route reads it by
@@ -3106,49 +3106,49 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ LocationScale(mu, s, Normal(0, 1))
+        y .~ LocationScale.(mu, s, Normal(0, 1))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         s ~ Exponential(1)
         nu ~ Gamma(2, 0.1)
-        y ~ LocationScale(mu, s, TDist(nu))
+        y .~ LocationScale.(mu, s, TDist(nu))
     end)
     # Nu submodel must be log-link (only log inverts into (0, Inf)).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         nu ~ 1 + z
         s ~ Exponential(1)
-        y ~ LocationScale(mu, s, TDist(nu))
+        y .~ LocationScale.(mu, s, TDist.(nu))
     end)
     # The location predictor cannot feed the nu slot too (the log-link
     # pin fires first).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ LocationScale(mu, 2.0, TDist(mu))
+        y .~ LocationScale.(mu, 2.0, TDist.(mu))
     end)
     # Per-row data degrees of freedom are a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ LocationScale(mu, s, TDist(n))
+        y .~ LocationScale.(mu, s, TDist.(n))
     end) isa BRM._RKValuePlan
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ LocationScale(mu, 2.0, TDist(0.0))
+        y .~ LocationScale.(mu, 2.0, TDist(0.0))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
         nu ~ Gamma(2, 0.1)
-        y ~ weighted(LocationScale(mu, s, TDist(nu)), fweights(n))
+        y .~ weighted.(LocationScale.(mu, s, TDist(nu)), fweights(n))
     end)
     truncated_plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
         nu ~ Gamma(2, 0.1)
-        y ~ truncated(LocationScale(mu, s, TDist(nu)); lower=0.0)
+        y .~ truncated.(LocationScale.(mu, s, TDist(nu)); lower=0.0)
     end)
     @test only(truncated_plan.responses).evidence.kind === :truncated
 end
@@ -3158,50 +3158,50 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         logit(p_zero) ~ 1 + x
-        c ~ HurdlePoisson(mu, p_zero)
+        c .~ HurdlePoisson.(mu, p_zero)
     end)
     # Hu submodel must be logit-link (only logit inverts into (0, 1)).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         log(p_zero) ~ 1 + x
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         p_zero ~ 1 + x
-        c ~ HurdlePoisson(lambda, p_zero)
+        c .~ HurdlePoisson.(lambda, p_zero)
     end)
     # Literals admit (0, 1]: above 1 fails here, 0.0 via positivity.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ HurdlePoisson(lambda, 1.5)
+        c .~ HurdlePoisson.(lambda, 1.5)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ HurdlePoisson(lambda, 0.0)
+        c .~ HurdlePoisson.(lambda, 0.0)
     end)
     # A data p_zero is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ HurdlePoisson(lambda, z)
+        c .~ HurdlePoisson.(lambda, z)
     end) isa BRM._RKValuePlan
     # The location predictor cannot feed the p_zero slot too (the
     # logit-link pin fires first).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ HurdlePoisson(lambda, lambda)
+        c .~ HurdlePoisson.(lambda, lambda)
     end)
     # No weights or evidence on the group-C triple (no driving case).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         logit(p_zero) ~ 1 + x
-        c ~ weighted(HurdlePoisson(lambda, p_zero), fweights(n))
+        c .~ weighted.(HurdlePoisson.(lambda, p_zero), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         logit(p_zero) ~ 1 + x
-        c ~ censored(HurdlePoisson(lambda, p_zero); upper=5)
+        c .~ censored.(HurdlePoisson.(lambda, p_zero); upper=5)
     end)
 end
 
@@ -3209,50 +3209,50 @@ end
     # Identity-link rate predictor (the triple wants log).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        c ~ ZeroInflatedPoisson(mu, 0.25)
+        c .~ ZeroInflatedPoisson.(mu, 0.25)
     end)
     # Zi submodel must be logit-link (only logit inverts into (0, 1)).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         log(zi) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         zi ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, zi)
+        c .~ ZeroInflatedPoisson.(lambda, zi)
     end)
     # The location predictor cannot feed the zi slot too (the
     # logit-link pin fires first).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, lambda)
+        c .~ ZeroInflatedPoisson.(lambda, lambda)
     end)
     # A data zi is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, z)
+        c .~ ZeroInflatedPoisson.(lambda, z)
     end) isa BRM._RKValuePlan
     # Out-of-range literal zi.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda, 1.5)
+        c .~ ZeroInflatedPoisson.(lambda, 1.5)
     end)
     # Wrong arity.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
-        c ~ ZeroInflatedPoisson(lambda)
+        c .~ ZeroInflatedPoisson.(lambda)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         zi ~ Beta(2, 2)
-        c ~ weighted(ZeroInflatedPoisson(lambda, zi), fweights(n))
+        c .~ weighted.(ZeroInflatedPoisson.(lambda, zi), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(lambda) ~ 1 + x
         zi ~ Beta(2, 2)
-        c ~ truncated(ZeroInflatedPoisson(lambda, zi); lower=0, upper=5)
+        c .~ truncated.(ZeroInflatedPoisson.(lambda, zi); lower=0, upper=5)
     end)
 end
 
@@ -3260,45 +3260,45 @@ end
     # Identity-link shape predictor (the triple wants log).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         r ~ 1 + x
-        c ~ NegativeBinomial(r, 0.4)
+        c .~ NegativeBinomial.(r, 0.4)
     end)
     # Modeled-p submodel must be logit-link (only logit inverts
     # into (0, 1); pair nuisance-nb1p).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(r) ~ 1 + x
         log(p) ~ 1 + x
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(r) ~ 1 + x
         p ~ 1 + x
-        c ~ NegativeBinomial(r, p)
+        c .~ NegativeBinomial.(r, p)
     end)
     # A data p is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         log(r) ~ 1 + x
-        c ~ NegativeBinomial(r, z)
+        c .~ NegativeBinomial.(r, z)
     end) isa BRM._RKValuePlan
     # Out-of-range literal p.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(r) ~ 1 + x
-        c ~ NegativeBinomial(r, 1.5)
+        c .~ NegativeBinomial.(r, 1.5)
     end)
     # Wrong arity.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(r) ~ 1 + x
-        c ~ NegativeBinomial(r)
+        c .~ NegativeBinomial.(r)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(r) ~ 1 + x
         p ~ Beta(2, 2)
-        c ~ weighted(NegativeBinomial(r, p), fweights(n))
+        c .~ weighted.(NegativeBinomial.(r, p), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(r) ~ 1 + x
         p ~ Beta(2, 2)
-        c ~ truncated(NegativeBinomial(r, p); lower=0, upper=5)
+        c .~ truncated.(NegativeBinomial.(r, p); lower=0, upper=5)
     end)
 end
 
@@ -3306,41 +3306,41 @@ end
     # Identity-link scale predictor (the triple wants log).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        z ~ Weibull(2.0, mu)
+        z .~ Weibull.(2.0, mu)
     end)
     # Modeled shape: out of slice (term-nuisance owns it).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         log(k) ~ 1 + x
-        z ~ Weibull(k, mu)
+        z .~ Weibull.(k, mu)
     end)
     # A data shape is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ Weibull(n, mu)
+        z .~ Weibull.(n, mu)
     end) isa BRM._RKValuePlan
     # Non-positive literal shape.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ Weibull(0.0, mu)
+        z .~ Weibull.(0.0, mu)
     end)
     # Wrong arity.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ Weibull(mu)
+        z .~ Weibull.(mu)
     end)
     # Weights: slice-2 families fail closed (no driving case).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         k ~ LogNormal(0, 0.3)
-        z ~ weighted(Weibull(k, mu), fweights(n))
+        z .~ weighted.(Weibull.(k, mu), fweights(n))
     end)
     # Truncation: out of slice.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         k ~ LogNormal(0, 0.3)
-        z ~ truncated(Weibull(k, mu); lower=0, upper=5)
+        z .~ truncated.(Weibull.(k, mu); lower=0, upper=5)
     end)
 end
 
@@ -3349,12 +3349,12 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end)
     # A non-log-link shape predictor still fails closed (the
     # admitted `log(lam)` submodel lives in "group-C wald plan
@@ -3362,54 +3362,54 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         lam ~ 1 + x
-        z ~ InverseGaussian(mu, lam)
+        z .~ InverseGaussian.(mu, lam)
     end)
     # The location predictor cannot feed the shape slot too.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu, mu)
+        z .~ InverseGaussian.(mu, mu)
     end)
     # Shape literals must be strictly positive.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu, 0.0)
+        z .~ InverseGaussian.(mu, 0.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu, -2.0)
+        z .~ InverseGaussian.(mu, -2.0)
     end)
     # A data shape is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu, n)
+        z .~ InverseGaussian.(mu, n)
     end) isa BRM._RKValuePlan
     # Arity: the 1- and 3-argument Distributions spellings stay closed.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ InverseGaussian(mu)
+        z .~ InverseGaussian.(mu)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ InverseGaussian(mu, lam, 1.0)
+        z .~ InverseGaussian.(mu, lam, 1.0)
     end)
     # Response values must be strictly positive (gamma precedent).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        y ~ InverseGaussian(mu, lam)
+        y .~ InverseGaussian.(mu, lam)
     end)
     # No weights or evidence on the group-C triple (no driving case).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ weighted(InverseGaussian(mu, lam), fweights(n))
+        z .~ weighted.(InverseGaussian.(mu, lam), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         lam ~ LogNormal(-0.3, 1.0)
-        z ~ censored(InverseGaussian(mu, lam); upper=5)
+        z .~ censored.(InverseGaussian.(mu, lam); upper=5)
     end)
 end
 
@@ -3417,52 +3417,52 @@ end
     # Mean predictor must be log-link.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        z ~ Exponential(mu)
+        z .~ Exponential.(mu)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        z ~ Exponential(mu)
+        z .~ Exponential.(mu)
     end)
     # The inline `exp` spelling is a computed mean: the value route.
     @test value_observation(@brm df begin
         eta ~ 1 + x
-        z ~ Exponential(exp(eta))
+        z .~ Exponential.(exp.(eta))
     end) == "z .~ Exponential.(exp.(eta))"
     # Arity: the 0- and 2-argument spellings stay closed.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ Exponential()
+        z .~ Exponential()
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ Exponential(mu, 2.0)
+        z .~ Exponential.(mu, 2.0)
     end)
     # Response values must be non-negative (thin-layer mirror: y = 0
     # is valid there, so a zero row plans here).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        y ~ Exponential(mu)
+        y .~ Exponential.(mu)
     end)
     dfz = merge(df, (; z=[0.0, 0.2, 0.3, 0.4, 0.5, 0.6]))
     likelihood = only(BRM._brm_rk_plan(@brm dfz begin
         log(mu) ~ 1 + x
-        z ~ Exponential(mu)
+        z .~ Exponential.(mu)
     end).responses)
     @test likelihood.family === :exponential_log
     # Bool responses are not real-valued (thin-layer bind rule).
     dfb = merge(df, (; z=[true, false, true, false, true, false]))
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfb begin
         log(mu) ~ 1 + x
-        z ~ Exponential(mu)
+        z .~ Exponential.(mu)
     end)
     # No weights or evidence on the group-C triple (no driving case).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ weighted(Exponential(mu), fweights(n))
+        z .~ weighted.(Exponential.(mu), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        z ~ censored(Exponential(mu); upper=5)
+        z .~ censored.(Exponential.(mu); upper=5)
     end)
 end
 
@@ -3470,106 +3470,106 @@ end
     # The mean predictor must be logit-link (logit-only, Beta precedent).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        b ~ BetaBinomial2(h, mu, 5.0)
+        b .~ BetaBinomial2.(h, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu, 5.0)
+        b .~ BetaBinomial2.(h, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         probit(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu, 5.0)
+        b .~ BetaBinomial2.(h, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         cloglog(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu, 5.0)
+        b .~ BetaBinomial2.(h, mu, 5.0)
     end)
     # Three arguments, no `logistic`-wrapped mean spelling.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu)
+        b .~ BetaBinomial2.(h, mu)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         eta ~ 1 + x
-        b ~ BetaBinomial2(h, logistic(eta), 5.0)
+        b .~ BetaBinomial2.(h, logistic.(eta), 5.0)
     end)
     # Precision must be finite and positive.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu, 0.0)
+        b .~ BetaBinomial2.(h, mu, 0.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu, -2.0)
+        b .~ BetaBinomial2.(h, mu, -2.0)
     end)
     # A data precision is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu, z)
+        b .~ BetaBinomial2.(h, mu, z)
     end) isa BRM._RKValuePlan
     # Precision submodel must be log-link (only log inverts into
     # (0, Inf)).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
         phi ~ 1 + z
-        b ~ BetaBinomial2(h, mu, phi)
+        b .~ BetaBinomial2.(h, mu, phi)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
         logit(phi) ~ 1 + z
-        b ~ BetaBinomial2(h, mu, phi)
+        b .~ BetaBinomial2.(h, mu, phi)
     end)
     # The location predictor cannot feed the precision slot too (the
     # log-link pin fires first).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(h, mu, mu)
+        b .~ BetaBinomial2.(h, mu, mu)
     end)
     # Trials: integer column or non-negative integer literal only.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(n, mu, 5.0)
+        b .~ BetaBinomial2.(n, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(2.5, mu, 5.0)
+        b .~ BetaBinomial2.(2.5, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ BetaBinomial2(-1, mu, 5.0)
+        b .~ BetaBinomial2.(-1, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
         t ~ Exponential(1)
-        b ~ BetaBinomial2(t, mu, 5.0)
+        b .~ BetaBinomial2.(t, mu, 5.0)
     end)
     # Response gate: non-negative integers with y <= n every row.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        bf ~ BetaBinomial2(h, mu, 5.0)
+        bf .~ BetaBinomial2.(h, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        c ~ BetaBinomial2(h, mu, 5.0)
+        c .~ BetaBinomial2.(h, mu, 5.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        c ~ BetaBinomial2(2, mu, 5.0)
+        c .~ BetaBinomial2.(2, mu, 5.0)
     end)
     # No weights or evidence on the group-D triple (no driving case).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ weighted(BetaBinomial2(h, mu, 5.0), fweights(n))
+        b .~ weighted.(BetaBinomial2.(h, mu, 5.0), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ censored(BetaBinomial2(h, mu, 5.0); upper=1)
+        b .~ censored.(BetaBinomial2.(h, mu, 5.0); upper=1)
     end)
     # Mixture components stay out of v1.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
-        b ~ MixtureModel([BetaBinomial2(h, mu, 5.0)], [1.0])
+        b .~ MixtureModel.(vcat.(BetaBinomial2.(h, mu, 5.0)), Ref([1.0]))
     end)
 end
 
@@ -3577,54 +3577,54 @@ end
     # Location predictor must be identity-link (the triple wants identity).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        y ~ VonMises(mu, 1.7)
+        y .~ VonMises.(mu, 1.7)
     end)
     # Kappa submodel must be log-link (only log inverts into (0, Inf)).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         kappa ~ 1 + x
-        y ~ VonMises(mu, kappa)
+        y .~ VonMises.(mu, kappa)
     end)
     # Wrong arity: the 2-arg location/concentration spelling only.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ VonMises(mu)
+        y .~ VonMises.(mu)
     end)
     # The ordinary one-argument scalar law needs no formula location.
     scalar_von_mises = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ VonMises(1.7)
+        y .~ VonMises.(1.7)
     end)
     @test isempty(scalar_von_mises.regression.predictors)
     @test only(scalar_von_mises.observations).distribution.args == (1.7,)
     # Non-positive literal kappa (positivity).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ VonMises(mu, 0.0)
+        y .~ VonMises.(mu, 0.0)
     end)
     # A data kappa is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ VonMises(mu, z)
+        y .~ VonMises.(mu, z)
     end) isa BRM._RKValuePlan
     # The location predictor cannot feed the kappa slot too (the
     # log-link pin fires first).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ VonMises(mu, mu)
+        y .~ VonMises.(mu, mu)
     end)
     # Circular values outside the half-open principal interval.
     dfout = merge(df, (; y=[0.5, -0.2, 0.1, Float64(pi), 1.4, 1.1]))
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfout begin
         mu ~ 1 + x
-        y ~ CircularVonMises(mu, 1.7; interval=(-pi, pi))
+        y .~ CircularVonMises.(mu, 1.7; interval=(-pi, pi))
     end)
     # Bool responses are not real-valued (thin-layer bind rule).
     dfb = merge(df, (; y=[true, false, true, false, true, false]))
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfb begin
         mu ~ 1 + x
-        y ~ VonMises(mu, 1.7)
+        y .~ VonMises.(mu, 1.7)
     end)
     # Interval width must be 2pi (macro-time shape rule).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
@@ -3639,11 +3639,11 @@ end
     # No weights or evidence on the group-C triple (no driving case).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ weighted(VonMises(mu, 1.7), fweights(n))
+        y .~ weighted.(VonMises.(mu, 1.7), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ censored(VonMises(mu, 1.7); upper=1.0)
+        y .~ censored.(VonMises.(mu, 1.7); upper=1.0)
     end)
 end
 
@@ -3652,71 +3652,71 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(mu) ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end)
     # Modeled sigma is term-nuisance scope: a scale predictor fails
     # closed with attribution, whatever its link.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         log(sigma) ~ 1 + x
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         sigma ~ 1 + x
-        z ~ LogNormal(mu, sigma)
+        z .~ LogNormal.(mu, sigma)
     end)
     # The location predictor cannot feed the scale slot too.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        z ~ LogNormal(mu, mu)
+        z .~ LogNormal.(mu, mu)
     end)
     # Scale literals must be strictly positive.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        z ~ LogNormal(mu, 0.0)
+        z .~ LogNormal.(mu, 0.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        z ~ LogNormal(mu, -2.0)
+        z .~ LogNormal.(mu, -2.0)
     end)
     # A data scale is a runtime input: the value route
     # (test/rk_data_law_arguments.jl).
     @test BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        z ~ LogNormal(mu, n)
+        z .~ LogNormal.(mu, n)
     end) isa BRM._RKValuePlan
     # Arity: the 1- and 3-argument Distributions spellings stay closed.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        z ~ LogNormal(mu)
+        z .~ LogNormal.(mu)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ LogNormal(mu, sigma, 1.0)
+        z .~ LogNormal.(mu, sigma, 1.0)
     end)
     # Response values must be strictly positive (gamma precedent).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        y ~ LogNormal(mu, sigma)
+        y .~ LogNormal.(mu, sigma)
     end)
     # No weights or evidence on the group-C triple (no driving case).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ weighted(LogNormal(mu, sigma), fweights(n))
+        z .~ weighted.(LogNormal.(mu, sigma), fweights(n))
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         sigma ~ Exponential(1)
-        z ~ censored(LogNormal(mu, sigma); upper=5)
+        z .~ censored.(LogNormal.(mu, sigma); upper=5)
     end)
 end
 
@@ -3726,7 +3726,7 @@ end
         mu ~ 1 + x
         m = sum(x)
         s ~ Exponential(m)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test length(plan.assignments) == 1
@@ -3734,24 +3734,24 @@ end
     @test only(plan.parameters).args == (:m,)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        m = sum(log(x))
+        m = sum(log.(x))
         s ~ Exponential(m)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     # Response eltypes mirror the thin layer exactly.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         eta ~ 1 + x
-        bf ~ BernoulliLogit(eta)
+        bf .~ BernoulliLogit.(eta)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        cf ~ Poisson(mu)
+        cf .~ Poisson.(mu)
     end)
     # Interval evidence: upper required, lower forbidden, ordered values.
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ interval_censored(Normal(mu, s); upper=2.0)
+        y .~ interval_censored.(Normal.(mu, s); upper=2.0)
     end
     evidence = only(BRM._brm_rk_plan(brmi).responses).evidence
     @test evidence.kind === :interval_censored
@@ -3759,86 +3759,86 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ interval_censored(Normal(mu, s); lower=0.0)
+        y .~ interval_censored.(Normal.(mu, s); lower=0.0)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ interval_censored(Normal(mu, s); upper=1.0)
+        y .~ interval_censored.(Normal.(mu, s); upper=1.0)
     end)
     # Inf bounds normalize to omission; NaN and reversals fail closed.
     brmi = @brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ truncated(Normal(mu, s), 0, Inf)
+        y .~ truncated.(Normal.(mu, s), 0, Inf)
     end
     evidence = only(BRM._brm_rk_plan(brmi).responses).evidence
     @test (evidence.lower, evidence.upper) == (0.0, nothing)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ truncated(Normal(mu, s), 0, NaN)
+        y .~ truncated.(Normal.(mu, s), 0, NaN)
     end)
     # Poisson evidence bounds must be integer-valued (poisson.cdf(::Int)).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        c ~ truncated(Poisson(mu), 0, 6.5)
+        c .~ truncated.(Poisson.(mu), 0, 6.5)
     end)
     brmi = @brm df begin
         log(mu) ~ 1 + x
-        c ~ truncated(Poisson(mu), 0, 6)
+        c .~ truncated.(Poisson.(mu), 0, 6)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).evidence.kind ===
         :truncated
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ truncated(Normal(mu, s), 5.0, 1.0)
+        y .~ truncated.(Normal.(mu, s), 5.0, 1.0)
     end)
     # Folded constants substitute into scale and bounds.
     brmi = @brm df begin
         mu ~ 1 + x
         s0 = 0.5
-        y ~ Normal(mu, s0)
+        y .~ Normal.(mu, s0)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).scale == 0.5
     brmi = @brm df begin
         mu ~ 1 + x
         lo = 0.0
         s ~ Exponential(1)
-        y ~ truncated(Normal(mu, s), lo, 2.0)
+        y .~ truncated.(Normal.(mu, s), lo, 2.0)
     end
     evidence = only(BRM._brm_rk_plan(brmi).responses).evidence
     @test (evidence.lower, evidence.upper) == (0.0, 2.0)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ truncated(Normal(mu, 1.0), s, 2.0)
+        y .~ truncated.(Normal.(mu, 1.0), s, 2.0)
     end)
     # Name hygiene mirrors the thin layer.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         mu_coef ~ Exponential(1)
-        y ~ Normal(mu, mu_coef)
+        y .~ Normal.(mu, mu_coef)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         _ppl_s ~ Exponential(1)
-        y ~ Normal(mu, _ppl_s)
+        y .~ Normal.(mu, _ppl_s)
     end)
     # A truncated Normal away from location 0 is the normalized truncation,
     # not the half spelling (densities: test/rk_prior_spellings.jl).
     shifted = only(BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ truncated(Normal(0.5, 1), 0, Inf)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end).parameters)
     @test (shifted.args, shifted.support_override) == ((0.5, 1.0), (:truncated, 0.0, Inf))
     assigned = only(BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         m = mean(x)
         s ~ truncated(Normal(m, 1), 0, Inf)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end).parameters)
     @test (assigned.args, assigned.support_override) == ((:m, 1.0), (:truncated, 0.0, Inf))
 end
@@ -3851,13 +3851,13 @@ end
         mu ~ 1 + x
         effect(mu, x) ~ Exponential(1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     missing_df = (; df..., y=[0.5, missing, 0.1, 0.9, 1.4, 1.1])
     @test_throws ErrorException BRM._brm_rk_plan(@brm missing_df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     cyclic_a = BRM._RKSampledParameter(:a, :Normal, (:b,), nothing, :a)
     cyclic_b = BRM._RKSampledParameter(:b, :Normal, (:a,), nothing, :b)
@@ -3871,7 +3871,7 @@ end
     plan = BRM._brm_rk_plan(@brm missing_df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        mi(y) ~ Normal(mu, s)
+        mi(y) .~ Normal.(mu, s)
     end)
     spec = only(plan.responses)
     @test (spec.family, spec.link) === (:gaussian, :identity)
@@ -3888,7 +3888,7 @@ end
     dist_plan = BRM._brm_rk_plan(@brm missing_df begin
         mu ~ 1 + x
         log(s) ~ 1 + x
-        mi(y) ~ Normal(mu, s)
+        mi(y) .~ Normal.(mu, s)
     end)
     dist_spec = only(dist_plan.responses)
     @test (dist_spec.family, dist_spec.link) === (:gaussian, :identity)
@@ -3898,7 +3898,7 @@ end
     gdf = (; df..., y=[0.5, missing, 0.1, 0.9, 1.4, 1.1])
     gplan = BRM._brm_rk_plan(@brm gdf begin
         log(mu) ~ 1 + x
-        mi(y) ~ Gamma(2.0, mu / 2.0)
+        mi(y) .~ Gamma.(2.0, mu / 2.0)
     end)
     gspec = only(gplan.responses)
     @test (gspec.family, gspec.link) === (:gamma_log, :log)
@@ -3907,7 +3907,7 @@ end
     udf = (; df..., y=[0.2, missing, 0.7, 0.3, 0.6, 0.5])
     uplan = BRM._brm_rk_plan(@brm udf begin
         logit(mu) ~ 1 + x
-        mi(y) ~ Beta(mu * 5.0, (1 - mu) * 5.0)
+        mi(y) .~ Beta.(mu * 5.0, (1 .- mu) * 5.0)
     end)
     uspec = only(uplan.responses)
     @test (uspec.family, uspec.link) === (:beta_logit, :logit)
@@ -3918,25 +3918,25 @@ end
     @test_throws ErrorException BRM._brm_rk_plan(@brm wdf begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        mi(y) ~ weighted(Normal(mu, s), w)
+        mi(y) .~ weighted.(Normal.(mu, s), w)
     end)
     @test_throws ErrorException BRM._brm_rk_plan(@brm missing_df begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        mi(y) ~ censored(Normal(mu, s), -1.0, 2.0)
+        mi(y) .~ censored.(Normal.(mu, s), -1.0, 2.0)
     end)
     bdf = (; df..., b=[0, missing, 1, 0, 1, 1])
     @test_throws ErrorException BRM._brm_rk_plan(@brm bdf begin
         mu ~ 1 + x
-        mi(b) ~ Bernoulli(mu)
+        mi(b) .~ Bernoulli.(mu)
     end)
     zdf = (; missing_df..., z=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
     completed = BRM._brm_rk_plan(@brm zdf begin
         mu ~ 1 + x
         s ~ Exponential(1)
-        mi(y) ~ Normal(mu, s)
+        mi(y) .~ Normal.(mu, s)
         loc2 ~ 1 + x + y
-        z ~ Normal(loc2, s)
+        z .~ Normal.(loc2, s)
     end)
     completion = only(completed.completions)
     @test completion.source === :y
@@ -3951,7 +3951,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         log(sigma) ~ 1 + z
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -3972,7 +3972,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x
         sigma ~ 1 + z
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test isnothing(likelihood.scale)
@@ -3982,7 +3982,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         log(phi) ~ 1 + z
-        c ~ NegativeBinomial2(mu, phi)
+        c .~ NegativeBinomial2.(mu, phi)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:nb2_log, :log)
@@ -3994,7 +3994,7 @@ end
     brmi = @brm df begin
         log(mu) ~ 1 + x
         log(alpha) ~ 1 + x
-        z ~ Gamma(alpha, mu / alpha)
+        z .~ Gamma.(alpha, mu ./ alpha)
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:gamma_log, :log)
@@ -4007,14 +4007,14 @@ end
     # The scale slot naming the location is degenerate.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
-        y ~ Normal(mu, mu)
+        y .~ Normal.(mu, mu)
     end)
     # A deterministic wrapper at the use site is a computed scale: the value
     # route.
     @test value_observation(@brm df begin
         mu ~ 1 + x
         log_sigma ~ 1 + z
-        y ~ Normal(mu, exp(log_sigma))
+        y .~ Normal.(mu, exp.(log_sigma))
     end) == "y .~ Normal.(mu, exp.(log_sigma))"
     # A third predictor read by the location is a modeled covariate: since
     # e5d15510 the value route plans it, `tau` entering `mu`'s design as a
@@ -4023,13 +4023,13 @@ end
         mu ~ 1 + tau
         log(sigma) ~ 1 + z
         tau ~ 1 + x
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end) == "y .~ Normal.(mu, sigma)"
     # Binomial trials cannot be a predictor.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         logit(p) ~ 1 + x
         eta2 ~ 1 + z
-        b ~ Binomial(eta2, p)
+        b .~ Binomial.(eta2, p)
     end)
 end
 
@@ -4052,7 +4052,7 @@ end
         eta1 ~ 1 + x
         eta2 ~ 1 + x
         eta3 ~ 1 + x
-        c ~ CategoricalLogit(eta1, eta2, eta3)
+        c .~ CategoricalLogit.(eta1, eta2, eta3)
     end)
     spec = only(plan.responses)
     @test (spec.family, spec.link) === (:categorical_logit, :logit)
@@ -4065,7 +4065,7 @@ end
     # Cumulative-logit ordinal: implicit ordered cutpoints, raw coding.
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 1 + x
-        c ~ OrderedLogistic(eta)
+        c .~ OrderedLogistic.(eta)
     end)
     spec = only(plan.responses)
     @test (spec.family, spec.link) === (:ordered_logit, :logit)
@@ -4078,7 +4078,7 @@ end
     # General typed ordinal, plain (no extras).
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), ProbitLink(), eta)
+        c .~ Ordinal.(StoppingRatio(), ProbitLink(), eta)
     end)
     spec = only(plan.responses)
     @test (spec.family, spec.link) === (:ordinal, :probit)
@@ -4117,7 +4117,7 @@ end
     # Plain categorical over simplex probs; b = [0,1,...] recodes to 1..2.
     plan = BRM._brm_rk_plan(@brm df begin
         s ~ Dirichlet([2.0, 5.0])
-        b ~ Categorical(s)
+        b .~ Categorical(s)
     end)
     spec = only(plan.responses)
     @test (spec.family, spec.link) === (:categorical, :identity)
@@ -4131,7 +4131,7 @@ end
     # Literal discrimination (either structure).
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=2.0)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta; discrimination=2.0)
     end)
     spec = only(plan.responses)
     @test (spec.family, spec.link) === (:ordinal, :logit)
@@ -4144,7 +4144,7 @@ end
     # Column discrimination crosses the column.
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=z)
+        c .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, z)
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :z
@@ -4154,7 +4154,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :disc
@@ -4172,7 +4172,7 @@ end
         eta ~ 0 + x
         log(disc) ~ 0 + g
         effect(disc, g) ~ Normal(0, 1)
-        c ~ Ordinal(StoppingRatio(), CloglogLink(), eta; discrimination=disc)
+        c .~ Ordinal.(StoppingRatio(), CloglogLink(), eta, nothing, disc)
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :disc
@@ -4185,7 +4185,7 @@ end
     # and the stage-major coef vector plans at (K-1)*p (c has K=4).
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(z,))
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(z,))
     end)
     spec = only(plan.responses)
     @test spec.threshold_columns == [:z]
@@ -4197,7 +4197,7 @@ end
         (:vector_normal, (0.0, 1.0), 3)
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), ProbitLink(), eta;
+        c .~ Ordinal.(StoppingRatio(), ProbitLink(), eta;
             per_threshold=(z, x))
     end)
     spec = only(plan.responses)
@@ -4209,8 +4209,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta;
-            discrimination=disc, per_threshold=(z,))
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta, nothing, disc; per_threshold=(z,))
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :disc
@@ -4221,7 +4220,7 @@ end
 @stestset "fail closed: leveled surfaces" begin
     # K=1 categorical is inexpressible (decision 0dteta6).
     single = rk_plan_error(@brm df begin
-        k1 ~ CategoricalLogit()
+        k1 .~ CategoricalLogit()
     end)
     @test single isa ErrorException
     @test occursin("single-level", single.msg)
@@ -4230,13 +4229,13 @@ end
     arity = rk_plan_error(@brm df begin
         eta1 ~ 1 + x
         eta2 ~ 1 + x
-        b ~ CategoricalLogit(eta1, eta2)
+        b .~ CategoricalLogit.(eta1, eta2)
     end)
     @test arity isa ErrorException
     @test occursin("observed 2 outcome levels but received 2", arity.msg)
     # Zero-arg with K>=2 is an arity mismatch, not the K=1 case.
     noetas = rk_plan_error(@brm df begin
-        c ~ CategoricalLogit()
+        c .~ CategoricalLogit()
     end)
     @test noetas isa ErrorException
     @test occursin("received 0 non-reference predictors", noetas.msg)
@@ -4244,40 +4243,40 @@ end
     dup = rk_plan_error(@brm df begin
         eta1 ~ 1 + x
         eta2 ~ 1 + x
-        c ~ CategoricalLogit(eta1, eta1, eta2)
+        c .~ CategoricalLogit.(eta1, eta1, eta2)
     end)
     @test dup isa ErrorException
     @test occursin("repeats a predictor", dup.msg)
     datap = rk_plan_error(@brm df begin
         eta1 ~ 1 + x
         eta2 ~ 1 + x
-        c ~ CategoricalLogit(eta1, eta2, x)
+        c .~ CategoricalLogit.(eta1, eta2, x)
     end)
     @test datap isa ErrorException
     @test occursin("not a declared linear predictor", datap.msg)
     nonid = rk_plan_error(@brm df begin
         logit(p) ~ 1 + x
-        b ~ CategoricalLogit(p)
+        b .~ CategoricalLogit.(p)
     end)
     @test nonid isa ErrorException
     @test occursin("identity-link predictors", nonid.msg)
     # Ordered gaps and non-integers.
     gap = rk_plan_error(@brm (; df..., g3=[1, 1, 3, 3, 1, 3]) begin
         eta ~ 1 + x
-        g3 ~ OrderedLogistic(eta)
+        g3 .~ OrderedLogistic.(eta)
     end)
     @test gap isa ErrorException
     @test occursin("non-contiguous", gap.msg)
     floaty = rk_plan_error(@brm df begin
         eta ~ 1 + x
-        cf ~ OrderedLogistic(eta)
+        cf .~ OrderedLogistic.(eta)
     end)
     @test floaty isa ErrorException
     @test occursin("expects integer outcome data", floaty.msg)
     # Ordinal shape errors.
     fixed = rk_plan_error(@brm df begin
         eta ~ 1 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta)
     end)
     @test fixed isa ErrorException
     @test occursin("cannot include a fixed intercept", fixed.msg)
@@ -4285,7 +4284,7 @@ end
     # "ordinal extras plan shapes").
     cumstage = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; per_threshold=(z,))
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta; per_threshold=(z,))
     end)
     @test cumstage isa ErrorException
     @test occursin("`StoppingRatio()` only", cumstage.msg)
@@ -4307,14 +4306,14 @@ end
         BRM._RKPredictorSpec[]) == (2.0, Symbol[])
     zerodisc = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=0.0)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta; discrimination=0.0)
     end)
     @test zerodisc isa ErrorException
     @test occursin("finite and strictly positive", zerodisc.msg)
     # x carries negatives — not a discrimination column.
     negcol = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=x)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, x)
     end)
     @test negcol isa ErrorException
     @test occursin("finite positive values", negcol.msg)
@@ -4323,7 +4322,7 @@ end
     sampled = rk_plan_error(@brm df begin
         eta ~ 0 + x
         d ~ Normal(0, 1)
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=d)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta; discrimination=d)
     end)
     @test sampled isa ErrorException
     @test occursin("neither a declared `log()` linear predictor", sampled.msg)
@@ -4331,7 +4330,7 @@ end
     nonlog = rk_plan_error(@brm df begin
         eta ~ 0 + x
         disc ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end)
     @test nonlog isa ErrorException
     @test occursin("must be a `log()` linear predictor", nonlog.msg)
@@ -4339,7 +4338,7 @@ end
     ranefscale = rk_plan_error(@brm df begin
         eta ~ 0 + x
         log(disc) ~ 0 + x + (1 | g)
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end)
     @test ranefscale isa ErrorException
     @test occursin("admits population terms only", ranefscale.msg)
@@ -4348,39 +4347,39 @@ end
     shared = rk_plan_error(@brm (; df..., counts=[1, 2, 1, 3, 2, 1]) begin
         eta ~ 0 + x
         log(disc) ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
-        counts ~ Poisson(disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
+        counts .~ Poisson.(disc)
     end)
     @test shared isa ErrorException
     @test occursin("also feeds a location", shared.msg)
     # per_threshold shape errors.
     nontuple = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=z)
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=z)
     end)
     @test nontuple isa ErrorException
     @test occursin("expects a tuple", nontuple.msg)
     noncol = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(eta,))
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(eta,))
     end)
     @test noncol isa ErrorException
     @test occursin("only raw numeric data columns", noncol.msg)
     dupes = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(z, z))
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(z, z))
     end)
     @test dupes isa ErrorException
     @test occursin("repeat a column", dupes.msg)
     short = rk_plan_error(@brm (; df..., w=[0.5, 0.25]) begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(w,))
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(w,))
     end)
     @test short isa ErrorException
     @test occursin("rows; outcome", short.msg)
     infty = rk_plan_error(@brm (; df..., w=[0.1, 0.2, Inf, 0.4, 0.5, 0.6]) begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(w,))
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(w,))
     end)
     @test infty isa ErrorException
     @test occursin("non-finite", infty.msg)
@@ -4389,7 +4388,7 @@ end
     badkw = try
         (@brm df begin
             eta ~ 0 + x
-            c ~ Ordinal(Cumulative(), LogitLink(), eta; foo=1)
+            c .~ Ordinal.(Cumulative(), LogitLink(), eta; foo=1)
         end)
         nothing
     catch error
@@ -4400,30 +4399,30 @@ end
     # Simplex source errors.
     nonsimp = rk_plan_error(@brm df begin
         s ~ Exponential(1)
-        b ~ Categorical(s)
+        b .~ Categorical(s)
     end)
     @test nonsimp isa ErrorException
     @test occursin("must be a `Dirichlet`-sampled parameter", nonsimp.msg)
     datasimp = rk_plan_error(@brm df begin
-        c ~ Categorical(z)
+        c .~ Categorical(z)
     end)
     @test datasimp isa ErrorException
     @test occursin("cannot be a data column", datasimp.msg)
     badalpha = rk_plan_error(@brm df begin
         s ~ Dirichlet([1.0, -2.0])
-        b ~ Categorical(s)
+        b .~ Categorical(s)
     end)
     @test badalpha isa ErrorException
     @test occursin("strictly positive", badalpha.msg)
     badsym = rk_plan_error(@brm df begin
         s ~ Dirichlet(0, 1.0)
-        b ~ Categorical(s)
+        b .~ Categorical(s)
     end)
     @test badsym isa ErrorException
     @test occursin("positive integer dimension", badsym.msg)
     sizemix = rk_plan_error(@brm df begin
         s ~ Dirichlet(2, 1.0)
-        c ~ Categorical(s)
+        c .~ Categorical(s)
     end)
     @test sizemix isa ErrorException
     @test occursin("sizes must agree", sizemix.msg)
@@ -4431,7 +4430,7 @@ end
         mu ~ 1 + x
         s ~ Dirichlet(2, 1.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     @test isempty(unused.vector_parameters)
     @test [p.name for p in unused.parameters] == [:sigma]
@@ -4457,7 +4456,7 @@ end
         eta1 ~ 1 + x
         eta2 ~ 1 + x
         eta3 ~ 1 + x
-        c ~ truncated(CategoricalLogit(eta1, eta2, eta3), 1, 3)
+        c .~ truncated.(CategoricalLogit.(eta1, eta2, eta3), 1, 3)
     end)
     @test ev isa ErrorException
     @test occursin("evidence", ev.msg)
@@ -4467,7 +4466,7 @@ end
     brmi = @brm df begin
         mu ~ 0 + offset(z)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     predictor = only(plan.predictors)
@@ -4481,7 +4480,7 @@ end
     derived = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + offset(log(z))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(derived.predictors).terms[1].columns == [:rkd_offset_log_z]
     @test isempty(derived.population_priors)
@@ -4490,13 +4489,13 @@ end
         mu ~ 0 + offset(z)
         effect(mu, z) ~ Normal(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "decomposes nothing" BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + offset(z)
         effect(mu, :) ~ r2d2(R2=Normal(0.5, 0.2), tau_bsv=0.5)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
 end
 
@@ -4504,7 +4503,7 @@ end
     brmi = @brm df begin
         mu ~ 1 + x + (1 + x | ID | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end
     plan = BRM._brm_rk_plan(brmi)
     @test length(plan.ranef_buckets) == 1
@@ -4543,7 +4542,7 @@ end
     intercept = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     ib = only(intercept.ranef_buckets)
     @test ib.id === nothing
@@ -4562,7 +4561,7 @@ end
     slope = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (0 + x | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     sb = only(slope.ranef_buckets)
     @test sb.id === nothing
@@ -4573,7 +4572,7 @@ end
     correlated = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 + x | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     cb = only(correlated.ranef_buckets)
     @test cb.id === nothing
@@ -4598,7 +4597,7 @@ mmgrdf = (;
     eq = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 | mm(g1, g2))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     eb = only(eq.ranef_buckets)
     @test eb.id === nothing
@@ -4623,7 +4622,7 @@ mmgrdf = (;
     wt = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 | mm(g1, g2; weights=(w1, w2)))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     wb = only(wt.ranef_buckets)
     @test wb.group === :mm__g1__g2__w__w1__w2
@@ -4634,7 +4633,7 @@ mmgrdf = (;
     raw = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 | mm(g1, g2; weights=(w1, w2), normalize=false))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     rb = only(raw.ranef_buckets)
     @test rb.group === :mm__g1__g2__w__w1__w2__raw
@@ -4644,7 +4643,7 @@ mmgrdf = (;
     corr = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 + x | mm(g1, g2; weights=(w1, w2)))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     cb = only(corr.ranef_buckets)
     @test cb.kind === :correlated
@@ -4656,7 +4655,7 @@ mmgrdf = (;
     sl = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (0 + x | mm(g1, g2; weights=(w1, w2)))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     slb = only(sl.ranef_buckets)
     @test slb.kind === :correlated
@@ -4670,7 +4669,7 @@ end
     int = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 | gr(grp, by=arm))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     ib = only(int.ranef_buckets)
     @test ib.id === nothing
@@ -4694,7 +4693,7 @@ end
     corr = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 + x | gr(grp, by=arm))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     cb = only(corr.ranef_buckets)
     @test cb.kind === :correlated
@@ -4704,7 +4703,7 @@ end
     shared = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 | ID | gr(grp, by=arm))
         log(s) ~ 1 + (1 | ID | gr(grp, by=arm))
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     sb = only(shared.ranef_buckets)
     @test sb.id === :ID
@@ -4721,7 +4720,7 @@ end
     treatment = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 + c | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     tb = only(treatment.ranef_buckets)
     @test tb.kind === :correlated
@@ -4735,7 +4734,7 @@ end
     coded = BRM._brm_rk_plan(@brm codedf begin
         mu ~ 1 + x + (1 + c | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     cb = only(coded.ranef_buckets)
     @test [m.coefficient for m in cb.margins] ==
@@ -4745,7 +4744,7 @@ end
     cellmeans = BRM._brm_rk_plan(@brm codedf begin
         mu ~ 1 + x + (0 + c | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     mb = only(cellmeans.ranef_buckets)
     @test [m.coefficient for m in mb.margins] ==
@@ -4754,7 +4753,7 @@ end
     strings = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 + gs | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     gb = only(strings.ranef_buckets)
     @test [m.coefficient for m in gb.margins] ==
@@ -4766,7 +4765,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 + x & z | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     bucket = only(plan.ranef_buckets)
     @test bucket.kind === :correlated
@@ -4782,7 +4781,7 @@ end
     both = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + z + x & z + (x + z + x & z | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test count(d -> d.name === :int_x_x_z, both.derived) == 1
     bb = only(both.ranef_buckets)
@@ -4792,7 +4791,7 @@ end
     staged = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 + zscale(x) & z | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     zb = only(staged.ranef_buckets)
     @test length(zb.margins) == 2
@@ -4805,7 +4804,7 @@ end
     plan = BRM._brm_rk_plan(@brm catdf begin
         mu ~ 1 + x + (1 + x | ID | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test BRM._rk_grouping_levels(plan.columns[:g]) == ["b", "a", "c"]
     @test plan.columns[:g] === catdf.g
@@ -4817,7 +4816,7 @@ end
     plan = BRM._brm_rk_plan(@brm catdf begin
         mu ~ 1 + x + (1 + x | ID | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     bucket = only(plan.ranef_buckets)
     @test bucket.group === :g
@@ -4841,8 +4840,8 @@ end
         mu2 ~ 1 + x + (x | ID | g)
         s1 ~ Exponential(1)
         s2 ~ Exponential(1)
-        y1 ~ Normal(mu1, s1)
-        y2 ~ Normal(mu2, s2)
+        y1 .~ Normal.(mu1, s1)
+        y2 .~ Normal.(mu2, s2)
     end)
     @test length(plan.predictors) == 2
     bucket = only(plan.ranef_buckets)
@@ -4881,14 +4880,14 @@ end
         BRM._brm_rk_plan(@brm degdf begin
             mu ~ 1 + x + (1 + k1 | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # Intercept-free, the same column codes its one cell mean.
     cellmean1 = BRM._brm_rk_plan(@brm degdf begin
         mu ~ 1 + x + (0 + k1 | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     bucket = only(cellmean1.ranef_buckets)
     @test bucket.kind === :slope1
@@ -4899,7 +4898,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (0 | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
 end
@@ -4910,7 +4909,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 | ID | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     bucket = only(plan.ranef_buckets)
     @test bucket.id === :ID
@@ -4926,7 +4925,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (0 + x || g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     bucket = only(plan.ranef_buckets)
     @test bucket.id === :mu__g__nocor__1
@@ -4939,7 +4938,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 | ID | mm(g, h))
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # refused: one `|ID|` names one grouping (mirrors SB's one bucket per ID).
@@ -4947,7 +4946,7 @@ end
         BRM._brm_rk_plan(@brm mmgrdf begin
             mu ~ 1 + x + (1 | ID | grp) + (0 + x | ID | gr(grp, by=arm))
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # `||` over mm(...) hits the generic zerocorr gate.
@@ -4955,7 +4954,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 || mm(g, h))
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # Categorical membership columns are out (SB pools DECLARED levels).
@@ -4963,7 +4962,7 @@ end
         BRM._brm_rk_plan(@brm (; df..., gc=categorical(df.gs)) begin
             mu ~ 1 + x + (1 | mm(gc, h))
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # Straddling groups fail (shared no-straddle validation; the
@@ -4972,7 +4971,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 | gr(g, by=h))
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
         @test false
     catch err
@@ -4985,7 +4984,7 @@ end
             mu ~ 1 + x + (1 | mm(g, h))
             effect(mu, :) ~ r2d2()
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # Categorical `&` operands in a ranef LHS stay deferred: SB codes
@@ -4994,14 +4993,14 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + x & c | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     rk_throws_admission("categorical") do
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + c & h | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # The gate recurses through nested crosses.
@@ -5009,7 +5008,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + (x & z) & c | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # `factor()` inside ranef `&` names the ranef respell, not the bare
@@ -5018,7 +5017,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + x & factor(h; ref=1) | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # offset() in a ranef LHS is refused (mirrors SB).
@@ -5026,7 +5025,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + offset(z) | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # A transformed slope gathers the population design's derived column
@@ -5034,7 +5033,7 @@ end
     transformed = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 + zscale(x) | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [(m.predictor, m.coefficient) for m in only(transformed.ranef_buckets).margins] ==
         [(:mu, :Intercept), (:mu, :zscale_x)]
@@ -5044,7 +5043,7 @@ end
             mu ~ 1 + x + (1 + x | p | g)
             sd(:, p) ~ Exponential(0.3)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     @test all(BRM.getf(prior) === Exponential && BRM.getargs(prior) == (0.3,)
         for prior in only(explicit_prior_plan.ranef_buckets).sd_priors)
@@ -5052,7 +5051,7 @@ end
     repeated_plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + (1 | g) + (x | g)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test [b.id for b in repeated_plan.ranef_buckets] == [:mu__g, :mu__g__block__2]
     @test all(b -> length(b.margins) == 1, repeated_plan.ranef_buckets)
@@ -5063,7 +5062,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 | ID | g) + (1 | ID | h)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # factor() slopes are refused (shared slope surface takes bare
@@ -5072,7 +5071,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + factor(c) | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # Non-1 integers are not ranef terms (mirrors SB).
@@ -5080,7 +5079,7 @@ end
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (2 | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # Bool slopes need integer codes.
@@ -5089,14 +5088,14 @@ end
         BRM._brm_rk_plan(@brm boolf begin
             mu ~ 1 + x + (1 + b | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     end
     # Ranef-only predictors have no population coefficient.
     random_only = BRM._brm_rk_plan(@brm df begin
             mu ~ (1 | g)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     @test BRM._rk_num_coefficients(random_only) == 0
     @test length(random_only.ranef_buckets) == 1
@@ -5162,7 +5161,9 @@ end
             mu = exp(lslope) .* xs
             mu
         end
-        y ~ Normal(pred, sigma)
+        @plate for i in eachindex(x)
+            y[i] .~ Normal.(pred[i], sigma)
+        end
     end
     # A grouping that repeats its levels over the rows labels no cell: each row
     # is a cell, and the group effect an ordinary term of its row (snag
@@ -5238,7 +5239,7 @@ end
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ MixtureModel([Normal(mu1, sigma), Normal(mu2, sigma)], [0.4, 0.6])
+        y .~ MixtureModel.(vcat.(Normal.(mu1, sigma), Normal.(mu2, sigma)), Ref([0.4, 0.6]))
     end
     plan = BRM._brm_rk_plan(brmi)
     @test plan.n_obs == 4
@@ -5272,7 +5273,7 @@ end
     brmi = @brm dfpois begin
         lambda1 ~ Exponential(1)
         lambda2 ~ Exponential(1)
-        y ~ MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7])
+        y .~ MixtureModel([Poisson(lambda1), Poisson(lambda2)], [0.3, 0.7])
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -5291,7 +5292,7 @@ end
         mu2 ~ 1 + x
         s ~ Exponential(1)
         w ~ Dirichlet(2, 1.0)
-        y ~ MixtureModel([Normal(mu1, s), Normal(mu2, s)], w)
+        y .~ MixtureModel.(vcat.(Normal.(mu1, s), Normal.(mu2, s)), Ref(w))
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -5307,7 +5308,7 @@ end
     # K = 1 admits (the general form — no special-casing).
     brmi = @brm dfmix begin
         m ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(m, 1)], [1.0])
+        y .~ MixtureModel([Normal(m, 1)], [1.0])
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -5320,7 +5321,7 @@ end
     brmi = @brm dfbin begin
         p1 ~ Beta(2, 2)
         p2 ~ Beta(2, 2)
-        y ~ MixtureModel([Binomial(n, p1), Binomial(n, p2)], [0.5, 0.5])
+        y .~ MixtureModel.(vcat.(Binomial.(n, p1), Binomial.(n, p2)), Ref([0.5, 0.5]))
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -5336,8 +5337,8 @@ end
     brmi = @brm dfbern begin
         eta1 ~ 1 + x
         eta2 ~ 1 + x
-        y ~ MixtureModel([BernoulliLogit(eta1), BernoulliLogit(eta2)],
-            [0.5, 0.5])
+        y .~ MixtureModel.(vcat.(BernoulliLogit.(eta1), BernoulliLogit.(eta2)),
+            Ref([0.5, 0.5]))
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -5347,7 +5348,7 @@ end
     brmi = @brm dfbern begin
         p1 ~ Beta(2, 2)
         p2 ~ Beta(2, 2)
-        y ~ MixtureModel([Bernoulli(p1), Bernoulli(p2)], [0.5, 0.5])
+        y .~ MixtureModel([Bernoulli(p1), Bernoulli(p2)], [0.5, 0.5])
     end
     plan = BRM._brm_rk_plan(brmi)
     likelihood = only(plan.responses)
@@ -5360,7 +5361,7 @@ end
     model = @brm (; y=[-0.2,0.3,0.8], analyte=[1,2,1], sample=[1,1,2]) begin
         logit(w) ~ 1 + (1 | analyte)
         mu ~ 1 + (1 | sample)
-        y ~ MixtureModel([Normal(mu,sigma),Normal(mu,tau)], [1-w,w])
+        y .~ MixtureModel.(vcat.(Normal.(mu,sigma),Normal.(mu,tau)), vcat.(1 .- w, w))
         effect(w, Intercept) ~ Normal(0,1)
         effect(mu, Intercept) ~ Normal(0,1)
         sd(w, analyte) ~ Exponential(1)
@@ -5374,7 +5375,7 @@ end
     @test length(plan.regression.ranef_buckets) == 2
     source = value_observation(model)
     @test occursin("MixtureModel.",source)
-    @test occursin("vcat.(1 .- w, w)",source)
+    @test occursin("vcat_.(1 .- w, w)",source)
     @test !occursin("Ref",source)
 end
 
@@ -5385,87 +5386,87 @@ end
     # Heterogeneous full-real components use the ordinary value planner;
     # mixtures whose components have different supports stay rejected.
     @test_throws "full-real" BRM._brm_rk_plan((@brm dfmix begin
-        y ~ MixtureModel([Normal(0, 1), Exponential(1)], [0.5, 0.5])
+        y .~ MixtureModel([Normal(0, 1), Exponential(1)], [0.5, 0.5])
     end))
     # BernoulliLogit/Bernoulli mix: one RK family, two Julia heads —
     # SB rejects it, so RK rejects it too.
     @test_throws "full-real" BRM._brm_rk_plan((@brm dfbin begin
         eta ~ 1
         p ~ Beta(2, 2)
-        y ~ MixtureModel([BernoulliLogit(eta), Bernoulli(p)], [0.5, 0.5])
+        y .~ MixtureModel.(vcat.(BernoulliLogit.(eta), Bernoulli(p)), Ref([0.5, 0.5]))
     end))
     # Custom / parameter-support / simplex-parameter families.
     @test_throws "is not admitted" BRM._brm_rk_plan((@brm dfcount begin
-        y ~ MixtureModel(
+        y .~ MixtureModel(
             [ZeroInflatedPoisson(1.0, 0.2), ZeroInflatedPoisson(2.0, 0.2)],
             [0.5, 0.5])
     end))
     @test_throws "is not admitted" BRM._brm_rk_plan((@brm dfmix begin
-        y ~ MixtureModel([Uniform(0, 1), Uniform(0, 1)], [0.5, 0.5])
+        y .~ MixtureModel([Uniform(0, 1), Uniform(0, 1)], [0.5, 0.5])
     end))
     @test_throws "is not admitted" BRM._brm_rk_plan((@brm dfbin begin
         s ~ Dirichlet(2, 1.0)
-        y ~ MixtureModel([Categorical(s), Categorical(s)], [0.5, 0.5])
+        y .~ MixtureModel([Categorical(s), Categorical(s)], [0.5, 0.5])
     end))
     # BinomialLogit head inherits the single-family rejection.
     @test_throws "out of mixture v1" BRM._brm_rk_plan((@brm dfbin begin
-        y ~ MixtureModel(
+        y .~ MixtureModel(
             [BinomialLogit(10, 0.5), BinomialLogit(10, 0.5)], [0.5, 0.5])
     end))
     # Weights: sum, length, nonnegativity and simplex width.
     @test_throws "must sum to 1" BRM._brm_rk_plan((@brm dfmix begin
         m ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.6])
+        y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.6])
     end))
     @test_throws "2 components but 3 weights" BRM._brm_rk_plan((@brm dfmix begin
         m ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.3, 0.2])
+        y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.3, 0.2])
     end))
     @test_throws "must be nonnegative" BRM._brm_rk_plan((@brm dfmix begin
         m ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(m, 1), Normal(m, 1)], [1.5, -0.5])
+        y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], [1.5, -0.5])
     end))
     @test BRM._brm_rk_plan(
         (@brm begin
             m ~ Normal(0, 1)
-            y ~ MixtureModel([Normal(m, 1), Normal(m, 1)], w)
+            y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], w)
         end)((; y=[1.0, 2.0], w=[0.5, 0.5]))) isa BRM._RKValuePlan
     @test_throws "sizes must agree" BRM._brm_rk_plan((@brm dfmix begin
         w ~ Dirichlet(3, 1.0)
         m ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(m, 1), Normal(m, 1)], w)
+        y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], w)
     end))
     # Independent unused simplex declarations do not add fitted coordinates.
     unused_weights = BRM._brm_rk_plan((@brm dfmix begin
         w ~ Dirichlet(2, 1.0)
         m ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.5])
+        y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.5])
     end))
     @test isempty(unused_weights.vector_parameters)
     @test [p.name for p in unused_weights.parameters] == [:m]
     @test_throws "fully fixed" BRM._brm_rk_plan((@brm dfmix begin
-        y ~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], [0.4, 0.6])
+        y .~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], [0.4, 0.6])
     end))
     # Deterministic wrappers spell as the LP link, like single-family.
     @test_throws "spell as an LP link" BRM._brm_rk_plan((@brm dfmix begin
         mu1 ~ Normal(-2, 0.1)
         mu2 ~ Normal(2, 0.1)
         log(sigma) ~ 1
-        y ~ MixtureModel([Normal(mu1, exp(log(sigma))),
-            Normal(mu2, exp(log(sigma)))], [0.4, 0.6])
+        y .~ MixtureModel.(vcat.(Normal.(mu1, exp(log(sigma))),
+            Normal.(mu2, exp(log(sigma)))), Ref([0.4, 0.6]))
     end))
     # Binomial components share one identical trials expression.
     @test_throws "share one identical" BRM._brm_rk_plan(
         (@brm begin
             p1 ~ Beta(2, 2)
             p2 ~ Beta(2, 2)
-            y ~ MixtureModel([Binomial(n, p1), Binomial(10, p2)], [0.5, 0.5])
+            y .~ MixtureModel.(vcat.(Binomial.(n, p1), Binomial(10, p2)), Ref([0.5, 0.5]))
         end)((; y=[1, 8, 3, 9], n=[10, 10, 10, 10])))
     @test_throws "exceeds its trials" BRM._brm_rk_plan(
         (@brm begin
             p1 ~ Beta(2, 2)
             p2 ~ Beta(2, 2)
-            y ~ MixtureModel([Binomial(n, p1), Binomial(n, p2)], [0.5, 0.5])
+            y .~ MixtureModel.(vcat.(Binomial.(n, p1), Binomial.(n, p2)), Ref([0.5, 0.5]))
         end)((; y=[1, 80, 3, 9], n=[10, 10, 10, 10])))
     # Predictor-link rules mirror the single-family triples (mixture v1
     # admits logit only for Bernoulli/Binomial/Beta locations).
@@ -5473,22 +5474,22 @@ end
         (@brm begin
             logit(p) ~ 1 + x
             s ~ Exponential(1)
-            y ~ MixtureModel([Normal(p, s), Normal(p, s)], [0.5, 0.5])
+            y .~ MixtureModel.(vcat.(Normal.(p, s), Normal.(p, s)), Ref([0.5, 0.5]))
         end)((; x=[0.5, -1.0, 1.5, 0.0], y=[1.0, 2.0, 1.5, 2.5])))
     @test_throws "mixture v1 admits" BRM._brm_rk_plan(
         (@brm begin
             probit(p) ~ 1 + x
             q ~ Beta(2, 2)
-            y ~ MixtureModel([Bernoulli(p), Bernoulli(q)], [0.5, 0.5])
+            y .~ MixtureModel.(vcat.(Bernoulli.(p), Bernoulli(q)), Ref([0.5, 0.5]))
         end)((; x=[0.5, -1.0, 1.5, 0.0], y=[0, 1, 1, 0])))
     # Literal locations validate where the math is certain.
     @test_throws "must be finite and positive" BRM._brm_rk_plan(
         (@brm dfcount begin
-            y ~ MixtureModel([Poisson(-1.0), Poisson(2.0)], [0.5, 0.5])
+            y .~ MixtureModel([Poisson(-1.0), Poisson(2.0)], [0.5, 0.5])
         end))
     @test_throws "must be a probability in [0, 1]" BRM._brm_rk_plan(
         (@brm dfbin begin
-            y ~ MixtureModel([Bernoulli(0.2), Bernoulli(1.5)], [0.5, 0.5])
+            y .~ MixtureModel([Bernoulli(0.2), Bernoulli(1.5)], [0.5, 0.5])
         end))
     # Logit-scale positions never ride bare: BernoulliLogit needs an
     # identity predictor (a bare parameter would read as a
@@ -5497,24 +5498,24 @@ end
         (@brm begin
             e ~ Normal(0, 1)
             f ~ Normal(0, 1)
-            y ~ MixtureModel([BernoulliLogit(e), BernoulliLogit(f)],
+            y .~ MixtureModel([BernoulliLogit(e), BernoulliLogit(f)],
                 [0.5, 0.5])
         end)((; y=[0, 1, 1, 0])))
     @test_throws "needs an identity-link predictor" BRM._brm_rk_plan(
         (@brm begin
-            y ~ MixtureModel([BernoulliLogit(0.5), BernoulliLogit(-0.5)],
+            y .~ MixtureModel([BernoulliLogit(0.5), BernoulliLogit(-0.5)],
                 [0.5, 0.5])
         end)((; y=[0, 1, 1, 0])))
     # Assignments are scale-only; data columns are never locations.
     @test_throws "assignments are scale-only" BRM._brm_rk_plan(
         (@brm begin
             m = 1.0 + 2.0
-            y ~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.5])
+            y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.5])
         end)((; y=[1.0, 2.0])))
     @test_throws "cannot be a data column" BRM._brm_rk_plan(
         (@brm begin
             s ~ Exponential(1)
-            y ~ MixtureModel([Normal(x, s), Normal(x, s)], [0.5, 0.5])
+            y .~ MixtureModel.(vcat.(Normal.(x, s), Normal.(x, s)), Ref([0.5, 0.5]))
         end)((; x=[0.5, -1.0], y=[1.0, 2.0])))
     # Response-value gating dispatches on the component family (SB
     # coerces float 0/1 — RK rejects, like single-family).
@@ -5522,22 +5523,22 @@ end
         (@brm begin
             p1 ~ Beta(2, 2)
             p2 ~ Beta(2, 2)
-            y ~ MixtureModel([Bernoulli(p1), Bernoulli(p2)], [0.5, 0.5])
+            y .~ MixtureModel([Bernoulli(p1), Bernoulli(p2)], [0.5, 0.5])
         end)((; y=[0.0, 1.0, 1.0, 0.0])))
     # No response-level weights in mixture v1 (no driving case yet).
     @test_throws "out of mixture v1" BRM._brm_rk_plan(
         (@brm begin
             m ~ Normal(0, 1)
-            y ~ weighted(MixtureModel([Normal(m, 1), Normal(m, 1)],
-                [0.5, 0.5]), fweights(w))
+            y .~ weighted.(MixtureModel.(Ref([Normal(m, 1), Normal(m, 1)]),
+                Ref([0.5, 0.5])), fweights(w))
         end)((; y=[1.0, 2.0], w=[1.0, 1.0])))
     # Bounded evidence wraps the whole mixture (snag censored-finite-cbe5c30d;
     # densities in rk_parity.jl "rk parity mixture gaussian evidence").
     truncated_mixture = BRM._brm_rk_plan(
         (@brm begin
             m ~ Normal(0, 1)
-            y ~ truncated(MixtureModel([Normal(m, 1), Normal(m, 1)],
-                [0.5, 0.5]); lower=0.0)
+            y .~ truncated.(MixtureModel.(Ref([Normal(m, 1), Normal(m, 1)]),
+                Ref([0.5, 0.5])); lower=0.0)
         end)((; y=[1.0, 2.0])))
     @test only(truncated_mixture.responses).family === :mixture
     @test only(truncated_mixture.responses).evidence.kind === :truncated
@@ -5546,7 +5547,7 @@ end
     complement = BRM._brm_rk_plan((@brm dfmix begin
         w ~ Beta(2, 5)
         m ~ Normal(0, 1)
-        y ~ MixtureModel([Normal(m, 1), Normal(m, 2)], [1 - w, w])
+        y .~ MixtureModel([Normal(m, 1), Normal(m, 2)], [1 - w, w])
     end))
     @test only(complement.responses).mixture_weights ==
         BRM._RKMixtureComplement(:w, true)
@@ -5554,7 +5555,7 @@ end
     @test_throws "gp mixture predictors" BRM._brm_rk_plan((@brm df begin
         mu ~ 1 + gp(x)
         s ~ Exponential(1)
-        y ~ MixtureModel([Normal(mu, s), Normal(mu, s)], [0.5, 0.5])
+        y .~ MixtureModel.(vcat.(Normal.(mu, s), Normal.(mu, s)), Ref([0.5, 0.5]))
     end))
 end
 
@@ -5568,10 +5569,10 @@ end
         q ~ Logistic(1, 3)
         t ~ LocationScale(0, 2, TDist(4))
         u ~ Uniform(0.5, 1.5)
-        y_a ~ Normal(mu, a)
-        y_q ~ Normal(mu, q)
-        y_t ~ Normal(mu, t)
-        y_u ~ Normal(mu, u)
+        y_a .~ Normal.(mu, a)
+        y_q .~ Normal.(mu, q)
+        y_t .~ Normal.(mu, t)
+        y_u .~ Normal.(mu, u)
     end)
     got = Dict(p.name => (p.family, p.args, p.support_override)
         for p in plan.parameters)
@@ -5584,7 +5585,7 @@ end
         mu ~ 1 + x
         k ~ Exponential(1)
         t ~ LocationScale(0, 2, TDist(k))
-        y ~ Normal(mu, t)
+        y .~ Normal.(mu, t)
     end)
     @test only(p for p in plan.parameters if p.name === :t).args ==
         (:k, 0.0, 2.0)
@@ -5592,26 +5593,26 @@ end
     @test_throws "out of slice 1" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         t ~ TDist(4)
-        y ~ Normal(mu, t)
+        y .~ Normal.(mu, t)
     end)
     # A non-TDist LocationScale base stays rejected.
     @test_throws "must be `TDist(nu)`" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         t ~ LocationScale(0, 2, Normal(0, 1))
-        y ~ Normal(mu, t)
+        y .~ Normal.(mu, t)
     end)
     # Uniform bounds must be finite literals with lower < upper (the
     # thin-layer layout derives support from values).
     @test_throws "must be finite" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         u ~ Uniform(1.5, 0.5)
-        y ~ Normal(mu, u)
+        y .~ Normal.(mu, u)
     end)
     @test_throws "must be numeric literals" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         s ~ Exponential(1)
         u ~ Uniform(0.5, s)
-        y ~ Normal(mu, u)
+        y .~ Normal.(mu, u)
     end)
 end
 
@@ -5628,11 +5629,11 @@ end
         h3 ~ truncated(Logistic(0, 1); lower=0.0)
         hn ~ truncated(Normal(0, 2), 0, Inf)
         hc ~ truncated(Cauchy(0, 2), 0, Inf)
-        y_h1 ~ Normal(mu, h1)
-        y_h2 ~ Normal(mu, h2)
-        y_h3 ~ Normal(mu, h3)
-        y_hn ~ Normal(mu, hn)
-        y_hc ~ Normal(mu, hc)
+        y_h1 .~ Normal.(mu, h1)
+        y_h2 .~ Normal.(mu, h2)
+        y_h3 .~ Normal.(mu, h3)
+        y_hn .~ Normal.(mu, hn)
+        y_hc .~ Normal.(mu, hc)
     end)
     got = Dict(p.name => (p.family, p.args, p.support_override)
         for p in plan.parameters)
@@ -5647,22 +5648,22 @@ end
             (@brm df begin
                 mu ~ 1 + x
                 hh ~ truncated(Laplace(0.5, 1), 0, Inf)
-                y ~ Normal(mu, hh)
+                y .~ Normal.(mu, hh)
             end) => (:Laplace, (0.5, 1.0), (:truncated, 0.0, Inf)),
             (@brm df begin
                 mu ~ 1 + x
                 hh ~ truncated(Normal(1, 2), 0, Inf)
-                y ~ Normal(mu, hh)
+                y .~ Normal.(mu, hh)
             end) => (:Normal, (1.0, 2.0), (:truncated, 0.0, Inf)),
             (@brm df begin
                 mu ~ 1 + x
                 hh ~ truncated(Exponential(1), 0, Inf)
-                y ~ Normal(mu, hh)
+                y .~ Normal.(mu, hh)
             end) => (:Exponential, (1.0,), (:truncated, 0.0, Inf)),
             (@brm df begin
                 mu ~ 1 + x
                 hh ~ truncated(Laplace(0, 1), 1, 2)
-                y ~ Normal(mu, hh)
+                y .~ Normal.(mu, hh)
             end) => (:Laplace, (0.0, 1.0), (:truncated, 1.0, 2.0)))
         p = only(BRM._brm_rk_plan(brmi).parameters)
         @test (p.family, p.args, p.support_override) == expected
@@ -5671,7 +5672,7 @@ end
     @test_throws "out of slice 1" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         hh ~ truncated(Flat(), 0, 1)
-        y ~ Normal(mu, hh)
+        y .~ Normal.(mu, hh)
     end)
 end
 
@@ -5684,7 +5685,7 @@ end
         effect(mu, x) ~ Laplace(0, 2)
         effect(mu, z) ~ LocationScale(1, 3, TDist(4))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     got = Dict(p.addressee => (p.family, p.args)
         for p in plan.population_priors)
@@ -5699,7 +5700,7 @@ end
         effect(mu, x) ~ Logistic(0, 1)
         effect(mu, g) ~ Flat()
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     got = Dict(p.addressee => (p.family, p.args)
         for p in plan.population_priors)
@@ -5711,7 +5712,7 @@ end
         mu ~ 1 + ar(x; p=1)
         effect(mu, :) ~ Cauchy(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     got = Dict(p.addressee => (p.family, p.args)
         for p in plan.population_priors)
@@ -5721,7 +5722,7 @@ end
         mu ~ 1 + x + mo(c)
         effect(mu, :) ~ Laplace(0, 2)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(p for p in plan.population_priors
         if p.addressee === :c_idx).args == (0.0, 2.0)
@@ -5731,7 +5732,7 @@ end
         mu ~ 1 + me(x, 0.5)
         effect(mu, :) ~ LocationScale(0, 2, TDist(3))
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(p for p in plan.population_priors
         if p.addressee === :me_x).args == (3.0, 0.0, 2.0)
@@ -5740,13 +5741,13 @@ end
         mu ~ 1 + x
         effect(mu, x) ~ Gamma(2, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     uniform = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Uniform(0, 1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test only(p for p in uniform.population_priors if p.addressee === :x).family === :Uniform
     # Laplace/Logistic need both args (no SB-mirrored defaults);
@@ -5756,20 +5757,20 @@ end
             mu ~ 1 + x
             effect(mu, x) ~ Laplace(0)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     @test_throws "takes no arguments" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         effect(mu, x) ~ Flat(1)
         s ~ Exponential(1)
-        y ~ Normal(mu, s)
+        y .~ Normal.(mu, s)
     end)
     @test_throws "population-effect priors must be" BRM._brm_rk_plan(
         @brm df begin
             mu ~ 1 + x
             effect(mu, x) ~ TDist(4)
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
     # Flat under a decomposition stays closed (R2D2 overrides are
     # Normal-only, like every other non-Normal family).
@@ -5779,6 +5780,6 @@ end
             effect(mu, :) ~ r2d2()
             effect(mu, x) ~ Flat()
             s ~ Exponential(1)
-            y ~ Normal(mu, s)
+            y .~ Normal.(mu, s)
         end)
 end

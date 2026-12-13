@@ -35,7 +35,7 @@ println("N=", length(data.vote), " rate=", sum(data.vote) / length(data.vote),
 
 builder = @brm begin
     mu ~ 1 + party_id + age_dem + age_ind + age_rep
-    vote ~ BernoulliLogit(mu)
+    vote .~ BernoulliLogit.(mu)
 end
 sb = SBBRMI(builder(data); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "logistic.stan"))

@@ -31,7 +31,7 @@ function blr_sb()
         effect(mu, x1) ~ Normal(0, 10)
         effect(mu, x2) ~ Normal(0, 10)
         effect(mu, x3) ~ Normal(0, 10)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -49,7 +49,7 @@ function radon_pooled_sb()
         mu ~ 1 + floor
         effect(mu, Intercept) ~ Normal(0, 10)
         effect(mu, floor) ~ Normal(0, 10)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end
@@ -66,7 +66,7 @@ function earn_height_sb()
         mu ~ 1 + height
         effect(mu, Intercept) ~ Flat()
         effect(mu, height) ~ Flat()
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     return SBBRMI(builder(df); mod=@__MODULE__)
 end

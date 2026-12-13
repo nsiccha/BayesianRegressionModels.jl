@@ -20,7 +20,7 @@ end
         sd(mu, g) = 0.8
         a ~ LogNormal(0, 1)
         b ~ LogNormal(0, 1)
-        y ~ NegativeBinomial2(mu, 1 ./ (1 ./ (a .* exposure) .+ 1 ./ b))
+        y .~ NegativeBinomial2.(mu, 1 ./ (1 ./ (a .* exposure) .+ 1 ./ b))
     end)
     p = brm_laplace_problem(rk; integrate=:g, ad_backend=NLME_AD)
     named = RKBRMI(@brm d begin
@@ -29,7 +29,7 @@ end
         a ~ LogNormal(0, 1)
         b ~ LogNormal(0, 1)
         shape = 1 ./ (1 ./ (a .* exposure) .+ 1 ./ b)
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     q = brm_laplace_problem(named; integrate=:g, ad_backend=NLME_AD)
     @test p.backend === rk
@@ -81,7 +81,7 @@ end
     latent_shape = RKBRMI(@brm d begin
         log(mu) ~ 1 + (1 | g)
         a ~ LogNormal(0, 1)
-        y ~ NegativeBinomial2(mu, a .* mu)
+        y .~ NegativeBinomial2.(mu, a .* mu)
     end)
     records = BRM._brm_spl_records(latent_shape, [:g])
     @test isempty(last(BRM._brm_spl_fixed_scale_rows(latent_shape, records)))
@@ -96,13 +96,29 @@ end
         kernel_shape ~ kernel(mu) do m
             return 1 + m
         end
-        y ~ NegativeBinomial2(mu, shape)
-        other ~ NegativeBinomial2(mu, kernel_shape)
+        y .~ NegativeBinomial2.(mu, shape)
+        other .~ NegativeBinomial2.(mu, kernel_shape)
     end)
     records = BRM._brm_spl_records(rk, [:g])
     _, responses, promoted = BRM._brm_spl_fixed_scale_rows(rk, records)
     @test promoted == [:y]
     @test only(responses).scale === :shape
+end
+
+@stestset "sparse row scales distinguish entrywise calls from whole-array calls" begin
+    function scale_sign(f, values)
+        expr = BRM._BRMPreparedExpr(f, (values,), (;))
+        BRM._brm_spl_scale_sign(expr, Set{Symbol}(), Set{Symbol}(), (;), length(values))
+    end
+    for f in (sqrt, BRM._BRMBroadcastCall(sqrt, :root))
+        @test scale_sign(f, [1., 4.]) === :positive
+        @test scale_sign(f, [0., 4.]) === :nonnegative
+        @test scale_sign(f, [-1., 4.]) === :unknown
+    end
+    @test scale_sign(BRM._BRMJuliaCall(sqrt), [1., 4.]) === :unknown
+    @test scale_sign(BRM._BRMBroadcastCall(inv, :inv), [1., 4.]) === :positive
+    @test scale_sign(BRM._BRMBroadcastCall(inv, :inv), [0., 4.]) === :unknown
+    @test scale_sign(inv, [1., 4.]) === :unknown
 end
 
 @stestset "affine predictor offsets and noisy Gaussian measurements share sparse rows" begin
@@ -118,7 +134,7 @@ end
         noise = sqrt.(variance .+ flag .* tau .* tau)
         shape = a .* exposure
         reading .~ Normal.(level, noise)
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     p = brm_laplace_problem(rk; integrate=:site, ad_backend=NLME_AD)
     @test isempty(p.cells)
@@ -166,7 +182,7 @@ end
         log(level) ~ 1 + (1 | site)
         log(mu) ~ 1 + offset(level)
         a ~ LogNormal(0, 1)
-        y ~ NegativeBinomial2(mu, a .* exposure)
+        y .~ NegativeBinomial2.(mu, a .* exposure)
     end)
     records = BRM._brm_spl_records(nonlinear, [:site])
     @test isempty(last(BRM._brm_spl_fixed_scale_rows(nonlinear, records)))
@@ -182,11 +198,11 @@ end
         level ~ 1 + (1 | site)
         sd(level, site) = 0.7
         log(m) ~ 0 + offset(level) + offset(log_effort)
-        k ~ Poisson(m)
+        k .~ Poisson.(m)
         log(mu) ~ 1 + offset(level)
         a ~ LogNormal(0, 1)
         shape = a .* exposure
-        y ~ NegativeBinomial2(mu, shape)
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     records = BRM._brm_spl_records(rk, [:site])
     @test :k in last(BRM._brm_spl_fixed_scale_rows(rk, records))
@@ -239,8 +255,8 @@ end
     rk = RKBRMI(@brm(d, begin
         eta ~ 1 + (1 | g)
         rows = groups(g => ids)
-        mi(x)::shares(total, rows) ~ LogNormal(eta, 0.6)
-        y ~ Normal(eta, 0.4)
+        mi(x)::shares(total, rows) .~ LogNormal.(eta, 0.6)
+        y .~ Normal.(eta, 0.4)
     end); completions=:noncentered)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=:g)
     @test :x_shares_weights in (c.name for c in p.cells)
@@ -273,8 +289,8 @@ end
         sigma ~ Exponential(1)
         mu = eta[idx]
         nu = 2 * eta
-        y ~ Normal(mu, sigma)
-        x ~ Normal(nu, sigma)
+        y .~ Normal.(mu, sigma)
+        x .~ Normal.(nu, sigma)
     end)
     @test BRM._brm_slap_response_refusal(rk) !== nothing
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=:g)
@@ -313,8 +329,8 @@ end
     derived = RKBRMI(@brm d begin
         eta ~ 1 + (1 | g)
         shape ~ Exponential(1)
-        mu = exp(eta[idx])
-        y ~ NegativeBinomial2(mu, shape)
+        mu = exp.(eta[idx])
+        y .~ NegativeBinomial2.(mu, shape)
     end)
     plated = RKBRMI(@brm d begin
         eta ~ 1 + (1 | g)

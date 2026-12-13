@@ -61,7 +61,7 @@ model(df) = @brm df begin
     sd(mu, g, t) ~ Exponential(1.0)
     sd(mu, g, c1) ~ Exponential(1.0)
     sd(mu, g, c2) ~ Exponential(1.0)
-    y ~ Normal(mu, se)
+    y .~ Normal.(mu, se)
 end
 
 function summarize(label, out, names, focus)

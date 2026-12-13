@@ -19,15 +19,15 @@ berno_data(; y=[0.0, 1.0, 1.0, 0.0]) =
     (; y=y, x=[-0.5, 0.5, -0.25, 0.75])
 berno_builder(df) = (@brm begin
     mu ~ 1 + x
-    y ~ BernoulliLogit(mu)
+    y .~ BernoulliLogit.(mu)
 end)(df)
 berno_prob_builder(df) = (@brm begin
     mu ~ 1 + x
-    y ~ Bernoulli(mu)
+    y .~ Bernoulli.(mu)
 end)(df)
 berno_cellmeans_builder(df) = (@brm begin
     mu ~ 0 + gg + x
-    y ~ BernoulliLogit(mu)
+    y .~ BernoulliLogit.(mu)
 end)(merge(df, (; gg=[1, 2, 1, 2])))
 
 berno_code(brmi) = begin

@@ -37,30 +37,30 @@ end
 const slope = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     mu ~ 1 + t + (0 + t | gr(g; cor=Omega))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 # The reporter's shape: regional slopes and regional time curves share Omega.
 const icm = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     mu ~ 1 + t + (0 + t | gr(g; cor=Omega)) + hsgp(t; k=5, by=g, cor=Omega)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const known = @brm begin
     mu ~ 1 + t + (1 + t | gr(g; cor=C))
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 const shared = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     mu ~ 1 + (1 | r | gr(g; cor=Omega))
     nu ~ 1 + (0 + t | r | gr(g; cor=Omega))
-    y ~ Normal(mu, 1.0)
-    z ~ Normal(nu, 1.0)
+    y .~ Normal.(mu, 1.0)
+    z .~ Normal.(nu, 1.0)
 end
 const addressed = @brm begin
     Omega ~ LKJCholesky(4, 2.0)
     mu ~ 1 + (1 | gr(g; cor=Omega))
     sd(:, g) ~ Exponential(2.0)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 stan(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
@@ -124,7 +124,7 @@ end
     small = @brm begin
         Omega ~ LKJCholesky(3, 2.0)
         mu ~ 1 + (0 + t | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "has 4 levels" SBBRMI(small(df); mod=@__MODULE__)
     @test_throws "has 4 levels" RKBRMI(small(df))
@@ -132,13 +132,13 @@ end
     @test_throws "give `hsgp(x...; by=g, cor=Omega)` a `by=`" @brm(df, begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + hsgp(t; k=5, cor=Omega)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     # refused: a level correlation is an LKJCholesky factor or a data matrix
     scalar = @brm begin
         Omega ~ Normal(0.0, 1.0)
         mu ~ 1 + (0 + t | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "neither a `Omega ~ LKJCholesky(K, eta)` declaration nor a data matrix" SBBRMI(scalar(df); mod=@__MODULE__)
     # refused: a known correlation must be positive definite
@@ -148,7 +148,7 @@ end
     mixed = @brm begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + (1 | p | g) + (0 + t | p | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_throws "name different level correlations" SBBRMI(mixed(df); mod=@__MODULE__)
 end
@@ -157,7 +157,7 @@ end
     mixed = @brm level_df() begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + (1 | g) + (0 + t | gr(g; cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test StanBlocks.stanc_check(StanBlocks.stan_code(SBBRMI(mixed; mod=@__MODULE__));
         warn_pedantic=false).ok
@@ -180,7 +180,7 @@ end
     stratified = @brm begin
         Omega ~ LKJCholesky(4, 2.0)
         mu ~ 1 + (0 + t | gr(g; by=b, cor=Omega))
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     @test_broken builds(() -> SBBRMI(stratified(merge(df, (; b=repeat([1, 2], 18)))); mod=@__MODULE__))
 end

@@ -1447,6 +1447,62 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr{<:_BRMBroadcastC
     _rk_broadcast_expr!(bindings, expression.callable, map(lower, expression.args),
         map(lower, expression.kwargs), taken)
 end
+# Julia's whole-array calls of the operators and math functions that RKBRMI
+# differentiates: an integer power of a matrix and a comparison. The others
+# (`exp(M)`, `sqrt(M)`, `M ^ 0.5`, `M / N`) run on LAPACK factorizations, for
+# which the gradient RKBRMI takes with Enzyme has no derivative. Over data
+# alone they are constants, which need none.
+_rk_julia_call_differentiates(@nospecialize(f), args) = haskey(_RK_DERIVED_CMP, f) ||
+    (f === (^) && length(args) == 2 && last(args) isa Integer)
+
+# The first whole-array call of `x` that RKBRMI cannot differentiate, or `nothing`.
+_rk_undifferentiable_call(@nospecialize(_x)) = nothing
+function _rk_undifferentiable_call(xs::Union{Tuple,AbstractVector{Any},AbstractVector{<:AbstractColumn}})
+    for x in xs
+        found = _rk_undifferentiable_call(x)
+        isnothing(found) || return found
+    end
+    nothing
+end
+_rk_undifferentiable_call(x::NamedColumn) = nothing
+function _rk_undifferentiable_call(x::ExprColumn)
+    found = _rk_undifferentiable_call(getargs(x))
+    isnothing(found) || return found
+    found = _rk_undifferentiable_call(Tuple(Base.values(getkwargs(x))))
+    isnothing(found) || return found
+    f = getf(x)
+    f isa _BRMJuliaCall || return nothing
+    _rk_julia_call_differentiates(f.f, getargs(x)) && return nothing
+    all(arg -> !isnothing(_brm_data_value(arg)), getargs(x)) && return nothing
+    x
+end
+
+"""
+    _rk_julia_calls_differentiate(brmi) -> BRMI
+
+Refuse, when RKBRMI is built, a whole-array call over a sampled value that
+RKBRMI has no derivative for (`exp` of a sampled matrix, a quotient of
+matrices). Model code follows Julia on both backends; where a backend cannot
+run Julia's meaning it says so here and never reads the call another way (user
+decision
+`BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`).
+"""
+function _rk_julia_calls_differentiate(brmi::BRMI)
+    for (key, op) in _brm_operation_entries(brmi)
+        op isa NamedColumn && parent(op) isa ExprColumn || continue
+        call = _rk_undifferentiable_call(parent(op))
+        isnothing(call) && continue
+        f = getf(call).f
+        dotted = sprint(_show_bare, _brm_spelled_column(f, getargs(call), getkwargs(call), _BRM_DOTTED))
+        throw(ArgumentError(
+            "RKBRMI: `$(sprint(_show_bare, call))` (statement `$key`) is Julia's " *
+            "`$(_brm_julia_name(f))` of a whole array that depends on a sampled value, " *
+            "and RKBRMI has no derivative for that call. Write `$dotted` for one value " *
+            "per entry, or compute the call from data alone."))
+    end
+    brmi
+end
+
 function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
     statistic = _rk_distribution_statistic!(
         x -> _rk_value_expr!(bindings, x, taken), bindings, expression.callable,
@@ -1470,9 +1526,16 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
         return _brm_has_row_ref(expression) ? _rk_ast_dotted(:vcat, args...) :
             Expr(:vect, args...)
     end
-    # BRM expression arithmetic is elementwise. Ordinary RKPPL source must
-    # state that explicitly, while reductions and authored whole-array calls
-    # keep their own Julia semantics and exact callable bindings.
+    # An operator or math function Julia applies to whole arrays (`M ^ 2`,
+    # `exp(M)`, `v / w`) is that call, undotted.
+    if expression.callable isa _BRMJuliaCall && isempty(expression.kwargs)
+        inner = expression.callable.f
+        return Expr(:call, get(_RK_DERIVED_MATH, inner, nameof(inner)), args...)
+    end
+    # The plain node of an operator or math function is its entrywise call,
+    # which RKPPL source states with a dot (`_brm_is_elementwise_builtin`);
+    # reductions and authored whole-array calls keep their own Julia semantics
+    # and exact callable bindings.
     if isempty(expression.kwargs)
         # Unary negation is `-x` for scalars and arrays. The dotted operator
         # spelling below belongs to binary subtraction in native source.

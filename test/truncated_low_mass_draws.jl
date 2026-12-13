@@ -43,7 +43,7 @@ const windows = (; lo=[1, 250, 50], hi=[9, 10_000_000, 249], c=[3, 300, 70])
 
 @testset "a two-sided truncated NegativeBinomial2 draws in windows of tiny mass" begin
     builder = @brm begin
-        c ~ truncated(NegativeBinomial2(70.0, 10.0); lower=lo, upper=hi)
+        c .~ truncated.(NegativeBinomial2(70.0, 10.0), lo, hi)
     end
     sb = @test_logs (:warn, r"unconditioned") SBBRMI(
         builder(omit(windows, :c)); mod=@__MODULE__)
@@ -61,10 +61,10 @@ end
 
 @testset "one-sided truncated NegativeBinomial2 draws in tails of tiny mass" begin
     lower_only = @brm begin
-        c ~ truncated(NegativeBinomial2(70.0, 10.0); lower=lo)
+        c .~ truncated.(NegativeBinomial2(70.0, 10.0), lo, nothing)
     end
     upper_only = @brm begin
-        c ~ truncated(NegativeBinomial2(70.0, 10.0); upper=hi)
+        c .~ truncated.(NegativeBinomial2(70.0, 10.0), nothing, hi)
     end
     for (builder, data, law, window, support) in (
             (lower_only, (; lo=[250]), truncated(base; lower=250), (250, Inf), 250:256),
@@ -80,7 +80,7 @@ end
 
 @testset "a truncated Normal draws in a tail of tiny mass" begin
     builder = @brm begin
-        y ~ truncated(Normal(0.0, 1.0); lower=lo)
+        y .~ truncated.(Normal(0.0, 1.0), lo, nothing)
     end
     # P(Z >= 6) is 1e-9.
     sb = @test_logs (:warn, r"unconditioned") SBBRMI(

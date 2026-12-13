@@ -27,27 +27,27 @@ const BOUNDARY_MARGIN = 0.5
 
 bare_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 explicit_prior_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4)
     length_scale(:, hsgp(x)) ~ LogNormal(0, 1)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ 1 + (1 | g)
     log(sd(hsgp(x))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 hyper_prior_model(df) = @brm df begin
     loc ~ 1 + hsgp(x; k=4, by=g)
     log(length_scale(hsgp(x))) ~ 1 + (1 | g)
     log(sd(hsgp(x))) ~ 1 + (1 | g)
-    y ~ Normal(loc, 1)
+    y .~ Normal.(loc, 1)
 end
 
 @testset "boundary check reports ratios on a bare term" begin
@@ -143,32 +143,32 @@ end
         d, draws, names; predictor=:loc, term=:hsgp_missing)
     periodic = SBBRMI((@brm df begin
         loc ~ 1 + hsgp(x; k=4, cov=:periodic, period=2.0)
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end); mod=@__MODULE__)
     @test_throws "non-`exp_quad`" hsgp_boundary_check(
         brm_descriptor(periodic), draws, names; predictor=:loc, term=:hsgp_x)
     multiaxis = SBBRMI((@brm df begin
         loc ~ 1 + hsgp(x, x2; k=(3, 3))
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end); mod=@__MODULE__)
     @test_throws "one-dimensional" hsgp_boundary_check(
         brm_descriptor(multiaxis), draws, names; predictor=:loc, term=:hsgp_x_x2)
     aniso = SBBRMI((@brm df begin
         loc ~ 1 + hsgp(x; k=4, iso=false)
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end); mod=@__MODULE__)
     @test_throws "anisotropic" hsgp_boundary_check(
         brm_descriptor(aniso), draws, names; predictor=:loc, term=:hsgp_x)
     fixed_domain = SBBRMI((@brm df begin
         loc ~ 1 + hsgp(x; k=4, domain=(-2.0, 2.0))
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end); mod=@__MODULE__)
     @test_throws "explicit `domain=`" hsgp_boundary_check(
         brm_descriptor(fixed_domain), draws, names; predictor=:loc, term=:hsgp_x)
     derived = SBBRMI((@brm df begin
         log(xlat) ~ 1
         loc ~ 1 + hsgp(xlat; k=3, domain=(0.1, 5.0))
-        y ~ Normal(loc, 1)
+        y .~ Normal.(loc, 1)
     end); mod=@__MODULE__)
     @test_throws "model-derived axis" hsgp_boundary_check(
         brm_descriptor(derived), draws, names; predictor=:loc, term=:hsgp_xlat)

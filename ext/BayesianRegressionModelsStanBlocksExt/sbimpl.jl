@@ -3940,7 +3940,8 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
        resample_covariates=(), _frozen_preproc=nothing, _marginal_id_targets=nothing,
        _s2z_generated=nothing, _source::BRMI=brmi, _component_output=nothing,
        _member_cv_groups=nothing)
-    brmi = _brm_resolve_prior_addresses(brmi)
+    # Model code follows Julia, also in a model no builder finalized.
+    brmi = _brm_resolve_prior_addresses(_brm_julia_values(brmi; final=true))
     _brm_check_component_reads(brmi)
     # A frozen re-emission codes releveled factors over their fitted levels.
     isnothing(_frozen_preproc) || (brmi = _sb_fit_factor_levels(brmi, _frozen_preproc))

@@ -42,22 +42,22 @@ const RW_BUILDERS = Dict(
     (order=1, sum_to_zero=false) => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + rw(t)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     (order=2, sum_to_zero=false) => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + rw(t; order = 2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     (order=1, sum_to_zero=true) => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + rw(t; order = 1, sum_to_zero = true)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end),
     (order=2, sum_to_zero=true) => @brm(begin
         sigma ~ Exponential(1)
         mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end))
 const RW_LAWS = sort!(collect(keys(RW_BUILDERS)); by=l -> (l.sum_to_zero, l.order))
 
@@ -132,27 +132,27 @@ end
     spelled = SBBRMI(@brm(data, begin
         sigma ~ Exponential(1)
         mu ~ 1 + rw(t; order = 1, sum_to_zero = false)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end); mod=@__MODULE__)
     @test stan(plain) == stan(spelled)
     # `sd(lp, rw(t))` addresses the scale whatever the keywords
     stated = SBBRMI(@brm(data, begin
         mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
         sd(:, rw(t)) ~ Normal(0.0, 0.05)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test occursin("rw_mu_t_sigma ~ normal(0.0, 0.05)", stan(stated))
     @test_throws "`order` must be the literal 1 or 2" SBBRMI(@brm(data, begin
         mu ~ 1 + rw(t; order = 3)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test_throws "unsupported keyword" SBBRMI(@brm(data, begin
         mu ~ 1 + rw(t; zero = :sum)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
     @test_throws "needs at least 3 distinct" SBBRMI(@brm((; t=[1.0, 2.0, 2.0], y=zeros(3)), begin
         mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end); mod=@__MODULE__)
 end
 
@@ -229,7 +229,7 @@ const RW2_DERIVED_SCALE = @brm begin
     a ~ Normal(0.0, 1.0)
     mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
     sd(:, rw(t)) = exp(a)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 
 @stestset "RKBRMI: the same law as SBBRMI at transported coordinates" begin
@@ -238,18 +238,18 @@ end
         sigma ~ Exponential(1)
         mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
         sd(mu, rw(t)) ~ Exponential(2)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     known = @brm(data, begin
         sigma ~ Exponential(1)
         mu ~ 1 + rw(t; order = 2)
         sd(mu, rw(t)) = 0.3
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)
     known_intrinsic = @brm(data, begin
         mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
         sd(mu, rw(t)) = 0.3
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     for brmi in (map(law -> RW_BUILDERS[law](data), RW_LAWS)..., stated, known,
                  known_intrinsic, RW2_DERIVED_SCALE(data))
@@ -349,11 +349,11 @@ end
     for brmi in (@brm(data, begin
                 sigma ~ Exponential(1)
                 mu ~ 1 + rw(t; order = 2, sum_to_zero = true) + (1 | subject)
-                y ~ Normal(mu, sigma)
+                y .~ Normal.(mu, sigma)
             end), @brm(data, begin
                 sigma ~ Exponential(1)
                 mu ~ 1 + rw(t; order = 2) + (1 | subject)
-                y ~ Normal(mu, sigma)
+                y .~ Normal.(mu, sigma)
             end))
         rk = RKBRMI(brmi)
         v = brm_nlme_view(rk; subject_group=:subject)
@@ -463,7 +463,7 @@ end
     fixed = @brm(data, begin
         mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
         sd(:, rw(t)) = 0.3
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end)
     rk = RKBRMI(fixed)
     p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=(:t,))
@@ -483,10 +483,10 @@ end
     for law in ((order=2, sum_to_zero=true), (order=2, sum_to_zero=false))
         brmi = law.sum_to_zero ? @brm(RW2_COUNTS, begin
                 logit(prob) ~ 1 + rw(t; order = 2, sum_to_zero = true)
-                y ~ Binomial(trials, prob)
+                y .~ Binomial.(trials, prob)
             end) : @brm(RW2_COUNTS, begin
                 logit(prob) ~ 1 + rw(t; order = 2)
-                y ~ Binomial(trials, prob)
+                y .~ Binomial.(trials, prob)
             end)
         q = brm_laplace_problem(RKBRMI(brmi); ad_backend=NLME_AD, integrate=(:t,))
         φ = 0.3 .* randn(rng, length(q.population))

@@ -27,8 +27,8 @@ builder = @brm begin
     location ~ 1 + x + (1 + x | p | subject)
     rff_part = rff[feature]
     mixture_part = weights[category]
-    mu = location + field + rff_part + mixture_part + phi
-    y ~ Normal(mu, sigma)
+    mu = location .+ field .+ rff_part .+ mixture_part .+ phi
+    y .~ Normal.(mu, sigma)
 end
 
 println("Generated-prior transport: build"); flush(stdout)

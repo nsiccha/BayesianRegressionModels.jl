@@ -61,7 +61,7 @@ function varying_slopes_model(data = varying_slopes_data().data)
         effect(mu, x) ~ Normal(0, 1)
         sd(mu, g) ~ Exponential(1)
         "Measured response."
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end)(data)
 end
 

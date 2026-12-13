@@ -19,7 +19,7 @@ model() = RKBRMI(@brm DATA begin
     sd(field, gmrf((east, north), time)) = 0.8
     length_scale(field, gmrf((east, north), time), space) = 0.5
     length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.0, 0.5)
-    y ~ Normal(field, 0.3)
+    y .~ Normal.(field, 0.3)
 end)
 
 settings(rk) = (; init=zeros(rk.model.layout.total), reference=:pilot)

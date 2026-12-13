@@ -23,8 +23,8 @@ const COMPLETED = @brm begin
     c = constant(mean(skipmissing(y_data)))
     mu ~ 1 + x
     sigma ~ Exponential(1)
-    m = mu + c
-    mi(y) ~ Normal(m, sigma)
+    m = mu .+ c
+    mi(y) .~ Normal.(m, sigma)
 end
 
 const Y = Union{Missing,Float64}[0.3, missing, 1.6, 0.4, missing, 2.0, 0.1, 0.8]
@@ -106,8 +106,8 @@ end
         t0 = constant(mean(skipmissing(t)))
         mu ~ 1 + hsgp(t; k=5, rows=carried)
         sigma ~ Exponential(1)
-        m = mu + t0
-        y ~ Normal(m, sigma)
+        m = mu .+ t0
+        y .~ Normal.(m, sigma)
     end
     brmi = builder((; t=gaps, y, carried))
     unresolved, backend = collected_columns(brmi)
@@ -124,8 +124,8 @@ end
         n1 = constant(length(unique(g1)))
         sigma ~ Exponential(1)
         loc ~ 1 + (1 | mm(g1, g2))
-        m = loc + n1
-        y ~ Normal(m, sigma)
+        m = loc .+ n1
+        y .~ Normal.(m, sigma)
     end
     brmi = builder((; g1=["a", "a", "b"], g2=["b", "c", "c"], y=[0.1, 0.2, 0.3]))
     unresolved, backend = collected_columns(brmi)
@@ -140,8 +140,8 @@ end
         c = constant(mean(skipmissing(y_data)))
         mu ~ 1 + x + y_data
         sigma ~ Exponential(1)
-        m = mu + c
-        mi(y) ~ Normal(m, sigma)
+        m = mu .+ c
+        mi(y) .~ Normal.(m, sigma)
     end
     message = "data column `y_data` contains `missing` values"
     @test_throws message SBBRMI(read(DATA); mod=@__MODULE__)

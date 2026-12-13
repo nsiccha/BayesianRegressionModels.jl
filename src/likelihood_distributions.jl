@@ -39,12 +39,16 @@ vector with one value per non-terminal stage. The support is
 `1:(length(thresholds) + 1)`.
 
 Inside `@brm`, omit `thresholds` to have BRM allocate them, for example
-`y ~ Ordinal(Cumulative(), ProbitLink(), eta)`: BRM prepares the fitted outcome
-levels and threshold parameters, and the formula-only keywords
-`discrimination=` and `per_threshold=` are documented in the likelihood guide.
+`y .~ Ordinal.(Cumulative(), ProbitLink(), eta)`: BRM prepares the fitted outcome
+levels and threshold parameters. To vary discrimination by row and keep the
+estimated thresholds, write
+`y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)`.
+The fourth argument reserves the threshold position. A shared scalar may use
+`discrimination=`. The likelihood guide covers `per_threshold=` effects.
 Or give the thresholds yourself, at model scope or in a `@plate` cell, as this
-four- or five-argument call: `y[rows[e]] ~ Ordinal(Cumulative(), ProbitLink(),
-eta[rows[e]], cuts)` with `cuts` one examiner's own vector. The response then
+four- or five-argument call: `y[rows[e]] .~ Ordinal.(Cumulative(), ProbitLink(),
+eta[rows[e]], Ref(cuts))` with `cuts` one examiner's own vector, which every
+row takes whole. The response then
 holds the category codes `1:(length(thresholds) + 1)`, and a cumulative
 vector that is not strictly increasing gives the point log density `-Inf`.
 """
@@ -198,7 +202,7 @@ Random.rand(rng::Random.AbstractRNG, d::Ordinal) =
 Ordered-logistic distribution with location `eta` and strictly increasing
 `cutpoints`.  The support is `1:(length(cutpoints) + 1)`.
 
-Inside `@brm`, `y ~ OrderedLogistic(eta)` remains the cumulative-link formula
+Inside `@brm`, `y .~ OrderedLogistic.(eta)` remains the cumulative-link formula
 shorthand: BRM prepares and estimates the cutpoints. A standalone numeric
 distribution must supply them explicitly.
 """

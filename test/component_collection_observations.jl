@@ -119,7 +119,7 @@ const clocks = @brm begin
 end
 const one_clock = @brm begin
     trend ~ 0 + hsgp(time; k=k, c=1.5)
-    y ~ Normal(walk + trend[pick], 1)
+    y .~ Normal.(walk + trend[pick], 1)
 end
 
 @stestset "Per-member time smooths enter the shared subject likelihood" begin

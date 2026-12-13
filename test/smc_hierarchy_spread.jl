@@ -23,7 +23,7 @@ hierarchy(d) = @brm d begin
     mu ~ 1 + (1 | g)
     effect(mu, Intercept) ~ Normal(0, 1)
     sd(mu, g) ~ LogNormal(-1, 1)
-    y ~ Normal(mu, 0.5)
+    y .~ Normal.(mu, 0.5)
 end
 
 function synthetic(; means=(0.3, -0.1), n=48)

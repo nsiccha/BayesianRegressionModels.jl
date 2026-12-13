@@ -31,36 +31,36 @@ rows_of(df, rows) = map(column -> column[rows], df)
 
 raw_2d = @brm begin
     mu ~ 1 + hsgp(x, z; k=(4, 3))
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 centered_2d = @brm begin
     mu ~ 1 + hsgp(x, z; k=(4, 3), orthogonal_to=:intercept)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 centered_aniso = @brm begin
     mu ~ 1 + hsgp(x, z; k=(3, 3), iso=false, orthogonal_to=:intercept)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 centered_domain = @brm begin
     mu ~ 1 + hsgp(x, z; k=(3, 3), domain=((-6.0, 6.0), (-4.0, 4.0)),
                   orthogonal_to=:intercept)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 centered_rows = @brm begin
     mu ~ 1 + hsgp(x, z; k=(3, 3), rows=keep, orthogonal_to=:intercept)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 linear_1d = @brm begin
     mu ~ 1 + x + hsgp(x; k=5, orthogonal_to=:linear)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 # A multiplicative field: without the projection its level is a second copy
 # of the weights' scale.
 weighted_field = @brm begin
     u ~ 0 + hsgp(x, z; k=(3, 3), orthogonal_to=:intercept)
     w ~ Normal(0, 1; lower=0)
-    rate = w * exp(u)
-    y ~ Normal(rate, 1)
+    rate = w * exp.(u)
+    y .~ Normal.(rate, 1)
 end
 
 # `by=g`: the projection is fitted on each group's rows. The groups cover
@@ -68,24 +68,24 @@ end
 # centering differ.
 raw_grouped = @brm begin
     mu ~ 1 + hsgp(x, z; k=(3, 3), by=g)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 grouped_2d = @brm begin
     mu ~ 1 + hsgp(x, z; k=(3, 3), by=g, orthogonal_to=:intercept)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 grouped_cor = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     mu ~ 1 + hsgp(x, z; k=(3, 3), by=g, cor=Omega, orthogonal_to=:intercept)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 grouped_rows = @brm begin
     mu ~ 1 + hsgp(x, z; k=(3, 3), by=g, rows=keep, orthogonal_to=:intercept)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 grouped_linear = @brm begin
     mu ~ 1 + x + hsgp(x; k=5, by=g, orthogonal_to=:linear)
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 # The reporter's shape: one level-correlated field multiplying a positive
 # weight, centred within each group.
@@ -93,8 +93,8 @@ grouped_weighted = @brm begin
     Omega ~ LKJCholesky(3, 2.0)
     u ~ 0 + hsgp(x, z; k=(3, 3), by=g, cor=Omega, orthogonal_to=:intercept)
     w ~ Normal(0, 1; lower=0)
-    rate = w * exp(u)
-    y ~ Normal(rate, 1)
+    rate = w * exp.(u)
+    y .~ Normal.(rate, 1)
 end
 # ... with a per-level amplitude (`ddc2646b`): the reporter's full target.
 grouped_amplitude = @brm begin
@@ -102,8 +102,8 @@ grouped_amplitude = @brm begin
     u ~ 0 + hsgp(x, z; k=(3, 3), by=g, cor=Omega, orthogonal_to=:intercept)
     log(sd(hsgp(x, z))) ~ 1 + (1 | g)
     w ~ Normal(0, 1; lower=0)
-    rate = w * exp(u)
-    y ~ Normal(rate, 1)
+    rate = w * exp.(u)
+    y .~ Normal.(rate, 1)
 end
 grouped_df(; n=24) = merge(field_df(; n), (; g=[i <= n ÷ 3 ? "a" : i <= 2n ÷ 3 ? "b" : "c"
                                                 for i in 1:n]))
@@ -165,9 +165,9 @@ end
           x_obs=collect(range(-0.6, 0.9; length=8)), y=zeros(8))
     sb = SBBRMI((@brm df begin
         x ~ 1 + t
-        x_obs ~ Normal(x, 0.2)
+        x_obs .~ Normal.(x, 0.2)
         mu ~ 1 + hsgp(x; k=4, domain=(-3.0, 3.0), orthogonal_to=:intercept)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb.model)
     @test occursin("brm_hsgp_center_columns", code)
@@ -246,27 +246,27 @@ end
     lonely = merge(grouped_df(), (; keep=grouped_df().g .!= "c"))
     no_rows = @brm begin
         mu ~ 1 + hsgp(x, z; k=3, by=g, rows=keep, orthogonal_to=:intercept)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     @test_throws "level `c` has none" SBBRMI(no_rows(lonely); mod=@__MODULE__)
     @test_throws "level `c` has none" RKBRMI(no_rows(lonely))
     # refused: an anchor and a centering each pin the term's level
     @test_throws "cannot be combined with `orthogonal_to=:intercept`" build(@brm begin
         mu ~ 1 + hsgp(x, z; k=3, anchor=(0.0, 0.0), orthogonal_to=:intercept)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)
     @test_throws "`orthogonal_to=:intercept` centers the basis of any number" build(@brm begin
         mu ~ 1 + hsgp(x, z; k=3, orthogonal_to=:linear)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)
     @test_throws "supports `:intercept` and `:linear`" build(@brm begin
         mu ~ 1 + hsgp(x, z; k=3, orthogonal_to=:quadratic)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)
     # refused: a projection fitted on no rows has no column means
     @test_throws "and this term has none" RKBRMI((@brm begin
         mu ~ 1 + hsgp(x; k=3, domain=(-1.0, 1.0), orthogonal_to=:intercept)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end)((; x=Float64[], y=Float64[])))
 end
 

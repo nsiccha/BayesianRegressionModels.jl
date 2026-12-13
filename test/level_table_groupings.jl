@@ -115,7 +115,7 @@ two_parts(data) = @brm data begin
     unit_b = reg_unit[pos_b]
     mu ~ 1 + x + (1 | u | unit) + car(area; edges=(from, to), type=:icar)
     mu_b ~ 1 + x_b + (1 | u | unit_b) + car(area_b; edges=(from, to), type=:icar)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     @plate for i in eachindex(y_b)
         y_b[i] ~ Normal(mu_b[i], sigma)
     end
@@ -124,7 +124,7 @@ two_parts_copied(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | u | unit) + car(area; edges=(from, to), type=:icar)
     mu_b ~ 1 + x_b + (1 | u | unit_b) + car(area_b; edges=(from, to), type=:icar)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     @plate for i in eachindex(y_b)
         y_b[i] ~ Normal(mu_b[i], sigma)
     end
@@ -175,7 +175,7 @@ nested(data) = @brm data begin
     kreis_b = reg_kreis[pos_b]
     mu ~ 1 + x + (1 | unit) + (1 | k | kreis)
     mu_b ~ 1 + x_b + (1 | k | kreis_b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     @plate for i in eachindex(y_b)
         y_b[i] ~ Normal(mu_b[i], sigma)
     end
@@ -184,7 +184,7 @@ nested_copied(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | unit) + (1 | k | kreis)
     mu_b ~ 1 + x_b + (1 | k | kreis_b)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
     @plate for i in eachindex(y_b)
         y_b[i] ~ Normal(mu_b[i], sigma)
     end
@@ -216,12 +216,12 @@ walks(data) = @brm data begin
     kreis = reg_kreis[pos]
     unit = reg_unit[pos]
     mu ~ 1 + (1 + x || unit) + cdar(t; by = kreis, cor = I_k)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 walks_copied(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 + x || unit) + cdar(t; by = kreis, cor = I_k)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "|| blocks and cdar walks read a gathered grouping" begin
@@ -234,12 +234,12 @@ strata(data) = @brm data begin
     kreis = reg_kreis[pos]
     unit = reg_unit[pos]
     mu ~ 1 + x + (1 | gr(kreis, by = unit))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 strata_copied(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | gr(kreis, by = unit))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "a stratified block over gathered labels" begin
@@ -269,18 +269,18 @@ end
 inline_group(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | reg_unit[pos_a])
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 inline_stratum(data) = @brm data begin
     sigma ~ Exponential(1)
     unit = reg_unit[pos_a]
     mu ~ 1 + x + (1 | gr(unit, by = reg_kreis[pos_a]))
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 inline_car(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + car(reg[pos_a]; edges=(from, to), type=:icar)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 @stestset "a gather written inline is refused with the assignment to write" begin

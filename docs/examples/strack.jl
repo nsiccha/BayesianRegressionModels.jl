@@ -54,7 +54,7 @@ b1 = @brm begin
     effect(mu, Intercept) ~ Normal(0, 5)
     effect(mu, condition) ~ Normal(0, 2.5)
     sigma ~ Exponential(1)
-    value ~ Normal(mu, sigma)
+    value .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(b1((; value=value[m1], condition=cond[m1], uid=uid[m1])); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "strack_m1.stan"))
@@ -81,7 +81,7 @@ b2 = @brm begin
     effect(mu, agez) ~ Normal(0, 2.5)
     effect(mu, gender) ~ Normal(0, 2.5)
     sigma ~ Exponential(1)
-    value ~ Normal(mu, sigma)
+    value .~ Normal.(mu, sigma)
 end
 sb = SBBRMI(b2((; value=value[m2], condition=cond[m2], agez=agez[m2],
     gender=gender[m2], uid=uid[m2], study=study[m2], stimulus=stim[m2])); mod=@__MODULE__)

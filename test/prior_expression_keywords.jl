@@ -8,7 +8,7 @@ StanBlocks.@deffun StanBlocks.@juliacompat prior_scale(
     builder = @brm begin
         sigma ~ LogNormal(0, 0.3)
         location ~ Normal(0, prior_scale(sigma; extra=0.2, gain=1.5))
-        y ~ Normal(location, prior_scale(sigma; extra=0.1, gain=1.1))
+        y .~ Normal.(location, prior_scale(sigma; extra=0.1, gain=1.1))
     end
     data = (; y=[0.1, -0.2])
     descriptor = brm_descriptor(builder, data; mod=@__MODULE__, highlights=())

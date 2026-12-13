@@ -44,7 +44,9 @@ function grouped_outside(data; arithmetic=false, ordinary=false)
             loc ~ kernel(x, alpha) do xs, a
                 xs * a
             end
-            y ~ Normal(loc - reference, sigma)
+            @plate for i in eachindex(x)
+                y[i] .~ Normal.(loc[i] - reference[i], sigma)
+            end
         end
     elseif arithmetic
         return @brm data begin
@@ -95,7 +97,7 @@ function grouped_join(data)
             loc[i] = x[i] * alpha[i]
             y[events[i]] ~ relative_normal(loc[i], reference[events[i]], sigma)
         end
-        z ~ Normal(reference, 1)
+        z .~ Normal.(reference, 1)
     end
 end
 
@@ -203,9 +205,10 @@ function check_grouped_arguments(label, data)
     else
         # Each subject's arguments broadcast against its own response array; a
         # singleton reference repeats over that subject's observations.
-        # A computed argument is written by the kernel's plate.
+        # A computed argument is written by the kernel's plate. The ordinary
+        # case computes its difference in a plate of its own over the cells.
         @test occursin(label === :ordinary ?
-            "y[i] .~ Normal.(loc_argument_y_1[i], sigma)" :
+            "y[i] .~ Normal.(y_cell_argument_y_1[i], sigma)" :
             label === :arithmetic ?
             "y[i] .~ LogDensity.(y_scalar_logdensity, loc_cells[i], loc_argument_y_2[i], sigma)" :
             "y[i] .~ LogDensity.(y_scalar_logdensity, loc_cells[i], reference[i], sigma)", main)

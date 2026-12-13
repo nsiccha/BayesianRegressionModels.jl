@@ -25,12 +25,12 @@ end
 called(data) = @brm(data, begin
     mu ~ smooth_level(x)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end)
 inline(data) = @brm(data, begin
     mu ~ 1 + hsgp(x; k=4)
     sigma ~ Exponential(1)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end)
 
 const TRAIN = let rng = Xoshiro(20261129), n = 24

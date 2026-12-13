@@ -4,7 +4,7 @@ function laplace_window_builder()
         mu ~ 1 + (1 | probe) + hsgp(time; k=2, by=probe,
             cor=multigroup((sx,sy),2.;k=2))
         @plate for p in groups(probe)
-            y[p] ~ Normal(mu[p],.7)
+            y[p] .~ Normal.(mu[p],.7)
         end
     end;mod=@__MODULE__)
 end

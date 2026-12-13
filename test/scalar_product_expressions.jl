@@ -6,7 +6,7 @@ const PRODUCT_FLAT = @brm begin
     b ~ Normal(0, 1); r ~ Uniform(-1, 1)
     s ~ Exponential(1); u ~ Exponential(1); z ~ Normal(0, 1)
     mu = b + r * (s / u) * z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const PRODUCT_BINARY = @brm begin
     b ~ Normal(0, 1); r ~ Uniform(-1, 1)
@@ -14,13 +14,13 @@ const PRODUCT_BINARY = @brm begin
     ratio = s / u
     weight = r * ratio
     mu = b + weight * z
-    y ~ Normal(mu, 1)
+    y .~ Normal.(mu, 1)
 end
 const PRODUCT_ARRAY = @brm begin
     b ~ Normal(0, 1); r ~ Uniform(-1, 1)
     s ~ Exponential(1); u ~ Exponential(1); z ~ Normal(0, 1)
-    mu = b + r * (s / u) * z * x
-    y ~ Normal(mu, 1)
+    mu = b .+ r * (s / u) * z * x
+    y .~ Normal.(mu, 1)
 end
 const PRODUCT_ARRAY_BINARY = @brm begin
     b ~ Normal(0, 1); r ~ Uniform(-1, 1)
@@ -28,8 +28,8 @@ const PRODUCT_ARRAY_BINARY = @brm begin
     ratio = s / u
     weight = r * ratio
     amplitude = weight * z
-    mu = b + amplitude * x
-    y ~ Normal(mu, 1)
+    mu = b .+ amplitude * x
+    y .~ Normal.(mu, 1)
 end
 const PRODUCT_SLIC = StanBlocks.@slic PRODUCT_DATA begin
     b ~ normal(0, 1); r ~ uniform(-1, 1)

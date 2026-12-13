@@ -33,12 +33,12 @@ end
         sd(dev, g) = 3.0
         log_b ~ 1 + x
         log_c ~ 1
-        log_T = t_loc + dev
-        mu_dbs = log(exp(log_c) + exp(log_T + log_b))
-        sig_dbs = exp(mu_dbs / 2)
-        same_length = exp(q)
+        log_T = t_loc .+ dev
+        mu_dbs = log.(exp.(log_c) .+ exp.(log_T + log_b))
+        sig_dbs = exp.(mu_dbs / 2)
+        same_length = exp.(q)
         reordered = mu_dbs[permutation]
-        y ~ Normal(mu_dbs + q[1], sig_dbs)
+        y .~ Normal.(mu_dbs .+ q[1], sig_dbs)
     end
     data = (; DATA..., permutation=collect(6:-1:1))
     d = brm_descriptor(SBBRMI(model(data); mod=@__MODULE__, total_groups=()))
@@ -71,14 +71,14 @@ end
         offsets = constant(x)
         log_b ~ 1 + x
         log_c ~ 1
-        log_T = t_loc + dev
+        log_T = t_loc .+ dev
         mu_ref = log_T
-        mu_sum = log(exp(log_c) + exp(log_T + log_b))
-        scaled = (mu_sum + scalar_offset) / scalar_divisor
-        sig = exp(scaled / 2)
+        mu_sum = log.(exp.(log_c) .+ exp.(log_T + log_b))
+        scaled = (mu_sum .+ scalar_offset) / scalar_divisor
+        sig = exp.(scaled / 2)
         same_length = offsets + dev
         reordered = mu_ref[permutation]
-        y ~ Normal(mu_sum, sig)
+        y .~ Normal.(mu_sum, sig)
     end
     data = (; DATA..., scalar_offset=0.5, scalar_divisor=2,
         permutation=collect(6:-1:1))
@@ -141,7 +141,7 @@ end
     model = @brm begin
         dev ~ 0 + (1 | g)
         sd(dev, g) = 3.0
-        y ~ Normal(dev, 1.0)
+        y .~ Normal.(dev, 1.0)
     end
     data = (; g=["sample_$i" for i in 69:-1:1], y=zeros(69))
     d = brm_descriptor(SBBRMI(model(data); mod=@__MODULE__, total_groups=()))
@@ -157,7 +157,7 @@ end
 @testset "correlated block coordinates follow carrier storage" begin
     model = @brm begin
         mu ~ 1 + (1 + x | g)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     for centered in ((), (:g,))
         d = brm_descriptor(SBBRMI(model(DATA); mod=@__MODULE__, total_groups=(), centered_groups=centered))
@@ -181,28 +181,28 @@ end
     models = [
         @brm(begin
             mu ~ 1 + (1 + x | p | gr(g, by=by))
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end),
         @brm(begin
             mu ~ 1 + (1 + x | p | g)
             sd(mu, p, Intercept) = 0.4
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end),
         @brm(begin
             mu ~ 1 + (1 + x | p | g)
             ranef(:, p) ~ TDist(5)
-            y ~ Normal(mu, 1.0)
+            y .~ Normal.(mu, 1.0)
         end),
         @brm(begin
             mu ~ 1 + (1 | p | g)
             log(sigma) ~ 1 + (1 | p | g)
-            y ~ Normal(mu, sigma)
+            y .~ Normal.(mu, sigma)
         end),
         @brm(begin
             mu ~ 1 + (1 + x | p | g)
             nu ~ 1 + (1 | p | g)
-            y ~ Normal(mu, 1.0)
-            z ~ Normal(nu, 1.0)
+            y .~ Normal.(mu, 1.0)
+            z .~ Normal.(nu, 1.0)
         end),
     ]
     for (i, model) in enumerate(models)

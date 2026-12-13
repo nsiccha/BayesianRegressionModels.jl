@@ -37,7 +37,7 @@ effect(f, op_x) ~ Normal(0., .4)
 reads = consumer_subject_operation_reads(v,f,ends)
 effect(:, x) ~ Normal(0.,.3)
 mu = consumer_gather(reads,rows)
-y ~ Normal(mu,1.)
+y .~ Normal.(mu,1.)
 """
 wildcard_model(body=WILDCARD_BODY) = Core.eval(@__MODULE__, BRM._brm(body; df=WILDCARD_DATA))
 
@@ -85,8 +85,8 @@ end
 @stestset "wildcard ownership: unchanged linked multi-axis model" begin
     before = deepcopy(WILDCARD_DATA)
     for evidence in (false, true)
-        body = evidence ? replace(WILDCARD_BODY, "y ~ Normal(mu,1.)" =>
-            "y ~ censored(Normal(mu,1.);lower=lo)") : WILDCARD_BODY
+        body = evidence ? replace(WILDCARD_BODY, "y .~ Normal.(mu,1.)" =>
+            "y .~ censored.(Normal.(mu,1.), lo, nothing)") : WILDCARD_BODY
         brmi = wildcard_model(body)
         backend, problem = consumer_problem(brmi)
         names = coordinate_names(backend.model.layout)
@@ -130,8 +130,8 @@ end
     c ~ 0 + z
     extra ~ Normal(0,1)
     effect(:, x) ~ Normal(0,.3)
-    mu = a + b + c + extra
-    y ~ Normal(mu,1)
+    mu = a + b + c .+ extra
+    y .~ Normal.(mu,1)
     """
     make(body) = Core.eval(@__MODULE__, BRM._brm(body; df=data))
     for specific_first in (false, true)
@@ -163,14 +163,14 @@ end
     latent = @brm latent_data begin
         mu ~ 0 + mo(rank)
         effect(:, :) ~ Normal(0,.3)
-        y ~ Normal(mu,1)
+        y .~ Normal.(mu,1)
     end
     latent_plan = BRM._brm_rk_plan(latent)
     @test only(latent_plan.population_priors).args == (0.,.3)
     prior_only = @brm (; y=[.1,.2,.3]) begin
         theta ~ Normal(0,1)
         effect(:, :) ~ Normal(0,.3)
-        y ~ Normal(theta,1)
+        y .~ Normal.(theta,1)
     end
     @test_throws "matches no population coefficient" RKBRMI(prior_only)
     @test_throws "matches no population coefficient" SBBRMI(prior_only; mod=@__MODULE__,total_groups=())

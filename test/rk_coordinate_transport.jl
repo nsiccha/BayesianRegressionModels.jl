@@ -12,8 +12,8 @@ function correlated(data)
         sd(mu, effect, x) ~ Exponential(0.8)
         sd(mu, effect, w) ~ Exponential(1.1)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(eta, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(eta, sigma)
     end
 end
 
@@ -28,8 +28,8 @@ function student_t(data)
         eta ~ 1 + (1 | site_block | site)
         ranef(:, site_block) ~ TDist(4)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(eta, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(eta, sigma)
     end
 end
 
@@ -44,8 +44,8 @@ function student_t_value(data)
         log(rate) ~ 1 + x + (1 + x | effect | subject)
         sd(:, effect) ~ Exponential(sd_rate)
         ranef(:, effect) ~ TDist(nu)
-        m = rate * t
-        y ~ Normal(m, sigma)
+        m = rate .* t
+        y .~ Normal.(m, sigma)
     end
 end
 
@@ -66,22 +66,22 @@ function linked(data)
         log(rate) ~ 1 + x + g + (1 + x | subject)
         eta ~ 1 + (0 + x | site) + (1 + x | subject)
         sigma ~ Exponential(0.7)
-        y ~ Poisson(rate)
-        y2 ~ Normal(eta, sigma)
+        y .~ Poisson.(rate)
+        y2 .~ Normal.(eta, sigma)
     end
 end
 
 function reference(data)
     @brm data begin
         mu ~ 1 + factor(g; ref=3)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
 end
 
 function cellmeans(data)
     @brm data begin
         mu ~ 0 + factor(g)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
 end
 
@@ -90,14 +90,14 @@ function mixed(data)
         mu ~ 1 + x
         # Keep all comparison points away from the Laplace cusp.
         effect(mu, x) ~ Laplace(0.17, 0.8)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
 end
 
 function smooth(data)
     @brm data begin
         mu ~ 0 + hsgp(x; k=3, domain=(-2.0, 2.0))
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
 end
 
@@ -107,8 +107,8 @@ function ordinal(data)
         simplex(mu, mo(r)) ~ Dirichlet(1, 2, 1.5)
         log(rate) ~ 1 + mo(r) + hsgp(x; k=2)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        n ~ Poisson(rate)
+        y .~ Normal.(mu, sigma)
+        n .~ Poisson.(rate)
     end
 end
 
@@ -120,8 +120,8 @@ function joint_monotonic(data)
         mu ~ 1 + mo(r) + mo1(q)
         log(rate) ~ 1 + mo(r) + mo1(q)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        n ~ Poisson(rate)
+        y .~ Normal.(mu, sigma)
+        n .~ Poisson.(rate)
     end
 end
 
@@ -135,8 +135,8 @@ function joint_population(data)
         log(rate) ~ 1 + x + z
         effect(rate, Intercept) ~ Normal(1.0, 0.5)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        n ~ Poisson(rate)
+        y .~ Normal.(mu, sigma)
+        n .~ Poisson.(rate)
     end
 end
 
@@ -146,8 +146,8 @@ function joint_population_mixed(data)
         nu ~ 1 + x + z
         effect(nu, :) ~ Cauchy(0, 2)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(nu, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(nu, sigma)
     end
 end
 
@@ -157,8 +157,8 @@ function joint_monotonic_mixed(data)
         nu ~ 0 + x + mo(r)
         effect(nu, :) ~ Cauchy(0, 2)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(nu, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(nu, sigma)
     end
 end
 
@@ -168,15 +168,15 @@ function authored_cutpoints(data)
     @brm data begin
         slope ~ 0 + x
         bias ~ Normal(0, 1)
-        loc = slope + bias
-        y ~ OrderedLogistic(loc)
+        loc = slope .+ bias
+        y .~ OrderedLogistic.(loc)
     end
 end
 
 function formula_cutpoints(data)
     @brm data begin
         eta ~ 0 + x + (1 | g)
-        y ~ OrderedLogistic(eta)
+        y .~ OrderedLogistic.(eta)
     end
 end
 
@@ -184,17 +184,17 @@ function cumulative_thresholds(data)
     @brm data begin
         slope ~ 0 + x
         bias ~ Normal(0, 1)
-        loc = slope + bias
+        loc = slope .+ bias
         # Logit: compiled Stan's `normal_lcdf` gradient is a known
         # StanBlocks boundary (issue 59) that a probit link would compare.
-        y ~ Ordinal(Cumulative(), LogitLink(), loc; discrimination=2.0)
+        y .~ Ordinal.(Cumulative(), LogitLink(), loc; discrimination=2.0)
     end
 end
 
 function stopping_thresholds(data)
     @brm data begin
         eta ~ 0 + x
-        y ~ Ordinal(StoppingRatio(), LogitLink(), eta)
+        y .~ Ordinal.(StoppingRatio(), LogitLink(), eta)
     end
 end
 
@@ -203,7 +203,7 @@ end
 function formula_threshold_effects(data)
     @brm data begin
         eta ~ 0 + x
-        y ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=(z, w, v))
+        y .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(z, w, v))
     end
 end
 
@@ -211,8 +211,8 @@ function authored_threshold_effects(data)
     @brm data begin
         slope ~ 0 + x
         bias ~ Normal(0, 1)
-        loc = slope + bias
-        y ~ Ordinal(StoppingRatio(), LogitLink(), loc; per_threshold=(w, z))
+        loc = slope .+ bias
+        y .~ Ordinal.(StoppingRatio(), LogitLink(), loc; per_threshold=(w, z))
     end
 end
 
@@ -221,8 +221,8 @@ function authored_simplex(data)
     @brm data begin
         s ~ Dirichlet([1.0, 2.0, 1.5])
         mu ~ 1 + x
-        loc = mu + 0.8 * s[1] - s[3]
-        y ~ Normal(loc, 1)
+        loc = mu .+ 0.8 * s[1] .- s[3]
+        y .~ Normal.(loc, 1)
     end
 end
 
@@ -236,14 +236,14 @@ function weekly_shares(data)
         week_simplex ~ Dirichlet(week_effect, 1.0)
         log(rate) ~ 1 + x
         mu = rate .* (week_effect .* week_simplex[day_of_week])
-        n ~ Poisson(mu)
+        n .~ Poisson.(mu)
     end
 end
 function weekly_shares_alone(data)
     @brm data begin
         week_simplex ~ Dirichlet(week_effect, 1.0)
         mu = base .* (week_effect .* week_simplex[day_of_week])
-        n ~ Poisson(mu)
+        n .~ Poisson.(mu)
     end
 end
 function weekly_shares_plate(data)
@@ -265,9 +265,9 @@ function centered_blocks(data)
         mu ~ 1 + x + mo(r) + (1 + x | subject) + (0 + w | cohort) + (1 | p | site)
         nu ~ 1 + (1 + x | p | site)
         sigma ~ Exponential(0.7)
-        y ~ Normal(mu, sigma)
-        y2 ~ Normal(eta, sigma)
-        y3 ~ Normal(nu, sigma)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(eta, sigma)
+        y3 .~ Normal.(nu, sigma)
     end
 end
 
@@ -284,31 +284,31 @@ data_scale_one(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | p | subject)
     sd(:, p) ~ Exponential(prior_sd_scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_named(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | subject)
     sd(mu, subject) ~ Exponential(prior_sd_scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_correlated(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(:, p) ~ Exponential(prior_sd_scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_margin(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
     sd(mu, p, x) ~ Exponential(2 * prior_sd_scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_truncated(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | p | subject)
     sd(:, p) ~ truncated(Normal(0, prior_sd_scale); lower=0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_assigned(data) = @brm data begin
     sigma ~ Exponential(1)
@@ -316,14 +316,14 @@ data_scale_assigned(data) = @brm data begin
     other = rate
     mu ~ 1 + x + (1 | p | subject)
     sd(:, p) ~ Exponential(other)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_constant(data) = @brm data begin
     sigma ~ Exponential(1)
     rate = constant(prior_sd_scale)
     mu ~ 1 + x + (1 | p | subject)
     sd(:, p) ~ Exponential(rate)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_alias_parameter(data) = @brm data begin
     sigma ~ Exponential(1)
@@ -331,39 +331,39 @@ data_scale_alias_parameter(data) = @brm data begin
     other = tau
     mu ~ 1 + x + (1 | p | subject)
     sd(:, p) ~ Exponential(other)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_student_t(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | p | subject)
     ranef(:, p) ~ TDist(nu0)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_stratified(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 | p | gr(subject, by = arm))
     sd(:, p) ~ Exponential(prior_sd_scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 data_scale_gmrf(data) = @brm data begin
     field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
     sd(field, gmrf((east, north), time)) ~ Exponential(prior_sd_scale)
     length_scale(field, gmrf((east, north), time), space) ~ LogNormal(0.5, prior_sd_scale)
-    y ~ Normal(field, 0.2)
+    y .~ Normal.(field, 0.2)
 end
 data_scale_hsgp(data) = @brm data begin
     sigma ~ Exponential(1)
     mu ~ 1 + hsgp(x; k=3)
     sd(:, hsgp(x)) ~ Exponential(prior_sd_scale)
     length_scale(:, hsgp(x)) ~ LogNormal(0, prior_sd_scale)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 
 function stratified_one(data)
     @brm data begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | p | gr(subject, by = arm))
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
 end
 
@@ -372,7 +372,7 @@ function stratified_configured(data)
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 | gr(subject, by = arm))
         sd(mu, subject) ~ LogNormal(-1, 0.75)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
 end
 
@@ -381,7 +381,7 @@ function stratified_three(data)
         sigma ~ Exponential(1)
         mu ~ 1 + x + w + (1 + x + w | p | gr(subject, by = arm))
         sd(mu, p, x) ~ Exponential(0.8)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
 end
 
@@ -475,13 +475,13 @@ build(data) = @brm data begin
     a ~ 0 + x
     effect(a, :) ~ Normal(0, 0.7)
     loc ~ shifted(x; location=a)
-    y ~ Normal(loc, 0.8)
+    y .~ Normal.(loc, 0.8)
 end
 build_renamed(data) = @brm data begin
     a ~ 0 + x
     effect(a, :) ~ Normal(0, 0.7)
     loc ~ renamed(x; location=a)
-    y ~ Normal(loc, 0.8)
+    y .~ Normal.(loc, 0.8)
 end
 end
 
@@ -625,7 +625,7 @@ end
         tau ~ Exponential(1)
         mu ~ 1 + (1 | p | g)
         sd(:, p) ~ Exponential(tau)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     # consumer_problem independently reparses every emitted definition and
     # the complete main program before preparing the ordinary Reverse query.
@@ -665,7 +665,7 @@ end
         mu ~ 1 + (1 | p | g)
         sd(:, p) ~ Exponential(unused)
         sd(mu, p, Intercept) ~ Exponential(.7)
-        y ~ Normal(mu, 1)
+        y .~ Normal.(mu, 1)
     end
     backend, problem = consumer_problem(brmi)
     names = coordinate_names(backend.model.layout)

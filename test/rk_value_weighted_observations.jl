@@ -42,14 +42,14 @@ delay(data, form) = form === :weighted ? (@brm data begin
         effect(mu, Intercept) ~ Normal(1.0, 0.5)
         effect(sigma, Intercept) ~ Normal(-0.5, 0.3)
         p = interval_prob(lwr, upr, mu, sigma)
-        observed ~ weighted(Bernoulli(p), fweights(n))
+        observed .~ weighted.(Bernoulli.(p), fweights(n))
     end) : (@brm data begin
         mu ~ 1
         log(sigma) ~ 1
         effect(mu, Intercept) ~ Normal(1.0, 0.5)
         effect(sigma, Intercept) ~ Normal(-0.5, 0.3)
         p = interval_prob(lwr, upr, mu, sigma)
-        count ~ Binomial(n, p)
+        count .~ Binomial.(n, p)
     end)
 
 scalar(data, kind) = kind === :power ? (@brm data begin
@@ -58,28 +58,28 @@ scalar(data, kind) = kind === :power ? (@brm data begin
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(Normal(loc, sigma), weights(w))
+        y .~ weighted.(Normal.(loc, sigma), weights(w))
     end) : kind === :frequency ? (@brm data begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(Normal(loc, sigma), fweights(n))
+        y .~ weighted.(Normal.(loc, sigma), fweights(n))
     end) : kind === :censored ? (@brm data begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(censored(Normal(loc, sigma); lower=lo), fweights(n))
+        y .~ weighted.(censored.(Normal.(loc, sigma), lo, nothing), fweights(n))
     end) : (@brm data begin
         a ~ Normal(0, 1)
         b ~ Normal(0, 1)
         log_s ~ Normal(0, 0.5)
         loc = a .+ b .* x
         sigma = exp(log_s)
-        y ~ weighted(Normal(loc, sigma), aweights(k))
+        y .~ weighted.(Normal.(loc, sigma), aweights(k))
     end)
 
 # A formula predictor read by an assignment selects the reader route too.
@@ -87,24 +87,25 @@ predictor(data) = @brm data begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
     loc = 2 * mu
-    y ~ weighted(Normal(loc, sigma), fweights(n))
+    y .~ weighted.(Normal.(loc, sigma), fweights(n))
 end
 
 # Per-row mixture weights from a linked predictor select the reader route.
 mixture(data, form) = form === :weighted ? (@brm data begin
         mu ~ 1
         logit(q) ~ 1 + x
-        y ~ weighted(MixtureModel([Normal(mu, 1.0), Normal(0.0, 3.0)], [1 - q, q]), fweights(n))
+        y .~ weighted.(MixtureModel.(Ref([Normal(mu, 1.0), Normal(0.0, 3.0)]),
+                                     vcat.(1 .- q, q)), fweights(n))
     end) : (@brm data begin
         mu ~ 1
         logit(q) ~ 1 + x
-        y ~ MixtureModel([Normal(mu, 1.0), Normal(0.0, 3.0)], [1 - q, q])
+        y .~ MixtureModel.(Ref([Normal(mu, 1.0), Normal(0.0, 3.0)]), vcat.(1 .- q, q))
     end)
 
 missing_weighted(data) = @brm data begin
     a ~ Normal(0, 1)
     loc = a .+ x
-    mi(y) ~ weighted(Normal(loc, 1.0), fweights(n))
+    mi(y) .~ weighted.(Normal.(loc, 1.0), fweights(n))
 end
 end
 
@@ -175,6 +176,31 @@ end
     end
 end
 
+@stestset "frequency weights multiply each row's interval probability on the log scale" begin
+    data = (; x=[-0.8, 0.2, 0.9, 1.1], lo=[-1.0, 0.1, 0.3, -0.4],
+        hi=[-0.5, 0.4, 1.5, 0.1], n=[1, 3, 2, 1])
+    brmi = @brm data begin
+        a ~ Normal(0, 1)
+        loc = a .+ x
+        lo .~ weighted.(interval_censored.(Normal.(loc, 1), hi), fweights(n))
+    end
+    @test occursin("lo .~ weighted.(interval_censored.(Normal.(loc, 1), hi), fweights(n))",
+        sprint(show, brmi))
+    backend, problem = consumer_problem(brmi)
+    stan = consumer_stan(brmi, "rk-value-weighted-interval")
+    q = prepare_query(backend.model, rk_bound_plan(backend), :pointwise)
+    function terms(a)
+        laws = Normal.(a .+ data.x, 1)
+        data.n .* log.(cdf.(laws, data.hi) .- cdf.(laws, data.lo))
+    end
+    oracle(u) = logpdf(Normal(), only(u)) + sum(terms(only(u)))
+    for a in (-0.3, 0., 0.45)
+        @test Base.invokelatest(q, [a]).lo ≈ terms(a)
+        check_consumer_point(problem, [a], oracle)
+        check_consumer_stan(problem, stan, [:a => "a"], backend, [a])
+    end
+end
+
 @stestset "a predictor read by an assignment, weighted" begin
     backend, problem = consumer_problem(ValueWeights.predictor(ROWS))
     names = coordinate_names(backend.model.layout)
@@ -188,7 +214,7 @@ end
         mu ~ 1 + x
         sigma ~ Exponential(1)
         loc = 2 * mu
-        y ~ Normal(loc, sigma)
+        y .~ Normal.(loc, sigma)
     end)
     @test coordinate_names(twin.model.layout) == names
     twin_problem = rk_logdensity_problem(twin;

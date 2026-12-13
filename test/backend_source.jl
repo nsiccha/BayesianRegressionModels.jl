@@ -28,21 +28,21 @@ const MODELS = [
         mu ~ 1 + x + (1 | p | subject)
         effect(mu, Intercept) ~ Normal(0.0, 1.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), true),
     "constant" => (@brm(DF, begin
         loc = constant(mean(y))
         mu ~ 1 + x + (1 | p | subject)
         effect(mu, Intercept) ~ Normal(loc, 1.0)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), true),
     "optional" => (@brm(DF, begin
         mu ~ 1 + x + (1 | p | subject)
         effect(mu, Intercept) ~ Normal(0.0, 1.0)
         optional(effect(mu, weight)) ~ Normal(0.0, 0.1)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), false),
     "constant + optional" => (@brm(DF, begin
         loc = constant(mean(y))
@@ -50,14 +50,14 @@ const MODELS = [
         effect(mu, Intercept) ~ Normal(loc, 1.0)
         optional(effect(mu, weight)) ~ Normal(0.0, 0.1)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), false),
     "grouping-column sd" => (@brm(DF, begin
         mu ~ 1 + x + (1 | subject)
         effect(mu, Intercept) ~ Normal(0.0, 1.0)
         sd(mu, subject) ~ Exponential(1)
         sigma ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end), false),
 ]
 
@@ -112,8 +112,8 @@ end
         a ~ 1 + x + (1 | p | subject)
         b ~ 1 + (1 | p | subject)
         optional(effect(a, weight)) ~ Normal(0.0, 0.1)
-        ya ~ Normal(a, 0.5)
-        yb ~ Normal(b, 0.5)
+        ya .~ Normal.(a, 0.5)
+        yb .~ Normal.(b, 0.5)
     end
     sb = @test_logs (:warn, r"`yb` bind\(s\) no data column") match_mode=:any SBBRMI(
         brmi; mod=@__MODULE__, total_groups=())

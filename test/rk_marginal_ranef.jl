@@ -27,7 +27,7 @@ conditional(data) = @brm data begin
     a ~ Normal(0.0, 1.0)
     sigma ~ LogNormal(a, 0.3)
     b ~ Normal(a, sigma)
-    y ~ Normal(a, 0.2)
+    y .~ Normal.(a, 0.2)
     z ~ Normal(b, 1.0)
 end
 
@@ -35,9 +35,9 @@ plain(data) = @brm data begin
     a_loc ~ 1 + x + (1 + x | p | subject)
     b_loc ~ 1 + (1 | p | subject)
     c_loc ~ 1 + (1 | p | subject)
-    ya ~ Normal(a_loc, 0.5)
-    yb ~ Normal(b_loc, 0.5)
-    yc ~ Normal(c_loc, 0.5)
+    ya .~ Normal.(a_loc, 0.5)
+    yb .~ Normal.(b_loc, 0.5)
+    yc .~ Normal.(c_loc, 0.5)
 end
 
 configured(data) = @brm data begin
@@ -47,9 +47,9 @@ configured(data) = @brm data begin
     sd(:, p) ~ Exponential(0.5)
     sd(b_loc, p) ~ Exponential(0.2)
     cor(:, p) ~ LKJCholesky(4, 2.0)
-    ya ~ Normal(a_loc, 0.5)
-    yb ~ Normal(b_loc, 0.5)
-    yc ~ Normal(c_loc, 0.5)
+    ya .~ Normal.(a_loc, 0.5)
+    yb .~ Normal.(b_loc, 0.5)
+    yc .~ Normal.(c_loc, 0.5)
 end
 
 # One row per subject; a `@plate` cell observes `ya` (reading `a_loc` and
@@ -64,8 +64,8 @@ direct_series(data) = @brm data begin
     slope ~ Normal(0.0, 1.0)
     @plate for i in eachindex(level)
         location = level[i] .+ slope .* times[i]
-        yc[i] ~ Normal(location, 0.4)
-        ya[i] ~ Normal(level[i], 0.5)
+        yc[i] .~ Normal.(location, 0.4)
+        ya[i] .~ Normal.(level[i], 0.5)
     end
 end
 cell(data) = @brm data begin
@@ -73,8 +73,8 @@ cell(data) = @brm data begin
     b_loc ~ 1 + (1 | p | subject)
     c_loc ~ 1 + (1 | p | subject)
     @plate for i in eachindex(a_loc)
-        ya[i] ~ Normal(a_loc[i] .+ b_loc[i], 0.5)
-        yc[i] ~ Normal(c_loc[i], 0.5)
+        ya[i] .~ Normal.(a_loc[i] .+ b_loc[i], 0.5)
+        yc[i] .~ Normal.(c_loc[i], 0.5)
     end
 end
 
@@ -94,10 +94,10 @@ reported_data(data) = @brm data begin
         shared = a_loc[i] .+ b_loc[i]
         c_mu = shared .+ c_loc[i] .* t[rows[i]]
         c_out[i] = c_mu
-        yc[rows[i]] ~ Normal(c_mu, c_scale)
+        yc[rows[i]] .~ Normal.(c_mu, c_scale)
         kept_data[i] = shared .+ t[rows[i]]
         kept_out[i] = shared .* 2.0
-        ya[i] ~ Normal(shared, 0.5)
+        ya[i] .~ Normal.(shared, 0.5)
     end
 end
 const LONG = (; subject=[1, 2, 3, 4], x=[-1.0, 0.5, 0.0, 1.5],
@@ -118,10 +118,10 @@ reported(data) = @brm data begin
         shared = a_loc[i] .+ b_loc[i]
         c_mu = shared .+ c_loc[i] .* t[rows[i]] .+ d_loc[i]
         c_out[i] = c_mu
-        yc[rows[i]] ~ Normal(c_mu, c_scale)
+        yc[rows[i]] .~ Normal.(c_mu, c_scale)
         kept_out[i] = shared .* 2.0
         ya_loc[i] = shared
-        ya[i] ~ Normal(shared, 0.5)
+        ya[i] .~ Normal.(shared, 0.5)
     end
 end
 
@@ -132,8 +132,8 @@ inactive_axis(data) = @brm data begin
     rows = groups(obs_subject => subject)
     @plate for i in eachindex(c_loc)
         c_mu = c_loc[i] .+ t[rows[i]]
-        yc[rows[i]] ~ Normal(c_mu, 1.0)
-        ya[i] ~ Normal(a_loc[i], 0.5)
+        yc[rows[i]] .~ Normal.(c_mu, 1.0)
+        ya[i] .~ Normal.(a_loc[i], 0.5)
     end
 end
 
@@ -144,8 +144,8 @@ inactive_latent(data) = @brm data begin
     rows = groups(obs_subject => subject)
     @plate for i in eachindex(a_loc)
         zc ~ Normal(0.0, 1.0)
-        yc[rows[i]] ~ Normal(c_loc[i] .+ zc, 1.0)
-        ya[i] ~ Normal(a_loc[i], 0.5)
+        yc[rows[i]] .~ Normal.(c_loc[i] .+ zc, 1.0)
+        ya[i] .~ Normal.(a_loc[i], 0.5)
     end
 end
 
@@ -158,9 +158,9 @@ inactive_cell(data) = @brm data begin
         c_cell[i] = c_loc[i] .+ t[rows[i]]
     end
     @plate for i in eachindex(a_loc)
-        ya[i] ~ Normal(a_loc[i], 0.5)
+        ya[i] .~ Normal.(a_loc[i], 0.5)
     end
-    yc ~ Normal(c_cell, 1.0)
+    yc .~ Normal.(reduce(vcat, c_cell), 1.0)
 end
 
 StanBlocks.@deffun rk_marginal_helper(x::vector[n])::vector[n] = 2.0 .* x
@@ -413,6 +413,8 @@ end
 @stestset "an omitted response's plate axis, cell latent and cell leave the program" begin
     for (name, builder) in (("inactive_axis", RKM.inactive_axis),
             ("inactive_latent", RKM.inactive_latent), ("inactive_cell", RKM.inactive_cell))
+        @test rk_margins(rk_bucket(builder(RKM.LONG))) ==
+            [(:a_loc, :Intercept), (:c_loc, :Intercept)]
         brmi = builder(RKM.LONG_OMIT_C)
         @test rk_margins(rk_bucket(brmi)) == [(:a_loc, :Intercept)]
         same_rk_stan_target(brmi, name)

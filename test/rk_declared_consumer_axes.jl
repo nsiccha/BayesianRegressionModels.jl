@@ -12,7 +12,7 @@ function build(data)
         pred ~ kernel(t, theta, ragged(qt_scale, ecg_subject)) do ts, a, scales
             a + sum(scales)
         end
-        y ~ Normal(pred, 0.8)
+        y .~ Normal.(pred, 0.8)
     end
 end
 end

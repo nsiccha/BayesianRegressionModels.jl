@@ -46,12 +46,12 @@ nested_model(data) = @brm data begin
     alpha_s ~ 1 + (1 | region | region_g) + (1 | district | district_g)
     inv_sqrt_phi ~ Exponential(1)
     @plate for d in eachindex(alpha_r)
-        count_r[d] ~ NegativeBinomial2(
+        count_r[d] .~ NegativeBinomial2.(
             exp.(log_exposure[d] .+ alpha_r[d] .+ eta[period[d]]),
             1 / (inv_sqrt_phi * inv_sqrt_phi))
     end
     @plate for d in eachindex(alpha_s)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ alpha_s[d]))
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha_s[d]))
     end
 end
 
@@ -65,12 +65,12 @@ indexed_model(data) = @brm data begin
     alpha_s ~ 1 + (1 | district | district_g)
     inv_sqrt_phi ~ Exponential(1)
     @plate for d in eachindex(alpha_r)
-        count_r[d] ~ NegativeBinomial2(
+        count_r[d] .~ NegativeBinomial2.(
             exp.(log_exposure[d] .+ alpha_r[d] .+ nu_r[region_pos[d]] .+ eta[period[d]]),
             1 / (inv_sqrt_phi * inv_sqrt_phi))
     end
     @plate for d in eachindex(alpha_s)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ alpha_s[d] .+ nu_s[region_pos[d]]))
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha_s[d] .+ nu_s[region_pos[d]]))
     end
 end
 
@@ -141,7 +141,7 @@ end
 two_blocks_model(data) = @brm data begin
     alpha ~ 1 + (1 | p | district_g) + (0 + x | q | district_g)
     @plate for d in eachindex(alpha)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ alpha[d]))
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha[d]))
     end
 end
 
@@ -167,7 +167,7 @@ coarse_rows_model(data) = @brm data begin
     sd(:, region) ~ Exponential(2)
     sd(:, half) ~ Exponential(2)
     @plate for d in eachindex(alpha)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ alpha[d]))
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha[d]))
     end
 end
 # The same model with the effects as separate predictors on their level
@@ -179,7 +179,7 @@ indexed_rows_model(data) = @brm data begin
     sd(:, region) ~ Exponential(2)
     sd(:, half) ~ Exponential(2)
     @plate for d in eachindex(count_s)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ a0 .+ nu_region[region_pos[d]] .+
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ a0 .+ nu_region[region_pos[d]] .+
             nu_half[half_pos[d]]))
     end
 end
@@ -337,7 +337,7 @@ outer_beside_model(data) = @brm data begin
     alpha ~ 1 + (1 | region | region_g) + (1 | district | district_g)
     beta ~ 1 + (1 | region | region_g)
     @plate for d in eachindex(alpha)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ alpha[d] .+ beta[d]))
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha[d] .+ beta[d]))
     end
 end
 
@@ -355,7 +355,7 @@ disagreeing_model(data) = @brm data begin
     alpha ~ 1 + (1 | region | region_g) + (1 | district | district_g)
     beta ~ 1 + (1 | site | site_g)
     @plate for d in eachindex(alpha)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ alpha[d] .+ beta[d]))
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha[d] .+ beta[d]))
     end
 end
 
@@ -379,7 +379,7 @@ end
 tie_model(data) = @brm data begin
     alpha ~ 1 + (1 | region | region_g) + (1 | district | district_g)
     @plate for d in eachindex(alpha)
-        count_s[d] ~ Poisson(exp.(log_exposure[d] .+ alpha[d]))
+        count_s[d] .~ Poisson.(exp.(log_exposure[d] .+ alpha[d]))
     end
 end
 
@@ -390,7 +390,7 @@ tie_named_model(data) = @brm data begin
     sigma ~ Exponential(1)
     events = groups(ev_district => district_g)
     @plate for d in eachindex(alpha)
-        ev_y[events[d]] ~ Normal(alpha[d] .+ ev_x[events[d]], sigma)
+        ev_y[events[d]] .~ Normal.(alpha[d] .+ ev_x[events[d]], sigma)
     end
 end
 
@@ -419,7 +419,7 @@ flat_response_model(data) = @brm data begin
     events = groups(ev_district => district_g)
     @plate for d in eachindex(alpha)
         loc[d] = alpha[d] .+ ev_x[events[d]]
-        ev_y[events[d]] ~ Normal(loc[d], sigma)
+        ev_y[events[d]] .~ Normal.(loc[d], sigma)
     end
 end
 

@@ -81,12 +81,11 @@ ordinal_df = (;
 ordinal_builder = @brm begin
     eta_cumulative ~ 0 + x
     log(discrimination) ~ 0 + x
-    y_cumulative ~ Ordinal(
-        Cumulative(), ProbitLink(), eta_cumulative;
-        discrimination=discrimination)
+    y_cumulative .~ Ordinal.(
+        Cumulative(), ProbitLink(), eta_cumulative, nothing, discrimination)
 
     eta_stopping ~ 0 + x
-    y_stopping ~ Ordinal(
+    y_stopping .~ Ordinal.(
         StoppingRatio(), CloglogLink(), eta_stopping;
         per_threshold=(treat,))
 end
@@ -131,13 +130,13 @@ end
 @testset "ordinal formula validation is early and explicit" begin
     intercept_builder = @brm begin
         eta ~ 1 + x
-        y_cumulative ~ Ordinal(Cumulative(), LogitLink(), eta)
+        y_cumulative .~ Ordinal.(Cumulative(), LogitLink(), eta)
     end
     @test_throws ErrorException SBBRMI(intercept_builder(ordinal_df))
 
     cumulative_cs_builder = @brm begin
         eta ~ 0 + x
-        y_cumulative ~ Ordinal(
+        y_cumulative .~ Ordinal.(
             Cumulative(), LogitLink(), eta; per_threshold=(treat,))
     end
     @test_throws ErrorException SBBRMI(cumulative_cs_builder(ordinal_df))
@@ -145,22 +144,21 @@ end
     bad_discrimination_df = merge(ordinal_df, (; bad_disc=fill(-1.0, 6)))
     bad_discrimination_builder = @brm begin
         eta ~ 0 + x
-        y_cumulative ~ Ordinal(
-            Cumulative(), ProbitLink(), eta;
-            discrimination=bad_disc)
+        y_cumulative .~ Ordinal.(
+            Cumulative(), ProbitLink(), eta, nothing, bad_disc)
     end
     @test_throws ErrorException SBBRMI(
         bad_discrimination_builder(bad_discrimination_df))
 
     bad_keyword_builder = @brm begin
         eta ~ 0 + x
-        y_cumulative ~ Ordinal(
+        y_cumulative .~ Ordinal.(
             Cumulative(), ProbitLink(), eta; category_specific=(treat,))
     end
     @test_throws ErrorException bad_keyword_builder(ordinal_df)
 
     bad_arity_keyword_builder = @brm begin
-        y_cumulative ~ Ordinal(
+        y_cumulative .~ Ordinal.(
             Cumulative(), LogitLink(); discrimination=1.0)
     end
     @test_throws ErrorException SBBRMI(

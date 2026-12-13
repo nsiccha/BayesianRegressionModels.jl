@@ -11,12 +11,12 @@ const CDAR_STATE_DATA = let cells = [(g, t) for g in 1:3 for t in 1:6
 end
 const CDAR_STATE_NORMAL = @brm begin
     mu ~ 1 + cdar(t; by=g) + (1 | profile)
-    y ~ Normal(mu, 0.7)
+    y .~ Normal.(mu, 0.7)
 end
 const CDAR_STATE_COUNT = @brm begin
     log(mu) ~ 1 + cdar(t; by=g) + (1 | profile)
     shape ~ LogNormal(0, 1)
-    y ~ NegativeBinomial2(mu, shape)
+    y .~ NegativeBinomial2.(mu, shape)
 end
 
 state_fd(f, x; h=1e-5) = [(f(x + h * e) - f(x - h * e)) / (2h)
@@ -90,13 +90,13 @@ end
     fixed = @brm begin
         mu ~ 1 + cdar(t; by=g)
         ar(mu, cdar(t)) = 0.6
-        y ~ Normal(mu, 0.7)
+        y .~ Normal.(mu, 0.7)
     end
     derived = @brm begin
         r ~ Beta(2, 3)
         mu ~ 1 + cdar(t; by=g)
         ar(mu, cdar(t)) = r
-        y ~ Normal(mu, 0.7)
+        y .~ Normal.(mu, 0.7)
     end
     for model in (fixed, derived), data in (CDAR_STATE_DATA,
             merge(CDAR_STATE_DATA, (; t=ones(Int, length(CDAR_STATE_DATA.t)))))
@@ -117,7 +117,7 @@ end
             t=repeat(1:steps; outer=groups), y=zeros(groups * steps))
         rk = RKBRMI(@brm data begin
             mu ~ 1 + cdar(t; by=g)
-            y ~ Normal(mu, 0.7)
+            y .~ Normal.(mu, 0.7)
         end)
         p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=:g, solver=:exact)
         @test length(p.integrated) == groups * steps

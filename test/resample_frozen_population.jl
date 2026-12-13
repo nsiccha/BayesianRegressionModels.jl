@@ -20,7 +20,7 @@ const BRM = BayesianRegressionModels
 # One row per subject: a per-subject linear predictor of standardized covariates.
 subject_builder = @brm begin
     mu ~ 1 + standardize(age) + zscale(wt) + center(ht) + (1 | p | subject)
-    y ~ Normal(mu, 1.0)
+    y .~ Normal.(mu, 1.0)
 end
 subject_train = (; subject=[1, 2, 3, 4], age=[30.0, 45.0, 60.0, 52.0],
                    wt=[60.0, 70.0, 82.0, 75.0], ht=[160.0, 170.0, 180.0, 175.0],
@@ -63,7 +63,7 @@ end
 @testset "a random slope on a standardized covariate replays one subject" begin
     builder = @brm begin
         mu ~ 1 + zscale(age) + (1 + zscale(age) | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     train = (; subject=repeat([1, 2, 3], inner=2),
                age=[30.0, 35.0, 45.0, 50.0, 60.0, 66.0], y=zeros(6))
@@ -79,7 +79,7 @@ end
 @testset "expression columns are named by the formula, not the data" begin
     builder = @brm begin
         mu ~ 1 + zscale(log(age)) + log(wt) + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     fit = SBBRMI(builder(subject_train); mod=@__MODULE__, total_groups=())
     copied = SBBRMI(builder(deepcopy(subject_train)); mod=@__MODULE__, total_groups=())
@@ -103,11 +103,11 @@ end
     train = merge(subject_train, (; sex=["f", "m", "f", "m"]))
     treatment = @brm begin
         mu ~ 1 + sex + zscale(age) + zscale(age) & sex + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     cellmeans = @brm begin
         mu ~ 0 + sex + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     for (builder, keys_) in ((treatment, (:sex_lvl_2, :int_zscale_age_x_sex_lvl_2)),
                              (cellmeans, (:sex_lvl_1, :sex_lvl_2)))
@@ -136,27 +136,27 @@ end
 @testset "releveled factors replay from their source column" begin
     integer = @brm begin
         mu ~ 1 + factor(sex; ref=2) + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     string_ref = @brm begin
         mu ~ 1 + factor(sex; ref="m") + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     three = @brm begin
         mu ~ 1 + factor(sex; ref=3) + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     cellmeans = @brm begin
         mu ~ 0 + factor(sex; ref=2) + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     interaction = @brm begin
         mu ~ 1 + factor(sex; ref=2) + factor(sex; ref=2) & zscale(age) + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     first_ref = @brm begin
         mu ~ 1 + factor(sex; ref="f") + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     # (builder, training levels, the one new subject's level, its index in the
     # fitted level order, an unseen level)
@@ -208,7 +208,7 @@ end
 @testset "a fresh replay refits a releveled string factor's level order" begin
     builder = @brm begin
         mu ~ 1 + factor(sex; ref="m") + (1 | p | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     fit = SBBRMI(builder(merge(subject_train, (; sex=["f", "m", "f", "m"])));
                  mod=@__MODULE__, total_groups=())
@@ -225,7 +225,7 @@ end
 @testset "a releveled random-effect slope replays from its source column" begin
     builder = @brm begin
         mu ~ 1 + (1 + factor(sex; ref=2) | p | grp) + (1 | q | subject)
-        y ~ Normal(mu, 1.0)
+        y .~ Normal.(mu, 1.0)
     end
     train = merge(subject_train, (; sex=[1, 2, 1, 2], grp=fill(1, 4)))
     fit = SBBRMI(builder(train); mod=@__MODULE__, total_groups=())

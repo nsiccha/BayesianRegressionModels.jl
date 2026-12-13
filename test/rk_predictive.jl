@@ -29,7 +29,7 @@ end
 grouped(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + zscale(x) + (1 | g)
-    y ~ Normal(mu, sigma)
+    y .~ Normal.(mu, sigma)
 end
 scalar_cell(d) = @brm d begin
     mu ~ 1 + (1 | g | subject)
@@ -43,7 +43,7 @@ mixed_cell(d) = @brm d begin
     sd(:, g) ~ Exponential(1)
     sigma ~ Exponential(1)
     @plate for i in eachindex(mu)
-        y[i] ~ Normal(mu[i] .+ 0.0 .* t[i], sigma)
+        y[i] .~ Normal.(mu[i] .+ 0.0 .* t[i], sigma)
         flag[i] ~ BernoulliLogit(mu[i])
     end
 end

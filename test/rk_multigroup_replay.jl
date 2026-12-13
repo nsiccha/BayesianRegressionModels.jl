@@ -15,26 +15,26 @@ const known = @brm begin
     mu ~ 0 + hsgp(time; k=4, by=probe, cor=multigroup((sx,sy),2.;k=2))
     length_scale(mu, hsgp(time)) = .8
     sd(mu, hsgp(time)) = .7
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 
 const reporter = @brm begin
     mu ~ 1 + (1 | probe) + hsgp(time; k=4, by=probe, cor=multigroup((sx,sy),2.;k=2))
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 const own_scale = @brm begin
     mu ~ 0 + hsgp(time; k=4, by=probe, cor=multigroup((sx,sy);k=2))
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 const inducing = @brm begin
     mu ~ 0 + hsgp(time; k=4, by=probe,
         cor=multigroup((sx,sy),2.;k=2,method=:inducing))
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 const free_positions = @brm begin
     mu ~ 0 + hsgp(time; k=4, by=probe,
         cor=multigroup((sx,sy),2.;method=:inducing,inducing=(px,py)))
-    y ~ Normal(mu, 1.)
+    y .~ Normal.(mu, 1.)
 end
 
 rknames(rk) = BRM._rk_layout_coordinate_names(rk)
@@ -198,12 +198,12 @@ end
     hyper = @brm begin
         mu ~ 0 + hsgp(time; k=4, by=probe, cor=multigroup((sx,sy),2.;k=2))
         log(sd(hsgp(time))) ~ 1 + (1 | probe)
-        y ~ Normal(mu,1.)
+        y .~ Normal.(mu,1.)
     end
     projected = @brm begin
         mu ~ 0 + hsgp(time; k=4, by=probe, orthogonal_to=:intercept,
             cor=multigroup((sx,sy),2.;k=2))
-        y ~ Normal(mu,1.)
+        y .~ Normal.(mu,1.)
     end
     for (build, message) in ((hyper,"per-level HSGP"),(projected,"per-level projection"))
         fit = RKBRMI(build(TRAIN))
