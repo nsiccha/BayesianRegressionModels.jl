@@ -15,6 +15,16 @@ _brm_parameter_reference_axis(::typeof(LKJCovarianceFactor), _prior) = :whole
 _brm_matvec(X, b) = X * b
 _brm_broadcast_matvec(X, b) = X .* b
 
+# Bare `*` whose operand shapes are not known yet: one operand is a forward
+# read or reads a `@plate` output (`missing` until the model is finished), and
+# the other is a vector, another such operand, or of unknown shape, so the
+# product may be a matrix product or entrywise. Finalization decides it as
+# `_brm_value_matrix_product` decides any product, with every name bound
+# (`_brm_resolve_forward_reads`, then `_brm_bind_plate_products`); no backend
+# sees this node. It used to be the entrywise `*` at once, which broadcast a
+# plate-derived matrix times a vector (snag `rkbrmi-plate-der-ba22f660`).
+_brm_pending_product(x, b) = x * b
+
 const _BRMRowScale = typeof(_brm_broadcast_matvec)
 
 function _brm_broadcast_observation(lhs, law::ExprColumn)
@@ -134,20 +144,24 @@ _brm_shape_text(shape::Tuple) = "value of size $(join(shape, " × "))"
 # rule of `_brm_shaped_product`. Shapes come from declarations, else
 # from one quiet probe of the operands that state none, so that a product of
 # scalars and vectors, which keeps its meaning whatever the lengths, costs no
-# evaluation.
-function _brm_value_matrix_product(x, b)
+# evaluation. `probe` is the finished model's when finalization decides a
+# `_brm_pending_product` (`preparation_plate_shapes.jl`).
+function _brm_value_matrix_product(x, b, probe=_BRMShapeProbe())
     left, right = _brm_quiet_operand_shape(x), _brm_quiet_operand_shape(b)
     # A shape is `missing` for an operand declared below: compare with `===`.
     (left === () || right === ()) && return nothing
     _brm_is_vector_shape(left) && _brm_is_vector_shape(right) && return nothing
-    probe = _BRMShapeProbe()
     isnothing(left) && (left = _brm_quiet_probed_shape(x, probe))
     isnothing(right) && (right = _brm_quiet_probed_shape(b, probe))
+    (left === () || right === ()) && return nothing
     if ismissing(left) || ismissing(right)
-        # An operand read before its declaration. Next to a known matrix the
-        # finished model decides the product (`_brm_rebind_value`).
+        # An operand read before its declaration, or one reading a `@plate`
+        # output. Next to a known matrix the product is Julia's, which the
+        # finished model checks (`_brm_rebind_value`). Next to anything else
+        # but a scalar it may still be a matrix product, so the finished
+        # model decides it (`_brm_pending_product`).
         known = ismissing(left) ? right : left
-        return known isa Tuple{Int,Int} ? ExprColumn(_brm_matvec, x, b) : nothing
+        return ExprColumn(known isa Tuple{Int,Int} ? _brm_matvec : _brm_pending_product, x, b)
     end
     left isa Tuple && right isa Tuple && (length(left) == 2 || length(right) == 2) ||
         return nothing
@@ -202,10 +216,12 @@ end
 function _brm_operand_shape(x::ExprColumn)
     f = getf(x)
     isempty(getkwargs(x)) || return nothing
-    if f isa _BRMMatrixProduct
+    if f isa _BRMMatrixProduct || f === _brm_pending_product
         left, right = map(_brm_operand_shape, getargs(x))
         (ismissing(left) || ismissing(right)) && return missing
         left isa Tuple && right isa Tuple || return nothing
+        f === _brm_pending_product && length(left) < 2 && length(right) < 2 &&
+            return Base.Broadcast.broadcast_shape(left, right)
         return _brm_product_shape(left, right)
     end
     scalar_f = f isa _BRMBroadcastCall ? f.f : f
@@ -316,6 +332,9 @@ function _brm_probe_value(x::ExprColumn, cache)
     (any(isnothing, args) || any(isnothing, values(kwargs))) && return nothing
     (any(ismissing, args) || any(ismissing, values(kwargs))) && return missing
     f isa _BRMMatrixProduct && return args[1] * args[2]
+    # Decided as finalization will: Julia's `*` with a matrix operand.
+    f === _brm_pending_product && return any(arg -> arg isa AbstractMatrix, args) ?
+        args[1] * args[2] : args[1] .* args[2]
     (f isa _BRMRowScale || f === _brm_dotted_product) && return args[1] .* args[2]
     isempty(kwargs) && _brm_is_elementwise_builtin(f) && return broadcast(f, args...)
     _brm_probe_call(f, args, kwargs)
@@ -335,7 +354,7 @@ function _brm_probe_call(f, args, kwargs)
 end
 
 function _brm_rebind_value(x::ExprColumn{F}, reads::_BRMForwardReads) where
-        {F<:Union{typeof(_brm_matvec),_BRMRowScale}}
+        {F<:Union{typeof(_brm_matvec),_BRMRowScale,typeof(_brm_pending_product)}}
     a, b = map(arg -> _brm_rebind_value(arg, reads), getargs(x))
     _brm_assignment_product(*, getf(x) === _brm_broadcast_matvec, a, b)
 end
