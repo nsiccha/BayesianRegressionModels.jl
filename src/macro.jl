@@ -1637,11 +1637,38 @@ _brm_sampling_statement(x) = isxcall(x, :~) || isxcall(x, :.~)
 # vector.
 _brm_is_response_call(lhs) = isxcall(lhs, :mi) || isxcall(lhs, :ragged)
 
-function _brm_check_cell_broadcast_family(scope, head)
+_brm_cell_ref(scope, arg) = Meta.isexpr(arg, :call, 2) &&
+    _sb_cell_binding(scope, first(arg.args)) === Ref
+
+# Each ordinal cell supplies a single vector of cutpoints. Both emitters
+# receive that vector as a whole value after the broadcast is lowered.
+function _brm_cell_thresholds(scope, arg)
+    cuts = _brm_cell_ref(scope, arg) ? arg.args[2] : arg
+    (cuts === :nothing || cuts === nothing) && throw(ArgumentError(
+        "@brm: an in-cell `Ordinal` takes its thresholds explicitly. " *
+        "Only a model-scope response has a fitted level table."))
+    cuts
+end
+
+function _brm_check_cell_broadcast_family(scope, law)
+    head, tuple = law.args
     family = _sb_cell_binding(scope, head)
     _rk_joint_observation(family) && throw(ArgumentError(
         "@brm: a broadcast cell draw requires an elementwise law. " *
         "For one joint event write `x ~ $head(...)`."))
+    if family === coarsened && !isempty(tuple.args) && _brm_is_broadcast_call(first(tuple.args))
+        return _brm_check_cell_broadcast_family(scope, first(tuple.args))
+    end
+    if family === Ordinal
+        args = filter(arg -> !Meta.isexpr(arg, (:kw, :parameters)), tuple.args)
+        if length(args) in (4, 5) && !_brm_cell_ref(scope, args[4])
+            cuts = args[4]
+            _brm_cell_thresholds(scope, cuts)
+            throw(ArgumentError("@brm: a cell's `Ordinal` takes one threshold vector " *
+                "for the cell. Write `Ref($cuts)` in position four so every observation " *
+                "receives the whole vector."))
+        end
+    end
     nothing
 end
 
@@ -1684,7 +1711,7 @@ function _brm_cell_draw(stmt, checks)
     any(arg -> Meta.isexpr(arg, :parameters) || Meta.isexpr(arg, :kw), args) &&
         throw(ArgumentError("@brm: a broadcast cell law takes positional arguments"))
     scope = Expr(:macrocall, Symbol("@__MODULE__"), LineNumberNode(0))
-    push!(checks, Expr(:call, _brm_check_cell_broadcast_family, scope, QuoteNode(head)))
+    push!(checks, Expr(:call, _brm_check_cell_broadcast_family, scope, QuoteNode(rhs)))
     if Meta.isexpr(lhs, :ref, 2) && isxcall(lhs.args[2], :(:))
         lhs.args[1] isa Symbol || throw(ArgumentError("@brm: a declared cell vector needs a name"))
         n = _brm_declared_extent(lhs.args[2], sprint(Base.show_unquoted, stmt))

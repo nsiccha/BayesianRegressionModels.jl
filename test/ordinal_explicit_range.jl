@@ -1,7 +1,7 @@
 # test/ordinal_explicit_range.jl — coarsened evidence over an explicit-threshold
 # `Ordinal` (snag ordinal-explicit-149b4a5f):
 #
-#     y_min ~ coarsened(Ordinal(structure, link, eta, thresholds[, d]); upper = y_max)
+#     y_min .~ coarsened.(Ordinal.(structure, link, eta, Ref(thresholds), d), y_max)
 #
 # at model scope and in a `@plate` cell, where each examiner's thresholds may be
 # computed in the cell. Both columns hold category codes 1:K, K =
@@ -70,8 +70,8 @@ const POOLED = quote
         u .~ Normal.(zero_gap[e], 0.5)
         s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
         cuts = m .+ s .- mean(s)
-        y_min[rows[e]] ~ coarsened(Ordinal(Cumulative(), LogitLink(), eta_data[rows[e]], cuts);
-            upper = y_max[rows[e]])
+        y_min[rows[e]] .~ coarsened.(Ordinal.(Cumulative(), LogitLink(),
+            eta_data[rows[e]], Ref(cuts)), y_max[rows[e]])
     end
 end
 
@@ -82,13 +82,13 @@ function pooled_oracle(m, log_gap, U)   # U: 3 × N_EX, one column per examiner
         pooled_cuts(m, log_gap, U[:, DATA.examiner[i]])) for i in eachindex(DATA.y_min))
 end
 
-# Per-examiner stopping-ratio stage intercepts, and a discrimination keyword.
+# Per-examiner stopping-ratio stage intercepts and a shared discrimination.
 const STAGES = quote
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
         t .~ Normal.(zero_stage[e], 1.0)
-        y_min[rows[e]] ~ coarsened(Ordinal(StoppingRatio(), CloglogLink(), eta_data[rows[e]], t;
-            discrimination = 0.7); upper = y_max[rows[e]])
+        y_min[rows[e]] .~ coarsened.(Ordinal.(StoppingRatio(), CloglogLink(),
+            eta_data[rows[e]], Ref(t), 0.7), y_max[rows[e]])
     end
 end
 
@@ -103,8 +103,8 @@ const SHARED_IN_CELL = quote
     c[1:4] .~ Normal.(0.0, 1.0)
     rows = groups(examiner => exids)
     @plate for e in eachindex(exids)
-        y_min[rows[e]] ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta_data[rows[e]], c, 1.5);
-            upper = y_max[rows[e]])
+        y_min[rows[e]] .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(),
+            eta_data[rows[e]], Ref(c), 1.5), y_max[rows[e]])
     end
 end
 
@@ -377,8 +377,8 @@ end
             u .~ Normal.(zero_gap[e], tau_gap)
             s = cumsum(vcat(0.0, exp.(log_gap .+ u)))
             cuts = m .+ s .- mean(s)
-            y_min[rows[e]] ~ coarsened(Ordinal(Cumulative(), LogitLink(), eta[rows[e]], cuts,
-                exp(log_disc)); upper = y_max[rows[e]])
+            y_min[rows[e]] .~ coarsened.(Ordinal.(Cumulative(), LogitLink(),
+                eta[rows[e]], Ref(cuts), exp(log_disc)), y_max[rows[e]])
         end
     end
     brmi = model(full)
@@ -428,5 +428,18 @@ end
     for build in builds
         err = try build(model(implicit)); nothing catch e; sprint(showerror, e) end
         @test err !== nothing && occursin("takes its thresholds explicitly", err)
+    end
+    # Decisions 0qvzfus and 020nslb. The upper endpoint varies by row and
+    # every call of the inner distribution needs all the cutpoints.
+    undotted = quote
+        c[1:4] .~ Normal.(0.0, 1.0)
+        rows = groups(examiner => exids)
+        @plate for e in eachindex(exids)
+            y_min[rows[e]] ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta_data[rows[e]], c);
+                upper = y_max[rows[e]])
+        end
+    end
+    for build in builds
+        @test_throws "Ref(c)), y_max[rows[e]])" build(model(undotted))
     end
 end

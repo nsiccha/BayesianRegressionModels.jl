@@ -370,7 +370,8 @@ function _sb_cell_ordinal(x, scope)
     discrimination = length(positional) == 5 ? positional[5] :
         isempty(keywords) ? 1.0 : last(only(keywords))
     Expr(:call, brm_ordinal_explicit, _sb_cell_value(positional[3], scope),
-        _sb_cell_value(positional[4], scope), _sb_cell_value(discrimination, scope),
+        _sb_cell_value(_brm_cell_thresholds(scope, positional[4]), scope),
+        _sb_cell_value(discrimination, scope),
         _sb_ordinal_structure_code(structure), _sb_ordinal_link_code(link))
 end
 

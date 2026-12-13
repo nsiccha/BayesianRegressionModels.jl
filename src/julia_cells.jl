@@ -241,6 +241,35 @@ _brm_cell_draw_value(law) = _brm_probe_draw(law)
 _brm_cell_draw_value(laws::AbstractArray{<:Distributions.UnivariateDistribution}) =
     fill(_BRM_PROBE_PLACEHOLDER, size(laws))
 
+# For a vector of ratings each call takes one location and all the cutpoints.
+# A trial broadcast of the original operands would split the cutpoints too,
+# so it cannot produce the correction, even when both vectors have equal size.
+function _brm_cell_ordinal_broadcast(mod, law)
+    Meta.isexpr(law, :call) || return nothing
+    head = first(law.args)
+    f = _sb_cell_binding(mod, head)
+    f === Ordinal || f === coarsened || return nothing
+    raw = law.args[2:end]
+    args = filter(!_sb_cell_keyword_argument, raw)
+    kwargs = foldl(_sb_cell_keywords!, filter(_sb_cell_keyword_argument, raw);
+        init=Pair{Symbol,Any}[])
+    if f === coarsened
+        length(args) == 1 && length(kwargs) == 1 && first(only(kwargs)) === :upper ||
+            return nothing
+        base = _brm_cell_ordinal_broadcast(mod, only(args))
+        isnothing(base) && return nothing
+        return _brm_cell_dotted(Expr(:call, head, base, last(only(kwargs))))
+    end
+    length(args) in (4, 5) || return nothing
+    if !isempty(kwargs)
+        length(args) == 4 && length(kwargs) == 1 && first(only(kwargs)) === :discrimination ||
+            return nothing
+        push!(args, last(only(kwargs)))
+    end
+    _brm_cell_ref(mod, args[4]) || (args[4] = Expr(:call, :Ref, args[4]))
+    _brm_cell_dotted(Expr(:call, head, args...))
+end
+
 # `lhs ~ law` in a cell, as Julia reads it: one law, and `lhs` one draw from it.
 # A latent through a bijection (`T::shares(total) ~ …`) draws from its law
 # without the bijection's internal keywords (`_brm_cell_bijection`): `shares`
@@ -278,6 +307,20 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
         written_law = written_spec.law
         reader.aligned[law] = written_law
     end
+    target = !undotted || latent || stored ? nothing : try
+        _brm_interpret(lhs, scope)
+    catch err
+        err isa InterruptException && rethrow()
+        nothing
+    end
+    if target isa AbstractArray
+        ordinal = _brm_cell_ordinal_broadcast(scope.mod, written_law)
+        if !isnothing(ordinal)
+            return _brm_cell_issue!(reader, :law, authored,
+                Expr(:call, :.~, authored.args[2], ordinal),
+                "one ordinal draw is one category and every rating needs the whole threshold vector")
+        end
+    end
     reader.broadcast = undotted ? nothing : law
     reader.law = undotted
     value = try
@@ -292,11 +335,6 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
         reader.law = false
     end
     if undotted
-        target = latent || stored ? nothing : try
-            _brm_interpret(lhs, scope)
-        catch
-            nothing
-        end
         each = value isa Distributions.UnivariateDistribution && target isa AbstractArray
         if _brm_cell_laws(value) || each
             detail = each ? "`$(_brm_cell_text(authored.args[2]))` has $(length(target)) " *

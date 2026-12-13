@@ -367,7 +367,7 @@ function _rk_kernel_ordinal_values(scope, values, kernel)
     end
     discrimination = length(positional) == 5 ? positional[5] :
         isempty(keywords) ? 1.0 : last(only(keywords))
-    (; values=(positional[3], positional[4], discrimination),
+    (; values=(positional[3], _brm_cell_thresholds(scope, positional[4]), discrimination),
        tags=(tag(positional[1], OrdinalStructure), tag(positional[2], OrdinalLink)))
 end
 

@@ -499,6 +499,10 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
         return _BRMLawProblem("each call of `Categorical.(...)` gets one number " *
             "from the probability vector, but BRM needs the whole vector")
     end
+    if dotted && f === Ordinal && length(entries) in (4, 5) && entries[4] isa Number
+        return _BRMLawProblem("each `Ordinal` needs a vector of thresholds, " *
+            "but the fourth argument supplies one number to each call")
+    end
     problem = _brm_julia_law_entry(f, entries, dotted)
     isnothing(problem) || return problem
     # One law's weights are one number per component; weights that differ by
