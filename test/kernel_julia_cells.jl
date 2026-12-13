@@ -146,6 +146,107 @@ const MAPPING = [:sigma => "sigma", :base => "base", :log_s => "log_s", :amp => 
     @test isequal(DATA, saved)
 end
 
+# The import a StanBlocks consumer already has binds Stan's own `inv_logit` in
+# the cell's module. RKBRMI runs it as the logistic an unbound `inv_logit` is
+# (snag rkbrmi-inv-logit-31402e6e: the program built, then its first density
+# threw `MethodError: no method matching inv_logit(::Float64)`).
+module ImportedInvLogit
+using BayesianRegressionModels, Distributions
+using StanBlocks: inv_logit
+cell(data) = @brm data begin
+    sigma ~ Exponential(1)
+    base ~ Normal(0, 1)
+    log_s ~ Normal(0, 0.5)
+    amp ~ Normal(0, 1)
+    @plate for i in eachindex(c)
+        effect = 2.0 .* inv_logit.(exp(log_s) .* c[i]) .- 1.0
+        loc[i] = base .+ amp .* effect
+        y[i] ~ Normal(loc[i], sigma)
+    end
+end
+# One scalar `inv_logit` per row, as the reported cell calls it.
+rows(data) = @brm data begin
+    sigma ~ Exponential(1)
+    base ~ Normal(0, 1)
+    log_s ~ Normal(0, 0.5)
+    amp ~ Normal(0, 1)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(base + amp * inv_logit(exp(log_s) * x[i]), sigma)
+    end
+end
+end
+
+# A caller's own `inv_logit` is not Stan's, and runs as bound.
+module OwnInvLogit
+inv_logit(x) = 3x
+end
+
+const ROWS = (; x=[-0.8, -0.1, 0.4, 1.3, 2.0], y=[0.1, 0.3, 0.5, 0.8, 0.9])
+
+julia_rows(data) = @brm data begin
+    sigma ~ Exponential(1)
+    base ~ Normal(0, 1)
+    log_s ~ Normal(0, 0.5)
+    amp ~ Normal(0, 1)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(base + amp * logistic(exp(log_s) * x[i]), sigma)
+    end
+end
+
+function rows_oracle(data, names)
+    index = Dict(n => findfirst(==(n), names) for n in (:sigma, :base, :log_s, :amp))
+    u -> begin
+        sigma, base, log_s, amp = exp(u[index[:sigma]]), u[index[:base]],
+            u[index[:log_s]], u[index[:amp]]
+        logpdf(Exponential(1), sigma) + u[index[:sigma]] + logpdf(Normal(0, 1), base) +
+            logpdf(Normal(0, 0.5), log_s) + logpdf(Normal(0, 1), amp) +
+            sum(logpdf.(Normal.(base .+ amp .* logistic.(exp(log_s) .* data.x), sigma),
+                data.y))
+    end
+end
+
+@stestset "a cell's inv_logit imported from StanBlocks runs on RK" begin
+    @test isdefined(ImportedInvLogit, :inv_logit) &&
+        ImportedInvLogit.inv_logit === StanBlocks.builtin.inv_logit
+    # Every spelling of Stan's `inv_logit` binds the one RK logistic: imported,
+    # qualified, broadcast and unbound. A caller's own `inv_logit` stays bound.
+    function bound(ex, scope)
+        bindings = Pair{Symbol,Any}[]
+        BRM._rk_kernel_bind_calls(ex, scope, bindings, Set{Symbol}())
+        last.(bindings)
+    end
+    @test !isdefined(@__MODULE__, :inv_logit)
+    for (ex, scope) in ((:(inv_logit(x)), ImportedInvLogit),
+            (:(inv_logit.(x)), ImportedInvLogit), (:(StanBlocks.inv_logit(x)), @__MODULE__),
+            (:(inv_logit(x)), @__MODULE__))
+        @test bound(ex, scope) == [BRM._rk_kernel_inv_logit]
+    end
+    @test bound(:(inv_logit(x)), OwnInvLogit) == [OwnInvLogit.inv_logit]
+    sb_code(brmi, mod) = StanBlocks.stan_code(SBBRMI(brmi; mod, total_groups=()))
+    # Per subject: the same Stan program and the same RK density and gradient
+    # as the Julia cell.
+    imported = ImportedInvLogit.cell(DATA)
+    @test sb_code(imported, ImportedInvLogit) ==
+        sb_code(julia_cell(DATA), @__MODULE__)
+    _, problem = consumer_problem(julia_cell(DATA))
+    _, imported_problem = consumer_problem(imported)
+    for u in ([0.0, 0.0, 0.0, 0.0], [0.3, -0.2, 0.1, 0.4], [-0.4, 0.25, -0.3, 0.2])
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+        imported_value, imported_gradient =
+            LogDensityProblems.logdensity_and_gradient(imported_problem, u)
+        @test imported_value ≈ value atol=1e-12 rtol=1e-12
+        @test imported_gradient ≈ gradient atol=1e-12 rtol=1e-12
+    end
+    # Per row: the scalar call, against an independent density.
+    rows = ImportedInvLogit.rows(ROWS)
+    @test sb_code(rows, ImportedInvLogit) == sb_code(julia_rows(ROWS), @__MODULE__)
+    backend, rows_problem = consumer_problem(rows)
+    oracle = rows_oracle(ROWS, coordinate_names(backend.model.layout))
+    for u in ([0.0, 0.0, 0.0, 0.0], [0.3, -0.2, 0.1, 0.4], [-0.4, 0.25, -0.3, 0.2])
+        check_consumer_point(rows_problem, u, oracle)
+    end
+end
+
 prims_cell(data) = @brm data begin
     sigma ~ Exponential(1)
     base ~ Normal(0, 1)

@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.587
+
+- A `@plate` cell's `inv_logit`, the Stan spelling RKBRMI accepts, now runs
+  as the logistic on RKBRMI also when the cell's module binds StanBlocks' own
+  `inv_logit` (`using StanBlocks: inv_logit`, or a qualified
+  `StanBlocks.inv_logit`). Before, RKBRMI built a program calling StanBlocks'
+  builtin, which has no Julia method, and its first density evaluation threw
+  `MethodError: no method matching inv_logit(::Float64)`. An unbound
+  `inv_logit` and a caller's own function named `inv_logit` are unchanged, and
+  so is SBBRMI's Stan program.
+
 ## 0.2.586
 
 - `rk_centering_cells(rk)` now supports end-to-end Python/JAX export
