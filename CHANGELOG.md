@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.585
+
+- `rk_centering_cells(rk)` now charts HSGP basis weights whose amplitude or
+  length scale is a model value, including record members and groups sharing
+  a scale. It reads the model's spectral scales and lists unsafe dependencies
+  in `skipped`. Native adaptive centering and its checkpoint order are unchanged.
+- **Breaking:** Use `design[key].effects` for packed model coordinate indices.
+  Each entry of `design[key].rows` is a native cell number or `nothing` when
+  only the chart has this weight. A skipped entry has an `effect` coordinate
+  and uses `nothing` for `cell` and `block` when it has no native row.
+
 ## 0.2.584
 
 - `rk_bound_data(rk, source)` now supplies the correct values when JAX

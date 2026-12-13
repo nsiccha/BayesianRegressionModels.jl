@@ -896,17 +896,20 @@ _rk_adaptive_hsgp_omega2(modes, widths) =
     [(_rk_adaptive_hsgp_mode(modes, j, b) * pi / (2 * widths[j]))^2
      for b in 1:prod(modes), j in eachindex(widths)]
 
-function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk))
+# When preparing a program chart, keep the weights that have no native scale
+# recipe separately. They do not consume controls or change the native order.
+function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
+                                  chart_only=nothing)
     layout = _rk_adaptive_layout(rk, unc_names)
     out = _HSGPAdaptiveCenteringBlock[]
-    _rk_adaptive_hsgp_blocks!(out, rk, layout, layout.pos)
+    _rk_adaptive_hsgp_blocks!(out, rk, layout, layout.pos, chart_only)
     for member in layout.members
-        _rk_adaptive_hsgp_blocks!(out, member, layout, member.pos)
+        _rk_adaptive_hsgp_blocks!(out, member, layout, member.pos, chart_only)
     end
     out
 end
 
-function _rk_adaptive_hsgp_blocks!(out, rk, layout, pos)
+function _rk_adaptive_hsgp_blocks!(out, rk, layout, pos, chart_only)
     (; names, bounds) = layout
     for r in _rk_adaptive_inventory(rk)
         r.kind === :hsgp && !_rk_hsgp_level_mapped(rk, r) || continue
@@ -950,7 +953,17 @@ function _rk_adaptive_hsgp_blocks!(out, rk, layout, pos)
             something(sd_carrier, :sigma), o.sigma_prior, 1, "marginal SD")
         rhos = [_rk_adaptive_hsgp_hyper(pos, bounds, names, r, rho_carriers[j],
                     o.rho_prior, j, "length scale") for j in 1:axes_n]
-        (sigma === nothing || any(isnothing, rhos)) && continue
+        if sigma === nothing || any(isnothing, rhos)
+            if chart_only !== nothing
+                reads = Set{Symbol}()
+                for prior in (o.sigma_prior, o.rho_prior)
+                    _brm_is_derived_term_value(prior) && _brm_operation_references!(reads, prior)
+                end
+                push!(chart_only, (; binding=_rk_adaptive_label(rk, r.predictor),
+                    term=_rk_adaptive_label(rk, r.declaration), weights, reads))
+            end
+            continue
+        end
         omega2, harmonics = if space_periodic
             period_modes = Int.(rk.plan.columns[o.period_modes])
             widths = [last(fit) for fit in o.fixed_fits]
