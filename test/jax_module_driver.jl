@@ -34,7 +34,7 @@ end
 # Python literals of `rk_bound_data` columns, as `prepare_data` takes them
 # (rkppl-use §14): numeric arrays as float64/int64/bool NumPy arrays in Julia's
 # column-major layout, a ragged column as a list of arrays, labels as strings,
-# `missing` as `None`.
+# a fitted record as a dictionary, `missing` as `None`.
 _py(x::Bool) = x ? "True" : "False"
 _py(x::Integer) = string(x)
 _py(x::AbstractFloat) = isnan(x) ? "float('nan')" :
@@ -56,6 +56,10 @@ _py(x::AbstractVector{<:AbstractVector{<:Number}}) = "[" * join(map(_py, x), ", 
 _py(x::AbstractArray) = ndims(x) == 1 ? "[" * join(map(_py, x), ", ") * "]" :
     error("no Python literal for a $(ndims(x))-dimensional $(typeof(x)) column")
 _py(x::Tuple) = "(" * join(map(_py, x), ", ") * (length(x) == 1 ? ",)" : ")")
+# A bound name may hold a dot (`cdar_mu_day.cell`). A fitted HSGP basis can
+# itself contain a named tuple of grouping levels and projection coefficients.
+_py(x::Union{NamedTuple,AbstractDict}) =
+    "{" * join(("$(repr(String(k))): $(_py(v))" for (k, v) in pairs(x)), ", ") * "}"
 
 const _BRM_JAX_DRIVER = raw"""
 import importlib.util, json, math, platform, sys
@@ -186,8 +190,7 @@ function brm_jax_run(src, datasets, points)
     write(module_path, src)
     lines = ["DATASETS = ["]
     for d in datasets
-        # A dict literal: a bound name may hold a dot (`cdar_mu_day.cell`).
-        push!(lines, "  {" * join(("$(repr(String(k))): $(_py(v))" for (k, v) in pairs(d)), ", ") * "},")
+        push!(lines, "  $(_py(d)),")
     end
     push!(lines, "]", "POINTS = [")
     for us in points
@@ -262,7 +265,7 @@ function brm_jax_nuts(src, data, init; chains, warmup, samples, seed, target_acc
     module_path = joinpath(dir, "brm_jax_module.py")
     write(module_path, src)
     args_path = joinpath(dir, "brm_jax_inputs.py")
-    write(args_path, "DATA = {" * join(("$(repr(String(k))): $(_py(v))" for (k, v) in pairs(data)), ", ") * "}\n" *
+    write(args_path, "DATA = $(_py(data))\n" *
         "INIT = [" * join(("[" * join(map(_py, u), ", ") * "]" for u in init), ", ") * "]\n" *
         "SETTINGS = dict(chains=$chains, warmup=$warmup, samples=$samples, seed=$seed, target_accept=$target_accept)\n")
     driver = joinpath(dir, "brm_jax_nuts.py")

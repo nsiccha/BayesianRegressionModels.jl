@@ -42,10 +42,10 @@ include("jax_module_driver.jl")
 # `m.dimension(prepared)`, `(unconstrained, **prepared)`, integer sizes static
 # under `jax.jit(f)(u, **prepared)`), an observed `@scan` runs per group and
 # `constrain` nests by scope, as native `constrain` does. RK 0.1.132 (`88813eb3`)
-# also translates multi-axis and level-correlated HSGP terms; the test pin is
-# RK 0.1.198 (`1c40ad337`).
-pkgversion(ReactiveKernels) >= v"0.1.132" && pkgversion(ReactiveKernelsPPL) >= v"0.1.140" ||
-    error("test/rk_jax_models.jl needs ReactiveKernels 0.1.132 and ReactiveKernelsPPL " *
+# also translates multi-axis and level-correlated HSGP terms. RK 0.1.678
+# handles differently typed grouping columns in a joint HSGP projection.
+pkgversion(ReactiveKernels) >= v"0.1.678" && pkgversion(ReactiveKernelsPPL) >= v"0.1.140" ||
+    error("test/rk_jax_models.jl needs ReactiveKernels 0.1.678 and ReactiveKernelsPPL " *
         "0.1.140 or later (run test/setup_env.jl)")
 
 module JaxModelSet
@@ -453,8 +453,8 @@ end
 # component's start and size, the components' sum-to-zero scales) are bound
 # graph data (BRM 0.2.278; snag `rkbrmi-car-term-878e3dbd`), so graphs of other
 # sizes and component counts share one RKPPL program, and the first graph's
-# module evaluates all three. BYM2 runs on graphs without an island, where its
-# mixing weight's `jax.grad` is NaN (todo `0e5she0`).
+# module also evaluates a graph with an island. The island contributes only
+# unstructured noise, so its BYM2 effect has zero derivative with respect to rho.
 module JaxCarModels
 using BayesianRegressionModels, Distributions
 icar = @brm begin
@@ -476,7 +476,7 @@ car_data(area, from, to) = (; area, from, to, y = 0.2 .* sin.(1:length(area)),
     two = car_data([1, 2, 3, 4, 5], [1, 2, 4], [2, 3, 5])           # components of 3 and 2
     island = car_data([1, 2, 3, 4, 5, 6], [1, 2, 4], [2, 3, 5])     # and an island
     for (model, graphs) in ((JaxCarModels.icar, (path5, path3, island)),
-            (JaxCarModels.bym2, (path5, path3, two)))
+            (JaxCarModels.bym2, (path5, path3, two, island)))
         rks = [RKBRMI(model(d)) for d in graphs]
         @test allequal(string(rk.model.program) for rk in rks)
         src = jax_source(rks[1].model, rk_bound_plan(rks[1]))
@@ -492,6 +492,40 @@ car_data(area, from, to) = (; area, from, to, y = 0.2 .* sin.(1:length(area)),
             end
         end
     end
+end
+
+@testset "BYM2 on repeated string areas with an island" begin
+    # As in car_term.jl, g has no neighbours and h occurs only in the edges.
+    d = car_data(["a", "b", "c", "d", "e", "f", "g", "a", "e"],
+        ["a", "b", "c", "a", "d", "e"], ["b", "c", "d", "c", "h", "f"])
+    rk = RKBRMI(JaxCarModels.bym2(d))
+    src = check_model(rk)
+    inputs = rk_bound_data(rk, src)
+    @test inputs.area == d.area
+    @test inputs.car_mu_area_nodes == string.('a':'h')
+    @test !haskey(inputs, :car_mu_area_area)  # row positions are computed in prepare_data
+end
+
+@testset "An indexed BYM2 field in a logit predictor" begin
+    # This gather used to fail during emission even on a single edge.
+    data = (; area = ["b", "a"], from = ["a"], to = ["b"],
+        pos = [2, 1, 2], y = [1, 0, 1])
+    check_model(RKBRMI(@brm data begin
+        logit(p) ~ 1 + (place = car(area; edges = (from, to), type = :bym2))[pos]
+        y ~ Bernoulli(p)
+    end))
+end
+
+@testset "BYM2 and an HSGP projected over integer and string labels" begin
+    area = repeat(["b", "a", "c", "d", "f", "e"], outer = 4)
+    year = repeat(1:4, inner = 6)
+    data = (; area, year, from = ["a", "b", "d"], to = ["b", "c", "e"],
+        x = sin.(1:24), y = cos.(1:24))
+    check_model(RKBRMI(@brm data begin
+        mu ~ 1 + car(area; edges = (from, to), type = :bym2) +
+            hsgp(x; k = 3, orthogonal_to = (:intercept, year, area))
+        y ~ Normal(mu, 1.0)
+    end))
 end
 
 # A keyed collection whose members return a number for some records and a
