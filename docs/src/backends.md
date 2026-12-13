@@ -195,14 +195,21 @@ With ReactiveKernels 0.1.689 or later, export two entries for a walk over
 numeric week labels. Call `week_data` once per dataset, then reuse its
 results at every sampler position.
 
-```@example week_export
-using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
-weekly = @brm begin
+```@eval
+Main.BRMDocsComparisons.comparison(
+    Main.BRMDocsComparisons.example_module(:WeeklyWalk), raw"""
+model = (@brm begin
     mu ~ 0 + rw(week)
     sd(mu, rw(week)) = 0.3
     y ~ Normal(mu, 1.0)
-end
-rk = RKBRMI(weekly((; week=[12, 3, 7, 3, 12], y=[1., 2., 3., 4., 5.])))
+end)((; week=[12, 3, 7, 3, 12], y=[1., 2., 3., 4., 5.]))
+""", :model; title="A weekly random walk with repeated observations")
+```
+
+```@example week_export
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+model = Main.BRMDocsComparisons.example_module(:WeeklyWalk).model # hide
+rk = RKBRMI(model)
 plan = rk_bound_plan(rk)
 raw = entry_data(plan; derived=false)
 data_entry = cpp_entry(rk.model, plan; want=:data, name=:week_data)
