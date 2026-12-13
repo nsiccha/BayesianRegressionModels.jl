@@ -81,9 +81,8 @@ ordinal_df = (;
 ordinal_builder = @brm begin
     eta_cumulative ~ 0 + x
     log(discrimination) ~ 0 + x
-    y_cumulative ~ Ordinal(
-        Cumulative(), ProbitLink(), eta_cumulative;
-        discrimination=discrimination)
+    y_cumulative .~ Ordinal.(
+        Cumulative(), ProbitLink(), eta_cumulative, nothing, discrimination)
 
     eta_stopping ~ 0 + x
     y_stopping .~ Ordinal.(
@@ -145,9 +144,8 @@ end
     bad_discrimination_df = merge(ordinal_df, (; bad_disc=fill(-1.0, 6)))
     bad_discrimination_builder = @brm begin
         eta ~ 0 + x
-        y_cumulative ~ Ordinal(
-            Cumulative(), ProbitLink(), eta;
-            discrimination=bad_disc)
+        y_cumulative .~ Ordinal.(
+            Cumulative(), ProbitLink(), eta, nothing, bad_disc)
     end
     @test_throws ErrorException SBBRMI(
         bad_discrimination_builder(bad_discrimination_df))

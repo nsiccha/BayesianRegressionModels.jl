@@ -34,6 +34,12 @@ instead of failing at run time.
     `y .~ censored.(Normal.(mu, sigma), lloq, nothing)`, the same for
     `truncated`, `y .~ interval_censored.(Normal.(mu, sigma), upper)` and
     `y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)`.
+    When BRM estimates ordinal thresholds and discrimination varies by row,
+    replace `discrimination=disc` with a fifth argument
+    (`y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)`).
+    The fourth argument `nothing` requests estimated thresholds. Use
+    `Ref(cuts)` there for a shared vector of supplied thresholds.
+    A shared scalar can stay a keyword.
     `Ref(arg)` passes an argument whole to every entry's law
     (`b .~ Categorical.(Ref(p))`), and an undotted law under `.~` is one law
     every entry is drawn from (`b .~ Categorical(p)`). For a probability

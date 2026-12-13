@@ -518,16 +518,30 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
         return _BRMLawProblem("each entry of `MixtureModel.(...)` would get one number " *
             "of the weights; all of them go to every entry as `Ref(weights)`")
     end
-    if dotted || !isempty(_brm_julia_bound_arguments(f))
-        # A keyword is one bound even on a shared law inside a dotted
-        # wrapper. A bound written as an argument broadcasts with its law.
-        by_argument = _brm_has_bound_arguments(law)
+    if dotted || !isempty(_brm_julia_row_arguments(f))
+        # A keyword goes to each call whole, including on an undotted law
+        # inside a dotted wrapper. Recover the positional argument's axis.
+        positional = _brm_positional_keyword(law)
         for (key, kwarg) in pairs(getkwargs(law))
+            # The threshold design is a tuple of columns for the formula
+            # planner. That planner also validates malformed designs.
+            f === Ordinal && key === :per_threshold && continue
             _brm_julia_is_nothing(kwarg) && continue
             value = _brm_julia_operand(kwarg, state)
             ismissing(value) && return missing
             extent = isnothing(value) ? () : _brm_julia_size(value)
-            by_argument && (push!(shapes, extent); continue)
+            if key === positional
+                if key === :discrimination && _brm_is_shared(law, 5)
+                    isempty(extent) || return _BRMLawProblem(
+                        "one `Ordinal` needs one discrimination, but `Ref` passes the whole vector")
+                else
+                    push!(shapes, extent)
+                end
+                continue
+            end
+            key === :discrimination && f === Ordinal && !isempty(extent) &&
+                return _BRMLawProblem("each `Ordinal` needs one discrimination, but " *
+                    "`discrimination=` passes all $(prod(extent)) entries to each call")
             !dotted && !isempty(extent) && return _BRMLawProblem(
                 "one `$(_brm_julia_law_name(f))` needs one `$key` bound, " *
                 "but it would get $(prod(extent)) entries")
@@ -589,23 +603,32 @@ end
 _brm_julia_is_nothing(@nospecialize(x)) =
     x === nothing || x isa NamedColumn && _brm_is_nothing_column(x)
 
-# The bounds a wrapper takes as arguments after its law. Julia's broadcast
-# passes a keyword whole, so a bound that differs by entry is written there:
-# `censored.(law, lower, upper)`, `interval_censored.(law, upper)`.
+# Keywords that become positional arguments when their values vary by row.
+_brm_julia_row_arguments(@nospecialize(f)) =
+    f === Ordinal ? (:discrimination,) : _brm_julia_bound_arguments(f)
 _brm_julia_bound_arguments(@nospecialize(f)) =
     f === truncated || f === censored || f === restricted ? (:lower, :upper) :
     _brm_keyword_bound_wrapper(f) ? (:upper,) : ()
-# The arguments, keywords and spelling of the dotted `f` whose bounds that
-# differ by entry are arguments.
-function _brm_julia_positional_bounds(state::_BRMJuliaValues, @nospecialize(f),
+# The positional arguments, keywords and spelling of a suggested dotted call.
+function _brm_julia_positional_arguments(state::_BRMJuliaValues, @nospecialize(f),
         args::Vector{Any}, kwargs::NamedTuple)
+    if f === Ordinal
+        haskey(kwargs, :discrimination) && _brm_julia_has_array(state, kwargs.discrimination) ||
+            return args, kwargs, 0x00
+        length(args) == 3 && return args, kwargs, _BRM_POSITIONAL_KEYWORD
+        if length(args) == 4
+            push!(args, kwargs.discrimination)
+            return args, Base.structdiff(kwargs, (; discrimination=nothing)), 0x00
+        end
+        return args, kwargs, 0x00
+    end
     names = _brm_julia_bound_arguments(f)
     (isempty(names) || length(args) != 1 || isempty(kwargs) ||
         !all(in(names), keys(kwargs))) && return args, kwargs, 0x00
     any(value -> !_brm_julia_is_nothing(value) && _brm_julia_has_array(state, value),
         Base.values(kwargs)) || return args, kwargs, 0x00
     # `interval_censored` keeps the keyword its readers know (`_brm_dotted_law`).
-    _brm_keyword_bound_wrapper(f) && return args, kwargs, _BRM_BOUND_ARGUMENTS
+    _brm_keyword_bound_wrapper(f) && return args, kwargs, _BRM_POSITIONAL_KEYWORD
     Any[args[1], (get(kwargs, key, nothing) for key in names)...], (;), 0x00
 end
 
@@ -781,8 +804,8 @@ _brm_julia_has_array(state::_BRMJuliaValues, @nospecialize(arg)) =
 function _brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn)
     # A varying endpoint can be the only array in a nested law, as in
     # weighted(interval_censored(Normal(0, 1); upper=hi), weights(w)).
-    bounds = _brm_julia_bound_arguments(getf(law))
-    any(key -> key in bounds && _brm_julia_has_array(state, getkwargs(law)[key]),
+    names = _brm_julia_row_arguments(getf(law))
+    any(key -> key in names && _brm_julia_has_array(state, getkwargs(law)[key]),
         keys(getkwargs(law))) && return true
     any(getargs(law)) do arg
         _brm_julia_is_law(arg) ? _brm_julia_law_has_array(state, arg) :
@@ -828,13 +851,13 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
             _brm_julia_dotted_law(state, entry, true) : entry for entry in arg] :
         _brm_julia_entry_list(state, arg) ? _brm_dotted_call(:vcat, vcat, arg...) :
             arg for arg in raw]
-    args, kwargs, bounds = _brm_julia_positional_bounds(state, getf(law), args, getkwargs(law))
+    args, kwargs, positional = _brm_julia_positional_arguments(state, f, args, getkwargs(law))
     # Weights a name holds as one list per component are read per entry once
     # the name is assigned `vcat.(...)`: every entry shares the components.
     if mixture && length(args) >= 2 && args[2] isa NamedColumn &&
             _brm_julia_held_lists(state, args[2]) && _brm_is_law_list(args[1]) &&
             !any(entry -> _brm_julia_law_varies(state, entry), args[1])
-        return _brm_spelled_column(f, Tuple(args), kwargs, _BRM_DOTTED | (_BRM_DOTTED << 1) | bounds)
+        return _brm_spelled_column(f, Tuple(args), kwargs, _BRM_DOTTED | (_BRM_DOTTED << 1) | positional)
     end
     # A law of no arguments (`Arcsine()`) is the one law every entry is drawn from.
     isempty(args) && isempty(kwargs) && return law
@@ -844,7 +867,7 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
         (_brm_is_law_list(arg) || _brm_julia_has_array(state, arg))]
     # The fewest arguments passed whole with which Julia builds each entry.
     for count in 0:length(arrays), wrapped in _brm_julia_subsets(arrays, count)
-        spelling = reduce(|, (_BRM_DOTTED << i for i in wrapped); init=_BRM_DOTTED | bounds)
+        spelling = reduce(|, (_BRM_DOTTED << i for i in wrapped); init=_BRM_DOTTED | positional)
         candidate = _brm_spelled_column(getf(law), Tuple(args), kwargs, spelling)
         shape = _brm_julia_law_shape(candidate, state)
         shape isa Tuple || continue
@@ -854,7 +877,7 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
         outer && isempty(shape) && !isempty(wrapped) && !_brm_is_dotted(law) && return law
         return candidate
     end
-    _brm_spelled_column(getf(law), Tuple(args), kwargs, _BRM_DOTTED | bounds)
+    _brm_spelled_column(getf(law), Tuple(args), kwargs, _BRM_DOTTED | positional)
 end
 _brm_julia_subsets(items::Vector{Int}, count::Int) = count == 0 ? (Int[],) :
     (Int[items[i] for i in 1:length(items) if (mask >> (i - 1)) & 1 == 1]

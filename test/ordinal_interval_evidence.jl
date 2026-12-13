@@ -159,12 +159,11 @@ end
         ("cumulative logit, modelled discrimination", @brm(begin
             eta ~ 0 + x
             log(disc) ~ 0 + g
-            y_min ~ coarsened(Ordinal(Cumulative(), LogitLink(), eta;
-                                      discrimination=disc); upper=y_max)
+            y_min .~ coarsened.(Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc), y_max)
         end), @brm(begin
             eta ~ 0 + x
             log(disc) ~ 0 + g
-            y_min ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+            y_min .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
         end)),
         ("stopping ratio cloglog, per_threshold", @brm(begin
             eta ~ 0 + x
@@ -279,8 +278,7 @@ if RUN_BRIDGESTAN
              @brm(begin
                  eta ~ 0 + x
                  log(disc) ~ 0 + g
-                 y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta;
-                                           discrimination=disc); upper=y_max)
+                 y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc), y_max)
              end)),
             ("stopping ratio cloglog, per_threshold", StoppingRatio(), CloglogLink(),
              @brm(begin
@@ -352,8 +350,7 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
   for builder in (@brm(begin
         eta ~ 0 + x
         log(disc) ~ 0 + g
-        y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta;
-                                  discrimination=disc); upper=y_max)
+        y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc), y_max)
     end), @brm(begin
         eta ~ 0 + x
         y_min .~ coarsened.(Ordinal.(StoppingRatio(), CloglogLink(), eta;

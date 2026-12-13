@@ -40,8 +40,11 @@ vector with one value per non-terminal stage. The support is
 
 Inside `@brm`, omit `thresholds` to have BRM allocate them, for example
 `y .~ Ordinal.(Cumulative(), ProbitLink(), eta)`: BRM prepares the fitted outcome
-levels and threshold parameters, and the formula-only keywords
-`discrimination=` and `per_threshold=` are documented in the likelihood guide.
+levels and threshold parameters. To vary discrimination by row and keep the
+estimated thresholds, write
+`y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)`.
+The fourth argument reserves the threshold position. A shared scalar may use
+`discrimination=`. The likelihood guide covers `per_threshold=` effects.
 Or give the thresholds yourself, at model scope or in a `@plate` cell, as this
 four- or five-argument call: `y[rows[e]] .~ Ordinal.(Cumulative(), ProbitLink(),
 eta[rows[e]], Ref(cuts))` with `cuts` one examiner's own vector, which every

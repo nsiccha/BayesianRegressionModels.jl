@@ -4144,7 +4144,7 @@ end
     # Column discrimination crosses the column.
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=z)
+        c .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, z)
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :z
@@ -4154,7 +4154,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :disc
@@ -4172,7 +4172,7 @@ end
         eta ~ 0 + x
         log(disc) ~ 0 + g
         effect(disc, g) ~ Normal(0, 1)
-        c ~ Ordinal(StoppingRatio(), CloglogLink(), eta; discrimination=disc)
+        c .~ Ordinal.(StoppingRatio(), CloglogLink(), eta, nothing, disc)
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :disc
@@ -4209,8 +4209,7 @@ end
     plan = BRM._brm_rk_plan(@brm df begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta;
-            discrimination=disc, per_threshold=(z,))
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta, nothing, disc; per_threshold=(z,))
     end)
     spec = only(plan.responses)
     @test spec.discrimination === :disc
@@ -4314,7 +4313,7 @@ end
     # x carries negatives — not a discrimination column.
     negcol = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=x)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, x)
     end)
     @test negcol isa ErrorException
     @test occursin("finite positive values", negcol.msg)
@@ -4331,7 +4330,7 @@ end
     nonlog = rk_plan_error(@brm df begin
         eta ~ 0 + x
         disc ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end)
     @test nonlog isa ErrorException
     @test occursin("must be a `log()` linear predictor", nonlog.msg)
@@ -4339,7 +4338,7 @@ end
     ranefscale = rk_plan_error(@brm df begin
         eta ~ 0 + x
         log(disc) ~ 0 + x + (1 | g)
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end)
     @test ranefscale isa ErrorException
     @test occursin("admits population terms only", ranefscale.msg)
@@ -4348,7 +4347,7 @@ end
     shared = rk_plan_error(@brm (; df..., counts=[1, 2, 1, 3, 2, 1]) begin
         eta ~ 0 + x
         log(disc) ~ 0 + x
-        c ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        c .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
         counts .~ Poisson.(disc)
     end)
     @test shared isa ErrorException
@@ -4356,7 +4355,7 @@ end
     # per_threshold shape errors.
     nontuple = rk_plan_error(@brm df begin
         eta ~ 0 + x
-        c ~ Ordinal(StoppingRatio(), LogitLink(), eta; per_threshold=z)
+        c .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=z)
     end)
     @test nontuple isa ErrorException
     @test occursin("expects a tuple", nontuple.msg)
@@ -4389,7 +4388,7 @@ end
     badkw = try
         (@brm df begin
             eta ~ 0 + x
-            c ~ Ordinal(Cumulative(), LogitLink(), eta; foo=1)
+            c .~ Ordinal.(Cumulative(), LogitLink(), eta; foo=1)
         end)
         nothing
     catch error

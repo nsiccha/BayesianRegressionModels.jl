@@ -239,7 +239,7 @@ end
         @brm(data, begin
             eta ~ 0 + x
             log(disc) ~ 1 + z
-            y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=disc)
+            y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)
         end),
         @brm(data, begin
             eta ~ 0 + x

@@ -12,7 +12,7 @@ const ordinal_forecast_builder = @brm begin
     nu ~ 1 + z
     grade .~ Ordinal.(Cumulative(), LogitLink(), eta)
     stage .~ Ordinal.(StoppingRatio(), ProbitLink(), eta; per_threshold=(w,))
-    rating ~ Ordinal(Cumulative(), CloglogLink(), 0.0; discrimination=disc)
+    rating .~ Ordinal.(Cumulative(), CloglogLink(), 0.0, nothing, disc)
     detected .~ BernoulliLogit.(nu)
 end
 const ordinal_forecast_data = (;
@@ -113,8 +113,7 @@ end
         builder = brm(quote
             eta ~ 0 + x
             log(disc) ~ 0 + x
-            y ~ Ordinal(StoppingRatio(), LogitLink(), $eta_arg;
-                discrimination=$disc_arg, per_threshold=(w,))
+            y .~ Ordinal.(StoppingRatio(), LogitLink(), $eta_arg, nothing, $disc_arg; per_threshold=(w,))
         end; mod=@__MODULE__)
         fit = SBBRMI(builder((; x=[-1., 0., 1., 2.], w=[0., 1., 0., 1.],
             y=[1, 2, 3, 1])); mod=@__MODULE__)

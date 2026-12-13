@@ -145,7 +145,7 @@ end
     ordinal = @brm od begin
         eta ~ 0 + x + period
         log(disc) ~ 0 + factor(group; cmc=false)
-        y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)
     end
     code = stan(ordinal)
     @test declaration(code, "cat_eta_period_beta") ==
@@ -159,7 +159,7 @@ end
     free_disc = @brm od begin
         eta ~ 0 + x
         log(disc) ~ 0 + group
-        y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)
     end
     @test declaration(stan(free_disc), "cat_log_disc_group_beta") ==
           "vector[group_n_levels] cat_log_disc_group_beta;"

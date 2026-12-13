@@ -2050,7 +2050,7 @@ end
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        y ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2078,7 +2078,7 @@ end
         eta ~ 0 + x
         log(disc) ~ 0 + g
         effect(disc, g) ~ Normal(0, 1)
-        y ~ Ordinal(Cumulative(), CloglogLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), CloglogLink(), eta, nothing, disc)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2105,7 +2105,7 @@ end
 @stestset "rk parity ordinal cumulative column scale" begin
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
-        y ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=d)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, d)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2182,8 +2182,7 @@ end
     brmi = @brm _ord_cols begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        y ~ Ordinal(StoppingRatio(), LogitLink(), eta;
-            discrimination=disc, per_threshold=(z1,))
+        y .~ Ordinal.(StoppingRatio(), LogitLink(), eta, nothing, disc; per_threshold=(z1,))
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout
@@ -2211,7 +2210,7 @@ end
     brmi = @brm _ord_cols1 begin
         eta ~ 0 + x
         log(disc) ~ 1 + x
-        y ~ Ordinal(Cumulative(), LogitLink(), eta; discrimination=disc)
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
     end
     backend = _parity_backend(brmi)
     layout = backend.model.layout

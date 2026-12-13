@@ -3744,17 +3744,18 @@ _brm_is_shared(@nospecialize(_x), ::Int) = false
 _brm_is_shared(x::ExprColumn, i::Int) =
     1 <= i <= 7 && _brm_spelling(x) & (_BRM_DOTTED << i) != 0x00
 
-# `interval_censored` and `coarsened` carry their bound as the `upper` keyword,
-# which every backend reads. Julia's broadcast passes a keyword whole, so a
-# dotted one takes the bound that differs by entry as its second argument,
-# `interval_censored.(law, upper)`. The node keeps the keyword its readers
-# know, and that the bound was written as an argument. A wrapper has at most
-# three arguments, so the bit that says "argument 7 is in `Ref`" is free here.
-const _BRM_BOUND_ARGUMENTS = 0x80
+# The backends read the upper endpoint of a range and discrimination for an
+# estimated-threshold ordinal as keywords. A varying value must be positional
+# in the broadcast. Keep its spelling for shape checks and printing. Neither
+# family has a seventh argument, so its Ref bit is free.
+const _BRM_POSITIONAL_KEYWORD = 0x80
 _brm_keyword_bound_wrapper(@nospecialize(f)) = f === interval_censored || f === coarsened
-_brm_has_bound_arguments(@nospecialize(_x)) = false
-_brm_has_bound_arguments(x::ExprColumn) = _brm_keyword_bound_wrapper(getf(x)) &&
-    _brm_spelling(x) & _BRM_BOUND_ARGUMENTS != 0x00
+function _brm_positional_keyword(x::ExprColumn)
+    _brm_spelling(x) & _BRM_POSITIONAL_KEYWORD == 0x00 && return nothing
+    _brm_keyword_bound_wrapper(getf(x)) && return :upper
+    getf(x) === Ordinal && return :discrimination
+    nothing
+end
 
 # The dotted call `f.(args...; kwargs...)`, as a model writes it.
 _brm_dotted(@nospecialize(f), @nospecialize(args...); kwargs...) =
@@ -3781,7 +3782,15 @@ function _brm_dotted_law(@nospecialize(f), @nospecialize(args...); kwargs...)
     end
     if _brm_keyword_bound_wrapper(f) && length(unwrapped) == 2 && isempty(kwargs)
         return _brm_spelled_column(f, (unwrapped[1],), (; upper=unwrapped[2]),
-            _BRM_DOTTED | _BRM_BOUND_ARGUMENTS)
+            _BRM_DOTTED | _BRM_POSITIONAL_KEYWORD)
+    end
+    if f === Ordinal && length(args) == 5 && _brm_julia_is_nothing(args[4])
+        haskey(kwargs, :discrimination) && throw(ArgumentError(
+            "@brm: `Ordinal` got its discrimination twice, as the fifth argument and as `discrimination=`"))
+        # With thresholds estimated from the response, use the same three
+        # operands and fitted level table as Ordinal(structure, link, eta).
+        return _brm_spelled_column(f, Tuple(unwrapped[1:3]),
+            (; discrimination=unwrapped[5], kwargs...), spelling | _BRM_POSITIONAL_KEYWORD)
     end
     _brm_spelled_column(f, Tuple(unwrapped), (; kwargs...), spelling)
 end
@@ -4910,12 +4919,23 @@ function _brm_show_call(io::IO, x::ExprColumn; dotted=false)
     _brm_show_keywords(io, x)
     print(io, ")")
 end
-# The keywords of a call, or the bounds a dotted wrapper took as arguments.
+# Restore the positional value before any ordinary keywords.
 function _brm_show_keywords(io::IO, x::ExprColumn)
-    by_argument = _brm_has_bound_arguments(x)
-    for (i, (key, value)) in enumerate(pairs(getkwargs(x)))
-        by_argument ? print(io, ", ") : print(io, i == 1 ? "; " : ", ", key, "=")
+    positional = _brm_positional_keyword(x)
+    kwargs = getkwargs(x)
+    if positional !== nothing
+        print(io, positional === :discrimination ? ", nothing, " : ", ")
+        shared = positional === :discrimination && _brm_is_shared(x, 5)
+        shared && print(io, "Ref(")
+        _brm_show_keyword_value(io, kwargs[positional])
+        shared && print(io, ")")
+    end
+    first = true
+    for (key, value) in pairs(kwargs)
+        key === positional && continue
+        print(io, first ? "; " : ", ", key, "=")
         _brm_show_keyword_value(io, value)
+        first = false
     end
 end
 # A keyword's Symbol value is a literal, as in `extrapolate=:clamp`: a name

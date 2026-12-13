@@ -304,6 +304,38 @@ end
     end)) === nothing
 end
 
+# Decisions 020nslb and 19w4j81. A keyword is shared by all calls. In the
+# fitted-level form the fourth slot stays open for the estimated thresholds.
+@testset "ordinal discrimination broadcasts in the fifth argument" begin
+    data = (; x=[-0.8, 0.1, 0.6, 1.2], d=[0.6, 1.2, 0.9, 1.4],
+        y=[1, 2, 3, 1], hi=[2, 2, 3, 1])
+    build(s) = brm(data, "eta ~ 0 + x\n" * s; mod=@__MODULE__)
+    law = "Ordinal.(Cumulative(), ProbitLink(), eta, nothing, d)"
+    for (old, expected) in (
+            ("y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=d)", "y .~ $law"),
+            ("y .~ Ordinal.(Cumulative(), ProbitLink(), eta; discrimination=d)", "y .~ $law"),
+            ("y ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta; discrimination=d); upper=hi)",
+                "y .~ coarsened.($law, hi)"),
+            ("y .~ Ordinal(Cumulative(), ProbitLink(), 0.0; discrimination=d)",
+                "y .~ Ordinal.(Cumulative(), ProbitLink(), 0.0, nothing, d)"))
+        @test_throws expected build(old)
+        @test occursin(expected, sprint(show, build(expected)))
+    end
+    @test_throws "twice" build("y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, d; discrimination=2.0)")
+    @test_throws "whole vector" build("y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, Ref(d))")
+    @test_throws "do not line up" brm(merge(data, (; d=[0.5, 1.5])),
+        "eta ~ 0 + x\ny .~ $law"; mod=@__MODULE__)
+    scalar = "y .~ Ordinal.(Cumulative(), ProbitLink(), eta; discrimination=1.5)"
+    @test occursin(scalar, sprint(show, build(scalar)))
+    for src in ("y .~ $law", "y .~ coarsened.($law, hi)", scalar)
+        model = build(src)
+        @test !isempty(StanBlocks.stan_code(SBBRMI(model; mod=@__MODULE__)))
+        rk = RKBRMI(model)
+        query = prepare_query(rk.model, rk_bound_plan(rk), :pointwise)
+        @test all(isfinite, Base.invokelatest(query, zeros(rk.model.layout.total)).y)
+    end
+end
+
 # A constant is Julia source over the data, evaluated when the model is built:
 # what reads it is read with the constant's value, a number here.
 @testset "a constant is read with its value" begin
