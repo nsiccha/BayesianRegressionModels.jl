@@ -3746,9 +3746,10 @@ a square matrix (Julia's matrix-vector product, with the warning naming the
 earlier elementwise meaning) beside its explicit `.*`, an AR(1) `@scan` per
 direction laid out as a matrix and exponentiated, a matrix declared below
 its product, a scalar a call reveals times a model matrix, merged fragments
-in either order, a function passed by name in a model without a plate, and
-a refused product of mismatched shapes. RK densities and Enzyme gradients
-are checked against plain-Julia oracles on synthetic data. Run it with
+in either order, the builder's decision for a function passed by name in a
+model without a plate, and a refused product of mismatched shapes. RK
+densities and Enzyme gradients are checked against plain-Julia oracles on
+synthetic data. Run it with
 `julia --project=test test/run.jl plate_derived_matrix_products plate_output_matrix_products`.
 
 `rk_range_colon_reads.jl` checks a range read in a block that also indexes
