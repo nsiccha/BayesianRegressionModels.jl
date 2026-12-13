@@ -297,6 +297,28 @@ function law_edits(source::String, statement, issue::Issue)
     law_chain_edits!(edits, source, law, want.args[3]) ? edits : nothing
 end
 is_keyword(node) = kind(node) in ("parameters", "kw", "=")
+
+# An Ordinal can keep its threshold design while discrimination moves into
+# argument five. Copy both expressions from the source, in either keyword order.
+function ordinal_tail(law, nargs)
+    keywords = Dict{String,String}()
+    for arg in operands(law)
+        is_keyword(arg) || continue
+        for item in (kind(arg) == "parameters" ? children(arg) : (arg,))
+            length(children(item)) == 2 || return nothing
+            key, value = children(item)
+            name = strip(JS.sourcetext(key))
+            name in ("discrimination", "per_threshold") || return nothing
+            haskey(keywords, name) && return nothing
+            keywords[name] = strip(JS.sourcetext(value))
+        end
+    end
+    haskey(keywords, "discrimination") || return nothing
+    text = (nargs == 3 ? ", nothing, " : ", ") * keywords["discrimination"]
+    haskey(keywords, "per_threshold") && (text *= "; per_threshold=" * keywords["per_threshold"])
+    text
+end
+
 function law_chain_edits!(edits, source::String, law, want)
     is_call(law) || is_dotcall(law) || return false
     # One law every entry is drawn from stays undotted: `k .~ Categorical(p)`.
@@ -309,16 +331,21 @@ function law_chain_edits!(edits, source::String, law, want)
         want.args[2] isa Expr
     wanted = dotted ? [a for a in want.args[2].args
         if !(a isa Expr && a.head in (:parameters, :kw))] : Any[]
-    # Julia's broadcast passes a keyword whole, so a bound that differs by entry
-    # becomes an argument: `censored.(law, lower, upper)`.
-    if dotted && length(wanted) > length(args) && !isempty(args) &&
-            length(wanted) == length(want.args[2].args) && any(is_keyword, operands(law))
-        from = last_byte(args[end]) + 1
-        text = join((", " * sprint(Base.show_unquoted, a)
-            for a in wanted[length(args)+1:end]), "")
-        push!(edits, Edit(from, text, last_byte(law) - from))
-    end
     name = callee_name(law)
+    # Julia's broadcast passes a keyword whole. Move a varying value into
+    # the argument list and retain any remaining formula keywords.
+    tail = nothing
+    if dotted && length(wanted) > length(args) && !isempty(args) && any(is_keyword, operands(law))
+        from = last_byte(args[end]) + 1
+        text = if name == "Ordinal" && length(wanted) == 5 && length(args) in (3, 4)
+            ordinal_tail(law, length(args))
+        elseif length(wanted) == length(want.args[2].args)
+            join((", " * sprint(Base.show_unquoted, a)
+                for a in wanted[length(args)+1:end]), "")
+        end
+        isnothing(text) && return false
+        tail = Edit(from, text, last_byte(law) - from)
+    end
     for (i, arg) in enumerate(args)
         target = i <= length(wanted) ? wanted[i] : nothing
         shared = target isa Expr && target.head === :call && target.args[1] === :Ref
@@ -351,6 +378,9 @@ function law_chain_edits!(edits, source::String, law, want)
             law_chain_edits!(edits, source, arg, target) || return false
         end
     end
+    # When the final old argument needs Ref, its closing parenthesis and
+    # this replacement start at the same byte. Insert the parenthesis first.
+    isnothing(tail) || push!(edits, tail)
     true
 end
 

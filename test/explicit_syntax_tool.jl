@@ -4,6 +4,16 @@ include(joinpath(@__DIR__, "..", "tools", "explicit_syntax.jl"))
 @testset "rewrite the reported laws without changing their arguments" begin
     examples = [
         ("y ~ Arcsine()", "y .~ Arcsine()"),
+        ("y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=disc)",
+            "y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)"),
+        ("y ~ Ordinal(Cumulative(), ProbitLink(), eta, cuts; discrimination=d)",
+            "y .~ Ordinal.(Cumulative(), ProbitLink(), eta, Ref(cuts), d)"),
+        ("y ~ Ordinal(StoppingRatio(), LogitLink(), eta; discrimination=disc, per_threshold=(x,))",
+            "y .~ Ordinal.(StoppingRatio(), LogitLink(), eta, nothing, disc; per_threshold=(x,))"),
+        ("y .~ Ordinal.(StoppingRatio(), LogitLink(), eta; per_threshold=(x, z), discrimination=d)",
+            "y .~ Ordinal.(StoppingRatio(), LogitLink(), eta, nothing, d; per_threshold=(x, z))"),
+        ("y ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta; discrimination=d); upper=hi)",
+            "y .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta, nothing, d), hi)"),
         ("y .~ LocationScale.(mu, s, TDist(nu))", "y .~ LocationScale.(mu, s, TDist.(nu))"),
         ("y ~ family_by(code, Normal(mu, s), LocationScale(x, s, TDist(4)))",
             "y .~ family_by.(code, Normal.(mu, s), LocationScale.(x, s, TDist(4)))"),
