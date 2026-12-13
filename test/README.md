@@ -3739,6 +3739,19 @@ and Enzyme gradients are checked against independent oracles, the
 declared-matrix products also on SBBRMI against BridgeStan. Run it with
 `julia --project=test test/run.jl matrix_operand_products matrix_vector_assignment`.
 
+`plate_derived_matrix_products.jl` checks bare `*` whose matrix operand is
+known only once the model is finished, times a vector (snag
+`rkbrmi-plate-der-ba22f660`): `stack(cells) * exp.(w)` from `@plate` cells,
+a square matrix (Julia's matrix-vector product, with the warning naming the
+earlier elementwise meaning) beside its explicit `.*`, an AR(1) `@scan` per
+direction laid out as a matrix and exponentiated, a matrix declared below
+its product, a scalar a call reveals times a model matrix, merged fragments
+in either order, the builder's decision for a function passed by name in a
+model without a plate, and a refused product of mismatched shapes. RK
+densities and Enzyme gradients are checked against plain-Julia oracles on
+synthetic data. Run it with
+`julia --project=test test/run.jl plate_derived_matrix_products plate_output_matrix_products`.
+
 `rk_range_colon_reads.jl` checks a range read in a block that also indexes
 with a bare `:`, which the macro binds as a column: rows and columns `a:b` of a
 model matrix (`a` and `b` numbers bound as data) in a likelihood and in

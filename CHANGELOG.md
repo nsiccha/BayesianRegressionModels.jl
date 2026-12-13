@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.588
+
+- Bare `*` between a value built from `@plate` outputs (or declared below the
+  product) and a vector is now decided once the model is finished, as for
+  any other operand: Julia's matrix product when that value is a matrix,
+  for example `stack(cells) * exp.(w)` (3 × 2 times 2 entries gives 3
+  entries). Up to 0.2.587 the builder made it the entrywise `*` before the
+  shape was known, so a non-square matrix failed at the first evaluation with
+  `DimensionMismatch` and a square one silently broadcast; the square case
+  now warns once that earlier releases broadcast it. A product with a scalar
+  that only a call reveals (`sum(w) * M`) scales the matrix instead of being
+  refused.
+
 ## 0.2.587
 
 - `rk_centering_cells` now exports random-effect blocks whose `r2d2` prior

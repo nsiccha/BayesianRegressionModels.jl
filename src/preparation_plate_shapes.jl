@@ -45,8 +45,10 @@ function _brm_is_plate_declaration(x::ExprColumn{typeof(~)})
         first(getargs(law)) isa _BRMInlineBody
 end
 
-# The probe of a finished model. `nothing` when it declares no plate.
-function _brm_plate_shape_probe(entries)
+# The probe of a finished model. `nothing` when it declares no plate, unless
+# `model`: then a probe of its declarations alone, whose names passed as
+# functions (`reduce(vcat, parts)`) resolve in `Main`.
+function _brm_plate_shape_probe(entries; model::Bool=false)
     declarations = Dict{Symbol,Any}()
     writers = Dict{Symbol,Any}()
     scope = nothing
@@ -62,9 +64,9 @@ function _brm_plate_shape_probe(entries)
             output === key || (writers[output] = backing)
         end
     end
-    isnothing(scope) && return nothing
-    _BRMShapeProbe(IdDict{Any,Any}(), declarations, writers, IdDict{Any,Any}(), scope,
-        Set{Symbol}())
+    isnothing(scope) && !model && return nothing
+    _BRMShapeProbe(IdDict{Any,Any}(), declarations, writers, IdDict{Any,Any}(),
+        something(scope, Main), Set{Symbol}())
 end
 
 # A name no statement of the model declares. While the builder runs it may
@@ -372,29 +374,51 @@ function _brm_rebind_value(x::ExprColumn{typeof(_brm_matvec)}, s::_BRMPlateProdu
     end
     ExprColumn(_brm_matvec, a, b)
 end
+# A product the builder could not decide (`_brm_pending_product`), such as a
+# matrix built from plate cells times a vector: decided now that the cells
+# have shapes, exactly as the builder decides a product whose shapes it
+# knows. An operand still unbound (a fragment awaiting `merge`) keeps it
+# pending; a shape the probe cannot learn keeps the entrywise `*` the builder
+# gave such a product before.
+function _brm_rebind_value(x::ExprColumn{typeof(_brm_pending_product)}, s::_BRMPlateProducts)
+    a, b = map(arg -> _brm_rebind_value(arg, s), getargs(x))
+    s.changed[] = true
+    product = _brm_value_matrix_product(a, b, s.probe)
+    isnothing(product) ? ExprColumn(*, a, b) : product
+end
 
-# Whether a value holds a matrix product the builder kept unresolved. Each
-# declaration is visited once: statements share the declarations they read.
-_brm_holds_matvec(@nospecialize(_x), _seen) = false
-function _brm_holds_matvec(@nospecialize(x::NamedColumn), seen)
+const _BRM_KEPT_PRODUCTS = (_brm_matvec, _brm_pending_product)
+# Whether a value holds a product the builder kept unresolved, one whose
+# function `products` holds. Each declaration is visited once: statements
+# share the declarations they read.
+_brm_holds_matvec(@nospecialize(_x), _seen, _products=_BRM_KEPT_PRODUCTS) = false
+function _brm_holds_matvec(@nospecialize(x::NamedColumn), seen, products=_BRM_KEPT_PRODUCTS)
     payload = parent(x)
     payload isa Union{DataColumn,MissingColumn} && return false
     x in seen && return false
     push!(seen, x)
-    _brm_holds_matvec(payload, seen)
+    _brm_holds_matvec(payload, seen, products)
 end
-Base.@nospecializeinfer _brm_holds_matvec(@nospecialize(x::ExprColumn), seen) =
-    getf(x) === _brm_matvec || _brm_any_child(child -> _brm_holds_matvec(child, seen), x)
-Base.@nospecializeinfer _brm_holds_matvec(@nospecialize(x::Union{Tuple,AbstractArray}), seen) =
-    any(child -> _brm_holds_matvec(child, seen), x)
-_brm_holds_matvec(::AbstractArray{<:Number}, _seen) = false
+Base.@nospecializeinfer _brm_holds_matvec(@nospecialize(x::ExprColumn), seen,
+        products=_BRM_KEPT_PRODUCTS) = getf(x) in products ||
+    _brm_any_child(child -> _brm_holds_matvec(child, seen, products), x)
+Base.@nospecializeinfer _brm_holds_matvec(@nospecialize(x::Union{Tuple,AbstractArray}), seen,
+        products=_BRM_KEPT_PRODUCTS) = any(child -> _brm_holds_matvec(child, seen, products), x)
+_brm_holds_matvec(::AbstractArray{<:Number}, _seen, _products=_BRM_KEPT_PRODUCTS) = false
 
 Base.@nospecializeinfer function _brm_bind_plate_products(@nospecialize(brmi::BRMI))
     entries = _brm_operation_entries(brmi)
     seen = Base.IdSet{Any}()
     any(entry -> _brm_holds_matvec(last(entry), seen), entries) || return brmi
     probe = _brm_plate_shape_probe(entries)
-    isnothing(probe) && return brmi
+    if isnothing(probe)
+        # No plate: only a pending product is left to decide, whose operand
+        # read a name before its declaration or a function passed by name.
+        pending = Base.IdSet{Any}()
+        any(entry -> _brm_holds_matvec(last(entry), pending, (_brm_pending_product,)),
+            entries) || return brmi
+        probe = _brm_plate_shape_probe(entries; model=true)
+    end
     pass = _BRMPlateProducts(probe, IdDict{Any,Any}(), Ref(false))
     resolved = Any[_brm_rebind_value(op, pass) for (_, op) in entries]
     pass.changed[] || return brmi
