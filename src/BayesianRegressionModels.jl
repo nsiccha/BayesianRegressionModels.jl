@@ -300,7 +300,7 @@ export weighted, AbstractWeights, AnalyticWeights, FrequencyWeights,
        ProbabilityWeights, UnitWeights, Weights,
        aweights, fweights, pweights, uweights, weights
 export brm_rw2_coordinates
-export me, mi, s, t2, ar, dar, rw, cdar, car, gmrf, mo, mo1, hsgp, multigroup, OrderedLogistic, Ordinal,
+export me, mi, s, t2, ar, dar, rw, cdar, car, gmrf, mo, mo1, hsgp, cov_by, multigroup, OrderedLogistic, Ordinal,
        OrdinalStructure, Cumulative, StoppingRatio,
        OrdinalLink, LogitLink, ProbitLink, CloglogLink, Horseshoe,
        CategoricalLogit, ZeroInflatedPoisson, HurdlePoisson, NegativeBinomial2,

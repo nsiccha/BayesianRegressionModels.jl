@@ -164,6 +164,40 @@ instead of failing at run time.
   the sources (`--dry-run` lists the changes) and names the statements it
   could not place. The header of `tools/explicit_syntax.jl` has the commands.
 
+## 0.2.589
+
+- `hsgp(x...; cov = cov_by(code, K1, K2, …))` chooses the term's kernel from
+  data: the integer `code` (a data field, or `constant(expr)`) in `1:K`
+  selects one of the listed literal kernels (`:exp_quad`, `:matern12`,
+  `:matern32`, `:matern52`, `:periodic`; `:exponential` names `:matern12`).
+  One RKBRMI program and one Stan program serve every code, and at each code
+  the term has the literal kernel's density, gradient and length-scale floor.
+  Without `:periodic` in the list the term takes every Matérn option except
+  `centeredness=` and `cor = multigroup(...)`. With `:periodic` it needs one
+  raw-data isotropic axis and `period=` (plus `c=`, default 1.5, or
+  `domain=`, for the sine kernels), and refuses `by=`, `orthogonal_to=`,
+  `extrapolate=`, hyper-predictors and `centeredness=`. A frozen replay keeps
+  the fitted code. `cov_by` is exported.
+- `hsgp(...; k = 0)` (on any axis) leaves the basis empty: the term adds zero,
+  its length-scale floor is 0, and its `sd(...)` and `length_scale(...)` stay
+  in the model, informed by their priors alone. A `k` read from data emits one
+  program for every value, `0` and `1` included, so it switches the term off
+  without another program. A term whose `k` is a literal positive number
+  emits the program it did before.
+
+## 0.2.588
+
+- Bare `*` between a value built from `@plate` outputs (or declared below the
+  product) and a vector is now decided once the model is finished, as for
+  any other operand: Julia's matrix product when that value is a matrix,
+  for example `stack(cells) * exp.(w)` (3 × 2 times 2 entries gives 3
+  entries). Up to 0.2.587 the builder made it the entrywise `*` before the
+  shape was known, so a non-square matrix failed at the first evaluation with
+  `DimensionMismatch` and a square one silently broadcast; the square case
+  now warns once that earlier releases broadcast it. A product with a scalar
+  that only a call reveals (`sum(w) * M`) scales the matrix instead of being
+  refused.
+
 ## 0.2.587
 
 - `rk_centering_cells` now exports random-effect blocks whose `r2d2` prior

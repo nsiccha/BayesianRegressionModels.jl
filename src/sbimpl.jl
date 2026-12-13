@@ -641,21 +641,40 @@ _sb_hsgp_latent_submodel(::Val{:intercept}) = :_sb_hsgp_latent_centered
 # A Matérn kernel's submodel is its squared-exponential sibling's with the
 # Matérn spectral density (the StanBlocks extension's `_sb_hsgp_matern_spectrum`),
 # named `<sibling>_matern`; the smoothness `nu` is its one extra input.
-_sb_hsgp_spectrum_submodel(name::Symbol, cov::Symbol) =
+# A kernel chosen by data (`cov = cov_by(…)`, decision 0a7g2lw) takes the
+# sibling's `<sibling>_kernel` variant whichever kernel its code selects.
+_sb_hsgp_spectrum_submodel(name::Symbol, cov::Symbol, choice=nothing) =
+    choice !== nothing ? Symbol(name, :_kernel) :
     cov === :exp_quad ? name : _brm_hsgp_matern(cov) ? Symbol(name, :_matern) :
     error("sbimpl: internal error — HSGP spectrum `$(repr(cov))` has no submodel")
 # `nu` is the static datum `key`, so the three Matérn kernels share one Stan
 # program (user principle `0ikeidi`); the term's formula fixes it, and a replay
-# keeps it.
-function _sb_hsgp_spectrum_inputs!(data, cov::Symbol, key::Symbol)
+# keeps it. A kernel chosen by data also passes its family (1 squared
+# exponential, 2 Matérn, 3 periodic) as the static datum `kernel_key`, and `nu`
+# is Matérn 1/2's for a non-Matérn kernel, which does not read it.
+function _sb_hsgp_spectrum_inputs!(data, cov::Symbol, key::Symbol;
+                                   choice=nothing, kernel_key=nothing)
+    if choice !== nothing
+        kernel_key === nothing && error(
+            "sbimpl: internal error — a data-chosen HSGP kernel needs its family's key")
+        data[key] = _brm_hsgp_matern(cov) ? _brm_hsgp_matern_nu(cov) : 0.5
+        data[kernel_key] = cov === :periodic ? 3 : _brm_hsgp_matern(cov) ? 2 : 1
+        _sb_record_static!(data, key)
+        _sb_record_static!(data, kernel_key)
+        return (; kernel=kernel_key, nu=key)
+    end
     _brm_hsgp_matern(cov) || return (;)
     data[key] = _brm_hsgp_matern_nu(cov)
     _sb_record_static!(data, key)
     (; nu=key)
 end
 # Its preprocessing record names a Matérn kernel; a squared-exponential record
-# stays as it was, and replay reads its absence as `:exp_quad`.
-_sb_hsgp_spectrum_const(cov::Symbol) = cov === :exp_quad ? (;) : (; cov)
+# stays as it was, and replay reads its absence as `:exp_quad`. A data-chosen
+# kernel's record names the selected one and keeps the listed kernels and the
+# code (`kernels`, `code`).
+_sb_hsgp_spectrum_const(cov::Symbol, choice=nothing) =
+    choice !== nothing ? (; cov, kernels=choice.kernels, code=choice.code) :
+    cov === :exp_quad ? (;) : (; cov)
 
 
 # `cor=multigroup(coordinates, lambda; k)`: `beta` is the `k^D x n_basis`
@@ -3401,8 +3420,12 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             merge(c, (; projection=space.projection)), e.raw_ref, false)
     elseif e.kind === :hsgp && get(e.const_, :cov, :exp_quad) === :periodic
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
+        # A data-chosen kernel that selected the periodic one holds its
+        # harmonics as the one column of `omega2`.
         replay_and_bind(_sb_hsgp_replay_input(df, e; allow_empty=true), :primary => key,
-                        :harmonics => e.const_.harmonics_key,
+                        (haskey(e.const_, :omega2_key) ?
+                            :omega2 => e.const_.omega2_key :
+                            :harmonics => e.const_.harmonics_key),
                         :rho_lower => e.const_.rho_lower_key)
     elseif e.kind === :hsgp
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
@@ -7654,6 +7677,15 @@ _sb_gp_rho_lhs(::Val{:_sb_hsgp_by_aniso_levelcor_matern}) = :(rho :: vector[n_ax
 _sb_gp_rho_lhs(::Val{:_sb_hsgp_latent_matern}) = :rho_iso
 _sb_gp_rho_lhs(::Val{:_sb_hsgp_latent_orthogonal_matern}) = :rho_iso
 _sb_gp_rho_lhs(::Val{:_sb_hsgp_latent_centered_matern}) = :rho_iso
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_kernel}) = :rho_iso
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_aniso_kernel}) = :(rho :: vector[n_axes])
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_by_kernel}) = :rho_iso
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_by_aniso_kernel}) = :(rho :: vector[n_axes])
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_by_levelcor_kernel}) = :rho_iso
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_by_aniso_levelcor_kernel}) = :(rho :: vector[n_axes])
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_latent_kernel}) = :rho_iso
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_latent_orthogonal_kernel}) = :rho_iso
+_sb_gp_rho_lhs(::Val{:_sb_hsgp_latent_centered_kernel}) = :rho_iso
 
 function _sb_gp_prior_stmt(lhs, cfg)
     stmts = Any[]
@@ -11834,9 +11866,16 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
     n_axes = length(args)
     K, c = _brm_hsgp_options(kw, n_axes)
     cov = _brm_gp_cov(kw, :hsgp)
+    # A kernel chosen by data (`cov = cov_by(…)`, decision 0a7g2lw): `cov` is
+    # the selected one, and every code emits the same Stan program.
+    choice = _brm_hsgp_kernel_choice(kw)
+    cyclic = _brm_hsgp_cyclic(choice)
+    cyclic && !isempty(hyper_plans) && error(
+        "sbimpl: `hsgp(...; cov = cov_by(…))` lists `:periodic`, whose term takes " *
+        "no hyper-predictors")
     period = _brm_gp_period(kw, :hsgp, cov)
     options = _brm_hsgp_extended_options(kw, n_axes, cov; latent=!is_raw)
-    cov === :periodic && return _sb_hsgp_periodic_term!(
+    cov === :periodic && !cyclic && return _sb_hsgp_periodic_term!(
         stmts, data, t, names, raw, is_raw, K, kw, period, term_overrides,
         target, options; scope=term_scope)
     axes_suffix = join(string.(names), "_")
@@ -11887,11 +11926,20 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
         _sb_hsgp_floor_check(term_overrides, t, rho_lower,
             _brm_hsgp_floor_geometry(K, c, domain_fits, true),
             _brm_hsgp_floor_remedy(true))
+        # A data-chosen kernel's floor, or one of a `k` read from data, is a
+        # datum, so the program is every code's and every `k`'s.
+        if choice !== nothing || _brm_hsgp_data_k(kw)
+            rho_lower_name = Symbol(:rho_lower_hsgp_, suffix)
+            data[rho_lower_name] = rho_lower
+            _sb_record_static!(data, rho_lower_name)
+            rho_lower = rho_lower_name
+        end
         submodel = _sb_gp_submodel_expr(_sb_hsgp_spectrum_submodel(
-            _sb_hsgp_latent_submodel(orthogonal_to), cov), term_overrides, t)
+            _sb_hsgp_latent_submodel(orthogonal_to), cov, choice), term_overrides, t)
         push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(
             submodel, term_overrides, t; data, stem=col_name, x=x_name, omega2=omega2_name, center, L, rho_lower,
-            _sb_hsgp_spectrum_inputs!(data, cov, Symbol(:nu_hsgp_, suffix))...)))
+            _sb_hsgp_spectrum_inputs!(data, cov, Symbol(:nu_hsgp_, suffix); choice,
+                kernel_key=Symbol(:kernel_hsgp_, suffix))...)))
         return col_name
     end
 
@@ -11971,7 +12019,7 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
         preproc_const = (; fits, K, c, iso, domain_fits, orthogonal_to,
              omega2_key=omega2_name, rho_lower_key=rho_lower_name,
              _sb_hsgp_option_const(options, fitted.support)..., floor_const...,
-             _sb_hsgp_spectrum_const(cov)...)
+             _sb_hsgp_spectrum_const(cov, choice)...)
         isnothing(basis.projection) ||
             (preproc_const = merge(preproc_const, (; basis.projection, level_index)))
         _sb_record_preproc!(data, PHI_name, PreprocEntry(:hsgp, preproc_const,
@@ -11990,10 +12038,11 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
         end
         level_arguments = _sb_hsgp_level_arguments!(data, lc, col_name)
         spectrum_inputs = _sb_hsgp_spectrum_inputs!(
-            data, cov, Symbol(:nu_hsgp_, suffix, :_by_, gname))
+            data, cov, Symbol(:nu_hsgp_, suffix, :_by_, gname); choice,
+            kernel_key=Symbol(:kernel_hsgp_, suffix, :_by_, gname))
         if isnothing(rho_plan) && isnothing(sigma_plan)
             submodel = _sb_gp_submodel_expr(
-                _sb_hsgp_spectrum_submodel(_sb_hsgp_level_submodel(lc, iso), cov),
+                _sb_hsgp_spectrum_submodel(_sb_hsgp_level_submodel(lc, iso), cov, choice),
                 term_overrides, t)
             push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(
                 submodel, term_overrides, t; data, stem=col_name, PHI=PHI_name, omega2=omega2_name,
@@ -12011,7 +12060,8 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
                 "which prepass 2.5 should have stashed")
             submodel = _sb_hsgp_by_hyper_model(
                 term_overrides, t, rho_plan, sigma_plan, lc;
-                matern=_brm_hsgp_matern(cov))
+                matern=choice === nothing && _brm_hsgp_matern(cov),
+                kernel=choice !== nothing)
             push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(
                 submodel, term_overrides, t; data, stem=col_name, PHI=PHI_name, omega2=omega2_name,
                 rho_lower=rho_lower_name, beta=info.block_name,
@@ -12025,6 +12075,33 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
     omega2_name = Symbol(:omega2_hsgp_, suffix)
     rho_lower_name = Symbol(:rho_lower_hsgp_, suffix)
     centeredness_name = Symbol(:centeredness_hsgp_, suffix)
+    spectrum_inputs() = _sb_hsgp_spectrum_inputs!(data, cov, Symbol(:nu_hsgp_, suffix);
+        choice, kernel_key=Symbol(:kernel_hsgp_, suffix))
+    if cyclic && cov === :periodic
+        # A data-chosen kernel that selects the periodic one: its cosine and
+        # sine columns, with their harmonic indices as the one column of
+        # `omega2`, in the program every code of the term emits (`_sb_hsgp_kernel`).
+        K1 = only(K)
+        _sb_hsgp_periodic_frozen_check(data, PHI_name, names, K1, period, options)
+        basis = _brm_hsgp_basis_state(
+            (only(axes),), (K1,), :periodic, true, period; options.anchor, mask)
+        data[PHI_name] = basis.PHI
+        data[omega2_name] = reshape(basis.harmonics, :, 1)
+        data[rho_lower_name] = basis.rho_lower
+        floor_const = _sb_hsgp_floor_check(term_overrides, t, basis.rho_lower,
+            _brm_hsgp_periodic_floor_geometry(K1, period),
+            _BRM_HSGP_PERIODIC_FLOOR_REMEDY)
+        _sb_record_preproc!(data, PHI_name, PreprocEntry(:hsgp,
+            (; period, K=K1, iso=true, omega2_key=omega2_name,
+             rho_lower_key=rho_lower_name, _sb_hsgp_option_const(options, nothing)...,
+             floor_const..., _sb_hsgp_spectrum_const(cov, choice)...),
+            names, false))
+        submodel = _sb_gp_submodel_expr(:_sb_hsgp_kernel, term_overrides, t)
+        push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(
+            submodel, term_overrides, t; data, stem=col_name, PHI=PHI_name,
+            omega2=omega2_name, rho_lower=rho_lower_name, spectrum_inputs()...)))
+        return _sb_hsgp_gather!(stmts, col_name, at, multiply)
+    end
     fitted = _sb_hsgp_fit_for_emission(
         data, PHI_name, names, axes, K, c, iso,
         domain_fits, orthogonal_to, options, mask)
@@ -12045,7 +12122,7 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
                      projection_sources=map(g -> g.source, projection_groups),
                      omega2_key=omega2_name, rho_lower_key=rho_lower_name,
                      _sb_hsgp_option_const(options, fitted.support)...,
-                     floor_const..., _sb_hsgp_spectrum_const(cov)...)
+                     floor_const..., _sb_hsgp_spectrum_const(cov, choice)...)
     partial && (preproc_const = merge(preproc_const, (; centeredness)))
     isnothing(basis.projection) ||
         (preproc_const = merge(preproc_const, (; basis.projection)))
@@ -12054,7 +12131,7 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
     submodel_name = if partial
         iso ? :_sb_hsgp_partial : :_sb_hsgp_partial_aniso
     else
-        _sb_hsgp_spectrum_submodel(iso ? :_sb_hsgp : :_sb_hsgp_aniso, cov)
+        _sb_hsgp_spectrum_submodel(iso ? :_sb_hsgp : :_sb_hsgp_aniso, cov, choice)
     end
     rho_plan = _sb_hyper_plan_for(hyper_plans, :length_scale)
     sigma_plan = _sb_hyper_plan_for(hyper_plans, :sd)
@@ -12071,7 +12148,7 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
         rho_lower=rho_lower_name, centeredness=centeredness_name) :
         _sb_term_model_call(submodel, term_overrides, t; data, stem=col_name, PHI=PHI_name,
                             omega2=omega2_name, rho_lower=rho_lower_name,
-                            _sb_hsgp_spectrum_inputs!(data, cov, Symbol(:nu_hsgp_, suffix))...)
+                            spectrum_inputs()...)
     push!(stmts, Expr(:call, :~, col_name, call))
     _sb_hsgp_gather!(stmts, col_name, at, multiply)
 end

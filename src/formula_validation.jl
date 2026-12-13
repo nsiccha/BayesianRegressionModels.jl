@@ -73,6 +73,37 @@ function _check_term_kwargs(::typeof(hsgp), kw)
     haskey(kw, :cor) && !haskey(kw, :by) && error(
         "hsgp: `cor=` correlates the levels of the `by=` grouping; give " *
         "`hsgp(x...; by=g, cor=Omega)` a `by=`")
+    # `cov = cov_by(code, …)`: checked here for its kernels and the options they
+    # all take; its code is data, read once the declaration is bound.
+    choice = _brm_hsgp_kernel_choice(kw; bound=false)
+    if choice !== nothing
+        haskey(kw, :periodic) && error(
+            "hsgp: `periodic=` combines spatial squared-exponential axes with one " *
+            "periodic axis and takes no `cov=`; `cov_by(…)` chooses the kernel of " *
+            "an ordinary `hsgp` term")
+        get(kw, :cor, nothing) isa ExprColumn{typeof(multigroup)} && error(
+            "hsgp: `cov = cov_by(…)` with `cor=multigroup(...)` is not supported: " *
+            "the multigroup coherence is derived for the squared-exponential " *
+            "kernel alone; correlate the levels with `cor=Omega` or a known " *
+            "correlation matrix")
+        haskey(kw, :centeredness) && error(
+            "hsgp: `cov = cov_by(…)` does not take `centeredness=`: partial " *
+            "centering is built for the squared-exponential spectrum alone")
+        if _brm_hsgp_cyclic(choice)
+            for key in (:by, :orthogonal_to, :extrapolate)
+                haskey(kw, key) && error(
+                    "hsgp: `cov = cov_by(…)` lists `:periodic`, whose cosine/sine " *
+                    "basis does not take `$key=`; list only the sine-basis kernels " *
+                    "to use it")
+            end
+            _brm_gp_iso(kw, :hsgp) || error(
+                "hsgp: `cov = cov_by(…)` lists `:periodic`, which has one axis and " *
+                "one length scale; `iso=false` has no meaning there")
+        end
+        _brm_gp_period(kw, :hsgp, first(choice.kernels); bound=false)
+        _brm_gp_iso(kw, :hsgp)
+        return nothing
+    end
     cov = _brm_gp_cov(kw, :hsgp)
     # The multigroup coherence is the squared-exponential kernel's
     # (src/level_correlation.jl); a Matérn term's levels take `cor=Omega` or a

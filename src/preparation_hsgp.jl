@@ -58,11 +58,20 @@ _brm_hsgp_options(kw, n_axes::Int) = begin
     for key in (:k, :c, :domain, :period, :anchor)
         _brm_check_frozen_setting(:hsgp, key, get(kw, key, nothing))
     end
+    # `k = 0` empties the basis: the term adds zero (decision 0a7g2lw).
     K = _brm_axis_option(:hsgp, :k, get(kw, :k, 20), n_axes,
-        x -> x isa Integer && !(x isa Bool) && x >= 1, "positive integers")
+        x -> x isa Integer && !(x isa Bool) && x >= 0, "nonnegative integers")
     c = _brm_axis_option(:hsgp, :c, get(kw, :c, 1.5), n_axes,
         x -> x isa Real && isfinite(x) && x > 1, "finite real values greater than 1")
     Tuple(Int(x) for x in K), Tuple(Float64(x) for x in c)
+end
+
+# Whether a term reads its basis size from the data (a data field or
+# `constant(expr)`), so that one program serves every size, `k = 0` and
+# `k = 1` included.
+function _brm_hsgp_data_k(kw)
+    value = get(kw, :k, nothing)
+    any(item -> item isa NamedColumn, value isa Tuple ? value : (value,))
 end
 
 # Partial-centering coordinates are defined per tensor-product basis weight.
@@ -183,7 +192,86 @@ _brm_hsgp_matern_nu(cov::Symbol) = _BRM_HSGP_MATERN_NU[cov]
 _brm_hsgp_cov_name(cov) = cov isa Symbol && haskey(_BRM_HSGP_COVARIANCE_ALIASES, cov) ?
     _BRM_HSGP_COVARIANCE_ALIASES[cov] : cov
 
+# `cov = cov_by(code, K1, K2, …)` (snag hsgp-runtime-cov-2c2f6299, decision
+# 0a7g2lw): the listed literal kernels and the integer `code` in `1:K` that
+# selects one, read from the data as `k` is. A term is prepared as its selected
+# kernel's (its basis, weights and floor, so every per-kernel reader below sees
+# that kernel); the backends emit one program for every listed kernel and read
+# the selection as data. `source` names the data field holding the code
+# (`nothing` for a literal code). A data-free declaration (`bound=false`) has no
+# code yet; it is checked for everything but the code's value, and `code` is 0.
+struct _BRMHSGPKernelChoice
+    kernels::Tuple{Vararg{Symbol}}
+    code::Int
+    source::Union{Nothing,Symbol}
+end
+_brm_hsgp_selected(choice::_BRMHSGPKernelChoice) = choice.kernels[choice.code]
+_brm_hsgp_cyclic(choice::_BRMHSGPKernelChoice) = :periodic in choice.kernels
+_brm_hsgp_cyclic(::Nothing) = false
+
+_brm_is_cov_by(value) = value isa ExprColumn && getf(value) === cov_by
+
+function _brm_hsgp_kernel_choice(kw; bound::Bool=true)
+    value = get(kw, :cov, nothing)
+    _brm_is_cov_by(value) || return nothing
+    isempty(getkwargs(value)) || error(
+        "hsgp: `cov_by(code, K1, K2, …)` takes no keywords")
+    args = getargs(value)
+    length(args) >= 2 || error(
+        "hsgp: `cov = cov_by(code, K1, K2, …)` needs a code and at least one kernel")
+    kernels = map(Base.tail(args)) do kernel
+        canonical = _brm_hsgp_cov_name(kernel isa QuoteNode ? kernel.value : kernel)
+        canonical isa Symbol && canonical in _BRM_HSGP_COVARIANCES || error(
+            "hsgp: `cov_by(code, …)` lists literal kernels, " *
+            join(("`$(repr(c))`" for c in _BRM_HSGP_COVARIANCES), ", ") *
+            " (and `:exponential`, brms's name for `:matern12`), got $(repr(kernel))")
+        canonical
+    end
+    allunique(kernels) || error(
+        "hsgp: `cov_by(code, …)` lists each kernel once, got " *
+        join(map(repr, kernels), ", "))
+    raw = first(args)
+    source = raw isa NamedColumn ? name(raw) : nothing
+    code = _brm_axis_option_value(raw)
+    if code isa NamedColumn
+        bound && error(
+            "hsgp: `cov = cov_by($(name(code)), …)` reads `$(name(code))`, which holds " *
+            "no data value here; pass it as a data field or declare it " *
+            "`$(name(code)) = constant(expr)`")
+        return _BRMHSGPKernelChoice(Tuple(kernels), 0, source)
+    end
+    # A whole-number float (a code passed from R, say) is that integer.
+    code isa Real && !(code isa Bool) && isfinite(code) && isinteger(code) || error(
+        "hsgp: the code of `cov = cov_by(code, …)` must be one integer, got $(repr(code))")
+    1 <= code <= length(kernels) || error(
+        "hsgp: the `cov_by` code is $code, outside 1:$(length(kernels)) (one per " *
+        "listed kernel, in the order written)")
+    _brm_check_frozen_setting(:hsgp, :cov, raw)
+    _BRMHSGPKernelChoice(Tuple(kernels), Int(code), source)
+end
+
+# The kernels a term may run: those it lists, or its one literal kernel.
+function _brm_hsgp_kernels(kw; bound::Bool=true)
+    choice = _brm_hsgp_kernel_choice(kw; bound)
+    choice === nothing ? (_brm_gp_cov(kw, :hsgp),) : choice.kernels
+end
+
+# The data field holding a `cov_by` code, with the value the fit used.
+function _brm_hsgp_kernel_setting_fields(kw)
+    value = get(kw, :cov, nothing)
+    _brm_is_cov_by(value) || return ()
+    code = first(getargs(value))
+    code isa NamedColumn && parent(code) isa DataColumn || return ()
+    (name(code) => parent(parent(code)),)
+end
+
 _brm_gp_cov(kw, label::Symbol) = begin
+    if _brm_is_cov_by(get(kw, :cov, nothing))
+        label === :hsgp || error(
+            "sbimpl: `$label(...; cov=cov_by(…))`: a kernel chosen by data is " *
+            "available on the Hilbert-space approximation, `hsgp(...; cov=cov_by(…))`")
+        return _brm_hsgp_selected(_brm_hsgp_kernel_choice(kw))
+    end
     cov = get(kw, :cov, :exp_quad)
     if label === :hsgp
         cov = _brm_hsgp_cov_name(cov)
@@ -206,15 +294,20 @@ end
 
 # `period` is the periodic kernel's formula constant: required with
 # `cov=:periodic`, meaningless (and refused) otherwise.
+# A `cov_by` that lists `:periodic` reads `period` whichever kernel its code
+# selects, so one program serves every code.
 function _brm_gp_period(kw, label::Symbol, cov::Symbol; bound=true)
-    if cov !== :periodic
+    choice = label === :hsgp ? _brm_hsgp_kernel_choice(kw; bound) : nothing
+    if choice === nothing ? cov !== :periodic : !_brm_hsgp_cyclic(choice)
         haskey(kw, :period) && error(
             "sbimpl: `$label(...; period=...)` is meaningful only with " *
-            "`cov=:periodic` (got `cov=$(repr(cov))`)")
+            "`cov=:periodic`" * (choice === nothing ? " (got `cov=$(repr(cov))`)" :
+                " or a `cov_by` that lists it"))
         return nothing
     end
     haskey(kw, :period) || error(
-        "sbimpl: `$label(...; cov=:periodic)` requires a numeric `period=` " *
+        "sbimpl: `$label(...; cov=$(choice === nothing ? ":periodic" : "cov_by(…, :periodic, …)"))` " *
+        "requires a numeric `period=` " *
         "formula constant (the kernel's period on the axis's own scale)")
     period = _brm_axis_option_value(kw[:period])
     # A component's data-free inventory can inspect its declaration before
@@ -234,9 +327,10 @@ end
 const _BRM_HSGP_EXTRAPOLATE = (:error, :clamp)
 
 function _brm_hsgp_extrapolate(kw, cov::Symbol)
-    haskey(kw, :extrapolate) && cov === :periodic && error(
-        "sbimpl: `hsgp(...; cov=:periodic)` does not accept `extrapolate=`: " *
-        "the periodic basis has no interval to leave")
+    haskey(kw, :extrapolate) && (cov === :periodic ||
+        _brm_hsgp_cyclic(_brm_hsgp_kernel_choice(kw; bound=false))) && error(
+        "sbimpl: `hsgp(...; cov=$(cov === :periodic ? ":periodic" : "cov_by(…, :periodic, …)"))` " *
+        "does not accept `extrapolate=`: the periodic basis has no interval to leave")
     value = get(kw, :extrapolate, :error)
     value in _BRM_HSGP_EXTRAPOLATE || error(
         "sbimpl: `hsgp(...; extrapolate=...)` supports `:error` and `:clamp`, " *
@@ -387,7 +481,7 @@ end
 # widens the half-width exactly as a training value would; the center stays
 # the training mean.
 _brm_fit_hsgp(raw::AbstractVector{<:Real}, K::Integer, c::Real; anchor=nothing) = begin
-    K >= 1 || error("hsgp: k must be >= 1 (got $K)")
+    K >= 0 || error("hsgp: k must be >= 0 (got $K)")
     c > 1  || error("hsgp: c must be > 1 (got $c)")
     mu, deviation = _brm_hsgp_fitted_center(raw,
         !isnothing(anchor) && !isempty(raw) && anchor != first(raw))
@@ -561,7 +655,7 @@ end
 # harmonic index the Stan-side spectral weight reads.
 function _brm_apply_hsgp_periodic(period::Real, raw::AbstractVector{<:Real},
                                  K::Integer)
-    K >= 1 || error("hsgp: k must be >= 1 (got $K)")
+    K >= 0 || error("hsgp: k must be >= 0 (got $K)")
     period > 0 || error("hsgp: period must be positive (got $period)")
     PHI, rows = _brm_hsgp_periodic_rows_of_distinct(raw, K, 2pi / period)
     _brm_gather_rows(PHI, rows)

@@ -447,6 +447,7 @@ brm_multigroup_field
 brm_rw2_coordinates
 car
 cdar
+cov_by
 dar
 gmrf
 gp

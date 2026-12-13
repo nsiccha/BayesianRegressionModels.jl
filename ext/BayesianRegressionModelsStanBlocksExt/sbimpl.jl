@@ -3389,6 +3389,24 @@ StanBlocks.@deffun begin
         return rv
     end
 
+    # The spectral weights of the kernel an HSGP term's data code selects
+    # (`hsgp(...; cov=cov_by(code, K1, K2, …))`, decision 0a7g2lw): `kernel` is
+    # its family, 1 squared exponential, 2 Matérn of smoothness `nu`, 3
+    # periodic, whose `omega2` is one column of harmonic indices and whose
+    # length scale is the one in `rho`. The kernel is data, so one Stan program
+    # serves every code of the term.
+    @stanonly brm_hsgp_kernel_sqrt_spd(omega2::matrix[m, d], sigma::real,
+                                        rho::vector[d], kernel::int,
+                                        nu::real)::vector[m] = begin
+        if kernel == 3
+            return brm_hsgp_periodic_sqrt_spd(col(omega2, 1), sigma, rho[1])
+        end
+        if kernel == 2
+            return brm_hsgp_matern_sqrt_spd(omega2, sigma, rho, nu)
+        end
+        return brm_hsgp_sqrt_spd(omega2, sigma, rho)
+    end
+
     # A model-derived HSGP axis is not available while Julia materialises the
     # data dictionary, so its eigenfunctions have to be evaluated inside Stan.
     # `omega2`, `center`, and `L` still describe one FIXED approximation domain;
@@ -3523,6 +3541,23 @@ StanBlocks.@deffun begin
             rho_g = fmax(rho_vec[g], rho_lower)
             sqrt_spd_g = brm_hsgp_matern_sqrt_spd(
                 omega2, sigma_vec[g], rep_vector(rho_g, d), nu)
+            for b in 1:m
+                rv[g, b] = sqrt_spd_g[b]
+            end
+        end
+        return rv
+    end
+
+    # The sibling of `brm_hsgp_by_hyper_sqrt_spd` whose kernel a data code
+    # selects (`brm_hsgp_kernel_sqrt_spd`; a grouped term lists no periodic one).
+    @stanonly brm_hsgp_kernel_by_hyper_sqrt_spd(omega2::matrix[m, d],
+            rho_vec::vector[gcount], sigma_vec::vector[gcount],
+            rho_lower::real, kernel::int, nu::real)::matrix[gcount, m] = begin
+        rv::matrix[gcount, m]
+        for g in 1:gcount
+            rho_g = fmax(rho_vec[g], rho_lower)
+            sqrt_spd_g = brm_hsgp_kernel_sqrt_spd(
+                omega2, sigma_vec[g], rep_vector(rho_g, d), kernel, nu)
             for b in 1:m
                 rv[g, b] = sqrt_spd_g[b]
             end
@@ -3794,6 +3829,40 @@ _sb_hsgp_by_aniso_matern = _sb_hsgp_matern_spectrum(_sb_hsgp_by_aniso)
 _sb_hsgp_by_levelcor_matern = _sb_level_correlated_input(_sb_hsgp_by_matern, :beta)
 _sb_hsgp_by_aniso_levelcor_matern =
     _sb_level_correlated_input(_sb_hsgp_by_aniso_matern, :beta)
+
+# `hsgp(...; cov=cov_by(code, K1, K2, …))` (decision 0a7g2lw): the
+# squared-exponential submodel with its spectral density replaced by the one of
+# the kernel the code selects (`brm_hsgp_kernel_sqrt_spd`), whose family
+# `kernel` and Matérn smoothness `nu` are data inputs. One Stan program serves
+# every code. Named `<sibling>_kernel` (`_sb_hsgp_spectrum_submodel`).
+function _sb_hsgp_kernel_spectrum(base::StanBlocks.SlicModel)
+    replaced = Ref(0)
+    function substitute(x)
+        x isa Expr || return x
+        args = map(substitute, x.args)
+        if x.head === :call && x.args[1] === :brm_hsgp_sqrt_spd
+            replaced[] += 1
+            return Expr(:call, :brm_hsgp_kernel_sqrt_spd, args[2:end]..., :kernel, :nu)
+        end
+        Expr(x.head, args...)
+    end
+    body = Expr(:block, map(substitute, base.model.args)...)
+    replaced[] == 1 || error(
+        "sbimpl: internal error — an HSGP variant with a data-chosen kernel expects " *
+        "one spectral density call in its squared-exponential sibling, found $(replaced[])")
+    _sb_slic(body, base.data, base.mod, base.observations)
+end
+
+_sb_hsgp_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp)
+_sb_hsgp_aniso_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp_aniso)
+_sb_hsgp_latent_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp_latent)
+_sb_hsgp_latent_orthogonal_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp_latent_orthogonal)
+_sb_hsgp_latent_centered_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp_latent_centered)
+_sb_hsgp_by_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp_by)
+_sb_hsgp_by_aniso_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp_by_aniso)
+_sb_hsgp_by_levelcor_kernel = _sb_level_correlated_input(_sb_hsgp_by_kernel, :beta)
+_sb_hsgp_by_aniso_levelcor_kernel =
+    _sb_level_correlated_input(_sb_hsgp_by_aniso_kernel, :beta)
 
 # `hsgp(x...; by=g, cor=multigroup(Omega, tau))`: basis column `b` of the level
 # weights is `chol(C_b) * beta[:, b]` with the frequency-dependent multigroup
@@ -5417,15 +5486,18 @@ function _sb_emit_mi!(stmts, data, key, lhs::ExprColumn, rhs)
 end
 
 # `matern`: the Matérn spectral density of smoothness `nu` (an input) in place
-# of the squared-exponential one, as `_sb_hsgp_matern_spectrum`.
+# of the squared-exponential one, as `_sb_hsgp_matern_spectrum`; `kernel`: the
+# one a data code selects (inputs `kernel` and `nu`), as `_sb_hsgp_kernel_spectrum`.
 function _sb_hsgp_by_hyper_model(term_overrides, t, rho_plan, sigma_plan,
-                                 level=nothing; matern::Bool=false)
+                                 level=nothing; matern::Bool=false, kernel::Bool=false)
     body = Any[:(level_order = sort_indices_asc(group_idx)),
                :(PHI_by_level = PHI[level_order, :]),
                :(level_sorted = group_idx[level_order])]
     _sb_hyper_param_stmts!(body, :length_scale, rho_plan)
     _sb_hyper_param_stmts!(body, :sd, sigma_plan)
-    push!(body, matern ?
+    push!(body, kernel ?
+        :(sqrt_spd = brm_hsgp_kernel_by_hyper_sqrt_spd(
+            omega2, rho_vec, sigma_vec, rho_lower, kernel, nu)) : matern ?
         :(sqrt_spd = brm_hsgp_matern_by_hyper_sqrt_spd(
             omega2, rho_vec, sigma_vec, rho_lower, nu)) :
         :(sqrt_spd = brm_hsgp_by_hyper_sqrt_spd(
@@ -5596,6 +5668,24 @@ _sb_gp_submodel(::Val{:_sb_hsgp_by_aniso_matern}) = _sb_hsgp_by_aniso_matern
 _sb_gp_submodel(::Val{:_sb_hsgp_by_levelcor_matern}) = _sb_hsgp_by_levelcor_matern
 
 _sb_gp_submodel(::Val{:_sb_hsgp_by_aniso_levelcor_matern}) = _sb_hsgp_by_aniso_levelcor_matern
+
+_sb_gp_submodel(::Val{:_sb_hsgp_kernel}) = _sb_hsgp_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_aniso_kernel}) = _sb_hsgp_aniso_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_latent_kernel}) = _sb_hsgp_latent_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_latent_orthogonal_kernel}) = _sb_hsgp_latent_orthogonal_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_latent_centered_kernel}) = _sb_hsgp_latent_centered_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_by_kernel}) = _sb_hsgp_by_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_by_aniso_kernel}) = _sb_hsgp_by_aniso_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_by_levelcor_kernel}) = _sb_hsgp_by_levelcor_kernel
+
+_sb_gp_submodel(::Val{:_sb_hsgp_by_aniso_levelcor_kernel}) = _sb_hsgp_by_aniso_levelcor_kernel
 
 _sb_gp_submodel(::Val{:_sb_gp_periodic}) = _sb_gp_periodic
 

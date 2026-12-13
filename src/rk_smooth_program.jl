@@ -53,10 +53,21 @@ function _rk_hsgp_variant(term)
     options = term.options
     periodic = get(options, :cov, :exp_quad) === :periodic
     fitted = !periodic && _rk_hsgp_fitted(term)
+    selection = get(options, :selection, nothing)
     (; periodic, fitted,
         # A Matérn term (decision 0l5dowx) shares the squared-exponential basis
         # and reads its kernel's constants, `spectrum`, beside it.
-        matern=_brm_hsgp_matern(get(options, :cov, :exp_quad)),
+        matern=_brm_hsgp_matern(get(options, :cov, :exp_quad)) || selection !== nothing,
+        # A kernel chosen by data (`cov = cov_by(…)`, decision 0a7g2lw) reads the
+        # selected kernel's column of its kernel table as `spectrum`, whose
+        # fourth entry is the kernel's family. One that lists `:periodic`
+        # (`cyclic`) fits the sine interval and holds the period too, and its
+        # basis is the periodic or the sine one by that family.
+        selected=selection !== nothing,
+        cyclic=selection !== nothing && selection.cyclic,
+        # A basis whose size may be zero (`k = 0`, or `k` from data) is built by
+        # graphs that admit an empty basis; others keep the graphs they had.
+        empty=get(options, :empty_basis, false),
         fixed=!periodic && options.fixed_fits !== nothing,
         masked=_rk_hsgp_mask(term) !== nothing,
         # A fixed domain with nothing to fit has no observed range to clamp to.
@@ -71,6 +82,7 @@ end
 # The words that name a basis variant, in the order its graphs apply them.
 function _rk_hsgp_basis_words(v)
     words = String[]
+    v.cyclic && push!(words, "with_periodic")
     v.latent && push!(words, "latent")
     v.masked && push!(words, "masked")
     v.clamped && push!(words, "clamped")
@@ -103,6 +115,10 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
     # its draw, which is the form the effect emitters share with every caller.
     statements = Expr[]
     basis = _rk_ast_hsgp_basis_fit!(definitions, statements, term, taken, v)
+    # The kernel constants the weights and floor read: a Matérn term's input, or
+    # the column of a kernel chosen by data that its code selects.
+    spectrum = v.selected ? _rk_ast_hsgp_kernel_spectrum!(definitions, statements, term,
+        taken) : get(options, :spectrum_input, nothing)
     # One weight per basis function. A squared-exponential term sizes them by
     # its fitted basis counts, which are data whatever its axes are (the basis
     # of a model-derived axis is a value of the draw). A periodic term sizes
@@ -124,19 +140,27 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         modes = _rk_ast_fresh_name(string(id, "_modes"), taken)
         push!(statements, Expr(:(=), modes, Expr(:ref, basis, _RK_HSGP_BASIS_SLOTS.modes)))
         extent = :(1:prod($modes))
+        if v.cyclic
+            # `2k` periodic weights or `k` sine ones, by the selected kernel.
+            count = _rk_ast_fresh_name(string(id, "_weights"), taken)
+            push!(statements, Expr(:(=), count, Expr(:call,
+                _rk_ast_hsgp_kernel_weight_count!(definitions, taken), modes, spectrum)))
+            extent = :(1:$count)
+        end
         inputs = Pair{Symbol,Any}[:X => _rk_hsgp_axes_value(term.columns)]
         v.masked && push!(inputs, :mask => _rk_hsgp_mask(term))
         push!(inputs, :basis => basis)
         v.orthogonal === :groups && push!(inputs,
             :projection_groups => Expr(:tuple, options.projection_sources...))
-        v.matern && push!(inputs, :spectrum => options.spectrum_input)
+        v.matern && push!(inputs, :spectrum => spectrum)
     end
     hyper_plans = get(options, :hyper_plans, ())
     # The length-scale floor exists only where a prior or hyper-predictor reads it.
     floor_read = options.rho_truncated || get(options, :rho_floor_named, false) ||
         any(p -> p.hyper === :length_scale, hyper_plans)
     floors = floor_read ?
-        _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis, bindings) :
+        _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis, bindings;
+            spectrum) :
         nothing
     words = _rk_hsgp_basis_words(v)
     locals = nothing
@@ -146,7 +170,7 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
             laws=_rk_states_law(laws, "brm_grouped_hsgp") ? laws : nothing)
         push!(statements, Expr(:call, :~, id, call))
         base = _rk_hsgp_name("brm_grouped", v.periodic ? "periodic" : "",
-            v.matern ? "matern" : "", "hsgp", words...)
+            _rk_hsgp_kernel_word(v), "hsgp", words...)
     else
         axes = _rk_hsgp_length_axes(term)
         rho_priors = [_rk_ast_hsgp_rho_prior(options, floors, axes == 1 ? nothing : j,
@@ -166,7 +190,7 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         _rk_ast_hsgp_component!(definitions, statements, taken, id, component_inputs, floors,
             rho_priors, sigma_prior, value, extent; scales, truncated=options.rho_truncated,
             laws=law ? laws : nothing)
-        base = _rk_hsgp_name("brm", v.periodic ? "periodic" : "", v.matern ? "matern" : "",
+        base = _rk_hsgp_name("brm", v.periodic ? "periodic" : "", _rk_hsgp_kernel_word(v),
             "hsgp", words...,
             v.scalar ? "" : "anisotropic", "effect", at === nothing ? "" : "at_rows",
             multiply === nothing ? "" : "multiplied")
@@ -177,6 +201,52 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
     held = _rk_source_symbols!(Set{Symbol}(), Any[statements..., definitions[first_new:end]...])
     setdiff!(taken, setdiff(setdiff(taken, before), held))
     statements, locals, v.periodic ? nothing : basis => _RK_HSGP_BASIS_SLOTS.width
+end
+
+# The word a graph's name takes for the kernel it weights by: `matern` for a
+# Matérn term, `chosen` for a kernel chosen by data, none for exp-quad.
+_rk_hsgp_kernel_word(v) = v.selected ? "chosen" : v.matern ? "matern" : ""
+
+# `<id>_spectrum = brm_hsgp_kernel_spectrum(<id>_kernels, <id>_kernel)`: the
+# column of the term's kernel table (`_rk_plan_hsgp_kernels!`) its code selects.
+# Returns the name.
+function _rk_ast_hsgp_kernel_spectrum!(definitions, statements, term, taken)
+    options = term.options
+    # The column is picked by a 0/1 weight per column, so the code may arrive
+    # as an integer or a float on every backend.
+    body = Base.remove_linenums!(quote
+        picks = ReactiveKernels.plate(1:size(kernels, 2)) do j
+            return j == kernel[1] ? 1.0 : 0.0
+        end
+        spectrum = kernels * picks
+        return spectrum
+    end)
+    doc = @_rk_definition_doc """
+        The constants of the kernel an HSGP term's code selects: column `kernel[1]` of
+        `kernels`, one column per listed kernel holding its Matérn smoothness `nu`, the log
+        constant of its spectral density, its length-scale floor factor and its family
+        (1 squared exponential, 2 Matérn, 3 periodic)."""
+    entry = _rk_ast_shared_definition!(definitions, taken, "brm_hsgp_kernel_spectrum",
+        Any[:kernels, :kernel], body; kernel=true, doc)
+    name = _rk_ast_fresh_name(string(options.id, "_spectrum"), taken)
+    push!(statements, Expr(:(=), name, Expr(:call, entry, options.spectrum_input,
+        options.kernel_input)))
+    name
+end
+
+# The number of weights of a term whose kernel may be periodic: `2k` for the
+# periodic kernel's cosines and sines, `k` for a sine basis.
+function _rk_ast_hsgp_kernel_weight_count!(definitions, taken)
+    body = Base.remove_linenums!(quote
+        count = spectrum[4] == 3 ? 2 * modes[1] : prod(modes)
+        return count
+    end)
+    doc = @_rk_definition_doc """
+        How many basis weights an HSGP term whose kernel may be periodic has: `2k` cosines
+        and sines for the periodic kernel (`spectrum[4] == 3`), `k` sine functions
+        otherwise."""
+    _rk_ast_shared_definition!(definitions, taken, "brm_hsgp_kernel_weight_count",
+        Any[:modes, :spectrum], body; kernel=true, doc)
 end
 
 # -- The fitted basis ---------------------------------------------------------
@@ -229,8 +299,13 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
         argument!(:boundary, inputs.boundary)
     end
     v.anchored && argument!(:anchor, inputs.anchor)
+    v.cyclic && argument!(:period, inputs.period)
     pieces = Any[:modes, :center, :width]
     held = ["the basis counts", "centers", "half-widths"]
+    if v.cyclic
+        push!(pieces, :period)
+        push!(held, "the periodic kernel's period")
+    end
     if !v.fixed
         # Each axis's interval: its mean over the fit rows (the masked ones) and
         # the largest deviation from it, widened to contain an anchor and
@@ -270,7 +345,7 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
     if v.orthogonal !== nothing && v.fitted
         # The projection is fitted on the basis at the fit rows, as the rows'
         # basis is evaluated (clamped, and zero outside a mask).
-        raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false)
+        raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, v.empty)
         at = v.clamped ? :(clamp.(X_fit, transpose(lower), transpose(upper))) : :X_fit
         fit_basis = v.masked ? :fit_basis : :fit_raw
         push!(body.args, :((fit_raw, omega2) = $raw($at, modes, center, width)))
@@ -284,8 +359,8 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
     push!(body.args, Expr(:return, Expr(:tuple, pieces...)))
     # Its name says what it fits: a mask and a projection only where it has
     # fit rows for them.
-    words = filter(word -> !(word == "latent") && (v.fitted || word in ("anchored",)),
-        _rk_hsgp_basis_words(v))
+    words = filter(word -> !(word == "latent") &&
+        (v.fitted || word in ("anchored", "with_periodic")), _rk_hsgp_basis_words(v))
     nothing_fitted = v.fixed && !v.fitted
     name = _rk_hsgp_name("brm_hsgp", v.fixed ? "fixed" : "", words...,
         nothing_fitted ? "basis" : "basis_fit")
@@ -381,8 +456,11 @@ end
 
 # -- The basis at the rows ----------------------------------------------------
 
-# The squared frequency of every basis function along every axis.
-function _rk_ast_hsgp_frequencies!(definitions, taken)
+# The squared frequency of every basis function along every axis. `empty`: the
+# basis may have no function (`k = 0` on an axis), which the graph admits.
+function _rk_ast_hsgp_frequencies!(definitions, taken; empty::Bool=false)
+    stacked = empty ? :(isempty(frequencies) ? zeros(0, length(modes)) :
+        stack(frequencies; dims=1)) : :(stack(frequencies; dims=1))
     body = Base.remove_linenums!(quote
         frequencies = ReactiveKernels.plate(1:prod(modes)) do b
             row = ReactiveKernels.plate(1:length(modes)) do j
@@ -391,24 +469,26 @@ function _rk_ast_hsgp_frequencies!(definitions, taken)
             end
             return row
         end
-        omega2 = stack(frequencies; dims=1)
+        omega2 = $stacked
         return omega2
     end)
     doc = @_rk_definition_doc """
         The squared frequencies of an HSGP basis: `omega2[b, j]` is basis function `b`'s
         along axis `j`, `(m * pi / (2 * width[j]))^2` for its mode `m` on that axis. Basis
-        function `b` combines the axes' modes in column-major order."""
-    _rk_ast_shared_definition!(definitions, taken, "brm_hsgp_frequencies",
+        function `b` combines the axes' modes in column-major order.$(empty ?
+        " `k = 0` on an axis leaves none." : "")"""
+    _rk_ast_shared_definition!(definitions, taken,
+        empty ? "brm_hsgp_possibly_empty_frequencies" : "brm_hsgp_frequencies",
         Any[:modes, :width], body; kernel=true, doc)
 end
 
 # The eigenfunctions every squared-exponential basis is built from. `latent`
 # axes are model values: their basis is differentiated, and has at least one
 # row, so it is stacked without the guard for an empty design.
-function _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent::Bool)
+function _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent::Bool, empty::Bool=false)
     stacked = latent ? :(stack(rows; dims=1)) :
         :(isempty(rows) ? zeros(0, B) : stack(rows; dims=1))
-    frequencies = _rk_ast_hsgp_frequencies!(definitions, taken)
+    frequencies = _rk_ast_hsgp_frequencies!(definitions, taken; empty)
     body = Base.remove_linenums!(quote
         D = length(modes)
         B = prod(modes)
@@ -434,9 +514,62 @@ function _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent::Bool)
         `(PHI, omega2)`: `PHI[i, b]` is basis function `b` at point `i`, the product over the
         axes of `sin(sqrt(omega2[b, j]) * (X[i, j] - center[j] + width[j])) / sqrt(width[j])`,
         and `omega2[b, j]` its squared frequency along axis `j`."""
-    _rk_ast_shared_definition!(definitions, taken,
-        latent ? "brm_hsgp_latent_eigenfunctions" : "brm_hsgp_eigenfunctions",
+    _rk_ast_shared_definition!(definitions, taken, _rk_hsgp_name("brm_hsgp",
+            empty ? "possibly_empty" : "", latent ? "latent" : "", "eigenfunctions"),
         Any[:X, :modes, :center, :width], body; kernel=true, doc)
+end
+
+# The eigenfunctions of a basis whose kernel may be periodic (`cov_by` listing
+# `:periodic`; one axis): the periodic kernel's cosines and sines of the
+# harmonics of `2pi / period`, as `_rk_ast_hsgp_periodic_basis_body!` writes
+# them, when `spectrum[4] == 3`, and the sine basis otherwise. `omega2` is then
+# each column's harmonic index, or its squared frequency, as one column. Both
+# are data, so the term's code picks between two data values.
+function _rk_ast_hsgp_cyclic_eigenfunctions!(definitions, taken; empty::Bool=false)
+    sine = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, empty)
+    frequencies = _rk_ast_hsgp_cyclic_frequencies!(definitions, taken; empty)
+    body = Base.remove_linenums!(quote
+        (sine_basis, sine_omega2) = $sine(X, modes, center, width)
+        omega2 = $frequencies(modes, width, spectrum)
+        harmonics = Float64.(1:modes[1])
+        angles = X[:, 1] .* transpose((2pi / period[1]) .* harmonics)
+        waves = hcat(cos.(angles), sin.(angles))
+        PHI = spectrum[4] == 3 ? waves : sine_basis
+        return (PHI, omega2)
+    end)
+    doc = @_rk_definition_doc """
+        The eigenfunctions of an HSGP term whose kernel may be periodic, at the points `X`
+        (one axis). For the periodic kernel (`spectrum[4] == 3`) `PHI` holds the cosines,
+        then the sines, of the harmonics of `2pi / period[1]` and `omega2` each column's
+        harmonic index; otherwise they are the sine basis on `center ± width` and its
+        squared frequencies. Returns `(PHI, omega2)`."""
+    _rk_ast_shared_definition!(definitions, taken, _rk_hsgp_name("brm_hsgp",
+            empty ? "possibly_empty" : "", "with_periodic_eigenfunctions"),
+        Any[:X, :modes, :center, :width, :period, :spectrum], body; kernel=true, doc)
+end
+
+# The frequencies of a basis whose kernel may be periodic, one column: each
+# periodic column's harmonic index (cosines, then sines) when `spectrum[4] ==
+# 3`, the sine basis's squared frequencies otherwise.
+function _rk_ast_hsgp_cyclic_frequencies!(definitions, taken; empty::Bool=false)
+    sine = _rk_ast_hsgp_frequencies!(definitions, taken; empty)
+    body = Base.remove_linenums!(quote
+        sine_omega2 = $sine(modes, width)
+        harmonics = Float64.(1:modes[1])
+        orders = ReactiveKernels.plate(1:1) do j
+            return vcat(harmonics, harmonics)
+        end
+        harmonic_omega2 = stack(orders; dims=2)
+        omega2 = spectrum[4] == 3 ? harmonic_omega2 : sine_omega2
+        return omega2
+    end)
+    doc = @_rk_definition_doc """
+        The frequencies of an HSGP basis whose kernel may be periodic, as one column: the
+        harmonic index of each cosine and sine column for the periodic kernel
+        (`spectrum[4] == 3`), each sine function's squared frequency otherwise."""
+    _rk_ast_shared_definition!(definitions, taken, _rk_hsgp_name("brm_hsgp",
+            empty ? "possibly_empty" : "", "with_periodic_frequencies"),
+        Any[:modes, :width, :spectrum], body; kernel=true, doc)
 end
 
 # `<basis matrix>(X, [mask,] basis[, group_index])`, which returns
@@ -456,6 +589,7 @@ function _rk_ast_hsgp_basis_matrix!(definitions, term, taken, v, basis)
         argument!(:X, _rk_hsgp_axes_value(term.columns))
         v.masked && argument!(:mask, _rk_hsgp_mask(term))
         argument!(:basis, basis)
+        v.cyclic && argument!(:spectrum, :spectrum)
         v.by_level && argument!(:group_index, options.group_index)
         v.orthogonal === :groups && argument!(:projection_groups,
             Expr(:tuple, options.projection_sources...))
@@ -467,6 +601,7 @@ end
 
 function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     pieces = Any[:modes, :center, :width]
+    v.cyclic && push!(pieces, :period)
     v.clamped && push!(pieces, :lower, :upper)
     v.anchored && push!(pieces, :anchor)
     fitted_projection = v.orthogonal !== nothing && v.fitted
@@ -476,7 +611,11 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
         v.by_level ? (:axis_means, :column_means, :slopes) :
         (:axis_mean, :axis_ss, :column_means, :slopes))
     push!(body.args, Expr(:(=), Expr(:tuple, pieces...), :basis))
-    raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=v.latent)
+    raw = v.cyclic ? _rk_ast_hsgp_cyclic_eigenfunctions!(definitions, taken; v.empty) :
+        _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=v.latent, v.empty)
+    # A basis that may be periodic also reads the period and the kernel.
+    settings = v.cyclic ? (:modes, :center, :width, :period, :spectrum) :
+        (:modes, :center, :width)
     at = v.clamped ? :(clamp.(X, transpose(lower), transpose(upper))) : :X
     # The steps between the eigenfunctions and the term's basis, in order: an
     # anchored term subtracts the basis at its anchor, a masked one zeroes the
@@ -486,7 +625,7 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     if v.anchored
         anchor = v.clamped ? :(clamp.(transpose(anchor), transpose(lower), transpose(upper))) :
             :(transpose(anchor))
-        push!(body.args, :((at_anchor, anchor_omega2) = $raw($anchor, modes, center, width)))
+        push!(body.args, :((at_anchor, anchor_omega2) = $raw($anchor, $(settings...))))
         push!(steps, :shifted => :($value .- at_anchor))
         value = :shifted
     end
@@ -541,9 +680,9 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     end
     # The last step is the basis itself.
     if isempty(steps)
-        push!(body.args, :((PHI, omega2) = $raw($at, modes, center, width)))
+        push!(body.args, :((PHI, omega2) = $raw($at, $(settings...))))
     else
-        push!(body.args, :((eigenfunctions, omega2) = $raw($at, modes, center, width)))
+        push!(body.args, :((eigenfunctions, omega2) = $raw($at, $(settings...))))
         steps[end] = :PHI => last(last(steps))
         append!(body.args, (Expr(:(=), name, step) for (name, step) in steps))
     end
@@ -553,6 +692,7 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     v.clamped && push!(how, "evaluated at each value clamped into its training range")
     v.anchored && push!(how, "shifted to vanish at the anchor")
     v.masked && push!(how, "zero on the rows outside the term's mask")
+    v.cyclic && pushfirst!(how, "the periodic kernel's cosines and sines when `spectrum` selects it")
     v.orthogonal === :intercept && push!(how, "with each column's mean$(v.by_level ? " over the row's level" : "") removed")
     v.orthogonal === :linear && push!(how, "with each column's mean and its slope on the axis$(v.by_level ? ", fitted on the row's level," : "") removed")
     v.orthogonal === :groups && push!(how, "with the fitted joint projection onto its grouping factors removed")
@@ -599,8 +739,9 @@ end
 # `<id>_rho_floor = <floor>(basis)`: the validity floor
 # `(4L/pi) * sqrt(log(100) / (m^2 - 1))` per axis (`0.0` for a single mode); a
 # term with one length scale takes the largest. Returns the name.
-function _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis, bindings)
-    if v.periodic
+function _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis, bindings;
+        spectrum=get(term.options, :spectrum_input, nothing))
+    if v.periodic || v.cyclic
         # The periodic validity-floor bisection as a data-only scan, with the
         # arithmetic and iteration count of `_brm_hsgp_periodic_rho_lower`.
         bessel = _rk_value_callee!(bindings, SpecialFunctions.besselix, taken)
@@ -629,12 +770,34 @@ function _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis,
             The periodic length-scale floor: the scale where the last harmonic's
             spectral amplitude is 1/100 of the first. A single harmonic has floor zero."""
         name = "brm_hsgp_periodic_rho_floor"
+        if v.cyclic
+            # The floor of the selected kernel: the periodic one above, or the
+            # sine basis's below (one axis).
+            periodic_floor = _rk_ast_shared_definition!(definitions, taken, name,
+                Any[:basis], body; kernel=true, doc)
+            body = Base.remove_linenums!(quote
+                modes = basis[$(_RK_HSGP_BASIS_SLOTS.modes)]
+                width = basis[$(_RK_HSGP_BASIS_SLOTS.width)]
+                sine_floor = modes[1] <= 1 ? 0.0 : spectrum[3] * (4 * width[1] / pi) *
+                    sqrt(log($(_BRM_HSGP_WEIGHT_THRESHOLD)) / (modes[1]^2 - 1))
+                periodic_floor = $periodic_floor(basis)
+                rho_floor = spectrum[4] == 3 ? periodic_floor : sine_floor
+                return rho_floor
+            end)
+            doc = @_rk_definition_doc """
+                The length-scale floor of an HSGP term whose kernel may be periodic: the
+                periodic floor when `spectrum[4] == 3`, otherwise `spectrum[3]` (the
+                kernel's factor) times `(4L / pi) * sqrt(log(threshold) / (m^2 - 1))` for `m`
+                basis functions on half-width `L` (`0.0` for at most one function)."""
+            name = "brm_hsgp_with_periodic_rho_floor"
+        end
     else
         # A Matérn kernel's floor is the squared-exponential one times its
         # kernel's factor, the third entry of `spectrum` (`_brm_hsgp_floor_factor`).
         scaled = v.matern ? :(spectrum[3] * (4 * width[j] / pi)) : :((4 * width[j] / pi))
+        # A basis that may be empty (`k = 0`) has no floor.
         floors = _rk_hsgp_plate(:(1:length(modes)), :j,
-            :(return modes[j] == 1 ? 0.0 : $scaled *
+            :(return $(v.empty ? :(modes[j] <= 1) : :(modes[j] == 1)) ? 0.0 : $scaled *
                 sqrt(log($(_BRM_HSGP_WEIGHT_THRESHOLD)) / (modes[j]^2 - 1))))
         body = Expr(:block,
             :(modes = basis[$(_RK_HSGP_BASIS_SLOTS.modes)]),
@@ -643,20 +806,20 @@ function _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis,
             (v.scalar ? (:(rho_floor = maximum(floors)), :(return rho_floor)) :
                 (:(return floors),))...)
         doc = @_rk_definition_doc """
-            The smallest length scale $(v.matern ? "a Matérn" : "an") HSGP term's basis resolves$(v.scalar ? "" : ", per axis").
+            The smallest length scale $(v.matern && !v.selected ? "a Matérn" : "an") HSGP term's basis resolves$(v.scalar ? "" : ", per axis").
 
             For `m` basis functions on an axis of half-width `L` the floor is
-            $(v.matern ? "`spectrum[3]` (the kernel's factor) times " : "")`(4L / pi) * sqrt(log(threshold) / (m^2 - 1))` (`0.0` for one function), below
+            $(v.matern ? "`spectrum[3]` (the kernel's factor) times " : "")`(4L / pi) * sqrt(log(threshold) / (m^2 - 1))` (`0.0` for $(v.empty ? "at most one function" : "one function")), below
             which the omitted frequencies would carry too much weight.$(v.scalar ? " A term with one length scale takes the largest over its axes." : "")"""
-        name = _rk_hsgp_name("brm_hsgp", v.matern ? "matern" : "",
-            v.scalar ? "rho_floor" : "axis_rho_floors")
+        name = _rk_hsgp_name("brm_hsgp", v.empty ? "possibly_empty" : "",
+            _rk_hsgp_kernel_word(v), v.scalar ? "rho_floor" : "axis_rho_floors")
     end
     formals = v.matern ? Any[:basis, :spectrum] : Any[:basis]
     entry = _rk_ast_shared_definition!(definitions, taken, name, formals, body;
         kernel=true, doc)
     floor = _rk_ast_fresh_name(string(term.options.id, "_rho_floor"), taken)
     push!(statements, Expr(:(=), floor, v.matern ?
-        Expr(:call, entry, basis, term.options.spectrum_input) : Expr(:call, entry, basis)))
+        Expr(:call, entry, basis, spectrum) : Expr(:call, entry, basis)))
     floor
 end
 
@@ -698,7 +861,10 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     # harmonic index per column, whose weight is a Bessel function's.
     matern = v.matern
     function weights!(body, sigma_value, rho_value)
-        if matern
+        if v.selected
+            _rk_ast_hsgp_chosen_weights!(body, v, scalar, sigma_value, rho_value,
+                options, bindings, taken)
+        elseif matern
             # The Matérn kernel of smoothness `nu = spectrum[1]`:
             # `sigma * exp((c + sum_j log(rho_j) - (nu + d/2) * log(2nu + sum_j rho_j^2 * omega2[b, j])) / 2)`
             # with `c = spectrum[2]` (`_brm_hsgp_matern_log_constant`).
@@ -728,7 +894,11 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
         push!(body.args, :(return weights))
     end
     body = Expr(:block)
-    periodic || push!(body.args, :(omega2 = $(_rk_ast_hsgp_frequencies!(definitions, taken))(
+    v.cyclic && push!(body.args, :(omega2 = $(_rk_ast_hsgp_cyclic_frequencies!(definitions,
+        taken; v.empty))(basis[$(_RK_HSGP_BASIS_SLOTS.modes)],
+        basis[$(_RK_HSGP_BASIS_SLOTS.width)], spectrum)))
+    periodic || v.cyclic || push!(body.args,
+        :(omega2 = $(_rk_ast_hsgp_frequencies!(definitions, taken; v.empty))(
         basis[$(_RK_HSGP_BASIS_SLOTS.modes)], basis[$(_RK_HSGP_BASIS_SLOTS.width)])))
     if predicted
         # Hyper-predicted scales arrive as one-element vectors.
@@ -738,6 +908,20 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
         weights!(body, sigma_value, rho_value)
     elseif !by_group
         weights!(body, :sigma, :rho)
+    elseif v.selected
+        # One row of the selected kernel's weights per group, as
+        # `_rk_ast_hsgp_chosen_weights!` (`rho` is one length scale per group,
+        # the term being isotropic; no kernel of a grouped term is periodic).
+        push!(body.args, :(nu = spectrum[1]), :(d = size(omega2, 2)),
+            :(is_matern = spectrum[4] == 2 ? 1.0 : 0.0),
+            :(frequencies = transpose(vec(sum(omega2; dims=2)))),
+            :(scale = sigma .* (rho .* sqrt(2pi)).^(d / 2)),
+            :(squared_exponential = scale .* exp.(-0.25 .* ((rho .^ 2) .* frequencies))),
+            :(log_scale = log.(sigma) .+ (spectrum[2] .+ d .* log.(rho)) ./ 2),
+            :(matern = exp.(log_scale .- ((nu + d / 2) / 2) .*
+                log.(2 * nu .+ (rho .^ 2) .* frequencies))),
+            :(spectra = is_matern .* matern .+ (1 - is_matern) .* squared_exponential),
+            :(return spectra))
     elseif matern
         # One row of Matérn weights per group, as `weights!` (`rho` is one
         # length scale per group, the term being isotropic).
@@ -755,11 +939,17 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
             :(exponent = (rho .^ 2) .* frequencies),
             :(spectra = scale .* exp.(-0.25 .* exponent)), :(return spectra))
     end
-    doc = @_rk_definition_doc """
+    doc = v.selected ? @_rk_definition_doc("""
+        The weight of each HSGP basis function under the kernel `spectrum` selects (its family
+        `spectrum[4]`: 1 squared exponential, 2 Matérn$(v.cyclic ? ", 3 periodic" : "")): the square root of
+        that covariance's spectral density at its frequency, for the marginal scale `sigma` and $(scalar ? "the length scale `rho`" : "one length scale per axis, `rho`")$(by_group ? " (one row per group)" : "").
+        Each listed kernel's weights are computed and the selected kernel's kept exactly.""") :
+        @_rk_definition_doc """
         The weight of each $(periodic ? "periodic " : matern ? "Matérn " : "")HSGP basis function: the square root of the covariance's
         spectral density at its frequency, for the marginal scale `sigma` and $(scalar ? "the length scale `rho`" : "one length scale per axis, `rho`")$(by_group ? " (one row per group)" : "")$(matern ? ", with the kernel's smoothness and log constant in `spectrum`" : "")."""
     scale_entry = _rk_ast_shared_definition!(definitions, taken,
-        _rk_hsgp_name("brm_hsgp", periodic ? "periodic" : "", matern ? "matern" : "",
+        _rk_hsgp_name("brm_hsgp", periodic ? "periodic" : "", _rk_hsgp_kernel_word(v),
+            v.cyclic ? "with_periodic" : "",
             by_group ? "level" : "", predicted ? "predicted" : "", scalar ? "" : "axis",
             "spectral_scales"),
         Any[periodic ? :omega2 : :basis, :sigma, :rho, (matern ? (:spectrum,) : ())...],
@@ -851,6 +1041,48 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
             multiply === nothing ? "" : "multiplied"),
         arguments, body; kernel=true, doc)
     scale_call, Expr(:call, entry, values...)
+end
+
+# The weights of a kernel chosen by data (`cov = cov_by(…)`): each listed
+# family's weights for `sigma_value` and `rho_value`, then the selected one's,
+# blended by 0/1 factors of its family `spectrum[4]`. A factor of 1 keeps the
+# selected weights exactly and one of 0 drops a finite other, so value and
+# gradient are the selected kernel's on every backend, and no branch on the
+# data enters the gradient. Each family's weights are the literal kernel's.
+# The other families' inputs are kept finite: a non-Matérn column of the table
+# holds Matérn 1/2's constants, and a sine code reads harmonic order 1.
+function _rk_ast_hsgp_chosen_weights!(body, v, scalar, sigma_value, rho_value,
+        options, bindings, taken)
+    push!(body.args, :(nu = spectrum[1]), :(d = size(omega2, 2)),
+        :(is_matern = spectrum[4] == 2 ? 1.0 : 0.0))
+    if scalar
+        push!(body.args, :(frequencies = vec(sum(omega2; dims=2))),
+            :(amplitude = $sigma_value * ($rho_value * sqrt(2pi))^(d / 2)),
+            :(exponent = $rho_value^2 .* frequencies),
+            :(squared_exponential = amplitude .* exp.(-0.25 .* exponent)),
+            :(log_amplitude = log($sigma_value) + (spectrum[2] + d * log($rho_value)) / 2),
+            :(matern = exp.(log_amplitude .- ((nu + d / 2) / 2) .* log.(2 * nu .+ exponent))))
+    else
+        push!(body.args,
+            :(amplitude = $sigma_value * prod(sqrt.($rho_value .* sqrt(2pi)))),
+            :(exponent = omega2 * ($rho_value .^ 2)),
+            :(squared_exponential = amplitude .* exp.(-0.25 .* exponent)),
+            :(log_amplitude = log($sigma_value) + (spectrum[2] + sum(log.($rho_value))) / 2),
+            :(matern = exp.(log_amplitude .- ((nu + d / 2) / 2) .* log.(2 * nu .+ exponent))))
+    end
+    sine = :(is_matern .* matern .+ (1 - is_matern) .* squared_exponential)
+    if v.cyclic
+        cell = _rk_ast_hsgp_substitute(
+            _rk_ast_hsgp_weight_cell(Val(:periodic), options, 1, bindings, taken),
+            Dict(:sigma => sigma_value, :rho => rho_value, :omega2 => :orders))
+        push!(body.args, :(is_periodic = spectrum[4] == 3 ? 1.0 : 0.0),
+            :(orders = is_periodic .* frequencies .+ (1 - is_periodic)),
+            :(periodic = $(_rk_hsgp_plate(:(axes(omega2, 1)), :b, cell))),
+            :(weights = is_periodic .* periodic .+ (1 - is_periodic) .* ($sine)))
+    else
+        push!(body.args, :(weights = $sine))
+    end
+    body
 end
 
 # -- From the flat form to a self-contained submodel --------------------------

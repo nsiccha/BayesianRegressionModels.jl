@@ -505,6 +505,7 @@ function gp end
          domain=nothing, orthogonal_to=nothing, at=nothing, multiply=nothing)
     hsgp(x...; cov=:matern12 | :matern32 | :matern52, ...)
     hsgp(x; k=20, cov=:periodic, period)
+    hsgp(x...; cov=cov_by(code, K1, K2, …), ...)
 
 Hilbert-space approximate Gaussian-process predictor. The StanBlocks backend
 supports variadic axes, per-axis `k`/`c` tuples, isotropic or anisotropic length
@@ -549,6 +550,10 @@ literal, or a data field holding the scalar or per-axis value (or
 `name = constant(expr)`), as `hsgp(t; k = kk, c = cc)` with `kk` and `cc` in the
 data. Models that differ only in them build one Stan program and emit one RK
 program (RKBRMI reads them as inputs); the basis has `prod(k)` functions.
+`k = 0` (on any axis) leaves the basis empty, so the term adds zero: a data
+`k` switches the term off without another program. Its sampled `sd(...)` and
+`length_scale(...)` then stay in the model, informed by their priors alone, and
+its length-scale floor is 0.
 ReactiveKernelsPPL lowers that program once across them too, and across a moved
 fitted length-scale floor (ReactiveKernels snag `rkppl-sized-vect-69604d32`, from
 ReactiveKernelsPPL 0.1.108, which BRM's floor exceeds). A frozen replay keeps the
@@ -575,8 +580,45 @@ kernel's modified-Bessel expansion. It needs no boundary factor, so `c`,
 `domain`, `by`, `orthogonal_to`, and `iso=false` are refused, and the numeric
 formula constant `period` is required. In formulas this method is used only
 as a dispatch tag.
+
+`cov=cov_by(code, K1, K2, …)` chooses the kernel by data: integer `code` in
+`1:K` selects the `code`-th of the listed kernels, any of the literal ones above
+(see [`cov_by`](@ref)). Changing `code` rebinds data, so one Stan program and
+one RK program serve every listed kernel.
 """
 hsgp(args...; kwargs...) = error("hsgp is a formula marker and cannot be called directly")
+
+"""
+    cov_by(code, K1, K2, …)
+
+The covariance kernel of an `hsgp(...)` term chosen by data, as
+[`family_by`](@ref) chooses a law: `hsgp(x; cov = cov_by(code, :exp_quad,
+:matern32, :periodic), period = p)` uses the `code`-th listed kernel. `code` is
+an integer or an integer data field in `1:K`, Julia's 1-based convention. The
+kernels are the literal `cov=` values of [`hsgp`](@ref) (`:exp_quad`,
+`:matern12`, `:matern32`, `:matern52`, `:periodic`; `:exponential` is
+`:matern12`), each listed once. Only the listed kernels enter the program, and
+one Stan program and one RK program serve every `code`.
+
+The term is the selected kernel's term: its basis, its spectral weights and its
+default length-scale floor. Parameters, priors and addresses are shared by
+every code. The term takes the options every listed kernel takes:
+
+- Without `:periodic`, everything a Matérn term takes: several axes,
+  `iso=false`, `domain=`, `by=`, hyper-predictors, model-derived axes,
+  `orthogonal_to=`, `at=`, `multiply=`, `rows=`, `anchor=` and
+  `extrapolate=`. Partial centering (`centeredness=`) and
+  `cor=multigroup(...)` are refused.
+- With `:periodic`, one raw-data axis with `iso=true`, the periodic kernel's
+  `period=` and, for the other listed kernels, `c=` (default 1.5) or
+  `domain=`. It refuses `by=`, `orthogonal_to=`, `extrapolate=`,
+  hyper-predictors and partial centering, as `cov=:periodic` does.
+
+A frozen replay keeps the fitted code and refuses data that holds another.
+In formulas `cov_by` is a dispatch tag.
+"""
+cov_by(args...; kwargs...) = error("cov_by is a formula marker for " *
+    "`hsgp(...; cov = cov_by(code, K1, K2, …))` and cannot be called directly")
 
 """
     offset(x)
