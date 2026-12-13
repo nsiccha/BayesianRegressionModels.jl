@@ -17,7 +17,9 @@ vector_cells(d) = @brm d begin
     @plate for i in eachindex(t)
         loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
     end
-    y ~ Normal(loc, sigma)
+    @plate for i in eachindex(t)
+        y[i] .~ Normal.(loc[i], sigma)
+    end
 end
 number_cells(d) = @brm d begin
     log_k ~ Normal(0, 1)
