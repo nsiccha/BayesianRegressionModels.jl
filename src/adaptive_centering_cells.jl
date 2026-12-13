@@ -106,9 +106,10 @@ _adaptive_cell_cdar_blocks(model, names, _) = _adaptive_cdar_centering_blocks(mo
 
 # A model's HSGP basis-weight blocks, as the wrapper builds them: an SBBRMI's
 # always, an RKBRMI's unless `hsgp = false`.
-_adaptive_cell_hsgp_blocks(rk::RKBRMI, names, hsgp) =
-    hsgp ? _rk_adaptive_hsgp_blocks(rk, names) : _HSGPAdaptiveCenteringBlock[]
-_adaptive_cell_hsgp_blocks(model, names, _) = _adaptive_hsgp_centering_blocks(model, names)
+_adaptive_cell_hsgp_blocks(rk::RKBRMI, names, hsgp; chart_only=nothing) =
+    hsgp ? _rk_adaptive_hsgp_blocks(rk, names; chart_only) : _HSGPAdaptiveCenteringBlock[]
+_adaptive_cell_hsgp_blocks(model, names, _hsgp; chart_only=nothing) =
+    _adaptive_hsgp_centering_blocks(model, names)
 _adaptive_cell_hsgp_level_blocks(rk::RKBRMI, names, enabled) =
     enabled ? _rk_adaptive_hsgp_level_blocks(rk, names) : _HSGPLevelAdaptiveCenteringBlock[]
 _adaptive_cell_hsgp_level_blocks(model, names, _) =
@@ -139,7 +140,8 @@ function _adaptive_cell_level_hypers(s::_HSGPLevelScale, g)
 end
 
 function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
-                                   hsgp=true, hsgp_levels=false, cdar_coordinates=:level)
+                                   hsgp=true, hsgp_levels=false, cdar_coordinates=:level,
+                                   chart_only=nothing)
     cdar_coordinates in (:level, :innovations) || throw(ArgumentError(
         "cdar_coordinates must be :level or :innovations; got $(repr(cdar_coordinates))"))
     # Split the RK layout into member coordinates once for all families.
@@ -245,7 +247,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     # (`BRMHSGPAdaptiveCenteringState`). A cell's compiled frame is its own:
     # an SBBRMI term may fix a different exponent per basis.
     term_levels = Dict{Tuple{Symbol,Symbol},Int}()
-    for b in _adaptive_cell_hsgp_blocks(model, layout, hsgp)
+    for b in _adaptive_cell_hsgp_blocks(model, layout, hsgp; chart_only)
         bi = length(blocks) + 1
         key = (b.logical, b.term)
         level_index = term_levels[key] = get(term_levels, key, 0) + 1
