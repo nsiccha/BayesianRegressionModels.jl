@@ -899,10 +899,37 @@ function BRM._rk_centering_build(rk::BRM.RKBRMI, definitions::Expr)
         graph_plan=rk.model_plan, extra=definitions)
     (; model=build_kernel(bound), plan=bound)
 end
-BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple) =
-    _rk_named_bound_values(BRM.rk_bound_plan(rk), names)
-BRM._rk_centering_entries(built) = Dict{Symbol,NamedTuple}(entry.name =>
-    (; entry.transform, entry.offset, entry.size) for entry in built.layout.entries)
+function BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple)
+    plan = BRM.rk_bound_plan(rk)
+    bound = _rk_bound_inputs(plan)
+    missing = Symbol[name for name in names if !haskey(bound, name)]
+    isempty(missing) && return NamedTuple{names}(Tuple(bound[name] for name in names))
+    # Top-level data definitions freeze directly; plate-scoped data-only cell
+    # values (names containing `.`) are read through the model's value query.
+    top = Tuple(name for name in missing if !occursin('.', String(name)))
+    scoped = Tuple(name for name in missing if occursin('.', String(name)))
+    values = isempty(top) ? bound : merge(bound, frozen_values(plan, top).values)
+    if !isempty(scoped)
+        u0 = zeros(Float64, length(coordinate_names(rk.model.layout)))
+        values = merge(values, Base.invokelatest(prepare_query(rk.model, plan, scoped), u0))
+    end
+    NamedTuple{names}(Tuple(values[name] for name in names))
+end
+function BRM._rk_centering_entries(built)
+    layout = built.layout
+    latents = layout.cell_latents
+    geoms = layout.cell_geometries
+    Dict{Symbol,NamedTuple}(
+        (haskey(latents, entry.name) ? first(latents[entry.name]) :
+         haskey(geoms, entry.name) ?
+             (haskey(layout.name_paths, entry.name) ?
+                 Symbol(join(layout.name_paths[entry.name], ".")) :
+                 geoms[entry.name].name) :
+             entry.name) =>
+            (; transform=haskey(geoms, entry.name) ? :cell_geometry : entry.transform,
+               entry.offset, entry.size)
+        for entry in layout.entries)
+end
 BRM._rk_centering_coordinate_names(built) = coordinate_names(built.layout)
 
 # A binding's inputs: its columns, and the frozen values RK preparation takes as
