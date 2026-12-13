@@ -396,9 +396,10 @@ end
 # intercepts (an implicit constant design column), and factor reads `V[I]` of a
 # `:population_block` coefficient `D` (`V` is `D` or `vcat(0.0, D)`) at integer
 # codes `I`. A component's `column` is its predictor's column `t` of a joint
-# block's coefficients, `nothing` for coefficients of its own.
+# block's coefficients, `nothing` for coefficients of its own. Its `slots` are
+# the design columns with population records, not necessarily all `ncoef` columns.
 function _rk_centering_population_in(assignments, calls, records, entries, read::Symbol;
-                                     entry_name=identity)
+                                     entry_name=identity, members=1)
     sums = [rhs for rhs in values(assignments) if read in _rk_centering_summands(rhs)]
     length(sums) == 1 || return nothing
     components = NamedTuple[]
@@ -410,17 +411,16 @@ function _rk_centering_population_in(assignments, calls, records, entries, read:
             # The row map uses only unbounded population coordinates.
             entries[entry_name(s)].transform === :identity || continue
             push!(components, (; call=s, design=nothing, declaration=s, ncoef=1,
-                                 column=nothing))
+                                 column=nothing, slots=1:1))
         elseif s isa Symbol && haskey(calls, s)
-            declaration = Symbol(s, ".beta_pop")
-            indices = [r.index for r in records if r.kind === :population &&
-                       r.declaration === declaration]
-            isempty(indices) && continue
-            design = calls[s].args[2]
-            design isa Symbol || return nothing
-            sort(indices) == [(j,) for j in 1:length(indices)] || return nothing
-            push!(components, (; call=s, design, declaration, ncoef=length(indices),
-                                 column=nothing))
+            # A layout entry holds `members` × the design's width coefficients.
+            width = declaration -> let e = get(entries, entry_name(declaration), nothing)
+                e === nothing || e.size % members != 0 ? nothing : e.size ÷ members
+            end
+            component = _rk_centering_component_in(calls, records, s, nothing; width)
+            component === nothing && continue
+            component === false && return nothing
+            push!(components, component)
         elseif s isa Symbol && Meta.isexpr(get(assignments, s, nothing), :ref, 3)
             component = _rk_centering_joint_column_in(assignments, calls, records, s)
             component === nothing && continue
@@ -456,35 +456,75 @@ function _rk_centering_joint_column_in(assignments, calls, records, s::Symbol)
     joint, colon, t = rhs.args
     joint isa Symbol && colon === :(:) && t isa Integer && haskey(calls, joint) ||
         return nothing
-    declaration = Symbol(joint, ".beta_pop")
-    indices = [first(r.index) for r in records if r.kind === :population &&
-               r.declaration === declaration && length(r.index) == 2 && last(r.index) == t]
-    isempty(indices) && return nothing
-    design = calls[joint].args[2]
-    design isa Symbol && sort(indices) == 1:length(indices) || return false
-    (; call=joint, design, declaration, ncoef=length(indices), column=Int(t))
+    _rk_centering_component_in(calls, records, joint, Int(t))
 end
 _rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol) =
     _rk_centering_joint_column_in(cx.assignments, cx.calls, cx.records, s)
 
-# A population component's coordinates, in coefficient order: its declaration's
-# whole layout entry, or for predictor `t`'s column of a joint block's
-# coefficients × predictors matrix, that column's (column-major packing, named
-# `J.beta_pop.<j>.<t>`). A reason when the layout does not hold them so.
+# The component of the population call `call ~ f(X, ncoef, ...)` (`column`
+# `nothing`), or of predictor `column`'s column of a joint block `call ~ f(X,
+# ncoef, ntargets, ...)`. A joint R2D2 budget sets the priors of selected
+# coefficients in `beta_pop`: only the others (often just the intercept) have
+# `:population` records and enter the native location. `slots` keeps their
+# columns of the full design, and `ncoef` is the design's width. `nothing` when
+# no record names the coefficients, `false` when the bridge cannot read them.
+# `width(declaration)` gives the width from the layout when the call states it
+# as an expression (`size(X, 2)` for a design of matrix columns).
+function _rk_centering_component_in(calls, records, call::Symbol, column;
+                                    width=Returns(nothing))
+    declaration = Symbol(call, ".beta_pop")
+    indices = [r.index for r in records if r.kind === :population &&
+               r.declaration === declaration]
+    column === nothing || filter!(i -> length(i) == 2 && last(i) == column, indices)
+    isempty(indices) && return nothing
+    all(i -> length(i) == (column === nothing ? 1 : 2), indices) || return false
+    slots = sort!(Int[first(i) for i in indices])
+    args = calls[call].args
+    design = args[2]
+    ncoef = length(args) >= 3 && args[3] isa Integer ? Int(args[3]) : width(declaration)
+    design isa Symbol && ncoef !== nothing && allunique(slots) &&
+        all(j -> 1 <= j <= ncoef, slots) || return false
+    (; call, design, declaration, ncoef, column, slots)
+end
+
+# The recorded coordinates in design order. Check the names against the layout
+# before using the slots, including the column-major stride of a joint block.
 function _rk_centering_component_coordinates(cx::_RKCenteringContext, c)
     e = cx.entries[c.declaration]
     if c.column === nothing
+        if c.design === nothing
+            e.size == 1 || return "population intercept `$(c.declaration)` is not a scalar"
+            return [e.offset]
+        end
         e.size == c.ncoef || return "population coefficients `$(c.declaration)` have " *
-            "$(e.size) coordinates for $(c.ncoef) records"
-        return collect(e.offset:(e.offset + e.size - 1))
+            "$(e.size) coordinates for $(c.ncoef) design columns"
+        coordinates = [e.offset + j - 1 for j in c.slots]
+        all(cx.names[i] == "$(c.declaration).$j" for (j, i) in zip(c.slots, coordinates)) ||
+            return "population coefficients `$(c.declaration)` do not match their recorded slots"
+        return coordinates
     end
     t = c.column
-    coordinates = [e.offset + (t - 1) * c.ncoef + j - 1 for j in 1:c.ncoef]
-    e.size % c.ncoef == 0 && t * c.ncoef <= e.size &&
-        all(cx.names[i] == "$(c.declaration).$j.$t" for (j, i) in enumerate(coordinates)) ||
+    coordinates = [e.offset + (t - 1) * c.ncoef + j - 1 for j in c.slots]
+    e.size % c.ncoef == 0 && 1 <= t <= e.size ÷ c.ncoef &&
+        all(cx.names[i] == "$(c.declaration).$j.$t" for (j, i) in zip(c.slots, coordinates)) ||
         return "joint population coefficients `$(c.declaration)` are not packed " *
             "coefficients × predictors as their records name them"
     coordinates
+end
+
+# Component `c`'s summands of a level location, given its least-squares
+# `weights` (levels × design columns): the weights times the coefficients the
+# native rows read. A joint block contributes its predictor's column. Under an
+# `r2d2` budget only the recorded `c.slots` enter, each through its own design
+# column (as `_rk_centering_check_term_weights` reads them).
+function _rk_centering_component_summands(c, weights)
+    coefficient = c.column === nothing ? _rk_centering_path(c.declaration) :
+        Expr(:ref, _rk_centering_path(c.declaration), :(:), c.column)
+    c.design === nothing &&
+        return Any[Expr(:call, :.*, Expr(:call, :vec, weights), coefficient)]
+    length(c.slots) == c.ncoef && return Any[Expr(:call, :*, weights, coefficient)]
+    Any[Expr(:call, :.*, Expr(:ref, weights, :(:), j), Expr(:ref, coefficient, j))
+        for j in c.slots]
 end
 
 function _rk_centering_matched(cx::_RKCenteringContext, margin, i)
@@ -641,7 +681,7 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
         coordinates = _rk_centering_component_coordinates(cx, c)
         coordinates isa AbstractString && return coordinates
         transform = cx.entries[c.declaration].transform
-        for (j, x) in enumerate(coordinates)
+        for (j, x) in zip(c.slots, coordinates)
             covered[x] = (; kind=:component, k=i, j, transform)
         end
     end
@@ -826,12 +866,7 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
                      population_design, n_levels),
                 "Least-squares weights of $described on each level's design " *
                 "(data-only), the weights of `$(p.latent)`'s cell locations.")
-            # A joint block's coefficients: the predictor's column of them.
-            coefficient = c.column === nothing ? _rk_centering_path(c.declaration) :
-                Expr(:ref, _rk_centering_path(c.declaration), :(:), c.column)
-            push!(summands, c.design === nothing ?
-                Expr(:call, :.*, Expr(:call, :vec, weights), coefficient) :
-                Expr(:call, :*, weights, coefficient))
+            append!(summands, _rk_centering_component_summands(c, weights))
         end
         for f in t.population.factors
             index = define!("centering_share_index",
@@ -1205,13 +1240,16 @@ function _rk_centering_member_component_coordinates(cx::_RKCenteringContext, sub
     entry_name = Symbol(sub.plate, ".", c.declaration)
     haskey(cx.entries, entry_name) || return "population coefficients `$(entry_name)` have no layout entry"
     e = cx.entries[entry_name]
+    # As at the top level, only the recorded `c.slots` of the member's
+    # `ncoef` design columns (all of them unless an `r2d2` budget sets the
+    # others' priors).
     if c.column === nothing
         e.size == sub.n_members * c.ncoef || return "population coefficients `$(entry_name)` have " *
-            "$(e.size) coordinates for $(sub.n_members) members of $(c.ncoef) records"
+            "$(e.size) coordinates for $(sub.n_members) members of $(c.ncoef) design columns"
         base = e.offset + (m - 1) * c.ncoef
-        coords = collect(base:(base + c.ncoef - 1))
+        coords = [base + j - 1 for j in c.slots]
         ok = (c.ncoef == 1 && cx.names[base] == "$(entry_name).$m") ||
-            all(cx.names[i] == "$(entry_name).$m.$j" for (j, i) in enumerate(coords))
+            all(cx.names[i] == "$(entry_name).$m.$j" for (j, i) in zip(c.slots, coords))
         ok || return "population coefficients `$(entry_name)` are not packed in member order"
         return coords
     end
@@ -1221,8 +1259,8 @@ function _rk_centering_member_component_coordinates(cx::_RKCenteringContext, sub
     ntargets = e.size ÷ (sub.n_members * c.ncoef)
     t <= ntargets || return "joint population coefficients `$(entry_name)` have no column $t"
     base = e.offset + (m - 1) * (c.ncoef * ntargets) + (t - 1) * c.ncoef
-    coords = collect(base:(base + c.ncoef - 1))
-    all(cx.names[i] == "$(entry_name).$m.$j.$t" for (j, i) in enumerate(coords)) ||
+    coords = [base + j - 1 for j in c.slots]
+    all(cx.names[i] == "$(entry_name).$m.$j.$t" for (j, i) in zip(c.slots, coords)) ||
         return "joint population coefficients `$(entry_name)` are not packed " *
             "coefficients × predictors as their records name them"
     coords
@@ -1469,7 +1507,7 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
             continue
         end
         population = _rk_centering_population_in(sub.assignments, sub.calls, sub.record.members,
-            cx.entries, read.name; entry_name=s -> Symbol(plate, ".", s))
+            cx.entries, read.name; entry_name=s -> Symbol(plate, ".", s), members=sub.n_members)
         population === nothing && return "the program's population summands are not in " *
             "a form the bridge reads"
         member_covered = Dict{Int,Dict{Int,Any}}()
@@ -1479,7 +1517,7 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
                 coords = _rk_centering_member_component_coordinates(cx, sub, m, c)
                 coords isa AbstractString && return coords
                 transform = cx.entries[Symbol(plate, ".", c.declaration)].transform
-                for (j, x) in enumerate(coords)
+                for (j, x) in zip(c.slots, coords)
                     covered_m[x] = (; kind=:component, k=ci, j, transform)
                 end
             end
@@ -1608,11 +1646,7 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
                      population_design, n_levels),
                 "Per-member least-squares weights of $described on each level's design " *
                 "(data-only), the weights of `$(p.latent)`'s cell locations.")
-            coefficient = c.column === nothing ? _rk_centering_path(c.declaration) :
-                Expr(:ref, _rk_centering_path(c.declaration), :(:), c.column)
-            push!(summands, c.design === nothing ?
-                Expr(:call, :.*, Expr(:call, :vec, weights), coefficient) :
-                Expr(:call, :*, weights, coefficient))
+            append!(summands, _rk_centering_component_summands(c, weights))
         end
         for f in t.population.factors
             index = define!("centering_share_index",
@@ -2022,7 +2056,13 @@ basis weights of HSGP terms, ungrouped or grouped (`by = g`, its levels sharing
 the term's hyperparameters). When a model expression sets the amplitude or
 length scale, the chart reads the term's spectral scales at the current draw
 with the same smooth floor as for sampled scales. An expression that reads
-another charted effect is listed in `skipped` for the whole latent. Not covered,
+another charted effect is listed in `skipped` for the whole latent.
+With a joint `sd(:, id) ~ r2d2(..., include=(:population, :contrasts))` prior,
+the location uses only the coefficients in the native rows (typically the
+intercept), as `adaptive_centering_cells` does. The other coefficients retain
+their budget-derived priors.
+
+Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,

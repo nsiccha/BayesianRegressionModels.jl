@@ -48,6 +48,21 @@ const member_slopes = @brm begin
     y ~ Normal(curves, 1)
 end
 
+# The budget sets the slope's prior, so only the intercept has a population
+# record: the member's location reads one of its two design columns.
+@brm function r2d2_member(config)
+    base ~ 1 + config.x + (1 | q | config.unit)
+    sd(:, q) ~ r2d2(include=:population)
+    return sum(base)
+end
+
+const member_r2d2 = @brm begin
+    for e in records
+        curves[e.id] ~ r2d2_member(e)
+    end
+    y ~ Normal(curves, 1)
+end
+
 @brm function student_member(config)
     base ~ 1 + (1 | q | config.unit)
     ranef(:, q) ~ TDist(4.0)
@@ -302,6 +317,14 @@ end
     rk_known = RKBRMI(member_known_sd((; records=records_shift, y=[0.1, -0.2])))
     rows_known = adaptive_centering_cells(rk_known)
     @test length(rows_known.cells) == 5
+
+    # Case 5, an `r2d2` budget over a member's population slope (snag
+    # rk-centering-cel-21f5b3be), does not lower yet: ReactiveKernelsPPL
+    # 0.1.418 reads a plate cell's declaration with the scalar laws, which lack
+    # the budget's `Dirichlet` simplex (ReactiveKernelsPPL snag
+    # dirichlet-bare-p-3ce741e4, fixed in 0.1.419). Flips with that pin; then
+    # add the model to the cases below and to the Python/JAX list.
+    @test_broken (RKBRMI(member_r2d2((; records=records_slope, y=[0.2, -0.1]))); true)
 
     for (label, rk, rows, expected_k) in (
             ("shift", rk_shift, rows_shift, 1),

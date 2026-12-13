@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.587
+
+- `rk_centering_cells` now exports random-effect blocks whose `r2d2` prior
+  also covers population coefficients, with or without categorical contrasts.
+  The chart uses the same coefficients as `adaptive_centering_cells` even
+  when they occupy only part of the sampled vector, including designs of
+  matrix columns. Record-member blocks read the same coefficients, but an
+  `r2d2` prior inside a record member does not lower to ReactiveKernels yet.
+
 ## 0.2.586
 
 - `rk_centering_cells(rk)` now supports end-to-end Python/JAX export
