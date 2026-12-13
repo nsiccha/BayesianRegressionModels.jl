@@ -172,12 +172,15 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
     @testset "RK: one scan, observed by Poisson at the array" begin
         backend, problem = consumer_problem(stock_model(COUNTS))
         @test scans_at_model_scope(backend) == 1
+        # From 0.3.0 the recurrence is Julia's `+` on two numbers, as written
+        # (user decision 0qvzfus), not the 0.2.x `stan_add` kernel.
+        main = rkppl_source(RKBRMI(stock_model(COUNTS)); part=:main)
         @test occursin("""
             @scan begin
                 stock[1] = mu[1]
                 for t in 2:n
-                    stock[t] = stan_add(0.8 * stock[t - 1], mu[t])""",
-            rkppl_source(RKBRMI(stock_model(COUNTS)); part=:main))
+                    stock[t] = 0.8 * stock[t - 1] + mu[t]""", main)
+        @test !occursin("stan_add", main)
         names = coordinate_names(backend.model.layout)
         a = [coordinate(names, Symbol("a.$t")) for t in 1:COUNTS.n]
         @test length(names) == COUNTS.n
