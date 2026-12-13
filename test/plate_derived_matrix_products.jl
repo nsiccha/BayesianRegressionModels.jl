@@ -218,7 +218,9 @@ end
 end
 
 # A product Julia's `*` does not define is refused once the shape is known,
-# as for any other operand: 3 × 2 cells times a vector of 3.
+# as for any other operand: 3 × 2 cells times a vector of 3. From 0.3.0 the
+# finished model's Julia reading refuses it, with the statement, its line and
+# Julia's own error.
 mismatched(data) = @brm data begin
     v[1:p] .~ Normal.(0.0, 1.0)
     w[1:n] .~ Normal.(0.0, 1.0)
@@ -236,8 +238,11 @@ end
         err
     end
     @test error isa ArgumentError
-    @test occursin("3 × 2 matrix by a vector of 3 entries", error.msg)
-    @test occursin("a right operand with 2 rows", error.msg)
+    @test occursin("`y3 .~ Normal.(M * exp.(w), 1.0)` (plate_derived_matrix_products.jl:",
+        error.msg)
+    @test occursin("Julia does not define `*` for a 3 × 2 matrix and a vector of 3 entries",
+        error.msg)
+    @test occursin("second dimension of A, 2, does not match length of x, 3", error.msg)
 end
 
 # No plate: the matrix's shape comes through a function passed by name
