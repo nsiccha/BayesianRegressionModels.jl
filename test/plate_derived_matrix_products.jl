@@ -3,7 +3,7 @@
 #
 # The builder learns a `@plate` output's shape only once the model is finished,
 # and a name declared below a statement only once it is bound. Up to BRM
-# 0.2.586 a bare `*` between such an operand and a vector was made the
+# 0.2.587 a bare `*` between such an operand and a vector was made the
 # entrywise `*` at once: `stack(cells) * exp.(w)` with two 3-vector cells
 # (3 × 2 times 2 entries) failed at the first RKBRMI evaluation with
 # `DimensionMismatch`, and a square matrix silently broadcast (snag
