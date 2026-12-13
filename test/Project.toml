@@ -629,7 +629,15 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # test/scan_deterministic.jl).
 # RK 0.1.689 includes numeric label operations and nested array results
 # for the C++ walk data entry (test/rk_rw_data.jl).
-rev = "1491795566b36add1695a43499c3684bc35a322c"
+# RK 0.1.691 retains the original symbols of prepare_data inputs.
+# RK 0.1.698 (80c7a9b0) exports tuple/array destructuring in JAX plate cells,
+# RK 0.1.699 (5c4a1377) exports B[idx, k] / B[idx, :] row gathers on padded
+# plate matrices, RK 0.1.701 (6fa53a87) exports ragged-row × fixed-col plate
+# matmul, RK 0.1.703 (e3f9972b) hoists 1:prod(modes) on grouped member HSGP,
+# and RK 0.1.704 (fbc66da9) fixes the stack-width check in plate kernels,
+# enabling end-to-end CPU Python/JAX export of record-member HSGP and
+# random-effect charts (test/rk_member_centering.jl).
+rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -658,7 +666,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "1491795566b36add1695a43499c3684bc35a322c"
+rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -688,7 +696,7 @@ rev = "3ab017e69e899b2ec08d5d3f9f1621325dfbe725"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "1491795566b36add1695a43499c3684bc35a322c"
+rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

@@ -521,6 +521,41 @@ end
     end
 end
 
+@stestset "computed HSGP scales in Python/JAX" begin
+    if brm_jax_require_python()
+        data = (; x=collect(0.:6.), y=zeros(7))
+        rk = RKBRMI(@brm(data, begin
+            z ~ Normal(0, 1)
+            w ~ Normal(0, 1)
+            f ~ 0 + hsgp(x; k=4, cov=:matern32)
+            sd(f, hsgp(x)) = exp(z)
+            length_scale(f, hsgp(x)) = exp(w)
+            y .~ Normal.(f, 1)
+        end))
+        c = rk_centering_cells(rk)
+        key, d = only(pairs(c.design))
+        @test all(isnothing, d.rows)
+        src = jax_source(c.model, c.plan; cells=c.cells)
+        plain = jax_source(rk.model, rk_bound_plan(rk))
+        read_scale = BRM._rk_value_reader(rk, (d.spectral_scale,))
+        points = [zeros(rk.model.layout.total), collect(range(-0.2, 0.4; length=rk.model.layout.total))]
+        fractions = collect(range(0.1, 0.8; length=length(d.effects)))
+        out = brm_jax_charted_run(src.text, plain.text, rk_bound_data(rk, src),
+            points, [Dict(String(key) => fractions)])
+        for (u, r) in zip(points, out["points"])
+            ls = BRM.brm_centering_log_scale(read_scale(u)[d.spectral_scale])
+            @test r["endpoints"][String(key)]["log_scale"] ≈ ls atol=1e-12
+            @test r["at_target"] ≈ r["plain"] rtol=1e-12
+            cr = only(r["charts"])
+            @test cr["to_model"] ≈ u atol=1e-12
+            @test cr["roundtrip"] ≈ cr["q"] atol=1e-12
+            @test cr["jit"] ≈ r["plain"] - sum(fractions .* ls) atol=1e-10
+            @test all(isfinite, cr["grad"])
+            @test cr["ad_directional"] ≈ cr["directional"] rtol=1e-6 atol=1e-6
+        end
+    end
+end
+
 @stestset "scalar-intercept Python/JAX cells" begin
     if brm_jax_require_python()
         rng = Xoshiro(1)

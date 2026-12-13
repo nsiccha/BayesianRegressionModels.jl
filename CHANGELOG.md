@@ -164,6 +164,40 @@ instead of failing at run time.
   the sources (`--dry-run` lists the changes) and names the statements it
   could not place. The header of `tools/explicit_syntax.jl` has the commands.
 
+## 0.2.586
+
+- `rk_centering_cells(rk)` now supports end-to-end Python/JAX export
+  (`jax_source(c.model, c.plan; cells = c.cells)`) for record-member HSGP
+  basis-weight chart cells (ungrouped and grouped `by = g`, shared basis count
+  across members, including `extrapolate = :clamp`, `anchor`, and bounded
+  length-scales) and record-member random-effect chart cells (Gaussian
+  intercept, uncorrelated `||` blocks with per-member joint population
+  projections, zero-location correlated LKJ blocks, Student-t mixing weights,
+  known constant scales, bounded scales, and coexistence with top-level chart
+  cells). Per-member level-table zero templates are hoisted into data-only
+  definitions with explicit `(G, K)` shapes and row-broadcast endpoints use
+  `transpose(...)` instead of `reshape(..., 1, :)` so string-valued level
+  tables stay in `prepare_data` and JAX receives unpacked `(N, max_G, K)`
+  plate endpoints. Requires ReactiveKernels 0.1.704 or later.
+
+## 0.2.585
+
+- `rk_centering_cells(rk)` now charts HSGP basis weights whose amplitude or
+  length scale is a model value, including record members and groups sharing
+  a scale. It reads the model's spectral scales and lists unsafe dependencies
+  in `skipped`. Native adaptive centering and its checkpoint order are unchanged.
+- **Breaking:** Use `design[key].effects` for packed model coordinate indices.
+  Each entry of `design[key].rows` is a native cell number or `nothing` when
+  only the chart has this weight. A skipped entry has an `effect` coordinate
+  and uses `nothing` for `cell` and `block` when it has no native row.
+
+## 0.2.584
+
+- `rk_bound_data(rk, source)` now supplies the correct values when JAX
+  renames a submodel field or a generated input. This includes data-only
+  vectors returned by collection members on a fit or replay. The native
+  binding keeps its Julia names. Requires ReactiveKernels 0.1.691 or later.
+
 ## 0.2.583
 
 - `rk_centering_cells(rk)` now charts record-member HSGP basis weights

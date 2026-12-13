@@ -1529,26 +1529,56 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
     end
     K = p.n_terms
     n_levels = p.local_table === nothing ? nothing : Expr(:call, :length, p.local_table)
+    # Keep level-table reads (`fit_levels`, a string vector) strictly in
+    # data-only definitions so host `prepare_data` computes the per-member
+    # zero matrix/vector shape (unpacked 3D padded `(N, max_G, K)` in JAX) and
+    # string arrays never enter JAX device code.
+    level_zeros_sym = Ref{Union{Nothing,Symbol}}(nothing)
+    level_zeros!() = begin
+        level_zeros_sym[] === nothing && (level_zeros_sym[] = define!("centering_level_zeros",
+            Expr(:call, :zeros, n_levels),
+            "Per-member zero vector sized to `$(p.table)` (data-only), for shaping " *
+            "`$(p.latent)`'s cell endpoints."))
+        level_zeros_sym[]
+    end
+    level_mat_zeros_sym = Ref{Union{Nothing,Symbol}}(nothing)
+    level_mat_zeros!() = begin
+        level_mat_zeros_sym[] === nothing && (level_mat_zeros_sym[] = define!("centering_level_matrix_zeros",
+            Expr(:call, :zeros, n_levels, K),
+            "Per-member zero matrix sized to `$(p.table)` × $K (data-only), for shaping " *
+            "`$(p.latent)`'s cell endpoints."))
+        level_mat_zeros_sym[]
+    end
     log_scale = if K == 1 && p.mixing === nothing && only(p.log_scale) isa Real
         Float64(only(p.log_scale))
     elseif K == 1 && p.mixing === nothing
         local_ls = define!("centering_log_scale",
-            Expr(:call, :.+, Expr(:call, :reshape, Expr(:call, :zeros, n_levels), :(:), 1),
-                 only(p.log_scale)),
+            Expr(:call, :.+, level_mat_zeros!(), only(p.log_scale)),
             "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
             "levels × 1: the log of the block's scale.")
+        Symbol(sub.plate, ".", local_ls)
+    elseif K == 1
+        local_ls = define!("centering_log_scale",
+            Expr(:call, :.+, level_mat_zeros!(),
+                Expr(:call, :.+,
+                    Expr(:call, :.*, 0.5, Expr(:., :log, Expr(:tuple, _rk_centering_path(p.mixing)))),
+                    only(p.log_scale))),
+            "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
+            "levels × 1: the log of the block's scale, and per level half the log of " *
+            "its Student-t mixing weight.")
         Symbol(sub.plate, ".", local_ls)
     else
         per_term = [d == 0 ? s : Expr(:call, :+, s, d)
                     for (s, d) in zip(p.log_scale, p.log_diagonal)]
-        by_level = p.mixing === nothing ? Expr(:call, :zeros, n_levels) :
-            Expr(:call, :.*, 0.5, Expr(:., :log, Expr(:tuple, _rk_centering_path(p.mixing))))
+        by_level = p.mixing === nothing ? level_mat_zeros!() :
+            Expr(:call, :.+, level_mat_zeros!(),
+                Expr(:call, :.*, 0.5, Expr(:., :log, Expr(:tuple, _rk_centering_path(p.mixing)))))
         local_ls = define!("centering_log_scale", Expr(:call, :.+,
-                Expr(:call, :reshape, by_level, :(:), 1),
-                Expr(:call, :reshape, Expr(:vect, per_term...), 1, :(:))),
+                by_level,
+                Expr(:call, :transpose, Expr(:vect, per_term...))),
             "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
-            "levels × terms: per term the log of its scale" * (K > 1 ? " and of its " *
-            "correlation factor's diagonal entry" : "") * (p.mixing === nothing ? "" :
+            "levels × terms: per term the log of its scale and of its correlation " *
+            "factor's diagonal entry" * (p.mixing === nothing ? "" :
             ", and per level half the log of its Student-t mixing weight") * ".")
         Symbol(sub.plate, ".", local_ls)
     end
@@ -1556,7 +1586,7 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
     for t in p.terms
         if t.population === nothing
             push!(columns, t.matched === nothing ? nothing :
-                Expr(:call, :.+, Expr(:call, :zeros, n_levels), t.matched))
+                Expr(:call, :.+, level_zeros!(), t.matched))
             continue
         end
         level = t.read.level
@@ -1600,8 +1630,8 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
         push!(columns, length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...))
     end
     all(isnothing, columns) && return defs, 0.0, log_scale
-    value = K == 1 ? Expr(:call, :reshape, only(columns), :(:), 1) :
-        Expr(:call, :hcat, (c === nothing ? Expr(:call, :zeros, n_levels) : c
+    value = K == 1 ? Expr(:call, :.+, level_mat_zeros!(), only(columns)) :
+        Expr(:call, :hcat, (c === nothing ? level_zeros!() : c
                             for c in columns)...)
     local_loc = define!("centering_location", value,
         "The per-member location of `$(p.latent)`'s adaptive-centring cells at each level" *
@@ -1666,13 +1696,22 @@ function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
         doc = "The per-member log scale of `$(p.latent)`'s adaptive-centring cells: " *
             "the log of the spectral scales `$(p.spectral)`, floored smoothly at `exp(-150)`."
         if p.table !== nothing
+            zeros_local = _rk_centering_member_name!(p.sub, string("centering_level_zeros_", key))
+            zeros_ref = Expr(:., Expr(:ref, p.plate, idx), QuoteNode(zeros_local))
+            zeros_def = _rk_documented_definition(
+                Expr(:(=), zeros_ref, Expr(:call, :zeros, Expr(:call, :length, Expr(:ref, p.table, idx)), 1)),
+                _RKDefinitionDoc("Per-member zero column sized to `$(p.table)` × 1 (data-only), " *
+                    "for shaping `$(p.latent)`'s cell log scales.",
+                    LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
             log_scale = Expr(:call, :.+,
-                Expr(:call, :reshape, Expr(:call, :zeros,
-                    Expr(:call, :length, Expr(:ref, p.table, idx))), :(:), 1),
-                Expr(:call, :reshape, log_scale, 1, :(:)))
+                zeros_ref,
+                Expr(:call, :transpose, log_scale))
             doc = "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
                 "levels × basis functions: in every level of `$(p.table)` the log of the " *
                 "spectral scales `$(p.spectral)` the levels share, floored smoothly at `exp(-150)`."
+            def = _rk_documented_definition(Expr(:(=), lhs, log_scale),
+                _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
+            return Any[zeros_def, def], 0.0, Symbol(p.term, ".", local_log)
         end
         def = _rk_documented_definition(Expr(:(=), lhs, log_scale),
             _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
@@ -1720,7 +1759,7 @@ end
 # A covered random-effect block's design record. `column` is a one-term block's
 # slope column; `columns`, `margins`, `mixing` and `correlation` describe every
 # block, a correlated block's terms in order.
-function _rk_centering_ranef_design(p)
+function _rk_centering_ranef_design(p, controls)
     columns = Tuple(t.read === nothing ? nothing :
         p.plate === nothing ? t.read.column :
         t.read.column === nothing ? nothing :
@@ -1733,7 +1772,7 @@ function _rk_centering_ranef_design(p)
         get(p.record, :L, nothing) : nothing
     correlation = corr === nothing ? nothing :
         p.plate === nothing ? corr : Symbol(p.plate, ".", corr)
-    common = (; family=:ranef, rows=p.ids, grouping=p.b.group, level_index,
+    common = (; family=:ranef, rows=controls, grouping=p.b.group, level_index,
         levels=p.table)
     rest = (; n_terms=p.n_terms, columns,
         margins=Tuple(p.b.margins),
@@ -1745,6 +1784,33 @@ end
 
 _rk_centering_key(latent::Symbol) = replace(String(latent), r"[^A-Za-z0-9_]" => "_")
 
+# The native inventory describes exactly the wrapper's controls. A computed
+# HSGP hyperparameter has no native scale recipe, but the chart reads the
+# fitted program's spectral scales directly. Give its weights private planning
+# positions after the native rows. Never expose those positions as controls.
+function _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
+    chart_only = NamedTuple[]
+    native = _adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
+        cdar_coordinates=:innovations, chart_only)
+    isempty(chart_only) && return native
+    blocks, cells = Vector{NamedTuple}(native.blocks), Vector{NamedTuple}(native.cells)
+    for (; binding, term, weights, reads) in chart_only
+        n_basis = size(weights, 1)
+        target = zeros(n_basis)
+        for g in axes(weights, 2)
+            block = length(blocks) + 1
+            push!(blocks, (; block, family=:hsgp, kind=:basis, binding, term,
+                level_index=g, n_basis, target, reads))
+            for k in axes(weights, 1)
+                effect = weights[k, g]
+                push!(cells, (; cell=nothing, family=:hsgp, block, level_index=g,
+                    term=k, effect, name=names[effect], target=0.0))
+            end
+        end
+    end
+    (; blocks, cells)
+end
+
 # Index each row once. A grouped HSGP term has a basis block per level but
 # one latent, so collect all of its rows at the first block for that term.
 # An HSGP or random-effect block inside a record component shares one
@@ -1754,7 +1820,7 @@ function _rk_centering_block_rows(rows, plate_info)
     plates = Set(keys(plate_info))
     ids = [Int[] for _ in rows.blocks]
     first_group = Dict{Any,Int}()
-    for c in rows.cells
+    for (id, c) in pairs(rows.cells)
         b = rows.blocks[c.block]
         block = if b.family === :hsgp && b.kind === :basis
             part = _rk_centering_plate_part(b.term, plates)
@@ -1771,9 +1837,78 @@ function _rk_centering_block_rows(rows, plate_info)
         else
             b.block
         end
-        push!(ids[block], c.cell)
+        push!(ids[block], id)
     end
     ids
+end
+
+# PreWarmupHMC needs endpoints independent of every charted effect. Use the
+# fitted program's reads, including deterministic intermediates. A derivative
+# at a particular draw could vanish even when the dependency is real. Follow
+# each statement at most once, including plates with multiple output columns.
+function _rk_centering_dependents!(affected, statements, block_reads)
+    readers = Dict{Symbol,Vector{Int}}()
+    for (i, stmt) in pairs(statements)
+        for name in _rk_source_references(stmt, block_reads)
+            push!(get!(Vector{Int}, readers, name), i)
+        end
+    end
+    pending = collect(affected)
+    visited = falses(length(statements))
+    while !isempty(pending)
+        for i in get(readers, pop!(pending), ())
+            visited[i] && continue
+            visited[i] = true
+            for name in _rk_source_outputs!(Set{Symbol}(), statements[i])
+                name in affected && continue
+                push!(affected, name)
+                push!(pending, name)
+            end
+        end
+    end
+    affected
+end
+
+function _rk_centering_check_scales!(kept, cx, rows, plates, skip!)
+    any(c -> c.cell === nothing, rows.cells) || return
+    block_reads = _rk_block_free_reads(_rk_retained_program(cx.rk).defs)
+    outer = Set{Symbol}()
+    members = Dict(plate => Set{Symbol}() for plate in keys(plates))
+    for p in kept
+        root = _rk_record_root(p.latent)
+        push!(outer, root)
+        if haskey(members, root)
+            push!(members[root], Symbol(split(String(p.latent), '.'; limit=3)[2]))
+        end
+    end
+    _rk_centering_dependents!(outer, cx.statements, block_reads)
+    # A member's formal names are local. Only the actual arguments determine
+    # which of them read charted effects outside the plate.
+    for (plate, sub) in plates
+        local_reads = members[plate]
+        for (formal, actual) in sub.param_map
+            isdisjoint(outer, _rk_source_symbols!(Set{Symbol}(), actual)) ||
+                push!(local_reads, formal)
+        end
+        _rk_centering_dependents!(local_reads, sub.statements, block_reads)
+    end
+    filter!(kept) do p
+        p.kind === :hsgp || return true
+        affected = p.plate === nothing ? outer : members[p.plate]
+        # All members and levels form a single chart entry. A dependency
+        # anywhere in that array rules out charting the entire latent.
+        # Inspect the shared scale inputs once per member at its first weight.
+        for id in p.ids
+            c = rows.cells[id]
+            c.cell === nothing && c.term == 1 && c.level_index == 1 || continue
+            for name in rows.blocks[c.block].reads
+                name in affected || continue
+                skip!(p.ids, "its HSGP scale reads `$name`, which depends on a charted effect")
+                return false
+            end
+        end
+        true
+    end
 end
 
 """
@@ -1791,8 +1926,10 @@ inputs = rk_bound_data(rk, src)        # prepare_data's inputs, as without cells
 ```
 
 The module's `endpoints(q, chart, **prepared)` then gives, per covered latent,
-the location and log scale of the map [`adaptive_centering_cells`](@ref) states
-for its rows, `to_model` / `from_model` map between chart and model
+the location and log scale of the map. Where the native wrapper has cells,
+[`adaptive_centering_cells`](@ref) describes that map. An HSGP term with a
+computed scale uses its program's spectral scales directly.
+`to_model` / `from_model` map between chart and model
 coordinates, and at a chart equal to each cell's `target` the module's log
 density is the module's without `cells` (rkppl-use §14, "Adaptive affine
 cells"; ReactiveKernels' guide "JAX partial centering").
@@ -1845,28 +1982,31 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   conditional scale: at chart 1 its coordinate is the effect less `m`, whose
   prior is exactly `N(location, C[k, k])`. Derived scales (known values,
   bounds, R2D2) are the rows' log-scale atoms read as program values.
-- `design`: per covered latent, the program values that hold its design
-  pieces, with `rows`, the row ids of `adaptive_centering_cells` it covers:
-  for a random-effect block `(; family = :ranef, rows, grouping, level_index,
-  levels, column, n_terms, columns, margins, mixing, correlation)`:
+- `design`: per covered latent, `effects` lists the indices in the model's
+  unconstrained vector in packed order. Each matching position of `rows` is a
+  row id of `adaptive_centering_cells` or `nothing` for a weight with no native
+  control. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
+  levels, column, n_terms, columns, margins, mixing, correlation, effects)`:
   `level_index` the per-row level index (`g_level`), `levels` the fitted level
   table, `column` (one-term blocks only) the data column or model value of a slope (`nothing`
   for an intercept), `columns` that column per term, `margins` the rows'
   margins per term, `mixing` the Student-t mixing weights' program value
   (`nothing` for a Gaussian block) and `correlation` the sampled correlation
   factor's (`nothing` for one term or a known correlation), its `rows` in the
-  latent's packed order, levels within each term; for a walk `(; family = :rw, rows, term, time, steps, order)`:
-  the term name, time column, fitted steps and walk order; for an HSGP term
-  `(; family = :hsgp, rows, term, axes, basis,
-  spectral_scale, group, levels)`: the fitted basis (modes, centres, half-widths),
+  latent's packed order, levels within each term. A walk has
+  `(; family = :rw, rows, term, time, steps, order, effects)` with its term name,
+  time column, fitted steps and walk order. An HSGP term has
+  `(; family = :hsgp, rows, term, axes, basis, spectral_scale, group, levels, effects)`
+  with the fitted basis (modes, centres, half-widths),
   the spectral scales, and for a grouped term its `by` column and fitted level
   table (`nothing` for an ungrouped term), its `rows` in the latent's packed
   order, levels within each basis function. The basis matrix itself has no
   program name: the program computes it inside the term's value kernel from
   `axes` and `basis`.
-- `skipped`: every row of `adaptive_centering_cells(rk; hsgp, hsgp_levels,
-  fields)` not covered, as `(; cell, family, block, name, reason)`. Those
-  cells keep the model's coordinates, so the chart leaves them exact.
+- `skipped`: each uncovered native row or computed-scale basis weight, as
+  `(; cell, family, block, name, reason, effect)`. The model coordinate
+  `effect` stays in its original frame. Without a native control both `cell`
+  and `block` are `nothing`.
 
 Covered: random-effect blocks, Gaussian or Student-t, of one term or
 correlated terms (a sampled or known correlation, an `|ID|` block shared across
@@ -1879,7 +2019,10 @@ level's design: every random-effect column of the grouping on that predictor, `(
 g)` and `||` blocks included; the innovations of zero-start
 `rw` walks of order 1 or 2 whose SD is the exp of one coordinate; and the
 basis weights of HSGP terms, ungrouped or grouped (`by = g`, its levels sharing
-the term's hyperparameters). Not covered,
+the term's hyperparameters). When a model expression sets the amplitude or
+length scale, the chart reads the term's spectral scales at the current draw
+with the same smooth floor as for sampled scales. An expression that reads
+another charted effect is listed in `skipped` for the whole latent. Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,
@@ -1907,13 +2050,13 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     # This chart leaves every cdar walk in its emitted frame (below), so read
     # the per-innovation rows: there, a block on the walk's predictor is a plain
     # random-effect row, not a contrast of the level frame.
-    rows = adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
-                                    cdar_coordinates=:innovations)
+    rows = _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
     cx = _rk_centering_context(rk, names)
     skipped = NamedTuple[]
     skip!(ids, reason) = for id in ids
         c = rows.cells[id]
-        push!(skipped, (; cell=c.cell, family=c.family, block=c.block, name=c.name, reason))
+        block = c.cell === nothing ? nothing : c.block
+        push!(skipped, (; c.cell, c.family, block, c.name, reason, c.effect))
     end
     covered = NamedTuple[]
     plate_info = _rk_centering_plate_info(cx)
@@ -1973,7 +2116,8 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
             p.kind === :hsgp ? _rk_centering_check_levels(p, values) : nothing
         why === nothing ? push!(kept, p) : skip!(p.ids, why)
     end
-    sort!(skipped; by=s -> s.cell)
+    _rk_centering_check_scales!(kept, cx, rows, plate_info, skip!)
+    sort!(skipped; by=s -> (something(s.cell, typemax(Int)), s.effect))
     isempty(kept) && return (; model=rk.model, plan=rk_bound_plan(rk), cells=nothing,
         design=(;), skipped)
     definitions = Any[]
@@ -1993,13 +2137,16 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         # (marked on the next line), only in combination.
         p.kind === :hsgp && (cell = (; cell..., coupled=true))
         push!(specs, p.latent => (p.kind === :rw ? (; cell..., coupled=true) : cell))
-        push!(designs, p.latent => (p.kind === :ranef ? _rk_centering_ranef_design(p) :
+        effects = Int[rows.cells[id].effect for id in p.ids]
+        controls = [rows.cells[id].cell for id in p.ids]
+        design = p.kind === :ranef ? _rk_centering_ranef_design(p, controls) :
             p.kind === :rw ?
-            (; family=:rw, rows=p.ids, term=p.b.binding, time=p.record.time,
+            (; family=:rw, rows=controls, term=p.b.binding, time=p.record.time,
                steps=p.record.steps, order=p.record.order) :
-            (; family=:hsgp, rows=p.ids, term=p.term, axes=p.record.axes,
+            (; family=:hsgp, rows=controls, term=p.term, axes=p.record.axes,
                basis=p.basis, spectral_scale=p.spectral, group=p.record.group,
-               levels=p.table)))
+               levels=p.table)
+        push!(designs, p.latent => (; design..., effects))
     end
     built = _rk_centering_build(rk, Expr(:block, definitions...))
     # The rows index `rk.model`'s layout. A binding with coordinates of its own

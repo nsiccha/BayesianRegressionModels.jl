@@ -304,6 +304,12 @@ contract, including retained plate vectors from one module on fitted and
 replay data with different subject/visit counts, and `jax_module_driver.jl`
 uses the same public accessor. The retained-vector check requires RK 0.1.231.
 
+`rk_jax_member_inputs.jl` checks a record member whose data-only return
+has different Julia and Python names. One JAX module runs on the original
+records and on reordered records with a changed vector. Set `RK_JAX_PYTHON`
+and `BRM_JAX_REQUIRE=1` to require eager and JIT comparisons with the native
+log density and gradient.
+
 `seal_density_dependence.jl` checks both grey-seal model forms against Vanko
 et al. (2026): birth and pregnancy boundary identities, compiled gradients
 against an independently integrated loss hazard, and a finite full-model start.
