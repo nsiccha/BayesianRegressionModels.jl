@@ -709,7 +709,12 @@ const PINS = [
     # deterministic-sc-82bb6b74; test/scan_deterministic.jl).
     # RK 0.1.689 exports both numeric labels and nested walk rows.
     # RK 0.1.691 retains the original symbols of prepare_data inputs.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "0eae2499336a879689696cdaea13b31281aa00f2"),
+    # RK 0.1.698..0.1.704 (fbc66da9) add plate tuple destructuring, padded
+    # matrix row gathers, ragged-row × fixed-col plate matmul, grouped member
+    # HSGP 1:prod(modes) hoisting, and active-width stack checks, enabling
+    # end-to-end Python/JAX export of record-member HSGP and random-effect
+    # charts (test/rk_member_centering.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "fbc66da9a453bd4165f08b5c5890e937013fa340"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

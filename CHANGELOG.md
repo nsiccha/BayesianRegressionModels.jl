@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.2.586
+
+- `rk_centering_cells(rk)` now supports end-to-end Python/JAX export
+  (`jax_source(c.model, c.plan; cells = c.cells)`) for record-member HSGP
+  basis-weight chart cells (ungrouped and grouped `by = g`, shared basis count
+  across members, including `extrapolate = :clamp`, `anchor`, and bounded
+  length-scales) and record-member random-effect chart cells (Gaussian
+  intercept, uncorrelated `||` blocks with per-member joint population
+  projections, zero-location correlated LKJ blocks, Student-t mixing weights,
+  known constant scales, bounded scales, and coexistence with top-level chart
+  cells). Per-member level-table zero templates are hoisted into data-only
+  definitions with explicit `(G, K)` shapes and row-broadcast endpoints use
+  `transpose(...)` instead of `reshape(..., 1, :)` so string-valued level
+  tables stay in `prepare_data` and JAX receives unpacked `(N, max_G, K)`
+  plate endpoints. Requires ReactiveKernels 0.1.704 or later.
+
 ## 0.2.585
 
 - `rk_centering_cells(rk)` now charts HSGP basis weights whose amplitude or
