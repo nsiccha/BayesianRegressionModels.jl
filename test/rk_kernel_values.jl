@@ -14,7 +14,9 @@ function build(data)
         pred ~ kernel(t, theta) do ts, a
             return public_cell(ts, a)
         end
-        y .~ Normal.(pred, sigma)
+        @plate for i in eachindex(t)
+            y[i] .~ Normal.(pred[i], sigma)
+        end
     end
 end
 end
@@ -281,7 +283,9 @@ end
                 pred ~ kernel(t, theta) do ts, a
                     ts * a
                 end
-                y ~ Normal(pred, sigma)
+                @plate for i in eachindex(t)
+                    y[i] .~ Normal.(pred[i], sigma)
+                end
             end
         elseif mode === :ragged
             @brm data begin
@@ -292,7 +296,10 @@ end
                 pred ~ kernel(ragged(event_time, event_subject), theta) do ts, a
                     ts * a
                 end
-                y .~ Normal.(pred, sigma)
+                # One vector of observations per subject, in `subject` order.
+                @plate for i in eachindex(y)
+                    y[i] .~ Normal.(pred[i], sigma)
+                end
             end
         else
             PublicKernelScope.build(data)
@@ -456,7 +463,9 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
         @plate for i in eachindex(t)
             loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
         end
-        y ~ Normal(loc, sigma)
+        @plate for i in eachindex(t)
+            y[i] .~ Normal.(loc[i], sigma)
+        end
     end
     data = (; t=[[0.5, 1.5], Float64[], [0.7, 1.1, 2.0]], dose=[1.0, 2.0, 1.5],
         y=[[0.6, 0.2], Float64[], [1.0, 0.8, 0.3]])
@@ -467,9 +476,12 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
     main = sprint(Base.show_unquoted, emitted.main)
     # Each data input is read through its own column, and the per-subject
     # response is bound as authored with no flattened copy (snag
-    # rk-emission-grou-9dac9bc6, todo 1jocaai).
-    @test sort!(collect(keys(plan.columns)); by=string) == [:dose, :t, :y]
+    # rk-emission-grou-9dac9bc6, todo 1jocaai). The observing plate keeps the
+    # response's raw source port (`_rk_kernel_input_port`), which the emitted
+    # program does not read.
+    @test sort!(collect(keys(plan.columns)); by=string) == [:dose, :t, :y, :y_cell_input_y]
     @test isequal(plan.columns[:y], data.y)
+    @test isequal(plan.columns[:y_cell_input_y], data.y)
     @test BRM._rk_flatten_cells!(Any[], Set{Symbol}(), :loc_cells) == :(flatten_cells(loc_cells))
     @test emitted.defs == flatten_definitions()
     # The cell reads its per-subject inputs at the subject index and the model
@@ -531,7 +543,7 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
         @plate for i in eachindex(t)
             values = t[i] .* exp(log_k)
             cells = dose[i] .* exp.(-values)
-            y[i] ~ normal(cells, sigma)
+            y[i] .~ Normal.(cells, sigma)
             loc[i] = cells
         end
     end
@@ -592,11 +604,13 @@ build(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(t)
         m = counted_live(t[i], picks[i], log_a)
-        z[i] ~ normal(2 .* m, sigma)
-        w[i] ~ normal(m .- 1, sigma)
+        z[i] .~ Normal.(2 .* m, sigma)
+        w[i] .~ Normal.(m .- 1, sigma)
         loc[i] = m
     end
-    y ~ Normal(loc, sigma)
+    @plate for i in eachindex(t)
+        y[i] .~ Normal.(loc[i], sigma)
+    end
 end
 end
 
@@ -648,8 +662,8 @@ end
 # A response holding one array per subject is observed per subject: RKPPL
 # nested subject and entry plates over the kernel's subject cells, with the
 # response bound as authored and no flattened response, row geometry port or
-# row-aligned argument reader (todo 1jocaai). Covers a formula observation of
-# a cell output, the same with grouped-data arithmetic, and an in-cell
+# row-aligned argument reader (todo 1jocaai). A second plate reads the
+# output directly or subtracts a grouped reference. Compare with an in-cell
 # observation, each against an independent oracle, finite differences, the
 # compiled Stan program, its per-subject pointwise densities and withholding.
 @stestset "per-subject observations are RK nested plates" begin
@@ -658,13 +672,15 @@ end
         reference=[[0.1, 0.0], Float64[], [0.2, -0.1, 0.05]])
     saved = deepcopy(data)
     models = (
-        formula=(@brm data begin
+        reader=(@brm data begin
             log_k ~ Normal(0, 1)
             sigma ~ Exponential(1)
             @plate for i in eachindex(t)
                 loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
             end
-            y ~ Normal(loc, sigma)
+            @plate for i in eachindex(t)
+                y[i] .~ Normal.(loc[i], sigma)
+            end
         end),
         arithmetic=(@brm data begin
             log_k ~ Normal(0, 1)
@@ -672,19 +688,21 @@ end
             @plate for i in eachindex(t)
                 loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
             end
-            y ~ Normal(loc - reference, sigma)
+            @plate for i in eachindex(t)
+                y[i] .~ Normal.(loc[i] - reference[i], sigma)
+            end
         end),
         cell=(@brm data begin
             log_k ~ Normal(0, 1)
             sigma ~ Exponential(1)
             @plate for i in eachindex(t)
                 m = dose[i] .* exp.(-exp(log_k) .* t[i])
-                y[i] ~ normal(m, sigma)
+                y[i] .~ Normal.(m, sigma)
                 loc[i] = m
             end
         end))
-    observed = (formula="y[i] .~ Normal.(loc_cells[i], sigma)",
-        arithmetic="y[i] .~ Normal.(loc_argument_y_1[i], sigma)",
+    observed = (reader="y[i] .~ Normal.(loc_cells[i], sigma)",
+        arithmetic="y[i] .~ Normal.(y_cell_argument_y_1[i], sigma)",
         cell="y[i] .~ Normal.(loc_argument_y_1[i], sigma)")
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     structure(program) = [(e.kind, e.depth) for e in recipe_inventory(program)
@@ -742,7 +760,9 @@ end
         @plate for i in eachindex(t)
             loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
         end
-        y ~ Normal(loc, sigma)
+        @plate for i in eachindex(t)
+            y[i] .~ Normal.(loc[i], sigma)
+        end
         z .~ Normal.(log_k, 1)
     end
     for (hold, active) in ((:y, :z), (:z, :y))
