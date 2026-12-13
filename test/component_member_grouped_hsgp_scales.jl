@@ -2,7 +2,8 @@ module ComponentMemberGroupedHSGPScalesTest
 # A record member's grouped HSGP, `hsgp(record.x; by = record.g)`, whose length
 # scale and amplitude are the member's own computed values:
 # `length_scale(f, hsgp(record.x)) = exp(w)` with `w ~ Normal(0, 1)` declared
-# in the member, written inline or through a named local (`rho = exp(w)`).
+# in the member, written inline or through a named local (`rho = exp(w)`), and
+# with one operand read by both scales.
 #
 # The emitted grouped block reads those values freely from the member that
 # calls it. RKBRMI construction failed with `array plate column reads unknown
@@ -52,6 +53,16 @@ end
     return sum(f)
 end
 
+# One operand read by both scales.
+@brm function shared_operand(record)
+    w ~ Normal(0, 1)
+    v ~ Normal(0, 1)
+    f ~ 0 + hsgp(record.x; k=record.k, c=1.5, by=record.g)
+    sd(f, hsgp(record.x)) = exp(v)
+    length_scale(f, hsgp(record.x)) = exp(w + v)
+    return sum(f)
+end
+
 collection(component) = brm(quote
     for record in records
         curves[record.id] ~ $component(record)
@@ -97,19 +108,20 @@ function expected_names(computed_amplitude)
 end
 
 # Each member's scales, spectral scales and curve, and the full log density.
-function oracle(u, names, computed_amplitude)
+# `scales(w, v)` is the case's `(length_scale, amplitude)`; `v` is `nothing`
+# when the case declares no amplitude coordinate.
+function oracle(u, names, scales, computed_amplitude)
     at(name) = u[coordinate(names, Symbol(name))]
     total = 0.0
     members = map(enumerate(RECORDS)) do (m, record)
         w = at("$MEMBER.w.$m")
         total += logpdf(Normal(0, 1), w)
-        sigma = 1.0
+        v = nothing
         if computed_amplitude
             v = at("$MEMBER.v.$m")
             total += logpdf(Normal(0, 1), v)
-            sigma = exp(v)
         end
-        rho = exp(w)
+        rho, sigma = scales(w, v)
         PHI, omega = oracle_basis(record.x, record.k)
         S = oracle_spectral(sigma, rho, omega)
         levels = unique(record.g)
@@ -130,12 +142,14 @@ spectral_values(rk, U) =
 curve_values(rk, U) = only(rk_draw_values(rk, U, (:curves,)))
 
 const CASES = (
-    ("computed length scale, fixed amplitude", fixed_amplitude, false),
-    ("inline length scale and amplitude", inline_scales, true),
-    ("named length scale and amplitude", named_scales, true),
+    ("computed length scale, fixed amplitude", fixed_amplitude, false,
+        (w, _) -> (exp(w), 1.0)),
+    ("inline length scale and amplitude", inline_scales, true, (w, v) -> (exp(w), exp(v))),
+    ("named length scale and amplitude", named_scales, true, (w, v) -> (exp(w), exp(v))),
+    ("one operand in both scales", shared_operand, true, (w, v) -> (exp(w + v), exp(v))),
 )
 
-for (label, component, computed_amplitude) in CASES
+for (label, component, computed_amplitude, scales) in CASES
     @stestset "grouped member HSGP scales: $label" begin
         brmi = collection(component)((; records=RECORDS, y=Y))
         rk, problem = consumer_problem(brmi)
@@ -143,11 +157,11 @@ for (label, component, computed_amplitude) in CASES
         @test names == expected_names(computed_amplitude)
         n = length(names)
         @test n == 2 * (1 + computed_amplitude) + 9 + 8
-        density(u) = oracle(u, names, computed_amplitude).total
+        density(u) = oracle(u, names, scales, computed_amplitude).total
         points = (collect(range(-0.6, 0.5; length=n)), 0.4 .* randn(Xoshiro(20261213), n))
         for u in points
             check_consumer_point(problem, u, density)
-            expected = oracle(u, names, computed_amplitude).members
+            expected = oracle(u, names, scales, computed_amplitude).members
             U = reshape(u, :, 1)
             spectral = only(spectral_values(rk, U))
             curves = only(curve_values(rk, U))
@@ -173,7 +187,7 @@ for (label, component, computed_amplitude) in CASES
             @test after_curves[m] != before_curves[m]
             @test isequal(after_spectral[other], before_spectral[other])
             @test isequal(after_curves[other], before_curves[other])
-            expected = oracle(moved, names, computed_amplitude).members
+            expected = oracle(moved, names, scales, computed_amplitude).members
             @test after_spectral[m] ≈ expected[m].spectral rtol=1e-12
             @test after_curves[m] ≈ expected[m].curve rtol=1e-12 atol=1e-14
         end

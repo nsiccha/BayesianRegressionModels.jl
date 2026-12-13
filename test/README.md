@@ -687,7 +687,8 @@ member beside a `parentblock` margin, and the name's refusals elsewhere.
 `component_member_grouped_hsgp_scales.jl` checks a record member's grouped
 `hsgp(record.x; by = record.g)` whose length scale and amplitude are the
 member's own computed values: `exp(w)` with a fixed amplitude, both scales
-inline, and both through named locals that share the block's own local names.
+inline, both through named locals that share the block's own local names, and
+one operand read by both scales.
 The members are ragged (three modes over three levels, four over two). Each
 case compares the native RK density and reverse gradient with a plain-Julia
 oracle at two points, each member's spectral scales and returned curve, the
