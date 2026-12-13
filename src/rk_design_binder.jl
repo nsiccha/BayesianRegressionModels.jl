@@ -994,7 +994,10 @@ end
 function _rk_design_hsgp_check(term)
     options = term.options
     axes, source = Tuple(term.columns), get(options, :mask_source, nothing)
-    periodic = get(options, :cov, :exp_quad) === :periodic
+    # A term whose data-chosen kernel is periodic has no interval to leave.
+    selection = get(options, :selection, nothing)
+    periodic = get(options, :cov, :exp_quad) === :periodic ||
+        (selection !== nothing && selection.selected === :periodic)
     interval = !periodic && get(options, :extrapolate, :error) === :error
     fixed_domain = get(options, :fixed_fits, nothing) !== nothing
     function check(design)

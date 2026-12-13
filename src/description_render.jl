@@ -569,6 +569,8 @@ function _brmd_builtin_call(::typeof(t2),c)
 end
 function _brmd_gp_fragment(c,approximate)
     covariance=get(c.keywords,:cov,:exp_quad)
+    covariance isa BRMDescriptionComponent && covariance.callable===cov_by &&
+        return _brmd_hsgp_chosen_fragment(c,covariance,approximate)
     covname=covariance isa BRMDescriptionReference ? covariance.name : covariance
     axes=join(("\$"*brm_description_math(c,a)*"\$" for a in c.arguments),", ")
     prose=String[_brmd_text(c,approximate ? :hilbert_space_process : :gaussian_process;covariance=covname,axes)]
@@ -632,6 +634,41 @@ function _brmd_gp_fragment(c,approximate)
         return nothing
     end
     BRMDescriptionFragment(; prose=Tuple(prose),equations=Tuple(equations),covers=Tuple(covers))
+end
+# `hsgp(...; cov = cov_by(code, K1, K2, …))` (decision 0a7g2lw): the kernel the
+# code selects, which the fitted term records, described as that literal
+# kernel, and the list it is chosen from. Without a record of the selection the
+# term is described by its list alone.
+function _brmd_hsgp_chosen_fragment(c,choice,approximate)
+    approximate || return nothing
+    kernel_name(a)=a isa NamedTuple && haskey(a,:value) ? a.value : a
+    code=first(choice.arguments)
+    listed=join(("`"*string(kernel_name(k))*"`" for k in Base.tail(choice.arguments)),", ")
+    code_text=code isa BRMDescriptionReference ? "`"*string(code.name)*"`" : string(code)
+    chosen=_brmd_text(c,:chosen_covariance;code=code_text,kernels=listed)
+    covers=Any[c.id,(node.id for node in brm_description_components(choice))...]
+    sources=Tuple(a.name for a in c.arguments if a isa BRMDescriptionReference)
+    selected=nothing
+    for e in c.fitted_constants
+        e.kind===:hsgp && e.source isa Tuple &&
+            Tuple(a.name for a in e.source if a isa BRMDescriptionReference)==sources &&
+            (selected=get(e.value,:cov,selected))
+    end
+    if selected isa Symbol
+        literal=BRMDescriptionComponent(c.id,c.kind,c.callable,c.arguments,
+            merge(c.keywords,(;cov=selected)),c.axes,c.outputs,c.priors,c.fitted_constants,
+            c.children,c.provenance,c.notation,c.bindings)
+        fragment=_brmd_gp_fragment(literal,true)
+        fragment===nothing || return BRMDescriptionFragment(;
+            prose=(fragment.prose...,chosen),equations=fragment.equations,
+            covers=(fragment.covers...,covers...),notation=fragment.notation)
+    end
+    axes=join(("\$"*brm_description_math(c,a)*"\$" for a in c.arguments),", ")
+    BRMDescriptionFragment(;prose=(_brmd_text(c,:hilbert_space_process;
+        covariance=string("cov_by(",join((code isa BRMDescriptionReference ? code.name : code,
+            (":"*string(kernel_name(k)) for k in Base.tail(choice.arguments))...),", "),")"),
+        axes),chosen),
+        covers=Tuple(covers))
 end
 # The directions an `orthogonal_to=` projection removes, and the text saying so.
 # Grouping columns are references; the existing intercept/linear choices are symbols.

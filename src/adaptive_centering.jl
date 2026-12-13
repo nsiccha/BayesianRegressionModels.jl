@@ -1482,6 +1482,9 @@ function _adaptive_hsgp_centering_blocks(model, unc_names)
                     :_sb_hsgp_latent, :_sb_hsgp_latent_orthogonal, :_sb_hsgp_latent_centered,
                     :_sb_hsgp_matern, :_sb_hsgp_aniso_matern, :_sb_hsgp_latent_matern,
                     :_sb_hsgp_latent_orthogonal_matern, :_sb_hsgp_latent_centered_matern,
+                    # A data-chosen kernel (`cov_by`) runs the one it selects.
+                    :_sb_hsgp_kernel, :_sb_hsgp_aniso_kernel, :_sb_hsgp_latent_kernel,
+                    :_sb_hsgp_latent_orthogonal_kernel, :_sb_hsgp_latent_centered_kernel,
                 ) || error(
                     "BRM adaptive centering: HSGP `$(entry.term)` resolved to " *
                     "unsupported emitted family `$(owner.family)`.",
@@ -1592,8 +1595,11 @@ function _adaptive_periodic_hsgp_block!(
         "BRM adaptive centering: periodic HSGP `$(entry.term)` basis weights " *
         "have no compiler declaration owner.",
     )
+    # A data-chosen kernel (`cov_by`) that selects the periodic one is emitted
+    # as `_sb_hsgp_kernel`, its harmonics the one column of `omega2`.
+    chosen = owner.family === :_sb_hsgp_kernel
     if owner.family isa Symbol
-        owner.family === :_sb_hsgp_periodic || error(
+        owner.family === :_sb_hsgp_periodic || chosen || error(
             "BRM adaptive centering: periodic HSGP `$(entry.term)` resolved " *
             "to unsupported emitted family `$(owner.family)`.",
         )
@@ -1611,12 +1617,14 @@ function _adaptive_periodic_hsgp_block!(
         "spectrum needs exactly one.",
     )
 
-    harmonics_key = get(owner.keywords, :harmonics, nothing)
+    harmonics_key = get(owner.keywords, chosen ? :omega2 : :harmonics, nothing)
     harmonics_key isa Symbol || error(
         "BRM adaptive centering: periodic HSGP `$(entry.term)` declaration " *
         "does not expose its compiler-owned `harmonics` data binding.",
     )
     harmonics_raw = get(plan.data, harmonics_key, nothing)
+    chosen && harmonics_raw isa AbstractMatrix{<:Real} && size(harmonics_raw, 2) == 1 &&
+        (harmonics_raw = vec(harmonics_raw))
     harmonics_raw isa AbstractVector{<:Real} || error(
         "BRM adaptive centering: periodic HSGP `$(entry.term)` compiler data " *
         "`$harmonics_key` is not a real harmonic-index vector.",
@@ -1704,7 +1712,8 @@ function _adaptive_grouped_hsgp_blocks!(
     owner = _brm_term_owner_output(descriptor, logical, entry).declaration
     if owner.family isa Symbol
         owner.family in (:_sb_hsgp_by, :_sb_hsgp_by_aniso,
-                         :_sb_hsgp_by_matern, :_sb_hsgp_by_aniso_matern) || error(
+                         :_sb_hsgp_by_matern, :_sb_hsgp_by_aniso_matern,
+                         :_sb_hsgp_by_kernel, :_sb_hsgp_by_aniso_kernel) || error(
             "BRM adaptive centering: grouped HSGP `$(entry.term)` resolved to " *
             "unsupported emitted family `$(owner.family)`.",
         )

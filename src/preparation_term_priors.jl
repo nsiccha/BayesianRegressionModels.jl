@@ -78,6 +78,9 @@ end
 _brm_term_key_value(value::NamedColumn) = name(value)
 _brm_term_key_value(value::Tuple) = map(_brm_term_key_value, value)
 _brm_term_key_value(value) = value
+# `cov = cov_by(code, …)` is spelled as written, whatever its code holds.
+_brm_term_key_value(value::ExprColumn{typeof(cov_by)}) =
+    Expr(:call, :cov_by, map(_brm_term_key_value, getargs(value))...)
 function _brm_term_full_key(term::ExprColumn)
     kwargs = getkwargs(term)
     isempty(kwargs) && return _brm_prepared_term_key(term)
@@ -91,6 +94,10 @@ end
 _brm_term_effective_keyword(term, key) = get(getkwargs(term), key, nothing)
 function _brm_term_effective_keyword(term::ExprColumn{F}, key) where {F<:Union{typeof(gp),typeof(hsgp)}}
     label = nameof(getf(term))
+    # A kernel chosen by data is no literal kernel, whatever its code selects:
+    # the term matches a qualifier spelled as its `cov_by(…)`.
+    key === :cov && _brm_is_cov_by(get(getkwargs(term), :cov, nothing)) &&
+        return _brm_term_key_value(getkwargs(term).cov)
     key === :cov && return _brm_gp_cov(getkwargs(term), label)
     key === :iso && return _brm_gp_iso(getkwargs(term), label)
     get(getkwargs(term), key, nothing)
@@ -274,6 +281,10 @@ _brm_is_assigned_term_value(prior) =
 function _brm_gp_length_scale_count(term::ExprColumn)
     label = nameof(getf(term))
     kw = getkwargs(term)
+    # A `cov_by(…)` listing `:periodic` has one axis whatever its code selects.
+    choice = _brm_hsgp_kernel_choice(kw; bound=false)
+    choice === nothing || return _brm_hsgp_cyclic(choice) ? 1 :
+        _brm_gp_iso(kw, label) ? 1 : length(getargs(term))
     _brm_gp_cov(kw, label) === :periodic && return 1
     _brm_gp_iso(kw, label) ? 1 : length(getargs(term))
 end

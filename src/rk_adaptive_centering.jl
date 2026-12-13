@@ -909,13 +909,22 @@ function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
     out
 end
 
+# The kernel a term runs: its literal one, or the listed kernel the code it was
+# bound with selects (`cov = cov_by(…)`, decision 0a7g2lw).
+function _rk_adaptive_hsgp_covariance(rk, o)
+    selection = get(o, :selection, nothing)
+    selection === nothing && return get(o, :cov, :exp_quad)
+    code = only(rk.plan.columns[o.kernel_input])
+    selection.kernels[Int(code)]
+end
+
 function _rk_adaptive_hsgp_blocks!(out, rk, layout, pos, chart_only)
     (; names, bounds) = layout
     for r in _rk_adaptive_inventory(rk)
         r.kind === :hsgp && !_rk_hsgp_level_mapped(rk, r) || continue
         term = _rk_adaptive_hsgp_term(rk, r.declaration)
         o = term.options
-        covariance = get(o, :cov, :exp_quad)
+        covariance = _rk_adaptive_hsgp_covariance(rk, o)
         periodic = covariance === :periodic
         space_periodic = covariance === :space_periodic
         modes = Int.(rk.plan.columns[o.modes])
@@ -1099,7 +1108,7 @@ function _rk_adaptive_hsgp_level_blocks!(out, rk, layout, pos)
             "with one correlation factor does not describe it. Adaptive centering of ",
             "such a term is not implemented; pass `hsgp_levels = false` (the default) ",
             "to keep its weights in their emitted frame.")
-        covariance = get(o, :cov, :exp_quad)
+        covariance = _rk_adaptive_hsgp_covariance(rk, o)
         covariance === :exp_quad || _brm_hsgp_matern(covariance) || error(
             "$what is periodic with correlated or predicted levels; its level cells ",
             "are not built. Pass `hsgp_levels = false` (the default) to keep its ",

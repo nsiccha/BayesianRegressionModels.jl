@@ -45,6 +45,11 @@ end
 _brm_zero_rho_lower(lower::Real) = zero(lower)
 _brm_zero_rho_lower(lower::AbstractArray) = zero.(lower)
 
+# Whether the term keeps the default length-scale prior and with it the
+# validity floor: a stated prior or value replaces both (decision 1fk9b29).
+_brm_hsgp_default_floor(term, target, context) =
+    isnothing(_brm_term_prior_spec(term, target, context, :term_length_scale))
+
 function _brm_hsgp_declared_rho_lower(term, target, context, default_lower,
                                       geometry, remedy)
     # An explicit length-scale prior replaces the whole declaration, including
@@ -145,6 +150,7 @@ function _brm_hsgp_extended_options(kw, n_axes::Int, cov::Symbol;
         "built: the projection would have to be restricted to the masked rows")
     (; extrapolate, anchor, rows,
        setting_fields=(_brm_setting_fields(kw, (:k, :c, :domain, :period, :anchor))...,
+                       _brm_hsgp_kernel_setting_fields(kw)...,
                        _brm_multigroup_setting_fields(get(kw, :cor, nothing))...))
 end
 
@@ -201,8 +207,10 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         haskey(kw, :by) && error(
             "BRM term preparation: model-derived hsgp does not support by")
         cov = _brm_gp_cov(kw, :hsgp)
-        cov === :periodic && error(
-            "BRM term preparation: model-derived periodic hsgp is unsupported")
+        choice = _brm_hsgp_kernel_choice(kw)
+        (cov === :periodic || _brm_hsgp_cyclic(choice)) && error(
+            "BRM term preparation: model-derived periodic hsgp is unsupported" *
+            (choice === nothing ? "" : "; list only the sine-basis kernels in `cov_by`"))
         _brm_hsgp_extended_options(kw, 1, cov; latent=true)
         K, c = _brm_hsgp_options(kw, 1)
         centeredness = _brm_hsgp_centeredness(kw, prod(K))
@@ -221,7 +229,9 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
             _brm_hsgp_floor_remedy(true),
         )
         state = (; target, latent=true, explicit_domain=true, axis_source=source,
-                 K, c, centeredness, cov, iso,
+                 K, k_data=_brm_hsgp_data_k(kw),
+                 rho_floor_default=_brm_hsgp_default_floor(term, target, context),
+                 c, centeredness, cov, choice, iso,
                  period=nothing, fits, center, L, omega2,
                  rho_lower,
                  orthogonal, by=nothing,
@@ -229,6 +239,11 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         return _BRMPreparedTerm(hsgp, (source,), state, (source,))
     end
     cov = _brm_gp_cov(kw, :hsgp)
+    # `cov = cov_by(…)` (decision 0a7g2lw): the term is its selected kernel's.
+    # One that lists `:periodic` is fitted the sine way as well, for the
+    # program's other kernels (`cyclic`).
+    choice = _brm_hsgp_kernel_choice(kw)
+    cyclic = _brm_hsgp_cyclic(choice)
     options = _brm_hsgp_extended_options(kw, length(getargs(term)), cov)
     (; extrapolate, anchor) = options
     rows = _brm_hsgp_rows(kw, term, context)
@@ -236,7 +251,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
     # A frozen replay already has its basis interval, either from the training
     # axes or from exported fits. No prediction rows are needed to reuse it.
     sources, axes = _brm_gp_axes(term, context, :hsgp;
-        allow_empty=cov === :periodic || haskey(kw, :domain) ||
+        allow_empty=(cov === :periodic && !cyclic) || haskey(kw, :domain) ||
             _brm_frozen_replay() !== nothing, mask)
     at = _brm_hsgp_at(kw, context, length(first(axes)))
     multiply = _brm_hsgp_multiply(kw, context,
@@ -261,6 +276,9 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
     projection_groups = ()
     centeredness = _brm_hsgp_centeredness(kw, n_basis)
     if any(!iszero, centeredness)
+        choice === nothing || error(
+            "BRM term preparation: partial centering is built for the " *
+            "squared-exponential spectrum alone, not `cov = cov_by(…)`")
         cov === :exp_quad || error(
             "BRM term preparation: partial centering currently supports the " *
             "exp_quad HSGP spectrum, not `cov=$(repr(cov))`")
@@ -268,7 +286,18 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
             "BRM term preparation: partial centering is an ungrouped HSGP " *
             "weight geometry and cannot be combined with `by=`")
     end
-    if cov === :periodic
+    if cyclic
+        length(axes) == 1 && iso || error(
+            "BRM term preparation: `cov = cov_by(…)` lists `:periodic`, which " *
+            "requires one isotropic axis")
+        isnothing(by_state) || error(
+            "BRM term preparation: `cov = cov_by(…)` lists `:periodic`, which " *
+            "does not support by")
+        haskey(kw, :orthogonal_to) && error(
+            "BRM term preparation: `cov = cov_by(…)` lists `:periodic`, which " *
+            "does not support orthogonal_to")
+    end
+    if cov === :periodic && !cyclic
         length(axes) == 1 && iso || error(
             "BRM term preparation: periodic hsgp requires one isotropic axis")
         isnothing(by_state) || error(
@@ -279,8 +308,11 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
             _brm_hsgp_periodic_floor_geometry(K, period),
             _BRM_HSGP_PERIODIC_FLOOR_REMEDY,
         )))
-        state = (; target, latent=false, explicit_domain=false, K, c, centeredness,
-                 cov, iso, period, prepared..., by=by_state,
+        state = (; target, latent=false, explicit_domain=false, K,
+                 k_data=_brm_hsgp_data_k(kw),
+                 rho_floor_default=_brm_hsgp_default_floor(term, target, context),
+                 c, centeredness,
+                 cov, choice, iso, period, prepared..., by=by_state,
                  anchor, extrapolate, support=nothing, rows, at, multiply,
                  _brm_gp_priors(term, target, context)...)
     else
@@ -302,11 +334,13 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
                 _brm_fit_hsgp(training_axes, K, c; anchor) : domain_fits
             (; fits, support=_brm_hsgp_support(training_axes, fits))
         end
-        _brm_frozen_replay() === nothing || extrapolate === :clamp ||
+        # A periodic basis has no interval: a `cov_by` term whose code selects
+        # it keeps its sine fit for the program's other kernels alone.
+        _brm_frozen_replay() === nothing || extrapolate === :clamp || cov === :periodic ||
             _brm_hsgp_replay_axes(fitted_axes, fits, nothing, :error;
                 prefix="RK reprocess", names=sources,
                 fixed_domain=!isnothing(domain_fits))
-        isnothing(domain_fits) ||
+        isnothing(domain_fits) || cov === :periodic ||
             _brm_check_hsgp_domain(domain_fits, fitted_axes;
                                    prefix="BRM term preparation")
         _brm_check_hsgp_anchor(domain_fits, anchor; prefix="BRM term preparation")
@@ -315,13 +349,17 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         prepared = basis(axes, K, cov, iso, period; fits, orthogonal, anchor, mask,
                          group=_brm_hsgp_projection_group(by_state),
                          projection_groups=map(g -> g.values, projection_groups))
-        prepared = merge(prepared, (; rho_lower=_brm_hsgp_declared_rho_lower(
+        prepared = merge(prepared, (; fits, rho_lower=_brm_hsgp_declared_rho_lower(
             term, target, context, prepared.rho_lower,
-            _brm_hsgp_floor_geometry(K, c, fits, !isnothing(domain_fits)),
-            _brm_hsgp_floor_remedy(!isnothing(domain_fits)),
+            cov === :periodic ? _brm_hsgp_periodic_floor_geometry(K, period) :
+                _brm_hsgp_floor_geometry(K, c, fits, !isnothing(domain_fits)),
+            cov === :periodic ? _BRM_HSGP_PERIODIC_FLOOR_REMEDY :
+                _brm_hsgp_floor_remedy(!isnothing(domain_fits)),
         )))
         state = (; target, latent=false, explicit_domain=!isnothing(domain_fits),
-                 K, c, centeredness, cov, iso, period, prepared...,
+                 K, k_data=_brm_hsgp_data_k(kw),
+                 rho_floor_default=_brm_hsgp_default_floor(term, target, context),
+                 c, centeredness, cov, choice, iso, period, prepared...,
                  orthogonal, projection_groups, by=by_state, anchor, extrapolate, support, rows,
                  at, multiply,
                  _brm_gp_priors(term, target, context)...)
