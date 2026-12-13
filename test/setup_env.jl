@@ -727,7 +727,10 @@ const PINS = [
     # test/plate_matrix_rows.jl).
     # RKPPL 0.1.404 keeps sums of scan trajectories at model scope even when
     # their initial values depend on a sampled scale (test/plate_scan.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e3519030df95081ab2bd09e80cef0a46b4751244"),  # master
+    # RKPPL 0.1.411 (3ab017e6) charts scoped plate vectors (0.1.408) and plate
+    # matrices with a shared column count and varying rows in JAX (0.1.411),
+    # used by `rk_centering_cells` for record-member HSGP and random-effect blocks.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "3ab017e69e899b2ec08d5d3f9f1621325dfbe725"),  # master
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main

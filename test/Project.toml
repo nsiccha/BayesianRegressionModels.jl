@@ -680,8 +680,11 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # test/plate_matrix_rows.jl).
 # RKPPL 0.1.404 treats a named sum of plate trajectories as a model-level
 # response location even when a scan starts from a latent with a sampled scale.
+# RKPPL 0.1.411 (3ab017e6) charts scoped plate vectors (0.1.408) and plate
+# matrices with a shared column count and varying rows in JAX (0.1.411), used
+# by `rk_centering_cells` for record-member HSGP and random-effect blocks.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "e3519030df95081ab2bd09e80cef0a46b4751244"
+rev = "3ab017e69e899b2ec08d5d3f9f1621325dfbe725"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
