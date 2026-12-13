@@ -5162,7 +5162,9 @@ end
             mu = exp(lslope) .* xs
             mu
         end
-        y ~ Normal(pred, sigma)
+        @plate for i in eachindex(x)
+            y[i] .~ Normal.(pred[i], sigma)
+        end
     end
     # A grouping that repeats its levels over the rows labels no cell: each row
     # is a cell, and the group effect an ordinary term of its row (snag
