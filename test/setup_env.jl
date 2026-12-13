@@ -708,7 +708,8 @@ const PINS = [
     # seed may read another carried array's already-filled seed (snag
     # deterministic-sc-82bb6b74; test/scan_deterministic.jl).
     # RK 0.1.689 exports both numeric labels and nested walk rows.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "1491795566b36add1695a43499c3684bc35a322c"),
+    # RK 0.1.691 retains the original symbols of prepare_data inputs.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "0eae2499336a879689696cdaea13b31281aa00f2"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
