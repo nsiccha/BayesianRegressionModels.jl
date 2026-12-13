@@ -7,16 +7,19 @@ module ComponentMemberGroupedHSGPScalesTest
 #
 # The emitted grouped block reads those values freely from the member that
 # calls it. RKBRMI construction failed with `array plate column reads unknown
-# name w` (or `rho`) until ReactiveKernelsPPL resolved a nested submodel's free
-# names in its caller's scope (RKPPL snag `nested-submodel-405c01f0`; BRM todo
-# `0sn6ibx`). An ungrouped member and a top-level grouped term already built.
+# name w` (or `rho`) until ReactiveKernelsPPL 0.1.420 resolved a nested
+# submodel's free names in the calls around it (RKPPL snag
+# `nested-submodel-405c01f0`; BRM todo `0sn6ibx`). An ungrouped member and a
+# top-level grouped term already built.
 #
 # The members are ragged: three modes over three levels (9 weights) and four
 # modes over two levels (8 weights). Each case is checked against a plain-Julia
 # oracle of the same model: the full normalized density and its native reverse
 # gradient at nontrivial points, each member's spectral scales and returned
 # curve, and the exact packed coordinate order. Changing one member's scale
-# coordinate changes only that member's scales and curve. Toy data only.
+# coordinate changes only that member's scales and curve. The centering chart
+# couples all 17 weights in one cell whose log scales follow each member's
+# spectral scales (BRM todo `1urky5s`). Toy data only.
 # RUN: julia --project=test test/component_member_grouped_hsgp_scales.jl
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random
@@ -141,6 +144,57 @@ spectral_values(rk, U) =
     only(rk_draw_values(rk, U, (Symbol(TERM, ".spectral_scale"),)))
 curve_values(rk, U) = only(rk_draw_values(rk, U, (:curves,)))
 
+# One coupled centering chart covers all 9 + 8 standardized weights in packed
+# member, mode, level order (`rk_centering_cells`). Its log scales are each
+# member's oracle spectral scales, repeated over that member's levels, and its
+# maps and density agree with the oracle at a chart fraction of 0.35.
+function check_centering(rk, names, points, scales, computed_amplitude)
+    members(x) = oracle(x, names, scales, computed_amplitude).members
+    expected_log_scales(x) = reduce(vcat,
+        (repeat(BRM.brm_centering_log_scale(member.spectral);
+                inner=length(unique(RECORDS[m].g)))
+         for (m, member) in enumerate(members(x))))
+    c = rk_centering_cells(rk)
+    @test isempty(c.skipped)
+    key = only(keys(c.cells))
+    d = c.design[key]
+    @test d.family === :hsgp && d.term === Symbol(TERM)
+    @test c.cells[key].coupled && c.cells[key].target == c.cells[key].location == 0
+    @test names[d.effects] == expected_names(computed_amplitude)[end-16:end]
+    @test length(d.rows) == 17 && all(isnothing, d.rows)
+    prog = ReactiveKernelsPPL._chart_program(c.model, c.plan, c.cells)
+    query(want) = ReactiveKernelsPPL._chart_query(prog, c.plan, want)
+    endpoints = query(prog.wants.endpoints)
+    to_model = query(prog.wants.to_model)
+    from_model = query(prog.wants.from_model)
+    density = query(prog.wants.log_density)
+    alpha = 0.35
+    chart = NamedTuple{(key,)}((alpha,))
+    log_scales(x) = vec(Base.invokelatest(endpoints, x, chart)[key][:log_scale])
+    for x in points
+        ls = log_scales(x)
+        @test ls ≈ expected_log_scales(x) atol=1e-12
+        u = Base.invokelatest(to_model, x, chart)
+        @test u[d.effects] ≈ x[d.effects] .* exp.(-alpha .* ls) rtol=1e-12
+        @test Base.invokelatest(from_model, u, chart) ≈ x atol=1e-12
+        @test Base.invokelatest(density, x, chart) ≈
+            oracle(u, names, scales, computed_amplitude).total - alpha * sum(ls) atol=1e-10
+    end
+    # Moving one member's length-scale coordinate moves only its own 9 or 8
+    # log scales.
+    x = first(points)
+    before = log_scales(x)
+    spans = (1:9, 10:17)
+    for m in eachindex(RECORDS)
+        moved = copy(x)
+        moved[coordinate(names, Symbol(MEMBER, ".w.", m))] += 0.4
+        after = log_scales(moved)
+        @test after[spans[m]] != before[spans[m]]
+        @test after[spans[3 - m]] == before[spans[3 - m]]
+        @test after ≈ expected_log_scales(moved) atol=1e-12
+    end
+end
+
 const CASES = (
     ("computed length scale, fixed amplitude", fixed_amplitude, false,
         (w, _) -> (exp(w), 1.0)),
@@ -191,6 +245,7 @@ for (label, component, computed_amplitude, scales) in CASES
             @test after_spectral[m] ≈ expected[m].spectral rtol=1e-12
             @test after_curves[m] ≈ expected[m].curve rtol=1e-12 atol=1e-14
         end
+        check_centering(rk, names, points, scales, computed_amplitude)
     end
 end
 

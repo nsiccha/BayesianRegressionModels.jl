@@ -694,8 +694,11 @@ case compares the native RK density and reverse gradient with a plain-Julia
 oracle at two points, each member's spectral scales and returned curve, the
 packed order of the 9 + 8 weights (member, then mode, then level), and checks
 that moving one member's scale coordinate leaves the other member unchanged.
-It needs ReactiveKernelsPPL to resolve a nested submodel's free names in its
-caller's scope (RKPPL snag `nested-submodel-405c01f0`).
+`rk_centering_cells` couples all 17 weights in one chart cell; its log scales,
+maps and density are compared with the same oracle, and moving one member's
+length scale moves only that member's log scales.
+It needs ReactiveKernelsPPL 0.1.420, which resolves a nested submodel's free
+names in the calls around it (RKPPL snag `nested-submodel-405c01f0`).
 
 `component_collection_named_returns.jl` checks record components whose named
 return holds a per-member vector: a curve beside a fitted scale, and a margin
