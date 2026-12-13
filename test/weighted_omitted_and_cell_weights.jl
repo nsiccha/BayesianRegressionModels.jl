@@ -139,7 +139,7 @@ cell_builder(kind) =
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), aweights(k[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), aweights(k[i]))
         end
     end) : kind === :analytic_spelled ? (@brm begin
         s ~ Normal(0, 1)
@@ -153,28 +153,28 @@ cell_builder(kind) =
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), weights(w[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), weights(w[i]))
         end
     end) : kind === :power_bare ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), w[i])
+            y[i] .~ weighted.(Normal.(m, sigma), w[i])
         end
     end) : kind === :frequency ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), fweights(n[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), fweights(n[i]))
         end
     end) : kind === :frequency_bare ? (@brm begin
         s ~ Normal(0, 1)
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), n[i])
+            y[i] .~ weighted.(Normal.(m, sigma), n[i])
         end
     end) : kind === :token_analytic ? (@brm begin
         s ~ Normal(0, 1)
@@ -202,7 +202,7 @@ cell_builder(kind) =
         sigma ~ Exponential(1)
         @plate for i in eachindex(x)
             m = s .* x[i]
-            y[i] ~ weighted(Normal(m, sigma), pweights(k[i]))
+            y[i] .~ weighted.(Normal.(m, sigma), pweights(k[i]))
         end
     end)
 

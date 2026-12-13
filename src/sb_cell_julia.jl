@@ -326,6 +326,7 @@ function _sb_cell_location_scale(x, scope)
     length(raw) == 3 && !any(_sb_cell_keyword_argument, raw) || error(
         "sbimpl: an in-cell `LocationScale` takes a location, a scale and a base law; $usage")
     location, scale, base = raw
+    base = _brm_cell_base_call(base)
     constructor = Meta.isexpr(base, :call) ? _sb_cell_binding(scope, first(base.args)) : nothing
     constructor isa Type && constructor <: Distribution &&
         _brm_distribution_shape(constructor, ()) ==

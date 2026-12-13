@@ -979,6 +979,14 @@ function _brm_cell_typed_weight(callable, law, prefix; normal=(c -> c === Normal
     positions = [i for i in 2:length(law.args) if !keyword(law.args[i])]
     length(positions) >= 2 || return law
     family, weight = law.args[positions[1]], law.args[positions[2]]
+    # Both bare weights and StatsBase weights can wrap a broadcast law.
+    # Keep its arguments intact for nested wrappers and cell calculations.
+    if _brm_is_broadcast_call(family)
+        family = _brm_cell_base_call(family)
+        args = copy(law.args)
+        args[positions[1]] = family
+        law = Expr(:call, args...)
+    end
     Meta.isexpr(weight, :call) || return law
     constructor = callable(first(weight.args))
     kind = _brm_observation_weight_kind(constructor)

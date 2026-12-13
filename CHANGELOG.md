@@ -76,6 +76,10 @@ instead of failing at run time.
     `stan_sub` for them. Per-entry bounds in a plate take the same positional
     form as in the model, for example
     `y[i] .~ censored.(Normal.(pred[i], 0.8), lo[i], hi[i])`.
+    Dot a nested law when it varies within the cell, as in
+    `y[i] .~ LocationScale.(loc, scale, TDist.(nu .* w[i]))` or
+    `y[i] .~ weighted.(Normal.(loc, scale), fweights(n[i]))`.
+    A shared Student-t base stays `TDist(nu)` for scalar `nu`.
   - To replay a 0.2.x fitted state, add the required broadcast dots to the
     original declaration. BRM checks the entire emitted program, including
     older spellings of cell addition and subtraction, before accepting it.

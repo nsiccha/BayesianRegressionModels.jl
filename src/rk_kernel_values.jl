@@ -381,6 +381,7 @@ function _rk_kernel_student_t_values(scope, values, kernel)
     length(values) == 3 || error("RK backend: kernel `$kernel` in-cell `LocationScale` " *
         "needs a location, a scale and a base law; $spelled")
     location, scale, base = values
+    base = _brm_cell_base_call(base)
     Meta.isexpr(base, :call) && length(base.args) == 2 &&
         !Meta.isexpr(base.args[2], :parameters) &&
         _rk_kernel_binding(scope, first(base.args)) === TDist || error(

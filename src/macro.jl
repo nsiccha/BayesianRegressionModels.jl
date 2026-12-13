@@ -1645,17 +1645,19 @@ function _brm_check_cell_broadcast_family(scope, head)
     nothing
 end
 
+# The two emitters read a wrapper's base constructor one entry at a time.
+# Keep the dots inside its arguments, e.g. the product in TDist.(nu .* w[i]).
+_brm_cell_base_call(base) = _brm_is_broadcast_call(base) ?
+    Expr(:call, first(base.args), last(base.args).args...) : base
+
 # After _brm_cell_draw strips the outer broadcast, a bounded observation
 # still has its base constructor and positional bounds. Both emitters take
-# a scalar family expression and named bounds. Keep the arguments intact,
-# including any dotted computations on the cell's slices.
+# a scalar family expression and named bounds.
 function _brm_cell_bound_arguments(f, law::Expr)
     names = _brm_julia_bound_arguments(f)
     (isempty(names) || length(law.args) != length(names) + 2) && return law
     head, base = law.args[1:2]
-    if _brm_is_broadcast_call(base)
-        base = Expr(:call, first(base.args), last(base.args).args...)
-    end
+    base = _brm_cell_base_call(base)
     Meta.isexpr(base, :call) || return law
     bounds = Expr(:parameters)
     for (name, value) in zip(names, law.args[3:end])
