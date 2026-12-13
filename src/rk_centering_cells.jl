@@ -1529,26 +1529,56 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
     end
     K = p.n_terms
     n_levels = p.local_table === nothing ? nothing : Expr(:call, :length, p.local_table)
+    # Keep level-table reads (`fit_levels`, a string vector) strictly in
+    # data-only definitions so host `prepare_data` computes the per-member
+    # zero matrix/vector shape (unpacked 3D padded `(N, max_G, K)` in JAX) and
+    # string arrays never enter JAX device code.
+    level_zeros_sym = Ref{Union{Nothing,Symbol}}(nothing)
+    level_zeros!() = begin
+        level_zeros_sym[] === nothing && (level_zeros_sym[] = define!("centering_level_zeros",
+            Expr(:call, :zeros, n_levels),
+            "Per-member zero vector sized to `$(p.table)` (data-only), for shaping " *
+            "`$(p.latent)`'s cell endpoints."))
+        level_zeros_sym[]
+    end
+    level_mat_zeros_sym = Ref{Union{Nothing,Symbol}}(nothing)
+    level_mat_zeros!() = begin
+        level_mat_zeros_sym[] === nothing && (level_mat_zeros_sym[] = define!("centering_level_matrix_zeros",
+            Expr(:call, :zeros, n_levels, K),
+            "Per-member zero matrix sized to `$(p.table)` × $K (data-only), for shaping " *
+            "`$(p.latent)`'s cell endpoints."))
+        level_mat_zeros_sym[]
+    end
     log_scale = if K == 1 && p.mixing === nothing && only(p.log_scale) isa Real
         Float64(only(p.log_scale))
     elseif K == 1 && p.mixing === nothing
         local_ls = define!("centering_log_scale",
-            Expr(:call, :.+, Expr(:call, :reshape, Expr(:call, :zeros, n_levels), :(:), 1),
-                 only(p.log_scale)),
+            Expr(:call, :.+, level_mat_zeros!(), only(p.log_scale)),
             "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
             "levels × 1: the log of the block's scale.")
+        Symbol(sub.plate, ".", local_ls)
+    elseif K == 1
+        local_ls = define!("centering_log_scale",
+            Expr(:call, :.+, level_mat_zeros!(),
+                Expr(:call, :.+,
+                    Expr(:call, :.*, 0.5, Expr(:., :log, Expr(:tuple, _rk_centering_path(p.mixing)))),
+                    only(p.log_scale))),
+            "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
+            "levels × 1: the log of the block's scale, and per level half the log of " *
+            "its Student-t mixing weight.")
         Symbol(sub.plate, ".", local_ls)
     else
         per_term = [d == 0 ? s : Expr(:call, :+, s, d)
                     for (s, d) in zip(p.log_scale, p.log_diagonal)]
-        by_level = p.mixing === nothing ? Expr(:call, :zeros, n_levels) :
-            Expr(:call, :.*, 0.5, Expr(:., :log, Expr(:tuple, _rk_centering_path(p.mixing))))
+        by_level = p.mixing === nothing ? level_mat_zeros!() :
+            Expr(:call, :.+, level_mat_zeros!(),
+                Expr(:call, :.*, 0.5, Expr(:., :log, Expr(:tuple, _rk_centering_path(p.mixing)))))
         local_ls = define!("centering_log_scale", Expr(:call, :.+,
-                Expr(:call, :reshape, by_level, :(:), 1),
-                Expr(:call, :reshape, Expr(:vect, per_term...), 1, :(:))),
+                by_level,
+                Expr(:call, :transpose, Expr(:vect, per_term...))),
             "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
-            "levels × terms: per term the log of its scale" * (K > 1 ? " and of its " *
-            "correlation factor's diagonal entry" : "") * (p.mixing === nothing ? "" :
+            "levels × terms: per term the log of its scale and of its correlation " *
+            "factor's diagonal entry" * (p.mixing === nothing ? "" :
             ", and per level half the log of its Student-t mixing weight") * ".")
         Symbol(sub.plate, ".", local_ls)
     end
@@ -1556,7 +1586,7 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
     for t in p.terms
         if t.population === nothing
             push!(columns, t.matched === nothing ? nothing :
-                Expr(:call, :.+, Expr(:call, :zeros, n_levels), t.matched))
+                Expr(:call, :.+, level_zeros!(), t.matched))
             continue
         end
         level = t.read.level
@@ -1600,8 +1630,8 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
         push!(columns, length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...))
     end
     all(isnothing, columns) && return defs, 0.0, log_scale
-    value = K == 1 ? Expr(:call, :reshape, only(columns), :(:), 1) :
-        Expr(:call, :hcat, (c === nothing ? Expr(:call, :zeros, n_levels) : c
+    value = K == 1 ? Expr(:call, :.+, level_mat_zeros!(), only(columns)) :
+        Expr(:call, :hcat, (c === nothing ? level_zeros!() : c
                             for c in columns)...)
     local_loc = define!("centering_location", value,
         "The per-member location of `$(p.latent)`'s adaptive-centring cells at each level" *
@@ -1666,13 +1696,22 @@ function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
         doc = "The per-member log scale of `$(p.latent)`'s adaptive-centring cells: " *
             "the log of the spectral scales `$(p.spectral)`, floored smoothly at `exp(-150)`."
         if p.table !== nothing
+            zeros_local = _rk_centering_member_name!(p.sub, string("centering_level_zeros_", key))
+            zeros_ref = Expr(:., Expr(:ref, p.plate, idx), QuoteNode(zeros_local))
+            zeros_def = _rk_documented_definition(
+                Expr(:(=), zeros_ref, Expr(:call, :zeros, Expr(:call, :length, Expr(:ref, p.table, idx)), 1)),
+                _RKDefinitionDoc("Per-member zero column sized to `$(p.table)` × 1 (data-only), " *
+                    "for shaping `$(p.latent)`'s cell log scales.",
+                    LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
             log_scale = Expr(:call, :.+,
-                Expr(:call, :reshape, Expr(:call, :zeros,
-                    Expr(:call, :length, Expr(:ref, p.table, idx))), :(:), 1),
-                Expr(:call, :reshape, log_scale, 1, :(:)))
+                zeros_ref,
+                Expr(:call, :transpose, log_scale))
             doc = "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
                 "levels × basis functions: in every level of `$(p.table)` the log of the " *
                 "spectral scales `$(p.spectral)` the levels share, floored smoothly at `exp(-150)`."
+            def = _rk_documented_definition(Expr(:(=), lhs, log_scale),
+                _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
+            return Any[zeros_def, def], 0.0, Symbol(p.term, ".", local_log)
         end
         def = _rk_documented_definition(Expr(:(=), lhs, log_scale),
             _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
