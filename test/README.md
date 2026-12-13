@@ -684,6 +684,17 @@ a declaration guard: each member against the same smooth fitted alone
 (compiled Stan density and gradient, the floor read back with
 `brm_length_scale_floor(...; submodel)`), native RK against compiled Stan, a
 member beside a `parentblock` margin, and the name's refusals elsewhere.
+`component_member_grouped_hsgp_scales.jl` checks a record member's grouped
+`hsgp(record.x; by = record.g)` whose length scale and amplitude are the
+member's own computed values: `exp(w)` with a fixed amplitude, both scales
+inline, and both through named locals that share the block's own local names.
+The members are ragged (three modes over three levels, four over two). Each
+case compares the native RK density and reverse gradient with a plain-Julia
+oracle at two points, each member's spectral scales and returned curve, the
+packed order of the 9 + 8 weights (member, then mode, then level), and checks
+that moving one member's scale coordinate leaves the other member unchanged.
+It needs ReactiveKernelsPPL to resolve a nested submodel's free names in its
+caller's scope (RKPPL snag `nested-submodel-405c01f0`).
 
 `component_collection_named_returns.jl` checks record components whose named
 return holds a per-member vector: a curve beside a fitted scale, and a margin
