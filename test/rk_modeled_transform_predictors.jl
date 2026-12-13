@@ -23,7 +23,9 @@ function build(data)
             vv ~ normal(location, scale)
             location[indices]
         end
-        y ~ Normal(reads, scale)
+        @plate for i in eachindex(values)
+            y[i] .~ Normal.(reads[i], scale)
+        end
     end
 end
 end
