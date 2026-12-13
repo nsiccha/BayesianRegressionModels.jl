@@ -1689,7 +1689,10 @@ function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, julia
             return _rk_kernel_stan_arithmetic(defs, bindings, taken, head, args[2:end])
         elseif head === :inv_logit && !isdefined(scope, head)
             # Stan's vectorized primitive need not be defined in the cell's
-            # Julia scope. Bind its scalar and array Julia equivalent.
+            # Julia scope. Bind its scalar and array Julia equivalent. A
+            # module that binds StanBlocks' own `inv_logit` reaches the same
+            # function through `_rk_kernel_stan_builtin` below; a caller's own
+            # `inv_logit` runs as bound.
             args[1] = _rk_value_callee!(bindings, _rk_kernel_inv_logit, taken)
         elseif head isa Symbol && (Base.isoperator(head) ||
                 (startswith(string(head), ".") &&
