@@ -90,8 +90,8 @@ its default priors, is in BRM
     effect(sigma, Intercept) ~ Normal(-0.7, 0.4)
     sd(mu, zone) ~ truncated(LocationScale(0.0, 3.0, TDist(3.0)); lower=0.0)
     sd(sigma, zone) ~ truncated(LocationScale(0.0, 3.0, TDist(3.0)); lower=0.0)
-    delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-        primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow), fweights(n))
+    delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma),
+        Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(n))
 end
 ```
 
@@ -128,9 +128,8 @@ Since BRM 0.2.204 the model is one line (`epidist_brm_native`, and the docs
 page "Epidemiological delays", source `epidist_page.jl`):
 
 ```julia
-delay_lwr ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-    primary_event = Uniform(0, pwindow), upper = relative_obs_time,
-    interval = swindow), fweights(n))
+delay_lwr .~ weighted.(double_interval_censored.(LogNormal(mu, sigma),
+    Uniform.(0, pwindow), nothing, relative_obs_time, swindow), fweights(n))
 ```
 
 Before it, the declaration computed each row's probability in a top-level

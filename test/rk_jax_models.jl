@@ -830,20 +830,20 @@ end
     check_model(RKBRMI(@brm df begin
         mu ~ 1 + (1 | zone)
         log(sigma) ~ 1 + (1 | zone)
-        delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-            primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow), fweights(w))
+        delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma),
+            Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(w))
     end); values = (:mu, :sigma))
     check_model(RKBRMI(@brm df begin
         log(shape) ~ 1 + (1 | zone)
         log(scale) ~ 1
-        delay ~ weighted(double_interval_censored(Gamma(shape, scale);
-            primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow), fweights(w))
+        delay .~ weighted.(double_interval_censored.(Gamma.(shape, scale),
+            Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(w))
     end); values = (:shape,))
     check_model(RKBRMI(@brm df begin
         log(shape) ~ 1
         log(scale) ~ 1 + (1 | zone)
-        delay ~ weighted(double_interval_censored(Weibull(shape, scale);
-            primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow), fweights(w))
+        delay .~ weighted.(double_interval_censored.(Weibull.(shape, scale),
+            Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(w))
     end); values = (:scale,))
     # An exact secondary time (no interval) and a primary event that starts
     # before zero (the shifted window), on the density branch of the law.
@@ -851,6 +851,6 @@ end
     check_model(RKBRMI(@brm exact begin
         mu ~ 1 + (1 | zone)
         log(sigma) ~ 1
-        delay ~ primary_censored(LogNormal(mu, sigma), Uniform(p_lo, p_hi))
+        delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(p_lo, p_hi))
     end))
 end

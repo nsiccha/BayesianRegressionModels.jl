@@ -98,6 +98,28 @@ oracle_mass(dist, l, u, w) =
         @test (cdf(pc, 3.0 + 1e-6) - cdf(pc, 3.0 - 1e-6)) / 2e-6 ≈ pdf(pc, 3.0) rtol = 1e-6
         @test_throws ArgumentError primary_censored(Normal(0, 1), Uniform(0, 1))
         @test_throws ArgumentError double_interval_censored(LogNormal(0, 1); lower=3, upper=2)
+        # Positional methods match `(dist, primary_event, lower, upper, interval)`,
+        # keeping trailing scalar slots as keywords and defaulting `primary_event=nothing`
+        # to `Uniform(0, 1)`, so plain Julia broadcasting works directly.
+        @test double_interval_censored(LogNormal(1.6, 0.5), Uniform(0, 1), nothing, 12.0, 1.0) == d
+        @test double_interval_censored(LogNormal(1.6, 0.5), Uniform(0, 1), nothing, 12.0; interval=1.0) == d
+        @test double_interval_censored(LogNormal(1.6, 0.5), nothing, nothing, 12.0; interval=1.0) == d
+        @test double_interval_censored(LogNormal(1.6, 0.5), Uniform(0, 2); upper=10.0) == exact
+        @test double_interval_censored(LogNormal(1.6, 0.5), Uniform(2, 3), -Inf; upper=14.0, interval=1.0) == shifted
+        @test double_interval_censored(LogNormal(1.6, 0.5); primary_event=nothing, upper=12.0, interval=1.0) == d
+        @test_throws MethodError double_interval_censored(LogNormal(1.6, 0.5), Uniform(0, 1); primary_event=Uniform(0, 2))
+        @test_throws MethodError double_interval_censored(LogNormal(1.6, 0.5), Uniform(0, 1), nothing, 12.0; upper=10.0)
+        pws = [1.0, 2.0, 1.0]
+        ups = [9.0, 12.0, Inf]
+        sws = [1.0, 2.0, 1.0]
+        ys = [3.0, 4.0, 5.0]
+        @test logpdf.(double_interval_censored.(LogNormal(1.6, 0.5), Uniform.(0, pws), nothing, ups, sws), ys) ==
+              [logpdf(double_interval_censored(LogNormal(1.6, 0.5);
+                  primary_event=Uniform(0, w), upper=u, interval=s), y)
+               for (w, u, s, y) in zip(pws, ups, sws, ys)]
+        @test logpdf.(double_interval_censored.(LogNormal(1.6, 0.5), nothing, nothing, ups; interval=1.0), ys) ==
+              [logpdf(double_interval_censored(LogNormal(1.6, 0.5); upper=u, interval=1.0), y)
+               for (u, y) in zip(ups, ys)]
     end
 
     @testset "draws" begin
@@ -465,8 +487,8 @@ oracle_mass(dist, l, u, w) =
                     log(sigma) ~ 1
                     effect(mu, Intercept) ~ Normal(1.0, 1.0)
                     effect(sigma, Intercept) ~ Normal(-0.7, 0.4)
-                    delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-                        primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0),
+                    delay .~ weighted.(double_interval_censored.(LogNormal(mu, sigma),
+                        Uniform.(0, pwindow), nothing, obs_time; interval=1.0),
                         fweights(n))
                 end
             elseif family === :Gamma
@@ -475,8 +497,8 @@ oracle_mass(dist, l, u, w) =
                     log(scale) ~ 1
                     effect(shape, Intercept) ~ Normal(0.5, 1.0)
                     effect(scale, Intercept) ~ Normal(1.0, 1.0)
-                    delay ~ weighted(double_interval_censored(Gamma(shape, scale);
-                        primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0),
+                    delay .~ weighted.(double_interval_censored.(Gamma(shape, scale),
+                        Uniform.(0, pwindow), nothing, obs_time; interval=1.0),
                         fweights(n))
                 end
             else
@@ -485,8 +507,8 @@ oracle_mass(dist, l, u, w) =
                     log(scale) ~ 1
                     effect(shape, Intercept) ~ Normal(0.5, 1.0)
                     effect(scale, Intercept) ~ Normal(1.0, 1.0)
-                    delay ~ weighted(double_interval_censored(Weibull(shape, scale);
-                        primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0),
+                    delay .~ weighted.(double_interval_censored.(Weibull(shape, scale),
+                        Uniform.(0, pwindow), nothing, obs_time; interval=1.0),
                         fweights(n))
                 end
             end
@@ -558,15 +580,15 @@ oracle_mass(dist, l, u, w) =
         lognormal = @brm begin
             mu ~ 1 + (1 | zone)
             log(sigma) ~ 1 + (1 | zone)
-            delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-                primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow),
+            delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma),
+                Uniform.(0, pwindow), nothing, obs_time, swindow),
                 fweights(n))
         end
         gamma = @brm begin
             log(shape) ~ 1 + (1 | zone)
             log(scale) ~ 1
-            delay ~ weighted(double_interval_censored(Gamma(shape, scale);
-                primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow),
+            delay .~ weighted.(double_interval_censored.(Gamma.(shape, scale),
+                Uniform.(0, pwindow), nothing, obs_time, swindow),
                 fweights(n))
         end
         ad = AutoEnzyme(; mode=Enzyme.Reverse)
@@ -1136,7 +1158,7 @@ oracle_mass(dist, l, u, w) =
         brmi = @brm df begin
             mu ~ 1
             log(sigma) ~ 1
-            delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))
+            delay .~ primary_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow))
         end
         rk = RKBRMI(brmi)
         problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
@@ -1151,13 +1173,44 @@ oracle_mass(dist, l, u, w) =
         builder = @brm begin
             mu ~ 1
             log(sigma) ~ 1
-            delay ~ double_interval_censored(LogNormal(mu, sigma); upper=obs_time, interval=1.0)
+            delay .~ double_interval_censored.(LogNormal(mu, sigma), nothing, nothing, obs_time; interval=1.0)
         end
         @test_throws r"outside the truncation bounds" SBBRMI(builder(bad); mod=@__MODULE__)
         @test_throws r"outside the truncation bounds" RKBRMI(builder(bad))
+        # Scalar keywords stay keywords under broadcast; `primary_event=nothing` matches `Uniform(0, 1)`.
+        ok = (; delay=[3.0, 4.5], obs_time=[9.0, 10.0])
+        explicit_u = @brm ok begin
+            mu ~ 1
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform(0.0, 1.0), nothing, obs_time; interval=1.0)
+        end
+        scalar_kw = @brm ok begin
+            mu ~ 1
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal(mu, sigma); primary_event=Uniform(0, 1), upper=12.0, interval=1.0)
+        end
+        for (m1, m2) in ((builder(ok), explicit_u),)
+            rk1, rk2 = RKBRMI(m1), RKBRMI(m2)
+            l1 = prepare_query(rk1.model, rk_bound_plan(rk1), :likelihood)
+            l2 = prepare_query(rk2.model, rk_bound_plan(rk2), :likelihood)
+            @test Base.invokelatest(l1, [1.4, -0.5]) ≈ Base.invokelatest(l2, [1.4, -0.5]) rtol = 1e-12
+            @test string(StanBlocks.stan_code(SBBRMI(m1; mod=@__MODULE__))) ==
+                  string(StanBlocks.stan_code(SBBRMI(m2; mod=@__MODULE__)))
+        end
+        @test isfinite(Base.invokelatest(prepare_query(RKBRMI(scalar_kw).model,
+            rk_bound_plan(RKBRMI(scalar_kw)), :likelihood), [1.4, -0.5]))
+        @test occursin("brm_censored_delay", string(StanBlocks.stan_code(SBBRMI(scalar_kw; mod=@__MODULE__))))
+        # Duplicate positional and keyword slot is refused on both backends.
+        dup = @brm ok begin
+            mu ~ 1
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform(0, 1); primary_event=Uniform(0, 2), interval=1.0)
+        end
+        @test_throws r"got `primary_event` twice" SBBRMI(dup; mod=@__MODULE__)
+        @test_throws r"got `primary_event` twice" RKBRMI(dup)
         @test_throws r"LogNormal`, `Gamma` or `Weibull`" SBBRMI((@brm (; y=[1.0]) begin
             mu ~ 1
-            y ~ primary_censored(Normal(mu, 1.0), Uniform(0, 1))
+            y .~ primary_censored.(Normal(mu, 1.0), Uniform(0, 1))
         end); mod=@__MODULE__)
     end
 end

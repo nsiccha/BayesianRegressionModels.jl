@@ -3916,7 +3916,8 @@ end
 # refusal (`_SBValueStructuredFamily`).
 _sb_observation_only_law(_callable, _rhs) = false
 _sb_observation_only_law(
-    ::Union{typeof(weighted),typeof(censored),typeof(interval_censored)}, _rhs) = true
+    ::Union{typeof(weighted),typeof(censored),typeof(interval_censored),
+            typeof(primary_censored),typeof(double_interval_censored)}, _rhs) = true
 _sb_observation_only_law(::Type{D}, _rhs) where {D<:Distribution} =
     D <: Distribution{<:Distributions.VariateForm,Distributions.Discrete} &&
     !(D <: _SBValueStructuredFamily)

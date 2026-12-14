@@ -82,11 +82,13 @@ Julia's rules.
 - An argument that each entry's law takes whole is written `Ref(arg)`, as in
   `k .~ Categorical.(Ref(p))`. Equivalently, the law stays undotted under
   `.~`: `k .~ Categorical(p)` draws every entry from the one law.
-- Pass a bound that differs by row as a positional argument, as in
-  `y .~ censored.(Normal.(mu, s), lloq, nothing)` or
-  `y .~ interval_censored.(Normal.(mu, s), upper)`. Julia passes a keyword
-  whole to each call, so `y .~ truncated.(Normal.(mu, s); lower=0.0)`
-  uses the same lower bound for all rows.
+- Pass a bound or window that differs by row as a positional argument, as in
+  `y .~ censored.(Normal.(mu, s), lloq, nothing)`,
+  `y .~ interval_censored.(Normal.(mu, s), upper)`, or
+  `delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0)`.
+  Julia passes a keyword whole to each call, so
+  `y .~ truncated.(Normal.(mu, s); lower=0.0)` uses the same lower bound for
+  all rows.
 - Predictor formulas keep their own operators. In `mu ~ 1 + x * z + (1 | g)`,
   `*` is the interaction and `|` the grouping.
 

@@ -461,9 +461,11 @@ struct _BRMLawProblem
     detail::String
 end
 
-# The wrappers of a scalar law: the law they modify, then numbers of one entry.
+# The wrappers of a scalar law: the law they modify, then numbers (or a primary
+# window law) of one entry.
 _brm_is_law_wrapper(@nospecialize(f)) = f === truncated || f === censored ||
-    f === weighted || f === restricted || f === coarsened || f === interval_censored
+    f === weighted || f === restricted || f === coarsened || f === interval_censored ||
+    f === primary_censored || f === double_interval_censored
 
 _brm_julia_size(@nospecialize(x)) = x isa AbstractArray ? size(x) :
     x isa _BRMShapeOnly ? x.size : ()
@@ -491,12 +493,15 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
     shapes = Any[]
     entries = Any[]
     reported = Any[]
+    unknown = false
+    unknown_args = Bool[]
     for (i, arg) in enumerate(getargs(law))
         if _brm_julia_is_nothing(arg)
             # A bound left out: `censored.(law, lower, nothing)`.
             push!(shapes, ())
             push!(entries, nothing)
             push!(reported, nothing)
+            push!(unknown_args, false)
             continue
         end
         if _brm_is_law_list(arg)
@@ -504,29 +509,55 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             # is `vcat.(laws...)`: one list per entry.
             stacked = dotted && !_brm_is_shared(law, i)
             shape = _brm_julia_stack_shape(arg, state, stacked)
+            if isnothing(shape)
+                unknown = true
+                push!(shapes, ())
+                push!(entries, _BRM_PROBE_PLACEHOLDER)
+                push!(reported, _BRM_PROBE_PLACEHOLDER)
+                push!(unknown_args, true)
+                continue
+            end
             shape isa Tuple || return shape
             push!(shapes, shape)
             push!(entries, _BRM_PROBE_PLACEHOLDER)
             push!(reported, _BRM_PROBE_PLACEHOLDER)
+            push!(unknown_args, false)
             continue
         end
         if _brm_julia_is_law(arg)
-            # The law a wrapper modifies.
+            # The law a wrapper modifies (or a primary-event window law).
             shape = _brm_julia_law_shape(arg, state)
+            if isnothing(shape)
+                unknown = true
+                push!(shapes, ())
+                push!(entries, _BRM_PROBE_PLACEHOLDER)
+                push!(reported, _BRM_PROBE_PLACEHOLDER)
+                push!(unknown_args, true)
+                continue
+            end
             shape isa Tuple || return shape
-            push!(shapes, dotted ? shape : ())
-            if dotted || isempty(shape)
+            shared = dotted && _brm_is_shared(law, i)
+            push!(shapes, dotted && !shared ? shape : ())
+            if (dotted && !shared) || isempty(shape)
                 push!(entries, _BRM_PROBE_PLACEHOLDER)
                 push!(reported, _BRM_PROBE_PLACEHOLDER)
             else
                 push!(entries, fill(_BRM_PROBE_PLACEHOLDER, 2))
                 push!(reported, _BRMShapeOnly(shape))
             end
+            push!(unknown_args, false)
             continue
         end
         value = _brm_julia_operand(arg, state)
         ismissing(value) && return missing
-        isnothing(value) && return nothing
+        if isnothing(value)
+            unknown = true
+            push!(shapes, ())
+            push!(entries, _BRM_PROBE_PLACEHOLDER)
+            push!(reported, _BRM_PROBE_PLACEHOLDER)
+            push!(unknown_args, true)
+            continue
+        end
         if dotted && !_brm_is_shared(law, i)
             push!(shapes, _brm_julia_size(value))
             entry = _brm_julia_entry(value)
@@ -537,6 +568,7 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             push!(entries, _brm_julia_whole_operand(value))
             push!(reported, value)
         end
+        push!(unknown_args, false)
     end
     # Categorical accepts a vararg of probabilities, so a method check alone
     # misses the scalar call Categorical.(p) makes for each element of p.
@@ -546,11 +578,12 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
         return _BRMLawProblem("each call of `Categorical.(...)` gets one number " *
             "from the probability vector, but BRM needs the whole vector")
     end
-    if dotted && f === Ordinal && length(entries) in (4, 5) && entries[4] isa Number
+    if dotted && f === Ordinal && length(entries) in (4, 5) &&
+            !unknown_args[4] && entries[4] isa Number
         return _BRMLawProblem("each `Ordinal` needs a vector of thresholds, " *
             "but the fourth argument supplies one number to each call")
     end
-    problem = _brm_julia_law_entry(f, entries, dotted, reported)
+    problem = _brm_julia_law_entry(f, entries, dotted, reported, unknown)
     isnothing(problem) || return problem
     # One law's weights are one number per component; weights that differ by
     # entry are a list per entry, `vcat.(1 .- w, w)`.
@@ -578,9 +611,16 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             # planner. That planner also validates malformed designs.
             f === Ordinal && key === :per_threshold && continue
             _brm_julia_is_nothing(kwarg) && continue
-            value = _brm_julia_operand(kwarg, state)
-            ismissing(value) && return missing
-            extent = isnothing(value) ? () : _brm_julia_size(value)
+            if _brm_julia_is_law(kwarg)
+                kw_shape = _brm_julia_law_shape(kwarg, state)
+                ismissing(kw_shape) && return missing
+                kw_shape isa _BRMLawProblem && return kw_shape
+                extent = kw_shape isa Tuple ? kw_shape : ()
+            else
+                value = _brm_julia_operand(kwarg, state)
+                ismissing(value) && return missing
+                extent = isnothing(value) ? () : _brm_julia_size(value)
+            end
             if key === positional
                 if key === :discrimination && _brm_is_shared(law, 5)
                     isempty(extent) || return _BRMLawProblem(
@@ -593,15 +633,18 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             key === :discrimination && f === Ordinal && !isempty(extent) &&
                 return _BRMLawProblem("each `Ordinal` needs one discrimination, but " *
                     "`discrimination=` passes all $(prod(extent)) entries to each call")
+            noun = key in (:lower, :upper) ? "bound" :
+                key in (:primary_event, :interval) ? "window" : "value"
             !dotted && !isempty(extent) && return _BRMLawProblem(
-                "one `$(_brm_julia_law_name(f))` needs one `$key` bound, " *
+                "one `$(_brm_julia_law_name(f))` needs one `$key` $noun, " *
                 "but it would get $(prod(extent)) entries")
             isempty(extent) || return _BRMLawProblem(
                 "a broadcast passes a keyword whole, so each entry of " *
                 "`$(_brm_julia_law_name(f)).(...)` would get all $(prod(extent)) " *
-                "entries of `$key`; a bound that differs by entry is an argument")
+                "entries of `$key`; a $noun that differs by entry is an argument")
         end
     end
+    unknown && all(isempty, shapes) && return nothing
     # No arguments (`Arcsine()`): one law.
     isempty(shapes) && return ()
     try
@@ -656,7 +699,9 @@ _brm_julia_is_nothing(@nospecialize(x)) =
 
 # Keywords that become positional arguments when their values vary by row.
 _brm_julia_row_arguments(@nospecialize(f)) =
-    f === Ordinal ? (:discrimination,) : _brm_julia_bound_arguments(f)
+    f === Ordinal ? (:discrimination,) :
+    f === double_interval_censored ? _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS :
+    _brm_julia_bound_arguments(f)
 _brm_julia_bound_arguments(@nospecialize(f)) =
     f === truncated || f === censored || f === restricted ? (:lower, :upper) :
     _brm_keyword_bound_wrapper(f) ? (:upper,) : ()
@@ -673,6 +718,36 @@ function _brm_julia_positional_arguments(state::_BRMJuliaValues, @nospecialize(f
         end
         return args, kwargs, 0x00
     end
+    if f === double_interval_censored
+        isempty(kwargs) && return args, kwargs, 0x00
+        slots = _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS
+        all(in(slots), keys(kwargs)) || return args, kwargs, 0x00
+        already = length(args) - 1
+        already >= 0 && already < length(slots) || return args, kwargs, 0x00
+        any(i -> haskey(kwargs, slots[i]), 1:already) && return args, kwargs, 0x00
+        last_varying = 0
+        for i in (already + 1):length(slots)
+            key = slots[i]
+            haskey(kwargs, key) || continue
+            val = kwargs[key]
+            !_brm_julia_is_nothing(val) && _brm_julia_arg_has_array(state, val) &&
+                (last_varying = i)
+        end
+        last_varying == 0 && return args, kwargs, 0x00
+        promoted = copy(args)
+        for i in (already + 1):last_varying
+            key = slots[i]
+            val = get(kwargs, key, nothing)
+            if _brm_julia_is_law(val)
+                val = _brm_julia_dotted_law(state, val, false)
+            end
+            push!(promoted, val)
+        end
+        remaining_keys = Tuple(key for key in keys(kwargs)
+            if findfirst(==(key), slots) > last_varying)
+        remaining = NamedTuple{remaining_keys}(Tuple(kwargs[k] for k in remaining_keys))
+        return promoted, remaining, 0x00
+    end
     names = _brm_julia_bound_arguments(f)
     (isempty(names) || length(args) != 1 || isempty(kwargs) ||
         !all(in(names), keys(kwargs))) && return args, kwargs, 0x00
@@ -687,13 +762,14 @@ end
 # the short stand-ins probed against Julia; `reported` keeps the original
 # operand shapes for the refusal message.
 function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bool,
-        reported::Vector{Any}=entries)
+        reported::Vector{Any}=entries, unknown::Bool=false)
     any(entry -> entry isa AbstractArray, entries) || return nothing
     told = dotted ? "each entry of `$(_brm_julia_law_name(f)).(...)` would get " :
         "Julia has no `$(_brm_julia_law_name(f))` of "
     if _brm_is_law_wrapper(f)
         return _BRMLawProblem(told * _brm_julia_operands_text(reported))
     end
+    unknown && return nothing
     # A caller's family (a function) says nothing of its arguments here.
     f isa Type && f <: Distributions.Distribution && !(f <: MixtureModel) || return nothing
     try
@@ -855,17 +931,18 @@ _brm_julia_law_suggestion(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprC
         isnothing(target) ? nothing : target.size), true, nothing)
 _brm_julia_has_array(state::_BRMJuliaValues, @nospecialize(arg)) =
     !isempty(_brm_julia_size(something(_brm_julia_operand(arg, state), 0.0)))
+_brm_julia_arg_has_array(state::_BRMJuliaValues, @nospecialize(arg)) =
+    _brm_julia_is_law(arg) ? _brm_julia_law_has_array(state, arg) :
+    _brm_is_law_list(arg) ? any(entry -> _brm_julia_law_has_array(state, entry), arg) :
+        _brm_julia_has_array(state, arg)
 function _brm_julia_law_has_array(state::_BRMJuliaValues, law::ExprColumn)
-    # A varying endpoint can be the only array in a nested law, as in
-    # weighted(interval_censored(Normal(0, 1); upper=hi), weights(w)).
+    # A varying endpoint or primary window can be the only array in a nested law,
+    # as in weighted(interval_censored(Normal(0, 1); upper=hi), weights(w)) or
+    # double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow)).
     names = _brm_julia_row_arguments(getf(law))
-    any(key -> key in names && _brm_julia_has_array(state, getkwargs(law)[key]),
+    any(key -> key in names && _brm_julia_arg_has_array(state, getkwargs(law)[key]),
         keys(getkwargs(law))) && return true
-    any(getargs(law)) do arg
-        _brm_julia_is_law(arg) ? _brm_julia_law_has_array(state, arg) :
-        _brm_is_law_list(arg) ? any(entry -> _brm_julia_law_has_array(state, entry), arg) :
-            _brm_julia_has_array(state, arg)
-    end
+    any(arg -> _brm_julia_arg_has_array(state, arg), getargs(law))
 end
 # A list of values some of which differ by entry, as per-row mixture weights
 # `[1 .- w, w]` are: under a broadcast, each entry's list is `vcat.(1 .- w, w)`.

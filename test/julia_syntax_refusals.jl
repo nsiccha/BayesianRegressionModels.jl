@@ -899,3 +899,98 @@ end
     @test occursin("DimensionMismatch: dimensions must match", message)
     @test occursin("OneTo(4)", message) && occursin("OneTo(5)", message)
 end
+
+@testset "reporting-delay laws follow dotted syntax and positional row arguments" begin
+    d = (;
+        delay=[3.0, 4.0, 5.0, 2.0], x=[0.1, 0.4, -0.2, 0.7],
+        pwindow=[1.0, 2.0, 1.0, 2.0], obs_time=[9.0, 12.0, 10.0, 8.0],
+        swindow=[1.0, 2.0, 1.0, 1.0], n=[2, 1, 3, 1],
+    )
+    cases = (
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            log(sigma) ~ 1
+            delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))
+        end), "delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))",
+            "delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))"),
+        (() -> @brm(d, begin
+            mu ~ 1
+            log(sigma) ~ 1
+            delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))
+        end), "delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))",
+            "delay .~ primary_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow))"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            log(sigma) ~ 1
+            delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform(0, pwindow))
+        end), "delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform(0, pwindow))",
+            "delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))"),
+        (() -> @brm(d, begin
+            mu ~ 1
+            log(sigma) ~ 1
+            delay .~ primary_censored.(LogNormal(mu, sigma), Ref(Uniform.(0, pwindow)))
+        end), "delay .~ primary_censored.(LogNormal(mu, sigma), Ref(Uniform.(0, pwindow)))",
+            "delay .~ primary_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow))"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            log(sigma) ~ 1
+            delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
+                primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0), fweights(n))
+        end), "delay ~ weighted(double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0), fweights(n))",
+            "delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0), fweights(n))"),
+        (() -> @brm(d, begin
+            mu ~ 1
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal(mu, sigma);
+                primary_event=Uniform.(0, pwindow), upper=obs_time, interval=1.0)
+        end), "delay .~ double_interval_censored.(LogNormal(mu, sigma); primary_event=Uniform.(0, pwindow), upper=obs_time, interval=1.0)",
+            "delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal.(mu, sigma);
+                primary_event=Uniform.(0, pwindow), upper=20.0, interval=1.0)
+        end), "delay .~ double_interval_censored.(LogNormal.(mu, sigma); primary_event=Uniform.(0, pwindow), upper=20.0, interval=1.0)",
+            "delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow); upper=20.0, interval=1.0)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal.(mu, sigma); upper=obs_time, interval=1.0)
+        end), "delay .~ double_interval_censored.(LogNormal.(mu, sigma); upper=obs_time, interval=1.0)",
+            "delay .~ double_interval_censored.(LogNormal.(mu, sigma), nothing, nothing, obs_time; interval=1.0)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal.(mu, sigma);
+                primary_event=Uniform(0, 1), upper=obs_time, interval=swindow)
+        end), "delay .~ double_interval_censored.(LogNormal.(mu, sigma); primary_event=Uniform(0, 1), upper=obs_time, interval=swindow)",
+            "delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform(0, 1), nothing, obs_time, swindow)"),
+        (() -> @brm(d, begin
+            mu ~ 1 + x
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow);
+                upper=obs_time, interval=1.0)
+        end), "delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow); upper=obs_time, interval=1.0)",
+            "delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0)"),
+    )
+    for (build, written, replacement) in cases
+        message = refusal(build)
+        @test message !== nothing
+        message === nothing && continue
+        @test occursin("`$written`", message)
+        @test occursin("Write `$replacement`", message)
+    end
+    # Scalar keywords stay valid under broadcast, and a scalar response admits undotted laws.
+    @test refusal(() -> @brm(d, begin
+        mu ~ 1 + x
+        log(sigma) ~ 1
+        delay .~ double_interval_censored.(LogNormal.(mu, sigma);
+            primary_event=Uniform(0, 1), upper=20.0, interval=1.0)
+    end)) === nothing
+    @test refusal(() -> @brm((; delay=3.0), begin
+        mu ~ Normal(1.5, 0.5)
+        sigma ~ Exponential(1)
+        delay ~ double_interval_censored(LogNormal(mu, sigma);
+            primary_event=Uniform(0, 1), upper=10.0, interval=1.0)
+    end)) === nothing
+end

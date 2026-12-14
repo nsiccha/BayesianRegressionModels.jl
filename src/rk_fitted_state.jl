@@ -242,12 +242,13 @@ const _RK_EXPLICIT_DOT_UNARY = Dict{Symbol,Symbol}(:.! => :!, :.- => :-, :.+ => 
 const _RK_EXPLICIT_BOUND_WRAPPERS = (:censored, :truncated, :restricted)
 const _RK_EXPLICIT_UPPER_WRAPPERS = (:interval_censored, :coarsened)
 const _RK_EXPLICIT_LAW_WRAPPERS = (:censored, :truncated, :restricted, :interval_censored,
-    :coarsened, :weighted)
+    :coarsened, :weighted, :primary_censored, :double_interval_censored)
 const _RK_EXPLICIT_CELL_BUILTINS = Set{Symbol}((
     :normal, :student_t, :lognormal, :bernoulli, :bernoulli_logit, :poisson, :binomial,
     :gamma, :beta, :exponential, :cauchy, :laplace, :logistic, :uniform,
     :inv_logit, :logit, :Phi, :Phi_approx, :fdim,
     :censored, :truncated, :restricted, :interval_censored, :coarsened, :weighted,
+    :primary_censored, :double_interval_censored,
     :family_by, :LocationScale, :MixtureModel, :Ordinal, :OrderedLogistic, :Categorical,
 ))
 const _RK_EXPLICIT_COLUMN_TYPES = Set{Symbol}((
@@ -494,6 +495,7 @@ end
 
 _rk_arg_is_law(name, i::Int) =
     (name in _RK_EXPLICIT_LAW_WRAPPERS && i == 1) ||
+    (name in (:primary_censored, :double_interval_censored) && i == 2) ||
     (name === :LocationScale && i == 3) ||
     (name === :family_by && i >= 2) ||
     (name === :MixtureModel && i == 1)
@@ -670,6 +672,30 @@ function _rk_explicit_call_match(cur_call, sto_call; law::Bool, in_dotted_law::B
                 stored_dotted_law) || return false
             return all(k -> _rk_explicit_expr(kws_c[k], rem_s[k]; in_dotted_law=true,
                 stored_dotted_law), keys(kws_c))
+        elseif name === :double_interval_censored && 2 <= length(pos_c) <= 5 &&
+                length(pos_s) == 1 && !isempty(kws_s) &&
+                all(k -> k in _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS, keys(kws_s)) &&
+                all(k -> k in _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS, keys(kws_c))
+            slots = _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS
+            n_pos = length(pos_c) - 1
+            any(i -> haskey(kws_c, slots[i]), 1:n_pos) && return false
+            _rk_explicit_expr(pos_c[1], pos_s[1]; law=true, in_dotted_law=true,
+                stored_dotted_law) || return false
+            for i in 1:n_pos
+                slot = slots[i]
+                _rk_explicit_expr(pos_c[i + 1], get(kws_s, slot, :nothing);
+                    law=(slot === :primary_event), in_dotted_law=true,
+                    stored_dotted_law) || return false
+            end
+            for i in (n_pos + 1):length(slots)
+                slot = slots[i]
+                haskey(kws_c, slot) == haskey(kws_s, slot) || return false
+                haskey(kws_c, slot) || continue
+                _rk_explicit_expr(kws_c[slot], kws_s[slot];
+                    law=(slot === :primary_event), in_dotted_law=true,
+                    stored_dotted_law) || return false
+            end
+            return true
         end
     end
     length(pos_c) == length(pos_s) && keys(kws_c) == keys(kws_s) || return false
@@ -678,6 +704,7 @@ function _rk_explicit_call_match(cur_call, sto_call; law::Bool, in_dotted_law::B
         allow_tuple=_rk_arg_allow_tuple(name, i), stored_dotted_law),
         eachindex(pos_c)) &&
     all(k -> _rk_explicit_expr(kws_c[k], kws_s[k];
+        law=(name === :double_interval_censored && k === :primary_event),
         in_dotted_law=child_in_dotted, stored_dotted_law), keys(kws_c))
 end
 

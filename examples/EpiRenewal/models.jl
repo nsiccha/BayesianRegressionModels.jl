@@ -94,8 +94,8 @@ function epirenewal_shared_delay_model(data = shared_delay_data())
     @brm data begin
         mu_delay    ~ Normal(1.5, 0.5)
         sigma_delay ~ truncated(Normal(0.5, 0.25); lower=0.05)
-        report_delay ~ weighted(double_interval_censored(LogNormal(mu_delay, sigma_delay);
-            primary_event=Uniform(0, 1), upper=obs_time, interval=1), fweights(n))
+        report_delay .~ weighted.(double_interval_censored.(LogNormal(mu_delay, sigma_delay),
+            Uniform(0, 1), nothing, obs_time; interval=1), fweights(n))
         delay_pmf = censored_pmf(LogNormal(mu_delay, sigma_delay); D=15)   # lags 0 … 14
         cluster ~ truncated(Normal(0.0, 0.1); lower=0.0)
         log_R   ~ 1 + rw(time) + (1 | zone)

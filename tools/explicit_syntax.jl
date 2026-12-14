@@ -228,7 +228,7 @@ function dot_edits(source::String, node)
 end
 
 const LAW_WRAPPERS = ("truncated", "censored", "weighted", "restricted", "coarsened",
-    "interval_censored")
+    "interval_censored", "primary_censored", "double_interval_censored")
 
 # Nested predictor markers and legacy kernel bodies have their own syntax.
 # A call in a marker can be identical to one in the surrounding law.
@@ -319,6 +319,25 @@ function ordinal_tail(law, nargs)
     text
 end
 
+# Format promoted positional tail arguments plus any remaining scalar keywords
+# from the replacement expression (e.g. `double_interval_censored.(..., upper; interval=1.0)`).
+function keyword_tail_text(want::Expr, nargs::Int, wanted::AbstractVector)
+    parts = [", " * sprint(Base.show_unquoted, a) for a in wanted[nargs+1:end]]
+    kws = String[]
+    for item in want.args[2].args
+        if item isa Expr && item.head === :parameters
+            for kw in item.args
+                kw isa Expr && kw.head === :kw && length(kw.args) == 2 || return nothing
+                push!(kws, string(kw.args[1], "=", sprint(Base.show_unquoted, kw.args[2])))
+            end
+        elseif item isa Expr && item.head === :kw && length(item.args) == 2
+            push!(kws, string(item.args[1], "=", sprint(Base.show_unquoted, item.args[2])))
+        end
+    end
+    text = join(parts, "")
+    isempty(kws) ? text : text * "; " * join(kws, ", ")
+end
+
 function law_chain_edits!(edits, source::String, law, want)
     is_call(law) || is_dotcall(law) || return false
     # One law every entry is drawn from stays undotted: `k .~ Categorical(p)`.
@@ -339,9 +358,8 @@ function law_chain_edits!(edits, source::String, law, want)
         from = last_byte(args[end]) + 1
         text = if name == "Ordinal" && length(wanted) == 5 && length(args) in (3, 4)
             ordinal_tail(law, length(args))
-        elseif length(wanted) == length(want.args[2].args)
-            join((", " * sprint(Base.show_unquoted, a)
-                for a in wanted[length(args)+1:end]), "")
+        elseif length(wanted) == length(want.args[2].args) || name == "double_interval_censored"
+            keyword_tail_text(want, length(args), wanted)
         end
         isnothing(text) && return false
         tail = Edit(from, text, last_byte(law) - from)
@@ -372,7 +390,9 @@ function law_chain_edits!(edits, source::String, law, want)
         end
         # A wrapper can have several child laws. Each may be shared or
         # broadcast independently of its siblings and of the outer law.
-        child = (name in LAW_WRAPPERS && i == 1) || (name == "LocationScale" && i == 3) ||
+        child = (name in LAW_WRAPPERS && i == 1) ||
+            (name in ("primary_censored", "double_interval_censored") && i == 2) ||
+            (name == "LocationScale" && i == 3) ||
             (name == "family_by" && i > 1)
         if child && (is_call(arg) || is_dotcall(arg)) && !is_infix(arg)
             law_chain_edits!(edits, source, arg, target) || return false
