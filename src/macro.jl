@@ -1083,6 +1083,31 @@ function _brm_depwarn_kernel_doblock()
     nothing
 end
 
+# A closure cell, `kernel(args...) do slices... … end` or `kernel(slices -> …,
+# args...)`, takes the dotted laws a `@plate for` cell takes: `yy .~
+# Normal.(mu, sigma)` is one law per entry of `yy`. Every reader of a cell
+# finds its laws as `~` statements of undotted calls, which is how
+# `_brm_plate_kernel` lowers a plate's, so the outer dots come off here, before
+# any of them reads the cell (snag kernel-do-cell-d-bb365c90). The lambda keeps
+# the closure as written for `show`. Its undotted laws keep the meaning they
+# have in this deprecated spelling.
+_brm_closure_cell(x, _checks) = x
+function _brm_closure_cell(x::Expr, checks)
+    at = _is_brm_legacy_kernel_doblock(x) ? 2 :
+        isxcall(x, :kernel) ? findfirst(arg -> Meta.isexpr(arg, :->, 2), x.args) : nothing
+    isnothing(at) && return x
+    lambda = x.args[at]
+    body = _brm_closure_draws(lambda.args[2], checks)
+    body == lambda.args[2] && return x
+    source = sprint(print, Base.remove_linenums!(deepcopy(lambda)))
+    cell = copy(x)
+    cell.args[at] = Expr(:->, lambda.args[1], body, (; source, outputs=(), plate=nothing))
+    cell
+end
+_brm_closure_draws(x, _checks) = x
+_brm_closure_draws(x::Expr, checks) = isxcall(x, :.~) ? _brm_cell_draw(x, checks) :
+    Expr(x.head, (_brm_closure_draws(arg, checks) for arg in x.args)...)
+
 parse!(x::Expr; info) = _brm_parse!(x, info)
 _brm_parse!(x::Expr, info) = if x.head == :block
     Expr(:block, parse!.(x.args; info)...)
@@ -1165,6 +1190,8 @@ elseif _brm_sampling_statement(x)
         dotted_law && (rhs = Expr(:call, rhs.args[1], rhs.args[2].args...))
     end
     legacy_kernel_doblock = _is_brm_legacy_kernel_doblock(rhs)
+    checks = Any[]
+    rhs = _brm_closure_cell(rhs, checks)
     # Shield brms-style `(e | ID | g)` ranef IDs from parselocals! so the bare
     # ID symbol doesn't get registered as a data-column name. Left-associative
     # `|` lowers to `Expr(:call, :|, Expr(:call, :|, e, id), g)`; rewrite to a
@@ -1186,8 +1213,9 @@ elseif _brm_sampling_statement(x)
         Expr(:call, :~, lhs, rhs)
     value = _brm_plumbing_call(Symbol("@x"), statement)
     parsed = _brm_plumbing_call(Symbol("@n"), Expr(:(=), lhs, value))
-    legacy_kernel_doblock ?
-        Expr(:block, :($_brm_depwarn_kernel_doblock()), parsed) : parsed
+    legacy_kernel_doblock || !isempty(checks) || return parsed
+    Expr(:block, (legacy_kernel_doblock ? (:($_brm_depwarn_kernel_doblock()),) : ())...,
+        checks..., parsed)
 else
     error("Don't know how to handle parse!($x)!")
 end
@@ -3183,8 +3211,9 @@ struct _BRMInlineBody
     expression::Expr
     scope::Module
     # The authored `@plate for` cell this lambda was rewritten from, rendered
-    # with the model-scope `groups` bindings it reads, or `nothing`. `show` and
-    # source listings read it; every backend lowers `expression`.
+    # with the model-scope `groups` bindings it reads, or the closure cell whose
+    # dotted laws it lowers (`_brm_closure_cell`, no `plate`), or `nothing`.
+    # `show` and source listings read it; every backend lowers `expression`.
     source::Union{String,Nothing}
     # The cell's indexed outputs (`name[i] = …`) in authored order. The lambda
     # binds each as a cell value, exactly like a bare local, and returns the
@@ -3210,7 +3239,8 @@ _brm_inline_scope(x::_BRMInlineBody) = x.scope
 _brm_inline_outputs(x) = ()
 _brm_inline_outputs(x::_BRMInlineBody) = x.outputs
 Base.show(io::IO, x::_BRMInlineBody) =
-    print(io, Base.remove_linenums!(deepcopy(x.expression)))
+    print(io, isnothing(x.plate) && !isnothing(x.source) ? x.source :
+        Base.remove_linenums!(deepcopy(x.expression)))
 Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
                    x.outputs, Base.deepcopy_internal(x.plate, stack))
@@ -4760,7 +4790,7 @@ _show_top(io::IO, key, op::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = begi
     # An `@plate for` cell prints as written.
     if getf(op) === (~) && last(args) isa ExprColumn{typeof(kernel)}
         body = first(getargs(last(args)))
-        if body isa _BRMInlineBody && !isnothing(body.source)
+        if body isa _BRMInlineBody && !isnothing(body.source) && !isnothing(body.plate)
             _brm_print_documented_cell(io, body.source)
             return
         end
