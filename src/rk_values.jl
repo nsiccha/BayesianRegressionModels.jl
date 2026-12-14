@@ -1436,6 +1436,7 @@ _rk_value_expr!(bindings, values::Tuple, taken) =
     Expr(:tuple, (_rk_value_expr!(bindings, value, taken) for value in values)...)
 function _rk_broadcast_expr!(bindings, call::_BRMBroadcastCall, args, kwargs, taken)
     callee = haskey(_RK_DERIVED_MATH, call.f) ? _RK_DERIVED_MATH[call.f] :
+        call.f === vcat && isempty(kwargs) ? :vcat :
         _rk_value_callee!(bindings, call.f, taken)
     expression = _rk_ast_dotted(callee, args...)
     isempty(kwargs) || pushfirst!(expression.args[2].args, Expr(:parameters,

@@ -1065,10 +1065,147 @@ function _rk_tupled_ragged_axes(statement::AbstractString)
 end
 
 # A stored program as this BRM writes it for `emitted`: each statement's own
-# rewrites (`_rk_stored_statement`), then the one rewrite that needs the
-# program, since no statement says which column labels its plate's cells.
-_rk_stored_program(program, emitted::_RKEmittedProgram) =
-    _rk_cell_looped_observations(map(_rk_stored_statement, program), emitted)
+# rewrites (`_rk_stored_statement`), the observation loop rewrite that reads
+# the plate's cell column from `emitted`, and the 0.2 -> 0.3 explicit-syntax
+# equivalences (`stan_add`/`stan_sub` kernels for `+`/`-`/`.+`/`.-`, and n-ary
+# `.+(a, b, c)` / `.*(a, b, c)` for left-nested `(a .+ b) .+ c` / `(a .* b) .* c`).
+function _rk_stored_program(program, emitted::_RKEmittedProgram)
+    rewritten = _rk_cell_looped_observations(map(_rk_stored_statement, program), emitted)
+    _rk_stored_explicit_program(rewritten, emitted)
+end
+
+const _RK_STAN_KERNEL_MACRO = Expr(:., :ReactiveKernels, QuoteNode(Symbol("@kernel")))
+const _RK_STAN_KERNEL_BODIES = Dict{Symbol,Expr}(
+    op => Base.remove_linenums!(Meta.parse(_rk_program_text(def.args[2])))
+    for (op, def) in _RK_STAN_BINARY_KERNELS
+)
+
+# If `line` is one of BRM's exact 0.2 `stan_add`/`stan_sub` `@kernel`
+# definitions (no comments or edits), return `(name, :+)` or `(name, :-)`.
+function _rk_stan_kernel_op(line::AbstractString)
+    startswith(line, "definition: #= line 0 =# ReactiveKernels.@kernel(") || return nothing
+    ex = Meta.parse(chopprefix(line, "definition: "); raise=false)
+    _rk_ast_has_error(ex) && return nothing
+    "definition: " * _rk_program_text(ex) == line || return nothing
+    Meta.isexpr(ex, :macrocall, 3) && ex.args[1] == _RK_STAN_KERNEL_MACRO ||
+        return nothing
+    def = ex.args[3]
+    Meta.isexpr(def, :(=), 2) && Meta.isexpr(def.args[1], :call, 3) || return nothing
+    sig = def.args[1]
+    sig.args[1] isa Symbol && sig.args[2] === :x && sig.args[3] === :y || return nothing
+    body = Base.remove_linenums!(deepcopy(def.args[2]))
+    for (op, expected) in _RK_STAN_KERNEL_BODIES
+        body == expected && return (sig.args[1], op)
+    end
+    nothing
+end
+
+function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmittedProgram)
+    current = _rk_program_statements(emitted)
+    length(stored) >= length(current) && @view(stored[1:length(current)]) == current &&
+        return stored
+    # Strip BRM's exact 0.2 `stan_add`/`stan_sub` definitions that `emitted` no
+    # longer emits, and accept them only if every stripped kernel matched at
+    # least one call site in `stored`.
+    current_set = Set{String}(current)
+    stan_ops = Dict{Symbol,Symbol}()
+    stripped = Int[]
+    prog_end = something(findfirst(startswith("input: "), stored), length(stored) + 1) - 1
+    for i in 1:prog_end
+        line = stored[i]
+        line in current_set && continue
+        found = _rk_stan_kernel_op(line)
+        found === nothing && continue
+        name, op = found
+        haskey(stan_ops, name) && return stored
+        stan_ops[name] = op
+        push!(stripped, i)
+    end
+    trimmed = isempty(stripped) ? copy(stored) :
+        String[stored[i] for i in eachindex(stored) if !(i in stripped)]
+    trimmed_end = prog_end - length(stripped)
+    used_stan_ops = Set{Symbol}()
+    changed = false
+    for i in 1:min(trimmed_end, length(current))
+        s_line, c_line = trimmed[i], current[i]
+        s_line == c_line && continue
+        pfx = startswith(s_line, "statement: ") && startswith(c_line, "statement: ") ?
+            "statement: " :
+            startswith(s_line, "definition: ") && startswith(c_line, "definition: ") ?
+            "definition: " : nothing
+        pfx === nothing && continue
+        s_ex = Meta.parse(chopprefix(s_line, pfx); raise=false)
+        c_ex = Meta.parse(chopprefix(c_line, pfx); raise=false)
+        (_rk_ast_has_error(s_ex) || _rk_ast_has_error(c_ex)) && continue
+        # Round-trip check guarantees zero comments or formatting tampering.
+        pfx * _rk_program_text(s_ex) == s_line || continue
+        pfx * _rk_program_text(c_ex) == c_line || continue
+        s_norm = _rk_unlocated(Base.remove_linenums!(s_ex))
+        c_norm = _rk_unlocated(Base.remove_linenums!(c_ex))
+        s_norm == c_norm && continue
+        local_used = Set{Symbol}()
+        if _rk_equivalent_emitted_expr(s_norm, c_norm, stan_ops, local_used)
+            trimmed[i] = c_line
+            union!(used_stan_ops, local_used)
+            changed = true
+        end
+    end
+    all(in(used_stan_ops), keys(stan_ops)) || return stored
+    (changed || !isempty(stripped)) ? trimmed : stored
+end
+
+function _rk_equivalent_emitted_expr(s, c, stan_ops::Dict{Symbol,Symbol},
+        used::Set{Symbol})
+    if s isa QuoteNode && c isa QuoteNode
+        return _rk_equivalent_emitted_expr(s.value, c.value, stan_ops, used)
+    end
+    if !(s isa Expr) || !(c isa Expr)
+        return typeof(s) === typeof(c) && isequal(s, c)
+    end
+    # A 0.2 `stan_add(x, y)` / `stan_sub(x, y)` call matching Julia's `+`/`.+`
+    # or `-`/`.-` (including a left-folded n-ary `+` kept undotted in 0.3).
+    if Meta.isexpr(s, :call, 3) && s.args[1] isa Symbol && haskey(stan_ops, s.args[1])
+        fn = s.args[1]
+        op = stan_ops[fn]
+        dot_op = op === :+ ? :.+ : :.-
+        if Meta.isexpr(c, :call, 3) && c.args[1] in (op, dot_op)
+            local_used = Set{Symbol}((fn,))
+            if _rk_equivalent_emitted_expr(s.args[2], c.args[2], stan_ops, local_used) &&
+                    _rk_equivalent_emitted_expr(s.args[3], c.args[3], stan_ops, local_used)
+                union!(used, local_used)
+                return true
+            end
+        elseif op === :+ && Meta.isexpr(c, :call) && length(c.args) >= 4 && c.args[1] === :+
+            folded = foldl((l, r) -> Expr(:call, :+, l, r), c.args[2:end])
+            return _rk_equivalent_emitted_expr(s, folded, stan_ops, used)
+        end
+        return false
+    end
+    # A 0.2 n-ary `.+(a, b, c, ...)` or `.*(a, b, c, ...)` (emitted from
+    # undotted `a + b + c` / `a * b * c`) matching left-nested `(a .+ b) .+ c`
+    # or `(a .* b) .* c` in 0.3.
+    if Meta.isexpr(s, :call) && length(s.args) >= 4 && s.args[1] in (:.+, :.*)
+        dot_op = s.args[1]
+        plain_op = dot_op === :.+ ? :+ : :*
+        operands = _rk_peel_left_spine(c, plain_op, dot_op, length(s.args) - 1)
+        if operands !== nothing
+            local_used = Set{Symbol}()
+            if all(i -> _rk_equivalent_emitted_expr(s.args[i + 1], operands[i],
+                    stan_ops, local_used), eachindex(operands))
+                union!(used, local_used)
+                return true
+            end
+        end
+    end
+    s.head === c.head && length(s.args) == length(c.args) || return false
+    local_used = Set{Symbol}()
+    if all(i -> _rk_equivalent_emitted_expr(s.args[i], c.args[i], stan_ops, local_used),
+            eachindex(s.args))
+        union!(used, local_used)
+        return true
+    end
+    false
+end
 
 # A labelled plate's observation of one response array per cell as BRM wrote it
 # before 0.2.416, looping over the response (`@plate for i = eachindex(y)`), read

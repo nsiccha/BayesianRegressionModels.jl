@@ -38,11 +38,14 @@ what [`brm_fitted_state`](@ref) returns. It holds
   these fitted values; a supplied prior
   argument must equal its fitted value, literal or read by name in the program;
 - `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
-  model must repeat. A 0.2 declaration can gain explicit broadcast dots
+  model must repeat. A 0.2 declaration can gain the explicit Julia spellings
+  (broadcast dots, `Ref(...)`, positional per-entry bounds, `vcat.(...)`,
+  left-nested `+`/`*` chains, postfix `'`, and resugared cell bijections)
   when the entire emitted program still matches;
 - `program`: the fit's emitted program, which a replay must reproduce. Older
   spellings of macro locations, ragged joins, undotted cell addition and
-  subtraction, and grouped HSGP levels are recognized when the program matches;
+  subtraction, n-ary dotted sums and products, and grouped HSGP levels are
+  recognized when the program matches;
 - `coordinates`: the names of the fit's unconstrained coordinates;
 - `columns`: the element type of each data column of the fit (a scalar's type);
 - `responses`: the responses the fit conditions on;
@@ -222,42 +225,460 @@ Base.@nospecializeinfer function _rk_fitted_constants(@nospecialize(rk::RKBRMI))
         for c in last(_brm_resolve_constants(parent(rk); prefix="brm_fitted_state")))
 end
 
-# A 0.2 export could spell an entrywise statement as `y ~ Normal(mu, s)`
-# even though its executable program already read `y .~ Normal.(mu, s)`.
-# Read the new declaration's tokens, including those in a plate. Only dots
-# on entrywise operators, math calls and observation laws may be new. A dot
-# in a number, string, field or qualified name is never a broadcast dot.
-# The complete program comparison still follows.
-function _rk_explicit_declaration(current, stored)
-    ncodeunits(current) > ncodeunits(stored) || return false
-    js = Base.JuliaSyntax
-    tokens = js.tokenize(current)
-    text(i) = js.untokenize(tokens[i], current)
-    previous = ""
-    rest = stored
-    for i in eachindex(tokens)
-        token = text(i)
-        isempty(token) && continue
-        if !startswith(rest, token)
-            startswith(token, '.') || return false
-            js.is_operator(tokens[i]) || string(js.kind(tokens[i])) == "." || return false
-            operator = token == "." && i < length(tokens) ? text(i + 1) : chopprefix(token, ".")
-            if operator == "("
-                name = Symbol(previous)
-                name in values(_RK_DERIVED_MATH) || name === :normal ||
-                    _brm_prior_constructor(_brm_export_binding(name)) || return false
-            else
-                dotted = Symbol(".", operator)
-                dotted === :.~ || dotted in values(_RK_DERIVED_BINOPS) ||
-                    dotted in values(_RK_DERIVED_CMP) || return false
-            end
-            token = chopprefix(token, ".")
-            startswith(rest, token) || return false
-        end
-        rest = chopprefix(rest, token)
-        previous = token
+# A 0.2 export could spell entrywise statements without explicit Julia syntax
+# (`y ~ Normal(mu, s)`, `a + b + c`, `censored(D; lower=lo)`, `Categorical(p)`,
+# `MixtureModel(ExprColumn[...], [1 - w, w])`, `adjoint(v)`, and unsugared
+# `_brm_bijection` cell keywords), even though its executable program computes
+# the same model as the explicit 0.3 declaration. Compare the parsed ASTs
+# directionally so only those explicit 0.3 spellings may differ; arbitrary
+# helper broadcasts, numeric/name/keyword changes, and reversed dot removal are
+# refused. The complete program comparison still follows.
+const _RK_EXPLICIT_DOT_BINOPS = Dict{Symbol,Symbol}(
+    (v => nameof(k) for (k, v) in _RK_DERIVED_BINOPS)...,
+    (v => nameof(k) for (k, v) in _RK_DERIVED_CMP)...,
+    :.÷ => :÷, :.\ => :\, :.& => :&, :.| => :|,
+)
+const _RK_EXPLICIT_DOT_UNARY = Dict{Symbol,Symbol}(:.! => :!, :.- => :-, :.+ => :+)
+const _RK_EXPLICIT_BOUND_WRAPPERS = (:censored, :truncated, :restricted)
+const _RK_EXPLICIT_UPPER_WRAPPERS = (:interval_censored, :coarsened)
+const _RK_EXPLICIT_LAW_WRAPPERS = (:censored, :truncated, :restricted, :interval_censored,
+    :coarsened, :weighted)
+const _RK_EXPLICIT_CELL_BUILTINS = Set{Symbol}((
+    :normal, :student_t, :lognormal, :bernoulli, :bernoulli_logit, :poisson, :binomial,
+    :gamma, :beta, :exponential, :cauchy, :laplace, :logistic, :uniform,
+    :inv_logit, :logit, :Phi, :Phi_approx, :fdim,
+    :censored, :truncated, :restricted, :interval_censored, :coarsened, :weighted,
+    :family_by, :LocationScale, :MixtureModel, :Ordinal, :OrderedLogistic, :Categorical,
+))
+const _RK_EXPLICIT_COLUMN_TYPES = Set{Symbol}((
+    :AbstractColumn, :ExprColumn, :NamedColumn, :DataColumn, :Any,
+))
+
+function _rk_explicit_declaration(current::AbstractString, stored::AbstractString)
+    sentinel = "__brm_generated_callable__"
+    while occursin(sentinel, current) || occursin(sentinel, stored)
+        sentinel *= "_"
     end
-    isempty(rest)
+    cur = _rk_parse_declaration(current, sentinel)
+    sto = _rk_parse_declaration(stored, sentinel)
+    (cur === nothing || sto === nothing) && return false
+    _rk_explicit_expr(cur, sto)
+end
+
+# `_brm_stable_declaration` replaces generated callable names with `#generated`,
+# which Julia would otherwise read as a line comment. Replace occurrences
+# outside string literals and `#= ... =#` block comments with `sentinel`.
+function _rk_declaration_parse_text(text::AbstractString, sentinel::String)
+    occursin("#generated", text) || return String(text)
+    io = IOBuffer()
+    i = firstindex(text)
+    last_i = lastindex(text)
+    in_string = false
+    block_comment = 0
+    while i <= last_i
+        c = text[i]
+        if in_string
+            write(io, c)
+            if c == '\\' && i < last_i
+                i = nextind(text, i)
+                write(io, text[i])
+            elseif c == '"'
+                in_string = false
+            end
+            i = nextind(text, i)
+            continue
+        end
+        if block_comment > 0
+            if startswith(SubString(text, i), "#=")
+                block_comment += 1
+                write(io, "#=")
+                i = nextind(text, i, 2)
+            elseif startswith(SubString(text, i), "=#")
+                block_comment -= 1
+                write(io, "=#")
+                i = nextind(text, i, 2)
+            else
+                write(io, c)
+                i = nextind(text, i)
+            end
+            continue
+        end
+        if c == '"'
+            in_string = true
+            write(io, c)
+            i = nextind(text, i)
+        elseif startswith(SubString(text, i), "#=")
+            block_comment = 1
+            write(io, "#=")
+            i = nextind(text, i, 2)
+        elseif startswith(SubString(text, i), "#generated")
+            after = nextind(text, i, 10)
+            if after > last_i || !(isletter(text[after]) || isdigit(text[after]) || text[after] == '_')
+                write(io, sentinel)
+                i = after
+            else
+                write(io, c)
+                i = nextind(text, i)
+            end
+        else
+            write(io, c)
+            i = nextind(text, i)
+        end
+    end
+    String(take!(io))
+end
+
+function _rk_parse_declaration(text::AbstractString, sentinel::String)
+    parsed = try
+        Meta.parseall(_rk_declaration_parse_text(text, sentinel))
+    catch
+        return nothing
+    end
+    _rk_ast_has_error(parsed) && return nothing
+    _rk_declaration_normalize(parsed)
+end
+
+_rk_ast_has_error(_x) = false
+_rk_ast_has_error(x::Expr) = x.head in (:error, :incomplete) || any(_rk_ast_has_error, x.args)
+
+_rk_declaration_normalize(x) = x
+function _rk_declaration_normalize(x::Expr)
+    if x.head === :macrocall
+        args = Any[x.args[1]]
+        if length(x.args) >= 2
+            push!(args, x.args[2] isa LineNumberNode ? LineNumberNode(0) :
+                _rk_declaration_normalize(x.args[2]))
+        end
+        for i in 3:length(x.args)
+            push!(args, _rk_declaration_normalize(x.args[i]))
+        end
+        return Expr(:macrocall, args...)
+    elseif x.head in (:toplevel, :block)
+        return Expr(x.head, Any[_rk_declaration_normalize(a)
+            for a in x.args if !(a isa LineNumberNode)]...)
+    end
+    Expr(x.head, Any[_rk_declaration_normalize(a) for a in x.args]...)
+end
+
+function _rk_call_parts(x)
+    x isa Expr || return nothing
+    if x.head === :call && !isempty(x.args)
+        callee = x.args[1]
+        callee isa Symbol && (callee in (:~, :.~) || Base.isoperator(callee)) && return nothing
+        return (callee, x.args[2:end], false)
+    elseif x.head === :. && length(x.args) == 2 && Meta.isexpr(x.args[2], :tuple)
+        return (x.args[1], x.args[2].args, true)
+    end
+    nothing
+end
+
+function _rk_split_call_args(raw)
+    pos = Any[]
+    kws = Dict{Symbol,Any}()
+    for arg in raw
+        if Meta.isexpr(arg, :parameters)
+            for item in arg.args
+                Meta.isexpr(item, :kw, 2) && item.args[1] isa Symbol || return nothing
+                haskey(kws, item.args[1]) && return nothing
+                kws[item.args[1]] = item.args[2]
+            end
+        elseif Meta.isexpr(arg, :kw, 2) && arg.args[1] isa Symbol
+            haskey(kws, arg.args[1]) && return nothing
+            kws[arg.args[1]] = arg.args[2]
+        else
+            push!(pos, arg)
+        end
+    end
+    (pos, kws)
+end
+
+function _rk_rebuild_call(callee, pos, kws::Vector{Pair{Symbol,Any}}, dotted::Bool)
+    raw = Any[]
+    isempty(kws) || push!(raw, Expr(:parameters, (Expr(:kw, k, v) for (k, v) in kws)...))
+    append!(raw, pos)
+    dotted ? Expr(:., callee, Expr(:tuple, raw...)) : Expr(:call, callee, raw...)
+end
+
+# A 0.2 `@plate` cell stored a typed latent (`T::shares(tot) ~ ...` or
+# `theta ~ Dirichlet(...)`) with internal `_brm_bijection`/`_brm_total`
+# keywords. Resugar it to the authored form that 0.3 prints.
+function _rk_resugar_stored_bijection(ex::Expr)
+    Meta.isexpr(ex, :call, 3) && ex.args[1] in (:~, :.~) || return ex
+    op, lhs, law = ex.args[1], ex.args[2], ex.args[3]
+    parts = _rk_call_parts(law)
+    parts === nothing && return ex
+    callee, raw, dotted = parts
+    split = _rk_split_call_args(raw)
+    split === nothing && return ex
+    pos, kws = split
+    haskey(kws, :_brm_bijection) || return ex
+    bijection = kws[:_brm_bijection]
+    bijection = bijection isa QuoteNode ? bijection.value : bijection
+    bijection in (:shares, :simplex) || return ex
+    total = get(kws, :_brm_total, nothing)
+    bijection === :shares && total === nothing && return ex
+    kept = Pair{Symbol,Any}[k => v for (k, v) in kws if !(k in (:_brm_bijection, :_brm_total))]
+    stripped = _rk_rebuild_call(callee, pos, kept, dotted)
+    bijection === :simplex && return Expr(:call, op, lhs, stripped)
+    Expr(:call, op, Expr(:(::), lhs, Expr(:call, :shares, total)), stripped)
+end
+
+_rk_callee_leaf_symbol(s::Symbol) = s
+_rk_callee_leaf_symbol(x::Expr) =
+    x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode &&
+        x.args[2].value isa Symbol ? x.args[2].value : nothing
+_rk_callee_leaf_symbol(_x) = nothing
+
+function _rk_callee_root_module(x::Expr)
+    cur = x
+    while Meta.isexpr(cur, :., 2)
+        cur = cur.args[1]
+    end
+    cur isa Symbol ? cur : nothing
+end
+_rk_callee_root_module(_x) = nothing
+
+function _rk_explicit_dot_callable(callee)
+    name = _rk_callee_leaf_symbol(callee)
+    name === nothing && return false
+    if callee isa Expr
+        root = _rk_callee_root_module(callee)
+        root in _BRM_JULIA_LIBRARIES || root in (:Distributions, :BayesianRegressionModels) ||
+            return false
+    end
+    (name in values(_RK_DERIVED_MATH) || name in _RK_EXPLICIT_CELL_BUILTINS ||
+        _brm_prior_constructor(_brm_export_binding(name))) && return true
+    for mod in (Base, Statistics, LogExpFunctions, StatsFuns, SpecialFunctions,
+            Distributions, @__MODULE__)
+        isdefined(mod, name) || continue
+        val = getfield(mod, name)
+        (_brm_is_julia_library(val) || val isa Type{<:Distributions.Distribution}) &&
+            return true
+    end
+    false
+end
+
+function _rk_is_column_vector_type(T)
+    T isa Symbol && return T in _RK_EXPLICIT_COLUMN_TYPES
+    Meta.isexpr(T, :curly) && !isempty(T.args) &&
+        T.args[1] in (:ExprColumn, :NamedColumn, :DataColumn, :Union)
+end
+
+function _rk_stored_list_elements(sto; allow_tuple::Bool=false)
+    Meta.isexpr(sto, :vect) && return sto.args
+    allow_tuple && Meta.isexpr(sto, :tuple) && return sto.args
+    Meta.isexpr(sto, :ref) && !isempty(sto.args) && _rk_is_column_vector_type(sto.args[1]) &&
+        return sto.args[2:end]
+    nothing
+end
+
+function _rk_is_declared_array_lhs(lhs)
+    target = Meta.isexpr(lhs, :call, 2) && lhs.args[1] in (:eachrow, :eachcol) ?
+        lhs.args[2] : lhs
+    Meta.isexpr(target, :ref) && length(target.args) >= 2 &&
+        any(arg -> Meta.isexpr(arg, :call, 3) && arg.args[1] === :(:), target.args[2:end])
+end
+
+function _rk_peel_left_spine(ex, op::Symbol, dot_op::Symbol, target_len::Int)
+    Meta.isexpr(ex, :call) && length(ex.args) >= 3 && ex.args[1] in (op, dot_op) ||
+        return nothing
+    operands = Any[ex.args[2:end]...]
+    while length(operands) < target_len
+        head = first(operands)
+        Meta.isexpr(head, :call) && length(head.args) >= 3 && head.args[1] in (op, dot_op) ||
+            break
+        operands = vcat(Any[head.args[2:end]...], operands[2:end])
+    end
+    length(operands) == target_len ? operands : nothing
+end
+
+_rk_arg_is_law(name, i::Int) =
+    (name in _RK_EXPLICIT_LAW_WRAPPERS && i == 1) ||
+    (name === :LocationScale && i == 3) ||
+    (name === :family_by && i >= 2) ||
+    (name === :MixtureModel && i == 1)
+_rk_arg_allow_tuple(name, i::Int) = name === :MixtureModel && i in (1, 2)
+
+function _rk_explicit_expr(cur, sto; law::Bool=false, in_dotted_law::Bool=false,
+        allow_tuple::Bool=false, stored_dotted_law::Bool=false)
+    # `Ref(arg)` wrapped around a shared argument of a dotted law.
+    if in_dotted_law && Meta.isexpr(cur, :call, 2) && cur.args[1] === :Ref &&
+            !(Meta.isexpr(sto, :call, 2) && sto.args[1] === :Ref)
+        return _rk_explicit_expr(cur.args[2], sto; law, in_dotted_law, allow_tuple,
+            stored_dotted_law)
+    end
+    # Postfix `v'` (0.3) for `adjoint(v)` (0.2).
+    if Meta.isexpr(cur, Symbol("'"), 1) && Meta.isexpr(sto, :call, 2) &&
+            _rk_callee_leaf_symbol(sto.args[1]) === :adjoint
+        return _rk_explicit_expr(cur.args[1], sto.args[2]; stored_dotted_law)
+    end
+    if cur isa QuoteNode && sto isa QuoteNode
+        return _rk_explicit_expr(cur.value, sto.value; stored_dotted_law)
+    end
+    if !(cur isa Expr) || !(sto isa Expr)
+        return typeof(cur) === typeof(sto) && isequal(cur, sto)
+    end
+    # Sampling statements (`~` -> `.~`, plus resugared 0.2 cell bijections).
+    if Meta.isexpr(cur, :call, 3) && cur.args[1] in (:~, :.~) &&
+            Meta.isexpr(sto, :call, 3) && sto.args[1] in (:~, :.~)
+        sto = _rk_resugar_stored_bijection(sto)
+        op_c, lhs_c, rhs_c = cur.args
+        op_s, lhs_s, rhs_s = sto.args
+        (op_c === op_s || (op_c === :.~ && op_s === :~)) || return false
+        _rk_explicit_expr(lhs_c, lhs_s; stored_dotted_law) || return false
+        # In 0.2, declared vector/matrix priors printed their element law via
+        # `_brm_show_dotted`, which added dots and parens to inner operators.
+        declared = op_c === :.~ && op_s === :.~ && _rk_is_declared_array_lhs(lhs_c)
+        return _rk_explicit_expr(rhs_c, rhs_s; law=(op_c === :.~),
+            stored_dotted_law=(stored_dotted_law || declared))
+    end
+    # Vector literal or `vcat.(...)` matching a vector, 0.2 typed column vector,
+    # or (inside `MixtureModel`) tuple.
+    if Meta.isexpr(cur, :vect)
+        sto_elems = _rk_stored_list_elements(sto; allow_tuple)
+        if sto_elems !== nothing && length(cur.args) == length(sto_elems)
+            return all(i -> _rk_explicit_expr(cur.args[i], sto_elems[i];
+                law, in_dotted_law, stored_dotted_law), eachindex(cur.args))
+        end
+    end
+    cur_call = _rk_call_parts(cur)
+    if cur_call !== nothing
+        callee_c, raw_c, dotted_c = cur_call
+        if dotted_c && callee_c === :vcat
+            split_c = _rk_split_call_args(raw_c)
+            if split_c !== nothing && isempty(split_c[2])
+                sto_elems = _rk_stored_list_elements(sto; allow_tuple)
+                if sto_elems !== nothing && length(split_c[1]) == length(sto_elems)
+                    return all(i -> _rk_explicit_expr(split_c[1][i], sto_elems[i];
+                        law, in_dotted_law=(in_dotted_law || law), stored_dotted_law),
+                        eachindex(split_c[1]))
+                end
+            end
+        end
+        sto_call = _rk_call_parts(sto)
+        if sto_call !== nothing
+            return _rk_explicit_call_match(cur_call, sto_call; law, in_dotted_law,
+                stored_dotted_law)
+        end
+        return false
+    end
+    # Operator calls (`+`/`*` left-nested chains, dotted binary/comparison/unary).
+    if Meta.isexpr(cur, :call) && Meta.isexpr(sto, :call) &&
+            !isempty(cur.args) && !isempty(sto.args) &&
+            cur.args[1] isa Symbol && sto.args[1] isa Symbol &&
+            Base.isoperator(cur.args[1]) && Base.isoperator(sto.args[1]) &&
+            !any(a -> Meta.isexpr(a, :parameters) || Meta.isexpr(a, :kw), cur.args) &&
+            !any(a -> Meta.isexpr(a, :parameters) || Meta.isexpr(a, :kw), sto.args)
+        return _rk_explicit_op_match(cur, sto; stored_dotted_law)
+    end
+    # General structural recursion.
+    cur.head === sto.head && length(cur.args) == length(sto.args) &&
+        all(i -> _rk_explicit_expr(cur.args[i], sto.args[i]; stored_dotted_law),
+            eachindex(cur.args))
+end
+
+function _rk_explicit_op_match(cur::Expr, sto::Expr; stored_dotted_law::Bool)
+    op_c, op_s = cur.args[1], sto.args[1]
+    # Unary operators (`!x` -> `.!x`, `-x` -> `.-x`, `+x` -> `.+x`).
+    if length(cur.args) == 2 && length(sto.args) == 2
+        ok = op_c === op_s || get(_RK_EXPLICIT_DOT_UNARY, op_c, nothing) === op_s ||
+            (stored_dotted_law && get(_RK_EXPLICIT_DOT_UNARY, op_s, nothing) === op_c)
+        return ok && _rk_explicit_expr(cur.args[2], sto.args[2]; stored_dotted_law)
+    end
+    # Left-nested `+`/`*` chains in `cur` matching n-ary `+`/`*` in `sto`.
+    if op_s in (:+, :*) && length(sto.args) >= 4
+        dot_op = op_s === :+ ? :.+ : :.*
+        operands = _rk_peel_left_spine(cur, op_s, dot_op, length(sto.args) - 1)
+        if operands !== nothing
+            return all(i -> _rk_explicit_expr(operands[i], sto.args[i + 1]; stored_dotted_law),
+                eachindex(operands))
+        end
+        return false
+    end
+    if stored_dotted_law && op_c in (:+, :*) && length(cur.args) >= 4
+        dot_op = op_c === :+ ? :.+ : :.*
+        operands = _rk_peel_left_spine(sto, op_c, dot_op, length(cur.args) - 1)
+        if operands !== nothing
+            return all(i -> _rk_explicit_expr(cur.args[i + 1], operands[i]; stored_dotted_law),
+                eachindex(operands))
+        end
+        return false
+    end
+    # Binary / comparison operators.
+    if length(cur.args) == length(sto.args) && length(cur.args) >= 3
+        ok = op_c === op_s || get(_RK_EXPLICIT_DOT_BINOPS, op_c, nothing) === op_s ||
+            (stored_dotted_law && get(_RK_EXPLICIT_DOT_BINOPS, op_s, nothing) === op_c)
+        return ok && all(i -> _rk_explicit_expr(cur.args[i], sto.args[i]; stored_dotted_law),
+            2:length(cur.args))
+    end
+    false
+end
+
+function _rk_explicit_call_match(cur_call, sto_call; law::Bool, in_dotted_law::Bool,
+        stored_dotted_law::Bool)
+    callee_c, raw_c, dotted_c = cur_call
+    callee_s, raw_s, dotted_s = sto_call
+    callee_c == callee_s || return false
+    if dotted_c && !dotted_s
+        law || _rk_explicit_dot_callable(callee_c) || return false
+    elseif !dotted_c && dotted_s
+        stored_dotted_law || return false
+    end
+    split_c = _rk_split_call_args(raw_c)
+    split_s = _rk_split_call_args(raw_s)
+    if split_c === nothing || split_s === nothing
+        return length(raw_c) == length(raw_s) &&
+            all(i -> _rk_explicit_expr(raw_c[i], raw_s[i]; stored_dotted_law),
+                eachindex(raw_c))
+    end
+    pos_c, kws_c = split_c
+    pos_s, kws_s = split_s
+    name = _rk_callee_leaf_symbol(callee_c)
+    child_in_dotted = dotted_c && (law || name in _RK_EXPLICIT_CELL_BUILTINS ||
+        (name !== nothing && _brm_prior_constructor(_brm_export_binding(name))))
+    # Positional per-row bounds matching 0.2 keyword bounds in dotted laws.
+    if dotted_c
+        if name in _RK_EXPLICIT_BOUND_WRAPPERS && length(pos_c) == 3 && isempty(kws_c) &&
+                length(pos_s) == 1 && !isempty(kws_s) &&
+                all(k -> k in (:lower, :upper), keys(kws_s))
+            return _rk_explicit_expr(pos_c[1], pos_s[1]; law=true, in_dotted_law=true,
+                    stored_dotted_law) &&
+                _rk_explicit_expr(pos_c[2], get(kws_s, :lower, :nothing);
+                    in_dotted_law=true, stored_dotted_law) &&
+                _rk_explicit_expr(pos_c[3], get(kws_s, :upper, :nothing);
+                    in_dotted_law=true, stored_dotted_law)
+        elseif name in _RK_EXPLICIT_UPPER_WRAPPERS && length(pos_c) == 2 && isempty(kws_c) &&
+                length(pos_s) == 1 && length(kws_s) == 1 && haskey(kws_s, :upper)
+            return _rk_explicit_expr(pos_c[1], pos_s[1]; law=true, in_dotted_law=true,
+                    stored_dotted_law) &&
+                _rk_explicit_expr(pos_c[2], kws_s[:upper]; in_dotted_law=true,
+                    stored_dotted_law)
+        elseif name === :Ordinal && length(pos_c) == 5 &&
+                !haskey(kws_c, :discrimination) && haskey(kws_s, :discrimination) &&
+                length(pos_s) in (3, 4)
+            rem_s = Dict{Symbol,Any}(k => v for (k, v) in kws_s if k !== :discrimination)
+            keys(kws_c) == keys(rem_s) || return false
+            all(i -> _rk_explicit_expr(pos_c[i], pos_s[i]; in_dotted_law=true,
+                stored_dotted_law), 1:3) || return false
+            if length(pos_s) == 3
+                pos_c[4] === :nothing || return false
+            else
+                _rk_explicit_expr(pos_c[4], pos_s[4]; in_dotted_law=true,
+                    stored_dotted_law) || return false
+            end
+            _rk_explicit_expr(pos_c[5], kws_s[:discrimination]; in_dotted_law=true,
+                stored_dotted_law) || return false
+            return all(k -> _rk_explicit_expr(kws_c[k], rem_s[k]; in_dotted_law=true,
+                stored_dotted_law), keys(kws_c))
+        end
+    end
+    length(pos_c) == length(pos_s) && keys(kws_c) == keys(kws_s) || return false
+    all(i -> _rk_explicit_expr(pos_c[i], pos_s[i];
+        law=_rk_arg_is_law(name, i), in_dotted_law=child_in_dotted,
+        allow_tuple=_rk_arg_allow_tuple(name, i), stored_dotted_law),
+        eachindex(pos_c)) &&
+    all(k -> _rk_explicit_expr(kws_c[k], kws_s[k];
+        in_dotted_law=child_in_dotted, stored_dotted_law), keys(kws_c))
 end
 
 # The plan of `new_data` under the exported fits alone, as `reprocess` plans it
@@ -369,19 +790,6 @@ end
 # converted (src/rk_smooth_replay.jl).
 function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
         older_plan=nothing)
-    # A program saved while a cell's undotted `+`/`-` was Stan's holds the
-    # `stan_add`/`stan_sub` kernels, which broadcast a number over an array. A
-    # model that builds on this BRM adds only what Julia's `+` adds, where the
-    # kernels gave the same value: the saved program is compared in its own
-    # spelling, whole, and the state then replays as this BRM's.
-    if !_rk_stan_cell_arithmetic() && any(statement -> occursin("stan_add(", statement) ||
-            occursin("stan_sub(", statement), state.program)
-        earlier = task_local_storage(_RK_STAN_CELL_ARITHMETIC, true) do
-            _rk_checked_fitted_state(state, plan, _rk_emit_ast(plan; documentation),
-                documentation; prefix, replan, older_plan)
-        end
-        return _rk_with_fitted_program(earlier, _rk_replay_statements(emitted, plan))
-    end
     recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
         prefix)
     recognised === nothing || return recognised
@@ -432,7 +840,8 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     compared(candidate) = (_rk_stored_program(state.program, candidate),
         _rk_replay_statements(candidate, plan))
     stored, current = compared(emitted)
-    stored == current && return state, (stored, current)
+    stored == current && return (state.program == current ? state :
+        _rk_with_fitted_program(state, current)), (stored, current)
     closest = (stored, current)
     # An earlier law era wrote fewer blocks as their law and the others in their
     # sampling spelling (src/rk_law_overlay.jl); before 0.2.451 every block was
