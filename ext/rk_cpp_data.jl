@@ -98,6 +98,22 @@ function ReactiveKernelsPPL.entry_data(rk::BRM.RKBRMI;
     BRM._rk_first_fit_data_plan(rk, raw, full, BRM._rk_retained_program(rk)).decl_data
 end
 
+_rk_cpp_empty_kw(v) = v === nothing || v === ()
+
+function _rk_cpp_filter_data_kwargs(fn::String, kwargs)
+    if haskey(kwargs, :gradient) && !_rk_cpp_empty_kw(kwargs[:gradient])
+        throw(ArgumentError(
+            "$fn(::RKBRMI; want=:data): the data entry cannot be differentiated; " *
+            "pass `gradient=:unconstrained` on the sampler entry instead"))
+    end
+    if haskey(kwargs, :have) && !_rk_cpp_empty_kw(kwargs[:have])
+        throw(ArgumentError(
+            "$fn(::RKBRMI; want=:data): custom `have=` cuts are not supported on the " *
+            "first-fit data entry; pass `replay=true` or use a sampler/quantity entry"))
+    end
+    (; (k => v for (k, v) in pairs(kwargs) if k !== :gradient && k !== :have)...)
+end
+
 function ReactiveKernelsPPL.entry_kernel(rk::BRM.RKBRMI; want=:sampler,
         record::Symbol=:data, replay::Bool=false, kwargs...)
     plan = BRM.rk_bound_plan(rk)
@@ -108,8 +124,14 @@ function ReactiveKernelsPPL.entry_kernel(rk::BRM.RKBRMI; want=:sampler,
     end
     replay && return ReactiveKernelsPPL.entry_kernel(rk.model, plan;
         want=:data, record, kwargs...)
-    isempty(kwargs) || throw(ArgumentError(
-        "entry_kernel(::RKBRMI; want=:data): unsupported keywords $(Tuple(keys(kwargs)))"))
+    if haskey(kwargs, :have) && !_rk_cpp_empty_kw(kwargs[:have])
+        throw(ArgumentError(
+            "entry_kernel(::RKBRMI; want=:data): custom `have=` cuts are not supported " *
+            "on the first-fit data entry; pass `replay=true` or use a sampler/quantity entry"))
+    end
+    extra = (; (k => v for (k, v) in pairs(kwargs) if k !== :have)...)
+    isempty(extra) || throw(ArgumentError(
+        "entry_kernel(::RKBRMI; want=:data): unsupported keywords $(Tuple(keys(extra)))"))
     built = _rk_first_fit_data_kernel(rk, plan)
     record in built.have_names && throw(ArgumentError(
         "entry_kernel(::RKBRMI; want=:data): declaration input `$record` collides " *
@@ -126,11 +148,9 @@ function ReactiveKernels.cpp_entry(rk::BRM.RKBRMI; want=:sampler,
         return ReactiveKernels.cpp_entry(rk.model, plan; want, kwargs...)
     end
     replay && return ReactiveKernels.cpp_entry(rk.model, plan; want=:data, kwargs...)
-    haskey(kwargs, :gradient) && kwargs[:gradient] !== nothing && throw(ArgumentError(
-        "cpp_entry(::RKBRMI; want=:data): the data entry cannot be differentiated; " *
-        "pass `gradient=:unconstrained` on the sampler entry instead"))
+    fwd = _rk_cpp_filter_data_kwargs("cpp_entry", kwargs)
     built = _rk_first_fit_data_kernel(rk, plan)
-    entry_kwargs = haskey(kwargs, :name) ? kwargs : merge((; name=:data), NamedTuple(kwargs))
+    entry_kwargs = haskey(fwd, :name) ? fwd : merge((; name=:data), fwd)
     ReactiveKernels.cpp_entry(built.spec;
         have=built.have_names, want=built.cpp_want, types=built.decl_types, entry_kwargs...)
 end
@@ -144,12 +164,10 @@ function ReactiveKernels.cpp_source(rk::BRM.RKBRMI; want=:sampler,
         return ReactiveKernels.cpp_source(rk.model, plan; want, kwargs...)
     end
     replay && return ReactiveKernels.cpp_source(rk.model, plan; want=:data, kwargs...)
-    haskey(kwargs, :gradient) && kwargs[:gradient] !== nothing && throw(ArgumentError(
-        "cpp_source(::RKBRMI; want=:data): the data entry cannot be differentiated; " *
-        "pass `gradient=:unconstrained` on the sampler entry instead"))
+    fwd = _rk_cpp_filter_data_kwargs("cpp_source", kwargs)
     built = _rk_first_fit_data_kernel(rk, plan)
-    base_kw = (; name=get(kwargs, :name, :data), runtime=get(kwargs, :runtime, :portable))
-    extra_kw = (; (k => v for (k, v) in pairs(kwargs) if k !== :name && k !== :runtime)...)
+    base_kw = (; name=get(fwd, :name, :data), runtime=get(fwd, :runtime, :portable))
+    extra_kw = (; (k => v for (k, v) in pairs(fwd) if k !== :name && k !== :runtime)...)
     ReactiveKernels.cpp_source(built.spec;
         have=built.have_names, want=built.cpp_want, types=built.decl_types,
         base_kw..., extra_kw...)

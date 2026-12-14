@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.8
+
+- `cpp_entry(rk; want=:data, ...)`, `cpp_source(rk; want=:data, ...)`,
+  `cpp_r_bindings(rk; ...)`, `cpp_wasm_bindings(rk; ...)` and
+  `entry_kernel(rk; want=:data, ...)` on an `RKBRMI` now treat RKPPL's default
+  empty `gradient=()` (as well as `gradient=nothing`) and empty `have=()` (or
+  `have=nothing`) as no-ops and drop them before forwarding to
+  `ReactiveKernels`, while continuing to refuse non-empty `gradient=` or
+  `have=` cuts on the first-fit data entry.
+
 ## 0.3.7
 
 - `entry_data(rk; derived=false)`, `entry_kernel(rk; want=:data)`,
