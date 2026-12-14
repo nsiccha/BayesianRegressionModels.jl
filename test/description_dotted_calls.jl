@@ -168,3 +168,102 @@ end
     @test t.complete
     @test _has_equation(t, "\\mathrm{g}=\\mathrm{sum}\\left(")
 end
+
+# Julia's undotted `M ^ 2`, `exp(M)` and `M * A * A` of matrices are the matrix
+# power, the matrix exponential and the matrix product, other values than the
+# dotted calls. Each case holds both models, the Stan call of the undotted one
+# and the equation of each.
+const MATRIX_DATA = (; A=[0.1 0.2; 0.3 0.4], y=[0.2, 0.5])
+const MATRIX_CASES = (
+    (label="matrix power", callable=^, stan="matrix_power(", text=:matrix_power,
+     math=unit -> "\\mathrm{N}=\\operatorname{pow}_{\\mathrm{$unit}}\\left(\\mathrm{M}, 2\\right)",
+     entrywise="\\mathrm{N}={\\mathrm{M}}^{2}",
+     whole=@brm(MATRIX_DATA, begin
+         a ~ Normal(0, 1)
+         s ~ Exponential(1)
+         M = a .* A
+         N = M ^ 2
+         y .~ Normal.(N[1, 1], s)
+     end),
+     dotted=@brm(MATRIX_DATA, begin
+         a ~ Normal(0, 1)
+         s ~ Exponential(1)
+         M = a .* A
+         N = M .^ 2
+         y .~ Normal.(N[1, 1], s)
+     end)),
+    (label="matrix exponential", callable=exp, stan="matrix_exp(", text=:matrix_exponential,
+     math=unit -> "\\mathrm{N}=\\operatorname{exp}_{\\mathrm{$unit}}\\left(\\mathrm{M}\\right)",
+     entrywise="\\mathrm{N}=\\exp\\left(\\mathrm{M}\\right)",
+     whole=@brm(MATRIX_DATA, begin
+         a ~ Normal(0, 1)
+         s ~ Exponential(1)
+         M = a .* A
+         N = exp(M)
+         y .~ Normal.(N[1, 1], s)
+     end),
+     dotted=@brm(MATRIX_DATA, begin
+         a ~ Normal(0, 1)
+         s ~ Exponential(1)
+         M = a .* A
+         N = exp.(M)
+         y .~ Normal.(N[1, 1], s)
+     end)),
+    (label="product of three matrices", callable=*, stan="((M * A) * A)", text=:matrix_product,
+     math=_ -> "\\mathrm{N}=\\left(\\mathrm{M} \\cdot \\mathrm{A} \\cdot \\mathrm{A}\\right)",
+     entrywise="\\mathrm{N}=\\left(\\left(\\mathrm{M} \\cdot \\mathrm{A}\\right) \\cdot \\mathrm{A}\\right)",
+     whole=@brm(MATRIX_DATA, begin
+         a ~ Normal(0, 1)
+         s ~ Exponential(1)
+         M = a .* A
+         N = M * A * A
+         y .~ Normal.(N[1, 1], s)
+     end),
+     dotted=@brm(MATRIX_DATA, begin
+         a ~ Normal(0, 1)
+         s ~ Exponential(1)
+         M = a .* A
+         N = M .* A .* A
+         y .~ Normal.(N[1, 1], s)
+     end)),
+)
+
+@testset "a matrix function is described apart from its dotted call" begin
+    for case in MATRIX_CASES, (texts, unit) in
+            ((description_texts(), "matrix"), (description_texts(:de), "Matrix"))
+        @testset "$(case.label), $(texts.locale)" begin
+            sentence = getproperty(texts.texts, case.text)
+            whole = SBBRMI(case.whole; mod=@__MODULE__)
+            @test occursin(case.stan, stan_code(whole))
+            r = brm_description(whole; texts)
+            @test r.complete
+            @test isempty(r.diagnostics)
+            @test _has_equation(r, case.math(unit))
+            @test count(==(sentence), r.prose) == 1
+            @test !occursin("BRMJuliaCall", brm_description_markdown(r))
+            @test !occursin("whole_array", brm_description_markdown(r))
+            @test only(filter(c -> haskey(c.keywords, :whole_array),
+                brm_description_components(r))).callable === case.callable
+
+            dotted = SBBRMI(case.dotted; mod=@__MODULE__)
+            @test !occursin(case.stan, stan_code(dotted))
+            e = brm_description(dotted; texts)
+            @test e.complete
+            @test _has_equation(e, case.entrywise)
+            @test !(sentence in e.prose)
+        end
+    end
+end
+
+@testset "a matrix function is hooked by its function" begin
+    for case in MATRIX_CASES
+        # The hook is given both calls and tells them apart by the keyword.
+        hook = c -> get(c.keywords, :whole_array, false) ?
+            BRMDescriptionFragment(prose=("Of the whole matrix.",), covers=(c.id,)) : nothing
+        hooked = _dotted_description(case.whole; hooks=(case.callable => hook,))
+        @test hooked.complete
+        @test "Of the whole matrix." in hooked.prose
+        @test !("Of the whole matrix." in
+            _dotted_description(case.dotted; hooks=(case.callable => hook,)).prose)
+    end
+end

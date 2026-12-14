@@ -91,7 +91,7 @@ function brm_description_math(c::BRMDescriptionContext, x::BRMDescriptionCompone
     end
     _brmd_predicate(x) && return "\\mathbf 1\\{"*_brmd_proposition_math(c,x)*"\\}"
     args = map(a -> brm_description_math(c,a), x.arguments)
-    _brmd_call_math(x.callable,args,x.keywords,c)
+    _brmd_applied_math(x.callable,args,x.keywords,c)
 end
 
 _brmd_call_math(::typeof(StanBlocks.stan.builtin.inv_logit),args,_kwargs,_c) =

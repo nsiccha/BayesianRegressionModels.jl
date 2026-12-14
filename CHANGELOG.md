@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.8
+
+- `brm_description` describes the matrix power `M ^ 2`, the matrix exponential
+  `exp(M)` and a product of three or more matrices, `A * B * C`, in a
+  model-scope value. Each was a coverage gap named `_BRMJuliaCall`, which no
+  hook could fill. The power and the exponential are written
+  `\operatorname{pow}_{\mathrm{matrix}}` and `\operatorname{exp}_{\mathrm{matrix}}`,
+  apart from `M .^ 2` and `exp.(M)`, and a sentence, in English and German, says
+  what each of the three is. The component's `callable` is the function and its
+  `keywords` hold `whole_array=true`, so a hook for `exp` can tell the two calls
+  apart.
+
 ## 0.3.7
 
 - `entry_data(rk; derived=false)`, `entry_kernel(rk; want=:data)`,

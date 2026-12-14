@@ -10,12 +10,15 @@ const derivative=DescriptionHigherOrder.derivative
     data=(;sample_times=[[0.1,0.4],[0.2,0.5,0.8]],y=[0.9,0.8])
     m=@brm data begin
         pred ~ kernel(sample_times) do ts
-            trajectory = ode_rk45(derivative,[1.0],0.0,to_array_1d(ts))
-            sum(trajectory[1])
+            # Read in place: a cell cannot store a solution, an array of state
+            # vectors, whose length differs by cell.
+            sum(ode_rk45(derivative,[1.0],0.0,to_array_1d(ts))[1])
         end
         y .~ Normal.(pred,1.0)
     end
-    d=brm_descriptor(SBBRMI(m;mod=@__MODULE__,total_groups=()))
+    sb=SBBRMI(m;mod=@__MODULE__,total_groups=())
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb);warn_pedantic=false).ok
+    d=brm_descriptor(sb)
     r=brm_description(d)
     ode=only(filter(c->c.callable===StanBlocks.stan.builtin.ode_rk45,
         brm_description_components(r)))
