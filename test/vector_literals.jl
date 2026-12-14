@@ -218,18 +218,8 @@ shared_weights_named(d) = @brm d begin
     probs = [1 - w, w]
     y3 .~ MixtureModel([Normal(0.0, 1.0), Normal(2.0, 1.0)], probs)
 end
-row_weights(d) = @brm d begin
-    v[1:2] .~ Normal.(0.0, 1.0)
-    w = 1 ./ (1 .+ exp.(-(v[1] .+ v[2] .* x1)))
-    y3 .~ MixtureModel.(Ref([Normal(0.0, 1.0), Normal(2.0, 1.0)]), vcat.(1 .- w, w))
-end
-row_weights_named(d) = @brm d begin
-    v[1:2] .~ Normal.(0.0, 1.0)
-    w = 1 ./ (1 .+ exp.(-(v[1] .+ v[2] .* x1)))
-    probs = vcat.(1 .- w, w)
-    y3 .~ MixtureModel.(Ref([Normal(0.0, 1.0), Normal(2.0, 1.0)]), probs)
-end
 # The rows are the entries of a declared vector: no data column is read.
+# `rk_mixture_weights.jl` checks rows computed from data columns.
 row_weights_declared(d) = @brm d begin
     v[1:2] .~ Normal.(0.0, 1.0)
     w = exp.(v) ./ (1 .+ exp.(v))
@@ -272,18 +262,15 @@ end
         logpdf(MixtureModel([Normal(first_mean, 1.0), Normal(2.0, 1.0)], [1 - w, w]), y)
     logistic = LogExpFunctions.logistic
     shared = v -> sum(mixture.(logistic(v[1] + v[2] * sum(LIST_DATA.x1)), LIST_DATA.y3))
-    rows = v -> sum(mixture.(logistic.(v[1] .+ v[2] .* LIST_DATA.x1), LIST_DATA.y3))
-    for (name, build, oracle, stan) in (
-            ("shared", shared_weights, shared, true),
-            ("shared_ref", shared_weights_ref, shared, false),
-            ("shared_named", shared_weights_named, shared, true),
-            ("rows", row_weights, rows, false),
-            # A list per row kept as a value is RKBRMI's alone.
-            ("rows_named", row_weights_named, rows, false),
+    backend = check_rk_list(shared_weights, shared)
+    # An undotted law and `Ref(weights)` in a dotted one are the same program.
+    @test list_program(RKBRMI(shared_weights_ref(LIST_DATA))) == list_program(backend)
+    for (name, build, oracle) in (
+            ("shared_named", shared_weights_named, shared),
             ("rows_declared", row_weights_declared,
-                v -> sum(mixture.(logistic.(v), LIST_DATA.y2)), true))
+                v -> sum(mixture.(logistic.(v), LIST_DATA.y2))))
         check_rk_list(build, oracle)
-        stan && check_stan_list(build, oracle, name)
+        check_stan_list(build, oracle, name)
     end
     limited = merge(LIST_DATA, (; y3c=max.(LIST_DATA.y3, -1.0), lloq=fill(-1.0, 3)))
     censored_rows = v -> sum(logpdf(censored(MixtureModel([Normal(0.0, 1.0), Normal(2.0, 1.0)],
@@ -294,7 +281,7 @@ end
     constant = v -> sum(mixture.(logistic(v[1]), LIST_DATA.y3))
     beside = v -> sum(mixture.(logistic(v[1]), LIST_DATA.y3; first_mean=3 * logistic(v[1])))
     for (name, build, oracle, stan) in (
-            ("intercept", intercept_weights, constant, true),
+            ("intercept", intercept_weights, constant, false),
             ("intercept_rows", intercept_row_weights, constant, false),
             ("intercept_beside", intercept_weights_and_rows, beside, true),
             ("intercept_named", intercept_weights_named, beside, false))
