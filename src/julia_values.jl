@@ -1212,7 +1212,7 @@ Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRM
             push!(resolved, op)
         end
     end
-    _brm_julia_cells!(state, entries)
+    _brm_julia_cells!(state, entries, resolved)
     if !isempty(state.issues)
         _brm_julia_report(state.issues, locations)
         # `:meaning` and `:unread` issues are listed in a report alone.

@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.14
+
+- **Wrong results on SBBRMI, fixed: refit a model whose `@plate for` cell has
+  an undotted power or math function of a matrix, such as `M ^ 2`, `exp(M)`,
+  `sqrt(M)` or `log(M)`.** SBBRMI computed the function of each entry there, as
+  for `M .^ 2` and `exp.(M)`, without a message. It now emits Stan's
+  `matrix_power` and `matrix_exp`, as it does outside a cell since 0.3.0, and
+  refuses the model where Stan has no such function: `sqrt(M)`, `log(M)`,
+  `M ^ 0.5`, `M ^ -1`. Write the dotted call for one value per entry. RKBRMI
+  never read these calls per entry. Dotted calls are unchanged.
+- SBBRMI names the call when it refuses a cell's `M / N`, `v / w` or `v == w`
+  of arrays. The message was an internal StanBlocks error.
+- SBBRMI also refuses a negative power of a matrix outside a cell when it is
+  built. Stan's `matrix_power` rejects it at every evaluation.
+- RKBRMI refuses, when it is built, a cell's whole-array call that has no
+  derivative for a sampled matrix (`exp(M)`, `sqrt(M)`, `M / N`), as it does
+  outside a cell. Such a model was built and failed at its first gradient. It
+  also refuses a negative power of a sampled matrix, in a cell and outside one.
+- `brm_description` writes a cell's matrix power and matrix exponential as it
+  does outside a cell.
+
 ## 0.3.13
 
 - `name = constant(expr)` is evaluated once, when the data is bound

@@ -4533,7 +4533,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     haskey(kw, :obs) &&
         error("sbimpl: kernel(...) do-block form takes ordinary `~` statements, not `obs=`")
 
-    lam = first(dcols)
+    lam = _brm_julia_body(first(dcols))
     parts = _sb_kernel_lambda_parts(lam; component_field=_sb_component_field_expr)
     isnothing(parts) &&
         error("sbimpl: kernel(...) do-block params must be plain names (no types/defaults)")

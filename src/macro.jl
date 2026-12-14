@@ -3227,7 +3227,18 @@ struct _BRMInlineBody
     outputs::Tuple{Vararg{Symbol}}
     # Plate facts captured before printing can turn a callable into a listing.
     plate::Union{Nothing,NamedTuple}
+    # Whether an undotted call of the cell means what Julia makes of it: a
+    # `@plate for` cell, also one whose statements were pruned and which lost
+    # its `plate`. The deprecated `kernel(...) do` reads such a call per entry.
+    follows_julia::Bool
+    # `expression` with each whole-array call of an operator or math function
+    # (`exp(M)`, `M ^ 2`) headed by its `_BRMJuliaCall`, once a backend's build
+    # has read the cell (`julia_cells.jl`); `nothing` where it has no such call.
+    # SBBRMI and the descriptions read it (`_brm_julia_body`).
+    julia::Union{Nothing,Expr}
 end
+_BRMInlineBody(expression::Expr, scope::Module, source, outputs, plate) =
+    _BRMInlineBody(expression, scope, source, outputs, plate, plate !== nothing, nothing)
 # `_brm_plate_kernel` hands the rendered cell and its indexed outputs to `_x` as
 # a third `->` argument, which `parselocals!` never reads; split it off here so
 # emitters only ever see the two-argument lambda.
@@ -3242,6 +3253,11 @@ _brm_inline_expr(x) = x
 _brm_inline_expr(x::_BRMInlineBody) = x.expression
 _brm_inline_scope(x) = Main
 _brm_inline_scope(x::_BRMInlineBody) = x.scope
+# The body with its whole-array calls marked, for a reader that would otherwise
+# take an undotted `exp(M)` for the function of each entry.
+_brm_julia_body(x) = x
+_brm_julia_body(x::_BRMInlineBody) = isnothing(x.julia) ? x :
+    _BRMInlineBody(x.julia, x.scope, x.source, x.outputs, x.plate, x.follows_julia, nothing)
 _brm_inline_outputs(x) = ()
 _brm_inline_outputs(x::_BRMInlineBody) = x.outputs
 Base.show(io::IO, x::_BRMInlineBody) =
@@ -3249,7 +3265,8 @@ Base.show(io::IO, x::_BRMInlineBody) =
         Base.remove_linenums!(deepcopy(x.expression)))
 Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
-                   x.outputs, Base.deepcopy_internal(x.plate, stack))
+                   x.outputs, Base.deepcopy_internal(x.plate, stack), x.follows_julia,
+                   Base.deepcopy_internal(x.julia, stack))
 
 # `name = constant(expr)`: the expression and its value. The builder binds each
 # name the expression reads, either to a field of the data or to a value in the

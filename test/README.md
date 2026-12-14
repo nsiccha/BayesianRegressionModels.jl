@@ -94,6 +94,16 @@ its rows share their weights, on both backends where both run the form. A
 fitted state with the program BRM 0.3.0 exported must replay when its list
 holds numbers and be refused when it holds vectors.
 
+`cell_matrix_functions.jl` compares a `@plate` cell's matrix exponential and
+matrix powers with plain Julia on the compiled Stan model, and the power on
+RKBRMI with its gradient. It checks that SBBRMI refuses the whole-array calls
+Stan does not have, that RKBRMI refuses those it has no derivative for, and
+that a `@scan` block and a pruned cell are read the same way.
+
+```sh
+julia --project=test test/cell_matrix_functions.jl
+```
+
 `julia_generator_scope.jl` checks that comma-separated ranges read the
 enclosing scope while a second `for` reads the first loop's variables.
 It compares the input names and likelihoods before and after renaming an
