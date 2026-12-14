@@ -96,6 +96,22 @@ struct DoubleIntervalCensored{PC<:PrimaryCensored,T<:Real} <:
     interval::T   # 0: the secondary event time is observed exactly
 end
 
+const _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS = (:primary_event, :lower, :upper, :interval)
+
+function _double_interval_censored(dist, primary_event, lower, upper, interval)
+    pc = primary_censored(dist,
+        isnothing(primary_event) ? Distributions.Uniform(0, 1) : primary_event)
+    lo = something(lower, -Inf)
+    hi = something(upper, Inf)
+    width = something(interval, 0)
+    lo < hi || throw(ArgumentError(
+        "double_interval_censored: `lower` must be below `upper`, got $lo and $hi"))
+    width >= 0 || throw(ArgumentError(
+        "double_interval_censored: `interval` must be nonnegative, got $width"))
+    lo, hi, width = promote(float(lo), float(hi), float(width))
+    DoubleIntervalCensored(pc, lo, hi, width)
+end
+
 """
     double_interval_censored(dist; primary_event = Uniform(0, 1), lower = nothing,
                              upper = nothing, interval = nothing)
@@ -133,21 +149,6 @@ where `delay` is the start of the secondary window measured from the start of
 the primary window, and `pwindow`, `obs_time` and `swindow` are numbers or data
 columns. Wrap it in `weighted.(..., fweights(n))` for aggregated rows.
 """
-const _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS = (:primary_event, :lower, :upper, :interval)
-
-function _double_interval_censored(dist, primary_event, lower, upper, interval)
-    pc = primary_censored(dist,
-        isnothing(primary_event) ? Distributions.Uniform(0, 1) : primary_event)
-    lo = something(lower, -Inf)
-    hi = something(upper, Inf)
-    width = something(interval, 0)
-    lo < hi || throw(ArgumentError(
-        "double_interval_censored: `lower` must be below `upper`, got $lo and $hi"))
-    width >= 0 || throw(ArgumentError(
-        "double_interval_censored: `interval` must be nonnegative, got $width"))
-    lo, hi, width = promote(float(lo), float(hi), float(width))
-    DoubleIntervalCensored(pc, lo, hi, width)
-end
 double_interval_censored(dist; primary_event=nothing, lower=nothing,
                          upper=nothing, interval=nothing) =
     _double_interval_censored(dist, primary_event, lower, upper, interval)
