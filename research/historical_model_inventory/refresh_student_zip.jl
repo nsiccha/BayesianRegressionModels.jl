@@ -70,7 +70,7 @@ function translation_contract(row)
     else
         row["family_selected"] == "zero_inflated_poisson" ||
             error("$row_key: family_selected=$(row["family_selected"])")
-        occursin("count ~ ZeroInflatedPoisson(lambda, zi)", row["current_brm_body"]) ||
+        occursin(r"count\s*\.?~\s*ZeroInflatedPoisson\.?\(lambda,\s*zi\)", row["current_brm_body"]) ||
             error("$row_key: body lost joint ZeroInflatedPoisson declaration")
     end
 end
