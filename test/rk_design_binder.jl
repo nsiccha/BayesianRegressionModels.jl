@@ -720,7 +720,6 @@ end
     # A design is refused where `reprocess` refuses its weights or outcomes.
     for (build, bad, message) in (
             (BM.weighted_normal, (; n=[1, -1, 2, 1]), "nonnegative integer-valued counts"),
-            (BM.weighted_normal, (; n=[1, 2, 3]), "has length 3 but response `y` has length 4"),
             (BM.ordered, (; k=[1, 4, 2, 1]), "outside the fitted levels 1..3"),
             (BM.ordered, (; k=[0, 1, 2, 1]), "outside the fitted levels 1..3"),
             (BM.ordered_authored, (; k=[1, 4, 2, 1]), "beyond its fitted levels"))
@@ -731,6 +730,18 @@ end
         @test_throws message reprocess(rk, merge(design, bad))
         @test_throws message binder(merge(design, bad))
     end
+    # A weight column of another length. `reprocess` and a binder's first design
+    # read the law, where Julia's broadcast meets the two lengths (decision
+    # `0qvzfus`). A binder that has bound such a design checks only the column.
+    rk = RKBRMI(BM.weighted_normal(data))
+    binder = rk_design_binder(rk)
+    design = map(v -> v[2:5], data)
+    short = merge(design, (; n=[1, 2, 3]))
+    lengths = "the arguments of `weighted` have 4 entries and 3 entries"
+    @test_throws lengths reprocess(rk, short)
+    @test_throws lengths binder(short)
+    binder(design)
+    @test_throws "has length 3 but response `y` has length 4" binder(short)
 end
 
 @stestset "a cell reading only grouped rows binds every design into one lowering" begin

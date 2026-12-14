@@ -456,9 +456,11 @@ end
 
     error = construction_error(neither_vector, COREPORT)
     @test error isa ArgumentError
-    @test occursin("4 × 3 matrix by a vector of 2 entries", error.msg)
-    @test occursin("a right operand with 3 rows", error.msg)
+    @test occursin("Julia does not define `*` for a 4 × 3 matrix and a vector of 2 entries", error.msg)
+    # `basis .* u` is no product of these shapes either: the message must not
+    # propose it (decision `0qvzfus`: the dotted spelling is Julia's broadcast).
     @test occursin("do not broadcast", error.msg)
+    @test !occursin("Write `", error.msg)
 
     error = construction_error(bare_row_scaling, COREPORT)
     @test error isa ArgumentError

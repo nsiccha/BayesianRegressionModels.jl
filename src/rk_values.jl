@@ -1487,7 +1487,7 @@ run Julia's meaning it says so here and never reads the call another way (user
 decision
 `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`).
 """
-function _rk_julia_calls_differentiate(brmi::BRMI)
+Base.@nospecializeinfer function _rk_julia_calls_differentiate(@nospecialize(brmi::BRMI))
     for (key, op) in _brm_operation_entries(brmi)
         op isa NamedColumn && parent(op) isa ExprColumn || continue
         call = _rk_undifferentiable_call(parent(op))

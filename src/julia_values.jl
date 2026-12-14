@@ -41,6 +41,20 @@ _brm_is_julia_library(@nospecialize(f::Function)) =
 # the result can be used to check the surrounding arithmetic and laws.
 # The interpreter also runs inside comprehensions and nested plate probes.
 const _BRM_BINDING_SYNTAX = gensym(:brm_binding_syntax)
+# Base's `task_local_storage(f, key, value)` in two halves, for a caller whose
+# `f` would capture a model: that closure's type spells the model's columns, so
+# Base's method would compile once per model (snag `brm-methods-spec-39436695`).
+function _brm_enter_task_local!(key::Symbol, @nospecialize(value))
+    storage = task_local_storage()
+    previous = haskey(storage, key) ? Some{Any}(storage[key]) : nothing
+    storage[key] = value
+    previous
+end
+function _brm_leave_task_local!(key::Symbol, previous::Union{Nothing,Some{Any}})
+    storage = task_local_storage()
+    previous === nothing ? delete!(storage, key) : (storage[key] = something(previous))
+    nothing
+end
 struct _BRMDeferredCall <: Exception end
 _brm_probe_builtin(f::Union{_BRMBroadcastCall,_BRMJuliaCall,Base.BroadcastFunction}) =
     _brm_probe_builtin(f.f)
@@ -781,6 +795,8 @@ end
 # this advice out of the syntax report's automatic replacement field.
 function _brm_julia_grouped_hint(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprColumn)
     y = _brm_julia_data(lhs)
+    # A prediction replay's omitted response has no entries to group by.
+    y isa _BRMAbsentResponse && return ""
     y isa AbstractVector && !isempty(y) && isempty(getkwargs(law)) || return ""
     args = getargs(law)
     all(arg -> arg isa Union{Number,NamedColumn}, args) || return ""
@@ -986,15 +1002,19 @@ end
 
 # `written` is the call as the model wrote it, which the report quotes; `x`
 # the same call over the operands this pass has read, which the replacement
-# dots.
+# dots. Operands that do not broadcast have no dotted spelling either, so the
+# message says that and proposes nothing.
 function _brm_julia_issue!(state::_BRMJuliaValues, kind::Symbol, written::ExprColumn,
         x::ExprColumn, @nospecialize(f), values, detail::String)
-    dotted = _brm_spelled_column(f, getargs(x), getkwargs(x), _BRM_DOTTED)
+    broadcasts = _brm_shapes_broadcast(map(_brm_julia_size, values)...)
+    replacement = broadcasts ?
+        sprint(_show_bare, _brm_spelled_column(f, getargs(x), getkwargs(x), _BRM_DOTTED)) : ""
     issue = _BRMSyntaxIssue(kind, state.key,
         _brm_julia_statement_text(state.key, state.statement),
         sprint(_show_bare, f === getf(written) ? written :
             ExprColumn(f, getargs(written)...; getkwargs(written)...)),
-        sprint(_show_bare, dotted), detail)
+        replacement, broadcasts ? detail :
+            detail * ", and these shapes do not broadcast for an elementwise call either")
     # A call written twice in a statement (`[(1 - w) / 2, (1 - w) / 2, w]`) is
     # one rewrite.
     issue in state.issues || push!(state.issues, issue)
@@ -1093,12 +1113,15 @@ is being built from `brmi`, so that no read is left for a later merge to bind.
 """
 Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); locations=(),
         final::Bool=false)
-    task_local_storage(_BRM_BINDING_SYNTAX, !final) do
-        _brm_check_julia_values(brmi, locations, final)
+    previous = _brm_enter_task_local!(_BRM_BINDING_SYNTAX, !final)
+    try
+        return _brm_check_julia_values(brmi, locations, final)
+    finally
+        _brm_leave_task_local!(_BRM_BINDING_SYNTAX, previous)
     end
 end
 Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRMI),
-        locations, final::Bool)
+        @nospecialize(locations), final::Bool)
     entries = _brm_operation_entries(brmi)
     state = _BRMJuliaValues(_brm_model_shape_probe(entries), _BRMDeclarationTable{Any}(),
         _BRMSyntaxIssue[], _BRMOperandValues(), _BRMDeclarationTable{Any}(),

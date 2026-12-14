@@ -996,7 +996,8 @@ BRM._rk_plan_columns(plan) = _rk_bound_inputs(plan)
 # still come from the design, and supplied effects keep their new shapes.
 Base.@nospecializeinfer function BRM._rk_member_layout_inputs(
         @nospecialize(rk), @nospecialize(levels), @nospecialize(inputs))
-    members = Tuple(name for (name, input) in pairs(inputs) if haskey(input, :member))
+    members = Symbol[name for (name, input) in BRM._brm_named_entries(inputs)
+        if haskey(input, :member)]
     isempty(members) && return (;)
     plan = BRM.rk_bound_plan(rk)
     names = Set{Symbol}(dims for (site, dims) in values(plan.cell_latents)

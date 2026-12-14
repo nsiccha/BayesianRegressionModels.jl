@@ -195,7 +195,7 @@ Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
     groups = Tuple(sort!(collect(groups)))
     levels = _rk_fit_coordinate_levels(rk, groups)
     redrawn = Dict{Symbol,Any}(_rk_record_root(name) => input.columns
-        for (name, input) in pairs(levels.inputs))
+        for (name, input) in _brm_named_entries(levels.inputs))
     sites = _rk_condition_sites(rk, conditions, redrawn, Tuple(held_out))
     RKDesignBinder(rk, groups, sites, Tuple(held_out), sort!(collect(training)),
         _rk_unread_member_columns(rk), merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
@@ -413,7 +413,7 @@ Base.@nospecializeinfer function _rk_fit_coordinate_levels(@nospecialize(rk::RKB
         inputs)
 end
 
-function _rk_joined_kept_margins(rk, block, groups)
+Base.@nospecializeinfer function _rk_joined_kept_margins(@nospecialize(rk), block, groups)
     for r in _rk_coordinate_records(rk)
         r.kind === :ranef && haskey(r, :joint_columns) &&
             _rk_record_root(r.z) === block || continue
@@ -860,7 +860,7 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
     # A joined table also contains the selected column's new labels. Checking
     # against that table alone would admit a new label on a retained margin.
     # Replay validates it against the fitted table; cached bindings do too.
-    for (block, input) in pairs(binder.level_inputs)
+    for (block, input) in _brm_named_entries(binder.level_inputs)
         haskey(input, :kept) || continue
         fitted = binder.levels.values[binder.levels.level_sets[block]]
         for column in input.columns

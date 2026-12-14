@@ -1017,7 +1017,7 @@ _rk_resampled_fit_inputs(state::BRMFittedState, groups) =
 # A partially redrawn joint table still reads the fitted labels of its kept
 # columns. Store labels, never training rows, and use them as the fit-role
 # inputs when recomputing that table from a data-free fit.
-function _rk_kept_joint_groups(template, state, groups)
+Base.@nospecializeinfer function _rk_kept_joint_groups(@nospecialize(template), state, groups)
     values = Dict{Symbol,Any}()
     isempty(groups) && return values
     for (key, bucket) in _sb_collect_id_buckets(template)

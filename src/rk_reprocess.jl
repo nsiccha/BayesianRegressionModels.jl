@@ -620,7 +620,8 @@ end
 
 # Diagnose a member's unknown labels in the authored namespace before a
 # lifted graph lookup loses the collection key and the record-field spelling.
-function _rk_check_member_replay_groups(source, records, fitted, design, groups; prefix)
+Base.@nospecializeinfer function _rk_check_member_replay_groups(@nospecialize(source), records,
+        @nospecialize(fitted), @nospecialize(design), groups; prefix)
     axes = _brm_collection_paths(source)
     for r in records
         r.kind === :cell_component || continue
