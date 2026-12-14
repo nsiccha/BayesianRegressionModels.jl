@@ -12,6 +12,66 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.15
+
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.23 or later and
+  ReactiveKernelsPPL 0.2.14 or later; the 0.1 lines are no longer admitted.
+  Move both pins with the BRM pin. ReactiveKernelsPPL 0.2 reads a model's code
+  as Julia does, so `@rkppl` code of your own, and a program a custom RK hook
+  emits, must define each name before its first read (rkppl-use §9).
+- **Breaking:** RKBRMI no longer decides which declarations a fit samples.
+  It emits the whole model, and ReactiveKernelsPPL's activity analysis gives
+  each unobserved site its role, as StanBlocks does for SBBRMI: a parameter
+  when a likelihood term reads it, a generated quantity otherwise. BRM emits
+  no `@generate` block. The density and gradient the sampler evaluates hold
+  nothing of a generated quantity, as before.
+- **Breaking:** the order of the sampler's coordinates changes for a model in
+  which a group-level block or a smooth term reads a sampled scalar: a sampled
+  `scale` in `sd(mu, g) ~ Exponential(scale)`, the `nu` of a Student-t block,
+  the residual scale of an R2D2 block, the correlation factor of
+  `hsgp(x; by=g, cor=Omega)`. That scalar is now stated before the blocks,
+  since a program defines each name before its first read, and its coordinate
+  comes first. Read draws by coordinate name (`rk_draw_values`, the names of
+  `rk_logdensity_problem`), not by a column position kept from an earlier
+  version. The coordinates themselves and the density are unchanged.
+- A model with an omitted response is the same program as the fit of every
+  response, with that response not conditioned. `rk_generated_draws`,
+  `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their
+  signatures, and the replay target of `rk_generated_replay` keeps the layout of
+  the fully observed model.
+- **Breaking:** the draws of `rk_generated_draws` and `rk_prior_draws` for a
+  given seed change, because RKPPL's generated-quantity query draws them now.
+  Their joint law is the same.
+- **Breaking:** a value that reads a generated parameter is a generated
+  quantity. `rk_draw_values(rk, U, names)` on a matrix of fitted draws refuses
+  it and names `rk_generated_draws`; before, the fitted program did not
+  contain it and the read failed with `kernel has no port`. Read it from the
+  batch: `rk_draw_values(rk, rk_generated_draws(rk, U; seed), names)`.
+- **Breaking:** a shared `|ID|` block with margins only an omitted response
+  reads is two statements: the block of the read margins, with its exact
+  marginal law as before, and `b_<id>_<g>_rest`, the completion of the other
+  margins, which RKPPL draws after the fit. A `@plate` cell keeps every
+  statement; before, a cell lost the statements only an omitted response reads.
+- **Breaking:** a fitted state stored by BRM 0.3.14 or earlier from a fit with
+  an omitted response, or with a declaration no response reads, holds the
+  program BRM cut down then. `RKBRMI(source, state)` does not recognise it:
+  replay it with the version that stored it, or store the state again from the
+  fit.
+- **Breaking:** `RKBRMI(brmi; held_out=:y)` is the given-a-fit program and is
+  no longer sampled. It is the full fit's program with `y` conditioned on and
+  no value bound: it keeps the full fit's coordinates, reads values and priors
+  from that fit's draws and redraws `y`
+  (`prepare_predictive(rk.model, rk_bound_plan(rk))`).
+  `rk_logdensity_problem` and the pointwise and likelihood readers refuse it;
+  to fit without a response, omit its column. Through 0.3.14 the program
+  dropped the held-out observation statement and could be sampled, with a
+  parameter only the held-out response reads drawn from its prior by the
+  sampler. ReactiveKernelsPPL does not sample a parameter no likelihood reads.
+  `SBBRMI(...; held_out)` is unchanged.
+- An assignment no response reads is a graph value also when it reads data
+  (`w = sigma .* elapsed`): `rk_draw_values` reads it at fitted draws, on the
+  fit's rows and on a replay's. It failed with `kernel has no port` before.
+
 ## 0.3.14
 
 - **Wrong results on SBBRMI, fixed: refit a model whose `@plate for` cell has
