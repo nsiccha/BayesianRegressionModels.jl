@@ -653,7 +653,9 @@ or a known correlation matrix:
 end
 ```
 
-`expr` is ordinary Julia, evaluated once on whole columns of the data. A bare
+`expr` is ordinary Julia, evaluated once on whole columns of the data, when the
+data is bound (`builder(df)`): the model and every backend built from it hold
+that one value. An `expr` that fails then is reported by the backend. A bare
 name in it that is not a field of the data resolves in the builder's scope.
 The result must be one finite real number or an array of them (a vector, a
 matrix, …); an array's shape is fixed by that evaluation. The constant is Stan
@@ -663,8 +665,12 @@ the same value is.
 Replay keeps the fitted value, like `standardize`'s mean and SD: `reprocess`,
 `reprocess(...; resample_groups)` and `generative_plan(plan, new_df)` reuse it
 without the new data supplying it, and `reprocess(...; freeze_constants=false)`
-evaluates `expr` again on the new data. Dispatch tag — see
-`_brm_resolve_constants`.
+evaluates `expr` again on the new data.
+
+Two places still compute `expr` themselves, so let it depend on its inputs
+alone there (no random draw, no changing state): `RKBRMI`'s graph, where a
+data-only assignment reads the constant, and each backend for a constant
+declared inside a component. Dispatch tag — see `_brm_resolve_constants`.
 """
 function constant end
 
@@ -3245,14 +3251,28 @@ Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
                    x.outputs, Base.deepcopy_internal(x.plate, stack))
 
-# `name = constant(expr)` keeps `expr` unevaluated. The builder binds each name
-# the expression reads, either to a field of the data or to a value in the
-# builder's scope, and a backend evaluates it once or restores the fitted value
-# on replay (`_brm_resolve_constants`). `evaluate` takes those inputs in order.
+# `name = constant(expr)`: the expression and its value. The builder binds each
+# name the expression reads, either to a field of the data or to a value in the
+# builder's scope, and evaluates it on them, once (`_brm_bind_constant`): the
+# model and every backend built from it read that value (snag
+# `constant-expr-is-6beda64b`), or the fitted one on replay
+# (`_brm_evaluate_constants`). `evaluate` takes those inputs in order.
 struct _BRMConstantSpec{F}
     expression::Any
     inputs::Tuple{Vararg{Symbol}}
     evaluate::F
+    # `Some(value)`, a `_BRMConstantFailure`, or `nothing` while the expression
+    # has not been evaluated: an input is unbound, or a replay rebound them.
+    outcome::Any
+end
+_BRMConstantSpec(expression, inputs, evaluate) =
+    _BRMConstantSpec(expression, inputs, evaluate, nothing)
+
+# An expression that gave no constant: it threw, or its result is none. The
+# backend that needs the value raises it; a frozen replay never does.
+struct _BRMConstantFailure
+    threw::Bool
+    detail::String
 end
 
 # A constant input that is not a field of the data: a value of that name in
@@ -3349,7 +3369,8 @@ function _parse_constant!(lhs, rhs; info)
     bound = [:($_brm_constant_input(__df__, $(QuoteNode(lhs)), $(QuoteNode(s)), () -> $s))
              for s in inputs]
     spec = :($_BRMConstantSpec($(QuoteNode(expr)), ($(map(QuoteNode, inputs)...),), $evaluate))
-    value = :($ExprColumn($assign, $(QuoteNode(lhs)), $ExprColumn($constant, $spec, $(bound...))))
+    node = :($_brm_bind_constant(__df__, $spec, $(bound...)))
+    value = :($ExprColumn($assign, $(QuoteNode(lhs)), $node))
     _brm_plumbing_call(Symbol("@n"), Expr(:(=), lhs, value))
 end
 

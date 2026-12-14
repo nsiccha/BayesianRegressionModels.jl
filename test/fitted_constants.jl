@@ -714,6 +714,109 @@ end
     end
 end
 
+# How often each constant below is evaluated, and what it gave. A draw differs at
+# every evaluation, so two of them cannot pass for one.
+const DRAWS = Any[]
+drawn_number(x) = (push!(DRAWS, mean(x) + randn()); last(DRAWS))
+drawn_grid(x) = (push!(DRAWS, randn(length(x))); last(DRAWS))
+function draws(f)
+    empty!(DRAWS)
+    result = f()
+    (; result, values=copy(DRAWS))
+end
+# Other `x`, and as many subjects, so every replay below accepts the frame.
+const NEW_PANEL = merge(PANEL, (; x=PANEL.x .+ 2.0))
+rk_constant(rk) = BRM._rk_fitted_constants(rk)[:k]
+
+# The model and every backend and replay built from it read one evaluation (snag
+# `constant-expr-is-6beda64b`).
+@stestset "a constant is evaluated once, when the data is bound" begin
+    bodies = (
+        "a law reads it" => quote
+            k = constant(drawn_number(x))
+            mu ~ 1 + x + (1 | subject)
+            m = mu .+ k
+            y .~ Normal.(m, 1)
+        end,
+        "a prior reads it" => quote
+            k = constant(drawn_number(x))
+            a ~ Normal(k, 1)
+            mu ~ 1 + x + (1 | subject)
+            y .~ Normal.(mu .+ a, 1)
+        end,
+        "a plate cell reads an array" => quote
+            k = constant(drawn_grid(x))
+            mu ~ 1 + x + (1 | subject)
+            @plate for i in eachindex(mu)
+                loc = mu[i] + sum(k)
+                y[i] ~ Normal(loc, 1)
+            end
+        end)
+    for (label, body) in bodies, (route, builder) in (
+            "@brm" => Core.eval(@__MODULE__, :(@brm $body)), "brm" => brm(body; mod=@__MODULE__))
+        @testset "$label, $route" begin
+            bound = draws(() -> Base.invokelatest(builder, PANEL))
+            k = only(bound.values)
+            built = draws(() -> (; sb=SBBRMI(bound.result; mod=@__MODULE__), rk=RKBRMI(bound.result),
+                copied=SBBRMI(deepcopy(bound.result); mod=@__MODULE__)))
+            (; sb, rk, copied) = built.result
+            @test isempty(built.values)
+            @test stan_data(sb)[:k] == stan_data(copied)[:k] == rk_constant(rk) == k
+
+            frozen = draws(() -> (; sb=reprocess(sb, NEW_PANEL), rk=reprocess(rk, NEW_PANEL),
+                resampled=reprocess(sb, NEW_PANEL; resample_groups=(:subject,)),
+                state=brm_fitted_state(rk)))
+            @test isempty(frozen.values)
+            @test stan_data(frozen.result.sb)[:k] == stan_data(frozen.result.resampled)[:k] ==
+                rk_constant(frozen.result.rk) == frozen.result.state.constants[:k] == k
+
+            # A fresh replay evaluates it once on the new data.
+            for (read, replay) in (
+                    (r -> stan_data(r)[:k]) => () -> reprocess(sb, NEW_PANEL; freeze_constants=false),
+                    (r -> stan_data(r)[:k]) => () -> reprocess(sb, NEW_PANEL;
+                        freeze_constants=false, resample_groups=(:subject,)),
+                    rk_constant => () -> reprocess(rk, NEW_PANEL; freeze_constants=false))
+                fresh = draws(replay)
+                @test read(fresh.result) == only(fresh.values)
+                @test only(fresh.values) != k
+            end
+        end
+    end
+end
+
+@stestset "a backend owns its copy of an array constant" begin
+    brmi = (@brm begin
+        k = constant(cumsum(x))
+        y .~ Normal.(k, 1)
+    end)(PANEL)
+    first_build, second_build = (SBBRMI(brmi; mod=@__MODULE__) for _ in 1:2)
+    stan_data(first_build)[:k] .= 0.0
+    @test stan_data(second_build)[:k] == cumsum(PANEL.x)
+    @test stan_data(SBBRMI(brmi; mod=@__MODULE__))[:k] == cumsum(PANEL.x)
+end
+
+# A frozen replay reads the fitted array everywhere, also where the model's own
+# expression gives another length on the new data.
+@stestset "a frozen replay keeps a constant's fitted length" begin
+    builder = @brm begin
+        levels = constant(sort(unique(dose)))
+        weight = constant(1.0 ./ (1:length(unique(dose))))
+        a ~ Normal(0, 1)
+        shift = a * sum(levels .* weight)
+        y .~ Normal.(x .+ shift, 1)
+    end
+    data = (; dose=[1.0, 2.0, 4.0, 1.0], x=[0.1, 0.2, 0.3, 0.4], y=[0.2, 0.1, 0.5, 0.3])
+    one_dose = (; dose=[8.0, 8.0], x=[0.5, 0.6], y=[0.1, 0.2])
+    brmi = builder(data)
+    sb, rk = SBBRMI(brmi; mod=@__MODULE__), RKBRMI(brmi)
+    plan = generative_plan(generative_plan(builder, data; mod=@__MODULE__), one_dose)
+    for replayed in (stan_data(reprocess(sb, one_dose)), stan_data(plan),
+                     BRM._rk_fitted_constants(reprocess(rk, one_dose)))
+        @test replayed[:levels] == [1.0, 2.0, 4.0]
+        @test replayed[:weight] == [1.0, 1 / 2, 1 / 3]
+    end
+end
+
 refusal(f) = try
     f(); nothing
 catch err

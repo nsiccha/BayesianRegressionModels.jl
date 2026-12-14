@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.13
+
+- `name = constant(expr)` is evaluated once, when the data is bound
+  (`builder(df)`), and the model and every backend built from it hold that
+  value. Before, binding and each backend evaluated `expr` again, so an `expr`
+  that is random or reads changing state gave `SBBRMI` and `RKBRMI` other values
+  than the model, and an expensive one ran several times (snag
+  `constant-expr-is-6beda64b`).
+  - A frozen `reprocess` and `brm_fitted_state` evaluate nothing and keep the
+    fitted value. `reprocess(...; freeze_constants=false)` evaluates `expr` once
+    on the new data; it used to evaluate it twice.
+  - A change made to a data column in place, or to a function `expr` calls,
+    after `builder(df)` no longer reaches the constant: bind the data again. An
+    `expr` that fails is still reported by the backend, with the same message.
+  - Two places still compute `expr` themselves, so it must depend on its inputs
+    alone there: `RKBRMI`'s graph, where a data-only assignment reads the
+    constant, and each backend for a constant declared inside a component.
+
 ## 0.3.12
 
 - Both backends now use non-centred, log-space stick breaking for a simplex

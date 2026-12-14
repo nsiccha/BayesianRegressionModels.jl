@@ -797,7 +797,9 @@ end
 # original `brmi` constructs a model-specific `RKBRMI` type.
 Base.@nospecializeinfer function BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
         completions=:centered, car_units=nothing)
-    brmi = BRM._brm_resolve_optional_priors(source)
+    # The retained parent holds its constants' values, so every replay of this
+    # fit reads the ones it was planned with.
+    brmi = BRM._brm_evaluate_constants(BRM._brm_resolve_optional_priors(source))
     plan = BRM._rk_plan_car_units(
         BRM._rk_plan_completions(BRM._brm_rk_plan(brmi; held_out), completions), car_units)
     BRM._rk_backend_from_plan(brmi, plan, source)

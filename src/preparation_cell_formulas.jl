@@ -35,6 +35,12 @@ function capturedata(d::_BRMCellFormulaInputs, names::Tuple)
     (; (key => getproperty(columns, key) for key in names if hasproperty(columns, key))...)
 end
 
+# A component's body is bound again for every question about its call (its
+# axis, its value's shape, its descriptor record), so binding it evaluates no
+# constant: the backend that compiles the component does.
+_brm_bind_constant(::_BRMCellFormulaInputs, spec::_BRMConstantSpec, inputs...) =
+    ExprColumn(constant, spec, inputs...)
+
 _brm_cell_formula_marker(_callable) = false
 _brm_cell_formula_marker(::typeof(gmrf)) = true
 _brm_cell_has_formula(_value, _scope) = false
