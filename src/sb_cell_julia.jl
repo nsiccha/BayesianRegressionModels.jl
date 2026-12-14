@@ -55,6 +55,8 @@ _sb_cell_binding(scope, head) = nothing
 _sb_cell_binding(scope::_SBCellScope, head::Union{Symbol,Expr}) =
     _sb_cell_binding(scope.mod, head)
 _sb_cell_binding(scope, component::BRMComponent) = component
+# A whole-array call the cell reader marked (`_brm_julia_body`).
+_sb_cell_binding(scope, call::_BRMJuliaCall) = call
 _sb_cell_binding(scope::Module, head::Symbol) =
     isdefined(scope, head) ? getfield(scope, head) : _brm_export_binding(head)
 _sb_cell_binding(scope, head::GlobalRef) =
@@ -161,12 +163,16 @@ function _sb_julia_stan_call(call::_BRMJuliaCall, args)
     f = call.f
     f === (*) && length(args) >= 2 && return foldl((x, y) -> Expr(:call, :*, x, y), args)
     f === exp && length(args) == 1 && return Expr(:call, :matrix_exp, args...)
-    f === (^) && length(args) == 2 && last(args) isa Integer &&
+    f === (^) && length(args) == 2 && last(args) isa Integer && last(args) >= 0 &&
         return Expr(:call, :matrix_power, args...)
     name = nameof(f)
+    reason = f === (^) ? "Stan takes a matrix only to an integer power of 0 or more, " *
+        "written as a number or, in a `@plate` cell, read from an integer column" :
+        "Stan has no such `$name`"
     throw(ArgumentError(
         "SBBRMI: Julia's undotted `$name` acts on these operands as whole arrays, and " *
-        "Stan has no such `$name`. RKBRMI builds this model. For one value per entry, " *
+        "$reason. RKBRMI runs Julia's call where it has a derivative " *
+        "for it. For one value per entry, " *
         "write the dotted call (`$(Base.isoperator(name) ? "x .$name y" : "$name.(x)")`)."))
 end
 
@@ -219,6 +225,10 @@ function _sb_cell_value(x::Expr, scope)
         if !any(_sb_cell_keyword_argument, args)
             statistic = _sb_distribution_statistic(callable, args, scope)
             statistic === nothing || return statistic
+            # `M ^ k[i]`: the cell's formal is the integer Stan's power takes.
+            callable === _BRMJuliaCall(^) && length(args) == 2 && !(last(args) isa Integer) &&
+                _sb_cell_scalar_index(last(args), scope) &&
+                return Expr(:call, :matrix_power, args...)
             rewritten = callable === nothing ? nothing : _sb_julia_stan_call(callable, args)
             rewritten === nothing || return rewritten
         end

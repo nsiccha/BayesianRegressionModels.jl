@@ -223,6 +223,7 @@ function _brmd_value(x::Expr, env, id)
         callable=_brmd_call_binding(env, head, x.args[2:end], distribution)
         callable===vcat && !distribution &&
             (env=merge(env,(;provenance=merge(env.provenance,(;concatenation=true)))))
+        callable,kwargs=_brmd_called(callable,kwargs)
         return _brmd_call_component(env, id, callable, args, kwargs)
     end
     args = Tuple(_brmd_value(a, env, (id..., x.head, i))

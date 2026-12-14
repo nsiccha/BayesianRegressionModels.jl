@@ -1448,12 +1448,18 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr{<:_BRMBroadcastC
         map(lower, expression.kwargs), taken)
 end
 # Julia's whole-array calls of the operators and math functions that RKBRMI
-# differentiates: an integer power of a matrix and a comparison. The others
-# (`exp(M)`, `sqrt(M)`, `M ^ 0.5`, `M / N`) run on LAPACK factorizations, for
-# which the gradient RKBRMI takes with Enzyme has no derivative. Over data
-# alone they are constants, which need none.
-_rk_julia_call_differentiates(@nospecialize(f), args) = haskey(_RK_DERIVED_CMP, f) ||
-    (f === (^) && length(args) == 2 && last(args) isa Integer)
+# differentiates: an integer power of a matrix, 0 or more, and a comparison.
+# The others (`exp(M)`, `sqrt(M)`, `M ^ 0.5`, `M ^ -1`, `M / N`) run on LAPACK
+# factorizations, for which the gradient RKBRMI takes with Enzyme has no
+# derivative. Over data alone they are constants, which need none. `exponents`
+# holds the names of a cell that are such an integer in every cell.
+_rk_julia_call_differentiates(@nospecialize(f), args, exponents=()) =
+    haskey(_RK_DERIVED_CMP, f) ||
+    (f === (^) && length(args) == 2 && _rk_matrix_exponent(last(args), exponents))
+_rk_matrix_exponent(@nospecialize(_x), _exponents) = false
+_rk_matrix_exponent(x::Integer, _exponents) = x >= 0
+_rk_matrix_exponent(x::Symbol, exponents) = x in exponents
+_rk_matrix_exponent(x::Expr, _exponents) = x.head === :brm_plate_index
 
 # The first whole-array call of `x` that RKBRMI cannot differentiate, or `nothing`.
 _rk_undifferentiable_call(@nospecialize(_x)) = nothing
@@ -1477,6 +1483,92 @@ function _rk_undifferentiable_call(x::ExprColumn)
     x
 end
 
+_brm_inline_params(body::_BRMInlineBody) = (signature = _brm_inline_expr(body).args[1];
+    signature isa Symbol ? Any[signature] : signature.args)
+
+# The cell's formals bound to a data column of integers of 0 or more.
+function _rk_cell_exponents(body::_BRMInlineBody, inputs)
+    natural(_input) = false
+    natural(input::NamedColumn) = parent(input) isa DataColumn &&
+        (values = parent(parent(input)); values isa AbstractVector{<:Integer} && all(>=(0), values))
+    Set{Symbol}(param for (param, input) in zip(_brm_inline_params(body), inputs) if natural(input))
+end
+
+# The names of a `@plate` cell whose value depends on a sampled one, given the
+# model's such names: its latents, the formals bound to a sampled value and
+# what the cell computes from them. A recurrence reads names set further down,
+# so the statements are walked until nothing is added.
+function _rk_cell_sampled_names(body::_BRMInlineBody, inputs, sampled)
+    params = _brm_inline_params(body)
+    names = setdiff(sampled, params)
+    for (param, input) in zip(params, inputs)
+        isdisjoint(_brm_operation_references!(Set{Symbol}(), input), sampled) ||
+            push!(names, param)
+    end
+    statements = _brm_plate_flat_statements(Any[_brm_inline_expr(body).args[2]])
+    count = -1
+    while count != length(names)
+        count = length(names)
+        for statement in statements
+            target = _brm_cell_statement_key(statement, Symbol(""))
+            target === Symbol("") && continue
+            sampled_here = _brm_sampling_statement(statement) ? !(target in params) :
+                !isdisjoint(_brm_cell_value_refs!(Set{Symbol}(), last(statement.args)), names)
+            sampled_here && push!(names, target)
+        end
+    end
+    names
+end
+
+# The model's names whose value depends on a sampled one: every `~` that is no
+# observation, and what the model computes from such a name.
+function _rk_sampled_names(entries)
+    sampled = Set{Symbol}()
+    for (key, op) in entries
+        op isa NamedColumn && parent(op) isa ExprColumn || continue
+        backing = parent(op)
+        if _brm_is_plate_declaration(backing)
+            law = last(getargs(backing, 2))
+            body = first(getargs(law))
+            names = _rk_cell_sampled_names(body, Base.tail(getargs(law)), sampled)
+            outputs = _brm_inline_outputs(body)
+            union!(sampled, intersect(names, outputs))
+            # The last output is the cell's result, which the cell leaves unnamed.
+            result = last(_brm_plate_flat_statements(Any[_brm_inline_expr(body).args[2]]))
+            isdisjoint(_brm_cell_value_refs!(Set{Symbol}(), result), names) ||
+                push!(sampled, isempty(outputs) ? key : last(outputs))
+        elseif getf(backing) === assign
+            isdisjoint(_brm_operation_references!(Set{Symbol}(), last(getargs(backing))), sampled) ||
+                push!(sampled, key)
+        elseif getf(backing) === (~) && _brm_operation_role(backing) !== :observation
+            push!(sampled, key)
+        end
+    end
+    sampled
+end
+
+# The first whole-array call of a cell's statement that reads one of `names`
+# and that RKBRMI cannot differentiate, or `nothing`. The cell reader marked
+# the calls (`_brm_julia_body`).
+_rk_undifferentiable_call(_x, _names, _exponents) = nothing
+function _rk_undifferentiable_call(x::Expr, names, exponents)
+    for arg in x.args
+        found = _rk_undifferentiable_call(arg, names, exponents)
+        isnothing(found) || return found
+    end
+    Meta.isexpr(x, :call) && first(x.args) isa _BRMJuliaCall || return nothing
+    _rk_julia_call_differentiates(first(x.args).f, x.args[2:end], exponents) && return nothing
+    isdisjoint(_brm_cell_value_refs!(Set{Symbol}(), x), names) ? nothing : x
+end
+
+function _rk_refuse_undifferentiable(call, where, f, dotted)
+    throw(ArgumentError(
+        "RKBRMI: `$call` ($where) is Julia's " *
+        "`$(_brm_julia_name(f))` of a whole array that depends on a sampled value, " *
+        "and RKBRMI has no derivative for that call. Write `$dotted` for one value " *
+        "per entry, or compute the call from data alone."))
+end
+
 """
     _rk_julia_calls_differentiate(brmi) -> BRMI
 
@@ -1488,17 +1580,34 @@ decision
 `BayesianRegressionModels:snag.rkbrmi-data-matr-1e10eb6b/decisions/2026-12-11T14-15-43-216-0qvzfus`).
 """
 Base.@nospecializeinfer function _rk_julia_calls_differentiate(@nospecialize(brmi::BRMI))
-    for (key, op) in _brm_operation_entries(brmi)
+    entries = _brm_operation_entries(brmi)
+    sampled = nothing
+    for (key, op) in entries
         op isa NamedColumn && parent(op) isa ExprColumn || continue
-        call = _rk_undifferentiable_call(parent(op))
+        backing = parent(op)
+        if _brm_is_plate_declaration(backing)
+            law = last(getargs(backing, 2))
+            body = first(getargs(law))
+            isnothing(body.julia) && continue
+            isnothing(sampled) && (sampled = _rk_sampled_names(entries))
+            inputs = Base.tail(getargs(law))
+            names = _rk_cell_sampled_names(body, inputs, sampled)
+            exponents = _rk_cell_exponents(body, inputs)
+            for statement in _brm_plate_flat_statements(Any[body.julia.args[2]])
+                call = _rk_undifferentiable_call(statement, names, exponents)
+                isnothing(call) && continue
+                plain = _brm_cell_unmarked(call)
+                _rk_refuse_undifferentiable(_brm_cell_text(plain),
+                    "statement `$(_brm_cell_statement_key(statement, key))` of a `@plate` cell",
+                    first(call.args).f, _brm_cell_text(_brm_cell_dotted(plain)))
+            end
+            continue
+        end
+        call = _rk_undifferentiable_call(backing)
         isnothing(call) && continue
         f = getf(call).f
-        dotted = sprint(_show_bare, _brm_spelled_column(f, getargs(call), getkwargs(call), _BRM_DOTTED))
-        throw(ArgumentError(
-            "RKBRMI: `$(sprint(_show_bare, call))` (statement `$key`) is Julia's " *
-            "`$(_brm_julia_name(f))` of a whole array that depends on a sampled value, " *
-            "and RKBRMI has no derivative for that call. Write `$dotted` for one value " *
-            "per entry, or compute the call from data alone."))
+        _rk_refuse_undifferentiable(sprint(_show_bare, call), "statement `$key`", f,
+            sprint(_show_bare, _brm_spelled_column(f, getargs(call), getkwargs(call), _BRM_DOTTED)))
     end
     brmi
 end
