@@ -92,7 +92,7 @@ SequentialMonteCarlo = "0.7.0"
 StanBlocks = "0.2.102"
 StatsBase = "0.34"
 Treebars = "0.1.12"
-WarmupHMC = "0.3.39"
+WarmupHMC = "0.3.43"
 julia = "1.10"
 DocStringExtensions = "0.10.2"
 SciMLBase = "3.59.1"
@@ -250,9 +250,10 @@ url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # centering accessors require (todo 08c6jet).
 # 0.3.38: compose cdar's fixed model-coordinate map with native indexed
 # pair and chain adaptation. 0.3.39: ordered adaptive stages, so the cdar level
-# chains read adapted rw pairs and BRM's learned order at their model values
-# (published on WarmupHMC dev).
-rev = "e159560de6058be2a7fee3166a65bead15277727"
+# chains read adapted rw pairs and BRM's learned order at their model values.
+# 0.3.43: `scale_centering = true` on a problem with a CandidateScoringPlan,
+# and the public `centering_at` (published on WarmupHMC dev).
+rev = "6e157f8325aee115a85a29a493190e520575fdfc"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"

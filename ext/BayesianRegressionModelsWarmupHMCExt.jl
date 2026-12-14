@@ -29,6 +29,7 @@ mutable struct BRMAdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     pair_location::Vector{Int}
     pair_lookup::Vector{Matrix{Int}}
     sources::Vector{Float64}
+    source_midpoints::Vector{Float64}
     effect_indices::BitSet
     pair_factor_start::Vector{Int}
     pair_factors::Vector{Int}
@@ -82,7 +83,7 @@ function _ranef_pair_layout(blocks, locations=nothing, originals=blocks)
     end
     effect_indices = BitSet(Iterators.flatten(vec(b.effects) for b in blocks))
     (pair_blocks, pair_terms, pair_groups, pair_mixing, pair_location, pair_lookup,
-     sources, effect_indices,
+     sources, _constant_midpoints(sources), effect_indices,
      _ranef_container_layout(blocks, locations, originals, pair_blocks, pair_terms,
                              pair_groups, pair_lookup)...)
 end
@@ -246,7 +247,8 @@ end
 # The same at a source-frame `x`: each walk cell's model value is rebuilt from
 # its source `u` and control `c` as WarmupHMC's pair map at location 0 and
 # target 0, `u * exp(log(s) * (0 - c))`, with `s` and `log(s)` once per walk.
-@inline function _walk_source_terms(x, src, state, p)
+# `reader` says how `c` is read (`_centering_c`).
+@inline function _walk_source_terms(x, src, state, p, reader=_ConstantCentering())
     T = promote_type(eltype(x), eltype(src))
     acc = zero(T)
     inner = zero(T)
@@ -264,7 +266,8 @@ end
             log_scale = _log_cell_scale(scale, x, state.blocks[b], 1, zero(eltype(x)))
         end
         u = src[state.blocks[b].effects[1, state.pair_groups[a]]]
-        inner += state.pair_walk_weights[e] * (u * exp(log_scale * (0 - state.sources[a])))
+        c = _centering_c(reader, state, a, log_scale)
+        inner += state.pair_walk_weights[e] * (u * exp(log_scale * (0 - c)))
     end
     acc + scale * inner
 end
@@ -318,28 +321,31 @@ end
 # the source of the containing cells (snag brm-zone-8-adapt-1b407672): `x`
 # itself, except in the learned-order inverse, which rebuilds the source in
 # another vector. Coefficients are read from `x` (no cell rewrites them).
+# `reader` says how a containing or walk cell's control is read
+# (`_centering_c`): the scoring frames pass `_CellCentering()`.
 @inline _source_location(m, x, state, p) = _source_location(m, x, x, state, p)
 
-@inline function _source_location(m, x, src, state, p)
+@inline function _source_location(m, x, src, state, p, reader=_ConstantCentering())
     j = state.pair_location[p]
     loc = j == 0 ? m : m + x[j]
     _reads_containers(state, p) || return loc
-    loc + _contained_source_location(x, src, state, p)
+    loc + _contained_source_location(x, src, state, p, reader)
 end
 
 # `_contained_location` at a source-frame `x`: each containing cell `a`'s
 # compiled coordinate is first rebuilt as WarmupHMC's pair map
 # `t*L + (u - c*L) * exp(log(s)*(t - c))` of its own source `u` and location `L`
 # (its factor levels plus the effects of its own containers, read from the
-# buffer), with its control `c` from `state.sources`. Flat loads and an `NTuple`
-# buffer only, `@inline`: the Julia 1.10 GC rule `_block_location` states.
-@inline function _contained_source_location(x, src, state, p)
+# buffer), with its control `c` read by `reader` (`_centering_c`) at the cell's
+# log-scale. Flat loads and an `NTuple` buffer only, `@inline`: the Julia 1.10
+# GC rule `_block_location` states.
+@inline function _contained_source_location(x, src, state, p, reader=_ConstantCentering())
     T = promote_type(eltype(x), eltype(src))
     acc = zero(T)
     for f in state.pair_factor_start[p]:state.pair_factor_start[p + 1] - 1
         acc += _factor_term(x, state, f)
     end
-    acc += _walk_source_terms(x, src, state, p)
+    acc += _walk_source_terms(x, src, state, p, reader)
     lo = state.pair_container_start[p]
     buffer = ntuple(_ -> zero(T), Val(_MAX_LOCATION_CONTAINERS))
     for e in lo:state.pair_container_start[p + 1] - 1
@@ -349,18 +355,18 @@ end
         for f in state.pair_factor_start[a]:state.pair_factor_start[a + 1] - 1
             L += _factor_term(x, state, f)
         end
-        L += _walk_source_terms(x, src, state, a)
+        L += _walk_source_terms(x, src, state, a, reader)
         bits = state.pair_container_mask[e]
         for i in 1:e - lo
             (bits >> (i - 1)) & 0x01 == 0x01 && (L += buffer[i])
         end
         block = state.blocks[state.pair_blocks[a]]
         s = _block_cholesky_entry(x, block, 1, 1) * _pair_mixing_scale(x, state, a)
-        c = state.sources[a]
+        log_s = _log_cell_scale(s, x, block, 1, _log_pair_mixing_scale(x, state, a))
+        c = _centering_c(reader, state, a, log_s)
         t = block.target_c
         u = src[block.effects[1, state.pair_groups[a]]]
-        y = t * L + (u - c * L) *
-            exp(_log_cell_scale(s, x, block, 1, _log_pair_mixing_scale(x, state, a)) * (t - c))
+        y = t * L + (u - c * L) * exp(log_s * (t - c))
         b = t == 0 ? s * y : y
         buffer = Base.setindex(buffer, b, e - lo + 1)
         acc += b
@@ -381,6 +387,7 @@ mutable struct BRMR2D2AdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     pair_location::Vector{Int}
     pair_lookup::Vector{Matrix{Int}}
     sources::Vector{Float64}
+    source_midpoints::Vector{Float64}
     effect_indices::BitSet
     pair_factor_start::Vector{Int}
     pair_factors::Vector{Int}
@@ -634,6 +641,58 @@ function (arg::BRMR2D2AdaptiveCenteringArgument{:log_scale})(x)
                     _log_pair_mixing_scale(x, arg.state, arg.pair_number))
 end
 
+# ---- Cell sources: constant or scale-dependent ------------------------------
+#
+# A cell's source is the centering its sampler coordinate is in, ordinarily a
+# constant `PartiallyCentered(c)`. Under `scale_centering = true` (WarmupHMC
+# >= 0.3.43; `warmuphmc-use` §5c) WarmupHMC samples a copy of the problem in
+# which a pair with a callable log-scale can hold a `ScaleCentered(midpoint)`
+# source, whose `c(ℓ)` follows the pair's log-scale `ℓ` at every draw. That
+# copy shares the scoring plan, so `synchronize!` and `prepare` hand this state
+# such sources, and the plan scores `ScaleCentered` candidates
+# (`_score_candidate`).
+#
+# A state keeps cell `i`'s source in two flat vectors, which differentiated
+# loops may read (the Julia 1.10 rule `_block_location` states): `sources[i]`,
+# the constant `c` (`NaN` for a scale-dependent source), and
+# `source_midpoints[i]`, the midpoint (`NaN` for a constant source).
+_constant_midpoints(sources) = fill(NaN, length(sources))
+
+function _store_source!(state, i, source::WarmupHMC.PartiallyCentered)
+    state.sources[i] = Float64(source.c)
+    state.source_midpoints[i] = NaN
+    state
+end
+function _store_source!(state, i, source::WarmupHMC.ScaleCentered)
+    state.sources[i] = NaN
+    state.source_midpoints[i] = Float64(source.midpoint)
+    state
+end
+
+# The constant centering cell `i`'s source applies where the cell's log-scale is
+# `log_scale`: the constant itself, or `WarmupHMC.centering_at` of the midpoint,
+# the formula the map applies. `log_scale` is the value of the pair's own
+# log-scale accessor.
+@inline function _source_c(state, i, log_scale)
+    T = promote_type(typeof(log_scale), Float64)
+    midpoint = state.source_midpoints[i]
+    isnan(midpoint) && return convert(T, state.sources[i])
+    convert(T, WarmupHMC.centering_at(WarmupHMC.ScaleCentered(midpoint), log_scale).c)
+end
+
+# How a source-frame computation (`_source_location`) reads cell `i`'s control.
+# The scoring frames may see a scale-dependent source, so they read it at the
+# cell's log-scale (`_CellCentering`). The rest read `sources[i]` as before
+# (`_ConstantCentering`): BRM's window-selection maps (learned order, totals,
+# S2Z), for which WarmupHMC refuses `scale_centering` (their plan chooses the
+# controls itself), and the differentiated blockwise pass of
+# BayesianRegressionModelsWarmupHMCEnzymeExt, which dispatches on constant
+# sources only. Their code is unchanged.
+struct _ConstantCentering end
+struct _CellCentering end
+@inline _centering_c(::_ConstantCentering, state, i, log_scale) = state.sources[i]
+@inline _centering_c(::_CellCentering, state, i, log_scale) = _source_c(state, i, log_scale)
+
 function _sync_sources!(state, ir)
     length(ir.pairs) == length(state.sources) || throw(DimensionMismatch(
         "BRM adaptive-centering plan has $(length(state.sources)) cells but the " *
@@ -645,11 +704,14 @@ function _sync_sources!(state, ir)
             "BRM adaptive-centering pair $i addresses raw coordinate $idx, " *
             "but the model metadata requires $expected; pair ordering changed",
         ))
-        state.sources[i] = Float64(value.source.c)
+        _store_source!(state, i, value.source)
     end
     ir
 end
 
+# `source[p]` is the constant centering cell `p`'s source applies at this
+# observation (`_source_c`), and `scale[p]` the scale `s` candidates are scored
+# at (`_score_candidate`).
 struct BRMAdaptiveCenteringFrame{T}
     source::Vector{T}
     location::Vector{T}
@@ -670,7 +732,7 @@ function _centering_frame(state::_BRMRanefCenteringState{N}, position, gradient,
                           ordered=nothing) where {N}
     T = promote_type(eltype(position), eltype(gradient), Float64)
     n = length(state.sources)
-    source = T.(state.sources)
+    source = Vector{T}(undef, n)
     location = Vector{T}(undef, n)
     scale = Vector{T}(undef, n)
     innovation = Vector{T}(undef, n)
@@ -698,18 +760,22 @@ function _centering_frame(state::_BRMRanefCenteringState{N}, position, gradient,
             for j in 1:K
                 k = order[j]
                 p = state.pair_lookup[bi][k, g]
-                c = source[p]
+                s = C[j, j]
+                # The source's centering at the cell's log-scale, as the pair's
+                # log-scale accessor reads it (`_source_c`).
+                c = convert(T, _source_c(state, p, _log_cell_scale(s, position, block, k,
+                    _log_pair_mixing_scale(position, state, p))))
+                source[p] = c
                 m = zero(T)
                 for l in 1:j-1
                     m += C[j, l] * z[l]
                     A[j, l] = c * C[j, l]
                 end
-                s = C[j, j]
                 u = position[block.effects[k, g]]
                 # The source-frame location, a population coefficient included
                 # (`_source_location`); it does not depend on the innovations, so
                 # `A` and the invariant gradient are unchanged by it.
-                loc = _source_location(m, position, state, p)
+                loc = _source_location(m, position, position, state, p, _CellCentering())
                 z[j] = (u - c * loc) / s^c
                 A[j, j] = s^c
                 location[p] = loc
@@ -730,15 +796,19 @@ function _centering_frame(state::_BRMRanefCenteringState{N}, position, gradient,
     )
 end
 
+# A candidate's log Jacobian, coordinate and gradient at one observation, from
+# the frame. A `ScaleCentered` candidate (`scale_centering = true`) is scored
+# as the constant it applies at the observation's scale (`WarmupHMC.centering_at`).
 function _score_candidate(frame, pair_number, idx, value, candidate)
     1 <= pair_number <= length(frame.source) || throw(BoundsError(frame.source, pair_number))
-    t = candidate.c
     c = frame.source[pair_number]
     m = frame.location[pair_number]
     s = frame.scale[pair_number]
     z = frame.innovation[pair_number]
     h = frame.invariant_gradient[pair_number]
-    ((t - c) * log(s), t * m + s^t * z, h / s^t)
+    log_s = log(s)
+    t = WarmupHMC.centering_at(candidate, log_s).c
+    ((t - c) * log_s, t * m + s^t * z, h / s^t)
 end
 
 function _problem_unc_names(problem)
@@ -778,6 +848,7 @@ mutable struct BRMHSGPAdaptiveCenteringState
     pair_blocks::Vector{Int}
     pair_basis::Vector{Int}
     sources::Vector{Float64}
+    source_midpoints::Vector{Float64}
     effect_indices::BitSet
 end
 
@@ -792,7 +863,8 @@ function BRMHSGPAdaptiveCenteringState(blocks)
     end
     effect_indices = BitSet(Iterators.flatten(b.effects for b in blocks))
     BRMHSGPAdaptiveCenteringState(
-        collect(blocks), pair_blocks, pair_basis, sources, effect_indices,
+        collect(blocks), pair_blocks, pair_basis, sources, _constant_midpoints(sources),
+        effect_indices,
     )
 end
 
@@ -837,7 +909,7 @@ function _sync_sources!(state::BRMHSGPAdaptiveCenteringState, ir)
             "BRM HSGP adaptive-centering pair $p addresses raw coordinate $idx, " *
             "but the model metadata requires $expected; pair ordering changed",
         ))
-        state.sources[p] = Float64(value.source.c)
+        _store_source!(state, p, value.source)
     end
     ir
 end
@@ -851,7 +923,7 @@ end
 function _centering_frame(state::BRMHSGPAdaptiveCenteringState, position, gradient)
     T = promote_type(eltype(position), eltype(gradient), Float64)
     n = length(state.sources)
-    source = T.(state.sources)
+    source = Vector{T}(undef, n)
     location = zeros(T, n)
     scale = Vector{T}(undef, n)
     innovation = Vector{T}(undef, n)
@@ -862,7 +934,7 @@ function _centering_frame(state::BRMHSGPAdaptiveCenteringState, position, gradie
         idx = block.effects[basis]
         log_scale = BRM._adaptive_hsgp_log_scale(position, block, basis)
         s = exp(log_scale)
-        c = source[p]
+        c = source[p] = convert(T, _source_c(state, p, log_scale))
         # A floored scale is (numerically) the same at every observation, so
         # every candidate frame `s^t * z` is a fixed rescaling of the others:
         # the losses tie and rounding would choose the control. Off the floor
@@ -962,6 +1034,7 @@ mutable struct BRMHSGPLevelCenteringState{N}
     rho_upper::Vector{Float64}
     omega2::Vector{Float64}
     sources::Vector{Float64}
+    source_midpoints::Vector{Float64}
     effect_indices::BitSet
 end
 
@@ -1005,7 +1078,7 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
     BRMHSGPLevelCenteringState{N}(collect(blocks), terms, pair_blocks, pair_level,
         pair_basis, pair_index, pair_sigma_z, pair_rho_z, cpc_index, cpc_value,
         rho_index, rho_lower, rho_upper, omega2, zeros(length(pair_index)),
-        BitSet(pair_index))
+        _constant_midpoints(pair_index), BitSet(pair_index))
 end
 
 BRMHSGPLevelCenteringState(blocks) =
@@ -1102,7 +1175,7 @@ _level_pair_index(state, p) = state.pair_index[p]
 function _centering_frame(state::BRMHSGPLevelCenteringState, position, gradient)
     T = promote_type(eltype(position), eltype(gradient), Float64)
     n = length(state.sources)
-    source = T.(state.sources)
+    source = Vector{T}(undef, n)
     location = Vector{T}(undef, n)
     scale = Vector{T}(undef, n)
     innovation = Vector{T}(undef, n)
@@ -1120,7 +1193,7 @@ function _centering_frame(state::BRMHSGPLevelCenteringState, position, gradient)
                 q = p + j
                 log_s = BRM._adaptive_hsgp_level_log_scale(position, block, j, b)
                 tau = exp(log_s)
-                c = source[q]
+                c = source[q] = convert(T, _source_c(state, q, _level_pair_log_scale(position, state, q)))
                 m = zero(T)
                 for l in 1:j-1
                     m += tau * L[j, l] * z[l]
@@ -1155,7 +1228,12 @@ mutable struct BRMScalarCenteringState
     scales::Vector{Int}
     locations::Vector{Float64}
     sources::Vector{Float64}
+    source_midpoints::Vector{Float64}
 end
+
+# Constant sources (the state a fit starts from, a snapshot of one).
+BRMScalarCenteringState(indices, scales, locations, sources) =
+    BRMScalarCenteringState(indices, scales, locations, sources, _constant_midpoints(sources))
 
 struct BRMScalarCenteringArgument{KIND} <: Function
     state::BRMScalarCenteringState
@@ -1168,7 +1246,7 @@ function _sync_sources!(state::BRMScalarCenteringState,ir)
     length(state.sources) == length(ir.pairs) || throw(DimensionMismatch("scalar centering pair count changed"))
     for (p,(index,value)) in enumerate(ir.pairs)
         index == state.indices[p] || throw(ArgumentError("scalar centering pair order changed"))
-        state.sources[p] = value.source.c
+        _store_source!(state, p, value.source)
     end
     ir
 end
@@ -1179,10 +1257,11 @@ function _prepare_frame(state::BRMScalarCenteringState,ir,position,gradient)
 end
 
 function _centering_frame(state::BRMScalarCenteringState,position,gradient)
-    source = copy(state.sources)
+    source = similar(state.sources)
     location = copy(state.locations)
     scale,innovation,invariant_gradient = similar(source),similar(source),similar(source)
     for p in eachindex(source)
+        source[p] = _source_c(state, p, position[state.scales[p]])
         scale[p] = exp(position[state.scales[p]])
         factor = scale[p]^source[p]
         innovation[p] = (position[state.indices[p]]-source[p]*location[p])/factor
@@ -1564,6 +1643,7 @@ mutable struct BRMCARAdaptiveCenteringState
     pair_cells::Vector{Int}
     cells::Vector{BRM._CARAdaptiveCell}
     sources::Vector{Float64}
+    source_midpoints::Vector{Float64}
     effect_indices::BitSet
 end
 
@@ -1577,7 +1657,8 @@ function BRMCARAdaptiveCenteringState(blocks)
     end
     effect_indices = BitSet(c.index for c in cells)
     BRMCARAdaptiveCenteringState(collect(blocks), pair_blocks, pair_cells, cells,
-                                 zeros(length(cells)), effect_indices)
+                                 zeros(length(cells)), _constant_midpoints(cells),
+                                 effect_indices)
 end
 
 _car_pair_location(state, p) = (state.pair_blocks[p], state.pair_cells[p])
@@ -1613,7 +1694,7 @@ function _sync_sources!(state::BRMCARAdaptiveCenteringState, ir)
             "BRM car adaptive-centering pair $p addresses raw coordinate $idx, " *
             "but the model metadata requires $expected; pair ordering changed",
         ))
-        state.sources[p] = Float64(value.source.c)
+        _store_source!(state, p, value.source)
     end
     ir
 end
@@ -1628,15 +1709,16 @@ end
 function _centering_frame(state::BRMCARAdaptiveCenteringState, position, gradient)
     T = promote_type(eltype(position), eltype(gradient), Float64)
     n = length(state.sources)
-    source = T.(state.sources)
+    source = Vector{T}(undef, n)
     location = Vector{T}(undef, n)
     scale = Vector{T}(undef, n)
     innovation = Vector{T}(undef, n)
     invariant_gradient = Vector{T}(undef, n)
     for p in 1:n
         idx = _car_pair_index(state, p)
-        c = source[p]
-        s = exp(_car_log_scale(position, state, p))
+        log_s = _car_log_scale(position, state, p)
+        c = source[p] = convert(T, _source_c(state, p, log_s))
+        s = exp(log_s)
         m = convert(T, _car_location(position, state, p))
         scale[p] = s
         location[p] = m
@@ -1670,6 +1752,7 @@ mutable struct BRMCDARAdaptiveCenteringState
     pair_blocks::Vector{Int}
     pair_cells::Vector{Int}
     sources::Vector{Float64}
+    source_midpoints::Vector{Float64}
     effect_indices::BitSet
 end
 
@@ -1684,7 +1767,8 @@ function BRMCDARAdaptiveCenteringState(blocks)
     end
     effect_indices = BitSet(Iterators.flatten(b.effects for b in blocks))
     BRMCDARAdaptiveCenteringState(
-        collect(blocks), pair_blocks, pair_cells, sources, effect_indices,
+        collect(blocks), pair_blocks, pair_cells, sources, _constant_midpoints(sources),
+        effect_indices,
     )
 end
 
@@ -1811,7 +1895,7 @@ function _sync_sources!(state::BRMJointAdaptiveCenteringState, ir)
             "BRM joint adaptive-centering pair $i addresses raw coordinate $idx, " *
             "but the model metadata requires $expected; pair ordering changed",
         ))
-        getfield(state, family).sources[j] = Float64(value.source.c)
+        _store_source!(getfield(state, family), j, value.source)
     end
     ir
 end
@@ -2762,7 +2846,7 @@ function _sync_sources!(state::BRMCDARAdaptiveCenteringState, ir)
             "BRM cdar adaptive-centering pair $p addresses raw coordinate $idx, " *
             "but the model metadata requires $expected; pair ordering changed",
         ))
-        state.sources[p] = Float64(value.source.c)
+        _store_source!(state, p, value.source)
     end
     ir
 end
@@ -2776,7 +2860,7 @@ end
 function _centering_frame(state::BRMCDARAdaptiveCenteringState, position, gradient)
     T = promote_type(eltype(position), eltype(gradient), Float64)
     n = length(state.sources)
-    source = T.(state.sources)
+    source = Vector{T}(undef, n)
     location = zeros(T, n)
     scale = Vector{T}(undef, n)
     innovation = Vector{T}(undef, n)
@@ -2785,8 +2869,9 @@ function _centering_frame(state::BRMCDARAdaptiveCenteringState, position, gradie
         bi, cell = _cdar_pair_location(state, p)
         block = state.blocks[bi]
         idx = block.effects[cell]
-        s = exp(BRM._adaptive_cdar_log_scale(position, block, cell))
-        c = source[p]
+        log_s = BRM._adaptive_cdar_log_scale(position, block, cell)
+        s = exp(log_s)
+        c = source[p] = convert(T, _source_c(state, p, log_s))
         scale[p] = s
         innovation[p] = position[idx] / s^c
         invariant_gradient[p] = s^c * gradient[idx]
@@ -3314,6 +3399,17 @@ order above; the order is a function of the controls. A model without a
 correlated block (at least two margins) has nothing to order and gets exactly
 the `:declared` wrapper. [`adaptive_centering_controls`](@ref) reports every
 cell's control and, for random-effect cells, its place in the current order.
+
+With `scale_centering = true` (WarmupHMC 0.3.43 or later),
+`WarmupHMC.adaptive_warmup_mcmc` and `completion_warmup_mcmc` sample every
+wrapper above that scores cell by cell. A cell's centering may then follow its
+own sampled scale as a `WarmupHMC.ScaleCentered` midpoint. BRM's scoring reads
+such a source, and scores such a candidate, at the cell's log-scale through
+`WarmupHMC.centering_at`. A cell that reads no other cell and that no other
+cell reads scores exactly as WarmupHMC's own score; a correlated block's cell
+still uses no other cell's control. WarmupHMC refuses `scale_centering` for the wrappers
+of `ranef_order = :learned`, sampled totals and `s2z_rule = :fisher`: their
+window rule chooses every control itself, so no per-cell midpoint reaches it.
 
 This changes coordinates, not the statistical model or its priors. Conditional
 on a block's `C = diag(tau) * L`, an intermediate source coordinate is Gaussian

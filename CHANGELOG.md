@@ -12,6 +12,31 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.6
+
+- `WarmupHMC.adaptive_warmup_mcmc` and `completion_warmup_mcmc` with
+  `scale_centering = true` now run on the problem `adaptive_centering_problem`
+  returns. Before, WarmupHMC refused it before any chain started, because the
+  problem carries BRM's own candidate scoring. Requires WarmupHMC 0.3.43 or
+  later, which is now the compat floor. The scoring plan accepts a cell source
+  that is a `ScaleCentered` midpoint and scores `ScaleCentered` candidates. It
+  evaluates each at the cell's own log-scale with `WarmupHMC.centering_at`,
+  the formula the map applies. For a cell that reads no other cell and that no
+  other cell reads, such as a level of a one-term block without nested terms,
+  the score equals WarmupHMC's own score. In a correlated block, a cell's score
+  still uses no other cell's control.
+  This holds for random-effect, R2D2, HSGP basis and level, car, cdar
+  innovation and scalar cells. BRM scores runs without `scale_centering` as
+  before.
+  Window-selection wrappers (`ranef_order = :learned` with a correlated block,
+  sampled totals, `s2z_rule = :fisher`) are still refused by WarmupHMC. Their
+  rule chooses every cell's control itself, so no per-cell midpoint reaches
+  it.
+- The raised WarmupHMC floor changes seeded runs. Since WarmupHMC 0.3.42, a
+  random start runs four Pathfinder paths per chain and keeps the best;
+  `pathfinder_paths = 1` restores one path. Since 0.3.40,
+  `centering_schedule = :continuous` estimates its controls differently.
+
 ## 0.3.5
 
 - A list of vectors in a model-scope value, `[a, b]`, holds those vectors on

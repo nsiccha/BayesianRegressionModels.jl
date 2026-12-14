@@ -373,4 +373,44 @@ end
     @test any(!=(0.0), adapted[offset .+ (1:state.n_level)])
 end
 
+
+# `scale_centering = true` (snag adaptive-centeri-7c452666): WarmupHMC samples a
+# copy whose pairs can hold `ScaleCentered` sources, with this plan. Every level
+# cell's source is read at its own log-scale. A first level has location 0 and
+# scale `s_b`, but each later level of its basis function is located on it, so
+# its invariant gradient also collects the gradients of the later levels that
+# are partly centred. With the later levels non-centred, nothing else reads it,
+# and off the scale floor the plan scores it as WarmupHMC's own per-pair score
+# does.
+include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
+
+@testset "level cells read ScaleCentered sources at their own scale" begin
+    (; sb, problem, names) = built(:icm_sd)
+    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    ir = adaptive.reparametrizer
+    state = AC_EXT._centering_state(ir)
+    offset = state.n_ranef + state.n_r2d2 + state.n_hsgp
+    x = 0.2 .* randn(Xoshiro(31), length(names))
+    g = randn(Xoshiro(32), length(x))
+    first_levels = [offset + j for j in 1:state.n_level
+                    if state.level.pair_level[j] == 1 &&
+                       ir.pairs[offset + j][2].args[2](x) > BRM._ADAPTIVE_HSGP_LOG_SCALE_EXACT]
+    plan = WarmupHMC.candidate_scoring_plan(adaptive)
+    # Every cell, later levels included, reads its source at its own log-scale.
+    widened = scale_centered_copy(ir, scale_check_sources(length(ir.pairs)))
+    frame = plan.prepare(widened, x, g)
+    for (p, (_, value)) in enumerate(widened.pairs)
+        @test frame.source[p] ≈
+              WarmupHMC.centering_at(value.source, value.args[2](x)).c rtol=1e-10
+    end
+    plan.synchronize!(ir)
+    sources = scale_check_sources(length(ir.pairs))
+    for j in 1:state.n_level
+        state.level.pair_level[j] == 1 ||
+            (sources[offset + j] = WarmupHMC.PartiallyCentered(0.0))
+    end
+    check_scale_centered_scores(plan, ir, x, g; scored=first_levels, sources)
+    @test all(isnan, state.level.source_midpoints)
+end
+
 println("adaptive_hsgp_level_centering.jl: all testsets passed")

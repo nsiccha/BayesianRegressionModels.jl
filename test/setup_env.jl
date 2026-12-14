@@ -170,8 +170,10 @@ const PINS = [
     # centering accessors require (todo 08c6jet).
     # 0.3.38: fixed model maps composed with native adaptive pairs/chains.
     # 0.3.39: ordered adaptive stages (rw pairs and the learned order before
-    # the cdar level chains). Published on WarmupHMC dev.
-    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "e159560de6058be2a7fee3166a65bead15277727"),
+    # the cdar level chains). 0.3.43: `scale_centering = true` on a problem
+    # with a CandidateScoringPlan, and the public `centering_at` (snag
+    # adaptive-centeri-7c452666). Published on WarmupHMC dev.
+    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "6e157f8325aee115a85a29a493190e520575fdfc"),
     # Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
     ("Pathfinder", "https://github.com/nsiccha/Pathfinder.jl.git", "2bca4aa6468290fb0e542da41faccc9f3039c46f"),
     # RecipesBase 1.4 lives in this monorepo. Its public dogfood revision
