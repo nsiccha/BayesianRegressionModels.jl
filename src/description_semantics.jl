@@ -10,7 +10,7 @@ _brmd_snapshot(x::CA.CategoricalValue) = _brmd_snapshot(CA.unwrap(x))
 _brmd_snapshot(x::Tuple) = map(_brmd_snapshot,x)
 _brmd_snapshot(x::NamedColumn) = BRMDescriptionReference(name(x), :observation)
 function _brmd_snapshot(x::ExprColumn)
-    callable,keywords=_brmd_called(getf(x),map(_brmd_snapshot,getkwargs(x)))
+    callable,keywords=_brmd_column_call(x,map(_brmd_snapshot,getkwargs(x)))
     (; callable, arguments=map(_brmd_snapshot,getargs(x)), keywords)
 end
 # The function a model-scope call applies, and its keywords. A dotted call
@@ -21,6 +21,80 @@ _brmd_called(call::_BRMBroadcastCall,keywords) = call.f,merge(keywords,(;broadca
 # Julia's whole-array call of a function whose plain node is its entrywise call
 # (`M ^ 2`, `exp(M)`) is that function's with `whole_array=true`.
 _brmd_called(call::_BRMJuliaCall,keywords) = call.f,merge(keywords,(;whole_array=true))
+# The call of a column, where `M .* B` of two arrays has `entrywise=true`: its
+# formula has a sign of its own, as `M * B` is another model. A product with a
+# number is the same either way.
+function _brmd_column_call(x::ExprColumn,keywords,env=nothing)
+    callable,keywords=_brmd_called(getf(x),keywords)
+    callable,(_brmd_entrywise_product(x,env) ? merge(keywords,(;entrywise=true)) : keywords)
+end
+_brmd_dotted_product(f,dotted) = dotted && f===(*)
+_brmd_dotted_product(::Union{typeof(_brm_dotted_product),_BRMRowScale},_dotted) = true
+_brmd_dotted_product(call::_BRMBroadcastCall,_dotted) = call.f===(*)
+_brmd_entrywise_product(x::ExprColumn,env) =
+    _brmd_dotted_product(getf(x),_brm_is_dotted(x)) &&
+    !any(arg->_brmd_number_operand(arg,env),getargs(x))
+# Whether an operand is one number. One whose shape nothing states is evaluated
+# once, with each model value a placeholder of its shape; one that stays unknown
+# is no number, and the product is still one of each entry.
+function _brmd_number_operand(arg,env)
+    shape=_brm_quiet_operand_shape(arg)
+    shape isa Tuple || (shape=_brm_quiet_probed_shape(arg,_brmd_shape_probe(env)))
+    shape===()
+end
+# One probe for the whole description, made for the first product that asks: it
+# keeps each value it evaluated, such as the cells of a `@plate`.
+_brmd_shape_probe(::Nothing) = _BRMShapeProbe()
+function _brmd_shape_probe(env)
+    isnothing(env.shape_probe[]) && (env.shape_probe[]=
+        _brm_model_shape_probe(_brm_operation_entries(env.descriptor.plan.parent)))
+    env.shape_probe[]
+end
+# The same for a cell: each factor of its `.*` products, as written, with whether
+# it is an array. The first cell is read as Julia reads it (`julia_cells.jl`); a
+# statement that reading does not reach is left out.
+function _brmd_cell_factors(x::ExprColumn{typeof(kernel)},env,owner)
+    body=_brm_julia_body(first(getargs(x)))
+    body isa _BRMInlineBody || return Dict{Any,Bool}()
+    reader=_BRMCellReader(owner,body)
+    cell=ExprColumn(~,NamedColumn(owner,MissingColumn()),
+        ExprColumn(kernel,body,Base.tail(getargs(x))...;getkwargs(x)...))
+    try
+        task_local_storage(_BRM_BINDING_SYNTAX,false) do
+            task_local_storage(_BRM_CELL_READER,reader) do
+                Base.invokelatest(_brm_plate_cell_values,cell,_brmd_shape_probe(env);limit=1)
+            end
+        end
+    catch err
+        err isa InterruptException && rethrow()
+    end
+    Dict{Any,Bool}(reader.factors)
+end
+# Whether a factor of a cell's expression is one number: as the cell's reading
+# found it, or a call of numbers alone (`exp(a)` for the cell's `exp.(a)`). An
+# unknown one is no number.
+_brmd_cell_number(x::Number,_factors)=true
+_brmd_cell_number(x,factors)=!get(factors,x,true)
+function _brmd_cell_number(x::Expr,factors)
+    haskey(factors,x) && return !factors[x]
+    x.head===:. && length(x.args)==2 && Meta.isexpr(x.args[2],:tuple) &&
+        return _brmd_cell_numbers(x.args[2].args,factors)
+    x.head===:call && _brmd_cell_numbers(@view(x.args[2:end]),factors)
+end
+_brmd_cell_numbers(args,factors)=!isempty(args) && all(a->_brmd_cell_number(a,factors),args)
+_brmd_cell_dotted_product(x)=Meta.isexpr(x,:call,3) && x.args[1]===:.*
+# Mark the products of two arrays in a cell's expression `x`. `value` is `x`, or
+# `x` with the data in place of their names: a column read per cell is a number
+# in `x` and the whole column in `value`.
+_brmd_cell_products!(products,_x,_value,_factors)=products
+function _brmd_cell_products!(products,x::Expr,value::Expr,factors)
+    _brmd_cell_dotted_product(x) &&
+        (products[value]=!any(a->_brmd_cell_number(a,factors),@view(x.args[2:end])))
+    for (a,v) in zip(x.args,value.args)
+        _brmd_cell_products!(products,a,v,factors)
+    end
+    products
+end
 # A transform fitted on a field's axis reads it at the row positions: `x[i]`.
 _brmd_snapshot(x::_BRMIndexedSource) = (; callable=getindex,
     arguments=map(_brmd_snapshot,(x.value,x.index)), keywords=(;))
@@ -265,7 +339,9 @@ function _brmd_cell_environment(x::ExprColumn{typeof(kernel)},env,id;owner=env.p
     _brmd_cell_assignments!(names,lambda.args[2])
     refs=copy(env.references)
     foreach(n->refs[n]=:cell,names)
-    localenv=merge(env,(; references=refs,bindings=(env.bindings...,aliases...),
+    factors=_brmd_cell_factors(x,env,owner)
+    localenv=merge(env,(; references=refs,bindings=(env.bindings...,aliases...),factors,
+        products=_brmd_cell_products!(IdDict{Any,Bool}(),lambda,lambda,factors),
         provenance=merge(env.provenance,(;cell_owner=owner,cell_names=Tuple(unique(names)),
             cell_plate=_brmd_plate(first(raw),params,outer)))))
     lambda,outer,localenv
@@ -390,7 +466,8 @@ function _brmd_constants(plan)
           if !(entry.kind in (:submodel_hook, :collection_cells)))
 end
 
-function _brmd_environment(d, owner, kind, priors, constants, notation, texts;groups=())
+function _brmd_environment(d, owner, kind, priors, constants, notation, texts;groups=(),
+        shape_probe=Ref{Any}(nothing))
     refs = Dict{Symbol,Symbol}(key => get(d.plan.data,key,nothing) isa Number ? :scalar : :observation for key in d.columns)
     for i in d.inputs
         isnothing(i.column) && continue
@@ -422,7 +499,7 @@ function _brmd_environment(d, owner, kind, priors, constants, notation, texts;gr
                    for p in priors if last(p.id) isa Symbol &&
                    owner in p.id && first(p.id) in (:parameter,:kernel))
     (; mod=d.plan.model.mod, references=refs, axes, priors, constants, provenance,
-       notation,bindings,outputs=public_outputs,descriptor=d,
+       notation,bindings,outputs=public_outputs,descriptor=d,shape_probe,
        observed,heldout)
 end
 

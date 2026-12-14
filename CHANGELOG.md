@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.15
+
+- `brm_description` writes the product of each entry of two arrays, `M .* B`,
+  as `M ⊙ B` (`\odot`). A matrix product `M * B` keeps its dot, so the two
+  models no longer have the same formula. A product with a number, where both
+  spellings mean the same, and a product inside a sum over a plate's rows, whose
+  factors are numbers, keep their dot too. The component of a product of each
+  entry has `entrywise=true` among its `keywords`, for a hook for `*`. The prior
+  of a declared vector or matrix whose law has such a product is written with
+  the names of its data, not their values. No model, code or fit changes.
+
 ## 0.3.14
 
 - **Wrong results on SBBRMI, fixed: refit a model whose `@plate for` cell has

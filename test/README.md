@@ -2738,6 +2738,15 @@ matrices are described, in English and German, apart from their dotted calls.
 julia --startup-file=no --project=test test/description_dotted_calls.jl
 ```
 
+`description_products.jl` checks the signs of products: `M .* B` of two arrays
+is written with ⊙, and a matrix product or a product with a number with a dot,
+at model scope, in a `@plate` cell and in a sum over its rows. It runs under the
+test project:
+
+```sh
+julia --startup-file=no --project=test test/description_products.jl
+```
+
 `description_link_callables.jl` describes the `logit` and `logistic` links as
 the fitted model evaluates them, in English and German: a formula's
 `logit(p) ~ 1 + x`, and a cell's `logistic(eta[i])`, `logistic.(u[i])` and

@@ -59,6 +59,10 @@ mutable struct _BRMCellReader
     # its function.
     origins::IdDict{Any,Any}
     whole::IdDict{Any,Any}
+    # Each factor of a lowered `.*`, with whether it is an array. A description
+    # writes a product of two arrays apart from one with a number
+    # (`_brmd_cell_factors`).
+    factors::IdDict{Any,Bool}
 end
 
 _brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
@@ -113,7 +117,8 @@ end
 function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
     reader = _BRMCellReader(key, _BRMSyntaxIssue[], IdDict{Any,Any}(), IdDict{Any,Int}(),
         Symbol[], String[], Tuple{String,Int}[], Bool[], 0, IdDict{Any,String}(),
-        IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}())
+        IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}(),
+        IdDict{Any,Bool}())
     block = body.expression.args[2]
     lowered = Meta.isexpr(block, :block) ? block.args : Any[block]
     authored = isnothing(body.plate) ? () : get(body.plate, :statements, ())
@@ -261,6 +266,11 @@ _brm_cell_unmarked(x::Expr) = Expr(x.head, map(_brm_cell_unmarked, x.args)...)
 # is recorded and the evaluation continues with its broadcast, so that one
 # reading names every such call of the cell.
 function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args, kwargs)
+    if f isa Base.BroadcastFunction{typeof(*)} && isempty(kwargs)
+        for (factor, value) in zip(get(reader.origins, x, x).args[2:end], args)
+            reader.factors[factor] = value isa AbstractArray
+        end
+    end
     value = try
         f(args...; kwargs...)
     catch err

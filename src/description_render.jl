@@ -141,10 +141,11 @@ _brmd_connective_operand_math(c,a) = _brmd_predicate(a) && a.callable in (|,&) ?
 _brmd_call_math(f, args, kwargs, c) = _brmd_identifier(_brmd_callable_name(f)) *
     "\\left(" * join((args..., (string(k) * "=" * brm_description_math(c,v)
          for (k,v) in _brmd_written_keywords(kwargs))...), ", ") * "\\right)"
-# `broadcast=true` records a dotted call and `whole_array=true` one of the whole
-# array; neither is a keyword of the function.
+# `broadcast=true` records a dotted call, `whole_array=true` one of the whole
+# array and `entrywise=true` the product `.*` of two arrays; none is a keyword
+# of the function.
 _brmd_written_keywords(kwargs) =
-    (k=>v for (k,v) in pairs(kwargs) if !(k in (:broadcast,:whole_array) && v===true))
+    (k=>v for (k,v) in pairs(kwargs) if !(k in (:broadcast,:whole_array,:entrywise) && v===true))
 # The built-in description of a function that reads a whole array (a total, a
 # concatenation, a transpose) is not that of its dotted call, which applies it
 # within each entry: `sum.(v)` is no total. Such a call stays a gap, written with
@@ -178,7 +179,11 @@ _brmd_call_name(x) = _brmd_dotted_array_call(x) ? Symbol(_brmd_callable_name(x.c
 _brmd_call_math(::typeof(+), args, _kwargs, _c) = "\\left(" * join(args," + ") * "\\right)"
 _brmd_call_math(::typeof(-), args, _kwargs, _c) = "\\left(" *
     (length(args)==1 ? "-" * only(args) : join(args," - ")) * "\\right)"
-_brmd_call_math(::typeof(*), args, _kwargs, _c) = "\\left(" * join(args," \\cdot ") * "\\right)"
+# `M .* B` of two arrays is written with ⊙, every other product with a dot. A
+# sum over a plate's rows names each entry, `Σ_j a_j · b_j`: those are numbers.
+_brmd_call_math(::typeof(*), args, kwargs, c) = "\\left(" *
+    join(args, get(kwargs,:entrywise,false)===true && !haskey(c.provenance,:plate_rows) ?
+        " \\odot " : " \\cdot ") * "\\right)"
 # The products `*` and `.*` are resolved to once their operands' shapes are
 # read (preparation_shapes.jl): Julia's product, of entries or of a matrix and
 # a vector.

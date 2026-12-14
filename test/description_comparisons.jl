@@ -43,7 +43,7 @@ equation(r, lhs) = only(filter(e -> startswith(e, lhs), r.equations))
     product = equation(r, "\\xi_{")
     @test occursin(first(split(product, '=')), window)
     @test endswith(product, "\\left(\\left(1.0 \\cdot \\mathbf 1\\{\\mathrm{dose} > 1\\}\\right)" *
-        " \\cdot \\mathbf 1\\{\\mathrm{dose} \\le 5\\}\\right)")
+        " \\odot \\mathbf 1\\{\\mathrm{dose} \\le 5\\}\\right)")
     for indicator in ("\\mathbf 1\\{\\mathrm{dose} < 0.75\\}", "\\mathbf 1\\{\\mathrm{dose} \\ge 5.5\\}")
         @test occursin(indicator, window)
     end
