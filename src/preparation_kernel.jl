@@ -27,11 +27,14 @@ function _brm_kernel_first_axis(body, arguments)
     value isa ExprColumn{typeof(~)} && last(getargs(value)) isa ExprColumn{<:_BRMMatrixMarker}
 end
 
-_brm_collect_data_columns!(_acc, _x) = nothing
-_brm_collect_data_columns!(acc, x::NamedColumn) = begin
+# Each definition `x` reads contributes its columns once, however often it is read.
+_brm_collect_data_columns!(acc, x) =
+    _brm_collect_data_columns!(acc, x, _BRMVisitedDeclarations())
+_brm_collect_data_columns!(_acc, _x, _seen) = nothing
+_brm_collect_data_columns!(acc, x::NamedColumn, seen) = begin
     p = parent(x)
     p isa DataColumn ? _brm_push_data_column!(acc, name(x), parent(p)) :
-        _brm_collect_data_columns!(acc, p)
+        _brm_first_visit!(seen, x) && _brm_collect_data_columns!(acc, p, seen)
     nothing
 end
 # A scalar data column — a scalar field of the container or a `constant(...)`
@@ -43,24 +46,24 @@ _brm_push_data_column!(_acc, ::Symbol, ::Number) = nothing
 # its result. For example, the window in offset(sum(f(a, window))) can have
 # any length. A dotted call or a reduction with dims still has output axes.
 _brm_whole_reductions() = (sum, mean, std, var, minimum, maximum, length)
-_brm_collect_data_columns!(acc, x::ExprColumn) = begin
+_brm_collect_data_columns!(acc, x::ExprColumn, seen) = begin
     f = getf(x)
     f === (~) && return nothing
     f isa Function && f in _brm_whole_reductions() && length(getargs(x)) == 1 &&
         isempty(getkwargs(x)) && return nothing
-    for a in getargs(x); _brm_collect_data_columns!(acc, a); end
+    for a in getargs(x); _brm_collect_data_columns!(acc, a, seen); end
     for (key, v) in pairs(getkwargs(x))
-        _brm_row_keyword(f, Val(key)) && _brm_collect_data_columns!(acc, v)
+        _brm_row_keyword(f, Val(key)) && _brm_collect_data_columns!(acc, v, seen)
     end
     nothing
 end
 # A gather `x[idx]` lies on its index's rows; `x` holds one value per entry of
 # its own axis (`c_b = c[pos_b]`, part 1's value on part 2's rows), so its data
 # columns name no row axis of the reader.
-_brm_collect_data_columns!(acc, x::ExprColumn{typeof(getindex)}) =
+_brm_collect_data_columns!(acc, x::ExprColumn{typeof(getindex)}, seen) =
     length(getargs(x)) == 2 && isempty(getkwargs(x)) ?
-        _brm_collect_data_columns!(acc, last(getargs(x))) :
-        invoke(_brm_collect_data_columns!, Tuple{Any,ExprColumn}, acc, x)
+        _brm_collect_data_columns!(acc, last(getargs(x)), seen) :
+        invoke(_brm_collect_data_columns!, Tuple{Any,ExprColumn,Any}, acc, x, seen)
 # A term keyword whose data lives on another axis than the term's rows names
 # no row axis: a level correlation (`cor = Omega`, a known `cor = C`, or the
 # levels' coordinates in `cor = multigroup((x, y))`) is one entry per level of
@@ -71,8 +74,8 @@ _brm_row_keyword(_f, ::Val) = true
 _brm_row_keyword(::Union{typeof(gr),typeof(hsgp),typeof(cdar)}, ::Val{:cor}) = false
 _brm_row_keyword(::typeof(car), ::Union{Val{:edges},Val{:nodes}}) = false
 _brm_row_keyword(::typeof(gmrf), ::Union{Val{:mesh},Val{:cor}}) = false
-_brm_collect_data_columns!(acc, x::Union{Tuple,AbstractVector}) = begin
-    for a in x; _brm_collect_data_columns!(acc, a); end
+_brm_collect_data_columns!(acc, x::Union{Tuple,AbstractVector}, seen) = begin
+    for a in x; _brm_collect_data_columns!(acc, a, seen); end
     nothing
 end
 # `(name, length)` of each row-wise raw data column `x` reads; a scalar column

@@ -1074,6 +1074,17 @@ longer than 4 KB. Types that spelled the tree made a 479-statement model's
 build and RK planning compile for about ten minutes. Snag
 `rkbrmi-start-up-8ed0a306`.
 
+`shared_declarations.jl` checks that a model's cost grows with its statements,
+not with the paths through them. Each chain has 20 or 40 statements, and each
+statement reads the one before it twice. Binding, replay, `deepcopy`, both
+backends' planning, the model view and the descriptor enter each definition
+once, for data, model values, forward reads, matrix products, `@plate` outputs,
+constants, covariates, offsets and `mi()` completions. The passes that rebuild
+a model keep its definitions shared. Binding took 9.6 s at 20 such statements
+before and doubled with each one. `RKBRMI` itself is not timed:
+ReactiveKernelsPPL's lowering still writes each read out. Snag
+`builder-exponent-53370bcf`.
+
 `changelog.jl` checks that `CHANGELOG.md`'s newest heading is the
 `Project.toml` version (`dev` §7.5).
 

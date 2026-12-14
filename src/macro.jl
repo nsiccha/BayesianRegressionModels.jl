@@ -3719,7 +3719,9 @@ method that touches such a column would compile once per tree (see
 struct NamedColumn{N} <: AbstractColumn
     name::N
     parent::Any
-    NamedColumn(name::N, @nospecialize(parent)) where {N} = new{N}(name, parent)
+    # As in `ExprColumn`, constants stop here: `parent` holds a whole definition.
+    Base.@constprop :none NamedColumn(name::N, @nospecialize(parent)) where {N} =
+        new{N}(name, parent)
 end
 
 """
@@ -3734,6 +3736,62 @@ Base.parent(x::NamedColumn) = getfield(x, :parent)
 # `x` itself when it is a reference to a named value, `nothing` otherwise.
 _as_named_column(x::NamedColumn) = x
 _as_named_column(_) = nothing
+
+# One entry per declaration, for a walk that enters the definitions columns read.
+#
+# A column holds its whole definition, and every column that reads a name refers
+# to the one definition. Columns are immutable, so `===` and `objectid`, and with
+# them `IdDict` and `IdSet`, compare and hash a column by content: they enter a
+# shared definition once per path that reaches it, as a walk without a table
+# does, and that number doubles with each statement that reads the one before it
+# twice (snag `builder-exponent-53370bcf`). This table identifies a declaration
+# by its name and the address of its definition instead. Each entry keeps its
+# definition alive, so no other value can take the address. A definition rebuilt
+# elsewhere is another entry, which costs another visit and changes no answer; a
+# pass that rebuilds columns therefore rebuilds each definition once and keeps
+# it shared (`_brm_rebuild_declaration`).
+struct _BRMDeclarationTable{V}
+    entries::Dict{Tuple{Ptr{Cvoid},Symbol},Tuple{Any,V}}
+end
+_BRMDeclarationTable{V}() where {V} =
+    _BRMDeclarationTable{V}(Dict{Tuple{Ptr{Cvoid},Symbol},Tuple{Any,V}}())
+_brm_declaration_key(x::NamedColumn) =
+    (ccall(:jl_value_ptr, Ptr{Cvoid}, (Any,), getfield(x, :parent)), name(x)::Symbol)
+function Base.get(table::_BRMDeclarationTable, x::NamedColumn, default)
+    entry = get(table.entries, _brm_declaration_key(x), nothing)
+    isnothing(entry) ? default : last(entry)
+end
+function Base.setindex!(table::_BRMDeclarationTable{V}, value, x::NamedColumn) where {V}
+    table.entries[_brm_declaration_key(x)] = (parent(x), convert(V, value))
+    table
+end
+Base.haskey(table::_BRMDeclarationTable, x::NamedColumn) =
+    haskey(table.entries, _brm_declaration_key(x))
+function Base.get!(f::Base.Callable, table::_BRMDeclarationTable, x::NamedColumn)
+    haskey(table, x) || (table[x] = f())
+    last(table.entries[_brm_declaration_key(x)])
+end
+
+# The declarations a walk has entered; `_brm_first_visit!` enters one.
+const _BRMVisitedDeclarations = _BRMDeclarationTable{Nothing}
+function _brm_first_visit!(seen::_BRMVisitedDeclarations, x::NamedColumn)
+    haskey(seen, x) && return false
+    seen[x] = nothing
+    true
+end
+
+# `x` with its definition rebuilt by `pass`, a pass of `_brm_rebind_value`.
+# `rebuilt` holds the pass's results, so every read of `x` shares this one.
+const _BRMRebuiltDeclarations = _BRMDeclarationTable{NamedColumn}
+_brm_rebuild_declaration(x::NamedColumn, pass, rebuilt::_BRMRebuiltDeclarations) =
+    get!(() -> NamedColumn(name(x), _brm_rebind_value(parent(x), pass)), rebuilt, x)
+
+# Julia copies an immutable value again at each read of it. A copied column
+# keeps its definition shared instead; `stack` holds one table per `deepcopy`.
+function Base.deepcopy_internal(x::NamedColumn, stack::IdDict)
+    rebuilt = get!(_BRMRebuiltDeclarations, stack, _BRMRebuiltDeclarations)
+    get!(() -> NamedColumn(name(x), Base.deepcopy_internal(parent(x), stack)), rebuilt, x)
+end
 
 """
     _check_term_kwargs(f, kwargs) -> nothing
@@ -3783,14 +3841,16 @@ struct ExprColumn{F} <: AbstractColumn
     # law was written `Ref(arg)`, one value shared by every entry
     # (`_brm_is_shared`).
     spelling::UInt8
-    ExprColumn(@nospecialize(f), @nospecialize(args...); kwargs...) =
+    # A call nests its operands, so propagating their constants through these
+    # constructors made inference explore a chain of statements as a tree.
+    Base.@constprop :none ExprColumn(@nospecialize(f), @nospecialize(args...); kwargs...) =
         (kw = (;kwargs...); _check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw, 0x00))
-    ExprColumn(@nospecialize(f::Type), @nospecialize(args...); kwargs...) =
+    Base.@constprop :none ExprColumn(@nospecialize(f::Type), @nospecialize(args...); kwargs...) =
         (kw = (;kwargs...); _check_term_kwargs(f, kw); new{Type{f}}(f, args, kw, 0x00))
     global _brm_spelled_column(@nospecialize(f), args::Tuple, kw::NamedTuple, spelling::UInt8) =
-        (_check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw, spelling))
+        (Base.@constprop :none; _check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw, spelling))
     global _brm_spelled_column(@nospecialize(f::Type), args::Tuple, kw::NamedTuple, spelling::UInt8) =
-        (_check_term_kwargs(f, kw); new{Type{f}}(f, args, kw, spelling))
+        (Base.@constprop :none; _check_term_kwargs(f, kw); new{Type{f}}(f, args, kw, spelling))
 end
 
 const _BRM_DOTTED = 0x01
@@ -4220,7 +4280,15 @@ struct _BRMForwardReads
     declarations::Dict{Symbol,Any}
     resolved::Dict{Symbol,Any}
     active::Set{Symbol}
+    # Each definition rebuilt so far, so that the statements reading it share the
+    # rebuilt one too. A read kept as a placeholder because its declaration is
+    # `active` depends on where the walk started: `kept` counts those, and a
+    # definition holding one is rebuilt at each read instead.
+    rebuilt::_BRMRebuiltDeclarations
+    kept::Base.RefValue{Int}
 end
+_BRMForwardReads(declarations) = _BRMForwardReads(declarations, Dict{Symbol,Any}(),
+    Set{Symbol}(), _BRMRebuiltDeclarations(), Ref(0))
 
 Base.@nospecializeinfer function _brm_resolve_forward_reads(
         @nospecialize(brmi::BRMI), names::Tuple{Vararg{Symbol}})
@@ -4229,7 +4297,7 @@ Base.@nospecializeinfer function _brm_resolve_forward_reads(
     declarations = Dict{Symbol,Any}(key => op for (key, op) in entries
         if key in names && op isa NamedColumn && !_brm_is_read_binding(op))
     isempty(declarations) && return brmi
-    reads = _BRMForwardReads(declarations, Dict{Symbol,Any}(), Set{Symbol}())
+    reads = _BRMForwardReads(declarations)
     resolved = map(entries) do (key, op)
         haskey(declarations, key) ? _brm_forward_declaration(reads, key) :
             _brm_rebind_value(op, reads)
@@ -4239,10 +4307,12 @@ end
 
 function _brm_forward_declaration(reads::_BRMForwardReads, key::Symbol)
     haskey(reads.resolved, key) && return reads.resolved[key]
-    key in reads.active && return nothing
+    if key in reads.active
+        reads.kept[] += 1
+        return nothing
+    end
     push!(reads.active, key)
-    declaration = reads.declarations[key]
-    value = NamedColumn(key, _brm_rebind_value(parent(declaration), reads))
+    value = NamedColumn(key, parent(_brm_rebind_value(reads.declarations[key], reads)))
     delete!(reads.active, key)
     reads.resolved[key] = value
 end
@@ -4256,7 +4326,12 @@ function _brm_rebind_value(x::NamedColumn, reads::_BRMForwardReads)
         return isnothing(declaration) ? x : declaration
     end
     payload isa Union{MissingColumn,DataColumn} && return x
-    NamedColumn(name(x), _brm_rebind_value(payload, reads))
+    known = get(reads.rebuilt, x, nothing)
+    isnothing(known) || return known
+    kept = reads.kept[]
+    value = NamedColumn(name(x), _brm_rebind_value(payload, reads))
+    kept == reads.kept[] && (reads.rebuilt[x] = value)
+    value
 end
 _brm_is_completion(op) = op isa NamedColumn && parent(op) isa ExprColumn{typeof(~)} &&
     first(getargs(parent(op))) isa ExprColumn{typeof(mi)}
@@ -4282,10 +4357,13 @@ _brm_drop_shadowing_reads(incoming::NamedTuple, existing::NamedTuple) =
 # backends see only the existing explicit `eta ~ formula` representation.
 _brm_fit_levels(raw::AbstractVector) = sort(unique(raw))
 
-_nested_contains(@nospecialize(_value)) = false
-_nested_contains(::NestedPredictorFormula) = true
-_nested_contains(@nospecialize(x::NamedColumn)) = _nested_contains(parent(x))
-_nested_contains(@nospecialize(x::ExprColumn)) = _brm_any_child(_nested_contains, x)
+_nested_contains(@nospecialize(value)) = _nested_contains(value, _BRMVisitedDeclarations())
+_nested_contains(@nospecialize(_value), _seen) = false
+_nested_contains(::NestedPredictorFormula, _seen) = true
+_nested_contains(@nospecialize(x::NamedColumn), seen) =
+    _brm_first_visit!(seen, x) && _nested_contains(parent(x), seen)
+_nested_contains(@nospecialize(x::ExprColumn), seen) =
+    _brm_any_child((@nospecialize(child)) -> _nested_contains(child, seen), x)
 
 _nested_path_token(kind::Symbol, value) = Symbol(kind, value)
 _nested_predictor_name(target::Symbol, path::Tuple) =
@@ -4651,7 +4729,8 @@ Base.@nospecializeinfer function _expand_nested_predictor_formulas(
         @nospecialize(operations::NamedTuple))
     brmi = BRMI(operations)
     entries = _brm_operation_entries(brmi)
-    any(entry -> _nested_contains(last(entry)), entries) || return brmi
+    seen = _BRMVisitedDeclarations()
+    any(entry -> _nested_contains(last(entry), seen), entries) || return brmi
     occupied = Set{Symbol}(first.(entries))
     expanded = Pair{Symbol,Any}[]
     classes = Dict{Symbol,Vector{Symbol}}()

@@ -8349,7 +8349,7 @@ Base.@nospecializeinfer function _rk_gate_mi_case_a!(@nospecialize(brmi::BRMI), 
     for (key, op_nc) in _brm_operation_entries(brmi)
         key === mi_key && continue
         op_nc isa NamedColumn || continue
-        _rk_refs_name(parent(op_nc), inner) || continue
+        _rk_refs_name(parent(op_nc), inner, _BRMVisitedDeclarations()) || continue
         error("$prefix: response `$mi_key` is `mi()`-modelled but " *
               "`$inner` is also referenced by `$key`; Case B " *
               "(downstream use of the merged response) is out of v1 — " *
@@ -8358,17 +8358,17 @@ Base.@nospecializeinfer function _rk_gate_mi_case_a!(@nospecialize(brmi::BRMI), 
     nothing
 end
 
-_rk_refs_name(_x, _target) = false
-_rk_refs_name(x::NamedColumn, target::Symbol) =
-    name(x) === target || _rk_refs_name(parent(x), target)
-function _rk_refs_name(x::ExprColumn, target::Symbol)
-    any(a -> _rk_refs_name(a, target), getargs(x)) ||
-        any(v -> _rk_refs_name(v, target), values(getkwargs(x)))
+_rk_refs_name(_x, _target, _seen) = false
+_rk_refs_name(x::NamedColumn, target::Symbol, seen) = name(x) === target ||
+    _brm_first_visit!(seen, x) && _rk_refs_name(parent(x), target, seen)
+function _rk_refs_name(x::ExprColumn, target::Symbol, seen)
+    any(a -> _rk_refs_name(a, target, seen), getargs(x)) ||
+        any(v -> _rk_refs_name(v, target, seen), values(getkwargs(x)))
 end
-_rk_refs_name(x::Union{Tuple,AbstractVector}, target::Symbol) =
-    any(a -> _rk_refs_name(a, target), x)
-_rk_refs_name(x::JointResponseColumn, target::Symbol) =
-    any(a -> _rk_refs_name(a, target), joint_response_columns(x))
+_rk_refs_name(x::Union{Tuple,AbstractVector}, target::Symbol, seen) =
+    any(a -> _rk_refs_name(a, target, seen), x)
+_rk_refs_name(x::JointResponseColumn, target::Symbol, seen) =
+    any(a -> _rk_refs_name(a, target, seen), joint_response_columns(x))
 
 # Joint correlated-outcomes peel (SB `[y1..yK] ~ MvNormalCholesky(...)`):
 # the vector LHS takes the explicit joint family only (row weights and

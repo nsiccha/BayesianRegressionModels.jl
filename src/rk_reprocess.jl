@@ -934,16 +934,19 @@ Base.@nospecializeinfer function _rk_frozen_training(@nospecialize(brmi::BRMI))
     training
 end
 
-_rk_raw_data_columns!(columns, _x) = columns
-function _rk_raw_data_columns!(columns, x::NamedColumn)
+_rk_raw_data_columns!(columns, x) =
+    _rk_raw_data_columns!(columns, x, _BRMVisitedDeclarations())
+_rk_raw_data_columns!(columns, _x, _seen) = columns
+function _rk_raw_data_columns!(columns, x::NamedColumn, seen)
     backing = parent(x)
     backing isa DataColumn && (columns[name(x)] = parent(backing))
-    _rk_raw_data_columns!(columns, backing)
+    _brm_first_visit!(seen, x) && _rk_raw_data_columns!(columns, backing, seen)
+    columns
 end
-_rk_raw_data_columns!(columns, x::ExprColumn) =
-    (_brm_foreach_child(a -> _rk_raw_data_columns!(columns, a), x); columns)
-_rk_raw_data_columns!(columns, x::JointResponseColumn) =
-    (foreach(a -> _rk_raw_data_columns!(columns, a), joint_response_columns(x)); columns)
+_rk_raw_data_columns!(columns, x::ExprColumn, seen) =
+    (_brm_foreach_child(a -> _rk_raw_data_columns!(columns, a, seen), x); columns)
+_rk_raw_data_columns!(columns, x::JointResponseColumn, seen) =
+    (foreach(a -> _rk_raw_data_columns!(columns, a, seen), joint_response_columns(x)); columns)
 
 # The program as text, for every identity and replay check that compares it.
 # A macro call keeps the place it was written (`#= file:line =#`), which

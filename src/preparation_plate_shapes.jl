@@ -22,21 +22,21 @@
 # can read a name declared below its plate, so an output stays unread until the
 # finished model binds every name.
 struct _BRMShapeProbe
-    values::IdDict{Any,Any}
+    values::_BRMDeclarationTable{Any}
     declarations::Union{Nothing,Dict{Symbol,Any}}
     # Each non-last output of a plate, mapped to its plate's declaration.
     writers::Dict{Symbol,Any}
     # The cell values of each plate evaluated so far, by output name.
-    plates::IdDict{Any,Any}
+    plates::_BRMDeclarationTable{Any}
     # Where a callable passed by name at model scope resolves (`vcat` in
     # `reduce(vcat, out)`): the module the plates were written in.
     scope::Module
     # The names being probed, so that a name reading itself fails the probe.
     active::Set{Symbol}
 end
-_BRMShapeProbe() = _BRMShapeProbe(IdDict{Any,Any}(), nothing, Dict{Symbol,Any}(),
-    IdDict{Any,Any}(), Main, Set{Symbol}())
-Base.get!(f::Base.Callable, probe::_BRMShapeProbe, key) = get!(f, probe.values, key)
+_BRMShapeProbe() = _BRMShapeProbe(_BRMDeclarationTable{Any}(), nothing, Dict{Symbol,Any}(),
+    _BRMDeclarationTable{Any}(), Main, Set{Symbol}())
+Base.get!(f::Base.Callable, probe::_BRMShapeProbe, x::NamedColumn) = get!(f, probe.values, x)
 
 _brm_is_plate_declaration(_x) = false
 function _brm_is_plate_declaration(x::ExprColumn{typeof(~)})
@@ -61,12 +61,12 @@ function _brm_plate_shape_probe(entries; model::Bool=false)
         body = first(getargs(last(getargs(backing))))
         scope = something(scope, _brm_inline_scope(body))
         for output in _brm_inline_outputs(body)
-            output === key || (writers[output] = backing)
+            output === key || (writers[output] = op)
         end
     end
     isnothing(scope) && !model && return nothing
-    _BRMShapeProbe(IdDict{Any,Any}(), declarations, writers, IdDict{Any,Any}(),
-        something(scope, Main), Set{Symbol}())
+    _BRMShapeProbe(_BRMDeclarationTable{Any}(), declarations, writers,
+        _BRMDeclarationTable{Any}(), something(scope, Main), Set{Symbol}())
 end
 
 # A name no statement of the model declares. While the builder runs it may
@@ -85,14 +85,14 @@ function _brm_probe_unbound(x::NamedColumn, probe::_BRMShapeProbe)
     binding isa Base.Callable ? binding : missing
 end
 
-_brm_probe_plate_output(_output, _backing, _cache) = missing
-function _brm_probe_plate_output(output::Symbol, backing, probe::_BRMShapeProbe)
+_brm_probe_plate_output(_output, _plate, _cache) = missing
+function _brm_probe_plate_output(output::Symbol, plate::NamedColumn, probe::_BRMShapeProbe)
     isnothing(probe.declarations) && return missing
-    cells = get!(probe.plates, backing) do
+    cells = get!(probe.plates, plate) do
         # Another plate's cells are evaluated for their values alone: a reader
         # of the cell that reads them (`julia_cells.jl`) reads its own.
         task_local_storage(_BRM_CELL_READER, nothing) do
-            Base.invokelatest(_brm_plate_cell_values, backing, probe)
+            Base.invokelatest(_brm_plate_cell_values, parent(plate), probe)
         end
     end
     ismissing(cells) ? missing : cells[output]
@@ -320,8 +320,7 @@ function _brm_reads_plate_output(x::NamedColumn, probe, seen)
     backing = parent(x)
     backing isa MissingColumn && return haskey(probe.writers, name(x))
     backing isa DataColumn && return false
-    x in seen && return false
-    push!(seen, x)
+    _brm_first_visit!(seen, x) || return false
     _brm_is_plate_declaration(backing) && return true
     backing isa ExprColumn{typeof(assign)} &&
         return _brm_reads_plate_output(last(getargs(backing)), probe, seen)
@@ -360,21 +359,21 @@ end
 # The rebind map that decides every matrix product a plate output feeds.
 struct _BRMPlateProducts
     probe::_BRMShapeProbe
-    memo::IdDict{Any,Any}
+    rebuilt::_BRMRebuiltDeclarations
     changed::Base.RefValue{Bool}
 end
 _brm_rebind_value(x::AbstractArray{<:Number}, ::_BRMPlateProducts) = x
 function _brm_rebind_value(x::NamedColumn, s::_BRMPlateProducts)
     payload = parent(x)
     payload isa Union{DataColumn,MissingColumn} && return x
-    get!(() -> NamedColumn(name(x), _brm_rebind_value(payload, s)), s.memo, x)
+    _brm_rebuild_declaration(x, s, s.rebuilt)
 end
 _brm_rebind_value(x::ExprColumn{typeof(constant)}, ::_BRMPlateProducts) = x
 function _brm_rebind_value(x::ExprColumn{typeof(_brm_matvec)}, s::_BRMPlateProducts)
     a, b = map(arg -> _brm_rebind_value(arg, s), getargs(x))
     matrix = a isa NamedColumn && parent(a) isa DataColumn ? parent(parent(a)) : nothing
     if matrix isa AbstractMatrix{<:Real} && _brm_shape_decides(matrix) &&
-            _brm_reads_plate_output(b, s.probe, Base.IdSet{Any}())
+            _brm_reads_plate_output(b, s.probe, _BRMVisitedDeclarations())
         probed = _brm_probed_shape(a, b, s.probe)
         # A read of another shape decides as any operand does (Julia's `*`);
         # a scalar read scales the matrix.
@@ -408,9 +407,7 @@ _brm_holds_matvec(@nospecialize(_x), _seen, _products=_BRM_KEPT_PRODUCTS) = fals
 function _brm_holds_matvec(@nospecialize(x::NamedColumn), seen, products=_BRM_KEPT_PRODUCTS)
     payload = parent(x)
     payload isa Union{DataColumn,MissingColumn} && return false
-    x in seen && return false
-    push!(seen, x)
-    _brm_holds_matvec(payload, seen, products)
+    _brm_first_visit!(seen, x) && _brm_holds_matvec(payload, seen, products)
 end
 Base.@nospecializeinfer _brm_holds_matvec(@nospecialize(x::ExprColumn), seen,
         products=_BRM_KEPT_PRODUCTS) = getf(x) in products ||
@@ -421,18 +418,18 @@ _brm_holds_matvec(::AbstractArray{<:Number}, _seen, _products=_BRM_KEPT_PRODUCTS
 
 Base.@nospecializeinfer function _brm_bind_plate_products(@nospecialize(brmi::BRMI))
     entries = _brm_operation_entries(brmi)
-    seen = Base.IdSet{Any}()
+    seen = _BRMVisitedDeclarations()
     any(entry -> _brm_holds_matvec(last(entry), seen), entries) || return brmi
     probe = _brm_plate_shape_probe(entries)
     if isnothing(probe)
         # No plate: only a pending product is left to decide, whose operand
         # read a name before its declaration or a function passed by name.
-        pending = Base.IdSet{Any}()
+        pending = _BRMVisitedDeclarations()
         any(entry -> _brm_holds_matvec(last(entry), pending, (_brm_pending_product,)),
             entries) || return brmi
         probe = _brm_plate_shape_probe(entries; model=true)
     end
-    pass = _BRMPlateProducts(probe, IdDict{Any,Any}(), Ref(false))
+    pass = _BRMPlateProducts(probe, _BRMRebuiltDeclarations(), Ref(false))
     resolved = Any[_brm_rebind_value(op, pass) for (_, op) in entries]
     pass.changed[] || return brmi
     BRMI(NamedTuple{Tuple(first.(entries))}(Tuple(resolved)), brmi.documentation)

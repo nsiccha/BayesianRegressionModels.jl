@@ -104,25 +104,26 @@ end
 
 # Promote a complete observed scalar to the same runtime-value classification
 # as an mi() declaration. Its original observed values still fit the anchors.
-_sb_covariate_value(x, selected) = x
-_sb_covariate_value(x::Tuple, selected) = map(v -> _sb_covariate_value(v,selected),x)
-_sb_covariate_value(x::AbstractArray, selected) = map(v -> _sb_covariate_value(v,selected),x)
-function _sb_covariate_value(x::NamedColumn, selected)
-    if name(x) in selected && parent(x) isa DataColumn
+# `pass.rebuilt` holds each definition rebuilt so far, which its reads share.
+_sb_covariate_value(x, _pass) = x
+_sb_covariate_value(x::Tuple, pass) = map(v -> _sb_covariate_value(v,pass),x)
+_sb_covariate_value(x::AbstractArray, pass) = map(v -> _sb_covariate_value(v,pass),x)
+function _sb_covariate_value(x::NamedColumn, pass)
+    if name(x) in pass.selected && parent(x) isa DataColumn
         raw = parent(parent(x))
         if raw isa AbstractVector{<:Real} && !(Missing <: eltype(raw))
             return NamedColumn(name(x),DataColumn(Union{Missing,eltype(raw)}[raw...]))
         end
     end
-    NamedColumn(name(x),_sb_covariate_value(parent(x),selected))
+    get!(() -> NamedColumn(name(x),_sb_covariate_value(parent(x),pass)), pass.rebuilt, x)
 end
-function _sb_covariate_value(x::ExprColumn, selected)
-    args = map(v -> _sb_covariate_value(v,selected),getargs(x))
+function _sb_covariate_value(x::ExprColumn, pass)
+    args = map(v -> _sb_covariate_value(v,pass),getargs(x))
     if getf(x) === (~)
         lhs, rhs = args
-        if lhs isa NamedColumn && name(lhs) in selected && parent(lhs) isa DataColumn
+        if lhs isa NamedColumn && name(lhs) in pass.selected && parent(lhs) isa DataColumn
             args = (ExprColumn(mi,lhs;_brm_population_value=Val(:fresh_covariate)),rhs)
-        elseif lhs isa ExprColumn && getf(lhs)===mi && name(only(getargs(lhs))) in selected
+        elseif lhs isa ExprColumn && getf(lhs)===mi && name(only(getargs(lhs))) in pass.selected
             # The law given its group sums has no closed-form draw (todo filed
             # with snag `mi-completion-wi-54222432`).
             any(in(keys(getkwargs(lhs))), _BRM_MI_TOTAL_KEYS) && throw(ArgumentError(
@@ -133,17 +134,18 @@ function _sb_covariate_value(x::ExprColumn, selected)
     end
     kwargs = getkwargs(x)
     converted = NamedTuple{keys(kwargs)}(
-        map(v -> _sb_covariate_value(v,selected),values(kwargs)))
+        map(v -> _sb_covariate_value(v,pass),values(kwargs)))
     _brm_respelled(x,args...;converted...)
 end
-function _sb_covariate_value(x::JointResponseColumn, selected)
-    JointResponseColumn(map(c -> _sb_covariate_value(c,selected),joint_response_columns(x)),
-        x.impute || any(in(selected),joint_response_names(x)))
+function _sb_covariate_value(x::JointResponseColumn, pass)
+    JointResponseColumn(map(c -> _sb_covariate_value(c,pass),joint_response_columns(x)),
+        x.impute || any(in(pass.selected),joint_response_names(x)))
 end
 function _sb_covariate_brmi(brmi, selected)
     operations = brmi.operations
+    pass = (; selected, rebuilt=_BRMRebuiltDeclarations())
     BRMI(NamedTuple{keys(operations)}(
-        map(v -> _sb_covariate_value(v,selected),values(operations))), brmi.documentation)
+        map(v -> _sb_covariate_value(v,pass),values(operations))), brmi.documentation)
 end
 
 

@@ -165,9 +165,9 @@ end
 _brm_is_vector_shape(shape) = shape isa Tuple{Int}
 # Every product reads its operands' shapes here, so a read that fails keeps
 # the product's meaning instead of raising where no product changes.
-function _brm_quiet_operand_shape(x)
+function _brm_quiet_operand_shape(x, shapes=_BRMDeclarationTable{Any}())
     try
-        _brm_operand_shape(x)
+        _brm_operand_shape(x, shapes)
     catch
         nothing
     end
@@ -175,15 +175,20 @@ end
 
 # Shape evidence only: () is scalar, nothing is unknown, and missing means
 # a forward read can still supply a shape when the model fragments are bound.
-_brm_operand_shape(x) = nothing
-_brm_operand_shape(x::Real) = ()
-_brm_operand_shape(x::AbstractArray{<:Real}) = size(x)
-function _brm_operand_shape(x::NamedColumn)
+# `shapes` holds that of each declaration read so far.
+_brm_operand_shape(x) = _brm_operand_shape(x, _BRMDeclarationTable{Any}())
+_brm_operand_shape(_x, _shapes) = nothing
+_brm_operand_shape(x::Real, _shapes) = ()
+_brm_operand_shape(x::AbstractArray{<:Real}, _shapes) = size(x)
+_brm_operand_shape(x::NamedColumn, shapes) =
+    get!(() -> _brm_declared_shape(x, shapes), shapes, x)
+function _brm_declared_shape(x::NamedColumn, shapes)
     backing = parent(x)
     backing isa MissingColumn && return missing
-    backing isa DataColumn && return _brm_operand_shape(parent(backing))
-    backing isa _BRMComponentInput && return _brm_operand_shape(backing.value)
-    backing isa ExprColumn{typeof(assign)} && return _brm_operand_shape(last(getargs(backing)))
+    backing isa DataColumn && return _brm_operand_shape(parent(backing), shapes)
+    backing isa _BRMComponentInput && return _brm_operand_shape(backing.value, shapes)
+    backing isa ExprColumn{typeof(assign)} &&
+        return _brm_operand_shape(last(getargs(backing)), shapes)
     backing isa ExprColumn{typeof(~)} || return nothing
     lhs, prior = getargs(backing, 2)
     if lhs isa ExprColumn{typeof(mi)} && length(getargs(lhs)) == 1
@@ -215,11 +220,11 @@ function _brm_operand_shape(x::NamedColumn)
     law = _brm_distribution_shape(prior)
     !isnothing(law) && first(law) === Distributions.Univariate ? () : nothing
 end
-function _brm_operand_shape(x::ExprColumn)
+function _brm_operand_shape(x::ExprColumn, shapes)
     f = getf(x)
     isempty(getkwargs(x)) || return nothing
     if f isa _BRMMatrixProduct || f === _brm_pending_product
-        left, right = map(_brm_operand_shape, getargs(x))
+        left, right = map(arg -> _brm_operand_shape(arg, shapes), getargs(x))
         (ismissing(left) || ismissing(right)) && return missing
         left isa Tuple && right isa Tuple || return nothing
         f === _brm_pending_product && length(left) < 2 && length(right) < 2 &&
@@ -229,10 +234,10 @@ function _brm_operand_shape(x::ExprColumn)
     scalar_f = f isa _BRMBroadcastCall ? f.f : f
     (_brm_is_elementwise_builtin(scalar_f) || f isa _BRMRowScale || f === _brm_dotted_product) ||
         return nothing
-    shapes = map(_brm_operand_shape, getargs(x))
-    any(isnothing, shapes) && return nothing
-    any(ismissing, shapes) && return missing
-    isempty(shapes) ? () : Base.Broadcast.broadcast_shape(shapes...)
+    operands = map(arg -> _brm_operand_shape(arg, shapes), getargs(x))
+    any(isnothing, operands) && return nothing
+    any(ismissing, operands) && return missing
+    isempty(operands) ? () : Base.Broadcast.broadcast_shape(operands...)
 end
 
 # Probe a plate output beside a rectangular matrix to check the contracted
@@ -258,7 +263,7 @@ function _brm_probed_shape(matrix::NamedColumn, operand, probe=_BRMShapeProbe())
     value isa Number && return ()
     value isa AbstractArray{<:Number} && return size(value)
     _brm_is_cell_vector(value) &&
-        _brm_reads_plate_output(operand, probe, Base.IdSet{Any}()) &&
+        _brm_reads_plate_output(operand, probe, _BRMVisitedDeclarations()) &&
         throw(_brm_cell_product_error(matrix, operand, value))
     _brm_unprobed_shape(matrix, operand, ArgumentError(
         "the operand did not yield a numeric scalar or array (got $(typeof(value)))"))
@@ -308,7 +313,7 @@ function _brm_probe_value(x::NamedColumn, cache)
     backing = parent(x)
     backing isa MissingColumn && return _brm_probe_unbound(x, cache)
     backing isa DataColumn && return parent(backing)
-    get!(cache, backing) do
+    get!(cache, x) do
         if backing isa _BRMComponentInput
             # A cell input represented by its name alone has no known value
             # yet. Its name cannot stand in for the vector that a member indexes.
@@ -318,7 +323,7 @@ function _brm_probe_value(x::NamedColumn, cache)
         backing isa ExprColumn{typeof(assign)} &&
             return _brm_probe_value(last(getargs(backing)), cache)
         _brm_is_plate_declaration(backing) &&
-            return _brm_probe_plate_output(name(x), backing, cache)
+            return _brm_probe_plate_output(name(x), x, cache)
         if backing isa ExprColumn{typeof(~)}
             call = last(getargs(backing))
             call isa ExprColumn{BRMComponent} && return _brm_probe_component(call)

@@ -48,28 +48,37 @@ function _rk_axis_reductions(axis, axes)
     proofs = Tuple(unique(Iterators.flatten(_rk_scalar_reductions(a) for a in axes)))
     isempty(proofs) ? axis : (; axis..., scalar_reductions=proofs)
 end
+# A walk through the definitions a value reads: the context it asks, and the
+# axis of each declaration met so far.
+struct _RKAxisWalk{C}
+    context::C
+    axes::_BRMDeclarationTable{Any}
+end
 _rk_model_value_axis(value::NamedColumn, context) =
-    _rk_model_value_axis(value, parent(value), context)
+    _rk_model_value_axis(value, _RKAxisWalk(context, _BRMDeclarationTable{Any}()))
+_rk_model_value_axis(value::NamedColumn, walk::_RKAxisWalk) =
+    get!(() -> _rk_model_value_axis(value, parent(value), walk), walk.axes, value)
 function _rk_model_value_axis(value::NamedColumn, backing::DataColumn, _context)
     raw = parent(backing)
     raw isa Real && return ()
     raw isa AbstractVector{<:Union{Missing,Real}} || return nothing
     (source=name(value), nrows=length(raw))
 end
-_rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(assign)}, context) =
-    _rk_model_value_axis(last(getargs(backing)), context)
-function _rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(~)}, context)
+_rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(assign)}, walk) =
+    _rk_model_value_axis(last(getargs(backing)), walk)
+function _rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(~)}, walk)
     lhs, rhs = getargs(backing)
     completion = _brm_missing_response_plan(lhs; prefix="RK backend")
     completion === nothing || return (
         source=completion.source, nrows=length(completion.values))
-    _brm_observation_name(lhs) === nothing || return _rk_model_value_axis(lhs, context)
+    _brm_observation_name(lhs) === nothing || return _rk_model_value_axis(lhs, walk)
     _brm_prior_expression(rhs) && return (
         _brm_parameter_reference_axis(rhs) === :scalar ? () : nothing)
     rhs isa ExprColumn && getf(rhs) isa BRMComponent &&
-        return _brm_component_output_axis(name(value), getf(rhs), rhs, context)
+        return _brm_component_output_axis(name(value), getf(rhs), rhs, walk)
     rhs isa ExprColumn{typeof(kernel)} &&
-        return _rk_plate_offset_axis(value, rhs, context)
+        return _rk_plate_offset_axis(value, rhs, walk)
+    context = walk.context
     context === nothing && return nothing
     # Reuse the predictor's actual geometry, including declared consumers and
     # group rows. The number of group levels is a coefficient axis, not this
@@ -79,16 +88,17 @@ function _rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(~)}
         tolerant_default=true)
     (; source=geometry.design.row_source, nrows=size(geometry.design.matrix, 1))
 end
-function _rk_model_value_axis(value::NamedColumn, ::MissingColumn, context)
+function _rk_model_value_axis(value::NamedColumn, ::MissingColumn, walk)
     # A name the model leaves unbound that is one of Base's exported real
     # constants (`π`, `ℯ`, `Inf`) is a scalar: the emitted source reads it by
     # that name, as `wave = cos.(2π .* month ./ 12)` does.
     _rk_base_real_constant(name(value)) && return ()
+    context = walk.context
     context === nothing && return nothing
     producer = get(_brm_kernel_output_reads(context.parent), name(value), nothing)
     producer === nothing && return nothing
     declaration = _named_op(_brm_operation(context.parent, producer))
-    _rk_plate_offset_axis(value, last(getargs(declaration)), context)
+    _rk_plate_offset_axis(value, last(getargs(declaration)), walk)
 end
 _rk_model_value_axis(::NamedColumn, _backing, _context) = nothing
 _rk_base_real_constant(name::Symbol) = isdefined(Base, name) &&
@@ -352,8 +362,9 @@ _rk_prepare_term(term::ExprColumn{typeof(gmrf)}, target, context) =
     _brm_prepare_term(term, target, context; geometry=false)
 
 function _rk_mi_downstream(program, key, source)
+    seen = _BRMVisitedDeclarations()
     any(operation -> operation.name !== key &&
-        _rk_refs_name(operation.expression, source), program.operations)
+        _rk_refs_name(operation.expression, source, seen), program.operations)
 end
 
 # A distribution parameter on the response row axis is gathered separately

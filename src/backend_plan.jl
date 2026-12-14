@@ -50,6 +50,18 @@ function _brm_df_column(df, key::Symbol)
     parent(data)
 end
 
+# A pass of `_brm_rebind_value`, which holds each definition it has rebuilt in
+# its field `rebuilt`. `_BRMRebindFrame` is the pass over the replay frame `df`.
+abstract type _BRMRebindPass end
+struct _BRMRebindFrame{D} <: _BRMRebindPass
+    df::D
+    rebuilt::_BRMRebuiltDeclarations
+end
+_brm_rebind_pass(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations())
+_brm_rebind_pass(pass::_BRMRebindPass) = pass
+_brm_df_has_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_has_column(frame.df, key)
+_brm_df_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_column(frame.df, key)
+
 _brm_rebind_value(x, _df) = x
 _brm_rebind_value(x::Tuple, df) =
     map(value -> _brm_rebind_value(value, df), x)
@@ -63,7 +75,8 @@ _brm_rebind_value(x::LikelihoodColumn, df) = LikelihoodColumn(
     _brm_rebind_value(parent(x), df), _brm_rebind_value(rhs(x), df))
 _brm_rebind_value(x::JointResponseColumn, df) = JointResponseColumn(
     map(value -> _brm_rebind_value(value, df), joint_response_columns(x)), x.impute)
-function _brm_rebind_value(x::NamedColumn, df)
+_brm_rebind_value(x::NamedColumn, df) = _brm_rebind_value(x, _brm_rebind_pass(df))
+function _brm_rebind_value(x::NamedColumn, df::_BRMRebindFrame)
     column_name = name(x)
     payload = parent(x)
     if payload isa DataColumn || payload isa MissingColumn
@@ -76,7 +89,7 @@ function _brm_rebind_value(x::NamedColumn, df)
             "data-backed in the fitted BRMI")
         return NamedColumn(column_name, MissingColumn())
     end
-    NamedColumn(column_name, _brm_rebind_value(payload, df))
+    _brm_rebuild_declaration(x, df, df.rebuilt)
 end
 function _brm_rebind_value(x::ExprColumn, df)
     args = map(value -> _brm_rebind_value(value, df), getargs(x))
@@ -105,8 +118,9 @@ function _brm_rebind_value(x::MultiMembershipTerm, df)
 end
 Base.@nospecializeinfer function _brm_rebind_brmi(@nospecialize(brmi::BRMI), @nospecialize(df))
     operations = brmi.operations
+    pass = _brm_rebind_pass(df)
     BRMI(NamedTuple{keys(operations)}(
-        map(value -> _brm_rebind_value(value, df), values(operations))), brmi.documentation)
+        map(value -> _brm_rebind_value(value, pass), values(operations))), brmi.documentation)
 end
 
 # ---- `name = constant(expr)`: data-calibrated scalars and arrays ----------
@@ -142,15 +156,18 @@ _brm_is_constant_declaration(@nospecialize(x::ExprColumn{typeof(assign)})) =
 # The constant itself is the declaration's whole definition, so only the
 # NamedColumn that carries it changes; every other node is rebuilt unchanged
 # by the shared rebind map.
-struct _BRMConstantSubstitution
+struct _BRMConstantSubstitution <: _BRMRebindPass
     values::Dict{Symbol,Any}
+    rebuilt::_BRMRebuiltDeclarations
 end
+_BRMConstantSubstitution(values) =
+    _BRMConstantSubstitution(values, _BRMRebuiltDeclarations())
 function _brm_rebind_value(x::NamedColumn, s::_BRMConstantSubstitution)
     payload = parent(x)
     haskey(s.values, name(x)) && _brm_is_constant_declaration(payload) &&
         return NamedColumn(name(x), DataColumn(s.values[name(x)]))
     payload isa Union{DataColumn,MissingColumn} && return x
-    NamedColumn(name(x), _brm_rebind_value(payload, s))
+    _brm_rebuild_declaration(x, s, s.rebuilt)
 end
 
 # Rebinding a constant to a replay frame keeps it evaluable there when the
@@ -250,15 +267,18 @@ end
 # the value as data; RKBRMI computes it in its graph from the assignment's own
 # inputs (`_rk_attach_data_assignments!`). A call with no Julia method for its
 # data (a Stan-only `@deffun`) leaves the assignment as it is.
-struct _BRMDataAssignmentSubstitution
+struct _BRMDataAssignmentSubstitution <: _BRMRebindPass
     values::Dict{Symbol,Any}
+    rebuilt::_BRMRebuiltDeclarations
 end
+_BRMDataAssignmentSubstitution(values) =
+    _BRMDataAssignmentSubstitution(values, _BRMRebuiltDeclarations())
 function _brm_rebind_value(x::NamedColumn, s::_BRMDataAssignmentSubstitution)
     payload = parent(x)
     haskey(s.values, name(x)) && payload isa ExprColumn{typeof(assign)} &&
         return NamedColumn(name(x), DataColumn(s.values[name(x)]))
     payload isa Union{DataColumn,MissingColumn} && return x
-    NamedColumn(name(x), _brm_rebind_value(payload, s))
+    _brm_rebuild_declaration(x, s, s.rebuilt)
 end
 
 struct _BRMDataAssignments
@@ -435,18 +455,19 @@ _brm_skipped_observation_rows(context, source) =
 
 # Multi-membership-only sources are Julia-side preprocessing inputs, not raw
 # backend data. A source also used elsewhere remains ordinary model data.
-_brm_collect_mm_sources!(_, @nospecialize(_x)) = nothing
-_brm_collect_mm_sources!(out, @nospecialize(x::NamedColumn)) =
-    _brm_collect_mm_sources!(out, parent(x))
-_brm_collect_mm_sources!(out, @nospecialize(x::ExprColumn)) =
-    _brm_foreach_child((@nospecialize(a)) -> _brm_collect_mm_sources!(out, a), x)
-function _brm_collect_mm_sources!(out, @nospecialize(x::MultiMembershipTerm))
+# `seen` holds the definitions entered so far, here and in the walkers below.
+_brm_collect_mm_sources!(_, @nospecialize(_x), _seen) = nothing
+_brm_collect_mm_sources!(out, @nospecialize(x::NamedColumn), seen) =
+    _brm_first_visit!(seen, x) ? _brm_collect_mm_sources!(out, parent(x), seen) : nothing
+_brm_collect_mm_sources!(out, @nospecialize(x::ExprColumn), seen) =
+    _brm_foreach_child((@nospecialize(a)) -> _brm_collect_mm_sources!(out, a, seen), x)
+function _brm_collect_mm_sources!(out, @nospecialize(x::MultiMembershipTerm), _seen)
     foreach(g -> push!(out, name(g)), getargs(x))
     weights = getfield(x, :weights)
     isnothing(weights) || foreach(w -> push!(out, name(w)), weights)
 end
-function _brm_collect_mm_sources!(out, @nospecialize(x::JointResponseColumn))
-    foreach(a -> _brm_collect_mm_sources!(out, a), joint_response_columns(x))
+function _brm_collect_mm_sources!(out, @nospecialize(x::JointResponseColumn), seen)
+    foreach(a -> _brm_collect_mm_sources!(out, a, seen), joint_response_columns(x))
 end
 
 _brm_collect_non_mm_sources!(_, @nospecialize(_x)) = nothing
@@ -468,41 +489,43 @@ end
 # column keeps the never-drop-a-row refusal above. `refs.masked` maps each axis
 # to its NamedColumn and its terms' mask columns; `refs.other` collects every
 # other data-column read.
-_brm_classify_data_refs!(_refs, @nospecialize(_x)) = nothing
-function _brm_classify_data_refs!(refs, @nospecialize(x::NamedColumn))
+_brm_classify_data_refs!(_refs, @nospecialize(_x), _seen) = nothing
+function _brm_classify_data_refs!(refs, @nospecialize(x::NamedColumn), seen)
     parent(x) isa DataColumn && push!(refs.other, name(x))
-    _brm_classify_data_refs!(refs, parent(x))
+    _brm_first_visit!(seen, x) && _brm_classify_data_refs!(refs, parent(x), seen)
+    nothing
 end
-function _brm_classify_data_refs!(refs, @nospecialize(x::ExprColumn))
+function _brm_classify_data_refs!(refs, @nospecialize(x::ExprColumn), seen)
     rows = getf(x) === hsgp ? get(getkwargs(x), :rows, nothing) : nothing
     rows isa NamedColumn && parent(rows) isa DataColumn || return _brm_foreach_child(
-        (@nospecialize(a)) -> _brm_classify_data_refs!(refs, a), x)
+        (@nospecialize(a)) -> _brm_classify_data_refs!(refs, a, seen), x)
     for axis in getargs(x)
         if axis isa NamedColumn && parent(axis) isa DataColumn
             push!(last(get!(refs.masked, name(axis), (axis, NamedColumn[]))), rows)
         else
-            _brm_classify_data_refs!(refs, axis)
+            _brm_classify_data_refs!(refs, axis, seen)
         end
     end
-    _brm_foreach_item((@nospecialize(a)) -> _brm_classify_data_refs!(refs, a), getkwargs(x))
+    _brm_foreach_item((@nospecialize(a)) -> _brm_classify_data_refs!(refs, a, seen), getkwargs(x))
 end
-_brm_classify_data_refs!(_refs, @nospecialize(_x::ExprColumn{typeof(constant)})) = nothing
-function _brm_classify_data_refs!(refs, @nospecialize(x::MultiMembershipTerm))
-    foreach(a -> _brm_classify_data_refs!(refs, a), getargs(x))
+_brm_classify_data_refs!(_refs, @nospecialize(_x::ExprColumn{typeof(constant)}), _seen) = nothing
+function _brm_classify_data_refs!(refs, @nospecialize(x::MultiMembershipTerm), seen)
+    foreach(a -> _brm_classify_data_refs!(refs, a, seen), getargs(x))
     weights = getfield(x, :weights)
-    isnothing(weights) || foreach(a -> _brm_classify_data_refs!(refs, a), weights)
+    isnothing(weights) || foreach(a -> _brm_classify_data_refs!(refs, a, seen), weights)
 end
-_brm_classify_data_refs!(refs, @nospecialize(x::JointResponseColumn)) =
-    foreach(a -> _brm_classify_data_refs!(refs, a), joint_response_columns(x))
+_brm_classify_data_refs!(refs, @nospecialize(x::JointResponseColumn), seen) =
+    foreach(a -> _brm_classify_data_refs!(refs, a, seen), joint_response_columns(x))
 
 # Each masked-only HSGP axis, with the mask columns of the terms reading it.
 # A top-level data binding (`t = <column>`) declares the column; it is not a read.
 Base.@nospecializeinfer function _brm_masked_axis_refs(@nospecialize(brmi::BRMI))
     refs = (; masked=Dict{Symbol,Tuple{NamedColumn,Vector{NamedColumn}}}(),
             other=Set{Symbol}())
+    seen = _BRMVisitedDeclarations()
     for op in _brm_operation_values(brmi)
         op isa NamedColumn && parent(op) isa DataColumn && continue
-        _brm_classify_data_refs!(refs, op)
+        _brm_classify_data_refs!(refs, op, seen)
     end
     filter(entry -> !(first(entry) in refs.other), refs.masked)
 end
@@ -526,9 +549,9 @@ Base.@nospecializeinfer _brm_masked_axis_columns(@nospecialize(brmi::BRMI)) =
 
 const _BRM_NO_MASKED_AXES = Dict{Symbol,BitVector}()
 
-_brm_collect_data!(_data, @nospecialize(_x); skip=Set{Symbol}(),
+_brm_collect_data!(_data, @nospecialize(_x), _seen; skip=Set{Symbol}(),
                    masked=_BRM_NO_MASKED_AXES) = nothing
-function _brm_collect_data!(data, @nospecialize(x::NamedColumn); skip=Set{Symbol}(),
+function _brm_collect_data!(data, @nospecialize(x::NamedColumn), seen; skip=Set{Symbol}(),
                             masked=_BRM_NO_MASKED_AXES)
     backing = parent(x)
     if backing isa DataColumn && !(name(x) in skip)
@@ -537,11 +560,12 @@ function _brm_collect_data!(data, @nospecialize(x::NamedColumn); skip=Set{Symbol
                              "BRM backend lowering: data column `$(name(x))`") :
             _brm_data_vec(name(x), parent(backing))
     end
-    _brm_collect_data!(data, backing; skip, masked)
+    _brm_first_visit!(seen, x) && _brm_collect_data!(data, backing, seen; skip, masked)
+    nothing
 end
-_brm_collect_data!(data, @nospecialize(x::ExprColumn); skip=Set{Symbol}(),
+_brm_collect_data!(data, @nospecialize(x::ExprColumn), seen; skip=Set{Symbol}(),
                    masked=_BRM_NO_MASKED_AXES) =
-    _brm_foreach_child((@nospecialize(a)) -> _brm_collect_data!(data, a; skip, masked), x)
+    _brm_foreach_child((@nospecialize(a)) -> _brm_collect_data!(data, a, seen; skip, masked), x)
 # The model reads a constant's value, never its inputs: `expr` takes them whole,
 # once, when the constant resolves (`_brm_resolve_constants`), so a column only
 # a constant reads may hold `missing`. Backends resolve constants before
@@ -549,32 +573,32 @@ _brm_collect_data!(data, @nospecialize(x::ExprColumn); skip=Set{Symbol}(),
 # descriptor's and description's semantics, response pruning, covariate
 # resampling) skip them here and in the two source walkers above, so they
 # collect the columns the backend does.
-_brm_collect_data!(_data, @nospecialize(_x::ExprColumn{typeof(constant)});
+_brm_collect_data!(_data, @nospecialize(_x::ExprColumn{typeof(constant)}), _seen;
                    skip=Set{Symbol}(), masked=_BRM_NO_MASKED_AXES) = nothing
-function _brm_collect_data!(data, @nospecialize(x::MultiMembershipTerm); skip=Set{Symbol}(),
+function _brm_collect_data!(data, @nospecialize(x::MultiMembershipTerm), seen; skip=Set{Symbol}(),
                             masked=_BRM_NO_MASKED_AXES)
-    foreach(a -> _brm_collect_member_data!(data, a; skip, masked), getargs(x))
+    foreach(a -> _brm_collect_member_data!(data, a, seen; skip, masked), getargs(x))
     weights = getfield(x, :weights)
-    isnothing(weights) || foreach(a -> _brm_collect_member_data!(data, a; skip, masked), weights)
+    isnothing(weights) || foreach(a -> _brm_collect_member_data!(data, a, seen; skip, masked), weights)
 end
 # An `mm(...)` column may hold `missing`: it marks an absent member, which
 # `_brm_prepare_mm` validates and weights 0. Any other read of the same column
 # keeps the never-drop-a-row refusal (`_brm_data_vec`), whichever is collected
 # first.
-_brm_collect_member_data!(data, @nospecialize(x); skip=Set{Symbol}(),
+_brm_collect_member_data!(data, @nospecialize(x), seen; skip=Set{Symbol}(),
                           masked=_BRM_NO_MASKED_AXES) =
-    _brm_collect_data!(data, x; skip, masked)
-function _brm_collect_member_data!(data, @nospecialize(x::NamedColumn); skip=Set{Symbol}(),
+    _brm_collect_data!(data, x, seen; skip, masked)
+function _brm_collect_member_data!(data, @nospecialize(x::NamedColumn), seen; skip=Set{Symbol}(),
                                    masked=_BRM_NO_MASKED_AXES)
     backing = parent(x)
     backing isa DataColumn && !(name(x) in skip) && !haskey(masked, name(x)) ||
-        return _brm_collect_data!(data, x; skip, masked)
+        return _brm_collect_data!(data, x, seen; skip, masked)
     raw = parent(backing)
     get!(data, name(x)) do
         raw isa AbstractVector && eltype(raw) >: Missing && !any(ismissing, raw) ?
             collect(nonmissingtype(eltype(raw)), raw) : raw
     end
-    _brm_collect_data!(data, backing; skip, masked)
+    _brm_collect_data!(data, backing, seen; skip, masked)
 end
 function _brm_joint_response_values(x::JointResponseColumn;
                                     prefix="BRM backend lowering", allow_imputation=false)
@@ -637,7 +661,7 @@ end
 # The target-to-observation map sizes intercept-only mean predictors from the
 # explicit scalar row count, while StanBlocks sees a top-level RaggedVector and
 # therefore emits one joint density / predictive vector per row.
-function _brm_collect_data!(data, @nospecialize(x::JointResponseColumn); skip=Set{Symbol}(),
+function _brm_collect_data!(data, @nospecialize(x::JointResponseColumn), _seen; skip=Set{Symbol}(),
                             masked=_BRM_NO_MASKED_AXES)
     values = _brm_joint_response_values(x; allow_imputation=x.impute)
     data[_joint_response_data_key(x)] = values
@@ -691,11 +715,12 @@ end
 
 # A declared gather supplies a predictor's row axis even when its response is
 # absent or withheld. Keep this distinct from observed-likelihood activity.
-_brm_collect_target_axes!(axes, @nospecialize(_node)) = nothing
-function _brm_collect_target_axes!(axes, @nospecialize(node::NamedColumn))
-    _brm_collect_target_axes!(axes, parent(node))
+_brm_collect_target_axes!(axes, @nospecialize(_node), _seen) = nothing
+function _brm_collect_target_axes!(axes, @nospecialize(node::NamedColumn), seen)
+    _brm_first_visit!(seen, node) && _brm_collect_target_axes!(axes, parent(node), seen)
+    nothing
 end
-function _brm_collect_target_axes!(axes, @nospecialize(node::ExprColumn))
+function _brm_collect_target_axes!(axes, @nospecialize(node::ExprColumn), seen)
     args = getargs(node)
     if getf(node) === ragged && length(args) in (2, 3)
         value, group = args[1], args[2]
@@ -704,11 +729,12 @@ function _brm_collect_target_axes!(axes, @nospecialize(node::ExprColumn))
             name(group) in sources || push!(sources, name(group))
         end
     end
-    _brm_foreach_child((@nospecialize(arg)) -> _brm_collect_target_axes!(axes, arg), node)
+    _brm_foreach_child((@nospecialize(arg)) -> _brm_collect_target_axes!(axes, arg, seen), node)
 end
 Base.@nospecializeinfer function _brm_collect_target_axes(@nospecialize(brmi::BRMI))
     axes = Dict{Symbol,Vector{Symbol}}()
-    foreach((@nospecialize(node)) -> _brm_collect_target_axes!(axes, node), _brm_operation_values(brmi))
+    seen = _BRMVisitedDeclarations()
+    foreach((@nospecialize(node)) -> _brm_collect_target_axes!(axes, node, seen), _brm_operation_values(brmi))
     axes
 end
 _brm_data_rows(values) = length(values)
@@ -1250,11 +1276,12 @@ Base.@nospecializeinfer function _brm_backend_context(@nospecialize(brmi::BRMI);
     end
 
     skip_data = copy(get(prepass, :skip_data, Set{Symbol}()))
+    seen = _BRMVisitedDeclarations()
     mm_sources = Set{Symbol}()
     non_mm_sources = Set{Symbol}()
     for op in _brm_operation_values(brmi)
         payload = op isa NamedColumn ? parent(op) : op
-        _brm_collect_mm_sources!(mm_sources, payload)
+        _brm_collect_mm_sources!(mm_sources, payload, seen)
         _brm_collect_non_mm_sources!(non_mm_sources, payload)
     end
     mm_only = setdiff(mm_sources, non_mm_sources)
@@ -1263,12 +1290,13 @@ Base.@nospecializeinfer function _brm_backend_context(@nospecialize(brmi::BRMI);
     prepass[:skip_data] = skip_data
 
     masked = _brm_masked_axis_rows(brmi)
+    seen = _BRMVisitedDeclarations()
     for op in _brm_operation_values(brmi)
         # A retained column only `mm(...)` reads may hold `missing`, which
         # marks an absent member there (`_brm_collect_member_data!`).
         op isa NamedColumn && name(op) in mm_only ?
-            _brm_collect_member_data!(data, op; skip=skip_data, masked) :
-            _brm_collect_data!(data, op; skip=skip_data, masked)
+            _brm_collect_member_data!(data, op, seen; skip=skip_data, masked) :
+            _brm_collect_data!(data, op, seen; skip=skip_data, masked)
     end
 
     _BRMBackendContext(brmi, data, prepass, _brm_collect_target_obs(brmi),

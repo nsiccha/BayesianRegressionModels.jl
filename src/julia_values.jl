@@ -171,13 +171,41 @@ end
 _BRMSyntaxIssue(kind, key, statement, written, replacement, detail) =
     _BRMSyntaxIssue(kind, key, statement, written, replacement, detail, "", 0)
 
+# The operands evaluated so far. A name is found by its declaration. A call or
+# a literal array is found by an address it keeps (a column is copied when it is
+# read, its arguments are not) and then by `===`, which compares the arguments'
+# addresses before their content.
+struct _BRMOperandValues
+    declared::_BRMDeclarationTable{Any}
+    nodes::Dict{Ptr{Cvoid},Vector{Tuple{Any,Any}}}
+end
+_BRMOperandValues() = _BRMOperandValues(_BRMDeclarationTable{Any}(),
+    Dict{Ptr{Cvoid},Vector{Tuple{Any,Any}}}())
+_brm_operand_address(@nospecialize(_x)) = nothing
+_brm_operand_address(x::ExprColumn) =
+    ccall(:jl_value_ptr, Ptr{Cvoid}, (Any,), getfield(x, :args))
+_brm_operand_address(x::Array) = ccall(:jl_value_ptr, Ptr{Cvoid}, (Any,), x)
+Base.get!(f::Base.Callable, table::_BRMOperandValues, x::NamedColumn) =
+    get!(f, table.declared, x)
+function Base.get!(f::Base.Callable, table::_BRMOperandValues, @nospecialize(x))
+    address = _brm_operand_address(x)
+    isnothing(address) && return f()
+    for (node, value) in get(table.nodes, address, ())
+        node === x && return value
+    end
+    value = f()
+    push!(get!(Vector{Tuple{Any,Any}}, table.nodes, address), (x, value))
+    value
+end
+
 mutable struct _BRMJuliaValues
     probe::_BRMShapeProbe
-    # Each statement's definition, mapped to the one this pass leaves.
-    payloads::IdDict{Any,Any}
+    # Each declaration, mapped to the definition this pass leaves.
+    payloads::_BRMDeclarationTable{Any}
     issues::Vector{_BRMSyntaxIssue}
-    # Each operand's value, evaluated at most once.
-    operands::IdDict{Any,Any}
+    operands::_BRMOperandValues
+    # Each declaration's shape.
+    shapes::_BRMDeclarationTable{Any}
     key::Symbol
     statement::Any
     # A read no statement binds yet: a fragment's, decided once it is merged.
@@ -195,8 +223,8 @@ function _brm_model_shape_probe(entries)
     for (key, op) in entries
         op isa NamedColumn && !(parent(op) isa MissingColumn) && (declarations[key] = op)
     end
-    _BRMShapeProbe(IdDict{Any,Any}(), declarations, Dict{Symbol,Any}(),
-        IdDict{Any,Any}(), Main, Set{Symbol}())
+    _BRMShapeProbe(_BRMDeclarationTable{Any}(), declarations, Dict{Symbol,Any}(),
+        _BRMDeclarationTable{Any}(), Main, Set{Symbol}())
 end
 
 # Component outputs have the shape of the returned expression. A component
@@ -227,7 +255,7 @@ function _brm_julia_operand(@nospecialize(x), state::_BRMJuliaValues)
             nothing
         end
         isnothing(value) || return value
-        shape = _brm_quiet_operand_shape(x)
+        shape = _brm_quiet_operand_shape(x, state.shapes)
         ismissing(shape) ? missing : shape isa Tuple{Vararg{Int}} ? _BRMShapeOnly(shape) : nothing
     end
 end
@@ -244,10 +272,13 @@ end
 
 # ---- reading a model ----------------------------------------------------------
 
-function _brm_julia_payload(key::Symbol, @nospecialize(payload), state::_BRMJuliaValues)
-    haskey(state.payloads, payload) && return state.payloads[payload]
+# The definition this pass leaves `x`, which the model declares as `key`.
+function _brm_julia_payload(key::Symbol, x::NamedColumn, state::_BRMJuliaValues)
+    known = get(state.payloads, x, nothing)
+    isnothing(known) || return known
+    payload = parent(x)
     # A statement that reads its own name keeps that read as it is.
-    state.payloads[payload] = payload
+    state.payloads[x] = payload
     outer_key, outer_statement = state.key, state.statement
     state.key, state.statement = key, payload
     resolved = try
@@ -255,7 +286,7 @@ function _brm_julia_payload(key::Symbol, @nospecialize(payload), state::_BRMJuli
     finally
         state.key, state.statement = outer_key, outer_statement
     end
-    state.payloads[payload] = resolved
+    state.payloads[x] = resolved
 end
 
 _brm_julia_statement(@nospecialize(payload), ::_BRMJuliaValues) = payload
@@ -310,7 +341,7 @@ _brm_julia_value(@nospecialize(x), ::_BRMJuliaValues) = x
 function _brm_julia_value(x::NamedColumn, state::_BRMJuliaValues)
     payload = parent(x)
     payload isa ExprColumn{<:Union{typeof(assign),typeof(~)}} || return x
-    resolved = _brm_julia_payload(name(x), payload, state)
+    resolved = _brm_julia_payload(name(x), x, state)
     resolved === payload ? x : NamedColumn(name(x), resolved)
 end
 _brm_julia_value(x::Tuple, state::_BRMJuliaValues) =
@@ -363,7 +394,7 @@ function _brm_julia_call(x::ExprColumn, state::_BRMJuliaValues, written::ExprCol
     args = getargs(x)
     kwargs = getkwargs(x)
     # A call on scalars alone is Julia's already, whatever it is.
-    all(arg -> isequal(_brm_quiet_operand_shape(arg), ()), args) && isempty(kwargs) && return x
+    all(arg -> isequal(_brm_quiet_operand_shape(arg, state.shapes), ()), args) && isempty(kwargs) && return x
     values = Any[_brm_julia_operand(arg, state) for arg in args]
     keywords = NamedTuple{keys(kwargs)}(Tuple(Any[
         _brm_julia_operand(value, state) for value in Base.values(kwargs)]))
@@ -1047,12 +1078,13 @@ end
 Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRMI),
         locations, final::Bool)
     entries = _brm_operation_entries(brmi)
-    state = _BRMJuliaValues(_brm_model_shape_probe(entries), IdDict{Any,Any}(),
-        _BRMSyntaxIssue[], IdDict{Any,Any}(), :model, nothing, false, final)
+    state = _BRMJuliaValues(_brm_model_shape_probe(entries), _BRMDeclarationTable{Any}(),
+        _BRMSyntaxIssue[], _BRMOperandValues(), _BRMDeclarationTable{Any}(),
+        :model, nothing, false, final)
     resolved = Any[]
     for (key, op) in entries
         if op isa NamedColumn && parent(op) isa ExprColumn{<:Union{typeof(assign),typeof(~)}}
-            payload = _brm_julia_payload(key, parent(op), state)
+            payload = _brm_julia_payload(key, op, state)
             push!(resolved, payload === parent(op) ? op : NamedColumn(name(op), payload))
         else
             push!(resolved, op)
