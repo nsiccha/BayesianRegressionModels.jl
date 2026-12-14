@@ -50,7 +50,7 @@ cell_component_model(data) = @brm data begin
     mu ~ 1 + (1 | win)
     @plate for i in eachindex(mu)
         cell ~ cell_calibration(wc[i], s)
-        y[i] ~ Normal(mu[i] .+ cell .* w[i], sigma)
+        y[i] .~ Normal.(mu[i] .+ cell .* w[i], sigma)
     end
 end
 
