@@ -18,6 +18,9 @@ end
 # `f` with `broadcast=true`: the component a `@plate` cell's `f.(args...)` has.
 _brmd_called(f,keywords) = f,keywords
 _brmd_called(call::_BRMBroadcastCall,keywords) = call.f,merge(keywords,(;broadcast=true))
+# Julia's whole-array call of a function whose plain node is its entrywise call
+# (`M ^ 2`, `exp(M)`) is that function's with `whole_array=true`.
+_brmd_called(call::_BRMJuliaCall,keywords) = call.f,merge(keywords,(;whole_array=true))
 # A transform fitted on a field's axis reads it at the row positions: `x[i]`.
 _brmd_snapshot(x::_BRMIndexedSource) = (; callable=getindex,
     arguments=map(_brmd_snapshot,(x.value,x.index)), keywords=(;))

@@ -104,7 +104,7 @@ brm_description_math(_c::BRMDescriptionContext, x::Symbol) = _brmd_identifier(x)
 function brm_description_math(c::BRMDescriptionContext,x::NamedTuple)
     haskey(x,:size) && haskey(x,:values) && return "\\operatorname{"*_brmd_text(c,:math_reshape)*"}\\left("*
         brm_description_math(c,x.values)*","*join(x.size,",")*"\\right)"
-    all(k->haskey(x,k),(:callable,:arguments,:keywords)) && return _brmd_call_math(x.callable,
+    all(k->haskey(x,k),(:callable,:arguments,:keywords)) && return _brmd_applied_math(x.callable,
         map(a->brm_description_math(c,a),x.arguments),x.keywords,c)
     haskey(x,:columns) && return brm_description_math(c,x.columns)
     "\\left\\{"*join((_brmd_identifier(k)*"="*brm_description_math(c,v) for (k,v) in pairs(x)),";\\,")*"\\right\\}"
@@ -141,8 +141,10 @@ _brmd_connective_operand_math(c,a) = _brmd_predicate(a) && a.callable in (|,&) ?
 _brmd_call_math(f, args, kwargs, c) = _brmd_identifier(_brmd_callable_name(f)) *
     "\\left(" * join((args..., (string(k) * "=" * brm_description_math(c,v)
          for (k,v) in _brmd_written_keywords(kwargs))...), ", ") * "\\right)"
-# `broadcast=true` records a dotted call; it is no keyword of the function.
-_brmd_written_keywords(kwargs) = (k=>v for (k,v) in pairs(kwargs) if !(k===:broadcast && v===true))
+# `broadcast=true` records a dotted call and `whole_array=true` one of the whole
+# array; neither is a keyword of the function.
+_brmd_written_keywords(kwargs) =
+    (k=>v for (k,v) in pairs(kwargs) if !(k in (:broadcast,:whole_array) && v===true))
 # The built-in description of a function that reads a whole array (a total, a
 # concatenation, a transpose) is not that of its dotted call, which applies it
 # within each entry: `sum.(v)` is no total. Such a call stays a gap, written with
@@ -153,6 +155,24 @@ _brmd_reads_array(::Union{typeof(sum),typeof(cumsum),typeof(maximum),typeof(mini
     typeof(eachrow),typeof(eachcol),typeof(range),typeof(getindex),Colon}) = true
 _brmd_dotted_array_call(x) = x.kind===:call && get(x.keywords,:broadcast,false)===true &&
     _brmd_reads_array(x.callable)
+# Julia's undotted `M ^ 2`, `exp(M)` and `A * B * C` of matrices are other values
+# than the entrywise calls, which BRM writes `{M}^{2}` and `\exp(M)`. Each has a
+# sentence of its own, and the power and the exponential a notation; a product
+# is written as that of two matrices. SBBRMI emits no other whole-array call: a
+# function added there without a fragment here is a gap named by the function.
+_brmd_whole_array(kwargs) = get(kwargs,:whole_array,false)===true
+_brmd_applied_math(f,args,kwargs,c) = _brmd_whole_array(kwargs) ?
+    _brmd_whole_array_math(f,args,c) : _brmd_call_math(f,args,kwargs,c)
+_brmd_whole_array_math(f,args,c) = _brmd_whole_array_math(_brmd_callable_name(f),args,c)
+_brmd_whole_array_math(name::Symbol,args,c) = "\\operatorname{"*_brmd_escape(name)*"}_{\\mathrm{"*
+    _brmd_text(c,:math_matrix)*"}}\\left("*join(args,", ")*"\\right)"
+_brmd_whole_array_math(::typeof(^),args,c) = _brmd_whole_array_math(:pow,args,c)
+_brmd_whole_array_math(::typeof(*),args,c) = _brmd_call_math(*,args,(;),c)
+_brmd_whole_array_fragment(_f,_c) = nothing
+for (f,text) in ((^)=>:matrix_power,exp=>:matrix_exponential,(*)=>:matrix_product)
+    @eval _brmd_whole_array_fragment(::$(typeof(f)),c) =
+        BRMDescriptionFragment(prose=(_brmd_text(c,$(QuoteNode(text))),),covers=(c.id,))
+end
 _brmd_call_name(x) = _brmd_dotted_array_call(x) ? Symbol(_brmd_callable_name(x.callable),:.) :
     _brmd_callable_name(x.callable)
 _brmd_call_math(::typeof(+), args, _kwargs, _c) = "\\left(" * join(args," + ") * "\\right)"
@@ -832,6 +852,7 @@ function _brmd_builtin_fragment(c)
     _brmd_builtin_kind(Val(c.kind),c)
 end
 _brmd_builtin_kind(::Val{:call},c) = _brmd_dotted_array_call(c) ? nothing :
+    _brmd_whole_array(c.keywords) ? _brmd_whole_array_fragment(c.callable,c) :
     _brmd_builtin_call(c.callable,c)
 _brmd_builtin_kind(::Val{:submodel},c) = BRMDescriptionFragment(covers=(c.id,))
 _brmd_builtin_kind(::Val{:submodel_output},c)=BRMDescriptionFragment(

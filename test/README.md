@@ -2720,6 +2720,8 @@ julia --startup-file=no --project=test test/description_cell_functions.jl
 function it applies: StanBlocks' `inv_logit`, a qualified name, an alias, and a
 model's own function through its hook. It also checks that a dotted function of
 a whole array, `sum.(v)`, stays a coverage gap and is written with its dot.
+The matrix power `M ^ 2`, the matrix exponential `exp(M)` and a product of three
+matrices are described, in English and German, apart from their dotted calls.
 
 ```sh
 julia --startup-file=no --project=test test/description_dotted_calls.jl
