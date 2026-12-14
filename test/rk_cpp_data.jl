@@ -491,4 +491,28 @@ end
     @test_throws ArgumentError entry_kernel(rk_nd; want=:data)
     prep_nd = prepare(entry_kernel(rk_nd; want=:data, record=:inputs))
     @test Base.invokelatest(prep_nd, (; data = 3, y = [1.0, 2.0])) == (; b_length = 3)
+
+    # 4. RKPPL default empty `gradient=()` / `gradient=nothing` and `have=()` / `have=nothing`
+    ce_base = cpp_entry(rk_nd; want=:data, name=:nd_data)
+    ce_grad_empty = cpp_entry(rk_nd; want=:data, name=:nd_data, gradient=())
+    ce_grad_nothing = cpp_entry(rk_nd; want=:data, name=:nd_data, gradient=nothing)
+    ce_both_empty = cpp_entry(rk_nd; want=:data, name=:nd_data, gradient=(), have=())
+    @test cpp_header(ce_grad_empty) == cpp_header(ce_base)
+    @test cpp_header(ce_grad_nothing) == cpp_header(ce_base)
+    @test cpp_header(ce_both_empty) == cpp_header(ce_base)
+    src_base = cpp_source(rk_nd; want=:data, name=:nd_data)
+    @test cpp_source(rk_nd; want=:data, name=:nd_data, gradient=()) == src_base
+    @test cpp_source(rk_nd; want=:data, name=:nd_data, gradient=nothing, have=nothing) == src_base
+    @test cpp_source(rk_nd; want=:data, name=:nd_data, gradient=(), have=()) == src_base
+    @test cpp_r_bindings(rk_nd; want=:data, name=:nd_data, gradient=()) ==
+          cpp_r_bindings(rk_nd; want=:data, name=:nd_data)
+    @test cpp_wasm_bindings(rk_nd; want=:data, name=:nd_data, gradient=(), have=()).js ==
+          cpp_wasm_bindings(rk_nd; want=:data, name=:nd_data).js
+    prep_nd_have = prepare(entry_kernel(rk_nd; want=:data, record=:inputs, have=()))
+    @test Base.invokelatest(prep_nd_have, (; data = 4, y = [1.0, 2.0])) == (; b_length = 4)
+    @test_throws ArgumentError cpp_entry(rk_nd; want=:data, name=:nd_data, gradient=:unconstrained)
+    @test_throws ArgumentError cpp_source(rk_nd; want=:data, name=:nd_data, gradient=:unconstrained)
+    @test_throws ArgumentError cpp_entry(rk_nd; want=:data, name=:nd_data, have=(:data,))
+    @test_throws ArgumentError cpp_source(rk_nd; want=:data, name=:nd_data, have=(:data,))
+    @test_throws ArgumentError entry_kernel(rk_nd; want=:data, record=:inputs, have=(:data,))
 end
