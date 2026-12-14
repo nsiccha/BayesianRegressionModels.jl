@@ -57,7 +57,8 @@ function _brmd_value(x::ExprColumn, env, id)
         end
     end
     coordinates=_brmd_vector_prior_coordinates(env,getf(x),args,id)
-    _brmd_component(env, id, :call, getf(x), args, kwargs;extra_children=(included...,coordinates...),
+    callable,kwargs=_brmd_called(getf(x),kwargs)
+    _brmd_component(env, id, :call, callable, args, kwargs;extra_children=(included...,coordinates...),
         argument_children=isempty(coordinates))
 end
 

@@ -108,7 +108,8 @@ function _brmd_plate_elementwise_rows(c, x::BRMDescriptionComponent)
 end
 function _brmd_plate_sum_math(c, x)
     plate = _brmd_cell_plate(c)
-    (plate === nothing || haskey(c.provenance, :plate_rows) || length(x.arguments) != 1) && return nothing
+    (plate === nothing || haskey(c.provenance, :plate_rows) || length(x.arguments) != 1 ||
+        _brmd_dotted_array_call(x)) && return nothing
     sets = _brmd_plate_elementwise_rows(c, only(x.arguments))
     (sets === nothing || length(unique(sets)) != 1) && return nothing
     rows = only(unique(sets))

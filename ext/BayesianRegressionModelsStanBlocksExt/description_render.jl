@@ -47,6 +47,11 @@ end
 _brmd_builtin_call(::typeof(StanBlocks.stan.builtin.rep_matrix),c)=BRMDescriptionFragment(
     prose=(_brmd_text(c,:matrix_replication),),covers=(c.id,))
 
+_brmd_reads_array(::Union{typeof(StanBlocks.stan.builtin.dims),
+    typeof(StanBlocks.stan.builtin.to_vector),typeof(StanBlocks.stan.builtin.to_matrix),
+    typeof(StanBlocks.stan.builtin.reshape),typeof(StanBlocks.stan.builtin.rep_vector),
+    typeof(StanBlocks.stan.builtin.rep_matrix)}) = true
+
 _brmd_callable_name(f::Union{StanBlocks.ValueUDF,StanBlocks.ValueFamily}) = f.label
 
 brm_description_math(_c::BRMDescriptionContext,x::Union{Function,Type,StanBlocks.ValueUDF,StanBlocks.ValueFamily,StanBlocks.SlicModel}) =
@@ -73,6 +78,8 @@ function brm_description_math(c::BRMDescriptionContext, x::BRMDescriptionCompone
     end
     get(x.provenance,:concatenation,false) &&
         return "\\left["*join((brm_description_math(c,a) for a in x.arguments),";\\ ")*"\\right]"
+    _brmd_dotted_array_call(x) && return _brmd_identifier(_brmd_call_name(x))*
+        "\\left("*join((brm_description_math(c,a) for a in x.arguments),", ")*"\\right)"
     if x.callable===sum
         rows=_brmd_plate_sum_math(c,x)
         isnothing(rows) || return rows

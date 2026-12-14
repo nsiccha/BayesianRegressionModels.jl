@@ -2678,6 +2678,15 @@ StanBlocks' `reshape(v, m, n)` as the column-major fill, and StatsFuns'
 julia --startup-file=no --project=test test/description_cell_functions.jl
 ```
 
+`description_dotted_calls.jl` describes a dotted model-scope call by the
+function it applies: StanBlocks' `inv_logit`, a qualified name, an alias, and a
+model's own function through its hook. It also checks that a dotted function of
+a whole array, `sum.(v)`, stays a coverage gap and is written with its dot.
+
+```sh
+julia --startup-file=no --project=test test/description_dotted_calls.jl
+```
+
 `description_link_callables.jl` describes the `logit` and `logistic` links as
 the fitted model evaluates them, in English and German: a formula's
 `logit(p) ~ 1 + x`, and a cell's `logistic(eta[i])`, `logistic.(u[i])` and
