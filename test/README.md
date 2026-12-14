@@ -3290,6 +3290,29 @@ latent by name on both backends, and frozen replay onto the fit's cells and
 its refusal for new cells, the refusals, and one known gap: a law reading a
 top-level vector parameter at the cell (`b[i]`), which BRM's RK preparation
 refuses as a per-subject linear predictor.
+`cell_latent_dirichlet.jl` checks a simplex per `@plate` cell
+(`theta ~ Dirichlet(K, a)`, `theta ~ Dirichlet(alpha)`) on both backends. It
+compares the density of the cell's coordinates with an independent reading,
+and RKBRMI with SBBRMI through `brm_coordinate_transport` (value and gradient),
+for symmetric, per-cell and shared vector concentrations. A concentration the
+model samples takes the log-space stick frame. For it the file checks the
+density against an independent stick reading at K = 2 and 3, and checks
+the density against a 512-bit calculation at concentrations of 1e-3 and 1e-6,
+where one weight in each cell underflows. Both backends must give matching
+finite values and gradients. It also checks `Dirichlet(alpha_n .* beta)` on
+SBBRMI by a push-forward of the law through Stan's map, plus starts and draws
+in both frames, SVI ownership of each cell's simplex, and the refusals. RKBRMI
+cannot yet size a cell from a sampled vector (`Dirichlet(conc)`); the file pins
+that refusal. Run
+`julia --startup-file=no --project=test test/cell_latent_dirichlet.jl`; it
+accepts its testset names as filters.
+`rk_jax_cell_dirichlet.jl` compares the emitted JAX density, query components,
+constrained weights and gradients with native calculations. For learned
+scalar concentrations it checks one- and three-component cells at ordinary
+and small concentrations, including a point where weights round to zero.
+ReparametrizableDistributions 0.3.2 supplies the JAX translation of
+`dirichlet_log_simplex!`. Use `BRM_JAX_REQUIRE=1` with
+`RK_JAX_PYTHON` pointing to a Python with JAX for the export checks.
 `rk_grouped_bounded_response.jl` gathers observed rows before bounded-response
 validation and keeps scalar or row-specific censoring, truncation and interval
 bounds aligned with uneven/empty subject cells. Complete source replay,

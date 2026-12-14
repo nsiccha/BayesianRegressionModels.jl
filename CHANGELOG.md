@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.12
+
+- Both backends now use non-centred, log-space stick breaking for a simplex
+  such as `theta ~ Dirichlet(K, a)` inside an `@plate` when the model samples
+  `a`. Computing the density and Jacobian together keeps the target finite
+  even when a tiny weight rounds to zero. SBBRMI also handles a sampled
+  vector concentration such as `alpha .* beta`. RKBRMI still needs the
+  simplex width to follow from data.
+- Cells, draws and `brm_start` still use simplex weights. Data-only
+  concentrations keep their existing coordinates.
+- RKBRMI exports cells with a learned scalar concentration to JAX, including
+  gradients with respect to the concentration and stick coordinates. BRM now
+  requires ReparametrizableDistributions 0.3.2 for its JAX translation of
+  `dirichlet_log_simplex!`.
+- **Breaking:** The unconstrained coordinates change for cells with sampled
+  concentrations. Use the version that made the fit to resume checkpoints
+  or replay stored unconstrained draws and fitted states.
+
 ## 0.3.11
 
 - Data-free replay (`RKBRMI(brmi, state)`) now recognizes 0.2.x → 0.3 explicit

@@ -99,6 +99,11 @@ function brm_cell_dirichlet end
 function brm_cell_dirichlet_lpdf end
 function brm_cell_dirichlet_lpdfs end
 function brm_cell_dirichlet_rng end
+function brm_cell_stick_dirichlet end
+function brm_cell_stick_dirichlet_lpdf end
+function brm_cell_stick_dirichlet_lpdfs end
+function brm_cell_stick_dirichlet_rng end
+function brm_cell_stick_values end
 function brm_cell_vector_arg end
 function brm_censored_delay end
 function brm_censored_delay_lpdf end

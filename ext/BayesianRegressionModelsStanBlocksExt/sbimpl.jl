@@ -3996,6 +3996,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     # A data-only assignment becomes a data field the same way, evaluated here
     # from this model's data (user decision `1tb1jrg`).
     brmi, _ = _brm_resolve_data_assignments(brmi; prefix="sbimpl")
+    data[_SB_STICK_CELLS_KEY] = _brm_stick_cells(brmi)
     data[_SB_CELL_FORMULA_BINDINGS_KEY] = Dict(_brm_operation_entries(brmi))
     # Predictors whose intercept an ordinal response's thresholds supply: their
     # categorical terms stay treatment-coded (see `_brm_cellmeans_block`).
@@ -4193,6 +4194,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     # StanBlocks stores a cell's non-collected output `tot` as `<target>_tot`;
     # a model-scope read of `tot` reads that carrier, adding no second one.
     pop!(data, _SB_KERNEL_OUTPUT_READS_KEY)
+    pop!(data, _SB_STICK_CELLS_KEY)
     for (output, target) in output_reads
         carrier = Symbol(target, :_, output)
         map!(stmt -> _sb_subst_model_scope(stmt, output, carrier), stmts, stmts)

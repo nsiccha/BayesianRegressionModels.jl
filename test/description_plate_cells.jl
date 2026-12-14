@@ -129,6 +129,17 @@ end
     @test "\\mathrm{theta}\\sim{}\\operatorname{dirichlet}(\\mathrm{n},\\mathrm{alpha0})" in r.equations
     @test !occursin("_brm_", brm_description_markdown(r))
     @test r.complete == describe(simplex; texts=description_texts(:de)).complete
+    learned = @brm (; y=[0.1, 0.4], n=3) begin
+        a ~ LogNormal(0.0, 0.5)
+        @plate for i in eachindex(y)
+            theta ~ Dirichlet(n, a)
+            y[i] ~ Normal(theta[1], 0.2)
+        end
+    end
+    r = describe(learned)
+    @test r.complete && describe(learned; texts=description_texts(:de)).complete
+    @test "\\mathrm{theta}\\sim{}\\operatorname{dirichlet}(\\mathrm{n},\\mathrm{a})" in r.equations
+    @test !occursin("_brm_", brm_description_markdown(r))
 end
 
 @testset "a collected output and a grouped response read as written" begin

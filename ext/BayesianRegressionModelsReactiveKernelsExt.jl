@@ -161,12 +161,13 @@ ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMCellDirichlet}, args, shap
         unconstrain=(w, shape, n, total, rest...) -> _brm_simplex_unconstrain(w),
         logjac=(u, shape, n, total, rest...) -> sum(BRM._brm_shares_log_values(u, total)))
 
-function _brm_simplex_unconstrain(w)
+function _brm_check_cell_simplex(w)
     isapprox(sum(w), 1; rtol=1e-8) && all(>(0), w) || throw(ArgumentError(
         "a `Dirichlet` cell latent's values must be positive and sum to 1: they sum " *
         "to $(sum(w))"))
-    BRM._brm_shares_coordinates(w)
+    w
 end
+_brm_simplex_unconstrain(w) = BRM._brm_shares_coordinates(_brm_check_cell_simplex(w))
 
 @inline ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMCellDirichlet, w) =
     BRM._brm_cell_dirichlet_logpdf(w, d.args...)
@@ -183,6 +184,49 @@ ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMCellDirichlet},
     ::NTuple{4,Any}) = _brm_symmetric_dirichlet_density
 ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMCellDirichlet},
     ::NTuple{3,Any}) = _brm_dirichlet_density
+
+# The same simplex for a concentration the model samples
+# (src/cell_total_coordinates.jl, "The stick frame"):
+# `theta[i] ~ _BRMCellStickDirichlet(K, 1.0, args…)` packs the `K - 1` stick
+# coordinates of ReparametrizableDistributions' `dirichlet_log_simplex!`, which
+# SBBRMI samples through StanBlocks' `dirichlet_stick_*` functions. The
+# coordinates' density, the Dirichlet with the map's Jacobian, is one term per
+# stick computed from the coordinates: it is the geometry's `logjac`, and the
+# law adds nothing at the simplex. Split into the Dirichlet at `theta` and a
+# Jacobian, the two would cancel to rounding error at a concentration near
+# 1e-12, and the first is `+Inf` once a weight underflows. The endpoints name
+# every argument: the concentration is a sampled value.
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMCellStickDirichlet}, args, shape)
+    symmetric = length(args) == 4
+    ReactiveKernelsPPL.ParameterGeometry((args[1],), :($(args[1]) - 1); support=:positive,
+        constrain=symmetric ? _brm_stick_constrain_symmetric : _brm_stick_constrain,
+        unconstrain=symmetric ? _brm_stick_unconstrain_symmetric : _brm_stick_unconstrain,
+        logjac=symmetric ? _brm_stick_logjac_symmetric : _brm_stick_logjac)
+end
+_brm_stick_constrain_symmetric(u, shape, n, total, K, a) = BRM._brm_stick_values(u, n, K, a)
+_brm_stick_constrain(u, shape, n, total, alpha) = BRM._brm_stick_values(u, n, alpha)
+_brm_stick_logjac_symmetric(u, shape, n, total, K, a) = BRM._brm_stick_logdensity(u, n, K, a)
+_brm_stick_logjac(u, shape, n, total, alpha) = BRM._brm_stick_logdensity(u, n, alpha)
+_brm_stick_unconstrain_symmetric(w, shape, n, total, K, a) =
+    BRM._brm_stick_coordinates(_brm_check_cell_simplex(w), n, K, a)
+_brm_stick_unconstrain(w, shape, n, total, alpha) =
+    BRM._brm_stick_coordinates(_brm_check_cell_simplex(w), n, alpha)
+
+@inline ReactiveKernelsPPL.sampling_logdensity(::BRM._BRMCellStickDirichlet, w) = zero(eltype(w))
+
+# As for the data-only simplex, expose each constructor's density directly
+# to the graph. The geometry above already scored the sticks, so this term
+# is zero even when a constrained weight has rounded to zero.
+@kernel _brm_symmetric_stick_prior(w, n, total, K, a) = begin
+    return zero(eltype(w))
+end
+@kernel _brm_stick_prior(w, n, total, alpha) = begin
+    return zero(eltype(w))
+end
+ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMCellStickDirichlet},
+    ::NTuple{4,Any}) = _brm_symmetric_stick_prior
+ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMCellStickDirichlet},
+    ::NTuple{3,Any}) = _brm_stick_prior
 
 # The grouped entries of `mi(x)::shares(total, rows)`
 # (src/cell_total_coordinates.jl) are one joint latent of the completion,

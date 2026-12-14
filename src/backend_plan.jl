@@ -2114,6 +2114,28 @@ _brm_reads_model_value(term::ExprColumn) =
     any(_brm_reads_model_value, values(getkwargs(term)))
 _brm_reads_model_value(_term) = false
 
+# Whether an expression's value changes with what the model samples: it reads
+# a parameter, a predictor, a cell's output or a value computed from one. An
+# authored assignment counts by what it reads, so one of literals alone does
+# not (a data-only assignment is a data column once
+# `_brm_resolve_data_assignments` has bound it).
+_brm_reads_sampled(term) = _brm_reads_sampled(term, _BRMVisitedDeclarations())
+_brm_reads_sampled(term::NamedColumn, seen) =
+    _brm_first_visit!(seen, term) ? _brm_named_reads_sampled(parent(term), seen) : false
+_brm_reads_sampled(term::ExprColumn, seen) =
+    any(arg -> _brm_reads_sampled(arg, seen), getargs(term)) ||
+    any(arg -> _brm_reads_sampled(arg, seen), values(getkwargs(term)))
+# `constant(expr)` reads fields of the data, never a model value.
+_brm_reads_sampled(::ExprColumn{typeof(constant)}, _seen) = false
+_brm_reads_sampled(terms::Union{Tuple,AbstractArray{<:AbstractColumn},AbstractArray{Any}}, seen) =
+    any(term -> _brm_reads_sampled(term, seen), terms)
+_brm_reads_sampled(_term, _seen) = false
+_brm_named_reads_sampled(::DataColumn, _seen) = false
+_brm_named_reads_sampled(::ExprColumn{typeof(constant)}, _seen) = false
+_brm_named_reads_sampled(op::ExprColumn{typeof(assign)}, seen) =
+    _brm_reads_sampled(last(getargs(op, 2)), seen)
+_brm_named_reads_sampled(_parent, _seen) = true
+
 # A BRM DSL term head (`mo`, `me`, `s`, `t2`, `gp`, `hsgp`, `ar`, `dar`, `mo1`) is a
 # parameter-owning special term, NOT a pure data function: it carries no method
 # that accepts a materialized data value, so broadcasting it as if it were
