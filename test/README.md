@@ -2991,6 +2991,12 @@ requires the JAX pane to read "This model has no JAX module yet." followed by
 the exporter's own `JAXEmissionError`, not a particular message. Once the
 model translates, it requires the emitted module.
 
+`api_docstrings.jl` parses every `@docs` block in `docs/src/api.md` and verifies
+that each listed binding has a docstring registered in `BayesianRegressionModels`
+or its `StanBlocks` extension (guarding against detached docstrings such as
+putting a `const` or helper between a docstring and its function before
+`Docs.yml` runs). Run it with `julia --project=test test/api_docstrings.jl`.
+
 ## Chunking heavy suites
 
 `rk_retained_transport.jl` attaches `RKBRMI(brmi, artifact.plan, built)` to
