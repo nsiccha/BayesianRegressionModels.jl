@@ -16,7 +16,9 @@
 # (`eachindex(subject)` for `eachindex(y)`), which refused every state of a
 # model with such a plate exported by 0.2.415 or earlier (snag
 # `data-free-replay-5d3abb2c`). No statement names that column, so
-# `_rk_stored_program` reads it from the program this BRM emits.
+# `_rk_stored_program` reads it from the program this BRM emits. A ragged join
+# whose predictor reads a column twice wrote that column twice; it is written
+# once from 0.3.0.
 #
 # `test/fitted_state_programs/<version>.txt` holds the fitted-state program of
 # each model of `fitted_state_version_models.jl` as that released version
@@ -226,6 +228,14 @@ end
         "statement: r_4 = brm_ragged_rows_shared(r_2, [:b, :g, :b], g, (b,))"
     @test rewrite("statement: r_5 = brm_ragged_rows([:a, :g, :c], g, c)") ==
         "statement: r_5 = brm_ragged_rows([:a, :g, :c], g, c, ())"
+    # A column written once per read of it is written once; the names before
+    # the columns' are kept, also where one is a column's.
+    @test rewrite("statement: r_6 = brm_ragged_rows([:a, :g, :c, :a, :g, :a], g, c, (a, g, a))") ==
+        "statement: r_6 = brm_ragged_rows([:a, :g, :c, :a, :g], g, c, (a, g))"
+    @test rewrite("statement: r_7 = brm_ragged_rows_ordered([:m, :g, :c, :o, :a, :a], g, c, o, a, a)") ==
+        "statement: r_7 = brm_ragged_rows_ordered([:m, :g, :c, :o, :a], g, c, o, (a,))"
+    @test rewrite("statement: r_8 = brm_ragged_rows_shared(r_6, [:m, :g, :a, :b, :a], g, (a, b, a))") ==
+        "statement: r_8 = brm_ragged_rows_shared(r_6, [:m, :g, :a, :b], g, (a, b))"
     # This BRM's form, other statements and text that does not parse are kept.
     for kept in ("statement: r_2 = brm_ragged_rows([:a, :g, :c, :a], g, c, (a,))",
             "statement: r_2 = brm_ragged_rows_shared(r_1, [:a, :g, :a], g, (a,))",
@@ -237,6 +247,32 @@ end
     # The 0.2.228 rewrite still applies.
     @test rewrite("definition: #= /fleet/job-a/checkout/src/kernels.jl:12 =# ReactiveKernels.@kernel(f(x) = x)") ==
         "definition: #= line 0 =# ReactiveKernels.@kernel(f(x) = x)"
+end
+
+# A predictor that reads a column twice, gathered by the cells of a plate. BRM
+# wrote the column in the join's partition once per read until it wrote each
+# once (snag `builder-exponent-53370bcf`).
+@stestset "a state whose join repeats a column replays as this BRM's own export" begin
+    build(d) = @brm d begin
+        sigma ~ Exponential(1)
+        b ~ Normal(0, 1)
+        log_rate ~ 1 + t + w + offset(b .* t)
+        rows = groups(g => cell)
+        @plate for k in eachindex(total)
+            total[k] ~ Normal(sum(exp.(log_rate[rows[k]])), sigma)
+        end
+    end
+    data = (; t=[0.1, 0.4, 0.2, 0.9, 0.5], w=[1.0, 0.3, 0.7, 0.2, 0.6], g=[1, 1, 2, 3, 3],
+        cell=[1, 2, 3], total=[2.1, 1.3, 2.9])
+    state = brm_fitted_state(RKBRMI(build(data)))
+    once, twice = "brm_ragged_rows([:log_rate, :g, :cell, :t, :w], g, cell, (t, w))",
+        "brm_ragged_rows([:log_rate, :g, :cell, :t, :w, :t], g, cell, (t, w, t))"
+    @test count(contains(once), state.program) == 1
+    old = with_program(state, map(text -> replace(text, once => twice), state.program))
+    @test old.program != state.program
+    a, b = RKBRMI(build(data), old), RKBRMI(build(data), state)
+    @test isequal(rk_bound_data(a), rk_bound_data(b))
+    @test brm_fitted_state(a).program == state.program
 end
 
 @stestset "a stored program that differs in what it computes is still refused" begin

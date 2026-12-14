@@ -456,9 +456,10 @@ end
 # How the graph computes a ragged join's row partition from its bound raw
 # columns (`brm_ragged_rows`), or `nothing` when no column labels the cells
 # (a `groups(g)` plate): the partition is then a planned input. The axis
-# columns checked against `group` are an LP's data columns, or the joined
-# column itself unless it is a response, which a design may omit. `observed`
-# marks a response, whose design check refuses an entry in no cell.
+# columns checked against `group` are an LP's data columns, each once however
+# often the LP reads it, or the joined column itself unless it is a response,
+# which a design may omit. `observed` marks a response, whose design check
+# refuses an entry in no cell.
 function _rk_kernel_partition_source!(columns, value, group, cell_column, order,
         is_lp::Bool, observed::Bool)
     cell_column === nothing && return nothing
@@ -472,7 +473,7 @@ function _rk_kernel_partition_source!(columns, value, group, cell_column, order,
         get!(columns, column, values)
     end
     (; x=name(value), group=name(group), cell=name(cell_column), order=order_name,
-        axes=Symbol[first(axis) for axis in axes], observed)
+        axes=unique(Symbol[first(axis) for axis in axes]), observed)
 end
 
 # Each data input's subject count; an absent replay response has none.
