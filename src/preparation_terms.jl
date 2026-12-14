@@ -98,7 +98,8 @@ function _brm_prepare_term(term::ExprColumn{typeof(t2)}, target::Symbol,
         _brm_term_prior_expression(term, target, context, :term_sd;
             component=(:rr, :rn, :nr)[index])
     end
-    state = (; target, fit, Xfixed, Zrr, Zrn, Znr, sd_priors)
+    state = (; target, fit, Xfixed, Zrr, Zrn, Znr, sd_priors,
+        k_source=_brm_t2_k_source(getkwargs(term)))
     _BRMPreparedTerm(t2, sources, state, sources)
 end
 

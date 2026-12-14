@@ -54,6 +54,80 @@ function _brm_setting_fields(kw, keys)
     Tuple(fields)
 end
 
+# Declaration-level provenance of a smooth term's numeric settings (`k`, `c`,
+# `period`, `domain`, `anchor`, `cov_by` code) for first-fit C++ data entries
+# (`src/rk_cpp_data.jl`). Each scalar entry is `(:field, sym)` for a bound data
+# field or `(:literal, val)` for a literal; an axis setting backed by a vector
+# data field is `(:vector, sym)`.
+function _brm_scalar_option_source(raw)
+    if raw isa NamedColumn && parent(raw) isa DataColumn
+        return (:field, name(raw))
+    end
+    (:literal, raw)
+end
+
+function _brm_axis_option_source(raw, n_axes::Int)
+    if raw isa NamedColumn && parent(raw) isa DataColumn
+        val = parent(parent(raw))
+        val isa AbstractVector && return (:vector, name(raw))
+        return ntuple(_ -> (:field, name(raw)), n_axes)
+    elseif raw isa Tuple
+        return Tuple(_brm_scalar_option_source(item) for item in raw)
+    elseif raw isa AbstractVector
+        return Tuple((:literal, item) for item in raw)
+    end
+    ntuple(_ -> (:literal, raw), n_axes)
+end
+
+function _brm_domain_pair_source(item)
+    if item isa NamedColumn && parent(item) isa DataColumn
+        val = parent(parent(item))
+        if val isa AbstractVector && length(val) == 2
+            return ((:index, name(item), 1), (:index, name(item), 2))
+        end
+        return nothing
+    elseif (item isa Tuple || item isa AbstractVector) && length(item) == 2
+        return (_brm_scalar_option_source(item[1]), _brm_scalar_option_source(item[2]))
+    end
+    nothing
+end
+
+function _brm_hsgp_domain_source(kw, n_axes::Int)
+    haskey(kw, :domain) || return nothing
+    raw = kw[:domain]
+    if n_axes == 1
+        if raw isa NamedColumn && parent(raw) isa DataColumn
+            pair = _brm_domain_pair_source(raw)
+            return pair === nothing ? nothing : (pair,)
+        elseif (raw isa Tuple || raw isa AbstractVector) && length(raw) == 2 &&
+                !(first(raw) isa Tuple || first(raw) isa AbstractVector)
+            pair = _brm_domain_pair_source(raw)
+            return pair === nothing ? nothing : (pair,)
+        end
+    end
+    if (raw isa Tuple || raw isa AbstractVector) && length(raw) == n_axes
+        pairs = Tuple(_brm_domain_pair_source(item) for item in raw)
+        any(isnothing, pairs) && return nothing
+        return pairs
+    end
+    nothing
+end
+
+function _brm_hsgp_setting_sources(kw, n_axes::Int, choice)
+    k = _brm_axis_option_source(get(kw, :k, 20), n_axes)
+    c = haskey(kw, :domain) ? nothing : _brm_axis_option_source(get(kw, :c, 1.5), n_axes)
+    period = haskey(kw, :period) ? _brm_scalar_option_source(kw[:period]) : nothing
+    domain = _brm_hsgp_domain_source(kw, n_axes)
+    anchor = haskey(kw, :anchor) ? _brm_axis_option_source(kw[:anchor], n_axes) : nothing
+    cov_code = choice === nothing ? nothing :
+        (choice.source === nothing ? (:literal, choice.code) : (:field, choice.source))
+    (; k, c, period, domain, anchor, cov_code)
+end
+
+function _brm_t2_k_source(kw)
+    _brm_axis_option_source(get(kw, :k, 5), 2)
+end
+
 _brm_hsgp_options(kw, n_axes::Int) = begin
     for key in (:k, :c, :domain, :period, :anchor)
         _brm_check_frozen_setting(:hsgp, key, get(kw, key, nothing))

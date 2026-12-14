@@ -78,9 +78,12 @@ function _brm_prepare_space_periodic_term(term::ExprColumn{typeof(hsgp)},
         [Float64(spatial.rho_lower)] : Float64.(spatial.rho_lower)
     rho_lower = [spatial_floor; Float64(temporal.rho_lower)]
     setting_fields = _brm_setting_fields(kw, (:k, :domain, :period))
+    setting_sources = (; k=_brm_axis_option_source(get(kw, :k, 20), n_axes),
+        domain=_brm_hsgp_domain_source(kw, n_space),
+        period=haskey(kw, :period) ? _brm_scalar_option_source(kw[:period]) : nothing)
     state = (; target, latent=false, cov=:space_periodic, iso,
         K, K_space, K_period, period, fits, orthogonal, at, spatial, temporal,
-        rho_lower, centeredness, setting_fields,
+        rho_lower, centeredness, setting_fields, setting_sources,
         _brm_gp_priors(term, target, context)...)
     deps = (names..., at.source, (first.(setting_fields))...)
     _BRMPreparedTerm(hsgp, names, state, deps)

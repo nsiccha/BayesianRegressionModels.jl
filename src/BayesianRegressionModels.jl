@@ -178,6 +178,7 @@ include("descriptor.jl")
 # The same identity and input inventory for the program an RKBRMI runs, which
 # builds no Stan program (a law with no Stan form is described too).
 include("rk_descriptor.jl")
+include("rk_cpp_data.jl")
 include("transform_constants.jl")
 
 # Post-fit prediction modes — population-level ("no random effects") and

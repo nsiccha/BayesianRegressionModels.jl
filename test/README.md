@@ -33,6 +33,15 @@ bindings together with the sampler. It checks Julia's preparation and log
 density for one week, tied weeks and unsorted weeks with gaps. It needs
 no external compiler.
 
+`rk_cpp_data.jl` checks the `RKBRMI` first-fit C++ data entry surface
+(`entry_data(rk; derived=false)`, `entry_kernel(rk; want=:data)`,
+`cpp_entry(rk; want=:data)`, and `cpp_source(rk; want=:data)`): declaration-only
+inputs on the HSGP + RW + vector-parameter toy model (native and compiled C++17
+end-to-end against `:sampler` across changed sizes and kernels), single-output
+and zero-output models, broader BRM constructs (computed vector/matrix extents,
+fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
+runtime validation, and loud refusals on unsupported host-only constructs.
+
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
 one process:
 

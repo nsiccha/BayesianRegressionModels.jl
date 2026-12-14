@@ -167,6 +167,39 @@ values and gradients at common positions before comparing fits.
 The [JAX example](jax.md) performs that parity check and fits the exported
 model with NumPyro, with reproduction instructions for both runtimes.
 
+## C++ export from declaration inputs
+
+Pass an `RKBRMI` directly to `entry_data`, `entry_kernel`, `cpp_entry`,
+`cpp_source`, `cpp_r_bindings` and `cpp_wasm_bindings` for first-fit C++, R and
+WebAssembly callers that have no Julia runtime:
+
+```julia
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+
+raw = entry_data(rk; derived = false)
+data_entry = cpp_entry(rk; want = :data, name = :model_data)
+sampler_entry = cpp_entry(rk; want = :sampler, name = :model_sampler,
+    gradient = :unconstrained)
+r = cpp_r_bindings([data_entry, sampler_entry])
+wasm = cpp_wasm_bindings([data_entry, sampler_entry])
+```
+
+`entry_data(rk; derived = false)` contains only the fields named in the `@brm`
+declaration. The `want = :data` entry derives BRM's internal lowered inputs
+(declared vector and matrix extents, HSGP modes, `cov_by` codes and kernel
+tables, boundary factors, periods, fixed domains, anchors, `rows=` masks,
+fit-role twins, prior arrays and linear-predictor design matrices) together
+with ReactiveKernelsPPL's `:data` outputs in one call, returning a named record
+that joins directly with the declaration inputs and `unconstrained` for
+`model_sampler` in Julia (`merge(raw, prep)`), R (`c(list(unconstrained = u),
+raw, prep)`) and JavaScript (`{ ...raw, ...prep, unconstrained: u }`).
+
+Frozen-setting replay keeps `replay = true` on `entry_data`, `entry_kernel`,
+`cpp_entry` and `cpp_source` (equivalent to calling ReactiveKernelsPPL's
+`(rk.model, rk_bound_plan(rk))` methods directly). Models whose first-fit
+preparation relies on host-only constructs (such as Julia-fitted factor or
+monotonic level tables) refuse loudly at export time.
+
 ## C++ export of HSGP models
 
 Pass the same model and bound plan to ReactiveKernels' C++ entry emitter:

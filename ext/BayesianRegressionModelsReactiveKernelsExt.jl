@@ -1035,6 +1035,7 @@ Base.@nospecializeinfer function BRM._rk_member_layout_inputs(
 end
 
 include("rk_new_population.jl")
+include("rk_cpp_data.jl")
 
 # Validation reads the graph's data-only definitions, never reevaluates BRM's
 # planning expressions. Reuse materialized columns; RKPPL's frozen_values

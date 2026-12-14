@@ -230,6 +230,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         )
         state = (; target, latent=true, explicit_domain=true, axis_source=source,
                  K, k_data=_brm_hsgp_data_k(kw),
+                 setting_sources=_brm_hsgp_setting_sources(kw, 1, choice),
                  rho_floor_default=_brm_hsgp_default_floor(term, target, context),
                  c, centeredness, cov, choice, iso,
                  period=nothing, fits, center, L, omega2,
@@ -310,6 +311,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         )))
         state = (; target, latent=false, explicit_domain=false, K,
                  k_data=_brm_hsgp_data_k(kw),
+                 setting_sources=_brm_hsgp_setting_sources(kw, length(axes), choice),
                  rho_floor_default=_brm_hsgp_default_floor(term, target, context),
                  c, centeredness,
                  cov, choice, iso, period, prepared..., by=by_state,
@@ -358,6 +360,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
         )))
         state = (; target, latent=false, explicit_domain=!isnothing(domain_fits),
                  K, k_data=_brm_hsgp_data_k(kw),
+                 setting_sources=_brm_hsgp_setting_sources(kw, length(axes), choice),
                  rho_floor_default=_brm_hsgp_default_floor(term, target, context),
                  c, centeredness, cov, choice, iso, period, prepared...,
                  orthogonal, projection_groups, by=by_state, anchor, extrapolate, support, rows,
