@@ -132,15 +132,15 @@ Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI); held_ou
 end
 Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI), held_out,
         fitted_constants)
+    # A frozen `reprocess` replay reads every `constant(...)` at its fitted value.
+    brmi = _brm_evaluate_constants(brmi; fitted=fitted_constants)
     brmi = _rk_hold_out_values(_rk_declare_omitted_responses(brmi), held_out)
     # Model code follows Julia, also in a model no builder finalized.
     brmi = _brm_resolve_prior_addresses(
         _rk_julia_calls_differentiate(_brm_julia_values(brmi; final=true)))
     # A `constant(...)` becomes a named data constant (a number or an array),
-    # which the graph binds: evaluated here, or the fitted value on a frozen
-    # `reprocess` replay.
-    brmi, constants = _brm_resolve_constants(brmi; fitted=fitted_constants,
-        prefix="RK backend")
+    # which the graph binds.
+    brmi, constants = _brm_resolve_constants(brmi; prefix="RK backend")
     # A data-only assignment is planned as a data column and computed in the
     # graph from its own inputs (user decision `1tb1jrg`).
     brmi, assignments = _brm_resolve_data_assignments(brmi; prefix="RK backend")

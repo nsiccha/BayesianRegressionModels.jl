@@ -105,7 +105,12 @@ function _brm_rebind_value(x::ExprColumn{typeof(assign)}, df)
     kwargs = getkwargs(x)
     rebound_kwargs = NamedTuple{keys(kwargs)}(
         map(value -> _brm_rebind_value(value, df), values(kwargs)))
-    ExprColumn(assign, lhs, _brm_rebind_value(rhs, df); rebound_kwargs...)
+    rebound = _brm_rebind_value(rhs, df)
+    if rebound isa ExprColumn{typeof(constant)}
+        value = _brm_replay_constant(df, lhs)
+        isnothing(value) || (rebound = _brm_constant_with(rebound, Some(value)))
+    end
+    ExprColumn(assign, lhs, rebound; rebound_kwargs...)
 end
 function _brm_rebind_value(x::MultiMembershipTerm, df)
     groups = map(
@@ -125,13 +130,14 @@ end
 
 # ---- `name = constant(expr)`: data-calibrated scalars and arrays ----------
 #
-# A backend resolves every constant declaration before lowering: the declared
-# name becomes an ordinary data field (`NamedColumn(name, DataColumn(value))`),
-# exactly what a data container carrying that field produces, so every
-# downstream rule for named scalar or array data applies unchanged. The value
-# is the fitted one when replay supplies it and is otherwise evaluated from the
-# bound inputs. `SBBRMI` records it as a `:constant` preprocessing entry whose
-# `raw_ref` is the `_BRMConstantSource`.
+# The builder evaluates every constant when it binds the data, and the model
+# keeps the value on the declaration. A backend resolves every constant
+# declaration before lowering: the declared name becomes an ordinary data field
+# (`NamedColumn(name, DataColumn(value))`), exactly what a data container
+# carrying that field produces, so every downstream rule for named scalar or
+# array data applies unchanged. The value is the model's, or the fitted one when
+# replay supplies it. `SBBRMI` records it as a `:constant` preprocessing entry
+# whose `raw_ref` is the `_BRMConstantSource`.
 
 # Identity of a constant across builder runs: what it computes, not the
 # closure or data it computed it from.
@@ -172,11 +178,18 @@ end
 
 # Rebinding a constant to a replay frame keeps it evaluable there when the
 # frame carries its inputs, and leaves an absent input unbound instead of
-# refusing: frozen replay restores the fitted value without reading them.
+# refusing: frozen replay restores the fitted value without reading them. The
+# value of the old inputs is dropped, and the new ones are not evaluated here,
+# because a frozen replay never needs them to be (`_brm_evaluate_constants`).
 function _brm_rebind_value(x::ExprColumn{typeof(constant)}, df)
     inputs = map(input -> _brm_rebind_constant_input(input, df), Base.tail(getargs(x)))
-    ExprColumn(constant, first(getargs(x)), inputs...)
+    _brm_constant_with(ExprColumn(constant, first(getargs(x)), inputs...), nothing)
 end
+# The value a replay frame already carries for the constant `key`, or `nothing`
+# (`_BRMReplayData`, rk_reprocess.jl).
+_brm_replay_constant(_df, _key) = nothing
+_brm_replay_constant(frame::_BRMRebindFrame, key::Symbol) =
+    _brm_replay_constant(frame.df, key)
 _brm_rebind_constant_input(input, _df) = input
 _brm_rebind_constant_input(input::NamedColumn, df) =
     _brm_df_has_column(df, name(input)) ?
@@ -191,26 +204,105 @@ _brm_constant_argument(key, input, ::MissingColumn) = error(
     "BRM: `$key = constant(...)` reads `$(name(input))`, which the data " *
     "does not supply and the builder's scope does not define")
 
+_brm_constant_is_bound(node::ExprColumn{typeof(constant)}) =
+    all(input -> input isa _BRMConstantScopeValue || parent(input) isa DataColumn,
+        Base.tail(getargs(node)))
+
+# The same constant, holding `outcome` (`_BRMConstantSpec`).
+function _brm_constant_with(node::ExprColumn{typeof(constant)}, outcome)
+    spec = first(getargs(node))
+    ExprColumn(constant,
+        _BRMConstantSpec(spec.expression, spec.inputs, spec.evaluate, outcome),
+        Base.tail(getargs(node))...)
+end
+
+# What the expression makes of its inputs, all bound: the only place a constant
+# is evaluated outside RKBRMI's graph. A failure is a result too, kept as text
+# (an exception can hold a module, which `deepcopy` of a model refuses).
+#
 # `spec.evaluate` is the closure the `@brm` expansion defined. A body built
 # from a runtime string and `Core.eval`'d inside a function defines it in a
-# world newer than that function's, and the backend is built in the same
+# world newer than that function's, and the model is bound in the same
 # function, so the closure is called in the newest world (snag
 # `declared-a-data-8e5f1f07`).
-function _brm_evaluate_constant(key::Symbol, node::ExprColumn{typeof(constant)}; prefix)
-    spec = first(getargs(node))
+function _brm_constant_outcome(node::ExprColumn{typeof(constant)}, key::Symbol=:_)
     arguments = map(input -> _brm_constant_argument(key, input), Base.tail(getargs(node)))
     value = try
-        Base.invokelatest(spec.evaluate, arguments...)
+        Base.invokelatest(first(getargs(node)).evaluate, arguments...)
     catch err
-        error("$prefix: evaluating `$key = constant($(spec.expression))` failed: ",
-              sprint(showerror, err))
+        err isa InterruptException && rethrow()
+        return _BRMConstantFailure(true, sprint(showerror, err))
     end
     admitted = _brm_constant_value(value)
-    isnothing(admitted) && error(
-        "$prefix: `$key = constant($(spec.expression))` evaluated to " *
-        "$(repr(value)) (::$(typeof(value))); a constant is one finite real " *
-        "number or an array of them")
-    admitted
+    isnothing(admitted) || return Some(admitted)
+    _BRMConstantFailure(false, "$(repr(value)) (::$(typeof(value)))")
+end
+
+# The constant as the builder binds it: evaluated, when the data supplies every
+# input. A component's body is bound to its call's arguments instead
+# (`_BRMCellFormulaInputs`), which leaves its constants unevaluated.
+function _brm_bind_constant(@nospecialize(_df), spec::_BRMConstantSpec, inputs...)
+    node = ExprColumn(constant, spec, inputs...)
+    _brm_constant_is_bound(node) ? _brm_constant_with(node, _brm_constant_outcome(node)) : node
+end
+
+# The constant's value, or the error of an expression that gave none. An array
+# is copied: the model's own value is shared by every backend built from it.
+function _brm_evaluate_constant(key::Symbol, node::ExprColumn{typeof(constant)}; prefix)
+    spec = first(getargs(node))
+    outcome = isnothing(spec.outcome) ? _brm_constant_outcome(node, key) : spec.outcome
+    outcome isa Some && return copy(something(outcome))
+    declaration = "`$key = constant($(spec.expression))`"
+    outcome.threw && error("$prefix: evaluating $declaration failed: ", outcome.detail)
+    error("$prefix: $declaration evaluated to $(outcome.detail); a constant is one " *
+        "finite real number or an array of them")
+end
+
+# The constants of a model, by name, set to the given outcomes.
+struct _BRMConstantOutcomes <: _BRMRebindPass
+    outcomes::Dict{Symbol,Any}
+    rebuilt::_BRMRebuiltDeclarations
+end
+_BRMConstantOutcomes(outcomes) =
+    _BRMConstantOutcomes(outcomes, _BRMRebuiltDeclarations())
+function _brm_rebind_value(x::NamedColumn, s::_BRMConstantOutcomes)
+    payload = parent(x)
+    payload isa Union{DataColumn,MissingColumn} && return x
+    haskey(s.outcomes, name(x)) && _brm_is_constant_declaration(payload) ||
+        return _brm_rebuild_declaration(x, s, s.rebuilt)
+    get!(s.rebuilt, x) do
+        lhs, node = getargs(payload, 2)
+        NamedColumn(name(x), ExprColumn(assign, lhs,
+            _brm_constant_with(node, s.outcomes[name(x)]); getkwargs(payload)...))
+    end
+end
+_brm_rebind_value(x::ExprColumn{typeof(constant)}, ::_BRMConstantOutcomes) = x
+
+"""
+    _brm_evaluate_constants(brmi; fitted) -> BRMI
+
+Give every constant of `brmi` the value a backend reads: `fitted(name, source)`,
+the one a replay restores from its fit, or else the model's own. A model bound by
+its builder holds its constants already and is returned unchanged; only one a
+replay rebound to new data (`_brm_rebind_brmi`) evaluates them here, once. A
+constant whose input is unbound stays unevaluated for `_brm_resolve_constants`
+to refuse.
+"""
+Base.@nospecializeinfer function _brm_evaluate_constants(@nospecialize(brmi::BRMI);
+        fitted=(_name, _source) -> nothing)
+    outcomes = Dict{Symbol,Any}()
+    for (key, op) in _brm_operation_entries(brmi)
+        op isa NamedColumn && _brm_is_constant_declaration(parent(op)) || continue
+        node = last(getargs(parent(op), 2))
+        value = fitted(key, _brm_constant_source(node))
+        held = first(getargs(node)).outcome
+        if !isnothing(value)
+            held isa Some && isequal(something(held), value) || (outcomes[key] = Some(value))
+        elseif isnothing(held) && _brm_constant_is_bound(node)
+            outcomes[key] = _brm_constant_outcome(node)
+        end
+    end
+    isempty(outcomes) ? brmi : _brm_rebind_brmi(brmi, _BRMConstantOutcomes(outcomes))
 end
 
 # A constant is one finite real number, or an array of finite real numbers
@@ -233,8 +325,8 @@ end
 
 Replace every `name = constant(expr)` declaration of `brmi` by a data field
 holding its value (a scalar or an array). `fitted(name, source)` returns a
-value restored from a fitted model, or `nothing` to evaluate `expr` from its
-bound inputs. Returns the resolved `BRMI` and one `(; name, value, source,
+value restored from a fitted model, or `nothing` to take the model's own
+(`_brm_evaluate_constant`). Returns the resolved `BRMI` and one `(; name, value, source,
 node)` per constant, in formula order. A model without constants is returned
 unchanged.
 """

@@ -3135,15 +3135,11 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         new_data[key] = deepcopy(e.const_)
         new_preproc[key] = e
     elseif e.kind === :constant
-        if freeze
-            new_data[key] = copy(e.const_.value)
-            new_preproc[key] = e
-        else
-            node = _brm_rebind_value(e.const_.node, df)
-            value = _brm_evaluate_constant(key, node; prefix="sbimpl: reprocess")
-            new_data[key] = value
-            new_preproc[key] = PreprocEntry(:constant, (; value, node), e.raw_ref, false)
-        end
+        value = _sb_replayed_constant(key, e, df, freeze)
+        new_data[key] = copy(value)
+        new_preproc[key] = freeze ? e : PreprocEntry(:constant, (; value,
+            node=_brm_constant_with(_brm_rebind_value(e.const_.node, df), Some(value))),
+            e.raw_ref, false)
     elseif e.kind === :total_basis
         freeze || throw(ArgumentError("total-coefficient replay requires freeze_constants=true; rebuild the model to fit a different population/random design basis"))
         new_data[key] = copy(e.const_)
@@ -3794,8 +3790,7 @@ function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
     for (key, e) in sb.preproc
         e.kind === :constant || continue
         # A copy, as the record binds: the fitted array is never aliased.
-        constants[key] = freeze ? copy(e.const_.value) :
-            _brm_evaluate_constant(key, _brm_rebind_value(e.const_.node, df); prefix)
+        constants[key] = copy(_sb_replayed_constant(key, e, df, freeze))
     end
     source = isempty(constants) ? sb.parent :
         _brm_rebind_brmi(sb.parent, _BRMConstantSubstitution(constants))
@@ -3816,6 +3811,16 @@ function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
     isempty(values) ? df : _BRMReplayData(df, values)
 end
 
+# A constant's value on a replay. `_sb_replay_data` reads it first; its record
+# and a replay within this one (`resample_groups` re-emits the model, then
+# replays the result) take that value from the frame.
+function _sb_replayed_constant(key::Symbol, e::PreprocEntry, df, freeze::Bool)
+    value = _brm_replay_constant(df, key)
+    isnothing(value) || return value
+    freeze && return e.const_.value
+    _brm_evaluate_constant(key, _brm_rebind_value(e.const_.node, df);
+        prefix="sbimpl: reprocess")
+end
 
 # The data columns a response data source is read from, or `nothing` for one
 # BRM derives from other columns (a fresh-covariate `keep`, an imputation
@@ -4528,7 +4533,7 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     haskey(kw, :obs) &&
         error("sbimpl: kernel(...) do-block form takes ordinary `~` statements, not `obs=`")
 
-    lam = first(dcols)
+    lam = _brm_julia_body(first(dcols))
     parts = _sb_kernel_lambda_parts(lam; component_field=_sb_component_field_expr)
     isnothing(parts) &&
         error("sbimpl: kernel(...) do-block params must be plain names (no types/defaults)")

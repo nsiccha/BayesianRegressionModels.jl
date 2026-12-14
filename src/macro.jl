@@ -653,7 +653,9 @@ or a known correlation matrix:
 end
 ```
 
-`expr` is ordinary Julia, evaluated once on whole columns of the data. A bare
+`expr` is ordinary Julia, evaluated once on whole columns of the data, when the
+data is bound (`builder(df)`): the model and every backend built from it hold
+that one value. An `expr` that fails then is reported by the backend. A bare
 name in it that is not a field of the data resolves in the builder's scope.
 The result must be one finite real number or an array of them (a vector, a
 matrix, …); an array's shape is fixed by that evaluation. The constant is Stan
@@ -663,8 +665,12 @@ the same value is.
 Replay keeps the fitted value, like `standardize`'s mean and SD: `reprocess`,
 `reprocess(...; resample_groups)` and `generative_plan(plan, new_df)` reuse it
 without the new data supplying it, and `reprocess(...; freeze_constants=false)`
-evaluates `expr` again on the new data. Dispatch tag — see
-`_brm_resolve_constants`.
+evaluates `expr` again on the new data.
+
+Two places still compute `expr` themselves, so let it depend on its inputs
+alone there (no random draw, no changing state): `RKBRMI`'s graph, where a
+data-only assignment reads the constant, and each backend for a constant
+declared inside a component. Dispatch tag — see `_brm_resolve_constants`.
 """
 function constant end
 
@@ -3221,7 +3227,18 @@ struct _BRMInlineBody
     outputs::Tuple{Vararg{Symbol}}
     # Plate facts captured before printing can turn a callable into a listing.
     plate::Union{Nothing,NamedTuple}
+    # Whether an undotted call of the cell means what Julia makes of it: a
+    # `@plate for` cell, also one whose statements were pruned and which lost
+    # its `plate`. The deprecated `kernel(...) do` reads such a call per entry.
+    follows_julia::Bool
+    # `expression` with each whole-array call of an operator or math function
+    # (`exp(M)`, `M ^ 2`) headed by its `_BRMJuliaCall`, once a backend's build
+    # has read the cell (`julia_cells.jl`); `nothing` where it has no such call.
+    # SBBRMI and the descriptions read it (`_brm_julia_body`).
+    julia::Union{Nothing,Expr}
 end
+_BRMInlineBody(expression::Expr, scope::Module, source, outputs, plate) =
+    _BRMInlineBody(expression, scope, source, outputs, plate, plate !== nothing, nothing)
 # `_brm_plate_kernel` hands the rendered cell and its indexed outputs to `_x` as
 # a third `->` argument, which `parselocals!` never reads; split it off here so
 # emitters only ever see the two-argument lambda.
@@ -3236,6 +3253,11 @@ _brm_inline_expr(x) = x
 _brm_inline_expr(x::_BRMInlineBody) = x.expression
 _brm_inline_scope(x) = Main
 _brm_inline_scope(x::_BRMInlineBody) = x.scope
+# The body with its whole-array calls marked, for a reader that would otherwise
+# take an undotted `exp(M)` for the function of each entry.
+_brm_julia_body(x) = x
+_brm_julia_body(x::_BRMInlineBody) = isnothing(x.julia) ? x :
+    _BRMInlineBody(x.julia, x.scope, x.source, x.outputs, x.plate, x.follows_julia, nothing)
 _brm_inline_outputs(x) = ()
 _brm_inline_outputs(x::_BRMInlineBody) = x.outputs
 Base.show(io::IO, x::_BRMInlineBody) =
@@ -3243,16 +3265,31 @@ Base.show(io::IO, x::_BRMInlineBody) =
         Base.remove_linenums!(deepcopy(x.expression)))
 Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
-                   x.outputs, Base.deepcopy_internal(x.plate, stack))
+                   x.outputs, Base.deepcopy_internal(x.plate, stack), x.follows_julia,
+                   Base.deepcopy_internal(x.julia, stack))
 
-# `name = constant(expr)` keeps `expr` unevaluated. The builder binds each name
-# the expression reads, either to a field of the data or to a value in the
-# builder's scope, and a backend evaluates it once or restores the fitted value
-# on replay (`_brm_resolve_constants`). `evaluate` takes those inputs in order.
+# `name = constant(expr)`: the expression and its value. The builder binds each
+# name the expression reads, either to a field of the data or to a value in the
+# builder's scope, and evaluates it on them, once (`_brm_bind_constant`): the
+# model and every backend built from it read that value (snag
+# `constant-expr-is-6beda64b`), or the fitted one on replay
+# (`_brm_evaluate_constants`). `evaluate` takes those inputs in order.
 struct _BRMConstantSpec{F}
     expression::Any
     inputs::Tuple{Vararg{Symbol}}
     evaluate::F
+    # `Some(value)`, a `_BRMConstantFailure`, or `nothing` while the expression
+    # has not been evaluated: an input is unbound, or a replay rebound them.
+    outcome::Any
+end
+_BRMConstantSpec(expression, inputs, evaluate) =
+    _BRMConstantSpec(expression, inputs, evaluate, nothing)
+
+# An expression that gave no constant: it threw, or its result is none. The
+# backend that needs the value raises it; a frozen replay never does.
+struct _BRMConstantFailure
+    threw::Bool
+    detail::String
 end
 
 # A constant input that is not a field of the data: a value of that name in
@@ -3349,7 +3386,8 @@ function _parse_constant!(lhs, rhs; info)
     bound = [:($_brm_constant_input(__df__, $(QuoteNode(lhs)), $(QuoteNode(s)), () -> $s))
              for s in inputs]
     spec = :($_BRMConstantSpec($(QuoteNode(expr)), ($(map(QuoteNode, inputs)...),), $evaluate))
-    value = :($ExprColumn($assign, $(QuoteNode(lhs)), $ExprColumn($constant, $spec, $(bound...))))
+    node = :($_brm_bind_constant(__df__, $spec, $(bound...)))
+    value = :($ExprColumn($assign, $(QuoteNode(lhs)), $node))
     _brm_plumbing_call(Symbol("@n"), Expr(:(=), lhs, value))
 end
 

@@ -15,7 +15,11 @@
 #   `exp(v)`, `v ^ 2` with a vector `v`), with the dotted call, and
 # - each `x[i] ~ Family(args...)` that is not one draw of one law: `Family` has
 #   no method for array arguments, or `x[i]` holds several entries and one draw
-#   of the law is a number. Its statement is `x[i] .~ Family.(args...)`.
+#   of the law is a number. Its statement is `x[i] .~ Family.(args...)`, and
+# - each operator or math function Julia applies to a whole array (`exp(M)`,
+#   `M ^ 2`). RKBRMI runs the cell as written. Stan applies the same name to
+#   each entry, so the body SBBRMI emits has the call marked
+#   (`_BRMInlineBody.julia`), as a model-scope value has.
 #
 # A cell the probe cannot evaluate (a name it cannot shape, a function that
 # fails on placeholders) gets no verdict from this pass. RKBRMI then runs the
@@ -50,6 +54,11 @@ mutable struct _BRMCellReader
     # reports the law calls Julia has no method for.
     broadcast::Any
     law::Bool
+    # Each node of the copy with the index bound, mapped to the lowered node it
+    # copies, and the lowered calls Julia applies to a whole array, each with
+    # its function.
+    origins::IdDict{Any,Any}
+    whole::IdDict{Any,Any}
 end
 
 _brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
@@ -104,7 +113,7 @@ end
 function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
     reader = _BRMCellReader(key, _BRMSyntaxIssue[], IdDict{Any,Any}(), IdDict{Any,Int}(),
         Symbol[], String[], Tuple{String,Int}[], Bool[], 0, IdDict{Any,String}(),
-        IdDict{Any,Nothing}(), nothing, false)
+        IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}())
     block = body.expression.args[2]
     lowered = Meta.isexpr(block, :block) ? block.args : Any[block]
     authored = isnothing(body.plate) ? () : get(body.plate, :statements, ())
@@ -137,6 +146,7 @@ end
 _brm_cell_rebound!(::Nothing, _original, _rebound) = nothing
 function _brm_cell_rebound!(reader::_BRMCellReader, original, rebound)
     original isa Expr && rebound isa Expr || return nothing
+    reader.origins[rebound] = original
     haskey(reader.aligned, original) && (reader.aligned[rebound] = reader.aligned[original])
     haskey(reader.positions, original) &&
         (reader.positions[rebound] = reader.positions[original])
@@ -210,6 +220,43 @@ function _brm_cell_broadcast(err, @nospecialize(f), args, kwargs)
     end
 end
 
+# Record a call Julia applies to whole arrays where the backends read the
+# function's name per entry. Stan's `*` of two arrays is Julia's product.
+function _brm_cell_whole!(reader::_BRMCellReader, x::Expr, @nospecialize(f), args, kwargs)
+    f !== (*) && isempty(kwargs) && _brm_is_elementwise_builtin(f) &&
+        any(arg -> arg isa AbstractArray, args) && !_brm_julia_entrywise(f, args) ||
+        return nothing
+    reader.whole[get(reader.origins, x, x)] = f
+    nothing
+end
+
+# A value to continue with where a whole-array call fails on the placeholder
+# values alone (the inverse power or the quotient of a singular matrix), or
+# `nothing`: whether Julia defines the call does not depend on them.
+_brm_cell_whole_value(_err, @nospecialize(_f), _args) = nothing
+_brm_cell_whole_value(::Union{LinearAlgebra.SingularException,DomainError,
+    LinearAlgebra.LAPACKException}, @nospecialize(f), args) = _brm_cell_whole_value(f, args)
+_brm_cell_whole_value(@nospecialize(_f), _args) = nothing
+_brm_cell_whole_value(::typeof(/), args) = length(args) == 2 &&
+    all(arg -> arg isa AbstractMatrix, args) ?
+    fill(_BRM_PROBE_PLACEHOLDER, size(args[1], 1), size(args[2], 1)) : nothing
+_brm_cell_whole_value(f::Function, args) = _brm_is_elementwise_builtin(f) &&
+    !isempty(args) && first(args) isa AbstractMatrix ?
+    fill(_BRM_PROBE_PLACEHOLDER, size(first(args))) : nothing
+
+# The lowered `x` with its whole-array calls marked, and `x` itself without any.
+_brm_cell_marked(_reader::_BRMCellReader, x) = x
+function _brm_cell_marked(reader::_BRMCellReader, x::Expr)
+    args = Any[_brm_cell_marked(reader, arg) for arg in x.args]
+    haskey(reader.whole, x) && (args[1] = _BRMJuliaCall(reader.whole[x]))
+    all(splat(===), zip(args, x.args)) ? x : Expr(x.head, args...)
+end
+
+# The marked `x` as the cell wrote it, for a message.
+_brm_cell_unmarked(x) = x
+_brm_cell_unmarked(call::_BRMJuliaCall) = nameof(call.f)
+_brm_cell_unmarked(x::Expr) = Expr(x.head, map(_brm_cell_unmarked, x.args)...)
+
 # One call of the cell, as Julia evaluates it. A call Julia has no method for
 # is recorded and the evaluation continues with its broadcast, so that one
 # reading names every such call of the cell.
@@ -218,7 +265,12 @@ function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args,
         f(args...; kwargs...)
     catch err
         dotted = _brm_cell_broadcast(err, f, args, kwargs)
-        isnothing(dotted) && rethrow()
+        if isnothing(dotted)
+            value = _brm_cell_whole_value(err, f, args)
+            isnothing(value) && rethrow()
+            _brm_cell_whole!(reader, x, f, args, kwargs)
+            return value
+        end
         value = something(dotted)
         x === reader.broadcast && return value
         law = _brm_cell_laws(value)
@@ -234,6 +286,7 @@ function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args,
         return value
     end
     value isa Distributions.Distribution && (reader.laws[x] = nothing)
+    _brm_cell_whole!(reader, x, f, args, kwargs)
     value
 end
 
@@ -366,16 +419,29 @@ function _brm_cell_law_detail(reader::_BRMCellReader, law::Expr)
     startswith(get(reader.refused, law, ""), "Julia has no") ? reader.refused[law] : nothing
 end
 
-# Read every `@plate for` cell of the finished model `entries`.
-function _brm_julia_cells!(state::_BRMJuliaValues, entries)
-    for (key, op) in entries
+function _brm_cell_marked_plate(reader::_BRMCellReader, op::NamedColumn)
+    backing = parent(op)
+    target, law = getargs(backing, 2)
+    body = first(getargs(law))
+    marked = _BRMInlineBody(body.expression, body.scope, body.source, body.outputs,
+        body.plate, body.follows_julia, _brm_cell_marked(reader, body.expression))
+    NamedColumn(name(op), ExprColumn(~, target,
+        ExprColumn(kernel, marked, Base.tail(getargs(law))...; getkwargs(law)...);
+        getkwargs(backing)...))
+end
+
+# Read every `@plate for` cell of the finished model `entries`. While a backend
+# is being built, a cell with whole-array calls gets its marked body in
+# `resolved`, the model's resolved entries.
+function _brm_julia_cells!(state::_BRMJuliaValues, entries, resolved)
+    for (index, (key, op)) in enumerate(entries)
         op isa NamedColumn || continue
         backing = parent(op)
         _brm_is_plate_declaration(backing) || continue
         body = first(getargs(last(getargs(backing, 2))))
         # The deprecated `kernel(...) do` takes a plate's dotted laws
         # (`_brm_closure_cell`) and keeps the per-entry reading of undotted ones.
-        isnothing(body.plate) && continue
+        body.follows_julia || continue
         reader = _BRMCellReader(key, body)
         try
             task_local_storage(_BRM_CELL_READER, reader) do
@@ -384,6 +450,11 @@ function _brm_julia_cells!(state::_BRMJuliaValues, entries)
         catch err
             err isa InterruptException && rethrow()
         end
+        state.final && !isempty(reader.whole) &&
+            (resolved[index] = _brm_cell_marked_plate(reader, resolved[index]))
+        # A pruned cell was read as authored when the model was built. Its
+        # lowered statements no longer say which laws were written with dots.
+        isnothing(body.plate) && continue
         for issue in reader.issues
             issue in state.issues || push!(state.issues, issue)
         end

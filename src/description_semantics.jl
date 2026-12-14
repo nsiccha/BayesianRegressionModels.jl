@@ -256,7 +256,7 @@ end
 # `=` locals, and the authored `@plate` it was written as (`_brmd_plate`).
 function _brmd_cell_environment(x::ExprColumn{typeof(kernel)},env,id;owner=env.provenance.owner)
     raw=getargs(x)
-    lambda=_brm_inline_expr(first(raw))
+    lambda=_brm_inline_expr(_brm_julia_body(first(raw)))
     outer=Tuple(_brmd_value(a,env,(id...,:argument,i)) for (i,a) in enumerate(raw[2:end]))
     params=lambda.args[1] isa Expr && lambda.args[1].head===:tuple ? lambda.args[1].args : (lambda.args[1],)
     length(params)==length(outer) || error("description: kernel argument binding mismatch")

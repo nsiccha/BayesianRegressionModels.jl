@@ -3940,6 +3940,12 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
        resample_covariates=(), _frozen_preproc=nothing, _marginal_id_targets=nothing,
        _s2z_generated=nothing, _source::BRMI=brmi, _component_output=nothing,
        _member_cv_groups=nothing)
+    # Every `name = constant(expr)` at its value before anything reads one:
+    # replay restores the fitted value from its `:constant` record instead of
+    # evaluating `expr` on the new data.
+    fit_records = _sb_label_scratch(_frozen_preproc)
+    brmi = _brm_evaluate_constants(brmi;
+        fitted=(key, source) -> _sb_fitted_constant(fit_records, key, source))
     # Model code follows Julia, also in a model no builder finalized.
     brmi = _brm_resolve_prior_addresses(_brm_julia_values(brmi; final=true))
     _brm_check_component_reads(brmi)
@@ -3985,10 +3991,8 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     data[_SB_KERNEL_OUTPUT_READS_KEY] = Set(keys(output_reads))
     # `name = constant(expr)` becomes an ordinary data field before the
     # formula is lowered; only the prior addresses above are read first, and
-    # they leave a constant to this step. Replay restores the fitted value from
-    # its `:constant` record instead of evaluating `expr` on the new data.
-    brmi, constants = _brm_resolve_constants(brmi; prefix="sbimpl",
-        fitted=(key, source) -> _sb_fitted_constant(data, key, source))
+    # they leave a constant to this step.
+    brmi, constants = _brm_resolve_constants(brmi; prefix="sbimpl")
     for c in constants
         _sb_record_preproc!(data, c.name,
             PreprocEntry(:constant, (; c.value, c.node), c.source, false))

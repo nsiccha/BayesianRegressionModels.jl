@@ -319,7 +319,10 @@ function _rk_ordinary_readout(rk)
         isnothing(rk.fitted) || throw(ArgumentError(
             "rk_generated_draws: completing an omitted response needs the data-bound fit " *
             "to prepare that response's predictors on the training design"))
-        columns = merge(_rk_training_columns(brmi), missing)
+        # The completed fit keeps the constants of this one.
+        constants = Dict{Symbol,Any}(c.name => c.value
+            for c in last(_brm_resolve_constants(brmi; prefix="rk_generated_draws")))
+        columns = merge(_rk_training_columns(brmi), constants, missing)
         source = _brm_rebind_brmi(brmi, _BRMReplayData((;), columns))
         # The model with every response conditioned, stated by its own roles:
         # the program and layout of a fit that observes them all.
@@ -670,6 +673,13 @@ function Base.getproperty(d::_BRMReplayData, key::Symbol)
     value = values[key]
     value isa _BRMReplayFailure && error(value.message)
     value
+end
+
+# A constant's value for this replay, which the frame carries under the
+# constant's name wherever it is nested.
+function _brm_replay_constant(d::_BRMReplayData, key::Symbol)
+    value = get(getfield(d, :values), key, nothing)
+    isnothing(value) ? _brm_replay_constant(getfield(d, :data), key) : value
 end
 
 # Raise why the replay data lacks `key` when the backend could not compute it.
