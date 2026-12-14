@@ -1016,3 +1016,140 @@ end
             primary_event=Uniform(0, 1), upper=10.0, interval=1.0)
     end)) === nothing
 end
+
+module EmptySliceDeffun
+using BayesianRegressionModels, Distributions, StanBlocks
+StanBlocks.@deffun cell_empty_vec(x::vector[n], s::real)::vector[n] = x * s
+build(data) = @brm data begin
+    s ~ Exponential(1.0)
+    log_k ~ 1 + (1 | p | subject)
+    @plate for i in eachindex(log_k)
+        loc[i] = cell_empty_vec(t[i], s)
+        y[i] .~ Normal.(loc[i], 1.0)
+    end
+end
+end
+
+# Broadcasting over an empty array returns an empty array without invoking the
+# callee (`Union{}[]` for methodless `@deffun` helpers like `addprop`, `Any[]`
+# when keywords are splatted). Cell probing must verify scalar dispatch on
+# representative elements instead of treating a vacuous empty broadcast as
+# proof that the dotted call exists (snag brm-cell-broadca-15026142).
+@testset "empty plate slices verify broadcast dispatch instead of succeeding vacuously" begin
+    empty_first = (;
+        subject=["a", "b"],
+        t=[Float64[], [1.0, 2.0]],
+        y=[Float64[], [0.5, 0.2]],
+        lloq=[Float64[], [0.05, 0.05]],
+        lo=[Float64[], [0.0, 0.0]],
+        hi=[Float64[], [2.0, 3.0]],
+    )
+    all_empty = (;
+        subject=["a", "b"],
+        t=[Float64[], Float64[]],
+        y=[Float64[], Float64[]],
+        lloq=[Float64[], Float64[]],
+        lo=[Float64[], Float64[]],
+        hi=[Float64[], Float64[]],
+    )
+    # Whole-vector `addprop` inside `@plate` builds cleanly when cell 1 (or
+    # every cell) is empty, on both backends.
+    for data in (empty_first, all_empty)
+        model = @brm data begin
+            sigma_add ~ Exponential(1.0)
+            sigma_prop ~ Exponential(1.0)
+            log_k ~ 1 + (1 | p | subject)
+            @plate for i in eachindex(log_k)
+                loc[i] = exp.(-exp(log_k[i]) .* t[i])
+                y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+                    lloq[i], nothing)
+            end
+        end
+        sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+        rk = RKBRMI(model)
+        query = prepare_query(rk.model, rk_bound_plan(rk), :pointwise)
+        actual = Base.invokelatest(query, zeros(rk.model.layout.total)).y
+        @test length.(actual) == length.(data.y)
+        @test all(row -> all(isfinite, row), actual)
+    end
+
+    # A methodless StanBlocks `@deffun` is also accepted at backend build time
+    # when cell 1 is empty (not falsely refused as `cell_empty_vec.(...)`).
+    sb_deffun = SBBRMI(EmptySliceDeffun.build(empty_first); mod=EmptySliceDeffun, total_groups=())
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb_deffun); warn_pedantic=false).ok
+
+    # Non-broadcastable calls and vector-valued keywords on an empty first cell
+    # must not produce bogus dotted suggestions.
+    @test refusal(() -> @brm(empty_first, begin
+        log_k ~ 1 + (1 | p | subject)
+        @plate for i in eachindex(log_k)
+            loc[i] = sum(t[i], 0.5)
+            y[i] .~ Normal.(loc[i], 1.0)
+        end
+    end)) === nothing
+    @test refusal(() -> @brm(empty_first, begin
+        sigma ~ Exponential(1.0)
+        log_k ~ 1 + (1 | p | subject)
+        @plate for i in eachindex(log_k)
+            loc[i] = exp.(-exp(log_k[i]) .* t[i])
+            y[i] ~ censored(Normal(loc[i], sigma); lower=lloq[i])
+        end
+    end)) === nothing
+
+    # Genuine missing dots on scalar operations and laws are still refused on
+    # empty slices (both empty-first and all-empty).
+    for data in (empty_first, all_empty)
+        cases = (
+            (() -> @brm(data, begin
+                a ~ Normal(0, 1)
+                @plate for i in eachindex(subject)
+                    loc[i] = exp(t[i])
+                    y[i] .~ Normal.(loc[i], 1.0)
+                end
+            end), "Write `exp.(t[i])`"),
+            (() -> @brm(data, begin
+                a ~ Normal(0, 1)
+                @plate for i in eachindex(subject)
+                    loc[i] = a + t[i]
+                    y[i] .~ Normal.(loc[i], 1.0)
+                end
+            end), "Write `a .+ t[i]`"),
+            (() -> @brm(data, begin
+                sigma ~ Exponential(1.0)
+                log_k ~ 1 + (1 | p | subject)
+                @plate for i in eachindex(log_k)
+                    loc[i] = exp.(-exp(log_k[i]) .* t[i])
+                    y[i] ~ Normal(loc[i], sigma)
+                end
+            end), "Write `y[i] .~ Normal.(loc[i], sigma)`"),
+            (() -> @brm(data, begin
+                sigma ~ Exponential(1.0)
+                log_k ~ 1 + (1 | p | subject)
+                @plate for i in eachindex(log_k)
+                    loc[i] = exp.(-exp(log_k[i]) .* t[i])
+                    y[i] ~ censored(Normal(loc[i], sigma), lloq[i], nothing)
+                end
+            end), "Write `y[i] .~ censored.(Normal.(loc[i], sigma), lloq[i], nothing)`"),
+            (() -> @brm(data, begin
+                sigma ~ Exponential(1.0)
+                log_k ~ 1 + (1 | p | subject)
+                @plate for i in eachindex(log_k)
+                    loc[i] = exp.(-exp(log_k[i]) .* t[i])
+                    y[i] ~ censored(Normal(loc[i], sigma); lower=0.05)
+                end
+            end), "Write `y[i] .~ censored.(Normal.(loc[i], sigma); lower = 0.05)`"),
+            (() -> @brm(data, begin
+                @plate for i in eachindex(subject)
+                    y[i] ~ Uniform(lo[i], hi[i])
+                end
+            end), "Write `y[i] .~ Uniform.(lo[i], hi[i])`"),
+        )
+        for (build, expected) in cases
+            message = refusal(build)
+            @test message !== nothing
+            message === nothing && continue
+            @test occursin(expected, message)
+        end
+    end
+end

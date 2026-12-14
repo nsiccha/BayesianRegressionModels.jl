@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.16
+
+- `@plate` cell syntax probing no longer treats a vacuous zero-length broadcast
+  (where Julia returns an empty array such as `Union{}[]` or `Any[]` without
+  invoking the callee) as proof that the dotted call exists, and
+  `_brm_cell_laws` no longer matches `Union{}[]` as an array of distributions.
+  Whole-vector calls such as `addprop(loc[i], sigma_add, sigma_prop)` and
+  methodless StanBlocks `@deffun` helpers inside `@plate` cells are now
+  accepted when the first cell has an empty slice, while missing dots on
+  genuine scalar operations and laws on empty slices are still refused with
+  their dotted spellings.
+
 ## 0.3.15
 
 - `brm_description` writes the product of each entry of two arrays, `M .* B`,
