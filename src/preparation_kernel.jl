@@ -46,11 +46,12 @@ _brm_push_data_column!(_acc, ::Symbol, ::Number) = nothing
 # its result. For example, the window in offset(sum(f(a, window))) can have
 # any length. A dotted call or a reduction with dims still has output axes.
 _brm_whole_reductions() = (sum, mean, std, var, minimum, maximum, length)
+_brm_is_whole_reduction(f, args, kwargs) = f isa Function &&
+    f in _brm_whole_reductions() && length(args) == 1 && isempty(kwargs)
 _brm_collect_data_columns!(acc, x::ExprColumn, seen) = begin
     f = getf(x)
     f === (~) && return nothing
-    f isa Function && f in _brm_whole_reductions() && length(getargs(x)) == 1 &&
-        isempty(getkwargs(x)) && return nothing
+    _brm_is_whole_reduction(f, getargs(x), getkwargs(x)) && return nothing
     for a in getargs(x); _brm_collect_data_columns!(acc, a, seen); end
     for (key, v) in pairs(getkwargs(x))
         _brm_row_keyword(f, Val(key)) && _brm_collect_data_columns!(acc, v, seen)
