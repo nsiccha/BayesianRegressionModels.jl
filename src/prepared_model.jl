@@ -363,12 +363,30 @@ function _brm_prepare_call_expr(callable::Type{<:Multinomial}, expression, axes)
         map(value -> _brm_prepare_expr(value, axes), getkwargs(expression)))
 end
 
+# The law says whether its rows share one list of weights, as Julia reads it:
+# they do in an undotted law and under `Ref(weights)`, and any other weights are
+# one list per row, `vcat.(1 .- w, w)`. The axis of what the weights read
+# carries that to the emitter. Which data a weight was computed from says
+# nothing: `w = logistic(a + b * sum(x))` is one number.
 function _brm_prepare_call_expr(callable::Type{MixtureModel}, expression, axes)
-    args = Tuple(index == 2 ? _brm_prepare_vector_argument(argument, axes) :
+    by_row = _brm_is_dotted(expression) && !_brm_is_shared(expression, 2)
+    args = Tuple(index == 2 ?
+        _brm_prepare_mixture_weights(_brm_prepare_vector_argument(argument, axes), by_row) :
         _brm_prepare_expr(argument, axes) for (index, argument) in enumerate(getargs(expression)))
     _BRMPreparedExpr(callable, args,
         map(value -> _brm_prepare_expr(value, axes), getkwargs(expression)))
 end
+
+_brm_prepare_mixture_weights(weights, by_row::Bool) =
+    !by_row ? _brm_map_references(ref -> ref.axis in (:observation, :observation_row) ?
+        _BRMPreparedRef(ref.name, :whole) : ref, weights) :
+    _brm_has_row_ref(weights) ? weights :
+    _brm_map_references(ref -> _BRMPreparedRef(ref.name, :observation), weights)
+_brm_map_references(_f, x) = x
+_brm_map_references(f, x::_BRMPreparedRef) = f(x)
+_brm_map_references(f, x::Tuple) = map(value -> _brm_map_references(f, value), x)
+_brm_map_references(f, x::_BRMPreparedExpr) = _BRMPreparedExpr(x.callable,
+    _brm_map_references(f, x.args), map(value -> _brm_map_references(f, value), x.kwargs))
 
 function _brm_prepare_call_expr(callable::Type{<:MvNormal}, expression, axes)
     args = Tuple(if index > 1 && argument isa NamedColumn &&

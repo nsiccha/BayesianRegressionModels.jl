@@ -534,16 +534,29 @@ end
 
 # Whether every occurrence of `name` in `value` is only broadcast: an operand
 # of dotted calls and operators, never indexed (`getindex.`/`view.`) or passed
-# whole to an ordinary call.
+# whole to an ordinary call. An entry of a list `[1 .- w, w]` is read as the
+# list is: the weights every row of a mixture shares (`Ref([1 .- w, w])`) take
+# one number in each place, and one list of weights per row (`vcat.(1 .- w, w)`)
+# needs the rows, without which it is one list the law would take apart.
 function _rk_broadcasts(value, name::Symbol)
     value === name && return true
     value isa Expr || return true
     name in _rk_source_symbols!(Set{Symbol}(), value) || return true
+    Meta.isexpr(value, :vect) && return all(arg -> _rk_broadcasts(arg, name), value.args)
     if value.head === :. && length(value.args) == 2 && Meta.isexpr(value.args[2], :tuple)
         f = first(value.args)
         f in (:getindex, :view) && return false
         name in _rk_source_symbols!(Set{Symbol}(), f) && return false
-        return all(arg -> _rk_broadcasts(arg, name), value.args[2].args)
+        args = value.args[2].args
+        if f === :MixtureModel && length(args) == 2
+            components, weights = args
+            _rk_broadcasts(components, name) || return false
+            shared = _rk_shared_weights(weights)
+            return shared === nothing ?
+                !(name in _rk_source_symbols!(Set{Symbol}(), weights)) :
+                _rk_broadcasts(shared, name)
+        end
+        return all(arg -> _rk_broadcasts(arg, name), args)
     end
     if value.head === :call && first(value.args) isa Symbol
         op = string(first(value.args))
@@ -552,6 +565,9 @@ function _rk_broadcasts(value, name::Symbol)
     end
     false
 end
+
+_rk_shared_weights(weights) =
+    Meta.isexpr(weights, :call, 2) && first(weights.args) === :Ref ? last(weights.args) : nothing
 
 # Whether `name` is read only by broadcasts in likelihood statements, or by
 # broadcast definitions whose own values are read that way, as a link value
@@ -593,13 +609,68 @@ function _rk_scalar_lone_intercepts(emitted::_RKEmittedProgram, lone::Dict{Symbo
         init=Set{Symbol}())
     scalar = Set(name for name in keys(lone)
         if _rk_broadcast_only(name, statements, block_reads))
-    isempty(scalar) && return emitted
+    length(scalar) == length(lone) ||
+        (statements = _rk_shared_weight_numbers(statements, setdiff(keys(lone), scalar)))
+    isempty(scalar) && statements === emitted.main.args && return emitted
     main = Expr(:block, (Meta.isexpr(statement, :(=), 2) && first(statement.args) in scalar &&
             Meta.isexpr(last(statement.args), :call, 3) &&
             first(last(statement.args).args) === :fill ?
         Expr(:(=), first(statement.args), last(statement.args).args[2]) : statement
         for statement in statements)...)
     _rk_with_main(emitted, main)
+end
+
+# The weights every row of a mixture shares take one number in each place. A
+# lone intercept that keeps its rows for another reader has the same number in
+# all of them, so such a list reads the first: `Ref([1 .- w[1], w[1]])`.
+function _rk_shared_weight_numbers(statements, filled)
+    rows = Set{Symbol}(filled)
+    lists = Set{Symbol}()
+    for statement in statements
+        if Meta.isexpr(statement, :(=), 2) && first(statement.args) isa Symbol
+            _rk_first_row(last(statement.args), rows) === last(statement.args) ||
+                push!(rows, first(statement.args))
+        else
+            _rk_map_shared_weights(statement) do weights
+                weights isa Symbol && push!(lists, weights)
+                weights
+            end
+        end
+    end
+    first_rows(list) = Meta.isexpr(list, :vect) ?
+        Expr(:vect, map(entry -> _rk_first_row(entry, rows), list.args)...) : list
+    changed = map(statements) do statement
+        Meta.isexpr(statement, :(=), 2) && first(statement.args) in lists ?
+            Expr(:(=), first(statement.args), first_rows(last(statement.args))) :
+            _rk_map_shared_weights(first_rows, statement)
+    end
+    changed == statements ? statements : changed
+end
+# `value` with each row-aligned name it broadcasts read at its first row, or
+# `value` itself when it broadcasts none.
+function _rk_first_row(value, rows)
+    value isa Symbol && return value in rows ? Expr(:ref, value, 1) : value
+    value isa Expr || return value
+    dotted = value.head === :. && length(value.args) == 2 && Meta.isexpr(value.args[2], :tuple)
+    dotted && first(value.args) in (:getindex, :view) && return value
+    args = dotted ? value.args[2].args :
+        value.head === :call && first(value.args) isa Symbol &&
+            startswith(string(first(value.args)), ".") ? value.args[2:end] : return value
+    read = map(arg -> _rk_first_row(arg, rows), args)
+    all(splat(===), zip(read, args)) && return value
+    dotted ? Expr(:., first(value.args), Expr(:tuple, read...)) :
+        Expr(:call, first(value.args), read...)
+end
+# `value` with `f` applied to the weights each `MixtureModel.(…, Ref(weights))` shares.
+function _rk_map_shared_weights(f, value)
+    value isa Expr || return value
+    args = Any[_rk_map_shared_weights(f, arg) for arg in value.args]
+    if value.head === :. && first(args) === :MixtureModel && length(last(args).args) == 2
+        components, weights = last(args).args
+        shared = _rk_shared_weights(weights)
+        shared === nothing || (args[2] = Expr(:tuple, components, Expr(:call, :Ref, f(shared))))
+    end
+    Expr(value.head, args...)
 end
 
 # A value computed from a fit-role input alone (an indicator of one of its
