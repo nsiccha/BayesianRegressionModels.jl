@@ -280,6 +280,25 @@ function _brm_quiet_probed_shape(operand, probe=_BRMShapeProbe())
     value isa Number && return ()
     value isa AbstractArray{<:Number} ? size(value) : nothing
 end
+# The shape of one entry of a list `[a, b]`: `()` for a number, an array's size,
+# and `nothing` when neither is known. An intercept-only predictor has one value
+# per row and no term to count them by: `(missing,)`.
+function _brm_entry_shape(@nospecialize(x))
+    shape = _brm_quiet_operand_shape(x)
+    shape isa Tuple && return shape
+    if x isa NamedColumn
+        backing = parent(x)
+        backing isa ExprColumn{typeof(assign)} && return _brm_entry_shape(last(getargs(backing)))
+        backing isa ExprColumn{typeof(~)} && _brm_operation_role(backing) === :predictor &&
+            return (missing,)
+    elseif x isa ExprColumn
+        f = getf(x)
+        _brm_is_elementwise_builtin(f isa _BRMBroadcastCall ? f.f : f) &&
+            any(arg -> _brm_entry_shape(arg) === (missing,), getargs(x)) && return (missing,)
+    end
+    shape = _brm_quiet_probed_shape(x)
+    shape isa Tuple ? shape : nothing
+end
 # An operand the probe cannot evaluate keeps Julia's `*`, which then checks
 # the shapes when the model runs.
 _brm_unprobed_shape(_matrix::NamedColumn, _operand, _err) = nothing

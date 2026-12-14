@@ -5953,7 +5953,7 @@ _sb_prior_arg_backing_error(x, d) = string(
     "prior args must be literals, data, or already-declared model values.")
 _sb_prior_arg(x::ExprColumn) = _sb_prior_call(getf(x),
     map(_sb_prior_arg, getargs(x)), map(_sb_prior_arg, getkwargs(x)))
-_sb_prior_arg(x::AbstractVector) = Expr(:vect, map(_sb_prior_arg, x)...)
+_sb_prior_arg(x::AbstractVector) = _sb_list(x, map(_sb_prior_arg, x))
 _sb_prior_arg(x) = error("sbimpl: unsupported prior-arg shape $(typeof(x))")
 
 # LHS backed by real data => this is a likelihood. Record the observed values
@@ -14764,7 +14764,19 @@ _sb_scalar_expr(x::Real, _) = x
 # literal AST recursively so model references keep their Stan dependencies and
 # data leaves use the same registration path as any other expression argument.
 _sb_scalar_expr(x::AbstractVector, data) =
-    Expr(:vect, (_sb_scalar_expr(value, data) for value in x)...)
+    _sb_list(x, (_sb_scalar_expr(value, data) for value in x))
+# Stan's `[a, b]` holds numbers: it is one vector with a number in each place.
+# Julia's list of arrays has no Stan expression, so a model that computes with
+# one is refused here, when it is built.
+function _sb_list(x::AbstractVector, entries)
+    any(value -> !isempty(something(_brm_entry_shape(value), ())), x) && throw(ArgumentError(
+        "SBBRMI: `$(sprint(_show_bare, x))` is a list of whole arrays, and a list in " *
+        "Stan code holds one number in each place. Write the value it is used for " *
+        "without the list, such as `vcat(a, b)` for `reduce(vcat, [a, b])` and " *
+        "`a .+ b` for `sum([a, b])`, and put the weights of a mixture in its law, " *
+        "`MixtureModel(laws, [1 - w, w])`. `RKBRMI` runs the list as written."))
+    Expr(:vect, entries...)
+end
 _sb_scalar_expr(x::NamedColumn, data) = begin
     _record_scalar_data!(data, name(x), parent(x))
     name(x)

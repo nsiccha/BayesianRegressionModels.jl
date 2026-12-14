@@ -36,6 +36,7 @@ _brm_data_reference_axis(_) = :observation
 _brm_has_row_ref(x) = false
 _brm_has_row_ref(x::_BRMPreparedRef) =
     x.axis in (:observation, :observation_row)
+_brm_has_row_ref(x::Tuple) = any(_brm_has_row_ref, x)
 _brm_has_row_ref(x::_BRMPreparedExpr) =
     any(_brm_has_row_ref, x.args) || any(_brm_has_row_ref, values(x.kwargs))
 
@@ -329,7 +330,7 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
         return map(value -> _brm_prepare_expr(value, axes), x)
     elseif x isa AbstractArray
         elements = Tuple(_brm_prepare_expr(value, axes) for value in x)
-        vector = _BRMPreparedExpr(Base.vect, elements, (;))
+        vector = _BRMPreparedExpr(_brm_list_callable(x, elements), elements, (;))
         return ndims(x) == 1 ? vector :
             _BRMPreparedExpr(reshape, (vector, size(x)...), (;))
     end
@@ -337,6 +338,18 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
 end
 
 _brm_prepare_expr(x; axes=Dict{Symbol,Symbol}()) = _brm_prepare_expr(x, axes)
+
+# Through 0.3.0 RKBRMI wrote a list with an entry computed from a data column as
+# `vcat.(a, b)`. For numbers that is the list `[a, b]`, so a fit saved then is
+# the same model: the replay writes such lists that way again to compare the
+# saved program (`_rk_checked_fitted_state`). For whole vectors it was another
+# value, which no current spelling may stand for, so only entries known to be
+# numbers are written so.
+const _BRM_ROW_LISTS = gensym(:row_lists)
+_brm_row_lists() = get(task_local_storage(), _BRM_ROW_LISTS, false)::Bool
+function _brm_row_list end
+_brm_list_callable(x, elements) = _brm_row_lists() && _brm_has_row_ref(elements) &&
+    all(value -> _brm_entry_shape(value) === (), x) ? _brm_row_list : Base.vect
 
 function _brm_prepare_call_expr(callable, expression, axes)
     args = map(arg -> _brm_prepare_expr(arg, axes), _brm_semantic_args(expression))
@@ -363,12 +376,30 @@ function _brm_prepare_call_expr(callable::Type{<:Multinomial}, expression, axes)
         map(value -> _brm_prepare_expr(value, axes), getkwargs(expression)))
 end
 
+# The law says whether its rows share one list of weights, as Julia reads it:
+# they do in an undotted law and under `Ref(weights)`, and any other weights are
+# one list per row, `vcat.(1 .- w, w)`. The axis of what the weights read
+# carries that to the emitter. Which data a weight was computed from says
+# nothing: `w = logistic(a + b * sum(x))` is one number.
 function _brm_prepare_call_expr(callable::Type{MixtureModel}, expression, axes)
-    args = Tuple(index == 2 ? _brm_prepare_vector_argument(argument, axes) :
+    by_row = _brm_is_dotted(expression) && !_brm_is_shared(expression, 2)
+    args = Tuple(index == 2 ?
+        _brm_prepare_mixture_weights(_brm_prepare_vector_argument(argument, axes), by_row) :
         _brm_prepare_expr(argument, axes) for (index, argument) in enumerate(getargs(expression)))
     _BRMPreparedExpr(callable, args,
         map(value -> _brm_prepare_expr(value, axes), getkwargs(expression)))
 end
+
+_brm_prepare_mixture_weights(weights, by_row::Bool) =
+    !by_row ? _brm_map_references(ref -> ref.axis in (:observation, :observation_row) ?
+        _BRMPreparedRef(ref.name, :whole) : ref, weights) :
+    _brm_has_row_ref(weights) ? weights :
+    _brm_map_references(ref -> _BRMPreparedRef(ref.name, :observation), weights)
+_brm_map_references(_f, x) = x
+_brm_map_references(f, x::_BRMPreparedRef) = f(x)
+_brm_map_references(f, x::Tuple) = map(value -> _brm_map_references(f, value), x)
+_brm_map_references(f, x::_BRMPreparedExpr) = _BRMPreparedExpr(x.callable,
+    _brm_map_references(f, x.args), map(value -> _brm_map_references(f, value), x.kwargs))
 
 function _brm_prepare_call_expr(callable::Type{<:MvNormal}, expression, axes)
     args = Tuple(if index > 1 && argument isa NamedColumn &&
