@@ -51,7 +51,7 @@ b1 = @brm begin
     effect(eta, dist100) ~ Normal(0, 2.5)
     effect(eta, arsenic) ~ Normal(0, 2.5)
     effect(eta, educ4) ~ Normal(0, 2.5)
-    switch ~ BernoulliLogit(eta)
+    switch .~ BernoulliLogit.(eta)
 end
 d1, U1, div1 = sample_engine(b1, data, "plain", 44011)
 
@@ -73,7 +73,7 @@ b2 = @brm begin
     effect(eta, educ4) ~ Normal(0, 2.5)
     effect(eta, dist100 & educ4) ~ Normal(0, 2.5)
     effect(eta, arsenic & educ4) ~ Normal(0, 2.5)
-    switch ~ BernoulliLogit(eta)
+    switch .~ BernoulliLogit.(eta)
 end
 d2, U2, div2 = sample_engine(b2, data, "interact", 44012)
 

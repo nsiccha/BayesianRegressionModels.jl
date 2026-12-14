@@ -56,7 +56,7 @@ b_nb1 = @brm begin
     effect(mu, voc) ~ Normal(0, 2.5)
     effect(mu, mathz) ~ Normal(0, 2.5)
     phi ~ Exponential(1)
-    daysabs ~ NegativeBinomial2(mu, phi)
+    daysabs .~ NegativeBinomial2.(mu, phi)
 end
 sb = SBBRMI(b_nb1((; daysabs=ysc, acad=acad, gen=gen, voc=voc, mathz=mathz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "nb_add.stan"))
@@ -77,7 +77,7 @@ b_nb2 = @brm begin
     effect(mu, gen & mathz) ~ Normal(0, 2.5)
     effect(mu, voc & mathz) ~ Normal(0, 2.5)
     phi ~ Exponential(1)
-    daysabs ~ NegativeBinomial2(mu, phi)
+    daysabs .~ NegativeBinomial2.(mu, phi)
 end
 sb = SBBRMI(b_nb2((; daysabs=ysc, acad=acad, gen=gen, voc=voc, mathz=mathz)); mod=@__MODULE__)
 problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(SCRATCH, ".out", "stan", "nb_int.stan"))

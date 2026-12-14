@@ -92,15 +92,15 @@ function ema_sampled_model(data = ema_sampled_fixture())
         m0 ~ 1 + (1 | subject)
         @plate for i in eachindex(b0)
             n = length(dt_grid[i])
-            zs ~ Normal(zeros(n), 1.0)                              # the innovations ARE parameters
-            zm ~ Normal(zeros(n), 1.0)
+            zs[1:n] .~ Normal.(0.0, 1.0)                            # the innovations ARE parameters
+            zm[1:n] .~ Normal.(0.0, 1.0)
             path = ema_path(dt_grid[i], workload[i], b0[i], bm, a12, a21, a22, cm[i], wls[i], q0[i],
                             qw, diffm, diff21, s0[i], m0[i], zs, zm)
             stress[i] = path[1:n]
             mood = path[(n + 1):(2 * n)]
-            stressReport[i] ~ Normal(mm_s .+ stress[i], sigma_s)
-            moodReport[i] ~ Normal(mm_m .+ mood, sigma_m)
-            smoked[i] ~ BernoulliLogit(l31 .* stress[i] .+ smoke_threshold)
+            stressReport[i] .~ Normal.(mm_s .+ stress[i], sigma_s)
+            moodReport[i] .~ Normal.(mm_m .+ mood, sigma_m)
+            smoked[i] .~ BernoulliLogit.(l31 .* stress[i] .+ smoke_threshold)
         end
     end
 end

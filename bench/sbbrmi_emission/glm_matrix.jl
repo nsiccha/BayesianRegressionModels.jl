@@ -33,20 +33,20 @@ function run_family(tag, N, K)
 
     HEAD = "data { int N; int K; matrix[N,K] Xd; int y_n; vector[y_n] y; int yb_n; array[yb_n] int yb; int yc_n; array[yc_n] int yc; }\n"
     if tag == :gauss
-        brm = @brm d begin sigma ~ Exponential(1); mu ~ 1 + x + z + w; y ~ Normal(mu, sigma) end
+        brm = @brm d begin sigma ~ Exponential(1); mu ~ 1 + x + z + w; y .~ Normal.(mu, sigma) end
         variants = [
           "1 BRM emitted"        => StanBlocks.stan_code(SBBRMI(brm; mod=@__MODULE__).model),
           "2 hand X*beta"        => HEAD*"parameters { real<lower=0.0> sigma; vector[K] b; }\nmodel { sigma ~ exponential(1.0); b ~ std_normal(); y ~ normal(Xd*b, sigma); }\n",
           "3 hand normal_id_glm" => HEAD*"parameters { real<lower=0.0> sigma; vector[K] b; }\nmodel { sigma ~ exponential(1.0); b ~ std_normal(); y ~ normal_id_glm(Xd, 0.0, b, sigma); }\n"]
     elseif tag == :bernoulli
-        brm = @brm d begin logit(p) ~ 1 + x + z + w; yb ~ Bernoulli(p) end
+        brm = @brm d begin logit(p) ~ 1 + x + z + w; yb .~ Bernoulli.(p) end
         variants = [
           "1 BRM emitted"           => StanBlocks.stan_code(SBBRMI(brm; mod=@__MODULE__).model),
           "2 hand inv_logit+bern"   => HEAD*"parameters { vector[K] b; }\nmodel { b ~ std_normal(); yb ~ bernoulli(inv_logit(Xd*b)); }\n",
           "3 hand bernoulli_logit"  => HEAD*"parameters { vector[K] b; }\nmodel { b ~ std_normal(); yb ~ bernoulli_logit(Xd*b); }\n",
           "4 hand bern_logit_glm"   => HEAD*"parameters { vector[K] b; }\nmodel { b ~ std_normal(); yb ~ bernoulli_logit_glm(Xd, 0.0, b); }\n"]
     else
-        brm = @brm d begin log(lam) ~ 1 + x + z + w; yc ~ Poisson(lam) end
+        brm = @brm d begin log(lam) ~ 1 + x + z + w; yc .~ Poisson.(lam) end
         variants = [
           "1 BRM emitted"        => StanBlocks.stan_code(SBBRMI(brm; mod=@__MODULE__).model),
           "2 hand exp+poisson"   => HEAD*"parameters { vector[K] b; }\nmodel { b ~ std_normal(); yc ~ poisson(exp(Xd*b)); }\n",

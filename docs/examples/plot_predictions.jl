@@ -60,7 +60,7 @@ bmt = @brm begin
     effect(mu, gearb) ~ Normal(0, 5)
     effect(mu, gearc) ~ Normal(0, 5)
     sigma ~ Exponential(1)
-    mpg ~ Normal(mu, sigma)
+    mpg .~ Normal.(mu, sigma)
 end
 dd1, U1, divmt = sample_engine(bmt, dmt, "mtcars", 44021)
 # hp curve at typicals (low/A cell): must decline like the notebook
@@ -116,7 +116,7 @@ bnb = @brm begin
     effect(mu, gen & mathz) ~ Normal(0, 2.5)
     effect(mu, voc & mathz) ~ Normal(0, 2.5)
     phi ~ Exponential(1)
-    daysabs ~ NegativeBinomial2(mu, phi)
+    daysabs .~ NegativeBinomial2.(mu, phi)
 end
 dd2, U2, divnb = sample_engine(bnb, dnb, "nbint", 44022)
 # math curves per program (academic baseline + pinned cells)
@@ -178,7 +178,7 @@ bmv = @brm begin
     effect(eta, lenz & isact) ~ Normal(0, 2.5)
     effect(eta, lenz & iscom) ~ Normal(0, 2.5)
     effect(eta, lenz & isdra) ~ Normal(0, 2.5)
-    fresh ~ BernoulliLogit(eta)
+    fresh .~ BernoulliLogit.(eta)
 end
 dd3, U3, divmv = sample_engine(bmv, dmv, "movies", 44023)
 gm = BRM.brm_prediction_grid(dd3; focal=:lenz, n=25)

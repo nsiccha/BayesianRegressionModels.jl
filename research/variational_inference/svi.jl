@@ -55,7 +55,7 @@ function site_counts_model(data = site_counts_data())
         effect(b, Intercept) ~ Normal(0, 1)
         sd(:, s) ~ Exponential(1)
         @plate for i in eachindex(a)
-            y[i] ~ Poisson(exp.(a[i] .+ b[i] .* x[i]))
+            y[i] .~ Poisson.(exp.(a[i] .+ b[i] .* x[i]))
         end
     end
 end

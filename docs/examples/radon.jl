@@ -51,17 +51,17 @@ end
 b_partial = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + (1 | county)
-    log_radon ~ Normal(mu, sigma)
+    log_radon .~ Normal.(mu, sigma)
 end
 b_varyint = @brm begin
     sigma ~ Exponential(1)
     mu ~ 0 + floor + (1 | county)
-    log_radon ~ Normal(mu, sigma)
+    log_radon .~ Normal.(mu, sigma)
 end
 b_varyslope = @brm begin
     sigma ~ Exponential(1)
     mu ~ 0 + floor + (0 + floor | county)
-    log_radon ~ Normal(mu, sigma)
+    log_radon .~ Normal.(mu, sigma)
 end
 
 for (tag, b, seed) in (("partial", b_partial, 2251), ("varyint", b_varyint, 2252), ("varyslope", b_varyslope, 2253))

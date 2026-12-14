@@ -53,7 +53,7 @@ end
 b_B = @brm begin
     mu ~ 1 + age + weight + height + neck + chest + abdomen + hip + thigh + knee + ankle + biceps + forearm + wrist
     sigma ~ Exponential(1)
-    siri ~ Normal(mu, sigma)
+    siri .~ Normal.(mu, sigma)
 end
 sbB, CB, namesB, divB = sample_gq(b_B, data, "def", 41001)
 inputsB = BRM.brm_powerscale_inputs(sbB, CB, namesB)
@@ -140,7 +140,7 @@ b_A = @brm begin
     effect(mu, forearm) ~ Normal(0, 1)
     effect(mu, wrist) ~ Normal(0, 1)
     sigma ~ truncated(LocationScale(0, 9.2, TDist(3)); lower=0)
-    siri ~ Normal(mu, sigma)
+    siri .~ Normal.(mu, sigma)
 end
 sbA, CA, namesA, divA = sample_gq(b_A, data, "info", 41002)
 helper_note = try
@@ -168,7 +168,7 @@ b_Aw = @brm begin
     effect(mu, forearm) ~ Normal(0, 5)
     effect(mu, wrist) ~ Normal(0, 5)
     sigma ~ truncated(LocationScale(0, 9.2, TDist(3)); lower=0)
-    siri ~ Normal(mu, sigma)
+    siri .~ Normal.(mu, sigma)
 end
 sbAw, CAw, namesAw, divAw = sample_gq(b_Aw, data, "infowide", 41003)
 function wrist_marginal(C, names, sb)
