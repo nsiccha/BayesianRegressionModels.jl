@@ -60,6 +60,28 @@ end
     end
 end
 
+# Decision `0qvzfus`: a dotted call is Julia's broadcast. Where the operands do
+# not broadcast either, the message proposes no dotted spelling.
+@testset "operands that do not broadcast get no dotted spelling" begin
+    d = merge(refusal_rows, (; short=[1.0, 2.0, 3.0]))
+    for (build, refused) in (
+            (() -> @brm(d, begin
+                b ~ Normal(0, 1)
+                mu = (b .* x) + short
+                y .~ Normal.(mu, 1)
+            end), "Julia does not define `+` for a vector of 4 entries and a vector of 3 entries"),
+            (() -> @brm(d, begin
+                u[1:3] .~ Normal.(0, 1)
+                mu = X * u
+                y .~ Normal.(mu, 1)
+            end), "multiplies a 4 × 2 matrix by a vector of 3 entries, which Julia's `*` does not define"))
+        message = refusal(build)
+        @test message !== nothing && occursin(refused, message)
+        @test occursin("do not broadcast", message)
+        @test !occursin("Write `", message)
+    end
+end
+
 @testset "a value Julia does not define is refused with its dotted spelling" begin
     d = refusal_rows
     cases = (

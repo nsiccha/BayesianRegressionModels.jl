@@ -109,9 +109,9 @@ function _brm_shaped_product(x, b, left::Tuple, right::Tuple)
         "needs $need. $otherwise"))
 end
 
-function _brm_shapes_broadcast(left::Tuple, right::Tuple)
+function _brm_shapes_broadcast(shapes::Tuple...)
     try
-        Base.Broadcast.broadcast_shape(left, right)
+        Base.Broadcast.broadcast_shape(shapes...)
         true
     catch err
         err isa DimensionMismatch || rethrow()

@@ -203,6 +203,45 @@ end
     @test constants(reprocess(plain, replay)) == FITTED
 end
 
+# Model code follows Julia (decision `0qvzfus`): without `constant(...)`,
+# `a = mean(log.(conc))` is the mean of the data at hand, so a frozen replay
+# computes it from the new rows.
+@stestset "an unmarked reduction is computed from each design's own data" begin
+    unmarked = @brm begin
+        a = mean(log.(conc))
+        b ~ Normal(0, 1)
+        y .~ Normal.(a + b, 1.0)
+    end
+    marked = @brm begin
+        a = constant(mean(log.(conc)))
+        b ~ Normal(0, 1)
+        y .~ Normal.(a + b, 1.0)
+    end
+    oracle(a) = u -> logpdf(Normal(), only(u)) + sum(logpdf.(Normal(a + only(u), 1.0), PANEL.y))
+    other = merge(PANEL, (; conc=PANEL.conc .* 10))
+    for (builder, name, replayed) in ((unmarked, "unmarked", mean(log.(other.conc))),
+            (marked, "marked", LOC))
+        backend, problem = consumer_problem(builder(PANEL))
+        names = coordinate_names(backend.model.layout)
+        stan = consumer_stan(builder(PANEL), "fitted-constants-$name-reduction")
+        replay = rk_logdensity_problem(reprocess(backend, other);
+            ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        for u in ([0.0], [-0.7])
+            check_consumer_point(problem, u, oracle(LOC))
+            check_consumer_stan(problem, stan, [only(names) => "b"], backend, u)
+            check_consumer_point(replay, u, oracle(replayed))
+        end
+        sb = SBBRMI(builder(PANEL); mod=@__MODULE__)
+        frozen = reprocess(sb, other)
+        @test stan_code(frozen) == stan_code(sb)
+        if builder === marked
+            @test stan_data(frozen)[:a] == LOC
+        else
+            @test stan_data(frozen)[:conc] == other.conc
+        end
+    end
+end
+
 @stestset "a plan rebuilt for new groups keeps fitted constants" begin
     for total_groups in (:auto, ())
         plan = generative_plan(CALIBRATED, PANEL; mod=@__MODULE__, total_groups)
@@ -711,13 +750,6 @@ end
         y ~ Normal(a, 1.0)
     end)(PANEL); mod=@__MODULE__))
     @test occursin("reads `nonexistent_column`", message)
-    # refused: an unmarked whole-column reduction would broadcast over the
-    # formula column; the declaration names it a constant (decision `00kjor3`).
-    message = refusal(() -> (@brm begin
-        a = mean(log.(conc))
-        y .~ Normal.(a, 1.0)
-    end)(PANEL))
-    @test occursin("constant(mean(log.(x)))", message)
     @test occursin("takes one expression", refusal(() -> eval(:(@brm begin
         a = constant(mean(conc), 2)
         y ~ Normal(a, 1.0)
