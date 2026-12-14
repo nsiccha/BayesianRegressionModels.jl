@@ -35,7 +35,21 @@ _ALLOWED_CALLS = Set{Symbol}([
     :cbind, :mvbind, :mm, :gr, :dp, :me, :centered,
     :Horseshoe, :ZeroInflatedPoisson, :HurdlePoisson, :weighted,
     :length, :unique, :sort, :size, :eltype, :nrow, :ncol,
+    # BRM 0.3.0's per-row laws: the law wrappers, `Ref(p)` for an argument every
+    # row receives whole, and `vcat.(...)` for each row's mixture components.
+    :truncated, :censored, :interval_censored, :Ref, :vcat,
+    :SkewDoubleExponential, :LKJCholesky,
+    # Julia's broadcast spellings of arithmetic and comparison.
+    Symbol(".+"), Symbol(".-"), Symbol(".*"), Symbol("./"), Symbol(".^"), Symbol(".%"),
+    Symbol(".=="), Symbol(".!="), Symbol(".<"), Symbol(".>"), Symbol(".<="), Symbol(".>="),
 ])
+
+# Heads of a prior address, `sd(mu, g, x) ~ Exponential(1)`. They are admitted
+# only on the left of a statement, where `@brm` turns the address into quoted
+# names and never calls the head. Anywhere else the head would be a Julia call
+# in this module, where `cor` is Statistics' function and `effect` is BRM's.
+const _PRIOR_ADDRESS_HEADS = (:effect, :sd, :cor, :length_scale)
+_is_prior_address(x) = Meta.isexpr(x, :call) && x.args[1] in _PRIOR_ADDRESS_HEADS
 
 # Keep `:.` out of this set. Only the broadcast-call shape with a bare
 # allowlisted name and a tuple of arguments is admitted below.
@@ -44,6 +58,15 @@ _SAFE_HEADS = Set{Symbol}([
     :kw, :parameters, :(...),
     :comparison, :&&,
 ])
+# Julia parses `effect(mu, x) = 0.5` as a short function definition and wraps
+# its value in a block that the author did not write.
+_definition_value(lhs, value) = if _is_prior_address(lhs) && Meta.isexpr(value, :block)
+    written = filter(v -> !(v isa LineNumberNode), value.args)
+    length(written) == 1 ? only(written) : value
+else
+    value
+end
+_has_indexing(x) = x isa Expr && (x.head === :ref || any(_has_indexing, x.args))
 walk(x) = _walk(x, false, true)
 _walk(x, inside_nested_brm::Bool, statement::Bool=false) = begin
     x isa Union{Number, AbstractString, Symbol, LineNumberNode,
@@ -89,6 +112,10 @@ _walk(x, inside_nested_brm::Bool, statement::Bool=false) = begin
         if fname in _MODEL_STATEMENTS
             statement && length(x.args) == 3 ||
                 return FormulaSecurityError("a model statement must be a top-level formula line")
+        elseif fname in _PRIOR_ADDRESS_HEADS
+            return FormulaSecurityError(
+                "`$fname(...)` names a prior and must stand on the left of a statement, " *
+                "as in `sd(mu, g) ~ Exponential(1)`")
         elseif fname isa Symbol && fname ∉ _ALLOWED_CALLS
             return FormulaSecurityError(
                 "function `$fname` is not in the formula allowlist. " *
@@ -114,9 +141,24 @@ _walk(x, inside_nested_brm::Bool, statement::Bool=false) = begin
     x.head ∉ _SAFE_HEADS &&
         return FormulaSecurityError(
             "expression type `:$(x.head)` is not allowed in formulas")
-    for arg in x.args
-        v = _walk(arg, inside_nested_brm, statement && x.head === :block)
-        v === nothing || return v
+    # Statements stand on their own lines. A block or an indexed assignment
+    # inside an expression is Julia that runs while the model is built. The names
+    # in it are data columns, which refuse the assignment, but the screen does not
+    # rely on that. `(name = terms)` still names a formula's term.
+    x.head === :block && !statement &&
+        return FormulaSecurityError("a block cannot stand inside a formula expression")
+    x.head === :(=) && _has_indexing(x.args[1]) &&
+        return FormulaSecurityError("indexed assignments are not allowed in formulas")
+    # The left side of `address ~ prior`, `address .~ law` or `address = value`.
+    target = !statement ? 0 : x.head === :(=) ? 1 :
+             x.head === :call && x.args[1] in _MODEL_STATEMENTS ? 2 : 0
+    for (i, arg) in pairs(x.args)
+        parts = i == target && _is_prior_address(arg) ? arg.args[2:end] :
+                i == 2 && target == 1 ? (_definition_value(x.args[1], arg),) : (arg,)
+        for part in parts
+            v = _walk(part, inside_nested_brm, statement && x.head === :block)
+            v === nothing || return v
+        end
     end
     nothing
 end
