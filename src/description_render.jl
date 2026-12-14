@@ -140,7 +140,21 @@ _brmd_connective_operand_math(c,a) = _brmd_predicate(a) && a.callable in (|,&) ?
     "\\left("*_brmd_proposition_math(c,a)*"\\right)" : _brmd_proposition_math(c,a)
 _brmd_call_math(f, args, kwargs, c) = _brmd_identifier(_brmd_callable_name(f)) *
     "\\left(" * join((args..., (string(k) * "=" * brm_description_math(c,v)
-         for (k,v) in pairs(kwargs))...), ", ") * "\\right)"
+         for (k,v) in _brmd_written_keywords(kwargs))...), ", ") * "\\right)"
+# `broadcast=true` records a dotted call; it is no keyword of the function.
+_brmd_written_keywords(kwargs) = (k=>v for (k,v) in pairs(kwargs) if !(k===:broadcast && v===true))
+# The built-in description of a function that reads a whole array (a total, a
+# concatenation, a transpose) is not that of its dotted call, which applies it
+# within each entry: `sum.(v)` is no total. Such a call stays a gap, written with
+# its dot, until a hook describes it. A described function of an array belongs here.
+_brmd_reads_array(_f) = false
+_brmd_reads_array(::Union{typeof(sum),typeof(cumsum),typeof(maximum),typeof(minimum),
+    typeof(vcat),typeof(adjoint),typeof(transpose),typeof(permutedims),typeof(reshape),
+    typeof(eachrow),typeof(eachcol),typeof(range),typeof(getindex),Colon}) = true
+_brmd_dotted_array_call(x) = x.kind===:call && get(x.keywords,:broadcast,false)===true &&
+    _brmd_reads_array(x.callable)
+_brmd_call_name(x) = _brmd_dotted_array_call(x) ? Symbol(_brmd_callable_name(x.callable),:.) :
+    _brmd_callable_name(x.callable)
 _brmd_call_math(::typeof(+), args, _kwargs, _c) = "\\left(" * join(args," + ") * "\\right)"
 _brmd_call_math(::typeof(-), args, _kwargs, _c) = "\\left(" *
     (length(args)==1 ? "-" * only(args) : join(args," - ")) * "\\right)"
@@ -817,7 +831,8 @@ _brmd_builtin_call(::typeof(dar),c) = BRMDescriptionFragment(
 function _brmd_builtin_fragment(c)
     _brmd_builtin_kind(Val(c.kind),c)
 end
-_brmd_builtin_kind(::Val{:call},c) = _brmd_builtin_call(c.callable,c)
+_brmd_builtin_kind(::Val{:call},c) = _brmd_dotted_array_call(c) ? nothing :
+    _brmd_builtin_call(c.callable,c)
 _brmd_builtin_kind(::Val{:submodel},c) = BRMDescriptionFragment(covers=(c.id,))
 _brmd_builtin_kind(::Val{:submodel_output},c)=BRMDescriptionFragment(
     prose=(_brmd_text(c,:submodel_output;owner=c.provenance.owner),),covers=(c.id,))
@@ -862,9 +877,9 @@ end
 function _brmd_call_equation(c,lhs,rhs,relation)
     ordinary=lhs*relation*brm_description_math(c,rhs)
     args=(map(a->brm_description_math(c,a),rhs.arguments)...,
-        (_brmd_identifier(k)*"="*brm_description_math(c,v) for (k,v) in pairs(rhs.keywords))...)
+        (_brmd_identifier(k)*"="*brm_description_math(c,v) for (k,v) in _brmd_written_keywords(rhs.keywords))...)
     isempty(args) && return ordinary
-    rows=String[lhs*"&"*relation*_brmd_identifier(_brmd_callable_name(rhs.callable))*"\\bigl("]
+    rows=String[lhs*"&"*relation*_brmd_identifier(_brmd_call_name(rhs))*"\\bigl("]
     append!(rows,("&\\quad "*a*(i==length(args) ? "\\bigr)" : ",") for (i,a) in enumerate(args)))
     "\\begin{aligned}"*join(rows,"\\\\\n")*"\\end{aligned}"
 end
@@ -1321,7 +1336,7 @@ function _brmd_prior_definition(p,label)
 end
 
 # A gap is named by its callable; a component without one, by its kind.
-_brmd_gap_name(c)=isnothing(c.callable) ? c.kind : _brmd_callable_name(c.callable)
+_brmd_gap_name(c)=isnothing(c.callable) ? c.kind : _brmd_call_name(c)
 # The opening line of an incomplete description: how many components have no
 # scientific description, and their distinct names in inventory order.
 function _brmd_incomplete_line(description)

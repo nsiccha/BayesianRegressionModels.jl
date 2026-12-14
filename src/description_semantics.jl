@@ -9,8 +9,15 @@ _brmd_snapshot(x::CA.CategoricalValue) = _brmd_snapshot(CA.unwrap(x))
 
 _brmd_snapshot(x::Tuple) = map(_brmd_snapshot,x)
 _brmd_snapshot(x::NamedColumn) = BRMDescriptionReference(name(x), :observation)
-_brmd_snapshot(x::ExprColumn) = (; callable=getf(x),
-    arguments=map(_brmd_snapshot,getargs(x)), keywords=map(_brmd_snapshot,getkwargs(x)))
+function _brmd_snapshot(x::ExprColumn)
+    callable,keywords=_brmd_called(getf(x),map(_brmd_snapshot,getkwargs(x)))
+    (; callable, arguments=map(_brmd_snapshot,getargs(x)), keywords)
+end
+# The function a model-scope call applies, and its keywords. A dotted call
+# `f.(args...)` applies `f` to each entry, so it is described, and hooked, as
+# `f` with `broadcast=true`: the component a `@plate` cell's `f.(args...)` has.
+_brmd_called(f,keywords) = f,keywords
+_brmd_called(call::_BRMBroadcastCall,keywords) = call.f,merge(keywords,(;broadcast=true))
 # A transform fitted on a field's axis reads it at the row positions: `x[i]`.
 _brmd_snapshot(x::_BRMIndexedSource) = (; callable=getindex,
     arguments=map(_brmd_snapshot,(x.value,x.index)), keywords=(;))

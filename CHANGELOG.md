@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.1
+
+- `brm_description` describes a dotted call at model scope, `g = f.(a .* x)`, as
+  the function `f` it applies to each entry, as it already did in a `@plate`
+  cell. Only functions BRM gives its own entrywise node by their plain name,
+  such as `exp.(v)` and `logistic.(v)`, were described. StanBlocks' `inv_logit`,
+  a qualified name (`LogExpFunctions.logistic.(v)`), an alias and a model's own
+  function were a coverage gap named `_BRMBroadcastCall`, which no hook for `f`
+  could fill. The component's `callable` is now `f` and its `keywords` hold
+  `broadcast=true`; a function without a description is a gap named `f`.
+- A dotted function of a whole array, such as `sum.(v)`, is a coverage gap
+  written with its dot, at model scope and in a cell. A cell's was reported as
+  described by the undotted function's description, which is of another value.
+- A cell's dotted call of a model's own function no longer shows
+  `broadcast=true` as a keyword in its equation.
+
 ## 0.3.0
 
 - **Breaking:** model code follows Julia, and nothing else (user decisions
