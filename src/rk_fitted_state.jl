@@ -40,8 +40,9 @@ what [`brm_fitted_state`](@ref) returns. It holds
 - `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
   model must repeat. A 0.2 declaration can gain the explicit Julia spellings
   (broadcast dots, `Ref(...)`, positional per-entry bounds, `vcat.(...)`,
-  left-nested `+`/`*` chains, postfix `'`, and resugared cell bijections)
-  when the entire emitted program still matches;
+  left-nested `+`/`*` chains, postfix `'`, and resugared cell bijections),
+  including in declarations with inline component calls, when the entire
+  emitted program still matches;
 - `program`: the fit's emitted program, which a replay must reproduce. Older
   spellings of macro locations, ragged joins, undotted cell addition and
   subtraction, n-ary dotted sums and products, and grouped HSGP levels are
@@ -329,13 +330,379 @@ function _rk_declaration_parse_text(text::AbstractString, sentinel::String)
     String(take!(io))
 end
 
+_rk_is_ident_start(c::Char) =
+    isletter(c) || c == '_' || (!isascii(c) && Base.isidentifier(string(c)))
+_rk_is_ident_cont(c::Char) =
+    isletter(c) || isdigit(c) || c == '_' || c == '!' ||
+    (!isascii(c) && Base.isidentifier(string('a', c)))
+
+function _rk_in_index_bracket(stack::Vector{Tuple{Symbol,Int,Bool}})
+    for idx in length(stack):-1:1
+        kind = stack[idx][1]
+        kind === :index_bracket && return true
+        kind in (:paren, :brace) || return false
+    end
+    false
+end
+
+function _rk_skip_delimited(text::AbstractString, i::Int, last_i::Int, delim::AbstractString)
+    n = ncodeunits(delim)
+    i = nextind(text, i, n)
+    triple = n == 3
+    q = delim[1]
+    while i <= last_i
+        c = text[i]
+        if c == '\\' && i < last_i
+            i = nextind(text, i, 2)
+        elseif triple && startswith(SubString(text, i), delim)
+            j = nextind(text, i, 3)
+            extra = 0
+            while extra < 2 && j <= last_i && text[j] == q
+                i = nextind(text, i)
+                j = nextind(text, j)
+                extra += 1
+            end
+            return j
+        elseif !triple && c == q
+            return nextind(text, i)
+        else
+            i = nextind(text, i)
+        end
+    end
+    0
+end
+
+# `_brm_print_source` renders an inline `BRMComponent` call inside `@plate` as
+# `lhs ~ function name(...) ... end(args...)` without parentheses around
+# `function ... end`, which Julia's parser rejects at `end(...)`. Wrap every
+# such unparenthesized `function ... end(...)` (or `end.(...)`) expression in
+# parentheses so `Meta.parseall` parses it without altering stored declaration
+# strings or digests.
+function _rk_parenthesize_inline_functions(text::AbstractString)
+    (occursin("function", text) && (occursin("end(", text) || occursin("end.(", text))) ||
+        return String(text)
+    last_i = lastindex(text)
+    i = firstindex(text)
+    stack = Tuple{Symbol,Int,Bool}[]
+    spans = Tuple{Int,Int}[]
+    prev_kind = :start
+    prev_word = ""
+    adjacent = false
+    while i <= last_i
+        c = text[i]
+        if isspace(c)
+            if c == '\n'
+                prev_word = ""
+                if !isempty(stack) && stack[end][1] in (:array_bracket, :index_bracket) &&
+                        !stack[end][3]
+                    prev_kind = :start
+                end
+            end
+            adjacent = false
+            i = nextind(text, i)
+            continue
+        end
+        sub = SubString(text, i)
+        if startswith(sub, "#=")
+            depth = 1
+            i = nextind(text, i, 2)
+            while i <= last_i && depth > 0
+                s2 = SubString(text, i)
+                if startswith(s2, "#=")
+                    depth += 1
+                    i = nextind(text, i, 2)
+                elseif startswith(s2, "=#")
+                    depth -= 1
+                    i = nextind(text, i, 2)
+                else
+                    i = nextind(text, i)
+                end
+            end
+            depth == 0 || return String(text)
+            adjacent = false
+            continue
+        elseif c == '#'
+            while i <= last_i && text[i] != '\n'
+                i = nextind(text, i)
+            end
+            adjacent = false
+            prev_word = ""
+            continue
+        elseif startswith(sub, "\"\"\"")
+            i = _rk_skip_delimited(text, i, last_i, "\"\"\"")
+            i == 0 && return String(text)
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif c == '"'
+            i = _rk_skip_delimited(text, i, last_i, "\"")
+            i == 0 && return String(text)
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif startswith(sub, "```")
+            i = _rk_skip_delimited(text, i, last_i, "```")
+            i == 0 && return String(text)
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif c == '`'
+            i = _rk_skip_delimited(text, i, last_i, "`")
+            i == 0 && return String(text)
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif c == '\''
+            if prev_kind === :value && adjacent
+                i = nextind(text, i)
+            else
+                i = _rk_skip_delimited(text, i, last_i, "'")
+                i == 0 && return String(text)
+            end
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif c == '('
+            push!(stack, (:paren, i, false))
+            prev_kind = :start
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+            continue
+        elseif c == '['
+            kind = (prev_kind === :value && adjacent) ? :index_bracket : :array_bracket
+            push!(stack, (kind, i, false))
+            prev_kind = :start
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+            continue
+        elseif c == '{'
+            push!(stack, (:brace, i, false))
+            prev_kind = :start
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+            continue
+        elseif c == ')'
+            (!isempty(stack) && stack[end][1] === :paren) || return String(text)
+            pop!(stack)
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+            continue
+        elseif c == ']'
+            (!isempty(stack) && stack[end][1] in (:array_bracket, :index_bracket)) ||
+                return String(text)
+            pop!(stack)
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+            continue
+        elseif c == '}'
+            (!isempty(stack) && stack[end][1] === :brace) || return String(text)
+            pop!(stack)
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+            continue
+        elseif c == '.'
+            if startswith(sub, "...")
+                i = nextind(text, i, 3)
+                prev_kind = :start
+            elseif startswith(sub, "..")
+                i = nextind(text, i, 2)
+                prev_kind = :start
+            else
+                i = nextind(text, i)
+                prev_kind = :dot
+            end
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif c == ':'
+            if startswith(sub, "::")
+                i = nextind(text, i, 2)
+                prev_kind = :start
+            else
+                prev_kind = (prev_kind === :value && adjacent) ? :start : :colon
+                i = nextind(text, i)
+            end
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif c == '@'
+            prev_kind = :at
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+            continue
+        elseif isdigit(c)
+            j = nextind(text, i)
+            if c == '0' && j <= last_i && text[j] in ('x', 'X', 'b', 'B', 'o', 'O')
+                base_ch = text[j]
+                j = nextind(text, j)
+                while j <= last_i && (isxdigit(text[j]) || text[j] == '_')
+                    j = nextind(text, j)
+                end
+                if base_ch in ('x', 'X') && j <= last_i && text[j] in ('p', 'P')
+                    k = nextind(text, j)
+                    k <= last_i && text[k] in ('+', '-') && (k = nextind(text, k))
+                    if k <= last_i && isdigit(text[k])
+                        j = k
+                        while j <= last_i && (isdigit(text[j]) || text[j] == '_')
+                            j = nextind(text, j)
+                        end
+                    end
+                end
+            else
+                while j <= last_i && (isdigit(text[j]) || text[j] == '_')
+                    j = nextind(text, j)
+                end
+                if j <= last_i && text[j] == '.'
+                    k = nextind(text, j)
+                    if k <= last_i && isdigit(text[k])
+                        j = k
+                        while j <= last_i && (isdigit(text[j]) || text[j] == '_')
+                            j = nextind(text, j)
+                        end
+                    end
+                end
+                if j <= last_i && text[j] in ('e', 'E', 'f')
+                    k = nextind(text, j)
+                    k <= last_i && text[k] in ('+', '-') && (k = nextind(text, k))
+                    if k <= last_i && isdigit(text[k])
+                        j = k
+                        while j <= last_i && (isdigit(text[j]) || text[j] == '_')
+                            j = nextind(text, j)
+                        end
+                    end
+                end
+            end
+            i = j
+            prev_kind = :value
+            prev_word = ""
+            adjacent = true
+            continue
+        elseif _rk_is_ident_start(c)
+            word_start = i
+            j = nextind(text, i)
+            while j <= last_i && _rk_is_ident_cont(text[j])
+                j = nextind(text, j)
+            end
+            word_end = prevind(text, j)
+            word = SubString(text, word_start, word_end)
+            was_at = prev_kind === :at && adjacent
+            is_keyword = !(prev_kind === :dot || was_at ||
+                (prev_kind === :colon && adjacent))
+            if is_keyword
+                if word == "function"
+                    push!(stack, (:function, word_start, false))
+                    prev_kind = :start
+                elseif word in ("while", "let", "try", "quote", "do", "struct", "macro",
+                        "module", "baremodule")
+                    push!(stack, (:block, word_start, false))
+                    prev_kind = :start
+                elseif word == "type" && (prev_word == "abstract" || prev_word == "primitive")
+                    push!(stack, (:block, word_start, false))
+                    prev_kind = :start
+                elseif word == "begin"
+                    if _rk_in_index_bracket(stack)
+                        prev_kind = :value
+                    else
+                        push!(stack, (:block, word_start, false))
+                        prev_kind = :start
+                    end
+                elseif word == "for"
+                    if !isempty(stack) &&
+                            stack[end][1] in (:paren, :array_bracket, :index_bracket) &&
+                            (stack[end][3] || prev_kind === :value)
+                        k, s, _ = stack[end]
+                        stack[end] = (k, s, true)
+                    else
+                        push!(stack, (:block, word_start, false))
+                    end
+                    prev_kind = :start
+                elseif word == "if"
+                    if !(!isempty(stack) &&
+                            stack[end][1] in (:paren, :array_bracket, :index_bracket) &&
+                            stack[end][3])
+                        push!(stack, (:block, word_start, false))
+                    end
+                    prev_kind = :start
+                elseif word == "end"
+                    if _rk_in_index_bracket(stack)
+                        prev_kind = :value
+                    else
+                        (!isempty(stack) && stack[end][1] in (:block, :function)) ||
+                            return String(text)
+                        kind, fn_start, _ = pop!(stack)
+                        if kind === :function && j <= last_i &&
+                                (text[j] == '(' || startswith(SubString(text, j), ".("))
+                            push!(spans, (fn_start, word_end))
+                        end
+                        prev_kind = :value
+                    end
+                elseif word in ("else", "elseif", "catch", "finally", "return", "in", "isa",
+                        "where", "local", "global", "const", "export", "import", "using",
+                        "abstract", "primitive", "mutable")
+                    prev_kind = :start
+                else
+                    prev_kind = :value
+                end
+            else
+                prev_kind = was_at ? :start : :value
+            end
+            prev_word = is_keyword ? String(word) : ""
+            adjacent = true
+            i = j
+            continue
+        else
+            prev_kind = :start
+            prev_word = ""
+            adjacent = true
+            i = nextind(text, i)
+        end
+    end
+    (isempty(spans) || !isempty(stack)) && return String(text)
+    open_set = Set{Int}(first.(spans))
+    close_set = Set{Int}(last.(spans))
+    io = IOBuffer()
+    i = firstindex(text)
+    while i <= last_i
+        i in open_set && write(io, '(')
+        write(io, text[i])
+        i in close_set && write(io, ')')
+        i = nextind(text, i)
+    end
+    String(take!(io))
+end
+
 function _rk_parse_declaration(text::AbstractString, sentinel::String)
+    replaced = _rk_declaration_parse_text(text, sentinel)
     parsed = try
-        Meta.parseall(_rk_declaration_parse_text(text, sentinel))
+        Meta.parseall(replaced)
     catch
         return nothing
     end
-    _rk_ast_has_error(parsed) && return nothing
+    if _rk_ast_has_error(parsed)
+        wrapped = _rk_parenthesize_inline_functions(replaced)
+        wrapped == replaced && return nothing
+        parsed = try
+            Meta.parseall(wrapped)
+        catch
+            return nothing
+        end
+        _rk_ast_has_error(parsed) && return nothing
+    end
     _rk_declaration_normalize(parsed)
 end
 
@@ -620,11 +987,17 @@ function _rk_explicit_call_match(cur_call, sto_call; law::Bool, in_dotted_law::B
         stored_dotted_law::Bool)
     callee_c, raw_c, dotted_c = cur_call
     callee_s, raw_s, dotted_s = sto_call
-    callee_c == callee_s || return false
-    if dotted_c && !dotted_s
-        law || _rk_explicit_dot_callable(callee_c) || return false
-    elseif !dotted_c && dotted_s
-        stored_dotted_law || return false
+    if Meta.isexpr(callee_c, :function, 2) && Meta.isexpr(callee_s, :function, 2)
+        dotted_c == dotted_s || return false
+        callee_c.args[1] == callee_s.args[1] || return false
+        _rk_explicit_expr(callee_c.args[2], callee_s.args[2]) || return false
+    else
+        callee_c == callee_s || return false
+        if dotted_c && !dotted_s
+            law || _rk_explicit_dot_callable(callee_c) || return false
+        elseif !dotted_c && dotted_s
+            stored_dotted_law || return false
+        end
     end
     split_c = _rk_split_call_args(raw_c)
     split_s = _rk_split_call_args(raw_s)

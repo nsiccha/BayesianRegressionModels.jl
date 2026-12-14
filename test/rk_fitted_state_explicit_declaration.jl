@@ -10,10 +10,13 @@
 #   `discrimination` in 3- and 4-arg forms), `Ref(...)`, `MixtureModel`
 #   `vcat.(...)` / typed column vectors / tuples, postfix `'`, resugared
 #   `@plate` cell bijections (`shares` and `simplex`), declared vector priors,
-#   `#generated` callable placeholders, and strict directional/negative refusals;
+#   `#generated` callable placeholders, inline `function ... end(...)`
+#   component calls (including explicit 0.3 updates inside component bodies),
+#   and strict directional/negative refusals;
 # - End-to-end `RKBRMI(brmi, state)` replay from 0.2-format declarations and
 #   emitted programs (n-ary `.+`/`.*` in model-scope statements and component
-#   definitions, pure and mixed `stan_add`/`stan_sub` `@plate` cells, per-row
+#   definitions, component collections lowered to inline `function ... end(...)`
+#   plate calls, pure and mixed `stan_add`/`stan_sub` `@plate` cells, per-row
 #   bounds, `MixtureModel` with varying weights emitting bare `vcat.`, and
 #   `shares`), checking coordinates, bound data, likelihood/prior parity,
 #   re-export upgrade, and tamper refusals.
@@ -31,6 +34,16 @@ include(joinpath(@__DIR__, "testset_filter.jl"))
     b ~ Normal(0, 1)
     m = a .+ b .+ x
     return m
+end
+
+@brm function _explicit_replay_collection_component(x, record)
+    base ~ Normal(0, 1)
+    scale ~ Exponential(1)
+    @plate for s in eachindex(record.y)
+        loc[s] = base .+ x[s] .+ record.offset[s]
+        record.y[s] .~ censored.(Normal.(loc[s], scale), record.lo[s], nothing)
+    end
+    return (; base, loc)
 end
 
 const EXPLICIT_DATA = (;
@@ -218,6 +231,118 @@ end
     @test !matches("mu = a .+ (", "mu = a + (")
 end
 
+@stestset "_rk_explicit_declaration: inline component calls" begin
+    matches = BRM._rk_explicit_declaration
+    # Minimal unparenthesized inline component call inside `@plate`, as
+    # `_brm_print_source` prints component-collection variants.
+    stored_min = """
+    @plate for b in eachindex(axis)
+        m ~ function comp(x)
+            return (; x)
+        end(x)
+        y[b] ~ Normal(mu[b], s)
+    end"""
+    current_min = """
+    @plate for b in eachindex(axis)
+        m ~ function comp(x)
+            return (; x)
+        end(x)
+        y[b] .~ Normal.(mu[b], s)
+    end"""
+    @test matches(current_min, stored_min)
+    @test !matches(stored_min, current_min)
+
+    # Already-parenthesized `(function ... end)(...)` matches unparenthesized
+    # `function ... end(...)` in either direction when semantics match.
+    parenthesized_min = replace(current_min,
+        "m ~ function comp(x)\n        return (; x)\n    end(x)" =>
+        "m ~ (function comp(x)\n        return (; x)\n    end)(x)")
+    @test matches(parenthesized_min, stored_min)
+    @test matches(current_min, replace(stored_min,
+        "m ~ function comp(x)\n        return (; x)\n    end(x)" =>
+        "m ~ (function comp(x)\n        return (; x)\n    end)(x)"))
+
+    # Explicit 0.3 syntax changes inside the inline component body itself
+    # (nested `@plate`, 3-term left-nested sum, positional `censored.`, dots).
+    stored_body = """
+    @plate for b in eachindex(axis)
+        m ~ function block_comp(x, y, lo)
+            #= line 0 =# @plate for s = eachindex(y)
+                loc[s] = a + b * x[s] + c
+                y[s] ~ censored(Normal(loc[s], sigma); lower=lo[s])
+            end
+            return (; loc)
+        end(x_in, y_in[b], lo_in[b])
+        out[b] = m.loc
+    end"""
+    current_body = """
+    @plate for b in eachindex(axis)
+        m ~ function block_comp(x, y, lo)
+            #= line 0 =# @plate for s = eachindex(y)
+                loc[s] = (a .+ b .* x[s]) .+ c
+                y[s] .~ censored.(Normal.(loc[s], sigma), lo[s], nothing)
+            end
+            return (; loc)
+        end(x_in, y_in[b], lo_in[b])
+        out[b] = m.loc
+    end"""
+    @test matches(current_body, stored_body)
+    @test !matches(stored_body, current_body)
+
+    # Multiple inline component calls, nested inline component calls, and
+    # Julia syntax traps inside the body (comprehensions, generators, indexing
+    # `begin`/`end`, adjoint `'`, char/string literals, property `.end`, quoted
+    # `:end`/`:function`, `do`/`if` blocks, comments, `#generated`, Unicode).
+    stored_traps = """
+    @plate for b in eachindex(axis)
+        m1 ~ function outer(x, μ)
+            u = [t for t in x if t > 0]
+            v = x[begin:min(end, 2)]' * M
+            g = sum(t for t in x if t > 0)
+            arr = [begin; 1; end]
+            flag = (if true; 1; else 2; end)
+            lbl = "function fake() end(1)"
+            ch = 'f'
+            fld = r.end + (:end == :function ? 1 : 0)
+            k ~ function inner(z)
+                w = map(z) do item
+                    item + 1
+                end
+                # comment with function and end(x)
+                #= block comment with function f() end(y) =#
+                return #generated(w)
+            end(u)
+            return (; u, v, g, arr, flag, lbl, ch, fld, k, μ)
+        end(x_in, mu_in[b])
+        m2 ~ function second(z)
+            return z + 1
+        end(z_in[b])
+        y[b] ~ Normal(m2, s)
+    end"""
+    current_traps = replace(
+        replace(stored_traps, "return z + 1" => "return z .+ 1"),
+        "y[b] ~ Normal(m2, s)" => "y[b] .~ Normal.(m2, s)")
+    @test matches(current_traps, stored_traps)
+    @test !matches(stored_traps, current_traps)
+
+    # Strict negative controls on inline component signature, body, args,
+    # broadcast dot, and syntax errors.
+    @test !matches(replace(current_body, "function block_comp(" => "function other_comp("),
+        stored_body)
+    @test !matches(replace(current_body, "block_comp(x, y, lo)" => "block_comp(x, y, hi)"),
+        stored_body)
+    @test !matches(replace(current_body, "return (; loc)" => "return (; loc, a)"),
+        stored_body)
+    @test !matches(replace(current_body, "lo[s], nothing" => "nothing, lo[s]"),
+        stored_body)
+    @test !matches(replace(current_body, "end(x_in, y_in[b], lo_in[b])" =>
+        "end(x_in, y_in[b], hi_in[b])"), stored_body)
+    @test !matches(replace(current_min, "end(x)" => "end.(x)"), stored_min)
+    @test !matches(replace(current_min, "return (; x)" => "h = helper.(x)\n        return (; x)"),
+        replace(stored_min, "return (; x)" => "h = helper(x)\n        return (; x)"))
+    @test !matches(current_min * "\nmu = a .+ (", stored_min * "\nmu = a + (")
+end
+
 @stestset "end-to-end 0.2-format replay: model scope, components and plate arithmetic" begin
     # 1. Model-scope 3-term sum + product (n-ary `.+`/`.*` in stored program).
     brmi_sum = @brm EXPLICIT_DATA begin
@@ -394,4 +519,76 @@ end
     st_pc = brm_fitted_state(RKBRMI(brmi_pc))
     check_replay_matches_fresh(brmi_pc, with_decl_and_program(st_pc;
         declaration="mu ~ 1 + x\nlog(sigma) ~ 1\ndelay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))"))
+end
+
+@stestset "end-to-end 0.2-format replay: component collections with inline function calls" begin
+    coll_data = (;
+        records = [
+            (; id=:a, offset=[[0.1, 0.2], [0.0]], lo=[[0.0, 0.0], [0.0]], y=[[0.5, 0.7], [0.4]]),
+            (; id=:b, offset=[[-0.1, 0.3], [0.2]], lo=[[0.1, 0.0], [0.0]], y=[[0.6, 0.9], [0.5]]),
+        ],
+        x_series = [[0.2, 0.5], [0.3]],
+        z_base = [0.2, -0.1],
+        xg = EXPLICIT_DATA.xg,
+        yg = EXPLICIT_DATA.yg,
+        lo_g = EXPLICIT_DATA.lo_g,
+    )
+    brmi_coll = @brm coll_data begin
+        a ~ Normal(0, 1)
+        sigma ~ Exponential(1)
+        for record in records
+            members[record.id] ~ _explicit_replay_collection_component(x_series, record)
+        end
+        z_base .~ Normal.(members.base, 1.0)
+        @plate for i in eachindex(xg)
+            eta = a .+ xg[i]
+            yg[i] .~ censored.(Normal.(eta, sigma), lo_g[i], nothing)
+        end
+    end
+    st_coll = brm_fitted_state(RKBRMI(brmi_coll))
+    # Confirm BRM itself prints the unparenthesized inline component call form.
+    @test occursin("~ function _explicit_replay_collection_component(", st_coll.declaration)
+    @test occursin("\nend(", st_coll.declaration)
+
+    # 1. Outer `@plate` and model-scope law migrated from 0.2 undotted syntax +
+    #    keyword `censored` while the declaration also carries an inline component call.
+    old_outer_decl = replace(
+        replace(
+            replace(st_coll.declaration, "eta = a .+ xg[i]" => "eta = a + xg[i]"),
+            "z_base .~ Normal.(members_base, 1.0)" => "z_base ~ Normal(members_base, 1.0)"),
+        "yg[i] .~ censored.(Normal.(eta, sigma), lo_g[i], nothing)" =>
+            "yg[i] ~ censored(Normal(eta, sigma); lower=lo_g[i])")
+    @test old_outer_decl != st_coll.declaration
+    old_outer_prog = vcat(
+        [stan_kernel_def(:+)],
+        [replace(s, "eta = a .+ xg[i]" => "eta = stan_add(a, xg[i])") for s in st_coll.program])
+    @test old_outer_prog != st_coll.program
+    old_outer = with_decl_and_program(st_coll; declaration=old_outer_decl, program=old_outer_prog)
+    check_replay_matches_fresh(brmi_coll, old_outer)
+
+    # 2. Both the inline component body and the outer `@plate` migrated from
+    #    0.2 undotted 3-term arithmetic + keyword `censored`.
+    old_inner_decl = replace(
+        replace(old_outer_decl,
+            r"loc\[s\] = \(?base \.\+ x\[s\]\)? \.\+ ([A-Za-z0-9_]+)\[s\]" =>
+                s"loc[s] = base + x[s] + \1[s]"),
+        r"([A-Za-z0-9_]+)\[s\] \.~ censored\.\(Normal\.\(loc\[s\], scale\), ([A-Za-z0-9_]+)\[s\], nothing\)" =>
+            s"\1[s] ~ censored(Normal(loc[s], scale); lower=\2[s])")
+    @test old_inner_decl != old_outer_decl
+    old_inner_prog = [replace(s,
+        r"\(?base \.\+ ([A-Za-z0-9_]+)\[i\]\)? \.\+ ([A-Za-z0-9_]+)\[i\]" =>
+            s"stan_add(stan_add(base, \1[i]), \2[i])") for s in old_outer_prog]
+    @test old_inner_prog != old_outer_prog
+    old_inner = with_decl_and_program(st_coll; declaration=old_inner_decl, program=old_inner_prog)
+    check_replay_matches_fresh(brmi_coll, old_inner)
+
+    # Tamper refusals: altered bound or component name inside the inline call.
+    @test_throws "exported from another model" RKBRMI(brmi_coll,
+        with_decl_and_program(old_inner;
+            declaration=replace(old_inner_decl,
+                "function _explicit_replay_collection_component(" =>
+                "function _other_collection_component(")))
+    @test_throws "exported from another model" RKBRMI(brmi_coll,
+        with_decl_and_program(old_outer;
+            declaration=replace(old_outer_decl, "lower=lo_g[i]" => "upper=lo_g[i]")))
 end

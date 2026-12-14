@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.11
+
+- Data-free replay (`RKBRMI(brmi, state)`) now recognizes 0.2.x → 0.3 explicit
+  Julia-syntax declarations for models containing inline component calls
+  printed without parentheses (`lhs ~ function name(...) ... end(args...)`),
+  such as component collections (`for record in records`).
+  `_rk_parse_declaration` wraps unparenthesized `function ... end(...)` calls
+  for parsing without changing `_brm_declaration_text` or existing declaration
+  digests, and `_rk_explicit_call_match` compares inline `function` callees
+  directionally so explicit 0.3 updates inside component bodies also replay
+  while keeping signature, argument, and directionality refusals intact.
+
 ## 0.3.10
 
 - `cpp_entry(rk; want=:data, ...)`, `cpp_source(rk; want=:data, ...)`,

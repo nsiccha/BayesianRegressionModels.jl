@@ -163,11 +163,12 @@ fitted states on explicit Julia-syntax 0.3 declarations and emitted programs:
 directional AST matching of left-nested `+`/`*` chains, positional per-entry
 bounds (`censored`, `truncated`, `restricted`, `interval_censored`, `coarsened`,
 `Ordinal`), `Ref(...)`, `MixtureModel` `vcat.(...)` / typed vectors / tuples,
-postfix `'`, resugared `@plate` cell bijections, and `#generated` placeholders;
-emitted-program recognition of n-ary `.+`/`.*` and pure/mixed
-`stan_add`/`stan_sub` cell kernels; bare `vcat.` emission for varying mixture
-weights; density/bound-data parity; re-export upgrade; and tamper/directionality
-refusals. Run
+postfix `'`, resugared `@plate` cell bijections, `#generated` placeholders, and
+inline `function ... end(...)` component calls (including component collections
+and explicit 0.3 updates inside component bodies); emitted-program recognition
+of n-ary `.+`/`.*` and pure/mixed `stan_add`/`stan_sub` cell kernels; bare
+`vcat.` emission for varying mixture weights; density/bound-data parity;
+re-export upgrade; and tamper/directionality refusals. Run
 `julia --startup-file=no --project=test test/rk_fitted_state_explicit_declaration.jl`.
 
 `rk_source_text.jl` checks `rkppl_source(rk)`, the program an `RKBRMI` runs as
