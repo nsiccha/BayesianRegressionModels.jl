@@ -18,7 +18,8 @@ instead of failing at run time.
   ReactiveKernelsPPL 0.2.14 or later; the 0.1 lines are no longer admitted.
   Move both pins with the BRM pin. ReactiveKernelsPPL 0.2 reads a model's code
   as Julia does, so `@rkppl` code of your own, and a program a custom RK hook
-  emits, must define each name before its first read (rkppl-use §9).
+  emits, must define each name before its first read (ReactiveKernelsPPL's
+  changelog, 0.2.0).
 - **Breaking:** RKBRMI no longer decides which declarations a fit samples.
   It emits the whole model, and ReactiveKernelsPPL's activity analysis gives
   each unobserved site its role, as StanBlocks does for SBBRMI: a parameter
