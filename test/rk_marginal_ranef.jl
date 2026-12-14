@@ -264,8 +264,9 @@ end
     end
     data = (; RKM.DF.subject, RKM.DF.x, RKM.DF.ya)
     fit = RKBRMI(separate(data))
-    kept = only(rk_buckets(fit.plan))
-    @test kept.id === :p
+    # The plan states every block of the model; the fit samples block `p` alone.
+    @test length(rk_buckets(fit.plan)) == 3
+    kept = only(b for b in rk_buckets(fit.plan) if b.id === :p)
     # One intercept, its group scale and one draw per level. Even scale_c
     # (read only by the omitted grouping-column prior) is absent.
     @test fit.model.layout.total == 2 + length(unique(data.subject))
@@ -281,12 +282,11 @@ end
     @test all(b -> all(!isnothing, b.sd_priors), full)
     @test kept.sd_priors == only(b for b in full if b.id === :p).sd_priors
 
-    # The partial fit's program holds the omitted responses' blocks too, so
-    # `scale_c`, which the `c_loc` block's prior reads, is stated before the
-    # blocks. With every response observed it is a coordinate.
+    # The partial fit's program holds the omitted responses' blocks too, and
+    # states `scale_c` above the `c_loc` block, whose scale prior reads it. With
+    # every response observed it is a coordinate.
     main = sprint(Base.show_unquoted, BRM._rk_emit_ast(fit.plan).main)
-    @test first(findfirst("scale_c ~ Exponential(0.3)", main)) <
-          first(findfirst("brm_group_effects", main))
+    @test occursin(r"scale_c ~ Exponential\(0\.3\).*~ brm_\w+\([^\n]*\bscale_c\b"s, main)
     whole = RKBRMI(separate(RKM.DF))
     @test :scale_c in coordinate_names(whole.model.layout)
     @test !(:scale_c in coordinate_names(fit.model.layout))

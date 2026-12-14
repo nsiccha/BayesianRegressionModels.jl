@@ -183,11 +183,45 @@ end
                 joins)
             @test !any(s -> occursin(r", \([^()]*\)\)$", s), joins)
         else
-            @test isempty(differing)
+            # The same lines. This BRM states each name above its first read
+            # (ReactiveKernelsPPL 0.2 reads a program as Julia does), so a
+            # program that stated an R2D2 term above its allocation holds them
+            # in another order (`_rk_stored_statement_order`).
+            @test sort(program) == sort(current)
+            @test isempty(differing) == !any(line -> occursin("r2d2_", line), program)
         end
     end
+    # Negative control: one stored program is in the earlier order.
+    @test any(program -> any(line -> occursin("r2d2_", line), program), values(old))
     @test any(s -> occursin("brm_ragged_rows_shared(", s), old[:flat_pk_two])
     @test any(s -> occursin("brm_ragged_rows_ordered(", s), old[:flat_pk_ordered])
+end
+
+# This BRM states each name above its first read, and the coordinates follow
+# the statements. A state stored in the earlier order is the same model: its
+# program is recognised, and its coordinates in the earlier order are refused
+# with the row order that carries the stored draws over.
+@stestset "a state stored in an earlier statement order" begin
+    build, data = VM.MODELS[:shrunk]
+    state = fitted(:shrunk)
+    stored = STORED[v"0.2.264"][:shrunk]
+    current = expected_program(v"0.2.264", :shrunk)
+    @test stored != current && sort(stored) == sort(current)
+    restored = RKBRMI(build(data), with_program(state, stored))
+    @test BRM._rk_layout_coordinate_names(restored) == state.coordinates
+    @test brm_fitted_state(restored).program == state.program
+    earlier = BRM.BRMFittedState(map(f -> f === :program ? stored :
+        f === :coordinates ? reverse(state.coordinates) : getfield(state, f),
+        fieldnames(BRM.BRMFittedState))...)
+    message = try
+        RKBRMI(build(data), earlier)
+        ""
+    catch err
+        sprint(showerror, err)
+    end
+    @test occursin("coordinates in another order", message)
+    @test occursin("order = $(collect(reverse(eachindex(state.coordinates))))", message)
+    @test !occursin("resample_groups", message)
 end
 
 @stestset "a state exported by 0.2.264 replays as this BRM's own export" begin

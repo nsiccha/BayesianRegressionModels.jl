@@ -918,7 +918,14 @@ end
 # Completion, formula columns, sampled priors and readers may depend on one
 # another. Order ordinary emitted statements by their declared outputs before
 # PPL authoring, preserving independent source order and bound data ownership.
-function _rk_order_value_statements(statements, data_names, definitions=(); observed=())
+#
+# `strict=false` orders a program whose statements already mean something in
+# their written order (the structural emitter's): the statements of one name
+# keep their order, a statement nothing orders keeps its place, and a program
+# already in order is returned as it is. `references` collects the names a
+# statement reads.
+function _rk_order_value_statements(statements, data_names, definitions=(); observed=(),
+        references=_rk_source_symbols!, strict::Bool=true)
     block_reads = _rk_block_free_reads(definitions)
     outputs = map(statements) do statement
         names = _rk_source_outputs!(Set{Symbol}(), statement)
@@ -926,22 +933,28 @@ function _rk_order_value_statements(statements, data_names, definitions=(); obse
         setdiff!(names, data_names)
         setdiff!(names, _rk_source_loop_indices!(Set{Symbol}(), statement))
     end
-    producers = Dict{Symbol,Int}()
+    producers = Dict{Symbol,Vector{Int}}()
     for (index, names) in enumerate(outputs), name in names
-        haskey(producers, name) && error("RK backend: multiple emitted definitions of `$name`")
-        producers[name] = index
+        strict && haskey(producers, name) &&
+            error("RK backend: multiple emitted definitions of `$name`")
+        push!(get!(Vector{Int}, producers, name), index)
     end
     dependencies = map(eachindex(statements)) do index
-        references = _rk_source_symbols!(Set{Symbol}(), statements[index])
-        for name in collect(references)
-            haskey(block_reads, name) && union!(references, block_reads[name])
+        read = references(Set{Symbol}(), statements[index])
+        # A block is named by its call's head, which `references` may leave out.
+        for name in _rk_source_symbols!(Set{Symbol}(), statements[index])
+            haskey(block_reads, name) && union!(read, block_reads[name])
         end
-        Set(producers[name] for name in references if haskey(producers, name) &&
-            producers[name] != index)
+        # A statement of a name follows that name's earlier statements only.
+        Set{Int}(producer for name in read for producer in get(producers, name, ())
+            if producer != index && (producer < index || !(name in outputs[index])))
     end
     pending, finished, ordered = collect(eachindex(statements)), Set{Int}(), Expr[]
     while !isempty(pending)
         next = findfirst(index -> issubset(dependencies[index], finished), pending)
+        # Statements that read one another have no order: the written one stays,
+        # for the lowering to judge.
+        next === nothing && !strict && (next = 1)
         next === nothing && error("RK backend: cyclic completed-value source dependencies")
         index = popat!(pending, next)
         push!(finished, index)

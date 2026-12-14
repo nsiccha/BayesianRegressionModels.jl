@@ -28,7 +28,7 @@ function BRM._rk_generate_replay_points(readout, U, rng)
         isempty(generated) && return nothing
         carried = target === fit ? generated :
             ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(target)).generated
-        (; draw=ReactiveKernelsPPL.prepare_generated(bound),
+        (; draw=ReactiveKernelsPPL.prepare_generated(bound, _rk_generated_parameters(fit, generated)),
             carried=Tuple(unique(BRM._rk_record_root.(carried))),
             transfer=target === fit ? nothing : BRM._rk_replay_transfer(fit, target))
     end
@@ -54,10 +54,28 @@ end
 BRM._rk_generated_names(backend, names) = Tuple(intersect(names,
     ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(backend)).generated))
 
+# The generated sites a fit's batch holds: every generated quantity of the
+# program but its omitted responses. A response is redrawn from its law on the
+# replay target (`prepare_predictive`), never as a generated quantity, so the
+# batch needs no draw of it and a law RKPPL's generated query cannot draw does
+# not stop the generated parameters.
+function _rk_generated_parameters(backend, generated)
+    omitted = keys(BRM._rk_omitted_response_columns(parent(backend)))
+    Tuple(name for name in unique(BRM._rk_record_root.(generated)) if !(name in omitted))
+end
+
 function BRM._rk_generated_values(backend, points, generated, names)
-    query = BRM._rk_once!(backend.prepared.generated) do
-        ReactiveKernelsPPL.prepare_generated(BRM.rk_bound_plan(backend))
+    # A generated value asked for by name is selected with what the batch
+    # holds; the query of the batch's own sites is prepared once.
+    bound = BRM.rk_bound_plan(backend)
+    held = BRM._rk_once!(backend.prepared.generated) do
+        selected = _rk_generated_parameters(backend,
+            ReactiveKernelsPPL.authored_roles(bound).generated)
+        (; selected, query=ReactiveKernelsPPL.prepare_generated(bound, selected))
     end
+    roots = unique(BRM._rk_record_root.(names))
+    query = issubset(roots, held.selected) ? held.query :
+        ReactiveKernelsPPL.prepare_generated(bound, Tuple(union(held.selected, roots)))
     layout = _rk_bound_layout(backend)
     values = map(axes(points, 2)) do k
         draw = constrain(layout, points[:, k])

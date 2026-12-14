@@ -82,3 +82,24 @@ using Random: Xoshiro
         @test isequal(data, before)
     end
 end
+
+# A first fit has no fitted state to read a held-out response's facts from. An
+# ordinal response's level count comes from the outcomes it withholds, so the
+# program and the coordinates are those of the fit that observes it.
+@stestset "a held-out ordinal response keeps the full fit's levels" begin
+    data = (; x=[-1.0, -0.2, 0.3, 0.9, 1.4, 2.0], c=[1, 2, 2, 3, 1, 3],
+        w=[0.1, 0.0, 0.4, 0.2, -0.1, 0.5])
+    brmi = @brm data begin
+        eta ~ 0 + x
+        c .~ OrderedLogistic.(eta)
+        mu ~ 1 + x
+        sigma ~ Exponential(1)
+        w .~ Normal.(mu, sigma)
+    end
+    full = RKBRMI(brmi)
+    held = RKBRMI(brmi; held_out=:c)
+    names = coordinate_names(full.model.layout)
+    @test count(name -> occursin("cutpoints", string(name)), names) == 2
+    @test coordinate_names(held.model.layout) == names
+    @test brm_fitted_state(held).program == brm_fitted_state(full).program
+end

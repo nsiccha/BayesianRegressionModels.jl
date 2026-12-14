@@ -2493,14 +2493,28 @@ end
 #   the fit hold no column for it. It is declared like any response and is not
 #   among the conditioned names (`_rk_observed_names`), so RKPPL's activity
 #   analysis decides its role and the roles of what only it reads.
+#
+# - A response a fit holds out (`held_out`) is planned as the fit that observes
+#   it plans it. Planning has no fitted state to read the response's facts
+#   from, so the column keeps the values it withholds (`withheld`) for the
+#   planning steps that name them (`_brm_withheld_values`). The observation
+#   binds none of them; a fit input of the response does (`_rk_bind_source_column!`).
 struct _BRMAbsentResponse{T} <: AbstractVector{T}
     name::Symbol
     omitted::Bool
+    withheld::Any
 end
-_BRMAbsentResponse{T}(name::Symbol) where {T} = _BRMAbsentResponse{T}(name, false)
+_BRMAbsentResponse{T}(name::Symbol, omitted::Bool=false) where {T} =
+    _BRMAbsentResponse{T}(name, omitted, nothing)
+# The values a held-out response withholds, `nothing` for a response without any.
+_brm_withheld_values(x::_BRMAbsentResponse) = x.withheld
 _brm_absent_read(x::_BRMAbsentResponse) = error(
-    "RK reprocess: `new_data` omits response `$(x.name)`, which this model " *
-    "reads while planning the replay; supply `$(x.name)`")
+    x.omitted ? "RK backend: the data hold no column for response `$(x.name)`, whose " *
+        "values this model reads while planning; supply `$(x.name)`" :
+    x.withheld === nothing ? "RK reprocess: `new_data` omits response `$(x.name)`, which " *
+        "this model reads while planning the replay; supply `$(x.name)`" :
+        "RK backend: `held_out` withholds response `$(x.name)`, whose values this model " *
+        "reads while planning, so it cannot hold `$(x.name)` out")
 Base.size(x::_BRMAbsentResponse) = _brm_absent_read(x)
 Base.getindex(x::_BRMAbsentResponse, ::Int) = _brm_absent_read(x)
 Base.show(io::IO, x::_BRMAbsentResponse) = print(io, "<absent response `", x.name, "`>")
@@ -2540,6 +2554,7 @@ end
 # training column's fit on a frozen replay, recorded when exporting, or the
 # exported fit on a data-free replay.
 function _brm_fitted(fit, tag::Symbol, name::Symbol, values)
+    values = _brm_fit_source(values)
     frozen = _brm_frozen_replay()
     frozen === nothing && return fit(values)
     name in frozen.resample && return _brm_record_fit(frozen, (tag, name), fit(values))
@@ -2547,6 +2562,10 @@ function _brm_fitted(fit, tag::Symbol, name::Symbol, values)
         fit(get(frozen.training, name, values))
     end
 end
+# What a column's facts are fitted from: a response a first fit holds out is
+# fitted from the values it withholds, as the fit that observes it fits them.
+_brm_fit_source(values) = values
+_brm_fit_source(values::_BRMAbsentResponse) = something(_brm_withheld_values(values), values)
 _brm_fitted_levels(name::Symbol, values) = _brm_fitted(_brm_fit_levels, :levels, name, values)
 
 # The plain grouping columns a shared `|ID|` names, in appearance order: more

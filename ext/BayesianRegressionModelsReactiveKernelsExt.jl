@@ -214,6 +214,17 @@ _brm_stick_unconstrain(w, shape, n, total, alpha) =
 
 @inline ReactiveKernelsPPL.sampling_logdensity(::BRM._BRMCellStickDirichlet, w) = zero(eltype(w))
 
+# Both simplex laws are the Dirichlet distribution: a simplex no likelihood
+# term reads is a generated quantity, drawn from it. RKPPL reads a caller-owned
+# latent's law as a distribution when it has a draw, and as a density whose
+# site stays a parameter when it has none (the exact-total laws above and
+# below, whose mass moves with their arguments).
+ReactiveKernelsPPL.sampling_draw(rng::Random.AbstractRNG,
+        d::Union{BRM._BRMCellDirichlet,BRM._BRMCellStickDirichlet}) =
+    rand(rng, _brm_cell_dirichlet(d.args...))
+_brm_cell_dirichlet(K::Real, a::Real) = BRM.Distributions.Dirichlet(Int(K), a)
+_brm_cell_dirichlet(alpha::AbstractVector) = BRM.Distributions.Dirichlet(alpha)
+
 # As for the data-only simplex, expose each constructor's density directly
 # to the graph. The geometry above already scored the sticks, so this term
 # is zero even when a constrained weight has rounded to zero.
@@ -289,12 +300,27 @@ ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMCarShared}, args, shape) =
 ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMCarShared, w) =
     BRM._brm_car_shared_logdensity(w, d.last, d.scale, d.weight, d.first_entry,
         d.second_entry)
+# A field no likelihood term reads is not sampled, and BRM has no draw of it.
+ReactiveKernelsPPL.sampling_draw(::Random.AbstractRNG, ::BRM._BRMCarShared) =
+    throw(ArgumentError("BRM draws no `car_units` field from its prior: the field's " *
+        "shared coordinates have a density and no generator"))
 
 # A non-centered completion's group term (`BRM._BRMGroupShareWeight`): the
 # observed placeholder carries no information, the weight is the density.
 ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMLogWeight, _placeholder) = d.weight
 
 ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMLowerLaw, x) = BRM.Distributions.logpdf(d, x)
+# The normalized lower-bounded law is the truncated distribution, one draw per
+# entry of its array arguments. The unnormalized one (`restricted`) has no
+# draw: its mass moves with its arguments, so its site stays a parameter.
+function ReactiveKernelsPPL.sampling_draw(rng::Random.AbstractRNG,
+        d::BRM._BRMLowerLaw{F,true}) where {F}
+    draw(args) = rand(rng, BRM.Distributions.truncated(F(Base.tail(args)...);
+        lower=first(args)))
+    k = findfirst(arg -> arg isa AbstractArray, d.args)
+    k === nothing ? draw(d.args) :
+        [draw(BRM._brm_shares_entries(d.args, j)) for j in eachindex(d.args[k])]
+end
 function ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMLowerLaw{F,N}, x::AbstractArray) where {F,N}
     BRM._brm_shares_check_lengths(d.args, x)
     result = zero(eltype(x))
@@ -715,12 +741,26 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
             BRM._rk_same_callables(BRM._rk_retained_program(previous), emitted)
         program = _rk_program(previous)
         bound = _rk_bind_program(program, plan; frozen, graph_plan=previous.model_plan)
-        return previous.program, BRM._RKOnce(bound), previous.model
+        # ReactiveKernels 0.2 declares a graph's data ports with the types of
+        # the data it was built for and refuses other values there. A replay
+        # that binds a column of another type (a resampled grouping's labels
+        # as strings, where the fit held a categorical column) builds its own
+        # graph of the shared program.
+        model = _rk_same_input_types(_rk_bound_inputs(_rk_translated(previous)),
+            _rk_bound_inputs(bound)) ? previous.model :
+            build_kernel(bound; cache=program.builds)
+        return previous.program, BRM._RKOnce(bound), model
     end
     program = _rk_fitted_program(emitted, declaration, revisions)
     bound = _rk_bind_program(program, plan; frozen)
     BRM._RKOnce(program), BRM._RKOnce(bound), build_kernel(bound; cache=program.builds)
 end
+_rk_same_input_types(a::NamedTuple, b::NamedTuple) = keys(a) == keys(b) &&
+    all(_rk_same_input_type(x, y) for (x, y) in zip(values(a), values(b)))
+_rk_same_input_types(_a, _b) = false
+_rk_same_input_type(x::AbstractArray, y::AbstractArray) =
+    eltype(x) == eltype(y) && ndims(x) == ndims(y)
+_rk_same_input_type(x, y) = typeof(x) == typeof(y)
 Base.@nospecializeinfer BRM._rk_retained_program(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_program(backend).emitted
 Base.@nospecializeinfer BRM._rk_emitted_roles(emitted::BRM._RKEmittedProgram,
@@ -818,7 +858,7 @@ Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM
         (; plan, program, bound=_rk_bind_program(program, plan))
     end
     split(build) = BRM._rk_split_predictors(build.plan,
-        ReactiveKernelsPPL.authored_roles(build.bound))
+        ReactiveKernelsPPL.authored_roles(build.bound), build.program.emitted)
     build = lowered(something(inactive, ()))
     if isnothing(inactive)
         decision = split(build)

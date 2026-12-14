@@ -172,6 +172,13 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     for (name, column) in rk.plan.columns
         _rk_omitted_column(column) && (absent[name] = column)
     end
+    # The completed model of `rk_generated_replay` conditions on a response its
+    # fit left unobserved without holding values for it: they are the batch's.
+    # It stays without values on its replays for the same reason, so a design's
+    # measured values of it do not change the cell the program states.
+    for (name, column) in training
+        column isa _BRMAbsentResponse && (absent[name] = column)
+    end
     merge!(absent, _rk_car_fitted_edges(parent(rk), new_data, training))
     merge!(absent, _rk_omitted_scalars(_rk_replay_scalars(rk), new_data))
     data = _BRMReplayData(new_data, absent)
@@ -462,11 +469,7 @@ function _rk_refuse_replay_coordinates(plan, fitted_names, replay_names; prefix)
         "$(length(replay_names)) on the replay). A cell latent's draws belong to " *
         "the fit's cells: replay onto those cells, or rebuild with " *
         "`freeze_constants=false` for new cells.")
-    error("$prefix: the new data changes the fitted coordinates " *
-        "($(length(fitted_names)) fitted, $(length(replay_names)) on the " *
-        "replay), so the fit's draws do not apply to it. A grouping whose " *
-        "levels the replay does not freeze must be named in " *
-        "`resample_groups`.")
+    error(_rk_fitted_coordinates_message(prefix, fitted_names, replay_names))
 end
 
 # The emitted program a backend's queries read, and the coordinate names its
@@ -1064,7 +1067,24 @@ end
 # `.+(a, b, c)` / `.*(a, b, c)` for left-nested `(a .+ b) .+ c` / `(a .* b) .* c`).
 function _rk_stored_program(program, emitted::_RKEmittedProgram)
     rewritten = _rk_cell_looped_observations(map(_rk_stored_statement, program), emitted)
-    _rk_stored_explicit_program(rewritten, emitted)
+    _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted), emitted)
+end
+
+# A program stored through 0.3.14 may state a name below its first read: an
+# R2D2 term above its allocation simplex, a group-level block above the scalar
+# its scale prior reads. This BRM states each name first (`_rk_ordered_statements`).
+# A statement's role and density do not depend on where it stands, so the same
+# statements in another order are the same model: they are read in this
+# program's order. The coordinates' order follows the statements' and is
+# compared on its own (`_rk_fitted_replay_of`).
+function _rk_stored_statement_order(stored::Vector{String}, emitted::_RKEmittedProgram)
+    current = String[_rk_statement_text(s) for s in emitted.main.args if !(s isa LineNumberNode)]
+    places = findall(startswith("statement: "), stored)
+    statements = stored[places]
+    (statements == current || sort(statements) != sort(current)) && return stored
+    ordered = copy(stored)
+    ordered[places] = current
+    ordered
 end
 
 const _RK_STAN_KERNEL_MACRO = Expr(:., :ReactiveKernels, QuoteNode(Symbol("@kernel")))
