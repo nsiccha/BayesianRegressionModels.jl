@@ -142,11 +142,23 @@ function _brm_plan_cell_value(group::_BRMSumCellGroup, c, I, u, cache; context=u
     _rk_spl_factor_value(c.outer, u, c.direct.sel, c.i; sums, context)
 end
 
+# A cell group's outer curvature at the components' weights. Each of its rows is
+# one cell's, whose local effects (the row of B) lie in one component; a row that
+# reads no effect contributes nothing at any weight.
+_brm_spl_weighted_outer(weight::Float64, part, p) = weight == 1 ? part.W : weight * part.W
+function _brm_spl_weighted_outer(weight::Vector{Float64}, part, p)
+    rows = ones(size(part.B, 1))
+    for j in axes(part.B, 2), k in nzrange(part.B, j)
+        rows[rowvals(part.B)[k]] = weight[p.component[j]]
+    end
+    part.W * Diagonal(rows)
+end
+
 # `weight` scales the cells' likelihood (values, gradient, local curvature D
 # and outer curvature W) as in `_brm_spl_assemble!`; the soft constraints
 # below are prior and keep their weight.
 function _brm_spl_assemble_sums!(fc, g, h, p, u; derivatives, third, fb, tv,
-        correction, weight::Float64=1.0)
+        correction, weight::Union{Float64,Vector{Float64}}=1.0)
     rest = 0.0
     parts = Any[]; jacobians = SparseMatrixCSC{Float64,Int}[]
     outers = SparseMatrixCSC{Float64,Int}[]
@@ -156,13 +168,17 @@ function _brm_spl_assemble_sums!(fc, g, h, p, u; derivatives, third, fb, tv,
         if derivatives
             part = _brm_spl_factor_curvature(group.prepared, u,
                 length(p.integrated), length(p.population); reject_domain=true)
-            g .+= weight .* part.gradient
+            for i in eachindex(g)
+                g[i] += _brm_spl_weight(weight, p.component[i]) * part.gradient[i]
+            end
             # Every local summand clique is already in the fixed D pattern.
             for j in axes(part.D, 2), k in nzrange(part.D, j)
-                h.D[rowvals(part.D)[k], j] += weight * nonzeros(part.D)[k]
+                h.D[rowvals(part.D)[k], j] +=
+                    _brm_spl_weight(weight, p.component[j]) * nonzeros(part.D)[k]
             end
             push!(parts, (; group, part, offset))
-            push!(jacobians, part.B); push!(outers, weight == 1 ? part.W : weight * part.W)
+            push!(jacobians, part.B)
+            push!(outers, _brm_spl_weighted_outer(weight, part, p))
             offset += size(part.B, 1)
         end
         values = if derivatives
@@ -186,10 +202,11 @@ function _brm_spl_assemble_sums!(fc, g, h, p, u; derivatives, third, fb, tv,
             if comp == 0
                 rest += value
             else
-                _brm_spl_add_value!(fc, correction, comp, weight * value)
+                w = _brm_spl_weight(weight, comp)
+                _brm_spl_add_value!(fc, correction, comp, w * value)
                 if fb !== nothing
                     for a in p.tsbptr[c.term]:(p.tsbptr[c.term + 1] - 1)
-                        fb[p.tsb[a]] += weight * value
+                        fb[p.tsb[a]] += w * value
                     end
                 end
             end

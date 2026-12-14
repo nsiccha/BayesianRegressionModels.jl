@@ -88,8 +88,9 @@ one sparse Laplace; see
 (packed positions `population`), [`brm_laplace_draws`](@ref), and the counters
 `nonfinite`, `unconverged` and `folds`, plus `nonfinite_gradient` (gradients that
 are not finite although the log density is; a warning names the first nonfinite
-term) and `search` (the last evaluation's Newton steps, shifted steps per stage,
-largest shift, refused full steps, final decrement and stop reason per component).
+term) and `search` (the last evaluation's Newton steps, likelihood weights tried and
+modes that ceased to exist on its path, shifted steps per stage, largest shift,
+refused full steps, final decrement and stop reason per component).
 `integrate` names the integrated groupings,
 `integrated` their draws' packed positions, `components` the groups of
 integrated draws that share likelihood terms.
@@ -205,9 +206,8 @@ mutable struct BRMSparseLaplaceProblem{K}
     # own, and how often a block Gauss–Seidel sweep followed
     blockwise::Int
     sweeps::Int
-    # evaluations in which a component's followed mode needed a shifted step
-    # after the continuation's first stage (`_brm_spl_mode!`), and the last
-    # evaluation's mode-search record
+    # evaluations in which a component's followed mode ceased to exist along its
+    # path (`_BRMLapPath`), and the last evaluation's mode-search record
     folds::Int
     search::Any
     # the `BRMLaplacePlan` it was built from (src/nlme_laplace_plan.jl), or
@@ -1473,12 +1473,15 @@ end
 #
 # `weight` multiplies the likelihood (every term, cell and sum) and leaves the
 # integrated effects' prior as it is: the mode search's continuation density
-# prior + weight × likelihood (`_brm_spl_mode!`). At weight 0 the likelihood is
+# prior + weight × likelihood (`_brm_spl_mode!`). It is one number, or one per
+# component, since each walks its own path. At weight 0 the likelihood is
 # not evaluated at all, so a reader that overflows cannot turn the prior's
 # value into 0 × Inf.
+_brm_spl_weight(weight::Float64, component) = weight
+_brm_spl_weight(weight::Vector{Float64}, component) = weight[component]
 function _brm_spl_assemble!(fc, g, hnz, p::BRMSparseLaplaceProblem, A, C, z;
         derivatives::Bool, third::Bool=false, rows=nothing, crows=nothing, fb=nothing,
-        uA=nothing, tv=nothing, weight::Float64=1.0)
+        uA=nothing, tv=nothing, weight::Union{Float64,Vector{Float64}}=1.0)
     correction = zeros(length(fc))
     _brm_spl_prior!(fc, derivatives ? g : nothing, derivatives ? hnz : nothing,
         p, z, fb; correction)
@@ -1515,17 +1518,18 @@ function _brm_spl_assemble!(fc, g, hnz, p::BRMSparseLaplaceProblem, A, C, z;
             rest += r.v
             continue
         end
-        _brm_spl_add_value!(fc, correction, comp, weight * r.v)
+        w = _brm_spl_weight(weight, comp)
+        _brm_spl_add_value!(fc, correction, comp, w * r.v)
         if fb !== nothing
             for k in p.tsbptr[t]:(p.tsbptr[t + 1] - 1)
-                fb[p.tsb[k]] += weight * r.v
+                fb[p.tsb[k]] += w * r.v
             end
         end
         derivatives || continue
         for i in 1:m
-            g[zs[i]] += weight * (c1[i] * r.g1 + (moving ? c2[i] * r.g2 : 0.0))
+            g[zs[i]] += w * (c1[i] * r.g1 + (moving ? c2[i] * r.g2 : 0.0))
         end
-        _brm_spl_scatter!(nz, p, t, zs, c1, c2, r, moving, weight)
+        _brm_spl_scatter!(nz, p, t, zs, c1, c2, r, moving, w)
     end
     isempty(p.cells) && return rest
     # The `@plate` cells: each its value at the packed point, and with
@@ -1562,20 +1566,21 @@ function _brm_spl_assemble!(fc, g, hnz, p::BRMSparseLaplaceProblem, A, C, z;
                     next += 1
                     continue
                 end
-                _brm_spl_add_value!(fc, correction, comp, weight * value)
+                w = _brm_spl_weight(weight, comp)
+                _brm_spl_add_value!(fc, correction, comp, w * value)
                 if fb !== nothing
                     for k in p.tsbptr[c.term]:(p.tsbptr[c.term + 1] - 1)
-                        fb[p.tsb[k]] += weight * value
+                        fb[p.tsb[k]] += w * value
                     end
                 end
                 if block !== nothing
                     gsel, columns = block
                     m = length(c.lz)
                     for a in 1:m
-                        g[c.lz[a]] += weight * gsel[c.lpos[a]]
+                        g[c.lz[a]] += w * gsel[c.lpos[a]]
                         for b in 1:m
                             nz[_brm_spl_nzindex(p.pattern, c.lz[a], c.lz[b])] -=
-                                weight * columns[b][c.lpos[a]]
+                                w * columns[b][c.lpos[a]]
                         end
                     end
                 end
@@ -2117,10 +2122,10 @@ end
 
 # The continuation's likelihood weights (`_brm_spl_mode!`): one stage when
 # the integrated effects' density is log-concave (its mode is unique), else
-# `_BRM_LAP_STAGES` equal stages from the prior. Intermediate stages stop at a
-# decrement of `_BRM_LAP_STAGE_TOL` (modes to about 1e-6), the last at `tol`.
+# `_BRM_LAP_STAGES` equal stages from the prior, which a unit's path divides
+# further where it must (`_BRMLapPath` in nlme_laplace.jl). Only the last search
+# stops at `tol`; the ones below weight one stop sooner (`_brm_lap_tol` there).
 const _BRM_LAP_STAGES = 10
-const _BRM_LAP_STAGE_TOL = 1e-12
 _brm_lap_stages(concave::Bool) = concave ? (1.0,) :
     ntuple(k -> k / _BRM_LAP_STAGES, _BRM_LAP_STAGES)
 
@@ -2146,7 +2151,7 @@ end
 # Which components are at their rounding floor (`_brm_lap_floor_candidate` in
 # nlme_laplace.jl), by one assembly at every component's probe point and one
 # solve with the step's h.
-function _brm_spl_at_floor(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, λ; weight::Float64)
+function _brm_spl_at_floor(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, λ; weight)
     ξ = _BRM_LAP_FLOOR_PROBE
     nc = length(p.components)
     r = zeros(length(z))
@@ -2163,34 +2168,60 @@ function _brm_spl_at_floor(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, λ; wei
     _brm_lap_at_floor.(ρ, λ)
 end
 
-# Newton's method on the continuation density prior + s × likelihood, from z
-# (in place), for every component at once: one factor per step, with each
-# component's own shift where its h is not positive definite
-# (`_brm_spl_shifted_direction`), its own step length and backtracking
-# (`_brm_spl_step!`), and its own stop: decrement at most `tol`, or at its
-# rounding floor on an unshifted step (`_brm_spl_at_floor`; a shifted decrement
-# shrinks slowly without being at the mode). Each component's steps and shifted
-# steps go into `search`, stage `stage`. With `start`, a likelihood that is not
-# finite at z moves z halfway toward zero effects until it is (deterministically).
-function _brm_spl_stage!(p::BRMSparseLaplaceProblem, pop, z, s, tol, search, stage;
-        start::Bool=false)
+# Every component's mode at weight one, from z (in place), along its path from the
+# prior's mode (`_BRMLapPath` in nlme_laplace.jl): Newton's method on the density
+# prior + weight × likelihood at each component's own weight, for all components at
+# once. One factor and one assembly serve every component per iteration: one whose
+# weight changes is assembled at the new weight while the others step, and one at
+# its path's end rests. On its path a component takes plain full Newton steps or
+# goes back to its last mode with a shorter step in the weight. A damped search (the
+# one stage of a log-concave density, and past a fold) gives each component its own
+# shift where its h is not positive definite (`_brm_spl_shifted_direction`), its own
+# step length and backtracking (`_brm_spl_reach!`, `_brm_spl_step!`). Every search
+# stops at its own decrement: at most its tolerance, or at its rounding floor on an
+# unshifted step (`_brm_spl_at_floor`; a shifted decrement shrinks slowly without
+# being at the mode). Steps and weights go into `search`, whose `stages` the paths
+# have. A likelihood that is not finite at z moves z halfway toward zero effects
+# until it is (deterministically).
+function _brm_spl_follow!(p::BRMSparseLaplaceProblem, pop, z, search)
     n = length(z); nc = length(p.components)
+    paths = fill(_brm_lap_path(search.stages), nc)
+    weight = [q.target for q in paths]
     fc = zeros(nc); g = zeros(n); h = _brm_spl_precision(p)
-    _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, uA=pop.uA, weight=s)
+    _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, uA=pop.uA, weight)
     halvings = 0
-    while start && any(!iszero, z) && !(all(isfinite, fc) && all(isfinite, g)) &&
-            halvings <= 60
+    while any(!iszero, z) && !(all(isfinite, fc) && all(isfinite, g)) && halvings <= 60
         halvings += 1
         halvings > 60 ? fill!(z, 0.0) : (z ./= 2)
         _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, uA=pop.uA,
-            weight=s)
+            weight)
     end
     all(isfinite, fc) && all(isfinite, g) || return (; status=:nonfinite, iterations=0, h)
-    converged = falses(nc)
+    modes = copy(z)             # each component's last mode held
+    done = falses(nc)           # at the path's end
+    resting = falses(nc)        # not stepping: done, or at a new weight
+    plain = [!q.damped for q in paths]
+    refused = falses(nc)
     previous = fill(Inf, nc)
+    taken = zeros(Int, nc)      # Newton steps at the component's weight
     λ = zeros(nc)
     iterations = 0
     trial_precision = nothing
+    # Component c goes on to its path's next target.
+    function turn!(c, q)
+        paths[c] = q
+        weight[c] = q.target
+        plain[c] = !q.damped
+        done[c] = q.weight == 1
+        previous[c] = Inf
+        taken[c] = 0
+        search.weights[c] = q.tries
+        search.folds[c] = q.folds
+        nothing
+    end
+    # Back to component c's last mode, with a shorter step in the weight.
+    lose!(c) = (z[p.components[c]] .= view(modes, p.components[c]);
+        turn!(c, _brm_lap_lost(paths[c])))
     while true
         _brm_spl_finite(h) || return (; status=:nonfinite, iterations, h)
         r = _brm_spl_shifted_direction(p, h, g)
@@ -2198,34 +2229,66 @@ function _brm_spl_stage!(p::BRMSparseLaplaceProblem, pop, z, s, tol, search, sta
         δ, shift = r
         all(isfinite, δ) || return (; status=:nonfinite, iterations, h)
         _brm_spl_decrements!(λ, p.component, g, δ)
-        candidate = [!converged[c] && shift[c] == 0 &&
-            _brm_lap_floor_candidate(λ[c], previous[c], tol) for c in 1:nc]
-        floor = any(candidate) ? _brm_spl_at_floor(p, pop, z, δ, g, h, λ; weight=s) : candidate
+        candidate = [!done[c] && shift[c] == 0 && _brm_lap_floor_candidate(λ[c], previous[c],
+            _brm_lap_tol(paths[c], p.tol)) for c in 1:nc]
+        floor = any(candidate) ? _brm_spl_at_floor(p, pop, z, δ, g, h, λ; weight) : candidate
+        copyto!(resting, done)
         for c in 1:nc
-            converged[c] && continue
-            if λ[c] <= tol || (candidate[c] && floor[c])
-                converged[c] = true
+            done[c] && continue
+            if plain[c] && (shift[c] > 0 || _brm_lap_strays(λ[c], previous[c], paths[c]))
+                resting[c] = true
+                lose!(c)
+            elseif λ[c] <= _brm_lap_tol(paths[c], p.tol) || (candidate[c] && floor[c])
+                resting[c] = true
+                modes[p.components[c]] .= view(z, p.components[c])
                 search.decrement[c] = λ[c]
-                search.stop[c] = λ[c] <= tol ? :tol : :floor
+                search.stop[c] = candidate[c] ? :floor : :tol
+                turn!(c, _brm_lap_held(paths[c]))
             else
                 previous[c] = shift[c] == 0 ? λ[c] : Inf
+                taken[c] += 1
                 search.steps[c] += 1
                 if shift[c] > 0
-                    search.stage_shifts[c, stage] += 1
+                    search.stage_shifts[c, paths[c].stage] += 1
                     search.max_shift[c] = max(search.max_shift[c], shift[c])
                 end
             end
         end
-        all(converged) && return (; status=:converged, iterations, h)
-        iterations == p.maxiter &&
-            return (; status=:unconverged, iterations, h, converged, λ)
+        all(done) && return (; status=:converged, iterations, h)
+        any(>(p.maxiter), taken) && return (; status=:unconverged, iterations, h,
+            converged=taken .<= p.maxiter, λ, weight)
         iterations += 1
         if trial_precision === nothing && p.algebra === nothing
             trial_precision = _brm_spl_precision(p)
         end
-        _brm_spl_step!(p, pop, z, δ, g, h, fc, converged; weight=s, search, trial_precision) ||
-            return (; status=:nonfinite, iterations, h)
+        _brm_spl_reach!(δ, p, paths, resting)
+        _brm_spl_step!(p, pop, z, δ, g, h, fc, resting; weight, search, trial_precision,
+            plain, refused) || return (; status=:nonfinite, iterations, h)
+        if any(refused)
+            foreach(lose!, findall(refused))
+            fill!(refused, false)
+            _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, uA=pop.uA,
+                weight)
+        end
     end
+end
+
+# Shortens the step δ of each component past a fold to one prior standard
+# deviation (`_brm_lap_reach`), each step block by itself: its length is that of
+# its share of δᵀ Q δ, with Q the prior's precision.
+function _brm_spl_reach!(δ, p::BRMSparseLaplaceProblem, paths, resting)
+    reaching(c) = !resting[c] && paths[c].damped && paths[c].stages > 1
+    any(reaching, eachindex(paths)) || return δ
+    nc = length(paths)
+    at_zero = zeros(length(δ)); at_step = zeros(length(δ))
+    _brm_spl_prior!(zeros(nc), at_zero, nothing, p, zeros(length(δ)))
+    _brm_spl_prior!(zeros(nc), at_step, nothing, p, δ)
+    squared = _brm_spl_decrements!(zeros(length(p.sblocks)), p.sblock, at_zero .- at_step, δ)
+    for (i, k) in enumerate(p.sblock)
+        c = p.component[i]
+        reaching(c) && (δ[i] *= _brm_lap_reach(paths[c], sqrt(max(0.0, squared[k]))))
+    end
+    δ
 end
 
 # Each component's Newton decrement gᵀδ over its effects (with a trial's
@@ -2241,23 +2304,24 @@ function _brm_spl_decrements!(λ, component, g, δ)
     λ
 end
 
-# One evaluation's mode-search record, per component: Newton steps, shifted
-# steps per stage, the largest shift, steps whose full Newton step was refused,
-# and the last stage's final decrement and stop (`:tol`, or `:floor` for the
-# rounding floor).
+# One evaluation's mode-search record, per component: Newton steps, the weights
+# its path tried and the modes that ceased to exist along it (`_BRMLapPath`),
+# shifted steps per stage, the largest shift, steps whose full Newton step was
+# refused, and the last weight's final decrement and stop (`:tol`, or `:floor` for
+# the rounding floor).
 _brm_spl_search(nc, stages) = (; stages=collect(stages), steps=zeros(Int, nc),
+    weights=zeros(Int, nc), folds=zeros(Int, nc),
     max_shift=zeros(nc), stage_shifts=zeros(Int, nc, length(stages)),
     backtracks=zeros(Int, nc), decrement=fill(NaN, nc), stop=fill(:none, nc))
 
 # Every component's mode at population point φ, by continuation from the
 # prior: start at the prior's mode (`_brm_spl_prior_mode`) and follow each
-# component's mode as the likelihood's weight rises to one over the stages of
-# `_brm_lap_stages` (`_brm_spl_stage!`). The mode reached is the one
-# connected to the prior's mode, for every call alike: it does not depend on
-# earlier evaluations, and as φ varies it changes only where the followed mode
-# ceases to exist. Then h at the modes and its factor. `p.search` records the
-# evaluation's steps per component; `p.folds` counts evaluations in which a
-# component's followed mode needed a shifted step after the first stage.
+# component's mode as the likelihood's weight rises to one
+# (`_brm_spl_follow!`). The mode reached is the one connected to the prior's
+# mode, for every call alike: it does not depend on earlier evaluations, and as
+# φ varies it changes only where the followed mode ceases to exist. Then h at the
+# modes and its factor. `p.search` records the evaluation's steps per component;
+# `p.folds` counts evaluations in which a component's followed mode ceased to exist.
 # At the last search's point, that search's state (`_brm_laplace_last!`).
 #
 # `start` (`brm_laplace_integration`'s design, from its centre's modes) starts
@@ -2284,27 +2348,20 @@ function _brm_spl_search!(p::BRMSparseLaplaceProblem, φ::AbstractVector; start=
     p.search = search
     z = start === nothing || length(stages) > 1 ? _brm_spl_prior_mode(p, pop) :
         collect(Float64, start)
-    iterations = 0
-    h = nothing
-    for (k, s) in enumerate(stages)
-        r = _brm_spl_stage!(p, pop, z, s, s == 1 ? p.tol : max(p.tol, _BRM_LAP_STAGE_TOL),
-            search, k; start=k == 1)
-        iterations += r.iterations
-        if r.status === :unconverged
-            p.unconverged += 1
-            @warn("brm_laplace_problem: $(count(!, r.converged)) of $nc components' " *
-                "modes did not converge in $(p.maxiter) Newton iterations of " *
-                "continuation stage $k of $(length(stages)) at population point " *
-                "$(repr(collect(φ))); its log density is -Inf. Decrements: " *
-                "$(r.λ[.!r.converged])", maxlog=3)
-            return (; finite=false, value=-Inf, iterations)
-        elseif r.status === :nonfinite
-            p.nonfinite += 1
-            return (; finite=false, value=-Inf, iterations)
-        end
-        h = r.h
+    (; status, iterations, h) = r = _brm_spl_follow!(p, pop, z, search)
+    if status === :unconverged
+        p.unconverged += 1
+        stuck = .!r.converged
+        @warn("brm_laplace_problem: $(count(stuck)) of $nc components' modes did not " *
+            "converge in $(p.maxiter) Newton iterations at likelihood weight " *
+            "$(r.weight[stuck]) and population point $(repr(collect(φ))); its log " *
+            "density is -Inf. Decrements: $(r.λ[stuck])", maxlog=3)
+        return (; finite=false, value=-Inf, iterations)
+    elseif status === :nonfinite
+        p.nonfinite += 1
+        return (; finite=false, value=-Inf, iterations)
     end
-    any(>(0), view(search.stage_shifts, :, 2:length(stages))) && (p.folds += 1)
+    any(>(0), search.folds) && (p.folds += 1)
     F = _brm_spl_factor!(p, h)
     W = issuccess(F) ? _brm_spl_woodbury(p, F) : nothing
     if !_brm_spl_definite(F, W)
@@ -2343,10 +2400,14 @@ const _BRM_SPL_BLOCK_ROUNDS = 16
 # Every accepted trial also has finite first and second derivatives. Updates
 # fc, g and h to the accepted z; the usual full step therefore needs just one
 # derivative assembly. False when a component finds no finite gain.
+#
+# A component marked in `plain` is on its path (`_brm_spl_follow!`) and takes the
+# full step or none: refused, it stays where it is and is marked in `refused`,
+# and its share of fc, g and h is then the caller's to assemble again.
 function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, converged;
-        weight::Float64=1.0, search=nothing, trial_precision=nothing)
+        weight=1.0, search=nothing, trial_precision=nothing, plain=nothing, refused=nothing)
     p.algebra === nothing || return _brm_operator_step!(p, pop, z, δ, g, h, fc, converged;
-        weight, search)
+        weight, search, plain, refused)
     n = length(z)
     nb = length(p.sblocks)
     λc = zeros(length(fc))
@@ -2373,8 +2434,12 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
             for i in p.components[c]
                 z[i] = trial[i]
             end
-        elseif search !== nothing
-            search.backtracks[c] += 1
+        else
+            search === nothing || (search.backtracks[c] += 1)
+            if plain !== nothing && plain[c]
+                refused[c] = converged[c] = true
+                trial[p.components[c]] .= view(z, p.components[c])
+            end
         end
     end
     if all(converged)
@@ -2465,9 +2530,9 @@ end
 # of those is tried alone, so no block's trial shortens another's step. False
 # when a block finds no finite gain, or when a swept component's derivatives
 # are not finite where a colour starts.
-_brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, c::Integer; weight::Float64=1.0) =
+_brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, c::Integer; weight=1.0) =
     _brm_spl_sweep!(p, pop, z, (c,); weight)
-function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, cs; weight::Float64=1.0)
+function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, cs; weight=1.0)
     nc = length(p.components); nb = length(p.sblocks)
     fc = zeros(nc); g = zeros(length(z)); h = _brm_spl_precision(p)
     fb = zeros(nb)

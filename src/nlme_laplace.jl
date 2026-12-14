@@ -75,10 +75,11 @@ density in those unconstrained coordinates, exact when the model is Gaussian
 in the random effects and exact determinant algebra is selected (see `solver`
 below). Each evaluation finds every unit's mode by continuation from the prior:
 it starts the effects at their prior's mode and follows each unit's mode while
-the likelihood's weight rises from 0 to 1 in 10 stages (one stage for a sparse
-component or structured unit whose density is known to be log-concave). Each
-stage uses Newton's method with a per-unit backtracking line search, until every
-unit's Newton decrement gᵀ(−H)⁻¹g is at
+the likelihood's weight rises from 0 to 1, in steps of at most 1/10 that each
+unit shortens for itself wherever plain Newton steps would leave its mode. (A
+sparse component or structured unit whose density is known to be log-concave has
+one mode and needs no path: it is searched at weight 1 with a backtracking line
+search.) Each search ends when the unit's Newton decrement gᵀ(−H)⁻¹g is at
 most `tol`, or stops shrinking at rounding level. The log determinant moves
 with the modes to first order; the standardized draws' N(0, I) prior makes
 −H ≥ I for log-concave likelihoods, so the default `tol` keeps the modes to
@@ -92,7 +93,7 @@ reaches:
 - the model's density, gradient or unit Hessians overflow during the mode
   search, or the sparse problem cannot factor the final conditional precision
   as positive definite. `problem.nonfinite` counts these points;
-- a stage of the mode search has not converged after `maxiter` Newton steps
+- a unit's search at one weight has not converged after `maxiter` Newton steps
   (default 200), as when a start lies far up an exponential's slope, where
   Newton gains about one unit per step; `problem.unconverged` counts them, and a warning names the point,
   the unit and its last decrements. At a point a sampler would accept this
@@ -102,10 +103,10 @@ A mode search must not depend on preceding evaluations: in a non-concave
 conditional density, a warm start can select a different local maximum and
 change the target. Continuation from the prior defines a single-mode
 approximation at the mode connected to the prior's mode, which changes only
-where that mode ceases to exist; the marginal can jump there. `problem.folds`
-counts evaluations whose followed mode needed a modified Newton step after the
-first stage. This does not sum over multiple conditional modes or guarantee a
-global maximum.
+where that mode ceases to exist before the weight reaches 1: the search then goes
+on from the mode the density leads to there, and the marginal can jump.
+`problem.folds` counts evaluations in which a unit met such a point. This does not
+sum over multiple conditional modes or guarantee a global maximum.
 
 A problem holds the last result and prepared AD workspaces as mutable state: use one per chain
 (`deepcopy` gives a copy its own prepared AD workspaces).
@@ -206,8 +207,8 @@ mutable struct BRMLaplaceProblem{M<:BRMNLMEModel,B}
     maxiter::Int
     nonfinite::Int
     unconverged::Int
-    # evaluations in which a unit's followed mode needed a modified Newton step
-    # after the continuation's first stage (`_brm_laplace_mode!`)
+    # evaluations in which a unit's followed mode ceased to exist along its
+    # path (`_BRMLapPath`)
     folds::Int
     # a structural coloring of the units' η Hessian, or `nothing` for one
     # direction per within-unit position (src/nlme_laplace_coloring.jl)
@@ -390,19 +391,141 @@ const _BRM_LAP_VALUE_ROUNDING = 1e-12
     ft >= f - _BRM_LAP_VALUE_ROUNDING * abs(f) && slope >= (2 * _BRM_LAP_ARMIJO - 1) * λ
 end
 
+# The path from the prior's mode. A unit's mode is followed while the weight of
+# its likelihood rises from 0 to 1: numerical continuation in the weight, with
+# each unit's own step (units never share one). Between the stages of
+# `_brm_lap_stages`, the longest steps, a unit's next weight is searched from its
+# last mode by plain Newton steps alone, and that mode counts as lost as soon as
+#
+# - its precision is not positive definite,
+# - a full Newton step does not raise its density (`_brm_lap_gains`), or
+# - Newton contracts too slowly (`_brm_lap_strays`).
+#
+# The unit then goes back to its last mode and tries a quarter of the step (a
+# sixteenth from the prior's mode, where the right step can lie orders of
+# magnitude below a stage); each mode it holds doubles the step again, except the
+# first after a loss. The first Newton step at a new weight is the path's tangent
+# step (the gradient there is the weight's change times the likelihood's), so no
+# separate predictor is taken.
+#
+# A step below `_BRM_LAP_STEP_FLOOR` of the weight means that the mode ceases to
+# exist there (a fold), which no shorter step passes. One damped search
+# (shifted precision, backtracking) `_BRM_LAP_FOLD_JUMP` of the weight further on
+# picks the mode the density then leads to, and the path goes on from it. The
+# density is nearly flat there, so a Newton step can pass over the next mode:
+# each step moves a unit by at most one prior standard deviation
+# (`_brm_lap_reach`). Every choice depends on the population point alone, never on
+# earlier evaluations.
+#
+# HomotopyContinuation.jl's path tracker controls its steps alike: it rejects on
+# the contraction and does not lengthen a step straight after a rejection. Stan's
+# `laplace_marginal` and TMB's inner problem follow no path: they take the mode
+# their start leads to, zero effects or the last best modes.
+const _BRM_LAP_STEP_SHRINK = 1 / 4
+const _BRM_LAP_FIRST_SHRINK = 1 / 16
+const _BRM_LAP_STEP_GROW = 2.0
+const _BRM_LAP_STEP_FLOOR = 1e-4
+const _BRM_LAP_FOLD_JUMP = 1e-2
+const _BRM_LAP_REACH = 1.0
+# At weight 0 the mode always exists, so its floor only ends a search whose
+# likelihood is too steep for any weight.
+const _BRM_LAP_STEP_TINY = 1e-30
+# The stopping decrements below weight one (`_brm_lap_tol`): the least, and the
+# factor of the squared step in the weight.
+const _BRM_LAP_STAGE_TOL = 1e-12
+const _BRM_LAP_PATH_TOL = 1e-3
+# Weights a unit may try in one evaluation. Past that it takes the rest of the
+# stages damped, as after a fold.
+const _BRM_LAP_PATH_TRIES = 2000
+
+struct _BRMLapPath
+    stages::Int         # 1 for a density known to have one mode, which needs no path
+    stage::Int          # the stage being walked, which ends at weight stage / stages
+    follow::Bool        # false: each stage is one damped search
+    weight::Float64     # the weight of the last mode held: 1 at the path's end
+    step::Float64       # the next step in the weight
+    target::Float64     # the weight now searched
+    damped::Bool        # whether that search may leave plain Newton steps
+    rejected::Bool      # the last target was lost: holding the next keeps the step
+    tries::Int          # targets lost or held so far
+    folds::Int          # modes that ceased to exist
+end
+
+# A unit's path at the prior's mode, with the stages of `_brm_lap_stages`.
+_brm_lap_path(stages) = _brm_lap_aim(length(stages), 1, length(stages) > 1, 0.0,
+    1 / length(stages), false, 0, 0)
+
+# The path with its next target: the stage's end, or short of it by the step.
+function _brm_lap_aim(stages, stage, follow, weight, step, rejected, tries, folds)
+    stop = stage / stages
+    target = !follow || weight + step >= stop * (1 - 1e-12) ? stop : weight + step
+    _BRMLapPath(stages, stage, follow, weight, step, target, !follow, rejected, tries, folds)
+end
+
+# The search at the target ended at the mode followed there.
+function _brm_lap_held(q::_BRMLapPath)
+    step = q.rejected ? q.step : min(_BRM_LAP_STEP_GROW * q.step, 1 / q.stages)
+    stage = min(q.stages, q.target == q.stage / q.stages ? q.stage + 1 : q.stage)
+    _brm_lap_aim(q.stages, stage, q.follow, q.target, step, false, q.tries + 1, q.folds)
+end
+
+# The search at the target lost the mode: a shorter step, or past a fold.
+function _brm_lap_lost(q::_BRMLapPath)
+    tried = q.target - q.weight
+    q.tries >= _BRM_LAP_PATH_TRIES && return _brm_lap_aim(q.stages, q.stage, false,
+        q.weight, q.step, true, q.tries + 1, q.folds + 1)
+    step = tried * (q.weight == 0 ? _BRM_LAP_FIRST_SHRINK : _BRM_LAP_STEP_SHRINK)
+    step < max(_BRM_LAP_STEP_FLOOR * q.weight, _BRM_LAP_STEP_TINY) ||
+        return _brm_lap_aim(q.stages, q.stage, true, q.weight, step, true, q.tries + 1,
+            q.folds)
+    target = min(q.stage / q.stages, q.weight + max(_BRM_LAP_FOLD_JUMP * q.weight, tried))
+    _BRMLapPath(q.stages, q.stage, true, q.weight, target - q.weight, target, true, false,
+        q.tries + 1, q.folds + 1)
+end
+
+# Whether a plain Newton step's decrement λ, after one of `previous`, contracts
+# too slowly to trust that the unit on path q stays beside the mode it follows.
+# √(λ / previous) is the ratio of successive step lengths in the precision's norm.
+# Above 1/2 it rules out the Newton–Kantorovich condition, under which the only
+# mode near the start is the one Newton finds. The step from the prior's mode must
+# contract by 1/8, HomotopyContinuation.jl's bound: it is the longest one for the
+# effects, and with 1/2 it could pass over a fold at a weight of a few thousandths
+# into a mode many prior standard deviations away. Below 1e-8 the step is in
+# Newton's quadratic region, where rounding can hold the decrement up
+# (`_brm_lap_floor_candidate`).
+_brm_lap_strays(λ, previous, q::_BRMLapPath) =
+    λ > 1e-8 && λ > previous / (q.weight == 0 ? 64 : 4)
+
+# The part a search on path q takes of a step whose length is `len` prior standard
+# deviations. A density known to have one mode is searched with full steps.
+_brm_lap_reach(q::_BRMLapPath, len) =
+    q.damped && q.stages > 1 ? min(1.0, _BRM_LAP_REACH / len) : 1.0
+
+# The decrement at which path q's search stops, with `tol` at weight one. Below
+# it, a mode is only the next search's start. The mode moves in proportion to the
+# step in the weight, so a decrement in proportion to the squared step leaves the
+# search the same small part of its own step behind: loose on long steps, whose
+# remainder the next search takes back anyway, and tight on the short steps near
+# a fold, from where a search that lags can pass over the mode next to it. A
+# damped search goes on to the least one, since a nearly flat stretch past a fold
+# can have a small decrement without being at a mode.
+_brm_lap_tol(q::_BRMLapPath, tol) = q.target == 1 ? tol : max(tol, _BRM_LAP_STAGE_TOL,
+    q.damped ? 0.0 : _BRM_LAP_PATH_TOL * (q.target - q.weight)^2)
+
 # Which of the candidate units are at their rounding floor (above), by one
-# evaluation at every unit's probe point.
-function _brm_laplace_at_floor(m, s, u, current, hessians, steps, decrements, candidate)
+# evaluation at every candidate's probe point. `weights` holds each unit's weight.
+function _brm_laplace_at_floor(m, weights, u, current, hessians, steps, decrements, candidate)
     blocks = m.view.subject_coordinates
     ξ = _BRM_LAP_FLOOR_PROBE
     probe_u = copy(u)
     for (i, block) in enumerate(blocks)
-        probe_u[block] .+= ξ .* steps[i]
+        candidate[i] && (probe_u[block] .+= ξ .* steps[i])
     end
     probe = _brm_laplace_evaluate(m, probe_u)
     map(eachindex(blocks)) do i
         candidate[i] || return false
         block = blocks[i]
+        s = weights[i]
         r = _brm_laplace_blend(s, view(probe.gradient, block), view(probe_u, block)) .-
             (1 - ξ) .* _brm_laplace_blend(s, view(current.gradient, block), view(u, block))
         all(isfinite, r) || return false
@@ -417,9 +540,9 @@ end
 Every unit's conditional mode at population point `φ`, by continuation from
 zero standardized effects, independently of preceding evaluations: Newton's
 method on the continuation density (1 − s)·(−|z|²/2) + s·f, which is the
-standardized effects' prior plus s times the rest of the sampler density f,
-for each stage s of `_brm_lap_stages` in turn, each from the last stage's
-modes. The modes reached are the ones connected to the prior's mode.
+standardized effects' prior plus s times the rest of the sampler density f, as
+each unit's weight s rises to 1 along its own path (`_BRMLapPath`). The modes
+reached are the ones connected to the prior's mode.
 `state` holds the packed point `u`
 at the modes, the sampler density's `value` and `gradient` there, each unit's
 Hessian block, the Cholesky factor of its negation, and the number of Newton
@@ -444,91 +567,117 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
         return _brm_laplace_nonfinite!(p, u, 0)
     # The density is a black box here, so its concavity in the effects is
     # unknown: every evaluation takes all stages.
-    stages = _brm_lap_stages(false)
+    units = eachindex(blocks)
+    paths = fill(_brm_lap_path(_brm_lap_stages(false)), length(blocks))
+    # each unit's last mode held, which a lost search goes back to
+    modes = [u[block] for block in blocks]
+    previous = fill(Inf, length(blocks))
+    taken = zeros(Int, length(blocks))      # Newton steps at each unit's target
     total = 0
-    late = 0
     history = Vector{Float64}[]
+    # The blocks are the model density's own Hessian, which a unit's weight
+    # enters only through the step below: they change only where `u` does.
     hessians = nothing
-    for (stage, s) in enumerate(stages)
-        tol = s == 1 ? p.tol : max(p.tol, _BRM_LAP_STAGE_TOL)
-        previous = fill(Inf, length(blocks))
-        converged = false
-        for iteration in 1:p.maxiter
-            # The blocks are the model density's own Hessian, which the stage
-            # weight `s` enters only through the step below. A stage starts at
-            # the point where the last one stopped, without a step, so the blocks
-            # assembled there for its stopping test are reused.
-            if iteration > 1 || hessians === nothing
-                hessians = _brm_laplace_hessian_blocks(p, u)
-                all(_brm_laplace_finite, hessians) ||
-                    return _brm_laplace_nonfinite!(p, u, total)
+    # Every unit walks its own path; one at its end rests until all are.
+    while any(q -> q.weight < 1, paths)
+        if hessians === nothing
+            hessians = _brm_laplace_hessian_blocks(p, u)
+        end
+        moving = [q.weight < 1 for q in paths]
+        # A unit on its path goes back from a step to a point without curvature.
+        curved = [_brm_laplace_finite(h) for h in hessians]
+        all(i -> curved[i] || (taken[i] > 0 && !paths[i].damped), units) ||
+            return _brm_laplace_nonfinite!(p, u, total)
+        weights = [q.target for q in paths]
+        steps = [zeros(length(block)) for block in blocks]
+        exact = trues(length(blocks))
+        decrements = zeros(length(blocks))
+        for i in units
+            moving[i] && curved[i] || continue
+            g = _brm_laplace_blend(weights[i], view(current.gradient, blocks[i]),
+                view(u, blocks[i]))
+            steps[i], exact[i] = _brm_laplace_step_exact(
+                weights[i] * hessians[i] - (1 - weights[i]) * I, g)
+            decrements[i] = dot(g, steps[i])
+        end
+        push!(history, decrements)
+        lost = [moving[i] && !paths[i].damped &&
+            (!curved[i] || !exact[i] ||
+             _brm_lap_strays(decrements[i], previous[i], paths[i])) for i in units]
+        # A unit is at its mode once its Newton decrement is below its tolerance,
+        # or at its rounding floor on a plain Newton step
+        # (`_brm_lap_floor_candidate`, `_brm_laplace_at_floor`). A modified step's
+        # decrement can shrink slowly away from the mode.
+        held = [moving[i] && !lost[i] && decrements[i] <= _brm_lap_tol(paths[i], p.tol)
+            for i in units]
+        candidate = [moving[i] && !lost[i] && !held[i] && exact[i] &&
+            _brm_lap_floor_candidate(decrements[i], previous[i],
+                _brm_lap_tol(paths[i], p.tol)) for i in units]
+        any(candidate) && (held .|= _brm_laplace_at_floor(m, weights, u, current, hessians,
+            steps, decrements, candidate))
+        trial_u = copy(u)
+        scale = zeros(length(blocks))       # each stepping unit's step length
+        # Back to the last mode held, with a shorter step in the weight.
+        lose!(i) = (trial_u[blocks[i]] .= modes[i]; scale[i] = 0.0; taken[i] = 0;
+            previous[i] = Inf; paths[i] = _brm_lap_lost(paths[i]))
+        for i in units
+            moving[i] || continue
+            if lost[i]
+                lose!(i)
+            elseif held[i]
+                modes[i] .= view(u, blocks[i])
+                paths[i] = _brm_lap_held(paths[i])
+                previous[i] = Inf
+                taken[i] = 0
+            else
+                taken[i] == p.maxiter && return _brm_laplace_unconverged!(p, m, φ, u,
+                    history, i, weights[i])
+                taken[i] += 1
+                previous[i] = exact[i] ? decrements[i] : Inf
+                scale[i] = _brm_lap_reach(paths[i], norm(steps[i]))
+                trial_u[blocks[i]] .+= scale[i] .* steps[i]
             end
-            steps = Vector{Vector{Float64}}(undef, length(blocks))
-            exact = falses(length(blocks))
-            decrements = zeros(length(blocks))
-            for (i, block) in enumerate(blocks)
-                g = _brm_laplace_blend(s, view(current.gradient, block), view(u, block))
-                steps[i], exact[i] = _brm_laplace_step_exact(
-                    s * hessians[i] - (1 - s) * I, g)
-                decrements[i] = dot(g, steps[i])
-            end
-            # A unit is at its mode once its Newton decrement is below `tol`, or
-            # at its rounding floor on a plain Newton step
-            # (`_brm_lap_floor_candidate`, `_brm_laplace_at_floor`). A modified
-            # step's decrement can shrink slowly away from the mode. The search
-            # stops only when every unit does, so only then is the floor measured.
-            stopped = [decrements[i] <= tol for i in eachindex(blocks)]
-            candidate = [exact[i] && _brm_lap_floor_candidate(decrements[i], previous[i], tol)
-                for i in eachindex(blocks)]
-            if any(candidate) && all(stopped .| candidate)
-                stopped .|= _brm_laplace_at_floor(m, s, u, current, hessians, steps,
-                    decrements, candidate)
-            end
-            converged = all(stopped)
-            previous = [exact[i] ? decrements[i] : Inf for i in eachindex(blocks)]
-            push!(history, decrements)
-            converged && break
-            stage > 1 && !all(exact) && (late += 1)
-            # Backtrack each unit on its own: units are conditionally independent,
-            # so one evaluation scores every unit's trial. A unit whose decrement
-            # is already small is in Newton's quadratic region, where its density
-            # gain (half the decrement) can lie below the density's rounding
-            # error; its full step is taken unchecked. A larger decrement's gain
-            # is judged by `_brm_lap_gains`, which reads the slope where the
-            # density cannot show it.
-            scale = ones(length(blocks))
-            trial_u = copy(u)
-            for (i, block) in enumerate(blocks)
-                trial_u[block] .+= steps[i]
-            end
-            trial = _brm_laplace_evaluate(m, trial_u)
-            for _ in 1:60
-                rejected = [i for i in eachindex(blocks) if !(isfinite(trial.units[i]) &&
-                    _brm_laplace_finite(view(trial.gradient, blocks[i])) &&
-                    (decrements[i] <= 1e-8 ||
-                     _brm_lap_gains(
-                        _brm_laplace_blend(s, trial.units[i], view(trial_u, blocks[i])),
-                        _brm_laplace_blend(s, current.units[i], view(u, blocks[i])),
-                        scale[i], decrements[i],
-                        dot(_brm_laplace_blend(s, view(trial.gradient, blocks[i]),
-                            view(trial_u, blocks[i])), steps[i]))))]
-                isempty(rejected) && break
-                for i in rejected
+        end
+        # Where only weights changed, the density and its Hessian blocks stand.
+        trial_u == u && continue
+        # Units are conditionally independent, so one evaluation scores every
+        # unit's trial. A unit whose decrement is already small is in Newton's
+        # quadratic region, where its density gain (half the decrement) can lie
+        # below the density's rounding error; its full step is taken unchecked. A
+        # larger decrement's gain is judged by `_brm_lap_gains`, which reads the
+        # slope where the density cannot show it. A unit on its path whose full
+        # step is refused has lost its mode; a damped one backtracks.
+        trial = _brm_laplace_evaluate(m, trial_u)
+        for _ in 1:60
+            rejected = [i for i in units if scale[i] > 0 && !(isfinite(trial.units[i]) &&
+                _brm_laplace_finite(view(trial.gradient, blocks[i])) &&
+                (decrements[i] <= 1e-8 ||
+                 _brm_lap_gains(
+                    _brm_laplace_blend(weights[i], trial.units[i], view(trial_u, blocks[i])),
+                    _brm_laplace_blend(weights[i], current.units[i], view(u, blocks[i])),
+                    scale[i], decrements[i],
+                    dot(_brm_laplace_blend(weights[i], view(trial.gradient, blocks[i]),
+                        view(trial_u, blocks[i])), steps[i]))))]
+            isempty(rejected) && break
+            for i in rejected
+                if paths[i].damped
                     scale[i] /= 2
                     trial_u[blocks[i]] .= view(u, blocks[i]) .+ scale[i] .* steps[i]
+                else
+                    lose!(i)
                 end
-                trial = _brm_laplace_evaluate(m, trial_u)
             end
-            all(isfinite, trial.units) && _brm_laplace_finite(trial.gradient) ||
-                return _brm_laplace_nonfinite!(p, u, total + iteration)
-            u = trial_u
-            current = trial
-            total += 1
+            trial = _brm_laplace_evaluate(m, trial_u)
         end
-        converged ||
-            return _brm_laplace_unconverged!(p, m, φ, u, history, stage, length(stages))
+        all(isfinite, trial.units) && _brm_laplace_finite(trial.gradient) ||
+            return _brm_laplace_nonfinite!(p, u, total + 1)
+        u = trial_u
+        current = trial
+        hessians = nothing
+        total += 1
     end
-    late > 0 && (p.folds += 1)
+    any(q -> q.folds > 0, paths) && (p.folds += 1)
+    # The last mode was held without a step, so the blocks are those at `u`.
     factors = map(_brm_laplace_factor, hessians)
     any(isnothing, factors) && _brm_nlme_error(
         "brm_laplace_problem: a unit's density has a stationary point that " *
@@ -539,10 +688,9 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
         factors, finite=true, iterations=total)
 end
 
-function _brm_laplace_unconverged!(p::BRMLaplaceProblem, m, φ, u, history, stage, nstages)
-    worst = argmax(last(history))
+function _brm_laplace_unconverged!(p::BRMLaplaceProblem, m, φ, u, history, worst, weight)
     @warn("brm_laplace_problem: the unit modes did not converge in " *
-        "$(p.maxiter) Newton iterations of continuation stage $stage of $nstages at " *
+        "$(p.maxiter) Newton iterations at likelihood weight $weight and " *
         "population point $(repr(collect(φ))); its log density is -Inf. Unit " *
         "$(repr(m.view.levels[worst]))'s Newton decrements, last iterations first: " *
         "$(reverse([h[worst] for h in history[max(1, end - 5):end]])) " *

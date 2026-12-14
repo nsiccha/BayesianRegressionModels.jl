@@ -4,7 +4,8 @@
 # followed mode ceases to exist on part of a line, checks the selected mode
 # against a scalar oracle, the jump where it ceases to exist, the fold
 # counter, finite differences on each smooth piece, and that the sparse and
-# whole-model targets agree. A log-concave model takes one stage.
+# whole-model targets agree. Units far from their data, which equal stages lose,
+# are checked against their closed-form paths. A log-concave model takes one stage.
 # RUN: julia --project=test test/laplace_continuation.jl
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
@@ -96,6 +97,175 @@ end
     for φ in (-1.4, -1.0, 0.5)
         @test LogDensityProblems.logdensity(targets[1], point(φ)) ≈
             LogDensityProblems.logdensity(targets[2], point(φ)) atol=1e-10
+    end
+end
+
+# The path itself, for a test's own closed-form density: `density(z, w)` returns
+# value, gradient and Hessian of the effects' prior plus w times the likelihood.
+# Steps in the weight stay 100 times shorter than a stage, and a step whose
+# Newton corrections contract by less than 1/10 is halved; below 1e-8 of the
+# weight the mode has ceased to exist, and the ascent from just past it gives the
+# next one. Returns the mode at weight one and the weights where modes ended.
+function followed_path(density, d)
+    z = zeros(d); w = 0.0; step = 1e-3; ends = Float64[]
+    while w < 1
+        target = min(1.0, w + step)
+        y = z; previous = Inf; found = false
+        for _ in 1:50
+            _, g, H = density(y, target)
+            F = cholesky(Symmetric(-H); check=false)
+            issuccess(F) || break
+            δ = F \ g
+            λ = dot(g, δ)
+            λ <= 1e-24 && (found = true; break)
+            λ > 1e-12 && λ > previous / 100 && break
+            previous = λ
+            y = y + δ
+        end
+        if found
+            z = y; w = target; step = min(1e-3, 2step)
+        elseif step < 1e-8 * max(w, 1e-12)
+            push!(ends, w)
+            w = min(1.0, w * (1 + 1e-5))
+            z = ascent(density, z, w)
+            step = 1e-5 * w
+        else
+            step /= 2
+        end
+    end
+    (; z, ends)
+end
+# Steps of at most 1e-2 uphill, plain Newton once inside its basin.
+function ascent(density, z, w)
+    for _ in 1:10^5
+        _, g, H = density(z, w)
+        F = cholesky(Symmetric(-H); check=false)
+        if issuccess(F)
+            δ = F \ g
+            dot(g, δ) <= 1e-24 && return z
+            norm(δ) <= 1e-2 && (z = z + δ; continue)
+        end
+        z = z + 1e-2 * g / norm(g)
+    end
+    error("the reference ascent did not end")
+end
+
+# Unit i's density in its standardized effects z at log CL intercept `cl`; the
+# effects' scales are τ, uncorrelated, and the observations' SD is σ.
+function far_density(i, cl; τ, σ)
+    (; dose, t, dv) = NLME_FAR_DATA
+    function (z, w)
+        lcl, lv = cl + τ * z[1], τ * z[2]
+        f = 0.0; g = zeros(2); H = zeros(2, 2)
+        for (s, y) in zip(t[i], dv[i])
+            rate = exp(lcl - lv)
+            c = dose[i] * exp(-lv - rate * s)
+            a = [-rate * s, rate * s - 1]
+            D2 = c .* (a * a' .- rate * s .* [1 -1; -1 1])
+            f += logpdf(Normal(c, σ), y)
+            g .+= τ * (y - c) / σ^2 * c .* a
+            H .+= τ^2 / σ^2 .* ((y - c) .* D2 .- c^2 .* a * a')
+        end
+        (w * f - dot(z, z) / 2, w .* g .- z, w .* H - I)
+    end
+end
+
+# A location-scale unit's density in its standardized effects: its mean is
+# a + τ[1] z[1] and its log SD b + τ[2] z[2].
+function scale_density(y, a, b, τ)
+    function (z, w)
+        η = b + τ[2] * z[2]
+        r = y .- (a + τ[1] * z[1])
+        v, n = exp(-2η), length(y)
+        c = -2 * τ[1] * τ[2] * sum(r) * v
+        (w * (-sum(abs2, r) * v / 2 - n * η) - dot(z, z) / 2,
+            w .* [τ[1] * sum(r) * v, τ[2] * (sum(abs2, r) * v - n)] .- z,
+            w .* [-n * τ[1]^2 * v c; c -2 * τ[2]^2 * sum(abs2, r) * v] - I)
+    end
+end
+
+# The coordinate `name` of p's population.
+coordinate(p, name) = only(findall(==(Symbol(name)), p.names))
+# The modes of p's last evaluation against the paths', unit by unit in
+# whichever order p packs its effects.
+function same_modes(p, paths)
+    z = p.u[setdiff(eachindex(p.u), p.population)]
+    isapprox(sort(z), sort(reduce(vcat, [path.z for path in paths])); atol=1e-6)
+end
+
+@testset "Each unit's path shortens its own steps far from the data" begin
+    rk = nlme_far_model(NLME_FAR_DATA)
+    paths(cl, τ, σ) = [followed_path(far_density(i, cl; τ, σ), 2) for i in 1:4]
+    line = range(-1e-4, 1e-4; length=21)
+    smooth = [paths(s, exp(-0.4), exp(-0.4)) for s in line]
+    @test all(path -> isempty(path.ends), reduce(vcat, smooth))
+    # Points where every unit's followed mode ceases to exist once and twice,
+    # first at weights of 0.04 to 0.11 (within the first stage, or about its end).
+    folding = [(cl, paths(cl, exp(-0.4), exp(-0.4))) for cl in (-2.0, 3.0)]
+    @test [[length(path.ends) for path in r] for (_, r) in folding] == [ones(4), fill(2, 4)]
+    for options in ((; structured=false), (; integrate=:subject))
+        p = brm_laplace_problem(rk; ad_backend=NLME_AD, options...)
+        @testset "$(nameof(typeof(p)))" begin
+            function point(s)
+                x = zeros(length(p.population))
+                x[findall(name -> occursin("tau", String(name)) || name === :sigma,
+                    p.names)] .= -0.4
+                x[coordinate(p, "log_CL_Intercept")] = s
+                x
+            end
+            values = map(line, smooth) do s, r
+                value = LogDensityProblems.logdensity(p, point(s))
+                @test same_modes(p, r)
+                value
+            end
+            @test p.folds == p.unconverged == p.nonfinite == 0
+            # The marginal is smooth on the line, as its gradient says.
+            _, gradient = LogDensityProblems.logdensity_and_gradient(p, point(0.0))
+            for k in 1:10
+                fd = (values[11 + k] - values[11 - k]) / (line[11 + k] - line[11 - k])
+                @test gradient[coordinate(p, "log_CL_Intercept")] ≈ fd rtol=1e-3
+            end
+            for (k, (cl, r)) in enumerate(folding)
+                @test isfinite(LogDensityProblems.logdensity(p, point(cl)))
+                @test same_modes(p, r)
+                @test p.folds == k
+                p isa BRMSparseLaplaceProblem &&
+                    @test p.search.folds == [length(path.ends) for path in r]
+            end
+        end
+    end
+end
+
+@testset "Location-scale units follow their paths in every engine" begin
+    data = (; g=repeat(["a", "b", "c"]; inner=6), y=[1.2, 0.4, 2.3, 1.9, 0.2, 1.1,
+        5.1, 6.0, 5.6, 4.7, 5.9, 5.2, -2.0, 1.5, 0.3, 3.9, -1.1, 0.8])
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + (1 | g)
+        log(s) ~ 1 + (1 | g)
+        y .~ Normal.(mu, s)
+    end)
+    τ = (exp(1.0), 1.0)
+    # No unit's mode ends at the first point; unit b's ends at weight 0.039 at
+    # the second and 0.32 at the third.
+    points = [(0.0, 0.0), (-6.0, -4.0), (20.0, -4.0)]
+    paths = [[followed_path(scale_density(data.y[6i-5:6i], a, b, τ), 2) for i in 1:3]
+        for (a, b) in points]
+    @test [[length(path.ends) for path in r] for r in paths] == [[0, 0, 0], [0, 1, 0], [0, 1, 0]]
+    for options in ((; structured=true), (; structured=false), (; integrate=:g))
+        p = brm_laplace_problem(rk; ad_backend=NLME_AD, options...)
+        @testset "$(nameof(typeof(p)))" begin
+            for (k, (a, b)) in enumerate(points)
+                x = zeros(length(p.population))
+                # `b_g` are the effects on mu and `b_g_` those on log(s).
+                for (name, value) in ("b_g.tau.1" => log(τ[1]), "b_g_.tau.1" => log(τ[2]),
+                        "mu_Intercept" => a, "s_Intercept" => b)
+                    x[coordinate(p, name)] = value
+                end
+                @test isfinite(LogDensityProblems.logdensity(p, x))
+                @test same_modes(p, paths[k])
+                @test p.folds == k - 1
+            end
+        end
     end
 end
 
