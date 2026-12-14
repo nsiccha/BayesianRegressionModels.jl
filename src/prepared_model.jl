@@ -36,6 +36,7 @@ _brm_data_reference_axis(_) = :observation
 _brm_has_row_ref(x) = false
 _brm_has_row_ref(x::_BRMPreparedRef) =
     x.axis in (:observation, :observation_row)
+_brm_has_row_ref(x::Tuple) = any(_brm_has_row_ref, x)
 _brm_has_row_ref(x::_BRMPreparedExpr) =
     any(_brm_has_row_ref, x.args) || any(_brm_has_row_ref, values(x.kwargs))
 
@@ -329,7 +330,7 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
         return map(value -> _brm_prepare_expr(value, axes), x)
     elseif x isa AbstractArray
         elements = Tuple(_brm_prepare_expr(value, axes) for value in x)
-        vector = _BRMPreparedExpr(Base.vect, elements, (;))
+        vector = _BRMPreparedExpr(_brm_list_callable(x, elements), elements, (;))
         return ndims(x) == 1 ? vector :
             _BRMPreparedExpr(reshape, (vector, size(x)...), (;))
     end
@@ -337,6 +338,18 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
 end
 
 _brm_prepare_expr(x; axes=Dict{Symbol,Symbol}()) = _brm_prepare_expr(x, axes)
+
+# Through 0.3.0 RKBRMI wrote a list with an entry computed from a data column as
+# `vcat.(a, b)`. For numbers that is the list `[a, b]`, so a fit saved then is
+# the same model: the replay writes such lists that way again to compare the
+# saved program (`_rk_checked_fitted_state`). For whole vectors it was another
+# value, which no current spelling may stand for, so only entries known to be
+# numbers are written so.
+const _BRM_ROW_LISTS = gensym(:row_lists)
+_brm_row_lists() = get(task_local_storage(), _BRM_ROW_LISTS, false)::Bool
+function _brm_row_list end
+_brm_list_callable(x, elements) = _brm_row_lists() && _brm_has_row_ref(elements) &&
+    all(value -> _brm_entry_shape(value) === (), x) ? _brm_row_list : Base.vect
 
 function _brm_prepare_call_expr(callable, expression, axes)
     args = map(arg -> _brm_prepare_expr(arg, axes), _brm_semantic_args(expression))

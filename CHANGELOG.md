@@ -12,6 +12,31 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.1
+
+- A list of vectors in a model-scope value, `[a, b]`, holds those vectors on
+  RKBRMI, as in Julia. RKBRMI wrote it as `vcat.(a, b)`, one short vector per
+  row, when an entry read a data column. `reduce(vcat, [a, b])`,
+  `reduce(hcat, [a, b])` and `stack([a, b])` then had the entries in another
+  order, so the log density and its gradient were wrong with no error;
+  `sum([a, b])` and `parts = [a, b]` with `parts[1]` failed when evaluated.
+  **Refit** a model on RKBRMI that computes with such a list. `vcat(a, b)`, a
+  comprehension and a list of numbers were right and are unchanged.
+- SBBRMI refuses a list of vectors when the model is built, and names the list.
+  Stan's `[a, b]` holds numbers, so such a model failed later, in StanBlocks or
+  the C++ compiler.
+- The law alone says whether the rows of a mixture share its weights on RKBRMI:
+  `MixtureModel(laws, [1 - w, w])` and `Ref([1 - w, w])` are one list for all
+  rows, and `vcat.(1 .- w, w)` is one per row. This makes four cases run that
+  failed or gave `-Inf`: one number `w` computed from a data column
+  (`w = 1 / (1 + exp(-b * sum(x)))`), an intercept-only predictor
+  (`logit(w) ~ 1`), per-row weights computed from a declared vector alone, and
+  per-row weights of a mixture inside `censored.(...)`. Row-varying weights
+  that ran before give the same densities.
+- A fitted state saved by an earlier version still replays when its list holds
+  numbers. One whose list holds vectors is refused, because it was fitted to
+  the other order: refit and export it again.
+
 ## 0.3.0
 
 - **Breaking:** model code follows Julia, and nothing else (user decisions

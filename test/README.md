@@ -75,6 +75,16 @@ a model value of the same name, and checks that SBBRMI refuses the comprehension
 by name. The nested case requires Enzyme's `reverse_phi_anything_bytes` repair
 for `collect` of a flattened generator.
 
+`vector_literals.jl` checks that a list `[a, b]` of vectors in a model-scope
+value holds the vectors, as in Julia: `reduce(vcat, …)`, `reduce(hcat, …)`,
+`stack`, `sum`, an indexed list, data columns alone and formula predictors.
+RKBRMI's density and gradient are compared with plain Julia, and SBBRMI must
+refuse each list by name when it is built. It also checks lists of numbers,
+`vcat(a, b)`, a list per row (`vcat.`), and that a mixture's law says whether
+its rows share their weights, on both backends where both run the form. A
+fitted state with the program BRM 0.3.0 exported must replay when its list
+holds numbers and be refused when it holds vectors.
+
 `julia_generator_scope.jl` checks that comma-separated ranges read the
 enclosing scope while a second `for` reads the first loop's variables.
 It compares the input names and likelihoods before and after renaming an

@@ -862,8 +862,7 @@ function _rk_ast_mixture_distribution(component_expr, distribution, bindings, ta
     length(distribution.args) == 1 &&
         return _rk_ast_dotted(:MixtureModel, component_rows)
     weights = distribution.args[2]
-    row_weights = weights isa Tuple ? any(_brm_has_row_ref, weights) :
-        _brm_has_row_ref(weights)
+    row_weights = _brm_has_row_ref(weights)
     probabilities = if weights isa Tuple
         entries = map(w -> _rk_value_expr!(bindings, w, taken), weights)
         row_weights ? _rk_ast_dotted(:vcat, entries...) : Expr(:vect, entries...)
@@ -1522,6 +1521,7 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
     # Julia's vector of the entries, whatever they are: `[a, b]` of two vectors
     # holds those two vectors. One short vector per row is `vcat.(a, b)`.
     expression.callable === Base.vect && return Expr(:vect, args...)
+    expression.callable === _brm_row_list && return _rk_ast_dotted(:vcat, args...)
     # An operator or math function Julia applies to whole arrays (`M ^ 2`,
     # `exp(M)`, `v / w`) is that call, undotted.
     if expression.callable isa _BRMJuliaCall && isempty(expression.kwargs)

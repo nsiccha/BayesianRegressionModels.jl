@@ -385,6 +385,21 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
         prefix)
     recognised === nothing || return recognised
+    # Through 0.3.0 a list of numbers was written `vcat.(a, b)` when one of them
+    # was computed from a data column (`_brm_list_callable`). The saved program
+    # is compared in that spelling, whole, and replays as this BRM's.
+    if replan !== nothing && !_brm_row_lists() &&
+            any(statement -> occursin("vcat.(", statement), state.program)
+        earlier = task_local_storage(_BRM_ROW_LISTS, true) do
+            previous = replan()
+            old = _rk_emit_ast(previous; documentation)
+            _rk_replay_statements(old, previous) == _rk_replay_statements(emitted, plan) ?
+                nothing : _rk_checked_fitted_state(state, previous, old, documentation;
+                    prefix, replan)
+        end
+        earlier === nothing || return _rk_with_fitted_program(earlier,
+            _rk_replay_statements(emitted, plan))
+    end
     # Earlier collection programs indexed parent margins with the fitted
     # table's row stride and omitted unread named returns. Compare the entire
     # former program before upgrading its spelling; its fit coordinates and
