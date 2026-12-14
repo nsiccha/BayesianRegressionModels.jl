@@ -12,6 +12,32 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.1
+
+- Data-free replay (`RKBRMI(brmi, state)`) now recognizes full 0.2.x → 0.3.0
+  explicit-syntax declarations and emitted programs (snag
+  `explicit-declara-abf5ea13`):
+  - `_rk_explicit_declaration` compares parsed ASTs directionally instead of
+    walking raw tokens, recognizing left-nested `+`/`*` chains (including
+    parenthesized and mixed dotted/undotted forms), positional per-entry
+    bounds (`censored`, `truncated`, `restricted`, `interval_censored`,
+    `coarsened`, and `Ordinal` `discrimination` in 3- and 4-argument forms),
+    `Ref(...)` shared arguments, `MixtureModel` `vcat.(...)` / typed column
+    vectors / tuples, postfix `'` for `adjoint(...)`, resugared `@plate` cell
+    bijections (`shares` and `simplex`), declared vector priors, and
+    `#generated` callable placeholders, while continuing to refuse reversed dot
+    removal, arbitrary user-helper broadcasts, changed bounds, and literal or
+    callee changes.
+  - Emitted program comparison recognizes 0.2.x n-ary `.+(...)` / `.*(...)`
+    against 0.3 left-nested `(a .+ b) .+ c` / `(a .* b) .* c` (in model-scope
+    statements and component definitions) and BRM's exact 0.2.x
+    `stan_add`/`stan_sub` cell kernels against `+`/`-` and `.+`/`.-` (including
+    mixed cells containing both already-dotted and newly-dotted operators),
+    while refusing tampered kernel bodies, unused definitions, or altered
+    associativity.
+  - Broadcast `vcat.(...)` with no keywords emits bare `vcat.` instead of
+    binding a fresh `vcat_` callable, matching 0.2.x mixture-weight programs.
+
 ## 0.3.0
 
 - **Breaking:** model code follows Julia, and nothing else (user decisions
