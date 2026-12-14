@@ -5337,7 +5337,8 @@ function _rk_plan_spline_term!(prepared::_BRMPreparedTerm{typeof(t2)},
     k = prepared.state.fit.k
     k_fit = _rk_fit_input!(derived, columns, taken, Symbol(id, :_k), collect(Int, k))
     _RKTermSpec(:spline, [first_axis, second_axis],
-        (; id, kind=:t2, k, k_fit, fit_columns), id, id)
+        (; id, kind=:t2, k, k_fit, k_source=get(prepared.state, :k_source, nothing),
+         fit_columns), id, id)
 end
 
 # ---- exact-GP latent terms (mirrors `_sb_gp`/`_sb_gp_aniso`) ----
@@ -5823,6 +5824,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     empty_basis = get(state, :k_data, false) || any(iszero, state.K)
     common = (; rho_prior=state.rho_prior, sigma_prior=state.sigma_prior,
         empty_basis,
+        setting_sources=get(state, :setting_sources, nothing),
         rho_truncated=!rho_floor_named && (floor_moves ||
             any(>(0), state.rho_lower isa Real ? (state.rho_lower,) : state.rho_lower)),
         rho_floor_named, anchor=get(state, :anchor, nothing), mask,
@@ -7696,7 +7698,8 @@ function _rk_plan_vector_parameters!(prepared, data::AbstractDict,
             refs = _brm_prepared_references(len)
             extent = !isempty(refs) && all(ref -> haskey(data, ref), refs) ?
                 _rk_ast_fresh_name(string(name, "_length"), taken) : nothing
-            push!(specs, _RKVectorParameter(name, :elementwise, (element,), n, name, extent))
+            spelled = extent === nothing ? nothing : (; extent_source=len)
+            push!(specs, _RKVectorParameter(name, :elementwise, (element,), n, name, extent, spelled))
         elseif prior.callable isa Type && prior.callable <: MvNormal
             push!(specs, _rk_mvnormal_parameter(name, prior, prepared, data,
                 consts, aliases, parameters, assign_names))
@@ -7723,7 +7726,7 @@ function _rk_matrix_parameter(name, prior, data, consts, aliases, parameters,
         spelling = !isempty(refs) && all(ref -> haskey(data, ref), refs) ?
             _rk_ast_fresh_name(string(name, "_", axis), taken) : value
         spelling isa Symbol && push!(taken, spelling)
-        (; spelling, value)
+        (; spelling, value, source=arg)
     end
     rows, cols = extent(m_arg, "rows"), extent(n_arg, "cols")
     law isa _BRMPreparedExpr || error(
@@ -7789,6 +7792,14 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
     # A data array sizes the parameter as it does in the Stan program.
     extent = isnothing(mean_source) && isnothing(scale_source) ? nothing :
         Symbol(target, :_length)
+    extent_source = !isnothing(mean_source) ?
+        _BRMPreparedExpr(length, (_BRMPreparedRef(mean_source, :vector),), (;)) :
+        !isnothing(scale_source) ?
+            (covariance ?
+                _BRMPreparedExpr(size, (_BRMPreparedRef(scale_source, :matrix), 1), (;)) :
+                _BRMPreparedExpr(length, (_BRMPreparedRef(scale_source, :vector),), (;))) :
+        nothing
+    extent_spelled = extent_source === nothing ? nothing : (; extent_source)
     mu = mean === :zero ? (covariance ? Expr(:call, :zeros, something(extent, n)) : 0.0) :
         mean isa AbstractVector ? (isnothing(mean_source) ? literal(mean) :
             _rk_prior_array_name(mean_source)) :
@@ -7797,7 +7808,7 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
     if covariance
         rows = [Expr(:row, Float64.(scale[i, :])...) for i in axes(scale, 1)]
         sigma = isnothing(scale_source) ? Expr(:vcat, rows...) : _rk_prior_array_name(scale_source)
-        return _RKVectorParameter(target, :mvnormal, (mu, sigma), n, target, extent)
+        return _RKVectorParameter(target, :mvnormal, (mu, sigma), n, target, extent, extent_spelled)
     end
     sigma = scale isa Diagonal ? literal(sqrt.(diag(scale))) :
         scale isa UniformScaling ? sqrt(Float64(scale.λ)) :
@@ -7807,7 +7818,7 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
         _rk_resolve_mvnormal_scale(last(prior.args), target, data, consts, aliases,
             parameters, assign_names)
     element = _RKSampledParameter(target, :Normal, (mu, sigma), nothing, target)
-    _RKVectorParameter(target, :elementwise, (element,), n, target, extent)
+    _RKVectorParameter(target, :elementwise, (element,), n, target, extent, extent_spelled)
 end
 # A sampled scalar standard deviation, `MvNormal(zeros(k), sig)`.
 _rk_resolve_mvnormal_scale(arg::_BRMPreparedRef, name, data, consts, aliases,

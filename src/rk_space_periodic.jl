@@ -33,6 +33,7 @@ function _rk_plan_space_periodic_hsgp_term!(prepared, target, data, columns, tak
         fits=state.fits, fixed_fits=state.fits, latent=false,
         orthogonal=state.orthogonal,
         at=state.at.source, modes, settings, period_modes, period_settings,
+        setting_sources=get(state, :setting_sources, nothing),
         rho_prior=state.rho_prior, sigma_prior=state.sigma_prior,
         rho_truncated=true, rho_floor_named=false, hyper_plans=(),
         rho_stated=false, sigma_stated=false)

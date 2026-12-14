@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.7
+
+- `entry_data(rk; derived=false)`, `entry_kernel(rk; want=:data)`,
+  `cpp_entry(rk; want=:data)`, `cpp_source(rk; want=:data)`,
+  `cpp_r_bindings(rk; ...)` and `cpp_wasm_bindings(rk; ...)` on an `RKBRMI`
+  provide first-fit C++ data preparation from the `@brm` declaration's own data
+  fields. The combined `:data` entry derives BRM's internal lowered inputs
+  (declared vector/matrix extents, HSGP modes, `cov_by` codes and kernel
+  tables, fixed domains, anchors, `rows=` masks, fit-role twins, prior arrays
+  and linear-predictor design matrices) together with ReactiveKernelsPPL's
+  `:data` outputs in one call, returning a named record that feeds the
+  unchanged `:sampler` and quantity entries directly in Julia, R and
+  WebAssembly. Pass `replay=true` (or call RKPPL's `(rk.model, rk_bound_plan(rk))`
+  methods directly) for frozen-setting replay. Models whose first-fit
+  preparation depends on host-only constructs (such as Julia-fitted factor or
+  monotonic level tables) refuse loudly at export time.
+
 ## 0.3.6
 
 - `WarmupHMC.adaptive_warmup_mcmc` and `completion_warmup_mcmc` with
