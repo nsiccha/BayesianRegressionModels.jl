@@ -106,9 +106,8 @@ epidist_brm_native = @brm begin
     log(sigma) ~ 1
     effect(mu, Intercept) ~ Normal(prior_mu_location, prior_mu_scale)
     effect(sigma, Intercept) ~ Normal(prior_sigma_location, prior_sigma_scale)
-    delay_lwr ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-        primary_event = Uniform(0, pwindow), upper = relative_obs_time,
-        interval = swindow), fweights(n))
+    delay_lwr .~ weighted.(double_interval_censored.(LogNormal(mu, sigma),
+        Uniform.(0, pwindow), nothing, relative_obs_time, swindow), fweights(n))
 end
 
 # ---------------------------------------------------------------------------

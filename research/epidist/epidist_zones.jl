@@ -77,8 +77,8 @@ const ZONES_BRM = @brm begin
     effect(sigma, Intercept) ~ Normal(-0.7, 0.4)
     sd(mu, zone) ~ truncated(LocationScale(0.0, 3.0, TDist(3.0)); lower=0.0)
     sd(sigma, zone) ~ truncated(LocationScale(0.0, 3.0, TDist(3.0)); lower=0.0)
-    delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-        primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow), fweights(n))
+    delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma),
+        Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(n))
 end
 const AD = AutoEnzyme(; mode=Enzyme.Reverse)
 brmi = ZONES_BRM(DF)

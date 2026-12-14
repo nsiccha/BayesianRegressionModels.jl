@@ -62,11 +62,14 @@ of `U + X`. `dist` is a `LogNormal`, `Gamma` or `Weibull`; `primary_event` is a
 `Uniform(a, b)` window. Same signature and meaning as CensoredDistributions.jl's
 `primary_censored` with its analytical solutions.
 
-In a `@brm` model, `delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, w))`
-observes exact secondary-event times (measured from each primary window's
-start) with a primary-event window of width `w`, a number or a data column. For
-secondary events known only to a window, and for truncation by the observation
-time, use [`double_interval_censored`](@ref).
+In a `@brm` model,
+`delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, w))` observes
+exact secondary-event times (measured from each primary window's start) with a
+primary-event window of width `w`, a number or a data column (keep `Uniform(0, w)`
+undotted when `w` is a scalar shared across rows, and `LogNormal(mu, sigma)`
+undotted when `mu` and `sigma` are scalars). For secondary events known only to
+a window, and for truncation by the observation time, use
+[`double_interval_censored`](@ref).
 """
 function primary_censored(dist::Distributions.ContinuousUnivariateDistribution,
                           primary_event::Distributions.Uniform)
@@ -96,6 +99,7 @@ end
 """
     double_interval_censored(dist; primary_event = Uniform(0, 1), lower = nothing,
                              upper = nothing, interval = nothing)
+    double_interval_censored(dist, primary_event[, lower[, upper[, interval]]]; ...)
 
 A delay with a censored primary event, truncation and a censored secondary
 event: `X ~ dist` starts at an unknown time `U ~ primary_event`, only delays
@@ -113,20 +117,27 @@ than rounded down onto a grid of width `interval`; for data on that grid the
 two coincide. Without `interval` the observation is an exact secondary-event
 time and contributes the truncated density.
 
-In a `@brm` model:
+Positional methods match the keyword order `(dist, primary_event, lower, upper,
+interval)` so row-varying windows and bounds broadcast in Julia, with `nothing`
+for omitted slots (`primary_event = nothing` defaults to `Uniform(0, 1)`) and
+trailing scalar arguments kept as keywords:
 
 ```julia
-delay ~ double_interval_censored(LogNormal(mu, sigma);
-    primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow)
+delay .~ double_interval_censored.(LogNormal.(mu, sigma),
+    Uniform.(0, pwindow), nothing, obs_time, swindow)
+delay .~ double_interval_censored.(LogNormal.(mu, sigma),
+    Uniform.(0, pwindow), nothing, obs_time; interval = 1.0)
 ```
 
 where `delay` is the start of the secondary window measured from the start of
 the primary window, and `pwindow`, `obs_time` and `swindow` are numbers or data
-columns. Wrap it in `weighted(..., fweights(n))` for aggregated rows.
+columns. Wrap it in `weighted.(..., fweights(n))` for aggregated rows.
 """
-function double_interval_censored(dist; primary_event=Distributions.Uniform(0, 1),
-                                  lower=nothing, upper=nothing, interval=nothing)
-    pc = primary_censored(dist, primary_event)
+const _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS = (:primary_event, :lower, :upper, :interval)
+
+function _double_interval_censored(dist, primary_event, lower, upper, interval)
+    pc = primary_censored(dist,
+        isnothing(primary_event) ? Distributions.Uniform(0, 1) : primary_event)
     lo = something(lower, -Inf)
     hi = something(upper, Inf)
     width = something(interval, 0)
@@ -137,6 +148,19 @@ function double_interval_censored(dist; primary_event=Distributions.Uniform(0, 1
     lo, hi, width = promote(float(lo), float(hi), float(width))
     DoubleIntervalCensored(pc, lo, hi, width)
 end
+double_interval_censored(dist; primary_event=nothing, lower=nothing,
+                         upper=nothing, interval=nothing) =
+    _double_interval_censored(dist, primary_event, lower, upper, interval)
+double_interval_censored(dist, primary_event; lower=nothing,
+                         upper=nothing, interval=nothing) =
+    _double_interval_censored(dist, primary_event, lower, upper, interval)
+double_interval_censored(dist, primary_event, lower;
+                         upper=nothing, interval=nothing) =
+    _double_interval_censored(dist, primary_event, lower, upper, interval)
+double_interval_censored(dist, primary_event, lower, upper; interval=nothing) =
+    _double_interval_censored(dist, primary_event, lower, upper, interval)
+double_interval_censored(dist, primary_event, lower, upper, interval) =
+    _double_interval_censored(dist, primary_event, lower, upper, interval)
 
 # ---- the delay families ------------------------------------------------------
 _cd_check_delay(::Distributions.LogNormal) = nothing
@@ -890,8 +914,8 @@ end
 
 # ---- formula plan shared by both backends ------------------------------------
 #
-# `y ~ primary_censored(Base(a, b), Uniform(p_lo, p_hi))` and
-# `y ~ double_interval_censored(Base(a, b); primary_event, lower, upper, interval)`
+# `y .~ primary_censored.(Base.(a, b), Uniform.(p_lo, p_hi))` and
+# `y .~ double_interval_censored.(Base.(a, b), primary_event, lower, upper, interval)`
 # plan to one record: the family id (1 LogNormal, 2 Gamma, 3 Weibull, in their
 # Julia parameterizations), the base arguments and the window/bound
 # expressions, each a number, a data column or (bounds only) `nothing`.
@@ -922,19 +946,28 @@ function _brm_censored_delay_plan(f, args, kwargs::NamedTuple; prefix="BRM backe
         base, primary = args
         lower = upper = interval = nothing
     else
-        length(args) == 1 || error(
-            "$prefix: `double_interval_censored` takes one delay distribution and " *
-            "keywords: `double_interval_censored(LogNormal(mu, sigma); " *
-            "primary_event = Uniform(0, w), upper = obs_time, interval = 1)`")
-        unknown = setdiff(collect(keys(kwargs)), [:primary_event, :lower, :upper, :interval])
+        1 <= length(args) <= 5 || error(
+            "$prefix: `double_interval_censored` takes a delay distribution and up to " *
+            "four optional slots `(primary_event, lower, upper, interval)` as positional " *
+            "or keyword arguments: `double_interval_censored.(LogNormal.(mu, sigma), " *
+            "Uniform.(0, w), nothing, obs_time; interval = 1)`")
+        slots = _BRM_DOUBLE_INTERVAL_CENSORED_SLOTS
+        unknown = setdiff(collect(keys(kwargs)), collect(slots))
         isempty(unknown) || error(
             "$prefix: `double_interval_censored` accepts the keywords `primary_event`, " *
             "`lower`, `upper` and `interval`; got $unknown")
-        base = only(args)
-        primary = get(kwargs, :primary_event, nothing)
-        lower = _brm_normalize_response_bound(get(kwargs, :lower, nothing))
-        upper = _brm_normalize_response_bound(get(kwargs, :upper, nothing))
-        interval = _brm_normalize_response_bound(get(kwargs, :interval, nothing))
+        for i in 1:(length(args) - 1)
+            slot = slots[i]
+            haskey(kwargs, slot) && error(
+                "$prefix: `double_interval_censored` got `$slot` twice, both as a " *
+                "positional argument and as a keyword")
+        end
+        slot_value(i) = length(args) >= i + 1 ? args[i + 1] : get(kwargs, slots[i], nothing)
+        base = args[1]
+        primary = _brm_normalize_response_bound(slot_value(1))
+        lower = _brm_normalize_response_bound(slot_value(2))
+        upper = _brm_normalize_response_bound(slot_value(3))
+        interval = _brm_normalize_response_bound(slot_value(4))
     end
     base_call = _as_expr_column(base)
     family = isnothing(base_call) ? nothing : _brm_censored_delay_family_id(getf(base_call))
@@ -948,6 +981,8 @@ function _brm_censored_delay_plan(f, args, kwargs::NamedTuple; prefix="BRM backe
     a, b = getargs(base_call)
     primary_lo, primary_hi = if isnothing(primary)
         (0.0, 1.0)
+    elseif primary isa Distributions.Uniform
+        (primary.a, primary.b)
     else
         window = _as_expr_column(primary)
         !isnothing(window) && getf(window) <: Distributions.Uniform &&

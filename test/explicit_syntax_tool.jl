@@ -25,6 +25,16 @@ include(joinpath(@__DIR__, "..", "tools", "explicit_syntax.jl"))
             "y .~ MixtureModel.(vcat.(Normal.(mu,s), Normal.(x,s)), vcat.(1 .- w, w))"),
         ("y ~ MixtureModel([Normal(-1,s), Normal(0,s), Normal(1,s)], [(1 - w)/2, (1 - w)/2, w])",
             "y .~ MixtureModel.(Ref([Normal(-1,s), Normal(0,s), Normal(1,s)]), vcat.((1 .- w)/2, (1 .- w)/2, w))"),
+        ("delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))",
+            "delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))"),
+        ("delay ~ weighted(double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0), fweights(n))",
+            "delay .~ weighted.(double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0), fweights(n))"),
+        ("delay ~ weighted(double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow), fweights(n))",
+            "delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(n))"),
+        ("delay ~ double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=20.0, interval=1.0)",
+            "delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow); upper=20.0, interval=1.0)"),
+        ("delay ~ double_interval_censored(LogNormal(mu, sigma); upper=obs_time, interval=1.0)",
+            "delay .~ double_interval_censored.(LogNormal(mu, sigma), nothing, nothing, obs_time; interval=1.0)"),
     ]
     mktempdir() do dir
         source = joinpath(dir, "models.jl")
@@ -32,10 +42,12 @@ include(joinpath(@__DIR__, "..", "tools", "explicit_syntax.jl"))
         write(source, join(first.(examples), '\n'))
         open(report, "w") do io
             for (i, (before, after)) in enumerate(examples)
-                println(io, join(("law", source, i, "y", before, after, "law per entry"), '\t'))
+                key = first(split(before))
+                println(io, join(("law", source, i, key, before, after, "law per entry"), '\t'))
             end
-            # One report row for a value that occurs twice in the last law.
-            println(io, join(("refused", source, length(examples), "y", "1 - w", "1 .- w",
+            # One report row for a value that occurs twice in the last mixture law.
+            mix_row = findfirst(pair -> occursin("1 - w", first(pair)), examples)
+            println(io, join(("refused", source, mix_row, "y", "1 - w", "1 .- w",
                 "subtract a vector"), '\t'))
         end
         result = ExplicitSyntax.migrate(report; io=devnull)

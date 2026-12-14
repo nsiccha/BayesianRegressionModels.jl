@@ -131,6 +131,23 @@ end
         "y_min ~ coarsened(Ordinal(Cumulative(), ProbitLink(), eta); upper=y_max)")
     @test matches("y .~ weighted.(censored.(Normal.(mu, s), lo, nothing), weights(wt))",
         "y ~ weighted(censored(Normal(mu, s); lower=lo), weights(wt))")
+    # Primary- and double-interval-censored reporting delays.
+    @test matches("delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))",
+        "delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))")
+    @test matches("delay .~ primary_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow))",
+        "delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))")
+    @test matches(
+        "delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(n))",
+        "delay ~ weighted(double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow), fweights(n))")
+    @test matches(
+        "delay .~ weighted.(double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0), fweights(n))",
+        "delay ~ weighted(double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0), fweights(n))")
+    @test matches(
+        "delay .~ double_interval_censored.(LogNormal(mu, sigma), nothing, nothing, obs_time; interval=1.0)",
+        "delay ~ double_interval_censored(LogNormal(mu, sigma); upper=obs_time, interval=1.0)")
+    @test matches(
+        "delay .~ double_interval_censored.(LogNormal.(mu, sigma); primary_event=Uniform(0, 1), upper=20.0, interval=1.0)",
+        "delay ~ double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, 1), upper=20.0, interval=1.0)")
     # Ordinal discrimination in 3-arg and 4-arg forms, preserving other keywords.
     @test matches("y .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)",
         "y ~ Ordinal(Cumulative(), ProbitLink(), eta; discrimination=disc)")
@@ -183,6 +200,20 @@ end
     @test !matches("μ = \".+\"", "μ = \"+\"")
     @test !matches("y .~ LogNormal.(mu, s)", "y ~ Normal(mu, s)")
     @test !matches("w = adjoint(x)", "w = x'")
+    @test !matches("delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))",
+        "delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))")
+    @test !matches(
+        "delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=2.0)",
+        "delay ~ double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0)")
+    @test !matches(
+        "delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, swindow), nothing, obs_time; interval=1.0)",
+        "delay ~ double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0)")
+    @test !matches(
+        "delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow), nothing, obs_time)",
+        "delay ~ double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0)")
+    @test !matches(
+        "delay ~ double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0)",
+        "delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0)")
     @test !matches("v = vcat.(1, 2)", "v = arr[1, 2]")
     @test !matches("mu = a .+ (", "mu = a + (")
 end
@@ -336,4 +367,31 @@ end
         declaration="sigma ~ Exponential(1)\n@plate for i in eachindex(tot_g)\n    " *
             "T ~ truncated(LogNormal(log.(mu_g[i]), sigma); lower=lo_sh[i], _brm_bijection=:shares, _brm_total=tot_g[i])\n    " *
             "y_sh[i] ~ Normal(T, sigma)\nend"))
+
+    # Reporting-delay laws (`primary_censored` and `double_interval_censored`).
+    delay_data = (;
+        delay=[3.0, 4.0, 5.0, 2.0], x=[0.1, 0.4, -0.2, 0.7],
+        pwindow=[1.0, 2.0, 1.0, 2.0], obs_time=[9.0, 12.0, 10.0, 8.0],
+        swindow=[1.0, 2.0, 1.0, 1.0], n=[2, 1, 3, 1],
+    )
+    brmi_dic = @brm delay_data begin
+        mu ~ 1 + x
+        log(sigma) ~ 1
+        delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma),
+            Uniform.(0, pwindow), nothing, obs_time; interval=1.0), fweights(n))
+    end
+    st_dic = brm_fitted_state(RKBRMI(brmi_dic))
+    check_replay_matches_fresh(brmi_dic, with_decl_and_program(st_dic;
+        declaration="mu ~ 1 + x\nlog(sigma) ~ 1\ndelay ~ weighted(double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0), fweights(n))"))
+    @test_throws "another model" RKBRMI(brmi_dic, with_decl_and_program(st_dic;
+        declaration="mu ~ 1 + x\nlog(sigma) ~ 1\ndelay ~ weighted(double_interval_censored(LogNormal(mu, sigma); primary_event=Uniform(0, pwindow), upper=obs_time, interval=2.0), fweights(n))"))
+
+    brmi_pc = @brm delay_data begin
+        mu ~ 1 + x
+        log(sigma) ~ 1
+        delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))
+    end
+    st_pc = brm_fitted_state(RKBRMI(brmi_pc))
+    check_replay_matches_fresh(brmi_pc, with_decl_and_program(st_pc;
+        declaration="mu ~ 1 + x\nlog(sigma) ~ 1\ndelay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))"))
 end

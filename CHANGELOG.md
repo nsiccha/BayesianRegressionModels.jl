@@ -12,6 +12,31 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.9
+
+- **Breaking:** `primary_censored` and `double_interval_censored` now declare
+  `brm_distribution_type` (`PrimaryCensored` and `DoubleIntervalCensored`) and
+  follow BRM 0.3's dotted law syntax. Write one law per row with `.~` and
+  dotted constructors, passing row-varying `double_interval_censored` slots
+  positionally in keyword order `(dist, primary_event, lower, upper, interval)`
+  with `nothing` for omitted slots (`primary_event = nothing` defaults to
+  `Uniform(0, 1)`) and trailing scalar slots kept as keywords, e.g.
+  `delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))`,
+  `delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0)`,
+  or `delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time, swindow)`.
+  Undotted vector observations and row-varying keywords under broadcast are
+  refused at build time with the explicit spelling named.
+- `double_interval_censored` gains plain Julia positional methods matching
+  `(dist, primary_event[, lower[, upper[, interval]]]; ...)` so broadcast calls
+  run directly in Julia as well as inside `@brm`, with identical log densities
+  and gradients on both SBBRMI and RKBRMI.
+- `tools/explicit_syntax.jl` rewrites undotted/keyword `primary_censored` and
+  `double_interval_censored` statements (promoting row-varying keywords to
+  positional slots while preserving trailing scalar keywords), and
+  `RKBRMI(brmi, state)` data-free replay accepts explicit dotted/positional
+  reporting-delay declarations against fitted states exported under the earlier
+  undotted/keyword spelling.
+
 ## 0.3.8
 
 - `brm_description` describes the matrix power `M ^ 2`, the matrix exponential

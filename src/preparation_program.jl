@@ -32,6 +32,8 @@ callables. Stan emission additionally requires the factory's Stan translation.
 """
 brm_distribution_type(::Type{D}) where {D<:Distribution} = D
 brm_distribution_type(::Type{D}) where {D<:LocationScale} = D
+brm_distribution_type(::typeof(primary_censored)) = PrimaryCensored
+brm_distribution_type(::typeof(double_interval_censored)) = DoubleIntervalCensored
 brm_distribution_type(_) = nothing
 
 _brm_prior_constructor(constructor) =

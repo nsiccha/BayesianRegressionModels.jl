@@ -508,3 +508,68 @@ end
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     end
 end
+
+@stestset "a live syntax report rewrites reporting-delay laws" begin
+    mktempdir() do directory
+        path = joinpath(directory, "delays.jl")
+        report = joinpath(directory, "issues.tsv")
+        source = """
+        let rows = (; delay=[3.0, 4.0, 5.0], pwindow=[1.0, 2.0, 1.0],
+                      obs_time=[9.0, 12.0, 10.0], swindow=[1.0, 2.0, 1.0],
+                      n=[2, 1, 3], x=[0.1, 0.4, -0.2])
+            m1 = @brm rows begin
+                mu ~ 1 + x
+                log(sigma) ~ 1
+                delay ~ primary_censored(LogNormal(mu, sigma), Uniform(0, pwindow))
+            end
+            m2 = @brm rows begin
+                mu ~ 1 + x
+                log(sigma) ~ 1
+                delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
+                    primary_event=Uniform(0, pwindow), upper=obs_time, interval=1.0), fweights(n))
+            end
+            m3 = @brm rows begin
+                mu ~ 1
+                log(sigma) ~ 1
+                delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
+                    primary_event=Uniform(0, pwindow), upper=obs_time, interval=swindow), fweights(n))
+            end
+            (m1, m2, m3)
+        end
+        """
+        write(path, source)
+        # Harvest each model's report (stopping at each refused `@brm` block would only
+        # report the first, so rewrite iteratively just as `docs/src/model-syntax.md` does).
+        for _ in 1:3
+            rm(report; force=true)
+            withenv("BRM_SYNTAX_REPORT" => report) do
+                try
+                    Base.include(@__MODULE__, path)
+                catch err
+                    cause = err isa LoadError ? err.error : err
+                    cause isa ArgumentError || rethrow()
+                end
+            end
+            isfile(report) || break
+            res = ExplicitSyntax.migrate(report; io=devnull)
+            @test res.unplaced == 0
+            res.changed == 0 && break
+        end
+        rewritten = read(path, String)
+        @test occursin("delay .~ primary_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow))", rewritten)
+        @test occursin("delay .~ weighted.(double_interval_censored.(LogNormal.(mu, sigma), Uniform.(0, pwindow), nothing, obs_time; interval=1.0), fweights(n))", rewritten)
+        @test occursin("delay .~ weighted.(double_interval_censored.(LogNormal(mu, sigma), Uniform.(0, pwindow), nothing, obs_time, swindow), fweights(n))", rewritten)
+        clean = joinpath(directory, "clean.tsv")
+        models = withenv(() -> Base.include(@__MODULE__, path), "BRM_SYNTAX_REPORT" => clean)
+        @test !isfile(clean) || isempty(readlines(clean))
+        for m in models
+            rk = RKBRMI(m)
+            @test isfinite(Base.invokelatest(
+                prepare_query(rk.model, rk_bound_plan(rk), :likelihood),
+                zeros(length(coordinate_names(build_kernel(rk_bound_plan(rk)).layout)))))
+            code = explicit_stan(m)
+            @test occursin("brm_censored_delay", code)
+            @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
+        end
+    end
+end

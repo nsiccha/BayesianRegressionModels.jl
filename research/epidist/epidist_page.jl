@@ -24,8 +24,8 @@ function epidist_delay_model(data = epidist_rows())
         log(sigma) ~ 1
         effect(mu, Intercept) ~ Normal(1.0, 1.0)
         effect(sigma, Intercept) ~ Normal(-0.7, 0.4)
-        delay ~ weighted(double_interval_censored(LogNormal(mu, sigma);
-            primary_event = Uniform(0, pwindow), upper = obs_time, interval = swindow),
+        delay .~ weighted.(double_interval_censored.(LogNormal(mu, sigma),
+            Uniform.(0, pwindow), nothing, obs_time, swindow),
             fweights(n))
     end
 end
