@@ -104,9 +104,11 @@ _brm_julia_is_array(@nospecialize(x)) =
 # arrays of at most a few entries: `v / w` of two columns of 10⁵ rows would
 # otherwise build a 10⁵ × 10⁵ matrix to learn that Julia defines it.
 const _BRM_JULIA_PROBE_LENGTH = 64
+_brm_julia_needs_stand_in(@nospecialize(value)) =
+    value isa _BRMShapeOnly ? prod(value.size) > _BRM_JULIA_PROBE_LENGTH :
+    value isa AbstractArray && length(value) > _BRM_JULIA_PROBE_LENGTH
 function _brm_julia_stand_ins(values::Vector{Any})
-    short = all(value -> value isa _BRMShapeOnly ? prod(value.size) <= _BRM_JULIA_PROBE_LENGTH :
-        !(value isa AbstractArray) || length(value) <= _BRM_JULIA_PROBE_LENGTH, values)
+    short = !any(_brm_julia_needs_stand_in, values)
     # Each distinct extent becomes a distinct short one; 0 and 1 stay.
     extents = short ? nothing : Dict{Int,Int}(0 => 0, 1 => 1)
     operands = Any[]
@@ -382,9 +384,10 @@ function _brm_julia_call(x::ExprColumn, state::_BRMJuliaValues, written::ExprCol
         _brm_is_elementwise_builtin(marker) || return x
         return _brm_julia_whole(x, f, values, state, written)
     end
+    shortened = any(_brm_julia_needs_stand_in, values)
     _brm_julia_issue!(state, :refused, written, x, f, values,
         "Julia does not define `$(_brm_julia_name(f))` for " *
-        "$(_brm_julia_operands_text(values)) ($(_brm_julia_error_text(meaning)))")
+        "$(_brm_julia_operands_text(values)) ($(_brm_julia_error_text(meaning, shortened)))")
     _brm_spelled_column(f, getargs(x), getkwargs(x), _BRM_DOTTED)
 end
 
@@ -441,7 +444,9 @@ function _brm_julia_entry(x::AbstractArray)
     isnothing(index) ? _BRM_PROBE_PLACEHOLDER : x[index]
 end
 # An operand passed whole, at a size Julia can be asked about.
-_brm_julia_whole_operand(@nospecialize(x)) = something(_brm_julia_stand_ins(Any[x]), Any[x])[1]
+_brm_julia_whole_operand(@nospecialize(x)) =
+    _brm_julia_needs_stand_in(x) || x isa _BRMShapeOnly ?
+        something(_brm_julia_stand_ins(Any[x]), Any[x])[1] : x
 
 # The shape of the laws `law` builds: `()` for one law, the broadcast shape of
 # a dotted one. `missing` while a read is unbound, `nothing` where an operand
@@ -454,11 +459,13 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             "weights as vectors `[...]`, not as tuples")
     shapes = Any[]
     entries = Any[]
+    reported = Any[]
     for (i, arg) in enumerate(getargs(law))
         if _brm_julia_is_nothing(arg)
             # A bound left out: `censored.(law, lower, nothing)`.
             push!(shapes, ())
             push!(entries, nothing)
+            push!(reported, nothing)
             continue
         end
         if _brm_is_law_list(arg)
@@ -469,6 +476,7 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             shape isa Tuple || return shape
             push!(shapes, shape)
             push!(entries, _BRM_PROBE_PLACEHOLDER)
+            push!(reported, _BRM_PROBE_PLACEHOLDER)
             continue
         end
         if _brm_julia_is_law(arg)
@@ -476,8 +484,13 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
             shape = _brm_julia_law_shape(arg, state)
             shape isa Tuple || return shape
             push!(shapes, dotted ? shape : ())
-            push!(entries, dotted || isempty(shape) ? _BRM_PROBE_PLACEHOLDER :
-                fill(_BRM_PROBE_PLACEHOLDER, 2))
+            if dotted || isempty(shape)
+                push!(entries, _BRM_PROBE_PLACEHOLDER)
+                push!(reported, _BRM_PROBE_PLACEHOLDER)
+            else
+                push!(entries, fill(_BRM_PROBE_PLACEHOLDER, 2))
+                push!(reported, _BRMShapeOnly(shape))
+            end
             continue
         end
         value = _brm_julia_operand(arg, state)
@@ -485,10 +498,13 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
         isnothing(value) && return nothing
         if dotted && !_brm_is_shared(law, i)
             push!(shapes, _brm_julia_size(value))
-            push!(entries, _brm_julia_entry(value))
+            entry = _brm_julia_entry(value)
+            push!(entries, _brm_julia_whole_operand(entry))
+            push!(reported, entry)
         else
             push!(shapes, ())
             push!(entries, _brm_julia_whole_operand(value))
+            push!(reported, value)
         end
     end
     # Categorical accepts a vararg of probabilities, so a method check alone
@@ -503,17 +519,17 @@ function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
         return _BRMLawProblem("each `Ordinal` needs a vector of thresholds, " *
             "but the fourth argument supplies one number to each call")
     end
-    problem = _brm_julia_law_entry(f, entries, dotted)
+    problem = _brm_julia_law_entry(f, entries, dotted, reported)
     isnothing(problem) || return problem
     # One law's weights are one number per component; weights that differ by
     # entry are a list per entry, `vcat.(1 .- w, w)`.
-    if f isa Type && f <: MixtureModel && length(entries) >= 2 &&
-            (!dotted || _brm_is_shared(law, 2)) && entries[2] isa AbstractVector &&
-            any(weight -> weight isa AbstractArray, entries[2])
+    if f isa Type && f <: MixtureModel && length(reported) >= 2 &&
+            (!dotted || _brm_is_shared(law, 2)) && reported[2] isa AbstractVector &&
+            any(weight -> weight isa AbstractArray, reported[2])
         weights = getargs(law)[2]
         held = weights isa NamedColumn ? "`$(name(weights))` holds" : "these weights are"
         return _BRMLawProblem("Julia's `MixtureModel` takes one number per component " *
-            "as its weights, and $held $(length(entries[2])) lists" *
+            "as its weights, and $held $(length(reported[2])) lists" *
             (weights isa NamedColumn ? "; each entry's list of weights is " *
                 "`$(name(weights)) = vcat.(...)` of their entries" : ""))
     end
@@ -636,13 +652,16 @@ function _brm_julia_positional_arguments(state::_BRMJuliaValues, @nospecialize(f
     Any[args[1], (get(kwargs, key, nothing) for key in names)...], (;), 0x00
 end
 
-# Whether Julia builds one entry's law from these arguments.
-function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bool)
+# Whether Julia builds one entry's law from these arguments. `entries` holds
+# the short stand-ins probed against Julia; `reported` keeps the original
+# operand shapes for the refusal message.
+function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bool,
+        reported::Vector{Any}=entries)
     any(entry -> entry isa AbstractArray, entries) || return nothing
     told = dotted ? "each entry of `$(_brm_julia_law_name(f)).(...)` would get " :
         "Julia has no `$(_brm_julia_law_name(f))` of "
     if _brm_is_law_wrapper(f)
-        return _BRMLawProblem(told * _brm_julia_operands_text(entries))
+        return _BRMLawProblem(told * _brm_julia_operands_text(reported))
     end
     # A caller's family (a function) says nothing of its arguments here.
     f isa Type && f <: Distributions.Distribution && !(f <: MixtureModel) || return nothing
@@ -650,7 +669,7 @@ function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bo
         Base.invokelatest(f, entries...)
     catch err
         err isa MethodError && (err.f === f || err.f isa Type && err.f <: f) &&
-            return _BRMLawProblem(told * _brm_julia_operands_text(entries))
+            return _BRMLawProblem(told * _brm_julia_operands_text(reported))
     end
     nothing
 end
@@ -916,8 +935,11 @@ function _brm_julia_operands_text(values)
         join(texts[1:end-1], ", ") * " and " * texts[end]
 end
 # Julia's own words, first line only: the method table that follows a
-# `MethodError` is not about the model.
-function _brm_julia_error_text(err)
+# `MethodError` is not about the model. When the probe ran on shortened
+# stand-in arrays, a `DimensionMismatch`'s message names those stand-in
+# extents rather than the operands' real sizes, so keep only its type name.
+function _brm_julia_error_text(err, shortened::Bool=false)
+    shortened && err isa DimensionMismatch && return "DimensionMismatch"
     text = first(split(sprint(showerror, err), '\n'))
     endswith(text, '.') ? chop(text) : text
 end

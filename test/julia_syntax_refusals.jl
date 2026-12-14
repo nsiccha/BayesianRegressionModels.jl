@@ -778,3 +778,124 @@ end
     end))
     @test occursin("y[i_] .~ Normal.(x[i_], i)", message)
 end
+
+# `_brm_julia_stand_ins` probes arrays longer than `_BRM_JULIA_PROBE_LENGTH`
+# (64) on short stand-ins so whole-array calls stay O(1), and an undotted
+# wrapper around a dotted law probes a 2-entry stand-in. Refusal messages and
+# `BRM_SYNTAX_REPORT` details must still report the operands' real sizes.
+@testset "refusals report original operand sizes past the stand-in threshold" begin
+    for n in (65, 144, 919)
+        d = (; y=collect(range(0.0, 1.0; length=n)), x=collect(range(-1.0, 1.0; length=n)))
+        report = tempname()
+        message = withenv("BRM_SYNTAX_REPORT" => report) do
+            refusal(() -> @brm(d, begin
+                mu ~ 1 + x
+                sigma ~ Exponential(1)
+                y ~ Normal(mu, sigma)
+            end))
+        end
+        @test message !== nothing
+        @test occursin("Julia has no `Normal` of a vector of $n entries and a number", message)
+        @test occursin("Write `y .~ Normal.(mu, sigma)`", message)
+        @test !occursin("2 entries", message)
+        rows = readlines(report)
+        @test length(rows) == 1
+        fields = split(only(rows), '\t')
+        @test length(fields) == 7
+        @test fields[7] == "Julia has no `Normal` of a vector of $n entries and a number"
+    end
+
+    d144 = (; y=collect(range(0.0, 1.0; length=144)), x=collect(range(-1.0, 1.0; length=144)))
+    # Shared `Ref` operand in a dotted law.
+    message = refusal(() -> @brm(d144, begin
+        mu ~ 1 + x
+        sigma ~ Exponential(1)
+        y .~ Normal.(Ref(mu), sigma)
+    end))
+    @test message !== nothing
+    @test occursin("each entry of `Normal.(...)` would get a vector of 144 entries and a number",
+        message)
+    @test !occursin("2 entries", message)
+
+    # Undotted wrapper around a dotted inner law (both below and above 64).
+    for n in (30, 144)
+        d = (; y=collect(range(0.0, 1.0; length=n)), x=collect(range(-1.0, 1.0; length=n)))
+        message = refusal(() -> @brm(d, begin
+            mu ~ 1 + x
+            sigma ~ Exponential(1)
+            y ~ truncated(Normal.(mu, sigma); lower=-5.0)
+        end))
+        @test message !== nothing
+        @test occursin("Julia has no `truncated` of a vector of $n entries", message)
+        @test !occursin("2 entries", message)
+    end
+
+    # Transpose of a >64-entry vector in an undotted law.
+    message = refusal(() -> @brm(d144, begin
+        y ~ Normal(x', 1)
+    end))
+    @test message !== nothing
+    @test occursin("Julia has no `Normal` of a row of 144 entries and a number", message)
+
+    # A >64-component weight list of vectors in MixtureModel.
+    d70 = (; x=[-1.0, 0.2, 0.7, 1.3], y=[-0.5, 0.1, 0.8, 1.4],
+        wlist=[fill(1.0 / 70, 4) for _ in 1:70])
+    message = refusal(() -> @brm(d70, begin
+        y ~ MixtureModel([Normal(0, 1), Normal(2, 1)], wlist)
+    end))
+    @test message !== nothing
+    @test occursin("`wlist` holds 70 lists", message)
+    @test !occursin("2 lists", message)
+
+    # DimensionMismatch on shortened operands must not leak stand-in extents,
+    # while MethodError keeps Julia's full first line and short arrays keep
+    # Julia's full DimensionMismatch line.
+    d_long = (; y=ones(144), x=ones(144), x2=ones(180), X=ones(144, 2), M=ones(10, 12))
+    message = refusal(() -> @brm(d_long, begin
+        a ~ Normal(0, 1)
+        z = x + x2
+        y .~ Normal.(a .+ x, 1)
+    end))
+    @test message !== nothing
+    @test occursin("Julia does not define `+` for a vector of 144 entries and a vector of 180 entries (DimensionMismatch)",
+        message)
+    @test !occursin("OneTo(2)", message) && !occursin("OneTo(3)", message)
+
+    message = refusal(() -> @brm(d_long, begin
+        a ~ Normal(0, 1)
+        z = exp(M)
+        y .~ Normal.(a .+ x, 1)
+    end))
+    @test message !== nothing
+    @test occursin("Julia does not define `exp` for a 10 × 12 matrix (DimensionMismatch)", message)
+    @test !occursin("(2, 3)", message)
+
+    message = refusal(() -> @brm(d_long, begin
+        a ~ Normal(0, 1)
+        z = x + X
+        y .~ Normal.(a .+ x, 1)
+    end))
+    @test message !== nothing
+    @test occursin("Julia does not define `+` for a vector of 144 entries and a 144 × 2 matrix (DimensionMismatch)",
+        message)
+    @test !occursin("OneTo(2)", message) && !occursin("OneTo(3)", message)
+
+    message = refusal(() -> @brm(d_long, begin
+        a ~ Normal(0, 1)
+        z = a + x
+        y .~ Normal.(z, 1)
+    end))
+    @test message !== nothing
+    @test occursin("Julia does not define `+` for a number and a vector of 144 entries (MethodError:",
+        message)
+
+    d_short = (; y=ones(4), x=ones(4), x2=ones(5))
+    message = refusal(() -> @brm(d_short, begin
+        a ~ Normal(0, 1)
+        z = x + x2
+        y .~ Normal.(a .+ x, 1)
+    end))
+    @test message !== nothing
+    @test occursin("DimensionMismatch: dimensions must match", message)
+    @test occursin("OneTo(4)", message) && occursin("OneTo(5)", message)
+end
