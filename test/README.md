@@ -1024,6 +1024,14 @@ NaN, the opposite side's infinity, a bound column also read as a covariate and
 a column read as both a lower and an upper bound stay refused. Run it with the
 test environment; its `@stestset` blocks accept substring filters.
 
+`kernel_closure_dots.jl` checks that a deprecated `kernel(...) do` cell takes
+the dotted laws of an `@plate for` cell. Each dotted cell must give the undotted
+cell's Stan program and its RKBRMI coordinates, log density and gradient: one
+law per entry, a Stan family token, two responses, a bound per entry, cell
+draws and `@scan` statements. It also checks that the cell prints as written,
+replays from that text and from a fitted state, and refuses a dotted statement
+that is no law per entry. Run it with the test environment.
+
 `kernel_ragged_broadcast.jl` checks Stan source emission and stanc acceptance
 for modeled secondary-axis arguments in plain and nested dotted calls. It
 covers interleaved rows, shared random effects, empty groups, raw-data controls

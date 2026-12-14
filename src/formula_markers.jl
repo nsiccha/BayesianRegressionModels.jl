@@ -407,7 +407,9 @@ one entry per subject.
 RKBRMI use the same grouping, ragged, observation, and omitted-outcome paths.
 `kernel(...) do` is deprecated and emits a deprecation warning when a model is
 constructed. It remains a temporary source-compatibility spelling while known
-consumers migrate; new code should use `@plate for`. The much older `model=` /
+consumers migrate; new code should use `@plate for`. Its cell takes the same
+dotted laws (`yy .~ Normal.(mu, sigma)`), and until it is removed an undotted
+law there still applies to each entry. The much older `model=` /
 `obs=` spelling and its anonymous `n_eta` block remain removed. A name such as
 `eta_CL` is merely a user-chosen ordinary linear-predictor name—there is no
 kernel-owned eta vector or positional eta-index contract in the current API.

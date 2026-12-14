@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.3
+
+- A deprecated `kernel(...) do` cell takes the dotted laws a `@plate for` cell
+  takes. `yy .~ Normal.(mu, sigma)` is one law per entry of `yy`, on SBBRMI and
+  RKBRMI, and gives the model `yy ~ Normal(mu, sigma)` gives there. The dots
+  also work for a cell's latents, its declared vectors (`z[1:n] .~ …`) and its
+  `@scan` statements, and in `kernel(slices -> …, args...)`.
+  - **Check fits made on RKBRMI from such a cell.** 0.3.0 did not read the
+    dotted statement as an observation. SBBRMI stopped with "this `@brm`
+    declares no observation". RKBRMI built the prior program without a warning,
+    although the response was bound: its log density had no coordinates and no
+    likelihood.
+  - `yy .~ Normal(mu, sigma)`, a keyword in a dotted law and a joint family
+    (`yy .~ MvNormal.(…)`) are refused with the message a plate gives.
+  - An undotted law keeps applying to each entry in this deprecated spelling.
+    `@plate for` stays the spelling to write; its cells follow Julia.
+
 ## 0.3.2
 
 - `brm_description` describes a dotted call at model scope, `g = f.(a .* x)`, as

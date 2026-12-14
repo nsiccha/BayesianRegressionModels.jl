@@ -373,7 +373,8 @@ function _brm_julia_cells!(state::_BRMJuliaValues, entries)
         backing = parent(op)
         _brm_is_plate_declaration(backing) || continue
         body = first(getargs(last(getargs(backing, 2))))
-        # A `kernel(...) do` body is SLIC source, which this rule leaves alone.
+        # The deprecated `kernel(...) do` takes a plate's dotted laws
+        # (`_brm_closure_cell`) and keeps the per-entry reading of undotted ones.
         isnothing(body.plate) && continue
         reader = _BRMCellReader(key, body)
         try
