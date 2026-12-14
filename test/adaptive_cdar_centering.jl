@@ -481,3 +481,26 @@ end
     @test all(c -> c in 0.0:0.1:1.0,
               [value.c for (_, value) in WarmupHMC.reparam_sources(online)])
 end
+
+# `scale_centering = true` (snag adaptive-centeri-7c452666): WarmupHMC samples a
+# copy whose pairs can hold `ScaleCentered` sources, with this plan. A walk
+# innovation cell has location 0 and a scale no cell rewrites, so the plan
+# scores those sources, and `ScaleCentered` candidates, as WarmupHMC's own
+# per-pair score does.
+include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
+
+@testset "cdar innovation cells score ScaleCentered sources and candidates" begin
+    sb = SBBRMI(CDAR_AC_BUILDER; mod=@__MODULE__)
+    cache = joinpath(tempdir(), "brm-adaptive-cdar-centering")
+    mkpath(cache)
+    problem = StanBlocks.stan_instantiate(
+        sb.model; path=joinpath(cache, "cdar_walk.stan"),
+    )
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme();
+                                         cdar_coordinates=:innovations)
+    ir = WarmupHMC.reparametrizer(wrapped)
+    x = 0.3 .* randn(Xoshiro(21), LogDensityProblems.dimension(problem))
+    g = randn(Xoshiro(22), length(x))
+    check_scale_centered_scores(WarmupHMC.candidate_scoring_plan(wrapped), ir, x, g)
+    @test all(isnan, ir.pairs[1][2].args[1].state.source_midpoints)
+end

@@ -183,7 +183,7 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns"]
 path = ".."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.0"
+version = "0.3.6"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -1844,11 +1844,11 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 
 [[deps.WarmupHMC]]
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
-git-tree-sha1 = "f46fdf71a5d8a12709bc6c3a8d4ed0a1ddcf59b6"
-repo-rev = "e159560de6058be2a7fee3166a65bead15277727"
+git-tree-sha1 = "d102e80f72ee57da82e09a05fe0609f408d16541"
+repo-rev = "6e157f8325aee115a85a29a493190e520575fdfc"
 repo-url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.39"
+version = "0.3.43"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

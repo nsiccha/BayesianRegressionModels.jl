@@ -588,3 +588,21 @@ end); mod=@__MODULE__)
 end
 
 println("adaptive_car_centering.jl: all testsets passed")
+
+# `scale_centering = true` (snag adaptive-centeri-7c452666): WarmupHMC samples a
+# copy whose pairs can hold `ScaleCentered` sources, with this plan. A car cell
+# reads its location and scale off coordinates no cell rewrites, so the plan
+# scores those sources, and `ScaleCentered` candidates, as WarmupHMC's own
+# per-pair score does.
+include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
+
+@testset "car cells score ScaleCentered sources and candidates ($type)" for type in (:bym2, :icar)
+    wrapped = adaptive_centering_problem(CAR_AC_SB[type], CAR_AC_PROBLEM[type], DI.AutoEnzyme())
+    ir = WarmupHMC.reparametrizer(wrapped)
+    x = 0.3 .* randn(Xoshiro(11), length(car_ac_names(type)))
+    g = randn(Xoshiro(12), length(x))
+    check_scale_centered_scores(WarmupHMC.candidate_scoring_plan(wrapped), ir, x, g)
+    state = ir.pairs[1][2].args[1].state
+    @test state.sources == [last(p).source.c for p in ir.pairs]
+    @test all(isnan, state.source_midpoints)
+end

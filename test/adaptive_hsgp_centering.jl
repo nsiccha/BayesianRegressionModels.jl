@@ -548,8 +548,12 @@ end
     @test wrapped_gradient ≈ finite_difference atol=3e-5 rtol=3e-5
 
     online = adaptive_centering_problem(sb, problem, backend)
+    # One Pathfinder path, as before WarmupHMC 0.3.42: its default of four
+    # paths changes this seeded 120-evaluation run, after which every control
+    # stayed at 0.
     result = WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20260913), online;
+        pathfinder_paths=1,
         n_draws=20,
         n_evaluations=120,
         stepsize_adaptation_limit=20,
@@ -564,4 +568,31 @@ end
     @test size(result.posterior_position, 1) == length(unc_names)
     @test size(result.posterior_position, 2) >= 20
     @test all(isfinite, result.posterior_position)
+end
+
+# `scale_centering = true` (snag adaptive-centeri-7c452666): WarmupHMC samples a
+# copy whose pairs can hold `ScaleCentered` sources, with this plan. An HSGP basis
+# weight has location 0 and a scale no cell rewrites, so off the scale floor the
+# plan scores those sources, and `ScaleCentered` candidates, as WarmupHMC's own
+# per-pair score does. A floored weight scores every candidate in the
+# non-centred frame, but its source is still read at its own log-scale.
+include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
+
+@testset "HSGP basis weights score ScaleCentered sources and candidates" begin
+    data = (; time=HSGP_ONLINE_DATA.time, y=HSGP_ONLINE_DATA.y)
+    sb = SBBRMI(HSGP_SAME_AXIS_BUILDER(data); mod=@__MODULE__)
+    cache = joinpath(tempdir(), "brm-adaptive-hsgp-centering")
+    mkpath(cache)
+    problem = StanBlocks.stan_instantiate(
+        sb.model; path=joinpath(cache, "same_axis_two_hsgp.stan"),
+    )
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    ir = WarmupHMC.reparametrizer(wrapped)
+    x = collect(range(-0.2, 0.25; length=LogDensityProblems.dimension(problem)))
+    g = collect(range(0.6, -0.9; length=length(x)))
+    exact = [p for (p, (_, value)) in enumerate(ir.pairs)
+             if value.args[2](x) > BRM._ADAPTIVE_HSGP_LOG_SCALE_EXACT]
+    check_scale_centered_scores(WarmupHMC.candidate_scoring_plan(wrapped), ir, x, g;
+                                scored=exact)
+    @test all(isnan, ir.pairs[1][2].args[1].state.source_midpoints)
 end
