@@ -104,6 +104,16 @@ that a `@scan` block and a pruned cell are read the same way.
 julia --project=test test/cell_matrix_functions.jl
 ```
 
+`prior_entrywise.jl` compares the laws of declared vectors and matrices with
+plain Julia: the dotted product, quotient, power and functions beside the matrix
+product and the matrix power. It checks the compiled Stan model, and RKBRMI with
+its gradient for the laws RKBRMI takes: those of declared arrays alone and of
+data alone.
+
+```sh
+julia --project=test test/prior_entrywise.jl
+```
+
 `julia_generator_scope.jl` checks that comma-separated ranges read the
 enclosing scope while a second `for` reads the first loop's variables.
 It compares the input names and likelihoods before and after renaming an

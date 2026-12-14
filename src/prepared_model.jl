@@ -138,7 +138,7 @@ Base.@nospecializeinfer function _brm_prepare_model(@nospecialize(brmi::BRMI);
     foreach(key -> prior_axes[key] = :whole, keys(context.data))
     for (key, prior) in raw_parameters
         push!(parameters, _BRMPreparedParameter(
-            key, _brm_prepare_expr(prior, prior_axes), :distribution, true))
+            key, _brm_prepare_expr(_brm_prior_broadcasts(prior), prior_axes), :distribution, true))
     end
     for operation_name in program.order
         prepared_operation = operations_by_name[operation_name]
@@ -307,6 +307,34 @@ function _brm_prepared_references!(out::Set{Symbol}, values::Tuple)
 end
 _brm_prepared_references(x) =
     Tuple(sort!(collect(_brm_prepared_references!(Set{Symbol}(), x))))
+
+# The law of a declared parameter with a dotted call as Julia's broadcast of its
+# function where the undotted call means something else (`p .* A`, `exp.(q)`).
+# Elsewhere the plain node of `*` or `exp` already stands for the dotted call
+# (`_brm_is_elementwise_builtin`); a prior's plain nodes are evaluated and
+# written undotted. A dotted call that the undotted one equals (`2 .* q`) stays
+# plain, so that a fit saved by an earlier BRM still finds its program.
+_brm_prior_broadcasts(x) = x
+_brm_prior_broadcasts(x::Union{Tuple,AbstractVector{<:ExprColumn}}) = map(_brm_prior_broadcasts, x)
+function _brm_prior_broadcasts(x::ExprColumn)
+    args, kwargs = map(_brm_prior_broadcasts, getargs(x)), map(_brm_prior_broadcasts, getkwargs(x))
+    f = getf(x)
+    _brm_is_dotted(x) && isempty(kwargs) && _brm_is_elementwise_builtin(f) &&
+        !_brm_undotted_agrees(f, getargs(x)) &&
+        return ExprColumn(_BRMBroadcastCall(f, nameof(f)), args...)
+    all(splat(===), zip(args, getargs(x))) && all(splat(===), zip(values(kwargs), values(getkwargs(x)))) ?
+        x : _brm_respelled(x, args...; kwargs...)
+end
+# Whether Julia's undotted `f(args...)` is its dotted call for operands of these
+# shapes. An operand whose shape stays unknown leaves that open: `false`.
+function _brm_undotted_agrees(f, args)
+    shapes = map(args) do arg
+        shape = _brm_quiet_operand_shape(arg)
+        shape isa Tuple ? shape : _brm_quiet_probed_shape(arg)
+    end
+    all(shape -> shape isa Tuple{Vararg{Int}}, shapes) &&
+        _brm_julia_meaning(f, Any[_BRMShapeOnly(shape) for shape in shapes], (;)) in (:scalar, :entrywise)
+end
 
 function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
     if x isa NamedColumn

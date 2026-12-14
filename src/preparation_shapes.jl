@@ -498,7 +498,10 @@ function _brm_data_value(x::ExprColumn)
     any(isnothing, args) && return nothing
     kwargs = map(_brm_data_value, getkwargs(x))
     any(isnothing, values(kwargs)) && return nothing
-    getf(x)(args...; kwargs...)
+    f = getf(x)
+    # `x .* w` and `exp.(A)` are the plain nodes of `*` and `exp`.
+    _brm_is_dotted(x) && isempty(kwargs) && _brm_is_elementwise_builtin(f) ?
+        broadcast(f, args...) : f(args...; kwargs...)
 end
 
 # A vector prior owns its axis. Its constructor's data are hyperparameters,

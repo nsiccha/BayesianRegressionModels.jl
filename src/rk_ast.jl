@@ -305,6 +305,18 @@ function _rk_lower_assignment_expr(node, name::Symbol)
         _rk_lower_assignment_expr(arg, name)
     end
     node.callable === getindex && return Expr(:ref, lowered...)
+    # A dotted call of an array and Julia's call of a whole one, as the value
+    # route writes them (`_rk_value_expr!`).
+    if node.callable isa _BRMBroadcastCall
+        f = node.callable.f
+        f === (-) && length(lowered) == 1 && return Expr(:call, :-, only(lowered))
+        operator = get(_RK_DERIVED_BINOPS, f, get(_RK_DERIVED_CMP, f, nothing))
+        isnothing(operator) || return Expr(:call, operator, lowered...)
+        return Expr(:., get(_RK_DERIVED_MATH, f, _RKUnboundCallee(f)), Expr(:tuple, lowered...))
+    elseif node.callable isa _BRMJuliaCall
+        f = node.callable.f
+        return Expr(:call, get(_RK_DERIVED_MATH, f, nameof(f)), lowered...)
+    end
     # A call outside the names RK source spells (a prior argument's `eps()`)
     # keeps its callable; the emitted program binds it.
     head = node.callable in _RK_ASSIGNMENT_CALLABLES ? nameof(node.callable) :
