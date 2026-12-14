@@ -42,7 +42,7 @@ function brm_code(d)
         sigma ~ Exponential(2)
         mu ~ 0 + x + (0 + x | p | group)
         sd(:, p) ~ Exponential(1)
-        y ~ Normal(mu, sigma)
+        y .~ Normal.(mu, sigma)
     end
     StanBlocks.stan_code(SBBRMI(m; mod=@__MODULE__).model)
 end

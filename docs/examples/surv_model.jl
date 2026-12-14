@@ -55,14 +55,14 @@ function fit_config(tag, u, bycolor, seed)
         @brm begin
             log(mu) ~ 1
             effect(mu, Intercept) ~ Normal(0, 2.5)
-            time ~ censored(Exponential(mu); upper=u)
+            time .~ censored.(Exponential.(mu), nothing, u)
         end
     else
         @brm begin
             log(mu) ~ 0 + black + other
             effect(mu, black) ~ Normal(0, 1)
             effect(mu, other) ~ Normal(0, 1)
-            time ~ censored(Exponential(mu); upper=u)
+            time .~ censored.(Exponential.(mu), nothing, u)
         end
     end
     sb = SBBRMI(b((; time=t, u=u, black=black, other=other)); mod=@__MODULE__)

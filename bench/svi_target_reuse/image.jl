@@ -31,7 +31,7 @@ const MODEL = """
         a ~ 1 + (1 | g | subject)
         b ~ 1 + (1 | g | subject)
         @plate for i in eachindex(a)
-            y[i] ~ Normal(a[i] .+ b[i] .* x[i], sigma)
+            y[i] .~ Normal.(a[i] .+ b[i] .* x[i], sigma)
         end
     end
     function dataset(seed, N, nobs)

@@ -110,7 +110,7 @@ function retention_block(dist, frailty)
             effect(mu, sent) ~ Normal(0, 1.5)
             effect(mu, intent) ~ Normal(0, 1.5)
             alpha ~ Gamma(2.0, 1.0)
-            month ~ censored(Weibull(alpha, mu); upper=ur)
+            month .~ censored.(Weibull.(alpha, mu), nothing, ur)
         end
     elseif dist == :exponential
         return @brm begin
@@ -126,7 +126,7 @@ function retention_block(dist, frailty)
             effect(mu, f5) ~ Normal(0, 2.5)
             effect(mu, sent) ~ Normal(0, 1.5)
             effect(mu, intent) ~ Normal(0, 1.5)
-            month ~ censored(Exponential(mu); upper=ur)
+            month .~ censored.(Exponential.(mu), nothing, ur)
         end
     else
         return @brm begin
@@ -138,7 +138,7 @@ function retention_block(dist, frailty)
             effect(mu, sent) ~ Normal(0, 1.5)
             effect(mu, intent) ~ Normal(0, 1.5)
             alpha ~ Gamma(2.0, 1.0)
-            month ~ censored(Weibull(alpha, mu); upper=ur)
+            month .~ censored.(Weibull.(alpha, mu), nothing, ur)
         end
     end
 end

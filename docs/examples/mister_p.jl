@@ -112,7 +112,7 @@ b_hier = @brm begin
     effect(p, Intercept) ~ Normal(0, 2.5)
     effect(p, male) ~ Normal(0, 2.5)
     effect(p, repvote) ~ Normal(0, 2.5)
-    abortion ~ Binomial(n, p)
+    abortion .~ Binomial.(n, p)
 end
 data = (; abortion=Int.(gdf.abortion), n=Int.(gdf.n),
     male=Float64.(gdf.male), repvote=Float64.(gdf.repvote),

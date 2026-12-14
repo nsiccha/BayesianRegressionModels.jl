@@ -86,7 +86,7 @@ b1 = @brm begin
     effect(eta, white) ~ Normal(0, 2.5)
     effect(eta, agez) ~ Normal(0, 2.5)
     effect(eta, hrsz) ~ Normal(0, 2.5)
-    income ~ BernoulliLogit(eta)
+    income .~ BernoulliLogit.(eta)
 end
 b2 = @brm begin
     eta ~ 1 + male + white + agez + age2 + hrsz + hrs2
@@ -97,7 +97,7 @@ b2 = @brm begin
     effect(eta, age2) ~ Normal(0, 2.5)
     effect(eta, hrsz) ~ Normal(0, 2.5)
     effect(eta, hrs2) ~ Normal(0, 2.5)
-    income ~ BernoulliLogit(eta)
+    income .~ BernoulliLogit.(eta)
 end
 b3 = @brm begin
     eta ~ 1 + male + white + agez + age2 + age3 + hrsz + hrs2 + hrs3
@@ -110,7 +110,7 @@ b3 = @brm begin
     effect(eta, hrsz) ~ Normal(0, 2.5)
     effect(eta, hrs2) ~ Normal(0, 2.5)
     effect(eta, hrs3) ~ Normal(0, 2.5)
-    income ~ BernoulliLogit(eta)
+    income .~ BernoulliLogit.(eta)
 end
 data = (; income=y, male=male, white=white, agez=agez, hrsz=hrsz,
     age2=age2, hrs2=hrs2, age3=age3, hrs3=hrs3)

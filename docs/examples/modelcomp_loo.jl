@@ -32,11 +32,11 @@ b1 = @brm begin
 end
 b2 = @brm begin
     eta ~ 1 + male + white + agez + age2 + hrsz + hrs2
-    income ~ BernoulliLogit(eta)
+    income .~ BernoulliLogit.(eta)
 end
 b3 = @brm begin
     eta ~ 1 + male + white + agez + age2 + age3 + hrsz + hrs2 + hrs3
-    income ~ BernoulliLogit(eta)
+    income .~ BernoulliLogit.(eta)
 end
 
 function psis_loo(ll)

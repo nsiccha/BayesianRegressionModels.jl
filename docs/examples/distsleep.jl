@@ -28,7 +28,7 @@ data = (;
 builder = @brm begin
     mu ~ 1 + (1 | Subject)
     log_sigma ~ 1 + (1 | Subject)
-    Reaction ~ Normal(mu, exp(log_sigma))
+    Reaction .~ Normal.(mu, exp.(log_sigma))
 end
 
 # Lowering happens in the caller (top level); see snag brm-totals-lower-a47c6227.

@@ -33,7 +33,7 @@ end
 builder = @brm begin
     sigma ~ Exponential(1)
     mu ~ 1 + s(agez)
-    bmi ~ SkewDoubleExponential(mu, sigma, tau)
+    bmi .~ SkewDoubleExponential.(mu, sigma, tau)
 end
 for tau in (0.1, 0.5, 0.9)
     data = (; bmi=bmi ./ 10, agez=agez, tau=tau)
