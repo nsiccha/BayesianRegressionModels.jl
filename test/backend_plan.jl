@@ -585,7 +585,7 @@ end
         required=true)
 
     expression_label = design.columns[2].label
-    @test startswith(String(expression_label), "log_expr_")
+    @test expression_label === :log_x
     @test Tuple(c.label for c in design.columns) ==
           (:Intercept, expression_label)
     @test design.matrix == hcat(ones(3), log.(df.x))

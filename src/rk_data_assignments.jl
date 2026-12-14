@@ -84,6 +84,12 @@ function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
         _rk_fit_scalar!(derived, columns, taken, x, raw[x])
     twin(x::Expr) = Expr(x.head, map(twin, x.args)...)
     twin(x) = x
+    # A formula term's column of the same name is planned already.
+    for spec in derived
+        spec.name in order && !Meta.isexpr(spec.expression,
+            (:_rk_data_assignment, :_rk_data_preparation, :_rk_fit_input)) &&
+            _brm_generated_name_taken("RK backend", spec.name)
+    end
     for name in order
         push!(derived, _RKDerivedSpec(live(name),
             Expr(:_rk_data_assignment, live(lowered[name])), name))

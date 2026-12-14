@@ -12,6 +12,45 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.16
+
+- **Breaking:** a formula term over an expression is named after the
+  expression, in words: `zscale(log(w))` is `zscale_log_w`, `log(w)` is `log_w`,
+  `w / 10` is `w_div_10`, `x * z` is `x_times_z`. The name was a hash
+  (`zscale_expr_beb3cbf7`) that changed with the Julia build, when a package was
+  recompiled and, for a function of a module defined at run time, in every
+  process. A prior written on it (`effect(mu, zscale_expr_beb3cbf7)`) then no
+  longer built, and a saved fitted state was refused.
+  - Write such priors on the new name; `popcoefnames` lists it. Export a fitted
+    state that holds such a term again: one saved by an earlier version is
+    refused.
+  - Terms over one column (`zscale(age)`, `standardize(age)[subject]`) keep
+    their names.
+  - SBBRMI compiles a term whose outer call is an operator other than `*`,
+    such as `w / 10`, `w^2` or `w - v`. Its name held the operator
+    (`/_expr_6ebfa5a0`), which Stan refuses.
+- `sum(x)`, `mean(x)`, `std(x)`, `var(x)`, `minimum(x)`, `maximum(x)` and
+  `length(x)` in a formula term are one number over the column, as in Julia and
+  in the rest of a model. **Refit** an SBBRMI model with one in a formula term.
+  SBBRMI applied them to each row with no error: `exp(w - mean(w))` was a column
+  of ones, `w * sum(v)` was `w .* v`, and `mu ~ 1 + sum(w)` fitted `w`. The
+  fitted mean and scale of a transform over an `mi(x)` column, such as
+  `zscale(x / sum(z))`, were wrong in the same way. RKBRMI stopped with
+  "internal: derived column … disagrees with shared lowering values" and now
+  builds these models. A formula term that is one number alone is refused.
+  `reprocess` takes the reduction of the new data; `center(w)` and `zscale(w)`
+  keep the fitted constants.
+- SBBRMI refuses a model in which a formula term's name already means something
+  else, as RKBRMI does. **Check fits made on SBBRMI** whose data has a column
+  named like a term of the same model, such as `zscale_w` beside `zscale(w)`:
+  the model read one of the two columns twice and never the other, with no
+  error. Two terms that share a spelling, such as `log(w / 10 + 1)` and
+  `log(w) / 10 + 1`, are refused on both backends.
+- RKBRMI builds a model that writes one term with an intermediate value in two
+  predictors, such as `zscale(log(w))` or `zscale(w) & v` in both `mu` and
+  `log(sigma)`. It stopped with "internal: derived column … has conflicting
+  definitions".
+
 ## 0.3.15
 
 - `brm_description` writes the product of each entry of two arrays, `M .* B`,

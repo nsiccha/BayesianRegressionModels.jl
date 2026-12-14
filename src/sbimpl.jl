@@ -995,6 +995,23 @@ _sb_record_preproc!(data, key::Symbol, entry::PreprocEntry) = begin
     nothing
 end
 
+# Claims `label` for the column the term of `kind` over `raw_ref` computes. The
+# Stan data holds one value per name, so a name the model already uses, or that
+# another term computes otherwise, would silently stand for both. Predictors
+# that share a term share its column. Call this before recording the column.
+function _sb_claim_generated_name!(data, label::Symbol, kind::Symbol, raw_ref)
+    raw_ref isa NamedColumn && name(raw_ref) === label && return nothing
+    label in get(data, _SB_COMPONENT_NAMES_KEY, ()) && _brm_generated_name_taken(
+        "sbimpl", label, _brm_generated_term(kind, raw_ref))
+    records = get(data, _SB_PREPROC_KEY, nothing)
+    records isa _SBPreprocContext && (records = records.recorded)
+    held = isnothing(records) ? nothing : get(records, label, nothing)
+    isnothing(held) && return nothing
+    (held.kind, _brm_term_key(held.raw_ref)) == (kind, _brm_term_key(raw_ref)) ||
+        _brm_generated_name_shared("sbimpl", label, _brm_generated_term(kind, raw_ref))
+    nothing
+end
+
 # The fitted preprocessing records a frozen re-emission builds from, or
 # `nothing` for an ordinary construction.
 _sb_frozen_preproc(data) = let ctx = get(data, _SB_PREPROC_KEY, nothing)
@@ -6311,6 +6328,8 @@ function _sb_shared_population_column!(data, column)
         for dependency in p.dependencies
             _sb_shared_population_column!(data, dependency)
         end
+        p.kind in _BRM_GENERATED_KINDS &&
+            _sb_claim_generated_name!(data, column.label, p.kind, p.raw_ref)
         _sb_record_preproc!(data, column.label,
             PreprocEntry(p.kind, p.const_, p.raw_ref, false))
     end
@@ -12555,12 +12574,14 @@ for (fn, kind, fitf, applyf) in (
             "sbimpl: `$($(QuoteNode(fn)))(x)` takes exactly one argument")
         if _sb_term_refs_mi(inner)
             cn = _brm_wrapper_col_name($(QuoteNode(fn)), inner)
+            _sb_claim_generated_name!(data, cn, $(QuoteNode(kind)), inner)
             return _sb_emit_mi_transform!(stmts, data,
                 $(QuoteNode(Symbol(:missing_, kind))), inner, cn)
         end
-        cn = _brm_wrapper_col_name(Symbol($(QuoteNode(fn))), inner)
+        cn = _brm_wrapper_col_name($(QuoteNode(fn)), inner)
+        _sb_claim_generated_name!(data, cn, $(QuoteNode(kind)), inner)
         frozen = _sb_frozen_preproc_entry(data, cn, $(QuoteNode(kind)), inner)
-        v = collect(Float64, _sb_materialize_vec(inner))
+        v = _sb_term_rows(_sb_materialize_vec(inner), inner)
         c = isnothing(frozen) ? $fitf(v) : frozen.const_
         v_t = $applyf(c, v)
         data[cn] = v_t
@@ -12585,22 +12606,25 @@ end
 # directly), preserving the old "unsupported" diagnostic.
 function _sb_materialize_protect_term!(stmts, data, f, t)
     if _sb_term_refs_mi(t)
-        cn = _brm_wrapper_col_name(Symbol(f), t)
+        cn = _brm_expression_col_name(t)
+        _sb_claim_generated_name!(data, cn, :protect, t)
         _sb_mi_predictor_assignment!(stmts, cn, _sb_scalar_expr(t, data))
         return cn
     end
-    try
-        v = collect(Float64, _sb_materialize_vec(t))
-        cn = _brm_wrapper_col_name(Symbol(f), t)
-        data[cn] = v
-        # Element-wise pure transform: no fitted constant, just re-materialise
-        # the same expr tree against the new df (freeze-agnostic).
-        _sb_record_preproc!(data, cn, PreprocEntry(:protect, nothing, t, false))
-        return cn
+    values = try
+        _sb_materialize_vec(t)
     catch err
         _ee = _as_error_exception(err); isnothing(_ee) && rethrow()
         error("sbimpl: unsupported predictor-term function `$f` (supported: `mo`, `mo1`, `me`, `interval_censored`, `s`, `ar`, `dar`, `rw`, `cdar`, `protect`, `zscale`, `center`, `standardize`, or any expression in raw data columns) -- materialization failed: $(_ee.msg)")
     end
+    v = _sb_term_rows(values, t)
+    cn = _brm_expression_col_name(t)
+    _sb_claim_generated_name!(data, cn, :protect, t)
+    data[cn] = v
+    # Element-wise pure transform: no fitted constant, just re-materialise
+    # the same expr tree against the new df (freeze-agnostic).
+    _sb_record_preproc!(data, cn, PreprocEntry(:protect, nothing, t, false))
+    cn
 end
 _sb_predictor_term!(stmts, data, f::Function, t; kwargs...) =
     _sb_materialize_protect_term!(stmts, data, f, t)
@@ -12690,7 +12714,7 @@ function _sb_mi_declared_values(x::NamedColumn, df, known)
     throw(ArgumentError("sbimpl: cannot fit fixed observed-only transform anchors " *
                         "through model value `$(name(x))`"))
 end
-_sb_mi_training_values(x::ExprColumn, df, known) = _brm_broadcast_data_call(
+_sb_mi_training_values(x::ExprColumn, df, known) = _brm_data_call(
     getf(x), map(a -> _sb_mi_training_values(a, df, known), getargs(x)),
     map(a -> _sb_mi_training_values(a, df, known), getkwargs(x)))
 
@@ -12709,7 +12733,7 @@ function _sb_mi_predictor_assignment!(stmts, cn::Symbol, rhs)
     statement = Expr(:(=), cn, rhs)
     for held in stmts
         held isa Expr && held.head === :(=) && first(held.args) === cn || continue
-        held == statement || error("sbimpl: conflicting definitions for predictor transform `$cn`")
+        held == statement || _brm_generated_name_shared("sbimpl", cn, rhs)
         return cn
     end
     push!(stmts, statement)
@@ -12768,6 +12792,12 @@ _materialize_named(x, _) = error(
 _sb_materialize_vec(x::ExprColumn) = _brm_data_call(
     getf(x), map(_sb_materialize_vec, getargs(x)), map(_sb_materialize_vec, getkwargs(x)))
 _sb_materialize_vec(x) = error("sbimpl: cannot materialize $(typeof(x)) inside wrapper predictor")
+
+# The value of a formula term, one per row.
+_sb_term_rows(values, _term) = collect(Float64, values)
+_sb_term_rows(::Number, term) = error(
+    "sbimpl: `$term` is one number, and a formula term needs one value per row. " *
+    "Use it with a data column, `w / $term`; the intercept `1` is the constant term")
 
 _n_obs_name(t::NamedColumn) = _n_obs_named_data(t, parent(t))
 _n_obs_name(_) = nothing

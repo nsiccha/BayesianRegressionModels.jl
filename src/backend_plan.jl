@@ -1455,11 +1455,13 @@ function _brm_broadcast_data_call(f, args::Tuple, kwargs::NamedTuple)
 end
 _brm_broadcast_data_call(call::_BRMBroadcastCall, args::Tuple, kwargs::NamedTuple) =
     call(args...; kwargs...)
-# A data formula call broadcasts over its inputs, except indexing: `x[i]` with
-# a vector of integer positions `i` reads `x` on its own axis, one value per
-# position, so a per-group field is read onto rows (`age[subject]`).
+# A data formula call broadcasts over its inputs, with two exceptions. `x[i]`
+# with a vector of integer positions `i` reads `x` on its own axis, one value per
+# position, so a per-group field is read onto rows (`age[subject]`). A reduction
+# of one value, `mean(x)`, is one number, as it is in a model-scope value.
 _brm_data_call(f, args::Tuple, kwargs::NamedTuple) =
-    _brm_broadcast_data_call(f, args, kwargs)
+    _brm_is_whole_reduction(f, args, kwargs) ? f(only(args)) :
+        _brm_broadcast_data_call(f, args, kwargs)
 _brm_data_call(::typeof(getindex), args::Tuple{AbstractVector,AbstractVector},
                ::NamedTuple{()}) = _brm_gather(args...)
 
@@ -2280,26 +2282,6 @@ function _brm_validate_binomial_response(response::AbstractVector, trials,
     Int.(response)
 end
 
-_brm_wrapper_prefix(::Val{prefix}) where {prefix} = prefix
-_brm_wrapper_prefix(::Val{:*}) = :product
-# Stable, human-readable column name for a wrapped predictor. When the
-# inner is a single NamedColumn we tag with its name; otherwise we hash
-# the expr structure so multiple `protect(...)` summands don't collide.
-_brm_wrapper_col_name(prefix::Symbol, inner::NamedColumn) =
-    Symbol(_brm_wrapper_prefix(Val(prefix)), :_, name(inner))
-_brm_wrapper_col_name(prefix::Symbol, inner) =
-    Symbol(_brm_wrapper_prefix(Val(prefix)), :_expr_,
-           string(hash(_brm_term_key(inner)); base=16)[1:8])
-
-# Emitted column names describe the formula, not its current data values.
-# Hashing a bound column's full parent tree hashed the data vector's identity,
-# so the same model on a copied frame emitted different names, and a replay
-# re-emission could not find its fitted records.
-_brm_term_key(x::NamedColumn) = (:column, name(x))
-_brm_term_key(x::ExprColumn) =
-    (:call, getf(x), map(_brm_term_key, getargs(x)), map(_brm_term_key, getkwargs(x)))
-_brm_term_key(x) = x
-
 # The training fit a replay re-emission reuses: `fitted(label, kind, raw_ref)`
 # returns the constant recorded for that column, or `nothing` to fit it here.
 _brm_unfitted(_label, _kind, _raw_ref) = nothing
@@ -2347,7 +2329,7 @@ function _brm_population_column(term::ExprColumn, fitted=_brm_unfitted)
         values isa AbstractVector{<:Real} || return nothing
         sources = _brm_data_expression_sources(term)
         isempty(sources) && return nothing
-        label = _brm_wrapper_col_name(Symbol(getf(term)), term)
+        label = _brm_expression_col_name(term)
         preprocess = _BRMPopulationPreprocess(
             :protect, nothing, term)
         return (; label, effect_addresses=(label,), effect_block=label,
@@ -2407,16 +2389,6 @@ function _brm_population_column(term::ExprColumn{typeof(getindex)},
        source=first(sources),
        values=_brm_apply_transform(kind, const_, field)[positions], preprocess)
 end
-
-# `standardize(age)[subject]` -> `standardize_age_subject`, `age[subject]` ->
-# `age_subject`: the index keeps the row-level column apart from a transform of
-# the same field on its own axis (`standardize_age`).
-_brm_indexed_col_name(kind, inner, index) = Symbol(
-    isnothing(kind) ? _brm_indexed_name(inner) : _brm_wrapper_col_name(kind, inner),
-    :_, _brm_indexed_name(index))
-_brm_indexed_name(x::NamedColumn) = name(x)
-_brm_indexed_name(x) =
-    Symbol(:expr_, string(hash(_brm_term_key(x)); base=16)[1:8])
 
 _brm_population_column(_term) = nothing
 _brm_population_column(term, _fitted) = _brm_population_column(term)

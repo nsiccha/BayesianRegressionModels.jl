@@ -1603,6 +1603,18 @@ model's transformed Stan data bit for bit, follows frozen and refitted
 coefficient's name. On RKBRMI the records equal the graph's own transformed
 values, a frozen replay keeps them, and an `&` operand is refused by name.
 
+`generated_names.jl` checks the names of formula terms over expressions
+(`zscale(log(w))` is `zscale_log_w`): the spelling of each kind of expression,
+the same names and emitted programs for one function defined in two run-time
+modules, priors written on the names, and the refusal of a name that also means
+something else, in both term orders. All of it runs on SBBRMI and RKBRMI.
+
+`formula_reductions.jl` checks `sum(x)`, `mean(x)` and the other whole-value
+reductions in formula terms: the compiled Stan and RK densities equal those of
+the same model over columns computed by hand, a replay reduces the new data, a
+reduction alone is refused as a term, and a transform of an `mi(...)` column
+fits the right constants.
+
 `plate_index_into.jl` checks `indexin(idx[rows[i]], target[i])`, an index
 vector into another grouping's entries: the per-subject positions equal
 hand-rebased pre-grouped columns on BridgeStan and RK,
