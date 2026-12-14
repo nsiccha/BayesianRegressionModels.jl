@@ -2,7 +2,7 @@
 #
 # RKBRMI writes a model value's unary negation as the broadcast `(-).(x)`, so
 # it fuses with the dotted calls around it: `exp.(-exp.(v))` computes
-# `exp(-exp(v[i]))` entry by entry. Through 0.3.7 it wrote `-x`, a separate
+# `exp(-exp(v[i]))` entry by entry. Before 0.3.8 it wrote `-x`, a separate
 # array, which ReactiveKernels computes as a value of its own. The derivative
 # of each piece then multiplies the overflowing `exp(v)` by the underflowed
 # `exp(-exp(v))`, so the gradient was NaN wherever `exp(v)` overflows, though
@@ -68,7 +68,7 @@ end
 @stestset "a fitted state written with the earlier `-x` replays as `(-).(x)`" begin
     rk = RKBRMI(SATURATED(SATURATED_DATA))
     state = brm_fitted_state(rk)
-    # Through 0.3.7 the statement read `exp.(-(exp.(…)))`; nothing else differed.
+    # Before 0.3.8 the statement read `exp.(-(exp.(…)))`; nothing else differed.
     unfuse(x) = x
     unfuse(x::Expr) = Meta.isexpr(x, :., 2) && x.args[1] === :- &&
             Meta.isexpr(x.args[2], :tuple, 1) ?

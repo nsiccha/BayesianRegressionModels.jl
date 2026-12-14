@@ -17,7 +17,7 @@ instead of failing at run time.
 - RKBRMI writes a model value's unary negation as the broadcast `(-).(x)`, so
   it fuses with the dotted calls around it. A model-scope
   `prediction = exp.(-exp.(eta))` now computes `exp(-exp(eta[i]))` per entry,
-  and Enzyme's stable derivative of that composition applies. Through 0.3.7
+  and Enzyme's stable derivative of that composition applies. Before 0.3.8
   the negation was a separate array, and the gradient (with the sparse
   Laplace's curvature and marginal gradient) was `NaN` wherever `exp(eta)`
   overflowed, though the density was finite there. Values are unchanged.
