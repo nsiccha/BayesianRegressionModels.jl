@@ -934,16 +934,19 @@ Base.@nospecializeinfer function _rk_frozen_training(@nospecialize(brmi::BRMI))
     training
 end
 
-_rk_raw_data_columns!(columns, _x) = columns
-function _rk_raw_data_columns!(columns, x::NamedColumn)
+_rk_raw_data_columns!(columns, x) =
+    _rk_raw_data_columns!(columns, x, _BRMVisitedDeclarations())
+_rk_raw_data_columns!(columns, _x, _seen) = columns
+function _rk_raw_data_columns!(columns, x::NamedColumn, seen)
     backing = parent(x)
     backing isa DataColumn && (columns[name(x)] = parent(backing))
-    _rk_raw_data_columns!(columns, backing)
+    _brm_first_visit!(seen, x) && _rk_raw_data_columns!(columns, backing, seen)
+    columns
 end
-_rk_raw_data_columns!(columns, x::ExprColumn) =
-    (_brm_foreach_child(a -> _rk_raw_data_columns!(columns, a), x); columns)
-_rk_raw_data_columns!(columns, x::JointResponseColumn) =
-    (foreach(a -> _rk_raw_data_columns!(columns, a), joint_response_columns(x)); columns)
+_rk_raw_data_columns!(columns, x::ExprColumn, seen) =
+    (_brm_foreach_child(a -> _rk_raw_data_columns!(columns, a, seen), x); columns)
+_rk_raw_data_columns!(columns, x::JointResponseColumn, seen) =
+    (foreach(a -> _rk_raw_data_columns!(columns, a, seen), joint_response_columns(x)); columns)
 
 # The program as text, for every identity and replay check that compares it.
 # A macro call keeps the place it was written (`#= file:line =#`), which
@@ -983,9 +986,10 @@ _rk_unlocated_statement(statement::AbstractString) = _brm_unlocated_text(stateme
 # A statement a fitted state stored, as this BRM writes it. Each emission change
 # that only rewrote how a statement reads, not what the program computes, adds
 # its rewrite here, so a state exported before the change still replays (snag
-# `simulator-bundle-fa889214`): macro calls without their places (0.2.228) and a
-# ragged join's columns as one tuple (0.2.270). A rewrite that needs more than
-# the statement goes in `_rk_stored_program`. A change of what the program
+# `simulator-bundle-fa889214`): macro calls without their places (0.2.228), a
+# ragged join's columns as one tuple (0.2.270) and each of them once (0.3.0). A
+# rewrite that needs more than the statement goes in `_rk_stored_program`. A
+# change of what the program
 # computes adds none, and the replay refuses a state exported before it by its
 # first differing statement. `test/rk_fitted_state_versions.jl` holds the
 # programs released versions exported.
@@ -1045,8 +1049,10 @@ _rk_identity_program(emitted::_RKEmittedProgram) =
 # (`brm_ragged_rows(names, group, cell, a, b)`), with them as one tuple
 # (`…, cell, (a, b))`), as `_rk_emit_kernel_partition!` writes it. Before the
 # columns come the names, group and cell (and an ordered join's order), or a
-# shared read's earlier rows, names and group. Any other statement, and one
-# already in this form, is returned as it is.
+# shared read's earlier rows, names and group; the names end in the columns'
+# own. BRM also wrote, and checked, a column once per read of it by the joined
+# predictor, until each was written once. Any other statement, and one already
+# in this form, is returned as it is.
 const _RK_RAGGED_LEADING_ARGUMENTS = (brm_ragged_rows=3, brm_ragged_rows_ordered=4,
     brm_ragged_rows_shared=3)
 function _rk_tupled_ragged_axes(statement::AbstractString)
@@ -1058,10 +1064,16 @@ function _rk_tupled_ragged_axes(statement::AbstractString)
     head, arguments = ex.args[2].args[1], ex.args[2].args[2:end]
     leading = get(_RK_RAGGED_LEADING_ARGUMENTS, head, nothing)
     (leading === nothing || length(arguments) < leading) && return statement
-    length(arguments) == leading + 1 && Meta.isexpr(last(arguments), :tuple) && return statement
-    tupled = Expr(:call, head, arguments[1:leading]...,
-        Expr(:tuple, arguments[leading+1:end]...))
-    "statement: " * sprint(Base.show_unquoted, Expr(:(=), ex.args[1], tupled))
+    tupled = length(arguments) == leading + 1 && Meta.isexpr(last(arguments), :tuple)
+    columns = tupled ? last(arguments).args : arguments[leading+1:end]
+    tupled && allunique(columns) && return statement
+    arguments = map(arguments[1:leading]) do argument
+        Meta.isexpr(argument, :vect) || return argument
+        own = length(argument.args) - length(columns)
+        Expr(:vect, argument.args[1:own]..., unique(argument.args[own+1:end])...)
+    end
+    "statement: " * sprint(Base.show_unquoted, Expr(:(=), ex.args[1],
+        Expr(:call, head, arguments..., Expr(:tuple, unique(columns)...))))
 end
 
 # A stored program as this BRM writes it for `emitted`: each statement's own

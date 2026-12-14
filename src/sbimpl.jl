@@ -796,9 +796,10 @@ _sb_factor_refit_levels(raw_ref::_SBFactorSource, ref::String, values) =
 # pattern). `levels` maps a data column to its sorted fitted levels;
 # `conflicts` names a column whose records disagree, refused only where a
 # releveled factor would read it.
-struct _SBFittedFactorLevels
+struct _SBFittedFactorLevels <: _BRMRebindPass
     levels::Dict{Symbol,AbstractVector}
     conflicts::Dict{Symbol,String}
+    rebuilt::_BRMRebuiltDeclarations
 end
 
 _sb_factor_source_column(raw_ref::Symbol) = raw_ref
@@ -838,13 +839,14 @@ function _sb_fit_factor_levels(brmi::BRMI, frozen)
             "fitted level set to replay over")
     end
     isempty(levels) && return brmi
-    _brm_rebind_brmi(brmi, _SBFittedFactorLevels(levels, conflicts))
+    _brm_rebind_brmi(brmi, _SBFittedFactorLevels(levels, conflicts,
+        _BRMRebuiltDeclarations()))
 end
 
 function _brm_rebind_value(x::NamedColumn, s::_SBFittedFactorLevels)
     payload = parent(x)
     payload isa Union{DataColumn,MissingColumn} && return x
-    NamedColumn(name(x), _brm_rebind_value(payload, s))
+    _brm_rebuild_declaration(x, s, s.rebuilt)
 end
 function _brm_rebind_value(x::ExprColumn{typeof(factor)}, s::_SBFittedFactorLevels)
     args, kwargs = getargs(x), getkwargs(x)
@@ -2770,25 +2772,33 @@ function _sb_member_resample_groups(groups, sources, preproc)
     union!(selected, intersect(groups, _sb_cdar_by_columns(preproc)))
 end
 
-_sb_same_raw_ref(a, b) = isequal(a, b)
-_sb_same_raw_ref(::DataColumn, ::DataColumn) = true
-_sb_same_raw_ref(a::JointResponseColumn, b::JointResponseColumn) =
+# `seen` holds the pairs of declarations compared so far, as a declaration is
+# read from several places.
+_sb_same_raw_ref(a, b) = _sb_same_raw_ref(a, b, Set{Any}())
+_sb_same_raw_ref(a, b, _seen) = isequal(a, b)
+_sb_same_raw_ref(::DataColumn, ::DataColumn, _seen) = true
+_sb_same_raw_ref(a::JointResponseColumn, b::JointResponseColumn, seen) =
     a.impute == b.impute &&
-    _sb_same_raw_ref(joint_response_columns(a), joint_response_columns(b))
-_sb_same_raw_ref(a::NamedColumn, b::NamedColumn) =
-    name(a) === name(b) && _sb_same_raw_ref(parent(a), parent(b))
-_sb_same_raw_ref(a::ExprColumn, b::ExprColumn) =
-    getf(a) === getf(b) && _sb_same_raw_ref(getargs(a), getargs(b)) &&
-    _sb_same_raw_ref(getkwargs(a), getkwargs(b))
-_sb_same_raw_ref(a::_BRMIndexedSource, b::_BRMIndexedSource) =
-    _sb_same_raw_ref(a.value, b.value) && _sb_same_raw_ref(a.index, b.index)
-_sb_same_raw_ref(a::Tuple, b::Tuple) =
-    length(a) == length(b) && all(ab -> _sb_same_raw_ref(ab...), zip(a, b))
-_sb_same_raw_ref(a::AbstractArray, b::AbstractArray) =
-    axes(a) == axes(b) && all(ab -> _sb_same_raw_ref(ab...), zip(a, b))
-_sb_same_raw_ref(a::NamedTuple, b::NamedTuple) =
+    _sb_same_raw_ref(joint_response_columns(a), joint_response_columns(b), seen)
+function _sb_same_raw_ref(a::NamedColumn, b::NamedColumn, seen)
+    name(a) === name(b) || return false
+    pair = (_brm_declaration_key(a), _brm_declaration_key(b))
+    pair in seen && return true
+    push!(seen, pair)
+    _sb_same_raw_ref(parent(a), parent(b), seen)
+end
+_sb_same_raw_ref(a::ExprColumn, b::ExprColumn, seen) =
+    getf(a) === getf(b) && _sb_same_raw_ref(getargs(a), getargs(b), seen) &&
+    _sb_same_raw_ref(getkwargs(a), getkwargs(b), seen)
+_sb_same_raw_ref(a::_BRMIndexedSource, b::_BRMIndexedSource, seen) =
+    _sb_same_raw_ref(a.value, b.value, seen) && _sb_same_raw_ref(a.index, b.index, seen)
+_sb_same_raw_ref(a::Tuple, b::Tuple, seen) =
+    length(a) == length(b) && all(ab -> _sb_same_raw_ref(ab..., seen), zip(a, b))
+_sb_same_raw_ref(a::AbstractArray, b::AbstractArray, seen) =
+    axes(a) == axes(b) && all(ab -> _sb_same_raw_ref(ab..., seen), zip(a, b))
+_sb_same_raw_ref(a::NamedTuple, b::NamedTuple, seen) =
     keys(a) == keys(b) && all(
-        ab -> _sb_same_raw_ref(ab...), zip(values(a), values(b)))
+        ab -> _sb_same_raw_ref(ab..., seen), zip(values(a), values(b)))
 
 # The replay's preprocessing records: the fit's, except that each resampled
 # group's levels are those of `new_df` (its new levels are drawn, not looked
@@ -3688,19 +3698,20 @@ end
 
 # The scalar data columns a recorded term reads (a `name = constant(expr)` or a
 # scalar field of the data), by name, with their fitted values.
-_sb_hook_scalar_columns!(out, _x) = out
-_sb_hook_scalar_columns!(out, x::Union{Tuple,NamedTuple}) =
-    (foreach(v -> _sb_hook_scalar_columns!(out, v), x); out)
-_sb_hook_scalar_columns!(out, x::ExprColumn) =
-    (_sb_hook_scalar_columns!(out, getargs(x));
-     _sb_hook_scalar_columns!(out, values(getkwargs(x))); out)
-function _sb_hook_scalar_columns!(out, x::NamedColumn)
+_sb_hook_scalar_columns!(out, x) = _sb_hook_scalar_columns!(out, x, _BRMVisitedDeclarations())
+_sb_hook_scalar_columns!(out, _x, _seen) = out
+_sb_hook_scalar_columns!(out, x::Union{Tuple,NamedTuple}, seen) =
+    (foreach(v -> _sb_hook_scalar_columns!(out, v, seen), x); out)
+_sb_hook_scalar_columns!(out, x::ExprColumn, seen) =
+    (_sb_hook_scalar_columns!(out, getargs(x), seen);
+     _sb_hook_scalar_columns!(out, values(getkwargs(x)), seen); out)
+function _sb_hook_scalar_columns!(out, x::NamedColumn, seen)
     payload = parent(x)
     if payload isa DataColumn
         value = parent(payload)
         value isa AbstractArray || (out[name(x)] = value)
-    elseif !(payload isa MissingColumn)
-        _sb_hook_scalar_columns!(out, payload)
+    elseif !(payload isa MissingColumn) && _brm_first_visit!(seen, x)
+        _sb_hook_scalar_columns!(out, payload, seen)
     end
     out
 end
@@ -12583,11 +12594,14 @@ _sb_predictor_term!(stmts, data, f::Function, t; kwargs...) =
 # Completed covariates and deterministic data/completion expressions are
 # predictor values, not explicit coefficients. Follow assignment RHSs so a
 # product cannot hide a sampled coefficient behind a completed-value alias.
-function _sb_term_refs_param(t::NamedColumn)
+# `seen` holds the declarations followed so far.
+_sb_term_refs_param(t) = _sb_term_refs_param(t, _BRMVisitedDeclarations())
+function _sb_term_refs_param(t::NamedColumn, seen)
     parent(t) isa DataColumn && return false
+    _brm_first_visit!(seen, t) || return false
     !isnothing(_sb_mi_predictor_plan(t)) && return false
     rhs = _sb_mi_assignment_rhs(t)
-    !isnothing(rhs) && return _sb_term_refs_param(rhs)
+    !isnothing(rhs) && return _sb_term_refs_param(rhs, seen)
     op = parent(t)
     if op isa ExprColumn && getf(op) === (~)
         lhs = first(getargs(op, 2))
@@ -12595,8 +12609,9 @@ function _sb_term_refs_param(t::NamedColumn)
     end
     true
 end
-_sb_term_refs_param(t::ExprColumn) = any(_sb_term_refs_param, getargs(t))
-_sb_term_refs_param(_) = false
+_sb_term_refs_param(t::ExprColumn, seen) =
+    any(arg -> _sb_term_refs_param(arg, seen), getargs(t))
+_sb_term_refs_param(_, _seen) = false
 
 # A completed mi() column is a model value, while its observed training rows
 # provide fixed transform constants. Keep those two uses separate: no fitted
@@ -12625,21 +12640,27 @@ function _sb_mi_assignment_rhs(x::NamedColumn)
     op = parent(x)
     op isa ExprColumn && getf(op) === assign ? last(getargs(op, 2)) : nothing
 end
-function _sb_term_refs_mi(x::NamedColumn)
+_sb_term_refs_mi(x) = _sb_term_refs_mi(x, _BRMVisitedDeclarations())
+function _sb_term_refs_mi(x::NamedColumn, seen)
+    _brm_first_visit!(seen, x) || return false
     !isnothing(_sb_mi_predictor_plan(x)) && return true
     rhs = _sb_mi_assignment_rhs(x)
-    !isnothing(rhs) && _sb_term_refs_mi(rhs)
+    !isnothing(rhs) && _sb_term_refs_mi(rhs, seen)
 end
-_sb_term_refs_mi(x::ExprColumn) = any(_sb_term_refs_mi, getargs(x))
-_sb_term_refs_mi(_) = false
+_sb_term_refs_mi(x::ExprColumn, seen) = any(arg -> _sb_term_refs_mi(arg, seen), getargs(x))
+_sb_term_refs_mi(_, _seen) = false
 
-
-_sb_mi_training_values(x::Number, _df=nothing) = x
-function _sb_mi_training_values(x::NamedColumn, df=nothing)
+# `known` holds the values of the declarations read so far.
+_sb_mi_training_values(x, df=nothing) =
+    _sb_mi_training_values(x, df, _BRMDeclarationTable{Any}())
+_sb_mi_training_values(x::Number, _df, _known) = x
+_sb_mi_training_values(x::NamedColumn, df, known) =
+    get!(() -> _sb_mi_declared_values(x, df, known), known, x)
+function _sb_mi_declared_values(x::NamedColumn, df, known)
     plan = _sb_mi_predictor_plan(x)
     !isnothing(plan) && return isnothing(df) ? plan.values : _brm_df_column(df, plan.source)
     rhs = _sb_mi_assignment_rhs(x)
-    !isnothing(rhs) && return _sb_mi_training_values(rhs, df)
+    !isnothing(rhs) && return _sb_mi_training_values(rhs, df, known)
     if parent(x) isa DataColumn
         return isnothing(df) ? _sb_materialize_vec(x) : _brm_df_column(df, name(x))
     end
@@ -12655,9 +12676,9 @@ function _sb_mi_training_values(x::NamedColumn, df=nothing)
     throw(ArgumentError("sbimpl: cannot fit fixed observed-only transform anchors " *
                         "through model value `$(name(x))`"))
 end
-_sb_mi_training_values(x::ExprColumn, df=nothing) = _brm_broadcast_data_call(
-    getf(x), map(a -> _sb_mi_training_values(a, df), getargs(x)),
-    map(a -> _sb_mi_training_values(a, df), getkwargs(x)))
+_sb_mi_training_values(x::ExprColumn, df, known) = _brm_broadcast_data_call(
+    getf(x), map(a -> _sb_mi_training_values(a, df, known), getargs(x)),
+    map(a -> _sb_mi_training_values(a, df, known), getkwargs(x)))
 
 function _sb_mi_transform_constants(kind::Symbol, raw)
     observed = collect(Float64, skipmissing(raw))

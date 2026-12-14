@@ -64,15 +64,12 @@ _brm_view_record(name, role; path=(name,), plate=false, rank=nothing, dims=nothi
     (; name, path, role, rank, dims, detail, plate)
 
 function _brm_view_walk!(data, callables, seen, x::NamedColumn)
-    haskey(seen, x) && return
-    seen[x] = nothing
     p = parent(x)
     p isa DataColumn && (data[name(x)] = p)
-    _brm_view_walk!(data, callables, seen, p)
+    _brm_first_visit!(seen, x) && _brm_view_walk!(data, callables, seen, p)
+    nothing
 end
 function _brm_view_walk!(data, callables, seen, x::ExprColumn)
-    haskey(seen, x) && return
-    seen[x] = nothing
     _brm_is_statement(x) || push!(callables, getf(x))
     _brm_foreach_child(a -> _brm_view_walk!(data, callables, seen, a), x)
 end
@@ -80,8 +77,6 @@ function _brm_view_walk!(data, callables, seen, x::JointResponseColumn)
     foreach(a -> _brm_view_walk!(data, callables, seen, a), joint_response_columns(x))
 end
 function _brm_view_walk!(data, callables, seen, items::Union{Tuple,NamedTuple,AbstractArray})
-    haskey(seen, items) && return
-    seen[items] = nothing
     foreach(item -> _brm_view_walk!(data, callables, seen, item), items)
 end
 function _brm_view_walk!(_data, callables, _seen, body::_BRMInlineBody)
@@ -201,16 +196,17 @@ end
 Base.@nospecializeinfer function _brm_view_facts(@nospecialize(brmi::BRMI))
     data = Dict{Symbol,Any}()  # data name => its bound DataColumn
     callables = Set{Any}()
-    seen = IdDict{Any,Nothing}()
+    seen = _BRMVisitedDeclarations()
     entries = _brm_operation_entries(brmi)
     records = _brm_component_records(brmi)
     components = map(_brm_public_component_record, records)
     for (_, value) in entries
         _brm_view_walk!(data, callables, seen, value)
     end
+    definitions = Base.IdSet{Any}()
     for record in records
-        haskey(seen, record.definition) && continue
-        seen[record.definition] = nothing
+        record.definition in definitions && continue
+        push!(definitions, record.definition)
         bound = _brm_cell_bound_names!(Set{Symbol}(brm_columns(record.definition)), record.source)
         _brm_view_source_callables!(callables, record.source, record.scope, bound)
     end
