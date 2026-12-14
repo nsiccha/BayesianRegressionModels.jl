@@ -13,13 +13,23 @@ include(joinpath(@__DIR__, "src", "BRMMacroWeb.jl"))
     @test occursin("y1 .~ Normal.(loc, err)", app.default_formula)
     request = HTTP.Request("GET", "/pipeline/stan", ["Accept" => "text/plain"])
     handler = first(HTTP.Handlers.gethandler(HTMXObjects.ROUTER, request))
-    @test handler !== HTTP.Handlers.default404
+    @test !isnothing(handler)
     response = handler(request)
     @test response.status == 200
     code = String(response.body)
     @test occursin(r"\bmodel\s*\{", code)
     @test occursin("normal", code)
     @test occursin("y1", code)
+end
+
+# The formula check is the only way for text in a request to reach Julia. The
+# page that evaluated its `q` directly is gone (user decision `0t0wjii`).
+@testset "no page evaluates Julia code outside the formula check" begin
+    ran = joinpath(mktempdir(), "ran")
+    uri = "/pipeline/debug?" * HTTP.URIs.escapeuri(Dict("q" => "touch($(repr(ran)))"))
+    request = HTTP.Request("GET", uri, ["Accept" => "text/plain"])
+    @test HTMXObjects.ROUTER(request).status == 404
+    @test !ispath(ran)
 end
 
 # The screen alone does not show that a spelling builds. Each formula below goes

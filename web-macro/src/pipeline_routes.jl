@@ -700,15 +700,6 @@
         end
     end
 
-    @get debug(; q::String="") = h.pre(
-        try
-            isempty(q) ? "Pass ?q=<julia expr>" :
-                first(string(Base.eval(@__MODULE__, Meta.parse(q))), 8000)
-        catch e
-            sprint(showerror, e)
-        end
-    )
-
     # StanBlocks-bug-report routes for external agents. Both endpoints render
     # the SlicModel body, generated Stan source, and BridgeStan compile output
     # (success msg or full error). HTMXO's `_resolve_response` auto-converts
