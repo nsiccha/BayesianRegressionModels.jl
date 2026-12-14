@@ -33,6 +33,8 @@ function brm_start(sb::SBBRMI, stan_model, inits::NamedTuple;
                 push!(bounded_shares, target)
                 continue
             end
+            # A stick simplex depends on other starts. Invert it below.
+            total_latents[target.name] === :stick_simplex && continue
             target = _brm_total_start_target(target, total_latents[target.name], d)
         end
         _brm_sb_start_writes!(writes, deferred, Val(target.kind), target, d,
@@ -71,11 +73,45 @@ function brm_start(sb::SBBRMI, stan_model, inits::NamedTuple;
     end
     all(isfinite, u) || error("brm_start: the Stan point is not finite")
     u = _brm_sb_start_block_effects(u, stan_model, d, deferred.blocks)
+    for (name, values) in shares_values
+        shares_kinds[name] === :stick_simplex &&
+            _brm_sb_start_stick_coordinates!(u, stan_model, d, name, values)
+    end
     check = BridgeStan.param_constrain(stan_model, u)
     for (i, value) in writes
         _brm_start_check("Stan value `$(names[i])`", check[i], value)
     end
     isempty(shares_values) || _brm_sb_start_check_shares(stan_model, d, u, shares_values, shares_kinds)
+    u
+end
+
+# Read the model's concentration once at the started point. Each cell now
+# has the same linear-time inverse as the RK geometry, including for a
+# concentration computed inside the cell.
+function _brm_sb_start_stick_coordinates!(u, stan_model, d, name, values)
+    shown = _brm_cell_bijection_shown(name, :stick_simplex)
+    starts, ends = _brm_total_cell_ranges(brm_output(d, name), length(values))
+    full = BridgeStan.param_constrain(stan_model, u; include_tp=true)
+    full_names = String.(BridgeStan.param_names(stan_model; include_tp=true))
+    concentration = brm_output(d, _brm_stick_concentration_name(name))
+    alpha = full[_brm_element_coordinates(concentration, full_names)]
+    carrier = _brm_element_coordinates(brm_output(d, _brm_total_coordinates_name(name)),
+        String.(BridgeStan.param_unc_names(stan_model)))
+    length(carrier) == length(values) - length(ends) ||
+        error("brm_start: incompatible coordinate count for cell latent `$shown`")
+    # StanBlocks hoists a shared concentration outside the plate. A
+    # cell-dependent concentration is packed in the same order as the weights.
+    per_cell = length(alpha) == length(values)
+    offset = 0
+    for (first, last) in zip(starts, ends)
+        w = view(values, first:last)
+        all(>(0), w) && isapprox(sum(w), 1; rtol=1e-8) || error(
+            "brm_start: cell latent `$shown`'s values must be positive and sum to 1 in each cell")
+        s = _brm_stick_coordinates(w, per_cell ? view(alpha, first:last) : alpha)
+        all(isfinite, s) || error("brm_start: cell latent `$shown` has no finite coordinates")
+        u[view(carrier, offset+1:offset+length(s))] .= s
+        offset += length(s)
+    end
     u
 end
 
@@ -86,7 +122,7 @@ function _brm_sb_start_check_shares(stan_model, d, u, shares_values, kinds=Dict{
     names = String.(BridgeStan.param_names(stan_model; include_tp=true))
     for (name, values) in shares_values
         model_values = θ[_brm_element_coordinates(brm_output(d, name), names)]
-        simplex = get(kinds, name, :shares) === :simplex
+        simplex = _brm_is_simplex_bijection(get(kinds, name, :shares))
         isapprox(model_values, values; rtol=1e-8) || error(
             "brm_start: cell latent `$(_brm_cell_bijection_shown(name, get(kinds, name, :shares)))`'s " *
             "values must " * (simplex ? "be positive and sum to 1 in each cell" :

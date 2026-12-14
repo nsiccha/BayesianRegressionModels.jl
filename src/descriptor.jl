@@ -1083,8 +1083,11 @@ function _brm_kernel_cell_values(brmi)
                                   s.args[1] !== target])
         # A latent in total coordinates is a cell local bound to the mapped
         # coordinates (cell_total_coordinates.jl).
-        for name in keys(_brm_cell_total_latents(stmts, _brm_inline_scope(first(args))))
+        for (name, kind) in _brm_cell_total_latents(stmts, _brm_inline_scope(first(args)))
             name in names || push!(names, name)
+            # Only the stick frame emits this transformed parameter. Its
+            # per-cell values let brm_start invert the map at the given start.
+            _brm_is_simplex_bijection(kind) && push!(names, _brm_stick_concentration_name(name))
         end
         # The shifted geometry's excess is a sampled-value transform used by
         # the cell itself and by the inverse for `brm_start`. Its difference

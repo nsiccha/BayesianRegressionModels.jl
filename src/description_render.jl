@@ -409,6 +409,8 @@ _brmd_builtin_call(::typeof(brm_shares),c)=BRMDescriptionFragment(
     prose=(_brmd_text(c,:cell_shares_coordinates),),covers=(c.id,))
 _brmd_builtin_call(::typeof(brm_cell_dirichlet),c)=BRMDescriptionFragment(
     prose=(_brmd_text(c,:cell_simplex_coordinates),),covers=(c.id,))
+_brmd_builtin_call(::typeof(brm_cell_stick_dirichlet),c)=BRMDescriptionFragment(
+    prose=(_brmd_text(c,:cell_stick_simplex_coordinates),),covers=(c.id,))
 # `x[1:n] .~ Family.(...)` (`_brm_vector_prior(n, law)`): one element law,
 # itself a described component, shared by every coordinate.
 _brmd_builtin_call(::typeof(_brm_vector_prior),c)=BRMDescriptionFragment(

@@ -91,7 +91,7 @@ function _brm_cell_resugar(x::Expr)
     spec = _brm_cell_bijection(dotted ? Expr(:call, law.args[1], law.args[2].args...) : law)
     spec === nothing && return x
     written = dotted ? Expr(:., spec.law.args[1], Expr(:tuple, spec.law.args[2:end]...)) : spec.law
-    spec.bijection === :simplex && return Expr(:call, x.args[1], lhs, written)
+    _brm_is_simplex_bijection(spec.bijection) && return Expr(:call, x.args[1], lhs, written)
     Expr(:call, x.args[1], Expr(:(::), lhs, Expr(:call, spec.bijection, spec.total)), written)
 end
 
@@ -130,13 +130,130 @@ function _brm_desugar_cell_dirichlet(x)
         Expr(:kw, :_brm_bijection, QuoteNode(:simplex)), Expr(:kw, :_brm_total, 1.0)))
 end
 
+# ---- The stick frame: a cell simplex whose concentration is a model value -----
+#
+# When the Dirichlet's concentration reads something the model samples (a
+# parameter, `theta ~ Dirichlet(K, a)` with `a ~ LogNormal(…)`; another simplex,
+# `theta ~ Dirichlet(alpha .* beta)`; a value computed from one), the
+# coordinates above fail twice (WarmupHMC snag `hierarchical-spa-1a7808bd`,
+# user decision `1dga5jf`): a weight whose concentration is near 1e-3 falls
+# below the smallest float, where the Dirichlet's density is `+Inf`, and a
+# coordinate's scale is about one over its concentration, a funnel between the
+# simplex and what sets the concentration. Such a latent is sampled in the
+# stick-breaking frame instead: stick `k` is `V_k ~ Beta(a_k, b_k)` with
+# `b_k = a_{k+1} + … + a_K`, written in the coordinate `s_k` through
+#
+#     logit(V_k) = log σ(s_k) / a_k − log σ(−s_k) / b_k,
+#
+# and `theta_k = V_k ∏_{j<k} (1 − V_j)`. The density of the coordinates, the
+# Dirichlet with the map's Jacobian, is one term per stick computed from `s`
+# in log space: it never forms the weights, and the two parts are never added
+# apart (they cancel to rounding error below a concentration of about 1e-12).
+# RKBRMI takes the map and the density from ReparametrizableDistributions'
+# `dirichlet_log_simplex!`, SBBRMI from StanBlocks' `dirichlet_stick_*`
+# functions; both are the same frame, so the two backends sample the same
+# coordinates. The latent's values, starts and draws stay the simplex.
+#
+# The frame is a fact of the model, not of the statement: whether a name is a
+# sampled value is known once the model is lowered. A backend marks its copy of
+# the cell (`_brm_mark_stick_cell_latents`) with the bijection `:stick_simplex`
+# in place of `:simplex`.
+using ReparametrizableDistributions: dirichlet_log_simplex!
+
+_brm_is_simplex_bijection(bijection) = bijection === :simplex || bijection === :stick_simplex
+
+# The simplex latents of kernel `rhs`'s cell whose concentration reads a
+# sampled value. `brmi` is the lowered model: its data-only assignments are
+# data columns (`_brm_resolve_data_assignments`).
+Base.@nospecializeinfer function _brm_stick_cell_latents(@nospecialize(brmi::BRMI), rhs)
+    sticks = Set{Symbol}()
+    parts = _sb_kernel_lambda_parts(first(getargs(rhs)))
+    parts === nothing && return sticks
+    params, body = parts
+    arguments = getargs(rhs)[2:end]
+    # A cell with mismatched formals is refused by the backend that lowers it.
+    length(params) == length(arguments) || return sticks
+    draws, assignments = Pair{Symbol,Any}[], Pair{Symbol,Any}[]
+    _brm_cell_bindings!(draws, assignments, body)
+    any(((_, law),) -> (spec = _brm_cell_bijection(law);
+        spec !== nothing && spec.bijection === :simplex), draws) || return sticks
+    # A formal is its argument; a name the cell draws is sampled, unless the
+    # statement observes a formal (`y[i] ~ …` slices `y`).
+    sampled = Dict{Symbol,Bool}(param => _brm_reads_sampled(argument)
+        for (param, argument) in zip(params, arguments))
+    for (name, _) in draws
+        name in params || (sampled[name] = true)
+    end
+    reads(x) = any(_brm_cell_value_refs!(Set{Symbol}(), x)) do name
+        haskey(sampled, name) ? sampled[name] :
+            _brm_has_operation(brmi, name) && _brm_reads_sampled(_brm_operation(brmi, name))
+    end
+    # Cell locals, to a fixed point: a prior may be authored after its readers.
+    changed = true
+    while changed
+        changed = false
+        for (name, value) in assignments
+            get(sampled, name, false) && continue
+            reads(value) && (sampled[name] = changed = true)
+        end
+    end
+    for (name, law) in draws
+        spec = _brm_cell_bijection(law)
+        spec !== nothing && spec.bijection === :simplex || continue
+        any(reads, spec.law.args[2:end]) && push!(sticks, name)
+    end
+    sticks
+end
+
+# The cell's `name ~ law` and `name = value` statements, wherever they nest.
+function _brm_cell_bindings!(draws, assignments, statements)
+    for statement in statements
+        x = Meta.isexpr(statement, :local, 1) ? only(statement.args) : statement
+        x isa Expr || continue
+        if Meta.isexpr(x, :call, 3) && x.args[1] in (:~, :.~)
+            x.args[2] isa Symbol && push!(draws, x.args[2] => x.args[3])
+        elseif Meta.isexpr(x, :(=), 2)
+            name = Meta.isexpr(x.args[1], :ref) ? first(x.args[1].args) : x.args[1]
+            name isa Symbol && push!(assignments, name => x.args[2])
+        elseif !Meta.isexpr(x, :->)
+            _brm_cell_bindings!(draws, assignments, x.args)
+        end
+    end
+end
+
+# The cell's statements with the `sticks` latents' bijection `:stick_simplex`.
+function _brm_mark_stick_cell_latents(statements, sticks)
+    isempty(sticks) && return statements
+    stick(arg) = Meta.isexpr(arg, :kw, 2) && arg.args[1] === :_brm_bijection ?
+        Expr(:kw, :_brm_bijection, QuoteNode(:stick_simplex)) : arg
+    Any[Meta.isexpr(statement, :call, 3) && statement.args[1] === :~ &&
+            statement.args[2] in sticks && Meta.isexpr(statement.args[3], :call) ?
+            Expr(:call, :~, statement.args[2],
+                Expr(:call, Any[stick(arg) for arg in statement.args[3].args]...)) : statement
+        for statement in statements]
+end
+
+# Every kernel's stick latents, by the kernel's name.
+Base.@nospecializeinfer function _brm_stick_cells(@nospecialize(brmi::BRMI))
+    cells = Dict{Symbol,Set{Symbol}}()
+    for (key, op_nc) in _brm_operation_entries(brmi)
+        op = _named_op(op_nc)
+        op isa ExprColumn && getf(op) === (~) || continue
+        rhs = _as_expr_column(last(getargs(op, 2)))
+        rhs !== nothing && getf(rhs) === kernel || continue
+        sticks = _brm_stick_cell_latents(brmi, rhs)
+        isempty(sticks) || (cells[key] = sticks)
+    end
+    cells
+end
+
 # The law a cell latent through `bijection` admits: `shares` a positive
 # univariate family, `simplex` the Dirichlet.
 _brm_check_cell_bijection_family(bijection::Symbol, family, lhs) =
     _brm_check_cell_bijection_family(Val(bijection), family, lhs)
 _brm_check_cell_bijection_family(::Val{:shares}, family, lhs) =
     _brm_check_shares_family(family, lhs)
-function _brm_check_cell_bijection_family(::Val{:simplex}, family, lhs)
+function _brm_check_cell_bijection_family(::Union{Val{:simplex},Val{:stick_simplex}}, family, lhs)
     family === Dirichlet || error(
         "@brm: internal: simplex cell latent `$lhs` has the law `$family`, not `Dirichlet`")
     nothing
@@ -144,7 +261,7 @@ end
 
 # The authored spelling of a latent through `bijection`, for messages.
 _brm_cell_bijection_shown(lhs, bijection) =
-    bijection === :simplex ? "$lhs ~ Dirichlet(…)" : "$lhs::$bijection(…) ~ …"
+    _brm_is_simplex_bijection(bijection) ? "$lhs ~ Dirichlet(…)" : "$lhs::$bijection(…) ~ …"
 
 # The bijection a law carries, its total and the law without them; `nothing`
 # for a law without one.
@@ -199,6 +316,7 @@ end
 
 # The coordinate latent's name for a latent `name` (SBBRMI).
 _brm_total_coordinates_name(name::Symbol) = Symbol(name, "_coordinates")
+_brm_stick_concentration_name(name::Symbol) = Symbol(name, "_stick_concentration")
 
 # ---- Julia maps (brm_start, the RK geometry, tests) ---------------------------
 
@@ -252,7 +370,8 @@ function _sb_cell_total_coordinates(x, scope)
     lhs = x.args[2]
     lhs isa Symbol || error(
         "@brm: internal: a `shares` latent `$lhs` is not a bare cell name")
-    spec.bijection === :simplex && return _sb_cell_simplex_coordinates(lhs, spec, scope)
+    _brm_is_simplex_bijection(spec.bijection) &&
+        return _sb_cell_simplex_coordinates(lhs, spec, scope)
     bounded = _brm_cell_lower_parts(spec.law, scope)
     bounded === nothing || return _sb_lower_cell_coordinates(lhs, spec, bounded, scope)
     _brm_check_shares_family(_sb_cell_binding(scope, first(spec.law.args)), lhs)
@@ -279,12 +398,26 @@ end
 #
 #     theta_coordinates ~ brm_cell_dirichlet(rep_vector(a, K))
 #     theta = brm_shares_values(theta_coordinates, 1.0)
+#
+# and, in the stick frame of a concentration the model samples,
+#
+#     theta_stick_concentration = rep_vector(a, K)
+#     theta_coordinates ~ brm_cell_stick_dirichlet(theta_stick_concentration)
+#     theta = brm_cell_stick_values(theta_coordinates, theta_stick_concentration)
 function _sb_cell_simplex_coordinates(lhs, spec, scope)
-    _brm_check_cell_bijection_family(:simplex, _sb_cell_binding(scope, first(spec.law.args)), lhs)
+    _brm_check_cell_bijection_family(spec.bijection, _sb_cell_binding(scope, first(spec.law.args)), lhs)
     arguments = Any[_sb_cell_value(a, scope) for a in spec.law.args[2:end]]
     alpha = length(arguments) == 2 ?
         Expr(:call, :rep_vector, arguments[2], arguments[1]) : only(arguments)
     coordinates = _brm_total_coordinates_name(lhs)
+    if spec.bijection === :stick_simplex
+        # Keep the actual concentration at the point, including any cell
+        # computations. The start inverse reads it once for all the sticks.
+        concentration = _brm_stick_concentration_name(lhs)
+        return Any[Expr(:(=), concentration, alpha),
+            Expr(:call, :~, coordinates, Expr(:call, brm_cell_stick_dirichlet, concentration)),
+            Expr(:(=), lhs, Expr(:call, brm_cell_stick_values, coordinates, concentration))]
+    end
     Any[Expr(:call, :~, coordinates, Expr(:call, brm_cell_dirichlet, alpha)),
         Expr(:(=), lhs, Expr(:call, brm_shares_values, coordinates, 1.0))]
 end
@@ -318,7 +451,7 @@ function _brm_check_cell_total_latents(body_stmts, params, scope; prefix="@brm")
         shown = _brm_cell_bijection_shown(lhs, bijection)
         lhs in params && error(
             "$prefix: `$shown` observes the cell's input `$lhs`; " *
-            (bijection === :simplex ? "observe it as `$lhs[i] ~ …`, or name the latent " *
+            (_brm_is_simplex_bijection(bijection) ? "observe it as `$lhs[i] ~ …`, or name the latent " *
                 "something the cell does not read as an input" :
                 "a typed left-hand side declares a latent of the cell"))
         any(s -> Meta.isexpr(s, :(=)) && first(s.args) === lhs, body_stmts) && error(
@@ -327,7 +460,7 @@ function _brm_check_cell_total_latents(body_stmts, params, scope; prefix="@brm")
 end
 
 # The latents sampled through a bijection across a model's kernel cells,
-# name => bijection.
+# name => bijection; a simplex in the stick frame reads `:stick_simplex`.
 function _brm_total_latent_kinds(brmi)
     found = Dict{Symbol,Symbol}()
     for (_, op_nc) in pairs(brmi.operations)
@@ -344,7 +477,21 @@ function _brm_total_latent_kinds(brmi)
         stmts = Meta.isexpr(body, :block) ? body.args : Any[body]
         merge!(found, _brm_cell_total_latents(stmts, _brm_inline_scope(first(args))))
     end
+    any(==(:simplex), values(found)) || return found
+    lowered, _ = _brm_resolve_data_assignments(brmi; prefix="BRM")
+    for sticks in values(_brm_stick_cells(lowered)), name in sticks
+        found[name] = :stick_simplex
+    end
     found
+end
+
+# The first and last entry of each cell among a cell latent's flat values.
+function _brm_total_cell_ranges(output, n)
+    # Cells of one length are the columns of a `matrix[K, cells]`.
+    ends = output.segments !== nothing ? output.segments :
+        output.dims isa Tuple && length(output.dims) == 2 ?
+            collect(output.dims[1]:output.dims[1]:prod(output.dims)) : [n]
+    ([1; ends[1:end-1] .+ 1], ends)
 end
 
 # `brm_start` on SBBRMI gives such a latent its values, one vector per cell or
@@ -359,12 +506,7 @@ function _brm_total_start_target(t, bijection, d)
     values = _brm_start_flat_values(t.name, brm_output(d, t.name), t.value)
     any(<=(0), values) && error(
         "brm_start: cell latent `$(_brm_cell_bijection_shown(t.name, bijection))` is positive; its start needs positive values")
-    output = brm_output(d, t.name)
-    # Cells of one length are the columns of a `matrix[K, cells]`.
-    ends = output.segments !== nothing ? output.segments :
-        output.dims isa Tuple && length(output.dims) == 2 ?
-            collect(output.dims[1]:output.dims[1]:prod(output.dims)) : [length(values)]
-    starts = [1; ends[1:end-1] .+ 1]
+    starts, ends = _brm_total_cell_ranges(brm_output(d, t.name), length(values))
     coords = reduce(vcat, (_brm_shares_coordinates(values[a:b])
         for (a, b) in zip(starts, ends)); init=Float64[])
     all(isfinite, coords) || error(
@@ -410,6 +552,92 @@ end
 end
 @noinline _brm_cell_dirichlet_length_error(K, n) = throw(DimensionMismatch(
     "a `Dirichlet` cell latent has $n entries in this cell; its concentration has $K"))
+
+# The same latent in the stick frame, for a concentration the model samples:
+# RKBRMI declares `name[i] ~ _BRMCellStickDirichlet(K, 1.0, args…)`. Its
+# geometry is ReparametrizableDistributions' `dirichlet_log_simplex!` (the
+# ReactiveKernels extension), which gives the simplex and the density of the
+# `K - 1` coordinates together.
+struct _BRMCellStickDirichlet{A<:Tuple}
+    args::A
+end
+_BRMCellStickDirichlet(n::Real, total::Real, args...) = _BRMCellStickDirichlet{typeof(args)}(args)
+
+# The concentration as `dirichlet_log_simplex!` reads it: the one number of
+# `Dirichlet(K, a)`, or the vector of `Dirichlet(alpha)`; `n` is the simplex's
+# length.
+@inline function _brm_stick_concentration(n::Integer, K::Real, a::Real)
+    n == K || _brm_cell_dirichlet_length_error(K, n)
+    a
+end
+@inline function _brm_stick_concentration(n::Integer, alpha::AbstractVector)
+    length(alpha) == n || _brm_cell_dirichlet_length_error(length(alpha), n)
+    alpha
+end
+
+# `log.(theta)` of one cell's coordinates `s` and the density of `s`: the
+# Dirichlet's at `theta` with the map's Jacobian, as one term per stick.
+@inline function _brm_stick_frame(s::AbstractVector, n::Integer, alpha)
+    log_values = Vector{float(promote_type(eltype(s), eltype(alpha)))}(undef, n)
+    density, _ = dirichlet_log_simplex!(log_values, s; alpha)
+    log_values, density
+end
+# The emitted sampler's coordinates and learned concentration share a
+# floating-point type. Give the emitter its buffer in that type, leaving
+# mixed-precision promotion to native Julia. Both call the same RD primitive.
+@_brm_translation function _brm_stick_frame(s::AbstractVector, n::Integer, alpha)
+    log_values = similar(s, n)
+    density, pos = dirichlet_log_simplex!(log_values, s; alpha=alpha)
+    (log_values, density)
+end
+_brm_stick_log_values(s::AbstractVector, n::Real, K::Real, a::Real) =
+    first(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), K, a)))
+_brm_stick_log_values(s::AbstractVector, n::Real, alpha::AbstractVector) =
+    first(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), alpha)))
+_brm_stick_values(s::AbstractVector, n::Real, K::Real, a::Real) =
+    exp.(_brm_stick_log_values(s, n, K, a))
+_brm_stick_values(s::AbstractVector, n::Real, alpha::AbstractVector) =
+    exp.(_brm_stick_log_values(s, n, alpha))
+_brm_stick_logdensity(s::AbstractVector, n::Real, K::Real, a::Real) =
+    last(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), K, a)))
+_brm_stick_logdensity(s::AbstractVector, n::Real, alpha::AbstractVector) =
+    last(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), alpha)))
+
+# The coordinates of the simplex `w` (brm_start, the RK geometry's inverse).
+# Stick `k` holds `w[k]` of what the sticks before it left, and its coordinate
+# solves the frame's equation for that fraction.
+_brm_stick_coordinates(w::AbstractVector{<:Real}, n::Real, K::Real, a::Real) =
+    _brm_stick_coordinates(w, fill(float(_brm_stick_concentration(Int(n), K, a)), Int(n)))
+_brm_stick_coordinates(w::AbstractVector{<:Real}, n::Real, alpha::AbstractVector) =
+    _brm_stick_coordinates(w, _brm_stick_concentration(Int(n), alpha))
+function _brm_stick_coordinates(w::AbstractVector{<:Real}, alpha::AbstractVector{<:Real})
+    K = length(w)
+    length(alpha) == K || _brm_cell_dirichlet_length_error(length(alpha), K)
+    s = Vector{Float64}(undef, max(K - 1, 0))
+    # What sticks `k + 1, …, K` hold of the weights and of the concentration,
+    # summed from the tail.
+    rest, b = Float64(w[K]), Float64(alpha[K])
+    for k in (K - 1):-1:1
+        s[k] = _brm_stick_coordinate(log(w[k]) - log(rest), Float64(alpha[k]), b)
+        rest += w[k]
+        b += alpha[k]
+    end
+    s
+end
+
+# The `s` with `log σ(s) / a − log σ(−s) / b == t`. The left side increases in
+# `s` with a curvature of one sign, so Newton's iteration converges from any
+# start.
+function _brm_stick_coordinate(t::Real, a::Real, b::Real)
+    s = 0.0
+    for _ in 1:100
+        step = (loglogistic(s) / a - loglogistic(-s) / b - t) /
+            (logistic(-s) / a + logistic(s) / b)
+        s -= step
+        abs(step) <= 1e-14 * (1 + abs(s)) && break
+    end
+    s
+end
 
 # The law's arguments at entry `k` (a number is every entry's), and the check
 # that its array arguments have the latent's length.

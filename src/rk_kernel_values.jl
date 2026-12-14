@@ -492,6 +492,9 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
     parts = _sb_kernel_lambda_parts(first(getargs(rhs)))
     parts === nothing && error("RK backend: kernel `$name` requires an inline cell body")
     params, raw_body = parts
+    # A simplex latent whose concentration the model samples takes the stick
+    # frame (cell_total_coordinates.jl).
+    raw_body = _brm_mark_stick_cell_latents(raw_body, _brm_stick_cell_latents(brmi, rhs))
     # A cell ending in `nothing` has no collected value (`collected === nothing`).
     resultless = _brm_cell_has_no_result(raw_body)
     resultless && (raw_body = _brm_cell_without_result(raw_body))
@@ -1048,8 +1051,8 @@ function _rk_kernel_latent_family(scope, law, kernel, lhs)
     callable === family_by && _brm_cell_latent_family_by_error("RK backend", kernel, lhs)
     _brm_stan_family(callable) === :normal && (callable = Normal)
     # A simplex per cell (`theta ~ Dirichlet(K, a)`, cell_total_coordinates.jl).
-    if spec !== nothing && spec.bijection === :simplex
-        _brm_check_cell_bijection_family(:simplex, callable, lhs)
+    if spec !== nothing && _brm_is_simplex_bijection(spec.bijection)
+        _brm_check_cell_bijection_family(spec.bijection, callable, lhs)
         return callable
     end
     callable isa Type && callable <: UnivariateDistribution || error(
@@ -1112,6 +1115,7 @@ function _rk_kernel_cell_statement(statement, kernel, defs, bindings, taken, sta
     # family a type parameter of the law (rkppl-use §13).
     family = _rk_value_callee!(bindings, spec === nothing ? callable :
         spec.bijection === :simplex ? _BRMCellDirichlet :
+        spec.bijection === :stick_simplex ? _BRMCellStickDirichlet :
         _brm_lower_family(callable) ? _BRMLowerShares{callable} : _BRMShares{callable}, taken)
     plain = spec === nothing ? law : spec.law
     bounded = spec === nothing ? nothing : _brm_cell_lower_parts(plain, kernel.scope)
@@ -1863,7 +1867,7 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
                 # A simplex `Dirichlet(K, a)` has `K` entries (RKPPL refuses at
                 # binding a `K` that reads a sampled value); `Dirichlet(alpha)`
                 # has `length(alpha)`.
-                if marker.args[3] == QuoteNode(:simplex)
+                if marker.args[3] isa QuoteNode && _brm_is_simplex_bijection(marker.args[3].value)
                     # RKPPL binds a shared data vector whole and checks that
                     # the geometry's size can be evaluated from bound data.
                     size = length(law.args) == 3 ? law.args[2] :

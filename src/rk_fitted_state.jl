@@ -414,12 +414,12 @@ function _rk_resugar_stored_bijection(ex::Expr)
     haskey(kws, :_brm_bijection) || return ex
     bijection = kws[:_brm_bijection]
     bijection = bijection isa QuoteNode ? bijection.value : bijection
-    bijection in (:shares, :simplex) || return ex
+    bijection in (:shares, :simplex, :stick_simplex) || return ex
     total = get(kws, :_brm_total, nothing)
     bijection === :shares && total === nothing && return ex
     kept = Pair{Symbol,Any}[k => v for (k, v) in kws if !(k in (:_brm_bijection, :_brm_total))]
     stripped = _rk_rebuild_call(callee, pos, kept, dotted)
-    bijection === :simplex && return Expr(:call, op, lhs, stripped)
+    _brm_is_simplex_bijection(bijection) && return Expr(:call, op, lhs, stripped)
     Expr(:call, op, Expr(:(::), lhs, Expr(:call, :shares, total)), stripped)
 end
 

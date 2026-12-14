@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.3.5"
+version = "0.3.6"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -103,7 +103,7 @@ PowerScaling = "0.1.1"
 ReactiveKernels = "0.1.704"
 ReactiveKernelsDistributionKernels = "0.1.28"
 ReactiveKernelsPPL = "0.1.411"
-ReparametrizableDistributions = "0.3.1"
+ReparametrizableDistributions = "0.3.2"
 SequentialMonteCarlo = "0.7.0"
 SelectedInversion = "0.2.2"
 SparseMatrixColorings = "0.4.25"
@@ -139,7 +139,7 @@ rev = "125ea24d8f19fed66312a54174791e191d00629b"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
-rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
+rev = "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"

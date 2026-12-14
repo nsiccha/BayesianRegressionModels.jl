@@ -73,6 +73,55 @@ StanBlocks.@deffun begin
         brm_cell_dirichlet_rng(alpha)
 end
 
+# A simplex cell latent whose concentration the model samples
+# (src/cell_total_coordinates.jl, "The stick frame"): `y` holds the cell's
+# K − 1 stick coordinates, the frame StanBlocks lowers `p::simplex ~
+# dirichlet(a)` to for such a concentration and RKBRMI takes from
+# ReparametrizableDistributions.
+StanBlocks.@deffun begin
+    # The simplex from the coordinates, through its log.
+    brm_cell_stick_values(y::vector[m], alpha::vector[n])::vector[m + 1] =
+        exp(dirichlet_stick_log_simplex(y, alpha))
+    # The density of the coordinates: the Dirichlet with the map's Jacobian,
+    # one term per stick, never the two apart.
+    @lpxf brm_cell_stick_dirichlet_lpdf(y::vector[m], alpha::vector[n])::real =
+        dirichlet_stick_lpdf(y, alpha)
+    brm_cell_stick_dirichlet_lpdfs(y::vector[m], alpha::vector[n])::vector[m] =
+        rep_vector(brm_cell_stick_dirichlet_lpdf(y, alpha) / max(m, 1), m)
+    # The coordinate of a stick whose fraction has the logit `t`:
+    # `log_inv_logit(s) / a - log1m_inv_logit(s) / b == t`. The left side
+    # increases in `s` with a curvature of one sign, so Newton's iteration
+    # converges from zero; it settles within 30 steps for concentrations from
+    # 1e-6 to 1e4.
+    brm_stick_coordinate(t::real, a::real, b::real)::real = begin
+        s = 0.
+        for iteration in 1:60
+            s = s - (log_inv_logit(s) / a - log1m_inv_logit(s) / b - t) /
+                (inv_logit(-s) / a + inv_logit(s) / b)
+        end
+        return s
+    end
+    # A draw: the coordinates of a Dirichlet draw. Its log weights are drawn
+    # in log space (`log(gamma(a)) = log(gamma(a + 1)) + log(uniform) / a`),
+    # so a concentration near zero gives finite coordinates.
+    brm_cell_stick_dirichlet_rng(alpha::vector[n])::vector[n - 1] = begin
+        lg = rep_vector(0., n)
+        for k in 1:n
+            lg[k] = log(gamma_rng(alpha[k] + 1, 1)) + log(uniform_rng(0, 1)) / alpha[k]
+        end
+        y = rep_vector(0., n - 1)
+        rest = lg[n]
+        b = alpha[n]
+        for j in 1:(n - 1)
+            k = n - j
+            y[k] = brm_stick_coordinate(lg[k] - rest, alpha[k], b)
+            rest = log_sum_exp(rest, lg[k])
+            b = b + alpha[k]
+        end
+        return y
+    end
+end
+
 # ---- StanBlocks families of the grouped entries ---------------------------------
 #
 # `y` holds every constrained group's coordinates, group after group; `ends`

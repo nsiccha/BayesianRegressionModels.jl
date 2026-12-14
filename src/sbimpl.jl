@@ -1290,6 +1290,9 @@ const _SB_MEMBER_CV_KEY = :__brm_member_cv_groups__
 # (`_brm_kernel_output_reads`): another cell may slice such a name like a
 # collected output.
 const _SB_KERNEL_OUTPUT_READS_KEY = :__brm_kernel_output_reads__
+# Each kernel's simplex latents whose concentration the model samples
+# (`_brm_stick_cells`): its cell declares them in the stick frame.
+const _SB_STICK_CELLS_KEY = :__brm_stick_cells__
 function _sb_record_binding!(data, key, role, logical; family=nothing, metadata...)
     bindings = get(data, _SB_BINDINGS_KEY, nothing)
     isnothing(bindings) || (bindings[key] = (; role, logical, family, metadata...))
@@ -4529,6 +4532,11 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     isnothing(parts) &&
         error("sbimpl: kernel(...) do-block params must be plain names (no types/defaults)")
     params, body_stmts = parts
+    # A simplex latent whose concentration the model samples takes the stick
+    # frame (cell_total_coordinates.jl).
+    stick_cells = get(data, _SB_STICK_CELLS_KEY, nothing)
+    stick_cells === nothing || (body_stmts = _brm_mark_stick_cell_latents(body_stmts,
+        get(stick_cells, target, Set{Symbol}())))
 
     # positional args (everything after the do-block); sliced in the plate.
     # Three admissible kinds:
@@ -12928,7 +12936,7 @@ _sb_is_side_channel_key(k::Symbol) =
     k === _SB_TOTAL_PLANS_KEY || k === _SB_S2Z_PLANS_KEY ||
     k === _SB_HS_PLANS_KEY || k === _SB_GROUP_COLUMNS_KEY ||
     k === _SB_SKIPPED_ROWS_KEY || k === _SB_KERNEL_OUTPUT_READS_KEY ||
-    k === _SB_MEMBER_CV_KEY
+    k === _SB_STICK_CELLS_KEY || k === _SB_MEMBER_CV_KEY
 
 # Return `k` if `v` is a flat (non-ragged) vector, else `nothing` — replaces
 # the old `_is_flat_vec` Bool predicate so the caller composes via the

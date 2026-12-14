@@ -71,7 +71,7 @@ const PINS = [
     ("SciMLOperators", "https://github.com/SciML/SciMLOperators.jl", "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"),
     ("SparseConnectivityTracer", "https://github.com/JuliaDiff/SparseConnectivityTracer.jl", "5470bb186f9ea73efa2807a9fafd11b866d832f8"),
     ("Optimization", "https://github.com/nsiccha/Optimization.jl", "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"),
-    ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"),  # 0.3.1: current scalar centering and stable simplex primitives
+    ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"),  # 0.3.4: JAX source for the log-space Dirichlet simplex, integer stick stability and RK 0.2 compat
     ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "125ea24d8f19fed66312a54174791e191d00629b"),  # 0.1.1: offset columns, small components and extreme-support corrections
     ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"), # 1.4.7, dev
     ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"), # 0.1.232, devibe
