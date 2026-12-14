@@ -2295,7 +2295,13 @@ function _brm_print_source(io::IO, x::Expr, outer::Int=0; left::Bool=false)
         _brm_print_source(io, x.args[1], typemax(Int))
         _brm_print_arguments(io, x.args[2:end], "(", ")")
     elseif _brm_is_broadcast_call(x)
-        _brm_print_source(io, x.args[1], typemax(Int))
+        # An operator broadcast as a function reads `(-).(x)`, as Julia
+        # prints it: `-.(x)` does not parse.
+        callee = x.args[1]
+        operator = callee isa Symbol && Base.isoperator(callee)
+        operator && print(io, "(")
+        _brm_print_source(io, callee, typemax(Int))
+        operator && print(io, ")")
         _brm_print_arguments(io, x.args[2].args, ".(", ")")
     elseif Meta.isexpr(x, :ref)
         _brm_print_source(io, x.args[1], typemax(Int))

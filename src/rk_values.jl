@@ -1534,10 +1534,14 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
     # reductions and authored whole-array calls keep their own Julia semantics
     # and exact callable bindings.
     if isempty(expression.kwargs)
-        # Unary negation is `-x` for scalars and arrays. The dotted operator
-        # spelling below belongs to binary subtraction in native source.
+        # Unary negation is entrywise too: the broadcast `(-).(x)`, which fuses
+        # with the dotted calls around it, so `exp.((-).(exp.(v)))` computes
+        # `exp(-exp(v[i]))` per entry and its derivative sees the composition.
+        # As `-x` it was an array of its own, and the derivative was NaN where
+        # `exp(v)` overflows (test/rk_fused_negation.jl). RKPPL admits the
+        # dotted operator spelling below, `.-`, as subtraction only.
         expression.callable === (-) && length(args) == 1 &&
-            return Expr(:call, :-, only(args))
+            return _rk_ast_dotted(:-, only(args))
         if haskey(_RK_DERIVED_BINOPS, expression.callable)
             return Expr(:call, _RK_DERIVED_BINOPS[expression.callable], args...)
         elseif haskey(_RK_DERIVED_CMP, expression.callable)

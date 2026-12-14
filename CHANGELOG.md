@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.8
+
+- RKBRMI writes a model value's unary negation as the broadcast `(-).(x)`, so
+  it fuses with the dotted calls around it. A model-scope
+  `prediction = exp.(-exp.(eta))` now computes `exp(-exp(eta[i]))` per entry,
+  and Enzyme's stable derivative of that composition applies. Through 0.3.7
+  the negation was a separate array, and the gradient (with the sparse
+  Laplace's curvature and marginal gradient) was `NaN` wherever `exp(eta)`
+  overflowed, though the density was finite there. Values are unchanged.
+  An offset's negation of a model value is written the same way.
+- `rkppl_source` prints an operator broadcast as `(-).(x)`; it printed
+  `-.(x)`, which does not parse.
+- A fitted state exported by an earlier version with such a negation replays
+  and re-exports the fused program. An SMC or SVI checkpoint of such a model
+  taken before 0.3.8 identifies another program and is refused on resume.
+
 ## 0.3.7
 
 - `entry_data(rk; derived=false)`, `entry_kernel(rk; want=:data)`,
