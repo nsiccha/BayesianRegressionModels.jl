@@ -104,8 +104,11 @@ julia tools/explicit_syntax.jl "$report" --dry-run
 julia tools/explicit_syntax.jl "$report"
 ```
 
-Check the harvest for errors and confirm that it reached your models. An
-empty report alone cannot tell you that. The dry run lists files and edit
+Check the harvest for errors and for models it did not build. It only reads a
+model that the files build: a function that returns a `@brm` model has to be
+called. From BRM 0.3.1 the last lines of the harvest name each `@brm` block
+that nothing built. Call those functions with their data from a small file
+that includes your source, and harvest that file. The dry run lists files and edit
 counts. The last command edits the source and lists unplaced statements.
 Use the report only with the source that produced it. If the reported law
 no longer matches the source, regenerate the report. The tool leaves nested
@@ -113,8 +116,7 @@ predictor formulas intact. In `y .~ Normal.(@brm(1 + log(x)), log.(x))`,
 only the second `log` needs a dot.
 
 Review the diff, then repeat with a fresh report. One rewrite can reveal
-another. Run the models with their backends afterwards. The report only
-covers the model builds reached during the harvest.
+another. Run the models with their backends afterwards.
 
 ## Nonlinear models and plates
 

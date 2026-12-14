@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.1
+
+- `tools/syntax_harvest.jl` names every `@brm` block the harvested files write
+  but never build, with file and line, and counts the built ones. Such a model
+  cannot be in the report: a file that only defines `model(data) = @brm data
+  begin ... end` builds nothing. Harvest a small file that includes it and
+  calls `model` with its data.
+
 ## 0.3.0
 
 - **Breaking:** model code follows Julia, and nothing else (user decisions

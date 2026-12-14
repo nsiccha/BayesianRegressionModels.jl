@@ -12,8 +12,15 @@
 # model written below a failed line is still built. Backend construction stops
 # right after the syntax pass (the pass runs first there), which is what makes
 # a file take seconds. The report then lists every statement that 0.3.0
-# changes or refuses, of every model the files write: a model the syntax pass
+# changes or refuses, of every model the files build: a model the syntax pass
 # refuses is listed before it is refused, and counted under `refused`.
+#
+# A model is only read once something builds it. `model(data) = @brm data begin
+# ... end` in a file that never calls `model` is written but not built, and no
+# report can list its statements. Such `@brm` blocks are named at the end under
+# `not built`, with file and line: build each one with its data in a file of
+# your own (`include("models.jl"); model(data)`), and harvest that file too.
+# `@brm function` components are read where a model uses them and are not listed.
 using BayesianRegressionModels
 const BRM = BayesianRegressionModels
 
@@ -25,6 +32,33 @@ Base.showerror(io::IO, ::HarvestStop) = print(io, "harvest: backend construction
     _brm_julia_values(brmi)
     throw($HarvestStop())
 end
+
+# Where each `@brm` block the files write has its statements, and which of those
+# statements the syntax pass read in a finished model.
+const WRITTEN = Dict{Tuple{String,Int},Set{Tuple{String,Int}}}()
+const BUILT = Set{Tuple{String,Int}}()
+source_file(file) = isfile(string(file)) ? realpath(string(file)) : string(file)
+@eval BRM Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI);
+        locations=(), final::Bool=false)
+    for (_, file, line) in locations
+        isnothing(file) || push!($BUILT, ($source_file(file), line))
+    end
+    task_local_storage(_BRM_BINDING_SYNTAX, !final) do
+        _brm_check_julia_values(brmi, locations, final)
+    end
+end
+is_brm(x) = x === Symbol("@brm") || Meta.isexpr(x, :., 2) && x.args[2] == QuoteNode(Symbol("@brm"))
+function collect_written!(x::Expr)
+    if x.head === :macrocall && is_brm(x.args[1]) && Meta.isexpr(x.args[end], :block)
+        lines = Set((source_file(node.file), Int(node.line))
+            for node in x.args[end].args if node isa LineNumberNode)
+        isempty(lines) ||
+            (WRITTEN[(source_file(x.args[2].file), Int(x.args[2].line))] = lines)
+    end
+    foreach(collect_written!, x.args)
+end
+collect_written!(x) = nothing
+not_built() = sort!([at for (at, lines) in WRITTEN if isdisjoint(lines, BUILT)])
 
 # A statement no block locates is reported at its caller's line, the first frame
 # outside the package. BRM's own test files are inside the package's directory,
@@ -230,6 +264,7 @@ function harvest_file(mod::Module, path::AbstractString)
     source = read(path, String)
     parsed = Meta.parseall(source; filename=path)
     collect_models!(parsed)
+    collect_written!(parsed)
     task_local_storage(:harvest_dir, dirname(path)) do
         task_local_storage(:SOURCE_PATH, path) do
             harvest_statements(mod, parsed)
@@ -274,5 +309,12 @@ println("\nharvest: ", COUNTS[:statements], " top-level statements, ", COUNTS[:s
     COUNTS[:errors], " other errors")
 for (key, count) in sort!(collect(ERRORS); by=last, rev=true)[1:min(end, 40)]
     println(lpad(count, 6), "  ", key)
+end
+let missed = not_built()
+    println("\nharvest: ", length(WRITTEN) - length(missed), " of ", length(WRITTEN),
+        " written `@brm` blocks built", isempty(missed) ? "" : "; not built, so not read:")
+    for (file, line) in missed
+        println("  ", relpath(file), ":", line)
+    end
 end
 println("======== DONE ========")
