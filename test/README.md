@@ -2915,7 +2915,8 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/do
 ```
 
 `docs_model_pages.jl` evaluates the docs pages built from these two files
-(`docs/src/state-space.md` and `docs/src/wastewater.md`). It runs, in page
+(`docs/src/state-space.md` and `docs/src/wastewater.md`) and
+`docs/src/filtering.md`, built from `research/filtering/model.jl`. It runs, in page
 order and as Documenter does, every `@eval` block that reads the page's research
 source. Those pages find the declaration and the helper prelude by text markers
 such as `StanBlocks.@deffun @juliacompat begin`, so a changed marker fails here

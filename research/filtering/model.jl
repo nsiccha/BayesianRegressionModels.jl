@@ -57,7 +57,7 @@ function filtering_model(data=filtering_fixture(; units=2, days=6).data)
                     state[t] ~ Normal(rho * state[t - 1], tau)
                 end
             end
-            y[i] ~ Poisson(exposure[i] .* exp.(level + offset[i] .+ state))
+            y[i] .~ Poisson.(exposure[i] .* exp.(level + offset[i] .+ state))
         end
     end
 end

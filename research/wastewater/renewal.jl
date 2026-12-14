@@ -188,7 +188,7 @@ function wastewater_brm_model(data = wastewater_brm_fixture())
         @plate for i in eachindex(log_I0)
             infections = ww_renewal(log_rt[rows[i]], g, exp(log_I0[i]))   # g: shared data
             conc[i] = ww_shed(infections, sh)                               # sh: shared data
-            dv[i] ~ Normal(log.(conc[i]) .+ log_scale, sigma_obs)
+            dv[i] .~ Normal.(log.(conc[i]) .+ log_scale, sigma_obs)
         end
     end
 end

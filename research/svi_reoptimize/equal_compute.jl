@@ -147,7 +147,7 @@ svi_pois_model(data) = @brm data begin
     a ~ 1 + (1 | subject)
     b ~ Normal(0, 1)
     @plate for i in eachindex(a)
-        y[i] ~ Poisson(exp.(a[i] .+ b .* x[i]))
+        y[i] .~ Poisson.(exp.(a[i] .+ b .* x[i]))
     end
 end
 

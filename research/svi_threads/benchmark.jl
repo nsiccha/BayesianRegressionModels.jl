@@ -39,7 +39,7 @@ plate_model(data) = @brm data begin
     a ~ 1 + (1 | g | subject)
     b ~ 1 + (1 | g | subject)
     @plate for i in eachindex(a)
-        y[i] ~ Normal(a[i] .+ b[i] .* log.(t[i]), sigma)
+        y[i] .~ Normal.(a[i] .+ b[i] .* log.(t[i]), sigma)
     end
 end
 
