@@ -302,7 +302,7 @@ function rewrite_hsgp(rhs)
     haskey(options, "m") && push!(current_options, "k=$(options["m"])")
     haskey(options, "c") && push!(current_options, "c=$(options["c"])")
     haskey(options, "by") && push!(current_options, "by=$(options["by"])")
-    replacement = "gp($(only(positional))" *
+    replacement = "hsgp($(only(positional))" *
         (isempty(current_options) ? "" : "; " * join(current_options, ", ")) * ")"
     before = match_result.offset == firstindex(rhs) ? "" : rhs[firstindex(rhs):prevind(rhs, match_result.offset)]
     after_start = nextind(rhs, match_result.offset, length(match_result.match))
@@ -516,33 +516,33 @@ function translate_formula(formula, family, route)
         if !isempty(known_se)
             if residual_se == "true"
                 return ("semantic-rewrite",
-                        "loc ~ $rhs\nlog(sigma) ~ $sigma_rhs\n$outcome ~ Normal(loc, sqrt($known_se^2 + sigma^2))",
+                        "loc ~ $rhs\nlog(sigma) ~ $sigma_rhs\n$outcome .~ Normal.(loc, sqrt.($known_se .^ 2 .+ sigma .^ 2))",
                         "known response SE plus residual sigma is semantically expressible, but this exact historical scale combination needs a fresh executable row probe")
             end
-            return ("ready", "loc ~ $rhs\n$outcome ~ Normal(loc, $known_se)",
+            return ("ready", "loc ~ $rhs\n$outcome .~ Normal.(loc, $known_se)",
                     "known response SE moved into the explicit Normal scale; no fractional likelihood weighting implied")
         end
-        return ("ready", "loc ~ $rhs\nlog(sigma) ~ $sigma_rhs\n$outcome ~ Normal(loc, sigma)",
+        return ("ready", "loc ~ $rhs\nlog(sigma) ~ $sigma_rhs\n$outcome .~ Normal.(loc, sigma)",
                 "explicit Normal likelihood; named log-scale sigma predictor uses native linked-predictor syntax")
     elseif family == "lognormal"
-        return ("ready", "loc ~ $rhs\nlog(sigma) ~ 1\n$outcome ~ LogNormal(loc, sigma)",
+        return ("ready", "loc ~ $rhs\nlog(sigma) ~ 1\n$outcome .~ LogNormal.(loc, sigma)",
                 "explicit LogNormal likelihood")
     elseif family == "bernoulli"
-        return ("ready", "log_odds ~ $rhs\n$outcome ~ BernoulliLogit(log_odds)",
+        return ("ready", "log_odds ~ $rhs\n$outcome .~ BernoulliLogit.(log_odds)",
                 "explicit Bernoulli-logit likelihood")
     elseif family == "binomial"
         isempty(trials) && return ("unsupported", "", "binomial size is absent; refusing to guess Bernoulli versus grouped Binomial")
-        return ("ready", "log_odds ~ $rhs\n$outcome ~ BinomialLogit($trials, log_odds)",
+        return ("ready", "log_odds ~ $rhs\n$outcome .~ BinomialLogit.($trials, log_odds)",
                 "trials/cbind response lowered to explicit BinomialLogit")
     elseif family == "poisson"
-        return ("ready", "log_rate ~ $rhs\n$outcome ~ Poisson(exp(log_rate))",
+        return ("ready", "log_rate ~ $rhs\n$outcome .~ Poisson.(exp.(log_rate))",
                 "explicit log-link Poisson likelihood; offset(...) becomes ordinary log exposure")
     elseif family == "ordered_logistic"
         strip(rhs) == "0" && return (
-            "semantic-rewrite", "loc = 0\n$outcome ~ OrderedLogistic(loc)",
+            "semantic-rewrite", "loc = 0\n$outcome .~ OrderedLogistic.(loc)",
             "zero linear predictor is semantically available, but current population lowering rejects an empty `loc ~ 0` predictor; use an explicit vector/scalar binding after a row probe",
         )
-        return ("ready", "loc ~ $rhs\n$outcome ~ OrderedLogistic(loc)",
+        return ("ready", "loc ~ $rhs\n$outcome .~ OrderedLogistic.(loc)",
                 "current proportional-odds likelihood; non-logit historical links need separate review")
     elseif family == "beta"
         unsupported_auxiliary = setdiff(Set(keys(normalized_auxiliary)), Set(["phi"]))
@@ -552,24 +552,24 @@ function translate_formula(formula, family, route)
         # intermediate names currently loses StanBlocks' lpxf expression
         # provenance even though the same inline Beta likelihood is valid.
         phi_rhs = get(normalized_auxiliary, "phi", "1")
-        body = "logit(mu) ~ $rhs\nlog(phi) ~ $phi_rhs\n$outcome ~ Beta(mu * phi, (1 - mu) * phi)"
+        body = "logit(mu) ~ $rhs\nlog(phi) ~ $phi_rhs\n$outcome .~ Beta.(mu .* phi, (1 .- mu) .* phi)"
         return ("ready", body, "mean/precision beta parameterization written explicitly with inline shape expressions")
     elseif family == "gamma"
         unsupported_auxiliary = setdiff(Set(keys(normalized_auxiliary)), Set(["shape", "alpha"]))
         isempty(unsupported_auxiliary) ||
             return ("unsupported", "", "Gamma translation does not implement auxiliary predictors: $(join(sort(collect(unsupported_auxiliary)), ','))")
         shape_rhs = get(normalized_auxiliary, "shape", get(normalized_auxiliary, "alpha", "1"))
-        body = "log(mu) ~ $rhs\nlog(shape) ~ $shape_rhs\nrate = shape / mu\n$outcome ~ Gamma(shape, rate)"
+        body = "log(mu) ~ $rhs\nlog(shape) ~ $shape_rhs\nrate = shape ./ mu\n$outcome .~ Gamma.(shape, rate)"
         return ("ready", body, "mean/shape gamma model converted to Distributions shape/rate")
     elseif family == "weibull"
-        body = "log(scale) ~ $rhs\nlog(shape) ~ 1\n$outcome ~ Weibull(shape, scale)"
+        body = "log(scale) ~ $rhs\nlog(shape) ~ 1\n$outcome .~ Weibull.(shape, scale)"
         return ("ready", body, "explicit Weibull shape/scale likelihood; censoring remains unsupported")
     elseif family == "negativebinomial"
         unsupported_auxiliary = setdiff(Set(keys(normalized_auxiliary)), Set(["phi"]))
         isempty(unsupported_auxiliary) ||
             return ("unsupported", "", "NegativeBinomial2 design does not implement auxiliary predictors: $(join(sort(collect(unsupported_auxiliary)), ','))")
         phi_rhs = get(normalized_auxiliary, "phi", "1")
-        proposed = "log(mu) ~ $rhs\nlog(phi) ~ $phi_rhs\n$outcome ~ NegativeBinomial2(mu, phi)"
+        proposed = "log(mu) ~ $rhs\nlog(phi) ~ $phi_rhs\n$outcome .~ NegativeBinomial2.(mu, phi)"
         return ("ready", proposed,
                 "native linked predictors and the SBBRMI-only NegativeBinomial2(mu,phi) adapter landed at canonical 11031f2; this exact census uses the non-log neg_binomial_2 path on StanBlocks 329a178, while the formerly broken neg_binomial_2_log trace was subsequently fixed in StanBlocks 144188a")
     elseif family == "zero_inflated_poisson"
@@ -577,15 +577,15 @@ function translate_formula(formula, family, route)
     elseif family == "student_t"
         if !isempty(known_se)
             scale = residual_se == "true" ?
-                "sqrt($known_se * $known_se + sigma * sigma)" : known_se
+                "sqrt.($known_se .* $known_se .+ sigma .* sigma)" : known_se
             sigma_decl = residual_se == "true" ? "log(sigma) ~ 1\n" : ""
             return (
                 "semantic-rewrite",
-                "loc ~ $rhs\n$(sigma_decl)$outcome ~ LocationScale(loc, $scale, TDist(nu))",
+                "loc ~ $rhs\n$(sigma_decl)$outcome .~ LocationScale.(loc, $scale, TDist(nu))",
                 "row-varying known response SE composes with the fitted residual sigma inside the LocationScale Student-t scale; the surface is executable, but `nu` remains symbolic until the historical degrees-of-freedom value/prior is recovered",
             )
         end
-        return ("semantic-rewrite", "loc ~ $rhs\nlog(scale) ~ 1\n$outcome ~ LocationScale(loc, scale, TDist(nu))",
+        return ("semantic-rewrite", "loc ~ $rhs\nlog(scale) ~ 1\n$outcome .~ LocationScale.(loc, scale, TDist(nu))",
                 "the SBBRMI-only LocationScale Student-t dispatcher landed at canonical 11031f2 and is executable; each row still needs its historical degrees-of-freedom value/prior recovered before this symbolic `nu` body is faithful")
     elseif family == "beta_binomial"
         isempty(trials) && return ("unsupported", "", "beta-binomial trials are absent; refusing to guess the grouped count denominator")
@@ -593,7 +593,7 @@ function translate_formula(formula, family, route)
         isempty(unsupported_auxiliary) ||
             return ("unsupported", "", "BetaBinomial2 translation does not implement auxiliary predictors: $(join(sort(collect(unsupported_auxiliary)), ','))")
         phi_rhs = get(normalized_auxiliary, "phi", "1")
-        body = "logit(mu) ~ $rhs\nlog(phi) ~ $phi_rhs\n$outcome ~ BetaBinomial2($trials, mu, phi)"
+        body = "logit(mu) ~ $rhs\nlog(phi) ~ $phi_rhs\n$outcome .~ BetaBinomial2.($trials, mu, phi)"
         return ("ready", body,
                 "response trials/vint lowered to the reviewed BetaBinomial2(trials, mean, precision) surface; shape-form BetaBinomial remains available for Julia-native formulas")
     elseif family == "asymmetriclaplace"

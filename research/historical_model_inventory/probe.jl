@@ -46,7 +46,7 @@ split_csv(value) = isempty(value) ? String[] : split(value, ',')
 
 function outcome_name(body)
     matches = collect(eachmatch(
-        r"(?m)^\s*([A-Za-z_]\w*)\s*~\s*(?:Normal|LogNormal|BernoulliLogit|BinomialLogit|BetaBinomial2|Poisson|ZeroInflatedPoisson|NegativeBinomial2|OrderedLogistic|Beta|Gamma|Weibull|LocationScale)\(",
+        r"(?m)^\s*([A-Za-z_]\w*)\s*\.?~\s*(?:Normal|LogNormal|BernoulliLogit|BinomialLogit|BetaBinomial2|Poisson|ZeroInflatedPoisson|NegativeBinomial2|OrderedLogistic|Beta|Gamma|Weibull|LocationScale)\.?\(",
         body,
     ))
     isempty(matches) ? "" : last(matches).captures[1]
@@ -62,13 +62,13 @@ function categorical_columns(formula)
 end
 
 function trial_columns(body)
-    m = match(r"(?:BinomialLogit|BetaBinomial2)\(\s*([^,]+),", body)
+    m = match(r"(?:BinomialLogit|BetaBinomial2)\.?\(\s*([^,]+),", body)
     isnothing(m) && return String[]
     unique([x.match for x in eachmatch(r"\b[A-Za-z_]\w*\b", m.captures[1])])
 end
 
 function scalar_trials(body)
-    m = match(r"BinomialLogit\(\s*(\d+)\s*,\s*log_odds\)", body)
+    m = match(r"BinomialLogit\.?\(\s*(\d+)\s*,\s*log_odds\)", body)
     isnothing(m) ? nothing : parse(Int, m.captures[1])
 end
 
