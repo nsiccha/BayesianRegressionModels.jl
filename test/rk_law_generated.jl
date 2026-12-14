@@ -1,4 +1,4 @@
-# Omitted responses can leave entire law blocks to be drawn by @generate.
+# Omitted responses can leave entire law blocks for RKPPL to draw after the fit.
 # Their standard overlay must reach those calls as well as fitted calls.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Random
@@ -7,13 +7,13 @@ const BRM = BayesianRegressionModels
 const EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
 
 @stestset "generated overlays keep their draws out of the fitted layout" begin
+    # No likelihood term reads `first` or `second`: they are generated.
     main = quote
         fitted ~ scaled(2.0)
-        @generate first ~ scaled(3.0)
-        @generate begin
-            second ~ scaled(4.0)
-            innovation = second.z
-        end
+        y ~ Normal(fitted, 1.0)
+        first ~ scaled(3.0)
+        second ~ scaled(4.0)
+        innovation = second.z
     end
     centred = :(scaled(s) = begin
         value ~ Normal(0, s)
@@ -28,10 +28,11 @@ const EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
         return value
     end)
     control = BRM._RKEmittedProgram([noncentred], main)
-    bound = EXT._rk_target_model(EXT._RKProgram(law))()
-    reference = EXT._rk_target_model(EXT._RKProgram(control))()
+    bound = EXT._rk_target_model(EXT._RKProgram(law))() | (; y=0.3)
+    reference = EXT._rk_target_model(EXT._RKProgram(control))() | (; y=0.3)
     built = build_kernel(bound)
     @test built.layout.total == 1
+    @test Symbol("second.z") in authored_roles(bound).generated
     @test coordinate_names(built.layout) == coordinate_names(build_kernel(reference).layout)
     generated = prepare_generated(bound)
     expected = prepare_generated(reference)

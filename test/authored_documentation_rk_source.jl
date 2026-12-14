@@ -116,14 +116,7 @@ end
     @test DOC_RK_BRM._rk_block_free_reads(documented.defs) == DOC_RK_BRM._rk_block_free_reads(plain.defs)
     @test DOC_RK_BRM._rk_prior_reads(documented, (:y,)) == DOC_RK_BRM._rk_prior_reads(plain, (:y,))
     @test DOC_RK_BRM._rk_free_reads!(Set{Symbol}(), only(documented.defs)) == Set([:tau])
-    selected = DOC_RK_BRM._rk_fitted_source(documented, (:y,))
-    control = DOC_RK_BRM._rk_fitted_source(plain, (:y,))
-    @test DOC_RK_BRM._rk_program_statements(selected) == DOC_RK_BRM._rk_program_statements(control)
-    @test length(selected.main.args) == 4
-    @test all(DOC_RK_BRM._brm_is_doc, selected.main.args)
-    @test DOC_RK_BRM._brm_strip_docs(DOC_RK_BRM._rk_active_observation_source(
-        documented, (:y,), Set([:y]))) ==
-        DOC_RK_BRM._rk_active_observation_source(plain, (:y,), Set([:y]))
+    @test all(DOC_RK_BRM._brm_is_doc, documented.main.args)
     plan = (; columns=Dict(:training_x => [-1., 1.], :y => [.2, .4], :center => [0.]))
     fitted = DOC_RK_BRM._rk_fitted_definitions(documented, plan, Set([:training_x]))
     @test fitted == Dict(:center => Set([:training_x]))

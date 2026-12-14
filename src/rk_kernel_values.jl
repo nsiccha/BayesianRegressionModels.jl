@@ -1467,7 +1467,6 @@ Base.@nospecializeinfer function _brm_rk_composed_kernel_plan(@nospecialize(brmi
             parent(node) isa ExprColumn{typeof(~)} &&
             _brm_observation_name(first(getargs(parent(node)))) !== nothing]
     submodels = _rk_prepare_submodel_values(program)
-    program, kernels = _rk_cells_under_omission(program, kernels, direct, submodels)
     plan = _brm_rk_value_plan(brmi, program, direct; kernels, submodels)
     plan = _rk_with_kernel_observations(plan, kernels, program)
     isempty(_rk_observed_names(plan)) && error("RK backend: kernel program needs at least one observed likelihood")

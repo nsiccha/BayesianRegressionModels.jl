@@ -79,7 +79,7 @@ _brm_start_result(U::AbstractMatrix, ::Integer) = [U[:, k] for k in axes(U, 2)]
 function _brm_laplace_start_draws(rk::RKBRMI, n; rng, ad_backend, subject_group,
         nested_groups, shared_groups, integrate=nothing)
     # An unconditioned program samples nothing: every start is the empty point.
-    rk.plan isa _RKUnconditionedPlan && return zeros(Float64, 0, n)
+    isempty(_rk_layout_coordinate_names(rk)) && return zeros(Float64, 0, n)
     ad = ad_backend === nothing ? _brm_rk_default_ad("brm_start", rk) : ad_backend
     p = try
         integrate === nothing ?

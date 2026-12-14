@@ -15,7 +15,6 @@ function _rk_attach_data_assignments!(plan, assignments, constants)
         _rk_plan_taken(plan), assignments, constants)
     plan
 end
-_rk_attach_data_assignments!(plan::_RKUnconditionedPlan, _assignments, _constants) = plan
 
 _rk_plan_taken(plan::_RKStructuralPlan) = union!(Set{Symbol}(keys(plan.columns)),
     keys(_rk_input_bindings(plan)), keys(_rk_generated_inputs(plan)),

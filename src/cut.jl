@@ -258,79 +258,74 @@ function rk_draw_values(rk::RKBRMI, U::AbstractMatrix, names; submodel=nothing)
     names = Tuple(Symbol.(names))
     U = _brm_cut_draws(U, _rk_layout_coordinate_names(rk); prefix="rk_draw_values")
     cells = _rk_plate_output_cell_names(rk)
+    # A value that reads a parameter no likelihood reaches is a generated
+    # quantity of the model (RKPPL's roles): no graph value of the fitted
+    # kernel, and a fitted point does not determine it.
     if isnothing(submodel)
+        drawn = Tuple(name for name in names if haskey(_rk_generated_sources(rk, names), name))
+        isempty(drawn) || throw(ArgumentError("rk_draw_values: " * join(drawn, ", ") *
+            (length(drawn) == 1 ? " is a generated quantity" : " are generated quantities") *
+            " of this model, which no likelihood reads, so the fitted draws do not " *
+            "determine " * (length(drawn) == 1 ? "it" : "them") *
+            ". Use rk_generated_draws(rk, U; seed)."))
         sources = map(name -> get(cells, name, name), names)
         return _rk_read_draw_columns(rk, U, names, sources, nothing)
     end
+    member, outputs = _rk_member_outputs(rk, submodel, names)
+    drawn = _rk_generated_sources(rk, outputs)
+    isempty(drawn) || throw(ArgumentError("rk_draw_values: reading $names from member " *
+        "`$submodel` requires generated draws for " *
+        join((name for (name, output) in zip(names, outputs) if haskey(drawn, output)), ", ") *
+        ". Use rk_generated_draws(rk, U; seed)."))
+    _rk_read_draw_columns(rk, U, names, map(output -> get(cells, output, output), outputs), member)
+end
+
+# The position of the keyed member `submodel` among its collection's cells, and
+# the `@plate` output holding each of its returned fields `names`.
+function _rk_member_outputs(rk::RKBRMI, submodel, names)
     axis, member = _brm_collection_member(brm_source(rk), submodel, :rk_draw_values)
     fields = _rk_collection_return_outputs(rk.plan, axis)
     missing = setdiff(names, keys(fields))
     isempty(missing) || throw(ArgumentError("rk_draw_values: member `$submodel` has no " *
         "returned graph value $(join(missing, ", ")); available fields: $(Tuple(keys(fields)))"))
-    outputs = map(name -> fields[name], names)
-    if all(in(keys(cells)), outputs)
-        return _rk_read_draw_columns(rk, U, names, map(output -> cells[output], outputs), member)
-    end
-    readout = _rk_keyed_readout(rk)
-    sources = map(output -> readout.cells[output], outputs)
-    _rk_read_draw_columns(readout.backend, U, names, sources, member; readout, submodel)
+    member, map(name -> fields[name], names)
 end
 
-function _rk_read_draw_columns(rk, U, names, sources, member; readout=nothing, submodel=nothing)
-    ports = Tuple(unique(sources))
-    values = if isnothing(readout)
-        read = _rk_value_reader(rk, ports)
-        [read(U[:, k]) for k in axes(U, 2)]
-    else
-        query = _rk_member_value_reader(readout, ports, member)
-        map(eachcol(U)) do u
-            # A field may index by the draw. Check its structural support at
-            # that point before evaluating it. Filler slots must be unread.
-            point = zeros(length(readout.coordinates))
-            point[readout.fitted] = u
-            needed = query.footprint(point)
-            absent = needed === :whole ? readout.absent : intersect(readout.absent, needed)
-            isempty(absent) || throw(ArgumentError("rk_draw_values: reading $names from member " *
-                "`$submodel` requires generated draws for $(join(readout.coordinates[absent], ", ")). " *
-                "Use rk_generated_draws(rk, U; seed)."))
-            query.read(point)
-        end
-    end
-    at(value) = isnothing(member) || !isnothing(readout) ? value : value[member]
+# The generated quantity holding each of `names` that is one in `rk`: a `@plate`
+# output's cells where the program collects them, so a read has one entry per
+# cell as a graph value's does.
+function _rk_generated_sources(rk::RKBRMI, names)
+    cells = _rk_plate_output_cell_names(rk)
+    candidates = map(name -> get(cells, name, name), names)
+    generated = _rk_generated_names(rk, Tuple(unique((names..., candidates...))))
+    Dict{Symbol,Symbol}(name => (source in generated ? source : name)
+        for (name, source) in zip(names, candidates) if name in generated || source in generated)
+end
+
+function _rk_read_draw_columns(rk, U, names, sources, member)
+    read = _rk_value_reader(rk, Tuple(unique(sources)))
+    values = [read(U[:, k]) for k in axes(U, 2)]
+    at(value) = isnothing(member) ? value : value[member]
     NamedTuple{names}(Tuple([at(v[source]) for v in values] for source in sources))
-end
-
-# A collection return can share its cell with a prior absent from the fitted
-# density. Root the member returns in a separate graph. RK's query footprint
-# identifies the packed coordinates the requested fields actually read.
-function _rk_keyed_readout(rk::RKBRMI)
-    _rk_once!(rk.prepared.readout) do
-        roots = [first(axis.path) for axis in _brm_collection_axes(brm_source(rk))
-            if !isempty(axis.path)]
-        emitted = _rk_emit_ast(rk.plan; value_roots=roots)
-        frozen = isnothing(rk.fitted) ? nothing : rk.fitted.frozen
-        backend = _rk_backend_from_plan(parent(rk), rk.plan, brm_source(rk); emitted, frozen)
-        coordinates = _rk_layout_coordinate_names(backend)
-        positions = Dict(name => i for (i, name) in pairs(coordinates))
-        fitted = [positions[name] for name in _rk_layout_coordinate_names(rk)]
-        cells = _rk_plate_output_cell_names(backend)
-        selected = Dict(source => gensym(source) for source in values(cells))
-        (; backend, cells, selected, index=gensym(:member), generator=_RKOnce(), coordinates, fitted,
-            absent=setdiff(eachindex(coordinates), fitted))
-    end
-end
-function _rk_member_value_reader end
-
-function rk_draw_values(rk::RKBRMI, draws::_RKPriorDraws, names; submodel=nothing)
-    target = _rk_prior_values(rk)
-    target.id == draws.binding_id || throw(ArgumentError(
-        "rk_draw_values: generate the prior batch from this fit and use its frozen design replays"))
-    rk_draw_values(target.backend, draws.points, names; submodel)
 end
 
 function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=nothing)
     (; backend, points) = rk_generated_replay(rk, draws)
-    rk_draw_values(backend, points, names; submodel)
+    names = Tuple(Symbol.(names))
+    # A quantity generated on the replay target too is no graph value of its
+    # kernel: RKPPL's generated-quantity query computes it from the batch, on
+    # this design, from the sampled sites the batch carries.
+    member, outputs = isnothing(submodel) ? (nothing, names) :
+        _rk_member_outputs(backend, submodel, names)
+    sources = _rk_generated_sources(backend, outputs)
+    isempty(sources) && return rk_draw_values(backend, points, names; submodel)
+    kept = Tuple(name for (name, output) in zip(names, outputs) if !haskey(sources, output))
+    read = isempty(kept) ? (;) : rk_draw_values(backend, points, kept; submodel)
+    generated = _rk_generated_values(backend, points, draws.generated,
+        Tuple(unique(values(sources))))
+    at(values) = isnothing(member) ? values : [value[member] for value in values]
+    NamedTuple{names}(Tuple(haskey(sources, output) ? at(generated[sources[output]]) : read[name]
+        for (name, output) in zip(names, outputs)))
 end
 
 """
@@ -366,7 +361,6 @@ function rk_generated_replay(rk::RKBRMI, draws::_RKGeneratedBatch;
         _rk_ranked_replay(readout.backend, response_cell_ranks)
     (; backend, points)
 end
-function _rk_generated_points end
 function _rk_ranked_replay end
 
 # Resolve authored fields through the actual property reads emitted by the

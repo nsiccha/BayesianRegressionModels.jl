@@ -352,12 +352,9 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # component's own (a stratified block, era 9) stays non-centred inside an
     # older spelling's component, as that era emitted it.
     emitted = _rk_emit_ast(plan; cell_sources=cells, coordinates, collection_cell,
-        documentation=brm_documentation(instance), value_roots=_brm_component_results(component),
-        laws=nothing)
+        documentation=brm_documentation(instance), laws=nothing)
     stated = _rk_emit_ast(plan; cell_sources=Dict{Symbol,Symbol}(), coordinates=Any[],
-        collection_cell,
-        documentation=brm_documentation(instance), value_roots=_brm_component_results(component),
-        laws=Dict{Symbol,Any}())
+        collection_cell, documentation=brm_documentation(instance), laws=Dict{Symbol,Any}())
     isempty(stated.laws) && (stated = nothing)
     _rk_strip_adaptive_records!(coordinates)
     cell_output = _brm_component_cell_output(component, instance)

@@ -379,7 +379,9 @@ end
 # predictor reads its column, `pop_<target> = pop_<columns>[:, t]`. Its
 # coordinates are `pop_<columns>.beta_pop.<j>.<t>`. The recorded statements are
 # this emission's own, not yet published.
-function _rk_ast_join_shared_designs!(definitions, statements, designs, taken, coordinates)
+function _rk_ast_join_shared_designs!(definitions, statements, designs, taken, coordinates;
+        inactive=Set{Symbol}())
+    active(entry) = !(first(entry.coefficients).predictor in inactive)
     for design in sort!(collect(keys(designs)); by=string)
         record = designs[design]
         entries = record.entries
@@ -394,9 +396,12 @@ function _rk_ast_join_shared_designs!(definitions, statements, designs, taken, c
         for entry in entries
             entry.call.args[3] = _rk_rename_symbols(entry.call.args[3], renames)
         end
-        if !_rk_ast_joint_population!(definitions, statements, taken, coordinates,
-                shared, labels, entries)
-            foreach(entry -> _rk_ast_population_records!(coordinates, entry), entries)
+        # One joint block per role (`_rk_split_predictors`): a block over
+        # fitted and unfitted predictors would be fitted whole.
+        for joined in (filter(active, entries), filter(!active, entries))
+            length(joined) > 1 && _rk_ast_joint_population!(definitions, statements, taken,
+                coordinates, shared, labels, joined) && continue
+            foreach(entry -> _rk_ast_population_records!(coordinates, entry), joined)
         end
     end
     designs
@@ -742,6 +747,88 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     scale_value === nothing || push!(values, scale_value)
     L_value === nothing || push!(values, L_value)
     nu === nothing || push!(values, nu)
+    append!(values, prior_values)
+    push!(statements, _rk_ast_component_call(name, callee, values...))
+    name
+end
+
+# The remaining margins of a shared `|ID|` block whose other `a` margins the
+# block `active` states (`_RKRanefBucket.completes`): `m` margins, drawn given
+# that block so that all `K = a + m` have the whole block's law,
+# `LKJCholesky(K, eta)` with each margin's own scale. Row `j = a + r` of the
+# whole block's Cholesky factor is `[sqrt(y) * u / norm(u), sqrt(1 - y)]`, with a
+# squared radius `y ~ Beta((j - 1) / 2, eta + (K - j) / 2)` and a direction `u`
+# uniform on the sphere (a normalized standard normal vector), independently of
+# the rows above it (the onion construction of Lewandowski, Kurowicka and Joe
+# 2009, as SBBRMI's completion, src/sb_marginal_ranef.jl). A level's effect on
+# margin `j` is then `tau[r]` times that row applied to the level's standardized
+# values: those of the stated block, recovered from its effects, scales and
+# factor (the names every parametrization of that block has), then this
+# component's own draws of the margins before `j`, and a new one.
+#
+# Nothing but the block's remaining predictors reads this component, so RKPPL
+# draws it after the fit when no likelihood term reads them, and samples it
+# when one does.
+function _rk_ast_group_completion!(definitions, statements, taken, name, group, active,
+        a, m, eta, priors; fitted_levels=false)
+    K = a + m
+    radius(r) = Symbol(:radius_, r)
+    direction(r) = Symbol(:direction_, r)
+    column(r) = Symbol(:column_, r)
+    priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
+        (:g, :b, :scale, :factor, :eta, :tau, :standardized, :innovation,
+            (Symbol(stem, r) for stem in (:tau_, :radius_, :direction_, :column_) for r in 1:m)...))
+    index = Expr(:call, :(:), 1, m)
+    rows = fitted_levels ? :(1:length(g)) : :(1:length(levels(g)))
+    body = Expr(:block)
+    append!(body.args, _rk_ast_group_scales(priors, index))
+    for r in 1:m
+        j = a + r
+        push!(body.args, Expr(:call, :~, radius(r), Expr(:call, :Beta, (j - 1) / 2,
+            j == K ? :eta : Expr(:call, :+, :eta, (K - j) / 2))))
+        push!(body.args, Expr(:call, :.~, Expr(:ref, direction(r), Expr(:call, :(:), 1, j - 1)),
+            _rk_ast_dotted(:Normal, 0, 1)))
+    end
+    push!(body.args, Expr(:call, :.~, Expr(:ref, :innovation, rows, index),
+        _rk_ast_dotted(:Normal, 0, 1)))
+    push!(body.args, Expr(:(=), :standardized, a == 1 ? :(b ./ scale[1]) : :((b ./ transpose(scale)) / transpose(factor))))
+    for r in 1:m
+        j = a + r
+        along = r == 1 ? :(standardized * $(direction(r))) :
+            :(standardized * $(direction(r))[1:$a])
+        for q in 1:r-1
+            along = :($along .+ innovation[:, $q] .* $(direction(r))[$(a + q)])
+        end
+        push!(body.args, :($(column(r)) = tau[$r] .* (
+            sqrt($(radius(r)) / sum(abs2, $(direction(r)))) .* ($along) .+
+            sqrt(1 - $(radius(r))) .* innovation[:, $r])))
+    end
+    push!(body.args, Expr(:return, Expr(:call, :hcat, (column(r) for r in 1:m)...)))
+    arguments = Any[:g, :b, :scale]
+    a > 1 && push!(arguments, :factor)
+    push!(arguments, :eta)
+    append!(arguments, prior_inputs)
+    stated = a == 1 ? "margin `b` (its effects, with scale `scale[1]`)" :
+        "`$a` margins `b` (their effects, with scales `scale` and correlation factor `factor`)"
+    doc = @_rk_definition_doc """
+        The remaining $(m == 1 ? "margin" : "`$m` margins") of a block of group-level effects of grouping `g` whose other
+        $stated are stated apart.
+
+        All `$K` margins together are one block of correlated effects, with the Cholesky
+        factor of their correlation distributed as `LKJCholesky($K, eta)`. Row `j` of that
+        factor, for the remaining margin `j - $a`, is `[sqrt(y) * u / norm(u), sqrt(1 - y)]`
+        with squared radius `y = radius_<j - $a> ~ Beta((j - 1) / 2, eta + ($K - j) / 2)`
+        and direction `u = direction_<j - $a>[1:j - 1] ~ Normal(0, 1)`. A level's effect on
+        that margin is its scale `tau[j - $a]` (drawn from its prior) times that row applied
+        to the level's standardized values: `standardized`, those of the stated margins,
+        then `innovation[1:length(levels(g)), 1:$m] ~ Normal(0, 1)`, one new value per
+        remaining margin. Returns the level-by-margin matrix of the remaining margins, one
+        row per level of `g` in order.$(_rk_prior_inputs_doc(prior_inputs))"""
+    callee = _rk_ast_shared_definition!(definitions, taken, "brm_group_effects_completion",
+        arguments, body; doc)
+    values = Any[group, active, Expr(:., active, QuoteNode(:tau))]
+    a > 1 && push!(values, Expr(:., active, QuoteNode(:L)))
+    push!(values, eta)
     append!(values, prior_values)
     push!(statements, _rk_ast_component_call(name, callee, values...))
     name

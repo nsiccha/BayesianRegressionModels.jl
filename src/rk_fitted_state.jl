@@ -208,13 +208,14 @@ Base.@nospecializeinfer function _rk_recorded_fits(@nospecialize(rk::RKBRMI))
         template = brm_source(rk)
         _rk_fitted_replay_plan(template, _rk_brmi_data(template), rk.fitted.state;
             resample_groups=rk.fitted.resample, held_out=_rk_held_out_names(rk.plan),
-            record, prefix="brm_fitted_state")
+            record, prefix="brm_fitted_state", inactive=_rk_plan_inactive(rk.plan))
         return record
     end
     training = _rk_frozen_training(parent(rk))
     constants = _rk_fitted_constants(rk)
-    _brm_with_frozen_replay(_RKFrozenPlanning(parent(rk), _rk_held_out_names(rk.plan), nothing,
-        constants), _BRMFrozenReplay(training, Set{Symbol}(), nothing, record))
+    _brm_with_frozen_replay(_RKFrozenPlanning(parent(rk), _rk_held_out_names(rk.plan),
+        constants, nothing, _rk_plan_inactive(rk.plan)),
+        _BRMFrozenReplay(training, Set{Symbol}(), nothing, record))
     record
 end
 
@@ -1089,7 +1090,7 @@ end
 Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::BRMI),
         @nospecialize(new_data), state::BRMFittedState; @nospecialize(resample_groups=()),
         @nospecialize(held_out=state.held_out), prefix="RK data-free replay",
-        @nospecialize(record=nothing))
+        @nospecialize(record=nothing), @nospecialize(inactive=nothing))
     state.format == _BRM_FITTED_STATE_FORMAT || error(
         "$prefix: a format-$(state.format) fitted state; this BRM reads format " *
         "$_BRM_FITTED_STATE_FORMAT, so export it again from the fit")
@@ -1109,24 +1110,32 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         haskey(state.columns, name) && !_brm_df_has_column(new_data, name) &&
             (absent[name] = _BRMAbsentResponse{state.columns[name]}(name))
     end
+    # A response the replay holds out is conditioned on without its values,
+    # like one its design omits.
+    for name in _rk_held_out_selection(template, held_out)
+        haskey(state.columns, name) &&
+            (absent[name] = _BRMAbsentResponse{state.columns[name]}(name))
+    end
     merge!(absent, _rk_omitted_scalars(state.scalars, new_data))
     rebound = _brm_rebind_brmi(_rk_declare_scalars(_brm_resolve_optional_priors(template),
         state.scalars), _BRMReplayData(new_data, absent))
     training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
     frozen = _BRMFrozenReplay(training, groups, state.fits, record)
     # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
-    planning = _RKFrozenPlanning(rebound, held_out, nothing, state.constants)
+    planning = _RKFrozenPlanning(rebound, held_out, state.constants, nothing,
+        something(inactive, ()))
     # A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them
     # so; the state does not record the choice, its program does.
     completions = _rk_stored_completion_mode(state.program,
         () -> _rk_value_completions(_brm_with_frozen_replay(planning, frozen)))
-    completions === :centered || (planning = _RKFrozenPlanning(rebound, held_out, nothing,
-        state.constants, (completions, nothing)))
+    extend = completions === :centered ? nothing : (completions, nothing)
+    planning = _RKFrozenPlanning(rebound, held_out, state.constants, extend,
+        something(inactive, ()))
     replan() = _brm_with_frozen_replay(planning, frozen)
     # A state of the smooth-term spelling through 0.2.440 is planned in that
     # spelling first: its plan names the terms as the state's fits do
     # (src/rk_smooth_replay.jl).
-    older_plan = nothing
+    older_plan = ids = nothing
     if _rk_older_smooth_program(state.program)
         older_plan, ids = _rk_recording_smooth_ids(() -> _rk_with_legacy_smooth(replan))
         plan, _ = _rk_with_older_smooth_ids(replan, ids)
@@ -1136,6 +1145,23 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     documentation = brm_documentation(template)
     records = Any[]
     emitted = _rk_emit_ast(plan; documentation, coordinates=records)
+    # A fit states the blocks of the predictors it fits apart from those of the
+    # predictors it does not (`_rk_split_predictors`). The state does not record
+    # which those were; its program does. When the model stated whole is not the
+    # stored program, the roles RKPPL finds in it decide, as they did for the fit.
+    if inactive === nothing && first(_rk_recognised_fitted_state(state, plan, emitted,
+            documentation; prefix)) === nothing
+        fit_inputs = _rk_frozen_subset(state,
+            _rk_resampled_fit_inputs(state, Tuple(sort!(collect(groups)))))
+        decision = _rk_split_predictors(plan, _rk_emitted_roles(emitted, plan, fit_inputs))
+        if !isempty(decision)
+            planning = _RKFrozenPlanning(rebound, held_out, state.constants, extend, decision)
+            plan = older_plan === nothing ? replan() :
+                first(_rk_with_older_smooth_ids(replan, ids))
+            empty!(records)
+            emitted = _rk_emit_ast(plan; documentation, coordinates=records)
+        end
+    end
     state = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan,
         older_plan)
     if stored != declaration
@@ -1455,8 +1481,10 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     coordinates === :growing && !isempty(resample_groups) && throw(ArgumentError(
         "$prefix: growing windows retain the fitted group levels"))
     groups = _rk_resample_group_set(template, resample_groups; prefix)
+    # A replay of a data-free backend keeps the roles that backend was stated in.
     plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
-        resample_groups=groups, held_out, prefix)
+        resample_groups=groups, held_out, prefix,
+        inactive=previous === nothing ? nothing : _rk_plan_inactive(previous.plan))
     groups = Tuple(sort!(collect(groups)))
     frozen = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
     program, bound, model = _rk_fitted_build(emitted, plan, frozen, previous;
@@ -1488,6 +1516,9 @@ end
 function _rk_frozen_values end
 function _rk_fitted_build end
 function _rk_frozen_subset end
+# The role RKPPL's activity analysis gives each authored name of an emitted
+# program bound as `plan` binds it (ReactiveKernels package extension).
+function _rk_emitted_roles end
 
 function Base.show(io::IO, state::BRMFittedState)
     print(io, "BRMFittedState(", length(state.fitted.values), " fitted value",

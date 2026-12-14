@@ -1,6 +1,5 @@
-# Keep the full statistical program and its coordinate declarations when a
-# response is withheld. Selection changes ordinary emitted observation source;
-# it never edits an already-lowered RKPPL plan or caller-owned data.
+# The full statistical program with a selection of its responses held out: the
+# plan of the fit that observes them, and the names whose values stay unbound.
 struct _RKHeldOutPlan{P}
     parent::P
     held_out::Set{Symbol}
@@ -8,29 +7,6 @@ end
 _rk_extent_bindings(plan::_RKHeldOutPlan) = _rk_extent_bindings(plan.parent)
 _rk_input_bindings(plan::_RKHeldOutPlan) = _rk_input_bindings(plan.parent)
 _rk_generated_input_entries(plan::_RKHeldOutPlan) = _rk_generated_input_entries(plan.parent)
-
-# An unconditioned BRM program whose prior mass is constant forward-
-# simulates. Its declarations belong to generation, not to an HMC coordinate
-# pack: the fitted density is empty, and the parameter and readout graph is
-# prepared when requested. `responses` are its omitted top-level responses
-# (`_rk_omitted_responses`), `columns` its data.
-struct _RKUnconditionedPlan
-    responses::Tuple{Vararg{Symbol}}
-    columns::Dict{Symbol,Any}
-    replay::Union{Nothing,NamedTuple}
-end
-_rk_plan_summary(plan::_RKUnconditionedPlan) =
-    "unconditioned program (zero fitted coordinates; omitted responses: " *
-    (isempty(plan.responses) ? "none" : join(plan.responses, ", ")) * ")"
-_rk_observed_names(::_RKUnconditionedPlan) = ()
-_rk_emit_ast(::_RKUnconditionedPlan; documentation=(), laws=nothing) =
-    _RKEmittedProgram(Expr[], Expr(:block), Pair{Symbol,Any}[])
-
-# The same prior fit has a second graph for generation and readouts. Its
-# omitted responses are what distinguishes an omitted outcome from an ordinary
-# prior with sampled arguments. Cell-local outcomes are handled by the cell
-# planner using their original formals and data bindings.
-_rk_prior_response_names(plan::_RKUnconditionedPlan) = plan.responses
 
 # The omitted top-level responses of `brmi`: each unbound sampled declaration
 # that is an observation rather than a prior. This is the classification the
@@ -84,88 +60,6 @@ function _rk_dirichlet_law(@nospecialize(expression::ExprColumn{typeof(~)}))
     rhs isa ExprColumn && getf(rhs) === Dirichlet
 end
 
-# The declarations of `brmi` whose restricted law's mass moves with a sampled
-# value: the law's arguments or bounds read a sampled declaration, or a value
-# computed from one, and the law is not a zero-centred Normal on `[0, Inf)`,
-# whose mass is one half whatever its scale (`_rk_constant_restriction_mass`).
-# Forward sampling such a declaration's normalized truncation would change the
-# joint law, so prior draws refuse it. `@brm` reads `restricted(D(args...),
-# lower, upper)` as the declaration-bound law `D(args...; lower, upper)`
-# (`_brm_restricted_law`), so the bounds are the law's keywords.
-Base.@nospecializeinfer function _rk_moving_restrictions(@nospecialize(brmi::BRMI))
-    program = _brm_prepare_program(brmi)
-    byname = Dict(op.name => op for op in program.operations)
-    sampled = Set{Symbol}()
-    found = Symbol[]
-    for key in program.order
-        op = byname[key]
-        refs = _rk_law_references(op.expression)
-        if op.role === :parameter
-            law = last(getargs(op.expression, 2))
-            _rk_bounded_law(law) && !isdisjoint(refs, sampled) &&
-                !_rk_half_normal_restriction(law) && push!(found, key)
-            push!(sampled, key)
-        elseif !isdisjoint(refs, sampled)
-            push!(sampled, key)
-        end
-    end
-    sort!(found)
-end
-_rk_literal(x, value) = x isa Number && x == value ||
-    x isa NamedColumn && value == Inf && name(x) === :Inf
-# A measured covariate's true values (`me(x, sd)`, the latent `me_x`) stay
-# sampled in a prior-only program too: the measurement `x` is data and
-# conditions them, so forward simulation from their prior alone would ignore
-# it. The Stan backend's prior-only program keeps `me_x` a parameter.
-function _rk_measured_latents!(names, @nospecialize(x))
-    x isa NamedColumn && return _rk_measured_latents!(names, parent(x))
-    x isa ExprColumn || return names
-    if getf(x) === me && !isempty(getargs(x)) && first(getargs(x)) isa NamedColumn
-        push!(names, Symbol(:me_, name(first(getargs(x)))))
-    end
-    _brm_foreach_child((@nospecialize(a)) -> _rk_measured_latents!(names, a), x)
-    names
-end
-
-# What keeps a prior-only program from forward simulation: its moving
-# restrictions and its measured covariates' latent values.
-Base.@nospecializeinfer function _rk_prior_kept_sampled(@nospecialize(brmi::BRMI))
-    measured = Symbol[]
-    foreach(x -> _rk_measured_latents!(measured, x), _brm_operation_values(brmi))
-    sort!(unique!(vcat(_rk_moving_restrictions(brmi), measured)))
-end
-
-_rk_bounded_law(@nospecialize(law)) =
-    law isa ExprColumn && getf(law) !== truncated &&
-        (any(in((:lower, :upper)), keys(getkwargs(law))) || _rk_bounded_family_by(law))
-# A `family_by` law whose own laws are restricted: an entry drawn from its law
-# conditional on those bounds is that law's only when its arguments are fixed.
-_rk_bounded_family_by(@nospecialize(law::ExprColumn)) = getf(law) === family_by &&
-    any(getargs(law)[2:end]) do l
-        l isa ExprColumn && getf(l) === restricted && (l = _brm_restricted_law(l))
-        _rk_bounded_law(l) && !_rk_half_normal_restriction(l)
-    end
-function _rk_half_normal_restriction(@nospecialize(law::ExprColumn))
-    bounds = getkwargs(law)
-    getf(law) === Normal && length(getargs(law)) == 2 && _rk_literal(first(getargs(law)), 0) &&
-        haskey(bounds, :lower) && _rk_literal(bounds[:lower], 0) &&
-        (!haskey(bounds, :upper) || _rk_literal(bounds[:upper], Inf))
-end
-
-Base.@nospecializeinfer function _rk_prior_value_plan(@nospecialize(brmi::BRMI),
-        response_names; @nospecialize(value_roots=nothing))
-    entries = filter(p -> first(p) ∉ response_names, _brm_operation_entries(brmi))
-    source = BRMI((; entries...), brmi.documentation)
-    program = _brm_prepare_program(source;
-        context=_brm_backend_context(source; retain_mm_sources=true))
-    kernels = _rk_prepare_kernel_values(program)
-    submodels = _rk_prepare_submodel_values(program)
-    roots = value_roots === nothing ? Tuple(op.name for op in program.operations
-        if op.role in (:parameter, :assignment, :predictor)) : value_roots
-    values = _brm_rk_value_plan(source, program, (); kernels, submodels, value_roots=roots)
-    isempty(kernels) ? values : _rk_with_kernel_observations(values, kernels, program)
-end
-
 # The module authoring the model's cells, where the Stan program reads the
 # functions they call; no keyword without a cell.
 Base.@nospecializeinfer function _rk_cell_module(@nospecialize(brmi::BRMI))
@@ -174,172 +68,52 @@ Base.@nospecializeinfer function _rk_cell_module(@nospecialize(brmi::BRMI))
     (; mod=_brm_inline_scope(first(getargs(last(first(operations))))))
 end
 
-Base.@nospecializeinfer function _rk_has_bound_observation(@nospecialize(brmi::BRMI))
-    # Bound formula observations, including kernel-cell inputs, use the
-    # ordinary planner. Empty bound arrays still retain this fitted role.
-    for node in _brm_operation_values(brmi)
-        node isa NamedColumn || continue
-        operation = parent(node)
-        operation isa ExprColumn{typeof(~)} || continue
-        lhs, rhs = getargs(operation, 2)
-        _brm_observation_name(lhs) === nothing || return true
-        if rhs isa ExprColumn && getf(rhs) isa BRMComponent
-            nested = _brm_component_instance(getf(rhs), rhs)
-            _rk_has_bound_observation(nested) && return true
-        end
-        rhs isa ExprColumn && getf(rhs) === kernel || continue
-        args = getargs(rhs)
-        isempty(args) && continue
-        parts = _sb_kernel_lambda_parts(first(args))
-        parts === nothing && continue
-        params, body = parts
-        for (param, column) in zip(params, args[2:end])
-            _sb_cell_param_observed(body, param) || continue
-            _brm_observation_name(column) === nothing || return true
-        end
-        _rk_cell_component_observes(body, _brm_inline_scope(first(args))) && return true
-    end
-    false
-end
-
-# A component a cell calls observes each input its body samples. A component
-# collection calls one per record and passes the record's fields as inputs
-# (`record.y[s] .~ Normal.(loc[s], record.scale)`), and only the fields its
-# records carry, so a sampled input is bound data, as the Stan backend's
-# triage counts the collection's fits.
-function _rk_cell_component_observes(body, scope)
-    found = false
-    function walk(x)
-        (found || !(x isa Expr)) && return
-        if _rk_sampling_statement(x)
-            component = _brm_component_cell_head(x.args[3], scope)
-            component isa BRMComponent && _rk_component_observes_input(component) &&
-                return (found = true)
-        end
-        foreach(walk, x.args)
-    end
-    # A cell's body is its statements (`_sb_kernel_lambda_parts`).
-    foreach(walk, body isa AbstractVector ? body : (body,))
-    found
-end
-function _rk_component_observes_input(component::BRMComponent)
-    inputs = Set{Symbol}(component.inputs)
-    found = false
-    function walk(x)
-        (found || !(x isa Expr)) && return
-        _rk_sampling_statement(x) && _rk_lhs_root(x.args[2]) in inputs && return (found = true)
-        foreach(walk, x.args)
-    end
-    foreach(walk, _brm_component_parts(component.source).body)
-    found
-end
-_rk_sampling_statement(x) = Meta.isexpr(x, :call, 3) && first(x.args) in (:~, :.~)
-_rk_lhs_root(x::Symbol) = x
-_rk_lhs_root(x::Expr) = x.head in (:ref, :.) && !isempty(x.args) ? _rk_lhs_root(first(x.args)) : nothing
-_rk_lhs_root(_) = nothing
-Base.@nospecializeinfer function _rk_unconditioned_plan(@nospecialize(brmi::BRMI))
-    _rk_has_bound_observation(brmi) && return nothing
-    responses = _rk_omitted_responses(brmi)
-    kept = _rk_moving_restrictions(brmi)
-    # A moving restriction tilts the joint prior. Keep that declaration and
-    # its dependency closure sampled; unrelated normalized priors and omitted
-    # responses still contribute no fitted coordinates or density.
-    isempty(kept) || return _rk_prior_value_plan(brmi, responses; value_roots=kept)
-    _RKUnconditionedPlan(responses, _rk_training_columns(brmi), nothing)
-end
 function Base.getproperty(plan::_RKHeldOutPlan, field::Symbol)
     field in (:parent, :held_out) ? getfield(plan, field) :
         getproperty(getfield(plan, :parent), field)
 end
 
-function _rk_check_prior_drawable(@nospecialize(brmi::BRMI))
-    # With moving mass a restricted prior stays sampled, as does a measured
-    # covariate's latent. Forward sampling them would change the joint law.
-    sampled = _rk_prior_kept_sampled(brmi)
-    isempty(sampled) || throw(ArgumentError(
-        "RK prior draws require a fully generative prior. The model keeps sampled parameters: " *
-        join(sampled, ", ") * "."))
-    nothing
-end
-function _rk_prior_value_backend(rk::RKBRMI)
-    brmi = parent(rk)
-    _rk_check_prior_drawable(brmi)
-    prior_responses = _rk_prior_response_names(rk.model_plan)
-    plan = _brm_rk_plan(brmi; prior_responses)
-    _rk_backend_from_plan(brmi, plan, brm_source(rk))
-end
 function _rk_backend_from_plan end
 
-# A restriction whose entire joint prior forward-simulates draws from the
-# base law conditional on its bounds. The placement check above is essential:
-# dropping the probability of those bounds can otherwise bias ancestors.
-# Change only the law of a sampling site in the generator's private source.
-function _rk_prior_rng_expr(x::Expr, normalize, in_law=false)
-    args = copy(x.args)
-    if in_law && x.head in (:call, :.) && !isempty(args) && args[1] === :restricted && normalize(x)
-        args[1] = :truncated
-    end
-    sampled = Meta.isexpr(x, :call, 3) && args[1] in (:~, :.~)
-    for i in eachindex(args)
-        args[i] isa Expr || continue
-        args[i] = _rk_prior_rng_expr(args[i], normalize, in_law || (sampled && i == 3))
-    end
-    Expr(x.head, args...)
+# A response the data hold no column for is an ordinary unobserved site of the
+# model. Declare it as a response without values, so planning gives it and
+# everything it reads their place in the one emitted program. It is not among
+# the names a lowering conditions on (`_rk_conditioned_names`): RKPPL's
+# activity analysis decides which sites the sampler fits and which are
+# generated quantities.
+Base.@nospecializeinfer function _rk_declare_omitted_responses(@nospecialize(brmi::BRMI))
+    omitted = _rk_omitted_response_columns(brmi)
+    isempty(omitted) && return brmi
+    _brm_rebind_brmi(brmi, _BRMReplayData((;), merge(_rk_training_columns(brmi), omitted)))
 end
 
-function _rk_prior_rng_source(emitted::_RKEmittedProgram, normalize=Returns(true))
-    main = _rk_prior_rng_expr(emitted.main, normalize)
-    defs = map(def -> _rk_prior_rng_expr(def, normalize), emitted.defs)
-    laws = Dict{Symbol,Any}(name => _RKLawOverlay(Any[s isa Expr ? _rk_prior_rng_expr(s, normalize) : s
-        for s in overlay.statements]) for (name, overlay) in emitted.laws)
-    main == emitted.main && defs == emitted.defs && laws == emitted.laws && return emitted
-    _RKEmittedProgram(defs, main, emitted.bindings, emitted.reusable_code, laws)
-end
+# The names a lowering conditions on: the plan's responses that the model
+# observes. An omitted response is planned and emitted like any response and
+# is no observation.
+_rk_conditioned_names(plan) = Tuple(name for name in _rk_observed_names(plan)
+    if !_rk_omitted_column(get(plan.columns, name, nothing)))
 
-# Slice the augmented program in reverse dependency order. Fitted declarations
-# are inputs to generation. Within a collection plate retain the original
-# sampling call and the cell locals on which its arguments depend.
-function _rk_generation_statements(statements, roots, fitted, block_reads)
-    needed = setdiff(Set{Symbol}(roots), fitted)
-    kept = Any[]
-    for statement in Iterators.reverse(statements)
-        outputs = _rk_source_outputs!(Set{Symbol}(), statement)
-        isdisjoint(outputs, needed) && continue
-        body = _rk_plate_body(statement)
-        if body !== nothing
-            plate = _brm_undoc(statement)
-            loop = last(plate.args)
-            cells = _rk_generation_statements(body, intersect(needed, outputs), Set{Symbol}(), block_reads)
-            statement = Expr(:macrocall, plate.args[1:2]...,
-                Expr(:for, first(loop.args), Expr(:block, cells...)))
-        end
-        push!(kept, statement)
-        setdiff!(needed, outputs)
-        reads = _rk_source_references(statement, block_reads)
-        union!(needed, setdiff!(reads, fitted))
-    end
-    reverse!(kept)
-end
+# A plan's activity decision.
+_rk_plan_inactive(plan::_RKStructuralPlan) = plan.inactive
+_rk_plan_inactive(plan::_RKValuePlan) = plan.regression.inactive
+_rk_plan_inactive(plan::_RKHeldOutPlan) = _rk_plan_inactive(plan.parent)
 
-# Expose the physical sampled declarations under their native parameter paths.
-# The returned component value can omit a local needed on a different design.
-function _rk_generated_source(fit, full, paths)
-    fitted = Set{Symbol}()
-    foreach(s -> _rk_source_outputs!(fitted, s), fit.main.args)
-    generated = _rk_generation_statements(full.main.args, first.(paths), fitted,
-        _rk_block_free_reads(full.defs))
-    taken = _rk_source_symbols!(Set{Symbol}(), full.main)
-    aliases = map(paths) do path
-        length(path) == 1 && return only(path)
-        field = foldl((base, name) -> Expr(:., base, QuoteNode(name)), path)
-        alias = _rk_ast_fresh_name(join(path, "_"), taken)
-        push!(generated, Expr(:(=), alias, field))
-        alias
-    end
-    block = Expr(:macrocall, Symbol("@generate"), LineNumberNode(0), Expr(:block, generated...))
-    source = _rk_with_main(full, Expr(:block, fit.main.args..., block))
-    (; source, aliases)
+# What to plan `plan`'s model with next, given RKPPL's `roles` of its lowered
+# program (`authored_roles`): the predictors that are no part of the fit while
+# other predictors are. A joint population block and a shared `|ID|` block are
+# one sampled site each, which RKPPL fits whole when a likelihood term reads
+# any part of it. Stating them once per role leaves the sampler the active part
+# and makes the rest a generated quantity. SBBRMI splits its shared blocks the
+# same way, from StanBlocks' traced placement (`sb_marginal_ranef.jl`).
+# Correctness never depends on the decision: either statement is the same
+# prior. Empty when all predictors have one role.
+function _rk_split_predictors(plan, roles)
+    unfitted = union!(Set{Symbol}(roles.generated), roles.unreached)
+    names = Symbol[predictor.name for predictor in _rk_replay_predictors(plan)]
+    inactive = Set{Symbol}(name for name in names if name in unfitted)
+    isempty(inactive) || length(inactive) == length(names) ? Set{Symbol}() : inactive
 end
+_rk_omitted_column(column) = column isa _BRMAbsentResponse && column.omitted
 
 _rk_plan_summary(plan::_RKHeldOutPlan) =
     _rk_plan_summary(plan.parent) * " (withheld: " *
@@ -348,8 +122,17 @@ _rk_plan_summary(plan::_RKHeldOutPlan) =
 # Compilation of preparation must not scale with the entire BRMI source type.
 # This barrier applies only to planning; emitted numerical kernels retain their
 # ordinary specialization and contain exactly the same source and data.
+# `inactive`: the predictors RKPPL's activity analysis found unfitted on a first
+# lowering of this model while it fits others (`_rk_split_predictors`).
 Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI); held_out=(),
-        fitted_constants=(_name, _source) -> nothing, prior_responses=nothing)
+        fitted_constants=(_name, _source) -> nothing, inactive=())
+    task_local_storage(_RK_INACTIVE_PREDICTORS, Set{Symbol}(inactive)) do
+        _brm_rk_role_plan(brmi, held_out, fitted_constants)
+    end
+end
+Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI), held_out,
+        fitted_constants)
+    brmi = _rk_hold_out_values(_rk_declare_omitted_responses(brmi), held_out)
     # Model code follows Julia, also in a model no builder finalized.
     brmi = _brm_resolve_prior_addresses(
         _rk_julia_calls_differentiate(_brm_julia_values(brmi; final=true)))
@@ -363,8 +146,7 @@ Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI); held_ou
     brmi, assignments = _brm_resolve_data_assignments(brmi; prefix="RK backend")
     selected = _rk_held_out_selection(brmi, held_out)
     known_scalars = Ref{Any}(nothing)
-    original = isnothing(prior_responses) ? _brm_rk_unselected_plan(brmi, known_scalars) :
-        _rk_prior_value_plan(brmi, prior_responses)
+    original = _brm_rk_unselected_plan(brmi, known_scalars)
     _rk_attach_data_assignments!(original, assignments, constants)
     _rk_define_read_scalars!(original, known_scalars[])
     isempty(selected) ? original : _RKHeldOutPlan(original, selected)
@@ -552,24 +334,6 @@ function _rk_source_outputs!(names, statement)
     end
     names
 end
-function _rk_source_observes(statement, conditioned)
-    statement isa Expr || return false
-    statement.head === :call && length(statement.args) == 3 &&
-        first(statement.args) in (:~, :.~) &&
-        _rk_emitted_observation_name(statement.args[2]) in conditioned && return true
-    statement.head in (:macrocall, :for, :block) &&
-        return any(arg -> _rk_source_observes(arg, conditioned), statement.args)
-    false
-end
-function _rk_source_samples(statement)
-    statement isa Expr || return false
-    statement.head === :call && length(statement.args) == 3 &&
-        first(statement.args) in (:~, :.~) && return true
-    statement.head in (:macrocall, :for, :block) &&
-        return any(_rk_source_samples, statement.args)
-    false
-end
-
 function _rk_source_references(statement, block_reads)
     names = _rk_source_symbols!(Set{Symbol}(), statement)
     pending = collect(names)
@@ -581,97 +345,28 @@ function _rk_source_references(statement, block_reads)
     names
 end
 
-# Fitted density follows the original observation graph. Independent priors
-# never used by any response become generated draws on the Stan route. Resolve
-# this before withholding, so a parameter used by a held-out response stays.
-# A compound plate remains atomic; its declared block geometry is preserved.
-#
-# An authored value no response reads (`retained`: a `@plate` output, an `=`
-# assignment, a formula predictor) stays a named graph value when everything
-# it needs is deterministic over what the fitted program already computes. It
-# adds no density, coordinate or Jacobian, a query plans it only when asked,
-# and a caller can request it by the name it was written under.
-#
-# The coordinate records the emission filed for a removed declaration leave
-# with it (`_rk_drop_unfitted_records!`), so the semantic inventory describes
-# the fitted program's packed coordinates and nothing else.
-#
-# Required outputs and their dependencies stay even when no local observation
-# reads them. These include a component's return fields, which its caller
-# reads, and terms that contribute their own density (grouped completions
-# and observed submodel calls).
-function _rk_fitted_source(emitted, conditioned; retained=(), coordinates=nothing,
-        required=())
-    isempty(conditioned) && return emitted
-    statements = emitted.main.args
-    outputs = [_rk_source_outputs!(Set{Symbol}(), statement) for statement in statements]
-    block_reads = _rk_block_free_reads(emitted.defs)
-    references = [_rk_source_references(statement, block_reads) for statement in statements]
-    kept = [_rk_source_observes(statement, conditioned) ||
-        !isdisjoint(outputs[i], required) for (i, statement) in enumerate(statements)]
-    needed = Set{Symbol}()
-    for i in eachindex(statements)
-        kept[i] && union!(needed, references[i])
-    end
-    changed = true
-    while changed
-        changed = false
-        for i in eachindex(statements)
-            (kept[i] || isempty(intersect(outputs[i], needed))) && continue
-            kept[i] = true
-            union!(needed, references[i])
-            changed = true
-        end
-    end
-    for i in eachindex(statements)
-        (kept[i] || isdisjoint(outputs[i], retained)) && continue
-        closure, reads = Set([i]), copy(references[i])
-        changed = true
-        while changed
-            changed = false
-            for j in eachindex(statements)
-                (kept[j] || j in closure || isdisjoint(outputs[j], reads)) && continue
-                push!(closure, j)
-                union!(reads, references[j])
-                changed = true
-            end
-        end
-        any(j -> _rk_source_samples(statements[j]), closure) && continue
-        foreach(j -> kept[j] = true, closure)
-    end
-    _rk_drop_unfitted_records!(coordinates, outputs, kept)
-    _rk_with_main(emitted, Expr(:block, statements[kept]...))
-end
-# Withholding changes the observation likelihood. Authored priors and their
-# coordinates stay in the program, including priors used only by that response.
-function _rk_active_observation_source(emitted, conditioned, held_out)
-    statements = emitted.main.args
-    names = Set(name for name in conditioned if name in held_out)
-    withheld = [_rk_withheld_observation(statement, names) for statement in statements]
-    Expr(:block, statements[.!withheld]...)
-end
-function _rk_withheld_observation(statement, names)
-    statement = _brm_undoc(statement)
-    statement isa Expr || return false
-    statement.head === :call && length(statement.args) == 3 &&
-        first(statement.args) in (:~, :.~) &&
-        return _rk_emitted_observation_name(statement.args[2]) in names
-    # A per-subject observation is a `@plate` holding only that observation.
-    body = _rk_plate_body(statement)
-    body !== nothing && !isempty(body) && all(s -> _rk_withheld_observation(s, names), body)
-end
-function _rk_emit_ast(plan::_RKHeldOutPlan; kwargs...)
-    emitted = _rk_emit_ast(plan.parent; kwargs...)
-    conditioned = _rk_observed_names(plan.parent)
-    main = _rk_active_observation_source(emitted, conditioned, plan.held_out)
-    _rk_with_main(emitted, main)
+# A held-out response is the model of the fit that observes it, conditioned on
+# that response without its values: the program and the coordinates are the
+# full fit's, so its draws name them, and the response is planned as a design
+# without its column plans it (`_rk_hold_out_values`). RKPPL answers values,
+# priors and redraws on such a binding and refuses its density. A fit that
+# does not condition on a response omits its column instead.
+_rk_emit_ast(plan::_RKHeldOutPlan; kwargs...) = _rk_emit_ast(plan.parent; kwargs...)
+_rk_conditioned_names(plan::_RKHeldOutPlan) = _rk_conditioned_names(plan.parent)
+Base.@nospecializeinfer function _rk_hold_out_values(@nospecialize(brmi::BRMI), held_out)
+    selected = _rk_held_out_selection(brmi, held_out)
+    isempty(selected) && return brmi
+    columns = _rk_training_columns(brmi)
+    absent = Dict{Symbol,Any}(name => _BRMAbsentResponse{eltype(columns[name])}(name)
+        for name in selected
+        if haskey(columns, name) && !(columns[name] isa _BRMAbsentResponse))
+    isempty(absent) ? brmi :
+        _brm_rebind_brmi(brmi, _BRMReplayData((;), merge(columns, absent)))
 end
 
 _rk_observed_names(plan::_RKStructuralPlan) = (_rk_structural_responses(plan)...,
     _rk_placeholder_names(plan)...)
-# The responses alone: what the fitted source keeps the statements of
-# (`_rk_fitted_source`). A regression inside a value plan has none, and is
-# then kept whole for the value plan to prune.
+# The responses alone.
 _rk_structural_responses(plan::_RKStructuralPlan) = Tuple(unique(
     [name for response in plan.responses for name in
         (response.response, response.extra_responses...)]))

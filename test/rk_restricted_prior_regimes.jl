@@ -23,7 +23,9 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         rk, problem = consumer_problem(brmi)
         names = coordinate_names(rk.model.layout)
         @test Set(names) == expected
-        @test isempty(BRM._rk_observed_names(rk.plan))
+        @test isempty(BRM._rk_conditioned_names(rk.plan))
+        # The prior nothing reads leaves the sampler, as does the response.
+        @test issubset((:unused, :y), authored_roles(BRM.rk_bound_plan(rk)).generated)
         @test_throws "keeps sampled parameters" rk_prior_draws(rk, 2; seed=23)
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
         stan = consumer_stan(brmi, "restricted-prior-" * label)

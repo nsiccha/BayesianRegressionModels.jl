@@ -63,7 +63,7 @@ function _brm_laplace_field_plan(p::_RKStructuralPlan, selected)
     end
     _RKStructuralPlan(p.responses, predictors, p.population_priors, p.parameters,
         p.assignments, p.derived, p.columns, p.n_obs, p.ranef_buckets, p.vector_parameters,
-        p.r2d2_priors, p.horseshoe_priors, p.inputs, p.prior_reads)
+        p.r2d2_priors, p.horseshoe_priors, p.inputs, p.prior_reads, p.inactive)
 end
 
 function _brm_laplace_field_backend(rk, declarations)

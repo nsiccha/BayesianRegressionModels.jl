@@ -121,7 +121,7 @@ end
         @testset "$label" begin
             sb = SBBRMI(brmi; mod=@__MODULE__)
             triage = BRM._sb_observation_triage(sb)
-            @test !BRM._rk_has_bound_observation(brmi) == (triage.bound == 0)
+            @test isempty(BRM._rk_conditioned_names(BRM._brm_rk_plan(brmi))) == (triage.bound == 0)
             responses = BRM._rk_omitted_responses(brmi)
             @test Set(responses) == Set(t for t in triage.unbound if !occursin('.', string(t)))
             @test !isempty(responses)
@@ -142,7 +142,8 @@ end
         rk_prior_draws(reference, 8; seed=1), (:mu,)).mu
     for model in (custom, rk_only)
         prior = RKBRMI(model(DATA))
-        @test BRM._rk_prior_response_names(prior.plan) == (:y,)
+        @test isempty(BRM._rk_conditioned_names(prior.plan))
+        @test BRM._rk_omitted_column(prior.plan.columns[:y])
         draws = rk_prior_draws(prior, 8; seed=1)
         values = rk_draw_values(prior, draws, (:a, :mu))
         @test values.a == expected.a
@@ -185,7 +186,8 @@ BRM.brm_distribution_type(::typeof(masked_poisson)) = Distributions.DiscreteUniv
 @testset "a declared value shape keeps the family's own Stan statement" begin
     @test StanBlocks.stan_code(SBBRMI(custom(DATA); mod=@__MODULE__)) == SB_CODE
     prior = RKBRMI(custom(DATA))
-    @test BRM._rk_prior_response_names(prior.plan) == (:y,)
+    @test isempty(BRM._rk_conditioned_names(prior.plan))
+    @test BRM._rk_omitted_column(prior.plan.columns[:y])
     reference = RKBRMI(builtin(DATA))
     @test rk_draw_values(prior, rk_prior_draws(prior, 8; seed=1), (:a,)).a ==
         rk_draw_values(reference, rk_prior_draws(reference, 8; seed=1), (:a,)).a

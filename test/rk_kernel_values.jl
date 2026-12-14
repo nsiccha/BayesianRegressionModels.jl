@@ -219,22 +219,23 @@ end
     end
     copy_brmi = deepcopy(brmi)
     @test copy_brmi !== brmi
-    for (selection, active) in ((:yy, :z), (:z, :y))
+    # A held-out response is conditioned on without its values: the program
+    # and coordinates are the full fit's, whose draws it reads, and it has no
+    # density to sample (test/rk_held_out.jl).
+    full = RKBRMI(brmi)
+    for (selection, active, held) in ((:yy, :z, :y), (:z, :y, :z))
         backend = check_rk_source_roundtrip(RKBRMI(brmi; held_out=selection))
         @test coordinate_names(backend.model.layout) == [:shift]
         @test BRM._rk_observed_names(backend.plan) == (active,)
-        problem = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        @test !haskey(BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan)), held)
+        @test_throws "holds out $held" rk_logdensity_problem(backend;
+            ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out=selection)
         stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-consumer",
             "kernel-held-out-$selection.stan"))
-        oracle(u) = logpdf(Normal(), u[1]) +
-            sum(logpdf.(Normal.(
-                (active === :y ? data.catalog[1][data.index[1]] : data.catalog[1]) .+ u[1], 1),
-                getproperty(data, active)[1]))
-        for u in ([0.0], [0.2], [-0.3])
-            check_consumer_point(problem, u, oracle)
-            check_consumer_stan(problem, stan, [:shift => "shift"], backend, u)
-        end
+        @test BridgeStan.param_unc_names(stan.model) == ["shift"]
+        U = [0.0 0.2 -0.3]
+        @test rk_draw_values(backend, U, (:pred,)) == rk_draw_values(full, U, (:pred,))
     end
     @test_throws "covers every observation" RKBRMI(brmi; held_out=(:yy, :z))
     @test_throws "unknown response" RKBRMI(brmi; held_out=:typo)
@@ -751,8 +752,8 @@ end
         @test isequal(data, saved)
     end
 
-    # Withholding the per-subject response drops its nested plate and density;
-    # withholding the other response keeps it.
+    # Holding a response out keeps the full fit's program and coordinates,
+    # whichever response it is, and leaves no density to sample.
     z = [0.2, -0.1]
     both = @brm (; data..., z) begin
         log_k ~ Normal(0, 1)
@@ -768,18 +769,11 @@ end
     for (hold, active) in ((:y, :z), (:z, :y))
         held = check_rk_source_roundtrip(RKBRMI(both; held_out=hold))
         @test BRM._rk_observed_names(held.plan) == (active,)
-        @test occursin("y[i] .~", sprint(Base.show_unquoted, BRM._rk_emit_ast(held.plan).main)) ==
-            (active === :y)
-        names = coordinate_names(held.model.layout)
-        ik, is = findfirst(==(:log_k), names), findfirst(==(:sigma), names)
-        oracle(u) = logpdf(Normal(), u[ik]) + logpdf(Exponential(), exp(u[is])) + u[is] +
-            (active === :z ? sum(logpdf.(Normal(u[ik], 1), z)) :
-                sum(sum(logpdf.(Normal.(dose .* exp.(-exp(u[ik]) .* t), exp(u[is])), y); init=0.0)
-                    for (t, dose, y) in zip(data.t, data.dose, data.y)))
-        problem = rk_logdensity_problem(held; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-        for u in ([0.0, 0.0], [0.3, -0.2])
-            check_consumer_point(problem, u, oracle)
-        end
+        @test occursin("y[i] .~", sprint(Base.show_unquoted, BRM._rk_emit_ast(held.plan).main))
+        @test coordinate_names(held.model.layout) == coordinate_names(RKBRMI(both).model.layout)
+        @test !haskey(BRM._rk_source_data_columns(held, BRM._rk_emit_ast(held.plan)), hold)
+        @test_throws "holds out $hold" rk_logdensity_problem(held;
+            ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     end
     @test isequal(data, saved)
 end

@@ -23,7 +23,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     @test !only(centered_blocks).generated
 end
 
-@stestset "retained build coordinate transport and held-out likelihood" begin
+@stestset "retained build coordinate transport, with and without a held-out response" begin
     data = (; subject=[2,1,3,2,1,3], x=[-0.7,0.2,0.6,-0.1,0.9,0.4],
         y=[0.2,-0.1,0.4,0.5,-0.3,0.1], y2=[-0.2,0.3,0.1,-0.4,0.6,0.2])
     brmi = @brm data begin
@@ -39,7 +39,10 @@ end
         artifact = BRM.emit_rk_artifact(brmi; case_id="retained-transport", held_out)
         bound = rk_translate_artifact(artifact)
         built = build_kernel(bound)
-        native = prepare_query(built, bound, :sampler)
+        # A held-out program reads a fit's draws and has no density
+        # (test/rk_held_out.jl): its transport is checked on values alone.
+        scored = held_out === ()
+        native = scored ? prepare_query(built, bound, :sampler) : nothing
         rk = RKBRMI(brmi, artifact.plan, built)
         @test parent(rk) === brmi
         @test rk.plan === artifact.plan
@@ -52,25 +55,30 @@ end
         @test sort(transport.permutation) == collect(1:built.layout.total)
         @test length(transport.correlations) == 1
         u0 = zeros(built.layout.total)
-        query = prepare_sampler(built, bound, u0;
-            backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        query = scored ? prepare_sampler(built, bound, u0;
+            backend=AutoEnzyme(; mode=Enzyme.Reverse)) : nothing
         for u in (u0, collect(range(-0.43,0.51; length=length(u0))),
                 [0.37sin(i) for i in eachindex(u0)])
             saved = copy(u)
-            before = Base.invokelatest(native, u)
             checked = brm_check_coordinate_transport(transport, rk, stan.model, u)
             @test keys(checked) == (:pairs, :factors, :simplexes, :centered, :completions, :fields, :max_error)
             @test checked.pairs == count(p -> p.relation !== :cholesky, transport.pairs)
             @test checked.factors == 1
             @test checked.max_error <= 1e-12
-            gradient = similar(u)
-            value, _ = sampler_value_and_gradient!(query, gradient, u)
-            stan_u = brm_rk_to_stan(transport, u)
-            sv, sg = BridgeStan.log_density_gradient(stan.model, stan_u;
-                propto=false, jacobian=true)
-            @test value == before == Base.invokelatest(native, u)
-            @test value ≈ sv atol=2e-11 rtol=2e-11
-            @test gradient ≈ brm_stan_to_rk(transport, sg) atol=2e-10 rtol=2e-10
+            if scored
+                before = Base.invokelatest(native, u)
+                gradient = similar(u)
+                value, _ = sampler_value_and_gradient!(query, gradient, u)
+                stan_u = brm_rk_to_stan(transport, u)
+                sv, sg = BridgeStan.log_density_gradient(stan.model, stan_u;
+                    propto=false, jacobian=true)
+                @test value == before == Base.invokelatest(native, u)
+                @test value ≈ sv atol=2e-11 rtol=2e-11
+                @test gradient ≈ brm_stan_to_rk(transport, sg) atol=2e-10 rtol=2e-10
+            else
+                @test_throws "holds out y2" rk_logdensity_problem(rk;
+                    ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+            end
             @test isequal(u, saved)
             @test rk.model === built
         end
@@ -88,12 +96,14 @@ end
         checked = brm_check_coordinate_transport(mapped, rk, centered_stan.model, u)
         @test checked.centered == 2
         @test checked.max_error <= 1e-12
-        gradient = similar(u)
-        value, _ = sampler_value_and_gradient!(query, gradient, u)
-        sv, sg = BridgeStan.log_density_gradient(centered_stan.model,
-            brm_rk_point_to_stan(mapped, u); propto=false, jacobian=true)
-        @test value ≈ brm_stan_logdensity_to_rk(mapped, u, sv) atol=2e-11 rtol=2e-11
-        @test gradient ≈ brm_stan_gradient_to_rk(mapped, u, sg) atol=2e-10 rtol=2e-10
+        if scored
+            gradient = similar(u)
+            value, _ = sampler_value_and_gradient!(query, gradient, u)
+            sv, sg = BridgeStan.log_density_gradient(centered_stan.model,
+                brm_rk_point_to_stan(mapped, u); propto=false, jacobian=true)
+            @test value ≈ brm_stan_logdensity_to_rk(mapped, u, sv) atol=2e-11 rtol=2e-11
+            @test gradient ≈ brm_stan_gradient_to_rk(mapped, u, sg) atol=2e-10 rtol=2e-10
+        end
         @test_throws "do not move by one permutation" brm_rk_to_stan(mapped, u)
 
         # Input errors must not masquerade as unsupported model coverage.

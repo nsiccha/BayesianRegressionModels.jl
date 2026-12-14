@@ -128,13 +128,6 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
             car_units=_rk_rebuilt_car_units(car_units))
     end
     new_data = _brm_collection_replay_data(brm_source(rk), new_data)
-    if rk.plan isa _RKUnconditionedPlan
-        # A design can contain measured outcomes. Keep the fit's distinction
-        # between data inputs and sampled names (including inside cells).
-        new_data = (; (name => _brm_df_column(new_data, name)
-            for name in keys(_rk_training_columns(parent(rk)))
-            if _brm_df_has_column(new_data, name))...)
-    end
     _rk_frozen_reprocess(rk, new_data; held_out, resample_groups, covariates, car_units, prefix,
         own_kernel)
 end
@@ -144,8 +137,7 @@ end
 # once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         @nospecialize(held_out), @nospecialize(resample_groups), @nospecialize(covariates),
-        @nospecialize(car_units), prefix, @nospecialize(prior_responses=nothing),
-        own_kernel::Bool=true)
+        @nospecialize(car_units), prefix, own_kernel::Bool=true)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
     _rk_refuse_level_correlated_resample(parent(rk), groups; prefix)
     _rk_refuse_grouped_hsgp_resample(parent(rk), groups; prefix)
@@ -169,23 +161,26 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         haskey(training, name) && !_brm_df_has_column(new_data, name) &&
             (absent[name] = _BRMAbsentResponse{eltype(training[name])}(name))
     end
+    # A response the replay holds out is conditioned on without its values,
+    # like one its design omits.
+    for name in _rk_held_out_selection(parent(rk), held_out)
+        haskey(training, name) &&
+            (absent[name] = _BRMAbsentResponse{eltype(training[name])}(name))
+    end
+    # A response the fit left unobserved stays unobserved on its replays, so a
+    # design's measured values of it never change what the fit's draws mean.
+    for (name, column) in rk.plan.columns
+        _rk_omitted_column(column) && (absent[name] = column)
+    end
     merge!(absent, _rk_car_fitted_edges(parent(rk), new_data, training))
     merge!(absent, _rk_omitted_scalars(_rk_replay_scalars(rk), new_data))
     data = _BRMReplayData(new_data, absent)
-    plan = if rk.plan isa _RKUnconditionedPlan
-        # The fitted prior's graph replays on the design when it is drawn
-        # (`_rk_prior_values`), with the fitted preprocessing: re-emitting
-        # it from the design would fit a new basis on its prediction rows.
-        source = rk.plan.replay === nothing ? rk : rk.plan.replay.source
-        _RKUnconditionedPlan(source.plan.responses, Dict{Symbol,Any}(pairs(new_data)),
-            (; data=new_data, groups, source))
-    else
-        rebound = _brm_rebind_brmi(parent(rk), data)
-        _, fitted = _brm_resolve_constants(parent(rk); prefix)
-        constants = Dict{Symbol,Any}(c.name => c.value for c in fitted)
-        _brm_with_frozen_replay(_RKFrozenPlanning(rebound, held_out, prior_responses,
-            constants, (_rk_completion_mode(rk.plan), car_units)), _BRMFrozenReplay(training, groups))
-    end
+    rebound = _brm_rebind_brmi(parent(rk), data)
+    _, fitted = _brm_resolve_constants(parent(rk); prefix)
+    constants = Dict{Symbol,Any}(c.name => c.value for c in fitted)
+    plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, held_out, constants,
+        (_rk_completion_mode(rk.plan), car_units), _rk_plan_inactive(rk.plan)),
+        _BRMFrozenReplay(training, groups))
     retained = _rk_retained_program(rk)
     # This emission's coordinate inventory is the replay's, so preparing the
     # replay (its start, its preparation point) emits nothing again.
@@ -199,8 +194,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     # a callable differs under the same name.
     program = _rk_same_callables(retained, replayed) ? rk.program : _RKOnce()
     compatible = isempty(groups) && isempty(covariates)
-    generated_design = if compatible && !(rk.plan isa _RKUnconditionedPlan) &&
-            isempty(_brm_collection_axes(brm_source(rk)))
+    generated_design = if compatible
         fit = isnothing(rk.generated_design) ? rk : rk.generated_design.fit
         (; fit, data=new_data, held_out)
     end
@@ -241,65 +235,39 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         model_plan=plan), records)
 end
 
-function _rk_prior_values(rk::RKBRMI)
-    if !(rk.plan isa _RKUnconditionedPlan) && !_rk_has_bound_observation(parent(rk))
-        _rk_check_prior_drawable(parent(rk))
-    end
-    rk.plan isa _RKUnconditionedPlan || throw(ArgumentError(
-        "RK prior replay requires an unconditioned fit. Keep the observation statements " *
-        "and omit the response columns when constructing RKBRMI."))
-    _rk_once!(rk.prepared.readout) do
-        binding = rk.plan.replay
-        if binding === nothing
-            backend = _rk_prior_value_backend(rk)
-            return (; backend, fit=backend, id=_brm_rk_binding_identity(backend, "brm-prior-v1"),
-                generator=_RKOnce())
-        end
-        isempty(binding.groups) || throw(ArgumentError(
-            "RK prior draws carry the fitted group effects. Reuse them on " *
-            "designs with the fitted levels and omit resample_groups."))
-        source = _rk_prior_values(binding.source)
-        backend = _rk_frozen_reprocess(source.fit, binding.data; held_out=(), resample_groups=(),
-            covariates=(), car_units=_rk_fitted_car_units(source.fit.plan), prefix="RK prior replay",
-            prior_responses=_rk_prior_response_names(rk.model_plan))
-        merge(source, (; backend))
-    end
-end
-
-# The packed parameter coordinates belong to the prior graph, whose frozen
-# replays share their meaning. The fitted density has its own empty layout.
-struct _RKPriorDraws
-    points::Matrix{Float64}
-    binding_id::String
-end
-Base.length(draws::_RKPriorDraws) = size(draws.points, 2)
-
 """
     rk_prior_draws(rk::RKBRMI, n; seed)
 
-Draw `n` joint parameter realizations for a prior-only model. Construct `rk`
-with its response columns omitted. The seeded RNG runs once over the parameter
-declarations in dependency order. The batch stores the parameter coordinates
-of the prior graph, including the group effects. The fitted backend still
-has zero sampler coordinates.
+Draw `n` joint realizations of a prior-only model: `rk` built with its
+response columns omitted, so that no likelihood term reaches a declaration and
+the sampler has zero coordinates. Each draw runs the model's declarations in
+dependency order. It is `rk_generated_draws` at the empty point: the batch
+holds every parameter an omitted response reads, including the group effects.
 
 Pass the batch to `rk_draw_values(reprocess(rk, design), draws, names)` to
 evaluate the same realizations on each design. Frozen replay uses the
 training levels, coefficient order and preprocessing. A law used for a
-prior draw must supply a normalized generator.
+prior draw must supply a normalized generator. A model that still samples a
+declaration (a restriction whose mass moves with a sampled value, a measured
+covariate's latent values, a bound observation) is refused.
 """
 function rk_prior_draws(rk::RKBRMI, n::Integer; seed::Integer)
     n > 0 || throw(ArgumentError("rk_prior_draws requires a positive draw count"))
-    values = _rk_prior_values(rk)
-    points = _rk_generate_prior(values.fit, values.generator, Random.Xoshiro(seed), n)
-    _RKPriorDraws(points, values.id)
+    sampled = sort!(unique!(Symbol[_rk_record_root(name) for name in _rk_layout_coordinate_names(rk)]))
+    isempty(sampled) || throw(ArgumentError(
+        "RK prior draws require a fully generative prior. The model keeps sampled parameters: " *
+        join(sampled, ", ") * "."))
+    rk_generated_draws(rk, Matrix{Float64}(undef, 0, n); seed)
 end
-function _rk_generate_prior end
 
+# `points` are packed draws of the replay target (`rk_generated_replay`).
+# `generated` holds, per draw, the generated quantities that are generated on
+# the target too (a prior no response reads and what reads it), or is empty.
 struct _RKGeneratedBatch
     points::Matrix{Float64}
     binding::Base.RefValue{Nothing}
     coordinates::Vector{Symbol}
+    generated::Vector{Any}
 end
 Base.length(draws::_RKGeneratedBatch) = size(draws.points, 2)
 
@@ -317,23 +285,19 @@ and schedules. Use [`rk_generated_replay`](@ref) for the target backend and
 its packed coordinates. Supply the same integer seed to reproduce the batch.
 """
 function rk_generated_draws(rk::RKBRMI, U::AbstractMatrix; seed::Integer)
-    rk.plan isa _RKUnconditionedPlan && throw(ArgumentError(
-        "rk_generated_draws requires a fitted observation. Use rk_prior_draws for a prior-only model."))
     U = _brm_cut_draws(U, _rk_layout_coordinate_names(rk); prefix="rk_generated_draws")
     readout = _rk_generated_readout(rk)
     rng = Random.Xoshiro(seed)
-    points = if haskey(readout, :fit)
-        _rk_generate_replay_points(readout, U, rng)
-    else
-        _rk_generated_points(readout.backend, _rk_generate_members(rk, readout, U, rng))
-    end
-    _RKGeneratedBatch(points, rk.prepared.draw_binding, readout.coordinates)
+    points, generated = _rk_generate_replay_points(readout, U, rng)
+    _RKGeneratedBatch(points, rk.prepared.draw_binding, readout.coordinates, generated)
 end
-function _rk_generate_members end
+# The names among `names` that are generated quantities of `backend`, and their
+# values at each packed draw (ReactiveKernels package extension).
+function _rk_generated_names end
+function _rk_generated_values end
 function _rk_generate_replay_points end
 
 function _rk_generated_readout(rk)
-    isempty(_brm_collection_axes(brm_source(rk))) || return _rk_keyed_readout(rk)
     _rk_once!(rk.prepared.readout) do
         design = rk.generated_design
         isnothing(design) && return _rk_ordinary_readout(rk)
@@ -348,7 +312,7 @@ function _rk_ordinary_readout(rk)
         "rk_generated_draws: generate the batch on the training fit before resampling " *
         "levels or forecasting covariates on a new design"))
     brmi = parent(rk)
-    missing = _rk_omitted_response_columns(brmi)
+    missing = _rk_omitted_response_columns(brmi; omitted=false)
     backend = if isempty(missing)
         rk
     else
@@ -357,7 +321,9 @@ function _rk_ordinary_readout(rk)
             "to prepare that response's predictors on the training design"))
         columns = merge(_rk_training_columns(brmi), missing)
         source = _brm_rebind_brmi(brmi, _BRMReplayData((;), columns))
-        RKBRMI(source; held_out=_rk_held_out_names(rk.plan),
+        # The model with every response conditioned, stated by its own roles:
+        # the program and layout of a fit that observes them all.
+        _rk_build_backend(source; held_out=_rk_held_out_names(rk.plan),
             completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
     end
     (; fit=rk, target=backend, backend, coordinates=_rk_layout_coordinate_names(backend),
@@ -366,6 +332,9 @@ end
 
 # The kernel of a backend's own binding (ReactiveKernels package extension).
 function _rk_rebuild_model end
+# `RKBRMI(source; …)` under a given activity decision (`inactive`), or with the
+# one RKPPL's roles of a first lowering give (`nothing`).
+function _rk_build_backend end
 
 # Whether every array input `replay` binds has the element type and rank it
 # has in `fit`'s binding. RKPPL declares a data input by those two (and a
@@ -664,15 +633,16 @@ end
 struct _RKFrozenPlanning
     brmi::Any
     held_out::Any
-    prior_responses::Any
     constants::Dict{Symbol,Any}
     extend::Any
+    # The fit's activity decision (`_rk_plan_inactive`).
+    inactive::Any
 end
-_RKFrozenPlanning(brmi, held_out, prior_responses, constants) =
-    _RKFrozenPlanning(brmi, held_out, prior_responses, constants, nothing)
+_RKFrozenPlanning(brmi, held_out, constants, extend=nothing) =
+    _RKFrozenPlanning(brmi, held_out, constants, extend, ())
 function (p::_RKFrozenPlanning)()
     constants = p.constants
-    plan = _brm_rk_plan(p.brmi; held_out=p.held_out, prior_responses=p.prior_responses,
+    plan = _brm_rk_plan(p.brmi; held_out=p.held_out, inactive=p.inactive,
         fitted_constants=(name, _source) -> get(constants, name, nothing))
     p.extend === nothing && return plan
     completions, car_units = p.extend

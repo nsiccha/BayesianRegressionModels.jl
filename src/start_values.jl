@@ -482,7 +482,9 @@ function _brm_rk_start(rk::RKBRMI, inits::NamedTuple;
         base=zeros(Float64, length(_rk_layout_coordinate_names(rk))), term_inits=(),
         component_inits=(), lenient=false)
     u0 = _brm_start_base_vector(base, length(_rk_layout_coordinate_names(rk)), "RK layout")
-    _brm_rk_start_unconditioned(rk.plan, inits, term_inits, component_inits)
+    isempty(_rk_layout_coordinate_names(rk)) && _brm_start_unsampled(
+        "this RKBRMI is an unconditioned program (no likelihood term reaches a " *
+        "declaration), so it", "rk", inits, term_inits, component_inits)
     records = [_brm_rk_start_record(rk, r) for r in _rk_coordinate_records(rk; term_starts=true)]
     values = _rk_constrained_values(rk, u0)
     writes = Tuple{Symbol,Tuple,Any}[]
@@ -504,15 +506,10 @@ function _brm_rk_start(rk::RKBRMI, inits::NamedTuple;
     _brm_rk_start_point(rk, values, writes, effects)
 end
 
-# An unconditioned program (no response bound) samples nothing: RK emits an
-# empty fitted density, Stan a `fixed_param` program, and every declaration is
-# drawn in generated quantities. Its one start is the empty point, so an
-# addressed value is refused as unsampled rather than reported as unknown.
-_brm_rk_start_unconditioned(plan, inits, term_inits, component_inits) = nothing
-_brm_rk_start_unconditioned(::_RKUnconditionedPlan, inits, term_inits,
-        component_inits) = _brm_start_unsampled("this RKBRMI is an unconditioned " *
-    "program (no response is bound), so it", "rk", inits, term_inits, component_inits)
-
+# An unconditioned program (no response bound) samples nothing: the RK layout
+# is empty, Stan emits a `fixed_param` program, and every declaration is drawn
+# in generated quantities. Its one start is the empty point, so an addressed
+# value is refused as unsampled rather than reported as unknown.
 function _brm_start_unsampled(what, call, inits, term_inits, component_inits)
     addressed = ["`$key`" for key in keys(inits)]
     isempty(term_inits) || push!(addressed, "`term_inits`")

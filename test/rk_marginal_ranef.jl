@@ -2,10 +2,12 @@
 #
 # Run: julia --project=test test/rk_marginal_ranef.jl
 #
-# RK plans a shared `|ID|` bucket over the reachable predictors only, so an
-# omitted response already narrows it. That narrowed block must carry the
-# exact marginal law — LKJ(a, eta + (K - a)/2) and the kept margins' own scale
-# priors — exactly as SBBRMI samples it (test/marginal_ranef.jl).
+# RKBRMI states a shared `|ID|` block once per role: the margins a likelihood
+# term reads, as RKPPL's activity analysis finds them, are the block the sampler
+# fits, and the others are its completion, which RKPPL draws after the fit. The
+# fitted block must carry the exact marginal law, LKJ(a, eta + (K - a)/2) and
+# the kept margins' own scale priors, exactly as SBBRMI samples it
+# (test/marginal_ranef.jl).
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random: Xoshiro
 using LinearAlgebra: cholesky, Symmetric
@@ -209,7 +211,11 @@ const RKM = RKMarginalRanef
 
 rk_buckets(plan) = plan.ranef_buckets
 rk_buckets(plan::BRM._RKValuePlan) = rk_buckets(plan.regression)
-rk_bucket(brmi) = only(b for b in rk_buckets(BRM._brm_rk_plan(brmi)) if b.id === :p)
+# The buckets of block `p` in the backend's plan: the one the sampler fits, and
+# the completion of its other margins when a likelihood term reads only some.
+rk_blocks(brmi) = [b for b in rk_buckets(RKBRMI(brmi).plan) if b.id === :p]
+rk_bucket(brmi) = only(b for b in rk_blocks(brmi) if b.completes === nothing)
+rk_completion(brmi) = only(b for b in rk_blocks(brmi) if b.completes !== nothing)
 rk_margins(bucket) = [(m.predictor, m.coefficient) for m in bucket.margins]
 
 @stestset "RK plans the exact marginal of an omitted response's shared block" begin
@@ -220,6 +226,13 @@ rk_margins(bucket) = [(m.predictor, m.coefficient) for m in bucket.margins]
     omitted = rk_bucket(RKM.plain(RKM.OMIT_B))
     @test rk_margins(omitted) == [(:a_loc, :Intercept), (:a_loc, :x), (:c_loc, :Intercept)]
     @test omitted.lkj_eta == 1.5
+    # The omitted response's margin completes the block under the block's own eta.
+    rest = rk_completion(RKM.plain(RKM.OMIT_B))
+    @test rk_margins(rest) == [(:b_loc, :Intercept)]
+    @test rest.completes == (; active=3, dimension=4)
+    @test rest.lkj_eta == 1.0
+    # Without a backend there is no activity analysis: the plan states one block.
+    @test rk_margins(only(rk_buckets(BRM._brm_rk_plan(RKM.plain(RKM.OMIT_B))))) == rk_margins(full)
 
     # `cor(:, p) ~ LKJCholesky(4, ...)` sizes the shared block, not the
     # narrowed one; `sd(b_loc, p)` addresses the omitted margin.
@@ -230,6 +243,9 @@ rk_margins(bucket) = [(m.predictor, m.coefficient) for m in bucket.margins]
     @test omitted.lkj_eta == 2.5
     @test omitted.sd_priors == full.sd_priors[[1, 2, 4]]
     @test omitted.sd_priors != full.sd_priors[1:3]
+    rest = rk_completion(RKM.configured(RKM.OMIT_B))
+    @test rest.lkj_eta == 2.0
+    @test rest.sd_priors == full.sd_priors[[3]]
 end
 
 @stestset "RK omits entire random-effect blocks with their responses" begin
@@ -264,6 +280,16 @@ end
     @test only(b for b in full if b.id === :q).lkj_eta == 2.0
     @test all(b -> all(!isnothing, b.sd_priors), full)
     @test kept.sd_priors == only(b for b in full if b.id === :p).sd_priors
+
+    # The partial fit's program holds the omitted responses' blocks too, so
+    # `scale_c`, which the `c_loc` block's prior reads, is stated before the
+    # blocks. With every response observed it is a coordinate.
+    main = sprint(Base.show_unquoted, BRM._rk_emit_ast(fit.plan).main)
+    @test first(findfirst("scale_c ~ Exponential(0.3)", main)) <
+          first(findfirst("brm_group_effects", main))
+    whole = RKBRMI(separate(RKM.DF))
+    @test :scale_c in coordinate_names(whole.model.layout)
+    @test !(:scale_c in coordinate_names(fit.model.layout))
 
     # An undeclared ID must still fail, even when no random effect is fitted.
     misspelled = @brm data begin
@@ -364,7 +390,7 @@ function same_rk_stan_target(brmi, name; check_gradient=false)
     rk, sb
 end
 
-@stestset "kept cell statements read nothing only an omitted response needs" begin
+@stestset "a cell keeps every statement; what only an omitted response needs is generated" begin
     # Bound, the model keeps every margin and output.
     full = RKM.reported(RKM.LONG)
     @test rk_margins(rk_bucket(full)) == [(:a_loc, :Intercept), (:b_loc, :Intercept),
@@ -376,12 +402,15 @@ end
     rk, _ = same_rk_stan_target(brmi, "reported"; check_gradient=true)
     names = string.(coordinate_names(rk.model.layout))
     @test !any(n -> occursin("c_scale", n) || occursin("c_loc", n) || occursin("d_loc", n), names)
-    # What no likelihood reaches but adds no coordinate stays readable, and the
-    # reported output of the omitted branch is gone rather than prior-only.
+    # The cell is planned whole. What no likelihood reaches but adds no
+    # coordinate is a graph value, and the reported output of the omitted
+    # branch is a generated quantity (RKPPL's roles).
     kernel = only(a for a in BRM._brm_rk_plan(brmi).assignments
                   if a isa BRM._RKPreparedKernelAssignment)
-    @test :kept_out in kernel.outputs
-    @test !(:c_out in kernel.outputs)
+    @test issubset((:kept_out, :c_out), kernel.outputs)
+    generated = BRM._rk_generated_sources(rk, (:kept_out, :c_out))
+    @test haskey(generated, :c_out)
+    @test !haskey(generated, :kept_out)
 end
 
 @stestset "an output reading data no kept likelihood reads stays readable" begin
@@ -392,8 +421,7 @@ end
     @test !any(n -> occursin("c_scale", n) || occursin("c_loc", n), names)
     kernel = only(a for a in BRM._brm_rk_plan(brmi).assignments
                   if a isa BRM._RKPreparedKernelAssignment)
-    @test :kept_data in kernel.outputs
-    @test !(:c_out in kernel.outputs)
+    @test issubset((:kept_data, :c_out), kernel.outputs)
     # Oracle: each cell recomputed from the draw's own predictors and the data.
     n = rk.model.layout.total
     U = hcat(zeros(n), fill(0.2, n), fill(-0.1, n))
@@ -406,11 +434,19 @@ end
         @test length.(v.kept_data[k]) == length.(rows)
         @test all(v.kept_data[k][i] ≈ shared[i] .+ RKM.LONG.t[rows[i]] for i in eachindex(rows))
     end
-    # The output that reads the omitted branch is gone, and asking for it says so.
-    @test_throws "no port :c_out" rk_draw_values(rk, U, (:c_out,))
+    # The output that reads the omitted branch is a generated quantity: fitted
+    # draws do not determine it, and a generated batch reads it.
+    @test_throws "c_out is a generated quantity" rk_draw_values(rk, U, (:c_out,))
+    batch = rk_generated_draws(rk, U; seed=7)
+    w = rk_draw_values(rk, batch, (:a_loc, :b_loc, :c_loc, :c_out))
+    for k in axes(U, 2)
+        @test w.a_loc[k] ≈ v.a_loc[k]
+        @test all(w.c_out[k][i] ≈ w.a_loc[k][i] .+ w.b_loc[k][i] .+
+            w.c_loc[k][i] .* RKM.LONG.t[rows[i]] for i in eachindex(rows))
+    end
 end
 
-@stestset "an omitted response's plate axis, cell latent and cell leave the program" begin
+@stestset "an omitted response's plate axis, cell latent and cell add no coordinate" begin
     for (name, builder) in (("inactive_axis", RKM.inactive_axis),
             ("inactive_latent", RKM.inactive_latent), ("inactive_cell", RKM.inactive_cell))
         @test rk_margins(rk_bucket(builder(RKM.LONG))) ==
@@ -470,7 +506,7 @@ end
 # which holds the functions they call (here, one `Main` does not see).
 @stestset "a prior program finds the functions its cells call" begin
     plan = BRM._brm_rk_plan(RKM.helper_cell((; RKM.LONG.subject, RKM.LONG.x)))
-    @test plan isa BRM._RKUnconditionedPlan
+    @test isempty(BRM._rk_conditioned_names(plan))
 end
 
 # Fully observed programs keep their cell statements: a replay design without

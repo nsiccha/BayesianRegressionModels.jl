@@ -2389,14 +2389,23 @@ Base.@nospecializeinfer function _brm_with_frozen_replay(@nospecialize(f), froze
     end
 end
 
-# A response the replay data omit (a prediction design). It answers the
-# training column's element type, so planning takes the fit's route, and
-# holds no values: reading its values or its length is an error. The RK
-# planner leaves it unbound (`_rk_bind_source_column!`), and RKPPL binds the
-# observation without a value.
+# A response without values. It answers the response's element type, so
+# planning takes the ordinary route, and holds no values: reading its values
+# or its length is an error. The RK planner leaves it unbound
+# (`_rk_bind_source_column!`).
+#
+# - A response the replay data omit (a prediction design) stays an
+#   observation: the fit conditioned on it, and RKPPL binds the observation
+#   without a value.
+# - An `omitted` response is one the model never conditions on: the data of
+#   the fit hold no column for it. It is declared like any response and is not
+#   among the conditioned names (`_rk_observed_names`), so RKPPL's activity
+#   analysis decides its role and the roles of what only it reads.
 struct _BRMAbsentResponse{T} <: AbstractVector{T}
     name::Symbol
+    omitted::Bool
 end
+_BRMAbsentResponse{T}(name::Symbol) where {T} = _BRMAbsentResponse{T}(name, false)
 _brm_absent_read(x::_BRMAbsentResponse) = error(
     "RK reprocess: `new_data` omits response `$(x.name)`, which this model " *
     "reads while planning the replay; supply `$(x.name)`")

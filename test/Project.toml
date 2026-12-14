@@ -224,7 +224,8 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # 0.2.102 (e8750dd2) evaluates a data-only size written `c ? a : b`, such as
 # `convolve_delays`' `vector[D > 0 ? D : A + B - 1]` (snag stan-descriptor-031aa848;
 # examples/EpiRenewal/test/runtests.jl).
-rev = "e8750dd23b1d5af5e97a75c89170a969493081cf"
+# 0.2.104 (a35975e6) admits ReactiveKernels 0.2 (snag stanblocks-compa-46d04775).
+rev = "a35975e6a826c4ae869c0757a75d52513acc253e"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"
@@ -638,7 +639,8 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # and RK 0.1.704 (fbc66da9) fixes the stack-width check in plate kernels,
 # enabling end-to-end CPU Python/JAX export of record-member HSGP and
 # random-effect charts (test/rk_member_centering.jl).
-rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
+# RK 0.2.23 (73ef2cfb): the 0.2 line, which RKPPL 0.2 is written for.
+rev = "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -667,7 +669,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
+rev = "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -693,11 +695,11 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # matrices with a shared column count and varying rows in JAX (0.1.411), used
 # by `rk_centering_cells` for record-member HSGP and random-effect blocks.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "3ab017e69e899b2ec08d5d3f9f1621325dfbe725"
+rev = "62106ad13bd6ece3e21be118cb592019c2462a3f"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
+rev = "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

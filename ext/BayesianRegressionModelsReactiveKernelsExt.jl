@@ -417,7 +417,7 @@ end
 # The emitted source is the executable contract. Every statistical prior and
 # observation role lowers through the public RKPPL surface; binding supplies
 # the data, with no ordinal or missing-response plan mutations.
-const _RK_PLAN_TYPES = Union{BRM._RKStructuralPlan,BRM._RKValuePlan,BRM._RKHeldOutPlan,BRM._RKUnconditionedPlan}
+const _RK_PLAN_TYPES = Union{BRM._RKStructuralPlan,BRM._RKValuePlan,BRM._RKHeldOutPlan}
 
 # A fresh module for one program's definitions. While a package image is
 # generated, a module made by `Module()` is closed to `eval`, so the module is
@@ -593,7 +593,7 @@ end
 function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing,
         extra=nothing)
     columns = BRM._rk_source_data_columns(plan, program.inputs; frozen)
-    conditioned = BRM._rk_observed_names(plan)
+    conditioned = BRM._rk_conditioned_names(plan)
     # `extra`: definitions appended to the target by RKPPL `merge`
     # (`rk_centering_cells`), lowered as a model of their own, without the
     # program's lowering cache.
@@ -631,7 +631,7 @@ function _rk_bind_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=noth
     for kernel in BRM._rk_plan_kernels(plan), obs in kernel.observations
         obs.nested && !haskey(columns, obs.source) || continue
         BRM._rk_joint_observation(obs.callable) && continue
-        obs.source in BRM._rk_observed_names(plan) || continue
+        obs.source in BRM._rk_conditioned_names(plan) || continue
         gathered = obs.input.kind === :gather
         rank = gathered ? (obs.input.matrix_rows ? 2 : 1) :
             _rk_observed_cell_rank(graph_plan, obs.source)
@@ -723,6 +723,9 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
 end
 Base.@nospecializeinfer BRM._rk_retained_program(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_program(backend).emitted
+Base.@nospecializeinfer BRM._rk_emitted_roles(emitted::BRM._RKEmittedProgram,
+        @nospecialize(plan), @nospecialize(frozen)) =
+    ReactiveKernelsPPL.authored_roles(_rk_bind_program(_RKProgram(emitted), plan; frozen))
 
 # The model as written: every converted block stated as its law.
 _rk_captured_model(program::_RKProgram) = BRM._rk_once!(program.captured) do
@@ -795,12 +798,37 @@ end
 
 # Planning and building read the model as syntax; only wrapping the retained
 # original `brmi` constructs a model-specific `RKBRMI` type.
-Base.@nospecializeinfer function BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
-        completions=:centered, car_units=nothing)
+Base.@nospecializeinfer BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
+        completions=:centered, car_units=nothing) =
+    BRM._rk_build_backend(source; held_out, completions, car_units)
+
+# The first lowering is of the model planned without an activity decision. Its
+# roles say whether a block is stated over fitted and unfitted predictors
+# alike (`BRM._rk_split_predictors`); only then is the model planned and lowered
+# again, with that decision.
+Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM.BRMI);
+        held_out=(), completions=:centered, car_units=nothing, inactive=nothing)
     brmi = BRM._brm_resolve_optional_priors(source)
-    plan = BRM._rk_plan_car_units(
-        BRM._rk_plan_completions(BRM._brm_rk_plan(brmi; held_out), completions), car_units)
-    BRM._rk_backend_from_plan(brmi, plan, source)
+    function lowered(decision)
+        plan = BRM._rk_plan_car_units(BRM._rk_plan_completions(
+            BRM._brm_rk_plan(brmi; held_out, inactive=decision), completions), car_units)
+        program = _RKProgram(BRM._rk_emit_ast(plan; documentation=BRM.brm_documentation(source)))
+        (; plan, program, bound=_rk_bind_program(program, plan))
+    end
+    split(build) = BRM._rk_split_predictors(build.plan,
+        ReactiveKernelsPPL.authored_roles(build.bound))
+    build = lowered(something(inactive, ()))
+    if isnothing(inactive)
+        decision = split(build)
+        if !isempty(decision)
+            build = lowered(decision)
+            split(build) == decision || error("RK backend: internal: stating the blocks of " *
+                "`$(join(sort!(collect(decision)), ", "))` apart changed which predictors " *
+                "the model fits")
+        end
+    end
+    BRM.RKBRMI(brmi, build.plan, build_kernel(build.bound);
+        program=BRM._RKOnce(build.program), bound=BRM._RKOnce(build.bound), source)
 end
 
 Base.@nospecializeinfer function BRM._rk_backend_from_plan(@nospecialize(brmi::BRM.BRMI),
@@ -827,9 +855,22 @@ struct RKLogDensityProblem{Q<:SamplerQuery}
     query::Q
 end
 
+# A held-out response is conditioned on without a value, so its program has no
+# density: it reads the draws of a fit of the full model.
+function _rk_require_density(backend::BRM.RKBRMI, what)
+    held = BRM._rk_held_out_names(backend.plan)
+    isempty(held) || throw(ArgumentError("$what: this model holds out " *
+        join(held, ", ") * ", so it has no density to evaluate or sample. A held-out " *
+        "model reads the draws of a fit of the full model: values, priors and redraws " *
+        "of the held-out response. To fit without a response, omit its column."))
+    nothing
+end
+
 function BRM.rk_logdensity_problem(backend::BRM.RKBRMI;
         ad_backend,
-        u0=BRM._rk_preparation_point(backend))
+        u0=nothing)
+    _rk_require_density(backend, "rk_logdensity_problem")
+    u0 = something(u0, BRM._rk_preparation_point(backend))
     translated = _rk_translated(backend)
     query = prepare_sampler(backend.model, translated, u0; backend=ad_backend)
     RKLogDensityProblem(query)
@@ -852,65 +893,7 @@ end
 Base.@nospecializeinfer BRM.rk_bound_plan(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_translated(backend)
 
-function BRM._rk_generate_prior(rk, generator, rng, n)
-    query = BRM._rk_once!(generator) do
-        emitted = BRM._rk_retained_program(rk)
-        source = BRM._rk_prior_rng_source(emitted)
-        bound = source === emitted ? BRM.rk_bound_plan(rk) : _rk_translate_from_emitted(rk.plan, source)
-        ReactiveKernelsPPL.prepare_prior(bound)
-    end
-    layout = rk.model.layout
-    points = Matrix{Float64}(undef, layout.total, n)
-    for (i, draw) in enumerate(query(rng, n))
-        points[:, i] = unconstrain(layout, draw)
-    end
-    points
-end
-
-function _rk_with_generated(values::NamedTuple, path, value)
-    name = first(path)
-    field = length(path) == 1 ? value :
-        _rk_with_generated(get(values, name, (;)), Base.tail(path), value)
-    merge(values, NamedTuple{(name,)}((field,)))
-end
-
-function BRM._rk_generate_members(rk, readout, U, rng)
-    fit_layout = _rk_bound_layout(rk)
-    generator = BRM._rk_once!(readout.generator) do
-        fitted = Set(Tuple(p.path) for p in parameter_metadata(fit_layout))
-        paths = [Tuple(p.path) for p in parameter_metadata(readout.backend.model.layout)
-            if Tuple(p.path) ∉ fitted]
-        isempty(paths) && return (; query=nothing, paths, aliases=Symbol[])
-        program = BRM._rk_generated_source(BRM._rk_retained_program(rk),
-            BRM._rk_retained_program(readout.backend), paths)
-        bound = _rk_bind_program(_RKProgram(program.source), rk.plan; frozen=_rk_frozen(rk))
-        coordinate_names(assign_layout(bound)) == coordinate_names(fit_layout) || error(
-            "rk_generated_draws: generated declarations changed the fitted coordinate layout")
-        (; query=ReactiveKernelsPPL.prepare_generated(bound), paths, program.aliases)
-    end
-    map(eachcol(U)) do u
-        point = collect(u)
-        physical = constrain(fit_layout, point)
-        isnothing(generator.query) && return physical
-        # prepare_generated copies its RNG. Give each column its own stream.
-        sampled = generator.query(point, Random.Xoshiro(rand(rng, UInt64)))
-        for (path, alias) in zip(generator.paths, generator.aliases)
-            physical = _rk_with_generated(physical, path, sampled[alias])
-        end
-        physical
-    end
-end
-
 include("rk_generated_replay.jl")
-
-function BRM._rk_generated_points(backend, physical)
-    layout = backend.model.layout
-    points = Matrix{Float64}(undef, layout.total, length(physical))
-    for (i, draw) in pairs(physical)
-        points[:, i] = unconstrain(layout, draw)
-    end
-    points
-end
 
 Base.@nospecializeinfer BRM.rk_bound_data(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_bound_inputs(BRM.rk_bound_plan(backend))
@@ -1180,8 +1163,10 @@ BRM._rk_unconstrained_point(backend::BRM.RKBRMI, values::NamedTuple) =
 # evaluation at a packed unconstrained point, and the sampler query whose
 # reverse sweep also retains those pointwise densities (reverse-mode Enzyme
 # only; RK refuses other backends when preparing it).
-BRM._rk_pointwise_query(backend::BRM.RKBRMI) =
+function BRM._rk_pointwise_query(backend::BRM.RKBRMI)
+    _rk_require_density(backend, "pointwise log likelihood")
     prepare_query(backend.model, _rk_translated(backend), :pointwise)
+end
 BRM._rk_pointwise_values(query, u::AbstractVector) = Base.invokelatest(query, u)
 # Sparse Laplace passes RK's cell-query keywords through (its own locality,
 # shared-prefix `partitioned` and `u0`); NLME units and connected units name
@@ -1328,8 +1313,10 @@ BRM._rk_nlme_raw_cell_footprint(query, point, row) =
 # it: on a 33-unit, 890-coordinate model its preparation was 75 s of the model's
 # cold preparation, 70 s of it compilation. Without `u0` it is prepared at
 # `BRM._rk_preparation_point`, computed then too.
-BRM._rk_retained_pointwise_sampler(backend::BRM.RKBRMI; ad_backend, u0=nothing) =
+function BRM._rk_retained_pointwise_sampler(backend::BRM.RKBRMI; ad_backend, u0=nothing)
+    _rk_require_density(backend, "pointwise log likelihood")
     (; backend, ad_backend, u0, cached=Ref{Any}(nothing), lock=ReentrantLock())
+end
 
 function _rk_retained_pointwise_prepared(state)
     lock(state.lock) do
@@ -1490,7 +1477,7 @@ function BRM._rk_cut_lowering(joint::BRM.RKBRMI, pins::NamedTuple)
     program = _rk_program(joint)
     columns = BRM._rk_source_data_columns(joint.plan, program.emitted)
     lowered = lower_rkppl(Base.merge(_rk_target_model(program), pins), columns;
-        conditioned=BRM._rk_observed_names(joint.plan))
+        conditioned=BRM._rk_conditioned_names(joint.plan))
     (; lowered, columns)
 end
 BRM._rk_cut_bind(lowering, pins::NamedTuple) = bind_data(lowering.lowered,
@@ -1502,6 +1489,7 @@ BRM._rk_cut_target(built, plan; ad_backend, u0) = RKLogDensityProblem(
 
 # A backend's summed observation log density at an unconstrained point.
 function BRM._rk_likelihood_reader(rk::BRM.RKBRMI)
+    _rk_require_density(rk, "log likelihood")
     query = prepare_query(rk.model, _rk_translated(rk), :likelihood)
     u -> Base.invokelatest(query, Vector{Float64}(u))
 end
@@ -1604,28 +1592,6 @@ end
 function BRM._rk_value_reader(rk::BRM.RKBRMI, names::Tuple{Vararg{Symbol}})
     query = _rk_value_query(rk, names)
     u -> _rk_query_values(query, names, Vector{Float64}(u))
-end
-
-function BRM._rk_member_value_reader(readout, names, member)
-    bound = BRM.rk_bound_data(readout.backend)
-    live = filter(n -> !haskey(bound, n), names)
-    if isempty(live)
-        fixed = NamedTuple{names}(map(n -> bound[n][member], names))
-        return (; read=u -> fixed, footprint=u -> ())
-    end
-    spec = readout.backend.model.spec
-    for name in live
-        spec = ReactiveKernels.plate_cell(spec, name; index=readout.index, name=readout.selected[name])
-    end
-    want = map(n -> readout.selected[n], live)
-    query = ReactiveKernels.prepare(spec; have=(:unconstrained, readout.index, keys(bound)...),
-        want, bound)
-    function read(u)
-        values = _rk_query_values(query, want, u, member)
-        NamedTuple{names}(map(n -> haskey(bound, n) ? bound[n][member] : values[readout.selected[n]], names))
-    end
-    support = partition_footprint_kernel(query)
-    (; read, footprint=u -> Base.invokelatest(support, u, member).unconstrained)
 end
 
 function BRM._rk_spl_value_reads(rk::BRM.RKBRMI, names::Tuple, u0)

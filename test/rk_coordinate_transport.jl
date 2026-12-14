@@ -575,12 +575,12 @@ end
     call = BRM._rk_ast_varying_draws!(definitions, taken, 1, 1.0, nothing;
         group=:subject, scale_priors=:(Exponential(z)), coordinates=records,
         coordinate_record=address, scope=:draws)
-    emitted = BRM._rk_fitted_source(BRM._RKEmittedProgram(definitions, quote
+    emitted = BRM._RKEmittedProgram(definitions, Base.remove_linenums!(quote
         z ~ Exponential(.8)
         draws ~ $call
         mu = draws[subject, 1]
         y .~ Normal.(mu, 1)
-    end), (:y,))
+    end))
     parsed = BRM._RKEmittedProgram(
         [Meta.parse(sprint(Base.show_unquoted, definition)) for definition in emitted.defs],
         Meta.parse(sprint(Base.show_unquoted, emitted.main)))

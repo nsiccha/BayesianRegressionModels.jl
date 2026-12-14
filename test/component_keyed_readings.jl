@@ -53,9 +53,9 @@ end
         for j in axes(U, 2)
             @test values.baseline[j] ≈ spec.times .* U[1, j]
         end
-        # An unconstrained posterior read supplies only the fitted coordinates (1skhpag).
-        position = spec.id === :east ? 1 : 2
-        @test_throws "requires generated draws for stations_member_all.drift.$position." rk_draw_values(
+        # An unconstrained posterior read supplies only the fitted coordinates
+        # (1skhpag): `drift` is a generated quantity of the model.
+        @test_throws "requires generated draws for drift." rk_draw_values(
             r, U, (:baseline, :drift); submodel=key)
         @test_throws "no returned graph value" rk_draw_values(r, U, (:unknown,); submodel=key)
     end

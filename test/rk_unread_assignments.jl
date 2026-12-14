@@ -59,9 +59,9 @@ plain_scale(d) = @brm d begin
     sigma ~ Exponential(1)
     y .~ Normal.(mu, sigma)
 end
-# Stays out: a value of a declaration no response reaches (a parameter, a
-# formula predictor's coefficients). Reading a predictor puts this model on the
-# value route.
+# A generated quantity: a value of a declaration no response reaches (a
+# parameter, a formula predictor's coefficients). Reading a predictor puts this
+# model on the value route.
 unreached(d) = @brm d begin
     mu ~ 1 + x
     z ~ Normal(0, 1)
@@ -71,10 +71,8 @@ unreached(d) = @brm d begin
     sigma ~ Exponential(1)
     y .~ Normal.(mu, sigma)
 end
-# Stays out: a structural-route assignment reading data. That route writes
-# the data a statement reads into the program as a literal, so keeping it would
-# refuse a replay of other rows; elementwise (`w`) it is refused even when a
-# response reads it.
+# Unread assignments reading data: graph values of the fit's rows, and of a
+# replay's rows on a replay.
 column_scale(d) = @brm d begin
     mu ~ 1 + x
     sigma ~ Exponential(1)
@@ -175,23 +173,49 @@ end
     @test v.variance == v.sigma .^ 2
 end
 
-@stestset "a value needing a declaration no response reaches stays out" begin
+@stestset "a value needing a declaration no response reaches is a generated quantity" begin
     data = unread_data()
     rk = RKBRMI(UM.unreached(data))
-    # No `z` or `other` coordinate: the fitted program samples neither.
+    # No `z` or `other` coordinate: RKPPL's activity analysis finds that no
+    # likelihood reads them, so the sampler fits neither.
     same_density(rk, RKBRMI(UM.plain_scale(data)))
     @test rk.plan isa BRM._RKValuePlan
     U = draws(rk)
     for name in (:q, :p)
-        @test_throws "kernel has no port :$name" rk_draw_values(rk, U, (name,))
+        @test_throws "$name is a generated quantity" rk_draw_values(rk, U, (name,))
     end
+    # A generated batch draws them once per fitted draw, from their priors.
+    batch = rk_generated_draws(rk, U; seed=11)
+    v = rk_draw_values(rk, batch, (:q, :z, :p, :other, :mu, :sigma))
+    fitted = rk_draw_values(rk, U, (:mu, :sigma))
+    for k in axes(U, 2)
+        @test v.q[k] == exp(v.z[k])
+        @test v.p[k] == exp.(v.other[k])
+        @test v.mu[k] == fitted.mu[k]
+        @test v.sigma[k] == fitted.sigma[k]
+    end
+    @test allunique(v.z)
+    @test rk_draw_values(rk, rk_generated_draws(rk, U; seed=11), (:z,)).z == v.z
+    @test rk_draw_values(rk, rk_generated_draws(rk, U; seed=12), (:z,)).z != v.z
+end
+
+@stestset "an unread assignment reading data is a graph value on the fit and on a replay" begin
+    data = unread_data()
     rk = RKBRMI(UM.column_scale(data))
-    @test rk.plan isa BRM._RKStructuralPlan
     same_density(rk, RKBRMI(UM.plain_scale(data)))
-    for name in (:w, :spread, :scaled)
-        @test_throws "kernel has no port :$name" rk_draw_values(rk, draws(rk), (name,))
+    U = draws(rk)
+    function check(backend, rows)
+        v = rk_draw_values(backend, U, (:w, :spread, :scaled, :sigma))
+        for k in axes(U, 2)
+            @test v.w[k] ≈ v.sigma[k] .* rows.elapsed
+            @test v.spread[k] ≈ v.sigma[k] * sum(rows.elapsed)
+            @test v.scaled[k] ≈ v.sigma[k] * rows.decay
+        end
     end
-    # Other rows, and another scalar data value, replay as before.
-    replay = reprocess(rk, merge(replay_data(), (; decay=0.05)))
+    check(rk, data)
+    # Other rows, and another scalar data value, replay with the fit's coordinates.
+    other = merge(replay_data(), (; decay=0.05))
+    replay = reprocess(rk, other)
     @test coordinate_names(replay.model.layout) == coordinate_names(rk.model.layout)
+    check(replay, other)
 end

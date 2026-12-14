@@ -266,11 +266,13 @@ _rk_extent_bindings(plan::_RKStructuralPlan) = Iterators.flatten((
         for extent in parameter.spelled.extents if extent.spelling isa Symbol)))
 
 _rk_bind_source_column!(columns, name, value, plan) = (columns[name] = value; columns)
-# An absent response (a `reprocess` design without it) is never bound: RKPPL
-# keeps its observation and leaves the value out of every query's inputs
-# (rkppl-use §14, "Predicting without the response").
+# An absent response (a `reprocess` design without it, or a held-out one) is
+# never bound: RKPPL keeps its observation and leaves the value out of every
+# query's inputs (rkppl-use §14, "Predicting without the response"). An omitted
+# response is never bound either, and is no observation.
 function _rk_bind_source_column!(columns, name, value::_BRMAbsentResponse, plan)
-    name in _rk_observed_names(plan) || error(
+    value.omitted && return columns
+    name in _rk_response_names(plan) || error(
         "RK reprocess: `new_data` omits response `$(value.name)`, which this " *
         "model also reads as `$name`; supply `$(value.name)`")
     columns
@@ -1376,7 +1378,8 @@ function _rk_ast_ranef_names!(
     for (bi, bucket) in enumerate(plan.ranef_buckets)
         suffix = bucket.id === nothing ? string(bucket.group) :
             string(bucket.id, "_", bucket.group)
-        draws[bi] = _rk_ast_coef_name("b_" * suffix, taken)
+        draws[bi] = _rk_ast_coef_name(
+            "b_" * suffix * (bucket.completes === nothing ? "" : "_rest"), taken)
         for (target, _) in bucket.slices
             effect = _rk_ast_coef_name(
                 "ranef_" * string(target) * "_" * suffix, taken)
@@ -2362,6 +2365,66 @@ function _rk_ast_class_block_predictor!(defs, stmts, taken, coordinates, predict
     name
 end
 
+# One authored scalar parameter's statements, and its coordinate record.
+function _rk_ast_scalar_parameter!(stmts, bindings, taken, coordinates, parameter)
+    if parameter.family === :LKJCovarianceFactor
+        K, theta, eta = parameter.args
+        scales = _rk_ast_fresh_name(string(parameter.name, "_scales"), taken)
+        L = _rk_ast_fresh_name(string(parameter.name, "_L_corr"), taken)
+        push!(stmts, Expr(:call, :.~, Expr(:ref, scales, Expr(:call, :(:), 1, K)),
+            _rk_ast_dotted(:Exponential, theta)))
+        push!(stmts, Expr(:call, :~, L, Expr(:call, :LKJCholesky, K, eta)))
+        push!(stmts, Expr(:(=), parameter.name, Expr(:call, :.*, scales, L)))
+    elseif parameter.family === :LKJCholesky
+        # A level correlation's factor: its free values share Stan's
+        # `cholesky_factor_corr` transform and carry over by name.
+        args = map(arg -> _rk_value_expr!(bindings, arg, taken), parameter.args)
+        sampled = Expr(:call, :~, parameter.name, Expr(:call, :LKJCholesky, args...))
+        push!(stmts, sampled)
+        _rk_coordinate_record!(coordinates, (; kind=:lkj_cholesky,
+            declaration=parameter.name,
+            K=something(parameter.dimension, first(parameter.args))))
+    elseif _rk_is_family_by(parameter)
+        # One declaration by the law each entry's code selects.
+        _rk_ast_family_by!(stmts, bindings, taken, parameter)
+        _rk_coordinate_record!(coordinates, (; kind=:scalar, declaration=parameter.name,
+            prior=_rk_family_by_spelled_law(only(parameter.args))))
+    else
+        sampled = _rk_ast_sampled(parameter)
+        push!(stmts, sampled)
+        _rk_coordinate_record!(coordinates,
+            (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3]))
+    end
+    stmts
+end
+
+# The scalar parameters `statements` read, with the parameters those parameters'
+# own laws read.
+function _rk_ast_parameters_read(parameters, statements)
+    (isempty(parameters) || isempty(statements)) && return Set{Symbol}()
+    by_name = Dict(parameter.name => parameter for parameter in parameters)
+    reads = Set{Symbol}()
+    foreach(statement -> _rk_ast_operand_names!(reads, statement), statements)
+    pending = Symbol[name for name in reads if haskey(by_name, name)]
+    found = Set{Symbol}()
+    while !isempty(pending)
+        name = pop!(pending)
+        name in found && continue
+        push!(found, name)
+        reads = Set{Symbol}()
+        foreach(arg -> _rk_ast_operand_names!(reads, arg), by_name[name].args)
+        append!(pending, (read for read in reads if haskey(by_name, read)))
+    end
+    found
+end
+_rk_ast_operand_names!(names, _value) = names
+_rk_ast_operand_names!(names, value::Symbol) = push!(names, value)
+function _rk_ast_operand_names!(names, value::Expr)
+    foreach(operand -> _rk_ast_operand_names!(names, operand),
+        last(_rk_ast_value_operands(value)))
+    names
+end
+
 function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         values::Bool=false, reserved=(), coordinates=nothing,
         lone_intercepts=Dict{Symbol,Any}(), documentation=(), collection_cell=false,
@@ -2505,6 +2568,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         level_sources[key] = _rk_ast_fitted_value!(stmts, taken, fitted, recipe,
             Expr(:call, recipe, (fit_sources[c] for c in grouping.columns)...))
     end
+    blocks_from = length(stmts) + 1
     for (bi, bucket) in enumerate(plan.ranef_buckets)
         bucket.decomposition === nothing && continue
         append!(stmts, _rk_ast_value_bucket(defs, bucket, ranef_draws[bi],
@@ -2513,9 +2577,13 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     end
     for (bi, bucket) in enumerate(plan.ranef_buckets)
         bucket.decomposition === nothing || continue
+        # A completion reads the bucket that states the block's other margins.
+        completed = bucket.completes === nothing ? nothing :
+            ranef_draws[findfirst(b -> b.completes === nothing && b.id === bucket.id &&
+                b.group === bucket.group, plan.ranef_buckets)]
         append!(stmts, _rk_ast_value_bucket(defs, bucket, ranef_draws[bi],
             ranef_effects, taken, bindings; level_indices, level_sources, coordinates, collection_cell,
-            columns=plan.columns, laws))
+            columns=plan.columns, laws, completed))
     end
     vector_priors = Dict(v.name => v for v in plan.vector_parameters)
     owned_vectors = Set{Symbol}()
@@ -2923,38 +2991,21 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             push!(stmts, Expr(:(=), predictor.name, value))
         end
     end
-    _rk_ast_join_shared_designs!(defs, stmts, designs, taken, coordinates)
+    _rk_ast_join_shared_designs!(defs, stmts, designs, taken, coordinates;
+        inactive=plan.inactive)
     _rk_ast_emit_joint_monotonic!(defs, stmts, monotonic_joint.groups, taken, coordinates)
+    # A program defines each name before its first read. A scalar parameter a
+    # block or a predictor term reads (a sampled `scale` in
+    # `sd(c, g) ~ Exponential(scale)`, the residual scale an R2D2 block reads,
+    # the correlation factor of a grouped smooth) is stated before the blocks.
+    # The others keep their place after the predictors.
+    early = _rk_ast_parameters_read(plan.parameters, view(stmts, blocks_from:length(stmts)))
+    stated = Expr[]
     for parameter in plan.parameters
-        if parameter.family === :LKJCovarianceFactor
-            K, theta, eta = parameter.args
-            scales = _rk_ast_fresh_name(string(parameter.name, "_scales"), taken)
-            L = _rk_ast_fresh_name(string(parameter.name, "_L_corr"), taken)
-            push!(stmts, Expr(:call, :.~, Expr(:ref, scales, Expr(:call, :(:), 1, K)),
-                _rk_ast_dotted(:Exponential, theta)))
-            push!(stmts, Expr(:call, :~, L, Expr(:call, :LKJCholesky, K, eta)))
-            push!(stmts, Expr(:(=), parameter.name, Expr(:call, :.*, scales, L)))
-        elseif parameter.family === :LKJCholesky
-            # A level correlation's factor: its free values share Stan's
-            # `cholesky_factor_corr` transform and carry over by name.
-            args = map(arg -> _rk_value_expr!(bindings, arg, taken), parameter.args)
-            sampled = Expr(:call, :~, parameter.name, Expr(:call, :LKJCholesky, args...))
-            push!(stmts, sampled)
-            _rk_coordinate_record!(coordinates, (; kind=:lkj_cholesky,
-                declaration=parameter.name,
-                K=something(parameter.dimension, first(parameter.args))))
-        elseif _rk_is_family_by(parameter)
-            # One declaration by the law each entry's code selects.
-            _rk_ast_family_by!(stmts, bindings, taken, parameter)
-            _rk_coordinate_record!(coordinates, (; kind=:scalar, declaration=parameter.name,
-                prior=_rk_family_by_spelled_law(only(parameter.args))))
-        else
-            sampled = _rk_ast_sampled(parameter)
-            push!(stmts, sampled)
-            _rk_coordinate_record!(coordinates,
-                (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3]))
-        end
+        _rk_ast_scalar_parameter!(parameter.name in early ? stated : stmts,
+            bindings, taken, coordinates, parameter)
     end
+    splice!(stmts, blocks_from:blocks_from-1, stated)
     # Monotonic increment simplexes belong to their monotonic blocks.
     monotonic = Set(term.options.increments for predictor in plan.predictors
         for term in predictor.terms if term.kind in (:monotonic, :monotonic_summand))
@@ -3045,9 +3096,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     authored = union(Set(p.name for p in plan.predictors if p.link !== :identity),
         (a.name for a in plan.assignments))
     values || _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan)
-    emitted = _rk_fitted_source(_rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
-            laws=something(laws, Dict{Symbol,Any}())),
-        _rk_structural_responses(plan); retained=authored, coordinates)
+    emitted = _rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
+        laws=something(laws, Dict{Symbol,Any}()))
     # A value plan resolves lone intercepts once its own readers are emitted.
     emitted = values ? emitted : _rk_scalar_lone_intercepts(emitted, lone_intercepts)
     # Linked predictors retain their response-scale authored name. The one

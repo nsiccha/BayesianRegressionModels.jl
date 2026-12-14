@@ -218,7 +218,7 @@ _rk_bucket_eta(bucket) = something(bucket.eta_input, bucket.lkj_eta)
 function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindings;
         level_indices, level_sources=Dict{Symbol,Symbol}(), predictors=(),
         population_priors=Dict(), coordinates=nothing, columns=(;), collection_cell=false,
-        laws=nothing)
+        laws=nothing, completed=nothing)
     grouping = bucket.grouping
     K = length(bucket.margins)
     group = first(grouping.columns)
@@ -261,7 +261,27 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         get(level_sources, _rk_level_source_key(grouping), group) : group
     fitted_levels = collection_cell && grouping.form === :plain &&
         haskey(level_sources, _rk_level_source_key(grouping))
-    if grouping.form === :gr
+    if bucket.completes !== nothing
+        priors = _rk_ast_bucket_scale_priors(bucket, bindings, taken)
+        active = bucket.completes.active
+        _rk_ast_group_completion!(definitions, stmts, taken, draws, levels_of, completed,
+            active, K, _rk_bucket_eta(bucket), priors; fitted_levels)
+        # The completion's own sampled declarations: its scales, each margin's
+        # squared radius and direction, and one standardized draw per level and
+        # margin (`z`, sized by the block's levels like the other bucket's).
+        # Only the replay of a fit that omitted the response holds them as
+        # coordinates; on the fit they are generated.
+        _rk_coordinate_record!(coordinates, (; kind=:ranef_completion,
+            group=bucket.group, id=bucket.id, bucket_kind=bucket.kind,
+            margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
+            block=completed, active,
+            scale=Symbol(draws, ".tau"),
+            scales=all(isequal(first(priors)), priors) ? nothing :
+                Tuple(Symbol(draws, ".tau_", k) for k in 1:K),
+            radii=Tuple(Symbol(draws, ".radius_", k) for k in 1:K),
+            directions=Tuple(Symbol(draws, ".direction_", k) for k in 1:K),
+            z=Symbol(draws, ".innovation"), scale_priors=Tuple(priors)))
+    elseif grouping.form === :gr
         priors = _rk_ast_bucket_scale_priors(bucket, bindings, taken)
         # Law era 9 states the block as its law, except in a collection cell,
         # whose stratified blocks keep their non-centred body.
@@ -1178,25 +1198,10 @@ function _rk_value_response(entry)
     _rk_value_codes_levels(entry) ? entry.prepared.response : entry.raw
 end
 
-# `referenced` plus every `=` assignment no response reads whose whole
-# dependency closure is assignments, data and names already in `referenced`
-# (user decision `0kpugvc`: an unread authored value stays a named graph
-# value). Such an assignment adds no parameter, predictor, coordinate or
-# density, and the fitted source keeps it only for a query (`retained` in
-# `_rk_fitted_source`). One that needs a declaration no response reaches stays
-# out, as before: the fitted program has no draw of that declaration.
-function _rk_with_unread_assignments(program, referenced)
-    roles = Dict(op.name => op.role for op in program.operations)
-    data = program.context.data
-    kept = Set{Symbol}(referenced)
-    for op in program.operations
-        op.role === :assignment && !(op.name in kept) || continue
-        closure = _brm_reachable_operations(program, (op.name,))
-        all(name -> name in kept || haskey(data, name) ||
-            get(roles, name, :assignment) === :assignment, closure) && union!(kept, closure)
-    end
-    kept
-end
+# A predictor declaration planned as a predictor of its own. A hyper-predictor
+# statement (`log(sd(hsgp(x))) ~ ...`) is planned with the term it addresses.
+_rk_own_predictor(op) = op.role === :predictor &&
+    isnothing(_hyper_predictor_statement(op.expression))
 
 Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
         @nospecialize(program), @nospecialize(observations);
@@ -1246,10 +1251,11 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     end
     # Scalars read only by a random-effect block's scale priors or Student-t
     # law are planned as on the formula route.
-    program = _rk_with_ranef_prior_dependencies(brmi, program, roots)
-    reachable = _brm_reachable_operations(program, roots)
-    _rk_legacy_collection_replay() || union!(reachable, (route.name for route in routes))
-    referenced = _rk_with_unread_assignments(program, reachable)
+    # Every declaration is planned and emitted. Which of them the sampler fits
+    # is RKPPL's activity analysis of the emitted program.
+    referenced = Set{Symbol}(op.name for op in program.operations)
+    union!(referenced, roots)
+    program = _rk_with_ranef_prior_dependencies(brmi, program, referenced)
     prepared = _BRMPreparedModel(program,
         Tuple(p for p in prepared.parameters if p.name in referenced),
         prepared.predictors, prepared.assignments, prepared.observations)
@@ -1266,7 +1272,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     vectors = _rk_plan_vector_parameters!(prepared, context.data, consts,
         Dict{Symbol,Symbol}(), parameter_names, assignment_names)
     predictor_order = Symbol[op.name for op in program.operations
-        if op.role === :predictor && op.name in referenced &&
+        if _rk_own_predictor(op) && op.name in referenced &&
             !any(route -> route.name === op.name, routes)]
     columns = Dict{Symbol,AbstractVector}()
     derived = _RKDerivedSpec[]
@@ -1297,7 +1303,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
         haskey(context.data, key) || continue
         haskey(value_columns, key) || (value_columns[key] = context.data[key])
     end
-    obs = Tuple(o for o in prepared.observations if o.name in roots)
+    obs = Tuple(o for o in prepared.observations if o.name in referenced)
     completions = _RKMissingValueSpec[]
     obs = map(obs) do original
         # An `mi()` response plans no weight; its law still reads `weighted`.
@@ -1609,7 +1615,7 @@ function _rk_kernel_output_names(plan::_RKValuePlan)
 end
 
 function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=nothing,
-        documentation=(), collection_cell=false, literal_hsgp_levels=(;), value_roots=(),
+        documentation=(), collection_cell=false, literal_hsgp_levels=(;),
         laws=_rk_default_laws())
     documentation_owners = _brm_documentation_owners(documentation)
     reserved = Set{Symbol}(keys(plan.columns))
@@ -1756,10 +1762,8 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     union!(densities, (a.name for a in plan.assignments if a isa _RKPreparedSubmodelAssignment &&
             !isempty(a.observed)))
     emitted = _rk_scalar_lone_intercepts(
-        _rk_fitted_source(_rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
-                reusable_code=regression.reusable_code, laws=program_laws),
-            _rk_observed_names(plan); retained=authored, coordinates,
-            required=union!(densities, value_roots)),
+        _rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
+            reusable_code=regression.reusable_code, laws=program_laws),
         lone_intercepts)
     # A cell observation is emitted outside its value plate. Its prepared
     # record supplies both the cell-local parameter and the response source.
