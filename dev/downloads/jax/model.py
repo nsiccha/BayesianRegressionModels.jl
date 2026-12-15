@@ -145,19 +145,36 @@ def _rk_host_position_np(i):
     raise IndexError("BoundsError: array indices must be positive")
 
 
-def _brm_level_indices_np(labels, source):
-    value = _brm_fit_levels_np(source)
-    levels = value
+def _brm_checked_group_position_np(levels, label, position):
+    if position == 0:
+        raise ValueError("".join([str("RK backend: group label `"), str(label), str("` is not one of the "), str(len(levels)), str(" fitted levels. A replay keeps the fitted levels of every grouping it does not resample; name the grouping in `resample_groups` to take the new data's own levels.")]))
+    return position
+
+
+def _brm_group_dict_indices_np(labels, levels, member):
     lookup = _RKDict()
     for k in range(1, len(levels) + 1):
         lookup[levels[_rk_host_position_np(k)]] = k
     indices = np.zeros((len(labels),), dtype=np.int64)
     for r in range(1, len(labels) + 1):
-        position = lookup.get(labels[_rk_host_position_np(r)], 0)
-        if position == 0:
-            raise ValueError("".join([str("RK backend: group label `"), str(labels[_rk_host_position_np(r)]), str("` is not one of the "), str(len(levels)), str(" fitted levels. A replay keeps the fitted levels of every grouping it does not resample; name the grouping in `resample_groups` to take the new data's own levels.")]))
-        indices[_rk_host_position_np(r)] = position
+        position = 1
+        if np.logical_not(member and (labels[_rk_host_position_np(r)] is None)):
+            position = lookup.get(labels[_rk_host_position_np(r)], 0)
+        value = _brm_checked_group_position_np(levels, labels[_rk_host_position_np(r)], position)
+        indices[_rk_host_position_np(r)] = value
     return indices
+
+
+def _brm_group_indices_np(labels, levels, member):
+    value = _brm_group_dict_indices_np(labels, levels, member)
+    indices = value
+    return indices
+
+
+def _brm_level_indices_np(labels, source):
+    value = _brm_fit_levels_np(source)
+    value_2 = _brm_group_indices_np(labels, value, False)
+    return value_2
 
 
 def _rk_levels_np(x):
