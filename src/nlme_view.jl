@@ -1540,7 +1540,7 @@ _brm_nlme_gaussian_plan(plan::_RKHeldOutPlan) =
     isempty(plan.held_out) && _brm_nlme_gaussian_plan(plan.parent)
 _brm_nlme_gaussian_plan(plan::_RKStructuralPlan) =
     !isempty(plan.responses) && all(o -> o.family === :gaussian && o.weights === nothing &&
-        o.interval === nothing && o.mi_jobs === nothing, plan.responses)
+        o.interval === nothing, plan.responses)
 _brm_nlme_gaussian_plan(plan::_RKValuePlan) =
     !isempty(plan.observations) && all(_brm_nlme_gaussian_observation, plan.observations)
 _brm_nlme_gaussian_plan(plan) = false

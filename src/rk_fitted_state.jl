@@ -1202,7 +1202,8 @@ end
 const _RK_STANDARDIZED_DRAWS = r"\b(z_mis|z_free|z_shares)\b"
 function _rk_stored_completion_mode(program, completions)
     any(line -> occursin(_RK_STANDARDIZED_DRAWS, line), program) || return :centered
-    sources = Symbol[c.source for c in completions()]
+    planned = completions()
+    sources = Symbol[c.source for c in planned]
     callees = Dict{Symbol,Symbol}()
     for line in program
         startswith(line, "statement: ") || continue
@@ -1221,8 +1222,23 @@ function _rk_stored_completion_mode(program, completions)
                 occursin(_RK_STANDARDIZED_DRAWS, line)
         end
     end
-    isempty(noncentered) ? :centered :
-        length(noncentered) == length(sources) ? :noncentered : Tuple(noncentered)
+    isempty(noncentered) && return :centered
+    # The free entries of a non-centered completion with group totals keep
+    # their law as written when the fit does not sample them
+    # (`_rk_written_completions`): the program then states them under their law
+    # where it would draw their standardized `z_free`.
+    written = filter(noncentered) do source
+        c = planned[findfirst(==(source), sources)]
+        c.totals !== nothing && c.free_weights !== nothing || return false
+        callee = get(callees, source, nothing)
+        !any(program) do line
+            (startswith(line, "overlay: $source.") ||
+                callee !== nothing && startswith(line, "definition: $callee(")) &&
+                occursin(r"\bz_free\b", line)
+        end
+    end
+    isempty(written) || return _RKCompletionRequest(Tuple(noncentered), Tuple(written))
+    length(noncentered) == length(sources) ? :noncentered : Tuple(noncentered)
 end
 
 # A stored program that is not the current one may be an older spelling of it,

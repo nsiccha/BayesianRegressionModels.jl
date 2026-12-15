@@ -20,11 +20,18 @@ struct _RKMissingValueSpec
     totals::Union{Nothing,NamedTuple}
     # Bound placeholder for a bounded free entry's exact density remainder.
     free_weights::Union{Nothing,Symbol}
+    # The entries of no group keep their law as written in a non-centered
+    # completion: no likelihood term reads them (`_rk_written_completions`), so
+    # they are a generated quantity, which the density remainder a non-centered
+    # entry observes would make a parameter.
+    free_written::Bool
 end
 _RKMissingValueSpec(source, observed, observed_rows, missing_rows, observed_component,
         order, nmissing, distribution, noncentered=false) =
     _RKMissingValueSpec(source, observed, observed_rows, missing_rows, observed_component,
-        order, nmissing, distribution, noncentered, nothing, nothing)
+        order, nmissing, distribution, noncentered, nothing, nothing, false)
+# Whether the entries of no group are standard normal draws.
+_rk_mi_free_noncentered(c::_RKMissingValueSpec) = c.noncentered && !c.free_written
 
 function _rk_mi_predictor_plan(term::NamedColumn)
     operation = parent(term)
@@ -361,12 +368,6 @@ _rk_prepare_term(term::ExprColumn{typeof(hsgp)}, target, context) =
 _rk_prepare_term(term::ExprColumn{typeof(gmrf)}, target, context) =
     _brm_prepare_term(term, target, context; geometry=false)
 
-function _rk_mi_downstream(program, key, source)
-    seen = _BRMVisitedDeclarations()
-    any(operation -> operation.name !== key &&
-        _rk_refs_name(operation.expression, source, seen), program.operations)
-end
-
 # A distribution parameter on the response row axis is gathered separately
 # for observed and missing rows. Scalar parameters retain scalar broadcasting.
 _rk_mi_gather(value, _rows) = value
@@ -394,10 +395,20 @@ function _rk_presence_columns(raw::AbstractVector)
     T[ismissing(x) ? one(T) : x for x in raw], Bool[!ismissing(x) for x in raw]
 end
 
-function _rk_prepare_missing_value!(columns, taken, observation, program, completions, derived)
+# Every `mi()` response states its completion, whether or not another statement
+# reads the completed column: ReactiveKernelsPPL's activity analysis decides
+# what the fit samples of it. Missing entries under a normalized law that no
+# likelihood term reads are a generated quantity; grouped entries and entries
+# under an unnormalized law have a density and no generator, and stay
+# parameters.
+function _rk_prepare_missing_value!(columns, taken, observation, completions, derived)
     plan = observation.missing_response
     plan === nothing && return observation
     distribution = _rk_lower_completion_law(observation.distribution)
+    F = distribution.callable
+    F isa Type && F <: Distribution{<:Any,Discrete} && error(
+        "RK backend: response `$(observation.name)` `mi()` needs a continuous " *
+        "law (SBBRMI admits the same shapes); `$F` is discrete")
     _rk_validate_lower_completion(plan, distribution, columns)
     _brm_lower_family(distribution.callable) || _brm_validate_positive_residuals(plan)
     observation.modifier === nothing || _brm_lower_family(distribution.callable) || error(
@@ -414,44 +425,36 @@ function _rk_prepare_missing_value!(columns, taken, observation, program, comple
         Expr(:_rk_data_preparation, :brm_covariate_observed_rows, present), jobs))
     delete!(columns, plan.source)
     delete!(columns, observation.name)
-    # Grouped entries carry what their residuals say about the law whether or
-    # not anything reads the completion.
     grouped = _brm_mi_grouped(plan.totals)
-    retain_free = _brm_lower_family(distribution.callable) &&
-        !_brm_lower_normalized(distribution.callable)
-    downstream = _rk_mi_downstream(program, observation.name, plan.source)
-    if grouped || downstream || retain_free
-        jmis = _rk_ast_fresh_name(string("Jmis_", plan.source), taken)
-        component = _rk_ast_fresh_name(string(plan.source, "_observed_component"), taken)
-        order = _rk_ast_fresh_name(string(plan.source, "_order"), taken)
-        # Row partitions describe the declared covariate geometry. The
-        # observed contribution and each row's position are graph values.
-        columns[jmis] = plan.missing_indices
-        totals = grouped ? merge(_rk_prepare_missing_totals!(columns, taken, derived,
-            observation, plan, (raw, present)),
-            (; downstream=downstream || retain_free)) : nothing
-        push!(derived, _RKDerivedSpec(jmis, grouped ?
-            Expr(:_rk_data_preparation, :brm_covariate_total_rows, raw, present,
-                totals.inputs...) :
-            Expr(:_rk_data_preparation, :brm_covariate_missing_rows, present), jmis))
-        # As for the shares weights, a submodel may observe only an argument
-        # bound to data. The missing/free row indices are data preparations,
-        # so they cannot double as the observation's placeholder. Every law
-        # but a location-scale one observes its free entries' density
-        # remainder when non-centered (`_rk_mi_free_part`).
-        nfree = totals === nothing ? length(plan.missing_indices) :
-            totals.downstream ? length(columns[totals.free_rows]) : 0
-        free_weights = if !_rk_location_scale_law(distribution) && nfree > 0
-            name = _rk_ast_fresh_name(string(plan.source, "_free_weights"), taken)
-            columns[name] = zeros(nfree)
-            name
-        else
-            nothing
-        end
-        push!(completions, _RKMissingValueSpec(plan.source, observed,
-            jobs, jmis, component, order, length(plan.missing_indices),
-            distribution, false, totals, free_weights))
+    jmis = _rk_ast_fresh_name(string("Jmis_", plan.source), taken)
+    component = _rk_ast_fresh_name(string(plan.source, "_observed_component"), taken)
+    order = _rk_ast_fresh_name(string(plan.source, "_order"), taken)
+    # Row partitions describe the declared covariate geometry. The
+    # observed contribution and each row's position are graph values.
+    columns[jmis] = plan.missing_indices
+    totals = grouped ? _rk_prepare_missing_totals!(columns, taken, derived,
+        observation, plan, (raw, present)) : nothing
+    push!(derived, _RKDerivedSpec(jmis, grouped ?
+        Expr(:_rk_data_preparation, :brm_covariate_total_rows, raw, present,
+            totals.inputs...) :
+        Expr(:_rk_data_preparation, :brm_covariate_missing_rows, present), jmis))
+    # As for the shares weights, a submodel may observe only an argument
+    # bound to data. The missing/free row indices are data preparations,
+    # so they cannot double as the observation's placeholder. Every law
+    # but a location-scale one observes its free entries' density
+    # remainder when non-centered (`_rk_mi_free_part`).
+    nfree = totals === nothing ? length(plan.missing_indices) :
+        length(columns[totals.free_rows])
+    free_weights = if !_rk_location_scale_law(distribution) && nfree > 0
+        name = _rk_ast_fresh_name(string(plan.source, "_free_weights"), taken)
+        columns[name] = zeros(nfree)
+        name
+    else
+        nothing
     end
+    push!(completions, _RKMissingValueSpec(plan.source, observed,
+        jobs, jmis, component, order, length(plan.missing_indices),
+        distribution, false, totals, free_weights, false))
     _BRMPreparedObservation(observed, observation.lhs,
         _rk_mi_gather(distribution, jobs), plan.observed_values,
         nothing, observation.weight, nothing)
@@ -575,10 +578,11 @@ end
 # `_sb_mi_shares_response`: the free missing entries under the law as written,
 # and the grouped ones as one joint latent whose coordinates are their shares
 # (`_BRMGroupedShares`), free first in `missing_rows` order. Returns the block
-# locals that hold sampled coordinates. When nothing reads the completion, the
-# free entries integrate out and are not emitted (a generated draw, as on
-# SBBRMI); the grouped ones stay, since their density says what the residuals
-# say about the law.
+# locals that hold sampled coordinates. When no likelihood term reads the
+# completion, the free entries are a generated quantity (ReactiveKernelsPPL's
+# activity analysis; on SBBRMI they integrate out and are a generated draw);
+# the grouped ones are sampled, since their density says what the residuals say
+# about the law.
 #
 # Non-centered (`RKBRMI(brmi; completions = :noncentered)`), free entries are
 # standard normal draws as for any completion (`_rk_mi_free_part`), and the
@@ -589,8 +593,6 @@ end
 function _rk_emit_missing_totals!(definitions, statements, bindings, taken, completion;
         laws=nothing)
     t = completion.totals
-    t.downstream || return _rk_emit_missing_shares!(definitions, statements, bindings,
-        taken, completion; laws)
     free_part = _rk_mi_free_part(bindings, taken, completion)
     grouped_part = _rk_mi_grouped_part(bindings, taken, completion)
     stated = _rk_mi_totals_states_law(laws, completion, free_part, "brm_missing_totals")
@@ -626,28 +628,6 @@ function _rk_emit_missing_totals!(definitions, statements, bindings, taken, comp
     (free_entry, (; sampled=shares_sampled, standardized=nothing))
 end
 
-function _rk_emit_missing_shares!(definitions, statements, bindings, taken, completion;
-        laws=nothing)
-    t = completion.totals
-    grouped_part = _rk_mi_grouped_part(bindings, taken, completion)
-    stated = _rk_mi_totals_states_law(laws, completion, nothing, "brm_missing_shares")
-    law_part = stated ? _rk_mi_grouped_part(bindings, taken, _rk_mi_centred(completion)) : nothing
-    block = stated ? _rk_block_body(grouped_part.reads, law_part.reads) :
-        _rk_block_body(grouped_part.reads)
-    grouped_rows = _rk_block_argument!(block, :grouped_rows, t.grouped_rows)
-    grouped_data = _rk_mi_grouped_arguments!(block, completion)
-    overlay = stated ? Any[] : nothing
-    sampled, shares = _rk_emit_mi_grouped_law!(definitions, taken, block, grouped_part,
-        grouped_rows, grouped_data, law_part, overlay)
-    doc = @_rk_definition_doc """
-        The missing entries of a covariate with known group totals (`mi(x)::shares(total, rows)`),
-        drawn as shares of each group's remaining total (rows `$grouped_rows`)."""
-    call = _rk_ast_block_call!(definitions, taken, "brm_missing_shares", block, shares; doc)
-    stated && _rk_record_law!(laws, first(call.args), overlay)
-    push!(statements, Expr(:call, :~, completion.source, call))
-    ((; sampled, standardized=nothing),)
-end
-
 # Law era 6: a non-centred completion with group totals states its law, the
 # centred block `completions = :centered` emits: the free entries under the
 # covariate's law and the grouped ones as one joint latent
@@ -658,11 +638,11 @@ end
 # bounded free part keeps the whole block non-centred.
 _rk_mi_totals_states_law(laws, completion, free_part, base) =
     completion.noncentered && _rk_states_law(laws, base) &&
-        (free_part === nothing || !free_part.bounded)
+        !(free_part.noncentered && free_part.bounded)
 
 _rk_mi_centred(c::_RKMissingValueSpec) = _RKMissingValueSpec(c.source, c.observed,
     c.observed_rows, c.missing_rows, c.observed_component, c.order, c.nmissing,
-    c.distribution, false, c.totals, c.free_weights)
+    c.distribution, false, c.totals, c.free_weights, c.free_written)
 
 # The grouped entries' statements; with a law (`law_part`, the centred part),
 # their non-centred statements go to `overlay` and the block declares the shares
@@ -685,11 +665,12 @@ end
 # `_BRMSupportEntryValue`/`_BRMSupportEntryWeight` otherwise).
 function _rk_mi_free_part(bindings, taken, completion, rows=completion.totals.free_rows)
     distribution = _rk_mi_gather(completion.distribution, rows)
-    if completion.noncentered && _rk_location_scale_law(distribution)
+    noncentered = _rk_mi_free_noncentered(completion)
+    if noncentered && _rk_location_scale_law(distribution)
         location, scale = map(arg -> _rk_value_expr!(bindings, arg, taken), distribution.args)
         return (; noncentered=true, bounded=false, callable=distribution.callable, location, scale,
             reads=Expr(:tuple, location, scale))
-    elseif completion.noncentered
+    elseif noncentered
         F = distribution.callable
         lower = _brm_lower_family(F)
         arguments = map(arg -> _rk_value_expr!(bindings, arg, taken), distribution.args)

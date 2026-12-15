@@ -328,7 +328,6 @@ function _brm_slap_response_refusal(backend::RKBRMI; cells::Bool=false,
         spec.weights === nothing || return "response `$(spec.response)` is weighted"
         spec.evidence.kind === :none ||
             return "response `$(spec.response)` is $(spec.evidence.kind)"
-        spec.mi_jobs === nothing || return "response `$(spec.response)` has missing values"
         spec.link === _brm_slap_family(spec)[2] ||
             return "response `$(spec.response)` has link `$(spec.link)`"
         if spec.scale_predictor !== nothing

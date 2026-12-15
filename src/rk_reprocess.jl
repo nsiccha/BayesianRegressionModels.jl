@@ -186,7 +186,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     _, fitted = _brm_resolve_constants(parent(rk); prefix)
     constants = Dict{Symbol,Any}(c.name => c.value for c in fitted)
     plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, held_out, constants,
-        (_rk_completion_mode(rk.plan), car_units), _rk_plan_inactive(rk.plan)),
+        (_rk_completion_request(rk.plan), car_units), _rk_plan_inactive(rk.plan)),
         _BRMFrozenReplay(training, groups))
     retained = _rk_retained_program(rk)
     # This emission's coordinate inventory is the replay's, so preparing the

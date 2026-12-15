@@ -851,19 +851,39 @@ Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM
     # The retained parent holds its constants' values, so every replay of this
     # fit reads the ones it was planned with.
     brmi = BRM._brm_evaluate_constants(BRM._brm_resolve_optional_priors(source))
-    function lowered(decision)
+    documentation = BRM.brm_documentation(source)
+    planned(decision) = BRM._rk_plan_car_units(
+        BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+    function lowered(decision; written=())
         plan = BRM._rk_plan_car_units(BRM._rk_plan_completions(
-            BRM._brm_rk_plan(brmi; held_out, inactive=decision), completions), car_units)
-        program = _RKProgram(BRM._rk_emit_ast(plan; documentation=BRM.brm_documentation(source)))
+            BRM._brm_rk_plan(brmi; held_out, inactive=decision), completions; written), car_units)
+        program = _RKProgram(BRM._rk_emit_ast(plan; documentation))
         (; plan, program, bound=_rk_bind_program(program, plan))
     end
-    split(build) = BRM._rk_split_predictors(build.plan,
-        ReactiveKernelsPPL.authored_roles(build.bound), build.program.emitted)
-    build = lowered(something(inactive, ()))
+    roles(build) = ReactiveKernelsPPL.authored_roles(build.bound)
+    split(build) = BRM._rk_split_predictors(build.plan, roles(build), build.program.emitted)
+    decision = something(inactive, ())
+    build = lowered(decision)
+    # A non-centered free entry that observes its density remainder is a
+    # parameter whatever reads it, since the remainder is a likelihood term.
+    # Whether the model samples the entry is the role of its completion as
+    # written, so that model is lowered for its roles, and a completion no
+    # likelihood term reads keeps the law of its free entries. A replay brings
+    # the fit's decision with its request (`BRM._rk_completion_request`).
+    written = Symbol[]
+    weighted = BRM._rk_weighted_completions(build.plan)
+    if !isempty(weighted) && !(completions isa BRM._RKCompletionRequest)
+        plan = planned(decision)
+        records = Any[]
+        program = _RKProgram(BRM._rk_emit_ast(plan; documentation, coordinates=records))
+        written = BRM._rk_written_completions(weighted, records,
+            ReactiveKernelsPPL.authored_roles(_rk_bind_program(program, plan)))
+        isempty(written) || (build = lowered(decision; written))
+    end
     if isnothing(inactive)
         decision = split(build)
         if !isempty(decision)
-            build = lowered(decision)
+            build = lowered(decision; written)
             split(build) == decision || error("RK backend: internal: stating the blocks of " *
                 "`$(join(sort!(collect(decision)), ", "))` apart changed which predictors " *
                 "the model fits")
