@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.19
+
+- Sparse Laplace and minibatch SVI now prepare their observation queries at
+  the population prior medians, as `brm_nlme_model` does. A model whose two
+  rates coincide at the zero population point can now pass the sparse
+  width check and the connected SVI derivative checks. The integrated draws
+  and their covariance coordinates keep their unit-point values.
+
 ## 0.3.18
 
 - `@plate` cell syntax probing no longer treats a vacuous zero-length broadcast

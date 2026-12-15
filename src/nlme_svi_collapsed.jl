@@ -118,7 +118,7 @@ _brm_svi_collapsed_cliques(t, base) = hasproperty(t, :m) ?
 function _brm_svi_collapsed_cliques(t, base, m)
     slot = Dict{Int,Int}(t.globals[p] => s for (s, p) in enumerate(base.globals))
     fields = _brm_svi_footprint_fields(m)
-    factors = _brm_svi_strip_fields(_rk_svi_factors(m.backend, m.unit), fields)
+    factors = _brm_svi_strip_fields(_brm_svi_factors(m), fields)
     cliques = Vector{Int}[]
     keep!(coordinates) = (c = unique!([slot[j] for j in coordinates if haskey(slot, j)]);
         length(c) > 1 && push!(cliques, c))

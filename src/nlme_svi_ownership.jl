@@ -104,11 +104,12 @@ function _brm_svi_global_coordinates(m, coordinates)
 end
 
 function _rk_svi_factors end
+_brm_svi_factors(m::BRMNLMEModel) = _rk_svi_factors(m.backend, m.prepared)
 
 _brm_svi_previous_ownership!(estimated, seeds, promoted, m, ::Nothing; levels=m.view.levels) = Int[]
 
 function _brm_svi_ownership(m; global_coordinates=nothing, previous=nothing, fields=())
-    factors = _brm_svi_strip_fields(_rk_svi_factors(m.backend, m.unit), fields)
+    factors = _brm_svi_strip_fields(_brm_svi_factors(m), fields)
     estimated = falses(length(m.unit))
     estimated[_brm_svi_globals(m)] .= true
     for block in m.view.subject_coordinates
@@ -170,5 +171,6 @@ function _brm_svi_view_partition(m, ownership)
         subject_coordinates=ownership.units, unit_partition=m.view.unit_partition,
         factor_supports=m.view.factor_supports)
     partitioned = _rk_nlme_partitioned(m.backend, ownership.owner)
-    _brm_nlme_partition_queries(m.backend, m.cell_query, view, m.unit, partitioned), view
+    _brm_nlme_partition_queries(m.backend, m.cell_query, view, m.unit, partitioned;
+        prepared=m.prepared), view
 end
