@@ -159,7 +159,7 @@ end
 function _brm_svi_connected_ownership(m; global_coordinates=nothing, previous=nothing,
         separator=:auto, max_unit_coordinates=4096, max_unit_work=1_000_000,
         max_promoted_coordinates=128, cell_units=:components, fields=())
-    factors = _brm_svi_strip_fields(_rk_svi_factors(m.backend, m.unit), fields)
+    factors = _brm_svi_strip_fields(_brm_svi_factors(m), fields)
     estimated = falses(length(m.unit))
     estimated[_brm_svi_globals(m)] .= true
     for block in m.view.subject_coordinates
@@ -234,7 +234,8 @@ function _brm_svi_partition(m, ownership)
         end
         (; names=(name,), positions, elementwise=true)
     end)
-    partition = _brm_nlme_partition_queries(m.backend, cells, view, m.unit, partitioned)
+    partition = _brm_nlme_partition_queries(m.backend, cells, view, m.unit, partitioned;
+        prepared=m.prepared)
     (; partition, view)
 end
 

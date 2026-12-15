@@ -369,7 +369,7 @@ function _rk_svi_factor_coordinates end
 function _rk_svi_factor_value_gradient end
 
 function _brm_svi_authored_prior(m::BRMNLMEModel, globals, units;
-        factors=_rk_svi_factors(m.backend, m.unit))
+        factors=_brm_svi_factors(m))
     n = length(m.unit)
     owner, place = zeros(Int, n), zeros(Int, n)
     place[globals] .= eachindex(globals)
@@ -383,7 +383,7 @@ function _brm_svi_authored_prior(m::BRMNLMEModel, globals, units;
         owner[block] .= i
         place[block] .= .-eachindex(block)
     end
-    queries = _rk_svi_factor_queries(m.backend, m.unit,
+    queries = _rk_svi_factor_queries(m.backend, m.prepared,
         m.population_prior.ad_backend, owner, length(units), factors)
     places = map(enumerate(queries)) do (b, query)
         query === nothing && return Int[]
