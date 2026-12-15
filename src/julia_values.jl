@@ -77,6 +77,10 @@ end
 # an array, `:entrywise` or `:whole` for a call Julia defines, the exception
 # for one it does not, and `:unknown` where the operands cannot be stood in for.
 function _brm_julia_meaning(@nospecialize(f), values::Vector{Any}, kwargs)
+    # A replay can omit a response. Even its length is unavailable, so
+    # neither shorten it nor probe the call with invented observations.
+    any(x -> x isa _BRMAbsentResponse, Iterators.flatten((values, Base.values(kwargs)))) &&
+        return :unknown
     any(_brm_julia_is_array, values) || any(_brm_julia_is_array, Base.values(kwargs)) ||
         return :scalar
     operands = _brm_julia_stand_ins(values)

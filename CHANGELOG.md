@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.28
+
+- `reprocess(fit, design)` and `RKBRMI(model(design), state)` now accept a
+  design without `y` when an unused assignment such as `difference = y .- x`
+  reads it. A predictor that needs the difference to build its design still
+  requires `y`, and a likelihood query still requires the observations.
+
 ## 0.3.27
 
 - `RKBRMI(model, state)` now replays `offset(slope * x)` when the design
