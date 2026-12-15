@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.21
+
+- In native minibatch SVI, `LowRankGlobal` means keep moving during settling
+  and polishing when the loading columns carry most of a coordinate's
+  variance. Adam now steps along those columns as well as on the diagonal
+  scales. A single bound on the shared step prevents large jumps on restart.
+  Exploration, loading updates and `MeanFieldGlobal` are unchanged. Older
+  optimizer checkpoints start the extra moments at zero on continuation.
+
 ## 0.3.20
 
 - **Wrong results, fixed: refit a model where the law of a declared parameter

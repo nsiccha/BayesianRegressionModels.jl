@@ -618,17 +618,41 @@ function _brm_svi_exploration_global_step!(opt, q, x, grad, lr; clip=Inf)
     x
 end
 
-# The settling and polishing step of the global factor. With no rank part it is
-# `_brm_svi_whitened_global_step!`, unchanged. With one, μ moves in units of its
-# diagonal scale exp(ρ_k), as Β's rows do, instead of a square root of the whole
-# covariance.
+# Use the draw's rectangular root A = [Diagonal(exp.(ρ)) Β] for the mean.
+# Projecting g to A'g and mapping the step back by A gives Σg before Adam
+# normalization. The diagonal part alone stalls when Β carries the variance.
+# Scaling each coordinate independently by its marginal sd could instead move
+# across a narrow ridge. The extra r directions move the whole mean along Β.
 #
-#
+# A restarted Adam takes about one learning rate in each active direction.
+# Limit the norm of the r coefficients together to lr, so even aligned columns
+# contribute at most lr * norm(Β[k, :]) to mean k. In particular there is no
+# sum over D signed steps along a common direction as with a square root that
+# mixes the D coordinates. The loading update itself keeps its separate cap.
 function _brm_svi_polish_global_step!(opt, q, x, grad, lr; clip=Inf, rank=1.0)
     scale = _svi_global_step_scale(q.ρ, q.Β, exp.(q.ρ), rank)
-    step = zeros(length(x))
-    _brm_svi_step!(opt, step, grad .* scale, lr; clip)
-    x .+= scale .* step
+    D, r = size(q.Β)
+    n = length(x)
+    g = similar(scale, n + r)
+    g[1:n] .= grad .* scale
+    if r > 0
+        # The extra moments start on the first scale-relative step, including
+        # when continuing a checkpoint that only has the original n moments.
+        if length(opt.m) == n
+            append!(opt.m, zeros(r))
+            append!(opt.v, zeros(r))
+        end
+        mul!(view(g, n+1:n+r), q.Β', view(grad, 1:D))
+    end
+    step = zeros(n + r)
+    _brm_svi_step!(opt, step, g, lr; clip)
+    x .+= scale .* view(step, 1:n)
+    if r > 0
+        shared = view(step, n+1:n+r)
+        distance = norm(shared)
+        distance > lr && (shared .*= lr / distance)
+        mul!(view(x, 1:D), q.Β, shared, 1.0, 1.0)
+    end
     x
 end
 
@@ -1458,6 +1482,12 @@ function _brm_svi_iteration!(rng, t, q, global_opt, batch, lr_global, β;
     clip = _svi_batch_clip(weights, _BRM_SVI_GLOBAL_CLIP)
     whiten ? _brm_svi_polish_global_step!(global_opt, q, x, grad, lr_global; clip, rank=rank_step) :
         _brm_svi_exploration_global_step!(global_opt, q, x, grad, lr_global; clip)
+    # A shared direction can reach a collapsed coordinate even with zero
+    # gradient there. Only the sparse solve below owns these means.
+    if collapsed && whiten && !isempty(q.Β)
+        rows = sites.base.globals
+        x[rows] .= view(q.μ, rows)
+    end
     _brm_svi_set_global!(q, x)
     _brm_svi_bound_sd!(q, _brm_svi_sd_prior_of(t), sd_bound)
     collapsed && _brm_svi_collapsed_solve!(sites, t, q)
@@ -2341,7 +2371,10 @@ The minibatch controls and per-subject factors below describe `laplace=nothing`.
   runtime implementing [`BayesianRegressionModels.brm_svi_device_runner`](@ref).
   The fit records the actual device and backend in `diagnostics.execution`.
 - `family` — the global factor: `MeanFieldGlobal()` (diagonal) or
-  `LowRankGlobal(r)` (diagonal plus rank `r`).
+  `LowRankGlobal(r)` (diagonal plus rank `r`). During native settling and
+  polishing the global mean steps both on the diagonal scales and along the
+  loading columns. The vector of steps along the columns has norm at most
+  the current learning rate, even immediately after restarting Adam.
 - `centering` — fresh fits default to [`LearnedCentering`](@ref), jointly
   learning each supported unit cell's coordinates and variational factor.
   This includes unit-owned Gaussian random effects, Gaussian vector elements

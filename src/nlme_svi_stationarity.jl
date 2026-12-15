@@ -200,12 +200,10 @@ end
 
 # In a later stage of settling's ladder, a global whose iterates barely move can fail
 # split-R̂ on a movement far below anything the ladder resolves: R̂ weighs a drift
-# against the iterates' own jitter, and such a global has almost none. On a Poisson
-# fit's `LowRankGlobal(2)` factor (test/nlme_svi.jl) the population scale's variance
-# moved into the rank part: the diagonal sd its mean steps in fell to 0.0003 against
-# a marginal sd of 0.115. Its mean then held still for thousands of iterations
-# between jumps of a few hundredths of an sd, reading split-R̂ 1.85 to 2.1, and the
-# first stage after halving ran to the budget. So in a later stage, the globals
+# against the iterates' own jitter, and such a global has almost none. This first
+# showed up when a low-rank mean stepped on the diagonal scale alone. The mean
+# now also steps along the loading columns, but the test still applies to any
+# moment with very little jitter. In a later stage, the globals
 # that fail split-R̂ over the last half of the stage's history still pass when
 # every iterate there stays within `_BRM_SVI_LADDER_TOLERANCE` of the factor's sd
 # (a mean in units of its sd, a log sd in units of 1/√2, as the ladder compares

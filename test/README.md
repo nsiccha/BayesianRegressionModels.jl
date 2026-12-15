@@ -2167,12 +2167,13 @@ the batch's largest unit weight, keeps its globals moving on the same model.
 (`_brm_svi_exploration_global_step!`): two coordinates with scales 1 and 0.01
 given the same gradient on their rows of Β move them 1 : 0.01, μ and ρ step
 exactly as `_brm_svi_step!` steps them, and with no rank part the step is
-`_brm_svi_step!` to the last bit. Its polishing step
-(`_brm_svi_polish_global_step!`) moves μ 1 : 0.01 too where a rank column couples
-the two coordinates (the whitened step moves the second along the column, more
-than ten times as far), and with no rank part it is
+`_brm_svi_step!` to the last bit. Its settling and polishing step
+(`_brm_svi_polish_global_step!`) moves μ along a ridge even as the diagonal
+scale shrinks, while a gradient across the ridge takes only the diagonal step.
+The shared move stays bounded on restarting Adam with many coordinates or
+aligned columns. With no rank part the step is
 `_brm_svi_whitened_global_step!` to the last bit. In settling and polishing Β's
-rows step `_brm_svi_rank_step_ratio` (0.2 at the defaults) times as far as μ's, and
+rows retain the `_brm_svi_rank_step_ratio` cap (0.2 at the defaults), and
 a mean-field step ignores that factor. On `svi_gauss_model` (200 subjects, batches of
 4), 15,000 iterations of exploration leave every global's sd below 1.2 times the
 NUTS sd and its mean within one NUTS sd; with the absolute step (0.2.242 and earlier) one
