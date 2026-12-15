@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.24
+
+- `adaptive_centering_problem` now accepts a fixed marginal SD such as
+  `sd(mu, cdar(t)) = 0.5` in both the default level frame and
+  `cdar_coordinates = :innovations`. This works on SBBRMI and on RKBRMI
+  with `fields = true`. The SD has no sampler coordinate. The innovation
+  scale still depends on persistence.
+
 ## 0.3.23
 
 - `cpp_entry(rk; want=:data)` now computes group indices from numeric labels
