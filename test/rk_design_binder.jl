@@ -385,19 +385,21 @@ end
 # that draw, carried onto its own coordinates by name, is the binder's.
 # Frozen definitions added for caching are internal to the binder's plan;
 # they do not add public inputs beside the replay's and the fit's level sets.
-function as_planned(binder, inputs, replay)
+function as_planned(binder, inputs, replay; omitted=())
     planned = merge(rk_bound_data(replay), binder.levels.values)
-    same_inputs(inputs, planned)
+    same_inputs(inputs, Base.structdiff(planned, NamedTuple{omitted}))
 end
-function check_binder(rk, designs; resample_groups=(), want, runtime=d -> ())
+function check_binder(rk, designs; resample_groups=(), want, runtime=d -> (), omitted=())
     binder = rk_design_binder(rk; resample_groups)
     for design in designs
         inputs = binder(design)
         replay = reprocess(rk, design; resample_groups)
         planned = rk_bound_data(replay)
-        @test as_planned(binder, inputs, replay)
+        @test as_planned(binder, inputs, replay; omitted)
+        # A column type change gives reprocess its own graph. The binder
+        # must still supply a cut of the original fit's graph.
         @test graph_value(rk, inputs, want, runtime(design)...) ≈
-            graph_value(rk, planned, want, runtime(design)...; u=own_point(rk, replay)) atol=1e-12
+            graph_value(replay, planned, want, runtime(design)...; u=own_point(rk, replay)) atol=1e-12
     end
     binder
 end
@@ -841,7 +843,9 @@ end
         missing_designs = [merge(d, (; x=holes(d.x))) for d in
             (map(v -> v[1:9], without(flat_data(rng, 12), :y)),
              map(v -> v[1:5], without(flat_data(rng, 12), :y)))]
-        binder = check_binder(rk, [designs; missing_designs]; want=:mu)
+        binder = check_binder(rk, [designs; missing_designs]; want=:mu, omitted=(:x_raw,))
+        @test haskey(rk_bound_data(rk), :x_raw)
+        @test binder(first(missing_designs)).x == coalesce.(first(missing_designs).x, 0.0)
         @test length(binder.classes) == 2
         # Every input but the fit-role ones is a design column.
         @test !occursin("replayed in full", sprint(show, binder))

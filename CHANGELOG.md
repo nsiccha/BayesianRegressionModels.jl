@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.26
+
+- `rk_design_binder` now accepts an HSGP axis with missing values outside
+  its `rows=` mask on the graph of a fit with a complete axis. It checks
+  the raw axis and supplies the numeric axis to the graph, omitting the
+  redundant raw input for both complete and incomplete designs. A missing
+  value in a row the mask selects is still an error.
+
 ## 0.3.25
 
 - When you omit the response data, the `SBBRMI` warning names only the
