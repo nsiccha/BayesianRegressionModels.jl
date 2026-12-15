@@ -4661,6 +4661,21 @@ mmgrdf = (;
     @test gather.addressee === :r_mu_mm__g1__g2
     @test eq.columns[:g1] == ["a", "a", "b", "c", "b", "a"]
     @test eq.columns[:g2] == ["b", "c", "c", "a", "a", "b"]
+    # BRM 0.2.503: an ID gives even a single intercept the shared block.
+    named = BRM._brm_rk_plan(@brm df begin
+        mu ~ 1 + x + (1 | ID | mm(g, h))
+        s ~ Exponential(1)
+        y .~ Normal.(mu, s)
+    end)
+    nb = only(named.ranef_buckets)
+    @test nb.id === :ID
+    @test nb.kind === :correlated
+    @test nb.lkj_eta == 1.0
+    @test nb.grouping.form === :mm
+    @test nb.grouping.columns == (:g, :h)
+    @test [(m.predictor, m.coefficient) for m in nb.margins] ==
+        [(:mu, :Intercept)]
+    @test only(named.predictors).terms[end].options.bucket_id === :ID
     # Weighted + raw spellings ride the payload; the symbol mirrors SB.
     wt = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 | mm(g1, g2; weights=(w1, w2)))
@@ -4976,12 +4991,12 @@ end
 end
 
 @stestset "fail closed: ranef draws-regime battery" begin
-    # `|ID|` over mm(...) is rejected (mirrors SB: one shared block).
-    rk_throws_admission("already defines one shared") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 | ID | mm(g, h))
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
+    # One ID cannot name two mm calls with different membership weights.
+    rk_throws_admission("conflicting grouping factors") do
+        BRM._brm_rk_plan(@brm mmgrdf begin
+            mu ~ 1 + x + (1 | ID | mm(g1, g2))
+            log(sigma) ~ 1 + (1 | ID | mm(g1, g2; weights=(w1, w2)))
+            y .~ Normal.(mu, sigma)
         end)
     end
     # refused: one `|ID|` names one grouping (mirrors SB's one bucket per ID).
