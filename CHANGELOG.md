@@ -67,6 +67,10 @@ instead of failing at run time.
   collection that ReactiveKernelsPPL draws after fitting owns no NLME
   coordinates. Fitted terms with zero coefficients, such as a factor
   with one level, still appear in `brm_nlme_estimates` with empty values.
+- `GaussianBlockLaplace` uses ReactiveKernelsPPL's activity analysis when
+  checking the fitted model. Adding a vector draw, a derived value or a
+  log-linked predictor just for prediction leaves the Gaussian block
+  unchanged. A fitted predictor still needs an identity link.
 - A model can keep an independent predictor alongside the means of a
   `MvNormalCholesky` response. That predictor, an unused `Dirichlet` simplex
   or an unused `LKJCovarianceFactor` is available through

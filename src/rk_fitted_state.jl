@@ -1408,7 +1408,7 @@ function _rk_program_less_unfitted(stored, current, emitted, roles; completions=
     whole || !isempty(completions) || return false
     found = roles()
     found === nothing && return false
-    unfitted = union!(Set{Symbol}(found.generated), found.unreached)
+    unfitted = _rk_unfitted_names(found)
     left_out = Pair{Set{Symbol},String}[]
     for statement in emitted.main.args
         statement isa LineNumberNode && continue
