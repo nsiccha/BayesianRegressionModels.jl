@@ -1089,7 +1089,7 @@ end
 # and sizes its vector. Read its frozen arguments under the names the
 # stored program actually used, including fresh names for Gaussian
 # arguments. This also covers earlier states and leaves the state intact.
-function _rk_replay_prior_arguments(state, retained)
+Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize(retained))
     isempty(retained) && return state.fits
     fits = state.fits
     for line in state.program
