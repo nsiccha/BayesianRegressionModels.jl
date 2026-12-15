@@ -53,6 +53,7 @@ for name in names(BayesianRegressionModels; all=true, imported=true)
 end
 
 include("sb_vocabulary.jl")
+include("derived_data.jl")
 include("sbimpl.jl")
 include("sb_family_by.jl")
 include("condition_groups.jl")

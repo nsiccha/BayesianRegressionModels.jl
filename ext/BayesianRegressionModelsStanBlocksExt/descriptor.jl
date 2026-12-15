@@ -44,7 +44,7 @@ _brm_consumer_submodel(::StanBlocks.SubmodelFn) = true
 # its module binding is found by content, not identity.
 _brm_same_submodel(a::StanBlocks.SlicModel, b::StanBlocks.SlicModel) =
     a.mod === b.mod && isequal(a.model, b.model) && isequal(a.data, b.data) &&
-    isequal(a.observations, b.observations)
+    isequal(a.observations, b.observations) && isequal(a.derived, b.derived)
 
 function _brm_bound_submodel_name(value::StanBlocks.SlicModel)
     scope = value.mod

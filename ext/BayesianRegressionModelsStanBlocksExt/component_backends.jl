@@ -27,8 +27,7 @@ function _sb_submodel_rhs!(statements, data, target::Symbol,
         result.args[1] = Expr(:call, brm_plate_cells, component.result)
     end
     body = Expr(:block, compiled.model.model.args..., result)
-    submodel = _sb_slic(body, Dict{Symbol,Any}(), component.scope,
-        compiled.model.observations)
+    submodel = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)
     keywords = Expr(:parameters, (Expr(:kw, key, value) for (key, value) in inputs)...)
     push!(statements, Expr(:call, :~, target, Expr(:call, submodel, keywords)))
     _sb_record_preproc!(data, _brm_component_replay_key(target), PreprocEntry(

@@ -3912,6 +3912,14 @@ model-scope assignments (`s = sum(M[2:3, :])`, `s = sum(M[:, 2:3])`,
 slices from 0.1.400 (snag `rkppl-literal-ra-386ee72e`). Run it with
 `julia --project=test test/run.jl rk_range_colon_reads changelog`.
 
+## Stan data rebinding
+
+`sb_rebind_guard.jl` checks the StanBlocks errors for stale preprocessed
+columns, including descriptor calls and rewritten models. It evaluates a
+fixed draw in BridgeStan before and after replay. Run it alongside the
+group-index cross-validation check with
+`julia --project=test test/run.jl sb_rebind_guard sbbrmi_cv_stan_data`.
+
 ## One-time bootstrap
 
 Use `test/setup_env.jl` as the single bootstrap entry:
