@@ -25,6 +25,7 @@ struct _RKFamilyByLaw
     families::Vector{Any}      # each law's Distributions family
     lower::Any                 # each entry's support, as the program reads it
     upper::Any
+    drawn::Bool                # whether the law is a distribution (`_rk_family_by_moving`)
 end
 Base.show(io::IO, law::_RKFamilyByLaw) = print(io, "family_by(", law.code, ", ",
     join((string(c.family, c.args) for c in law.components), ", "), ")")
@@ -39,11 +40,13 @@ function _rk_family_by_parameter(name::Symbol, prior::_BRMPreparedExpr, data,
     components = _RKSampledParameter[]
     families = Any[]
     lowers, uppers = Any[], Any[]
+    drawn = true
     for law in parts.laws
         component = _rk_sampled_parameter(name, law, data, consts, aliases,
             parameters, assign_names; elements)
         push!(components, component)
         base, bounds = _rk_family_by_bounds(law)
+        drawn &= !_rk_family_by_moving(component, base, bounds, data, consts)
         base.callable isa Type && base.callable <: Distributions.UnivariateDistribution ||
             error("RK backend: every law of `$name ~ family_by(…)` is a univariate " *
                 "Distributions family, got `$(base.callable)`")
@@ -67,8 +70,34 @@ function _rk_family_by_parameter(name::Symbol, prior::_BRMPreparedExpr, data,
     per_element = value isa AbstractVector
     law = _RKFamilyByLaw(code, per_element, components, families,
         _rk_family_by_select(code, per_element, lowers),
-        _rk_family_by_select(code, per_element, uppers))
+        _rk_family_by_select(code, per_element, uppers), drawn)
     _RKSampledParameter(name, :family_by, (law,), nothing, name)
+end
+
+# Whether one law of a `family_by` is a restriction whose mass moves with a
+# value of the model. A restriction keeps its law's density on the bounds
+# without the normalizer, so the mass it keeps is a factor of the joint density
+# on everything its arguments and bounds read. That factor is a constant when
+# they read inputs alone, and when the bounds keep one half of a law symmetric
+# about a literal location. In every other case drawing the entry from the
+# truncated law would change the joint law, so the `family_by` law is then a
+# density and no distribution: it supplies no draw, and ReactiveKernelsPPL
+# keeps its site fitted with everything it reads (as it does for a
+# `restricted` law it reads in the program).
+function _rk_family_by_moving(component::_RKSampledParameter, base::_BRMPreparedExpr,
+        bounds, data, consts)
+    override = component.support_override
+    override isa Tuple && first(override) === :restricted || return false
+    input(name) = name === :Inf || haskey(data, name) || haskey(consts, name)
+    refs = _brm_prepared_references!(Set{Symbol}(), base)
+    foreach(bound -> bound === nothing || _brm_prepared_references!(refs, bound), bounds)
+    all(input, refs) && return false
+    # One half of a symmetric law: the mass is one half whatever the scale.
+    base.callable in (Normal, Cauchy, Laplace, Logistic) || return true
+    location = isempty(base.args) ? 0.0 : first(base.args)
+    location isa Real && isfinite(location) || return true
+    _, lower, upper = override
+    !((lower == location && upper == Inf) || (lower == -Inf && upper == location))
 end
 
 # The code as the program reads it, and its value in this binding: a literal,
@@ -167,10 +196,12 @@ end
 # The law type of a planned `family_by` law: its families, their arities and
 # whether each is normalized over its bounds (`truncated`, and the half and
 # unit-interval laws `_rk_ast_sampled` writes for one) or restricted to them.
+# A law that is no distribution (`_rk_family_by_moving`) is the density type.
 function _rk_family_by_law_type(law::_RKFamilyByLaw)
     normalized(c) = c.support_override in (:positive, :interval) ||
         c.support_override isa Tuple && first(c.support_override) === :truncated
-    _BRMFamilyByLaw{Tuple{law.families...}, Tuple(length(c.args) for c in law.components),
+    (law.drawn ? _BRMFamilyByLaw : _BRMFamilyByDensity){Tuple{law.families...},
+        Tuple(length(c.args) for c in law.components),
         Tuple(normalized(c) for c in law.components)}
 end
 
@@ -186,6 +217,15 @@ struct _BRMFamilyByLaw{Fs<:Tuple,Ar,Nm,A<:Tuple} <: Distributions.ContinuousUniv
 end
 (::Type{_BRMFamilyByLaw{Fs,Ar,Nm}})(args...) where {Fs,Ar,Nm} =
     _BRMFamilyByLaw{Fs,Ar,Nm,typeof(args)}(args)
+
+# The same law where one of its restrictions keeps a mass that moves with a
+# value of the model (`_rk_family_by_moving`): the same density and geometry,
+# and no distribution, so it is no `Distributions` law and has no draw.
+struct _BRMFamilyByDensity{Fs<:Tuple,Ar,Nm,A<:Tuple}
+    args::A
+end
+(::Type{_BRMFamilyByDensity{Fs,Ar,Nm}})(args...) where {Fs,Ar,Nm} =
+    _BRMFamilyByDensity{Fs,Ar,Nm,typeof(args)}(args)
 
 # `f(law, normalized)` for the law `code` selects; no other law is built.
 @generated function _brm_family_by_apply(f, ::Type{Fs}, ::Val{Ar}, ::Val{Nm}, code,
@@ -213,10 +253,12 @@ _brm_family_by_rand(rng, ::Type{_BRMFamilyByLaw{Fs,Ar,Nm}}, code, lower, upper,
         Fs, Val(Ar), Val(Nm), code, args...)
 
 _brm_family_by_kind(::_BRMFamilyByLaw{Fs,Ar,Nm}) where {Fs,Ar,Nm} = _BRMFamilyByLaw{Fs,Ar,Nm}
-Distributions.logpdf(d::_BRMFamilyByLaw, x::Real) =
+_brm_family_by_kind(::_BRMFamilyByDensity{Fs,Ar,Nm}) where {Fs,Ar,Nm} = _BRMFamilyByLaw{Fs,Ar,Nm}
+_brm_family_by_logpdf(d::Union{_BRMFamilyByLaw,_BRMFamilyByDensity}, x::Real) =
     _brm_family_by_logpdf(_brm_family_by_kind(d), x, d.args...)
+Distributions.logpdf(d::_BRMFamilyByLaw, x::Real) = _brm_family_by_logpdf(d, x)
 # The log density of a declared vector's entries, each read at its own index.
-function _brm_family_by_logpdf(d::_BRMFamilyByLaw, x::AbstractArray)
+function _brm_family_by_logpdf(d::Union{_BRMFamilyByLaw,_BRMFamilyByDensity}, x::AbstractArray)
     _brm_shares_check_lengths(d.args, x)
     kind, result = _brm_family_by_kind(d), zero(eltype(x))
     for j in eachindex(x)

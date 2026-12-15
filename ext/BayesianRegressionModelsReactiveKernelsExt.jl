@@ -358,13 +358,17 @@ end
 # A `family_by` prior (src/rk_family_by.jl): each entry on its selected law's
 # support met with its bounds, read at run time from the law's `lower` and
 # `upper` arguments, under Stan's transform for that support.
-ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMFamilyByLaw, x::Real) =
-    BRM.Distributions.logpdf(d, x)
-ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMFamilyByLaw, x::AbstractArray) =
+ReactiveKernelsPPL.sampling_logdensity(
+        d::Union{BRM._BRMFamilyByLaw,BRM._BRMFamilyByDensity}, x::Union{Real,AbstractArray}) =
     BRM._brm_family_by_logpdf(d, x)
+# A `family_by` law is a distribution unless one of its restrictions keeps a
+# mass that moves with a value of the model (`BRM._rk_family_by_moving`). Such
+# a law is `BRM._BRMFamilyByDensity`: it states a density and supplies no
+# draw, so its site stays fitted with everything it reads.
 ReactiveKernelsPPL.sampling_draw(rng::Random.AbstractRNG, d::BRM._BRMFamilyByLaw) =
     BRM._brm_family_by_draw(rng, d)
-function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMFamilyByLaw}, args, shape)
+function ReactiveKernelsPPL.sampling_geometry(
+        ::Type{<:Union{BRM._BRMFamilyByLaw,BRM._BRMFamilyByDensity}}, args, shape)
     # Explicit kernel inputs keep the code and bounds as run-time operands;
     # the geometry hook receives argument syntax, never numerical values.
     inputs = (:value, :shape, :code, :lower, :upper,
