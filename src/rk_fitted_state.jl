@@ -1416,12 +1416,17 @@ function _rk_program_less_unfitted(stored, current, emitted, roles; completions=
         isempty(written) || !issubset(written, unfitted) ||
             push!(left_out, written => _rk_statement_text(statement))
     end
-    rows = whole ? Pair{Regex,String}[] : Pair{Regex,String}[
-        Regex("\\b\\Q$(c.observed)\\E\\b") => string(c.source) for c in completions
-        if any(statement -> c.source in first(statement), left_out)]
-    whole || !isempty(rows) || return false
+    unread = whole ? () : filter(c -> any(statement -> c.source in first(statement), left_out),
+        collect(completions))
+    whole || !isempty(unread) || return false
+    rows = Pair{Regex,String}[Regex("\\b\\Q$(c.observed)\\E\\b") => string(c.source)
+        for c in unread]
     stated(line) = foldl(replace, rows; init=line)
     skippable = Set{String}(stated(last(statement)) for statement in left_out)
+    # The stored program stated such a response's law on its observed rows by
+    # the name this one binds for the completion: the same callable.
+    laws = Set{String}("binding: " * string(first(binding)) for binding in emitted.bindings
+        if any(c -> c.distribution.callable === last(binding), unread))
     next = 1
     for line in current
         line = stated(line)
@@ -1431,6 +1436,8 @@ function _rk_program_less_unfitted(stored, current, emitted, roles; completions=
             line in skippable || return false
         elseif startswith(line, "overlay: ")
             return false
+        elseif line in laws
+            continue
         else
             name = _rk_program_line_name(line)
             name === nothing && return false
