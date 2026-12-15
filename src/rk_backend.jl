@@ -7837,8 +7837,8 @@ end
 # `name ~ MvNormal(...)` (decision `187g4va`), read by `_brm_mvnormal_parts`
 # exactly as SBBRMI reads it: a covariance matrix is RKPPL's one-draw
 # `name[1:n] ~ MvNormal(mean, Σ)`; every other scale is independent normals,
-# `name[1:n] .~ Normal.(mean, σ)`. Data values enter as literals, except a
-# data column used as the mean, which is referenced by its own name.
+# `name[1:n] .~ Normal.(mean, σ)`. A data vector for the mean or scale,
+# or a data covariance matrix, supplies its size as a whole array.
 function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
         parameters, assign_names)
     op = _named_op(prepared.source_operations[target])
@@ -7855,11 +7855,11 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
     extent = isnothing(mean_source) && isnothing(scale_source) ? nothing :
         Symbol(target, :_length)
     extent_source = !isnothing(mean_source) ?
-        _BRMPreparedExpr(length, (_BRMPreparedRef(mean_source, :vector),), (;)) :
+        _BRMPreparedExpr(length, (_BRMPreparedRef(mean_source, :whole),), (;)) :
         !isnothing(scale_source) ?
             (covariance ?
-                _BRMPreparedExpr(size, (_BRMPreparedRef(scale_source, :matrix), 1), (;)) :
-                _BRMPreparedExpr(length, (_BRMPreparedRef(scale_source, :vector),), (;))) :
+                _BRMPreparedExpr(size, (_BRMPreparedRef(scale_source, :whole), 1), (;)) :
+                _BRMPreparedExpr(length, (_BRMPreparedRef(scale_source, :whole),), (;))) :
         nothing
     extent_spelled = extent_source === nothing ? nothing : (; extent_source)
     mu = mean === :zero ? (covariance ? Expr(:call, :zeros, something(extent, n)) : 0.0) :
