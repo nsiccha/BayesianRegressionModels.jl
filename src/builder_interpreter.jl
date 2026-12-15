@@ -359,7 +359,11 @@ function _brm_interpret(::Val{:.}, x::Expr, scope::_BRMScope)
     f = _brm_interpret(target, scope)
     args, kwargs = _brm_arguments(field.args, scope)
     _brm_check_probe_call(f, args, kwargs)
-    isempty(kwargs) ? broadcast(f, args...) : broadcast((xs...) -> f(xs...; kwargs...), args...)
+    result = isempty(kwargs) ? broadcast(f, args...) : broadcast((xs...) -> f(xs...; kwargs...), args...)
+    reader = get(task_local_storage(), _BRM_CELL_READER, nothing)
+    !isnothing(reader) && result isa AbstractArray && isempty(result) &&
+        _brm_cell_record_sample!(reader, result, f, args, kwargs)
+    result
 end
 
 function _brm_interpret(::Val{:tuple}, x::Expr, scope::_BRMScope)

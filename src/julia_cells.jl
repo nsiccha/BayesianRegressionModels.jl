@@ -63,6 +63,9 @@ mutable struct _BRMCellReader
     # writes a product of two arrays apart from one with a number
     # (`_brmd_cell_factors`).
     factors::IdDict{Any,Bool}
+    # One representative element for each empty array produced during the cell
+    # probe, so enclosing calls can verify scalar dispatch on empty slices.
+    samples::IdDict{Any,Any}
 end
 
 _brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
@@ -118,7 +121,7 @@ function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
     reader = _BRMCellReader(key, _BRMSyntaxIssue[], IdDict{Any,Any}(), IdDict{Any,Int}(),
         Symbol[], String[], Tuple{String,Int}[], Bool[], 0, IdDict{Any,String}(),
         IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}(),
-        IdDict{Any,Bool}())
+        IdDict{Any,Bool}(), IdDict{Any,Any}())
     block = body.expression.args[2]
     lowered = Meta.isexpr(block, :block) ? block.args : Any[block]
     authored = isnothing(body.plate) ? () : get(body.plate, :statements, ())
@@ -212,17 +215,88 @@ _brm_cell_callee_name(@nospecialize(f)) = try
 catch
     string(f)
 end
-_brm_cell_laws(@nospecialize(value)) = value isa AbstractArray{<:Distributions.Distribution}
+_brm_cell_laws(@nospecialize(value)) =
+    value isa AbstractArray{<:Distributions.Distribution} && eltype(value) !== Union{}
+
+# One representative element of `arg` as `broadcast` passes it to `f`, or
+# `nothing` when an empty array has no known element value or numeric type.
+function _brm_cell_type_sample(@nospecialize(T))
+    T === Union{} && return nothing
+    T === Bool && return Some(true)
+    T <: Integer && isconcretetype(T) && return Some(one(T))
+    T <: Number && isconcretetype(T) && return Some(convert(T, _BRM_PROBE_PLACEHOLDER))
+    !(Any <: T) && Float64 <: T && return Some(_BRM_PROBE_PLACEHOLDER)
+    !(Any <: T) && Int <: T && return Some(1)
+    nothing
+end
+
+function _brm_cell_sample(reader::_BRMCellReader, @nospecialize(arg))
+    arg isa Ref && return Some(arg[])
+    if arg isa Tuple
+        return isempty(arg) ? nothing : Some(first(arg))
+    end
+    if arg isa AbstractArray
+        isempty(arg) || return Some(first(arg))
+        haskey(reader.samples, arg) && return Some(reader.samples[arg])
+        return _brm_cell_type_sample(eltype(arg))
+    end
+    Some(arg)
+end
+
+function _brm_cell_sample_args(reader::_BRMCellReader, args)
+    samples = Any[]
+    for arg in args
+        sample = _brm_cell_sample(reader, arg)
+        isnothing(sample) && return nothing
+        push!(samples, something(sample))
+    end
+    samples
+end
+
+# Record a sample element for an empty array built by a dotted call inside a
+# cell (`Normal.(Float64[], sigma)`), so an enclosing call can test dispatch.
+function _brm_cell_record_sample!(reader::_BRMCellReader, result::AbstractArray,
+        @nospecialize(f), args, kwargs)
+    isempty(result) && eltype(result) !== Union{} || return nothing
+    samples = _brm_cell_sample_args(reader, args)
+    isnothing(samples) && return nothing
+    try
+        reader.samples[result] = f(samples...; kwargs...)
+    catch err
+        err isa InterruptException && rethrow()
+    end
+    nothing
+end
 
 # Julia's broadcast of a call it has no method for, or `nothing`.
-function _brm_cell_broadcast(err, @nospecialize(f), args, kwargs)
+# Broadcasting over an empty array returns an empty array without calling `f`
+# once (e.g. `Union{}[]` for methodless `@deffun` helpers like `addprop`, or
+# `Any[]` when keywords are splatted), so empty results verify `f` on one
+# representative element of each operand before counting as valid broadcast.
+function _brm_cell_broadcast(reader::_BRMCellReader, err, @nospecialize(f), args, kwargs)
     err isa MethodError && any(arg -> arg isa AbstractArray, args) || return nothing
-    try
-        Some(isempty(kwargs) ? broadcast(f, args...) :
-            broadcast((entries...) -> f(entries...; kwargs...), args...))
+    value = try
+        isempty(kwargs) ? broadcast(f, args...) :
+            broadcast((entries...) -> f(entries...; kwargs...), args...)
     catch
-        nothing
+        return nothing
     end
+    if value isa AbstractArray && isempty(value)
+        eltype(value) === Union{} && return nothing
+        samples = _brm_cell_sample_args(reader, args)
+        isnothing(samples) && return nothing
+        try
+            sample = f(samples...; kwargs...)
+            if eltype(value) === Any
+                value = similar(value, typeof(sample))
+            end
+            reader.samples[value] = sample
+        catch sample_err
+            sample_err isa InterruptException && rethrow()
+            sample_err isa Union{MethodError,TypeError,DimensionMismatch} && return nothing
+        end
+    end
+    Some(value)
 end
 
 # Record a call Julia applies to whole arrays where the backends read the
@@ -274,7 +348,7 @@ function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args,
     value = try
         f(args...; kwargs...)
     catch err
-        dotted = _brm_cell_broadcast(err, f, args, kwargs)
+        dotted = _brm_cell_broadcast(reader, err, f, args, kwargs)
         if isnothing(dotted)
             value = _brm_cell_whole_value(err, f, args)
             isnothing(value) && rethrow()
