@@ -33,7 +33,7 @@ const TEST_PINS_MIRROR = [
     ("MutatingFunctions", "$GITHUB/MutatingFunctions.jl.git", "4fc41b1c7b774133ceaacc4ff3c34c67b15b87b2"),  # main
     ("OutputSignatures", "$GITHUB/OutputSignatures.jl.git", "121de3194f02044e00bac0d11019a93458ddb63a"),  # main
     ("TreeArrays", "$GITHUB/TreeArrays.jl.git", "c317cc003fc41c2d933c27dc80799141eebd434e"),  # main
-    ("StanBlocks", "$GITHUB/StanBlocks.jl.git", "bec23bc3c52303ebde60a026af48c435e4c81330"),  # devibe
+    ("StanBlocks", "$GITHUB/StanBlocks.jl.git", "c997aa5e879554ac0f606614db5f970e9d403037"),  # devibe
     ("Treebars", "$GITHUB/Treebars.jl.git", "c02aa16ab1b08e4f5283597fe678a88e69555cd1"),  # dev
     ("WarmupHMC", "$GITHUB/WarmupHMC.jl.git", "deeea1d128d5235ad0ecb2fd911a6d881f1ac2c2"),  # dev
 ]
