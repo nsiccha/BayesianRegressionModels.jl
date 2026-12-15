@@ -3735,14 +3735,10 @@ densities and analytic gradient differences against a Normal control. Complete
 printed-source replay and caller data ownership are checked as well. Testset
 filters select `HSGP` or `group`.
 
-`rk_statistical_first_call.jl` checks, in a fresh process, that the first
-`rkppl_model(name)` call of a session returns every catalogue body: one call
-reads them all, including the first read, which builds their module. On
-Julia 1.12 and later a body read in the world that call started in is not
-visible yet, so the test fails there if the read does not use the latest
-world; a warning about a binding read before its definition world fails it
-too. Julia 1.10 passes either way. It needs only BRM, ReactiveKernels and
-ReactiveKernelsPPL.
+`rk_statistical_first_call.jl` reads all catalogue bodies inside one call
+in a fresh process. It checks lazy construction, repeated lookup by identity,
+an unchanged Julia world counter and refusal of unknown names.
+
 `rk_prepared_data_source.jl` checks emitted categorical/ordinal preparation and
 completed-covariate geometry, including declared level order, empty and
 all-missing partitions, retained numerical recipes, printed replay and cached

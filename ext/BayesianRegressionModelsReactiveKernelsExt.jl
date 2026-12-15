@@ -852,33 +852,28 @@ end
 BRM.rkppl_model(backend::BRM.RKBRMI) = _rk_captured_model(_rk_program(backend))
 BRM._rk_target_model(backend::BRM.RKBRMI) = _rk_target_model(_rk_program(backend))
 
-const _RK_STATISTICAL_MODEL_MODULE = Ref{Union{Nothing,Module}}(nothing)
-const _RK_STATISTICAL_MODEL_LOCK = ReentrantLock()
-
-function _rk_statistical_model_module()
-    lock(_RK_STATISTICAL_MODEL_LOCK) do
-        cached = _RK_STATISTICAL_MODEL_MODULE[]
-        cached === nothing || return cached
-        prep = BRM.StatisticalPreparation
-        helpers = (:tps_basis, :cr_basis, :t2_basis, :hsgp_basis, :hsgp_periodic_basis,
-            :hsgp_matern_sqrt_spd, :hsgp_sqrt_spd, :hsgp_grouped_sqrt_spd,
-            :hsgp_periodic_sqrt_spd, :hsgp_periodic_grouped_sqrt_spd,
-            :hsgp_rho_floors, :hsgp_periodic_rho_floor, :car_graph)
-        bindings = Pair{Symbol,Any}[name => getproperty(prep, name) for name in helpers]
-        mod = _rk_emit_module(BRM._RKEmittedProgram(collect(values(BRM._BRM_STATISTICAL_MODELS)),
-            Expr(:block), bindings))
-        _RK_STATISTICAL_MODEL_MODULE[] = mod
-        mod
-    end
+# Catalogue bodies share a fixed lexical scope. Each submodel owns a copy of
+# its syntax so expanding it cannot change the source used by other backends.
+module _RKStatisticalScope
+using ReactiveKernelsPPL
+import BayesianRegressionModels.CA: levels
+import BayesianRegressionModels.StatisticalPreparation: hsgp_rho_floors,
+    hsgp_periodic_rho_floor, hsgp_sqrt_spd, hsgp_periodic_sqrt_spd,
+    hsgp_grouped_sqrt_spd, car_graph
 end
 
-# The first call builds the module, so the bodies are defined in a world newer
-# than the one this call runs in. Julia 1.12 and later hide such a binding from
-# the older world (a plain read raises `UndefVarError`), so read it in the
-# latest world.
-BRM.rkppl_model(name::Symbol) = hasproperty(BRM._BRM_STATISTICAL_MODELS, name) ?
-    Base.invokelatest(getglobal, _rk_statistical_model_module(), name) :
-    throw(ArgumentError("unknown BRM statistical model `$name`"))
+const _RK_STATISTICAL_MODELS = map(_ -> BRM._RKOnce(), BRM._BRM_STATISTICAL_MODELS)
+
+function BRM.rkppl_model(name::Symbol)
+    hasproperty(_RK_STATISTICAL_MODELS, name) ||
+        throw(ArgumentError("unknown BRM statistical model `$name`"))
+    BRM._rk_once!(getproperty(_RK_STATISTICAL_MODELS, name)) do
+        definition = getproperty(BRM._BRM_STATISTICAL_MODELS, name)
+        (; parameters, statements) = BRM._rk_definition_parts(definition)
+        ReactiveKernelsPPL.RKPPLSubmodel(name, Symbol[parameters...],
+            deepcopy(statements), _RKStatisticalScope)
+    end
+end
 
 """
     rk_translate_artifact(artifact) -> bound `StructuralPlan`
