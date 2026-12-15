@@ -363,6 +363,11 @@ domain/period, endpoints, and irregular `x`, and `O(n + M)` memory scaling up to
 `n = M = 3200`). Run it with
 `julia --startup-file=no --project=test test/hsgp_lazy_basis.jl`.
 
+`hsgp_bound_basis.jl` checks that binding a lazy basis in a linear Gaussian
+`@rkppl` model and preparing its sampler require no elementwise reads. It
+compares the value and Enzyme gradient with the dense Gaussian calculation.
+Run it with `julia --startup-file=no --project=test test/hsgp_bound_basis.jl`.
+
 `hsgp_uniform_rk.jl` checks automatic 1D uniform-grid `plan_czt` evaluation in
 `RKBRMI` `hsgp(...)` formulas against the dense fallback (`_rk_with_dense_hsgp`)
 for ungrouped and grouped (`by=`) sine (`:exp_quad`, `:matern12`, `:matern32`,

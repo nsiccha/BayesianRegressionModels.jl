@@ -731,7 +731,13 @@ const PINS = [
     # design products, including both spellings in the HSGP overlay check.
     # RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
     # in JAX member charts (test/rk_member_centering.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "12b0b405c54f16a6b1402365e89de25c2438750d"),
+    # RK 0.2.51 (a5c7bfad) exports the lazy HSGP basis and its FourierTools
+    # transform to JavaScript, JAX and portable C++ (test/hsgp_basis_js.jl,
+    # test/hsgp_cpp_source.jl).
+    # RK 0.2.59 (bfb1976b) runs a cell factor graph's bound data prefix again,
+    # which `brm_laplace_problem` needs (test/laplace_shared_prefix.jl); 0.2.44
+    # to 0.2.58 throw a MethodError there. The pin is RK 0.2.60 (e86b0e91).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "e86b0e91b70fa3fe6128528ebf222a4bb0d08a19"),
     # FourierTools 0.5.2 (nsiccha/FourierTools.jl dogfood) supplies read-only,
     # thread-safe `plan_czt` plans whose application owns its output buffer.
     ("FourierTools",      "https://github.com/nsiccha/FourierTools.jl.git",      "88464d6c04a06cd2c5fb62e7622d07a19f58a27c"),
