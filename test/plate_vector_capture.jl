@@ -73,3 +73,29 @@ end
     @test param === :v
     @test BRM._brm_cell_value_refs!(Set{Symbol}(), expr, Set([param])) == Set([:xs])
 end
+
+# Snag `gmrf-cell-field-0112d4b3`: the slice `time[p]` was bound as `time_3`
+# because the component selector `time` counted as a read of the whole column,
+# and the cell field took that name: `gmrf_field_east_north_time_3_channel`.
+@testset "a prior address names its slots and reads no value" begin
+    formals(plate) = first(BRM._brm_plate_kernel(plate).args[3].args[2].args).args
+    # A quoted `@plate` block cannot be a call argument, so each is bound first.
+    selector = :(@plate for p in groups(unit)
+        field ~ 0 + gmrf((east[p], north[p]), time[p], channel[p];
+            mesh=(vertices=xy, cells=triangles))
+        sd(field, gmrf((east[p], north[p]), time[p], channel[p])) ~ Exponential(1.0)
+        length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), space) = 0.4
+        length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), time) ~ LogNormal(0.7, 0.6)
+        y[p] ~ Normal(field, 0.2)
+    end)
+    @test issubset((:east, :north, :time, :channel, :y), formals(selector))
+    # The law is a read: a slice beside a whole-vector read keeps them apart.
+    whole = :(@plate for p in groups(unit)
+        field ~ 0 + gmrf((east[p], north[p]), time[p]; mesh=(vertices=xy, cells=triangles))
+        length_scale(field, gmrf((east[p], north[p]), time[p]), time) ~
+            LogNormal(log(maximum(time)), 0.6)
+        y[p] ~ Normal(field, 0.2)
+    end)
+    params = formals(whole)
+    @test issubset((:east, :north, :y), params) && :time ∉ params
+end
