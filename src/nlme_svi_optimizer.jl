@@ -288,6 +288,13 @@ end
 function _brm_svi_consistent(run::_BRMSVIRun, t, c)
     q = run.q
     D, N = length(t.globals), length(t.units)
+    # Exploration, the phase boundary and older checkpoints carry one moment
+    # pair per parameter. Native scale-relative steps also track Β'∇μ.
+    n = length(q.μ) + length(q.ρ) + length(q.Β)
+    moments = length(run.adam.m)
+    moments == length(run.adam.v) || return false
+    moments == n || (moments == n + size(q.Β, 2) && run.adam.t > 0 &&
+        _brm_svi_phase(run, c) !== :exploring) || return false
     reference = get(run.sampling, :reference, nothing)
     factors = (q, something(run.average, q))
     if reference !== nothing
@@ -299,7 +306,6 @@ function _brm_svi_consistent(run::_BRMSVIRun, t, c)
             length(f.M) == length(f.Λ) == length(f.U) == length(f.unit_opt) == N &&
             all(i -> length(f.M[i]) == size(f.Λ[i], 1) == size(f.U[i], 1) ==
                 length(t.units[i]), 1:N) && _brm_svi_coupling_consistent(f, t), factors) &&
-        length(run.adam.m) == length(run.adam.v) == length(_brm_svi_global_vector(q)) &&
         length(run.trace) == run.iteration && 0 <= run.polish_start <= run.iteration &&
         (run.average === nothing) == (run.polish_start == 0) &&
         length(run.windows) <= run.iteration ÷ c.window &&

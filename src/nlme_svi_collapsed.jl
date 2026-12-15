@@ -349,8 +349,8 @@ function _brm_svi_collapsed_update!(sites::_BRMSVICollapsedSites, q, batch, prob
 end
 
 # The sparse globals' μ, ρ and rank rows are set by the factor, not stepped: their
-# entries of the gradient of [μ; ρ; Β] are zeroed, so neither Adam nor the whitened
-# step moves them.
+# entries of the gradient of [μ; ρ; Β] are zeroed. The iteration also excludes
+# these means from the shared move along Β.
 function _brm_svi_add_site_gradient!(grad, sites::_BRMSVICollapsedSites, q)
     D, r = length(q.μ), size(q.Β, 2)
     for p in sites.base.globals, k in 0:(r + 1)
