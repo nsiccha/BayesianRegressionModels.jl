@@ -92,7 +92,12 @@ end
         # program (user principle `0ikeidi`). The basis of a model-derived axis
         # is a value of the draw, so the fitted basis counts size the weights.
         @test occursin("modes = basis[1]", definitions)
-        @test occursin("beta_raw[1:prod(modes)] .~ Normal.(0, 1)", definitions)
+        # BRM 0.2.461 states the weight law in the definition and samples
+        # standardized coordinates through the overlay.
+        @test occursin("beta[1:prod(modes)] .~ Normal.(0, spectral_scale)", definitions)
+        overlay = sprint(Base.show_unquoted, rkppl_overlay(backend))
+        @test occursin("hsgp_x.beta_raw[1:prod(hsgp_x.modes)] .~ Normal.(0, 1)", overlay)
+        @test occursin("hsgp_x.beta = hsgp_x.beta_raw .* hsgp_x.spectral_scale", overlay)
         @test occursin("(PHI, omega2) = brm_hsgp_latent_detrended_basis_matrix(X, basis)",
             definitions)
         @test occursin("(eigenfunctions, omega2) = brm_hsgp_latent_eigenfunctions(X, modes, " *
