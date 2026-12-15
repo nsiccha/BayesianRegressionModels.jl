@@ -759,8 +759,10 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
     bound = _rk_bind_program(program, plan; frozen)
     BRM._RKOnce(program), BRM._RKOnce(bound), build_kernel(bound; cache=program.builds)
 end
-_rk_same_input_types(a::NamedTuple, b::NamedTuple) = keys(a) == keys(b) &&
-    all(_rk_same_input_type(x, y) for (x, y) in zip(values(a), values(b)))
+# A graph binds its inputs by name, so the two bindings are compared by name:
+# a data-free backend states an absent input elsewhere than the fit does.
+_rk_same_input_types(a::NamedTuple, b::NamedTuple) = length(a) == length(b) &&
+    all(haskey(b, name) && _rk_same_input_type(value, b[name]) for (name, value) in pairs(a))
 _rk_same_input_types(_a, _b) = false
 _rk_same_input_type(x::AbstractArray, y::AbstractArray) =
     eltype(x) == eltype(y) && ndims(x) == ndims(y)
