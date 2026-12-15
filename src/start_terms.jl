@@ -144,6 +144,8 @@ end
 function _brm_rk_start_term_record(t, records)
     matches = [r for r in records if r.kind === :term_start &&
         r.predictor === t.predictor && _brm_term_full_key(r.term) === _brm_term_full_key(t.term)]
+    isempty(matches) && error(
+        "brm_start: `$(t.spelling)` has no fitted RK coordinate to initialize")
     length(matches) == 1 || error(
         "brm_start: `$(t.spelling)` has $(length(matches)) emitted RK term records")
     only(matches)

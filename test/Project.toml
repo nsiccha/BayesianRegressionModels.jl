@@ -90,7 +90,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.110"
+StanBlocks = "0.2.112"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.43"
@@ -228,7 +228,8 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # 0.2.110 (b7a666ee) offers no `:fit` on a program with a `maybecv` mark, so a
 # `held_out=` model or a forecast is for prediction given a fit (snag
 # stanblocks-use-3-5eb79cd7; test/prior_predictive.jl).
-rev = "b7a666eed4bdd08a0380bfb23df885c2e28d9ad8"
+# 0.2.112 checks derived data dependencies when rebinding a SlicModel or StanModel.
+rev = "c997aa5e879554ac0f606614db5f970e9d403037"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"

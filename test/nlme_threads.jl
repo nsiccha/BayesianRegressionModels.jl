@@ -157,7 +157,9 @@ end
     reports = map((1, 4, N)) do k
         cmd = `$(Base.julia_cmd()) --startup-file=no --threads=$k
             --project=$(Base.active_project()) $(@__FILE__)`
-        out = read(addenv(cmd, "BRM_NLME_THREADS_FIT" => "1"), String)
+        # The child reports a fit and exits before it runs any testsets.
+        out = read(addenv(cmd, "BRM_NLME_THREADS_FIT" => "1",
+            "BRM_TEST_FILTER" => nothing), String)
         line = only(filter(startswith("NLME_THREADS_FIT"), split(out, '\n')))
         println(line)
         @test occursin("threads=$k ", line)

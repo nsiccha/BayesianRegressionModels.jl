@@ -35,7 +35,7 @@ function _brm_svi_coordinate_keys(m)
         result[j] = margin
     end
     position = Dict(name => j for (j, name) in enumerate(view.coordinates))
-    for record in _brm_nlme_records(m.backend.plan)
+    for record in _brm_nlme_records(m.backend)
         record.kind in (:ranef, :stratified_ranef) && record.group in view.shared_groups ||
             continue
         levels = _rk_ranef_record_levels(m.backend, record)
@@ -62,7 +62,7 @@ end
 # record reads by position must keep one level table, so it is left out.
 function _brm_svi_label_keyed_groups(m::BRMNLMEModel)
     groups = Symbol[m.view.group, keys(m.view.nested_groups)...]
-    records = _brm_nlme_records(m.backend.plan)
+    records = _brm_nlme_records(m.backend)
     regression = _brm_nlme_regression(m.backend.plan)
     for g in m.view.shared_groups
         positional = any(records) do record
@@ -399,7 +399,7 @@ function _brm_svi_draw_instances(m::BRMNLMEModel)
         end
     end
     position = Dict(name => j for (j, name) in enumerate(view.coordinates))
-    for r in _brm_nlme_records(rk.plan)
+    for r in _brm_nlme_records(rk)
         r.kind in (:ranef, :stratified_ranef) && r.group in view.shared_groups &&
             carried(r) || continue
         for g in eachindex(_rk_ranef_record_levels(rk, r))
@@ -446,7 +446,7 @@ function _brm_svi_location_references(m::BRMNLMEModel)
     position = Dict(name => j for (j, name) in enumerate(names))
     empty = _rk_layout_empty_declarations(rk)
     population = Dict{Tuple{Symbol,Symbol},Int}()
-    for r in _brm_nlme_records(rk.plan)
+    for r in _brm_nlme_records(rk)
         r.kind === :population || continue
         index = get(r, :index, ())
         hits = isempty(index) ? _brm_nlme_declaration_coordinates(names, r.declaration, empty) :
@@ -460,7 +460,7 @@ function _brm_svi_location_references(m::BRMNLMEModel)
         view.mu_references
     absorbed = Set(ref.population for ref in units)
     shared = [(; block=_brm_nlme_block_identity(r), predictor, coefficient)
-        for r in _brm_nlme_records(rk.plan)
+        for r in _brm_nlme_records(rk)
         if r.kind in (:ranef, :stratified_ranef) && r.group in view.shared_groups
         for (predictor, coefficient) in r.margins]
     rest = Dict(k => j for (k, j) in population if j ∉ absorbed)

@@ -2844,6 +2844,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             # fitted value holding the term's automatic interval (`nothing` for
             # a fixed domain or a periodic basis), which adaptive centring reads
             # the basis frequencies from (src/rk_adaptive_centering.jl).
+            hyper_plans = get(term.options, :hyper_plans, ())
             _rk_coordinate_record!(coordinates, (; kind=:hsgp,
                 declaration=term.options.id, predictor=predictor.name,
                 axes=Tuple(term.columns),
@@ -2853,8 +2854,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 levels=get(term.options, :group_levels, nothing),
                 level_correlation=get(term.options, :level_cor, nothing) !== nothing,
                 spectral=isnothing(locals) ? :spectral_scale : locals.spectral,
-                fit, locals))
-            hyper_plans = get(term.options, :hyper_plans, ())
+                fit, locals, hyper_plans))
             rho = isnothing(locals) ? _rk_hsgp_length_carriers(term) : locals.scales.length_scale
             sigma = isnothing(locals) ? :sigma : locals.scales.sd
             _rk_start_term_record!(coordinates, predictor.name, term, term.options.id,

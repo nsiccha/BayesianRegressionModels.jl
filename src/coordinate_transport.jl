@@ -74,15 +74,17 @@ Base.@nospecializeinfer _rk_coordinate_records(@nospecialize(rk::RKBRMI);
     _rk_select_records!(_rk_fitted_records!(copy(_rk_once!(_rk_complete_records, rk.plan,
         rk.prepared.coordinates)), rk); term_starts, adaptive)
 # A plan's inventory holds every sampled declaration of the program. The ones
-# RKPPL's activity analysis left out of the layout are generated quantities and
-# pack no coordinate: a record stays when the layout holds one of the
-# declarations it names, or when it names none.
+# RKPPL's activity analysis left out of the layout are generated quantities.
+# A fitted declaration can have zero coordinates, as for the contrasts of a
+# one-level factor. Keep its record so named estimates can report the term.
 function _rk_fitted_records!(records, rk)
     fitted = Set{Symbol}(_rk_record_root(name) for name in _rk_layout_coordinate_names(rk))
-    filter!(records) do record
-        roots = _rk_record_roots(record)
-        isempty(roots) || !isdisjoint(roots, fitted)
-    end
+    union!(fitted, (_rk_record_root(name) for name in _rk_layout_empty_declarations(rk)))
+    filter!(record -> _rk_record_in_layout(record, fitted), records)
+end
+function _rk_record_in_layout(record, fitted)
+    roots = _rk_record_roots(record)
+    isempty(roots) || !isdisjoint(roots, fitted)
 end
 _rk_complete_records(plan) = _rk_coordinate_records(plan; term_starts=true, adaptive=true)
 _rk_coordinate_records(plan; term_starts=false, adaptive=false) =

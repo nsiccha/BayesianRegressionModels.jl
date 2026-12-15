@@ -20,7 +20,7 @@
 function _brm_svi_field_inventory(m)
     names = m.view.coordinates
     fields = NamedTuple[]
-    for record in _brm_nlme_records(m.backend.plan)
+    for record in _brm_nlme_records(m.backend)
         record.kind === :gmrf_multiresolution && _brm_nlme_error(
             "brm_svi_fit: `$(record.predictor)` is a `multiresolution=` field, whose states are " *
             "shared innovations rather than reads, so `field_states=:units` has no unit to " *
