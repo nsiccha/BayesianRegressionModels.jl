@@ -643,9 +643,9 @@ struct _RKFrozenPlanning
     extend::Any
     # The fit's activity decision (`_rk_plan_inactive`).
     inactive::Any
+    Base.@nospecializeinfer _RKFrozenPlanning(@nospecialize(brmi), held_out,
+            constants, extend, inactive) = new(brmi, held_out, constants, extend, inactive)
 end
-_RKFrozenPlanning(brmi, held_out, constants, extend=nothing) =
-    _RKFrozenPlanning(brmi, held_out, constants, extend, ())
 function (p::_RKFrozenPlanning)()
     constants = p.constants
     plan = _brm_rk_plan(p.brmi; held_out=p.held_out, inactive=p.inactive,

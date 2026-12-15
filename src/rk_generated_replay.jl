@@ -29,11 +29,13 @@ Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi
     # an optional prior whose address the model lacks is no statement of it.
     program = _brm_prepare_program(_brm_resolve_optional_priors(brmi))
     read = Set(dep for op in program.operations for dep in op.dependencies)
-    if any(op -> op.role === :parameter && !(op.name in read) &&
-            (!isempty(op.dependencies) || _sb_plan_observation_only(brmi, op.name)), program.operations)
+    for op in program.operations
+        op.role === :parameter && !(op.name in read) || continue
+        isempty(op.dependencies) && !_sb_plan_observation_only(brmi, op.name) && continue
         for key in _rk_omitted_responses(brmi)
             get!(missing, key, _BRMAbsentResponse{Float64}(key, omitted))
         end
+        break
     end
     missing
 end

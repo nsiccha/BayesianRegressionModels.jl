@@ -761,8 +761,14 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
 end
 # A graph binds its inputs by name, so the two bindings are compared by name:
 # a data-free backend states an absent input elsewhere than the fit does.
-_rk_same_input_types(a::NamedTuple, b::NamedTuple) = length(a) == length(b) &&
-    all(haskey(b, name) && _rk_same_input_type(value, b[name]) for (name, value) in pairs(a))
+Base.@nospecializeinfer function _rk_same_input_types(@nospecialize(a::NamedTuple),
+        @nospecialize(b::NamedTuple))
+    length(a) == length(b) || return false
+    for (name, value) in pairs(a)
+        haskey(b, name) && _rk_same_input_type(value, b[name]) || return false
+    end
+    true
+end
 _rk_same_input_types(_a, _b) = false
 _rk_same_input_type(x::AbstractArray, y::AbstractArray) =
     eltype(x) == eltype(y) && ndims(x) == ndims(y)
@@ -848,6 +854,16 @@ Base.@nospecializeinfer BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
         completions=:centered, car_units=nothing) =
     BRM._rk_build_backend(source; held_out, completions, car_units)
 
+# Keep the two models out of a closure type so both passes reuse compilation
+# across models with different operation names.
+Base.@nospecializeinfer function _rk_lower_backend(@nospecialize(brmi::BRM.BRMI),
+        @nospecialize(source::BRM.BRMI), held_out, completions, car_units, inactive)
+    plan = BRM._rk_plan_car_units(BRM._rk_plan_completions(
+        BRM._brm_rk_plan(brmi; held_out, inactive), completions), car_units)
+    program = _RKProgram(BRM._rk_emit_ast(plan; documentation=BRM.brm_documentation(source)))
+    (; plan, program, bound=_rk_bind_program(program, plan))
+end
+
 # The first lowering is of the model planned without an activity decision. Its
 # roles say whether a block is stated over fitted and unfitted predictors
 # alike (`BRM._rk_split_predictors`); only then is the model planned and lowered
@@ -857,19 +873,13 @@ Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM
     # The retained parent holds its constants' values, so every replay of this
     # fit reads the ones it was planned with.
     brmi = BRM._brm_evaluate_constants(BRM._brm_resolve_optional_priors(source))
-    function lowered(decision)
-        plan = BRM._rk_plan_car_units(BRM._rk_plan_completions(
-            BRM._brm_rk_plan(brmi; held_out, inactive=decision), completions), car_units)
-        program = _RKProgram(BRM._rk_emit_ast(plan; documentation=BRM.brm_documentation(source)))
-        (; plan, program, bound=_rk_bind_program(program, plan))
-    end
     split(build) = BRM._rk_split_predictors(build.plan,
         ReactiveKernelsPPL.authored_roles(build.bound), build.program.emitted)
-    build = lowered(something(inactive, ()))
+    build = _rk_lower_backend(brmi, source, held_out, completions, car_units, something(inactive, ()))
     if isnothing(inactive)
         decision = split(build)
         if !isempty(decision)
-            build = lowered(decision)
+            build = _rk_lower_backend(brmi, source, held_out, completions, car_units, decision)
             split(build) == decision || error("RK backend: internal: stating the blocks of " *
                 "`$(join(sort!(collect(decision)), ", "))` apart changed which predictors " *
                 "the model fits")
@@ -1144,7 +1154,8 @@ Base.@nospecializeinfer BRM._rk_layout_coordinate_names(@nospecialize(backend::B
 # in BRM's coordinate records, by its authored path, which can differ: a `@plate`
 # cell latent `z` is the entry `_rkppl_latent_z` with coordinates `z.<cell>…`,
 # and every cell empty leaves it no coordinate (snag brm-start-rkbrmi-7ae680c8).
-function BRM._rk_layout_empty_declarations(backend::BRM.RKBRMI)
+Base.@nospecializeinfer function BRM._rk_layout_empty_declarations(
+        @nospecialize(backend::BRM.RKBRMI))
     layout = backend.model.layout
     empty = Set{Symbol}(entry.name for entry in layout.entries if entry.size == 0)
     isempty(empty) && return empty

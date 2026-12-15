@@ -77,7 +77,7 @@ Base.@nospecializeinfer _rk_coordinate_records(@nospecialize(rk::RKBRMI);
 # RKPPL's activity analysis left out of the layout are generated quantities.
 # A fitted declaration can have zero coordinates, as for the contrasts of a
 # one-level factor. Keep its record so named estimates can report the term.
-function _rk_fitted_records!(records, rk)
+Base.@nospecializeinfer function _rk_fitted_records!(records, @nospecialize(rk::RKBRMI))
     fitted = Set{Symbol}(_rk_record_root(name) for name in _rk_layout_coordinate_names(rk))
     union!(fitted, (_rk_record_root(name) for name in _rk_layout_empty_declarations(rk)))
     filter!(record -> _rk_record_in_layout(record, fitted), records)
