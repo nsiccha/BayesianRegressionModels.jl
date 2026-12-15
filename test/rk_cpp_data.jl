@@ -419,7 +419,11 @@ end
     rk_h1 = RKBRMI(half_ext((; axis = zeros(4), y = [1.0, 2.0])))
     @test keys(entry_data(rk_h1; derived=false)) == (:axis, :y)
     h_prep = prepare(entry_kernel(rk_h1; want=:data))
-    @test Base.invokelatest(h_prep, (; axis = zeros(6), y = [1.0, 2.0])) == (; z_length = 3)
+    # The entry prepares every input of the whole program: the extent, and the
+    # copy of `axis` BRM states for what a declaration reads of a data array,
+    # which here only the extent reads.
+    @test Base.invokelatest(h_prep, (; axis = zeros(6), y = [1.0, 2.0])) ==
+        (; prior_input_axis = zeros(6), z_length = 3, prior_axis = zeros(6))
     @test_throws ArgumentError Base.invokelatest(h_prep, (; axis = zeros(3), y = [1.0, 2.0]))
     @test occursin("rk_z_length", cpp_header(cpp_entry(rk_h1; want=:data, name=:half_data)))
 
