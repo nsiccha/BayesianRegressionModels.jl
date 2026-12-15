@@ -143,15 +143,16 @@ end
 # A prior-only program draws a `restricted` prior in generated quantities only
 # when its mass inside its bounds is constant; otherwise StanBlocks keeps it a
 # sampled parameter with what its bounds and arguments read (stanblocks-use
-# §8.1). The prior-program warning says so and names the restricted priors,
-# instead of claiming every parameter forward-simulates (todo 0mhtheb).
-@testset "the prior-program warning names restricted priors that can stay sampled" begin
+# §8.1). Check the warning against Stan's actual parameter block.
+@testset "the prior-program warning names only restricted priors that stay sampled" begin
+    forward = r"^(?!.*(?:restricted|sampler)).*unconditioned \(prior\) program.*forward-simulate"s
+    sampled = r"^(?!.*`spread`).*unconditioned \(prior\) program.*needs a sampler for `bounded`\..*`restricted`"s
     moving = @brm begin
         location ~ Normal(0, 1)
         bounded ~ restricted(Normal(0.2, 0.7), location, location + 2)
         y ~ Normal(bounded, 0.8)
     end
-    sb = @test_logs (:warn, r"unconditioned \(prior\) program.*A `restricted` prior \(`bounded`\) whose mass inside its bounds moves.*stays a sampled parameter") SBBRMI(
+    sb = @test_logs (:warn, sampled) SBBRMI(
         moving((; dummy=[1.0])); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
     @test StanBlocks.stanc_check(code).ok
@@ -159,23 +160,50 @@ end
     @test occursin("real location;", parameters)
     @test occursin("> bounded;", parameters)
 
-    # Constant mass: drawn in generated quantities, which is exact. The
-    # warning still names the restricted prior, conditionally.
+    # A fixed interval, a data scale and a sampled scale cut at the mean
+    # all leave the sampler's parameter block empty.
     constant = @brm begin
         bounded ~ restricted(Normal(0.2, 0.7), 0.0, 2.0)
         y ~ Normal(bounded, 0.8)
     end
-    sb = SBBRMI(constant((; dummy=[1.0])); mod=@__MODULE__)
+    data_scale = @brm begin
+        bounded ~ restricted(Normal(0.0, width); lower=0.0)
+        y ~ Normal(0.0, bounded)
+    end
+    sampled_scale = @brm begin
+        width ~ Exponential(1.0)
+        bounded ~ restricted(Normal(0.0, width); lower=0.0)
+        y ~ Normal(0.0, bounded)
+    end
+    for (model, data, rng) in ((constant, (; dummy=[1.0]), "conditioning_normal_rng"),
+                               (data_scale, (; width=1.5), "lower_conditioning_normal_rng"),
+                               (sampled_scale, (; dummy=[1.0]), "lower_conditioning_normal_rng"))
+        sb = @test_logs (:warn, forward) SBBRMI(model(data); mod=@__MODULE__)
+        code = StanBlocks.stan_code(sb)
+        @test isempty(strip(match(r"(?ms)^parameters \{\n(.*?)^\}", code).captures[1]))
+        @test occursin("bounded = $rng(", code)
+    end
+
+    # A nonempty parameter block alone does not tell us which prior to name.
+    mixed = @brm begin
+        spread ~ restricted(Normal(0.0, 1.0); lower=0.0)
+        location ~ Normal(0, 1)
+        bounded ~ restricted(Normal(location, 0.7); lower=0.0)
+        y ~ Normal(bounded, spread)
+    end
+    sb = @test_logs (:warn, sampled) SBBRMI(mixed((; dummy=[1.0])); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
-    @test isempty(strip(match(r"(?ms)^parameters \{\n(.*?)^\}", code).captures[1]))
-    @test occursin("bounded = conditioning_normal_rng(", code)
+    parameters = match(r"(?ms)^parameters \{\n(.*?)^\}", code).captures[1]
+    @test occursin("> bounded;", parameters)
+    @test !occursin("spread", parameters)
+    @test occursin("spread = lower_conditioning_normal_rng(", code)
 
     # Without a restricted prior the warning does not mention one.
     plain = @brm begin
         location ~ Normal(0, 1)
         y ~ Normal(location, 0.8)
     end
-    @test_logs (:warn, r"^(?!.*restricted).*unconditioned \(prior\) program"s) SBBRMI(
+    @test_logs (:warn, forward) SBBRMI(
         plain((; dummy=[1.0])); mod=@__MODULE__)
 end
 

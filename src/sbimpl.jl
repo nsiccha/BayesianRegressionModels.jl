@@ -1935,6 +1935,24 @@ function _sb_restricted_targets!(out, x::Expr)
 end
 _sb_holds_restricted(_) = false
 
+# A restriction can forward-simulate even when its scale is sampled. Let
+# StanBlocks decide placement, and only trace if the warning needs it.
+function _sb_prior_draw_message(sb::SBBRMI)
+    restricted = unique!(_sb_restricted_targets!(Symbol[], sb.model.model))
+    if !isempty(restricted)
+        kinds = _traced_output_kinds(sb)
+        filter!(name -> get(kinds, name, nothing) === :parameter, restricted)
+    end
+    if isempty(restricted)
+        return "no likelihood reaches the model block, so parameters and " *
+               "responses forward-simulate in generated quantities."
+    end
+    names = join(map(s -> "`$s`", restricted), ", ")
+    "this program needs a sampler for $names. StanBlocks keeps a `restricted` " *
+    "prior and its dependencies in the parameters block when the probability " *
+    "inside its bounds varies with a sampled argument or bound."
+end
+
 Base.@nospecializeinfer function _sb_triage_emitted(@nospecialize(sb::SBBRMI),
                                                     triage=_sb_observation_triage(sb))
     (; bound, unbound, fresh_sources) = triage
@@ -1947,20 +1965,9 @@ Base.@nospecializeinfer function _sb_triage_emitted(@nospecialize(sb::SBBRMI),
                   "If one was meant to be fitted, its data column is missing " *
                   "or misnamed.")
         else
-            # A `restricted` prior whose mass inside its bounds moves with a
-            # sampled value stays sampled (StanBlocks' rule, stanblocks-use
-            # §8.1), so such a program keeps parameters (todo 0mhtheb).
-            restricted = unique!(_sb_restricted_targets!(Symbol[], sb.model.model))
-            kept = isempty(restricted) ? "" :
-                " A `restricted` prior (" * join(map(s -> "`$s`", restricted), ", ") *
-                ") whose mass inside its bounds moves with a sampled argument " *
-                "or bound stays a sampled parameter instead, with what its " *
-                "bounds and arguments read; that program needs a sampler."
             @warn("sbimpl: $names bind(s) no data column — building the " *
-                  "unconditioned (prior) program: no likelihood reaches the " *
-                  "model block, so parameters and responses forward-simulate " *
-                  "in generated quantities." * kept * " If you meant to fit, " *
-                  "the response column is missing or misnamed.")
+                  "unconditioned (prior) program: " * _sb_prior_draw_message(sb) *
+                  " If you meant to fit, the response column is missing or misnamed.")
         end
         return nothing
     end
