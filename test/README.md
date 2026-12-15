@@ -3432,11 +3432,12 @@ at selected days. Truncated and interval-censored Poisson and censored
 LogNormal cells exercise the shared bounded-family lowering beyond censoring.
 `rk_observed_graph_law.jl` checks the public inclusive threshold law's lower
 and upper branches and normalized interior in that built graph, against
-independent native values/gradients. The retained ordinary-constructor fixture
-`rk_observed_callable_law.jl` has three strict Stan-gradient failures caused
-by the independently attributed upstream `normal_lcdf` derivative
-approximation (`inclusive-normal-eff38407`, StanBlocks issue #59); this
-source/graph bridge does not repair or relax that scientific comparison.
+independent native values/gradients. The ordinary-constructor fixture
+`rk_observed_callable_law.jl` uses StanBlocks' `normal_lcdf_stable` and
+`normal_lccdf_stable` for both total and pointwise log densities. The original
+Stan-native `normal_lcdf` derivative approximation caused three failures in
+the strict gradient comparison (`inclusive-normal-eff38407`, StanBlocks
+issue #59). The analytic gradient and tolerances are unchanged.
 
 `rk_plain.jl` and `rk_statistical_library.jl` exercise BRM-owned statistical
 declarations through ordinary RKPPL lowering. `rk_statistical_library.jl` also
