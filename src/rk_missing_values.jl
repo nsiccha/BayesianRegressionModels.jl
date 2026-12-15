@@ -920,12 +920,10 @@ end
 # PPL authoring, preserving independent source order and bound data ownership.
 #
 # `strict=false` orders a program whose statements already mean something in
-# their written order (the structural emitter's): the statements of one name
-# keep their order, a statement nothing orders keeps its place, and a program
-# already in order is returned as it is. `references` collects the names a
-# statement reads.
+# their written order (the structural emitter's, `_rk_define_before_use`).
+# `references` collects the names a statement reads.
 function _rk_order_value_statements(statements, data_names, definitions=(); observed=(),
-        references=_rk_source_symbols!, strict::Bool=true)
+        references=_rk_source_symbols!, strict::Bool=true, leading=Int[])
     block_reads = _rk_block_free_reads(definitions)
     outputs = map(statements) do statement
         names = _rk_source_outputs!(Set{Symbol}(), statement)
@@ -949,16 +947,60 @@ function _rk_order_value_statements(statements, data_names, definitions=(); obse
         Set{Int}(producer for name in read for producer in get(producers, name, ())
             if producer != index && (producer < index || !(name in outputs[index])))
     end
+    strict || return _rk_define_before_use(statements, dependencies, leading)
     pending, finished, ordered = collect(eachindex(statements)), Set{Int}(), Expr[]
     while !isempty(pending)
         next = findfirst(index -> issubset(dependencies[index], finished), pending)
-        # Statements that read one another have no order: the written one stays,
-        # for the lowering to judge.
-        next === nothing && !strict && (next = 1)
         next === nothing && error("RK backend: cyclic completed-value source dependencies")
         index = popat!(pending, next)
         push!(finished, index)
         push!(ordered, statements[index])
     end
     ordered
+end
+
+# `statements` in definition order, each keeping its place where it can: a
+# definition a statement reads from below moves up to just above that
+# statement, after the definitions it reads itself. `leading` are the places,
+# ascending, of the emitter's sampled scalars, whose coordinates come first in
+# the layout in the scalars' own order: the scalars written above a scalar that
+# moves up come with it when their own reads are defined by then, so the
+# scalars keep their order. Any other definition moves alone, and the
+# statements below its reader keep theirs. A program already in order is
+# returned as it is. Statements that read one another have no order: the
+# written one stays, for the lowering to judge.
+function _rk_define_before_use(statements, dependencies, leading)
+    placed, entered = falses(length(statements)), falses(length(statements))
+    ordered = Expr[]
+    foreach(index -> _rk_place_statement!(ordered, placed, entered, index,
+        statements, dependencies, leading), eachindex(statements))
+    ordered
+end
+function _rk_place_statement!(ordered, placed, entered, index, statements, dependencies, leading)
+    (placed[index] || entered[index]) && return ordered
+    entered[index] = true
+    place!(other) = _rk_place_statement!(ordered, placed, entered, other,
+        statements, dependencies, leading)
+    for needed in sort!(collect(dependencies[index]))
+        placed[needed] && continue
+        _rk_reads_entered(needed, placed, entered, dependencies) && continue
+        if insorted(needed, leading)
+            for earlier in leading
+                earlier < needed || break
+                all(read -> placed[read], dependencies[earlier]) && place!(earlier)
+            end
+        end
+        place!(needed)
+    end
+    placed[index], entered[index] = true, false
+    push!(ordered, statements[index])
+end
+# Whether statement `index` reads, through statements not yet placed, one that
+# is being placed.
+function _rk_reads_entered(index, placed, entered, dependencies, seen=Set{Int}())
+    (placed[index] || index in seen) && return false
+    entered[index] && return true
+    push!(seen, index)
+    any(read -> _rk_reads_entered(read, placed, entered, dependencies, seen),
+        dependencies[index])
 end

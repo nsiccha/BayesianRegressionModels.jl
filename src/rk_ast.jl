@@ -1646,8 +1646,10 @@ function _rk_ast_gp_names(plan::_RKStructuralPlan)
 end
 
 # An AR(1) latent path, as StanBlocks' `_sb_ar1`: the sampled
-# `phi_raw ~ Normal(0, 1)`, the non-centered `@scan` recurrence and the
-# `phi = tanh(phi_raw)` stationarity map, returning the path. The loop bound
+# `phi_raw ~ Normal(0, 1)`, the `phi = tanh(phi_raw)` stationarity map and the
+# non-centered `@scan` recurrence that reads it, returning the path. The map
+# stands above the recurrence: a model's code reads a name its earlier
+# statements define (RKPPL 0.2). The loop bound
 # is the authored term's explicit data-axis length; the seed + innovation
 # shape is SB's `ar1_recurse` verbatim (`u[1] = eps[1]`,
 # `u[t] = phi*u[t-1] + eps[t]`).
@@ -1662,9 +1664,9 @@ function _rk_ast_ar_block!(definitions, taken, nsteps)
     loop = Expr(:for, Expr(:(=), t, Expr(:call, :(:), 2, T)),
         Expr(:block, Expr(:call, :~, eps, Expr(:call, :Normal, 0.0, 1.0)), carry))
     push!(block.statements, Expr(:call, :~, phi_raw, Expr(:call, :Normal, 0.0, 1.0)),
+        Expr(:(=), phi, Expr(:call, :tanh, phi_raw)),
         Expr(:macrocall, Symbol("@scan"), LineNumberNode(0), Expr(:block,
-            Expr(:call, :~, Expr(:ref, state, 1), Expr(:call, :Normal, 0.0, 1.0)), loop)),
-        Expr(:(=), phi, Expr(:call, :tanh, phi_raw)))
+            Expr(:call, :~, Expr(:ref, state, 1), Expr(:call, :Normal, 0.0, 1.0)), loop)))
     doc = @_rk_definition_doc """
         An AR(1) latent path over `$T` steps, non-centered.
 
@@ -2373,11 +2375,12 @@ end
 # `stmts` in definition order (`_rk_order_value_statements`): the names an
 # emitted statement reads are its operands, without call heads and keyword
 # names, and a bound data column is no statement's to define.
-function _rk_ordered_statements(stmts, defs, plan)
+function _rk_ordered_statements(stmts, defs, plan, leading)
     computed = Set{Symbol}()
     foreach(statement -> _rk_source_assignments!(computed, statement), stmts)
     _rk_order_value_statements(stmts, setdiff(Set(keys(plan.columns)), computed), defs;
-        observed=_rk_observed_names(plan), references=_rk_ast_operand_names!, strict=false)
+        observed=_rk_observed_names(plan), references=_rk_ast_operand_names!, strict=false,
+        leading)
 end
 _rk_ast_operand_names!(names, _value) = names
 _rk_ast_operand_names!(names, value::Symbol) = push!(names, value)
@@ -2955,6 +2958,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     _rk_ast_join_shared_designs!(defs, stmts, designs, taken, coordinates;
         inactive=plan.inactive)
     _rk_ast_emit_joint_monotonic!(defs, stmts, monotonic_joint.groups, taken, coordinates)
+    # Where the sampled scalars stand (`_rk_define_before_use`).
+    scalar_statements = Int[]
     for parameter in plan.parameters
         if parameter.family === :LKJCovarianceFactor
             K, theta, eta = parameter.args
@@ -2975,12 +2980,15 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 K=something(parameter.dimension, first(parameter.args))))
         elseif _rk_is_family_by(parameter)
             # One declaration by the law each entry's code selects.
+            before = length(stmts)
             _rk_ast_family_by!(stmts, bindings, taken, parameter)
+            append!(scalar_statements, before+1:length(stmts))
             _rk_coordinate_record!(coordinates, (; kind=:scalar, declaration=parameter.name,
                 prior=_rk_family_by_spelled_law(only(parameter.args))))
         else
             sampled = _rk_ast_sampled(parameter)
             push!(stmts, sampled)
+            push!(scalar_statements, length(stmts))
             _rk_coordinate_record!(coordinates,
                 (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3]))
         end
@@ -3077,12 +3085,17 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     values || _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan)
     # A program defines each name before its first read, as Julia requires. The
     # emission above goes by kind (blocks, predictors, parameters, assignments,
-    # responses), so a statement that reads a later one's name moves below it:
-    # a block whose scale prior reads a sampled `scale`, a Student-t block its
-    # `nu`, an R2D2 term its allocation simplex, a prior the assignment that
-    # computes its argument. A program already in order keeps its statements'
-    # places. The value route orders its own statements (`_rk_emit_ast(::_RKValuePlan)`).
-    values || (stmts = _rk_ordered_statements(stmts, defs, plan))
+    # responses), so a definition that a statement above it reads moves up to
+    # that statement (`_rk_define_before_use`): the sampled `scale` of a block's
+    # scale prior, a Student-t block's `nu`, an R2D2 term's allocation simplex,
+    # the assignment that computes a prior's argument. The blocks keep their
+    # order and the sampled scalars theirs, so the coordinates keep the order
+    # the kinds give them, but for a definition that is no scalar and moves up:
+    # the correlation factor of `hsgp(x; by=g, cor=Omega)` comes before the
+    # term's coefficients. The statement-wise reductions above keep each
+    # statement's place. The value route orders its own statements
+    # (`_rk_emit_ast(::_RKValuePlan)`).
+    values || (stmts = _rk_ordered_statements(stmts, defs, plan, scalar_statements))
     emitted = _rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
         laws=something(laws, Dict{Symbol,Any}()))
     # A value plan resolves lone intercepts once its own readers are emitted.

@@ -1072,11 +1072,11 @@ end
 
 # A program stored through 0.3.14 may state a name below its first read: an
 # R2D2 term above its allocation simplex, a group-level block above the scalar
-# its scale prior reads. This BRM states each name first (`_rk_ordered_statements`).
+# its scale prior reads. This BRM states each name first (`_rk_define_before_use`).
 # A statement's role and density do not depend on where it stands, so the same
 # statements in another order are the same model: they are read in this
-# program's order. The coordinates' order follows the statements' and is
-# compared on its own (`_rk_fitted_replay_of`).
+# program's order. The coordinates' order is compared on its own
+# (`_rk_fitted_replay_of`); moving a definition up to its reader keeps it.
 function _rk_stored_statement_order(stored::Vector{String}, emitted::_RKEmittedProgram)
     current = String[_rk_statement_text(s) for s in emitted.main.args if !(s isa LineNumberNode)]
     places = findall(startswith("statement: "), stored)
