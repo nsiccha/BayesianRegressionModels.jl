@@ -91,6 +91,75 @@ end
     @test length(coordinate_names(full.model.layout)) == 6
 end
 
+@stestset "unused simplex and covariance factor are generated after fitting" begin
+    fit = RKBRMI(@brm RAR.DF begin
+        mu ~ 1 + x
+        w ~ Dirichlet(3, 1.0)
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        sigma ~ Exponential(1)
+        ya .~ Normal.(mu, sigma)
+    end)
+    reference = RKBRMI(@brm RAR.DF begin
+        mu ~ 1 + x
+        sigma ~ Exponential(1)
+        ya .~ Normal.(mu, sigma)
+    end)
+    roles = authored_roles(rk_bound_plan(fit))
+    @test issubset((:w, :L_res_scales, :L_res_L_corr, :L_res), roles.generated)
+    @test coordinate_names(fit.model.layout) == coordinate_names(reference.model.layout)
+    @test fit.model.layout.total == 3
+    U = randn(Xoshiro(39), 3, 2)
+    problem = rk_logdensity_problem(fit; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    expected = rk_logdensity_problem(reference; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    u = U[:, 1]
+    value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+    ref_value, ref_gradient = LogDensityProblems.logdensity_and_gradient(expected, u)
+    @test value ≈ ref_value
+    @test gradient ≈ ref_gradient
+
+    @test_throws "w is a generated quantity" rk_draw_values(fit, U, (:w,))
+    batch = rk_generated_draws(fit, U; seed=7)
+    @test rk_generated_replay(fit, batch).points == U
+    values = rk_draw_values(fit, batch, (:w, :L_res, :sigma))
+    @test values.sigma == rk_draw_values(fit, U, (:sigma,)).sigma
+    drawn = rkppl_generated(fit, U, 7)
+    for k in axes(U, 2)
+        w, L = values.w[k], values.L_res[k]
+        @test w == drawn[k].w
+        @test length(w) == 3 && all(>(0), w)
+        @test sum(w) ≈ 1
+        @test L == drawn[k].L_res
+        @test size(L) == (2, 2) && L[1, 2] == 0
+        @test L[1, 1] > 0 && L[2, 2] > 0
+    end
+    @test values.w[1] != values.w[2]
+    @test values.L_res[1] != values.L_res[2]
+end
+
+@stestset "joint means keep an independent predictor available after fitting" begin
+    fit = RKBRMI(@brm RAR.DF begin
+        mu3 ~ 1 + x
+        mu1 ~ 1 + x
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [ya, yb] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
+    roles = authored_roles(rk_bound_plan(fit))
+    @test :mu3 in roles.generated
+    @test isdisjoint((:mu1, :mu2), roles.generated)
+    # Four regression coefficients, two scales and one correlation.
+    @test fit.model.layout.total == 7
+    U = randn(Xoshiro(41), 7, 2)
+    batch = rk_generated_draws(fit, U; seed=7)
+    values = rk_draw_values(fit, batch, (:mu3,))
+    drawn = rkppl_generated(fit, U, 7)
+    for k in axes(U, 2)
+        @test values.mu3[k] ≈ drawn[k].mu3
+        @test length(values.mu3[k]) == length(RAR.DF.x)
+    end
+    @test values.mu3[1] != values.mu3[2]
+end
+
 @stestset "population coefficients on a shared design are stated per role" begin
     fit = RKBRMI(RAR.pooled(RAR.OMIT_B))
     full = RKBRMI(RAR.pooled(RAR.DF))

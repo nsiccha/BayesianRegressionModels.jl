@@ -36,6 +36,10 @@ instead of failing at run time.
   when a likelihood term reads it, a generated quantity otherwise. BRM emits
   no `@generate` block. The density and gradient the sampler evaluates hold
   nothing of a generated quantity, as before.
+- A model can keep an independent predictor alongside the means of a
+  `MvNormalCholesky` response. That predictor, an unused `Dirichlet` simplex
+  or an unused `LKJCovarianceFactor` is available through
+  `rk_generated_draws` without adding fitted coordinates.
 - A program states each name above its first read, so the statement of a
   sampled value that a block above it reads moves up to that block: a sampled
   `scale` in `sd(mu, g) ~ Exponential(scale)`, the `nu` of a Student-t block,
