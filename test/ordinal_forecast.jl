@@ -49,7 +49,8 @@ const ordinal_forecast_labels = (; grade=["mid", "mid", "mid"],
     # A response on another, shorter axis stays conditioned if supplied.
     partial = reprocess(fit, merge(ordinal_forecast_rows, (; detected=[0, 1])))
     @test partial.held_out == Set((:grade, :stage, :rating))
-    @test :fit in [operation.name for operation in brm_descriptor(partial).operations]
+    # Still a forecast given the fit: no `:fit` (StanBlocks 0.2.110).
+    @test :fit ∉ [operation.name for operation in brm_descriptor(partial).operations]
     @test occursin("detected_likelihood", StanBlocks.stan_code(partial))
     @test BRM.stan_data(partial)[:detected] == [0, 1]
 

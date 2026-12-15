@@ -343,7 +343,9 @@ end
     @test count(startswith("b."), all_names) == 4
     d = brm_descriptor(forecast)
     @test :predict in [o.name for o in d.operations]
-    @test :fit in [o.name for o in d.operations]       # `ya` is still observed
+    # `ya` is still observed, but a forecast predicts given the fit: no `:fit`
+    # (StanBlocks 0.2.110).
+    @test :fit ∉ [o.name for o in d.operations]
     # a district the fit never saw is still refused for the joined block
     @test_throws "unseen level `C`" reprocess(fit, merge(SR.AT_FUTURE,
         (; kreis_b=["A", "C", "B", "B"])); resample_groups=[:ky_b])

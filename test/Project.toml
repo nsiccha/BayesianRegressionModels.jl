@@ -90,7 +90,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.102"
+StanBlocks = "0.2.110"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.43"
@@ -225,8 +225,10 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # 0.2.102 (e8750dd2) evaluates a data-only size written `c ? a : b`, such as
 # `convolve_delays`' `vector[D > 0 ? D : A + B - 1]` (snag stan-descriptor-031aa848;
 # examples/EpiRenewal/test/runtests.jl).
-# 0.2.104 (a35975e6) admits ReactiveKernels 0.2 (snag stanblocks-compa-46d04775).
-rev = "a35975e6a826c4ae869c0757a75d52513acc253e"
+# 0.2.110 (b7a666ee) offers no `:fit` on a program with a `maybecv` mark, so a
+# `held_out=` model or a forecast is for prediction given a fit (snag
+# stanblocks-use-3-5eb79cd7; test/prior_predictive.jl).
+rev = "b7a666eed4bdd08a0380bfb23df885c2e28d9ad8"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"
@@ -263,7 +265,7 @@ rev = "d3a322394c7a1df07e3b5e941acc2960f4daf656"
 
 [sources.OutputSignatures]
 url = "https://github.com/nsiccha/OutputSignatures.jl"
-# ReactiveKernels' own `[sources]` revision (RK compat 0.1.6).
+# Includes the revision required by ReactiveKernels.
 rev = "fbb9bedbd8710d3284791ab52d1df0361443bbdf"
 
 [sources.MutatingFunctions]
@@ -640,8 +642,8 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # and RK 0.1.704 (fbc66da9) fixes the stack-width check in plate kernels,
 # enabling end-to-end CPU Python/JAX export of record-member HSGP and
 # random-effect charts (test/rk_member_centering.jl).
-# RK 0.2.23 (73ef2cfb): the 0.2 line, which RKPPL 0.2 is written for.
-rev = "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"
+# RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.22.
+rev = "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -670,7 +672,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"
+rev = "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -695,14 +697,15 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # RKPPL 0.1.411 (3ab017e6) charts scoped plate vectors (0.1.408) and plate
 # matrices with a shared column count and varying rows in JAX (0.1.411), used
 # by `rk_centering_cells` for record-member HSGP and random-effect blocks.
-# RKPPL 0.2.20 (e89a3f94, master) gives every unobserved site its role by its
-# activity analysis, with no `@generate` (BRM 0.3.15).
+# RKPPL 0.2.20 infers site roles by activity analysis, without `@generate`.
+# RKPPL 0.2.22 (2405c821) also keeps nested observation projections local
+# to their plate (test/component_member_reading_group.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "e89a3f94ae9f63864a854fb066d0e41176c8558e"
+rev = "2405c8219fbd87304d83a439ba4c96876f5e6583"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"
+rev = "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

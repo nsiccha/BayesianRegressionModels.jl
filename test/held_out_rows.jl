@@ -208,7 +208,10 @@ end
     @test occursin("y_likelihood", code) && !occursin("z_likelihood", code)
     @test length(generated_draws(partial, "z_gen")) == 2
     d = brm_descriptor(partial)
-    @test :fit in operation_names(d)          # `y` is still observed
+    # `y` is still observed, but a forecast predicts given the fit: no `:fit`
+    # (StanBlocks 0.2.110).
+    @test :fit ∉ operation_names(d)
+    @test :predict in operation_names(d)
     @test required_brm_inputs(d) == [:x, :y]
     neither = reprocess(fit, (; x=[3.0, 4.0, 5.0]))
     @test neither.held_out == Set([:y, :z])
