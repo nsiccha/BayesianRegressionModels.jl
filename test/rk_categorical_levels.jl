@@ -317,4 +317,8 @@ end
     end
     expanded = with_factor(merge(data, (; g=[1, 2, 1, 2, 1, 2, 1, 2])))
     @test haskey(expanded.operations, :y_nested_arg1_class2)
+    @test haskey(expanded.operations, :y_nested_arg1_class3)
+    # As in the explicit class form, CategoricalLogit. broadcasts over rows.
+    @test occursin("y .~ CategoricalLogit.(y_nested_arg1_class2, y_nested_arg1_class3)",
+        string(expanded))
 end
