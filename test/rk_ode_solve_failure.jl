@@ -10,6 +10,7 @@
 # `rk_kernel_ode_cell.jl` (test/README.md "ODE solvers in kernel cells").
 # Run: julia --startup-file=no --project=<env> test/rk_ode_solve_failure.jl
 using OrdinaryDiffEqLowOrderRK, SciMLBase, SciMLSensitivity
+include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 # dy/dt = k y², whose solution from y(0) = 1 is 1 / (1 - k t): it blows up at
@@ -100,6 +101,35 @@ end
     outside = blowup_point(names, -2.0)
     @test_throws DomainError LogDensityProblems.logdensity(problem, outside)
     @test_throws DomainError LogDensityProblems.logdensity_and_gradient(problem, outside)
+end
+
+@stestset "a failed ODE solve rejects a Laplace trial and leaves the next evaluation intact" begin
+    ad_backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    p = brm_laplace_problem(RKBRMI(blowup_rk45(BLOWUP_DATA)); ad_backend)
+    m = p.model
+    good = blowup_point(m.view.coordinates, 0.0)
+    baseline = BRM._brm_laplace_evaluate(m, good)
+    @test isfinite(baseline.value)
+
+    # Only the second subject's trial random effect causes a blow-up.
+    trial = copy(good)
+    trial[only(m.view.subject_coordinates[2])] = 3.0
+    @test_throws ReactiveKernels.ODESolveFailure BRM._rk_pointwise_values(m.pointwise, trial)
+    failed = BRM._brm_laplace_evaluate(m, trial)
+    @test failed.value == -Inf
+    @test failed.units == fill(-Inf, 3)
+    @test size(failed.gradient) == size(good) && all(isnan, failed.gradient)
+
+    bad = blowup_point(m.view.coordinates, 3.0)[p.population]
+    @test LogDensityProblems.logdensity(p, bad) == -Inf
+    value, gradient = LogDensityProblems.logdensity_and_gradient(p, bad)
+    @test value == -Inf
+    @test size(gradient) == size(bad) && all(isnan, gradient)
+    @test isequal(BRM._brm_laplace_evaluate(m, good), baseline)
+
+    domain = brm_laplace_problem(RKBRMI(blowup_domain(BLOWUP_DATA)); ad_backend)
+    outside = blowup_point(domain.model.view.coordinates, -2.0)[domain.population]
+    @test_throws DomainError LogDensityProblems.logdensity(domain, outside)
 end
 
 @stestset "SBBRMI's compiled Stan rejects the same point" begin

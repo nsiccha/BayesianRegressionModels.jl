@@ -303,9 +303,19 @@ function _brm_laplace_nonfinite!(p::BRMLaplaceProblem, u, iterations)
     (; u, value=-Inf, finite=false, iterations)
 end
 
+function _rk_nlme_is_numerical_failure end
+
 function _brm_laplace_evaluate(m::BRMNLMEModel, u::Vector{Float64})
     gradient = Vector{Float64}(undef, length(u))
-    value, gradient, pointwise = _rk_value_gradient_and_pointwise!(m.sampler, gradient, u)
+    value, gradient, pointwise = try
+        _rk_value_gradient_and_pointwise!(m.sampler, gradient, u)
+    catch err
+        _rk_nlme_is_numerical_failure(err) || rethrow()
+        # A failed solve leaves no retained pointwise values for this batch.
+        # Backtrack the trial, or reject the population point at the first step.
+        return (; value=-Inf, gradient=fill!(gradient, NaN),
+            units=fill(-Inf, length(m.view.subject_coordinates)))
+    end
     (; value, gradient, units=_brm_laplace_unit_values(m, pointwise, u))
 end
 

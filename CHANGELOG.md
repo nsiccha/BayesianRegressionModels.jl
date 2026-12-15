@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.28
+
+- The per-unit Laplace mode search now backtracks when a kernel cell raises
+  `ReactiveKernels.NumericalFailure`, including a failed ODE solve. If the
+  initial evaluation fails or backtracking cannot find a valid step, the
+  population point scores `-Inf` with a `NaN` gradient. Other errors still
+  propagate.
+
 ## 0.3.27
 
 - `RKBRMI(model, state)` now replays `offset(slope * x)` when the design
