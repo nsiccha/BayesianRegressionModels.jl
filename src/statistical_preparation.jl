@@ -204,10 +204,18 @@ smallest length scale the basis resolves. Use them with
 per axis, write the explicit statements documented under [`hsgp_effect`](@ref).
 
 The basis stores its coordinates and per-axis parameters instead of all its
-entries. Indexing and `PHI * coefficients` have ordinary matrix semantics;
-`Matrix(PHI)` explicitly materializes all entries. Construction snapshots the
-coordinates, so changing `x` afterwards does not change `PHI`. The return
-type is concrete for every argument shape, but `PHI` is not a `Matrix`.
+entries. Indexing, `PHI * coefficients`, `LinearAlgebra.mul!`,
+`transpose(PHI) * v`, and `PHI' * v` have ordinary matrix semantics (for both
+vector and matrix right-hand sides, with or without `by`); `Matrix(PHI)`
+explicitly materializes all entries. For one axis (`d == 1`) on a strict
+finite evenly spaced grid (`n >= 2`, with no snapping of near-uniform points),
+forward and transpose/adjoint actions evaluate in `O((n + M) log(n + M))` time
+and `O(n + M)` memory via `FourierTools.plan_czt`; irregular grids, singletons,
+zero-step grids, and multi-axis bases keep their exact matrix-vector action.
+Construction snapshots the coordinates, so changing `x` afterwards does not
+change `PHI`. The return type is concrete for every argument shape, but `PHI`
+is not a `Matrix`. Under Enzyme reverse-mode AD, coefficients, `domain` bounds,
+uniform range endpoints, and irregular coordinates differentiate smoothly.
 
 A `ReactiveKernels` kernel that calls it with a fixed `domain`
 (with [`hsgp_sqrt_spd`](@ref) and [`hsgp_rho_floors`](@ref)) translates through
@@ -411,10 +419,15 @@ Hilbert-space approximate GP basis for the periodic kernel with the given
 [`hsgp_periodic_sqrt_spd`](@ref) turns it into the coefficient weights. Use
 them with [`hsgp_periodic_effect`](@ref).
 
-`PHI` is a read-only, matrix-like basis, with the same storage and explicit
-`Matrix(PHI)` materialization contract as [`hsgp_basis`](@ref). Its entries
-are the formula term's basis (`hsgp(x; cov = :periodic)`). The returned
-basis and harmonic vector infer concretely, with or without `by`.
+`PHI` is a read-only, matrix-like basis with the same `O((n + M) log(n + M))`
+1D strict uniform-grid `FourierTools.plan_czt` action (`PHI * coefficients`,
+`LinearAlgebra.mul!`, `transpose(PHI) * v`, `PHI' * v`, with or without `by`),
+snapshot semantics, and explicit `Matrix(PHI)` materialization contract as
+[`hsgp_basis`](@ref). Its entries are the formula term's basis
+(`hsgp(x; cov = :periodic)`). The returned basis and harmonic vector infer
+concretely, with or without `by`. Under Enzyme reverse-mode AD, coefficients,
+`period`, uniform range endpoints, and irregular coordinates differentiate
+smoothly.
 Without `by` it translates through `ReactiveKernels.cpp_source` and
 `jax_source` (ReactiveKernels 0.1.605 or later), as do
 [`hsgp_periodic_sqrt_spd`](@ref), [`hsgp_sqrt_spd`](@ref) and

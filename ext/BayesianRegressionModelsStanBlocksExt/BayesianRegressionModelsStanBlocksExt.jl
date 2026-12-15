@@ -31,6 +31,7 @@ using Bessels: besselk, besselk0, besselk1
 import SparseArrays
 import PowerScaling
 import FixedEffects
+import FourierTools
 using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights, ProbabilityWeights, UnitWeights, Weights, aweights, fweights, pweights, uweights, weights
 import CategoricalArrays as CA
 import StatsFuns

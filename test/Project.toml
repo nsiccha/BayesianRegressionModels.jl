@@ -21,6 +21,8 @@ Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
+FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
+FourierTools = "b18b359b-aebc-45ac-a139-9c0ccbb2871e"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
@@ -668,12 +670,16 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
+rev = "6652f6a45a9e5ba35dc46e1b64e0551d34fe7029"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
+rev = "6652f6a45a9e5ba35dc46e1b64e0551d34fe7029"
 subdir = "lib/EnzymeCore"
+
+[sources.FourierTools]
+url = "https://github.com/nsiccha/FourierTools.jl"
+rev = "88464d6c04a06cd2c5fb62e7622d07a19f58a27c"
 
 # Current CompilerCaching and CEnum together, retaining Julia 1.10.
 [sources.LMDB]

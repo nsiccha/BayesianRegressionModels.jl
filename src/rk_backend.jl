@@ -5267,6 +5267,13 @@ _rk_with_legacy_smooth(f) = task_local_storage(_RK_LEGACY_SMOOTH_PROGRAM, true) 
     _rk_with_noncentred_bodies(f)
 end
 
+# Reproduce the dense one-axis HSGP program for fitted states written before
+# uniform-grid evaluation. Both spellings keep the same fitted tuple, coordinates
+# and density, so `_rk_recognised_fitted_state` can upgrade a matching program.
+const _RK_DENSE_HSGP_PROGRAM = gensym(:dense_hsgp_program)
+_rk_dense_hsgp() = get(task_local_storage(), _RK_DENSE_HSGP_PROGRAM, false)::Bool
+_rk_with_dense_hsgp(f) = task_local_storage(f, _RK_DENSE_HSGP_PROGRAM, true)
+
 # A member of a component repeated over records names every smooth term as
 # SBBRMI names its carrier: for its axes, and for its predictor as well where
 # the axes repeat, also where the predictor is that one term. The member's

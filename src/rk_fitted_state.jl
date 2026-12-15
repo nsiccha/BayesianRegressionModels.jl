@@ -1360,6 +1360,14 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
         end
         closest = _rk_closer_program(closest, legacy)
     end
+    if !_rk_dense_hsgp() && _rk_has_smooth_terms(plan)
+        recognised, nearer = _rk_with_dense_hsgp() do
+            dense_emitted = _rk_emit_ast(plan; documentation)
+            _rk_recognised_fitted_state(state, plan, dense_emitted, documentation; prefix)
+        end
+        recognised === nothing || return _rk_with_fitted_program(recognised, current), nearer
+        closest = _rk_closer_program(closest, nearer)
+    end
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
     for predictor in _rk_replay_predictors(plan), term in predictor.terms

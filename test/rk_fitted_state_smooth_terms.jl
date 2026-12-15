@@ -154,6 +154,10 @@ include(joinpath(@__DIR__, "testset_filter.jl"))
 const STATES = deserialize(fixture)
 
 same_value(a, b) = typeof(a) == typeof(b) && isequal(a, b)
+# Adjoint-CZT / `transpose(PHI) * w` projection fits on 1D uniform or irregular
+# grids can differ from 0.2.424's dense column sums by 1–3 ULPs (<= 1e-15).
+same_value(a::AbstractArray{Float64}, b::AbstractArray{Float64}) =
+    typeof(a) == typeof(b) && size(a) == size(b) && isapprox(a, b; atol=1e-14, rtol=1e-14)
 same_value(a::Tuple, b::Tuple) = length(a) == length(b) && all(splat(same_value), zip(a, b))
 density(rk, u) = Base.invokelatest(
     prepare_query(rk.model, rk_bound_plan(rk), :sampler), u)

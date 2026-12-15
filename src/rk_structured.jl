@@ -179,12 +179,18 @@ function _rk_ast_hsgp_grouped(definitions, statements, term, inputs, floors, ext
     value = _rk_block_local!(block, :value)
     # The graphs read the term's basis: composed from its axes in the spelling
     # through 0.2.440, passed in by the current one (src/rk_smooth_program.jl).
+    group_rows = !grouped ? nothing :
+        level_cor isa _BRMMultigroupCoordinates ?
+            Expr(:call, :length, first(multigroup.values)) : G
     graphs! = _rk_legacy_smooth() ? _rk_ast_hsgp_value_graph! : _rk_ast_hsgp_spectral!
     scales_call, value_call = law ?
         _rk_ast_hsgp_spectral!(definitions, term, taken, arguments, sigma, rho, beta,
-            spectral, bindings; group_index, prescaled=true) :
+            spectral, bindings; group_index, group_rows, prescaled=true) :
+        _rk_legacy_smooth() ?
         graphs!(definitions, term, taken, arguments,
-            sigma, rho, weights_value, spectral, bindings; group_index, multigroup)
+            sigma, rho, weights_value, spectral, bindings; group_index, multigroup) :
+        graphs!(definitions, term, taken, arguments,
+            sigma, rho, weights_value, spectral, bindings; group_index, group_rows, multigroup)
     push!(block.statements, Expr(:(=), spectral, scales_call))
     if law
         # Shared spectral scales are one row over the modes; scales a

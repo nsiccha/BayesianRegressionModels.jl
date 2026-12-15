@@ -326,8 +326,10 @@ _rk_is_callable_placeholder(name::Symbol) =
 const _RK_SOURCE_IMPORTS = (
     ReactiveKernels=(Symbol("@kernel"), :plate),
     CategoricalArrays=(:levels,),
+    FourierTools=(:plan_czt,),
     BayesianRegressionModels=(:brm_tps_basis, :brm_t2_basis, :brm_hsgp_basis,
         :brm_hsgp_periodic_basis, :brm_hsgp_sqrt_spd, :brm_hsgp_periodic_sqrt_spd,
+        :brm_hsgp_uniform_grid, :brm_hsgp_shared_uniform_grid, :brm_hsgp_scatter_sum,
         :brm_hsgp_multigroup_weights, :brm_hsgp_multigroup_coordinate_weights,
         :brm_multigroup_coordinate_grid, :brm_multigroup_coordinate_prior,
         :brm_hsgp_multigroup_inducing_weights,

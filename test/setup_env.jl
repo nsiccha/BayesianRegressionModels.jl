@@ -732,6 +732,9 @@ const PINS = [
     # RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
     # in JAX member charts (test/rk_member_centering.jl).
     ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "12b0b405c54f16a6b1402365e89de25c2438750d"),
+    # FourierTools 0.5.2 (nsiccha/FourierTools.jl dogfood) supplies read-only,
+    # thread-safe `plan_czt` plans whose application owns its output buffer.
+    ("FourierTools",      "https://github.com/nsiccha/FourierTools.jl.git",      "88464d6c04a06cd2c5fb62e7622d07a19f58a27c"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -923,7 +926,10 @@ const PINS = [
     # `boxed_constant_argument_slot`: Reverse keeps constant boxed structs
     # untouched, which WarmupHMC 0.3.46+ / 0.3.47 requires before accepting
     # `scale_centering = true` on `MarkovChain`s (snag markovchain-leve-166430a8).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"),  # dogfood
+    # 6652f6a4 (0.13.224) / libEnzyme d5d9fb39 contains 5296a321 and both
+    # reverse repairs the uniform-grid HSGP transform needs: FFTW complex
+    # transforms and complex power derivatives (test/hsgp_uniform_rk.jl).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "6652f6a45a9e5ba35dc46e1b64e0551d34fe7029"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag

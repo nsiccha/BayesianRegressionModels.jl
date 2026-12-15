@@ -3,8 +3,21 @@ using BayesianRegressionModels
 using Enzyme
 const Prep = BayesianRegressionModels.StatisticalPreparation
 
+Enzyme.require_dogfood_repairs(:fftw_complex_transforms, :complex_power_derivatives)
+
 function sine_loss(width, x, coefficients)
     basis, _ = Prep.hsgp_basis(x; k=length(coefficients), domain=(-width, width))
+    sum(abs2, basis * coefficients)
+end
+
+function uniform_range_loss(width, a, b, n, coefficients)
+    x = collect(range(a, b; length=n))
+    basis, _ = Prep.hsgp_basis(x; k=length(coefficients), domain=(-width, width))
+    sum(abs2, basis * coefficients)
+end
+
+function periodic_loss(period, x, coefficients)
+    basis, _ = Prep.hsgp_periodic_basis(x; k=length(coefficients) ÷ 2, period=period)
     sum(abs2, basis * coefficients)
 end
 
@@ -60,28 +73,136 @@ end
         @test !(grouped isa Matrix)
         @test Matrix(grouped) == expected
         b = randn(rng, size(grouped, 2))
+        v = randn(rng, size(grouped, 1))
         @test grouped * b ≈ expected * b
+        @test transpose(grouped) * v ≈ transpose(expected) * v
+        @test grouped' * v ≈ expected' * v
+        out_gt = fill(NaN, size(grouped, 2))
+        @test mul!(out_gt, grouped', v) === out_gt
+        @test out_gt ≈ expected' * v
+        prev_gt = copy(out_gt)
+        mul!(out_gt, transpose(grouped), v, 0.7, -0.2)
+        @test out_gt ≈ 0.7 .* (transpose(expected) * v) .- 0.2 .* prev_gt
+    end
+    # Uniform per-group panel basis: every group uses the O((n + M) log(n + M)) CZT action.
+    x_panel = repeat(collect(range(-1.2, 1.2; length=9)), 2)
+    g_panel = repeat(["a", "b"]; inner=9)
+    for (constructor, keywords) in ((Prep.hsgp_basis, (; k=6, domain=(-1.5, 1.5))),
+            (Prep.hsgp_periodic_basis, (; k=6, period=2.7)))
+        grouped, _ = constructor(x_panel; keywords..., by=g_panel)
+        @test all(gb -> gb.uniform, grouped.group_bases)
+        dense_g = Matrix(grouped)
+        b = randn(rng, size(grouped, 2))
+        v = randn(rng, size(grouped, 1))
+        @test grouped * b ≈ dense_g * b rtol=1e-12 atol=1e-12
+        @test grouped' * v ≈ dense_g' * v rtol=1e-12 atol=1e-12
+        B = randn(rng, size(grouped, 2), 3)
+        C = fill(NaN, size(grouped, 1), 3)
+        @test mul!(C, grouped, B) === C
+        @test C ≈ dense_g * B rtol=1e-12 atol=1e-12
     end
 end
 
-@testset "native sine basis derivatives include coordinates, domain and coefficients" begin
+@testset "native sine and periodic basis derivatives include domain, period, coefficients and irregular coordinates" begin
     width = 1.7
     coefficients = [0.2, -0.5, 0.1, 0.3, -0.1]
-    for x in (collect(range(-0.9, 0.8; length=7)), [0.7, -0.8, 0.1, 0.1])
-        dx, dc = zeros(length(x)), zeros(length(coefficients))
-        dw = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(sine_loss), Enzyme.Active,
-            Enzyme.Active(width), Enzyme.Duplicated(x, dx),
-            Enzyme.Duplicated(coefficients, dc))[1][1]
-        dense(w) = [sin(k * pi / (2w) * (t + w)) / sqrt(w)
-            for t in x, k in eachindex(coefficients)]
-        field = dense(width) * coefficients
-        slopes = [k * pi / (2width) * cos(k * pi / (2width) * (t + width)) / sqrt(width)
-            for t in x, k in eachindex(coefficients)] * coefficients
-        @test dc ≈ 2 .* (transpose(dense(width)) * field) rtol=2e-12 atol=2e-12
-        @test dx ≈ 2 .* field .* slopes rtol=2e-12 atol=2e-12
-        step = 1e-6
-        @test dw ≈ (sum(abs2, dense(width + step) * coefficients) -
-            sum(abs2, dense(width - step) * coefficients)) / (2step) rtol=2e-7 atol=2e-9
+    # Irregular axis: full pointwise coordinate, domain and coefficient reverse derivatives.
+    x_irr = [0.7, -0.8, 0.1, 0.1]
+    dx, dc = zeros(length(x_irr)), zeros(length(coefficients))
+    dw = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(sine_loss), Enzyme.Active,
+        Enzyme.Active(width), Enzyme.Duplicated(x_irr, dx),
+        Enzyme.Duplicated(coefficients, dc))[1][1]
+    dense_irr(w) = [sin(k * pi / (2w) * (t + w)) / sqrt(w)
+        for t in x_irr, k in eachindex(coefficients)]
+    field_irr = dense_irr(width) * coefficients
+    slopes_irr = [k * pi / (2width) * cos(k * pi / (2width) * (t + width)) / sqrt(width)
+        for t in x_irr, k in eachindex(coefficients)] * coefficients
+    @test dc ≈ 2 .* (transpose(dense_irr(width)) * field_irr) rtol=2e-12 atol=2e-12
+    @test dx ≈ 2 .* field_irr .* slopes_irr rtol=2e-12 atol=2e-12
+    step = 1e-6
+    @test dw ≈ (sum(abs2, dense_irr(width + step) * coefficients) -
+        sum(abs2, dense_irr(width - step) * coefficients)) / (2step) rtol=2e-7 atol=2e-9
+
+    # Uniform 1D axis (CZT path): domain, grid endpoints and coefficient reverse derivatives.
+    for (label, a, b, n) in (("ascending", -0.9, 0.8, 11), ("reversed", 0.8, -0.9, 9),
+            ("zero-step", 0.3, 0.3, 8))
+        x_uni = collect(range(a, b; length=n))
+        basis, _ = Prep.hsgp_basis(x_uni; k=length(coefficients), domain=(-width, width))
+        @test basis.uniform
+        dc_u = zeros(length(coefficients))
+        dw_u = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(sine_loss), Enzyme.Active,
+            Enzyme.Active(width), Enzyme.Const(x_uni),
+            Enzyme.Duplicated(coefficients, dc_u))[1][1]
+        dense_u(w, lo, hi) = [sin(k * pi / (2w) * (t + w)) / sqrt(w)
+            for t in range(lo, hi; length=n), k in eachindex(coefficients)]
+        field_u = dense_u(width, a, b) * coefficients
+        @test dc_u ≈ 2 .* (transpose(dense_u(width, a, b)) * field_u) rtol=2e-11 atol=2e-11
+        @test dw_u ≈ (sum(abs2, dense_u(width + step, a, b) * coefficients) -
+            sum(abs2, dense_u(width - step, a, b) * coefficients)) / (2step) rtol=2e-7 atol=2e-9
+
+        # Grid endpoints (a, b) differentiate cleanly through CZT phase and step.
+        dc_r = zeros(length(coefficients))
+        dw_r, da_r, db_r = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(uniform_range_loss),
+            Enzyme.Active, Enzyme.Active(width), Enzyme.Active(a), Enzyme.Active(b),
+            Enzyme.Const(n), Enzyme.Duplicated(coefficients, dc_r))[1][1:3]
+        @test dw_r ≈ dw_u rtol=1e-10 atol=1e-10
+        @test da_r ≈ (sum(abs2, dense_u(width, a + step, b) * coefficients) -
+            sum(abs2, dense_u(width, a - step, b) * coefficients)) / (2step) rtol=2e-7 atol=2e-8
+        @test db_r ≈ (sum(abs2, dense_u(width, a, b + step) * coefficients) -
+            sum(abs2, dense_u(width, a, b - step) * coefficients)) / (2step) rtol=2e-7 atol=2e-8
+    end
+
+    # Periodic uniform & irregular: period and coefficient reverse derivatives.
+    period = 2.7
+    pcoef = [0.2, -0.4, 0.3, -0.1, 0.25, -0.15]
+    for (x_p, expect_uni) in ((collect(range(-0.5, 1.9; length=13)), true),
+            (collect(range(1.9, -0.5; length=10)), true),
+            (fill(0.4, 7), true), ([0.1, 0.4, 1.3, 1.8], false))
+        pb, _ = Prep.hsgp_periodic_basis(x_p; k=3, period)
+        @test pb.uniform == expect_uni
+        dcp = zeros(length(pcoef))
+        dp = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(periodic_loss), Enzyme.Active,
+            Enzyme.Active(period), Enzyme.Const(x_p),
+            Enzyme.Duplicated(pcoef, dcp))[1][1]
+        dense_p(per) = hcat([cos(k * 2pi / per * t) for t in x_p, k in 1:3],
+            [sin(k * 2pi / per * t) for t in x_p, k in 1:3])
+        fp = dense_p(period) * pcoef
+        @test dcp ≈ 2 .* (transpose(dense_p(period)) * fp) rtol=2e-11 atol=2e-11
+        @test dp ≈ (sum(abs2, dense_p(period + step) * pcoef) -
+            sum(abs2, dense_p(period - step) * pcoef)) / (2step) rtol=2e-7 atol=2e-8
+    end
+end
+
+@testset "strict uniform grid detection covers edge grids without snapping" begin
+    rng = Xoshiro(911)
+    for (label, x, M, expect_uni) in (
+        ("n > M", collect(range(-1.5, 2.5; length=37)), 11, true),
+        ("n < M", collect(range(0.0, 1.0; length=7)), 19, true),
+        ("n == M", collect(range(-0.5, 1.5; length=16)), 16, true),
+        ("reversed", collect(range(2.5, -1.5; length=23)), 9, true),
+        ("zero-step", fill(0.4, 15), 8, true),
+        ("singleton", [0.3], 6, false),
+        ("empty", Float64[], 6, false),
+        ("near-uniform non-snapped",
+            collect(range(0.0, 1.0; length=20)) .+ [i == 10 ? 1e-6 : 0.0 for i in 1:20], 8, false),
+    )
+        s_basis, s_lam = Prep.hsgp_basis(x; k=M, domain=(-3.0, 3.5))
+        @test s_basis.uniform == expect_uni
+        u_s = randn(rng, M)
+        v_s = randn(rng, length(x))
+        w_eq = Prep.hsgp_sqrt_spd(s_lam, 1.2, 0.7) .* u_s
+        w_mat = Prep.hsgp_matern_sqrt_spd(s_lam, 1.2, 0.7, 1.5) .* u_s
+        D_s = Matrix(s_basis)
+        @test s_basis * w_eq ≈ D_s * w_eq rtol=1e-12 atol=1e-12
+        @test s_basis * w_mat ≈ D_s * w_mat rtol=1e-12 atol=1e-12
+        @test transpose(s_basis) * v_s ≈ transpose(D_s) * v_s rtol=1e-12 atol=1e-12
+
+        p_basis, p_h = Prep.hsgp_periodic_basis(x; k=M, period=3.2)
+        @test p_basis.uniform == expect_uni
+        u_p = Prep.hsgp_periodic_sqrt_spd(p_h, 1.1, 0.8) .* randn(rng, 2M)
+        D_p = Matrix(p_basis)
+        @test p_basis * u_p ≈ D_p * u_p rtol=1e-12 atol=1e-12
+        @test transpose(p_basis) * v_s ≈ transpose(D_p) * v_s rtol=1e-12 atol=1e-12
     end
 end
 
