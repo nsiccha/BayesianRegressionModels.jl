@@ -84,6 +84,11 @@ end
         @test value ≈ expected atol=1e-9
         @test gradient ≈ expected_gradient atol=1e-9
         @test gradient ≈ shared_fd(x->LogDensityProblems.logdensity(p,x),[beta]) atol=2e-7 rtol=2e-7
+        if iszero(beta)
+            # Both spellings share the cell Hessian. At the zero mode each cell
+            # has log likelihood -1 and precision 2 including its Normal prior.
+            @test value ≈ logpdf(Normal(),0.0)-data.n*(1+log(2)/2) atol=1e-10
+        end
     end
     u=zeros(length(p.u))
     @test only(LogDensityProblems.logdensity_and_gradient(full,u)[2][p.population])==0
