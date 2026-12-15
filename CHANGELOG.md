@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.18
+
+- `RKBRMI(model, state)` now replays `offset(slope * x)` when the design
+  omits the scalar `slope`. The fitted value supplies the missing operand,
+  including when the product is assigned a name or written `x * slope`.
+  Supplying a new design value still overrides the fitted one.
+
 ## 0.3.17
 
 - RKBRMI writes a model value's unary negation as the broadcast `(-).(x)`, so
