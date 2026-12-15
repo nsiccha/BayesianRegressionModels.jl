@@ -586,6 +586,14 @@ end
         prop .~ Beta.(10.0 * mu, (1 .- mu) * 10.0)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).scale == 10.0
+    # An inline concentration is still a computed value (brm-use, ordinary
+    # readers of named formula values).
+    inline = @brm dfp begin
+        logit(mu) ~ 1 + x
+        a ~ Normal(0, 1)
+        prop .~ Beta.(mu * exp(a), (1 .- mu) * exp(a))
+    end
+    @test BRM._brm_rk_plan(inline) isa BRM._RKValuePlan
 end
 
 @stestset "group-B student-t plan shapes" begin
@@ -5268,6 +5276,16 @@ end
     @test sort!([p.name for p in plan.parameters]) == [:mu1, :mu2]
     @test plan.columns[:y] == dfmix.y
 
+    # A Beta mixture reads the same mean-concentration products.
+    brmi = @brm dfp begin
+        logit(mu) ~ 1 + x
+        prop .~ MixtureModel.(vcat.(Beta.(mu * 5.0, (1 .- mu) * 5.0),
+            Beta.(10.0 .* mu, 10.0 .* (1 .- mu))), Ref([0.4, 0.6]))
+    end
+    components = only(BRM._brm_rk_plan(brmi).responses).mixture_components
+    @test [(c.family, c.location, c.scale) for c in components] ==
+        [(:beta_logit, :mu, 5.0), (:beta_logit, :mu, 10.0)]
+
     # All-scalar Poisson mixture: zero predictors, param anchor.
     dfpois = (; y=[0, 1, 3, 5, 2])
     brmi = @brm dfpois begin
@@ -5374,9 +5392,11 @@ end
     @test Set(p.name for p in plan.regression.predictors) == Set((:w,:mu))
     @test length(plan.regression.ranef_buckets) == 2
     source = value_observation(model)
-    @test occursin("MixtureModel.",source)
-    @test occursin("vcat_.(1 .- w, w)",source)
-    @test !occursin("Ref",source)
+    # brm-use, finite mixtures: both the components and the linked weights
+    # form a vector for each observation.
+    @test occursin("MixtureModel.(vcat.(Normal.(mu, sigma), Normal.(mu, tau))", source)
+    @test occursin("vcat.(1 .- w, w)", source)
+    @test !occursin("Ref", source)
 end
 
 @stestset "fail closed: mixture" begin

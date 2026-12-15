@@ -1019,11 +1019,16 @@ _rk_formula_shape_argument(_head, _arg, _predictors) = false
 _rk_formula_shape_argument(::Type{<:LocationScale}, arg, _predictors) = getf(arg) === TDist
 _rk_formula_shape_argument(::Type{<:Gamma}, arg, predictors) =
     getf(arg) === (/) && _rk_is_predictor_ref(first(getargs(arg)), predictors)
-_rk_formula_shape_argument(::Type{<:Beta}, arg, predictors) =
-    getf(arg) === (*) && any(getargs(arg)) do factor
-        _rk_is_predictor_ref(factor, predictors) ||
-            any(p -> _rk_beta_is_complement(factor, p), predictors)
-    end
+function _rk_formula_shape_argument(::Type{<:Beta}, arg, predictors)
+    _rk_beta_product(arg) && length(getargs(arg)) == 2 || return false
+    # The formula route pairs a named or literal concentration across both
+    # shapes. An inline calculation such as exp(a) stays on the value route.
+    shape(mu, kappa) = kappa isa Union{Number,NamedColumn} &&
+        (_rk_is_predictor_ref(mu, predictors) ||
+            any(p -> _rk_beta_is_complement(mu, p), predictors))
+    a, b = getargs(arg)
+    shape(a, b) || shape(b, a)
+end
 
 # A bare-column reduction is scalar on the structural route. A computed
 # operand such as `sum(sigma .* x)` still needs elementwise arithmetic first.

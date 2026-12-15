@@ -1232,6 +1232,12 @@ function _rk_beta_shape_args(args, candidates::Vector{Symbol},
     concentration, concentration_predictor, location
 end
 
+# A broadcast observation preserves Julia's distinction between a scalar
+# concentration multiplying a predictor (*) and two predictors combined
+# row by row (.*). Both spell the two factors of a Beta shape.
+_rk_beta_product(x) = x isa ExprColumn &&
+    getf(x) in (*, _brm_julia_product, _brm_dotted_product)
+
 # Split one `Beta` position into its two factors: a bare product, no
 # keywords. Orientation (which factor is mu-side) happens in
 # `_rk_beta_orient_factors`, so either multiplication order admits. The
@@ -1239,7 +1245,7 @@ end
 # unidentified (the Gamma `<location>` precedent).
 function _rk_beta_split_product(position, predictor::Union{Symbol,AbstractString},
         response::Symbol, which::String)
-    position isa ExprColumn && getf(position) === (*) ||
+    _rk_beta_product(position) ||
         error("RK backend: response `$response` `Beta` $which argument " *
               "must be a product (`$predictor*kappa` / " *
               "`(1-$predictor)*kappa`)")
@@ -2397,7 +2403,7 @@ end
 
 # A bare two-factor product, or `nothing` (the caller reports the form).
 function _rk_mixture_beta_factors(position)
-    position isa ExprColumn && getf(position) === (*) || return nothing
+    _rk_beta_product(position) || return nothing
     isempty(getkwargs(position)) || return nothing
     pargs = getargs(position)
     length(pargs) == 2 || return nothing
