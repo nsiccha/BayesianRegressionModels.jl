@@ -1793,7 +1793,10 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         [Expr(:(=), cells, _rk_kernel_bind_calls(value, kernel.scope, bindings, taken; defs))
             for (cells, value) in outputs];
         [Expr(:(=), cells, value) for (cells, value) in rendered]]
-    bound(input) = input.kind === :gather || haskey(kernel.columns, input.source)
+    # An omitted response's port holds no values and is never bound
+    # (`_rk_bind_source_column!`), so it is no axis.
+    bound(input) = input.kind === :gather || haskey(kernel.columns, input.source) &&
+        !_rk_omitted_column(kernel.columns[input.source])
     authored = first(input for input in kernel.inputs if input.kind !== :omitted)
     data = filter(bound, Any[slice.inputs..., kernel.inputs...])
     # A matrix's first axis is its domain even beside a bound vector.
