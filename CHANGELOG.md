@@ -41,9 +41,11 @@ instead of failing at run time.
 
 ## 0.3.15
 
-- **Breaking:** RKBRMI needs ReactiveKernels 0.2.23 or later and
-  ReactiveKernelsPPL 0.2.20 or later; the 0.1 lines are no longer admitted.
-  Move both pins with the BRM pin. ReactiveKernelsPPL 0.2 reads a model's code
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.24 or later and
+  ReactiveKernelsPPL 0.2.22 or later. Move both pins with the BRM pin.
+  ReactiveKernelsPPL 0.2.22 keeps nested observation projections local to
+  their plate so an input may be named `subject`.
+  ReactiveKernelsPPL 0.2 reads a model's code
   as Julia does, so `@rkppl` code of your own, and a program a custom RK hook
   emits, must define each name before its first read (ReactiveKernelsPPL's
   changelog, 0.2.0).
@@ -64,15 +66,24 @@ instead of failing at run time.
   `scale` in `sd(mu, g) ~ Exponential(scale)`, the `nu` of a Student-t block,
   an R2D2 term's allocation, the assignment that computes a prior's argument.
   An AR(1) block states `phi = tanh(phi_raw)` above its `@scan`. The
-  coordinates keep their names and, with the one exception below, their order;
-  the density is unchanged.
-- **Breaking:** the coordinates of the correlation factor `Omega` of
-  `hsgp(x; by=g, cor=Omega)` stand before the coefficients of the term that
-  reads it. Through 0.3.14 they came after every block. Read draws by
-  coordinate name (`rk_draw_values`, the names of `rk_logdensity_problem`),
-  not by a column position kept from an earlier version. A fitted state of
-  such a model stored by an earlier version is refused with the row order
-  that carries its draws over.
+  coordinates keep their names and, with the two exceptions below, their
+  order; the density is unchanged.
+- **Breaking:** two kinds of coordinates change place, because the term that
+  reads them stood first through 0.3.14:
+  - a sampled value that the prior of an `hsgp` or `gmrf` term reads stands
+    before that term's hyperparameters, with the sampled parameters declared
+    above it: `s0` in `sd(mu, hsgp(x)) ~ Exponential(s0)`, or in the scale or
+    length-scale prior of a `gmrf` field. Through 0.3.14 the term's
+    hyperparameters came first. `brm_laplace_problem` names its population
+    coordinates in the same order;
+  - the correlation factor `Omega` of `hsgp(x; by=g, cor=Omega)` stands
+    before the coefficients of the term that reads it. Through 0.3.14 it came
+    after every block.
+
+  Read draws by coordinate name (`rk_draw_values`, the names of
+  `rk_logdensity_problem`), not by a column position kept from an earlier
+  version. A fitted state of such a model stored by an earlier version is
+  refused with the row order that carries its draws over.
 - A model with an omitted response is the same program as the fit of every
   response, with that response not conditioned. `rk_generated_draws`,
   `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their
@@ -81,6 +92,12 @@ instead of failing at run time.
 - **Breaking:** the draws of `rk_generated_draws` and `rk_prior_draws` for a
   given seed change, because RKPPL's generated-quantity query draws them now.
   Their joint law is the same.
+- `rk_prior_draws` still refuses a prior with a `family_by` law whose
+  restriction keeps a mass that moves with a sampled value, and now names
+  every declaration the fit keeps: for
+  `q ~ family_by(k, restricted(Normal(m, 1.0), 0.5, Inf), Gamma(2.0, 1.0))` it
+  lists `m, q` (before, `q`). Such a law states a density and no draw, so the
+  sampler fits `q` and the `m` its law reads.
 - **Breaking:** a value that reads a generated parameter is a generated
   quantity. `rk_draw_values(rk, U, names)` on a matrix of fitted draws refuses
   it and names `rk_generated_draws`; before, the fitted program did not

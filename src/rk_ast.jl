@@ -158,7 +158,13 @@ function _RKSourceInputs(emitted::_RKEmittedProgram)
     for stmt in emitted.main.args
         _rk_source_assignments!(computed, stmt)
     end
-    read = _rk_source_symbols!(Set{Symbol}(), [emitted.defs; emitted.main])
+    read = _rk_source_symbols!(Set{Symbol}(), emitted.main)
+    # A definition reads what it names beyond its own parameters: a column
+    # that shares a parameter's name is not read by that.
+    for definition in emitted.defs
+        names = _rk_source_symbols!(Set{Symbol}(), definition)
+        union!(read, setdiff!(names, _rk_definition_parts(definition).parameters))
+    end
     declared = copy(computed)
     foreach(stmt -> _rk_source_outputs!(declared, stmt), emitted.main.args)
     _RKSourceInputs(computed, read, setdiff!(_rk_program_value_reads(emitted), declared))

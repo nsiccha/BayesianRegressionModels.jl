@@ -158,8 +158,10 @@ const PINS = [
     # 0.2.102 (e8750dd2) evaluates a data-only size written `c ? a : b`, such
     # as `convolve_delays`' `vector[D > 0 ? D : A + B - 1]` (snag
     # stan-descriptor-031aa848; examples/EpiRenewal/test/runtests.jl).
-    # 0.2.104 (a35975e6) admits ReactiveKernels 0.2 (snag stanblocks-compa-46d04775).
-    ("StanBlocks",        "https://github.com/nsiccha/StanBlocks.jl.git",        "a35975e6a826c4ae869c0757a75d52513acc253e"),  # devibe: `restricted(family, args...; lower, upper)` declares the bounds and keeps the plain kernel (566bbc0f, StanBlocks 0.2.7, snag in-slic-declare-996328e0), which SBBRMI emits for every prior bound; a `truncated` draw succeeds whatever mass its window holds: after 100 misses it inverts the base CDF on the window (9a4fb3a6, StanBlocks 0.2.6, snag truncated-rng-re-bd555cae), which BRM's omitted truncated responses and `_gen` draws call; `rv[idx]` selects groups of a ragged value and `sum(rv)` adds its groups elementwise (ffbaff09, StanBlocks 0.2.2, snag selecting-severa-027a8191), which BRM's model-scope reads of a ragged plate output pass through; Stan's `sum_to_zero_constrain`/`_unconstrain`/`_jacobian` trace (8e57a83, snag sum-to-zero-cons-90a72024) and `head`/`tail`/`reverse` (359844e, snag stan-vector-buil-5792b9e5), which `T::shares(total)` cell latents call, both in f5e4650; a `Vector{Matrix}` data value ingests as a `RaggedMatrix` and `X[g]` reads the g-th matrix in a plate cell (c9504e99, snag ragged-matrix-da-163255e9); a plate cell may bind a matrix local of fixed or per-cell size (a57951eb, snag binding-a-per-ce-e16efa8d); a plate's Stan names follow from each value's own name, without the `__pl_mem_1` suffix (1d93a65), and `stan_interface` / `stan_data_json` describe the program (dc3f713), both in fd91d0c; tuple descriptor entries carry their components in `fields` (785edf4); ragged sizes are reported derived (9118764); a values-free `maybecv(:y)` marks an observation with no values as predicted given a fit (c4671eb, snag held-out-observa-58a2eb13); shared scan arguments read once per step, linear in series length (b97fc5a6); Stan's vectorised builtins (`fmax`, `fmin`, …) evaluate elementwise in the Julia layer, so a per-axis `fmax(0.0, lo)` bound reads one value per coordinate (c7293b88); descriptor inputs/outputs carry `constraint_values`, their bounds evaluated against the bound data (b233afbc); a `ValueFamily` as the base family of `weighted`/`truncated`/`censored`/`interval_censored` with `lcdf=`/`lccdf=` companions (94e414bb); descriptor outputs carry their value shape as `dims`; non-finite literals render as Stan infinity builtins; `weighted` over censored/truncated/interval_censored; an exchangeable ordered prior re-draws as the sorted iid draw; observed scans and per-cell scan lengths (82a954da), also through a do-cell parameter that shadows its data name (4ee6e0e8); integer step locals in nested scans (2f5b6203); a latent or observed `@scan` inside a called `@slic` submodel (e67bc314), observing a plate cell's group (d3483f11); `interval_censored`'s interval by keyword and unknown combinator keywords refused (897557c); typed `=` in `stan_descriptor` (204e5a7)
+    # 0.2.110 (b7a666ee) offers no `:fit` on a program with a `maybecv` mark,
+    # so a `held_out=` model or a forecast is for prediction given a fit (snag
+    # stanblocks-use-3-5eb79cd7; test/prior_predictive.jl).
+    ("StanBlocks",        "https://github.com/nsiccha/StanBlocks.jl.git",        "b7a666eed4bdd08a0380bfb23df885c2e28d9ad8"),  # devibe: `restricted(family, args...; lower, upper)` declares the bounds and keeps the plain kernel (566bbc0f, StanBlocks 0.2.7, snag in-slic-declare-996328e0), which SBBRMI emits for every prior bound; a `truncated` draw succeeds whatever mass its window holds: after 100 misses it inverts the base CDF on the window (9a4fb3a6, StanBlocks 0.2.6, snag truncated-rng-re-bd555cae), which BRM's omitted truncated responses and `_gen` draws call; `rv[idx]` selects groups of a ragged value and `sum(rv)` adds its groups elementwise (ffbaff09, StanBlocks 0.2.2, snag selecting-severa-027a8191), which BRM's model-scope reads of a ragged plate output pass through; Stan's `sum_to_zero_constrain`/`_unconstrain`/`_jacobian` trace (8e57a83, snag sum-to-zero-cons-90a72024) and `head`/`tail`/`reverse` (359844e, snag stan-vector-buil-5792b9e5), which `T::shares(total)` cell latents call, both in f5e4650; a `Vector{Matrix}` data value ingests as a `RaggedMatrix` and `X[g]` reads the g-th matrix in a plate cell (c9504e99, snag ragged-matrix-da-163255e9); a plate cell may bind a matrix local of fixed or per-cell size (a57951eb, snag binding-a-per-ce-e16efa8d); a plate's Stan names follow from each value's own name, without the `__pl_mem_1` suffix (1d93a65), and `stan_interface` / `stan_data_json` describe the program (dc3f713), both in fd91d0c; tuple descriptor entries carry their components in `fields` (785edf4); ragged sizes are reported derived (9118764); a values-free `maybecv(:y)` marks an observation with no values as predicted given a fit (c4671eb, snag held-out-observa-58a2eb13); shared scan arguments read once per step, linear in series length (b97fc5a6); Stan's vectorised builtins (`fmax`, `fmin`, …) evaluate elementwise in the Julia layer, so a per-axis `fmax(0.0, lo)` bound reads one value per coordinate (c7293b88); descriptor inputs/outputs carry `constraint_values`, their bounds evaluated against the bound data (b233afbc); a `ValueFamily` as the base family of `weighted`/`truncated`/`censored`/`interval_censored` with `lcdf=`/`lccdf=` companions (94e414bb); descriptor outputs carry their value shape as `dims`; non-finite literals render as Stan infinity builtins; `weighted` over censored/truncated/interval_censored; an exchangeable ordered prior re-draws as the sorted iid draw; observed scans and per-cell scan lengths (82a954da), also through a do-cell parameter that shadows its data name (4ee6e0e8); integer step locals in nested scans (2f5b6203); a latent or observed `@scan` inside a called `@slic` submodel (e67bc314), observing a plate cell's group (d3483f11); `interval_censored`'s interval by keyword and unknown combinator keywords refused (897557c); typed `=` in `stan_descriptor` (204e5a7)
     # Cooperative interruption used by BRM's progress hooks.
     # Treebars 0.1.5 satisfies the pinned ReactiveKernelsPPL extension floor.
     # Treebars 0.1.5: nested progress used by recoverable adaptive SMC pilots.
@@ -717,10 +719,8 @@ const PINS = [
     # HSGP 1:prod(modes) hoisting, and active-width stack checks, enabling
     # end-to-end Python/JAX export of record-member HSGP and random-effect
     # charts (test/rk_member_centering.jl).
-    # RK 0.2.23 (73ef2cfb): the 0.2 line, which RKPPL 0.2 is written for. RK
-    # 0.2.5 repairs the JAX export of record-member charts that RKPPL 0.1.418
-    # and later break on RK 0.1.704 (test/rk_member_centering.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"),
+    # RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.22.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -742,19 +742,15 @@ const PINS = [
     # RKPPL 0.1.411 (3ab017e6) charts scoped plate vectors (0.1.408) and plate
     # matrices with a shared column count and varying rows in JAX (0.1.411),
     # used by `rk_centering_cells` for record-member HSGP and random-effect blocks.
-    # RKPPL 0.2: a model's code means what it means in Julia (0.2.0), and the
-    # activity analysis gives every unobserved site its role, with no
-    # `@generate` (the generate-reads release).
-    # 0.2.14 draws an omitted response from the law its density states and
+    # RKPPL 0.2.20 infers site roles by activity analysis, without `@generate`.
+    # It draws an omitted response from the law its density states and
     # prepares a selected generated query, `prepare_generated(bound, names)`.
     # A caller-owned latent law is a distribution when it has a `sampling_draw`
     # and a density whose site stays a parameter when it has none.
-    # 0.2.17 keeps an observation a `merge` adds below the definitions it reads.
-    # e3252cc5 is the 0.2.20 candidate of kb-impl/ReactiveKernelsPPL-generate-reads
-    # (on master d9ddb919); its landed revision replaces it here.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e3252cc5fecc51ab1268d61dbf2b5425011e9685"),  # kb-impl/ReactiveKernelsPPL-generate-reads
-    # ReactiveKernels' own `[sources]` revision of its unregistered
-    # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
+    # RKPPL 0.2.22 (2405c821) keeps nested observation projections local to
+    # their plate, so an input may be named `subject` (test/component_member_reading_group.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "2405c8219fbd87304d83a439ba4c96876f5e6583"),  # master
+    # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
     # consumed by RK, retaining concrete-call apply!! specialization.

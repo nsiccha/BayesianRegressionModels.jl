@@ -146,7 +146,8 @@ function _brm_operation_dependencies(@nospecialize(op), names, key, role, output
     Tuple(name for name in names if name != key && name in refs)
 end
 
-function _brm_operation_order(operations)
+# `cyclic=:error` reports a cycle; `cyclic=:nothing` answers `nothing` for one.
+function _brm_operation_order(operations; cyclic::Symbol=:error)
     pending = Int[length(op.dependencies) for op in operations]
     readers = Dict{Symbol,Vector{Int}}()
     for (index, op) in enumerate(operations), dependency in op.dependencies
@@ -166,11 +167,28 @@ function _brm_operation_order(operations)
             iszero(pending[index]) && push!(ready, index)
         end
     end
-    length(order) == length(operations) || error(
-        "BRM preparation: cyclic model declarations: " *
+    length(order) == length(operations) && return Tuple(order)
+    cyclic === :nothing && return nothing
+    error("BRM preparation: cyclic model declarations: " *
         join((string(op.name) for (index, op) in enumerate(operations)
               if pending[index] > 0), ", "))
-    Tuple(order)
+end
+
+# An assignment that reads a column the data hold reads the data, as Julia
+# does at that line, also where a later statement observes that column
+# (`up = shift(y)` above `y .~ interval_censored.(law, up)`). Such a read
+# orders nothing between declarations. It is dropped only where the
+# declarations would otherwise be cyclic, so every other model keeps its order.
+function _brm_operation_order!(operations, data)
+    order = _brm_operation_order(operations; cyclic=:nothing)
+    order === nothing || return order
+    for (index, op) in enumerate(operations)
+        op.role === :assignment || continue
+        kept = Tuple(name for name in op.dependencies if !haskey(data, name))
+        length(kept) == length(op.dependencies) ||
+            (operations[index] = _BRMPreparedOperation(op.name, op.role, op.expression, kept))
+    end
+    _brm_operation_order(operations)
 end
 
 """
@@ -199,7 +217,7 @@ Base.@nospecializeinfer function _brm_prepare_program(@nospecialize(brmi::BRMI);
             _brm_operation_dependencies(op, names, key, role, output_reads)
         operations[index] = _BRMPreparedOperation(key, role, op, dependencies)
     end
-    order = _brm_operation_order(operations)
+    order = _brm_operation_order!(operations, context.data)
     byname = Dict(op.name => op for op in operations)
     # An assignment preserves its consumers' observation axis. Propagate this
     # through assignments only: structured predictor terms may intentionally

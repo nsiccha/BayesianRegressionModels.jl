@@ -8,9 +8,11 @@
 # moves up to its reader (`BRM._rk_define_before_use`); the reader does not
 # move down behind the blocks that follow it. The coordinate orders pinned
 # here are those of BRM 0.3.14, which stated such a block above its scalar.
-# The one order that cannot stay is that of a definition whose coordinates
-# stand among the blocks': the correlation factor of `hsgp(x; by=g, cor=Omega)`
-# comes before the term's coefficients. Public synthetic models only.
+# Two orders cannot stay, each of a definition a smooth term reads: a scalar
+# its prior reads comes before the term's hyperparameters, which 0.3.14 stated
+# first, and the correlation factor of `hsgp(x; by=g, cor=Omega)`, whose
+# coordinates stand among the blocks', comes before the term's coefficients.
+# Public synthetic models only.
 #
 # Run: julia --startup-file=no --project=test test/rk_definition_order.jl
 
@@ -50,6 +52,14 @@ correlated(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + hsgp(x; k=3, by=gs, cor=Omega) + (1 | subject)
     Omega ~ LKJCholesky(3, 2.0)
+    y .~ Normal.(mu, sigma)
+end
+# A smooth term's scale prior reads a sampled scalar.
+smooth_scale(d) = @brm d begin
+    s0 ~ LogNormal(1, 0.5)
+    sigma ~ Exponential(1)
+    mu ~ 1 + hsgp(x; k=3) + (1 | subject)
+    sd(mu, hsgp(x)) ~ Exponential(s0)
     y .~ Normal.(mu, sigma)
 end
 # No statement reads from below.
@@ -141,6 +151,18 @@ end
     statements = program_statements(rk)
     @test 0 < position_of(statements, "Omega ~ LKJCholesky(") <
         position_of(statements, "hsgp_x ~ ") < position_of(statements, "sigma ~ Exponential(1.0)")
+end
+
+@stestset "a scalar a smooth term's prior reads moves above the term" begin
+    rk = check_rk_source_roundtrip(RKBRMI(DO.smooth_scale(DO.DATA)))
+    names = string.(coordinate_names(rk.model.layout))
+    # BRM 0.3.14 stated the term's hyperparameters first and `s0` after them.
+    # The term's prior reads `s0`, so the program states it above the term,
+    # and `sigma`, declared below `s0`, keeps its place.
+    @test names[1:5] == ["s0", "hsgp_x.rho_iso", "hsgp_x.sigma", "mu_Intercept", "sigma"]
+    statements = program_statements(rk)
+    @test 0 < position_of(statements, "s0 ~ LogNormal(1.0, 0.5)") <
+        position_of(statements, "hsgp_x ~ ")
 end
 
 @stestset "a program already in order keeps its statements' places" begin
