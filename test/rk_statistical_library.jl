@@ -68,7 +68,7 @@ end
         (:varying_stratified, :(begin r ~ owned(g, s); y .~ Normal.(r, 1) end)),
         (:varying_stratified_correlated, :(begin r ~ owned(g, s, 2); y .~ Normal.(r[:, 1] .+ x .* r[:, 2], 1) end)),
         (:monotonic, :(begin phi ~ Dirichlet([1.0, 1.0]); r ~ owned(c, phi); y .~ Normal.(r, 1) end)),
-        (:differenced_ar1, :(begin beta ~ Beta(2, 2); sigma ~ Exponential(1); r ~ owned(beta, sigma); y .~ Normal.(r, 1) end)),
+        (:differenced_ar1, :(begin beta ~ Beta(2, 2); sigma ~ Exponential(1); r ~ owned(beta, sigma, length(y)); y .~ Normal.(r, 1) end)),
         (:r2d2_coefs, :(begin r ~ owned(X, [1.0, 1.0]); mu = X * r; y .~ Normal.(mu, 1) end)),
         (:horseshoe_coefs, :(begin r ~ owned(X); mu = X * r; y .~ Normal.(mu, 1) end)),
         (:penalized_smooth, :(begin r ~ owned(X, Z); y .~ Normal.(r, 1) end)),
@@ -76,7 +76,7 @@ end
         (:hsgp_effect, :(begin r ~ owned(PHI, lambda); y .~ Normal.(r, 1) end)),
         (:hsgp_periodic_effect, :(begin r ~ owned(PHI, harmonics); y .~ Normal.(r, 1) end)),
         (:hsgp_grouped_effect, :(begin r ~ owned(PHI, lambda, g); y .~ Normal.(r, 1) end)),
-        (:ordered_logistic, :(begin y ~ owned(x) end)),
+        (:ordered_logistic, :(begin y ~ owned(x, 3) end)),
     )
     for (name, body) in cases
         filter = get(ENV, "BRM_LIBRARY_FILTER", "")

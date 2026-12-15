@@ -6,8 +6,8 @@
 # ordinary @rkppl submodels. Shared preparation serves BRM's backends.
 const _BRM_STATISTICAL_MODELS = (
     ordered_logistic = :(
-ordered_logistic(eta) = begin
-    cutpoints ~ Ordered(Normal(0, 1), length(levels(y)) - 1)
+ordered_logistic(eta, K) = begin
+    cutpoints ~ Ordered(Normal(0, 1), K - 1)
     y .~ OrderedLogistic.(eta, Ref(cutpoints))
     return y
 end
@@ -113,7 +113,7 @@ monotonic(c, zeta) = begin
 end
     ),
     differenced_ar1 = :(
-differenced_ar1(beta, sigma) = begin
+differenced_ar1(beta, sigma, T) = begin
     @scan begin
         level[1] = 0.0
         increment[1] = 0.0
@@ -213,6 +213,13 @@ Available names: `:varying_coefs`, `:varying_coefs_correlated`,
 `:ordered_logistic`. Their data come from
 `StatisticalPreparation` (`tps_basis`, `cr_basis`, `t2_basis`, `hsgp_basis`,
 `hsgp_periodic_basis`).
+
+`:differenced_ar1` takes the number of steps as its third argument
+(`r ~ rkppl_model(:differenced_ar1)(beta, sigma, T)`), and
+`:ordered_logistic` the number of categories as its second
+(`y ~ rkppl_model(:ordered_logistic)(eta, K)`, with the response bound as `y`).
+ReactiveKernelsPPL 0.2 reads a submodel as Julia reads a function and infers
+neither from the response.
 
 `r ~ rkppl_model(:car_icar)(area, from, to)`, `:car_icar_scaled` and
 `:car_bym2` are the areal field of BRM's `car(area; edges=(from, to),

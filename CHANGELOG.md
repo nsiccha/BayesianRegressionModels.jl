@@ -20,6 +20,12 @@ instead of failing at run time.
   as Julia does, so `@rkppl` code of your own, and a program a custom RK hook
   emits, must define each name before its first read (ReactiveKernelsPPL's
   changelog, 0.2.0).
+- **Breaking:** two library submodels of `rkppl_model` take as an argument what
+  ReactiveKernelsPPL 0.1 inferred from the response:
+  `rkppl_model(:differenced_ar1)(beta, sigma, T)` the number of steps `T`, and
+  `rkppl_model(:ordered_logistic)(eta, K)` the number of categories `K`. Add
+  the argument at each call (`length(y)` works for `T`). With the old calls
+  ReactiveKernelsPPL 0.2 refuses the model when it lowers.
 - **Breaking:** RKBRMI no longer decides which declarations a fit samples.
   It emits the whole model, and ReactiveKernelsPPL's activity analysis gives
   each unobserved site its role, as StanBlocks does for SBBRMI: a parameter
