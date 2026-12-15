@@ -10028,9 +10028,22 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             known_scalars[] = nothing
             return _brm_rk_value_plan(brmi, authored, observations)
         end
-        aligned = _rk_plan_reads!(Set{Symbol}(), response_specs)
+        # Only column references constrain the axis. A term kind, link or
+        # family can have the same spelling as an unrelated data column.
+        aligned = Set{Symbol}()
+        for spec in response_specs
+            push!(aligned, spec.response)
+            union!(aligned, spec.extra_responses, spec.count_columns, spec.threshold_columns)
+            for column in (spec.weights, spec.trials, spec.discrimination, spec.scale,
+                    spec.evidence.lower, spec.evidence.upper, spec.mi_jobs)
+                column isa Symbol && push!(aligned, column)
+            end
+        end
         for predictor in Iterators.take(predictor_specs, n_response_predictors)
-            _rk_plan_reads!(aligned, predictor)
+            predictor.row_source === nothing || push!(aligned, predictor.row_source)
+            for term in predictor.terms
+                union!(aligned, term.columns)
+            end
         end
         for predictor in extra_designs
             _rk_response_rows(columns[predictor.row_source]) == n_obs && continue

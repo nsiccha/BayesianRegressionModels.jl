@@ -2047,6 +2047,18 @@ end
     @test independent.columns[:other] == short.other
     @test independent.columns[:second] == short.second
     @test only(independent.responses).extra_predictors == [:mu2]
+    # These are data names on the short axis and metadata on the joint one.
+    named = merge(dfj, (; continuous=short.other, identity=short.second))
+    collision = BRM._brm_rk_plan(@brm named begin
+        mu3 ~ 1 + continuous + identity
+        mu1 ~ 1 + x
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
+    @test collision.n_obs == length(dfj.y1)
+    @test collision.columns[:continuous] == named.continuous
+    @test collision.columns[:identity] == named.identity
     # A column also used in a joint mean still has to align.
     @test_throws ErrorException BRM._brm_rk_plan(@brm short begin
         mu3 ~ 1 + other + second
