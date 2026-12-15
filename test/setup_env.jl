@@ -750,9 +750,8 @@ const PINS = [
     # A caller-owned latent law is a distribution when it has a `sampling_draw`
     # and a density whose site stays a parameter when it has none.
     # 0.2.17 keeps an observation a `merge` adds below the definitions it reads.
-    # e3252cc5 is the 0.2.20 candidate of kb-impl/ReactiveKernelsPPL-generate-reads
-    # (on master d9ddb919); its landed revision replaces it here.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e3252cc5fecc51ab1268d61dbf2b5425011e9685"),  # kb-impl/ReactiveKernelsPPL-generate-reads
+    # e89a3f94 is 0.2.20 as landed on master.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e89a3f94ae9f63864a854fb066d0e41176c8558e"),  # master
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
