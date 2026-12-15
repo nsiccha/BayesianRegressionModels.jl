@@ -149,12 +149,22 @@ _rk_design_reads(prepared) = union!(
 # with the data array it copies.
 function _rk_prior_read_values!(derived, columns, taken, prepared, data::AbstractDict, population_priors)
     arrays, summaries = Set{Symbol}(), Dict{Symbol,Tuple{Any,Symbol}}()
-    foreach(parameter -> _rk_collect_prior_reads!(arrays, summaries, parameter.prior, data),
-        prepared.parameters)
+    law_inputs = Set{Symbol}()
+    for parameter in prepared.parameters
+        prior = parameter.prior
+        _rk_collect_prior_reads!(arrays, summaries, prior, data)
+        # A declaration's leading arguments size its vector or matrix. Only
+        # the last argument is the law. An input may serve both purposes.
+        declared = prior isa _BRMPreparedExpr &&
+            (prior.callable === _brm_vector_prior || prior.callable isa _BRMMatrixMarker)
+        _brm_prepared_references!(law_inputs, declared ? last(prior.args) : prior)
+    end
     refs = Set(arg.args[1] for prior in population_priors for arg in prior.args
         if Meta.isexpr(arg, :ref, 2))
     for source in keys(data)
-        _rk_prior_array_name(source) in refs && push!(arrays, source)
+        _rk_prior_array_name(source) in refs || continue
+        push!(arrays, source)
+        push!(law_inputs, source)
     end
     design = _rk_design_reads(prepared)
     # A reduction of an array only priors read sums the array's definition.
@@ -170,7 +180,11 @@ function _rk_prior_read_values!(derived, columns, taken, prepared, data::Abstrac
             fit_copy(source)
         else
             input = _rk_prior_array_input(source)
-            values[input] = (; source, value=data[source])
+            # Keep the generated copy for the whole program. If only an
+            # extent reads the array, the copy can stay fitted while the
+            # declaration takes its size from the current window.
+            value = source in law_inputs ? data[source] : _brm_fit_input_source(source, data[source])
+            values[input] = (; source, value)
             push!(generated, input)
             input
         end
