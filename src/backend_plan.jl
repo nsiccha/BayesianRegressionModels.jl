@@ -56,8 +56,10 @@ abstract type _BRMRebindPass end
 struct _BRMRebindFrame{D} <: _BRMRebindPass
     df::D
     rebuilt::_BRMRebuiltDeclarations
+    calls::IdDict{_BRMComponentCall,_BRMComponentCall}
 end
-_brm_rebind_pass(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations())
+_brm_rebind_pass(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations(),
+    IdDict{_BRMComponentCall,_BRMComponentCall}())
 _brm_rebind_pass(pass::_BRMRebindPass) = pass
 _brm_df_has_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_has_column(frame.df, key)
 _brm_df_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_column(frame.df, key)
@@ -96,6 +98,17 @@ function _brm_rebind_value(x::ExprColumn, df)
     kwargs = getkwargs(x)
     rebound_kwargs = NamedTuple{keys(kwargs)}(
         map(value -> _brm_rebind_value(value, df), values(kwargs)))
+    # A fresh fit binds the call's constants to the new arguments. A
+    # frozen replay and syntax-only passes keep the fitted outcomes.
+    if x isa ExprColumn{_BRMComponentCall} && df isa _BRMRebindFrame &&
+            !(df.df isa _BRMReplayData)
+        # A declaration and a read may hold separate copies of the syntax.
+        # Both refer to one call and must share its new binding too.
+        binding = get!(df.calls, getfield(x, :f)) do
+            _BRMComponentCall(getf(x))
+        end
+        return _brm_respelled_as(x, binding, args...; rebound_kwargs...)
+    end
     _brm_respelled(x, args...; rebound_kwargs...)
 end
 function _brm_rebind_value(x::ExprColumn{typeof(assign)}, df)
@@ -200,6 +213,8 @@ _brm_constant_argument(_key, input::_BRMConstantScopeValue) = input.value
 _brm_constant_argument(key, input::NamedColumn) =
     _brm_constant_argument(key, input, parent(input))
 _brm_constant_argument(_key, _input, payload::DataColumn) = parent(payload)
+_brm_constant_argument(key, input, ::_BRMComponentInput) =
+    _brm_constant_model_input(key, name(input))
 _brm_constant_argument(key, input, ::MissingColumn) = error(
     "BRM: `$key = constant(...)` reads `$(name(input))`, which the data " *
     "does not supply and the builder's scope does not define")
@@ -268,12 +283,20 @@ _BRMConstantOutcomes(outcomes) =
 function _brm_rebind_value(x::NamedColumn, s::_BRMConstantOutcomes)
     payload = parent(x)
     payload isa Union{DataColumn,MissingColumn} && return x
-    haskey(s.outcomes, name(x)) && _brm_is_constant_declaration(payload) ||
+    outcome = get(s.outcomes, name(x), nothing)
+    if outcome isa _BRMComponentCall && payload isa ExprColumn{typeof(~)}
+        return get!(s.rebuilt, x) do
+            lhs, call = getargs(_brm_rebind_value(payload, s), 2)
+            prepared = _brm_respelled_as(call, outcome, getargs(call)...; getkwargs(call)...)
+            NamedColumn(name(x), _brm_respelled(payload, lhs, prepared; getkwargs(payload)...))
+        end
+    end
+    !isnothing(outcome) && _brm_is_constant_declaration(payload) ||
         return _brm_rebuild_declaration(x, s, s.rebuilt)
     get!(s.rebuilt, x) do
         lhs, node = getargs(payload, 2)
         NamedColumn(name(x), ExprColumn(assign, lhs,
-            _brm_constant_with(node, s.outcomes[name(x)]); getkwargs(payload)...))
+            _brm_constant_with(node, outcome); getkwargs(payload)...))
     end
 end
 _brm_rebind_value(x::ExprColumn{typeof(constant)}, ::_BRMConstantOutcomes) = x
@@ -289,12 +312,33 @@ constant whose input is unbound stays unevaluated for `_brm_resolve_constants`
 to refuse.
 """
 Base.@nospecializeinfer function _brm_evaluate_constants(@nospecialize(brmi::BRMI);
-        fitted=(_name, _source) -> nothing)
-    outcomes = Dict{Symbol,Any}()
+        fitted=(_name, _source) -> nothing, call=nothing)
+    # A component can be instantiated repeatedly. Bind its constants when
+    # its arguments first become available, then reuse those outcomes.
+    outcomes = isnothing(call) ? Dict{Symbol,Any}() : call.outcomes
     for (key, op) in _brm_operation_entries(brmi)
-        op isa NamedColumn && _brm_is_constant_declaration(parent(op)) || continue
+        op isa NamedColumn && !haskey(outcomes, key) || continue
+        if parent(op) isa ExprColumn{typeof(~)}
+            rhs = last(getargs(parent(op)))
+            rhs isa ExprColumn && getf(rhs) isa BRMComponent || continue
+            # A nested call's body is rebuilt on every visit. Keep its
+            # binding in the enclosing call. A saved fit needs a private
+            # binding so opening it cannot change the supplied model.
+            frozen = _brm_frozen_replay()
+            if !isnothing(call) || !(rhs isa ExprColumn{_BRMComponentCall}) ||
+                    (!isnothing(frozen) && !isnothing(frozen.fits))
+                outcomes[key] = _brm_component_call(key, getf(rhs), call)
+            end
+            continue
+        end
+        _brm_is_constant_declaration(parent(op)) || continue
         node = last(getargs(parent(op), 2))
-        value = fitted(key, _brm_constant_source(node))
+        value = if isnothing(call) || isnothing(call.saved)
+            fitted(key, _brm_constant_source(node))
+        else
+            haskey(call.saved, key) || _brm_fit_not_exported(:constant, key)
+            call.saved[key]
+        end
         held = first(getargs(node)).outcome
         if !isnothing(value)
             held isa Some && isequal(something(held), value) || (outcomes[key] = Some(value))

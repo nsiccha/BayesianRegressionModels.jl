@@ -667,10 +667,11 @@ Replay keeps the fitted value, like `standardize`'s mean and SD: `reprocess`,
 without the new data supplying it, and `reprocess(...; freeze_constants=false)`
 evaluates `expr` again on the new data.
 
-Two places still compute `expr` themselves, so let it depend on its inputs
-alone there (no random draw, no changing state): `RKBRMI`'s graph, where a
-data-only assignment reads the constant, and each backend for a constant
-declared inside a component. Dispatch tag — see `_brm_resolve_constants`.
+A named component's constants are evaluated once per call when a backend
+first binds its arguments. Both backends built from the same model use
+that value. When a data-only assignment reads a constant, the RK graph can
+compute it too, so use an expression that depends only on its inputs there.
+Dispatch tag — see `_brm_resolve_constants`.
 """
 function constant end
 
@@ -3370,6 +3371,17 @@ function _brm_constant_input(df, key::Symbol, input::Symbol, scope)
     end
     value isa NamedColumn || return _BRMConstantScopeValue(value)
     parent(value) isa Union{DataColumn,MissingColumn} && return NamedColumn(input, parent(value))
+    # Source inspection sees an assignment passed to a component before the
+    # backend can turn it into data. Leave it unbound here. An assignment
+    # that still reads a model value at compilation is refused by name.
+    if parent(value) isa _BRMComponentInput
+        argument = parent(value).value
+        argument isa NamedColumn && parent(argument) isa ExprColumn{typeof(assign)} &&
+            return NamedColumn(input, parent(value))
+    end
+    _brm_constant_model_input(key, input)
+end
+function _brm_constant_model_input(key, input)
     error("@brm: `$key = constant(...)` reads `$input`, a model value. A " *
           "constant reads only fields of the data and Julia values; it is " *
           "computed once, before anything is sampled.")

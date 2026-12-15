@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.18
+
+- A named component's `constant(expr)` is now evaluated once per call.
+  StanBlocks and ReactiveKernels share the value when built from the same
+  model. Frozen replay and fitted-state export keep it, while
+  `freeze_constants=false` evaluates the expression on the new inputs.
+
 ## 0.3.17
 
 - RKBRMI writes a model value's unary negation as the broadcast `(-).(x)`, so

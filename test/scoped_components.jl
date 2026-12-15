@@ -502,9 +502,13 @@ end
     future = (; x_left=[4.0, 6.0], x_right=[-1.0, 0.2, 0.8],
         y_left=[0.5, 0.3], y_right=[-0.4, 0.1, 0.3])
     builder = ScopedVariants.fitted_calls
-    sb = SBBRMI(builder(train); mod=ScopedVariants, total_groups=())
-    rk = RKBRMI(builder(train))
+    # Coordinate transport compares backends of one bound model. Each
+    # builder call owns its own fitted component constants.
+    model = builder(train)
+    sb = SBBRMI(model; mod=ScopedVariants, total_groups=())
+    rk = RKBRMI(model)
     replay_sb, replay_rk = reprocess(sb, future), reprocess(rk, future)
+    @test brm_source(replay_sb) === brm_source(replay_rk) === model
     problem = rk_logdensity_problem(replay_rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     stan = StanBlocks.stan_instantiate(replay_sb;
         path=joinpath(tempdir(), "brm-rk-consumer", "component-fitted.stan"))
