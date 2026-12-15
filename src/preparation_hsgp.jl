@@ -1064,11 +1064,13 @@ _brm_hsgp_masked_group(group::NamedTuple, mask) = (; idx=group.idx[mask], group.
     x1 = n >= 2 ? Float64(x[n]) : x0
     dx = n >= 2 ? (x1 - x0) / (n - 1) : 0.0
     ok = (n >= 2) & isfinite(x0) & isfinite(x1) & isfinite(dx)
-    tol = 32.0 * 2.220446049250313e-16 * max(abs(x0), abs(x1))
+    # Compare offsets on the scale of the span. A large origin must not
+    # make a visibly irregular grid look uniform.
+    tol = 32.0 * 2.220446049250313e-16 * abs(x1 - x0)
     if ok
         for j in 1:n
             v = Float64(x[j])
-            ok = ok & isfinite(v) & (abs(v - (x0 + (j - 1) * dx)) <= tol)
+            ok = ok & isfinite(v) & (abs((v - x0) - (j - 1) * dx) <= tol)
         end
     end
     (ok, x0, dx)
@@ -1119,14 +1121,14 @@ end
             cand = cand & (T_cand >= 2) & (T_cand <= max_T) &
                 (abs(T_float - Float64(T_cand)) <= 1e-9 * Float64(T_cand))
             dx_cand = cand ? (span / Float64(T_cand - 1)) : 0.0
-            tol = 32.0 * 2.220446049250313e-16 * max(abs(x_min), abs(x_max))
+            tol = 32.0 * 2.220446049250313e-16 * span
             if cand
                 for j in 1:n
                     v = Float64(x[j])
                     kf = (v - x_min) / dx_cand
                     k = Int(floor(kf + 0.5))
                     good = (k >= 0) & (k < T_cand) &
-                        (abs(v - (x_min + Float64(k) * dx_cand)) <= tol)
+                        (abs((v - x_min) - Float64(k) * dx_cand) <= tol)
                     cand = cand & good
                 end
             end

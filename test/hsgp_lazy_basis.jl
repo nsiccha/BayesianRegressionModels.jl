@@ -175,6 +175,19 @@ end
 
 @testset "strict uniform grid detection covers edge grids without snapping" begin
     rng = Xoshiro(911)
+    # At a large offset, a tolerance proportional to the absolute coordinates
+    # would silently shift the third point by a quarter of a grid step.
+    for origin in (0.0, 1e14, -1e14)
+        grid = origin .+ [0.0, 1.0, 2.0, 3.0]
+        irregular = origin .+ [0.0, 1.0, 2.25, 3.0]
+        for (x, expected) in ((grid, true), (irregular, false))
+            basis, _ = Prep.hsgp_basis(x; k=4, domain=(origin - 1, origin + 4))
+            @test basis.uniform == expected
+            @test basis * ones(4) ≈ Matrix(basis) * ones(4)
+            shared = BayesianRegressionModels.brm_hsgp_shared_uniform_grid(repeat(x, 2), 2)
+            @test shared[1] == expected
+        end
+    end
     for (label, x, M, expect_uni) in (
         ("n > M", collect(range(-1.5, 2.5; length=37)), 11, true),
         ("n < M", collect(range(0.0, 1.0; length=7)), 19, true),
