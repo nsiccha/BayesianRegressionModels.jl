@@ -178,3 +178,42 @@ const RMR_FOLDER = joinpath(tempdir(), "brm-rk-mi-roles")
         @test gradient ≈ brm_stan_gradient_to_rk(t, u, stan_gradient) atol=1e-9 rtol=1e-10
     end
 end
+
+# Through 0.3.15 an `mi()` response that nothing read was stated as its observed
+# rows under the response's own name. A state stored then is this fit's: its
+# program is this one without the unfitted completion, the rows named `y` where
+# this one names them `y_obs`. The statements are those 0.3.15 stored for
+# `RMR.unread(RMR.DF)`.
+@stestset "a state stored before the completion was stated is the same fit" begin
+    model = RMR.unread(RMR.DF)
+    state = brm_fitted_state(RKBRMI(model))
+    earlier_statements = [
+        "statement: y = brm_covariate_observed(y_raw, y_present)",
+        "statement: Jobs_y = brm_covariate_observed_rows(y_present)",
+        "statement: X_mu = hcat(ones(length(x)), x)",
+        "statement: pop_mu ~ brm_population_effects(X_mu, 2, 0.0, 1.0)",
+        "statement: mu = pop_mu",
+        "statement: sigma ~ Exponential(2.0)",
+        "statement: y .~ Normal.(mu[Jobs_y], sigma)",
+    ]
+    later = ("brm_covariate_missing_rows", "brm_covariate_geometry",
+        "brm_completed_covariate", "brm_missing_covariate")
+    definitions = filter(line -> startswith(line, "definition: ") &&
+        !any(name -> occursin(name * "(", line), later), state.program)
+    @test length(definitions) == 3
+    earlier = vcat(definitions, earlier_statements)
+    @test length(earlier) < length(state.program)
+    restored = RKBRMI(model, BRM._rk_with_fitted_program(state, earlier))
+    @test coordinate_names(restored.model.layout) == state.coordinates
+    @test brm_fitted_state(restored).program == state.program
+    # The same lines with another prior are another fit.
+    other = replace.(earlier, "Exponential(2.0)" => "Exponential(3.0)")
+    @test other != earlier
+    @test_throws "program" RKBRMI(model, BRM._rk_with_fitted_program(state, other))
+    # A completion the fit samples keeps its rows' name: no program of it read `y`.
+    sampled = RMR.read(RMR.DF)
+    sampled_state = brm_fitted_state(RKBRMI(sampled))
+    renamed = replace.(sampled_state.program, r"\by_obs\b" => "y")
+    @test renamed != sampled_state.program
+    @test_throws "program" RKBRMI(sampled, BRM._rk_with_fitted_program(sampled_state, renamed))
+end

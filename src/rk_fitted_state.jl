@@ -1323,7 +1323,7 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     # stored program is then this one without some of its unfitted statements,
     # which add no coordinate and no density: the same fit.
     if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted,
-            () -> roles(emitted, plan))
+            () -> roles(emitted, plan); completions=_rk_value_completions(plan))
         return _rk_with_fitted_program(state, current), (stored, current)
     end
     closest = (stored, current)
@@ -1345,7 +1345,8 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
         # That era's program without its unfitted statements is the same fit
         # too, by the roles RKPPL finds in that era's program.
         if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier,
-                () -> _rk_with_law_era(() -> roles(earlier, plan), era))
+                () -> _rk_with_law_era(() -> roles(earlier, plan), era);
+                completions=_rk_value_completions(plan))
             return _rk_with_fitted_program(state, current), legacy
         end
         closest = _rk_closer_program(closest, legacy)
@@ -1394,20 +1395,36 @@ end
 # read. An overlay line is never left out: it states how a block is sampled.
 # `roles()` lowers the program, so it is asked only when the lines alone do
 # not already rule the stored program out.
-function _rk_program_less_unfitted(stored, current, emitted, roles)
-    length(stored) < length(current) && issubset(stored, current) || return false
+#
+# Through 0.3.15 an `mi()` response whose completed column nothing read was
+# stated as its observed rows under the response's own name (`y = …`,
+# `y .~ law`). This program names those rows `y_obs` beside the completion
+# `y ~ …`. Where the roles leave that completion out, the lines of `current`
+# are compared with the observed rows under the name the stored program gave
+# them (`completions`: the plan's).
+function _rk_program_less_unfitted(stored, current, emitted, roles; completions=())
+    length(stored) < length(current) || return false
+    whole = issubset(stored, current)
+    whole || !isempty(completions) || return false
     found = roles()
     found === nothing && return false
     unfitted = union!(Set{Symbol}(found.generated), found.unreached)
-    skippable = Set{String}()
+    left_out = Pair{Set{Symbol},String}[]
     for statement in emitted.main.args
         statement isa LineNumberNode && continue
         written = _rk_source_outputs!(Set{Symbol}(), statement)
         isempty(written) || !issubset(written, unfitted) ||
-            push!(skippable, _rk_statement_text(statement))
+            push!(left_out, written => _rk_statement_text(statement))
     end
+    rows = whole ? Pair{Regex,String}[] : Pair{Regex,String}[
+        Regex("\\b\\Q$(c.observed)\\E\\b") => string(c.source) for c in completions
+        if any(statement -> c.source in first(statement), left_out)]
+    whole || !isempty(rows) || return false
+    stated(line) = foldl(replace, rows; init=line)
+    skippable = Set{String}(stated(last(statement)) for statement in left_out)
     next = 1
     for line in current
+        line = stated(line)
         if next <= length(stored) && stored[next] == line
             next += 1
         elseif startswith(line, "statement: ")
