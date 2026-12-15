@@ -10,6 +10,7 @@
 #
 #     julia --startup-file=no --project=test test/hsgp_cpp_source.jl [filter...]
 using Test
+import Eigen_jll
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Distributions, Random
 using ReactiveKernels: JAXSource
@@ -26,7 +27,8 @@ function with_cpp_library(f, sources, stem)
         src = joinpath(dir, stem * ".cpp")
         lib = joinpath(dir, stem * "." * _Libdl.dlext)
         write(src, join(sources, "\n"))
-        run(`$COMPILER -std=c++17 -O1 -fPIC -shared -fno-exceptions $src -o $lib`)
+        eigen = joinpath(Eigen_jll.artifact_dir, "include", "eigen3")
+        run(`$COMPILER -std=c++17 -O1 -fPIC -shared -fno-exceptions -isystem $eigen $src -o $lib`)
         handle = _Libdl.dlopen(lib)
         try
             f(handle)
