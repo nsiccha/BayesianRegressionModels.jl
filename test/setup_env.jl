@@ -745,9 +745,14 @@ const PINS = [
     # RKPPL 0.2: a model's code means what it means in Julia (0.2.0), and the
     # activity analysis gives every unobserved site its role, with no
     # `@generate` (the generate-reads release).
-    # WIP (generate-removal lane): the candidate tip 62106ad1 on
-    # kb-impl/ReactiveKernelsPPL-generate-reads; to be replaced by its landed release.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "62106ad13bd6ece3e21be118cb592019c2462a3f"),  # kb-impl/ReactiveKernelsPPL-generate-reads
+    # 0.2.14 draws an omitted response from the law its density states and
+    # prepares a selected generated query, `prepare_generated(bound, names)`.
+    # A caller-owned latent law is a distribution when it has a `sampling_draw`
+    # and a density whose site stays a parameter when it has none.
+    # 0.2.17 keeps an observation a `merge` adds below the definitions it reads.
+    # e3252cc5 is the 0.2.20 candidate of kb-impl/ReactiveKernelsPPL-generate-reads
+    # (on master d9ddb919); its landed revision replaces it here.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e3252cc5fecc51ab1268d61dbf2b5425011e9685"),  # kb-impl/ReactiveKernelsPPL-generate-reads
     # ReactiveKernels' own `[sources]` revision of its unregistered
     # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main

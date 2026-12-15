@@ -695,7 +695,7 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # matrices with a shared column count and varying rows in JAX (0.1.411), used
 # by `rk_centering_cells` for record-member HSGP and random-effect blocks.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "62106ad13bd6ece3e21be118cb592019c2462a3f"
+rev = "e3252cc5fecc51ab1268d61dbf2b5425011e9685"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
