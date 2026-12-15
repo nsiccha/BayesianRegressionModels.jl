@@ -25,20 +25,16 @@ for file in _RUN_FILES
 end
 empty!(ARGS)
 
-# A fresh module per file, with the `include` and `eval` a `module` block defines.
-function _run_module(name)
-    mod = Module(name)
-    setglobal!(mod, :include, path -> Base.include(mod, path))
-    setglobal!(mod, :eval, x -> Core.eval(mod, x))
-    mod
-end
+# Serialization follows module bindings from Main to recover a file's own
+# types and functions. Give each file a fresh binding even on repeat runs.
+_run_module() = Core.eval(Main, :(module $(gensym(:TestFile)) end))
 
 const _RUN_RESULTS = Tuple{String,Float64,Any}[]
-for (i, file) in enumerate(_RUN_FILES)
+for file in _RUN_FILES
     println("\n==> ", relpath(file, dirname(@__DIR__)))
     started = time()
     failure = try
-        Base.include(_run_module(Symbol(:TestFile, i)), file)
+        Base.include(_run_module(), file)
         nothing
     catch err
         showerror(stdout, err)
