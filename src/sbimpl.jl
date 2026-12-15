@@ -3151,15 +3151,32 @@ function _sb_cdar_redraw_factors(e::PreprocEntry, df, fitted, redrawn)
     A, Matrix{Float64}(F.L)
 end
 
+# Replay and the StanBlocks rebinding guard must agree on every matrix a
+# single preprocessing record owns. The names on the left are fields of
+# _BRMPreprocessResult.values, those on the right are emitted data keys.
+function _sb_preproc_outputs(key, e::PreprocEntry)
+    c = e.const_
+    e.kind === :spline && return (; primary=key, penalty=c.zpen_key)
+    e.kind === :tensor_spline && return (;
+        primary=key, rr=c.zrr_key, rn=c.zrn_key, nr=c.znr_key)
+    if e.kind === :hsgp
+        # A data-selected periodic kernel stores harmonics as omega2.
+        return haskey(c, :omega2_key) ?
+            (; primary=key, omega2=c.omega2_key, rho_lower=c.rho_lower_key) :
+            (; primary=key, harmonics=c.harmonics_key, rho_lower=c.rho_lower_key)
+    end
+    (; primary=key)
+end
+
 # Recompute one transform-output data key against `df`. `freeze=true` applies
 # the stored training constant (prediction-replay); `freeze=false` re-derives
 # the constant from `df`, then applies (fresh-fit semantics). Writes the
 # regenerated key(s) into `new_data`, the (possibly re-derived) record into
 # `new_preproc`, and marks every key it owns in `handled`.
 function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::PreprocEntry, df, freeze::Bool)
-    replay_and_bind = function(input, bindings::Pair...; prefix="sbimpl: reprocess")
+    replay_and_bind = function(input; prefix="sbimpl: reprocess")
         replay = _brm_replay_preprocess(e, input; freeze, prefix)
-        for (value_name, data_key) in bindings
+        for (value_name, data_key) in pairs(_sb_preproc_outputs(key, e))
             new_data[data_key] = getproperty(replay.values, value_name)
             data_key === key || push!(handled, data_key)
         end
@@ -3193,7 +3210,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         new_preproc[key] = e
     elseif e.kind === :zscale || e.kind === :standardize ||
            e.kind === :center || e.kind === :protect
-        replay_and_bind(_sb_rematerialize_vec(e.raw_ref, df), :primary => key)
+        replay_and_bind(_sb_rematerialize_vec(e.raw_ref, df))
     elseif e.kind === :missing_response
         fitted = e.const_
         fitted_totals = get(fitted, :totals, nothing)
@@ -3251,7 +3268,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             "sbimpl: reprocess: interaction `$key` is missing regenerated operand `$left_key`")
         haskey(new_data, right_key) || error(
             "sbimpl: reprocess: interaction `$key` is missing regenerated operand `$right_key`")
-        replay_and_bind((new_data[left_key], new_data[right_key]), :primary => key;
+        replay_and_bind((new_data[left_key], new_data[right_key]);
                         prefix="sbimpl: reprocess: interaction `$key`")
     elseif e.kind === :matrix_predictor
         raw = _brm_check_matrix_width(_brm_df_column(df, e.raw_ref), e.raw_ref, e.const_)
@@ -3262,7 +3279,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         raw isa AbstractVector || error(
             "sbimpl: reprocess: categorical population predictor " *
             "`$(e.raw_ref)` must be a vector, got $(typeof(raw))")
-        replay_and_bind(raw, :primary => key)
+        replay_and_bind(raw)
     elseif e.kind === :group_index
         raw = _brm_df_column(df, e.raw_ref)
         raw isa AbstractVector || error(
@@ -3421,16 +3438,14 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         const_ = merge(e.const_, (; levels=prepared.levels))
         new_preproc[key] = PreprocEntry(:multi_membership, const_, e.raw_ref, true)
     elseif e.kind === :spline
-        replay_and_bind(_brm_df_column(df, e.raw_ref), :primary => key,
-                        :penalty => e.const_.zpen_key)
+        replay_and_bind(_brm_df_column(df, e.raw_ref))
     elseif e.kind === :tensor_spline
         _sb_check_replay_settings(df, :t2, get(e.const_, :setting_fields, ()))
         axes = _sb_gp_axes_from_df(df, e.raw_ref, :t2)
-        replay_and_bind(axes, :primary => key, :rr => e.const_.zrr_key,
-                        :rn => e.const_.zrn_key, :nr => e.const_.znr_key)
+        replay_and_bind(axes)
     elseif e.kind === :gp
         axes = _sb_gp_axes_from_df(df, e.raw_ref, :gp)
-        replay_and_bind(axes, :primary => key)
+        replay_and_bind(axes)
     elseif e.kind === :space_periodic_hsgp
         c = e.const_
         _sb_check_replay_settings(df, :hsgp, c.setting_fields)
@@ -3464,13 +3479,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             merge(c, (; projection=space.projection)), e.raw_ref, false)
     elseif e.kind === :hsgp && get(e.const_, :cov, :exp_quad) === :periodic
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
-        # A data-chosen kernel that selected the periodic one holds its
-        # harmonics as the one column of `omega2`.
-        replay_and_bind(_sb_hsgp_replay_input(df, e; allow_empty=true), :primary => key,
-                        (haskey(e.const_, :omega2_key) ?
-                            :omega2 => e.const_.omega2_key :
-                            :harmonics => e.const_.harmonics_key),
-                        :rho_lower => e.const_.rho_lower_key)
+        replay_and_bind(_sb_hsgp_replay_input(df, e; allow_empty=true))
     elseif e.kind === :hsgp
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
         input = _sb_hsgp_replay_input(df, e;
@@ -3484,9 +3493,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         isnothing(level_index) || (input = merge(input, (; group=(;
             idx=new_data[level_index.idx_key],
             new_preproc[level_index.idx_key].const_.levels))))
-        replay_and_bind(input, :primary => key,
-                        :omega2 => e.const_.omega2_key,
-                        :rho_lower => e.const_.rho_lower_key)
+        replay_and_bind(input)
     elseif e.kind === :categorical_outcome
         v = _brm_df_column(df, e.raw_ref)
         fitted_levels = e.const_.levels

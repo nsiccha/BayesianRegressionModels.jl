@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.29
+
+- **Breaking:** The Stan backend now requires StanBlocks 0.2.112. Rebinding
+  a raw input such as `age` without its precomputed `zscale_age` now raises
+  an error even when Stan reads `age` for the row count. Use
+  `reprocess(sb, new_df)` or `restan_data(sb, new_df)` to apply the fitted
+  transforms. Direct replacements must include all affected outputs.
+
 ## 0.3.28
 
 - Sparse Laplace and minibatch SVI now prepare their observation queries at

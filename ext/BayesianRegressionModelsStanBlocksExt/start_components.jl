@@ -6,7 +6,7 @@ function _brm_sb_component_scope(scope, path, names, parent_d)
     model = plan.model
     typed = _sb_slic(model.model,
         merge(model.data, _brm_sb_component_input_placeholders(scope, path, model, parent_d)),
-        model.mod, model.observations)
+        model)
     own = Base.invokelatest(StanBlocks.stan_descriptor, typed)
     kinds = Dict(o.name => o.kind for o in parent_d.stan.outputs)
     outputs = map(own.outputs) do o

@@ -93,8 +93,16 @@ function _sb_qualify_own(x::Expr, own, mod)
 end
 _sb_plan_head(head::GlobalRef) = head.mod === (@__MODULE__) && head.name in _sb_own_names() ? head.name : head
 # Every SlicModel the Stan backend builds goes through here.
-_sb_slic(body, data, mod::Module, rest...) = StanBlocks.SlicModel(
-    mod === (@__MODULE__) ? body : _sb_qualify_own(body, _sb_own_names(), mod), data, mod, rest...)
+_sb_slic(body, data, mod::Module, rest...; derived=(;)) = StanBlocks.SlicModel(
+    mod === (@__MODULE__) ? body : _sb_qualify_own(body, _sb_own_names(), mod),
+    data, mod, rest...; derived)
+
+# A body rewrite or a new binding of the same program keeps the producer's
+# declarations. A component can move some of its data into caller keywords.
+function _sb_slic(body, data, base::StanBlocks.SlicModel)
+    derived = (; (k => v for (k, v) in pairs(base.derived) if haskey(data, k))...)
+    _sb_slic(body, data, base.mod, base.observations; derived)
+end
 
 function brm_stan_submodel(name::Symbol)
     name in _sb_own_names() || throw(ArgumentError(
