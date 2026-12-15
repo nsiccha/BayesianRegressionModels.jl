@@ -277,8 +277,8 @@ const _CDARLevelProblem = WarmupHMC.ReparametrizedProblem{<:_CDARLevelMap}
 # so the sampler position holds them in the fixed frame's meaning.
 function _outside_cdar_level_support(problem, x)
     for block in problem.reparametrizer.fixed.frame.paths
-        iszero(block.sigma) && continue
-        isfinite(x[block.sigma]) || continue
+        # Even with fixed sigma, persistence can drive the innovation SD to zero.
+        iszero(block.sigma) || isfinite(x[block.sigma]) || continue
         ls, lq = BRM._adaptive_cdar_frame_scales(block, x)
         s, q = exp(ls), exp(lq)
         if iszero(s) || s == Inf || iszero(q) || q == Inf

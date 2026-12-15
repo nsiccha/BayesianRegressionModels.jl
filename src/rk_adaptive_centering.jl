@@ -790,8 +790,11 @@ function _rk_adaptive_cdar_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
         any(iszero, effects) && error(
             "BRM adaptive centering on RKBRMI: cdar walk `$(r.declaration)` lacks ",
             "innovation coordinates in the RK layout.")
-        sigma = _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.sigma,
-                                   "marginal SD")
+        prior = _rk_adaptive_term(rk, :cdar, r.declaration).options.sigma_param
+        sigma = _adaptive_cdar_sd(prior) do
+            _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.sigma,
+                               "marginal SD")
+        end
         rho = _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.rho,
                                  "persistence"; unit=true)
         L = r.cor_factor

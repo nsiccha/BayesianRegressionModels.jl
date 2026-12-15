@@ -2813,6 +2813,7 @@ _cdar_blocks(::Nothing) = _NO_CDAR_BLOCKS
 
 function _outside_cdar_support(problem, x)
     for block in _cdar_blocks(_centering_state(problem.reparametrizer))
+        iszero(block.sigma) && continue
         sigma = BRM._adaptive_cdar_sigma(block, x)
         if (iszero(sigma) || sigma == Inf) && isfinite(x[block.sigma])
             length(x) == LogDensityProblems.dimension(problem) ||
@@ -3329,9 +3330,10 @@ scale `sigma * sqrt(1 - rho)` (`sigma` for an island) and location
 `c=0` is the emitted frame. Car cells follow every other joint cell in the pair
 order: `:icar` cells in emitted `phi` order, `:bym2` cells in sorted area order.
 
-For a `cdar` walk, a finite proposal whose constrained marginal standard
-deviation rounds to zero or infinity has log density `-Inf` in every frame.
-`cdar_coordinates` chooses its frame.
+For a `cdar` walk, `cdar_coordinates` chooses the frame. Both frames accept a
+fixed marginal SD (`sd(mu, cdar(t)) = value`) without adding a coordinate.
+For a sampled SD, a finite proposal whose constrained marginal standard
+deviation rounds to zero or infinity has log density `-Inf` in either frame.
 
 `cdar_coordinates = :level` (the default) samples each walk in level-path
 coordinates behind a fixed map, then adapts them with WarmupHMC's own
@@ -3344,7 +3346,7 @@ projected on the group's rows (the projection of hierarchical centring), plus
 the common effect of every random-effect block with an intercept margin on the
 same predictor. An orthogonal reflection splits such a block's levels into
 that common coordinate (kept fixed) and contrasts. The contrasts are adapted
-pairs, standardized (`c = 0` targets them). The path's scale coordinate is
+pairs, standardized (`c = 0` targets them). A sampled scale coordinate is
 shifted to the innovation SD `sigma * sqrt(1 - rho^2)` (for other bounds, the
 same additive shift of the unconstrained coordinate). The authored prior on
 `sigma` and the whole model are unchanged, and returned draws are in the
