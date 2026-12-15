@@ -101,7 +101,9 @@ end
     @test brm_source(rk_replay) === brmi
     # A fresh-constants RK replay rebuilds the model on the new data: its
     # source is that rebound model, whose resolution is its parent.
-    fresh = reprocess(rk, DF; freeze_constants=false)
+    changed = merge(DF, (; y=DF.y .+ 2))
+    fresh = reprocess(rk, changed; freeze_constants=false)
+    @test BRM._rk_fitted_constants(fresh)[:loc] == mean(changed.y)
     @test brm_source(fresh) !== brmi
     @test parent(fresh) === BRM._brm_resolve_prior_addresses(brm_source(fresh))
 end

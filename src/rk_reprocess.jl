@@ -122,7 +122,10 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
         _rk_refuse_partial_joint_resample(parent(rk),
             _rk_resample_group_set(brm_source(rk), resample_groups; prefix); prefix)
         axes = _brm_collection_axes(brm_source(rk))
-        rebound = isempty(axes) ? _brm_rebind_brmi(parent(rk), new_data) :
+        # Like a builder, bind the constants before handing the model to
+        # RKBRMI. The source and its parent share those values.
+        rebound = isempty(axes) ?
+            _brm_evaluate_constants(_brm_rebind_brmi(parent(rk), new_data)) :
             first(axes).builder(new_data)
         return RKBRMI(rebound; held_out, completions=_rk_completion_mode(rk.plan),
             car_units=_rk_rebuilt_car_units(car_units))
