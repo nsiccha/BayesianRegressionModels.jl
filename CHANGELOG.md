@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.21
+
+- On RKBRMI, `brm_start` can now use a data start for a weighted
+  `family_by` response that selects `NegativeBinomial2`. This requires
+  Enzyme's `logbeta_mixed_type_partials` repair, included in the test pin.
+
 ## 0.3.20
 
 - **Wrong results, fixed: refit a model where the law of a declared parameter
