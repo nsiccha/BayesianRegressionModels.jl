@@ -4883,7 +4883,8 @@ concurrent calls and keep mutable scratch private to the call.
   every parameter stays a parameter, its draw `y_gen` keeps the fit program's
   name and is shaped by the other arguments (`segments` for a ragged response),
   and the program has no `y` input and no `y_likelihood`. Its descriptor offers
-  `:predict`, and `:fit` only while another response stays bound. This covers
+  `:predict` and, from StanBlocks 0.2.110, no `:fit`, also while another
+  response stays bound. This covers
   top-level, plate-cell and grouped (`y[rows[i]]`) responses, also together
   with `resample_groups` (rows of groups the fit never saw; frozen
   preprocessing). A joint (`MvNormalCholesky`) response, and a forecast

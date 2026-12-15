@@ -89,7 +89,7 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.1"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.102"
+StanBlocks = "0.2.110"
 StatsBase = "0.34"
 Treebars = "0.1.12"
 WarmupHMC = "0.3.43"
@@ -224,7 +224,10 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # 0.2.102 (e8750dd2) evaluates a data-only size written `c ? a : b`, such as
 # `convolve_delays`' `vector[D > 0 ? D : A + B - 1]` (snag stan-descriptor-031aa848;
 # examples/EpiRenewal/test/runtests.jl).
-rev = "e8750dd23b1d5af5e97a75c89170a969493081cf"
+# 0.2.110 (b7a666ee) offers no `:fit` on a program with a `maybecv` mark, so a
+# `held_out=` model or a forecast is for prediction given a fit (snag
+# stanblocks-use-3-5eb79cd7; test/prior_predictive.jl).
+rev = "b7a666eed4bdd08a0380bfb23df885c2e28d9ad8"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"
