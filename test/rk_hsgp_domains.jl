@@ -47,8 +47,13 @@ function printed_hsgp_replay(backend)
 ")
     Core.eval(namespace,Meta.parseall(definitions))
     body=Meta.parse(sprint(Base.show_unquoted,emitted.main))
+    # The body states the HSGP law. Apply its printed overlay before
+    # lowering to recover the coordinates the backend samples.
+    model=Core.eval(namespace,Expr(:macrocall,Symbol("@rkppl"),LineNumberNode(0),body))
+    overlay=BRM._rk_law_overlay(emitted)
+    target=isnothing(overlay) ? model : merge(model,Meta.parse(sprint(Base.show_unquoted,overlay)))
     inputs=BRM._rk_source_data_columns(backend.plan,emitted)
-    bound=bind_data(lower_rkppl(body,inputs;mod=namespace,
+    bound=bind_data(lower_rkppl(target,inputs;
         conditioned=BRM._rk_observed_names(backend.plan)),inputs)
     built=build_kernel(bound)
     sampler=prepare_sampler(built,bound,zeros(built.layout.total);
