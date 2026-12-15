@@ -39,7 +39,11 @@ instead of failing at run time.
 - A model can keep an independent predictor alongside the means of a
   `MvNormalCholesky` response. That predictor, an unused `Dirichlet` simplex
   or an unused `LKJCovarianceFactor` is available through
-  `rk_generated_draws` without adding fitted coordinates.
+  `rk_generated_draws` without adding fitted coordinates. The independent
+  predictor may use a different number of rows. Each joint mean still
+  needs one entry per joint observation. A covariance factor keeps its
+  scale when the prior reads a named scalar such as `width = 2.0` in
+  `scale_prior=Exponential(width)`.
 - A program states each name above its first read, so the statement of a
   sampled value that a block above it reads moves up to that block: a sampled
   `scale` in `sd(mu, g) ~ Exponential(scale)`, the `nu` of a Student-t block,

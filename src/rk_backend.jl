@@ -9586,6 +9586,9 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             end
         end
     end
+    # Plan the assignments read by every parameter's prior. A draw used
+    # only in postprocessing still needs the arguments of its law.
+    union!(roots, (p.name for p in prepared.parameters))
     authored = program
     program = _rk_with_ranef_prior_dependencies(brmi, program, roots)
     referenced = _brm_reachable_operations(program, roots)
@@ -9953,11 +9956,20 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     # values, and name hygiene (mirrors thin-side validation, R8). The axis
     # is the bound responses' rows; a replay design without its responses
     # takes it from its row columns once the whole-input columns are known.
+    _rk_gate_response_parameters!(response_specs, parameters, vector_by_name,
+        assignment_names)
+    joint = any(spec -> spec.family === :mvnormal_cholesky, response_specs)
     n_obs = nothing
     for entry in peeled
         rows = _rk_response_rows(entry.raw_response)
         rows === nothing && continue
         n_obs === nothing && (n_obs = rows)
+        if rows != n_obs && !joint
+            # Ordinary responses can have different row counts. Use the same
+            # plan whether or not a third formula shares one of those axes.
+            known_scalars[] = nothing
+            return _brm_rk_value_plan(brmi, authored, observations)
+        end
         rows == n_obs || error(
             "$prefix: response `$(entry.key)` has $rows rows, expected " *
             "$n_obs (one observation axis in slice 1)")
@@ -10014,14 +10026,38 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         length(columns[raw]) == n_obs || error(
             "$prefix: internal: `mi()` source `$raw` does not retain the full row axis")
     end
-    # An independent formula may use a different number of rows. The
-    # value route carries each design on its own axis. Joint responses
-    # require the common axis and the joint lowering checked above.
-    if any(p -> _rk_response_rows(columns[p.row_source]) != n_obs,
-            Iterators.drop(predictor_specs, n_response_predictors)) &&
-            !any(spec -> spec.family === :mvnormal_cholesky, response_specs)
-        known_scalars[] = nothing
-        return _brm_rk_value_plan(brmi, authored, observations)
+    # An independent formula has its own design axis. Only the joint means
+    # and columns used by a response must align with the observed outcomes.
+    extra_designs = Iterators.drop(predictor_specs, n_response_predictors)
+    if any(p -> _rk_response_rows(columns[p.row_source]) != n_obs, extra_designs)
+        if !joint
+            known_scalars[] = nothing
+            return _brm_rk_value_plan(brmi, authored, observations)
+        end
+        # Only column references constrain the axis. A term kind, link or
+        # family can have the same spelling as an unrelated data column.
+        aligned = Set{Symbol}()
+        for spec in response_specs
+            push!(aligned, spec.response)
+            union!(aligned, spec.extra_responses, spec.count_columns, spec.threshold_columns)
+            for column in (spec.weights, spec.trials, spec.discrimination, spec.scale,
+                    spec.evidence.lower, spec.evidence.upper, spec.mi_jobs)
+                column isa Symbol && push!(aligned, column)
+            end
+        end
+        for predictor in Iterators.take(predictor_specs, n_response_predictors)
+            predictor.row_source === nothing || push!(aligned, predictor.row_source)
+            for term in predictor.terms
+                union!(aligned, term.columns)
+            end
+        end
+        for predictor in extra_designs
+            _rk_response_rows(columns[predictor.row_source]) == n_obs && continue
+            predictor.row_source in aligned || push!(statistical_inputs, predictor.row_source)
+            for term in predictor.terms, column in term.columns
+                column in aligned || push!(statistical_inputs, column)
+            end
+        end
     end
     masked_axes = Set{Symbol}(spec.expression.args[2] for spec in derived
         if spec.expression.head === :_rk_data_preparation &&
@@ -10041,8 +10077,6 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     _rk_gate_trials_values!(response_specs, columns, n_obs)
     _rk_gate_multinomial_trials!(response_specs, columns, n_obs)
     _rk_gate_evidence_values!(response_specs, columns, n_obs)
-    _rk_gate_response_parameters!(response_specs, parameters, vector_by_name,
-        assignment_names)
     _rk_gate_name_hygiene!(predictor_specs, parameters, assignments,
         derived, columns, response_specs,
         [vector_specs; implicit_vectors; components.vectors])
