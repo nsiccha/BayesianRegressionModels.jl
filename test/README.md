@@ -3790,6 +3790,14 @@ sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
 
+`rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
+as the fused broadcast `(-).(x)`: the printed program parses back to the one
+RKBRMI runs, and the joint gradient of a model-scope `exp.(-exp.(eta))` is the
+priors' score where `exp(eta)` overflows, not `NaN`. A fitted state exported
+with the earlier `-x` replays and re-exports the fused program; any other
+change of the statement is refused. Run it with
+`julia --project=test test/rk_fused_negation.jl`.
+
 `laplace_domain_errors.jl` puts a logarithmic support boundary across a Newton
 trial in ordinary and sum cells, with exact and matrix-free solvers. It checks
 that the affected block backtracks while an independent block takes its full

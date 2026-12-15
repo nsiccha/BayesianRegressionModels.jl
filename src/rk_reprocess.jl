@@ -1185,6 +1185,17 @@ function _rk_equivalent_emitted_expr(s, c, stan_ops::Dict{Symbol,Symbol},
     if !(s isa Expr) || !(c isa Expr)
         return typeof(s) === typeof(c) && isequal(s, c)
     end
+    # A model value's unary negation as BRM wrote it before 0.3.17, `-x`, matching
+    # the broadcast `(-).(x)` it writes now: the same entries, now fused with the
+    # dotted calls around them. Authored cell code keeps its own `-x` on both sides.
+    if Meta.isexpr(s, :call, 2) && s.args[1] === :- &&
+            Meta.isexpr(c, :., 2) && c.args[1] === :- && Meta.isexpr(c.args[2], :tuple, 1)
+        local_used = Set{Symbol}()
+        _rk_equivalent_emitted_expr(s.args[2], only(c.args[2].args), stan_ops, local_used) ||
+            return false
+        union!(used, local_used)
+        return true
+    end
     # A 0.2 `stan_add(x, y)` / `stan_sub(x, y)` call matching Julia's `+`/`.+`
     # or `-`/`.-` (including a left-folded n-ary `+` kept undotted in 0.3).
     if Meta.isexpr(s, :call, 3) && s.args[1] isa Symbol && haskey(stan_ops, s.args[1])

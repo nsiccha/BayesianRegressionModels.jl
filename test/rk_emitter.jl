@@ -3016,10 +3016,11 @@ end
         prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)
     end)
     # An inline inverse cloglog is a computed probability: the value route.
+    # Its negation is the fused broadcast `(-).(x)` (test/rk_fused_negation.jl).
     @test value_observation(@brm df begin
         eta ~ 1 + x
         b .~ Bernoulli.(1 .- exp.(-exp.(eta)))
-    end) == "b .~ Bernoulli.(1 .- exp.(-(exp.(eta))))"
+    end) == "b .~ Bernoulli.(1 .- exp.((-).(exp.(eta))))"
     @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)

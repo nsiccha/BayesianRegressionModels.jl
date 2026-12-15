@@ -3377,9 +3377,9 @@ function _rk_model_offset_expr(node, target::Symbol, data::AbstractDict,
     # A gather `x[rows]` has one value per row of its index
     # (`_rk_model_value_axis`).
     f === getindex && length(args) == 2 && return Expr(:ref, args...)
-    # Match assignment emission: unary negation works for scalars and arrays,
-    # and its printed form round-trips as a supported call.
-    f === (-) && length(args) == 1 && return Expr(:call, :-, only(args))
+    # Match assignment emission: unary negation is the broadcast `(-).(x)`,
+    # which fuses with the dotted calls around it and prints as it parses.
+    f === (-) && length(args) == 1 && return _rk_ast_dotted(:-, only(args))
     haskey(_RK_DERIVED_BINOPS, f) && return Expr(:call, _RK_DERIVED_BINOPS[f], args...)
     haskey(_RK_DERIVED_CMP, f) && return Expr(:call, _RK_DERIVED_CMP[f], args...)
     haskey(_RK_DERIVED_MATH, f) &&
