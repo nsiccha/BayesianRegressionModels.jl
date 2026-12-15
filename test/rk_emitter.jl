@@ -2965,7 +2965,7 @@ end
         s ~ Exponential(1)
         y .~ Normal.(0, s)
     end)
-    @test isempty(scalar_response.regression.predictors)
+    @test only(scalar_response.regression.predictors).name === :mu
     @test only(scalar_response.regression.parameters).name === :s
     @test only(scalar_response.observations).distribution.callable === Normal
 end
@@ -3630,7 +3630,7 @@ end
         mu ~ 1 + x
         y .~ VonMises.(1.7)
     end)
-    @test isempty(scalar_von_mises.regression.predictors)
+    @test only(scalar_von_mises.regression.predictors).name === :mu
     @test only(scalar_von_mises.observations).distribution.args == (1.7,)
     # Non-positive literal kappa (positivity).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
