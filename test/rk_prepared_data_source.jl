@@ -188,14 +188,15 @@ end
         @test !haskey(rk_artifact_inputs(artifact), :obs)
         @test length(coordinate_names(backend.model.layout)) == 1
         oracle(u) = begin
-            p = inv(1 + exp(-only(u)))
+            # Stan's two-part simplex uses logits (u, -u) / √2.
+            p = LogExpFunctions.logistic(sqrt(2) * only(u))
             likelihood = if kind === :categorical
                 sum(logpdf.(Categorical([p, 1-p]), [1, 2, 2, 1]))
             else
                 sum(logpdf(Multinomial(data.n[j], [p, 1-p]), data.obs[j, :])
                     for j in eachindex(data.n))
             end
-            logpdf(Beta(2, 5), p) + log(p) + log1p(-p) + likelihood
+            logpdf(Beta(2, 5), p) + log(p) + log1p(-p) + log(2) / 2 + likelihood
         end
         for u in ([0.], [.13], [-.2])
             check_consumer_point(problem, u, oracle)
