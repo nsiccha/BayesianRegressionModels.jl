@@ -36,7 +36,8 @@ no external compiler.
 `rk_cpp_data.jl` checks the `RKBRMI` first-fit C++ data entry surface
 (`entry_data(rk; derived=false)`, `entry_kernel(rk; want=:data)`,
 `cpp_entry(rk; want=:data)`, and `cpp_source(rk; want=:data)`): declaration-only
-inputs on the HSGP + RW + vector-parameter toy model (native and compiled C++17
+inputs for ordinary and multi-membership groups, group codes across label sets
+in compiled C++17, the HSGP + RW + vector-parameter toy model (native and compiled C++17
 end-to-end against `:sampler` across changed sizes and kernels), single-output
 and zero-output models, broader BRM constructs (computed vector/matrix extents,
 fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,

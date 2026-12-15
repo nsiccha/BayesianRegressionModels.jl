@@ -27,6 +27,94 @@ function _assert_prep_matches(prep::NamedTuple, decl::NamedTuple, rk2::RKBRMI)
     end
 end
 
+@testset "RKBRMI first-fit data entry: group labels" begin
+    grouped = @brm begin
+        mu ~ 1 + (1 | zone)
+        y .~ Normal.(mu, 1.0)
+    end
+    observations(zone) = (; y=zeros(length(zone)), zone)
+    zones = ([30, -2, 7, -2, 30], [44, 44], [9, 3, 5, 1])
+    rk = RKBRMI(grouped(observations(first(zones))))
+    decl = entry_data(rk; derived=false)
+    @test keys(decl) == (:y, :zone)
+    prep = prepare(entry_kernel(rk; want=:data))
+    entry = cpp_entry(rk; want=:data, name=:group_data)
+    @test occursin("group_data", cpp_wasm_bindings([entry]).js)
+    for zone in zones
+        d = observations(zone)
+        native = Base.invokelatest(prep, d)
+        _assert_prep_matches(native, d, RKBRMI(grouped(d)))
+        @test native.zone_fit_levels == sort(unique(zone))
+        @test native.zone_fit_levels[native.zone_level] == zone
+    end
+    if CPP_DATA_CXX === nothing
+        @test_skip "c++ compiler required for group code comparison"
+    else
+        # The same entry must discover the levels and code each new set of rows.
+        host = raw"""
+#include "group.h"
+#include <cstdlib>
+#include <iostream>
+#include <vector>
+int main(int argc, char **argv) {
+    int64_t n = argc - 1;
+    std::vector<int64_t> labels(n), levels(n), codes(n);
+    std::vector<double> y(n);
+    for (int i = 0; i < n; ++i) labels[i] = std::atoll(argv[i+1]);
+    group_data_inputs in = {};
+    in.rk_zone = {labels.data(), n};
+    in.rk_y = {y.data(), n};
+    group_data_outputs out = {};
+    out.rk_zone_fit_levels = {levels.data(), n, 0};
+    out.rk_zone_level = {codes.data(), n, 0};
+    int status = group_data(&in, &out);
+    if (status) return status;
+    for (int64_t i = 0; i < out.rk_zone_fit_levels.length; ++i) std::cout << levels[i] << ' ';
+    std::cout << '\n';
+    for (int64_t i = 0; i < out.rk_zone_level.length; ++i) std::cout << codes[i] << ' ';
+    std::cout << '\n';
+}
+"""
+        mktempdir() do dir
+            write(joinpath(dir, "group.h"), cpp_header(entry))
+            write(joinpath(dir, "group.cpp"), entry.source)
+            write(joinpath(dir, "host.cpp"), host)
+            exe = joinpath(dir, "check_group")
+            run(`$CPP_DATA_CXX -std=c++17 -O1 -fno-exceptions -DRK_CPP_MATVEC_LOOP -I$dir $(joinpath(dir, "group.cpp")) $(joinpath(dir, "host.cpp")) -o $exe`)
+            for zone in zones
+                native = Base.invokelatest(prep, observations(zone))
+                levels, codes = readlines(`$exe $zone`)
+                @test parse.(Int, split(levels)) == native.zone_fit_levels
+                @test parse.(Int, split(codes)) == native.zone_level
+            end
+        end
+    end
+end
+
+@testset "RKBRMI first-fit data entry: shared multi-membership levels" begin
+    unweighted = @brm begin
+        mu ~ 1 + (1 | mm(g1, g2))
+        y .~ Normal.(mu, 1.0)
+    end
+    weighted_groups = @brm begin
+        mu ~ 1 + (1 | mm(g1, g2; weights=(w1, w2)))
+        y .~ Normal.(mu, 1.0)
+    end
+    d = (; g1=[30, 10, 30], g2=[10, 20, 20], y=zeros(3))
+    weights = (; w1=[1.0, 2.0, 0.0], w2=[2.0, 1.0, 3.0])
+    for model in (unweighted(d), weighted_groups(merge(d, weights)))
+        rk = RKBRMI(model)
+        decl = entry_data(rk; derived=false)
+        native = Base.invokelatest(prepare(entry_kernel(rk; want=:data)), decl)
+        _assert_prep_matches(native, decl, rk)
+        @test native.b_mm__g1__g2_groups_g1_level == [3, 1, 3]
+        @test native.b_mm__g1__g2_groups_g2_level == [1, 2, 2]
+        header = cpp_header(cpp_entry(rk; want=:data, name=:member_data))
+        @test occursin("rk_b_mm__g1__g2_groups_g1_level", header)
+        @test occursin("rk_b_mm__g1__g2_groups_g2_level", header)
+    end
+end
+
 @testset "RKBRMI first-fit data entry: toy HSGP + RW + vector parameter" begin
     toy = @brm begin
         b[1:n] .~ Normal.(0.0, 1.0)

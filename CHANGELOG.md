@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.17
+
+- `cpp_entry(rk; want=:data)` now computes group indices from numeric labels
+  for ordinary and multi-membership (`mm`) group effects. One compiled entry
+  can prepare different row counts and sets of group labels.
+
 ## 0.3.16
 
 - **Breaking:** a formula term over an expression is named after the
