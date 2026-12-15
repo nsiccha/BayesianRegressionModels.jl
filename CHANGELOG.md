@@ -42,9 +42,11 @@ instead of failing at run time.
 ## 0.3.15
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.24 or later and
-  ReactiveKernelsPPL 0.2.22 or later. Move both pins with the BRM pin.
+  ReactiveKernelsPPL 0.2.25 or later. Move both pins with the BRM pin.
   ReactiveKernelsPPL 0.2.22 keeps nested observation projections local to
-  their plate so an input may be named `subject`.
+  their plate so an input may be named `subject`. ReactiveKernelsPPL
+  0.2.25 restores filtered and nested comprehensions in model values
+  and keeps generator arguments lazy.
   ReactiveKernelsPPL 0.2 reads a model's code
   as Julia does, so `@rkppl` code of your own, and a program a custom RK hook
   emits, must define each name before its first read (ReactiveKernelsPPL's

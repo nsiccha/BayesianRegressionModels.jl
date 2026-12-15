@@ -642,7 +642,7 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # and RK 0.1.704 (fbc66da9) fixes the stack-width check in plate kernels,
 # enabling end-to-end CPU Python/JAX export of record-member HSGP and
 # random-effect charts (test/rk_member_centering.jl).
-# RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.22.
+# RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.25.
 rev = "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"
 
 [sources.SpecialFunctions]
@@ -700,8 +700,10 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # RKPPL 0.2.20 infers site roles by activity analysis, without `@generate`.
 # RKPPL 0.2.22 (2405c821) also keeps nested observation projections local
 # to their plate (test/component_member_reading_group.jl).
+# RKPPL 0.2.25 (5aac910e) restores filtered and nested comprehensions
+# and lazy generator arguments (test/model_comprehensions.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "2405c8219fbd87304d83a439ba4c96876f5e6583"
+rev = "5aac910e21f1ee1f3131b75b6394c620aa02d970"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

@@ -719,7 +719,7 @@ const PINS = [
     # HSGP 1:prod(modes) hoisting, and active-width stack checks, enabling
     # end-to-end Python/JAX export of record-member HSGP and random-effect
     # charts (test/rk_member_centering.jl).
-    # RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.22.
+    # RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.25.
     ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
@@ -749,7 +749,9 @@ const PINS = [
     # and a density whose site stays a parameter when it has none.
     # RKPPL 0.2.22 (2405c821) keeps nested observation projections local to
     # their plate, so an input may be named `subject` (test/component_member_reading_group.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "2405c8219fbd87304d83a439ba4c96876f5e6583"),  # master
+    # RKPPL 0.2.25 (5aac910e) restores filtered and nested comprehensions
+    # and lazy generator arguments (test/model_comprehensions.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "5aac910e21f1ee1f3131b75b6394c620aa02d970"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
