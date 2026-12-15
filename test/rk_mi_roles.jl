@@ -109,13 +109,16 @@ end
     U = 0.3 .* randn(Xoshiro(4), rk.model.layout.total, 4)
     @test_throws "is a generated quantity" rk_draw_values(rk, U, (:y,))
     batch = rk_generated_draws(rk, U; seed=3)
+    # RKPPL returns a generated call that samples as the record of its draws:
+    # the missing entries, one per missing row in row order.
     y = rk_draw_values(rk, batch, (:y,)).y
     missing_rows = setdiff(eachindex(RMR.X), RMR.OBSERVED)
     for k in axes(U, 2)
-        @test y[k][RMR.OBSERVED] == RMR.OBSERVED_DF.y
-        @test all(isfinite, y[k][missing_rows])
+        @test keys(y[k]) == (:y_mis,)
+        @test length(y[k].y_mis) == length(missing_rows)
+        @test all(isfinite, y[k].y_mis)
     end
-    @test allunique(y[k][first(missing_rows)] for k in axes(U, 2))
+    @test allunique(first(y[k].y_mis) for k in axes(U, 2))
     @test rk_draw_values(rk, rk_generated_draws(rk, U; seed=3), (:y,)).y == y
     @test rk_draw_values(rk, rk_generated_draws(rk, U; seed=5), (:y,)).y != y
 end
@@ -139,7 +142,7 @@ end
     check_same_fit(rk, RKBRMI(RMR.positive_observed(RMR.OBSERVED_DF)))
     U = 0.3 .* randn(Xoshiro(6), rk.model.layout.total, 3)
     v = rk_draw_values(rk, rk_generated_draws(rk, U; seed=2), (:v,)).v
-    @test all(k -> all(>(0), v[k]), axes(U, 2))
+    @test all(k -> all(>(0), v[k].y_mis), axes(U, 2))
     # Read by a likelihood term, the same completion is sampled non-centered.
     fitted = RKBRMI(RMR.positive_read(RMR.DF); completions=:noncentered)
     @test BRM._rk_completion_mode(fitted.plan) === :noncentered
