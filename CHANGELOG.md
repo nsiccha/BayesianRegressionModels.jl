@@ -44,6 +44,10 @@ instead of failing at run time.
   needs one entry per joint observation. A covariance factor keeps its
   scale when the prior reads a named scalar such as `width = 2.0` in
   `scale_prior=Exponential(width)`.
+- On RKBRMI, `brm_start(rk, (;); base=:prior_median)` skips generated
+  local parameters inside fitted components and hyperparameters of
+  generated HSGP terms. An explicit start for either is rejected because
+  the fit has no corresponding coordinate.
 - A program states each name above its first read, so the statement of a
   sampled value that a block above it reads moves up to that block: a sampled
   `scale` in `sd(mu, g) ~ Exponential(scale)`, the `nu` of a Student-t block,

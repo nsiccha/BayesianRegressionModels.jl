@@ -69,6 +69,34 @@ function check_component_values(v)
     end
 end
 
+@brm function start_partial(x)
+    a ~ Normal(0.75, 1)
+    spare ~ Normal(3, 1)
+    return x .+ a
+end
+
+@brm function start_outer(x)
+    inner ~ start_partial(x)
+    return inner
+end
+
+@testset "component starts address only fitted locals" begin
+    data = (; x=[0.1, 0.3, 0.5], y=[0.2, 0.4, 0.9])
+    rk = RKBRMI(@brm data begin
+        s ~ start_outer(x)
+        y .~ Normal.(s, 1)
+    end)
+    @test coordinate_names(rk.model.layout) == [Symbol("s.inner.a")]
+    @test BRM._rk_preparation_point(rk) ≈ [0.75]
+    @test brm_start(rk, (;); base=:prior_median) ≈ [0.75]
+    path = (:s, :inner)
+    @test brm_start(rk, (;); base=:prior_median,
+        component_inits=[path => (; a=0.25)]) ≈ [0.25]
+    @test_throws "no sampled local parameter" brm_start(rk, (;);
+        component_inits=[path => (; spare=0.25)])
+    @test brm_start(rk, (;); base=:prior_median) ≈ [0.75]
+end
+
 @testset "native component starts and scalar prior medians" begin
     saved = deepcopy((START_DATA, START_TOP, START_COMPONENTS))
     rk = RKBRMI(START_BUILDER(START_DATA))
