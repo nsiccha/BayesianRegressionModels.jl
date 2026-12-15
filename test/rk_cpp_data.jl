@@ -47,6 +47,11 @@ end
         @test native.zone_fit_levels == sort(unique(zone))
         @test native.zone_fit_levels[native.zone_level] == zone
     end
+    # Julia also accepts strings. A first-fit C++ entry needs a numeric port
+    # for the original column, even though its derived codes are integers.
+    strings = RKBRMI(grouped(observations(["west", "east", "west"])))
+    @test entry_data(rk_bound_plan(strings); derived=true).zone_level == [2, 1, 2]
+    @test_throws "numeric scalar or dense numeric array" cpp_entry(strings; want=:data)
     if CPP_DATA_CXX === nothing
         @test_skip "c++ compiler required for group code comparison"
     else
@@ -101,17 +106,22 @@ end
         y .~ Normal.(mu, 1.0)
     end
     d = (; g1=[30, 10, 30], g2=[10, 20, 20], y=zeros(3))
-    weights = (; w1=[1.0, 2.0, 0.0], w2=[2.0, 1.0, 3.0])
-    for model in (unweighted(d), weighted_groups(merge(d, weights)))
+    weights = (; w1=[1.0, 2.0, 0.0], w2=[2.0, 3.0, 1.0])
+    for (model, group, total) in (
+            (unweighted(d), :b_mm__g1__g2_groups, fill(2.0, 3)),
+            (weighted_groups(merge(d, weights)), :b_mm__g1__g2__w__w1__w2_groups,
+                weights.w1 .+ weights.w2))
         rk = RKBRMI(model)
         decl = entry_data(rk; derived=false)
         native = Base.invokelatest(prepare(entry_kernel(rk; want=:data)), decl)
         _assert_prep_matches(native, decl, rk)
-        @test native.b_mm__g1__g2_groups_g1_level == [3, 1, 3]
-        @test native.b_mm__g1__g2_groups_g2_level == [1, 2, 2]
         header = cpp_header(cpp_entry(rk; want=:data, name=:member_data))
-        @test occursin("rk_b_mm__g1__g2_groups_g1_level", header)
-        @test occursin("rk_b_mm__g1__g2_groups_g2_level", header)
+        for (suffix, expected) in ((:g1_level, [3, 1, 3]), (:g2_level, [1, 2, 2]),
+                                   (:total, total))
+            field = Symbol(group, :_, suffix)
+            @test native[field] == expected
+            @test occursin("rk_$field;", header)
+        end
     end
 end
 
