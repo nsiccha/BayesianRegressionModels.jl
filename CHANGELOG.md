@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.25
+
+- When you omit the response data, the `SBBRMI` warning names only the
+  `restricted` priors Stan keeps as sampled parameters. A half-normal prior
+  that Stan draws directly no longer triggers a sampler warning.
+
 ## 0.3.24
 
 - `adaptive_centering_problem` now accepts a fixed marginal SD such as
