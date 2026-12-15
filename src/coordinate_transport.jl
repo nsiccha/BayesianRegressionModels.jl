@@ -79,10 +79,11 @@ Base.@nospecializeinfer _rk_coordinate_records(@nospecialize(rk::RKBRMI);
 # declarations it names, or when it names none.
 function _rk_fitted_records!(records, rk)
     fitted = Set{Symbol}(_rk_record_root(name) for name in _rk_layout_coordinate_names(rk))
-    filter!(records) do record
-        roots = _rk_record_roots(record)
-        isempty(roots) || !isdisjoint(roots, fitted)
-    end
+    filter!(record -> _rk_record_in_layout(record, fitted), records)
+end
+function _rk_record_in_layout(record, fitted)
+    roots = _rk_record_roots(record)
+    isempty(roots) || !isdisjoint(roots, fitted)
 end
 _rk_complete_records(plan) = _rk_coordinate_records(plan; term_starts=true, adaptive=true)
 _rk_coordinate_records(plan; term_starts=false, adaptive=false) =

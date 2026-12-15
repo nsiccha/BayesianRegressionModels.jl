@@ -1,16 +1,20 @@
 # Authored component paths share one address grammar and prior environment on
 # both backends. Native layout transforms remain responsible for constraints.
-function _brm_rk_start_scopes!(scopes, source, records, path=())
+function _brm_rk_start_scopes!(scopes, source, records, values, path=())
     for record in records
         record.kind === :submodel || continue
         metadata = get(record, :component, nothing)
         metadata === nothing && continue
         address = (path..., record.target)
         call = last(getargs(parent(_brm_operation(source, record.target))))
+        # A fitted call can have generated locals. The constrained values
+        # give the fitted declarations at this particular call path.
+        local_values = getproperty(values, record.target)
+        locals = filter(r -> _rk_record_in_layout(r, keys(local_values)), metadata.coordinates)
         scopes[address] = (; source=metadata.source, call,
-            definition=metadata.definition, constants=(;), records=metadata.coordinates,
+            definition=metadata.definition, constants=(;), records=locals,
             plan=metadata.plan)
-        _brm_rk_start_scopes!(scopes, metadata.source, metadata.coordinates, address)
+        _brm_rk_start_scopes!(scopes, metadata.source, locals, local_values, address)
     end
     scopes
 end
@@ -167,7 +171,7 @@ _brm_rk_scope_owner(scope) = (; plan=scope.plan)
 function _brm_rk_start_components!(writes, effects, rk, records, values, inits,
         component_inits, base; lenient=false)
     isempty(component_inits) && !_brm_start_prior_requested(base) && return nothing
-    scopes = _brm_rk_start_scopes!(Dict{Tuple,Any}(), parent(rk), records)
+    scopes = _brm_rk_start_scopes!(Dict{Tuple,Any}(), parent(rk), records, values)
     starts = _brm_component_start_inits(scopes, component_inits)
     fitted = _rk_fitted_state(rk)
     environment = _brm_component_start_envs(parent(rk), inits, scopes, starts;
