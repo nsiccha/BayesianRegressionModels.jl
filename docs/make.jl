@@ -63,8 +63,9 @@ function Documenter.Selectors.runner(::Type{WriteBRMAssets}, doc::Documenter.Doc
     let mod = Module(:MonsterDownloads)
         Core.eval(mod, :(using BayesianRegressionModels, Distributions, StanBlocks))
         Base.include(mod, joinpath(@__DIR__, "..", "research", "monster", "reproduce.jl"))
-        Base.invokelatest(getfield(mod, :write_monster_stan_files),
-            joinpath(build, "public", "downloads"))
+        Base.invokelatest() do
+            mod.write_monster_stan_files(joinpath(build, "public", "downloads"))
+        end
     end
 
     # Documenter validates the JAX module in its build directory before VitePress

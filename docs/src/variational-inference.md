@@ -125,7 +125,7 @@ reports that the rule fired, which is not a proof that a slow drift has settled.
 ```@eval
 let figures = Main.BRMDocsComparisons.example_module(:variational_inference_figures)
     Base.include(figures, joinpath(Main.BRMDocsComparisons.REPOSITORY_ROOT, "research", "variational_inference", "figures.jl"))
-    Main.BRMDocsComparisons.figure(Base.invokelatest(figures.elbo);
+    Main.BRMDocsComparisons.figure(Base.invokelatest(() -> figures.elbo());
         caption="Trimmed ELBO means over optimization windows: blue exploring, orange settling, neutral ink polishing.")
 end
 ```
