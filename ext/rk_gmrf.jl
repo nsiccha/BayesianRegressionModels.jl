@@ -88,6 +88,12 @@ ReactiveKernels.@kernel function _gmrf_logjac(u, shape, spatial_length,
     return 0.0
 end
 
+# A field no likelihood term reads is not sampled, and BRM has no draw of it.
+ReactiveKernelsPPL.sampling_draw(::Random.AbstractRNG,
+        ::Union{BRM._BRMGMRFLaw,BRM._BRMGMRFVecchiaLaw,BRM._BRMGMRFMultiresolutionLaw}) =
+    throw(ArgumentError("BRM draws no `gmrf` field from its prior: the field has a " *
+        "density and no generator"))
+
 function ReactiveKernelsPPL.sampling_geometry(::Type{BRM._BRMGMRFLaw}, args, shape)
     dimension = :($(args[4]).ncoordinates)
     dimensions = isempty(shape) ? (dimension,) : shape

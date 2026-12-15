@@ -912,7 +912,7 @@ function BRM.rk_logdensity_problem(backend::BRM.RKBRMI;
         ad_backend,
         u0=nothing)
     _rk_require_density(backend, "rk_logdensity_problem")
-    u0 = something(u0, BRM._rk_preparation_point(backend))
+    u0 = @something u0 BRM._rk_preparation_point(backend)
     translated = _rk_translated(backend)
     query = prepare_sampler(backend.model, translated, u0; backend=ad_backend)
     RKLogDensityProblem(query)
@@ -1363,7 +1363,7 @@ end
 function _rk_retained_pointwise_prepared(state)
     lock(state.lock) do
         state.cached[] === nothing || return state.cached[]
-        u0 = something(state.u0, BRM._rk_preparation_point(state.backend))
+        u0 = @something state.u0 BRM._rk_preparation_point(state.backend)
         state.cached[] = prepare_sampler(state.backend.model,
             _rk_translated(state.backend), u0; backend=state.ad_backend,
             retain=(:pointwise,))

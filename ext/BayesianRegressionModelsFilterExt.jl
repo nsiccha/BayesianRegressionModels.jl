@@ -43,7 +43,7 @@ function BRM.brm_filter(model::Union{BRM.BRMI,BRM.RKBRMI}; parameters=nothing,
         ensemble=nothing, weights=nothing, inputs=(), groups=(;), drifting=(),
         rng=Xoshiro(), particles=1000, history_limit=32)
     rk = backend(model)
-    observations = Tuple(BRM._rk_observed_names(rk.plan))
+    observations = Tuple(BRM._rk_conditioned_names(rk.plan))
     inputs = Tuple(Symbol.(inputs))
     source = BRM._rk_target_model(rk)
     columns = BRM.rk_bound_data(rk)
