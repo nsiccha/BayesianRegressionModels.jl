@@ -3294,11 +3294,11 @@ function _rk_fit_twin!(derived::Vector{_RKDerivedSpec},
 end
 
 # The fit-role input of `vname`, bound to `values` (already the training
-# values on a frozen replay). `columns` are the plan's bound columns: a
-# regression plan's, or a value plan's (`_RKValuePlan`), which hold any value.
+# values on a frozen replay). A whole matrix binds alongside the other
+# named inputs. Only vectors belong in the regression column dictionary.
 function _rk_fit_input!(derived::Vector{_RKDerivedSpec},
         columns::AbstractDict{Symbol}, taken::Set{Symbol},
-        vname::Symbol, values::AbstractVector)
+        vname::Symbol, values::AbstractArray)
     label = _rk_fit_label(vname)
     for spec in derived
         spec.label === label && return spec.name
@@ -9687,7 +9687,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     columns = Dict{Symbol,AbstractVector}()
     derived = _RKDerivedSpec[]
     taken = union(Set{Symbol}(predictor_order), parameter_names,
-        assignment_names, Set{Symbol}(spec.name for spec in vector_specs))
+        assignment_names, Set{Symbol}(spec.name for spec in vector_specs), Base.keys(context.data))
     components = _rk_predictor_components(brmi, context, predictor_order,
         columns, derived, taken, parameters)
     predictor_specs, prior_specs = components.predictors, components.priors
@@ -10080,9 +10080,11 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     _rk_gate_name_hygiene!(predictor_specs, parameters, assignments,
         derived, columns, response_specs,
         [vector_specs; implicit_vectors; components.vectors])
+    inputs = _rk_predictor_inputs(context.data, predictor_specs)
+    prior_reads = _rk_prior_read_values!(derived, columns, inputs, taken, prepared,
+        context.data, prior_specs)
     _RKStructuralPlan(response_specs, predictor_specs, prior_specs,
         parameters, assignments, derived, columns, n_obs, ranef_buckets,
         [vector_specs; implicit_vectors; components.vectors],
-        r2d2_specs, hs_specs, _rk_predictor_inputs(context.data, predictor_specs),
-        _rk_prior_read_values!(derived, columns, taken, prepared, context.data, prior_specs))
+        r2d2_specs, hs_specs, inputs, prior_reads)
 end

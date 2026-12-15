@@ -982,6 +982,117 @@ end
     @test rk_program(RSM.summary_prior(; location=1.7)(LDATA)) != rk_program(RSM.summary_prior(; location=2.9)(LDATA))
 end
 
+@stestset "a predictor also supplies a fitted MvNormal mean, scale or covariance" begin
+    # BRM 0.2.227. The predictor uses the new rows. Its prior keeps the fitted
+    # array, even if the new rows give a negative scale or a nonsquare matrix.
+    x = [0.6, 0.2, 0.9]
+    S = [1.0 0.1 0.0; 0.1 1.2 -0.1; 0.0 -0.1 1.0]
+    model(law) = brm(quote
+        mu ~ 0 + x
+        $law
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(mu[i] + z[1], 0.7)
+        end
+    end; mod=@__MODULE__)
+    for (shared, separate, original, changed) in (
+            (:(z ~ MvNormal(x, 0.8)), :(z ~ MvNormal(a, 0.8)), x, [-0.2, 0.7]),
+            (:(z ~ MvNormal(zeros(3), x)), :(z ~ MvNormal(zeros(3), a)), x, [-0.2, 0.7]),
+            (:(z ~ MvNormal(x)), :(z ~ MvNormal(a)), S, [0.1 0.2 0.3; 1.0 -2.0 0.5]))
+        training = (; x=original, y=[-0.1, 0.3, 1.0])
+        new = (; x=changed, y=[0.4, 0.5])
+        build = model(shared)
+        fit = RKBRMI(build(training))
+        state = brm_fitted_state(fit)
+        @test only(values(state.fitted.values)) == original
+        @test !haskey(state.scalars, :x)
+        reference = RKBRMI(model(separate)(merge(new, (; a=copy(original)))))
+        u = rk_point(reference)
+        expected = sampler_query(reference)(u)
+        @test isfinite(expected)
+        for replay in (reprocess(fit, new), RKBRMI(build(new), state))
+            @test :z in authored_roles(rk_bound_plan(replay)).fitted
+            @test rk_bound_data(replay).x == changed
+            @test sampler_query(replay)(u) ≈ expected atol=1e-12 rtol=1e-12
+        end
+    end
+end
+
+@stestset "a fitted prior array keeps its source when predictor inputs change" begin
+    # Vector columns and matrix inputs share a namespace in an RK artifact.
+    S = [1.0 0.1 0.0; 0.1 1.2 -0.1; 0.0 -0.1 1.0]
+    v = [0.6, 0.2, 0.9]
+    y = [-0.1, 0.3, 1.0]
+    for (formula, prior, design, design_fit) in (
+            (:(0 + design + design_fit), :(z ~ MvNormal(design)), S, v),
+            (:(0 + design + design_fit), :(z ~ MvNormal(design, 0.8)), v, S),
+            (:(0 + standardize(design) + design_fit), :(z ~ MvNormal(design, 0.8)), v, S))
+        build = brm(quote
+            mu ~ $formula
+            $prior
+            y .~ Normal.(mu, 1.0)
+        end; mod=@__MODULE__)
+        model = build((; design, design_fit, y))
+        inputs = BRM.rk_artifact_inputs(BRM.emit_rk_artifact(model; case_id="prior-name"))
+        @test inputs[:design] == design
+        @test inputs[:design_fit] == design_fit
+        @test count(==(design), values(inputs)) == 2
+    end
+
+    # The scale is a fitted value in its own right even when it reads two
+    # columns. The predictor uses the new rows of both columns.
+    build = @brm begin
+        tt = t .+ t2
+        mu ~ 0 + tt
+        z ~ MvNormal(zeros(3), tt)
+        y .~ Normal.(mu, 1.0)
+    end
+    fit = RKBRMI(build((; t=v, t2=reverse(v), y)))
+    state = brm_fitted_state(fit)
+    new = (; t=[-0.2, 0.7], t2=[-0.3, 0.6], y=[0.4, 0.5])
+    @test only(values(state.fitted.values)) == v + reverse(v)
+    for replay in (reprocess(fit, new), RKBRMI(build(new), state))
+        @test rk_bound_data(replay).z_length == 3
+        # RKPPL exposes the bound design matrix. It can fold the
+        # intermediate tt into that matrix (test/matrix_predictor.jl).
+        @test rk_bound_data(replay).X_mu == hcat(new.t + new.t2)
+        @test brm_fitted_state(replay).fitted.values == state.fitted.values
+    end
+end
+
+@stestset "a fitted MvNormal scale reads the training rows" begin
+    # The new predictor has negative mean. That is a bad scale for a fresh
+    # prior but does not change the prior already fitted on the original rows.
+    training = (; x=[0.6, 0.2, 0.9], y=[-0.1, 0.3, 1.0])
+    new = (; x=[-0.8, -0.2], y=[0.4, 0.5])
+    model(location, scale) = brm(quote
+        mu ~ 0 + x
+        z ~ MvNormal($location, $scale)
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(mu[i] + z[1], 0.7)
+        end
+    end; mod=@__MODULE__)
+    avg = sum(training.x) / length(training.x)
+    for (location, source, scale) in ((:x, :(mean(x)), avg),
+            (:(zeros(3)), :(mean(x)), avg), (:(zeros(3)), :(x[2]), training.x[2]))
+        build = model(location, source)
+        fit = RKBRMI(build(training))
+        state = brm_fitted_state(fit)
+        @test any(x -> x isa Real && x ≈ scale, values(state.fitted.values))
+        @test !haskey(state.scalars, :x)
+        @test_throws "needs σ > 0" RKBRMI(build(new))
+        @test_throws "needs σ > 0" reprocess(fit, new; freeze_constants=false)
+        kept = location === :x ? training.x : zeros(3)
+        reference = RKBRMI(model(:a, scale)(merge(new, (; a=kept))))
+        u = rk_point(reference)
+        expected = sampler_query(reference)(u)
+        @test isfinite(expected)
+        for replay in (reprocess(fit, new), RKBRMI(build(new), state))
+            @test rk_bound_data(replay).x == new.x
+            @test sampler_query(replay)(u) ≈ expected atol=1e-12 rtol=1e-12
+        end
+    end
+end
+
 @stestset "a level count is an input" begin
     # Three and four levels of one ordinal column, and of one response. The
     # densities are RK-against-Stan parity's (`rk_parity.jl`, `mo_shared_column.jl`).

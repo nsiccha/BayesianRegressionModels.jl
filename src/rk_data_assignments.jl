@@ -147,7 +147,7 @@ _rk_design_reads(prepared) = union!(
 # Defines what the priors as authored read from data arrays in `derived`, whose
 # data assignments the emitter writes first, and returns the generated inputs, each
 # with the data array it copies.
-function _rk_prior_read_values!(derived, columns, taken, prepared, data::AbstractDict, population_priors)
+function _rk_prior_read_values!(derived, columns, inputs, taken, prepared, data::AbstractDict, population_priors)
     arrays, summaries = Set{Symbol}(), Dict{Symbol,Tuple{Any,Symbol}}()
     law_inputs = Set{Symbol}()
     for parameter in prepared.parameters
@@ -171,8 +171,10 @@ function _rk_prior_read_values!(derived, columns, taken, prepared, data::Abstrac
     for (_reduction, source) in Base.values(summaries)
         source in design || push!(arrays, source)
     end
-    fit_copy(source) = _rk_fit_input!(derived, columns, taken, source,
-        _brm_fit_input_source(source, data[source]))
+    function fit_copy(source)
+        value = _brm_fit_input_source(source, data[source])
+        _rk_fit_input!(derived, value isa AbstractVector ? columns : inputs, taken, source, value)
+    end
     values, generated = Dict{Symbol,Any}(), Symbol[]
     for source in sort!(collect(arrays); by=string)
         name = _rk_prior_array_name(source)
