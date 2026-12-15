@@ -82,6 +82,10 @@ input names and order; additional values frozen for caching stay internal.
   weights and the rows' totals. A design with absent members (`missing`
   labels) then binds to the fit's graph, which declares those columns without
   `missing`, under the same input names as one without.
+- For an HSGP axis with `rows=`, the binder validates the raw column, then
+  supplies its numeric axis. It omits the raw input when the fit's graph
+  reads it only through values already supplied. The design may then hold
+  `missing` in rows outside the mask even when the fit's axis was complete.
 - `binder.fitted` holds the inputs no design changes (the training columns
   behind fitted anchors, a `car(...)` term's fitted graph, `constant(...)`
   values, a resampled grouping's fitted level set). Bind them once with
@@ -124,8 +128,7 @@ struct RKDesignBinder
     held_out::Tuple{Vararg{Symbol}}
     # The fit's data columns: what a design's kind is read from.
     columns::Vector{Symbol}
-    # Raw `mm(...)` member columns no cut of the fit's graph reads
-    # (`_rk_unread_member_columns`), left out of `binder(design)`.
+    # Raw columns no cut of the fit's graph reads, left out of `binder(design)`.
     unread::Vector{Symbol}
     fitted::NamedTuple
     # The values a cut supplies for the resampled groupings' new levels, by
@@ -198,7 +201,7 @@ Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
         for (name, input) in _brm_named_entries(levels.inputs))
     sites = _rk_condition_sites(rk, conditions, redrawn, Tuple(held_out))
     RKDesignBinder(rk, groups, sites, Tuple(held_out), sort!(collect(training)),
-        _rk_unread_member_columns(rk), merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
+        _rk_unread_design_columns(rk), merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
         _RKOnce(), Dict{Any,Any}(), ReentrantLock())
 end
 
@@ -270,18 +273,21 @@ Base.@nospecializeinfer function (binder::RKDesignBinder)(@nospecialize(design))
     merge(NamedTuple{kept}(_rk_plan_columns(plan)), binder.levels.values)
 end
 
-# The raw `mm(...)` member columns (labels and supplied weights) that no cut of
-# the fit's graph reads: each statement reading one is a data-only definition
-# among the fit's bound inputs (the members' level positions, their weights and
-# the rows' totals, `src/rk_values.jl`, and the block's joint level set), whose
-# values a design's inputs hold. A `missing` label or weight (an absent member,
-# decision 0wliplh) makes such a column `Union{Missing,…}`, an element type the
-# fit's graph does not declare, and ReactiveKernels checks every bound input
-# against its declaration (rkppl-use §1), so `binder(design)` leaves these
-# columns out, for every design, so its names do not depend on whether one has
-# absent members (snag `rkppl-fitted-gra-9f428b0c`).
-Base.@nospecializeinfer function _rk_unread_member_columns(@nospecialize(rk::RKBRMI))
+# An absent mm member or a masked HSGP row can give a raw input an element
+# type the fit's graph does not declare. RK checks every bound input, even
+# when the cut reads only the level positions, weights or numeric axis.
+# Omit the raw column for every design if each reader is itself bound.
+Base.@nospecializeinfer function _rk_unread_design_columns(@nospecialize(rk::RKBRMI))
     candidates = Set{Symbol}()
+    derived = isempty(_rk_replay_predictors(rk.plan)) ? () : _rk_plan_derived(rk.plan)
+    for spec in derived
+        expr = spec.expression
+        Meta.isexpr(expr, :_rk_data_preparation, 2) &&
+            expr.args[1] === :brm_hsgp_masked_axis || continue
+        source = expr.args[2]
+        # A model assignment supplies its own raw value inside the graph.
+        any(d -> d.name === source, derived) || push!(candidates, source)
+    end
     for bucket in _rk_replay_buckets(rk.plan)
         grouping = bucket.grouping
         grouping.form === :mm || continue
