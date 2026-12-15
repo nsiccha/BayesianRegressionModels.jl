@@ -1656,8 +1656,12 @@ _brm_plate_indexed(x, i) = Meta.isexpr(x, :ref, 2) && x.args[2] === i
 
 # Keep slices distinct from names until the entire cell has been rewritten.
 # In `v[i] + sum(v)` only the second v is then a free read, in either order.
+# A prior address reads no value: its slots name a target, a term and a
+# component, so `time` in `length_scale(field, gmrf(…, time[p]), time)` leaves
+# the slice `time[p]` its own name. Only the law or value it is given is read.
 function _brm_plate_formals(positionals, aliases, body, rewritten)
-    reads = _brm_cell_value_refs!(Set{Symbol}(), rewritten)
+    reads = _brm_cell_value_refs!(Set{Symbol}(), Expr(:block, (_is_prior_address_statement(stmt) ?
+        _brm_prior_statement_value(stmt) : stmt for stmt in rewritten.args)...))
     # A generated alias must also avoid an inner binding that could hide it.
     taken = _brm_body_names!(Set{Symbol}(), body)
     params = Symbol[]
@@ -2489,6 +2493,9 @@ end
 _brm_statement_lhs(x) = _brm_is_doc(x) ? _brm_statement_lhs(x.args[4]) :
     isxcall(x, :~) || isxcall(x, :.~) ? x.args[2] :
     Meta.isexpr(x, :(=), 2) ? x.args[1] : nothing
+# What a prior statement reads: its law, or the value it is set to.
+_brm_prior_statement_value(x) = _brm_is_doc(x) ? _brm_prior_statement_value(x.args[4]) :
+    Meta.isexpr(x, :(=), 2) ? x.args[2] : Expr(:tuple, x.args[3:end]...)
 _is_prior_address_statement(x) =
     (lhs = _brm_statement_lhs(x); _is_optional_prior_lhs(lhs) || _is_effect_lhs(lhs))
 # A bare `:` reaches the macro as an ordinary Symbol, so the address vector

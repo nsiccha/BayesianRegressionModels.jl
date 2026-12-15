@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.17
+
+- **Breaking**, for code written on a generated `_N` name: an `@plate` cell
+  that slices a column, `time[p]`, and names the same column bare in a prior
+  address, such as the component selector in `length_scale(field, gmrf(…,
+  time[p], …), time) ~ …`, keeps the column's name again. Since 0.2.567 the
+  slice was bound as `time_3`, so a cell field was called
+  `gmrf_field_east_north_time_3_channel` instead of
+  `gmrf_field_east_north_time_channel`, and `integrate=`, coordinate names and
+  fitted states used that name (snag `gmrf-cell-field-0112d4b3`).
+  - Write `integrate=` and priors on the authored name. A fitted state saved
+    from such a model by 0.2.567 to 0.3.16 holds the `_3` name, which the
+    model no longer has: refit it.
+  - A prior address now reads no value: it names a target, a term and a
+    component. Its law or the value it is set to is still a read, so a cell
+    whose law reads the whole column, `LogNormal(log(maximum(time)), 0.6)`,
+    keeps the slice apart from the column, as `v[i] + sum(v)` does. Such a
+    cell's field is still named after the slice, `…_time_3_channel`.
+
 ## 0.3.16
 
 - **Breaking:** a formula term over an expression is named after the
