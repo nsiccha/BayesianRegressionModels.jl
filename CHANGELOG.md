@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.20
+
+- **Wrong results, fixed: refit a model where the law of a declared parameter
+  has a dotted call of matrices, such as `T[1:2, 1:2] .~ Normal.(p .* A, 1)`
+  or `b ~ Normal(sum(A .* B), 1)`.** The backends dropped the dot there and
+  computed Julia's undotted call, without a message. The laws of observations,
+  assignments and dotted calls with a number on one side were right.
+  - SBBRMI emitted Stan's matrix product `p * A` for `p .* A`. This needs two
+    matrices whose matrix product has the shape of the product per entry, such
+    as two square ones, or any two that fit inside a `sum`.
+  - RKBRMI did so for `p .* r` of two declared matrices, and computed `p .^ 2`
+    of a declared square matrix as the matrix power `p ^ 2`.
+- Such laws of vectors and matrices that failed now run: `q .* x` and `q ./ w`
+  on SBBRMI, `exp.(p)` of a declared matrix and `q .^ 2` of a declared vector on
+  RKBRMI, and `x .* w` of two data vectors on both. RKBRMI still refuses a law
+  that combines a data array with a declared parameter.
+- RKBRMI builds a declared matrix whose law has the matrix power `p ^ 2`. It
+  failed with an internal `UndefVarError`.
+
 ## 0.3.19
 
 - **Breaking**, for code written on a generated `_N` name: an `@plate` cell

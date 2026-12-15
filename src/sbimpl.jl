@@ -1813,7 +1813,7 @@ function _sb_effect_prior_arg(x::ExprColumn)
         end
         value isa Real && return value
     end
-    _sb_prior_call(getf(x), args, kwargs)
+    _sb_prior_call(x, args, kwargs)
 end
 
 # The Stan call for a lowered prior argument. A Julia callable Stan spells
@@ -1830,6 +1830,17 @@ function _sb_prior_call(f, args, kwargs)
     isempty(kwargs) || insert!(call.args, 2,
         Expr(:parameters, (Expr(:kw, key, value) for (key, value) in pairs(kwargs))...))
     call
+end
+
+# The call of `x` on its lowered arguments. A dotted operator keeps its dot, as
+# in an observation's arguments (`_sb_scalar_expr`): Stan's `*`, `/` and `^` of
+# two matrices are not one value per entry.
+function _sb_prior_call(x::ExprColumn, args, kwargs)
+    f = getf(x)
+    call = _sb_prior_call(f, args, kwargs)
+    _brm_is_dotted(x) && length(args) == 2 && f in (+, -, *, /, ^) &&
+        Meta.isexpr(call, :call, 3) && first(call.args) === f || return call
+    Expr(:call, Symbol(".", nameof(f)), call.args[2:end]...)
 end
 
 function _sb_prior_call(call::_BRMBroadcastCall, args, kwargs)
@@ -5982,7 +5993,7 @@ _sb_prior_arg_named(x, d) = error(
 _sb_prior_arg_backing_error(x, d) = string(
     "sbimpl: prior arg `$(name(x))` is backed by $(typeof(d)); ",
     "prior args must be literals, data, or already-declared model values.")
-_sb_prior_arg(x::ExprColumn) = _sb_prior_call(getf(x),
+_sb_prior_arg(x::ExprColumn) = _sb_prior_call(x,
     map(_sb_prior_arg, getargs(x)), map(_sb_prior_arg, getkwargs(x)))
 _sb_prior_arg(x::AbstractVector) = _sb_list(x, map(_sb_prior_arg, x))
 _sb_prior_arg(x) = error("sbimpl: unsupported prior-arg shape $(typeof(x))")
