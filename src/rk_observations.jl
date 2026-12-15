@@ -149,8 +149,11 @@ _rk_plan_summary(plan::_RKHeldOutPlan) =
 # lowering of this model while it fits others (`_rk_split_predictors`).
 Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI); held_out=(),
         fitted_constants=(_name, _source) -> nothing, inactive=())
-    task_local_storage(_RK_INACTIVE_PREDICTORS, Set{Symbol}(inactive)) do
+    previous = _brm_enter_task_local!(_RK_INACTIVE_PREDICTORS, Set{Symbol}(inactive))
+    try
         _brm_rk_role_plan(brmi, held_out, fitted_constants)
+    finally
+        _brm_leave_task_local!(_RK_INACTIVE_PREDICTORS, previous)
     end
 end
 Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI), held_out,
