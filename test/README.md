@@ -2903,9 +2903,10 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
 and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a matching static
-Enzyme plugin to compile and execute the unconstrained gradients too;
-`RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools, and
-`RK_CPP_BOOST_INCLUDE` names the Boost headers required by loggamma/digamma.
+Enzyme plugin to compile and execute the unconstrained gradients too.
+`RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools. The test uses
+`boost_jll` for the loggamma and digamma headers by default. Set
+`RK_CPP_BOOST_INCLUDE` to use another Boost include directory.
 Each export is reused with changed codes, bounds and lengths, including empty
 vectors. It uses the same JAX environment
 variables and requires a `c++` compiler.
