@@ -293,8 +293,12 @@ end
 
 function shape_loop_depths!(depths, ex, depth=0)
     ex isa Expr || return depths
-    if ex.head === :call && occursin("brm_test_measured_hypot", string(ex.args[1]))
-        push!(depths, depth)
+    if ex.head === :call
+        f = first(ex.args)
+        if f === :brm_test_measured_hypot ||
+                (Meta.isexpr(f, :., 2) && last(f.args) == QuoteNode(:brm_test_measured_hypot))
+            push!(depths, depth)
+        end
     end
     next = depth + (ex.head in (:for, :while))
     foreach(arg -> shape_loop_depths!(depths, arg, next), ex.args)
@@ -344,11 +348,13 @@ end
             @test probe.shape_calls[] == probe.scale_calls[] == 0
         end
         if n == 6
-            generated = code_expr(query)
-            depths = probe.shape_loop_depths!(Int[], generated)
+            # A generated callable can contain the loop. Walk its printed
+            # body as Julia syntax so only direct calls to the probe count.
+            generated = string(code_expr(query))
+            depths = probe.shape_loop_depths!(Int[], Meta.parse(generated))
             @test !isempty(depths)
             @test all(d -> row_alpha ? d > 0 : d == 0, depths)
-            @test !occursin("_rng", string(generated))
+            @test !occursin("_rng", generated)
         end
     end
 end
