@@ -37,15 +37,24 @@ instead of failing at run time.
   `scale` in `sd(mu, g) ~ Exponential(scale)`, the `nu` of a Student-t block,
   an R2D2 term's allocation, the assignment that computes a prior's argument.
   An AR(1) block states `phi = tanh(phi_raw)` above its `@scan`. The
-  coordinates keep their names and, with the one exception below, their order;
-  the density is unchanged.
-- **Breaking:** the coordinates of the correlation factor `Omega` of
-  `hsgp(x; by=g, cor=Omega)` stand before the coefficients of the term that
-  reads it. Through 0.3.14 they came after every block. Read draws by
-  coordinate name (`rk_draw_values`, the names of `rk_logdensity_problem`),
-  not by a column position kept from an earlier version. A fitted state of
-  such a model stored by an earlier version is refused with the row order
-  that carries its draws over.
+  coordinates keep their names and, with the two exceptions below, their
+  order; the density is unchanged.
+- **Breaking:** two kinds of coordinates change place, because the term that
+  reads them stood first through 0.3.14:
+  - a sampled value that the prior of an `hsgp` or `gmrf` term reads stands
+    before that term's hyperparameters, with the sampled parameters declared
+    above it: `s0` in `sd(mu, hsgp(x)) ~ Exponential(s0)`, or in the scale or
+    length-scale prior of a `gmrf` field. Through 0.3.14 the term's
+    hyperparameters came first. `brm_laplace_problem` names its population
+    coordinates in the same order;
+  - the correlation factor `Omega` of `hsgp(x; by=g, cor=Omega)` stands
+    before the coefficients of the term that reads it. Through 0.3.14 it came
+    after every block.
+
+  Read draws by coordinate name (`rk_draw_values`, the names of
+  `rk_logdensity_problem`), not by a column position kept from an earlier
+  version. A fitted state of such a model stored by an earlier version is
+  refused with the row order that carries its draws over.
 - A model with an omitted response is the same program as the fit of every
   response, with that response not conditioned. `rk_generated_draws`,
   `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their

@@ -51,8 +51,10 @@ end
         ([:sigma, :spatial_length, :temporal_length], scaled,
             [log(median(Exponential(0.7))), 0.0, 0.0]),
         ([:sigma, :temporal_length], known, [0.0, 0.7]),
-        ([:sigma, :spatial_length, :temporal_length, :s0], reader,
-            [log(median(Exponential(exp(1)))), 0.0, 0.0, 1.0]))
+        # `s0` stands above the field whose scale prior reads it: an RKBRMI
+        # program states each name above its first read (BRM 0.3.15).
+        ([:s0, :sigma, :spatial_length, :temporal_length], reader,
+            [1.0, log(median(Exponential(exp(1)))), 0.0, 0.0]))
     for (locals, model, values) in expected
         rk, _, _ = gmrf_rk_build(model)
         target = brm_laplace_problem(rk; ad_backend=START_AD, integrate=(FIELD,))
