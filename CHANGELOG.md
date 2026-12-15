@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.30
+
+- In non-centered imputation with lower bounds, each free entry's density
+  correction now reads only its own row and shared inputs. When a predictor
+  gathers rows from different subjects, `brm_nlme_model` can assign each
+  entry to its source subject. A total that couples subjects is still
+  rejected. Saved fits and checkpoint identities keep their meaning.
+
 ## 0.3.29
 
 - **Breaking:** The Stan backend now requires StanBlocks 0.2.112. Rebinding
