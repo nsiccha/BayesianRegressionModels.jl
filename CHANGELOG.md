@@ -54,6 +54,12 @@ instead of failing at run time.
 - **Breaking:** the draws of `rk_generated_draws` and `rk_prior_draws` for a
   given seed change, because RKPPL's generated-quantity query draws them now.
   Their joint law is the same.
+- `rk_prior_draws` still refuses a prior with a `family_by` law whose
+  restriction keeps a mass that moves with a sampled value, and now names
+  every declaration the fit keeps: for
+  `q ~ family_by(k, restricted(Normal(m, 1.0), 0.5, Inf), Gamma(2.0, 1.0))` it
+  lists `m, q` (before, `q`). Such a law states a density and no draw, so the
+  sampler fits `q` and the `m` its law reads.
 - **Breaking:** a value that reads a generated parameter is a generated
   quantity. `rk_draw_values(rk, U, names)` on a matrix of fitted draws refuses
   it and names `rk_generated_draws`; before, the fitted program did not
