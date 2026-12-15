@@ -2412,7 +2412,10 @@ function _sb_plan_vector_prior(@nospecialize(brmi), target)
     lhs, rhs = getargs(op, 2)
     lhs isa NamedColumn && parent(lhs) isa MissingColumn && rhs isa ExprColumn || return false
     f = getf(rhs)
-    f === _brm_vector_prior || f isa _BRMMatrixMarker || (f isa Type && f <: MvNormal)
+    # A covariance factor also has a fixed shape when a named scalar
+    # supplies its scale. It cannot be an omitted row response.
+    f === _brm_vector_prior || f isa _BRMMatrixMarker ||
+        f === LKJCovarianceFactor || (f isa Type && f <: MvNormal)
 end
 
 _sb_plan_statements(x::Expr) = x.head === :block ? x.args : (x,)

@@ -1977,6 +1977,18 @@ end
     @test plan.columns[:other] == data.other
     @test plan.columns[:x] == data.x
     @test plan.columns[:y] == data.y
+    pair = merge(data, (; short=[1.0, 0.3, 0.4]))
+    both = BRM._brm_rk_plan(@brm pair begin
+        mu ~ 1 + x
+        eta ~ 1 + other
+        independent ~ 1 + other
+        y .~ Normal.(mu, 1)
+        short .~ Normal.(eta, 1)
+    end)
+    @test both.columns[:y] == data.y
+    @test both.columns[:short] == pair.short
+    @test [p.name for p in both.regression.predictors] == [:mu, :eta, :independent]
+    @test BRM._rk_emit_ast(both) isa BRM._RKEmittedProgram
 end
 
 @stestset "LKJ factor + joint plan shape" begin
@@ -2023,6 +2035,26 @@ end
     @test joint.family === :mvnormal_cholesky
     @test (joint.predictor, joint.extra_predictors) == (:mu1, [:mu2])
     @test [p.name for p in extra.predictors] == [:mu1, :mu2, :mu3]
+    short = merge(dfj, (; other=[1.0, 0.7, 0.2], second=[-0.1, 0.2, 0.5]))
+    independent = BRM._brm_rk_plan(@brm short begin
+        mu3 ~ 1 + other + second
+        mu1 ~ 1 + x
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
+    @test independent.n_obs == length(dfj.y1)
+    @test independent.columns[:other] == short.other
+    @test independent.columns[:second] == short.second
+    @test only(independent.responses).extra_predictors == [:mu2]
+    # A column also used in a joint mean still has to align.
+    @test_throws ErrorException BRM._brm_rk_plan(@brm short begin
+        mu3 ~ 1 + other + second
+        mu1 ~ 1 + x
+        mu2 ~ 1 + other
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
     # Omitted scale_prior defaults to Exponential(1); shape rides.
     plan = BRM._brm_rk_plan(@brm dfj begin
         mu1 ~ 1 + x
@@ -2143,6 +2175,14 @@ end
     end)
     @test [p.name for p in unused_factor.parameters] == [:L_res, :s]
     @test first(unused_factor.parameters).family === :LKJCovarianceFactor
+    named_scale = BRM._brm_rk_plan(@brm dfj begin
+        mu ~ 1 + x
+        width = 2.0
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(width))
+        y1 .~ Normal.(mu, 1)
+    end)
+    @test only(named_scale.parameters).args == (2, 2.0, 1.0)
+    @test only(named_scale.responses).response === :y1
     unused_single_factor = BRM._brm_rk_plan(@brm dfj begin
         mu ~ 1 + x
         L1 ~ LKJCovarianceFactor(1; scale_prior=Exponential(1))
