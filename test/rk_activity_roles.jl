@@ -59,6 +59,33 @@ function rkppl_generated(rk, U, seed)
     [query(collect(u), Xoshiro(rand(rng, UInt64))) for u in eachcol(U)]
 end
 
+@stestset "generated priors read an assignment of a fitted scale" begin
+    fit = RKBRMI(@brm RAR.DF begin
+        sigma ~ Exponential(1)
+        doubled = 2 * sigma
+        mu ~ 1 + x
+        z ~ Normal(0, doubled)
+        shifted = z + 1
+        ya .~ Normal.(mu, sigma)
+    end)
+    names = coordinate_names(fit.model.layout)
+    @test length(names) == 3
+    @test :z in authored_roles(rk_bound_plan(fit)).generated
+    # Use the same stream twice. The draw scales with the fitted sigma.
+    function draw_at(u)
+        U = zeros(length(names), 1)
+        U[only(findall(==(:sigma), names)), 1] = u
+        batch = rk_generated_draws(fit, U; seed=83)
+        values = rk_draw_values(fit, batch, (:z, :shifted, :sigma))
+        @test only(values.shifted) ≈ only(values.z) + 1
+        (; z=only(values.z), sigma=only(values.sigma))
+    end
+    a = draw_at(0.0)
+    b = draw_at(log(2.0))
+    @test b.sigma ≈ 2 * a.sigma
+    @test b.z ≈ 2 * a.z
+end
+
 @stestset "the program is the whole model and RKPPL assigns the roles" begin
     rk = RKBRMI(RAR.pooled(RAR.OMIT_B))
     source = rkppl_source(rk)
