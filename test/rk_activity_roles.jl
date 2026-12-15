@@ -122,7 +122,8 @@ end
     fit = RKBRMI(@brm RAR.DF begin
         mu ~ 1 + x
         w ~ Dirichlet(3, 1.0)
-        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        width = 2.0
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(width))
         sigma ~ Exponential(1)
         ya .~ Normal.(mu, sigma)
     end)
@@ -185,6 +186,23 @@ end
         @test length(values.mu3[k]) == length(RAR.DF.x)
     end
     @test values.mu3[1] != values.mu3[2]
+
+    data = merge(RAR.DF, (; other=[-0.5, 0.2, 0.9]))
+    short = RKBRMI(@brm data begin
+        mu3 ~ 1 + other
+        mu1 ~ 1 + x
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [ya, yb] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
+    @test coordinate_names(short.model.layout) == coordinate_names(fit.model.layout)
+    @test :mu3 in authored_roles(rk_bound_plan(short)).generated
+    shorter = rk_draw_values(short, rk_generated_draws(short, U; seed=7), (:mu3,))
+    reference = rkppl_generated(short, U, 7)
+    for k in axes(U, 2)
+        @test length(shorter.mu3[k]) == length(data.other)
+        @test shorter.mu3[k] ≈ reference[k].mu3
+    end
 end
 
 @stestset "population coefficients on a shared design are stated per role" begin
