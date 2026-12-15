@@ -717,10 +717,8 @@ const PINS = [
     # HSGP 1:prod(modes) hoisting, and active-width stack checks, enabling
     # end-to-end Python/JAX export of record-member HSGP and random-effect
     # charts (test/rk_member_centering.jl).
-    # RK 0.2.23 (73ef2cfb): the 0.2 line, which RKPPL 0.2 is written for. RK
-    # 0.2.5 repairs the JAX export of record-member charts that RKPPL 0.1.418
-    # and later break on RK 0.1.704 (test/rk_member_centering.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "73ef2cfb6a5c87091f3462cb38bbb856ecc503db"),
+    # RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.22.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -742,18 +740,15 @@ const PINS = [
     # RKPPL 0.1.411 (3ab017e6) charts scoped plate vectors (0.1.408) and plate
     # matrices with a shared column count and varying rows in JAX (0.1.411),
     # used by `rk_centering_cells` for record-member HSGP and random-effect blocks.
-    # RKPPL 0.2: a model's code means what it means in Julia (0.2.0), and the
-    # activity analysis gives every unobserved site its role, with no
-    # `@generate` (the generate-reads release).
-    # 0.2.14 draws an omitted response from the law its density states and
+    # RKPPL 0.2.20 infers site roles by activity analysis, without `@generate`.
+    # It draws an omitted response from the law its density states and
     # prepares a selected generated query, `prepare_generated(bound, names)`.
     # A caller-owned latent law is a distribution when it has a `sampling_draw`
     # and a density whose site stays a parameter when it has none.
-    # 0.2.17 keeps an observation a `merge` adds below the definitions it reads.
-    # e89a3f94 is 0.2.20 as landed on master.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e89a3f94ae9f63864a854fb066d0e41176c8558e"),  # master
-    # ReactiveKernels' own `[sources]` revision of its unregistered
-    # OutputSignatures dependency (RK compat 0.1.6); move it with the RK pin.
+    # RKPPL 0.2.22 (2405c821) keeps nested observation projections local to
+    # their plate, so an input may be named `subject` (test/component_member_reading_group.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "2405c8219fbd87304d83a439ba4c96876f5e6583"),  # master
+    # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
     # consumed by RK, retaining concrete-call apply!! specialization.
