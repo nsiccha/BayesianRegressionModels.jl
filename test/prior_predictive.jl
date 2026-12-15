@@ -66,7 +66,13 @@ end
     @test !partial_inputs[:y].held_out && partial_inputs[:z].held_out
 
     @test :fit in operation_names(full_d)
-    @test :fit in operation_names(partial_d)
+    # A hold-out predicts or scores given an earlier fit: its program offers no
+    # `:fit`, although `y` stays bound (StanBlocks 0.2.110). Fit the full model.
+    @test :fit ∉ operation_names(partial_d)
+    @test :predict in operation_names(partial_d)
+    @test :pointwise_loglik in operation_names(partial_d)
+    @test_throws "never for fitting" StanBlocks.stan_operation(partial_d.stan, :fit)
+    @test_throws "does not offer operation `fit`" brm_execute(partial_d, :fit)
     # No prior operation exists: prior draws are the same model with the
     # response column omitted, sampled through `:instantiate` (fixed_param).
     @test :prior_predictive ∉ operation_names(full_d)
@@ -388,7 +394,8 @@ end
     @test :qt_y ∉ keys(input_by_name(pk_only_d))
     @test :qt_y_n in keys(input_by_name(pk_only_d))
     @test !input_by_name(pk_only_d)[:pk_y].held_out
-    @test :fit in operation_names(pk_only_d)
+    @test :fit ∉ operation_names(pk_only_d)      # given a fit (StanBlocks 0.2.110)
+    @test :predict in operation_names(pk_only_d)
     @test :prior_predictive ∉ operation_names(pk_only_d)
 
     # Covering every observation is refused inside kernel cells too.
