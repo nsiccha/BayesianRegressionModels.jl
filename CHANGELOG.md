@@ -36,6 +36,10 @@ instead of failing at run time.
   when a likelihood term reads it, a generated quantity otherwise. BRM emits
   no `@generate` block. The density and gradient the sampler evaluates hold
   nothing of a generated quantity, as before.
+- `brm_nlme_view` uses the fitted layout when assigning coordinates. A
+  collection that ReactiveKernelsPPL draws after fitting owns no NLME
+  coordinates. Fitted terms with zero coefficients, such as a factor
+  with one level, still appear in `brm_nlme_estimates` with empty values.
 - A model can keep an independent predictor alongside the means of a
   `MvNormalCholesky` response. That predictor, an unused `Dirichlet` simplex
   or an unused `LKJCovarianceFactor` is available through

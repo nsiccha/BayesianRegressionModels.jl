@@ -1147,6 +1147,7 @@ Base.@nospecializeinfer BRM._rk_layout_coordinate_names(@nospecialize(backend::B
 function BRM._rk_layout_empty_declarations(backend::BRM.RKBRMI)
     layout = backend.model.layout
     empty = Set{Symbol}(entry.name for entry in layout.entries if entry.size == 0)
+    isempty(empty) && return empty
     for parameter in parameter_metadata(layout)
         parameter.ncoordinates == 0 && push!(empty, Symbol(join(parameter.path, ".")))
     end

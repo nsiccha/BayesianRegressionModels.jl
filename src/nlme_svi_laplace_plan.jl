@@ -260,7 +260,7 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
         end
     end
     conditional = _brm_svi_gaussian_observations(plan, predictors, parameters)
-    records = _rk_coordinate_records(plan)
+    records = _rk_coordinate_records(backend)
     prior = Dict{Int,Tuple{Float64,Float64}}()
     field = Int[]
     for r in records

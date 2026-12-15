@@ -3,6 +3,38 @@
 module GaussianCollectionCertificateTest
 include("nlme_svi_laplace_collection_fixture.jl")
 
+@testset "an unread collection owns no fitted NLME coordinates" begin
+    f = fixture(mean=:mu)
+    @test any(name -> startswith(string(name), "blocks_member_"),
+        authored_roles(rk_bound_plan(f.backend)).generated)
+    @test !any(name -> startswith(string(name), "blocks_member_"), f.view.coordinates)
+    @test all(!=(:unclaimed), f.view.role)
+    @test length(certificate(f).latent) == 4
+end
+
+@testset "a model assignment shadows a same-named data column" begin
+    # The predictor must stay a model value. An observed column called mu
+    # would instead turn its declaration into a response.
+    f = fixture(assignments=[:(eta = mu)], mean=:(opaque_mean(eta)),
+        data=(; DATA..., eta=zeros(3)))
+    obs = prepare_query(f.backend.model, EXT._rk_translated(f.backend), :observations)
+    u = zeros(length(f.view.coordinates))
+    intercept = only(findall(==(:mu_Intercept), f.view.coordinates))
+    for value in (-0.5, 0.75)
+        u[intercept] = value
+        @test Base.invokelatest(obs, u).y.location ≈ fill(value, length(f.data.y))
+    end
+    # An opaque function of a model value has no affine certificate.
+    refusal = try
+        certificate(f)
+        nothing
+    catch err
+        err
+    end
+    @test refusal isa ArgumentError
+    @test occursin("UncertifiedMean", sprint(showerror, refusal))
+end
+
 @testset "Gaussian outer blocks condition on collection members" begin
     for member in (:scalar_member, :student_member, :nonlinear_member)
         f = fixture(; member)
@@ -43,15 +75,17 @@ include("nlme_svi_laplace_collection_fixture.jl")
     @test !BRM._brm_svi_gaussian_scale(0, Set{Symbol}())
     @test !BRM._brm_svi_gaussian_scale(-1, Set{Symbol}())
 
-    # The prepared graph uses model bindings ahead of a same-named data column.
-    @test_throws ArgumentError certificate(fixture(mean=:(opaque_mean(mu)),
-        data=(; DATA..., mu=zeros(3))))
-
-    # The return is just a conditional scalar, but its prior reads the
-    # parent predictor. The NLME view rejects its prior ownership before
-    # the Gaussian certificate can treat it as an independent offset.
-    @test_throws BRM.BRMNLMEViewError certificate(fixture(member=:coupled_member,
-        arguments=Any[:record, :mu]))
+    # Give each member's Normal prior a scalar mean that depends on
+    # every unit. The NLME view must reject that shared prior before
+    # the certificate can treat the member as an independent offset.
+    refusal = try
+        fixture(member=:coupled_member, arguments=Any[:record, :(sum(mu))])
+        nothing
+    catch err
+        err
+    end
+    @test refusal isa BRM.BRMNLMEViewError
+    @test occursin("reads the units' draws without owning any", sprint(showerror, refusal))
 
     # Member-law dependence is carried by the cell's prepared input/global
     # edges, even if the collection's returned value looks like an offset.
