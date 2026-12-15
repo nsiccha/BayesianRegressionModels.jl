@@ -51,8 +51,10 @@ function BRM._rk_generate_replay_points(readout, U, rng)
     points, generated
 end
 
-BRM._rk_generated_names(backend, names) = Tuple(intersect(names,
-    ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(backend)).generated))
+BRM._rk_bound_roles(backend::BRM.RKBRMI) =
+    ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(backend))
+BRM._rk_generated_names(backend, names) =
+    Tuple(intersect(names, BRM._rk_bound_roles(backend).generated))
 
 # The generated sites a fit's batch holds: every generated quantity of the
 # program but its omitted responses. A response is redrawn from its law on the
