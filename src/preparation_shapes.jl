@@ -403,6 +403,13 @@ function _brm_probe_call(f, args, kwargs)
     isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)
 end
 
+# A design can omit a scalar supplied by the fitted state. Once it is
+# bound, decide the pending product as the builder does for a forward read.
+function _brm_rebind_value(x::ExprColumn{typeof(_brm_pending_product)}, frame::_BRMRebindFrame)
+    a, b = map(arg -> _brm_rebind_value(arg, frame), getargs(x))
+    _brm_assignment_product(*, false, a, b)
+end
+
 function _brm_rebind_value(x::ExprColumn{F}, reads::_BRMForwardReads) where
         {F<:Union{typeof(_brm_matvec),_BRMRowScale,typeof(_brm_pending_product)}}
     a, b = map(arg -> _brm_rebind_value(arg, reads), getargs(x))

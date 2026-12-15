@@ -4964,7 +4964,9 @@ function _brm_infix_symbol(x::ExprColumn)
     # named `:` (`_brm_is_colon`); it prints as the range it is.
     f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
     f === doublepipe && return :||
-    f isa _BRMMatrixProduct && return :*
+    # A missing operand can defer shape resolution until replay. The model
+    # declaration still spells the same bare product as the fitted one.
+    (f isa _BRMMatrixProduct || f === _brm_pending_product) && return :*
     (f === _brm_broadcast_matvec || f === _brm_dotted_product) && return :.*
     # A dotted operator prints as written, `a .+ b`: the entrywise node of a
     # builtin, or Julia's broadcast of any other operator (`a .÷ b`).
