@@ -97,6 +97,37 @@ end
     @test brm_start(rk, (;); base=:prior_median) ≈ [0.75]
 end
 
+@testset "one fitted and one generated call, each with a nested scalar" begin
+    data = (; x=[0.1, 0.3, 0.5], y=[0.2, 0.4, 0.9])
+    model = @brm begin
+        s ~ start_outer(x)
+        aux ~ start_outer(x)
+        y .~ Normal.(s, 1)
+        z .~ Normal.(aux, 1)
+    end
+    fit = RKBRMI(model(data))
+    names = coordinate_names(fit.model.layout)
+    roles = authored_roles(rk_bound_plan(fit))
+    @test names == [Symbol("s.inner.a")]
+    @test Symbol("s.inner.spare") in roles.generated
+    @test Symbol("aux.inner.a") in roles.generated
+    @test brm_start(fit, (;); base=:prior_median) ≈ [0.75]
+    @test brm_start(fit, (;); base=:prior_median,
+        component_inits=[(:s, :inner) => (; a=0.25)]) ≈ [0.25]
+    @test_throws ArgumentError brm_start(fit, (;);
+        component_inits=[(:aux, :inner) => (; a=0.25)])
+
+    # Observing z gives the second call its own start at the same local name.
+    both = RKBRMI(model(merge(data, (; z=[0.3, 0.2, 1.0]))))
+    order = coordinate_names(both.model.layout)
+    @test Set(order) == Set(Symbol.(["s.inner.a", "aux.inner.a"]))
+    @test brm_start(both, (;); base=:prior_median) ≈ [0.75, 0.75]
+    init = brm_start(both, (;); component_inits=[
+        (:s, :inner) => (; a=0.12), (:aux, :inner) => (; a=-0.25)])
+    @test init[only(findall(==(Symbol("s.inner.a")), order))] ≈ 0.12
+    @test init[only(findall(==(Symbol("aux.inner.a")), order))] ≈ -0.25
+end
+
 @testset "native component starts and scalar prior medians" begin
     saved = deepcopy((START_DATA, START_TOP, START_COMPONENTS))
     rk = RKBRMI(START_BUILDER(START_DATA))
