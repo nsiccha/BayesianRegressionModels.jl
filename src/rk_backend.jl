@@ -102,11 +102,6 @@ const _RK_SLICE2_FAMILIES = Set{Symbol}([
     :hurdle_poisson, :zero_inflated_poisson, :wald, :von_mises,
     :negative_binomial, :lognormal, :weibull, :exponential_log,
 ])
-# Leveled simplex responses (multinomial/categorical) name a simplex
-# vector parameter instead of a linear predictor, so they skip the
-# triple (the thin-layer scan-state precedent) and validate on the
-# simplex path.
-const _RK_SIMPLEX_FAMILIES = Set{Symbol}([:multinomial, :categorical])
 const _RK_ORDINAL_LINKS = Dict{Symbol,Symbol}(
     :LogitLink => :logit, :ProbitLink => :probit, :CloglogLink => :cloglog)
 const _RK_SLICE1_PRIOR_ARITY = Dict{Symbol,Int}(
@@ -8856,14 +8851,11 @@ function _rk_plan_joint_response!(entry, link::Symbol, predictor::Symbol,
         nothing, nothing, nothing, nothing)
 end
 
-# Joint responses link their LKJ factor stem explicitly (SB's
-# factor-first contract): the stem must be a planned
-# `LKJCovarianceFactor` declaration of matching width, feeding exactly
-# one joint response. The thin layer derives `<stem>_scales` /
-# `<stem>_L_corr` and enforces the same linkage — this gate gives BRM
-# attribution instead of a thin-layer error.
-function _rk_gate_joint_factors!(response_specs::AbstractVector,
-        parameters::AbstractVector, assignment_names::Set{Symbol})
+# Validate the shape at each use. A simplex or factor may have no reader,
+# and using it in a legal position does not make it a scalar elsewhere.
+function _rk_gate_response_parameters!(response_specs::AbstractVector,
+        parameters::AbstractVector, vector_by_name::Dict{Symbol,_RKVectorParameter},
+        assignment_names::Set{Symbol})
     prefix = "RK backend"
     stems = Dict{Symbol,Int}()
     for spec in parameters
@@ -8881,8 +8873,30 @@ function _rk_gate_joint_factors!(response_specs::AbstractVector,
             "`$theta` is not a scalar parameter or assignment " *
             "(sampled scales ride the scalar-prior shape)")
     end
+    function check_scalar(arg, response)
+        arg isa Symbol || return
+        family = if haskey(stems, arg)
+            :LKJCovarianceFactor
+        elseif haskey(vector_by_name, arg) &&
+                vector_by_name[arg].family === :simplex_dirichlet
+            :Dirichlet
+        else
+            return
+        end
+        error("$prefix: parameter `$arg` is declared `$family`-sampled " *
+              "but response `$response` uses it as a scalar")
+    end
     used = Set{Symbol}()
     for spec in response_specs
+        for arg in (spec.scale, spec.nu, spec.zero_inflation, spec.discrimination)
+            check_scalar(arg, spec.response)
+        end
+        for component in spec.mixture_components
+            check_scalar(component.location, spec.response)
+            check_scalar(component.scale, spec.response)
+        end
+        spec.mixture_weights isa _RKMixtureComplement &&
+            check_scalar(spec.mixture_weights.parameter, spec.response)
         spec.family === :mvnormal_cholesky || continue
         stem = spec.factor
         K = 1 + length(spec.extra_responses)
@@ -8898,13 +8912,6 @@ function _rk_gate_joint_factors!(response_specs::AbstractVector,
             "factor per joint response (declare one stem per " *
             "`[..] ~ MvNormalCholesky(..)` statement)")
         push!(used, stem)
-    end
-    for stem in keys(stems)
-        stem in used || error(
-            "$prefix: parameter `$stem` is declared " *
-            "`LKJCovarianceFactor`-sampled but no joint response uses " *
-            "it; write `[y1, ...] ~ MvNormalCholesky([mu1, ...], $stem)`, " *
-            "or drop the declaration")
     end
     nothing
 end
@@ -9582,13 +9589,6 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     authored = program
     program = _rk_with_ranef_prior_dependencies(brmi, program, roots)
     referenced = _brm_reachable_operations(program, roots)
-    # Every declaration is planned and emitted: which of them the sampler fits
-    # is RKPPL's activity analysis of the emitted program. This route plans
-    # what its responses read, a scalar prior nothing reads and an assignment
-    # nothing reads that it can lower (`_rk_plan_unread_assignments`). A
-    # program with any other declaration takes the value route.
-    any(op -> _rk_own_predictor(op) && !(op.name in referenced), program.operations) &&
-        return _brm_rk_value_plan(brmi, authored, observations)
     prepared = _BRMPreparedModel(program, prepared.parameters,
         prepared.predictors, prepared.assignments, prepared.observations)
     kept_assignments = Tuple(node for node in prepared.assignments
@@ -9676,6 +9676,11 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             target in predictor_order || push!(predictor_order, target)
         end
     end
+    # Resolve each response's positional arguments before adding the other
+    # declarations. An extra predictor must neither supply a missing mean nor
+    # divert a joint response to scalar lowering. RKPPL assigns the roles.
+    n_response_predictors = length(predictor_order)
+    union!(predictor_order, (op.name for op in program.operations if _rk_own_predictor(op)))
     columns = Dict{Symbol,AbstractVector}()
     derived = _RKDerivedSpec[]
     taken = union(Set{Symbol}(predictor_order), parameter_names,
@@ -10009,6 +10014,15 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         length(columns[raw]) == n_obs || error(
             "$prefix: internal: `mi()` source `$raw` does not retain the full row axis")
     end
+    # An independent formula may use a different number of rows. The
+    # value route carries each design on its own axis. Joint responses
+    # require the common axis and the joint lowering checked above.
+    if any(p -> _rk_response_rows(columns[p.row_source]) != n_obs,
+            Iterators.drop(predictor_specs, n_response_predictors)) &&
+            !any(spec -> spec.family === :mvnormal_cholesky, response_specs)
+        known_scalars[] = nothing
+        return _brm_rk_value_plan(brmi, authored, observations)
+    end
     masked_axes = Set{Symbol}(spec.expression.args[2] for spec in derived
         if spec.expression.head === :_rk_data_preparation &&
             first(spec.expression.args) === :brm_hsgp_masked_axis)
@@ -10027,30 +10041,8 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     _rk_gate_trials_values!(response_specs, columns, n_obs)
     _rk_gate_multinomial_trials!(response_specs, columns, n_obs)
     _rk_gate_evidence_values!(response_specs, columns, n_obs)
-    # A declared simplex must back a multinomial/categorical response
-    # or mixture weights — an unreferenced `s ~ Dirichlet(...)` does
-    # nothing (and the longtail lane pins that shape closed), so it
-    # fails here, not silently.
-    used_simplex = Set{Symbol}(spec.predictor for spec in response_specs
-        if spec.family in _RK_SIMPLEX_FAMILIES)
-    for spec in response_specs
-        spec.family === :mixture && spec.mixture_weights isa Symbol &&
-            push!(used_simplex, spec.mixture_weights)
-    end
-    has_mixture = any(spec -> spec.family === :mixture, response_specs)
-    for spec in vector_specs
-        spec.family === :simplex_dirichlet || continue
-        spec.name in used_simplex || error(
-            "$prefix: parameter `$(spec.name)` is declared " *
-            "`Dirichlet`-sampled but no multinomial/categorical " *
-            "response" *
-            (has_mixture ? " or mixture weights" : "") *
-            " use$(has_mixture ? "" : "s") it; write `Multinomial(N, " *
-            "$(spec.name))`, `Categorical($(spec.name))`" *
-            (has_mixture ? ", or `MixtureModel(..., $(spec.name))`" : "") *
-            ", or drop the declaration")
-    end
-    _rk_gate_joint_factors!(response_specs, parameters, assignment_names)
+    _rk_gate_response_parameters!(response_specs, parameters, vector_by_name,
+        assignment_names)
     _rk_gate_name_hygiene!(predictor_specs, parameters, assignments,
         derived, columns, response_specs,
         [vector_specs; implicit_vectors; components.vectors])
