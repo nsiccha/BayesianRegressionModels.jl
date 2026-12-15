@@ -17,7 +17,7 @@ using ReactiveKernels, ReactiveKernelsPPL, Enzyme
 using DifferentiationInterface: AutoEnzyme
 import LogDensityProblems
 
-include(joinpath(@__DIR__, "..", "docs", "backend_comparisons.jl"))
+include("docs_page_support.jl")
 
 const VI_PAGE = joinpath(@__DIR__, "..", "docs", "src", "variational-inference.md")
 const VI_SOURCE = joinpath(@__DIR__, "..", "research", "variational_inference", "svi.jl")
@@ -29,25 +29,17 @@ end
 
 @testset "variational inference docs page: build-time blocks evaluate in order" begin
     source = read(VI_PAGE, String)
-    blocks = [m.captures[1] for m in eachmatch(r"(?ms)^```@eval[^\n]*\n(.*?)^```\s*$", source)]
+    blocks = docs_eval_blocks(source)
     @test count(b -> occursin("Main.BRMDocsComparisons.comparison(", b), blocks) == 1
     page_module = Module(gensym(:VariationalInferenceDocs))
     Core.eval(page_module, :(using Markdown))
     # Documenter's evaluation sandbox defines include relative to that module.
     Core.eval(page_module, :(include(path) = Base.include(@__MODULE__, path)))
     for block in blocks
-        rendered = nothing
-        for expression in Meta.parseall(block).args
-            expression isa LineNumberNode && continue
-            rendered = Core.eval(page_module, expression)
-        end
+        rendered = BRMDocsComparisons.evaluate_source(page_module, block)
         if occursin("Main.BRMDocsComparisons.comparison(", block)
             @test occursin("require_stan=true", block)
-            @test rendered isa Markdown.MD
-            stan_panes = [pane for pane in rendered.content
-                          if pane isa Markdown.Code && pane.language == "stan"]
-            @test length(stan_panes) == 1
-            @test StanBlocks.stanc_check(only(stan_panes).code; warn_pedantic=false).ok
+            check_stan_pane(rendered)
         elseif occursin("source_code_region", block) || occursin("source_function", block)
             @test rendered isa Markdown.MD
             @test only(rendered.content) isa Markdown.Code
