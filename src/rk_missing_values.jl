@@ -165,6 +165,20 @@ function _rk_model_value_axis(value::ExprColumn, context)
     scalar_cells = Tuple(unique(Iterators.flatten(get(row, :scalar_cells, ()) for row in rows)))
     _rk_axis_reductions(isempty(scalar_cells) ? axis : (; axis..., scalar_cells), axes)
 end
+# A replay can know the entry type of an omitted response without knowing
+# its length. This proves scalar reductions and scalar indexing, but gives
+# no row count to a formula. A nested response can have vector entries.
+_rk_absent_real_vector(_) = false
+function _rk_absent_real_vector(column::NamedColumn)
+    node = parent(column)
+    if node isa ExprColumn{typeof(~)}
+        lhs = first(getargs(node))
+        lhs isa NamedColumn || return false
+        node = parent(lhs)
+    end
+    node isa DataColumn && parent(node) isa _BRMAbsentResponse{<:Real}
+end
+
 # A whole-value reduction `sum(x)` (any `_RK_ASSIGNMENT_REDUCTIONS` callable:
 # `mean`, `std`, `var`, `minimum`, `maximum`, `length`) is one scalar and adds
 # no row axis, so `path .- sum(window .* path)` lies on `path`'s rows, as it
@@ -179,7 +193,7 @@ end
 function _rk_reduction_axis(value::ExprColumn, context)
     args = getargs(value)
     length(args) == 1 && isempty(getkwargs(value)) || return nothing
-    getf(value) === length && return ()
+    (getf(value) === length || _rk_absent_real_vector(only(args))) && return ()
     axis = _rk_model_value_axis(only(args), context)
     if axis !== nothing && (_rk_scalar_axis(axis) || isempty(get(axis, :scalar_cells, ()))) &&
             isempty(_rk_scalar_reductions(axis))
@@ -196,6 +210,7 @@ function _rk_model_value_axis(value::ExprColumn{typeof(getindex)}, context)
     source, index = args
     axis = _rk_model_value_axis(index, context)
     if axis !== nothing && _rk_scalar_axis(axis)
+        _rk_absent_real_vector(source) && return axis
         # Indexing an unknown array by a scalar does not prove its element is
         # scalar: it could select a whole vector-valued cell.
         source_axis = _rk_model_value_axis(source, context)
