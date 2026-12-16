@@ -253,6 +253,41 @@ end
     end
 end
 
+@stestset "a documented predictor keeps its fitted link when the name is taken" begin
+    # The column owns log_rate. The Poisson likelihood reads a fresh name
+    # for the linear predictor, leaving rate available for postprocessing.
+    rows = (; log_rate=[-0.8, 0.1, 0.7], y=[1, 0, 3])
+    builder = @brm begin
+        "The measured rate."
+        log(rate) ~ 1 + log_rate
+        "The predicted rate."
+        log(future) ~ 1 + log_rate
+        y .~ Poisson.(rate)
+        z .~ Poisson.(future)
+    end
+    fit = RKBRMI(builder(rows))
+    state = brm_fitted_state(fit)
+    for model in (fit, RKBRMI(builder(rows), state))
+        roles = authored_roles(rk_bound_plan(model))
+        @test model.model.layout.total == 2
+        @test :rate in roles.unreached
+        @test :future in roles.generated
+        @test :z in roles.generated
+        @test BRM._rk_plan_inactive(model.plan) == Set([:future])
+        responses = BRM._brm_slap_responses(model.plan)
+        measured = only(filter(r -> r.response === :y, responses))
+        _, ports = BRM._brm_slap_ports(model, (measured,))
+        @test only(ports) != :log_rate
+        @test only(ports) in roles.fitted
+        likelihood = BRM._rk_likelihood_reader(model)
+        for u in (zeros(2), [0.35, -0.5])
+            rates = exp.(u[1] .+ u[2] .* rows.log_rate)
+            @test likelihood(u) ≈ sum(logpdf.(Poisson.(rates), rows.y))
+            @test only(rk_draw_values(model, reshape(u, :, 1), (:rate,)).rate) ≈ rates
+        end
+    end
+end
+
 @stestset "population coefficients on a shared design are stated per role" begin
     fit = RKBRMI(RAR.pooled(RAR.OMIT_B))
     full = RKBRMI(RAR.pooled(RAR.DF))
