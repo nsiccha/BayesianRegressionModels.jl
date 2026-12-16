@@ -13,6 +13,7 @@
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random: Xoshiro
 using Serialization
+using Statistics: mean
 
 module RKActivityRoles
 using BayesianRegressionModels, Distributions
@@ -132,6 +133,42 @@ end
     b = draw_at(log(2.0))
     @test b.sigma ≈ 2 * a.sigma
     @test b.z ≈ 2 * a.z
+end
+
+@stestset "a plate reads one scalar draw from a data-dependent prior" begin
+    for (location, center) in ((:(mean(x)), mean), (:(x[2]), x -> x[2]))
+        model = brm(:(begin
+            theta ~ Normal(0, 1)
+            delta ~ Normal($location, 1)
+            y .~ Normal.(theta .* x, 0.5)
+            @plate for i in eachindex(x)
+                z[i] ~ Normal(theta * x[i] + delta, 0.5)
+            end
+        end); mod=@__MODULE__)
+        function centered_draw(x)
+            y, z = [-0.2, 0.5, 0.7], [1.0, 2.0, 3.0]
+            fit = RKBRMI(model((; x, y)))
+            @test coordinate_names(fit.model.layout) == [:theta]
+            @test issubset((:z, :delta), authored_roles(rk_bound_plan(fit)).generated)
+            U = reshape([0.2, 0.7], 1, :)
+            batch = rk_generated_draws(fit, U; seed=75)
+            values = rk_draw_values(fit, batch, (:theta, :delta))
+            @test values.theta ≈ vec(U)
+            replay = rk_generated_replay(fit, batch)
+            @test coordinate_names(replay.backend.model.layout) == [:theta, :delta]
+            @test replay.points[2, :] ≈ values.delta
+
+            full = RKBRMI(model((; x, y, z)))
+            @test coordinate_names(full.model.layout) == coordinate_names(replay.backend.model.layout)
+            @test :delta in authored_roles(rk_bound_plan(full)).fitted
+            @test BRM._rk_likelihood_reader(full)([0.2, 0.3]) ≈
+                sum(logpdf.(Normal.(0.2 .* x, 0.5), y)) +
+                sum(logpdf.(Normal.(0.2 .* x .+ 0.3, 0.5), z))
+            values.delta .- center(x)
+        end
+        # With the same stream only the centre changes between fresh fits.
+        @test centered_draw([1., 2., 6.]) ≈ centered_draw([2., -3., 4.])
+    end
 end
 
 @stestset "the program is the whole model and RKPPL assigns the roles" begin
