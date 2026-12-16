@@ -7772,7 +7772,7 @@ function _rk_plan_vector_parameters!(prepared, data::AbstractDict,
             push!(specs, _RKVectorParameter(name, :elementwise, (element,), n, name, extent, spelled))
         elseif prior.callable isa Type && prior.callable <: MvNormal
             push!(specs, _rk_mvnormal_parameter(name, prior, prepared, data,
-                consts, aliases, parameters, assign_names))
+                consts, aliases, parameters, assign_names, taken))
         elseif prior.callable isa _BRMMatrixMarker
             push!(specs, _rk_matrix_parameter(name, prior, data, consts, aliases,
                 parameters, assign_names, taken))
@@ -7842,13 +7842,27 @@ function _rk_vector_prior_length(name, len, data, consts)
     _brm_declared_vector_length(name, value; prefix="RK backend")
 end
 
+# A diagonal covariance supplies variances. On replay, the frozen argument
+# can already be the vector of standard deviations, so read the expression.
+function _rk_variance_source(target, arg, data)
+    arg isa _BRMPreparedExpr && arg.callable === Diagonal && length(arg.args) == 1 ||
+        return nothing
+    v = only(arg.args)
+    v isa _BRMPreparedRef && get(data, v.name, nothing) isa AbstractVector{<:Real} ||
+        return nothing
+    replay = _brm_frozen_replay()
+    replay !== nothing && replay.fits !== nothing &&
+        haskey(replay.fits, (:literal_prior_scale, target)) && return nothing
+    v.name
+end
+
 # `name ~ MvNormal(...)` (decision `187g4va`), read by `_brm_mvnormal_parts`
 # exactly as SBBRMI reads it: a covariance matrix is RKPPL's one-draw
 # `name[1:n] ~ MvNormal(mean, Σ)`; every other scale is independent normals,
 # `name[1:n] .~ Normal.(mean, σ)`. A data vector for the mean or scale,
 # or a data covariance matrix, supplies its size as a whole array.
 function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
-        parameters, assign_names)
+        parameters, assign_names, taken)
     op = _named_op(prepared.source_operations[target])
     (; n, mean, mean_arg, scale) = _brm_mvnormal_parts(target, last(getargs(op, 2));
         prefix="RK backend")
@@ -7857,11 +7871,12 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
     mean_source = mean_arg isa NamedColumn && parent(mean_arg) isa DataColumn &&
         _rk_data_array(name(mean_arg), data) ? name(mean_arg) : nothing
     scale_arg = last(prior.args)
+    variance_source = _rk_variance_source(target, scale_arg, data)
     scale_source = scale_arg isa _BRMPreparedRef && _rk_data_array(scale_arg.name, data) &&
-        !(scale isa Diagonal) ? scale_arg.name : nothing
+        !(scale isa Diagonal) ? scale_arg.name : variance_source
     # A data array sizes the parameter as it does in the Stan program.
     extent = isnothing(mean_source) && isnothing(scale_source) ? nothing :
-        Symbol(target, :_length)
+        _rk_ast_fresh_name(string(target, "_length"), taken)
     extent_source = !isnothing(mean_source) ?
         _BRMPreparedExpr(length, (_BRMPreparedRef(mean_source, :whole),), (;)) :
         !isnothing(scale_source) ?
@@ -7880,7 +7895,8 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
         sigma = isnothing(scale_source) ? Expr(:vcat, rows...) : _rk_prior_array_name(scale_source)
         return _RKVectorParameter(target, :mvnormal, (mu, sigma), n, target, extent, extent_spelled)
     end
-    sigma = scale isa Diagonal ? literal(sqrt.(diag(scale))) :
+    sigma = !isnothing(variance_source) ? _rk_ast_dotted(:sqrt, _rk_prior_array_name(variance_source)) :
+        scale isa Diagonal ? literal(sqrt.(diag(scale))) :
         scale isa UniformScaling ? sqrt(Float64(scale.λ)) :
         scale isa AbstractVector ? (isnothing(scale_source) ? literal(scale) :
             _rk_prior_array_name(scale_source)) :

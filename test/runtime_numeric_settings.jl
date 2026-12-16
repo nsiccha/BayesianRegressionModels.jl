@@ -1093,6 +1093,41 @@ end
     end
 end
 
+@stestset "a diagonal prior keeps its fitted variances on new predictor rows" begin
+    # MvNormal(mu, Diagonal(v)) takes variances. A frozen replay keeps the
+    # fitted law, including its dimension, while x supplies the current rows.
+    model(law) = brm(quote
+        mu ~ 0 + x
+        $law
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(mu[i] + z[1], 0.7)
+        end
+    end; mod=@__MODULE__)
+    build = model(:(z ~ MvNormal(Diagonal(x))))
+    rows = (; x=[1.0, 4.0], y=[-0.1, 0.3])
+    other = (; x=[9.0, 1.0, 4.0], y=[0.6, 0.1, 0.2])
+    new = (; x=[-1.0, 2.0, 3.0], y=other.y)
+    @test rk_program(build(rows)) == rk_program(build(other))
+    @test_throws "positive variances" RKBRMI(build(new))
+    fit = RKBRMI(build(rows))
+    state = brm_fitted_state(fit)
+    before = deepcopy(state)
+    @test !haskey(state.scalars, :x)
+    ref = RKBRMI(model(:(z ~ MvNormal(zeros(2), [1.0, 2.0])))(new))
+    u = rk_point(ref)
+    expected = sampler_query(ref)(u)
+    @test isfinite(expected)
+    for replay in (reprocess(fit, new), RKBRMI(build(new), state))
+        @test rk_bound_data(replay).x == new.x
+        @test coordinate_names(replay.model.layout) == state.coordinates
+        @test sampler_query(replay)(u) ≈ expected atol=1e-12 rtol=1e-12
+        again = RKBRMI(build(new), brm_fitted_state(replay))
+        @test sampler_query(again)(u) ≈ expected atol=1e-12 rtol=1e-12
+    end
+    @test state.fitted.values == before.fitted.values
+    @test state.program == before.program
+end
+
 @stestset "a level count is an input" begin
     # Three and four levels of one ordinal column, and of one response. The
     # densities are RK-against-Stan parity's (`rk_parity.jl`, `mo_shared_column.jl`).

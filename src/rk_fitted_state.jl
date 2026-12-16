@@ -1100,7 +1100,16 @@ end
 # stored program actually used, including fresh names for Gaussian
 # arguments. This also covers earlier states and leaves the state intact.
 Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize(retained))
-    isempty(retained) && return state.fits
+    # Earlier Diagonal(v) priors stored literal standard deviations. Identify
+    # the argument by the name its law reads, even if the name was freshened.
+    literals = Set{Symbol}()
+    for line in state.program
+        startswith(line, "statement: ") && occursin(" = [", line) || continue
+        stmt = Meta.parse(chopprefix(line, "statement: "); raise=false)
+        Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Symbol &&
+            Meta.isexpr(stmt.args[2], :vect) && push!(literals, stmt.args[1])
+    end
+    isempty(retained) && isempty(literals) && return state.fits
     fits = state.fits
     for line in state.program
         startswith(line, "statement: ") && occursin("Normal", line) || continue
@@ -1112,6 +1121,12 @@ Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize
         call === nothing && continue
         family, args, _ = call
         family in (:MvNormal, :Normal) && length(args) == 2 || continue
+        if family === :Normal && args[2] isa Symbol && args[2] in literals
+            # Emit the original spelling. The full program check below still
+            # compares the values and the dimension against the saved ones.
+            fits === state.fits && (fits = copy(fits))
+            fits[(:literal_prior_scale, lhs.args[1])] = true
+        end
         for (tag, arg) in zip((:mvnormal_mean, :mvnormal_scale), args)
             arg isa Symbol && haskey(retained, arg) || continue
             fits === state.fits && (fits = copy(fits))
