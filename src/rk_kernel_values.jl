@@ -1473,6 +1473,27 @@ Base.@nospecializeinfer function _brm_rk_composed_kernel_plan(@nospecialize(brmi
     plan
 end
 
+# An omitted response has no rows to index. A groups(g) plate already has
+# a row partition. Otherwise use a design vector or predictor, never the
+# private input port of a response, even if a sibling was measured.
+function _rk_nested_design_axis(kernel, observation)
+    observation.input.kind === :gather && return observation.input.rows
+    for input in kernel.inputs
+        input.kind === :element || continue
+        name = input.source
+        if input.column !== nothing
+            name === input.column || continue
+            data = get(kernel.columns, name, nothing)
+            data isa AbstractVector && !(data isa _BRMAbsentResponse) || continue
+        end
+        any(o -> o.source === name, kernel.observations) && continue
+        any(o -> o.source === name, kernel.scan_observed) && continue
+        return name
+    end
+    throw(ArgumentError("RK backend: omitted response `$(observation.source)` needs an " *
+        "independent plate axis. Index a design column or predictor with `eachindex`."))
+end
+
 function _rk_with_kernel_observations(plan, kernels, program)
     observations = Any[plan.observations...]
     taken = union(Set{Symbol}(keys(plan.columns)),
@@ -1517,6 +1538,8 @@ function _rk_with_kernel_observations(plan, kernels, program)
             axis = something(kernel.cell_column, observation.source)
             if kernel.cell_column !== nothing
                 get!(plan.columns, axis, program.context.data[axis])
+            elseif _rk_omitted_column(response)
+                axis = _rk_nested_design_axis(kernel, observation)
             end
             cells = Dict{Symbol,Symbol}(route.ref => route.ref
                 for route in (routes..., bound_routes...) if route.route in (:input, :plate))
@@ -1752,25 +1775,22 @@ end
 # in the same order, because RK prepares a cell's data-only work once only when
 # bound data fix the plate's domain (rkppl-use §13 "Arrays per index").
 function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
-        rendered=(), defs=nothing, coordinates=nothing, documentation=(), densities=Set{Symbol}(),
+        rendered=(), defs=nothing, coordinates=nothing, documentation=(),
         scalar_parameters=Set{Symbol}(), laws=nothing)
     # `rendered` outputs are already emitted program expressions (hoisted
     # observation arguments): their calls are bound, not cell source.
     written = Any[outputs..., rendered...]
     # A response a scan observes is observed in the cell itself.
     scanned = Any[entry.param for entry in kernel.scan_observed]
-    # Nothing written or observed per subject (a cell without a collected
-    # value whose observations read only shared values): there is no cell to
-    # run.
-    observing = union(_rk_observing_cell_components(kernel), _rk_density_cell_latents(kernel))
-    isempty(written) && isempty(scanned) && isempty(observing) && return
-    slice = _rk_kernel_value_slice(kernel, Expr(:tuple, last.(written)..., scanned..., observing...))
-    # Ordinary unread priors are generated draws. Shares retain their joint
-    # density: integrating their coordinates leaves the total's evidence.
-    latents = Symbol[first(statement.args) for statement in slice.body
+    # Keep every draw and component call, even in a plate with no collected
+    # output. RKPPL decides which declarations contribute to the density.
+    latents = Symbol[first(statement.args) for statement in kernel.body
         if _rk_is_cell_latent(statement)]
-    components = Symbol[first(statement.args) for statement in slice.body
+    components = Symbol[first(statement.args) for statement in kernel.body
         if _rk_is_cell_component(statement)]
+    roots = Expr(:tuple, last.(written)..., scanned..., latents..., components...)
+    isempty(roots.args) && return
+    slice = _rk_kernel_value_slice(kernel, roots)
     any(input -> input.kind === :omitted, slice.inputs) && error(
         "RK backend: kernel `$(kernel.name)` reads an unbound in-cell response outside its observation")
     # Cell fields fit their supports at model scope, before the plate.
@@ -1822,7 +1842,6 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     declared = Dict{Symbol,Symbol}(latent => _rk_ast_fresh_name(string(latent), model)
         for latent in (latents..., components...))
     union!(taken, values(declared))
-    union!(densities, (declared[name] for name in observing))
     # Its coordinate record names the authored latent (its `brm_start` and
     # descriptor address), the cell it belongs to, and the bijection it is
     # sampled through (`nothing` for its own coordinates).
@@ -2255,11 +2274,11 @@ _rk_kernel_scalar_response(kernel, observation) =
 # RKPPL runs it only in a query that reads it.
 function _rk_emit_value_assignment!(defs, statements, bindings, taken,
         kernel::_RKPreparedKernelAssignment; arguments=nothing, coordinates=nothing,
-        graph_outputs=(), cell_sources=Dict{Symbol,Symbol}(), documentation=(), densities=Set{Symbol}(),
+        graph_outputs=(), cell_sources=Dict{Symbol,Symbol}(), documentation=(),
         scalar_parameters=Set{Symbol}(), laws=nothing)
     arguments === nothing || (kernel = _rk_kernel_with_arguments(kernel, arguments))
     kernel = _rk_kernel_input_cells(kernel, cell_sources)
-    # A cell without a collected value writes only what its observations read.
+    # Collect the requested outputs in addition to the cell's own declarations.
     outputs, after = kernel.collected === nothing ? (Any[], Any[]) : (
         Any[(kernel.cells, kernel.collected)],
         Any[Expr(:(=), kernel.name, _rk_flatten_cells!(defs, taken, kernel.cells))])
@@ -2300,7 +2319,7 @@ function _rk_emit_value_assignment!(defs, statements, bindings, taken,
     end
     _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         rendered=arguments === nothing ? () : arguments.outputs, defs, coordinates,
-        documentation, densities, scalar_parameters, laws)
+        documentation, scalar_parameters, laws)
     append!(statements, after)
 end
 
@@ -2320,8 +2339,9 @@ end
 
 _rk_observation_input_cells(observation, cells) = observation
 function _rk_observation_input_cells(observation::_RKNestedObservation, cells)
+    axis = get(cells, observation.axis, observation.axis)
     _RKNestedObservation(observation.observation, Dict{Symbol,Symbol}(
-        name => get(cells, source, source) for (name, source) in observation.cells), observation.axis)
+        name => get(cells, source, source) for (name, source) in observation.cells), axis)
 end
 
 # A per-subject observation reads its kernel's cells entry by entry, and RK's
@@ -2410,29 +2430,11 @@ function _rk_nested_observation_reads(observation, distribution, reads)
         _BRMPreparedExpr(distribution.callable, args, distribution.kwargs)
 end
 
-# A component call contributes its own likelihood even if the parent never
-# reads its return. Its local binding roots the call and its input dependencies.
-_rk_observing_cell_components(kernel) = Symbol[first(statement.args) for statement in kernel.body
-    if _rk_is_cell_component(statement) && !isempty(_rk_cell_component_observations(statement))]
-
-# Unlike a normalized prior (including a Dirichlet simplex), a shares law
-# integrates to the density of its given total, not one. Keep it even when
-# nothing reads the cell's values, both while slicing the cell and while
-# pruning the fitted program.
-function _rk_density_cell_latents(kernel)
-    names = Symbol[]
-    for statement in kernel.body
-        _rk_is_cell_latent(statement) || continue
-        spec = _brm_cell_bijection(only(last(statement.args).args[2:end]))
-        spec === nothing || spec.bijection !== :shares || push!(names, first(statement.args))
-    end
-    names
-end
-
-# The names a cell's observations read.
-function _rk_kernel_observation_reads!(reads, kernel::_RKPreparedKernelAssignment)
-    union!(reads, _rk_observing_cell_components(kernel))
-    union!(reads, _rk_density_cell_latents(kernel))
+# The names a cell reads: its statements, its collected value and its observations.
+function _rk_kernel_reads(kernel::_RKPreparedKernelAssignment)
+    reads = Set{Symbol}()
+    foreach(statement -> _brm_cell_value_refs!(reads, statement), kernel.body)
+    kernel.collected === nothing || _brm_cell_value_refs!(reads, kernel.collected)
     for observation in kernel.observations
         push!(reads, observation.param)
         foreach(argument -> _brm_cell_value_refs!(reads, argument), observation.arguments)
@@ -2440,14 +2442,6 @@ function _rk_kernel_observation_reads!(reads, kernel::_RKPreparedKernelAssignmen
         foreach(bound -> _brm_cell_value_refs!(reads, bound.expression), observation.bounds)
     end
     reads
-end
-
-# The names a cell reads: its statements, its collected value and its observations.
-function _rk_kernel_reads(kernel::_RKPreparedKernelAssignment)
-    reads = Set{Symbol}()
-    foreach(statement -> _brm_cell_value_refs!(reads, statement), kernel.body)
-    kernel.collected === nothing || _brm_cell_value_refs!(reads, kernel.collected)
-    _rk_kernel_observation_reads!(reads, kernel)
 end
 
 # The program names a kernel depends on, for the plan's reachability: its own

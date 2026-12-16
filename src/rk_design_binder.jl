@@ -845,7 +845,9 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
     definitions = Dict(spec.label => spec.name for spec in _rk_plan_derived(plan)
         if _rk_fit_twinned(spec.label) === nothing &&
             Meta.isexpr(spec.expression, :_rk_data_assignment))
-    has(column) = column !== nothing &&
+    # A response omitted at fit time is outside the design key. A cached
+    # check must not capture it just because the first design supplied it.
+    has(column) = column !== nothing && !_rk_omitted_column(get(plan.columns, column, nothing)) &&
         (haskey(definitions, column) || _brm_df_has_column(design, column))
     function add(check, columns)
         computed = [column => definitions[column] for column in columns
@@ -915,7 +917,7 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
     weighted = Dict{Symbol,Symbol}(_rk_value_weight_sources(plan))
     for response in _rk_replay_responses(plan)
         key = response.response
-        response.weights === nothing || (weighted[key] = response.weights)
+        response.weights === nothing || (weighted[key] = _rk_weight_source(response.weights))
         if response.family === :ordered_logit && has(key)
             K = response.n_levels
             add(design -> _rk_check_ordered_outcomes(key,
@@ -961,16 +963,16 @@ _rk_value_weight_sources(plan::_RKValuePlan) = Pair{Symbol,Symbol}[
 # is the likelihood's syntax (`fweights(n)`), read off the fitted model.
 function _rk_design_weight_checks!(add, binder::RKDesignBinder, weighted, has)
     prefix = "RK backend"
-    for observation in _brm_direct_observation_list(parent(binder.rk); prefix)
-        target = observation.key
+    # The plan already identifies the weighted responses. Read each weight
+    # constructor from its statement even when the data omit the response.
+    for (target, raw) in _brm_operation_entries(parent(binder.rk))
         source = get(weighted, target, nothing)
         source !== nothing && has(source) || continue
-        # `weighted` is this function's Dict argument here, not the combinator.
-        observation.rhs isa ExprColumn &&
-            getf(observation.rhs) === BayesianRegressionModels.weighted || continue
-        # The fitted plan already validated the weight source. Read only the
-        # constructor here: the authored source may be a data-only assignment.
-        kind = _brm_observation_weight_kind(getf(last(getargs(observation.rhs))))
+        op = _named_op(raw)
+        op isa ExprColumn{typeof(~)} || continue
+        rhs = last(getargs(op, 2))
+        rhs isa ExprColumn && getf(rhs) === BayesianRegressionModels.weighted || continue
+        kind = _brm_observation_weight_kind(getf(last(getargs(rhs))))
         response = has(target) ? target : nothing
         add(design -> _brm_check_observation_weight_values(kind,
             _brm_df_column(design, source),

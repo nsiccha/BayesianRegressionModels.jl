@@ -93,6 +93,11 @@ end
 _rk_conditioned_names(plan) = Tuple(name for name in _rk_observed_names(plan)
     if !_rk_omitted_column(get(plan.columns, name, nothing)))
 
+# The names RKPPL assigns to postprocessing, including definitions that
+# depend only on fitted values but are never read by the likelihood.
+_rk_unfitted_names(roles) = union!(Set{Symbol}(roles.generated), roles.unreached)
+function _rk_bound_roles end
+
 # A plan's activity decision.
 _rk_plan_inactive(plan::_RKStructuralPlan) = plan.inactive
 _rk_plan_inactive(plan::_RKValuePlan) = plan.regression.inactive
@@ -108,7 +113,7 @@ _rk_plan_inactive(plan::_RKHeldOutPlan) = _rk_plan_inactive(plan.parent)
 # Correctness never depends on the decision: either statement is the same
 # prior. Empty when all predictors have one role.
 function _rk_split_predictors(plan, roles, emitted)
-    unfitted = union!(Set{Symbol}(roles.generated), roles.unreached)
+    unfitted = _rk_unfitted_names(roles)
     fitted = Set{Symbol}(roles.fitted)
     predictors = _rk_replay_predictors(plan)
     linear = _rk_linked_predictor_reads(emitted, predictors)
@@ -149,8 +154,11 @@ _rk_plan_summary(plan::_RKHeldOutPlan) =
 # lowering of this model while it fits others (`_rk_split_predictors`).
 Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI); held_out=(),
         fitted_constants=(_name, _source) -> nothing, inactive=())
-    task_local_storage(_RK_INACTIVE_PREDICTORS, Set{Symbol}(inactive)) do
+    previous = _brm_enter_task_local!(_RK_INACTIVE_PREDICTORS, Set{Symbol}(inactive))
+    try
         _brm_rk_role_plan(brmi, held_out, fitted_constants)
+    finally
+        _brm_leave_task_local!(_RK_INACTIVE_PREDICTORS, previous)
     end
 end
 Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI), held_out,

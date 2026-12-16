@@ -1,4 +1,30 @@
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+using Random: Xoshiro
+
+@stestset "a prior and its deterministic readout need no observation" begin
+    single = @brm begin
+        a ~ Normal(0, 1)
+    end
+    chain = @brm begin
+        a ~ Normal(0, 1)
+        y ~ Normal(a, 1)
+        doubled = 2 * y
+    end
+    for (model, names) in ((single, (:a,)), (chain, (:a, :y, :doubled)))
+        rk = RKBRMI(model((;)))
+        bound = rk_bound_plan(rk)
+        roles = authored_roles(bound)
+        @test isempty(coordinate_names(rk.model.layout))
+        @test isempty(roles.observed) && isempty(roles.fitted)
+        @test issubset(names, roles.generated)
+        draw = prepare_generated(bound)
+        first = draw(Float64[], Xoshiro(12))
+        @test first.a != draw(Float64[], Xoshiro(13)).a
+        if :doubled in names
+            @test first.doubled == 2 * first.y
+        end
+    end
+end
 
 @stestset "unconditioned BRM retains generated roles and zero fitted coordinates" begin
     regression = @brm begin

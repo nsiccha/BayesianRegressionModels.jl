@@ -1764,12 +1764,11 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     hoisted = _rk_nested_kernel_arguments(plan, bindings, taken)
     # Each plate output's per-cell graph value, for model-scope reads by cell.
     cells = Dict{Symbol,Symbol}()
-    densities = Set{Symbol}(c.source for c in plan.completions if c.totals !== nothing)
     for assignment in plan.assignments
         if assignment isa _RKPreparedKernelAssignment
             _rk_emit_value_assignment!(defs, stmts, bindings, taken, assignment;
                 arguments=get(hoisted.kernels, assignment.name, nothing), coordinates,
-                graph_outputs=kernel_outputs[assignment.name], cell_sources=cells, densities,
+                graph_outputs=kernel_outputs[assignment.name], cell_sources=cells,
                 scalar_parameters=Set(p.name for p in plan.regression.parameters
                     if p.dimension === nothing && p.family !== :LKJCovarianceFactor),
                 laws=laws === nothing ? nothing : program_laws,
@@ -1868,15 +1867,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     select_cell(name, index) = Expr(:ref, cells[name], index)
     select_cell(name) = cells[name]
     stmts = Any[_brm_plate_cell_refs(select_cell, stmt, keys(cells)) for stmt in stmts]
-    computed = Set{Symbol}()
-    foreach(statement -> _rk_source_assignments!(computed, statement), stmts)
-    stmts = _rk_order_value_statements(stmts, setdiff(Set(keys(plan.columns)), computed), defs;
-        observed=_rk_observed_names(plan))
-    authored = union(Set(a.name for a in plan.assignments),
-        (p.name for p in plan.regression.predictors),
-        Iterators.flatten(values(kernel_outputs)))
-    union!(densities, (a.name for a in plan.assignments if a isa _RKPreparedSubmodelAssignment &&
-            !isempty(a.observed)))
+    stmts = _rk_ordered_statements(stmts, defs, plan)
     emitted = _rk_scalar_lone_intercepts(
         _rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
             reusable_code=regression.reusable_code, laws=program_laws),

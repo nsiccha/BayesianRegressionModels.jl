@@ -51,8 +51,10 @@ function BRM._rk_generate_replay_points(readout, U, rng)
     points, generated
 end
 
-BRM._rk_generated_names(backend, names) = Tuple(intersect(names,
-    ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(backend)).generated))
+BRM._rk_bound_roles(backend::BRM.RKBRMI) =
+    ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(backend))
+BRM._rk_generated_names(backend, names) =
+    Tuple(intersect(names, BRM._rk_bound_roles(backend).generated))
 
 # The generated sites a fit's batch holds: every generated quantity of the
 # program but its omitted responses. A response is redrawn from its law on the
@@ -60,8 +62,8 @@ BRM._rk_generated_names(backend, names) = Tuple(intersect(names,
 # batch needs no draw of it and a law RKPPL's generated query cannot draw does
 # not stop the generated parameters.
 function _rk_generated_parameters(backend, generated)
-    omitted = keys(BRM._rk_omitted_response_columns(parent(backend)))
-    Tuple(name for name in unique(BRM._rk_record_root.(generated)) if !(name in omitted))
+    Tuple(name for name in unique(BRM._rk_record_root.(generated))
+        if !BRM._rk_omitted_column(get(backend.plan.columns, name, nothing)))
 end
 
 function BRM._rk_generated_values(backend, points, generated, names)

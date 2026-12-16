@@ -49,7 +49,9 @@ what [`brm_fitted_state`](@ref) returns. It holds
   recognized when the program matches;
 - `coordinates`: the names of the fit's unconstrained coordinates;
 - `columns`: the element type of each data column of the fit (a scalar's type);
-- `responses`: the responses the fit conditions on;
+- `responses`: response names in the model. A response omitted at fit time
+  stays unobserved on replay, even when the design supplies its values.
+  Its element type is stored under `(:omitted_response, name)` in `fits`;
 - `held_out`: the fit's response hold-outs.
 
 Level sets include the group labels of the fitted subjects; means, SDs, level
@@ -108,6 +110,9 @@ Base.@nospecializeinfer function _rk_fitted_column_types(@nospecialize(rk::RKBRM
     columns = rk.fitted === nothing ? Dict{Symbol,Any}() : copy(rk.fitted.state.columns)
     for (name, value) in _rk_training_columns(parent(rk))
         columns[name] = value isa AbstractArray ? eltype(value) : typeof(value)
+    end
+    for value in values(rk.plan.columns)
+        _rk_omitted_column(value) && delete!(columns, value.name)
     end
     columns
 end
@@ -204,6 +209,11 @@ end
 # data as a frozen replay of itself (`_brm_fitted`).
 Base.@nospecializeinfer function _rk_recorded_fits(@nospecialize(rk::RKBRMI))
     record = Dict{Tuple{Symbol,Symbol},Any}()
+    # A response absent at fit time stays unobserved, even when the design
+    # supplies values for it. Keep the element type used to declare it.
+    for value in values(rk.plan.columns)
+        _rk_omitted_column(value) && (record[(:omitted_response, value.name)] = eltype(value))
+    end
     # Re-exporting a data-free replay preserves its original fitted geometry
     # and priors, without evaluating constants on missing training inputs.
     # Only its resampled groups have acquired current level sets.
@@ -1146,8 +1156,23 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
             (absent[name] = _BRMAbsentResponse{state.columns[name]}(name))
     end
     merge!(absent, _rk_omitted_scalars(state.scalars, new_data))
+    for ((tag, name), T) in state.fits
+        tag === :omitted_response && (absent[name] = _BRMAbsentResponse{T}(name, true))
+    end
     rebound = _brm_rebind_brmi(_rk_declare_scalars(_brm_resolve_optional_priors(template),
         state.scalars), _BRMReplayData(new_data, absent))
+    # Earlier partial exports lack the element type of an omitted response.
+    # Refuse a new data binding for it. Some response names are internal
+    # likelihood inputs, so check the rebound model before refusing.
+    for name in state.responses
+        haskey(state.columns, name) && continue
+        haskey(state.fits, (:omitted_response, name)) && continue
+        _brm_df_has_column(new_data, name) || continue
+        haskey(_rk_training_columns(rebound), name) || continue
+        throw(ArgumentError("$prefix cannot bind `$name` because the saved fit has no " *
+            "record of that response column. Reopen without `$name` and export " *
+            "the fitted state again with `brm_fitted_state`."))
+    end
     training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
     retained = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
     fits = _rk_replay_prior_arguments(state, retained.values)
@@ -1409,7 +1434,7 @@ function _rk_program_less_unfitted(stored, current, emitted, roles)
     length(stored) < length(current) && issubset(stored, current) || return false
     found = roles()
     found === nothing && return false
-    unfitted = union!(Set{Symbol}(found.generated), found.unreached)
+    unfitted = _rk_unfitted_names(found)
     skippable = Set{String}()
     for statement in emitted.main.args
         statement isa LineNumberNode && continue

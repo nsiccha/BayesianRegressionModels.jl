@@ -62,6 +62,82 @@ predictive_law(kind) = kind === :analytic ? "(sigma ./ sqrt(brm_weight_y))" :
     end
 end
 
+@testset "RK replays the precision of an omitted Normal" begin
+    builder = weighted_builder(:analytic)
+    design = omit(flat, :y, :z)
+    rk = RKBRMI(builder(design))
+    @test rk.model.layout.total == 0
+    @test :y in authored_roles(rk_bound_plan(rk)).generated
+    batch = rk_prior_draws(rk, 2; seed=7)
+    (; backend, points) = rk_generated_replay(rk, batch)
+    predict = prepare_predictive(backend.model, rk_bound_plan(backend))
+    for u in eachcol(points)
+        laws = predictive_laws(predict, collect(u))
+        sigma = constrain(backend.model.layout, collect(u)).sigma
+        @test std.(laws.y) ≈ sigma ./ sqrt.(design.k)
+    end
+    # Reuse the same design shape with different precisions. A cached
+    # binding must read and validate the new weights on every call.
+    bind_design = rk_design_binder(rk)
+    rows = (; x=[0.7, 0.3], k=[4.0, 16.0])
+    @test bind_design(rows).k == rows.k
+    changed = merge(rows, (; k=[5.0, 6.0]))
+    @test bind_design(changed).k == changed.k
+    bad = merge(rows, (; k=[0.0, 2.0]))
+    @test_throws "strictly positive" bind_design(bad)
+    @test_throws "strictly positive" reprocess(rk, bad)
+    replay = rk_generated_replay(reprocess(rk, rows), batch)
+    prediction = prepare_predictive(replay.backend.model, rk_bound_plan(replay.backend))
+    for u in eachcol(replay.points)
+        sigma = constrain(replay.backend.model.layout, collect(u)).sigma
+        @test std.(predictive_laws(prediction, collect(u)).y) ≈ sigma ./ sqrt.(rows.k)
+    end
+    @test_throws "strictly positive" RKBRMI(builder(merge(design, (; k=-design.k))))
+    @test_throws "weights are analytic" RKBRMI(builder(omit(flat, :z)))
+end
+
+@testset "an omitted Normal keeps its fit status and reads the new precisions" begin
+    paired = @brm begin
+        mu ~ 1 + x
+        z .~ Normal.(mu, 0.5)
+        y .~ weighted.(Normal.(mu, 0.5), aweights(k))
+    end
+    fit = RKBRMI(paired(omit(flat, :y)))
+    dense = (; x=[-1.0, 0.0, 1.0], z=[0.6, 0.1, -0.5],
+        k=[1.0, 4.0, 16.0], y=[1.0, 1.0, 2.0])
+    changed = merge(dense, (; k=[4.0, 16.0, 1.0], y=fill(4.0, 3)))
+    saved = RKBRMI(paired(dense), brm_fitted_state(fit))
+    reopened = RKBRMI(paired(changed), brm_fitted_state(saved))
+    U = zeros(2, 1)
+    for (rk, rows) in ((saved, dense), (reopened, changed))
+        @test coordinate_names(rk.model.layout) == coordinate_names(fit.model.layout)
+        @test :y in authored_roles(rk_bound_plan(rk)).generated
+        @test BRM._rk_likelihood_reader(rk)(U[:, 1]) ≈ sum(logpdf.(Normal(0.0, 0.5), rows.z))
+    end
+    # Both orders use one cached binding. A supplied y is irrelevant to
+    # this fit, even when its length differs, but k must still be checked.
+    sparse = omit(changed, :y)
+    for designs in ((dense, sparse), (sparse, dense))
+        bind = rk_design_binder(saved)
+        for rows in (designs..., changed, merge(dense, (; y=[1.0])))
+            bound = bind(rows)
+            @test !haskey(bound, :y)
+            @test bound.k == rows.k
+        end
+        @test length(bind.classes) == 1
+        for rows in designs
+            @test_throws "strictly positive" bind(merge(rows, (; k=[1.0, 0.0, 1.0])))
+        end
+    end
+    @test_throws "needs the data-bound fit" rk_generated_draws(reopened, U; seed=82)
+    batch = rk_generated_draws(fit, U; seed=82)
+    (; backend, points) = rk_generated_replay(reprocess(fit, changed), batch)
+    prediction = prepare_predictive(backend.model, rk_bound_plan(backend))
+    laws = predictive_laws(prediction, points[:, 1])
+    @test std.(laws.y) ≈ 0.5 ./ sqrt.(changed.k)
+    @test mean.(laws.y) ≈ zeros(3)
+end
+
 @testset "an omitted analytic draw uses the precision-scaled Normal" begin
     # Two rows share x, so mu cancels: Var(y1 - y2) = 0.5^2 (1/k1 + 1/k2).
     # The unweighted base law would give 0.5^2 * 2.

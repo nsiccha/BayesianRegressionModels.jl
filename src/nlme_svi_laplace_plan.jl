@@ -150,13 +150,15 @@ _brm_svi_gaussian_assignment!(values, conditional, routes, assignment,
     predictors, parameters, outputs) =
     _brm_svi_gaussian_error("UncertifiedAssignment: $(assignment.name) has no dependency certificate")
 
-function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, parameters)
+function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, parameters, unfitted)
     _brm_svi_gaussian_require(isempty(plan.completions), "UnsupportedCompletion: missing-value completion")
     routes = Dict{Symbol,NamedTuple}()
     values = _brm_svi_gaussian_values(plan, predictors, parameters)
     conditional = Set{Symbol}()
     outputs = _rk_kernel_output_names(plan)
     for assignment in plan.assignments
+        # A plate can also contain observations. Only skip a plain definition.
+        assignment isa _BRMPreparedAssignment && assignment.name in unfitted && continue
         _brm_svi_gaussian_assignment!(values, conditional, routes,
             assignment, predictors, parameters, outputs)
     end
@@ -193,7 +195,7 @@ function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, paramete
     _brm_svi_gaussian_require(used == Set(keys(routes)), "UncertifiedObservationRoute: unused plate observation")
     conditional
 end
-function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, parameters)
+function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, parameters, unfitted)
     _brm_svi_gaussian_require(!isempty(plan.responses), "MissingObservation: no Gaussian observations")
     for o in plan.responses
         _brm_svi_gaussian_require(o.family === :gaussian && o.link === :identity &&
@@ -205,7 +207,7 @@ function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, par
     end
     Set{Symbol}()
 end
-_brm_svi_gaussian_observations(plan, predictors, parameters) =
+_brm_svi_gaussian_observations(plan, predictors, parameters, unfitted) =
     _brm_svi_gaussian_error("UnsupportedPlan: held-out or unknown observation plan")
 
 """Certify an affine Gaussian block without evaluating a density or its derivatives.
@@ -228,11 +230,16 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
             only(d.expression.args) isa AbstractVector &&
             haskey(reg.columns,d.name) && isequal(reg.columns[d.name],only(d.expression.args))
     end
-    _brm_svi_gaussian_require(isempty(reg.assignments) && fit_inputs &&
-        isempty(reg.r2d2_priors) && isempty(reg.horseshoe_priors) && isempty(reg.vector_parameters),
+    # Check every prior and definition except those RKPPL explicitly
+    # excludes from the fit. A fitted declaration can have zero coordinates.
+    unfitted = _rk_unfitted_names(_rk_bound_roles(backend))
+    _brm_svi_gaussian_require(all(a -> a.name in unfitted, reg.assignments) && fit_inputs &&
+        isempty(reg.r2d2_priors) && isempty(reg.horseshoe_priors) &&
+        all(p -> p.name in unfitted, reg.vector_parameters),
         "UncertifiedRegression: only bound fit inputs may be derived; structured priors are unsupported")
     parameters = Set{Symbol}()
     for p in reg.parameters
+        p.name in unfitted && continue
         bounds = p.support_override
         _brm_svi_gaussian_require(all(_brm_svi_gaussian_literal, _brm_svi_gaussian_args(p.args, reg)) &&
             (bounds === nothing || bounds isa Symbol || (bounds isa Tuple &&
@@ -242,6 +249,8 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
     end
     predictors = Set(p.name for p in reg.predictors)
     for p in reg.predictors
+        # The activity split also accounts for uses on the link scale.
+        p.name in reg.inactive && continue
         _brm_svi_gaussian_require(p.link === :identity, "NonAffinePredictor: predictor link must be identity")
         for t in p.terms
             _brm_svi_gaussian_term(t, p.name, reg)
@@ -259,7 +268,7 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
                 "UncertifiedUnitDesign: requires fixed intercept or continuous column")
         end
     end
-    conditional = _brm_svi_gaussian_observations(plan, predictors, parameters)
+    conditional = _brm_svi_gaussian_observations(plan, predictors, parameters, unfitted)
     records = _rk_coordinate_records(backend)
     prior = Dict{Int,Tuple{Float64,Float64}}()
     field = Int[]

@@ -186,6 +186,14 @@ struct _RKMixtureComplement
     complement_first::Bool
 end
 
+# A Normal precision changes the predictive scale. A frequency or power
+# weight instead multiplies a log density and leaves the scale alone.
+struct _RKPrecisionWeights
+    source::Symbol
+end
+_rk_weight_source(weights::_RKPrecisionWeights) = weights.source
+_rk_weight_source(weights::Symbol) = weights
+
 struct _RKLikelihoodSpec
     family::Symbol # :gaussian | :bernoulli_logit | :poisson_log |
                    # :binomial_logit | :nb2_log | :gamma_log |
@@ -228,7 +236,7 @@ struct _RKLikelihoodSpec
     # vector-scale support (tracked by the vector-scale decision on this
     # lane's queue); the thin-layer lowering fails closed until then.
     scale_predictor::Union{Nothing,Symbol}
-    weights::Union{Nothing,Symbol}
+    weights::Union{Nothing,Symbol,_RKPrecisionWeights}
     evidence::_RKResponseEvidence
     label::Symbol
     trials::Union{Nothing,Symbol,Int} # binomial/multinomial: data col or literal
@@ -8356,7 +8364,12 @@ Base.@nospecializeinfer function _rk_peel_observation(@nospecialize(brmi::BRMI),
     weight_plan = _brm_observation_weight_plan(
         rhs, observation.key, raw_response; prefix)
     if !isnothing(weight_plan)
-        weight_plan.kind in (:frequency, :power) || error(
+        # An absent response and its replay target both need the predictive
+        # law. Observed formula-level analytic weights remain unsupported.
+        precision = weight_plan.kind === :analytic &&
+            raw_response isa _BRMAbsentResponse && raw_response.withheld === nothing &&
+            getf(weight_plan.distribution) === Normal
+        precision || weight_plan.kind in (:frequency, :power) || error(
             "$prefix: response `$(observation.key)` weights are " *
             "$(weight_plan.kind); slice 1 admits frequency/power " *
             "objective weights only")
@@ -9554,7 +9567,12 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         brmi; context=_brm_backend_context(brmi; retain_mm_sources=true))
     submodels = _rk_prepare_submodel_values(program)
     !isempty(submodels) && return _brm_rk_value_plan(brmi, program, observations; submodels)
-    isempty(observations) && error("$prefix: direct execution requires at least one observed likelihood")
+    # A model consisting of priors and assignments still has a program.
+    # Let RKPPL determine its roles even when it conditions on nothing.
+    if isempty(observations)
+        isempty(program.operations) && error("$prefix: direct execution requires a model declaration")
+        return _brm_rk_value_plan(brmi, program, observations)
+    end
     _rk_needs_value_plan(program, observations) &&
         return _brm_rk_value_plan(brmi, program, observations)
     context = program.context
@@ -9871,7 +9889,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             # replay binds its weights without planning them.
             source = entry.weight_plan.source
             columns[source] = entry.weight_plan.column
-            source
+            entry.weight_plan.kind === :analytic ? _RKPrecisionWeights(source) : source
         end
         evidence = coarsened_upper === nothing ? _rk_plan_evidence(entry.modifier,
             _rk_evidence_family(family, mixture_components),
@@ -10040,7 +10058,8 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         for spec in response_specs
             push!(aligned, spec.response)
             union!(aligned, spec.extra_responses, spec.count_columns, spec.threshold_columns)
-            for column in (spec.weights, spec.trials, spec.discrimination, spec.scale,
+            spec.weights === nothing || push!(aligned, _rk_weight_source(spec.weights))
+            for column in (spec.trials, spec.discrimination, spec.scale,
                     spec.evidence.lower, spec.evidence.upper, spec.mi_jobs)
                 column isa Symbol && push!(aligned, column)
             end
