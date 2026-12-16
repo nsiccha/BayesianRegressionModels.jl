@@ -363,7 +363,13 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         documentation=brm_documentation(instance), value_roots=_brm_component_results(component),
         laws=Dict{Symbol,Any}())
     isempty(stated.laws) && (stated = nothing)
-    _rk_strip_adaptive_records!(coordinates)
+    if cell === nothing
+        _rk_strip_adaptive_records!(coordinates)
+    else
+        # Record members retain their R2D2 scale recipes for centering.
+        # Multi-membership blocks still have no member chart.
+        filter!(r -> r.kind !== :mm_ranef, coordinates)
+    end
     cell_output = _brm_component_cell_output(component, instance)
     if cell_output !== nothing
         # Keep the raw cells in the returned binding. Its public local plate
