@@ -25,6 +25,37 @@ function finite_gradient(f, x; h=1e-5)
     end for j in eachindex(x)]
 end
 
+@testset "cdar innovations survive a baseline much larger than the walk" begin
+    path = BRM._CDARAdaptiveCenteringBlock(:mu, :path, 1, 3, [3, 4, 5],
+        1, 0.0, Inf, 2, 0.0, 1.0, [1.0], nothing)
+    location = BRM._CDARFixedLocation([6], [0], ones(1, 1), Int[], Int[], zeros(1, 0))
+    frame = BRM._CDARFixedFrame([path], (), [location])
+    chains = EXT._cdar_level_chains(frame; centeredness=zeros(3))
+    indexed = WarmupHMC.IndexedReparametrization(Pair{Int,Any}[]; chains)
+    map = EXT._cdar_composed_reparametrizer(frame, indexed)
+    target = CompiledNormal(6)
+    wrapped = WarmupHMC.ReparametrizedProblem(map, target, DI.AutoEnzyme())
+    for logq in (-1.0, -49.0, -100.0)
+        # At (phi, c) = (1, 0) the only change of coordinates is the shift
+        # from log innovation SD to log marginal SD. Its determinant is one.
+        x = [logq, 0.0, -1.0, 0.5, 1.0, 0.7]
+        rho = 0.5
+        expected = copy(x)
+        expected[1] -= log1p(-rho^2) / 2
+        jac, y = map(x)
+        @test y ≈ expected atol=1e-12 rtol=0
+        @test jac ≈ 0 atol=1e-12
+        invjac, back = WarmupHMC.InverseFunctions.inverse(map)(expected)
+        @test back ≈ x atol=1e-12 rtol=0
+        @test invjac ≈ 0 atol=1e-12
+        value, gradient = LDP.logdensity_and_gradient(wrapped, x)
+        @test value ≈ LDP.logdensity(target, expected) atol=1e-11 rtol=0
+        expected_gradient = -expected
+        expected_gradient[2] -= expected[1] * rho^2 / (1 + rho)
+        @test gradient ≈ expected_gradient atol=1e-11 rtol=0
+    end
+end
+
 @testset "native composed cdar gradient with shared scale dependencies" begin
     rng = Xoshiro(322)
     P, W, G = 2, 4, 3

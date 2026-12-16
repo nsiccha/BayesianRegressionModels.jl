@@ -3348,8 +3348,9 @@ deviation rounds to zero or infinity has log density `-Inf` in either frame.
 coordinates behind a fixed map, then adapts them with WarmupHMC's own
 Markov-chain and pair selection (`WarmupHMC.ComposedReparametrization`). In a
 panel the data pin the sum of the intercept, the groups' common effect and the
-path, not each piece. The fixed map therefore samples, per path group, the
-absolute level `m + state[t]`. Here `m` is the group's constant level: its
+path. Each path group therefore starts at the absolute level `m + state[t]`.
+The chain treats `m` as an offset so that tiny innovations survive the
+conversion to model coordinates. The group's constant level `m` includes its
 predictor's population coefficients, categorical levels and numeric columns
 projected on the group's rows (the projection of hierarchical centring), plus
 the common effect of every random-effect block with an intercept margin on the
@@ -3418,7 +3419,11 @@ own sampled scale as a `WarmupHMC.ScaleCentered` midpoint. BRM's scoring reads
 such a source, and scores such a candidate, at the cell's log-scale through
 `WarmupHMC.centering_at`. A cell that reads no other cell and that no other
 cell reads scores exactly as WarmupHMC's own score; a correlated block's cell
-still uses no other cell's control. WarmupHMC refuses `scale_centering` for the wrappers
+still uses no other cell's control. With WarmupHMC 0.3.47 or later,
+`scale_centering = true` also widens `cdar_coordinates = :level` Markov chains
+with scale-dependent midpoints; Enzyme reverse differentiation requires the
+dogfood build carrying `:boxed_constant_argument_slot` (`5296a321` or later).
+WarmupHMC refuses `scale_centering` for the wrappers
 of `ranef_order = :learned`, sampled totals and `s2z_rule = :fisher`: their
 window rule chooses every control itself, so no per-cell midpoint reaches it.
 

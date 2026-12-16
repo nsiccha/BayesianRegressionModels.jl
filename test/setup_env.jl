@@ -180,8 +180,11 @@ const PINS = [
     # 0.3.39: ordered adaptive stages (rw pairs and the learned order before
     # the cdar level chains). 0.3.43: `scale_centering = true` on a problem
     # with a CandidateScoringPlan, and the public `centering_at` (snag
-    # adaptive-centeri-7c452666). Published on WarmupHMC dev.
-    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "6e157f8325aee115a85a29a493190e520575fdfc"),
+    # adaptive-centeri-7c452666). 0.3.46 / 0.3.47: whole-chain innovation
+    # comparison for `MarkovChain` and `scale_centering = true` widening on
+    # chains with the Enzyme guard on every Julia (snag
+    # markovchain-leve-166430a8). Published on WarmupHMC dev.
+    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "4688ada805d3d282df80e023e83fa60daf2cb568"),
     # Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
     ("Pathfinder", "https://github.com/nsiccha/Pathfinder.jl.git", "2bca4aa6468290fb0e542da41faccc9f3039c46f"),
     # RecipesBase 1.4 lives in this monorepo. Its public dogfood revision
@@ -895,7 +898,11 @@ const PINS = [
     # that returns its view argument or a fresh vector differentiates. A
     # declared cell vector whose law reads a sampled model vector needs it
     # (test/rk_cell_latents.jl).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "a7ab0d0816fe912a5a317dc8058070dd5a7dcac4"),  # dogfood
+    # 5296a321 (0.13.224) / libEnzyme 9d03586d contains a7ab0d08 and registers
+    # `boxed_constant_argument_slot`: Reverse keeps constant boxed structs
+    # untouched, which WarmupHMC 0.3.46+ / 0.3.47 requires before accepting
+    # `scale_centering = true` on `MarkovChain`s (snag markovchain-leve-166430a8).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag

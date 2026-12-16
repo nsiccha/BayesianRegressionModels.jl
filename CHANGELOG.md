@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.45
+
+- `adaptive_centering_problem(...; cdar_coordinates = :level)` now keeps each
+  `cdar` walk in deviations from its baseline inside the fixed map
+  (`brm_cdar_deviations_v2`) and passes the baseline as the `MarkovChain`
+  offset, preserving tiny innovations near the innovation endpoint instead of
+  cancelling them against a nonzero level in floating-point arithmetic.
+  Checkpoints written under the earlier `brm_cdar_levels_v1` map migrate on
+  resume when the frame matches.
+- Raised the `WarmupHMC` compat floor and pin to `0.3.47` (whole-chain
+  innovation comparison in default warm-up and opt-in `scale_centering = true`
+  on `cdar` level chains; test environment Enzyme dogfood pin updated to
+  `5296a321` with `:boxed_constant_argument_slot`).
+
 ## 0.3.44
 
 - EpiRenewal (example package): `renewal` and `redistributed_renewal` take

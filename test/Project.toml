@@ -92,7 +92,7 @@ SequentialMonteCarlo = "0.7.0"
 StanBlocks = "0.2.112"
 StatsBase = "0.34"
 Treebars = "0.1.12"
-WarmupHMC = "0.3.43"
+WarmupHMC = "0.3.47"
 julia = "1.10"
 DocStringExtensions = "0.10.2"
 SciMLBase = "3.59.1"
@@ -259,8 +259,11 @@ url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # pair and chain adaptation. 0.3.39: ordered adaptive stages, so the cdar level
 # chains read adapted rw pairs and BRM's learned order at their model values.
 # 0.3.43: `scale_centering = true` on a problem with a CandidateScoringPlan,
-# and the public `centering_at` (published on WarmupHMC dev).
-rev = "6e157f8325aee115a85a29a493190e520575fdfc"
+# and the public `centering_at`.
+# 0.3.46 / 0.3.47: whole-chain innovation comparison for `MarkovChain`,
+# `scale_centering = true` widening on chains (with Enzyme guard on every Julia),
+# and `ReparametrizableDistributions` 0.3.4 (published on WarmupHMC dev).
+rev = "4688ada805d3d282df80e023e83fa60daf2cb568"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"
@@ -660,11 +663,11 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "a7ab0d0816fe912a5a317dc8058070dd5a7dcac4"
+rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "a7ab0d0816fe912a5a317dc8058070dd5a7dcac4"
+rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
 subdir = "lib/EnzymeCore"
 
 # Current CompilerCaching and CEnum together, retaining Julia 1.10.

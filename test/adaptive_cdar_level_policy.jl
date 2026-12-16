@@ -230,6 +230,29 @@ const WALKED_SB = build(WALKED, :sb)
     end
 end
 
+@testset "scale_centering = true widens cdar level chains without mutating the wrapper" begin
+    model, problem, kw = SHARED_SB
+    wrapped = wrap(model, problem, kw)
+    before = WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(wrapped))
+    result = WarmupHMC.adaptive_warmup_mcmc(Xoshiro(0x20261216), wrapped;
+        n_draws=20, n_evaluations=300, stepsize_adaptation_limit=20,
+        max_tree_depth=7, progress=nothing, monitor_ess=false,
+        scale_centering=true)
+    @test size(result.posterior_position, 1) == LDP.dimension(problem)
+    @test size(result.posterior_position, 2) >= 20
+    @test all(isfinite, result.posterior_position)
+    @test result.total_evaluation_counter > result.first_pass.total_evaluation_counter > 0
+    @test result.selected_centering.composed
+    @test result.selected_centering.fixed.definition === :brm_cdar_deviations_v2
+    chain = only(result.selected_centering.indexed.chains)
+    @test haskey(chain, :midpoint) && haskey(chain, :kappa)
+    @test length(chain.midpoint) == 3 && length(chain.kappa) == 3
+    @test all(!isnan, chain.midpoint) && all(isfinite, chain.kappa)
+    # The caller's wrapper remains on constant controls.
+    @test isnothing(only(WarmupHMC.reparametrizer(wrapped).indexed.chains).curves)
+    @test isequal(WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(wrapped)), before)
+end
+
 # Decision 08pzxwi: "Existing warm-up checkpoints need an explicit
 # map-compatibility check." A level-frame checkpoint resumes with the same
 # controls; a checkpoint of either frame is refused before sampling by a
