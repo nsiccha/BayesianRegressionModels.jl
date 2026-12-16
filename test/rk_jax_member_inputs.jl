@@ -2,6 +2,16 @@ using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
 using ReactiveKernelsDistributionKernels, Enzyme, ADTypes, LogDensityProblems
 include("jax_module_driver.jl")
 
+# A direct return of record.grid can use the raw grid input. Compute a
+# calibration on the host so JAX needs the member's scoped data value.
+function calibrate(grid)
+    result = similar(grid)
+    for i in eachindex(grid)
+        result[i] = grid[i] + 0.125
+    end
+    result
+end
+
 # One member returns a data vector, the other a fitted vector. The parent
 # reads both fields through the same observation.
 @brm function sensor(record)
@@ -9,7 +19,7 @@ include("jax_module_driver.jl")
     if record.adjust
         pattern = record.grid .+ bias
     else
-        pattern = record.grid
+        pattern = calibrate(record.grid)
     end
     @observe i level member begin
         record.y[i] ~ Normal(member.pattern[record.take[i]] .+ member.bias .+ level, 1.0)
@@ -40,15 +50,18 @@ end
     inputs = [rk_bound_data(rk, source) for rk in bindings]
     prepare = only(f for f in source.functions if f.name == "prepare_data")
     names = Tuple(Symbol(first(p)) for p in prepare.inputs)
-    # Of the two patterns, only the one computed from data needs an input.
-    field = only(k for k in names if endswith(String(k), "_component_result_pattern"))
-    path = Symbol("optical_20250101120000_channels_member_0.component_result_pattern")
+    path = Symbol("optical_20250101120000_channels_member_0.pattern")
+    field = only(Symbol(key) for (key, name) in ReactiveKernels.jax_data_inputs(source)
+                 if name === path)
+    @test field !== path
     for (rk, raw, record) in zip(bindings, inputs, (plain, changed))
+        expected = [record.grid .+ 0.125]
         @test keys(raw) == names
-        @test raw[field] == [record.grid]
+        @test raw[field] == expected
         @test !haskey(raw, path)
         native = rk_bound_data(rk)
-        @test native[path] == [record.grid]
+        @test native[path] == expected
+        @test native[Symbol("optical_20250101120000_channels_member_0.component_result_pattern")] == expected
         @test !haskey(native, field)
     end
     if brm_jax_require_python()
