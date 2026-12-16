@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.40
+
+- `family_by` scalar priors whose lower bound depends on the integer code
+  (for example `family_by(k, LogNormal(…), Normal(…))`) are now verified on
+  both `SBBRMI` and `RKBRMI` across both support assignments with one shared
+  Stan program, lifting the 0.2.520 test caveat once StanBlocks 0.2.94 or
+  later is installed.
+
 ## 0.3.39
 
 - BRM now accepts ReactiveKernels 0.2 alongside 0.1.704 and later 0.1
