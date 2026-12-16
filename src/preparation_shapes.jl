@@ -345,7 +345,7 @@ function _brm_probe_value(x::NamedColumn, cache)
             return _brm_probe_plate_output(name(x), x, cache)
         if backing isa ExprColumn{typeof(~)}
             call = last(getargs(backing))
-            call isa ExprColumn{BRMComponent} && return _brm_probe_component(call)
+            call isa ExprColumn && getf(call) isa BRMComponent && return _brm_probe_component(call)
         end
         # A sampled value or a formula predictor.
         shape = _brm_operand_shape(x)

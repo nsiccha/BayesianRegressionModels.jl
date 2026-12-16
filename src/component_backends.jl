@@ -299,9 +299,13 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
         frozen === nothing && return nothing
         node = last(getargs(parent(_brm_operation(instance, name))))
         _brm_frozen_fit(frozen, (:constant, name)) do
-            raw = _rk_training_columns(instance)
-            rebound = _brm_rebind_value(node, _BRMReplayData((; raw...), frozen.training))
-            _brm_evaluate_constant(name, rebound; prefix="BRM component")
+            # A named call holds the value the fit used. Only an unbound
+            # constant still needs the original training arguments.
+            if isnothing(first(getargs(node)).outcome)
+                raw = _rk_training_columns(instance)
+                node = _brm_rebind_value(node, _BRMReplayData((; raw...), frozen.training))
+            end
+            _brm_evaluate_constant(name, node; prefix="BRM component")
         end
     end
     instance, constants = _brm_resolve_constants(instance;

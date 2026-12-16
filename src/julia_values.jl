@@ -250,7 +250,7 @@ end
 # Component outputs have the shape of the returned expression. A component
 # may reduce its input, return several different shapes, or call another
 # component. Resolve its local names in its own scope at backend construction.
-function _brm_probe_component(call::ExprColumn{BRMComponent})
+function _brm_probe_component(call::ExprColumn)
     get(task_local_storage(), _BRM_BINDING_SYNTAX, true) && return nothing
     component = getf(call)
     instance = _brm_component_instance(component, call)
@@ -331,6 +331,12 @@ function _brm_julia_statement(payload::ExprColumn{typeof(~)}, state::_BRMJuliaVa
     law = _brm_julia_is_law(rhs)
     value = law || rhs isa ExprColumn && getf(rhs) === _brm_known ?
         _brm_julia_value(rhs, state) : _brm_julia_formula(rhs, state)
+    # Give each named call its own place for constants when binding the
+    # model. Both backends must retain the very same parent declaration.
+    if !state.final && value isa ExprColumn{BRMComponent}
+        value = _brm_respelled_as(value, _BRMComponentCall(getf(value)),
+            getargs(value)...; getkwargs(value)...)
+    end
     law && _brm_julia_law!(state, target, value,
         get(getkwargs(payload), :broadcast_observation, false), rhs)
     target === lhs && value === rhs ? payload :

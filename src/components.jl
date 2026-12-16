@@ -282,7 +282,7 @@ _brm_public_component_record(record) =
 
 function _brm_component_call!(records, target, component, call, path, plate)
     address = (path..., target)
-    instance = _brm_component_instance(component, call)
+    instance = _brm_component_instance(component, call; prepare=false)
     push!(records, (; path=address, definition=component,
         source=brm_source(component), scope=component.scope,
         call=Meta.parse(sprint(show, call)), instance, plate))
@@ -364,7 +364,40 @@ function _brm_component_input(input::Symbol, value)
         value isa AbstractColumn ? _BRMComponentInput(value) : DataColumn(value))
 end
 
-function _brm_component_instance(component::BRMComponent, call::ExprColumn)
+# One named call on a bound model. The first backend to bind its arguments
+# evaluates the constants, even if both backends are built concurrently.
+# Keep only outcomes, never the arguments or a whole instance.
+struct _BRMComponentCall
+    component::BRMComponent
+    outcomes::Dict{Symbol,Any}
+    saved::Union{Nothing,Dict{Symbol,Any}}
+    lock::ReentrantLock
+end
+_BRMComponentCall(component, saved=nothing) =
+    _BRMComponentCall(component, Dict{Symbol,Any}(), saved, ReentrantLock())
+
+# A data-free replay may probe a nested call before entering its plan's
+# replay scope. Pass only the saved constants under that call's path.
+function _brm_component_call(key, component, enclosing)
+    prefix = string(key, ".")
+    local_name(name) = Symbol(chop(string(name); head=length(prefix), tail=0))
+    belongs(name) = startswith(string(name), prefix)
+    saved = if isnothing(enclosing)
+        frozen = _brm_frozen_replay()
+        isnothing(frozen) || isnothing(frozen.fits) ? nothing :
+            Dict{Symbol,Any}(local_name(name) => value for ((tag, name), value) in frozen.fits
+                if tag === :constant && belongs(name))
+    elseif !isnothing(enclosing.saved)
+        Dict{Symbol,Any}(local_name(name) => value for (name, value) in enclosing.saved
+            if belongs(name))
+    end
+    _BRMComponentCall(component, saved)
+end
+getf(x::ExprColumn{_BRMComponentCall}) = getfield(x, :f).component
+_brm_respelled(x::ExprColumn{_BRMComponentCall}, @nospecialize(args...); kwargs...) =
+    _brm_respelled_as(x, getfield(x, :f), args...; kwargs...)
+
+function _brm_component_instance(component::BRMComponent, call::ExprColumn; prepare=true)
     _brm_check_component_recursion(component)
     args = _brm_component_arguments(component, call)
     bindings = Dict{Symbol,Any}(input => _brm_component_input(input, value)
@@ -383,7 +416,11 @@ function _brm_component_instance(component::BRMComponent, call::ExprColumn)
         haskey(plate_reads, key) ||
             throw(ArgumentError("component `$(component.name)` reads undeclared input `$key`"))
     end
-    model
+    prepare && call isa ExprColumn{_BRMComponentCall} || return model
+    binding = getfield(call, :f)
+    lock(binding.lock) do
+        _brm_evaluate_constants(model; call=binding)
+    end
 end
 
 # `length_scale_floor` in a call's own `length_scale(<lp|:>, hsgp(...))` prior
