@@ -267,14 +267,15 @@ function rk_prior_draws(rk::RKBRMI, n::Integer; seed::Integer)
     rk_generated_draws(rk, Matrix{Float64}(undef, 0, n); seed)
 end
 
-# `points` are packed draws of the replay target (`rk_generated_replay`).
-# `generated` holds, per draw, the generated quantities that are generated on
-# the target too (a prior no response reads and what reads it), or is empty.
+# `points` holds the packed draws for rk_generated_replay. The batch also
+# retains sites that the target still generates and, when needed, the fit's
+# draws and streams for evaluating assignments of omitted responses.
 struct _RKGeneratedBatch
     points::Matrix{Float64}
     binding::Base.RefValue{Nothing}
     coordinates::Vector{Symbol}
     generated::Vector{Any}
+    readouts::Union{Nothing,NamedTuple}
 end
 Base.length(draws::_RKGeneratedBatch) = size(draws.points, 2)
 
@@ -288,18 +289,25 @@ Gaussian group-effect blocks draw their missing margins conditional on the
 fitted correlation and effects. Each skipped law needs a normalized generator.
 Pass the resulting batch to `rk_draw_values` on the fit or a compatible frozen
 `reprocess` design to reuse the same physical member parameters across fields
-and schedules. Use [`rk_generated_replay`](@ref) for the target backend and
+and schedules. Assignments of an omitted response share its draw. On a
+new design, RKPPL draws the response on a separate reproducible stream
+using the same parameters, ignoring supplied values of that response.
+Use [`rk_generated_replay`](@ref) for the target backend and
 its packed coordinates. Supply the same integer seed to reproduce the batch.
+If a generated quantity fails at draw time, the `ArgumentError` names the
+quantity and includes the original message. This also applies to
+[`rk_prior_draws`](@ref).
 """
 function rk_generated_draws(rk::RKBRMI, U::AbstractMatrix; seed::Integer)
     U = _brm_cut_draws(U, _rk_layout_coordinate_names(rk); prefix="rk_generated_draws")
     readout = _rk_generated_readout(rk)
     rng = Random.Xoshiro(seed)
-    points, generated = _rk_generate_replay_points(readout, U, rng)
-    _RKGeneratedBatch(points, rk.prepared.draw_binding, readout.coordinates, generated)
+    points, generated, readouts = _rk_generate_replay_points(readout, U, rng)
+    _RKGeneratedBatch(points, rk.prepared.draw_binding, readout.coordinates, generated, readouts)
 end
 # Generated values at each packed draw (ReactiveKernels package extension).
 function _rk_generated_values end
+function _rk_response_readouts end
 function _rk_generate_replay_points end
 
 function _rk_generated_readout(rk)
