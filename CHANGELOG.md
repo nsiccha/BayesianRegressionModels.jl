@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.41
+
+- `brm_description` now produces complete English and German scientific
+  descriptions when a `@plate` cell uses its loop ordinal as a value, such as
+  indexing a local matrix (`N[i, 1]`) or multiplying by the index (`a * step`),
+  rendering the ordinal with the plate's loop index symbol.
+
 ## 0.3.40
 
 - **Breaking:** Frozen SBBRMI replay now refuses a changed data scalar used
