@@ -1203,6 +1203,38 @@ end
     end
 end
 
+@stestset "a saved prior can check a computed predictor input" begin
+    build = brm(quote
+        tt = t .+ t2
+        d = 2 .* tt
+        mu ~ 0 + d
+        z ~ MvNormal(zeros(3), mean(tt))
+        y .~ Normal.(mu, 1.0)
+    end; mod=@__MODULE__)
+    train = (; t=[0.6, 0.2, 0.9], t2=[0.9, 0.2, 0.6], y=[-0.1, 0.3, 1.0])
+    fit = RKBRMI(build(train))
+    state = brm_fitted_state(fit)
+    # Earlier exports checked tt as an input of the program. As a computed
+    # column it did not appear in the raw data saved alongside the scalars.
+    program = filter(startswith("definition: "), state.program)
+    push!(program, "statement: prior_tt = copy(prior_input_tt)",
+        "statement: prior_mean_tt = mean(prior_tt)")
+    first_live = findfirst(==("statement: tt = t .+ t2"), state.program)
+    append!(program, state.program[first_live:end])
+    push!(program, "input: prior_input_tt = [1.5, 0.4, 1.5]")
+    earlier = BRM.BRMFittedState(map(field -> field === :program ? program :
+        field === :fitted ? ReactiveKernelsPPL.FrozenValues() :
+        field in (:fit_inputs, :fitted_reads, :fit_twins) ? empty(getfield(state, field)) :
+        getfield(state, field), fieldnames(BRM.BRMFittedState))...)
+    @test !haskey(earlier.scalars, :tt)
+    opened = RKBRMI(build(train), earlier)
+    u = fill(0.24, fit.model.layout.total)
+    @test sampler_query(opened)(u) ≈ sampler_query(fit)(u)
+    @test brm_fitted_state(opened).program == earlier.program
+    changed = merge(train, (; t2=reverse(train.t2)))
+    @test_throws "prior_input_tt" RKBRMI(build(changed), earlier)
+end
+
 @stestset "a level count is an input" begin
     # Three and four levels of one ordinal column, and of one response. The
     # densities are RK-against-Stan parity's (`rk_parity.jl`, `mo_shared_column.jl`).
