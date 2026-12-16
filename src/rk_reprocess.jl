@@ -1263,8 +1263,59 @@ end
 # The program's text no longer holds its generated inputs (a literal `lkj_eta`, a
 # known correlation factor, a factor's fitted levels), so a frozen replay
 # compares them beside it.
-_rk_generated_statements(plan) = String["input: $name = $(repr(value))"
-    for (name, value) in sort!(collect(_rk_generated_inputs(plan)); by=first)]
+# A component's generated prior inputs become columns in the calling
+# program. Take their values from the actual plans, including assignments
+# passed through another call. Each member has its own fitted position.
+# Follow formal arguments back to raw names for the design binder. A local
+# computation or an individual member has no such column in the outer model.
+function _rk_checked_prior_arrays!(inputs, plan, path="", callers=Any[])
+    plan isa _RKHeldOutPlan && return _rk_checked_prior_arrays!(inputs, plan.parent, path, callers)
+    regression = plan isa _RKValuePlan ? plan.regression : plan
+    if regression isa _RKStructuralPlan
+        for entry in values(regression.prior_reads)
+            entry.checked || continue
+            column = entry.source
+            for names in Iterators.reverse(callers)
+                column = names === nothing ? nothing : get(names, column, nothing)
+                column === nothing && break
+            end
+            push!(inputs, (; path, source=entry.source, column, value=entry.value))
+        end
+    end
+    plan isa _RKValuePlan || return inputs
+    for assignment in plan.assignments
+        if assignment isa _RKPreparedSubmodelAssignment
+            assignment.component === nothing && continue
+            push!(callers, assignment.component.inputs)
+            _rk_checked_prior_arrays!(inputs, assignment.component.plan,
+                string(path, assignment.name, "."), callers)
+            pop!(callers)
+        elseif assignment isa _RKPreparedKernelAssignment
+            for statement in assignment.body
+                _rk_is_cell_component(statement) || continue
+                members = _rk_prepared_cell_component(statement).plans
+                push!(callers, nothing)
+                for (i, member) in enumerate(members)
+                    prefix = string(path, assignment.name, ".", first(statement.args), ".", i, ".")
+                    _rk_checked_prior_arrays!(inputs, member, prefix, callers)
+                end
+                pop!(callers)
+            end
+        end
+    end
+    inputs
+end
+
+function _rk_generated_statements(plan)
+    lines = String["input: $name = $(repr(value))"
+        for (name, value) in sort!(collect(_rk_generated_inputs(plan)); by=first)]
+    members = String[]
+    for entry in _rk_checked_prior_arrays!(NamedTuple[], plan)
+        isempty(entry.path) && continue  # root inputs are already in lines
+        push!(members, "component prior input: $(entry.path)$(entry.source) = $(repr(entry.value))")
+    end
+    append!(lines, sort!(members))
+end
 _rk_replay_statements(emitted, plan) =
     vcat(_rk_program_statements(emitted), _rk_generated_statements(plan))
 

@@ -226,8 +226,9 @@ function _rk_prior_read_values!(derived, columns, inputs, taken, prepared, data:
             # Keep the generated copy for the whole program. If only an
             # extent reads the array, the copy can stay fitted while the
             # declaration takes its size from the current window.
-            value = source in law_inputs ? data[source] : _brm_fit_input_source(source, data[source])
-            values[input] = (; source, value)
+            checked = source in law_inputs
+            value = checked ? data[source] : _brm_fit_input_source(source, data[source])
+            values[input] = (; source, value, checked)
             push!(generated, input)
             input
         end

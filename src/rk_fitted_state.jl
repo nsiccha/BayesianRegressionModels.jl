@@ -1536,19 +1536,25 @@ function _rk_program_less_unfitted(stored, current, emitted, roles)
     found = roles()
     found === nothing && return false
     unfitted = _rk_unfitted_names(found)
-    skippable = Set{String}()
+    skippable = Dict{String,Set{Symbol}}()
+    omitted = Set{Symbol}()
     for statement in emitted.main.args
         statement isa LineNumberNode && continue
         written = _rk_source_outputs!(Set{Symbol}(), statement)
-        isempty(written) || !issubset(written, unfitted) ||
-            push!(skippable, _rk_statement_text(statement))
+        !isempty(written) && issubset(written, unfitted) &&
+            (skippable[_rk_statement_text(statement)] = written)
     end
     next = 1
     for line in current
         if next <= length(stored) && stored[next] == line
             next += 1
         elseif startswith(line, "statement: ")
-            line in skippable || return false
+            haskey(skippable, line) || return false
+            union!(omitted, skippable[line])
+        elseif startswith(line, "component prior input: ")
+            # Older files could omit a whole unfitted call. Never waive
+            # a missing input of a call that the file did retain.
+            any(name -> startswith(line, "component prior input: $name."), omitted) || return false
         elseif startswith(line, "overlay: ")
             return false
         else
