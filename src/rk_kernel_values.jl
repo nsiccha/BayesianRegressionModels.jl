@@ -56,9 +56,12 @@ struct _RKNestedObservation{O}
     observation::O
     cells::Dict{Symbol,Symbol}
     axis::Symbol
+    first_axis::Bool
 end
+_RKNestedObservation(observation, cells, axis) =
+    _RKNestedObservation(observation, cells, axis, false)
 Base.getproperty(observation::_RKNestedObservation, field::Symbol) =
-    field in (:observation, :cells, :axis) ? getfield(observation, field) :
+    field in (:observation, :cells, :axis, :first_axis) ? getfield(observation, field) :
         getproperty(getfield(observation, :observation), field)
 
 # A response a kernel cell's `@scan` observes entry by entry. RKPPL computes
@@ -75,6 +78,9 @@ function _rk_joint_observation(callable)
         type <: Distribution{Matrixvariate})
 end
 
+_rk_plate_iterator(axis, first_axis) = first_axis ?
+    Expr(:call, :axes, axis, 1) : Expr(:call, :eachindex, axis)
+
 _rk_observation_statement(observation, base, taken; joint=false) =
     Expr(:call, joint ? :~ : :.~, observation.name, base)
 function _rk_observation_statement(observation::_RKNestedObservation, base, taken;
@@ -82,14 +88,14 @@ function _rk_observation_statement(observation::_RKNestedObservation, base, take
     # Every plate reuses the authored loop name `i` unless the cell reads it.
     read = union!(_rk_source_symbols!(Set{Symbol}(), base), values(observation.cells))
     index = :i
-    while index in taken || index in read
+    while index in taken || index in read || index === observation.axis
         index = Symbol(index, :_)
     end
     cell = Expr(:call, joint ? :~ : :.~, Expr(:ref, observation.name, index),
         _rk_ast_index_cells(base, observation.cells, index))
+    iterator = _rk_plate_iterator(observation.axis, observation.first_axis)
     Expr(:macrocall, Symbol("@plate"), LineNumberNode(0),
-        Expr(:for, Expr(:(=), index, Expr(:call, :eachindex, observation.axis)),
-            Expr(:block, cell)))
+        Expr(:for, Expr(:(=), index, iterator), Expr(:block, cell)))
 end
 _rk_ast_index_cells(value::Symbol, cells, index) =
     haskey(cells, value) ? Expr(:ref, cells[value], index) : value
@@ -1469,28 +1475,33 @@ Base.@nospecializeinfer function _brm_rk_composed_kernel_plan(@nospecialize(brmi
 end
 
 # An omitted response has no rows to index. A groups(g) plate already has
-# a row partition. Otherwise use a design vector or predictor, never the
-# private input port of a response, even if a sibling was measured.
-function _rk_nested_design_axis(kernel, observation)
-    observation.input.kind === :gather && return observation.input.rows
+# a row partition. Preserve a matrix's row domain. Otherwise use a design
+# vector or predictor, skipping responses even when observed in another cell.
+function _rk_nested_design_axis(kernel, observation, responses)
+    observation.input.kind === :gather && return observation.input.rows, false
     for input in kernel.inputs
-        input.kind === :element || continue
         name = input.source
+        name in responses && continue
+        input.kind === :first_axis && return name, true
+        input.kind === :element || continue
         if input.column !== nothing
             name === input.column || continue
             data = get(kernel.columns, name, nothing)
             data isa AbstractVector && !(data isa _BRMAbsentResponse) || continue
         end
-        any(o -> o.source === name, kernel.observations) && continue
-        any(o -> o.source === name, kernel.scan_observed) && continue
-        return name
+        return name, false
     end
     throw(ArgumentError("RK backend: omitted response `$(observation.source)` needs an " *
-        "independent plate axis. Index a design column or predictor with `eachindex`."))
+        "independent plate axis. Use `eachindex(x)` or `axes(X, 1)` on a design input."))
 end
 
 function _rk_with_kernel_observations(plan, kernels, program)
     observations = Any[plan.observations...]
+    responses = Set{Symbol}(_rk_observed_names(plan))
+    for kernel in kernels
+        union!(responses, (o.source for o in kernel.observations))
+        union!(responses, (o.source for o in kernel.scan_observed))
+    end
     taken = union(Set{Symbol}(keys(plan.columns)),
         Set(spec.name for spec in plan.regression.derived),
         Set(assignment.name for assignment in plan.assignments),
@@ -1531,14 +1542,15 @@ function _rk_with_kernel_observations(plan, kernels, program)
             # A labelled plate has one row per cell, even when it has no
             # measurements. Index that design so prediction can run on its own.
             axis = something(kernel.cell_column, observation.source)
+            first_axis = false
             if kernel.cell_column !== nothing
                 get!(plan.columns, axis, program.context.data[axis])
             elseif _rk_omitted_column(response)
-                axis = _rk_nested_design_axis(kernel, observation)
+                axis, first_axis = _rk_nested_design_axis(kernel, observation, responses)
             end
             cells = Dict{Symbol,Symbol}(route.ref => route.ref
                 for route in (routes..., bound_routes...) if route.route in (:input, :plate))
-            push!(observations, _RKNestedObservation(prepared, cells, axis))
+            push!(observations, _RKNestedObservation(prepared, cells, axis, first_axis))
             continue
         end
         # A flat response's bounds are not read per entry here; coarsened
@@ -1771,7 +1783,7 @@ end
 # bound data fix the plate's domain (rkppl-use §13 "Arrays per index").
 function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         rendered=(), defs=nothing, coordinates=nothing, documentation=(),
-        scalar_parameters=Set{Symbol}(), laws=nothing)
+        scalar_parameters=Set{Symbol}(), laws=nothing, design_axis=nothing)
     # `rendered` outputs are already emitted program expressions (hoisted
     # observation arguments): their calls are bound, not cell source.
     written = Any[outputs..., rendered...]
@@ -1814,8 +1826,15 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         !_rk_omitted_column(kernel.columns[input.source])
     authored = first(input for input in kernel.inputs if input.kind !== :omitted)
     data = filter(bound, Any[slice.inputs..., kernel.inputs...])
-    # A matrix's first axis is its domain even beside a bound vector.
-    axis = authored.kind === :first_axis || bound(authored) || isempty(data) ? authored : first(data)
+    # Share an omitted response's domain with the calculation that feeds it.
+    # A measured sibling's private port can disappear on replay.
+    axis = if design_axis !== nothing
+        design_axis
+    elseif authored.kind === :first_axis || bound(authored) || isempty(data)
+        authored
+    else
+        first(data)
+    end
     inputs = Dict(zip(slice.params, slice.inputs))
     # A ragged join computes its row partition in the graph from bound raw
     # columns, and the plate then iterates the bound cell label column. A join
@@ -1979,8 +1998,7 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     end
     documented_body = _rk_documentation_block(Expr(:block, body...), documentation;
         path=(kernel.name,), names)
-    iterator = axis.kind === :first_axis ? Expr(:call, :axes, range, 1) :
-        Expr(:call, :eachindex, range)
+    iterator = _rk_plate_iterator(range, axis.kind === :first_axis)
     push!(statements, Expr(:macrocall, Symbol("@plate"), LineNumberNode(0),
         Expr(:for, Expr(:(=), index, iterator), documented_body)))
 end
@@ -2270,7 +2288,7 @@ _rk_kernel_scalar_response(kernel, observation) =
 function _rk_emit_value_assignment!(defs, statements, bindings, taken,
         kernel::_RKPreparedKernelAssignment; arguments=nothing, coordinates=nothing,
         graph_outputs=(), cell_sources=Dict{Symbol,Symbol}(), documentation=(),
-        scalar_parameters=Set{Symbol}(), laws=nothing)
+        scalar_parameters=Set{Symbol}(), laws=nothing, omitted=Dict{Symbol,_RKNestedObservation}())
     arguments === nothing || (kernel = _rk_kernel_with_arguments(kernel, arguments))
     kernel = _rk_kernel_input_cells(kernel, cell_sources)
     # Collect the requested outputs in addition to the cell's own declarations.
@@ -2282,7 +2300,14 @@ function _rk_emit_value_assignment!(defs, statements, bindings, taken,
         push!(outputs, (cells, output))
         push!(after, Expr(:(=), output, _rk_flatten_cells!(defs, taken, cells)))
     end
+    design_axis = nothing
     for observation in kernel.observations
+        if kernel.cell_column === nothing && observation.input.kind === :element &&
+                haskey(omitted, observation.source)
+            nested = omitted[observation.source]
+            design_axis = (; source=get(cell_sources, nested.axis, nested.axis),
+                kind=nested.first_axis ? :first_axis : :element)
+        end
         named = Any[zip(observation.argument_names, observation.arguments)...]
         append!(named, ((entry.name, entry.expression) for entry in observation.bounds))
         observation.weight === nothing ||
@@ -2314,7 +2339,7 @@ function _rk_emit_value_assignment!(defs, statements, bindings, taken,
     end
     _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
         rendered=arguments === nothing ? () : arguments.outputs, defs, coordinates,
-        documentation, scalar_parameters, laws)
+        documentation, scalar_parameters, laws, design_axis)
     append!(statements, after)
 end
 
@@ -2336,7 +2361,8 @@ _rk_observation_input_cells(observation, cells) = observation
 function _rk_observation_input_cells(observation::_RKNestedObservation, cells)
     axis = get(cells, observation.axis, observation.axis)
     _RKNestedObservation(observation.observation, Dict{Symbol,Symbol}(
-        name => get(cells, source, source) for (name, source) in observation.cells), axis)
+        name => get(cells, source, source) for (name, source) in observation.cells),
+        axis, observation.first_axis)
 end
 
 # A per-subject observation reads its kernel's cells entry by entry, and RK's
@@ -2354,8 +2380,10 @@ function _rk_nested_kernel_arguments(plan, bindings, taken)
         for a in plan.assignments if a isa _RKPreparedKernelAssignment)
     homes = Dict{Symbol,Any}()
     reads = Dict{Symbol,Dict{Int,Symbol}}()
+    omitted = Dict{Symbol,_RKNestedObservation}()
     for observation in plan.observations
         observation isa _RKNestedObservation || continue
+        _rk_omitted_column(observation.response) && (omitted[observation.name] = observation)
         law = _rk_observation_law(observation)
         law isa _BRMPreparedExpr || continue
         owners = sort!([n for n in keys(observation.cells) if haskey(kernels, n)])
@@ -2398,7 +2426,7 @@ function _rk_nested_kernel_arguments(plan, bindings, taken)
             get!(reads, observation.name, Dict{Int,Symbol}())[k] = name
         end
     end
-    (; kernels=homes, reads)
+    (; kernels=homes, reads, omitted)
 end
 
 # The law a value-plan observation is emitted from (a bounded response's base
@@ -2421,7 +2449,7 @@ function _rk_nested_observation_reads(observation, distribution, reads)
     args = Tuple(haskey(hoisted, k) ? _BRMPreparedRef(hoisted[k], :whole) : argument
         for (k, argument) in enumerate(distribution.args))
     cells = merge(observation.cells, Dict{Symbol,Symbol}(n => n for n in values(hoisted)))
-    _RKNestedObservation(observation.observation, cells, observation.axis),
+    _RKNestedObservation(observation.observation, cells, observation.axis, observation.first_axis),
         _BRMPreparedExpr(distribution.callable, args, distribution.kwargs)
 end
 

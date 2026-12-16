@@ -413,3 +413,50 @@ end
         end
     end
 end
+
+@stestset "an omitted nested response follows matrix rows on replay" begin
+    model = @brm begin
+        sigma ~ Exponential(1)
+        w .~ Normal.(0.0, sigma)
+        @plate for i in axes(X, 1)
+            y[i] .~ Normal.(X[i, :], sigma)
+        end
+    end
+    rows = (; X=[0.0 1.0 2.0; 3.0 4.0 5.0], w=[0.1, -0.2])
+    fit = RKBRMI(model(rows))
+    @test :y in authored_roles(rk_bound_plan(fit)).generated
+    @test occursin("axes(X, 1)", rkppl_source(fit))
+    for X in (rows.X, rows.X[1:1, :])
+        replay = reprocess(fit, (; X, rows.w))
+        @test replay.model === fit.model
+        draw = prepare_generated(rk_bound_plan(replay), (:y,))
+        rng = Xoshiro(12)
+        expected = [[rand(rng, Normal(x, 0.5)) for x in row] for row in eachrow(X)]
+        @test draw((; sigma=0.5), Xoshiro(12)).y == expected
+    end
+end
+
+@stestset "an omitted nested response keeps its calculation without a measured sibling" begin
+    model = @brm begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(y)
+            mu = t[i] .+ a
+            y[i] .~ Normal.(mu, 1.0)
+            z[i] .~ Normal.(mu, 1.0)
+        end
+    end
+    rows = (; t=[[0.0, 1.0], [2.0]], y=[[0.1, -0.2], [2.1]])
+    fit = RKBRMI(model(rows))
+    @test coordinate_names(fit.model.layout) == [:a]
+    @test !occursin("_input_y", rkppl_source(fit))
+    design = (; t=[[1.0], [2.0, 3.0, 4.0]])
+    for replay in (reprocess(fit, design), RKBRMI(model(design), brm_fitted_state(fit)))
+        bound = rk_bound_plan(replay)
+        @test :y in authored_roles(bound).observed
+        @test :z in authored_roles(bound).generated
+        @test !haskey(rk_bound_data(replay), :y)
+        rng = Xoshiro(12)
+        expected = [[rand(rng, Normal(x + 0.5, 1.0)) for x in cell] for cell in design.t]
+        @test prepare_generated(bound, (:z,))((; a=0.5), Xoshiro(12)).z == expected
+    end
+end
