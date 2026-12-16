@@ -31,6 +31,7 @@ using Test
 using BayesianRegressionModels
 using CategoricalArrays
 using Random: Xoshiro, shuffle
+import ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
 const BRM = BayesianRegressionModels
 
 function reference_partition(ev_vals, subject_vals)
@@ -224,23 +225,41 @@ end
 end
 
 @testset "each recorded partition definition can be registered for RK" begin
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+    @test ext !== nothing
     defs = BRM._BRM_TRACEABLE_DEFINITIONS
-    names = map(BRM._brm_traceable_name, defs)
-    @test allunique(names)
+    untyped = map(BRM._brm_untyped_definition, defs)
+    names = map(BRM._brm_traceable_name, untyped)
+    # RK registers untyped methods. The two Dirichlet log densities share a
+    # name, but take (w, alpha) and (w, K, a) respectively.
+    parameters = map(BRM._brm_traceable_formals, untyped)
+    arities = length.(parameters)
+    @test allunique(zip(names, arities))
     @test issubset([:brm_ragged_rows, :brm_ragged_rows_ordered, :brm_ragged_rows_shared,
         :_brm_ragged_partition, :_brm_partition_rows], names)
-    for def in defs
-        untyped = BRM._brm_untyped_definition(def)
-        formals = untyped.args[1].args[2:end]
+    for (def, formals) in zip(defs, parameters)
         @test all(f -> f isa Symbol, formals)
         @test length(formals) == length(BRM._brm_traceable_formals(def))
         # The typed method Julia calls is the one defined here.
         f = getfield(BRM, BRM._brm_traceable_name(def))
         @test any(m -> m.module === BRM && length(m.sig.parameters) == length(formals) + 1,
             methods(f))
+        @test which(f, NTuple{length(formals), Any}).module === ext
     end
     @test all(n -> isdefined(BRM, n), BRM._brm_traceable_callees())
     @test_throws ArgumentError BRM._brm_traceable_formals(:(f(; k = 1) = k))
     @test_throws "needs a typed formal" BRM.var"@_brm_traceable"(LineNumberNode(0), BRM,
         :(_brm_untyped_probe(x) = x))
+end
+
+@testset "both registered cell Dirichlet densities agree with Julia" begin
+    f = BRM._brm_cell_dirichlet_logpdf
+    w = [0.2, 0.3, 0.5]
+    for args in ((3, 1.5), ([0.8, 1.5, 2.0],))
+        expected = logpdf(Dirichlet(args...), w)
+        @test which(f, typeof((w, args...))).module === BRM
+        @test f(w, args...) ≈ expected
+        # Ordinary dispatch selects the typed method. Invoke RK's copy explicitly.
+        @test invoke(f, NTuple{1 + length(args), Any}, w, args...) ≈ expected
+    end
 end
