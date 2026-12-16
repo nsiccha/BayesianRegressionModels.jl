@@ -478,6 +478,11 @@ function Base.getproperty(p::_BRMPreparedPredictorGeometry, field::Symbol)
         getproperty(getfield(p, :component), field)
 end
 
+# An mm block's group is a generated name. Each member column spans its
+# rows, and _brm_prepare_mm has already checked that their lengths agree.
+_brm_group_row_source(plan::_BRMRandomEffectPlan) = plan.group
+_brm_group_row_source(plan::_BRMMultiMembershipPlan) = first(plan.groups)
+
 Base.@nospecializeinfer function _brm_prepare_predictor_geometry(
         @nospecialize(brmi::BRMI), context::_BRMBackendContext, predictor::Symbol;
         available_predictors=(predictor,), training=nothing,
@@ -515,21 +520,24 @@ Base.@nospecializeinfer function _brm_prepare_predictor_geometry(
         haskey(context.data, candidate) ? candidate :
             get(context.target_obs, name, nothing)
     end
-    # A grouped intercept-only LP has no ordinary design source, but its
-    # declared group is the row axis: one LP value per group level. This
-    # is the per-subject predictor shape of a grouped PK model (and the
-    # prior-only total-effects path already resolves the same axis explicitly).
-    # Crossed or nested groups (districts within regions) list one level per
-    # row alike, so the first one serves.
-    if isnothing(row_source)
-        groups = unique(plan.group for plan in random_effects)
-        !isempty(groups) && all(g -> haskey(context.data, g), groups) &&
-            allequal(length(context.data[g]) for g in groups) &&
-            (row_source = first(groups))
+    # Crossed and nested groups can share an axis. Keep the existing source
+    # of fitted designs: plain groups take precedence over covariates, while
+    # membership supplies rows only if no population term does.
+    membership_source = nothing
+    if isnothing(row_source) && !isempty(random_effects)
+        groups = unique(_brm_group_row_source(plan) for plan in random_effects)
+        if all(g -> haskey(context.data, g), groups) &&
+                allequal(length(context.data[g]) for g in groups)
+            if any(plan -> plan isa _BRMMultiMembershipPlan, random_effects)
+                membership_source = first(groups)
+            else
+                row_source = first(groups)
+            end
+        end
     end
     design = _brm_population_design(
         name, ordinary_terms, context.data, get(context.target_obs, name, nothing);
-        required=true, row_source, fallback_row_source, population_columns,
+        required=true, row_source, membership_source, fallback_row_source, population_columns,
         implicit_intercept=name in _brm_threshold_located_predictors(brmi))
     predictor_plan = _BRMPopulationPredictor(
         name, link_lhs_fn, _brm_lp_emitted_name(name, link_lhs_fn), design)
