@@ -3232,6 +3232,10 @@ Its observed model compares complete printed RK replay, ordinary Reverse and
 an independent normalized oracle with compiled same-BRMI Stan on distinct
 subject, ECG-row and response axes. Omitted-data geometry checks do not claim
 native prior-draw execution.
+`rk_membership_rows.jl` checks that multiple-membership intercepts use the
+member columns when a response is omitted. It compares both predictors on
+shorter designs through live and saved-state replay with resampled groups,
+and checks the precedence of covariates and declared consumer axes.
 `rk_monotonic_consumer.jl` combines sampled monotonic contrasts and an HSGP
 on operation rows consumed by a subject kernel. It checks complete source and
 artifact replay, independent density/all-gradient oracles, compiled same-BRMI

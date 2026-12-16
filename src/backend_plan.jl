@@ -3179,6 +3179,7 @@ function _brm_population_design(target::Symbol, terms::Tuple,
                                 obs_name::Union{Nothing,Symbol};
                                 required::Bool=false,
                                 row_source::Union{Nothing,Symbol}=nothing,
+                                membership_source::Union{Nothing,Symbol}=nothing,
                                 fallback_row_source=nothing,
                                 implicit_intercept::Bool=false,
                                 population_columns=_brm_design_columns)
@@ -3209,7 +3210,7 @@ function _brm_population_design(target::Symbol, terms::Tuple,
         end
         append!(raw_columns, columns)
     end
-    isempty(raw_columns) && isnothing(row_source) && begin
+    isempty(raw_columns) && isnothing(row_source) && isnothing(membership_source) && begin
         required && error("BRM backend lowering: predictor `$target` has no terms")
         return nothing
     end
@@ -3222,6 +3223,8 @@ function _brm_population_design(target::Symbol, terms::Tuple,
     elseif isempty(concrete)
         if !isempty(row_sources)
             first(row_sources)
+        elseif !isnothing(membership_source)
+            membership_source
         elseif !isnothing(obs_name)
             obs_name
         else

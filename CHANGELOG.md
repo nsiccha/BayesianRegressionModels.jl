@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.30
+
+An intercept with a multiple-membership effect such as
+`1 + (1 | mm(g1, g2))` can now take its row count from the membership
+columns when the response is omitted. Existing replay rules still apply.
+Use `resample_groups=(:g1, :g2)` to take membership levels from the new data.
+
 ## 0.3.29
 
 - **Breaking:** The Stan backend now requires StanBlocks 0.2.112. Rebinding
