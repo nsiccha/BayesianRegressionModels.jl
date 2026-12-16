@@ -103,3 +103,21 @@ end
     @test coordinate_names(held.model.layout) == names
     @test brm_fitted_state(held).program == brm_fitted_state(full).program
 end
+
+@stestset "held-out selection requires measured outcomes" begin
+    shared = @brm begin
+        mu ~ 1 + x
+        ya .~ Normal.(mu, 0.5)
+        yb .~ Normal.(mu, 0.5)
+    end
+    rows = (; x=[-0.7, 0.3, 0.5], ya=ones(3))
+    partial = shared(rows)
+    @test :yb in authored_roles(rk_bound_plan(RKBRMI(partial))).generated
+    @test_throws "unbound (response omitted)" RKBRMI(partial; held_out=:yb)
+    @test_throws "covers every observation" RKBRMI(partial; held_out=:ya)
+    full = shared((; rows..., yb=zeros(3)))
+    held = RKBRMI(full; held_out=:yb)
+    @test :yb in authored_roles(rk_bound_plan(held)).observed
+    @test brm_descriptor(held).held_out == (:yb,)
+    @test coordinate_names(held.model.layout) == coordinate_names(RKBRMI(full).model.layout)
+end
