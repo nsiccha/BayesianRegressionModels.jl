@@ -9,7 +9,7 @@ isdefined(BRM, :_brm_svi_gaussian_certificate) ||
 function gaussian_certificate_fixture(; observation=:(y[p] .~ Normal.(mu[p], 0.7)),
         population=:(effect(mu, Intercept) ~ Normal(0, 1)),
         extra=Any[], body=Any[], linked=false, direct=false)
-    data = (; probe=repeat(1:3; inner=3), time=repeat([.1, .8, 1.6], 3),
+    data = (; arm=repeat([1,1,2]; inner=3), probe=repeat(1:3; inner=3), time=repeat([.1, .8, 1.6], 3),
         sx=[-.7,.2,1.1], sy=[.3,-.8,.6], y=collect(range(-1.,1.;length=9)))
     predictor = linked ? :(log(mu) ~ 1 + (1 | probe) +
         hsgp(time; k=2, by=probe, cor=multigroup((sx,sy), 2.; k=2))) :
@@ -80,6 +80,22 @@ end
     end
     fitted = gaussian_certificate_fixture(; linked=true)
     @test_throws "NonAffinePredictor" BRM._brm_svi_gaussian_certificate(fitted.backend, fitted.view)
+end
+
+@testset "an unrelated stratified group contributes no fitted term" begin
+    base = gaussian_certificate_fixture()
+    expected = BRM._brm_svi_gaussian_certificate(base.backend, base.view)
+    @testset "stratified effects direct=$direct" for direct in (false,true)
+        f = gaussian_certificate_fixture(;direct, extra=[:(preview ~ 1 + (1 | gr(probe, by=arm)))])
+        roles = authored_roles(rk_bound_plan(f.backend))
+        reg = BRM._brm_nlme_regression(f.backend.plan)
+        @test :preview in roles.generated
+        @test :preview in reg.inactive
+        b = only(filter(b -> b.grouping.form === :gr, reg.ranef_buckets))
+        @test only(b.margins).predictor === :preview
+        @test f.view.coordinates == base.view.coordinates
+        @test BRM._brm_svi_gaussian_certificate(f.backend, f.view) == expected
+    end
 end
 
 @testset "GaussianBlockLaplace structural certificate" begin
