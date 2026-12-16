@@ -856,12 +856,30 @@ Base.@nospecializeinfer BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
 
 # Keep the model out of a closure type so each pass reuses compilation
 # across models with different operation names.
-Base.@nospecializeinfer function _rk_lower_backend(@nospecialize(brmi::BRM.BRMI),
-        documentation, held_out, completions, car_units, inactive, written)
-    plan = BRM._rk_plan_car_units(BRM._rk_plan_completions(
-        BRM._brm_rk_plan(brmi; held_out, inactive), completions; written), car_units)
-    program = _RKProgram(BRM._rk_emit_ast(plan; documentation))
-    (; plan, program, bound=_rk_bind_program(program, plan))
+Base.@nospecializeinfer function _rk_lower_backend(@nospecialize(plan), documentation;
+        coordinates=nothing)
+    program = _RKProgram(BRM._rk_emit_ast(plan; documentation, coordinates))
+    bound = _rk_bind_program(program, plan)
+    (; plan, program, bound, roles=ReactiveKernelsPPL.authored_roles(bound))
+end
+
+# A non-centered free entry that observes its density remainder is fitted
+# through that term alone. Ask RKPPL about the original law before adding
+# the term. When every requested change falls away, keep that very lowering.
+Base.@nospecializeinfer function _rk_lower_completions(@nospecialize(base), documentation,
+        completions)
+    plan = BRM._rk_plan_completions(base, completions)
+    weighted = BRM._rk_weighted_completions(plan)
+    if !isempty(weighted) && !(completions isa BRM._RKCompletionRequest)
+        records = Any[]
+        original = _rk_lower_backend(base, documentation; coordinates=records)
+        written = BRM._rk_written_completions(weighted, records, original.roles)
+        if !isempty(written)
+            plan = BRM._rk_plan_completions(base, BRM._rk_completion_mode(plan); written)
+            BRM._rk_completion_mode(plan) === :centered && return original
+        end
+    end
+    _rk_lower_backend(plan, documentation)
 end
 
 # The first lowering is of the model planned without an activity decision. Its
@@ -874,32 +892,17 @@ Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM
     # fit reads the ones it was planned with.
     brmi = BRM._brm_evaluate_constants(BRM._brm_resolve_optional_priors(source))
     documentation = BRM.brm_documentation(source)
-    roles(build) = ReactiveKernelsPPL.authored_roles(build.bound)
-    split(build) = BRM._rk_split_predictors(build.plan, roles(build), build.program.emitted)
+    split(build) = BRM._rk_split_predictors(build.plan, build.roles, build.program.emitted)
     decision = something(inactive, ())
-    build = _rk_lower_backend(brmi, documentation, held_out, completions, car_units, decision, ())
-    # A non-centered free entry that observes its density remainder is a
-    # parameter whatever reads it, since the remainder is a likelihood term.
-    # Whether the model samples the entry is the role of its completion as
-    # written, so that model is lowered for its roles, and a completion no
-    # likelihood term reads keeps the law of its free entries. A replay brings
-    # the fit's decision with its request (`BRM._rk_completion_request`).
-    written = Symbol[]
-    weighted = BRM._rk_weighted_completions(build.plan)
-    if !isempty(weighted) && !(completions isa BRM._RKCompletionRequest)
-        plan = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
-        records = Any[]
-        program = _RKProgram(BRM._rk_emit_ast(plan; documentation, coordinates=records))
-        written = BRM._rk_written_completions(weighted, records,
-            ReactiveKernelsPPL.authored_roles(_rk_bind_program(program, plan)))
-        isempty(written) || (build = _rk_lower_backend(brmi, documentation, held_out,
-            completions, car_units, decision, written))
-    end
+    base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+    build = _rk_lower_completions(base, documentation, completions)
     if isnothing(inactive)
         decision = split(build)
         if !isempty(decision)
-            build = _rk_lower_backend(brmi, documentation, held_out, completions, car_units,
-                decision, written)
+            # Keep the first plan's completion decisions when splitting blocks.
+            request = BRM._rk_completion_request(build.plan)
+            base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+            build = _rk_lower_backend(BRM._rk_plan_completions(base, request), documentation)
             split(build) == decision || error("RK backend: internal: stating the blocks of " *
                 "`$(join(sort!(collect(decision)), ", "))` apart changed which predictors " *
                 "the model fits")

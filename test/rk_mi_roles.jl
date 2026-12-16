@@ -165,6 +165,31 @@ end
     @test rkppl_source(replay) == rkppl_source(rk)
 end
 
+@stestset "a predictor split keeps the chosen non-centered completion" begin
+    # The likelihood uses the completed v. The omitted ynew requires a
+    # separate population block for future. Splitting the block must not
+    # read the caller's selection of completion names a second time.
+    brmi = @brm RMR.DF begin
+        log(m) ~ 1 + x
+        mi(v) .~ Gamma.(2.0, m ./ 2.0)
+        lv = log.(v)
+        nu ~ 1 + lv
+        future ~ 1 + x
+        z .~ Normal.(nu, 0.5)
+        ynew .~ Normal.(future, 1.0)
+    end
+    fit = RKBRMI(brmi; completions=Iterators.Stateful([:v]))
+    reference = RKBRMI(brmi; completions=(:v,))
+    @test BRM._rk_plan_inactive(fit.plan) == Set([:future])
+    @test rkppl_source(fit) == rkppl_source(reference)
+    for model in (fit, RKBRMI(brmi, brm_fitted_state(fit)))
+        roles = authored_roles(rk_bound_plan(model))
+        @test Symbol("v.z_mis") in roles.fitted
+        @test :ynew in roles.generated
+        @test coordinate_names(model.model.layout) == coordinate_names(reference.model.layout)
+    end
+end
+
 const RMR_FOLDER = joinpath(tempdir(), "brm-rk-mi-roles")
 @stestset "an unread completion's fit is Stan's through the coordinate transport" begin
     brmi = RMR.unread(RMR.DF)
