@@ -24,12 +24,10 @@ Base.@nospecializeinfer function _rk_omitted_responses(@nospecialize(brmi::BRMI)
     context = _brm_backend_context(brmi)
     program = _brm_prepare_program(brmi; context)
     data = context.data
-    law_refs = Dict{Symbol,Set{Symbol}}(op.name => _rk_law_references(op.expression)
-        for op in program.operations)
     constants = Set{Symbol}(k for (k, v) in pairs(data) if v isa Real)
     for op in program.operations
         _rk_dirichlet_law(op.expression) &&
-            union!(constants, (k for k in law_refs[op.name] if haskey(data, k)))
+            union!(constants, (k for k in _rk_law_references(op.expression) if haskey(data, k)))
     end
     varying = setdiff(Set{Symbol}(keys(data)), constants)
     read = Set{Symbol}(dep for op in program.operations for dep in op.dependencies)
@@ -39,7 +37,7 @@ Base.@nospecializeinfer function _rk_omitted_responses(@nospecialize(brmi::BRMI)
         op = byname[key]
         parameter = op.role === :parameter
         parameter && _sb_plan_vector_prior(brmi, key) && continue
-        refs = law_refs[key]
+        refs = _rk_law_references(op.expression, parameter ? varying : nothing)
         if any(in(varying), refs)
             push!(varying, key)
             parameter && push!(responses, key)
@@ -50,33 +48,40 @@ Base.@nospecializeinfer function _rk_omitted_responses(@nospecialize(brmi::BRMI)
     end
     Tuple(op.name for op in program.operations if op.name in responses)
 end
-_rk_law_references(@nospecialize(expression)) = Set{Symbol}()
-function _rk_law_references(@nospecialize(expression::ExprColumn))
+_rk_law_references(@nospecialize(expression), varying) = Set{Symbol}()
+function _rk_law_references(@nospecialize(expression::ExprColumn), varying=nothing)
     refs = Set{Symbol}()
     length(getargs(expression)) == 2 || return refs
     rhs = last(getargs(expression))
-    # A broadcast can apply one shared law to all rows. Observation-only
-    # laws also keep their inputs even when all of them are scalar.
-    if get(getkwargs(expression), :broadcast_observation, false) ||
+    # One assignment can feed both a scalar prior and an explicit broadcast
+    # observation. Keep its inputs intact, and check for scalar reductions
+    # only at the ambiguous sampling statement.
+    if isnothing(varying) || get(getkwargs(expression), :broadcast_observation, false) ||
             (getf(expression) === (~) && rhs isa ExprColumn && _sb_observation_only_law(getf(rhs), rhs))
         return _brm_operation_references!(refs, rhs)
     end
-    _rk_row_references!(refs, rhs)
+    _rk_row_references!(refs, rhs, varying)
 end
 
 # The prepared program keeps every dependency. For the response shape,
 # use the same axis as a model offset. A scalar mean(x) in a prior does
 # not make its draw a vector when a plate reads it. In mean(x) .+ x the
 # second read still supplies rows.
-_rk_row_references!(refs, @nospecialize(node)) = _brm_operation_references!(refs, node)
-function _rk_row_references!(refs, @nospecialize(node::ExprColumn))
+function _rk_known_scalar(@nospecialize(node))
+    axis = _rk_model_value_axis(node, nothing)
+    _rk_scalar_axis(axis) && isempty(_rk_scalar_reductions(axis))
+end
+_rk_row_references!(refs, @nospecialize(node), varying) = _brm_operation_references!(refs, node)
+function _rk_row_references!(refs, @nospecialize(node::NamedColumn), varying)
+    name(node) in varying && parent(node) isa ExprColumn{typeof(assign)} &&
+        _rk_known_scalar(node) && return refs
+    _brm_operation_references!(refs, node)
+end
+function _rk_row_references!(refs, @nospecialize(node::ExprColumn), varying)
     f = getf(node)
     f === constant && return refs
-    if f in _RK_ASSIGNMENT_REDUCTIONS || f === getindex
-        axis = _rk_model_value_axis(node, nothing)
-        _rk_scalar_axis(axis) && isempty(_rk_scalar_reductions(axis)) && return refs
-    end
-    _brm_foreach_child((@nospecialize(arg)) -> _rk_row_references!(refs, arg), node)
+    (f in _RK_ASSIGNMENT_REDUCTIONS || f === getindex) && _rk_known_scalar(node) && return refs
+    _brm_foreach_child((@nospecialize(arg)) -> _rk_row_references!(refs, arg, varying), node)
     refs
 end
 

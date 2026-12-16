@@ -108,6 +108,60 @@ end
     @test length(coordinate_names(fit.model.layout)) == 2
 end
 
+@stestset "one scalar assignment feeds a prior and a broadcast observation" begin
+    data = (; x=[1., 2., 6.], ya=[-0.2, 0.5, 0.7])
+    function generated(location)
+        model = brm(:(begin
+            center = mean(x)
+            theta ~ Normal(center, 1)
+            ya .~ Normal.(theta .* x, 0.5)
+            yb .~ Normal.($location, 0.5)
+            doubled = yb .* 2
+        end); mod=@__MODULE__)
+        fit = RKBRMI(model(data))
+        @test coordinate_names(fit.model.layout) == [:theta]
+        @test issubset((:yb, :doubled), authored_roles(rk_bound_plan(fit)).generated)
+        U = reshape([0.2, 0.7], 1, :)
+        batch = rk_generated_draws(fit, U; seed=82)
+        replay = rk_generated_replay(fit, batch)
+        @test :yb in authored_roles(rk_bound_plan(replay.backend)).observed
+        @test replay.points == U
+        draws = rkppl_generated(fit, U, 82)
+        @test all(draw -> draw.doubled == draw.yb .* 2, draws)
+        [draw.yb for draw in draws]
+    end
+    @test generated(:center) == generated(:(mean(x)))
+end
+
+@stestset "readouts of an omitted response need no values during planning" begin
+    model = @brm begin
+        mu ~ 1 + x
+        ya .~ Normal.(mu, 0.5)
+        yb .~ Normal.(mu, 0.5)
+        total = sum(yb)
+        first_y = yb[1]
+        weighted = sum(yb .* mu)
+    end
+    fit = RKBRMI(model(RAR.OMIT_B))
+    U = [0.2 0.7; 0.3 -0.5]
+    batch = rk_generated_draws(fit, U; seed=83)
+    @test rk_generated_replay(fit, batch).points == U
+    means = rk_draw_values(fit, U, (:mu,)).mu
+    for (i, draw) in enumerate(rkppl_generated(fit, U, 83))
+        @test length(draw.yb) == length(RAR.DF.ya)
+        @test draw.total ≈ sum(draw.yb)
+        @test draw.first_y == first(draw.yb)
+        @test draw.weighted ≈ sum(draw.yb .* means[i])
+    end
+    full = RKBRMI(model(RAR.DF))
+    absent = reprocess(full, RAR.OMIT_B)
+    @test :yb in authored_roles(rk_bound_plan(absent)).observed
+    read = rk_draw_values(full, U, (:total, :first_y, :weighted))
+    @test read.total ≈ fill(sum(RAR.DF.yb), 2)
+    @test read.first_y == fill(first(RAR.DF.yb), 2)
+    @test read.weighted ≈ [sum(RAR.DF.yb .* mu) for mu in means]
+end
+
 @stestset "generated priors read an assignment of a fitted scale" begin
     fit = RKBRMI(@brm RAR.DF begin
         sigma ~ Exponential(1)
