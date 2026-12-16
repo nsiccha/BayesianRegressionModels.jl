@@ -989,13 +989,14 @@ struct _HSGPLevelTerm
     known::Bool
     cpc::Int
     # The marginal SD: shared (`sigma`, coordinate 0 a known value at both
-    # bounds) or predicted per level (`intercept + sd * z[g]` on the log scale,
-    # `z[g]` the pair's `pair_sigma_z`).
+    # bounds) or predicted per level with optional slopes in level-major order.
     sigma_predicted::Bool
     sigma::Int
     sigma_lower::Float64
     sigma_upper::Float64
     sigma_intercept::Int
+    sigma_slope_offset::Int
+    n_sigma_slopes::Int
     sigma_sd::Int
     sigma_sd_lower::Float64
     sigma_sd_upper::Float64
@@ -1005,6 +1006,8 @@ struct _HSGPLevelTerm
     rho::Int
     n_rho::Int
     rho_intercept::Int
+    rho_slope_offset::Int
+    n_rho_slopes::Int
     rho_sd::Int
     rho_sd_lower::Float64
     rho_sd_upper::Float64
@@ -1027,6 +1030,7 @@ mutable struct BRMHSGPLevelCenteringState{N}
     pair_index::Vector{Int}
     pair_sigma_z::Vector{Int}
     pair_rho_z::Vector{Int}
+    slopes::Vector{BRM._HSGPLevelSlope}
     cpc_index::Vector{Int}
     cpc_value::Vector{Float64}
     rho_index::Vector{Int}
@@ -1046,6 +1050,7 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
     terms = _HSGPLevelTerm[]
     pair_blocks, pair_level, pair_basis, pair_index = Int[], Int[], Int[], Int[]
     pair_sigma_z, pair_rho_z = Int[], Int[]
+    slopes = BRM._HSGPLevelSlope[]
     cpc_index, cpc_value = Int[], Float64[]
     rho_index, rho_lower, rho_upper, omega2 = Int[], Float64[], Float64[], Float64[]
     for (bi, block) in enumerate(blocks)
@@ -1056,10 +1061,12 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
             block.correlation === :data ? length(cpc_value) : length(cpc_index),
             s.predicted, s.predicted ? 0 : only(s.coordinates),
             s.predicted ? 0.0 : only(s.lower), s.predicted ? 0.0 : only(s.upper),
-            s.intercept, s.sd, s.sd_lower, s.sd_upper,
+            s.intercept, length(slopes), s.n_slopes, s.sd, s.sd_lower, s.sd_upper,
             r.predicted, length(rho_index), length(r.coordinates),
-            r.intercept, r.sd, r.sd_lower, r.sd_upper, block.rho_floor,
+            r.intercept, length(slopes) + length(s.slopes), r.n_slopes,
+            r.sd, r.sd_lower, r.sd_upper, block.rho_floor,
             size(block.omega2, 2), length(omega2), block.nu, block.matern_log_constant))
+        append!(slopes, s.slopes, r.slopes)
         append!(cpc_index, block.cholesky_free)
         append!(cpc_value, block.cholesky_cpc)
         append!(rho_index, r.coordinates)
@@ -1076,7 +1083,7 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
         end
     end
     BRMHSGPLevelCenteringState{N}(collect(blocks), terms, pair_blocks, pair_level,
-        pair_basis, pair_index, pair_sigma_z, pair_rho_z, cpc_index, cpc_value,
+        pair_basis, pair_index, pair_sigma_z, pair_rho_z, slopes, cpc_index, cpc_value,
         rho_index, rho_lower, rho_upper, omega2, zeros(length(pair_index)),
         _constant_midpoints(pair_index), BitSet(pair_index))
 end
@@ -1094,7 +1101,8 @@ BRMHSGPLevelCenteringState(blocks) =
 @inline function _level_log_scale(x, state, term, b, q)
     value = term.sigma_predicted ?
         BRM._adaptive_hsgp_predicted_log(x, term.sigma_intercept, term.sigma_sd,
-            term.sigma_sd_lower, term.sigma_sd_upper, state.pair_sigma_z[q]) :
+            term.sigma_sd_lower, term.sigma_sd_upper, state.pair_sigma_z[q],
+            state.slopes, term.sigma_slope_offset, term.n_sigma_slopes, state.pair_level[q]) :
         log(BRM._adaptive_hsgp_hyper(x, term.sigma, term.sigma_lower, term.sigma_upper))
     base = term.omega2_offset + (b - 1) * term.n_axes
     matern = isfinite(term.nu)
@@ -1102,7 +1110,8 @@ BRMHSGPLevelCenteringState(blocks) =
     for axis in 1:term.n_axes
         rho = if term.rho_predicted
             max(exp(BRM._adaptive_hsgp_predicted_log(x, term.rho_intercept, term.rho_sd,
-                term.rho_sd_lower, term.rho_sd_upper, state.pair_rho_z[q])), term.rho_floor)
+                term.rho_sd_lower, term.rho_sd_upper, state.pair_rho_z[q], state.slopes,
+                term.rho_slope_offset, term.n_rho_slopes, state.pair_level[q])), term.rho_floor)
         else
             j = term.rho + (term.n_rho == 1 ? 1 : axis)
             BRM._adaptive_hsgp_hyper(x, state.rho_index[j], state.rho_lower[j],

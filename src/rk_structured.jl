@@ -22,7 +22,7 @@ end
 # authored predictor has a `(1 | g)` term (`nothing` otherwise), and the local
 # it is sampled as: the hyperparameter itself, or its hyper-predictor's
 # intercept (`nothing` for a known value or an intercept-free predictor).
-function _rk_ast_hsgp_hyper!(block, options, hyper, prior, floor, G)
+function _rk_ast_hsgp_hyper!(block, options, hyper, prior, floor, G, coefficients)
     stated = hyper === :length_scale ? options.rho_stated : options.sigma_stated
     plans = options.hyper_plans
     position = findfirst(p -> p.hyper === hyper, plans)
@@ -46,18 +46,24 @@ function _rk_ast_hsgp_hyper!(block, options, hyper, prior, floor, G)
     elseif stated
         error("RK backend: HSGP hyper prior needs an intercept in its authored predictor")
     end
+    for column in plan.slopes
+        key = _brm_hyper_slope_role(hyper, column)
+        slope = _rk_block_local!(block, Symbol(stem, :_slope_, column))
+        coefficients.locals[key] = slope
+        push!(block.statements, Expr(:call, :~, slope, coefficients.priors[key]))
+        push!(parts, Expr(:call, :.*, slope, coefficients.inputs[column]))
+    end
     ranef = nothing
     if !isempty(plan.ranefs)
         sd = _rk_block_local!(block, string(stem, "_sd"))
         z = _rk_block_local!(block, string(stem, "_z"))
-        push!(block.statements, Expr(:call, :~, sd,
-            Expr(:call, :restricted, Expr(:call, :Normal, 0, 1), 0.0, Inf)))
+        push!(block.statements, Expr(:call, :~, sd, coefficients.priors[hyper]))
         push!(block.statements, Expr(:call, :.~, Expr(:ref, z, Expr(:call, :(:), 1, G)),
             _rk_ast_dotted(:Normal, 0, 1)))
         push!(parts, Expr(:call, :.*, sd, z))
         ranef = (; scale=sd, z)
     end
-    eta = length(parts) == 1 ? only(parts) : Expr(:call, :.+, parts...)
+    eta = reduce((a, b) -> Expr(:call, :.+, a, b), parts)
     value = _rk_block_local!(block, string(stem, "_value"))
     expression = _rk_ast_dotted(:exp, eta)
     hyper === :length_scale && (expression = _rk_ast_dotted(:max, expression, floor))
@@ -100,7 +106,7 @@ end
 # `S` the spectral scales (transposed to one row when they are shared by every
 # level), and its value graph reads `beta` (`prescaled`). Its overlay is the
 # non-centred draw: `z[rows, modes] .~ Normal.(0, 1)` and `beta = z .* S`.
-function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, bindings;
+function _rk_ast_hsgp_grouped(definitions, statements, term, inputs, floors, extent, taken, bindings;
         reads=(), laws=nothing)
     options = term.options
     G = get(options, :n_groups, 1)
@@ -116,7 +122,17 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
         (rho_priors[1] = _rk_ast_replace_floor_marker(only(rho_priors), floors))
     sigma_prior = _rk_ast_hsgp_hyper_prior(options, :sd, bindings, taken)
     grouped = haskey(options, :group_index)
-    block = _rk_block_body(rho_priors..., sigma_prior)
+    priors = Dict{Symbol,Any}()
+    for plan in options.hyper_plans
+        for column in plan.slopes
+            law = get(plan.slope_priors, column, nothing)
+            priors[_brm_hyper_slope_role(plan.hyper, column)] = law === nothing ?
+                Expr(:call, :Normal, 0, 1) : _rk_ast_declared_prior(law, bindings, taken)
+        end
+        isempty(plan.ranefs) || (priors[plan.hyper] =
+            _rk_ast_positive_prior(plan.sd_prior, bindings, taken))
+    end
+    block = _rk_block_body(rho_priors..., sigma_prior, values(priors)...)
     # `reads` are caller values the block's submodel comes to take beside its
     # arguments here (the rows' axes and mask, src/rk_smooth_program.jl), which
     # no local may capture either.
@@ -134,10 +150,18 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
         _rk_block_argument!(block, :floor, floors)
     group_index = grouped ? _rk_block_argument!(block, :group_index, options.group_index) :
         nothing
+    coefficients = (; priors, inputs=Dict{Symbol,Symbol}(), locals=Dict{Symbol,Symbol}())
+    for column in _brm_hyper_columns(options.hyper_plans)
+        # A fitted state exports top-level definitions whose only inputs
+        # are fitted. The block consumes that table just as it does the basis.
+        table = _rk_ast_fresh_name(string(options.id, "_level_", column), taken)
+        push!(statements, Expr(:(=), table, options.hyper_inputs[column]))
+        coefficients.inputs[column] = _rk_block_argument!(block, Symbol(:level_, column), table)
+    end
     rho, rho_effects, rho_sampled = _rk_ast_hsgp_lengths!(block, options,
-        rho_priors, floor, G, Val(options.iso))
+        rho_priors, floor, G, Val(options.iso), coefficients)
     sigma, sigma_effects, sigma_sampled = _rk_ast_hsgp_hyper!(block, options, :sd,
-        sigma_prior, floor, G)
+        sigma_prior, floor, G, coefficients)
     z = _rk_block_local!(block, :z)
     # A periodic extent reads its prepared basis argument.
     extent = _rk_ast_hsgp_substitute(extent, Dict(arguments))
@@ -192,19 +216,19 @@ function _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent, taken, 
         each row is its basis times the weighted coefficients of its group."""
     call = _rk_ast_block_call!(definitions, taken, "brm_grouped_hsgp", block, value; doc)
     law && _rk_record_law!(laws, call.args[1], overlay)
-    call,
-        (; weights=z, hypers=(length_scale=rho_effects, sd=sigma_effects),
+    locals = (; weights=z, hypers=(length_scale=rho_effects, sd=sigma_effects),
            scales=(length_scale=rho_sampled, sd=sigma_sampled), spectral,
            lambda=isnothing(multigroup) ? nothing : get(multigroup, :lambda, nothing))
+    call, isempty(coefficients.locals) ? locals : merge(locals, (; slopes=coefficients.locals))
 end
 
-_rk_ast_hsgp_lengths!(block, options, priors, floor, G, ::Val{true}) =
-    _rk_ast_hsgp_hyper!(block, options, :length_scale, only(priors), floor, G)
+_rk_ast_hsgp_lengths!(block, options, priors, floor, G, ::Val{true}, coefficients) =
+    _rk_ast_hsgp_hyper!(block, options, :length_scale, only(priors), floor, G, coefficients)
 
 # Each axis has its own positive parameter and bound, just as in the
 # ungrouped component. The spectral graph consumes their assembled vector;
 # the sampled locals retain axis order for coordinate transport and starts.
-function _rk_ast_hsgp_lengths!(block, options, priors, floor, _G, ::Val{false})
+function _rk_ast_hsgp_lengths!(block, options, priors, floor, _G, ::Val{false}, _coefficients)
     rhos = Symbol[]
     sampled = Symbol[]
     for (j, prior) in enumerate(priors)

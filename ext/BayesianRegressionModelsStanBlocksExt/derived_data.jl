@@ -50,6 +50,10 @@ function _sb_preproc_dependencies!(edges, key, e)
         bind(key, ref.groups)
         # Without explicit weights each row is shared by its present members.
         bind(c.weight_key, something(ref.weights, ref.groups))
+    elseif kind === :hsgp_level_value
+        # A slope uses one value per fitted level. Changing either the
+        # observed values or their row-to-level mapping requires a new table.
+        bind(key, (ref, c.idx_key))
     elseif kind in (:spline, :tensor_spline, :hsgp)
         axes = _sb_data_sources(ref)
         settings = first.(get(c, :setting_fields, ()))

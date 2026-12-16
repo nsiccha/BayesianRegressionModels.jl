@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.43
+
+- Grouped HSGP hyper-predictors (`log(length_scale(mu, hsgp(x)))` and
+  `log(sd(mu, hsgp(x)))` on `hsgp(x; by=g)`) now support raw finite group-level
+  population slopes (`1 + z + (1 | g)`) and nested prior addresses for slopes
+  (`effect(length_scale(mu, hsgp(x)), z)`, `effect(sd(mu, hsgp(x)), z)`) and
+  random-intercept SDs (`sd(length_scale(mu, hsgp(x)), g)`,
+  `sd(sd(mu, hsgp(x)), g)`) on both `SBBRMI` and `RKBRMI`, including frozen
+  replay by group label, `brm_fitted_state` export, `rk_design_binder`,
+  `brm_coordinate_transport`, `brm_start`, `hsgp_boundary_check`, and adaptive
+  HSGP level centering.
+
 ## 0.3.42
 
 - `family_by` scalar priors whose lower bound depends on the integer code
