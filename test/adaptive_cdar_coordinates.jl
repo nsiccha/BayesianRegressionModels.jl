@@ -16,8 +16,8 @@ const BRM = BayesianRegressionModels
     loc = BRM._CDARFixedLocation(first.(columns), last.(columns), weights,
                                  Int[], Int[], zeros(P, 0))
     x = collect(1.0:(P + 1))
-    @test BRM._adaptive_cdar_fixed_location(x, loc, ()) == x[1] .+ x[2:end]
-    @test BRM._adaptive_cdar_fixed_location(x, loc, (), P) == x[1] + x[end]
+    @test [BRM._adaptive_cdar_fixed_location(x, loc, (), p) for p in groups] ==
+        x[1] .+ x[2:end]
 
     times = [1, 4, 2, 4, 1, 3]
     codes = [1, 1, 2, 1, 3, 2]

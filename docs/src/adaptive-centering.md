@@ -75,10 +75,15 @@ candidate frames; a gradient loss measures position–gradient dependence.
 A pilot-based choice requires a fresh fit, while online adaptation updates
 during warmup. Compare their full gradient costs, including pilots.
 
-A `cdar` walk is sampled by default in level-path coordinates
-(`cdar_coordinates = :level`): a fixed map samples each path group's absolute
-level, intercept and common group effect included, and WarmupHMC adapts each
-state between that level and its standardized innovation as a Markov chain.
+A `cdar` walk starts by default in level-path coordinates
+(`cdar_coordinates = :level`). Each path group's absolute level includes
+the intercept and common group effect. WarmupHMC adapts each state between
+that level and its standardized innovation. At the innovation endpoint
+the map works with deviations from the baseline directly, preserving
+innovations too small to change the baseline in floating-point arithmetic.
+Passing `scale_centering = true` (WarmupHMC 0.3.47 or later, with an Enzyme
+dogfood build carrying `:boxed_constant_argument_slot`) also lets each walk
+state's centering vary smoothly with its sampled innovation scale.
 This frame has no plain-data cells: `adaptive_centering_cells` refuses a
 model with `cdar` walks unless both it and the wrapper receive
 `cdar_coordinates = :innovations`, the per-innovation cells.

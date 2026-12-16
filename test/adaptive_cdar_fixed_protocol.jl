@@ -38,8 +38,7 @@ const EXT = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
     marginal_sd = exp(x[1]) / sqrt(1 - rho^2)
     stage = EXT._CDARLevelChainStage(frame, 1, 1)(x)
     mean_level = x[9] + exp(x[8]) * x[5] / sqrt(3)
-    @test stage.initial ≈ mean_level
-    @test stage.drift ≈ (1-rho) * mean_level
+    @test stage.offset ≈ mean_level
     @test stage.coefficient ≈ rho
     @test exp.(stage.log_scale) ≈ [marginal_sd, exp(x[1])]
     marginal = BRM._CDARMarginalCoordinates(x, frame.paths)
@@ -86,17 +85,43 @@ end
         @test jac ≈ -invjac atol=1e-13
         @test y[[1, 2, 5, 8, 9]] == x[[1, 2, 5, 8, 9]]
         @test y[6:7] ≈ x[6:7] .* exp.(-expected_pairs .* x[8])
-        # With default or midpoint controls the path is already in its
-        # absolute-level frame. At zero controls it is a stationary innovation.
-        if c === nothing || c === :midpoint || c == 1.0
-            @test y[3:4] ≈ x[3:4]
-        elseif c == 0.0
-            rho = 1 / (1 + exp(-x[2]))
-            mean_level = x[9] + exp(x[8])*x[5]/sqrt(3)
-            first_level = mean_level + exp(x[1])/sqrt(1-rho^2)*x[3]
-            @test y[3:4] ≈ [first_level,
-                mean_level + rho*(first_level-mean_level) + exp(x[1])*x[4]]
-        end
+        # Compare with the original absolute-level recursion at all starts.
+        rho = 1 / (1 + exp(-x[2]))
+        m = x[9] + exp(x[8])*x[5]/sqrt(3)
+        c1, c2 = c === nothing || c === :midpoint ? (1.0, 1.0) :
+            c isa Real ? (c, c) : c[3:4]
+        level1 = (1-c1)*m + (exp(x[1])/sqrt(1-rho^2))^(1-c1)*x[3]
+        level2 = (1-c2)*(m + rho*(level1-m)) + exp((1-c2)*x[1])*x[4]
+        @test y[3:4] ≈ [level1-m, level2-m]
+    end
+
+    # v1 saved the same sampler controls with the baseline in the fixed
+    # stage. Check both the single and ordered layouts, including refusal
+    # of a mismatched checkpoint without mutating the live map.
+    _, indexed = build(0.3)
+    ordered = WarmupHMC.OrderedReparametrization(
+        WarmupHMC.IndexedReparametrization(indexed.pairs),
+        WarmupHMC.IndexedReparametrization(indexed.pairs[1:0]; chains=indexed.chains))
+    for adaptive in (indexed, ordered)
+        ir = EXT._cdar_composed_reparametrizer(frame, adaptive)
+        saved = WarmupHMC.reparam_controls(ir)
+        stage = adaptive === indexed ? saved.indexed : last(saved.indexed.stages)
+        old = (; stage.pairs, chains=[(; ch.phi, ch.c) for ch in stage.chains])
+        payload = adaptive === indexed ? old :
+            merge(saved.indexed, (; stages=(first(saved.indexed.stages), old)))
+        legacy = merge(saved, (; indexed=payload,
+            fixed=merge(saved.fixed, (; definition=:brm_cdar_levels_v1))))
+        live = WarmupHMC.snapshot_reparametrization(ir)
+        last(EXT._cdar_stages(live.indexed)).chains[1].phi .= 0
+        before = WarmupHMC.reparam_controls(live)
+        @test before != saved
+        @test_throws ArgumentError WarmupHMC.restore_reparam_controls!(live,
+            merge(saved, (; indexed=payload)))
+        @test_throws ArgumentError WarmupHMC.restore_reparam_controls!(live,
+            merge(legacy, (; layout=nothing)))
+        @test before == WarmupHMC.reparam_controls(live)
+        WarmupHMC.restore_reparam_controls!(live, legacy)
+        @test saved == WarmupHMC.reparam_controls(live)
     end
     @test_throws DimensionMismatch build([0.0, 0.5])
     @test_throws ArgumentError build(NaN)
