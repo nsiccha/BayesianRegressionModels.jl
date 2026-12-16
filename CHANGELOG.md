@@ -84,6 +84,14 @@ instead of failing at run time.
   `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their
   signatures, and the replay target of `rk_generated_replay` keeps the layout of
   the fully observed model.
+- `brm_fitted_state` records which responses were absent at fit time.
+  Reopening a saved fit keeps those responses out of the likelihood even
+  if the new data supply them. If a design omits a response the fit did
+  observe, providing that column again restores its likelihood.
+  **Breaking:** for a partial fit exported before omissions were recorded,
+  first reopen it with the original response columns and export it again.
+  Opening that older state directly with additional responses now raises
+  an error because it could silently change the likelihood.
 - **Breaking:** the draws of `rk_generated_draws` and `rk_prior_draws` for a
   given seed change, because RKPPL's generated-quantity query draws them now.
   Their joint law is the same.
