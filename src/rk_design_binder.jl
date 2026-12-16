@@ -845,7 +845,9 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
     definitions = Dict(spec.label => spec.name for spec in _rk_plan_derived(plan)
         if _rk_fit_twinned(spec.label) === nothing &&
             Meta.isexpr(spec.expression, :_rk_data_assignment))
-    has(column) = column !== nothing &&
+    # A response omitted at fit time is outside the design key. A cached
+    # check must not capture it just because the first design supplied it.
+    has(column) = column !== nothing && !_rk_omitted_column(get(plan.columns, column, nothing)) &&
         (haskey(definitions, column) || _brm_df_has_column(design, column))
     function add(check, columns)
         computed = [column => definitions[column] for column in columns

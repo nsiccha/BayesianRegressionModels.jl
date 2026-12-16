@@ -114,13 +114,21 @@ end
         @test :y in authored_roles(rk_bound_plan(rk)).generated
         @test BRM._rk_likelihood_reader(rk)(U[:, 1]) ≈ sum(logpdf.(Normal(0.0, 0.5), rows.z))
     end
-    bind = rk_design_binder(saved)
-    for rows in (dense, changed, dense)
-        bound = bind(rows)
-        @test !haskey(bound, :y)
-        @test bound.k == rows.k
+    # Both orders use one cached binding. A supplied y is irrelevant to
+    # this fit, even when its length differs, but k must still be checked.
+    sparse = omit(changed, :y)
+    for designs in ((dense, sparse), (sparse, dense))
+        bind = rk_design_binder(saved)
+        for rows in (designs..., changed, merge(dense, (; y=[1.0])))
+            bound = bind(rows)
+            @test !haskey(bound, :y)
+            @test bound.k == rows.k
+        end
+        @test length(bind.classes) == 1
+        for rows in designs
+            @test_throws "strictly positive" bind(merge(rows, (; k=[1.0, 0.0, 1.0])))
+        end
     end
-    @test_throws "strictly positive" bind(merge(dense, (; k=[1.0, 0.0, 1.0])))
     @test_throws "needs the data-bound fit" rk_generated_draws(reopened, U; seed=82)
     batch = rk_generated_draws(fit, U; seed=82)
     (; backend, points) = rk_generated_replay(reprocess(fit, changed), batch)
