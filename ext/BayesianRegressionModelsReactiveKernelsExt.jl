@@ -1164,6 +1164,8 @@ function BRM.rk_restore_draws(backend::BRM.RKBRMI, U::AbstractMatrix)
 end
 
 # Cross-backend coordinate transport (src/coordinate_transport.jl).
+Base.@nospecializeinfer BRM._rk_layout_parameters(@nospecialize(backend::BRM.RKBRMI)) =
+    parameter_metadata(backend.model.layout)
 # The assertion keeps callers' loops typed: RKPPL's `coordinate_names` returns
 # a `Vector{Symbol}`, which inference no longer sees through the backend.
 Base.@nospecializeinfer BRM._rk_layout_coordinate_names(@nospecialize(backend::BRM.RKBRMI)) =

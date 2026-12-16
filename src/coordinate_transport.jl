@@ -77,10 +77,20 @@ Base.@nospecializeinfer _rk_coordinate_records(@nospecialize(rk::RKBRMI);
 # RKPPL's activity analysis left out of the layout are generated quantities.
 # A fitted declaration can have zero coordinates, as for the contrasts of a
 # one-level factor. Keep its record so named estimates can report the term.
+# The layout names a completion's free and grouped entries separately. A
+# fitted set of shares need not put the free entries in the sampler.
 Base.@nospecializeinfer function _rk_fitted_records!(records, @nospecialize(rk::RKBRMI))
-    fitted = Set{Symbol}(_rk_record_root(name) for name in _rk_layout_coordinate_names(rk))
-    union!(fitted, (_rk_record_root(name) for name in _rk_layout_empty_declarations(rk)))
-    filter!(record -> _rk_record_in_layout(record, fitted), records)
+    roots = Set{Symbol}()
+    parts = Set{Symbol}()
+    for parameter in _rk_layout_parameters(rk)
+        path = parameter.path
+        push!(roots, first(path))
+        length(path) == 2 && push!(parts, Symbol(path[1], ".", path[2]))
+    end
+    filter!(records) do record
+        record.kind === :missing_value ? record.declaration in parts :
+            _rk_record_in_layout(record, roots)
+    end
 end
 function _rk_record_in_layout(record, fitted)
     roots = _rk_record_roots(record)
@@ -137,10 +147,11 @@ function _rk_ranef_record_levels(rk, record)
 end
 
 # Implemented by `BayesianRegressionModelsReactiveKernelsExt`: the built
-# layout's coordinate names, the declarations it holds at zero length, each
+# layout's parameters, coordinate names, zero-length declarations, each
 # coordinate's layout transform, the constrained lower bound of a `:floored`
 # one, every bounded coordinate's constrained `(lower, upper)` bounds, and the
 # named constrained values at a point.
+function _rk_layout_parameters end
 function _rk_layout_coordinate_names end
 function _rk_layout_empty_declarations end
 function _rk_layout_coordinate_transforms end

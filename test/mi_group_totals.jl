@@ -341,6 +341,59 @@ function check_against_stan(brmi, label; points=3, scale=0.3, gradient=true,
     (; rk, c, t, problem)
 end
 
+@stestset "the fitted inventory distinguishes generated free entries from grouped shares" begin
+    data = totals_data()
+    for mode in (:centered, :noncentered), model in (unread_model, totals_assigned)
+        rk = RKBRMI(model(data); completions=mode)
+        parts(records) = Set(r.declaration for r in records if r.kind === :missing_value)
+        declared = parts(BRM._rk_stated_records(rk))
+        retained = parts(BRM._rk_coordinate_records(rk))
+        roles = authored_roles(rk_bound_plan(rk))
+        @test length(declared) == 2
+        @test retained == intersect(declared, roles.fitted)
+        @test length(retained) == (model === unread_model ? 1 : 2)
+        @test isdisjoint(retained, roles.generated)
+        @test any(d -> endswith(string(d), "_shares"), retained)
+        @test parts(BRM._rk_stated_records(rk)) == declared
+    end
+end
+
+# The only free missing row is 22. Its LogNormal draw may be standardized,
+# while the Gamma law must stay as written so no density term fits the row.
+unread_gamma_model(data) = @brm columns(data) begin
+    mu ~ 1 + x
+    rows = groups(g => cells)
+    mi(v)::shares(tot, rows) .~ Gamma.(4.0, exp.(mu) ./ 4.0)
+end
+
+@stestset "a free entry is drawn from its law beside fitted shares" begin
+    data = totals_data()
+    free = only(i for i in eachindex(data.gap) if data.gap[i] && !(data.g[i] in data.cells))
+    for model in (unread_model, unread_gamma_model), mode in (:centered, :noncentered)
+        brmi = model(data)
+        fit = RKBRMI(brmi; completions=mode)
+        gamma = model === unread_gamma_model
+        names = gamma ? (:mu, :v) : (:sigma, :v, :mu)
+        for rk in (fit, RKBRMI(brmi, brm_fitted_state(fit)))
+            U = hcat(zeros(rk.model.layout.total), fill(0.1, rk.model.layout.total))
+            batch = rk_generated_draws(rk, U; seed=51)
+            draws = rk_draw_values(rk, batch, names)
+            @test draws.v == rk_draw_values(rk, batch, (:v,)).v
+            stream = Xoshiro(51)
+            for k in axes(U, 2)
+                mu = draws.mu[k][free]
+                law = gamma ? Gamma(4.0, exp(mu) / 4.0) : LogNormal(mu, draws.sigma[k])
+                value = if !gamma && mode === :noncentered
+                    exp(mu + draws.sigma[k] * only(draws.v[k].z_free))
+                else
+                    only(draws.v[k].y_free)
+                end
+                @test value ≈ rand(Xoshiro(rand(stream, UInt64)), law)
+            end
+        end
+    end
+end
+
 @stestset "RKBRMI agrees with SBBRMI: value, gradient, transport" begin
     data = totals_data()
     for (model, label) in ((totals_assigned, "rk_lognormal"), (unread_model, "rk_unread"))
