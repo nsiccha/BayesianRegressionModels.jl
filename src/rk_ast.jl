@@ -1069,8 +1069,8 @@ function _rk_ast_response_dist(response::_RKLikelihoodSpec,
     evidence = response.evidence
     dist = _rk_ast_response_modifier(base, evidence.kind,
         get(leaf, :lower, -Inf), get(leaf, :upper, Inf))
-    response.weights === nothing ? dist :
-        _rk_ast_dotted(:weighted, dist, leaf[:weights])
+    response.weights isa Symbol ?
+        _rk_ast_dotted(:weighted, dist, leaf[:weights]) : dist
 end
 
 function _rk_ast_response_modifier(base, kind, lower, upper)
@@ -1198,7 +1198,10 @@ function _rk_ast_response_stmt(response::_RKLikelihoodSpec,
             family === :multinomial
         leaf[:trials] = response.trials
     end
-    if response.weights !== nothing
+    if response.weights isa _RKPrecisionWeights
+        leaf[:scale] = Expr(:call, :./, leaf[:scale],
+            _rk_ast_dotted(:sqrt, response.weights.source))
+    elseif response.weights isa Symbol
         leaf[:weights] = response.weights
     end
     kind = response.evidence.kind
