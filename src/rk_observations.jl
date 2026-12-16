@@ -116,31 +116,14 @@ function _rk_split_predictors(plan, roles, emitted)
     unfitted = _rk_unfitted_names(roles)
     fitted = Set{Symbol}(roles.fitted)
     predictors = _rk_replay_predictors(plan)
-    linear = _rk_linked_predictor_reads(emitted, predictors)
+    # A likelihood can read log_v while leaving v = exp.(log_v) unused.
+    linear = _rk_link_scale_names(emitted, predictors)
     inactive = Set{Symbol}(predictor.name for predictor in predictors
         if predictor.name in unfitted &&
-            !any(in(fitted), get(linear, predictor.name, ())))
+            get(linear, predictor.name, predictor.name) ∉ fitted)
     isempty(inactive) || length(inactive) == length(predictors) ? Set{Symbol}() : inactive
 end
 
-# What the statement of each linked predictor's own name reads. A linked
-# predictor `log(v) ~ ...` is stated on its link scale under another name
-# (`log_v`), which the responses read (`PoissonLog.(log_v)`); `v` is that value
-# on the response scale, a definition a fit often leaves unread. The predictor
-# is part of the fit when its link-scale value is.
-function _rk_linked_predictor_reads(emitted, predictors)
-    linked = Set{Symbol}(predictor.name for predictor in predictors
-        if predictor.link !== :identity)
-    reads = Dict{Symbol,Set{Symbol}}()
-    isempty(linked) && return reads
-    for statement in emitted.main.args
-        statement = _brm_strip_docs(statement)
-        Meta.isexpr(statement, :(=), 2) && statement.args[1] in linked || continue
-        _rk_ast_operand_names!(get!(Set{Symbol}, reads, statement.args[1]),
-            statement.args[2])
-    end
-    reads
-end
 _rk_omitted_column(column) = column isa _BRMAbsentResponse && column.omitted
 
 _rk_plan_summary(plan::_RKHeldOutPlan) =

@@ -386,7 +386,7 @@ end
 function _brm_slap_ports(backend::RKBRMI, responses)
     # A linked predictor's slots read its linear predictor, by the name the
     # responses read it under; its authored name is the response-scale value.
-    linked = _rk_link_scale_names(backend.plan, _brm_slap_predictors(backend.plan))
+    linked = _rk_link_scale_names(_rk_retained_program(backend), _brm_slap_predictors(backend.plan))
     families = map(responses) do spec
         f, link, slots = _brm_slap_family(spec)
         f, link, map(((name, l),) -> (get(linked, name, name), l), slots)

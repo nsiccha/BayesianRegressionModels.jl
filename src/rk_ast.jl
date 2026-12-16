@@ -1276,10 +1276,12 @@ _rk_ast_sole_smooth(predictor, name::Symbol) = any(term ->
 # Each linked predictor's linear predictor, by the name its responses read it
 # under: `log_v` of `log(v) ~ …`, whose authored name is the response-scale
 # value `v = exp.(log_v)`. A reader of link-scale values reads these.
-function _rk_link_scale_names(plan, predictors)
+function _rk_link_scale_names(emitted::_RKEmittedProgram, predictors)
     linked = Set(p.name for p in predictors if p.link !== :identity)
     names = Dict{Symbol,Symbol}()
-    for statement in _rk_emit_ast(plan).main.args
+    isempty(linked) && return names
+    for entry in emitted.main.args
+        statement = _brm_undoc(entry)
         Meta.isexpr(statement, :(=), 2) && first(statement.args) in linked || continue
         value = last(statement.args)
         Meta.isexpr(value, :., 2) && Meta.isexpr(value.args[2], :tuple, 1) || continue
