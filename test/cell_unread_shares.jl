@@ -157,3 +157,19 @@ end
     @test shifted.p == values.p
     @test all(shifted.q[i] ≈ exp(1) .* values.q[i] for i in eachindex(TOY.mu))
 end
+
+@stestset "a plate of priors needs no observation" begin
+    model = @brm begin
+        @plate for i in eachindex(mu)
+            q .~ LogNormal.(log.(mu[i]), 0.5)
+            medians[i] = mu[i]
+        end
+    end
+    rk = RKBRMI(model((; TOY.mu)))
+    bound = rk_bound_plan(rk)
+    @test isempty(coordinate_names(rk.model.layout))
+    @test :q in authored_roles(bound).generated
+    q = prepare_generated(bound, (:q,))(Float64[], Xoshiro(12)).q
+    @test length.(q) == length.(TOY.mu)
+    @test all(cell -> all(>(0), cell), q)
+end
