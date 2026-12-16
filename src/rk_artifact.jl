@@ -175,7 +175,8 @@ the worker splices it verbatim.
 function show_rk_plan(plan::_RKStructuralPlan)
     rs = ["($(r.family) $(r.link), response $(r.response), " *
           "predictor $(r.predictor), scale $(_rk_show_scale(r.scale)))" *
-          (r.weights === nothing ? "" : ", weights $(r.weights)") *
+          (r.weights isa _RKPrecisionWeights ? ", precision $(r.weights.source)" :
+           r.weights === nothing ? "" : ", weights $(r.weights)") *
           ", evidence ($(r.evidence.kind))" for r in plan.responses]
     ps = ["($(p.name), $(p.link), terms [$(_rk_show_terms(p.terms))])"
         for p in plan.predictors]

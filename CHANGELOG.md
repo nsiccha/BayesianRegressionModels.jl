@@ -84,6 +84,11 @@ instead of failing at run time.
   `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their
   signatures, and the replay target of `rk_generated_replay` keeps the layout of
   the fully observed model.
+- When the data omit a Normal response with `aweights(k)`, RKBRMI now
+  uses the predictive scale `sigma ./ sqrt.(k)`. Replaying a draw batch
+  reads the new positive precisions, even if the new design also supplies
+  that response. For observed formula-level responses, RKBRMI
+  still accepts only frequency or power weights.
 - `brm_fitted_state` records which responses were absent at fit time.
   Reopening a saved fit keeps those responses out of the likelihood even
   if the new data supply them. If a design omits a response the fit did
