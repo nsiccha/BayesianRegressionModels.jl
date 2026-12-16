@@ -46,6 +46,17 @@ lower_data() = (; x=Union{Missing,Float64}[missing, missing, 3, missing, missing
     lo=[1., 2., 1., 2., 1., 0.], total=[9., 2.],
     g=[1, 1, 1, 2, 3, 3], cells=[1, 2], y=[2., 4., 3., 2., 2.5, 2.])
 
+@stestset "free weight plates broadcast scalar and singleton arguments" begin
+    body = BRM._rk_entry_weights_template(2, :+)
+    spec = Core.eval(@__MODULE__, :(ReactiveKernels.@kernel $body))
+    for z in (Float64[], [0.2, 0.4, 0.6])
+        bound = (; x=exp.(z), argument_1=[1.0], argument_2=2.0)
+        q = Base.invokelatest(ReactiveKernels.prepare, spec;
+            have=(:z, keys(bound)...), want=:weights, bound)
+        @test Base.invokelatest(q, z) ≈ z .+ bound.x .+ 3.0
+    end
+end
+
 @stestset "bounded free rows retain strict locality and native gradients" begin
     data = (; x=fill(missing, 3), lo=[0.5, 1., 2.], y=ones(3))
     models = (
