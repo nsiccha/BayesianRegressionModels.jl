@@ -48,6 +48,12 @@ shared(data) = @brm data begin
     ya .~ Normal.(mu, 0.5)
     yb .~ Normal.(mu, 0.5)
 end
+with_readout(data) = @brm data begin
+    mu ~ 1 + x
+    ya .~ Normal.(mu, 0.5)
+    yb .~ Normal.(mu, 0.5)
+    doubled = yb .* 2
+end
 # A shared block; `b_loc` is read only by `yb`.
 blocked(data) = @brm data begin
     a_loc ~ 1 + x + (1 + x | p | subject)
@@ -64,6 +70,41 @@ function rkppl_generated(rk, U, seed)
     query = prepare_generated(rk_bound_plan(rk))
     rng = Xoshiro(seed)
     [query(collect(u), Xoshiro(rand(rng, UInt64))) for u in eachcol(U)]
+end
+
+@stestset "an assignment reads the same draw of an omitted response" begin
+    fit = RKBRMI(RAR.with_readout(RAR.OMIT_B))
+    roles = authored_roles(rk_bound_plan(fit))
+    @test :ya in roles.observed
+    @test :yb ∉ roles.observed
+    @test issubset((:yb, :doubled), roles.generated)
+    @test length(coordinate_names(fit.model.layout)) == 2
+    law = Normal(0.0, 0.5)
+    observed = sum(logpdf.(law, RAR.DF.ya))
+    @test BRM._rk_likelihood_reader(fit)(zeros(2)) ≈ observed
+
+    draws = rkppl_generated(fit, zeros(2, 2), 82)
+    @test draws[1].yb != draws[2].yb
+    for draw in draws
+        @test length(draw.yb) == length(RAR.DF.ya)
+        @test draw.doubled == draw.yb .* 2
+    end
+
+    full = RKBRMI(RAR.with_readout(RAR.DF))
+    @test :yb in authored_roles(rk_bound_plan(full)).observed
+    @test BRM._rk_likelihood_reader(full)(zeros(2)) ≈ observed + sum(logpdf.(law, RAR.DF.yb))
+    @test only(rk_draw_values(full, zeros(2, 1), (:doubled,)).doubled) == RAR.DF.yb .* 2
+end
+
+@stestset "an unmatched optional prior leaves an omitted response in the model" begin
+    fit = RKBRMI(@brm RAR.OMIT_B begin
+        mu ~ 1 + x
+        ya .~ Normal.(mu, 0.5)
+        yb .~ Normal.(mu, 0.5)
+        optional(simplex(mu, mo1(unused))) ~ Dirichlet(2, 1)
+    end)
+    @test :yb in authored_roles(rk_bound_plan(fit)).generated
+    @test length(coordinate_names(fit.model.layout)) == 2
 end
 
 @stestset "generated priors read an assignment of a fitted scale" begin

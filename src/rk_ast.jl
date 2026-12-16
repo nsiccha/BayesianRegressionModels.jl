@@ -2381,15 +2381,16 @@ function _rk_ast_class_block_predictor!(defs, stmts, taken, coordinates, predict
     name
 end
 
-# `stmts` in definition order (`_rk_order_value_statements`): the names an
-# emitted statement reads are its operands, without call heads and keyword
-# names, and a bound data column is no statement's to define.
-function _rk_ordered_statements(stmts, defs, plan, leading)
+# An omitted response has a column for its shape but no input value. Its
+# sampling statement defines it, so it must precede any assignment reading
+# it. Apply the same rule to the structural and value emitters.
+function _rk_ordered_statements(stmts, defs, plan; kwargs...)
+    data = Set{Symbol}(name for (name, value) in pairs(plan.columns)
+        if !_rk_omitted_column(value))
     computed = Set{Symbol}()
     foreach(statement -> _rk_source_assignments!(computed, statement), stmts)
-    _rk_order_value_statements(stmts, setdiff(Set(keys(plan.columns)), computed), defs;
-        observed=_rk_observed_names(plan), references=_rk_ast_operand_names!, strict=false,
-        leading)
+    _rk_order_value_statements(stmts, setdiff!(data, computed), defs;
+        observed=_rk_conditioned_names(plan), kwargs...)
 end
 _rk_ast_operand_names!(names, _value) = names
 _rk_ast_operand_names!(names, value::Symbol) = push!(names, value)
@@ -3104,7 +3105,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     # term's coefficients. The statement-wise reductions above keep each
     # statement's place. The value route orders its own statements
     # (`_rk_emit_ast(::_RKValuePlan)`).
-    values || (stmts = _rk_ordered_statements(stmts, defs, plan, scalar_statements))
+    values || (stmts = _rk_ordered_statements(stmts, defs, plan;
+        references=_rk_ast_operand_names!, strict=false, leading=scalar_statements))
     emitted = _rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
         laws=something(laws, Dict{Symbol,Any}()))
     # A value plan resolves lone intercepts once its own readers are emitted.

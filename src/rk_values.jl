@@ -1861,10 +1861,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     select_cell(name, index) = Expr(:ref, cells[name], index)
     select_cell(name) = cells[name]
     stmts = Any[_brm_plate_cell_refs(select_cell, stmt, keys(cells)) for stmt in stmts]
-    computed = Set{Symbol}()
-    foreach(statement -> _rk_source_assignments!(computed, statement), stmts)
-    stmts = _rk_order_value_statements(stmts, setdiff(Set(keys(plan.columns)), computed), defs;
-        observed=_rk_observed_names(plan))
+    stmts = _rk_ordered_statements(stmts, defs, plan)
     authored = union(Set(a.name for a in plan.assignments),
         (p.name for p in plan.regression.predictors),
         Iterators.flatten(values(kernel_outputs)))
