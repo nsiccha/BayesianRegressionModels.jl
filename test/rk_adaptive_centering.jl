@@ -932,3 +932,30 @@ end
     end
     @test_throws r"correlates the levels" adaptive_centering_blocks(RKBRMI(levels))
 end
+
+@brm function correlated_member(c)
+    a ~ Normal(0, 1)
+    Omega ~ LKJCholesky(2, 2.0)
+    b ~ 0 + (1 | gr(c.unit; cor=Omega))
+    return (; a, v=sum(b))
+end
+
+@stestset "a generated block with correlated levels needs no centering" begin
+    model = @brm begin
+        for e in records
+            curves[e.id] ~ correlated_member(e)
+        end
+        ya .~ Normal.(curves.a, 1)
+        yb .~ Normal.(curves.v, 1)
+    end
+    data = (; records=[(; id=:one, unit=[1, 2])], ya=[0.1])
+    fit = RKBRMI(model(data))
+    @test Symbol("curves_member_all.Omega") in authored_roles(rk_bound_plan(fit)).generated
+    @test fit.model.layout.total == 1
+    @test isempty(adaptive_centering_blocks(fit))
+    @test isnothing(rk_centering_cells(fit).cells)
+
+    full = RKBRMI(model((; data..., yb=[0.3])))
+    @test Symbol("curves_member_all.Omega") in authored_roles(rk_bound_plan(full)).fitted
+    @test_throws r"correlates the levels" adaptive_centering_blocks(full)
+end
