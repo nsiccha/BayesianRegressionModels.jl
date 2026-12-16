@@ -655,8 +655,7 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
         inputs, columns, group_values)
     body = Any[]
     observations = Any[]
-    # The observation statements the cell keeps; one whose response is
-    # omitted reads nothing for the program.
+    # Keep the inputs of every observation, including omitted responses.
     observed = Any[]
     collected = nothing
     for statement in raw_body
@@ -759,9 +758,7 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
     for statement in body
         _rk_source_outputs!(locals, statement)
     end
-    # The names the cell reads for the program: an omitted response's
-    # observation is not one, so a predictor only it reads is unreached (and a
-    # shared `|ID|` block narrows to the margins observed likelihoods read).
+    # Collect the outer names the body and its observations read.
     referenced = Set{Symbol}()
     foreach(statement -> _brm_cell_value_refs!(referenced, statement), [body; observed])
     collected === nothing || _brm_cell_value_refs!(referenced, collected)
@@ -1468,9 +1465,7 @@ Base.@nospecializeinfer function _brm_rk_composed_kernel_plan(@nospecialize(brmi
             _brm_observation_name(first(getargs(parent(node)))) !== nothing]
     submodels = _rk_prepare_submodel_values(program)
     plan = _brm_rk_value_plan(brmi, program, direct; kernels, submodels)
-    plan = _rk_with_kernel_observations(plan, kernels, program)
-    isempty(_rk_observed_names(plan)) && error("RK backend: kernel program needs at least one observed likelihood")
-    plan
+    _rk_with_kernel_observations(plan, kernels, program)
 end
 
 # An omitted response has no rows to index. A groups(g) plate already has
