@@ -364,9 +364,13 @@ Base.@nospecializeinfer function _rk_held_out_selection(@nospecialize(brmi::BRMI
     aliases = Dict{Symbol,Set{Symbol}}()
     sources = Set{Symbol}()
     unbound = Symbol[]
+    columns = Dict{Symbol,Any}()
     function record(target, column)
         source = _brm_observation_name(column)
-        if source === nothing
+        # A declaration for an omitted response has a column for planning,
+        # but supplies no observation that can be held out.
+        _rk_raw_data_columns!(columns, column)
+        if source === nothing || _rk_omitted_column(get(columns, source, nothing))
             push!(unbound, target)
             return
         end

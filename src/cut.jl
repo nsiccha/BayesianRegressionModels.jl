@@ -315,7 +315,7 @@ function _rk_read_draw_columns(rk, U, names, graph, member)
 end
 
 function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=nothing)
-    (; backend, points) = rk_generated_replay(rk, draws)
+    (; backend, points) = _rk_generated_replay(rk, draws, (;); copy_points=false)
     names = Tuple(Symbol.(names))
     # A quantity generated on the replay target too is no graph value of its
     # kernel: RKPPL's generated-quantity query computes it from the batch, on
@@ -337,6 +337,7 @@ end
     rk_generated_replay(rk::RKBRMI, draws; response_cell_ranks=(;))
 
 Return `(; backend, points)` for a batch from [`rk_generated_draws`](@ref).
+The returned matrix can be edited without changing the batch.
 Each column of `points` is a packed unconstrained draw for `backend`, including
 the parameters of omitted responses. Use this pair with RK graph readers,
 [`rk_design_binder`](@ref), or a posterior-predictive query on
@@ -351,13 +352,19 @@ the design and pass its columns to the query.
 """
 function rk_generated_replay(rk::RKBRMI, draws::_RKGeneratedBatch;
         response_cell_ranks::Union{NamedTuple,AbstractDict}=(;))
+    _rk_generated_replay(rk, draws, response_cell_ranks; copy_points=true)
+end
+
+# Only public replay hands the matrix to the caller. Internal value readers
+# borrow its columns without copying the entire batch.
+function _rk_generated_replay(rk, draws, response_cell_ranks; copy_points)
     rk.prepared.draw_binding === draws.binding || throw(ArgumentError(
         "rk_draw_values: use the generated batch on its fit or a compatible frozen design replay"))
     readout = _rk_generated_readout(rk)
     issetequal(readout.coordinates, draws.coordinates) || throw(DimensionMismatch(
         "rk_draw_values: the replay changes the generated parameter coordinates"))
     points = if readout.coordinates == draws.coordinates
-        draws.points
+        copy_points ? copy(draws.points) : draws.points
     else
         positions = Dict(name => i for (i, name) in pairs(draws.coordinates))
         draws.points[[positions[name] for name in readout.coordinates], :]
