@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.32
+
+- `brm_coordinate_transport` now pairs categorical coefficients in components
+  repeated over records by member and fitted level. This includes a single
+  member with one free contrast on each of several predictors.
+
 ## 0.3.31
 
 - In non-centered imputation with lower bounds, each free entry's density
