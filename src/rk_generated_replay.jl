@@ -3,12 +3,9 @@
 # ambiguous top-level leaves, use the plan-shape classification shared with the
 # Stan backend (`_rk_omitted_responses`).
 #
-# `omitted=true` declares them as the unobserved sites they are in the model
-# (`_rk_declare_omitted_responses`). `omitted=false` declares them observed
-# without values: the same model conditioned on them, whose layout holds every
-# parameter they read (`rk_generated_replay`).
-Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi::BRMI);
-        omitted::Bool=true)
+# Only the initial declaration needs to identify these inputs. Generated
+# draws use the omissions recorded in the plan, even on a different design.
+Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi::BRMI))
     missing = Dict{Symbol,Any}()
     outputs = keys(_brm_kernel_output_reads(brmi))
     for (_, raw) in _brm_operation_entries(brmi)
@@ -21,8 +18,8 @@ Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi
             gathered = arg isa ExprColumn
             column = gathered ? first(getargs(arg)) : arg
             key = name(column)
-            missing[key] = gathered ? _BRMAbsentResponse{Float64}(key, omitted) :
-                _BRMAbsentResponse{Vector{Float64}}(key, omitted)
+            missing[key] = gathered ? _BRMAbsentResponse{Float64}(key, true) :
+                _BRMAbsentResponse{Vector{Float64}}(key, true)
         end
     end
     # The role plan scans a model no backend resolved yet (`_brm_rk_role_plan`):
@@ -33,7 +30,7 @@ Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi
         op.role === :parameter && !(op.name in read) || continue
         isempty(op.dependencies) && !_sb_plan_observation_only(brmi, op.name) && continue
         for key in _rk_omitted_responses(brmi)
-            get!(missing, key, _BRMAbsentResponse{Float64}(key, omitted))
+            get!(missing, key, _BRMAbsentResponse{Float64}(key, true))
         end
         break
     end

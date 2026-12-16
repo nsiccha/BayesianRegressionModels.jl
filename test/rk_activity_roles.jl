@@ -296,6 +296,31 @@ end
     @test rkppl_source(saved) == rkppl_source(reprocess(fit, rows))
 end
 
+@stestset "generated replay follows the omissions of the fit" begin
+    rows = RAR.DF
+    sparse = RAR.OMIT_B
+    fit = RKBRMI(RAR.blocked(sparse))
+    state = brm_fitted_state(fit)
+    U = zeros(length(state.coordinates), 1)
+    for design in (sparse, rows)
+        saved = RKBRMI(RAR.blocked(design), state)
+        @test :yb in authored_roles(rk_bound_plan(saved)).generated
+        @test_throws "needs the data-bound fit" rk_generated_draws(saved, U; seed=13)
+    end
+    # The live fit can prepare the complete target. A design that merely
+    # lacks values for a fitted response needs no extra parameters.
+    full = RKBRMI(RAR.blocked(rows))
+    trained = brm_fitted_state(full)
+    batch = rk_generated_draws(fit, U; seed=13)
+    replay = rk_generated_replay(reprocess(fit, rows), batch)
+    @test size(replay.points) == (length(trained.coordinates), 1)
+    @test coordinate_names(replay.backend.model.layout) == trained.coordinates
+    frozen = RKBRMI(RAR.blocked(sparse), trained)
+    Us = zeros(length(trained.coordinates), 1)
+    carried = rk_generated_draws(frozen, Us; seed=13)
+    @test rk_generated_replay(frozen, carried).points == Us
+end
+
 @stestset "a fitted state of a partial fit replays with the fit's roles" begin
     fit = RKBRMI(RAR.blocked((; RAR.DF.subject, RAR.DF.x, RAR.DF.ya)))
     @test !any(n -> occursin("_rest", string(n)), coordinate_names(fit.model.layout))
