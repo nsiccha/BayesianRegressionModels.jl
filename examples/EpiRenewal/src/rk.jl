@@ -19,8 +19,9 @@
 # Stan overloads of several argument counts answers one `::Val{N}` method per
 # count. Overloads of one count share an entry whose branches are decided by the
 # argument types, so RK lowers only the arm a call takes. A call with keywords
-# (`renewal(...; pop)`) is its own signature: one `::Val{N}, ::Val{(:pop,)}`
-# method, whose entry takes the keyword's value as its last port.
+# (`renewal(...; pop)`, `renewal(...; infect)`) is its own signature: one
+# `::Val{N}, ::Val{(:pop,)}` method, whose entry takes the keyword's value as
+# its last port.
 
 import BayesianRegressionModels: _rk_callable_source!, _rk_observation_source!
 import SpecialFunctions
@@ -71,8 +72,10 @@ end)
 # Each day's `pressure` is R times its force of infection: the new infections of
 # the plain renewal. With a pool (`pop`) the scan carries the susceptibles left,
 # `S`, and a day infects `S * (1 - exp(-pressure / pop))` of them, as Stan's
-# `infections_from` and `pool_after` do. One template per shape gives both:
-# `pooled` adds the pool's port and carry.
+# `infections_from` and `pool_after` do. With a rule (`infect`) it carries the
+# infections so far, the past's included, and the model's own function turns a
+# day's pressure into its infections. One template per shape gives all three:
+# `law` (`:plain`, `:pool` or `:rule`) adds the port, the carry and the day.
 #
 # A pool of `Inf` is no pool: its share is 0 and its susceptibles are counted as
 # 0, so the arm a day does not take stays finite (JAX evaluates both arms of a
@@ -94,56 +97,73 @@ _rk_pooled_day(pressure, left, pop) = (
         $left * -expm1(-share)),
 )
 
+# What the scan carries into day 1: the susceptibles left of the pool, the
+# infections so far, or nothing.
+_rk_law_start(law, pop, seeded) = law === :pool ? _rk_pool_start(pop, seeded) : law === :rule ? seeded : 0
+# A day under the law: the statements that bind its `infections`, and the carry
+# after it. `rule` is the call of the model's function.
+_rk_law_day(law, pressure, carry, pop, rule) =
+    law === :pool ? (_rk_pooled_day(pressure, carry, pop), :($carry * exp(-share))) :
+    law === :rule ? ((:(infections = $rule),), :($carry + infections)) :
+    ((:(infections = $(_rk_clamp_infections(pressure))),), carry)
+
 # one population: `kernel` is the generation-interval mass at lag `s`; the
 # vector form reads G off the masses, the function form takes it
-_rk_renewal_one(name, ports, kernel, pooled) = :(ReactiveKernels.@kernel $name($(ports...)) = begin
-    H = length(past)
-    $((:G in ports ? () : (:(G = length($(first(ports)))),))...)
-    S0 = $(pooled ? _rk_pool_start(:pop, :(sum(past))) : 0)
-    path = ReactiveKernels.scan(R, eachindex(R); init = S0, history = past) do S, Rt, t, earlier
-        force = sum($kernel * earlier[H + t - s] for s in 1:min(G, H + t - 1); init = 0.0)
-        pressure = Rt * force
-        $((pooled ? (_rk_pooled_day(:pressure, :S, :pop)..., :((S * exp(-share), infections))) :
-            (:((S, $(_rk_clamp_infections(:pressure)))),))...)
-    end
-    I = path[(H + 1):end]
-    return I
-end)
+_rk_renewal_one(name, ports, kernel, law) = let (day, after) =
+        _rk_law_day(law, :pressure, :S, :pop, :(infect(pressure, S, t)))
+    :(ReactiveKernels.@kernel $name($(ports...)) = begin
+        H = length(past)
+        $((:G in ports ? () : (:(G = length($(first(ports)))),))...)
+        S0 = $(_rk_law_start(law, :pop, :(sum(past))))
+        path = ReactiveKernels.scan(R, eachindex(R); init = S0, history = past) do S, Rt, t, earlier
+            force = sum($kernel * earlier[H + t - s] for s in 1:min(G, H + t - 1); init = 0.0)
+            pressure = Rt * force
+            $(day...)
+            ($after, infections)
+        end
+        I = path[(H + 1):end]
+        return I
+    end)
+end
 
 # several patches, the pressure on patch g on day t being `pressure`. The scan
 # runs day by day, patch by patch (cell (t, g) at (t - 1) P + g), so its
 # history is the past read the same way; the result is patch by patch. With a
-# pool the carry holds every patch's susceptibles.
-# No plates outside the pool's: this kernel is the other arm of the function
+# pool or a rule the carry holds one value per patch.
+# No plates outside the carry's: this kernel is the other arm of the function
 # form's branch.
 _rk_patch_lag(h) = :(earlier[(H + t - s - 1) * P + $h])
 # patch g's pool: its own, or the one size of all
 _rk_pool_of(g) = :(pop[length(pop) == 1 ? 1 : $g])
-_rk_renewal_patches(name, ports, pressure, pooled) = :(ReactiveKernels.@kernel $name($(ports...)) = begin
-    H = size(past, 1)
-    P = size(past, 2)
-    T = div(length(R), P)
-    G = length(gen_pmf)
-    # the past day by day (cell (h, g) at (h - 1) P + g), and back
-    seeds = vec(permutedims(past))
-    S0 = $(pooled ? :(plate(1:P) do g
-        pool = $(_rk_pool_of(:g))
-        $(_rk_pool_start(:pool, :(sum(past[h, g] for h in 1:H; init = 0.0))))
-    end) : 0)
-    path = ReactiveKernels.scan(1:(T * P); init = S0, history = seeds) do S, cell, earlier
-        t = div(cell - 1, P) + 1
-        g = cell - (t - 1) * P
-        pressure = $pressure
-        $((pooled ? (:(left = S[g]), :(pool = $(_rk_pool_of(:g))), _rk_pooled_day(:pressure, :left, :pool)...,
-            :(S_next = plate(1:P) do j
-                j == g ? left * exp(-share) : S[j]
-            end),
-            :((S_next, infections))) :
-            (:((S, $(_rk_clamp_infections(:pressure)))),))...)
-    end
-    I = vec(permutedims(reshape(path[(H * P + 1):end], P, T)))
-    return I
-end)
+_rk_renewal_patches(name, ports, pressure, law) = let (day, after) =
+        _rk_law_day(law, :pressure, :left, :pool, :(infect(pressure, left, t, g)))
+    pool = law === :pool ? (:(pool = $(_rk_pool_of(:g))),) : ()
+    :(ReactiveKernels.@kernel $name($(ports...)) = begin
+        H = size(past, 1)
+        P = size(past, 2)
+        T = div(length(R), P)
+        G = length(gen_pmf)
+        # the past day by day (cell (h, g) at (h - 1) P + g), and back
+        seeds = vec(permutedims(past))
+        S0 = $(law === :plain ? 0 : :(plate(1:P) do g
+            $(pool...)
+            $(_rk_law_start(law, :pool, :(sum(past[h, g] for h in 1:H; init = 0.0))))
+        end))
+        path = ReactiveKernels.scan(1:(T * P); init = S0, history = seeds) do S, cell, earlier
+            t = div(cell - 1, P) + 1
+            g = cell - (t - 1) * P
+            pressure = $pressure
+            $((law === :plain ? (day..., :((S, infections))) :
+                (:(left = S[g]), pool..., day...,
+                :(S_next = plate(1:P) do j
+                    j == g ? $after : S[j]
+                end),
+                :((S_next, infections))))...)
+        end
+        I = vec(permutedims(reshape(path[(H * P + 1):end], P, T)))
+        return I
+    end)
+end
 
 _rk_lagged_force(h) = :(sum(gen_pmf[s] * $(_rk_patch_lag(h)) for s in 1:min(G, H + t - 1); init = 0.0))
 # patch g's own R times its force: the pressure of independent patches
@@ -151,25 +171,22 @@ _rk_own_pressure(force) = :(R[(g - 1) * T + t] * $force)
 # coupled patches: I[t, g] = R[t, g] * sum_h K[g, h] * sum_s gen[s] * I[t - s, h]
 const RK_COUPLED_FORCE = :(sum(K[g, h] * $(_rk_lagged_force(:h)) for h in 1:P; init = 0.0))
 
-const RK_RENEWAL = (
-    _rk_renewal_one(:epirenewal_renewal_one, (:gen_pmf, :R, :past), :(gen_pmf[s]), false),
+# The four shapes under one law; a pool or a rule is each graph's last port.
+_rk_renewals(prefix, law, port...) = (
+    _rk_renewal_one(Symbol(prefix, :_one), (:gen_pmf, :R, :past, port...), :(gen_pmf[s]), law),
     # the generation interval as a function of the lag s = 1 .. G
-    _rk_renewal_one(:epirenewal_renewal_function, (:gen, :R, :past, :G), :(gen(s)), false),
+    _rk_renewal_one(Symbol(prefix, :_function), (:gen, :R, :past, :G, port...), :(gen(s)), law),
     # independent patches: I[t, g] = R[t, g] * sum_s gen[s] * I[t - s, g]
-    _rk_renewal_patches(:epirenewal_renewal_independent, (:gen_pmf, :R, :past),
-        _rk_own_pressure(_rk_lagged_force(:g)), false),
-    _rk_renewal_patches(:epirenewal_renewal_patches, (:gen_pmf, :R, :past, :K),
-        _rk_own_pressure(RK_COUPLED_FORCE), false),
+    _rk_renewal_patches(Symbol(prefix, :_independent), (:gen_pmf, :R, :past, port...),
+        _rk_own_pressure(_rk_lagged_force(:g)), law),
+    _rk_renewal_patches(Symbol(prefix, :_patches), (:gen_pmf, :R, :past, :K, port...),
+        _rk_own_pressure(RK_COUPLED_FORCE), law),
 )
-# the same with a finite susceptible pool `pop` (`renewal(...; pop)`)
-const RK_POOLED_RENEWAL = (
-    _rk_renewal_one(:epirenewal_pooled_one, (:gen_pmf, :R, :past, :pop), :(gen_pmf[s]), true),
-    _rk_renewal_one(:epirenewal_pooled_function, (:gen, :R, :past, :G, :pop), :(gen(s)), true),
-    _rk_renewal_patches(:epirenewal_pooled_independent, (:gen_pmf, :R, :past, :pop),
-        _rk_own_pressure(_rk_lagged_force(:g)), true),
-    _rk_renewal_patches(:epirenewal_pooled_patches, (:gen_pmf, :R, :past, :K, :pop),
-        _rk_own_pressure(RK_COUPLED_FORCE), true),
-)
+const RK_RENEWAL = _rk_renewals(:epirenewal_renewal, :plain)
+# with a finite susceptible pool (`renewal(...; pop)`)
+const RK_POOLED_RENEWAL = _rk_renewals(:epirenewal_pooled, :pool, :pop)
+# with the model's own rule for a day's infections (`renewal(...; infect)`)
+const RK_RULED_RENEWAL = _rk_renewals(:epirenewal_ruled, :rule, :infect)
 
 # ── redistributed_renewal: each origin's transmission, a share of it exported ──
 # Patch q generates R[t, q] * force[q] with its own R; a share share[t, q] of it
@@ -184,12 +201,11 @@ _rk_export_share(q) = :(export_share[($q - 1) * T + t])
 const RK_REDISTRIBUTED_PRESSURE = :(
     (1.0 - $(_rk_export_share(:g)) * sum(flows[p, g] for p in 1:P; init = 0.0)) * $(_rk_generated(:g)) +
         sum(flows[g, q] * $(_rk_export_share(:q)) * $(_rk_generated(:q)) for q in 1:P; init = 0.0))
-const RK_REDISTRIBUTED = (
-    _rk_renewal_patches(:epirenewal_redistributed, (:gen_pmf, :R, :past, :flows, :export_share),
-        RK_REDISTRIBUTED_PRESSURE, false),
-    _rk_renewal_patches(:epirenewal_pooled_redistributed, (:gen_pmf, :R, :past, :flows, :export_share, :pop),
-        RK_REDISTRIBUTED_PRESSURE, true),
-)
+const RK_REDISTRIBUTED = Dict(name => _rk_renewal_patches(name,
+        (:gen_pmf, :R, :past, :flows, :export_share, port...), RK_REDISTRIBUTED_PRESSURE, law)
+    for (name, law, port) in ((:epirenewal_redistributed, :plain, ()),
+        (:epirenewal_pooled_redistributed, :pool, (:pop,)),
+        (:epirenewal_ruled_redistributed, :rule, (:infect,))))
 
 # ── delay: Y[t] = sum_{d = 0}^{D - 1} pmf[d] * I[t - d] ──
 # Day s is `I[s]` from day 1 on and `past[H + s]` before, as Stan's `at_day`
@@ -299,15 +315,25 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(seeded_hist
     :done
 end
 
+# The renewal entries under each law. BRM passes the law's keyword as the
+# entry's last port (`port`). A patch form reads one pool per patch, or one size
+# for all (`vcat` of a number is its one-element vector, as `seeded_history`'s
+# seeds are), and calls the rule with the patch number as well.
+_rk_patch_port(port) = port === :pop ? :(vcat(pop)) : port
+_rk_renewal_graphs(port...) = port === () ? (RK_RENEWAL, :epirenewal_renewal) :
+    port === (:pop,) ? (RK_POOLED_RENEWAL, :epirenewal_pooled) : (RK_RULED_RENEWAL, :epirenewal_ruled)
+
 # `renewal(gen_pmf, R, past)`: one population, or (a matrix `past`)
 # independent patches
-function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3})
-    append!(definitions, RK_RENEWAL)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past) = begin
+function _rk_renewal_three!(definitions, entry, port...)
+    graphs, prefix = _rk_renewal_graphs(port...)
+    append!(definitions, graphs)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, $(port...)) = begin
         series = $(_rk_history_series(:R))
-        flat = typeof(past) <: AbstractMatrix ? epirenewal_renewal_independent(gen_pmf, series, past) :
+        flat = typeof(past) <: AbstractMatrix ?
+            $(Symbol(prefix, :_independent))(gen_pmf, series, past, $(_rk_patch_port.(port)...)) :
             typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
-            epirenewal_renewal_one(gen_pmf, R, past)
+            $(Symbol(prefix, :_one))(gen_pmf, R, past, $(port...))
         I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
@@ -315,71 +341,54 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), :
 end
 # `renewal(R, past, G) do s ... end` (a matrix `past`: coupled patches,
 # `renewal(gen_pmf, R, past, K)`)
-function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4})
-    append!(definitions, RK_RENEWAL)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(gen, R, past, extra) = begin
-        series = $(_rk_history_series(:R))
-        flat = typeof(past) <: AbstractMatrix ? epirenewal_renewal_patches(gen, series, past, extra) :
-            typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
-            epirenewal_renewal_function(gen, R, past, extra)
-        I = $(_rk_shaped_series(:flat, :R))
-        return I
-    end))
-    :done
-end
-# The same with a pool: BRM passes the keyword's value as the entry's last
-# port. A patch form reads one pool per patch, or one size for all (`vcat` of
-# a number is its one-element vector, as `seeded_history`'s seeds are).
-function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3}, ::Val{(:pop,)})
-    append!(definitions, RK_POOLED_RENEWAL)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, pop) = begin
+function _rk_renewal_four!(definitions, entry, port...)
+    graphs, prefix = _rk_renewal_graphs(port...)
+    append!(definitions, graphs)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(gen, R, past, extra, $(port...)) = begin
         series = $(_rk_history_series(:R))
         flat = typeof(past) <: AbstractMatrix ?
-            epirenewal_pooled_independent(gen_pmf, series, past, vcat(pop)) :
+            $(Symbol(prefix, :_patches))(gen, series, past, extra, $(_rk_patch_port.(port)...)) :
             typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
-            epirenewal_pooled_one(gen_pmf, R, past, pop)
+            $(Symbol(prefix, :_function))(gen, R, past, extra, $(port...))
         I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
 end
-function _rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4}, ::Val{(:pop,)})
-    append!(definitions, RK_POOLED_RENEWAL)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(gen, R, past, extra, pop) = begin
-        series = $(_rk_history_series(:R))
-        flat = typeof(past) <: AbstractMatrix ?
-            epirenewal_pooled_patches(gen, series, past, extra, vcat(pop)) :
-            typeof(R) <: AbstractMatrix ? $(_rk_refuse_series(:renewal, :R, _RK_PATCH_PAST)) :
-            epirenewal_pooled_function(gen, R, past, extra, pop)
+# `redistributed_renewal(gen_pmf, R, past, flows, share)`; `share` a row vector
+# or a T × P matrix (`vec` reads it patch by patch), and `R` too, its T × P
+# result then T × P
+function _rk_redistributed_five!(definitions, entry, port...)
+    name = port === () ? :epirenewal_redistributed :
+        port === (:pop,) ? :epirenewal_pooled_redistributed : :epirenewal_ruled_redistributed
+    push!(definitions, RK_REDISTRIBUTED[name])
+    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share, $(port...)) = begin
+        flat = $name(gen_pmf, $(_rk_history_series(:R)), past, flows, $(_rk_share_series()),
+            $(_rk_patch_port.(port)...))
         I = $(_rk_shaped_series(:flat, :R))
         return I
     end))
     :done
 end
-
-# `redistributed_renewal(gen_pmf, R, past, flows, share)`, without and with a
-# pool; `share` a row vector or a T × P matrix (`vec` reads it patch by patch),
-# and `R` too, its T × P result then T × P
-function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5})
-    append!(definitions, RK_REDISTRIBUTED)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share) = begin
-        flat = epirenewal_redistributed(gen_pmf, $(_rk_history_series(:R)), past, flows, $(_rk_share_series()))
-        I = $(_rk_shaped_series(:flat, :R))
-        return I
-    end))
-    :done
-end
-function _rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5},
-                              ::Val{(:pop,)})
-    append!(definitions, RK_REDISTRIBUTED)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(gen_pmf, R, past, flows, share, pop) = begin
-        flat = epirenewal_pooled_redistributed(gen_pmf, $(_rk_history_series(:R)), past, flows,
-            $(_rk_share_series()), vcat(pop))
-        I = $(_rk_shaped_series(:flat, :R))
-        return I
-    end))
-    :done
-end
+_rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3}) =
+    _rk_renewal_three!(definitions, entry)
+_rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4}) =
+    _rk_renewal_four!(definitions, entry)
+_rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5}) =
+    _rk_redistributed_five!(definitions, entry)
+const _RK_LAW = Union{Val{(:pop,)},Val{(:infect,)}}
+_rk_law_port(::Val{K}) where {K} = only(K)
+_rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{3}, law::_RK_LAW) =
+    _rk_renewal_three!(definitions, entry, _rk_law_port(law))
+_rk_callable_source!(definitions, bindings, entry, ::typeof(renewal), ::Val{4}, law::_RK_LAW) =
+    _rk_renewal_four!(definitions, entry, _rk_law_port(law))
+_rk_callable_source!(definitions, bindings, entry, ::typeof(redistributed_renewal), ::Val{5}, law::_RK_LAW) =
+    _rk_redistributed_five!(definitions, entry, _rk_law_port(law))
+# A day follows one law: a pool beside a rule is refused.
+_rk_callable_source!(definitions, bindings, entry, f::Union{typeof(renewal),typeof(redistributed_renewal)},
+                     ::Val, ::Val{(:infect, :pop)}) = throw(ArgumentError(
+    "EpiRenewal.$(nameof(f)): `pop` and `infect` both say how a day's pressure becomes infections; " *
+    "pass one, and let the `infect` rule read the population itself"))
 
 # `delay(pmf, I)`: one population, or (a T × P `I`) several patches, with no
 # history before day 1

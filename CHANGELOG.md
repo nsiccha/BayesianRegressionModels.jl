@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.39
+
+- EpiRenewal (example package): `renewal` and `redistributed_renewal` take
+  `infect = (x, used, day) -> …`, the model's own rule for a day's infections
+  from that day's pressure `x`, the infections so far `used` (the seeded past
+  included) and the day. With several patches the patch number comes fourth.
+  It states depletions `pop = N` cannot, such as EpiNow2's, which divides by
+  the susceptibles left, has a floor, and starts on a day chosen by data, in
+  one program per backend. The operator adds no clamp to the rule's value.
+  Passing `pop` and `infect` together is refused. Calls without `infect` are
+  unchanged. It needs StanBlocks 0.2.108 or later, which the example package
+  already requires.
+
 ## 0.3.38
 
 - `adaptive_centering_cells` and `rk_centering_cells` now include random
