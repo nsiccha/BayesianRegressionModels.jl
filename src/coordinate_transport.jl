@@ -1615,6 +1615,10 @@ function _brm_transport_grouped_hsgp!(pairs, record, rk, d, stan, stan_pos)
             continue
         end
         isnothing(sampled) || pair_local!(Symbol(parameter, :_intercept), sampled)
+        for column in _sb_hyper_plan_for(plans, parameter).slopes
+            role = _brm_hyper_slope_role(parameter, column)
+            pair_local!(role, locals.slopes[role])
+        end
         effects = getproperty(locals.hypers, parameter)
         isnothing(effects) && continue
         pair_local!(Symbol(parameter, :_ranef_sd), effects.scale)

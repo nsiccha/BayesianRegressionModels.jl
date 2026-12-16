@@ -651,7 +651,7 @@ function _rk_ast_term_hsgp(definitions, term, taken, bindings; collection_cell=f
         extent = :(1:prod(modes))
     end
     if grouped
-        call, locals = _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent,
+        call, locals = _rk_ast_hsgp_grouped(definitions, stmts, term, inputs, floors, extent,
             taken, bindings)
         push!(stmts, Expr(:call, :~, options.id, call))
         return stmts, locals, fit

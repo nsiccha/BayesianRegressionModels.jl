@@ -1056,8 +1056,16 @@ function _rk_adaptive_hsgp_level_scale(pos, bounds, transforms, names, r, o, hyp
         z = _rk_adaptive_positions(pos, [string(decl, ".", effects.z, ".", g) for g in 1:G],
             (; z=decl), "$what level-effect")
     end
+    columns = _sb_hyper_plan_for(o.hyper_plans, hyper).slopes
+    slopes = _adaptive_level_slopes(columns, G) do column
+        ref = r.locals.slopes[_brm_hyper_slope_role(hyper, column)]
+        i = only(_rk_adaptive_positions(pos, [string(decl, ".", ref)], (; z=decl),
+            "$what slope $column"))
+        lo, hi = transforms[i] === :identity ? (-Inf, Inf) : bounds[i]
+        i, lo, hi, o.hyper_tables[column]
+    end
     _HSGPLevelScale(true, Int[], Float64[], Float64[], intercept, sd, sd_lower,
-                    sd_upper, z)
+                    sd_upper, z, length(columns), slopes)
 end
 
 # A grouped HSGP term whose levels are correlated (`cor =`) or scaled per level

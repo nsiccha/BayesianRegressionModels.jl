@@ -188,3 +188,172 @@ end
         @test isequal(data,original)
     end
 end
+
+import WarmupHMC
+
+# Both predictors use the same raw site covariate. The two coefficients,
+# two SDs and two level-effect vectors are independent.
+const site_hyper_model = @brm begin
+    mu ~ 1 + hsgp(x; k=3, by=g)
+    log(length_scale(mu, hsgp(x))) ~ 1 + z + (1 | g)
+    effect(length_scale(mu, hsgp(x)), z) ~ Normal(.2, .7)
+    sd(length_scale(mu, hsgp(x)), g) ~ Exponential(2)
+    log(sd(mu, hsgp(x))) ~ 1 + z + (1 | g)
+    effect(sd(mu, hsgp(x)), z) ~ Normal(-.3, .4)
+    sd(sd(mu, hsgp(x)), g) ~ Exponential(.5)
+    y .~ Normal.(mu, 1)
+end
+
+site_data() = (; x=[-.15, -.05, .05, .15], g=[2, 1, 2, 1],
+    z=[-.5, 1.5, -.5, 1.5], y=[-1., .1, 1., .4])
+
+@stestset "site hyper-predictors check level values and target the named prior" begin
+    data = site_data()
+    wrong_slope = @brm data begin
+        mu ~ 1 + hsgp(x; k=3, by=g)
+        log(length_scale(mu, hsgp(x))) ~ 1 + z
+        effect(length_scale(mu, hsgp(x)), other) ~ Normal(0, 1)
+        y .~ Normal.(mu, 1)
+    end
+    wrong_group = @brm data begin
+        mu ~ 1 + hsgp(x; k=3, by=g)
+        log(sd(mu, hsgp(x))) ~ 1 + (1 | g)
+        sd(sd(mu, hsgp(x)), other) ~ Exponential(1)
+        y .~ Normal.(mu, 1)
+    end
+    no_such_predictor = @brm data begin
+        mu ~ 1 + hsgp(x; k=3, by=g)
+        effect(length_scale(mu, hsgp(x)), z) ~ Normal(0, 1)
+        y .~ Normal.(mu, 1)
+    end
+    for build in (brmi -> SBBRMI(brmi; mod=@__MODULE__), RKBRMI)
+        @test_throws "names no population slope" build(wrong_slope)
+        @test_throws "names no random intercept" build(wrong_group)
+        @test_throws "matches 0 hyper-predictors" build(no_such_predictor)
+        for z in ([-.5, 1.5, .2, 1.5], [NaN, 1.5, NaN, 1.5], [Inf, 1.5, Inf, 1.5])
+            @test_throws "hyper-predictor" build(site_hyper_model((; data..., z)))
+        end
+        @test_throws "contains `missing` values" build(
+            site_hyper_model((; data..., z=[missing, 1.5, missing, 1.5])))
+    end
+    slope_only = @brm data begin
+        mu ~ 1 + hsgp(x; k=3, by=g)
+        log(length_scale(mu, hsgp(x))) ~ z
+        log(sd(mu, hsgp(x))) ~ 1 + z
+        y .~ Normal.(mu, 1)
+    end
+    @test occursin("beta_rho_z", StanBlocks.stan_code(SBBRMI(slope_only; mod=@__MODULE__)))
+    names = coordinate_names(RKBRMI(slope_only).model.layout)
+    @test Symbol("hsgp_x.rho_slope_z") in names
+    @test !(Symbol("hsgp_x.rho_Intercept") in names)
+end
+
+@stestset "site hyper-predictors replay by label" begin
+    data = site_data()
+    brmi = site_hyper_model(data)
+    sb = SBBRMI(brmi; mod=@__MODULE__)
+    rk = RKBRMI(brmi)
+    table(s::SBBRMI) = s.data[:hsgp_x_by_g_hyper_value_z]
+    table(r::RKBRMI) = only(t for t in only(r.plan.predictors).terms if t.kind === :hsgp
+        ).options.hyper_tables[:z]
+    changed = (; data..., z=data.z .+ 1)
+    sources = sb.model.derived.hsgp_x_by_g_hyper_value_z
+    @test :z in sources
+    @test :g in sources
+    @test_throws "hsgp_x_by_g_hyper_value_z" sb.model(; z=changed.z)
+    state = brm_fitted_state(rk)
+    @test table(RKBRMI(site_hyper_model(map(reverse, data)), state)) == [1.5, -.5]
+    @test_throws "freeze_constants=false" RKBRMI(site_hyper_model(changed), state)
+    binder = rk_design_binder(rk)
+    binder(data)
+    @test_throws "freeze_constants=false" binder(changed)
+    for model in (sb, rk)
+        @test table(model) == [1.5, -.5]
+        for rows in ([4, 3, 2, 1], [1, 3])
+            replay = reprocess(model, map(v -> v[rows], data))
+            @test table(replay) == table(model)
+        end
+        @test_throws "freeze_constants=false" reprocess(model, changed)
+        fresh = reprocess(model, changed; freeze_constants=false)
+        @test table(fresh) == [2.5, .5]
+        @test table(reprocess(fresh, changed)) == [2.5, .5]
+        @test_throws "freeze_constants=false" reprocess(fresh, data)
+    end
+end
+
+@stestset "site hyper-predictors match a direct density, Stan, starts and centering" begin
+    data = site_data()
+    brmi = site_hyper_model(data)
+    rk, problem = consumer_problem(brmi)
+    names = coordinate_names(rk.model.layout)
+    pos(name) = only(findall(==(Symbol(name)), names))
+    term = only(filter(t -> t.kind === :hsgp, only(rk.plan.predictors).terms))
+    phi, omega2, floor = log_hyper_basis(data.x, 3, term.options.c)
+    z = [1.5, -.5]
+    function direct(u)
+        a = u[pos("mu_Intercept")]
+        w = [u[pos("hsgp_x.z.$g.$k")] for g in 1:2, k in 1:3]
+        lp = logpdf(Normal(), a) + sum(logpdf.(Normal(), w))
+        function scale(stem, slope_law, sd_law)
+            b = u[pos("hsgp_x.$(stem)_Intercept")]
+            beta = u[pos("hsgp_x.$(stem)_slope_z")]
+            log_sd = u[pos("hsgp_x.$(stem)_sd")]
+            offsets = [u[pos("hsgp_x.$(stem)_z.$g")] for g in 1:2]
+            lp += logpdf(Normal(), b) + logpdf(slope_law, beta) +
+                logpdf(sd_law, exp(log_sd)) + log_sd + sum(logpdf.(Normal(), offsets))
+            exp.(b .+ beta .* z .+ exp(log_sd) .* offsets)
+        end
+        raw = scale("rho", Normal(.2, .7), Exponential(2))
+        rho = max.(raw, floor)
+        sigma = scale("sigma", Normal(-.3, .4), Exponential(.5))
+        for (i, g) in enumerate(data.g)
+            mu = a + sum(phi[i,k] * w[g,k] * sigma[g] * sqrt(rho[g] * sqrt(2pi)) *
+                exp(-rho[g]^2 * omega2[k] / 4) for k in 1:3)
+            lp += logpdf(Normal(mu, 1), data.y[i])
+        end
+        (; lp, raw, rho, sigma)
+    end
+    sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
+    stan = consumer_stan(brmi, "site-hyper-slopes").model
+    unc = BridgeStan.param_unc_names(stan)
+    transport = brm_coordinate_transport(rk, sb, unc)
+    r = brm_start(rk, (;); base=:prior_median)
+    s = brm_start(sb, stan, (;); base=:prior_median)
+    @test brm_rk_point_to_stan(transport, r) ≈ s
+    @test r[pos("hsgp_x.rho_slope_z")] ≈ .2
+    @test r[pos("hsgp_x.sigma_slope_z")] ≈ -.3
+    @test exp(r[pos("hsgp_x.rho_sd")]) ≈ 2log(2)
+    @test exp(r[pos("hsgp_x.sigma_sd")]) ≈ .5log(2)
+    d = brm_descriptor(sb)
+    rk_block = only(BRM._rk_adaptive_hsgp_level_blocks(rk))
+    sb_block = only(BRM._adaptive_hsgp_level_centering_blocks(sb, unc))
+    for delta in (-.6, .35)
+        u = collect(range(-.3, .3; length=length(names)))
+        u[pos("hsgp_x.rho_slope_z")] = delta
+        u[pos("hsgp_x.sigma_slope_z")] = -delta
+        expected = direct(u)
+        value, gradient = check_consumer_point(problem, u, x -> direct(x).lp)
+        q = brm_rk_point_to_stan(transport, u)
+        grad = similar(q)
+        lp, _ = BridgeStan.log_density_gradient!(stan, q, grad; propto=false, jacobian=true)
+        @test value ≈ lp + transport.logdensity_offset atol=2e-10
+        @test gradient ≈ brm_stan_gradient_to_rk(transport, u, grad) atol=2e-8
+        draws = reshape(BridgeStan.param_constrain(stan, q), 1, :)
+        boundary = hsgp_boundary_check(d, draws, BridgeStan.param_names(stan);
+            predictor=:mu, term=:hsgp_x_by_g)
+        @test boundary.mean_rho ≈ expected.raw
+        ext = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
+        for (block, point) in ((rk_block, u), (sb_block, q))
+            state = ext.BRMHSGPLevelCenteringState([block])
+            for i in eachindex(state.pair_level)
+                g, b = state.pair_level[i], state.pair_basis[i]
+                @test ext._level_log_scale(point, state, only(state.terms), b, i) ≈
+                    BRM._adaptive_hsgp_level_log_scale(point, block, g, b)
+            end
+            for g in 1:2
+                @test BRM._adaptive_hsgp_level_log_sigma(point, block, g) ≈ log(expected.sigma[g])
+                @test BRM._adaptive_hsgp_level_rho(point, block, g, 1) ≈ expected.rho[g]
+            end
+        end
+    end
+end

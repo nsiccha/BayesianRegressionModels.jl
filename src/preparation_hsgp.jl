@@ -1,5 +1,44 @@
 _brm_gp_matrix(axes::Tuple) = Matrix{Float64}(hcat(axes...))
 
+# A hyper-predictor is evaluated once per level in the same order as the
+# basis weights. On a replay the rows may omit levels or arrive in any order.
+function _brm_hyper_level_values(column, raw, group, levels, idx; fitted=nothing)
+    what = "HSGP hyper-predictor: `$column` grouped by `$group`"
+    values = Vector{Float64}(undef, length(levels))
+    filled = falses(length(levels))
+    if fitted !== nothing
+        positions = Dict(label => i for (i, label) in enumerate(fitted.levels))
+        for (i, label) in enumerate(levels)
+            j = get(positions, label, 0)
+            j == 0 && continue
+            values[i] = fitted.values[j]
+            filled[i] = true
+        end
+    end
+    if raw !== nothing
+        raw isa AbstractVector && length(raw) == length(idx) || throw(ArgumentError(
+            "$what needs one numeric value per row ($(length(idx)) rows)"))
+        for (g, x) in zip(idx, raw)
+            x isa Real && isfinite(Float64(x)) || throw(ArgumentError(
+                "$what needs a finite number at level $(repr(levels[g]))"))
+            if filled[g] && values[g] != Float64(x)
+                throw(ArgumentError("$what must be constant within each level. " *
+                    "Level $(repr(levels[g])) has values $(values[g]) and $x. " *
+                    (fitted === nothing ? "" : "Use `freeze_constants=false` to refit.")))
+            end
+            values[g] = x
+            filled[g] = true
+        end
+    end
+    absent = findfirst(!, filled)
+    isnothing(absent) || throw(ArgumentError(
+        "$what has no value for level $(repr(levels[absent]))"))
+    values
+end
+
+_brm_hyper_columns(plans) = unique(Symbol[c for p in plans for c in p.slopes])
+_brm_hyper_slope_role(hyper, column) = Symbol(hyper, :_slope_, column)
+
 # An approximation setting (`k`, `c`) is a number the model reads: a literal, or
 # a scalar or per-axis vector data field (or `name = constant(expr)`) holding
 # it, so one declaration serves every setting (user principle `0ikeidi`).

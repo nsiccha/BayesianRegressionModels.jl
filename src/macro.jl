@@ -3020,6 +3020,11 @@ _brm_prior_statement_key(address) =
 
 function _parse_effect!(lhs::Expr, rhs; info, known::Bool=false, optional::Bool=false)
     head = lhs.args[1]::Symbol
+    hyper = _brm_hyper_prior_address(lhs)
+    if hyper !== nothing
+        (known || optional) && error("@brm: write `$lhs ~ law` for a hyper-predictor prior")
+        return _parse_hyper!(lhs, rhs; info, address=hyper)
+    end
     args = map(_prior_slot, lhs.args[2:end])
     if known
         head === :latent && error(
@@ -3094,10 +3099,22 @@ function _brm_hyper_address(lhs)
 end
 _brm_hyper_statement_key(address) = Symbol("__hyper__", replace(join(string.(address), "__"),
                                       "(" => "_", ")" => "", "," => "_"))
-function _parse_hyper!(lhs, rhs; info)
+# A nested prior names the same hyper-predictor as its log-linked formula.
+# The two extra slots identify a population coefficient or a group SD. Keep
+# the address inside log(effect(...)) so it never matches an ordinary prior.
+function _brm_hyper_prior_address(lhs)
+    first(lhs.args) in (:effect, :sd) && length(lhs.args) == 3 || return nothing
+    head, inner, target = lhs.args
+    linked = Expr(:call, :log, inner)
+    _is_hyper_lhs(linked) && _is_term_address(last(inner.args)) || return nothing
+    target isa Symbol && target !== _EFFECT_COLON || error(
+        "@brm: `$lhs` needs the name of one slope column or grouping")
+    [_brm_hyper_address(linked)..., head, target]
+end
+
+function _parse_hyper!(lhs, rhs; info, address=_brm_hyper_address(lhs))
     inner = lhs.args[2]
     head = inner.args[1]::Symbol
-    address = _brm_hyper_address(lhs)
     key = _brm_hyper_statement_key(address)
     haskey(info.alllocals, key) && error(
         "@brm: duplicate `$head($(join(string.(inner.args[2:end]), ", ")))` " *
