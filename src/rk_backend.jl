@@ -9486,7 +9486,12 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         brmi; context=_brm_backend_context(brmi; retain_mm_sources=true))
     submodels = _rk_prepare_submodel_values(program)
     !isempty(submodels) && return _brm_rk_value_plan(brmi, program, observations; submodels)
-    isempty(observations) && error("$prefix: direct execution requires at least one observed likelihood")
+    # A model consisting of priors and assignments still has a program.
+    # Let RKPPL determine its roles even when it conditions on nothing.
+    if isempty(observations)
+        isempty(program.operations) && error("$prefix: direct execution requires a model declaration")
+        return _brm_rk_value_plan(brmi, program, observations)
+    end
     _rk_needs_value_plan(program, observations) &&
         return _brm_rk_value_plan(brmi, program, observations)
     context = program.context

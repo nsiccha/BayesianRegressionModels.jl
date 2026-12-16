@@ -1,6 +1,7 @@
 # Exact totals remain evidence when no response reads the cell latent.
 # Original report: 0nxputh. Public toy cells only; no fitting or sampling.
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+using Random: Xoshiro
 
 const TOY = (; mu=[[10., 20., 5.], [7., 3.]], total=[36., 10.5], w=[.3, -.2])
 const SINGLETON = (; mu=[[4.]], total=[4.1], w=[.3])
@@ -137,4 +138,38 @@ end
 @stestset "ordinary unread normalized priors still prune" begin
     checked = check_unread(unused_normalized, TOY, "normalized"; shares=false)
     @test coordinate_names(checked.rk.model.layout) == [:s]
+end
+
+@stestset "unread plate priors are generated once per cell" begin
+    rk = RKBRMI(unused_normalized(TOY))
+    bound = rk_bound_plan(rk)
+    roles = authored_roles(bound)
+    @test coordinate_names(rk.model.layout) == [:s]
+    @test all(in(roles.generated), (:q, :p))
+    @test BRM._rk_likelihood_reader(rk)([0.0]) ≈ sum(logpdf.(Normal(), TOY.w))
+    draw = prepare_generated(bound, (:q, :p))
+    values = draw((; s=1.0), Xoshiro(42))
+    @test length.(values.q) == length.(TOY.mu)
+    @test length.(values.p) == length.(TOY.mu)
+    @test all(cell -> all(>(0), cell), values.q)
+    @test all(cell -> all(>(0), cell) && sum(cell) ≈ 1, values.p)
+    shifted = draw((; s=2.0), Xoshiro(42))
+    @test shifted.p == values.p
+    @test all(shifted.q[i] ≈ exp(1) .* values.q[i] for i in eachindex(TOY.mu))
+end
+
+@stestset "a plate of priors needs no observation" begin
+    model = @brm begin
+        @plate for i in eachindex(mu)
+            q .~ LogNormal.(log.(mu[i]), 0.5)
+            medians[i] = mu[i]
+        end
+    end
+    rk = RKBRMI(model((; TOY.mu)))
+    bound = rk_bound_plan(rk)
+    @test isempty(coordinate_names(rk.model.layout))
+    @test :q in authored_roles(bound).generated
+    q = prepare_generated(bound, (:q,))(Float64[], Xoshiro(12)).q
+    @test length.(q) == length.(TOY.mu)
+    @test all(cell -> all(>(0), cell), q)
 end
