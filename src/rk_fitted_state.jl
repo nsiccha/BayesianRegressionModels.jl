@@ -45,10 +45,11 @@ what [`brm_fitted_state`](@ref) returns. It holds
   including in declarations with inline component calls, when the entire
   emitted program still matches;
 - `program` holds the emitted program and the inputs it checks on replay.
-  When only a component's prior reads an array, each call records its own
-  values. A replay may reorder records by key. It must keep that array
-  unchanged for each record. If an earlier export omitted the array for
-  a retained call, export the state again from the original fit. Older
+  Each component call records arrays read only by its prior and scalar
+  record fields the prior reads. A replay may reorder records by key.
+  It must keep these inputs unchanged for each record. If an earlier
+  export omitted such an input for a retained call, export the state
+  again from the original fit, or refit if it is unavailable. Older
   spellings of macro locations, ragged joins, undotted cell addition and
   subtraction, n-ary dotted sums and products, and grouped HSGP levels are
   recognized when the program matches;
@@ -1464,7 +1465,7 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     # Through 0.3.14 BRM left out of a program what no observation reaches. The
     # stored program is then this one without some of its unfitted statements,
     # which add no coordinate and no density: the same fit.
-    if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted,
+    if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted, plan,
             () -> roles(emitted, plan))
         return _rk_with_fitted_program(state, current), (stored, current)
     end
@@ -1486,7 +1487,7 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
         ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
         # That era's program without its unfitted statements is the same fit
         # too, by the roles RKPPL finds in that era's program.
-        if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier,
+        if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier, plan,
                 () -> _rk_with_law_era(() -> roles(earlier, plan), era))
             return _rk_with_fitted_program(state, current), legacy
         end
@@ -1536,7 +1537,7 @@ end
 # read. An overlay line is never left out: it states how a block is sampled.
 # `roles()` lowers the program, so it is asked only when the lines alone do
 # not already rule the stored program out.
-function _rk_program_less_unfitted(stored, current, emitted, roles)
+function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
     length(stored) < length(current) && issubset(stored, current) || return false
     found = roles()
     found === nothing && return false
@@ -1560,6 +1561,12 @@ function _rk_program_less_unfitted(stored, current, emitted, roles)
             # Older files could omit a whole unfitted call. Never waive
             # a missing input of a call that the file did retain.
             any(name -> startswith(line, "component prior input: $name."), omitted) || return false
+            # A collection's flattened result can be unused even though
+            # the plate that writes its cells still contributes to the fit.
+            for kernel in _rk_plan_kernels(plan)
+                startswith(line, "component prior input: $(kernel.name).") || continue
+                kernel.cells in omitted || return false
+            end
         elseif startswith(line, "overlay: ")
             return false
         else

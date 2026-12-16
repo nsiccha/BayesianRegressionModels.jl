@@ -219,6 +219,35 @@ const computed_mean = @brm begin
     y .~ Normal.(theta, 1)
 end
 
+@brm function calibrated_reading(entry)
+    if entry.calibrated
+        shift ~ Normal(0, entry.scale)
+        reading = entry.offset + shift
+    else
+        reading = entry.offset
+    end
+    return reading
+end
+const calibrated_records = @brm begin
+    for entry in records
+        channels[entry.id] ~ calibrated_reading(entry)
+    end
+    y .~ Normal.(channels, 1)
+end
+
+@brm function two_readings(entry)
+    a ~ Normal(0, 1)
+    return (; adjustment=a + entry.offset, location=a + entry.center)
+end
+const returned_readings = @brm begin
+    for entry in records
+        readings_here[entry.id] ~ two_readings(entry)
+    end
+    location = sum(readings_here.location)
+    z ~ Normal(location, 1)
+    y .~ Normal.(z + readings_here.adjustment, 1)
+end
+
 completed(d) = @brm d begin
     sigma ~ Exponential(1)
     mi(xm) .~ LogNormal.(0.5, 0.6)
@@ -576,6 +605,73 @@ end
     @test length(earlier) + 2 == length(missing)
     restored = RKBRMI(model, BRM._rk_with_fitted_program(state, earlier))
     @test brm_fitted_state(restored).program == state.program
+end
+
+@stestset "a scalar record field used by a prior keeps its fitted value" begin
+    row(id, scale, offset) = (; id, calibrated=id !== :b, scale, offset)
+    design(a, b, c; offset=0.0) = (; y=zeros(3),
+        records=[row(:c, c, offset), row(:b, b, 0.0), row(:a, a, 0.0)])
+    train = design(2.0, 3.0, 4.0)
+    changed = design(2.0, 3.0, 5.0)
+    build = FM.calibrated_records
+    fit = RKBRMI(build(train))
+    io = IOBuffer()
+    serialize(io, brm_fitted_state(fit))
+    state = deserialize(seekstart(io))
+    score(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)(
+        zeros(rk.model.layout.total))
+    # Only c's Normal scale changes at zero. A new fit takes that scale.
+    target = score(fit)
+    @test score(reprocess(fit, changed; freeze_constants=false)) - target ≈ log(4 / 5)
+    @test_throws "prior input" RKBRMI(build(changed), state)
+    # The uncalibrated b ignores scale. The offset is a design input for c.
+    good = design(2, 7, 4; offset=1.0)
+    reverse!(good.records)
+    opened = RKBRMI(build(good), state)
+    @test score(opened) - target ≈ -0.5
+    @test brm_fitted_state(opened).program == state.program
+    for rk in (fit, opened)
+        @test score(reprocess(rk, good)) ≈ score(opened)
+        @test_throws "prior input" reprocess(rk, changed)
+        binder = rk_design_binder(rk)
+        firstcall = deepcopy(binder(train))
+        @test_throws "prior input" binder(changed)
+        @test isequal(binder(train), firstcall)
+    end
+    filter!(!startswith("component prior input: "), state.program)
+    @test_throws "prior input" RKBRMI(build(train), state)
+end
+
+@stestset "a prior outside the plate reads one returned record field" begin
+    row(id, center, offset) = (; id, center, offset)
+    data(c, d) = (; records=[row(:a, 0.0, 0.0), row(:b, c, d)], y=zeros(2))
+    train, changed, design = data(0.0, 0.0), data(1.0, 0.0), data(0.0, 2.0)
+    build = FM.returned_readings
+    fit = RKBRMI(build(train))
+    state = brm_fitted_state(fit)
+    score(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)(
+        zeros(rk.model.layout.total))
+    base = score(fit)
+    @test score(RKBRMI(build(changed))) - base ≈ -0.5
+    @test score(RKBRMI(build(design), state)) - base ≈ -2.0
+    @test_throws "prior input" RKBRMI(build(changed), state)
+    @test_throws "prior input" reprocess(fit, changed)
+    binder = rk_design_binder(fit)
+    good = deepcopy(binder(design))
+    @test_throws "prior input" binder(changed)
+    @test isequal(binder(design), good)
+
+    # The plate supplies both fields even when the file lacks the unused
+    # flattened outputs. Its inputs still have to match.
+    kept = filter(line -> !occursin(" = flatten_cells(", line), state.program)
+    @test length(kept) < length(state.program)
+    earlier = BRM._rk_with_fitted_program(state, kept)
+    @test score(RKBRMI(build(design), earlier)) - base ≈ -2.0
+    missing = filter(!startswith("component prior input: "), kept)
+    @test length(missing) + 2 == length(kept)
+    unverifiable = BRM._rk_with_fitted_program(state, missing)
+    @test_throws "prior input" RKBRMI(build(train), unverifiable)
+    @test_throws "prior input" RKBRMI(build(changed), unverifiable)
 end
 
 @stestset "data-free replay preserves scalar prior inputs" begin

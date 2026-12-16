@@ -801,8 +801,11 @@ Base.@nospecializeinfer function _rk_design_class(binder::RKDesignBinder,
     # Recheck prior inputs on cache hits. A computed array can be the
     # very same object as one of its arguments for just the first design.
     # Only follow named arguments all the way to a raw design column.
-    kept = _rk_design_kept_scalars(rk, replay, design, columns)
-    for entry in _rk_checked_prior_arrays!(NamedTuple[], replay.plan)
+    emitted = _rk_retained_program(rk)
+    priors = _rk_prior_reads(emitted, _rk_data_response_names(replay.plan),
+        _rk_placeholder_names(replay.plan))
+    kept = _rk_design_kept_scalars(rk, priors, design, columns)
+    for entry in _rk_checked_prior_inputs(replay.plan, emitted, priors)
         column = entry.column
         if column === nothing || !(column in binder.columns)
             return _RKDesignClass([Symbol(entry.path, entry.source)], inputs)
@@ -823,10 +826,8 @@ end
 # change on the cached path: those a prior reads, and those the program binds no
 # input for (a literal, or an input of `constant(...)`). A later design holding
 # another value replays in full, and `reprocess` refuses it or plans it.
-Base.@nospecializeinfer function _rk_design_kept_scalars(@nospecialize(rk::RKBRMI), @nospecialize(replay::RKBRMI),
+Base.@nospecializeinfer function _rk_design_kept_scalars(@nospecialize(rk::RKBRMI), priors,
         @nospecialize(design), @nospecialize(columns))
-    priors = _rk_prior_reads(_rk_retained_program(rk), _rk_data_response_names(replay.plan),
-        _rk_placeholder_names(replay.plan))
     kept = Pair{Symbol,Any}[]
     for name in keys(_rk_fitted_scalars(rk))
         _brm_df_has_column(design, name) && (name in priors || !haskey(columns, name)) &&

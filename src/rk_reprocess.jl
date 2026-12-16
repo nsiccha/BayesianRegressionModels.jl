@@ -1343,18 +1343,45 @@ function _rk_checked_prior_arrays!(inputs, plan, path="", callers=Any[])
     inputs
 end
 
-function _rk_generated_statements(plan)
+# A record's scalar fields reach the program through the columns of a
+# plate. Use the complete program's prior reads. A field can supply a prior
+# inside the member or through its return in the calling model.
+function _rk_checked_prior_inputs(plan, emitted, reads=nothing)
+    inputs = _rk_checked_prior_arrays!(NamedTuple[], plan)
+    for kernel in _rk_plan_kernels(plan), axis in values(kernel.columns)
+        axis isa _BRMCollectionAxis && length(axis.path) == 2 &&
+            first(axis.path) === kernel.name || continue
+        reads === nothing && (reads = _rk_prior_reads(emitted,
+            _rk_data_response_names(plan), _rk_placeholder_names(plan)))
+        for port in values(axis.ports)
+            port.column in reads || continue
+            column = kernel.columns[port.column]
+            all(x -> x isa Real, column) || continue
+            for (i, x) in enumerate(column)
+                # Record order is the fit's key order. Preserve numbers that
+                # cannot be represented exactly as Float64.
+                numeric = Float64(x)
+                value = isequal(x, numeric) ? numeric : x
+                path = string(kernel.name, ".", last(axis.path), ".", i, ".")
+                push!(inputs, (; path, source=port.formal, column=nothing, value))
+            end
+        end
+    end
+    inputs
+end
+
+function _rk_generated_statements(plan, emitted, reads=nothing)
     lines = String["input: $name = $(repr(value))"
         for (name, value) in sort!(collect(_rk_generated_inputs(plan)); by=first)]
     members = String[]
-    for entry in _rk_checked_prior_arrays!(NamedTuple[], plan)
+    for entry in _rk_checked_prior_inputs(plan, emitted, reads)
         isempty(entry.path) && continue  # root inputs are already in lines
         push!(members, "component prior input: $(entry.path)$(entry.source) = $(repr(entry.value))")
     end
     append!(lines, sort!(members))
 end
 _rk_replay_statements(emitted, plan) =
-    vcat(_rk_program_statements(emitted), _rk_generated_statements(plan))
+    vcat(_rk_program_statements(emitted), _rk_generated_statements(plan, emitted))
 
 # What identifies a fit's model, for a checkpoint, a carried posterior or a
 # filter that holds on to it: the program, its generated inputs and the numbers
@@ -1363,7 +1390,7 @@ function _rk_identity_statements(rk)
     emitted = _rk_retained_program(rk)
     scalars = _rk_fitted_scalars(rk)
     reads = _rk_prior_reads(emitted, _rk_data_response_names(rk.plan), _rk_placeholder_names(rk.plan))
-    vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan),
+    vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan, emitted, reads),
         String["prior input: $name = $(repr(scalars[name]))"
             for name in sort!(collect(intersect(reads, keys(scalars))))])
 end
@@ -1382,6 +1409,24 @@ function _rk_check_replay_program(fitted::Vector{String}, replay::Vector{String}
     difference = "First difference:\n" *
         "  fitted: $(get(fitted, k, "(end of program)"))\n" *
         "  replay: $(get(replay, k, "(end of program)"))\n"
+    # An older file can also omit an unused named return before the
+    # changed input. Keep the first mismatch and show the prior as well.
+    if exported
+        prior = startswith("component prior input: ")
+        stored, current = filter(prior, fitted), filter(prior, replay)
+        if stored != current && !occursin("component prior input: ", difference)
+            j = _rk_first_program_difference(stored, current)
+            difference *= "First difference in component prior inputs:\n" *
+                "  fitted: $(get(stored, j, "(none)"))\n" *
+                "  replay: $(get(current, j, "(none)"))\n"
+        end
+        if length(stored) < length(current)
+            error("$prefix: the saved program lacks a component prior input. " *
+                "BRM cannot verify the prior from the new data. " * difference *
+                "Export the state again from the original fit with this version " *
+                "(`brm_fitted_state`), or refit if that fit is unavailable.")
+        end
+    end
     exported && error("$prefix: the new data changes the fitted RK program, or the " *
         "fitted state was exported by a BayesianRegressionModels version that emits " *
         "this model differently from this one ($(pkgversion(@__MODULE__))), so its " *
