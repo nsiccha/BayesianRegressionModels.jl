@@ -326,7 +326,9 @@ function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=no
     read = isempty(kept) ? (;) : _rk_read_draw_columns(backend, points, kept, graph, member)
     generated = _rk_generated_values(backend, points, draws.generated,
         Tuple(unique(values(drawn))), roles.generated)
-    at(values) = isnothing(member) ? values : [value[member] for value in values]
+    # The generated query can return the very arrays it read from the batch,
+    # including inside a completion record. Copy only the requested output.
+    at(values) = deepcopy(isnothing(member) ? values : [value[member] for value in values])
     NamedTuple{names}(Tuple(haskey(drawn, name) ? at(generated[drawn[name]]) : read[name]
         for name in names))
 end

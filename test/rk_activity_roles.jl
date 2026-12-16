@@ -301,6 +301,12 @@ end
     end
     @test values.w[1] != values.w[2]
     @test values.L_res[1] != values.L_res[2]
+    # Editing a returned array must leave the batch usable on other designs.
+    values.w[1][1] = NaN
+    expected_w = [d.w for d in drawn]
+    @test rk_draw_values(fit, batch, (:w,)).w == expected_w
+    short = reprocess(fit, (; x=[1.0, 2.0]))
+    @test rk_draw_values(short, batch, (:w,)).w == expected_w
 end
 
 @stestset "joint means keep an independent predictor available after fitting" begin
