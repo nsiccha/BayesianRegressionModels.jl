@@ -1527,7 +1527,7 @@ end
 # subject whose rates are equal, and an ODE can be unstable. A coordinate whose
 # prior has no median keeps its unit-point value. No prepared value depends on
 # the point.
-function _brm_nlme_preparation_point(backend::RKBRMI, view::BRMNLMEView, unit, population)
+function _brm_nlme_preparation_point(backend::RKBRMI, view, unit, population)
     start, chosen = _brm_nlme_prior_median_point(backend, view, unit)
     point = copy(unit)
     for j in intersect(chosen, population)
@@ -2436,7 +2436,7 @@ end
 # footprints read (the model's preparation point for the model's own
 # partition); `unit` is the base of the point they are evaluated at.
 function _brm_nlme_partition_queries(backend, cells, view, unit, partitioned, progress=nothing;
-        prepared=unit)
+        prepared)
     _brm_with_phases(progress, (context="Bind partition keys",
             query="Prepare partition kernel", footprints="Check coordinate ownership")) do phases
         context = _brm_run_phase(phases.context) do _

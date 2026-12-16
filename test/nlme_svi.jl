@@ -345,6 +345,15 @@ end
     for family in (MeanFieldGlobal(), LowRankGlobal(2))
         result = brm_svi_fit(m; rng=Xoshiro(5), batch_size=10, ndraws=2000, family)
         @test result.diagnostics.converged
+        if family isa LowRankGlobal
+            # The population scale's variance moves into Β. Its mean used to
+            # stall and pass only by the later-stage tolerance band.
+            guard = result.diagnostics.stationarity
+            @info "Poisson low-rank settling" stages=result.diagnostics.stages ladder=guard.ladder.stage globals=guard.current.globals
+            @test guard.ladder.stage == 1
+            @test guard.current.globals.reason === :stationary
+            @test guard.current.globals.rhat <= guard.rhat_limit
+        end
         globals = svi_moments(result.draws, reference, result.diagnostics.globals)
         subjects = svi_moments(result.draws, reference,
             setdiff(axes(reference, 1), result.diagnostics.globals))

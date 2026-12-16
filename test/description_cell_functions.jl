@@ -53,3 +53,23 @@ using StatsFuns: normcdf, norminvcdf
     @test any(e -> occursin("\\Phi^{-1}\\left(", e), r.equations)
     @test !any(e -> occursin("normcdf", e) || occursin("norminvcdf", e), r.equations)
 end
+
+# StatsFuns' location-scale forms (todo `0bsquen`): `normcdf(mu, sigma, x)` is
+# Phi of the standardized value and `norminvcdf(mu, sigma, p)` is
+# mu + sigma Phi^{-1}(p), scalar and dotted.
+@testset "a cell's location-scale normcdf and norminvcdf are described" begin
+    model = @brm DATA begin
+        sigma ~ Exponential(1)
+        mu ~ Normal(0, 1)
+        @plate for i in eachindex(total)
+            share = normcdf.(mu, 0.5, x[i]) .- normcdf(mu, 0.5, 0.0)
+            total[i] ~ Normal(sum(share) + norminvcdf(mu, 0.5, 0.25), sigma)
+        end
+    end
+    r = brm_description(SBBRMI(model))
+    @test r.complete
+    @test isempty(r.diagnostics)
+    @test any(e -> occursin("\\Phi\\left(\\frac{", e), r.equations)
+    @test any(e -> occursin("\\,\\Phi^{-1}\\left(", e), r.equations)
+    @test !any(e -> occursin("normcdf", e) || occursin("norminvcdf", e), r.equations)
+end

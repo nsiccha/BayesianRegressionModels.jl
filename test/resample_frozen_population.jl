@@ -84,16 +84,13 @@ end
     fit = SBBRMI(builder(subject_train); mod=@__MODULE__, total_groups=())
     copied = SBBRMI(builder(deepcopy(subject_train)); mod=@__MODULE__, total_groups=())
     @test StanBlocks.stan_code(copied) == StanBlocks.stan_code(fit)
-    labels = sort!([key for key in keys(fit.preproc) if occursin("_expr_", String(key))])
-    @test length(labels) == 2
-    @test labels == sort!([key for key in keys(copied.preproc)
-                           if occursin("_expr_", String(key))])
+    @test issubset((:zscale_log_age, :log_wt), keys(fit.preproc))
+    @test issubset((:zscale_log_age, :log_wt), keys(copied.preproc))
     for frame in (two_subjects, one_subject)
         replay = reprocess(fit, frame; resample_groups=[:subject])
         @test stanc_ok(replay)
-        zkey = only(filter(key -> startswith(String(key), "zscale_expr_"), labels))
-        @test replay.preproc[zkey].const_ == fit.preproc[zkey].const_
-        @test StanBlocks.stan_data(replay.model)[zkey] ≈
+        @test replay.preproc[:zscale_log_age].const_ == fit.preproc[:zscale_log_age].const_
+        @test StanBlocks.stan_data(replay.model)[:zscale_log_age] ≈
             (log.(frame.age) .- mean(log.(subject_train.age))) ./
             std(log.(subject_train.age))
     end

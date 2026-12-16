@@ -500,6 +500,27 @@ end
     @test m.prepared ≈ expected atol=1e-12
     @test m.prepared[setdiff(eachindex(zero_point), m.theta, m.sigma)] ==
         zero_point[setdiff(eachindex(zero_point), m.theta, m.sigma)]
+    # SVI can either reuse this partition or build another one with its own
+    # unit IDs. Both prepare at the medians and keep a separate unit workspace.
+    connected = brm_nlme_model(backend; ad_backend=NLME_AD, unit_partition=:connected)
+    for model in (m, connected)
+        target = BRM._brm_svi_target(model)
+        @test target.partition.prepared ≈ expected atol=1e-12
+        @test target.plan.point == zero_point
+        globals = expected[target.globals]
+        for (i, block) in enumerate(target.units)
+            gg, gz = zero(globals), zeros(length(block))
+            logp = BRM._brm_svi_unit_term!(gg, gz, target, i, globals, expected[block])
+            @test isfinite(logp) && all(isfinite, gg) && all(isfinite, gz)
+        end
+    end
+    # The two Laplace constructors used by the start from the data. The
+    # sparse route evaluates every cell while screening the integrated block.
+    ordinary = brm_laplace_problem(backend; ad_backend=NLME_AD)
+    sparse = brm_laplace_problem(backend; ad_backend=NLME_AD, integrate=(:subject,))
+    @test ordinary.model.prepared ≈ expected atol=1e-12
+    @test sparse.population == ordinary.population
+    @test sparse.φ0 ≈ expected[sparse.population] atol=1e-12
     named = Dict(:log_ka_Intercept => 0.3, :log_ke_Intercept => -1.9)
     θ = [named[c] for c in m.view.coordinates[m.theta]]
     σ = [log(0.8)]

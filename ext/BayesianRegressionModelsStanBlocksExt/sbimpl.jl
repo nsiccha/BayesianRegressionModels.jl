@@ -479,7 +479,7 @@ function _sb_student_t_ranef(base::StanBlocks.SlicModel, family::Symbol)
     body = deepcopy(base.model)
     at = _sb_student_t_mix!(Val(shape), body, family)
     insert!(body.args, at, :(w ~ inv_gamma(0.5 * nu, 0.5 * nu; n=n_groups)))
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 # The emitted Student-t families, derived once from their Gaussian bases. A
@@ -618,7 +618,7 @@ function _sb_single_margin_ranef(base::StanBlocks.SlicModel; strict::Bool=true)
               "($(join(sort!(collect(factors)), ", "))) other than through " *
               "`diag_pre_multiply(tau, L)`; its single-margin form is not derived")
     end
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 _sb_ranef_model(model::StanBlocks.SlicModel, n_terms::Integer) = n_terms == 1 ?
@@ -691,7 +691,7 @@ function _sb_level_correlated_ranef(base::StanBlocks.SlicModel, family::Symbol)
     at = findfirst(s -> Meta.isexpr(s, :return), body.args)
     isnothing(at) && error("sbimpl: random-effect submodel `$family` has no `return`")
     body.args[at] = Expr(:return, :(L_level * $(only(body.args[at].args))))
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 # Plain `(1 | g)` with a derived scale. Sibling of `ranef_intercept`, whose
@@ -3783,7 +3783,7 @@ function _sb_level_correlated_input(base::StanBlocks.SlicModel, input::Symbol)
     substitute(x) = x === input ? level :
         x isa Expr ? Expr(x.head, map(substitute, x.args)...) : x
     body = Expr(:block, :($level = L_level * $input), map(substitute, base.model.args)...)
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 # `hsgp(x...; by=g, cor=Omega)`: every basis function's group weights are
@@ -3816,7 +3816,7 @@ function _sb_hsgp_matern_spectrum(base::StanBlocks.SlicModel)
     replaced[] == 1 || error(
         "sbimpl: internal error — a Matérn HSGP variant expects one spectral " *
         "density call in its squared-exponential sibling, found $(replaced[])")
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 _sb_hsgp_matern = _sb_hsgp_matern_spectrum(_sb_hsgp)
@@ -3850,7 +3850,7 @@ function _sb_hsgp_kernel_spectrum(base::StanBlocks.SlicModel)
     replaced[] == 1 || error(
         "sbimpl: internal error — an HSGP variant with a data-chosen kernel expects " *
         "one spectral density call in its squared-exponential sibling, found $(replaced[])")
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 _sb_hsgp_kernel = _sb_hsgp_kernel_spectrum(_sb_hsgp)
@@ -3879,7 +3879,7 @@ function _sb_multigroup_input(base::StanBlocks.SlicModel, input::Symbol,
     at = findfirst(reads, stmts)
     body = Expr(:block, stmts[1:at-1]..., :($level = $weights),
                 map(substitute, stmts[at:end])...)
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 _sb_hsgp_by_multigroup = _sb_multigroup_input(_sb_hsgp_by, :beta)
@@ -3906,7 +3906,7 @@ function _sb_multigroup_own_lambda(base::StanBlocks.SlicModel)
         x isa Expr ? Expr(x.head, map(rename, x.args)...) : x
     body = Expr(:block, :(lambda ~ lognormal(lambda_location, 1.; lower=lambda_lower)),
                 map(rename, base.model.args)...)
-    _sb_slic(body, base.data, base.mod, base.observations)
+    _sb_slic(body, base.data, base)
 end
 
 _sb_hsgp_by_multigroup_coordinates_lambda =
@@ -3999,7 +3999,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     end
     # A data-only assignment becomes a data field the same way, evaluated here
     # from this model's data (user decision `1tb1jrg`).
-    brmi, _ = _brm_resolve_data_assignments(brmi; prefix="sbimpl")
+    brmi, assignments = _brm_resolve_data_assignments(brmi; prefix="sbimpl")
     data[_SB_STICK_CELLS_KEY] = _brm_stick_cells(brmi)
     data[_SB_CELL_FORMULA_BINDINGS_KEY] = Dict(_brm_operation_entries(brmi))
     # Predictors whose intercept an ordinal response's thresholds supply: their
@@ -4263,7 +4263,8 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
         "offending column(s) before building the model — e.g. `lower`/`upper` -> ",
         "`y_lower`/`y_upper` for interval-censored endpoints.")
     body = Expr(:block, stmts...)
-    model = _sb_slic(body, data, mod, _sb_declared_observations(body, data, brmi, mod))
+    model = _sb_slic(body, data, mod, _sb_declared_observations(body, data, brmi, mod);
+                     derived=_sb_derived_data(data, preproc, assignments))
     sb = SBBRMI(source_parent, model, data, preproc, Set{Symbol}(), bindings, _source)
     # A scoped component contributes its returned value to a parent's model;
     # its likelihood can therefore live entirely in that parent.
@@ -4534,7 +4535,7 @@ end
 _sb_plan_copy(x::Union{StanBlocks.ValueFamily,StanBlocks.ValueUDF}) = x
 
 _sb_plan_copy(x::StanBlocks.SlicModel) = _sb_slic(
-    _sb_plan_copy(x.model), deepcopy(x.data), x.mod, x.observations)
+    _sb_plan_copy(x.model), deepcopy(x.data), x)
 
 # A formula predictor term that an extension emitted as a SLIC submodel call,
 # such as `effect ~ saturating(dose)` lowered by a `_sb_submodel_rhs!` hook to
@@ -4570,7 +4571,7 @@ function _generative_plan(sb::SBBRMI, builder, cv_groups)
     data = deepcopy(sb.data)
     preproc = deepcopy(sb.preproc)
     body = _sb_plan_copy(sb.model.model)
-    model = _sb_slic(body, data, sb.model.mod, sb.model.observations)
+    model = _sb_slic(body, data, sb.model)
     declarations = _sb_plan_declarations(body, data, parent, sb.model.mod)
     GenerativePlan(parent, model, data, preproc, Tuple(declarations), builder,
                    copy(cv_groups), copy(sb.held_out), deepcopy(sb.bindings))
@@ -4599,7 +4600,7 @@ Base.@nospecializeinfer function _sb_mark_held_out(@nospecialize(sb::SBBRMI), se
     for source in setdiff(selected, sb.held_out)
         marked[source] = StanBlocks.stan.maybecv(source, marked[source])
     end
-    model = _sb_slic(sb.model.model, marked, sb.model.mod, sb.model.observations)
+    model = _sb_slic(sb.model.model, marked, sb.model)
     SBBRMI(sb.parent, model, marked, sb.preproc, union(sb.held_out, selected), sb.bindings,
            sb.source)
 end
@@ -4646,7 +4647,7 @@ function _sb_mark_resample_groups(sb::SBBRMI, groups; members=Dict{Symbol,Set{Sy
     seen == groups || error(
         "sbimpl: resample replay: failed to mark group index provenance for " *
         "$(sort!(collect(setdiff(groups, seen))))")
-    model = _sb_slic(sb.model.model, marked, sb.model.mod, sb.model.observations)
+    model = _sb_slic(sb.model.model, marked, sb.model)
     SBBRMI(sb.parent, model, marked, sb.preproc, copy(sb.held_out), sb.bindings, sb.source)
 end
 
@@ -4794,9 +4795,10 @@ end
               resample_groups=(), condition_groups=(;), resample_covariates=(),
               held_out=<the fit's hold-outs>) -> SBBRMI
 
-Re-materialise the SBBRMI's Stan data dict against `new_df`, **re-running** the
-Julia-side preprocessing (decision nr3v8n A) — so the silent-stale-constant bug
-of a naive per-column `sb.model(; col=…)` rebind is avoided. Returns a NEW
+Re-materialise the SBBRMI's Stan data against `new_df`, **re-running** the
+Julia-side preprocessing. A direct `sb.model(; age=…)` rebind cannot recompute
+`zscale_age`. StanBlocks rejects the update if it would leave a declared
+derived column stale. Use `reprocess` to apply the fitted transform. Returns a new
 `SBBRMI` that REUSES the already-transpiled Stan model (byte-identical
 `stan_code` when shapes are stable) with the new data dict.
 
@@ -4883,7 +4885,8 @@ concurrent calls and keep mutable scratch private to the call.
   every parameter stays a parameter, its draw `y_gen` keeps the fit program's
   name and is shaped by the other arguments (`segments` for a ragged response),
   and the program has no `y` input and no `y_likelihood`. Its descriptor offers
-  `:predict`, and `:fit` only while another response stays bound. This covers
+  `:predict` and, from StanBlocks 0.2.110, no `:fit`, also while another
+  response stays bound. This covers
   top-level, plate-cell and grouped (`y[rows[i]]`) responses, also together
   with `resample_groups` (rows of groups the fit never saw; frozen
   preprocessing). A joint (`MvNormalCholesky`) response, and a forecast
@@ -5144,7 +5147,7 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     # The cell recipes above use raw labels/coordinates to regenerate their
     # numeric inputs. StanBlocks types every data key, including unused ones.
     _sb_prune_prepared_inputs!(new_data, new_preproc, sb.model.model.args)
-    new_model = _sb_slic(sb.model.model, new_data, sb.model.mod, sb.model.observations)
+    new_model = _sb_slic(sb.model.model, new_data, sb.model)
     replay = SBBRMI(sb.parent, new_model, new_data, new_preproc, forecast, sb.bindings,
                     sb.source)
     # Rebinding rows of a conditional replay preserves its generated intercepts
@@ -5277,7 +5280,7 @@ function _sb_stratified_ranef_submodel(priors; mod::Module=@__MODULE__)
     law = _sb_plate_cell_law(body, :tau_s, :tau)
     law.args[2] = prior.statement.args[2]
     law.args[3] = _sb_bind_vector_prior_inputs(prior.statement.args[3], prior.dependencies)
-    (; model=_sb_slic(body, base.data, base.mod, base.observations),
+    (; model=_sb_slic(body, base.data, base),
        inputs=[_sb_term_prior_input(d) => d for d in prior.dependencies])
 end
 

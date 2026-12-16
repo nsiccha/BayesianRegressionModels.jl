@@ -54,7 +54,7 @@ end
     records = brm_transform_constants(sb)
     logw = record_by_source(records, :(log(w)))
     @test Set(r.name for r in records) ==
-          Set([:standardize_age, :center_w, :zscale_age, logw.name])
+          Set([:standardize_age, :center_w, :zscale_age, :zscale_log_w])
 
     s = brm_transform_constants(sb, :standardize_age)
     @test s == only(filter(r -> r.name === :standardize_age, collect(records)))

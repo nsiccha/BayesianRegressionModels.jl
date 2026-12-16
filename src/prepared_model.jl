@@ -138,7 +138,7 @@ Base.@nospecializeinfer function _brm_prepare_model(@nospecialize(brmi::BRMI);
     foreach(key -> prior_axes[key] = :whole, keys(context.data))
     for (key, prior) in raw_parameters
         push!(parameters, _BRMPreparedParameter(
-            key, _brm_prepare_expr(prior, prior_axes), :distribution, true))
+            key, _brm_prepare_expr(_brm_prior_broadcasts(prior), prior_axes), :distribution, true))
     end
     for operation_name in program.order
         prepared_operation = operations_by_name[operation_name]
@@ -308,6 +308,34 @@ end
 _brm_prepared_references(x) =
     Tuple(sort!(collect(_brm_prepared_references!(Set{Symbol}(), x))))
 
+# The law of a declared parameter with a dotted call as Julia's broadcast of its
+# function where the undotted call means something else (`p .* A`, `exp.(q)`).
+# Elsewhere the plain node of `*` or `exp` already stands for the dotted call
+# (`_brm_is_elementwise_builtin`); a prior's plain nodes are evaluated and
+# written undotted. A dotted call that the undotted one equals (`2 .* q`) stays
+# plain, so that a fit saved by an earlier BRM still finds its program.
+_brm_prior_broadcasts(x) = x
+_brm_prior_broadcasts(x::Union{Tuple,AbstractVector{<:ExprColumn}}) = map(_brm_prior_broadcasts, x)
+function _brm_prior_broadcasts(x::ExprColumn)
+    args, kwargs = map(_brm_prior_broadcasts, getargs(x)), map(_brm_prior_broadcasts, getkwargs(x))
+    f = getf(x)
+    _brm_is_dotted(x) && isempty(kwargs) && _brm_is_elementwise_builtin(f) &&
+        !_brm_undotted_agrees(f, getargs(x)) &&
+        return ExprColumn(_BRMBroadcastCall(f, nameof(f)), args...)
+    all(splat(===), zip(args, getargs(x))) && all(splat(===), zip(values(kwargs), values(getkwargs(x)))) ?
+        x : _brm_respelled(x, args...; kwargs...)
+end
+# Whether Julia's undotted `f(args...)` is its dotted call for operands of these
+# shapes. An operand whose shape stays unknown leaves that open: `false`.
+function _brm_undotted_agrees(f, args)
+    shapes = map(args) do arg
+        shape = _brm_quiet_operand_shape(arg)
+        shape isa Tuple ? shape : _brm_quiet_probed_shape(arg)
+    end
+    all(shape -> shape isa Tuple{Vararg{Int}}, shapes) &&
+        _brm_julia_meaning(f, Any[_BRMShapeOnly(shape) for shape in shapes], (;)) in (:scalar, :entrywise)
+end
+
 function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
     if x isa NamedColumn
         # Keep a literal open endpoint out of the prepared input list.
@@ -322,10 +350,7 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
         end
         return _BRMPreparedRef(key, axis)
     elseif x isa ExprColumn
-        # A range `a:b` in a block that also indexes with a bare `:` calls the
-        # column named `:` (`_brm_is_colon`); its call is Julia's `Colon()`.
-        f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
-        return _brm_prepare_call_expr(f, x, axes)
+        return _brm_prepare_call_expr(getf(x), x, axes)
     elseif x isa Tuple
         return map(value -> _brm_prepare_expr(value, axes), x)
     elseif x isa AbstractArray
@@ -450,6 +475,11 @@ function Base.getproperty(p::_BRMPreparedPredictorGeometry, field::Symbol)
         getproperty(getfield(p, :component), field)
 end
 
+# An mm block's group is a generated name. Each member column spans its
+# rows, and _brm_prepare_mm has already checked that their lengths agree.
+_brm_group_row_source(plan::_BRMRandomEffectPlan) = plan.group
+_brm_group_row_source(plan::_BRMMultiMembershipPlan) = first(plan.groups)
+
 Base.@nospecializeinfer function _brm_prepare_predictor_geometry(
         @nospecialize(brmi::BRMI), context::_BRMBackendContext, predictor::Symbol;
         available_predictors=(predictor,), training=nothing,
@@ -487,21 +517,24 @@ Base.@nospecializeinfer function _brm_prepare_predictor_geometry(
         haskey(context.data, candidate) ? candidate :
             get(context.target_obs, name, nothing)
     end
-    # A grouped intercept-only LP has no ordinary design source, but its
-    # declared group is the row axis: one LP value per group level. This
-    # is the per-subject predictor shape of a grouped PK model (and the
-    # prior-only total-effects path already resolves the same axis explicitly).
-    # Crossed or nested groups (districts within regions) list one level per
-    # row alike, so the first one serves.
-    if isnothing(row_source)
-        groups = unique(plan.group for plan in random_effects)
-        !isempty(groups) && all(g -> haskey(context.data, g), groups) &&
-            allequal(length(context.data[g]) for g in groups) &&
-            (row_source = first(groups))
+    # Crossed and nested groups can share an axis. Keep the existing source
+    # of fitted designs: plain groups take precedence over covariates, while
+    # membership supplies rows only if no population term does.
+    membership_source = nothing
+    if isnothing(row_source) && !isempty(random_effects)
+        groups = unique(_brm_group_row_source(plan) for plan in random_effects)
+        if all(g -> haskey(context.data, g), groups) &&
+                allequal(length(context.data[g]) for g in groups)
+            if any(plan -> plan isa _BRMMultiMembershipPlan, random_effects)
+                membership_source = first(groups)
+            else
+                row_source = first(groups)
+            end
+        end
     end
     design = _brm_population_design(
         name, ordinary_terms, context.data, get(context.target_obs, name, nothing);
-        required=true, row_source, fallback_row_source, population_columns,
+        required=true, row_source, membership_source, fallback_row_source, population_columns,
         implicit_intercept=name in _brm_threshold_located_predictors(brmi))
     predictor_plan = _BRMPopulationPredictor(
         name, link_lhs_fn, _brm_lp_emitted_name(name, link_lhs_fn), design)

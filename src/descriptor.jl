@@ -3339,13 +3339,13 @@ _brm_categorical_effect_entries(d::BRMDescriptor, logical::Symbol, link) =
     _brm_categorical_effect_entries(d.plan, logical, link)
 
 function _brm_categorical_effect_entries(plan::GenerativePlan, logical::Symbol,
-                                         link)
-    op = linear_predictor_op(plan.parent, logical)
+                                         link; formula=plan.parent)
+    op = linear_predictor_op(formula, logical)
     isnothing(op) && return NamedTuple[]
     _, rhs = getargs(op, 2)
     emitted_lp = _brm_lp_emitted_name(logical, link)
     # The same first-match rule the emitter applies (`_sb_linear_predictor!`).
-    cellmeans_block = _brm_predictor_cellmeans_block(plan.parent, logical)
+    cellmeans_block = _brm_predictor_cellmeans_block(formula, logical)
     entries = NamedTuple[]
     for term in _brm_additive_terms(rhs)
         cellmeans = !isnothing(cellmeans_block) &&

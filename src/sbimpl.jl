@@ -995,6 +995,23 @@ _sb_record_preproc!(data, key::Symbol, entry::PreprocEntry) = begin
     nothing
 end
 
+# Claims `label` for the column the term of `kind` over `raw_ref` computes. The
+# Stan data holds one value per name, so a name the model already uses, or that
+# another term computes otherwise, would silently stand for both. Predictors
+# that share a term share its column. Call this before recording the column.
+function _sb_claim_generated_name!(data, label::Symbol, kind::Symbol, raw_ref)
+    raw_ref isa NamedColumn && name(raw_ref) === label && return nothing
+    label in get(data, _SB_COMPONENT_NAMES_KEY, ()) && _brm_generated_name_taken(
+        "sbimpl", label, _brm_generated_term(kind, raw_ref))
+    records = get(data, _SB_PREPROC_KEY, nothing)
+    records isa _SBPreprocContext && (records = records.recorded)
+    held = isnothing(records) ? nothing : get(records, label, nothing)
+    isnothing(held) && return nothing
+    (held.kind, _brm_term_key(held.raw_ref)) == (kind, _brm_term_key(raw_ref)) ||
+        _brm_generated_name_shared("sbimpl", label, _brm_generated_term(kind, raw_ref))
+    nothing
+end
+
 # The fitted preprocessing records a frozen re-emission builds from, or
 # `nothing` for an ordinary construction.
 _sb_frozen_preproc(data) = let ctx = get(data, _SB_PREPROC_KEY, nothing)
@@ -1796,7 +1813,7 @@ function _sb_effect_prior_arg(x::ExprColumn)
         end
         value isa Real && return value
     end
-    _sb_prior_call(getf(x), args, kwargs)
+    _sb_prior_call(x, args, kwargs)
 end
 
 # The Stan call for a lowered prior argument. A Julia callable Stan spells
@@ -1813,6 +1830,17 @@ function _sb_prior_call(f, args, kwargs)
     isempty(kwargs) || insert!(call.args, 2,
         Expr(:parameters, (Expr(:kw, key, value) for (key, value) in pairs(kwargs))...))
     call
+end
+
+# The call of `x` on its lowered arguments. A dotted operator keeps its dot, as
+# in an observation's arguments (`_sb_scalar_expr`): Stan's `*`, `/` and `^` of
+# two matrices are not one value per entry.
+function _sb_prior_call(x::ExprColumn, args, kwargs)
+    f = getf(x)
+    call = _sb_prior_call(f, args, kwargs)
+    _brm_is_dotted(x) && length(args) == 2 && f in (+, -, *, /, ^) &&
+        Meta.isexpr(call, :call, 3) && first(call.args) === f || return call
+    Expr(:call, Symbol(".", nameof(f)), call.args[2:end]...)
 end
 
 function _sb_prior_call(call::_BRMBroadcastCall, args, kwargs)
@@ -1918,6 +1946,24 @@ function _sb_restricted_targets!(out, x::Expr)
 end
 _sb_holds_restricted(_) = false
 
+# A restriction can forward-simulate even when its scale is sampled. Let
+# StanBlocks decide placement, and only trace if the warning needs it.
+function _sb_prior_draw_message(sb::SBBRMI)
+    restricted = unique!(_sb_restricted_targets!(Symbol[], sb.model.model))
+    if !isempty(restricted)
+        kinds = _traced_output_kinds(sb)
+        filter!(name -> get(kinds, name, nothing) === :parameter, restricted)
+    end
+    if isempty(restricted)
+        return "no likelihood reaches the model block, so parameters and " *
+               "responses forward-simulate in generated quantities."
+    end
+    names = join(map(s -> "`$s`", restricted), ", ")
+    "this program needs a sampler for $names. StanBlocks keeps a `restricted` " *
+    "prior and its dependencies in the parameters block when the probability " *
+    "inside its bounds varies with a sampled argument or bound."
+end
+
 Base.@nospecializeinfer function _sb_triage_emitted(@nospecialize(sb::SBBRMI),
                                                     triage=_sb_observation_triage(sb))
     (; bound, unbound, fresh_sources) = triage
@@ -1930,20 +1976,9 @@ Base.@nospecializeinfer function _sb_triage_emitted(@nospecialize(sb::SBBRMI),
                   "If one was meant to be fitted, its data column is missing " *
                   "or misnamed.")
         else
-            # A `restricted` prior whose mass inside its bounds moves with a
-            # sampled value stays sampled (StanBlocks' rule, stanblocks-use
-            # §8.1), so such a program keeps parameters (todo 0mhtheb).
-            restricted = unique!(_sb_restricted_targets!(Symbol[], sb.model.model))
-            kept = isempty(restricted) ? "" :
-                " A `restricted` prior (" * join(map(s -> "`$s`", restricted), ", ") *
-                ") whose mass inside its bounds moves with a sampled argument " *
-                "or bound stays a sampled parameter instead, with what its " *
-                "bounds and arguments read; that program needs a sampler."
             @warn("sbimpl: $names bind(s) no data column — building the " *
-                  "unconditioned (prior) program: no likelihood reaches the " *
-                  "model block, so parameters and responses forward-simulate " *
-                  "in generated quantities." * kept * " If you meant to fit, " *
-                  "the response column is missing or misnamed.")
+                  "unconditioned (prior) program: " * _sb_prior_draw_message(sb) *
+                  " If you meant to fit, the response column is missing or misnamed.")
         end
         return nothing
     end
@@ -3119,15 +3154,32 @@ function _sb_cdar_redraw_factors(e::PreprocEntry, df, fitted, redrawn)
     A, Matrix{Float64}(F.L)
 end
 
+# Replay and the StanBlocks rebinding guard must agree on every matrix a
+# single preprocessing record owns. The names on the left are fields of
+# _BRMPreprocessResult.values, those on the right are emitted data keys.
+function _sb_preproc_outputs(key, e::PreprocEntry)
+    c = e.const_
+    e.kind === :spline && return (; primary=key, penalty=c.zpen_key)
+    e.kind === :tensor_spline && return (;
+        primary=key, rr=c.zrr_key, rn=c.zrn_key, nr=c.znr_key)
+    if e.kind === :hsgp
+        # A data-selected periodic kernel stores harmonics as omega2.
+        return haskey(c, :omega2_key) ?
+            (; primary=key, omega2=c.omega2_key, rho_lower=c.rho_lower_key) :
+            (; primary=key, harmonics=c.harmonics_key, rho_lower=c.rho_lower_key)
+    end
+    (; primary=key)
+end
+
 # Recompute one transform-output data key against `df`. `freeze=true` applies
 # the stored training constant (prediction-replay); `freeze=false` re-derives
 # the constant from `df`, then applies (fresh-fit semantics). Writes the
 # regenerated key(s) into `new_data`, the (possibly re-derived) record into
 # `new_preproc`, and marks every key it owns in `handled`.
 function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::PreprocEntry, df, freeze::Bool)
-    replay_and_bind = function(input, bindings::Pair...; prefix="sbimpl: reprocess")
+    replay_and_bind = function(input; prefix="sbimpl: reprocess")
         replay = _brm_replay_preprocess(e, input; freeze, prefix)
-        for (value_name, data_key) in bindings
+        for (value_name, data_key) in pairs(_sb_preproc_outputs(key, e))
             new_data[data_key] = getproperty(replay.values, value_name)
             data_key === key || push!(handled, data_key)
         end
@@ -3161,7 +3213,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         new_preproc[key] = e
     elseif e.kind === :zscale || e.kind === :standardize ||
            e.kind === :center || e.kind === :protect
-        replay_and_bind(_sb_rematerialize_vec(e.raw_ref, df), :primary => key)
+        replay_and_bind(_sb_rematerialize_vec(e.raw_ref, df))
     elseif e.kind === :missing_response
         fitted = e.const_
         fitted_totals = get(fitted, :totals, nothing)
@@ -3219,7 +3271,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             "sbimpl: reprocess: interaction `$key` is missing regenerated operand `$left_key`")
         haskey(new_data, right_key) || error(
             "sbimpl: reprocess: interaction `$key` is missing regenerated operand `$right_key`")
-        replay_and_bind((new_data[left_key], new_data[right_key]), :primary => key;
+        replay_and_bind((new_data[left_key], new_data[right_key]);
                         prefix="sbimpl: reprocess: interaction `$key`")
     elseif e.kind === :matrix_predictor
         raw = _brm_check_matrix_width(_brm_df_column(df, e.raw_ref), e.raw_ref, e.const_)
@@ -3230,7 +3282,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         raw isa AbstractVector || error(
             "sbimpl: reprocess: categorical population predictor " *
             "`$(e.raw_ref)` must be a vector, got $(typeof(raw))")
-        replay_and_bind(raw, :primary => key)
+        replay_and_bind(raw)
     elseif e.kind === :group_index
         raw = _brm_df_column(df, e.raw_ref)
         raw isa AbstractVector || error(
@@ -3389,16 +3441,14 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         const_ = merge(e.const_, (; levels=prepared.levels))
         new_preproc[key] = PreprocEntry(:multi_membership, const_, e.raw_ref, true)
     elseif e.kind === :spline
-        replay_and_bind(_brm_df_column(df, e.raw_ref), :primary => key,
-                        :penalty => e.const_.zpen_key)
+        replay_and_bind(_brm_df_column(df, e.raw_ref))
     elseif e.kind === :tensor_spline
         _sb_check_replay_settings(df, :t2, get(e.const_, :setting_fields, ()))
         axes = _sb_gp_axes_from_df(df, e.raw_ref, :t2)
-        replay_and_bind(axes, :primary => key, :rr => e.const_.zrr_key,
-                        :rn => e.const_.zrn_key, :nr => e.const_.znr_key)
+        replay_and_bind(axes)
     elseif e.kind === :gp
         axes = _sb_gp_axes_from_df(df, e.raw_ref, :gp)
-        replay_and_bind(axes, :primary => key)
+        replay_and_bind(axes)
     elseif e.kind === :space_periodic_hsgp
         c = e.const_
         _sb_check_replay_settings(df, :hsgp, c.setting_fields)
@@ -3432,13 +3482,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             merge(c, (; projection=space.projection)), e.raw_ref, false)
     elseif e.kind === :hsgp && get(e.const_, :cov, :exp_quad) === :periodic
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
-        # A data-chosen kernel that selected the periodic one holds its
-        # harmonics as the one column of `omega2`.
-        replay_and_bind(_sb_hsgp_replay_input(df, e; allow_empty=true), :primary => key,
-                        (haskey(e.const_, :omega2_key) ?
-                            :omega2 => e.const_.omega2_key :
-                            :harmonics => e.const_.harmonics_key),
-                        :rho_lower => e.const_.rho_lower_key)
+        replay_and_bind(_sb_hsgp_replay_input(df, e; allow_empty=true))
     elseif e.kind === :hsgp
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
         input = _sb_hsgp_replay_input(df, e;
@@ -3452,9 +3496,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         isnothing(level_index) || (input = merge(input, (; group=(;
             idx=new_data[level_index.idx_key],
             new_preproc[level_index.idx_key].const_.levels))))
-        replay_and_bind(input, :primary => key,
-                        :omega2 => e.const_.omega2_key,
-                        :rho_lower => e.const_.rho_lower_key)
+        replay_and_bind(input)
     elseif e.kind === :categorical_outcome
         v = _brm_df_column(df, e.raw_ref)
         fitted_levels = e.const_.levels
@@ -5968,7 +6010,7 @@ _sb_prior_arg_named(x, d) = error(
 _sb_prior_arg_backing_error(x, d) = string(
     "sbimpl: prior arg `$(name(x))` is backed by $(typeof(d)); ",
     "prior args must be literals, data, or already-declared model values.")
-_sb_prior_arg(x::ExprColumn) = _sb_prior_call(getf(x),
+_sb_prior_arg(x::ExprColumn) = _sb_prior_call(x,
     map(_sb_prior_arg, getargs(x)), map(_sb_prior_arg, getkwargs(x)))
 _sb_prior_arg(x::AbstractVector) = _sb_list(x, map(_sb_prior_arg, x))
 _sb_prior_arg(x) = error("sbimpl: unsupported prior-arg shape $(typeof(x))")
@@ -6314,6 +6356,8 @@ function _sb_shared_population_column!(data, column)
         for dependency in p.dependencies
             _sb_shared_population_column!(data, dependency)
         end
+        p.kind in _BRM_GENERATED_KINDS &&
+            _sb_claim_generated_name!(data, column.label, p.kind, p.raw_ref)
         _sb_record_preproc!(data, column.label,
             PreprocEntry(p.kind, p.const_, p.raw_ref, false))
     end
@@ -12558,12 +12602,14 @@ for (fn, kind, fitf, applyf) in (
             "sbimpl: `$($(QuoteNode(fn)))(x)` takes exactly one argument")
         if _sb_term_refs_mi(inner)
             cn = _brm_wrapper_col_name($(QuoteNode(fn)), inner)
+            _sb_claim_generated_name!(data, cn, $(QuoteNode(kind)), inner)
             return _sb_emit_mi_transform!(stmts, data,
                 $(QuoteNode(Symbol(:missing_, kind))), inner, cn)
         end
-        cn = _brm_wrapper_col_name(Symbol($(QuoteNode(fn))), inner)
+        cn = _brm_wrapper_col_name($(QuoteNode(fn)), inner)
+        _sb_claim_generated_name!(data, cn, $(QuoteNode(kind)), inner)
         frozen = _sb_frozen_preproc_entry(data, cn, $(QuoteNode(kind)), inner)
-        v = collect(Float64, _sb_materialize_vec(inner))
+        v = _sb_term_rows(_sb_materialize_vec(inner), inner)
         c = isnothing(frozen) ? $fitf(v) : frozen.const_
         v_t = $applyf(c, v)
         data[cn] = v_t
@@ -12588,22 +12634,25 @@ end
 # directly), preserving the old "unsupported" diagnostic.
 function _sb_materialize_protect_term!(stmts, data, f, t)
     if _sb_term_refs_mi(t)
-        cn = _brm_wrapper_col_name(Symbol(f), t)
+        cn = _brm_expression_col_name(t)
+        _sb_claim_generated_name!(data, cn, :protect, t)
         _sb_mi_predictor_assignment!(stmts, cn, _sb_scalar_expr(t, data))
         return cn
     end
-    try
-        v = collect(Float64, _sb_materialize_vec(t))
-        cn = _brm_wrapper_col_name(Symbol(f), t)
-        data[cn] = v
-        # Element-wise pure transform: no fitted constant, just re-materialise
-        # the same expr tree against the new df (freeze-agnostic).
-        _sb_record_preproc!(data, cn, PreprocEntry(:protect, nothing, t, false))
-        return cn
+    values = try
+        _sb_materialize_vec(t)
     catch err
         _ee = _as_error_exception(err); isnothing(_ee) && rethrow()
         error("sbimpl: unsupported predictor-term function `$f` (supported: `mo`, `mo1`, `me`, `interval_censored`, `s`, `ar`, `dar`, `rw`, `cdar`, `protect`, `zscale`, `center`, `standardize`, or any expression in raw data columns) -- materialization failed: $(_ee.msg)")
     end
+    v = _sb_term_rows(values, t)
+    cn = _brm_expression_col_name(t)
+    _sb_claim_generated_name!(data, cn, :protect, t)
+    data[cn] = v
+    # Element-wise pure transform: no fitted constant, just re-materialise
+    # the same expr tree against the new df (freeze-agnostic).
+    _sb_record_preproc!(data, cn, PreprocEntry(:protect, nothing, t, false))
+    cn
 end
 _sb_predictor_term!(stmts, data, f::Function, t; kwargs...) =
     _sb_materialize_protect_term!(stmts, data, f, t)
@@ -12693,7 +12742,7 @@ function _sb_mi_declared_values(x::NamedColumn, df, known)
     throw(ArgumentError("sbimpl: cannot fit fixed observed-only transform anchors " *
                         "through model value `$(name(x))`"))
 end
-_sb_mi_training_values(x::ExprColumn, df, known) = _brm_broadcast_data_call(
+_sb_mi_training_values(x::ExprColumn, df, known) = _brm_data_call(
     getf(x), map(a -> _sb_mi_training_values(a, df, known), getargs(x)),
     map(a -> _sb_mi_training_values(a, df, known), getkwargs(x)))
 
@@ -12712,7 +12761,7 @@ function _sb_mi_predictor_assignment!(stmts, cn::Symbol, rhs)
     statement = Expr(:(=), cn, rhs)
     for held in stmts
         held isa Expr && held.head === :(=) && first(held.args) === cn || continue
-        held == statement || error("sbimpl: conflicting definitions for predictor transform `$cn`")
+        held == statement || _brm_generated_name_shared("sbimpl", cn, rhs)
         return cn
     end
     push!(stmts, statement)
@@ -12771,6 +12820,12 @@ _materialize_named(x, _) = error(
 _sb_materialize_vec(x::ExprColumn) = _brm_data_call(
     getf(x), map(_sb_materialize_vec, getargs(x)), map(_sb_materialize_vec, getkwargs(x)))
 _sb_materialize_vec(x) = error("sbimpl: cannot materialize $(typeof(x)) inside wrapper predictor")
+
+# The value of a formula term, one per row.
+_sb_term_rows(values, _term) = collect(Float64, values)
+_sb_term_rows(::Number, term) = error(
+    "sbimpl: `$term` is one number, and a formula term needs one value per row. " *
+    "Use it with a data column, `w / $term`; the intercept `1` is the constant term")
 
 _n_obs_name(t::NamedColumn) = _n_obs_named_data(t, parent(t))
 _n_obs_name(_) = nothing
@@ -14777,6 +14832,8 @@ _sb_lik_family!(stmts, target, fam, args, data) =
 
 _sb_scalar_expr(x::Symbol, _) = x
 _sb_scalar_expr(x::Real, _) = x
+# The whole dimension of an index, `state[:, 1]`.
+_sb_scalar_expr(::Colon, _) = :(:)
 # @brm evaluates vector literals into ordinary Julia containers. Restore the
 # literal AST recursively so model references keep their Stan dependencies and
 # data leaves use the same registration path as any other expression argument.
@@ -14786,14 +14843,18 @@ _sb_scalar_expr(x::AbstractVector, data) =
 # Julia's list of arrays has no Stan expression, so a model that computes with
 # one is refused here, when it is built.
 function _sb_list(x::AbstractVector, entries)
-    any(value -> !isempty(something(_brm_entry_shape(value), ())), x) && throw(ArgumentError(
-        "SBBRMI: `$(sprint(_show_bare, x))` is a list of whole arrays, and a list in " *
-        "Stan code holds one number in each place. Write the value it is used for " *
-        "without the list, such as `vcat(a, b)` for `reduce(vcat, [a, b])` and " *
-        "`a .+ b` for `sum([a, b])`, and put the weights of a mixture in its law, " *
-        "`MixtureModel(laws, [1 - w, w])`. `RKBRMI` runs the list as written."))
+    any(value -> !isempty(something(_brm_entry_shape(value), ())), x) &&
+        throw(_sb_array_list_error(sprint(_show_bare, x)))
     Expr(:vect, entries...)
 end
+# A list of arrays, `list` as written, in a model-scope value or a `@plate`
+# cell (`_sb_cell_value`).
+_sb_array_list_error(list::AbstractString) = ArgumentError(
+    "SBBRMI: `$list` is a list of whole arrays, and a list in " *
+    "Stan code holds one number in each place. Write the value it is used for " *
+    "without the list, such as `vcat(a, b)` for `reduce(vcat, [a, b])` and " *
+    "`a .+ b` for `sum([a, b])`, and put the weights of a mixture in its law, " *
+    "`MixtureModel(laws, [1 - w, w])`. `RKBRMI` runs the list as written.")
 _sb_scalar_expr(x::NamedColumn, data) = begin
     _record_scalar_data!(data, name(x), parent(x))
     name(x)

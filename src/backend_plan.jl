@@ -56,8 +56,10 @@ abstract type _BRMRebindPass end
 struct _BRMRebindFrame{D} <: _BRMRebindPass
     df::D
     rebuilt::_BRMRebuiltDeclarations
+    calls::IdDict{_BRMComponentCall,_BRMComponentCall}
 end
-_brm_rebind_pass(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations())
+_brm_rebind_pass(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations(),
+    IdDict{_BRMComponentCall,_BRMComponentCall}())
 _brm_rebind_pass(pass::_BRMRebindPass) = pass
 _brm_df_has_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_has_column(frame.df, key)
 _brm_df_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_column(frame.df, key)
@@ -96,6 +98,17 @@ function _brm_rebind_value(x::ExprColumn, df)
     kwargs = getkwargs(x)
     rebound_kwargs = NamedTuple{keys(kwargs)}(
         map(value -> _brm_rebind_value(value, df), values(kwargs)))
+    # A fresh fit binds the call's constants to the new arguments. A
+    # frozen replay and syntax-only passes keep the fitted outcomes.
+    if x isa ExprColumn{_BRMComponentCall} && df isa _BRMRebindFrame &&
+            !(df.df isa _BRMReplayData)
+        # A declaration and a read may hold separate copies of the syntax.
+        # Both refer to one call and must share its new binding too.
+        binding = get!(df.calls, getfield(x, :f)) do
+            _BRMComponentCall(getf(x))
+        end
+        return _brm_respelled_as(x, binding, args...; rebound_kwargs...)
+    end
     _brm_respelled(x, args...; rebound_kwargs...)
 end
 function _brm_rebind_value(x::ExprColumn{typeof(assign)}, df)
@@ -200,6 +213,8 @@ _brm_constant_argument(_key, input::_BRMConstantScopeValue) = input.value
 _brm_constant_argument(key, input::NamedColumn) =
     _brm_constant_argument(key, input, parent(input))
 _brm_constant_argument(_key, _input, payload::DataColumn) = parent(payload)
+_brm_constant_argument(key, input, ::_BRMComponentInput) =
+    _brm_constant_model_input(key, name(input))
 _brm_constant_argument(key, input, ::MissingColumn) = error(
     "BRM: `$key = constant(...)` reads `$(name(input))`, which the data " *
     "does not supply and the builder's scope does not define")
@@ -268,12 +283,20 @@ _BRMConstantOutcomes(outcomes) =
 function _brm_rebind_value(x::NamedColumn, s::_BRMConstantOutcomes)
     payload = parent(x)
     payload isa Union{DataColumn,MissingColumn} && return x
-    haskey(s.outcomes, name(x)) && _brm_is_constant_declaration(payload) ||
+    outcome = get(s.outcomes, name(x), nothing)
+    if outcome isa _BRMComponentCall && payload isa ExprColumn{typeof(~)}
+        return get!(s.rebuilt, x) do
+            lhs, call = getargs(_brm_rebind_value(payload, s), 2)
+            prepared = _brm_respelled_as(call, outcome, getargs(call)...; getkwargs(call)...)
+            NamedColumn(name(x), _brm_respelled(payload, lhs, prepared; getkwargs(payload)...))
+        end
+    end
+    !isnothing(outcome) && _brm_is_constant_declaration(payload) ||
         return _brm_rebuild_declaration(x, s, s.rebuilt)
     get!(s.rebuilt, x) do
         lhs, node = getargs(payload, 2)
         NamedColumn(name(x), ExprColumn(assign, lhs,
-            _brm_constant_with(node, s.outcomes[name(x)]); getkwargs(payload)...))
+            _brm_constant_with(node, outcome); getkwargs(payload)...))
     end
 end
 _brm_rebind_value(x::ExprColumn{typeof(constant)}, ::_BRMConstantOutcomes) = x
@@ -289,12 +312,33 @@ constant whose input is unbound stays unevaluated for `_brm_resolve_constants`
 to refuse.
 """
 Base.@nospecializeinfer function _brm_evaluate_constants(@nospecialize(brmi::BRMI);
-        fitted=(_name, _source) -> nothing)
-    outcomes = Dict{Symbol,Any}()
+        fitted=(_name, _source) -> nothing, call=nothing)
+    # A component can be instantiated repeatedly. Bind its constants when
+    # its arguments first become available, then reuse those outcomes.
+    outcomes = isnothing(call) ? Dict{Symbol,Any}() : call.outcomes
     for (key, op) in _brm_operation_entries(brmi)
-        op isa NamedColumn && _brm_is_constant_declaration(parent(op)) || continue
+        op isa NamedColumn && !haskey(outcomes, key) || continue
+        if parent(op) isa ExprColumn{typeof(~)}
+            rhs = last(getargs(parent(op)))
+            rhs isa ExprColumn && getf(rhs) isa BRMComponent || continue
+            # A nested call's body is rebuilt on every visit. Keep its
+            # binding in the enclosing call. A saved fit needs a private
+            # binding so opening it cannot change the supplied model.
+            frozen = _brm_frozen_replay()
+            if !isnothing(call) || !(rhs isa ExprColumn{_BRMComponentCall}) ||
+                    (!isnothing(frozen) && !isnothing(frozen.fits))
+                outcomes[key] = _brm_component_call(key, getf(rhs), call)
+            end
+            continue
+        end
+        _brm_is_constant_declaration(parent(op)) || continue
         node = last(getargs(parent(op), 2))
-        value = fitted(key, _brm_constant_source(node))
+        value = if isnothing(call) || isnothing(call.saved)
+            fitted(key, _brm_constant_source(node))
+        else
+            haskey(call.saved, key) || _brm_fit_not_exported(:constant, key)
+            call.saved[key]
+        end
         held = first(getargs(node)).outcome
         if !isnothing(value)
             held isa Some && isequal(something(held), value) || (outcomes[key] = Some(value))
@@ -390,36 +434,44 @@ _brm_is_data_value(_x) = false
 _brm_is_data_value(::Union{Real,AbstractString}) = true
 _brm_is_data_value(::AbstractArray) = true
 
-# A bare `:` index (`m[:, 2]`) reaches the IR as a read of a column named `:`
-# that no data field backs, because `parselocals!` registers every symbol of an
-# index; once a block reads `:` so, a range `1:n` calls that read too. Both
-# mean Julia's `Colon()`.
-_brm_is_colon(_x) = false
-_brm_is_colon(x::NamedColumn) = name(x) === _EFFECT_COLON && parent(x) isa MissingColumn
-
 # The value of a data-only node, or `nothing` when it reads a model value (a
 # parameter, a predictor, an assignment that is not data-only) or calls
 # something without a Julia method for its data. `inputs` collects the data
 # fields it reads.
-_brm_data_assignment_value(x::Real, _state, _inputs) = x
-_brm_data_assignment_value(_x, _state, _inputs) = nothing
-function _brm_data_assignment_value(x::NamedColumn, state, inputs)
-    _brm_is_colon(x) && return Colon()
+_brm_data_assignment_value(x, state, inputs) =
+    _brm_data_assignment_value(x, state, inputs, false)
+_brm_data_assignment_value(x::Real, _state, _inputs, _observed) = x
+# The whole dimension of an index, `d[:, 2]`.
+_brm_data_assignment_value(x::Colon, _state, _inputs, _observed) = x
+_brm_data_assignment_value(_x, _state, _inputs, _observed) = nothing
+function _brm_data_assignment_value(x::NamedColumn, state, inputs, observed)
     backing = parent(x)
-    backing isa DataColumn && (push!(inputs, name(x)); return parent(backing))
+    # A builder without y resolves a read above `y ~ ...` to the declaration.
+    # A fitted data assignment read its raw column, even on a later replay
+    # that supplies y again.
+    if backing isa DataColumn || observed
+        data = _brm_julia_data(x)
+        isnothing(data) || (push!(inputs, name(x)); return data)
+    end
     backing isa ExprColumn{typeof(assign)} || return nothing
     value = _brm_data_assignment!(state, name(x), last(getargs(backing, 2)))
     value === nothing || push!(inputs, name(x))
     value
 end
-function _brm_data_assignment_value(x::ExprColumn, state, inputs)
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+function _brm_data_assignment_value(x::ExprColumn, state, inputs, observed)
+    f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f) ||
         (f isa Type && f <: Distributions.Distribution)) && return nothing
-    args = map(arg -> _brm_data_assignment_value(arg, state, inputs), getargs(x))
+    evaluate(arg) = _brm_data_assignment_value(arg, state, inputs, observed)
+    args = map(evaluate, getargs(x))
     any(isnothing, args) && return nothing
-    kwargs = map(arg -> _brm_data_assignment_value(arg, state, inputs), getkwargs(x))
+    kwargs = map(evaluate, getkwargs(x))
     any(isnothing, values(kwargs)) && return nothing
+    # Propagate the missing input through data calls. Only a consumer that
+    # needs values or a length during planning has to refuse the design.
+    for arg in Iterators.flatten((args, values(kwargs)))
+        arg isa _BRMAbsentResponse && return arg
+    end
     kept = isempty(kwargs) && (f === getindex || f === Base.vect)
     elementwise = isempty(kwargs) && _brm_is_elementwise_builtin(f)
     kept || elementwise || hasmethod(f, Tuple{map(typeof, args)...}, keys(kwargs)) ||
@@ -450,13 +502,38 @@ function _brm_data_assignment!(state::_BRMDataAssignments, key::Symbol, rhs)
     haskey(state.values, key) && return state.values[key]
     key in state.unresolved && return nothing
     inputs = Set{Symbol}()
-    value = _brm_data_assignment_value(rhs, state, inputs)
+    frozen = _brm_frozen_replay()
+    observed = frozen !== nothing && frozen.fits !== nothing &&
+        haskey(frozen.fits, (:data_assignment, key))
+    value = _brm_data_assignment_value(rhs, state, inputs, observed)
     # A value no data field can hold (a tuple) keeps its assignment, and so
     # does every assignment that reads it.
     (value === nothing || !_brm_is_data_value(value)) &&
         (push!(state.unresolved, key); return nothing)
     state.inputs[key] = inputs
     state.values[key] = value
+end
+
+# An unavailable call tells us neither whether it produced a column nor its
+# element type. Keep that distinction from the fit without retaining rows.
+# Older exports lack this metadata and keep the omitted input's element type.
+function _brm_assignment_column_value(key, value)
+    frozen = _brm_frozen_replay()
+    frozen === nothing && return value
+    tag = (:data_assignment, key)
+    if value isa _BRMAbsentResponse
+        kind = if frozen.fits === nothing
+            column = get(frozen.training, key, nothing)
+            column isa AbstractArray ? eltype(column) : :scalar
+        else
+            get(frozen.fits, tag, eltype(value))
+        end
+        value = kind isa Type ? _BRMAbsentResponse{kind}(value.name) : nothing
+    else
+        kind = value isa AbstractArray ? eltype(value) : :scalar
+    end
+    _brm_record_fit(frozen, tag, kind)
+    value
 end
 
 """
@@ -479,10 +556,12 @@ Base.@nospecializeinfer function _brm_resolve_data_assignments(@nospecialize(brm
         assignment === nothing && continue
         node = last(getargs(parent(assignment), 2))
         value = _brm_data_assignment!(state, key, node)
+        (value === nothing || isempty(state.inputs[key])) && continue
+        value = _brm_assignment_column_value(key, value)
         # A literal alone (`n = 3`) reads no data and stays a model constant. A
         # scalar (`m = mean(x)`) stays a model value that a prior or bound reads
         # by name; a column assignment that reads it computes it inline.
-        value isa AbstractArray && !isempty(state.inputs[key]) || continue
+        value isa AbstractArray || continue
         push!(resolved, (; name=key, value, node, inputs=state.inputs[key]))
     end
     isempty(resolved) && return brmi, ()
@@ -1455,11 +1534,13 @@ function _brm_broadcast_data_call(f, args::Tuple, kwargs::NamedTuple)
 end
 _brm_broadcast_data_call(call::_BRMBroadcastCall, args::Tuple, kwargs::NamedTuple) =
     call(args...; kwargs...)
-# A data formula call broadcasts over its inputs, except indexing: `x[i]` with
-# a vector of integer positions `i` reads `x` on its own axis, one value per
-# position, so a per-group field is read onto rows (`age[subject]`).
+# A data formula call broadcasts over its inputs, with two exceptions. `x[i]`
+# with a vector of integer positions `i` reads `x` on its own axis, one value per
+# position, so a per-group field is read onto rows (`age[subject]`). A reduction
+# of one value, `mean(x)`, is one number, as it is in a model-scope value.
 _brm_data_call(f, args::Tuple, kwargs::NamedTuple) =
-    _brm_broadcast_data_call(f, args, kwargs)
+    _brm_is_whole_reduction(f, args, kwargs) ? f(only(args)) :
+        _brm_broadcast_data_call(f, args, kwargs)
 _brm_data_call(::typeof(getindex), args::Tuple{AbstractVector,AbstractVector},
                ::NamedTuple{()}) = _brm_gather(args...)
 
@@ -2280,26 +2361,6 @@ function _brm_validate_binomial_response(response::AbstractVector, trials,
     Int.(response)
 end
 
-_brm_wrapper_prefix(::Val{prefix}) where {prefix} = prefix
-_brm_wrapper_prefix(::Val{:*}) = :product
-# Stable, human-readable column name for a wrapped predictor. When the
-# inner is a single NamedColumn we tag with its name; otherwise we hash
-# the expr structure so multiple `protect(...)` summands don't collide.
-_brm_wrapper_col_name(prefix::Symbol, inner::NamedColumn) =
-    Symbol(_brm_wrapper_prefix(Val(prefix)), :_, name(inner))
-_brm_wrapper_col_name(prefix::Symbol, inner) =
-    Symbol(_brm_wrapper_prefix(Val(prefix)), :_expr_,
-           string(hash(_brm_term_key(inner)); base=16)[1:8])
-
-# Emitted column names describe the formula, not its current data values.
-# Hashing a bound column's full parent tree hashed the data vector's identity,
-# so the same model on a copied frame emitted different names, and a replay
-# re-emission could not find its fitted records.
-_brm_term_key(x::NamedColumn) = (:column, name(x))
-_brm_term_key(x::ExprColumn) =
-    (:call, getf(x), map(_brm_term_key, getargs(x)), map(_brm_term_key, getkwargs(x)))
-_brm_term_key(x) = x
-
 # The training fit a replay re-emission reuses: `fitted(label, kind, raw_ref)`
 # returns the constant recorded for that column, or `nothing` to fit it here.
 _brm_unfitted(_label, _kind, _raw_ref) = nothing
@@ -2347,7 +2408,7 @@ function _brm_population_column(term::ExprColumn, fitted=_brm_unfitted)
         values isa AbstractVector{<:Real} || return nothing
         sources = _brm_data_expression_sources(term)
         isempty(sources) && return nothing
-        label = _brm_wrapper_col_name(Symbol(getf(term)), term)
+        label = _brm_expression_col_name(term)
         preprocess = _BRMPopulationPreprocess(
             :protect, nothing, term)
         return (; label, effect_addresses=(label,), effect_block=label,
@@ -2407,16 +2468,6 @@ function _brm_population_column(term::ExprColumn{typeof(getindex)},
        source=first(sources),
        values=_brm_apply_transform(kind, const_, field)[positions], preprocess)
 end
-
-# `standardize(age)[subject]` -> `standardize_age_subject`, `age[subject]` ->
-# `age_subject`: the index keeps the row-level column apart from a transform of
-# the same field on its own axis (`standardize_age`).
-_brm_indexed_col_name(kind, inner, index) = Symbol(
-    isnothing(kind) ? _brm_indexed_name(inner) : _brm_wrapper_col_name(kind, inner),
-    :_, _brm_indexed_name(index))
-_brm_indexed_name(x::NamedColumn) = name(x)
-_brm_indexed_name(x) =
-    Symbol(:expr_, string(hash(_brm_term_key(x)); base=16)[1:8])
 
 _brm_population_column(_term) = nothing
 _brm_population_column(term, _fitted) = _brm_population_column(term)
@@ -3235,6 +3286,7 @@ function _brm_population_design(target::Symbol, terms::Tuple,
                                 obs_name::Union{Nothing,Symbol};
                                 required::Bool=false,
                                 row_source::Union{Nothing,Symbol}=nothing,
+                                membership_source::Union{Nothing,Symbol}=nothing,
                                 fallback_row_source=nothing,
                                 implicit_intercept::Bool=false,
                                 population_columns=_brm_design_columns)
@@ -3265,7 +3317,7 @@ function _brm_population_design(target::Symbol, terms::Tuple,
         end
         append!(raw_columns, columns)
     end
-    isempty(raw_columns) && isnothing(row_source) && begin
+    isempty(raw_columns) && isnothing(row_source) && isnothing(membership_source) && begin
         required && error("BRM backend lowering: predictor `$target` has no terms")
         return nothing
     end
@@ -3278,6 +3330,8 @@ function _brm_population_design(target::Symbol, terms::Tuple,
     elseif isempty(concrete)
         if !isempty(row_sources)
             first(row_sources)
+        elseif !isnothing(membership_source)
+            membership_source
         elseif !isnothing(obs_name)
             obs_name
         else

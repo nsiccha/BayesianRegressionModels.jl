@@ -83,9 +83,13 @@ _sb_julia_stan_builtin(::typeof(LogExpFunctions.logexpm1), args) =
     length(args) == 1 ? (:log_diff_exp, (only(args), 0.0)) : (nothing, args)
 _sb_julia_stan_builtin(::typeof(LogExpFunctions.log1mexp), args) = (:log1m_exp, args)
 _sb_julia_stan_builtin(::typeof(LogExpFunctions.logsumexp), args) = (:log_sum_exp, args)
-# The standard normal CDF and its inverse, one argument each.
-_sb_julia_stan_builtin(::typeof(StatsFuns.normcdf), args) = (:Phi, args)
-_sb_julia_stan_builtin(::typeof(StatsFuns.norminvcdf), args) = (:inv_Phi, args)
+# The standard normal CDF and its inverse, one argument each, and StatsFuns'
+# location-scale forms `normcdf(mu, sigma, x)` and `norminvcdf(mu, sigma, p)`,
+# which the Stan backend computes as StatsFuns does (`brm_normcdf`).
+_sb_julia_stan_builtin(::typeof(StatsFuns.normcdf), args) =
+    length(args) == 3 ? (brm_normcdf, args) : (:Phi, args)
+_sb_julia_stan_builtin(::typeof(StatsFuns.norminvcdf), args) =
+    length(args) == 3 ? (brm_norminvcdf, args) : (:inv_Phi, args)
 _sb_julia_stan_builtin(::typeof(cumsum), args) = (:cumulative_sum, args)
 _sb_julia_stan_builtin(::_BRMMatrixProduct, args) = (:*, args)
 _sb_julia_stan_builtin(::typeof(_brm_dotted_product), args) = (:.*, args)
@@ -211,6 +215,8 @@ end
 _sb_cell_value(x, scope) = x
 function _sb_cell_value(x::Expr, scope)
     if x.head === :call
+        # A list that holds an array (`julia_cells.jl` marks it).
+        _brm_cell_is_list(x) && throw(_sb_array_list_error(_brm_cell_text(_brm_cell_unmarked(x))))
         head = first(x.args)
         callable = _sb_cell_binding(scope, head)
         args = Any[_sb_cell_argument(a, scope) for a in x.args[2:end]]

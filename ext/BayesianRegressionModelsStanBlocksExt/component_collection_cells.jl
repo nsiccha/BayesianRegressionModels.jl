@@ -59,7 +59,7 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     _sb_record_preproc!(data, key, PreprocEntry(:collection_cells,
         _BRMCollectionCellReplay(fits, formal_inputs, prepared), first(axis.path), true))
     submodel = _sb_slic(Expr(:block, model.model.args..., result),
-        Dict{Symbol,Any}(), component.scope, model.observations)
+        Dict{Symbol,Any}(), model)
     rewritten = copy(body)
     rewritten[i] = Expr(:call, :~, lhs, Expr(:call, submodel, Expr(:parameters, arguments...)))
     reads = _brm_cell_value_refs!(Set{Symbol}(), Expr(:block, rewritten...))

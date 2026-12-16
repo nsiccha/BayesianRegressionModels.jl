@@ -503,6 +503,15 @@ function _brm_spl_layout(backend, integrate; declarations=nothing)
         partitioned=_rk_spl_partitioned(backend, integrated))
 end
 
+# The sparse layout has no NLME view. Its packed names identify the prior
+# medians. Leave integrated draws and their covariance coordinates at the
+# unit point in both the width check and the prepared problem.
+function _brm_spl_preparation_point(backend, layout)
+    (; names, population, omega) = layout
+    _brm_nlme_preparation_point(backend, (; coordinates=names), zeros(length(names)),
+        setdiff(population, omega))
+end
+
 # A row's computed scale must be strictly positive and fixed throughout the
 # conditional search. Carry nonnegativity as well: a data mask can be zero in
 # a variance contribution while a positive baseline keeps the sum positive.
@@ -673,8 +682,8 @@ function _brm_sparse_laplace_problem(backend::RKBRMI, integrate; ad_backend, tol
     refusal === nothing || _brm_nlme_error("brm_laplace_problem: integrate = " *
         "$(repr(Tuple(integrate))) needs every observation to be a regression row " *
         "of a supported family or an observation factor, but $refusal")
-    (; records, names, integrated, population, blocks, omega, partitioned) =
-        _brm_spl_layout(backend, integrate; declarations)
+    layout = _brm_spl_layout(backend, integrate; declarations)
+    (; records, names, integrated, population, blocks, omega, partitioned) = layout
     if !screened
         candidates = [(; declaration=_brm_spl_record_declaration(r),
             grouping=_brm_spl_record_group(r)) for r in records]
@@ -686,9 +695,9 @@ function _brm_sparse_laplace_problem(backend::RKBRMI, integrate; ad_backend, tol
     selected = Set(_brm_spl_record_declaration(r) for r in records)
     sampled = any(r -> r.kind in _BRM_SPL_LATENT && _brm_spl_record_declaration(r) ∉ selected,
         _rk_coordinate_records(backend))
+    u0 = _brm_spl_preparation_point(backend, layout)
     backend, responses, promoted = _brm_spl_fixed_scale_rows(backend, records, observations)
     families, ports = _brm_slap_ports(backend, responses)
-    u0 = zeros(Float64, length(names))
     kernels = _rk_slap_kernels(backend, Tuple(ports), (), omega, u0, ad_backend)
     nrows = isempty(responses) ? 0 :
         length(rk_bound_data(backend)[first(responses).response])

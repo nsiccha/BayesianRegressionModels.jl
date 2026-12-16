@@ -359,7 +359,11 @@ function _brm_interpret(::Val{:.}, x::Expr, scope::_BRMScope)
     f = _brm_interpret(target, scope)
     args, kwargs = _brm_arguments(field.args, scope)
     _brm_check_probe_call(f, args, kwargs)
-    isempty(kwargs) ? broadcast(f, args...) : broadcast((xs...) -> f(xs...; kwargs...), args...)
+    result = isempty(kwargs) ? broadcast(f, args...) : broadcast((xs...) -> f(xs...; kwargs...), args...)
+    reader = get(task_local_storage(), _BRM_CELL_READER, nothing)
+    !isnothing(reader) && result isa AbstractArray && isempty(result) &&
+        _brm_cell_record_sample!(reader, result, f, args, kwargs)
+    result
 end
 
 function _brm_interpret(::Val{:tuple}, x::Expr, scope::_BRMScope)
@@ -375,7 +379,12 @@ end
 
 # Array literals lower to the calls lowered code makes: `[a, b]`, `[a b]`,
 # `[a; b]`, `[a b; c d]`, `[a;;]`, and their typed forms `T[a b]`, `T[a; b]`.
-_brm_interpret(::Val{:vect}, x::Expr, scope::_BRMScope) = Base.vect(_brm_values(x.args, scope)...)
+function _brm_interpret(::Val{:vect}, x::Expr, scope::_BRMScope)
+    values = _brm_values(x.args, scope)
+    reader = get(task_local_storage(), _BRM_CELL_READER, nothing)
+    isnothing(reader) || _brm_cell_list!(reader, x, values)
+    Base.vect(values...)
+end
 _brm_interpret(::Val{:hcat}, x::Expr, scope::_BRMScope) = hcat(_brm_values(x.args, scope)...)
 _brm_interpret(::Val{:typed_hcat}, x::Expr, scope::_BRMScope) =
     Base.typed_hcat(_brm_values(x.args, scope)...)

@@ -148,12 +148,12 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         append!(statements, head.body)
         append!(bound, head.bindings)
         merge!(fit_inputs, head.fits)
-        # The declarations are shared. Their level sets, known scales and
-        # predictor geometry can differ even within one variant.
-        records = head.coordinates
+        # Transport shares the declarations without adaptive-only records.
+        # Centering needs each member's own levels, scales and predictor geometry.
+        records = _rk_strip_adaptive_records!(copy(head.coordinates))
         level_records = head.levels
         plans = Tuple(p.plan for p in programs)
-        project = any(r -> r.kind in (:ranef, :stratified_ranef), records)
+        project = any(r -> r.kind in (:ranef, :stratified_ranef, :r2d2_ranef), head.coordinates)
         if project || any(r -> r.kind === :hsgp, records)
             for p in programs
                 push!(adaptive, (; source=project ? p.source : nothing, p.coordinates))

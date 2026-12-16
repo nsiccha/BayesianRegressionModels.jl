@@ -550,7 +550,7 @@ end
     @test (b.n_terms, b.n_groups) == (2, 4)
     c = ranef_coordinates(b, unc_strat)
     @test size(c) == (2, 4)
-    # Stanford-style round-trip: write distinctive values through the
+    # Stan-style round-trip: write distinctive values through the
     # coordinates, read the carrier back via the model's own constrain.
     theta = zeros(BS.param_unc_num(strat_sm))
     for g in 1:4, t in 1:2

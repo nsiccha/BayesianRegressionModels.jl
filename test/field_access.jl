@@ -70,3 +70,28 @@ end
     @test fa_stanc_ok(m(df))
     @test fa_finite(m(df))
 end
+
+# The printer used to hide a call to a missing column named `:`. Check the
+# range in the bound model as well as both indices in its printed card.
+@testset "index access — a bare colon preserves a range in the same block" begin
+    df = (; x = [1.0, 2.0, 3.0, 4.0], y = [8.5, 9.5, 12.0, 14.0])
+    builder = @brm begin
+        sigma ~ Exponential(1.0)
+        state = fa_matrix(x)
+        head = sum(x[1:3])
+        y .~ Normal.(state[:, 1] .+ head, sigma)
+    end
+    @test brm_columns(builder) == (:x, :y)
+    brmi = builder(df)
+    @test !haskey(brmi.operations, Symbol(":"))
+    sum_call = last(getargs(parent(brmi.operations.head)))
+    slice = only(getargs(sum_call))
+    indices = last(getargs(slice))
+    @test getf(indices) === Colon()
+    @test getargs(indices) == (1, 3)
+    printed = string(structure_of(brmi))
+    @test occursin("x[1:3]", printed)
+    @test occursin("state[:, 1]", printed)
+    @test fa_stanc_ok(brmi)
+    @test fa_finite(brmi)
+end

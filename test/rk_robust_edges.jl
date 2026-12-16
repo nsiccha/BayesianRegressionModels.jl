@@ -186,7 +186,7 @@ end
     brmi = @brm (; t=[[1.0]], y=[[1.0]], intercept=[0.2], slope=[0.1]) begin
         sigma ~ Exponential(1)
         pred ~ kernel(t, intercept, slope, y) do ts, a, b, yy
-            mu = a + b * ts
+            mu = a .+ b * ts
             yy ~ normal(mu, sigma)
             mu
         end
@@ -255,7 +255,8 @@ end
 
 # General kernel oracles on the SB side use the same public linear panel
 # fixtures as RK parity. Historical PK implementations remain in Git and
-# belong to a downstream package. SB cells use undotted SLIC arithmetic.
+# belong to a downstream package. The vector cell adds its scalar intercept
+# at every time point, including when the subject has only one observation.
 # Convention: value at constrained sigma=1.0 (u=[0.0])
 # equals the oracle; the unconstrained gradient equals the constrained
 # oracle gradient + 1 (exp-Jacobian).
@@ -273,7 +274,7 @@ const _SCALAR_CELL_COLS = (;
     brmi = @brm _VECTOR_CELL_COLS begin
         sigma ~ Exponential(1)
         pred ~ kernel(t, intercept, slope, y) do ts, a, b, yy
-            mu = a + b * ts
+            mu = a .+ b * ts
             yy ~ normal(mu, sigma)
             mu
         end
