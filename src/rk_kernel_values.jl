@@ -1473,6 +1473,27 @@ Base.@nospecializeinfer function _brm_rk_composed_kernel_plan(@nospecialize(brmi
     plan
 end
 
+# An omitted response has no rows to index. A groups(g) plate already has
+# a row partition. Otherwise use a design vector or predictor, never the
+# private input port of a response, even if a sibling was measured.
+function _rk_nested_design_axis(kernel, observation)
+    observation.input.kind === :gather && return observation.input.rows
+    for input in kernel.inputs
+        input.kind === :element || continue
+        name = input.source
+        if input.column !== nothing
+            name === input.column || continue
+            data = get(kernel.columns, name, nothing)
+            data isa AbstractVector && !(data isa _BRMAbsentResponse) || continue
+        end
+        any(o -> o.source === name, kernel.observations) && continue
+        any(o -> o.source === name, kernel.scan_observed) && continue
+        return name
+    end
+    throw(ArgumentError("RK backend: omitted response `$(observation.source)` needs an " *
+        "independent plate axis. Index a design column or predictor with `eachindex`."))
+end
+
 function _rk_with_kernel_observations(plan, kernels, program)
     observations = Any[plan.observations...]
     taken = union(Set{Symbol}(keys(plan.columns)),
@@ -1517,6 +1538,8 @@ function _rk_with_kernel_observations(plan, kernels, program)
             axis = something(kernel.cell_column, observation.source)
             if kernel.cell_column !== nothing
                 get!(plan.columns, axis, program.context.data[axis])
+            elseif _rk_omitted_column(response)
+                axis = _rk_nested_design_axis(kernel, observation)
             end
             cells = Dict{Symbol,Symbol}(route.ref => route.ref
                 for route in (routes..., bound_routes...) if route.route in (:input, :plate))
@@ -2320,8 +2343,9 @@ end
 
 _rk_observation_input_cells(observation, cells) = observation
 function _rk_observation_input_cells(observation::_RKNestedObservation, cells)
+    axis = get(cells, observation.axis, observation.axis)
     _RKNestedObservation(observation.observation, Dict{Symbol,Symbol}(
-        name => get(cells, source, source) for (name, source) in observation.cells), observation.axis)
+        name => get(cells, source, source) for (name, source) in observation.cells), axis)
 end
 
 # A per-subject observation reads its kernel's cells entry by entry, and RK's

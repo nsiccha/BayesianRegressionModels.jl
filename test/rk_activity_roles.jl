@@ -376,3 +376,40 @@ end
     expected = rk_draw_values(reprocess(fit, design), U, (:a_loc,)).a_loc
     @test values ≈ expected
 end
+
+@stestset "omitted nested responses share the design axis on replay" begin
+    paired = @brm begin
+        sigma ~ Exponential(1)
+        ya .~ Normal.(0.0, sigma)
+        @plate for i in eachindex(t)
+            yc[i] .~ Normal.(t[i], sigma)
+            yd[i] .~ Normal.(t[i], sigma)
+        end
+    end
+    rows = (; t=[[0.0, 1.0], [2.0]], ya=[0.1, -0.2],
+        yc=[[0.3, 1.4], [2.3]], yd=[[-0.2, 0.9], [1.8]])
+    sparse = (; rows.t, rows.ya)
+    full = RKBRMI(paired(rows))
+    @test occursin("eachindex(yc)", rkppl_source(full))
+    @test occursin("eachindex(yd)", rkppl_source(full))
+    @test reprocess(full, sparse).model === full.model
+    fit = RKBRMI(paired(sparse))
+    roles = authored_roles(rk_bound_plan(fit))
+    @test :ya in roles.observed
+    @test all(in(roles.generated), (:yc, :yd))
+    @test !haskey(rk_bound_data(fit), :yc)
+    @test !haskey(rk_bound_data(fit), :yd)
+    @test BRM._rk_likelihood_reader(fit)([0.0]) ≈ sum(logpdf.(Normal(), rows.ya))
+
+    for t in (rows.t, [Float64[], [3.0, 4.0, 5.0]])
+        replay = reprocess(fit, (; t, rows.ya))
+        @test replay.model === fit.model
+        for site in (:yc, :yd)
+            draw = prepare_generated(rk_bound_plan(replay), (site,))
+            values = draw((; sigma=0.5), Xoshiro(12))[site]
+            @test length.(values) == length.(t)
+            rng = Xoshiro(12)
+            @test values == [[rand(rng, Normal(x, 0.5)) for x in cell] for cell in t]
+        end
+    end
+end

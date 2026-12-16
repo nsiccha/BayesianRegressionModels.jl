@@ -30,10 +30,10 @@ end
         sd(:, p) ~ Exponential(1)
         loc ~ kernel(z, x, y, slope) do zz, xx, yy, b
             base = inv_logit(xx .* b)
-            shifted = b + base
-            shifted_twice = shifted + b
-            shifted_back = shifted_twice - b
-            mu = shifted_back + 0.5 .* (b - base)
+            shifted = b .+ base
+            shifted_twice = shifted .+ b
+            shifted_back = shifted_twice .- b
+            mu = shifted_back + 0.5 .* (b .- base)
             sigma = inv_logit(b)
             zz ~ normal(mu, sigma)
             yy ~ normal(mu, sigma)
@@ -46,8 +46,12 @@ end
         !isempty(d.context), generative_plan(sb).declarations)
     backend = check_rk_source_roundtrip(RKBRMI(brmi))
     @test backend.plan isa BRM._RKValuePlan
-    @test BRM._rk_observed_names(backend.plan) == (:y,)
-    @test !haskey(backend.plan.columns, :z)
+    roles = authored_roles(rk_bound_plan(backend))
+    @test roles.observed == [:y]
+    @test :z in roles.generated
+    bound = rk_bound_data(backend)
+    @test bound.y == data.y
+    @test !haskey(bound, :z)
     view = brm_nlme_view(backend)
     @test view.group === :subject
     @test view.levels == [1, 2]
@@ -226,8 +230,12 @@ end
     for (selection, active, held) in ((:yy, :z, :y), (:z, :y, :z))
         backend = check_rk_source_roundtrip(RKBRMI(brmi; held_out=selection))
         @test coordinate_names(backend.model.layout) == [:shift]
-        @test BRM._rk_observed_names(backend.plan) == (active,)
-        @test !haskey(BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan)), held)
+        roles = authored_roles(rk_bound_plan(backend))
+        @test issetequal(roles.observed, (:y, :z))
+        @test held ∉ roles.generated
+        bound = BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan))
+        @test bound[active] == data[active]
+        @test !haskey(bound, held)
         @test_throws "holds out $held" rk_logdensity_problem(backend;
             ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out=selection)
@@ -256,7 +264,12 @@ end
         end
     end
     backend, problem = consumer_problem(brmi)
-    @test BRM._rk_observed_names(backend.plan) == (:y,)
+    roles = authored_roles(rk_bound_plan(backend))
+    @test roles.observed == [:y]
+    @test :z in roles.generated
+    bound = rk_bound_data(backend)
+    @test bound.y == data.y
+    @test !haskey(bound, :z)
     @test coordinate_names(backend.model.layout) == [:shift]
     stan = consumer_stan(brmi, "kernel-unbound-response")
     oracle(u) = logpdf(Normal(), u[1]) +
