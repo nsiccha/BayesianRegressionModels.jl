@@ -26,12 +26,14 @@ function _brm_svi_gaussian_scale(scale, parameters)
     false
 end
 
-function _brm_svi_gaussian_kernel(kernel::_RKPreparedKernelAssignment, predictors, parameters)
+function _brm_svi_gaussian_kernel(kernel::_RKPreparedKernelAssignment, predictors, parameters,
+        observed)
     _brm_svi_gaussian_require(isempty(kernel.body) && kernel.collected === nothing &&
         isempty(kernel.outputs) && isempty(kernel.scan_observed),
         "UncertifiedPlateBody: only direct observation-only plates are certified")
     routes = Dict{Symbol,NamedTuple}()
     for o in kernel.observations
+        o.source in observed || continue
         _brm_svi_gaussian_require((o.callable === Normal || _brm_stan_family(o.callable) === :normal) &&
             length(o.arguments) == 2 && o.weight === nothing && o.modifier === nothing && isempty(o.bounds),
             "UnsupportedObservation: plate requires an unmodified Normal law")
@@ -61,7 +63,7 @@ function _brm_svi_gaussian_kernel(kernel::_RKPreparedKernelAssignment, predictor
     end
     routes
 end
-_brm_svi_gaussian_kernel(kernel, predictors, parameters) =
+_brm_svi_gaussian_kernel(kernel, predictors, parameters, observed) =
     _brm_svi_gaussian_error("UncertifiedAssignment: only direct observation plates are certified")
 
 # Abstract dependence on the integrated coordinates: false is independent,
@@ -122,49 +124,55 @@ function _brm_svi_gaussian_conditional(kernel::_RKPreparedKernelAssignment, valu
 end
 
 function _brm_svi_gaussian_assignment!(values, conditional, routes,
-        assignment::_BRMPreparedAssignment, predictors, parameters, outputs)
+        assignment::_BRMPreparedAssignment, context)
     affine = _brm_svi_gaussian_affine(assignment.expression, values)
     _brm_svi_gaussian_require(affine !== nothing,
         "UncertifiedAssignment: $(assignment.name) is not structurally affine")
     values[assignment.name] = affine
 end
 function _brm_svi_gaussian_assignment!(values, conditional, routes,
-        kernel::_RKPreparedKernelAssignment, predictors, parameters, outputs)
+        kernel::_RKPreparedKernelAssignment, context)
+    (; predictors, parameters, outputs, observed) = context
     if _brm_svi_gaussian_conditional(kernel, values)
         push!(conditional, kernel.name)
         for name in (kernel.name, kernel.cells, outputs[kernel.name]...)
             values[name] = false
         end
         # These are the argument bindings emitted by this independent cell.
-        for o in kernel.observations, (name, arg) in zip(o.argument_names, o.arguments)
-            values[_rk_kernel_cell_argument(kernel, name, arg).ref] = false
+        for o in kernel.observations
+            o.source in observed || continue
+            for (name, arg) in zip(o.argument_names, o.arguments)
+                values[_rk_kernel_cell_argument(kernel, name, arg).ref] = false
+            end
         end
     else
-        current = _brm_svi_gaussian_kernel(kernel, predictors, parameters)
+        current = _brm_svi_gaussian_kernel(kernel, predictors, parameters, observed)
         _brm_svi_gaussian_require(isempty(intersect(keys(routes), keys(current))),
             "AmbiguousObservation: multiple plate routes")
         merge!(routes, current)
     end
 end
-_brm_svi_gaussian_assignment!(values, conditional, routes, assignment,
-    predictors, parameters, outputs) =
+_brm_svi_gaussian_assignment!(values, conditional, routes, assignment, context) =
     _brm_svi_gaussian_error("UncertifiedAssignment: $(assignment.name) has no dependency certificate")
 
-function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, parameters, unfitted)
+function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, parameters,
+        unfitted, observed)
     _brm_svi_gaussian_require(isempty(plan.completions), "UnsupportedCompletion: missing-value completion")
     routes = Dict{Symbol,NamedTuple}()
     values = _brm_svi_gaussian_values(plan, predictors, parameters)
     conditional = Set{Symbol}()
-    outputs = _rk_kernel_output_names(plan)
+    # A plate can emit both measured and generated responses. Its routes
+    # and the lowered observations must use the same activity selection.
+    context = (; predictors, parameters, outputs=_rk_kernel_output_names(plan), observed)
     for assignment in plan.assignments
         # A plate can also contain observations. Only skip a plain definition.
         assignment isa _BRMPreparedAssignment && assignment.name in unfitted && continue
-        _brm_svi_gaussian_assignment!(values, conditional, routes,
-            assignment, predictors, parameters, outputs)
+        _brm_svi_gaussian_assignment!(values, conditional, routes, assignment, context)
     end
     used = Set{Symbol}()
-    _brm_svi_gaussian_require(!isempty(plan.observations), "MissingObservation: no Gaussian observations")
-    for o in plan.observations
+    observations = filter(o -> o.name in observed, plan.observations)
+    _brm_svi_gaussian_require(!isempty(observations), "MissingObservation: no Gaussian observations")
+    for o in observations
         _brm_svi_gaussian_require(!(o isa _RKScanObservation), "UnsupportedObservation: scan")
         d = o.distribution
         _brm_svi_gaussian_require(d isa _BRMPreparedExpr &&
@@ -195,9 +203,11 @@ function _brm_svi_gaussian_observations(plan::_RKValuePlan, predictors, paramete
     _brm_svi_gaussian_require(used == Set(keys(routes)), "UncertifiedObservationRoute: unused plate observation")
     conditional
 end
-function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, parameters, unfitted)
-    _brm_svi_gaussian_require(!isempty(plan.responses), "MissingObservation: no Gaussian observations")
-    for o in plan.responses
+function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, parameters,
+        unfitted, observed)
+    responses = filter(o -> o.response in observed, plan.responses)
+    _brm_svi_gaussian_require(!isempty(responses), "MissingObservation: no Gaussian observations")
+    for o in responses
         _brm_svi_gaussian_require(o.family === :gaussian && o.link === :identity &&
             o.predictor in predictors && o.scale_predictor === nothing && o.weights === nothing &&
             o.evidence.kind === :none && o.mi_jobs === nothing && o.interval === nothing,
@@ -207,7 +217,7 @@ function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, par
     end
     Set{Symbol}()
 end
-_brm_svi_gaussian_observations(plan, predictors, parameters, unfitted) =
+_brm_svi_gaussian_observations(plan, predictors, parameters, unfitted, observed) =
     _brm_svi_gaussian_error("UnsupportedPlan: held-out or unknown observation plan")
 
 """Certify an affine Gaussian block without evaluating a density or its derivatives.
@@ -232,7 +242,8 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
     end
     # Check every prior and definition except those RKPPL explicitly
     # excludes from the fit. A fitted declaration can have zero coordinates.
-    unfitted = _rk_unfitted_names(_rk_bound_roles(backend))
+    roles = _rk_bound_roles(backend)
+    unfitted = _rk_unfitted_names(roles)
     _brm_svi_gaussian_require(all(a -> a.name in unfitted, reg.assignments) && fit_inputs &&
         isempty(reg.r2d2_priors) && isempty(reg.horseshoe_priors) &&
         all(p -> p.name in unfitted, reg.vector_parameters),
@@ -269,7 +280,8 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
                 "UncertifiedUnitDesign: requires fixed intercept or continuous column")
         end
     end
-    conditional = _brm_svi_gaussian_observations(plan, predictors, parameters, unfitted)
+    conditional = _brm_svi_gaussian_observations(plan, predictors, parameters,
+        unfitted, Set(roles.observed))
     records = _rk_coordinate_records(backend)
     prior = Dict{Int,Tuple{Float64,Float64}}()
     field = Int[]
