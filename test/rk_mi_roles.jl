@@ -133,6 +133,9 @@ end
     @test allunique(first(y[k].y_mis) for k in axes(U, 2))
     @test rk_draw_values(rk, rk_generated_draws(rk, U; seed=3), (:y,)).y == y
     @test rk_draw_values(rk, rk_generated_draws(rk, U; seed=5), (:y,)).y != y
+    expected = copy(y[1].y_mis)
+    y[1].y_mis[1] = NaN
+    @test rk_draw_values(rk, batch, (:y,)).y[1].y_mis == expected
 end
 
 @stestset "a completion a likelihood term reads is sampled" begin
