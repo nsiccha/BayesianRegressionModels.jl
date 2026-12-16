@@ -115,12 +115,24 @@ end
             consumer_problem(without(SLF.BASE))
         names = coordinate_names(rk.model.layout)
         @test names == coordinate_names(rk_free.model.layout)
+        # A treatment-coded reference level contributes exactly zero on
+        # each row (brm-use, RK names). Query that contribution directly
+        # when it stands alone, or compare the two means before scoring.
+        isolated = with === SLF.summand || with === SLF.observed
+        target = with === SLF.summand ? :shift : :mu
+        predict = prepare_query(rk.model, rk_bound_plan(rk), (target,))
+        predict_free = isolated ? nothing :
+            prepare_query(rk_free.model, rk_bound_plan(rk_free), (:mu,))
         rng = Xoshiro(11)
         for u in (zeros(length(names)), randn(rng, length(names)), randn(rng, length(names)))
             saved = copy(u)
             value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
             free_value, free_gradient = LogDensityProblems.logdensity_and_gradient(free, u)
-            @test value == free_value
+            expected = isolated ? zeros(SLF.N) : Base.invokelatest(predict_free, u)
+            @test Base.invokelatest(predict, u) == expected
+            # The two graphs can sum log densities in different orders.
+            @test isfinite(value) && isfinite(free_value)
+            @test value ≈ free_value rtol=4eps(Float64)
             @test gradient ≈ free_gradient atol=1e-12 rtol=1e-12
             @test isequal(u, saved)
         end
