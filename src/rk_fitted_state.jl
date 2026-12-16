@@ -1565,12 +1565,15 @@ end
 """
     RKBRMI(brmi::BRMI, state::BRMFittedState; resample_groups=(), held_out=<the fit's>)
 
-A fitted model's RK backend on the data of `brmi` (`builder(design)`), with the
-fit's frozen preprocessing taken from `state` ([`brm_fitted_state`](@ref)) and
-no training data. Its program and coordinates are the fit's, and its bound
+Rebuild the fitted RK backend on the data in `brmi` (`builder(design)`).
+The frozen preprocessing in `state` ([`brm_fitted_state`](@ref)) can include
+a whole training vector or matrix used as a prior argument. The caller
+need not supply the original training table.
+
+The backend keeps the fit's program and coordinates. Its bound
 inputs and graph values equal those of `reprocess(rk, design; resample_groups,
-held_out)` on the training fit `rk`. The fit-role inputs (`x_fit`) are not
-bound: the values the program fits from them are bound frozen in their place.
+held_out)` on the training fit `rk`. Replay binds the frozen values computed
+from the fit-role inputs (`x_fit`).
 [`reprocess`](@ref) and [`rk_design_binder`](@ref) on the result replay further
 designs from `state` as well. `brmi` must be the fit's model (the same
 declaration); a design `reprocess` refuses is refused with the same error.
