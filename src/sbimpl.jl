@@ -3817,6 +3817,29 @@ function _sb_reprocess_submodel_hook!(new_data, new_preproc, handled, key::Symbo
     nothing
 end
 
+# A frozen replay cannot change a scalar upper bound of a floor-marked
+# prior. Read the value Stan actually uses, including after a fresh replay.
+# A declared constant already has a replay value of its own.
+function _sb_frozen_hsgp_bound!(values, sb, df, entry)
+    bound = get(entry.const_, :floor_upper, nothing)
+    isnothing(bound) && return
+    source = get(bound, :source, nothing)
+    source isa NamedColumn && parent(source) isa DataColumn || return
+    field = name(source)
+    haskey(values, field) && return
+    fitted = get(sb.data, field, nothing)
+    fitted isa Real || return
+    if _brm_df_has_column(df, field)
+        supplied = _brm_df_column(df, field)
+        isequal(supplied, fitted) || throw(ArgumentError(
+            "sbimpl: reprocess: `$(bound.statement)` uses the fitted prior input " *
+            "`$field = $(repr(fitted))`, but the new data supplies $(repr(supplied)). " *
+            "Omit `$field` or use `freeze_constants=false` to change the prior."))
+    else
+        values[field] = fitted
+    end
+end
+
 # A replay's data with every constant and every data-only assignment of the
 # model (`_brm_resolve_data_assignments`) evaluated on its rows, so each record
 # that reads one by name reads its replay value. A constant keeps its fitted
@@ -3828,16 +3851,22 @@ end
 # something reads it.
 function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
     prefix = "sbimpl: reprocess"
-    constants = Dict{Symbol,Any}()
+    inputs = Dict{Symbol,Any}()
     for (key, e) in sb.preproc
         e.kind === :constant || continue
         # A copy, as the record binds: the fitted array is never aliased.
-        constants[key] = copy(_sb_replayed_constant(key, e, df, freeze))
+        inputs[key] = copy(_sb_replayed_constant(key, e, df, freeze))
     end
-    source = isempty(constants) ? sb.parent :
-        _brm_rebind_brmi(sb.parent, _BRMConstantSubstitution(constants))
-    base = _BRMReplayData(df, constants)
-    values = Dict{Symbol,Any}(constants)
+    source = isempty(inputs) ? sb.parent :
+        _brm_rebind_brmi(sb.parent, _BRMConstantSubstitution(inputs))
+    # A data-only assignment may read the same omitted field as the prior.
+    if freeze
+        for (_, entry) in sb.preproc
+            entry.kind === :hsgp && _sb_frozen_hsgp_bound!(inputs, sb, df, entry)
+        end
+    end
+    base = _BRMReplayData(df, inputs)
+    values = copy(inputs)
     for (key, op) in _brm_operation_entries(source)
         assignment = _brm_assignment_column(op)
         (assignment === nothing || hasproperty(df, key)) && continue

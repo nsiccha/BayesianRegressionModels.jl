@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.40
+
+- **Breaking:** Frozen SBBRMI replay now refuses a changed data scalar used
+  as the upper bound of a length-scale prior with `length_scale_floor`.
+  Previously the check read the new value while Stan kept the fitted one.
+  Omit the field to keep the fitted prior or use `freeze_constants=false`
+  to fit with the new bound.
+
 ## 0.3.39
 
 - BRM now accepts ReactiveKernels 0.2 alongside 0.1.704 and later 0.1
