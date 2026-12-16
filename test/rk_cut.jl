@@ -218,6 +218,33 @@ end
         joint, up, draws; ad_backend=AD)
 end
 
+@stestset "a coordinate cut keeps active effects at equal likelihoods" begin
+    # At time zero every value of the elimination rate has the same
+    # likelihood. The upstream model still fits the elimination rate.
+    data = merge(DATA, (; t_pk=zero.(T_PK)))
+    joint = RKBRMI(CutModels.joint(data))
+    up = RKBRMI(CutModels.joint(Base.structdiff(data, NamedTuple{(:y_pd,)})))
+    @test BRM._rk_layout_coordinate_names(up) == UP_NAMES
+    family = brm_cut_family(joint, up, U; ad_backend=AD)
+    @test family.names == COORD.names
+    @test family.upstream == U
+end
+
+@stestset "a shared Student-t block cannot pin a downstream margin" begin
+    model = @brm begin
+        a_loc ~ 1 + (1 | p | subject)
+        b_loc ~ 1 + (1 | p | subject)
+        ranef(:, p) ~ TDist(4.0)
+        ya .~ Normal.(a_loc, 0.5)
+        yb .~ Normal.(b_loc, 0.5)
+    end
+    data = (; subject=[1, 1, 2, 2], ya=[0.1, 0.2, 0.3, 0.4])
+    up = RKBRMI(model(data))
+    joint = RKBRMI(model(merge(data, (; yb=ones(4)))))
+    draws = zeros(up.model.layout.total, 2)
+    @test_throws "downstream predictors b_loc" brm_cut_family(joint, up, draws; ad_backend=AD)
+end
+
 @stestset "a cut fits with independent fits per conditional" begin
     function independent(targets, starts, features)
         results = adaptive_warmup_mcmc([Xoshiro(k) for k in eachindex(targets)],
