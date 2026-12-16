@@ -489,7 +489,13 @@ end
         bound = rk_bound_plan(replay)
         @test :y in authored_roles(bound).observed
         @test :z in authored_roles(bound).generated
-        @test !haskey(rk_bound_data(replay), :y)
+        # The fit observed y, so a design without y retains its shape
+        # and cannot score it. The generated z needs no input column.
+        inputs = rk_bound_data(replay)
+        @test length(inputs.y) == length(design.t)
+        @test !haskey(inputs, :z)
+        @test_throws ReactiveKernelsPPL.ContractValidationError prepare_query(
+            replay.model, bound, :likelihood)
         rng = Xoshiro(12)
         expected = [[rand(rng, Normal(x + 0.5, 1.0)) for x in cell] for cell in design.t]
         @test prepare_generated(bound, (:z,))((; a=0.5), Xoshiro(12)).z == expected
