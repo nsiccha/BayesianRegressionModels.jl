@@ -1099,11 +1099,17 @@ end
 # and sizes its vector. Read its frozen arguments under the names the
 # stored program actually used, including fresh names for Gaussian
 # arguments. This also covers earlier states and leaves the state intact.
-Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize(retained))
-    # Earlier Diagonal(v) priors stored literal standard deviations. Identify
-    # the argument by the name its law reads, even if the name was freshened.
-    literals = Set{Symbol}()
-    fits = state.fits
+Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize(retained),
+        collections)
+    # Resolve only the saved law arguments. The full program check below
+    # still compares the model and the inputs in the fitted spelling.
+    arguments = Dict{Tuple{Symbol,Symbol},Any}()
+    # Even without a frozen value, a prior can have a literal scale or a
+    # checked input in the saved program.
+    has_values = !isempty(retained) || any(line -> occursin(" = [", line) ||
+        occursin("prior_input_", line), state.program)
+    definitions = Dict{Symbol,Any}()
+    statements = Any[]
     for line in state.program
         # Older programs held an indirect predictor input as a checked
         # prior array. A computed column can appear here without a raw
@@ -1111,19 +1117,44 @@ Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize
         if startswith(line, "input: prior_input_")
             name = _rk_program_line_name(line)
             name === nothing && continue
-            fits === state.fits && (fits = copy(fits))
-            fits[(:prior_input, Symbol(chopprefix(name, "prior_input_")))] = true
+            arguments[(:prior_input, Symbol(chopprefix(name, "prior_input_")))] = true
+        elseif !has_values
             continue
+        elseif startswith(line, "definition: ") && occursin('~', line)
+            definition = Meta.parse(chopprefix(line, "definition: "); raise=false)
+            Meta.isexpr(definition, :(=), 2) &&
+                _rk_definition_name(definition) isa Symbol || continue
+            part = _rk_definition_parts(definition)
+            definitions[part.name] = part
+        elseif startswith(line, "statement: ") && (occursin('~', line) || occursin(" = [", line))
+            push!(statements, Meta.parse(chopprefix(line, "statement: "); raise=false))
         end
-        startswith(line, "statement: ") && occursin(" = [", line) || continue
-        stmt = Meta.parse(chopprefix(line, "statement: "); raise=false)
-        Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Symbol &&
-            Meta.isexpr(stmt.args[2], :vect) && push!(literals, stmt.args[1])
     end
-    isempty(retained) && isempty(literals) && return fits
-    for line in state.program
-        startswith(line, "statement: ") && occursin("Normal", line) || continue
-        stmt = Meta.parse(chopprefix(line, "statement: "); raise=false)
+    has_values && _rk_scoped_prior_arguments!(arguments, statements, definitions, retained, "",
+        collections)
+    isempty(arguments) ? state.fits : merge(state.fits, arguments)
+end
+
+# Fitted values are hoisted out of components. Follow the saved call's
+# arguments back into the body, under the same path as _brm_component_replay_scope.
+Base.@nospecializeinfer function _rk_scoped_prior_arguments!(arguments, statements, definitions,
+        @nospecialize(retained), prefix, collections)
+    # Earlier Diagonal(v) priors stored literal standard deviations.
+    literals = Set{Symbol}()
+    for stmt in statements
+        Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Symbol || continue
+        name, value = stmt.args
+        Meta.isexpr(value, :vect) && push!(literals, name)
+        # In a component an older checked input was a formal argument,
+        # read under its local name even when the caller renamed it.
+        isempty(prefix) && continue
+        Meta.isexpr(value, :call, 2) && first(value.args) === :copy || continue
+        startswith(string(name), "prior_") || continue
+        source = Symbol(chopprefix(string(name), "prior_"))
+        last(value.args) === _rk_prior_array_input(source) &&
+            (arguments[(:prior_input, Symbol(prefix, source))] = true)
+    end
+    for stmt in statements
         Meta.isexpr(stmt, :call, 3) || continue
         op, lhs, law = stmt.args
         op in (:~, :.~) && Meta.isexpr(lhs, :ref, 2) && lhs.args[1] isa Symbol || continue
@@ -1131,19 +1162,64 @@ Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize
         call === nothing && continue
         family, args, _ = call
         family in (:MvNormal, :Normal) && length(args) == 2 || continue
+        target = Symbol(prefix, lhs.args[1])
         if family === :Normal && args[2] isa Symbol && args[2] in literals
-            # Emit the original spelling. The full program check below still
-            # compares the values and the dimension against the saved ones.
-            fits === state.fits && (fits = copy(fits))
-            fits[(:literal_prior_scale, lhs.args[1])] = true
+            arguments[(:literal_prior_scale, target)] = true
         end
         for (tag, arg) in zip((:mvnormal_mean, :mvnormal_scale), args)
             arg isa Symbol && haskey(retained, arg) || continue
-            fits === state.fits && (fits = copy(fits))
-            fits[(tag, lhs.args[1])] = retained[arg]
+            arguments[(tag, target)] = retained[arg]
         end
     end
-    fits
+    isempty(definitions) && return nothing
+    calls = Tuple{Any,Expr}[]
+    for stmt in statements
+        _rk_law_calls!(calls, stmt)
+    end
+    for (lhs, rhs) in calls
+        callee = first(rhs.args)
+        # A definition cannot call itself in a valid program. Exclude it
+        # while following this path, then allow another call to the same body.
+        part = pop!(definitions, callee, nothing)
+        part === nothing && continue
+        body = _brm_source_statements!(Any[], part.statements)
+        if lhs isa Symbol
+            inputs = _rk_component_prior_inputs(retained, part.parameters, rhs)
+            _rk_scoped_prior_arguments!(arguments, body, definitions, inputs,
+                string(prefix, lhs, "."), collections)
+        elseif Meta.isexpr(lhs, :ref, 2)
+            # A collection shares one body. Its axis gives the members even
+            # when all scales were saved as literals in that body.
+            target, index = lhs.args
+            for axis in collections
+                !isempty(axis.path) && last(axis.path) === target || continue
+                for i in eachindex(axis)
+                    inputs = _rk_component_prior_inputs(retained, part.parameters, rhs, index, i)
+                    _rk_scoped_prior_arguments!(arguments, body, definitions, inputs,
+                        string(prefix, target, ".", i, "."), collections)
+                end
+            end
+        end
+        definitions[callee] = part
+    end
+    nothing
+end
+
+# An indexed actual supplies one value per member. A plain vector
+# argument is still a whole vector in every call.
+Base.@nospecializeinfer function _rk_component_prior_inputs(@nospecialize(retained),
+        parameters, rhs, index=nothing, position=nothing)
+    inputs = Dict{Symbol,Any}()
+    for (formal, arg) in zip(parameters, rhs.args[2:end])
+        formal isa Symbol || continue
+        if arg isa Symbol && haskey(retained, arg)
+            inputs[formal] = retained[arg]
+        elseif index !== nothing && Meta.isexpr(arg, :ref, 2) &&
+                arg.args[2] === index && arg.args[1] isa Symbol && haskey(retained, arg.args[1])
+            inputs[formal] = retained[arg.args[1]][position]
+        end
+    end
+    inputs
 end
 
 # The plan of `new_data` under the exported fits alone, as `reprocess` plans it
@@ -1200,7 +1276,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     end
     training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
     retained = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
-    fits = _rk_replay_prior_arguments(state, retained.values)
+    fits = _rk_replay_prior_arguments(state, retained.values, _brm_collection_axes(rebound))
     frozen = _BRMFrozenReplay(training, groups, fits, record)
     # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
     planning = _RKFrozenPlanning(rebound, held_out, state.constants, nothing,

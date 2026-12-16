@@ -120,6 +120,35 @@ shrunk(d) = @brm d begin
     effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
     y .~ Normal.(mu, sigma)
 end
+@brm function trend(t, t2)
+    tt = t .+ t2
+    mu ~ 0 + tt
+    z ~ MvNormal(zeros(3), mean(t))
+    return mu .+ z[1]
+end
+@brm function nested_trend(t, t2)
+    inner ~ trend(t, t2)
+    return inner
+end
+const trends = @brm begin
+    left ~ nested_trend(x, x2)
+    right ~ trend(x2, x)
+    y .~ Normal.(left + right, 0.7)
+end
+
+@brm function reading(record)
+    tt = record.x .+ record.x2
+    mu ~ 0 + tt
+    z ~ MvNormal(record.x, 0.8)
+    return sum(mu) + z[1]
+end
+const readings = @brm begin
+    for entry in records
+        values_here[entry.id] ~ reading(entry)
+    end
+    y .~ Normal.(values_here, 0.7)
+end
+
 completed(d) = @brm d begin
     sigma ~ Exponential(1)
     mi(xm) .~ LogNormal.(0.5, 0.6)
@@ -356,6 +385,44 @@ end
     end)
     state = brm_fitted_state(RKBRMI(linear(TRAIN)))
     @test_throws "matches no `hsgp(x)` term" RKBRMI(required(TRAIN), state)
+end
+
+@stestset "saved component priors keep each call's training rows" begin
+    train = (; x=[0.6, 0.2, 0.9], x2=[1.0, 1.1, 0.9], y=[-0.1, 0.3, 1.0])
+    design = (; x=[-0.8, -0.2], x2=[-0.8, -1.2], y=[0.4, 0.5])
+    # Both training means give valid scales. Both new means would be invalid.
+    @test_throws "needs σ > 0" RKBRMI(FM.trends(design))
+    panels(d) = (; records=[(; id=:a, x=d.x, x2=d.x2),
+        (; id=:b, x=2 .* d.x[2:end], x2=d.x2[2:end])], y=d.y[1:2])
+    @testset "$name" for (name, build, data, future) in (
+            ("nested calls", FM.trends, train, design),
+            ("ragged records", FM.readings, panels(train), panels(design)))
+        fit = RKBRMI(build(data))
+        io = IOBuffer()
+        serialize(io, brm_fitted_state(fit))
+        state = deserialize(seekstart(io))
+        original = deepcopy(state.fits)
+        # Validation must use each call's scale, even when both are positive.
+        if build === FM.trends
+            args = BRM._rk_replay_prior_arguments(state, state.fitted.values, ())
+            @test args[(:mvnormal_scale, Symbol("left.inner.z"))] ≈ mean(train.x)
+            @test args[(:mvnormal_scale, Symbol("right.z"))] ≈ mean(train.x2)
+        end
+        live = reprocess(fit, future)
+        opened = RKBRMI(build(future), state)
+        @test opened.model.layout.total == fit.model.layout.total
+        @test BRM._rk_layout_coordinate_names(opened) == state.coordinates
+        query(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)
+        expected, actual = query(live), query(opened)
+        for u in (zeros(fit.model.layout.total), point(fit), -point(fit))
+            @test isfinite(expected(u))
+            @test actual(u) ≈ expected(u)
+        end
+        exported = brm_fitted_state(opened)
+        @test exported.program == state.program
+        @test exported.fitted.values == state.fitted.values
+        @test exported.fits == state.fits == original
+    end
 end
 
 @stestset "data-free replay preserves scalar prior inputs" begin
