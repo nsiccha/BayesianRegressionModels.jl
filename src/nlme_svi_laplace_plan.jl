@@ -257,6 +257,7 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
         end
     end
     for b in reg.ranef_buckets
+        all(m -> m.predictor in reg.inactive, b.margins) && continue
         _brm_svi_gaussian_require(b.dist === nothing && b.decomposition === nothing &&
             b.level_cor === nothing && b.grouping.form === :plain && b.grouping.by === nothing &&
             all(_brm_svi_gaussian_fixed_prior, b.sd_priors),
