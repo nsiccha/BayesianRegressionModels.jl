@@ -12,6 +12,7 @@
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random: Xoshiro
+using Serialization
 
 module RKActivityRoles
 using BayesianRegressionModels, Distributions
@@ -40,6 +41,12 @@ kept(data) = @brm data begin
     mu2 ~ 1 + x
     ya .~ Normal.(mu1, 0.5)
     yc .~ Normal.(mu2, 0.5)
+end
+# Both responses use exactly the same coordinates.
+shared(data) = @brm data begin
+    mu ~ 1 + x
+    ya .~ Normal.(mu, 0.5)
+    yb .~ Normal.(mu, 0.5)
 end
 # A shared block; `b_loc` is read only by `yb`.
 blocked(data) = @brm data begin
@@ -232,6 +239,61 @@ end
     @test rk_generated_replay(fit, rk_generated_draws(fit, U; seed=3)).points == points
     @test rk_generated_replay(fit, rk_generated_draws(fit, U; seed=5)).points != points
     @test allunique(first.(values.nu))
+end
+
+@stestset "A dense design keeps fit-time omissions on saved replay" begin
+    function stored(rk)
+        io = IOBuffer()
+        serialize(io, brm_fitted_state(rk))
+        deserialize(seekstart(io))
+    end
+    rows = RAR.DF
+    full = RKBRMI(RAR.shared(rows))
+    u = zeros(full.model.layout.total)
+    likelihood(rk) = BRM._rk_likelihood_reader(rk)(u)
+    # At zero coefficients the shared linear predictor is zero in every row.
+    score(y) = sum(logpdf.(Normal(0.0, 0.5), y))
+    @test likelihood(full) ≈ score(rows.ya) + score(rows.yb)
+    for (absent, observed) in ((:yb, :ya), (:ya, :yb))
+        sparse = Base.structdiff(rows, NamedTuple{(absent,)})
+        fit = RKBRMI(RAR.shared(sparse))
+        state = stored(fit)
+        # Coordinate equality alone cannot detect an extra likelihood term.
+        @test state.coordinates == coordinate_names(full.model.layout)
+        live = reprocess(fit, rows)
+        saved = RKBRMI(RAR.shared(rows), state)
+        again = stored(saved)
+        @test again.columns == state.columns
+        @test again.fits == state.fits
+        @test !haskey(rk_design_binder(saved)(rows), absent)
+        for replay in (fit, live, saved, reprocess(RKBRMI(RAR.shared(sparse), again), rows))
+            @test absent in authored_roles(rk_bound_plan(replay)).generated
+            @test !haskey(rk_bound_data(replay), absent)
+            @test likelihood(replay) ≈ score(getproperty(rows, observed))
+        end
+        # Earlier partial exports have no omission tag. Reopen with the
+        # original columns and export again before supplying both outcomes.
+        old = deepcopy(state)
+        delete!(old.fits, (:omitted_response, absent))
+        @test_throws "Reopen without" RKBRMI(RAR.shared(rows), old)
+        opened = RKBRMI(RAR.shared(sparse), old)
+        @test_throws "Reopen without" reprocess(opened, rows)
+        upgraded = stored(opened)
+        @test !haskey(old.fits, (:omitted_response, absent))
+        @test upgraded.fits == state.fits
+        @test upgraded.columns == state.columns
+        @test likelihood(RKBRMI(RAR.shared(rows), upgraded)) ≈ score(getproperty(rows, observed))
+        # A prediction design can omit a response the full fit observed.
+        # Supplying its values again restores the full likelihood.
+        prediction = RKBRMI(RAR.shared(sparse), stored(full))
+        @test likelihood(RKBRMI(RAR.shared(rows), stored(prediction))) ≈ likelihood(full)
+    end
+    # In a correlated block, the omitted response also changes the program.
+    fit = RKBRMI(RAR.blocked(RAR.OMIT_B))
+    saved = RKBRMI(RAR.blocked(rows), stored(fit))
+    @test :yb in authored_roles(rk_bound_plan(saved)).generated
+    @test coordinate_names(saved.model.layout) == coordinate_names(fit.model.layout)
+    @test rkppl_source(saved) == rkppl_source(reprocess(fit, rows))
 end
 
 @stestset "a fitted state of a partial fit replays with the fit's roles" begin

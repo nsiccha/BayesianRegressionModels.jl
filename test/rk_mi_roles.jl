@@ -18,6 +18,7 @@
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random: Xoshiro
+using Serialization: serialize, deserialize
 
 module RKMiRoles
 using BayesianRegressionModels, Distributions
@@ -66,6 +67,11 @@ positive_read(data) = @brm data begin
     lv = log.(v)
     nu ~ 1 + lv
     z .~ Normal.(nu, 0.5)
+end
+paired(data) = @brm data begin
+    mu ~ 1 + x
+    mi(y) .~ Normal.(mu, 0.5)
+    z .~ Normal.(mu, 0.5)
 end
 end
 
@@ -216,4 +222,45 @@ end
     renamed = replace.(sampled_state.program, r"\by_obs\b" => "y")
     @test renamed != sampled_state.program
     @test_throws "program" RKBRMI(sampled, BRM._rk_with_fitted_program(sampled_state, renamed))
+end
+
+@stestset "a saved fit keeps z omitted beside mi(y)" begin
+    function stored(rk)
+        io = IOBuffer()
+        serialize(io, brm_fitted_state(rk))
+        deserialize(seekstart(io))
+    end
+    data = (; x=RMR.X, y=RMR.DF.y)
+    dense = merge(data, (; z=[0.1, 0.4, -0.3, 0.9, 0.6, 1.1]))
+    full = RKBRMI(RMR.paired(dense))
+    fit = RKBRMI(RMR.paired(data))
+    names = coordinate_names(fit.model.layout)
+    @test length(names) == 2
+    measured = sum(logpdf(Normal(0.0, 0.5), y) for y in skipmissing(data.y))
+    total = measured + sum(logpdf.(Normal(0.0, 0.5), dense.z))
+    # Both likelihoods share the same coordinates. A layout check alone
+    # cannot tell whether the new z values were added to the likelihood.
+    function check(rk, expected, omitted)
+        roles = authored_roles(rk_bound_plan(rk))
+        @test coordinate_names(rk.model.layout) == names
+        @test (:z in roles.generated) == omitted
+        @test haskey(rk_bound_data(rk), :z) == !omitted
+        @test :y in roles.generated
+        score = BRM._rk_likelihood_reader(rk)(zeros(length(names)))
+        @test score ≈ expected atol=1e-12 rtol=1e-12
+    end
+    state = stored(fit)
+    check(fit, measured, true)
+    check(reprocess(fit, dense), measured, true)
+    check(full, total, false)
+    saved = RKBRMI(RMR.paired(dense), state)
+    check(saved, measured, true)
+    again = stored(saved)
+    @test again.columns == state.columns
+    @test again.fits == state.fits
+    changed = merge(dense, (; z=fill(4.0, length(data.x))))
+    check(RKBRMI(RMR.paired(changed), again), measured, true)
+    @test !haskey(rk_design_binder(saved)(changed), :z)
+    prediction = RKBRMI(RMR.paired(data), stored(full))
+    check(RKBRMI(RMR.paired(dense), stored(prediction)), total, false)
 end
