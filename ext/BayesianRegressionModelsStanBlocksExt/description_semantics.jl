@@ -127,6 +127,13 @@ function _brmd_call_binding(env, head, args, distribution; broadcast=false)
 end
 
 function _brmd_value(x::Expr, env, id)
+    if x.head === :brm_plate_index
+        # A local subscript or an arithmetic expression uses the ordinal
+        # directly. It shares the index of the plate's input reads.
+        plate = get(env.provenance, :cell_plate, nothing)
+        isnothing(plate) || return BRMDescriptionReference(plate.index, :plate_index,
+            (:plate_index, env.provenance.cell_owner, plate.index))
+    end
     declaration=_brmd_documented(x)
     declaration===x || return _brmd_value(declaration,env,(id...,:documented))
     # Only this expression is in distribution position, never its arguments.

@@ -25,6 +25,7 @@ Render any public argument/reference/component as escaped LaTeX using the
 context's notation. Rendering an unknown call does not establish coverage.
 """
 function brm_description_math(c::BRMDescriptionContext,x::BRMDescriptionReference)
+    x.axis === :plate_index && return _brmd_plate_index_math(x.name)
     x.logical isa Tuple && any(n -> n.name==x.logical,c.notation) &&
         return brm_description_symbol(c,x.logical)
     if x.logical isa Tuple && length(x.logical) >= 4 && first(x.logical) === :member &&
