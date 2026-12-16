@@ -7188,9 +7188,11 @@ function _rk_assignment_expr_problem(node, name::Symbol,
         "admits pure scalar calls over parameters, assignments, and " *
         "whole-column reductions")
     callable = node.callable
-    # One element of a data array, at a fixed index.
+    # A fixed index also selects one entry of a simulated response. This
+    # checks the element type only, without requiring the values to exist.
     if callable === getindex && isempty(node.kwargs) && !isempty(node.args) &&
-            first(node.args) isa _BRMPreparedRef && _rk_data_array(first(node.args).name, data)
+            first(node.args) isa _BRMPreparedRef &&
+            get(data, first(node.args).name, nothing) isa AbstractArray{<:Real}
         all(index -> index isa Integer, Base.tail(Tuple(node.args))) && return nothing
         return "$prefix: $origin reads data array `$(first(node.args).name)` at a " *
             "computed index; slice 1 reads a data array at integer literals"
@@ -7442,8 +7444,8 @@ function _rk_prior_argument_expr(arg, name::Symbol, data::AbstractDict,
     _rk_walk_assignment_expr!(rewritten, name, data, parameters,
         assign_names; origin, any_callable=true)
     refs = _brm_prepared_references(rewritten)
-    if all(ref -> haskey(data, ref) && !(ref in parameters) &&
-            !(ref in assign_names), refs)
+    if all(ref -> haskey(data, ref) && !(data[ref] isa _BRMAbsentResponse) &&
+            !(ref in parameters) && !(ref in assign_names), refs)
         value = Float64(_brm_eval_prepared_expr(rewritten,
             NamedTuple{refs}(map(ref -> data[ref], refs))))
         isfinite(value) || error(

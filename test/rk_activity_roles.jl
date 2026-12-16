@@ -351,6 +351,45 @@ end
     end
 end
 
+@stestset "a later prior can read a scalar from a simulated response" begin
+    U = [0.2 0.7; 0.3 -0.5]
+    function read_outputs(location, assign_first)
+        statements = assign_first ? [:(m = $location)] : Expr[]
+        center = assign_first ? :m : location
+        model = brm(:(begin
+            mu ~ 1 + x
+            ya .~ Normal.(mu, 0.5)
+            yb .~ Normal.(mu, 0.5)
+            $(statements...)
+            z ~ Normal($center, 1.0)
+            out = z + 1
+        end); mod=@__MODULE__)
+        fit = RKBRMI(model(RAR.OMIT_B))
+        plan = rk_bound_plan(fit)
+        @test :yb in authored_roles(plan).generated
+        @test :z in generated_dependents(plan, :yb)
+        @test length(coordinate_names(fit.model.layout)) == 2
+        batch = rk_generated_draws(fit, U; seed=7)
+        expected = rkppl_generated(fit, U, 7)
+        train = rk_draw_values(fit, batch, (:z, :out))
+        @test train.z == [d.z for d in expected]
+        @test train.out == train.z .+ 1
+        short = reprocess(fit, (; x=[0.1, 0.7, -0.2], ya=ones(3)))
+        replay = rk_draw_values(short, batch, (:z, :out))
+        query = prepare_generated(rk_bound_plan(short))
+        rng = Xoshiro(7)
+        expected_short = [query(collect(u), Xoshiro(~rand(rng, UInt64))) for u in eachcol(U)]
+        @test replay.z == [d.z for d in expected_short]
+        @test replay.out == replay.z .+ 1
+        @test replay.out == rk_draw_values(short, batch, (:out,)).out
+        @test replay.z != train.z
+        (; train, replay)
+    end
+    for location in (:(mean(yb)), :(yb[2]))
+        @test read_outputs(location, false) == read_outputs(location, true)
+    end
+end
+
 @stestset "readouts of an omitted response need no values during planning" begin
     model = @brm begin
         mu ~ 1 + x
