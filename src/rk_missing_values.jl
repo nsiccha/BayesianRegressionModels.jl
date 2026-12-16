@@ -67,6 +67,7 @@ _rk_model_value_axis(value::NamedColumn, walk::_RKAxisWalk) =
     get!(() -> _rk_model_value_axis(value, parent(value), walk), walk.axes, value)
 function _rk_model_value_axis(value::NamedColumn, backing::DataColumn, _context)
     raw = parent(backing)
+    raw isa _BRMAbsentResponse && return nothing
     raw isa Real && return ()
     raw isa AbstractVector{<:Union{Missing,Real}} || return nothing
     (source=name(value), nrows=length(raw))

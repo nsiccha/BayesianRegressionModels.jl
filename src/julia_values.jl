@@ -263,6 +263,8 @@ end
 function _brm_julia_operand(@nospecialize(x), state::_BRMJuliaValues)
     x isa Union{Number,AbstractArray{<:Number}} && return x
     data = _brm_julia_data(x)
+    # An absent response has a declared element type but no readable extent.
+    data isa _BRMAbsentResponse && return nothing
     isnothing(data) || return data
     get!(state.operands, x) do
         value = try
