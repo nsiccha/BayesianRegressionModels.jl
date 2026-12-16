@@ -9935,7 +9935,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             union!(aligned, spec.extra_responses, spec.count_columns, spec.threshold_columns)
             spec.weights === nothing || push!(aligned, _rk_weight_source(spec.weights))
             for column in (spec.trials, spec.discrimination, spec.scale,
-                    spec.evidence.lower, spec.evidence.upper, spec.mi_jobs)
+                    spec.evidence.lower, spec.evidence.upper)
                 column isa Symbol && push!(aligned, column)
             end
         end
