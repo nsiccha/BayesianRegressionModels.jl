@@ -298,9 +298,7 @@ function rk_generated_draws(rk::RKBRMI, U::AbstractMatrix; seed::Integer)
     points, generated = _rk_generate_replay_points(readout, U, rng)
     _RKGeneratedBatch(points, rk.prepared.draw_binding, readout.coordinates, generated)
 end
-# The names among `names` that are generated quantities of `backend`, and their
-# values at each packed draw (ReactiveKernels package extension).
-function _rk_generated_names end
+# Generated values at each packed draw (ReactiveKernels package extension).
 function _rk_generated_values end
 function _rk_generate_replay_points end
 

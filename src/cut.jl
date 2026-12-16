@@ -257,27 +257,21 @@ parameters across separate reads and compatible frozen design replays.
 function rk_draw_values(rk::RKBRMI, U::AbstractMatrix, names; submodel=nothing)
     names = Tuple(Symbol.(names))
     U = _brm_cut_draws(U, _rk_layout_coordinate_names(rk); prefix="rk_draw_values")
-    cells = _rk_plate_output_cell_names(rk)
+    (; member, graph, drawn) = _rk_draw_sources(rk, names, submodel)
     # A value that reads a parameter no likelihood reaches is a generated
     # quantity of the model (RKPPL's roles): no graph value of the fitted
     # kernel, and a fitted point does not determine it.
-    if isnothing(submodel)
-        drawn = Tuple(name for name in names if haskey(_rk_generated_sources(rk, names), name))
-        isempty(drawn) || throw(ArgumentError("rk_draw_values: " * join(drawn, ", ") *
+    if !isempty(drawn)
+        needed = join((name for name in names if haskey(drawn, name)), ", ")
+        isnothing(submodel) || throw(ArgumentError("rk_draw_values: reading $names from member " *
+            "`$submodel` requires generated draws for $needed. Use rk_generated_draws(rk, U; seed)."))
+        throw(ArgumentError("rk_draw_values: " * needed *
             (length(drawn) == 1 ? " is a generated quantity" : " are generated quantities") *
             " of this model, which no likelihood reads, so the fitted draws do not " *
             "determine " * (length(drawn) == 1 ? "it" : "them") *
             ". Use rk_generated_draws(rk, U; seed)."))
-        sources = map(name -> get(cells, name, name), names)
-        return _rk_read_draw_columns(rk, U, names, sources, nothing)
     end
-    member, outputs = _rk_member_outputs(rk, submodel, names)
-    drawn = _rk_generated_sources(rk, outputs)
-    isempty(drawn) || throw(ArgumentError("rk_draw_values: reading $names from member " *
-        "`$submodel` requires generated draws for " *
-        join((name for (name, output) in zip(names, outputs) if haskey(drawn, output)), ", ") *
-        ". Use rk_generated_draws(rk, U; seed)."))
-    _rk_read_draw_columns(rk, U, names, map(output -> get(cells, output, output), outputs), member)
+    _rk_read_draw_columns(rk, U, names, graph, member)
 end
 
 # The position of the keyed member `submodel` among its collection's cells, and
@@ -291,18 +285,29 @@ function _rk_member_outputs(rk::RKBRMI, submodel, names)
     member, map(name -> fields[name], names)
 end
 
-# The generated quantity holding each of `names` that is one in `rk`: a `@plate`
-# output's cells where the program collects them, so a read has one entry per
-# cell as a graph value's does.
-function _rk_generated_sources(rk::RKBRMI, names)
+# Resolve the whole request against one set of RKPPL roles. Use the collected
+# cells of a plate output so each draw retains the shape of every cell.
+function _rk_draw_sources(rk::RKBRMI, names, submodel)
+    member, outputs = isnothing(submodel) ? (nothing, names) :
+        _rk_member_outputs(rk, submodel, names)
     cells = _rk_plate_output_cell_names(rk)
-    candidates = map(name -> get(cells, name, name), names)
-    generated = _rk_generated_names(rk, Tuple(unique((names..., candidates...))))
-    Dict{Symbol,Symbol}(name => (source in generated ? source : name)
-        for (name, source) in zip(names, candidates) if name in generated || source in generated)
+    roles = _rk_bound_roles(rk)
+    generated = Set(roles.generated)
+    graph = Dict{Symbol,Symbol}()
+    drawn = Dict{Symbol,Symbol}()
+    for (name, output) in zip(names, outputs)
+        source = get(cells, output, output)
+        if source in generated || output in generated
+            drawn[name] = source in generated ? source : output
+        else
+            graph[name] = source
+        end
+    end
+    (; member, graph, drawn, roles)
 end
 
-function _rk_read_draw_columns(rk, U, names, sources, member)
+function _rk_read_draw_columns(rk, U, names, graph, member)
+    sources = map(name -> graph[name], names)
     read = _rk_value_reader(rk, Tuple(unique(sources)))
     values = [read(U[:, k]) for k in axes(U, 2)]
     at(value) = isnothing(member) ? value : value[member]
@@ -315,17 +320,15 @@ function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=no
     # A quantity generated on the replay target too is no graph value of its
     # kernel: RKPPL's generated-quantity query computes it from the batch, on
     # this design, from the sampled sites the batch carries.
-    member, outputs = isnothing(submodel) ? (nothing, names) :
-        _rk_member_outputs(backend, submodel, names)
-    sources = _rk_generated_sources(backend, outputs)
-    isempty(sources) && return rk_draw_values(backend, points, names; submodel)
-    kept = Tuple(name for (name, output) in zip(names, outputs) if !haskey(sources, output))
-    read = isempty(kept) ? (;) : rk_draw_values(backend, points, kept; submodel)
+    (; member, graph, drawn, roles) = _rk_draw_sources(backend, names, submodel)
+    isempty(drawn) && return _rk_read_draw_columns(backend, points, names, graph, member)
+    kept = Tuple(name for name in names if haskey(graph, name))
+    read = isempty(kept) ? (;) : _rk_read_draw_columns(backend, points, kept, graph, member)
     generated = _rk_generated_values(backend, points, draws.generated,
-        Tuple(unique(values(sources))))
+        Tuple(unique(values(drawn))), roles.generated)
     at(values) = isnothing(member) ? values : [value[member] for value in values]
-    NamedTuple{names}(Tuple(haskey(sources, output) ? at(generated[sources[output]]) : read[name]
-        for (name, output) in zip(names, outputs)))
+    NamedTuple{names}(Tuple(haskey(drawn, name) ? at(generated[drawn[name]]) : read[name]
+        for name in names))
 end
 
 """

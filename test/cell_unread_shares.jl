@@ -156,6 +156,20 @@ end
     shifted = draw((; s=2.0), Xoshiro(42))
     @test shifted.p == values.p
     @test all(shifted.q[i] ≈ exp(1) .* values.q[i] for i in eachindex(TOY.mu))
+
+    U = [0.0 log(2.0)]
+    @test_throws "p, q are generated quantities" rk_draw_values(rk, U, (:p, :s, :q))
+    batch = rk_generated_draws(rk, U; seed=42)
+    mixed = rk_draw_values(rk, batch, (:p, :s, :q))
+    @test mixed.s ≈ [1.0, 2.0]
+    @test mixed.q == rk_draw_values(rk, batch, (:q,)).q
+    @test mixed.p == rk_draw_values(rk, batch, (:p,)).p
+    rng = Xoshiro(42)
+    for k in axes(U, 2)
+        expected = draw(U[:, k], Xoshiro(rand(rng, UInt64)))
+        @test mixed.q[k] == expected.q
+        @test mixed.p[k] == expected.p
+    end
 end
 
 @stestset "a plate of priors needs no observation" begin
@@ -172,4 +186,9 @@ end
     q = prepare_generated(bound, (:q,))(Float64[], Xoshiro(12)).q
     @test length.(q) == length.(TOY.mu)
     @test all(cell -> all(>(0), cell), q)
+    batch = rk_prior_draws(rk, 2; seed=12)
+    draws = rk_draw_values(rk, batch, (:q, :medians))
+    @test draws.medians == [TOY.mu, TOY.mu]
+    @test draws.q[1] != draws.q[2]
+    @test draws.q == rk_draw_values(rk, batch, (:q,)).q
 end

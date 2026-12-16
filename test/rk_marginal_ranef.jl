@@ -408,7 +408,7 @@ end
     kernel = only(a for a in BRM._brm_rk_plan(brmi).assignments
                   if a isa BRM._RKPreparedKernelAssignment)
     @test issubset((:kept_out, :c_out), kernel.outputs)
-    generated = BRM._rk_generated_sources(rk, (:kept_out, :c_out))
+    generated = BRM._rk_draw_sources(rk, (:kept_out, :c_out), nothing).drawn
     @test haskey(generated, :c_out)
     @test !haskey(generated, :kept_out)
 end

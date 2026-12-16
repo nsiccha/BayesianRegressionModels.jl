@@ -53,8 +53,6 @@ end
 
 BRM._rk_bound_roles(backend::BRM.RKBRMI) =
     ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(backend))
-BRM._rk_generated_names(backend, names) =
-    Tuple(intersect(names, BRM._rk_bound_roles(backend).generated))
 
 # The generated sites a fit's batch holds: every generated quantity of the
 # program but its omitted responses. A response is redrawn from its law on the
@@ -66,13 +64,12 @@ function _rk_generated_parameters(backend, generated)
         if !BRM._rk_omitted_column(get(backend.plan.columns, name, nothing)))
 end
 
-function BRM._rk_generated_values(backend, points, generated, names)
+function BRM._rk_generated_values(backend, points, generated, names, generated_names)
     # A generated value asked for by name is selected with what the batch
     # holds; the query of the batch's own sites is prepared once.
     bound = BRM.rk_bound_plan(backend)
     held = BRM._rk_once!(backend.prepared.generated) do
-        selected = _rk_generated_parameters(backend,
-            ReactiveKernelsPPL.authored_roles(bound).generated)
+        selected = _rk_generated_parameters(backend, generated_names)
         (; selected, query=ReactiveKernelsPPL.prepare_generated(bound, selected))
     end
     roots = unique(BRM._rk_record_root.(names))
