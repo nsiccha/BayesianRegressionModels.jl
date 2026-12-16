@@ -65,7 +65,8 @@ totals_inline(data) = @brm columns(data) begin
     y .~ Normal.(m, 0.5)
 end
 # Another positive family, with a scale per row.
-totals_gamma(data) = @brm columns(data) begin
+totals_gamma(data) = gamma_assigned(columns(data))
+gamma_assigned(data) = @brm data begin
     mu ~ 1 + x
     rows = groups(g => cells)
     mi(v)::shares(tot, rows) .~ Gamma.(4.0, exp.(mu) ./ 4.0)
@@ -390,6 +391,31 @@ end
                 end
                 @test value ≈ rand(Xoshiro(rand(stream, UInt64)), law)
             end
+        end
+    end
+end
+
+@stestset "an omitted response uses the generated free Gamma entry" begin
+    data = totals_data()
+    free = only(i for i in eachindex(data.gap) if data.gap[i] && !(data.g[i] in data.cells))
+    brmi = gamma_assigned(Base.structdiff(columns(data), NamedTuple{(:y,)}))
+    for mode in (:centered, :noncentered)
+        fit = RKBRMI(brmi; completions=mode)
+        bound = rk_bound_plan(fit)
+        @test Symbol("v.y_free") in authored_roles(bound).generated
+        U = hcat(zeros(fit.model.layout.total), fill(0.1, fit.model.layout.total))
+        batch = rk_generated_draws(fit, U; seed=51)
+        (; backend, points) = rk_generated_replay(fit, batch)
+        @test Symbol("v.y_free") in authored_roles(rk_bound_plan(backend)).fitted
+        lv = rk_draw_values(fit, batch, (:lv,)).lv
+        draw = prepare_generated(bound)
+        stream = Xoshiro(51)
+        for k in axes(U, 2)
+            expected = draw(U[:, k], Xoshiro(rand(stream, UInt64)))
+            actual = ReactiveKernelsPPL.constrain(backend.model.layout, points[:, k])
+            @test actual.v.y_free ≈ expected.v.y_free
+            @test lv[k][free] ≈ log(only(expected.v.y_free))
+            @test lv[k][.!data.gap] ≈ log.(data.v[.!data.gap])
         end
     end
 end

@@ -331,10 +331,10 @@ function _rk_ordinary_readout(rk)
             "rk_generated_draws: completing an omitted response needs the data-bound fit " *
             "to prepare that response's predictors on the training design"))
         source = _brm_rebind_brmi(brmi, _RKResponseSubstitution(missing))
-        # The model with every response conditioned, stated by its own roles:
-        # the program and layout of a fit that observes them all.
+        # Conditioning the omitted responses can turn generated entries into
+        # fitted ones. Keep their original coordinates for the draw transfer.
         _rk_build_backend(source; held_out=_rk_held_out_names(rk.plan),
-            completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
+            completions=_rk_completion_request(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
     end
     (; fit=rk, target=backend, backend, coordinates=_rk_layout_coordinate_names(backend),
         generator=_RKOnce())
