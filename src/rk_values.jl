@@ -1306,7 +1306,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
               original.distribution.callable === weighted) || error(
             "RK backend: response `$(original.name)` combines `mi()` with " *
             "`weighted(...)`; the reader route weights only fully observed responses")
-        o = _rk_prepare_missing_value!(value_columns, taken, original, completions, derived)
+        o = _rk_prepare_missing_value!(value_columns, taken, original, completions, derived, context)
         o = _rk_value_observation_weight(value_columns, o, o.weight)
         layout = isempty(kernels) ? (; values=o.response, lengths=nothing) :
             _rk_observed_layout(o.response)

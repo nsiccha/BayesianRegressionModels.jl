@@ -73,6 +73,12 @@ paired(data) = @brm data begin
     mi(y) .~ Normal.(mu, 0.5)
     z .~ Normal.(mu, 0.5)
 end
+chained(data) = @brm data begin
+    mu ~ 1 + x
+    mi(v) .~ LogNormal.(mu, 0.5)
+    lv = log.(v)
+    mi(w) .~ Normal.(lv, 0.5)
+end
 end
 
 const RMR = RKMiRoles
@@ -263,4 +269,35 @@ end
     @test !haskey(rk_design_binder(saved)(changed), :z)
     prediction = RKBRMI(RMR.paired(data), stored(full))
     check(RKBRMI(RMR.paired(dense), stored(prediction)), total, false)
+end
+
+@stestset "two completed responses use their own observed and missing rows" begin
+    data = (; x=[-1.0, -0.5, 0.0, 0.5, 1.0],
+        v=Union{Missing,Float64}[exp(1.0), missing, exp(-0.4), exp(-0.8), 2.0],
+        w=Union{Missing,Float64}[missing, 1.0, 0.4, missing, 1.1])
+    fit = RKBRMI(RMR.chained(data))
+    roles = authored_roles(rk_bound_plan(fit))
+    @test Symbol("v.y_mis") in roles.fitted
+    @test Symbol("w.y_mis") in roles.generated
+    @test fit.model.layout.total == 3
+    # At zero the missing v is exp(0). Only rows 2, 3 and 5 of w are observed.
+    U = zeros(3, 2)
+    target = sum(logpdf(LogNormal(0.0, 0.5), v) for v in skipmissing(data.v)) +
+        sum(logpdf(Normal(log(coalesce(data.v[j], 1.0)), 0.5), data.w[j]) for j in (2, 3, 5))
+    @test BRM._rk_likelihood_reader(fit)(U[:, 1]) ≈ target
+    function missing_draws(rk)
+        batch = rk_generated_draws(rk, U; seed=82)
+        [d.y_mis for d in rk_draw_values(rk, batch, (:w,)).w]
+    end
+    # Move only the means of the missing w rows. At a fixed seed the
+    # draws must follow both changes in their original row order.
+    changed = copy(data.v)
+    changed[1] = exp(1.3)
+    changed[4] = exp(-1.5)
+    a = missing_draws(fit)
+    b = missing_draws(RKBRMI(RMR.chained(merge(data, (; v=changed)))))
+    @test length(a) == length(b) == size(U, 2)
+    for i in eachindex(a)
+        @test b[i] - a[i] ≈ [0.3, -0.7]
+    end
 end

@@ -38,6 +38,10 @@ instead of failing at run time.
 - A state that 0.3.15 or an earlier version stored for such a fit is still
   recognised by `RKBRMI(brmi, state)` and `reprocess`: its program is this one
   without the completion, with the observed rows under the response's own name.
+- A named transform of a completed column can supply a second `mi()`
+  response. For example, with `lv = log.(v)` and `mi(w) .~ Normal.(lv, 0.5)`,
+  RKBRMI now selects the entries of `lv` for the observed and missing rows
+  of `w` separately, even when `v` and `w` have different missing rows.
 
 ## 0.3.15
 

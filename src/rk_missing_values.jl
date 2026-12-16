@@ -368,6 +368,24 @@ _rk_prepare_term(term::ExprColumn{typeof(hsgp)}, target, context) =
 _rk_prepare_term(term::ExprColumn{typeof(gmrf)}, target, context) =
     _brm_prepare_term(term, target, context; geometry=false)
 
+# A completed column is absent from the ordinary data table. A named
+# transform such as `lv = log.(v)` can therefore arrive as a scalar even
+# when it has one entry per row of `mi(v)`. Recover only a proven row axis
+# for a direct law argument. Reductions and scalar indices stay shared.
+function _rk_mi_argument(value, plan, context)
+    value isa _BRMPreparedRef && value.axis === :scalar || return value
+    _brm_has_operation(context.parent, value.name) || return value
+    axis = _rk_model_value_axis(_brm_operation(context.parent, value.name), nothing)
+    (axis === nothing || _rk_scalar_axis(axis)) && return value
+    isempty(get(axis, :scalar_cells, ())) && isempty(_rk_scalar_reductions(axis)) || return value
+    _brm_skipped_observation_rows(context, axis.source) === nothing && return value
+    axis.nrows == 1 && return value
+    axis.nrows == length(plan.values) || throw(DimensionMismatch(
+        "RK backend: argument `$(value.name)` has $(axis.nrows) rows for " *
+        "`mi($(plan.source))` with $(length(plan.values)) rows"))
+    _BRMPreparedRef(value.name, :observation)
+end
+
 # A distribution parameter on the response row axis is gathered separately
 # for observed and missing rows. Scalar parameters retain scalar broadcasting.
 _rk_mi_gather(value, _rows) = value
@@ -401,10 +419,12 @@ end
 # likelihood term reads are a generated quantity; grouped entries and entries
 # under an unnormalized law have a density and no generator, and stay
 # parameters.
-function _rk_prepare_missing_value!(columns, taken, observation, completions, derived)
+function _rk_prepare_missing_value!(columns, taken, observation, completions, derived, context)
     plan = observation.missing_response
     plan === nothing && return observation
-    distribution = _rk_lower_completion_law(observation.distribution)
+    law = _rk_lower_completion_law(observation.distribution)
+    distribution = _BRMPreparedExpr(law.callable,
+        map(arg -> _rk_mi_argument(arg, plan, context), law.args), law.kwargs)
     F = distribution.callable
     F isa Type && F <: Distribution{<:Any,Discrete} && error(
         "RK backend: response `$(observation.name)` `mi()` needs a continuous " *
