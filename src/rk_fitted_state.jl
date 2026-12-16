@@ -33,17 +33,22 @@ what [`brm_fitted_state`](@ref) returns. It holds
 - `fits`: the fits the planner computes in Julia (factor and `mo` level sets,
   spline fits), keyed by what they fit;
 - `constants`: the `name = constant(expr)` values;
-- `scalars`: numeric scalar data inputs, including prior arguments and inputs
-  of `constant(...)`, and the data arrays only a prior reads. Omitted fields take
-  these fitted values; a supplied prior
-  argument must equal its fitted value, literal or read by name in the program;
+- `scalars` holds numeric scalar data inputs, including prior arguments and
+  inputs of `constant(...)`, and raw data arrays read only by a prior in the
+  main program. Omitted fields take their fitted values. A supplied prior
+  argument must equal its fitted value, whether literal or read by name in
+  the program.
 - `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
   model must repeat. A 0.2 declaration can gain the explicit Julia spellings
   (broadcast dots, `Ref(...)`, positional per-entry bounds, `vcat.(...)`,
   left-nested `+`/`*` chains, postfix `'`, and resugared cell bijections),
   including in declarations with inline component calls, when the entire
   emitted program still matches;
-- `program`: the fit's emitted program, which a replay must reproduce. Older
+- `program` holds the emitted program and the inputs it checks on replay.
+  When only a component's prior reads an array, each call records its own
+  values. A replay may reorder records by key. It must keep that array
+  unchanged for each record. If an earlier export omitted the array for
+  a retained call, export the state again from the original fit. Older
   spellings of macro locations, ragged joins, undotted cell addition and
   subtraction, n-ary dotted sums and products, and grouped HSGP levels are
   recognized when the program matches;
