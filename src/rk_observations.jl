@@ -14,8 +14,8 @@ _rk_generated_input_entries(plan::_RKHeldOutPlan) = _rk_generated_input_entries(
 # (`_sb_plan_observation_keys`), read here from BRM's prepared program, in
 # definition order:
 # - a declared vector parameter is a prior, whatever data sizes it;
-# - a declaration whose law reads a row-varying value (non-scalar data, or a
-#   value computed from it) is an observation, and its value is row-varying;
+# - a declaration whose law varies by row is an observation. A scalar
+#   summary or one entry of a data vector carries no row axis;
 # - so is one whose law is observation-only (`_sb_plan_observation_only`);
 # - otherwise one that another declaration reads, or whose law reads only
 #   scalar data constants, is a prior, and so is one whose law reads no value.
@@ -51,9 +51,35 @@ Base.@nospecializeinfer function _rk_omitted_responses(@nospecialize(brmi::BRMI)
     Tuple(op.name for op in program.operations if op.name in responses)
 end
 _rk_law_references(@nospecialize(expression)) = Set{Symbol}()
-_rk_law_references(@nospecialize(expression::ExprColumn)) =
-    length(getargs(expression)) == 2 ?
-        _brm_operation_references!(Set{Symbol}(), last(getargs(expression))) : Set{Symbol}()
+function _rk_law_references(@nospecialize(expression::ExprColumn))
+    refs = Set{Symbol}()
+    length(getargs(expression)) == 2 || return refs
+    rhs = last(getargs(expression))
+    # A broadcast can apply one shared law to all rows. Observation-only
+    # laws also keep their inputs even when all of them are scalar.
+    if get(getkwargs(expression), :broadcast_observation, false) ||
+            (getf(expression) === (~) && rhs isa ExprColumn && _sb_observation_only_law(getf(rhs), rhs))
+        return _brm_operation_references!(refs, rhs)
+    end
+    _rk_row_references!(refs, rhs)
+end
+
+# The prepared program keeps every dependency. For the response shape,
+# use the same axis as a model offset. A scalar mean(x) in a prior does
+# not make its draw a vector when a plate reads it. In mean(x) .+ x the
+# second read still supplies rows.
+_rk_row_references!(refs, @nospecialize(node)) = _brm_operation_references!(refs, node)
+function _rk_row_references!(refs, @nospecialize(node::ExprColumn))
+    f = getf(node)
+    f === constant && return refs
+    if f in _RK_ASSIGNMENT_REDUCTIONS || f === getindex
+        axis = _rk_model_value_axis(node, nothing)
+        _rk_scalar_axis(axis) && isempty(_rk_scalar_reductions(axis)) && return refs
+    end
+    _brm_foreach_child((@nospecialize(arg)) -> _rk_row_references!(refs, arg), node)
+    refs
+end
+
 _rk_dirichlet_law(@nospecialize(expression)) = false
 function _rk_dirichlet_law(@nospecialize(expression::ExprColumn{typeof(~)}))
     rhs = last(getargs(expression, 2))
