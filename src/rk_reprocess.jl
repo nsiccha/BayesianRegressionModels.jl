@@ -319,7 +319,13 @@ function _rk_ordinary_readout(rk)
         "rk_generated_draws: generate the batch on the training fit before resampling " *
         "levels or forecasting covariates on a new design"))
     brmi = parent(rk)
-    missing = _rk_omitted_response_columns(brmi; omitted=false)
+    # A saved fit's new design can supply a response the fit omitted,
+    # or lack one it observed. Only the former needs a completed target.
+    missing = Dict{Symbol,Any}()
+    for column in values(rk.plan.columns)
+        _rk_omitted_column(column) || continue
+        missing[column.name] = _BRMAbsentResponse{eltype(column)}(column.name)
+    end
     backend = if isempty(missing)
         rk
     else

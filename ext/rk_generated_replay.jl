@@ -62,8 +62,8 @@ BRM._rk_generated_names(backend, names) =
 # batch needs no draw of it and a law RKPPL's generated query cannot draw does
 # not stop the generated parameters.
 function _rk_generated_parameters(backend, generated)
-    omitted = keys(BRM._rk_omitted_response_columns(parent(backend)))
-    Tuple(name for name in unique(BRM._rk_record_root.(generated)) if !(name in omitted))
+    Tuple(name for name in unique(BRM._rk_record_root.(generated))
+        if !BRM._rk_omitted_column(get(backend.plan.columns, name, nothing)))
 end
 
 function BRM._rk_generated_values(backend, points, generated, names)
