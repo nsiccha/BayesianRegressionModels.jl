@@ -10,6 +10,8 @@ sits between the reproduction number and the counts:
     past = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)   # infections before day 1
     I    = renewal(gen_pmf, exp.(log_R), past)                # I[t] = R[t] * sum_s gen[s] * I[t - s]
                                                              # (`; pop = N`: out of a finite pool)
+                                                             # (`; infect = (x, used, day) -> …`: the
+                                                             #  model's own rule for a day's infections)
                                                              # (patches exporting a share of what they
                                                              #  generate: `redistributed_renewal`)
     Y    = delay(delay_pmf, I, past)                         # Y[t] = sum_d pmf[d] * I[t - d]
@@ -190,73 +192,95 @@ StanBlocks.@deffun begin
     # infections) infects S * (1 - exp(-x / pop)) of the S susceptibles left and
     # leaves S * exp(-x / pop): mass action (Reed–Frost), so R is the basic
     # reproduction number and S / pop scales it. `expm1` keeps a small share
-    # exact. The pool starts at pop less the seeded past. `pop = Inf`, the
-    # default, is no pool: the plain renewal.
+    # exact. The pool starts at pop less the seeded past. `pop = Inf` is no pool:
+    # the plain renewal, as is `no_pool`, the default.
     positive_part(x::real)::real = x > 0.0 ? x : 0.0
     pool_start(pop::real, seeded::real)::real = is_inf(pop) ? 0.0 : positive_part(pop - seeded)
     pool_share(pressure::real, pop::real)::real = is_inf(pop) ? 0.0 : positive_part(pressure / pop)
     infections_from(pressure::real, left::real, pop::real)::real =
         is_inf(pop) ? clamp_between(pressure, 0.0, 1e15) : left * -expm1(-pool_share(pressure, pop))
     pool_after(pressure::real, left::real, pop::real)::real = left * exp(-pool_share(pressure, pop))
-    # several patches: one pool for each, or one size for all
-    pool_of(pop::real, g::int)::real = pop
-    pool_of(pop::vector[P], g::int)::real = pop[g]
+
+    # ── the model's own rule, `renewal(...; infect)` ──
+    # `infect(x, used, day)` turns a day's pressure x into that day's infections;
+    # `used` is the infections so far, the seeded past included, and a patch form
+    # passes the patch number fourth. Its value is taken as it is: no clamp.
+    # `no_rule`, the default, leaves the day to `pop`. A day follows one law, so a
+    # renewal carries one number: the susceptibles left, or the infections so far.
+    no_rule(x::real, used::real, day::int)::real = x
+    no_pool(pop::real)::real = pop
+    # The pool of a population, or of patch g (its own, or the one size of all). A
+    # population beside a rule has no method, so the model is refused when it is built.
+    # Called where it is read: a local would carry a data pool as a parameter.
+    pop_without_infect(infect, pop::typeof(no_pool))::real = positive_infinity()
+    pop_without_infect(infect::typeof(no_rule), pop::real)::real = pop
+    pop_without_infect(infect, pop::typeof(no_pool), g::int)::real = positive_infinity()
+    pop_without_infect(infect::typeof(no_rule), pop::real, g::int)::real = pop
+    pop_without_infect(infect::typeof(no_rule), pop::vector[P], g::int)::real = pop[g]
+    carry_start(infect, pool::real, seeded::real)::real = seeded
+    carry_start(infect::typeof(no_rule), pool::real, seeded::real)::real = pool_start(pool, seeded)
+    day_infections(infect, x::real, carry::real, pool::real, day::int)::real = infect(x, carry, day)
+    day_infections(infect::typeof(no_rule), x::real, carry::real, pool::real, day::int)::real = infections_from(x, carry, pool)
+    day_infections(infect, x::real, carry::real, pool::real, day::int, g::int)::real = infect(x, carry, day, g)
+    day_infections(infect::typeof(no_rule), x::real, carry::real, pool::real, day::int, g::int)::real = infections_from(x, carry, pool)
+    carry_after(infect, x::real, carry::real, pool::real, infections::real)::real = carry + infections
+    carry_after(infect::typeof(no_rule), x::real, carry::real, pool::real, infections::real)::real = pool_after(x, carry, pool)
 
     # ── renewal: I[t] = R[t] * sum_{s = 1}^{G} gen[s] * I[t - s] ──
-    renewal(gen_pmf::vector[G], R::vector[T], past::vector[H]; pop::real = positive_infinity())::vector[T] = begin
+    renewal(gen_pmf::vector[G], R::vector[T], past::vector[H]; pop = no_pool, infect = no_rule)::vector[T] = begin
         I::vector[T]
-        S = pool_start(pop, sum(past))
+        S = carry_start(infect, pop_without_infect(infect, pop), sum(past))
         for t in 1:T
             force = 0.0
             for s in 1:G
                 force += gen_pmf[s] * at_day(I, past, t - s)
             end
-            I[t] = infections_from(R[t] * force, S, pop)
-            S = pool_after(R[t] * force, S, pop)
+            I[t] = day_infections(infect, R[t] * force, S, pop_without_infect(infect, pop), t)
+            S = carry_after(infect, R[t] * force, S, pop_without_infect(infect, pop), I[t])
         end
         I
     end
     # the generation interval as a function of the lag s = 1 .. G
-    renewal(gen, R::vector[T], past::vector[H], G::int; pop::real = positive_infinity())::vector[T] = begin
+    renewal(gen, R::vector[T], past::vector[H], G::int; pop = no_pool, infect = no_rule)::vector[T] = begin
         I::vector[T]
-        S = pool_start(pop, sum(past))
+        S = carry_start(infect, pop_without_infect(infect, pop), sum(past))
         for t in 1:T
             force = 0.0
             for s in 1:G
                 force += gen(s) * at_day(I, past, t - s)
             end
-            I[t] = infections_from(R[t] * force, S, pop)
-            S = pool_after(R[t] * force, S, pop)
+            I[t] = day_infections(infect, R[t] * force, S, pop_without_infect(infect, pop), t)
+            S = carry_after(infect, R[t] * force, S, pop_without_infect(infect, pop), I[t])
         end
         I
     end
     # independent patches: I[t, g] = R[t, g] * sum_s gen[s] * I[t - s, g]
-    renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P]; pop = positive_infinity())::vector[N] = begin
+    renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P]; pop = no_pool, infect = no_rule)::vector[N] = begin
         T = N ÷ P
         Rm = to_matrix(R, T, P)
         I::matrix[T, P]
         for g in 1:P
-            S = pool_start(pool_of(pop, g), sum(col(past, g)))
+            S = carry_start(infect, pop_without_infect(infect, pop, g), sum(col(past, g)))
             for t in 1:T
                 force = 0.0
                 for s in 1:G
                     force += gen_pmf[s] * at_day(col(I, g), col(past, g), t - s)
                 end
-                I[t, g] = infections_from(Rm[t, g] * force, S, pool_of(pop, g))
-                S = pool_after(Rm[t, g] * force, S, pool_of(pop, g))
+                I[t, g] = day_infections(infect, Rm[t, g] * force, S, pop_without_infect(infect, pop, g), t, g)
+                S = carry_after(infect, Rm[t, g] * force, S, pop_without_infect(infect, pop, g), I[t, g])
             end
         end
         to_vector(I)
     end
     # coupled patches: I[t, g] = R[t, g] * sum_h K[g, h] * sum_s gen[s] * I[t - s, h]
-    renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], K::matrix[P, P]; pop = positive_infinity())::vector[N] = begin
+    renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], K::matrix[P, P]; pop = no_pool, infect = no_rule)::vector[N] = begin
         T = N ÷ P
         Rm = to_matrix(R, T, P)
         I::matrix[T, P]
         force::vector[P]
         S::vector[P]
         for g in 1:P
-            S[g] = pool_start(pool_of(pop, g), sum(col(past, g)))
+            S[g] = carry_start(infect, pop_without_infect(infect, pop, g), sum(col(past, g)))
         end
         for t in 1:T
             for h in 1:P
@@ -270,8 +294,8 @@ StanBlocks.@deffun begin
                 for h in 1:P
                     mixed += K[g, h] * force[h]
                 end
-                I[t, g] = infections_from(Rm[t, g] * mixed, S[g], pool_of(pop, g))
-                S[g] = pool_after(Rm[t, g] * mixed, S[g], pool_of(pop, g))
+                I[t, g] = day_infections(infect, Rm[t, g] * mixed, S[g], pop_without_infect(infect, pop, g), t, g)
+                S[g] = carry_after(infect, Rm[t, g] * mixed, S[g], pop_without_infect(infect, pop, g), I[t, g])
             end
         end
         to_vector(I)
@@ -286,7 +310,7 @@ StanBlocks.@deffun begin
     # and the diagonal of `flows` cancels. Each patch then draws from its own pool.
     # `share` is read as T × P, like R; a T × P matrix is taken as it is.
     redistributed_renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], flows::matrix[P, P],
-                          share::vector[N]; pop = positive_infinity())::vector[N] = begin
+                          share::vector[N]; pop = no_pool, infect = no_rule)::vector[N] = begin
         T = N ÷ P
         Rm = to_matrix(R, T, P)
         Em = to_matrix(share, T, P)
@@ -295,7 +319,7 @@ StanBlocks.@deffun begin
         out::vector[P]
         S::vector[P]
         for q in 1:P
-            S[q] = pool_start(pool_of(pop, q), sum(col(past, q)))
+            S[q] = carry_start(infect, pop_without_infect(infect, pop, q), sum(col(past, q)))
             out[q] = sum(col(flows, q))
         end
         for t in 1:T
@@ -311,15 +335,15 @@ StanBlocks.@deffun begin
                 for q in 1:P
                     pressure += flows[p, q] * Em[t, q] * generated[q]
                 end
-                I[t, p] = infections_from(pressure, S[p], pool_of(pop, p))
-                S[p] = pool_after(pressure, S[p], pool_of(pop, p))
+                I[t, p] = day_infections(infect, pressure, S[p], pop_without_infect(infect, pop, p), t, p)
+                S[p] = carry_after(infect, pressure, S[p], pop_without_infect(infect, pop, p), I[t, p])
             end
         end
         to_vector(I)
     end
     redistributed_renewal(gen_pmf::vector[G], R::vector[N], past::matrix[H, P], flows::matrix[P, P],
-                          share::matrix[T, P]; pop = positive_infinity())::vector[N] =
-        redistributed_renewal(gen_pmf, R, past, flows, to_vector(share); pop = pop)
+                          share::matrix[T, P]; pop = no_pool, infect = no_rule)::vector[N] =
+        redistributed_renewal(gen_pmf, R, past, flows, to_vector(share); pop = pop, infect = infect)
 
     # ── delay: Y[t] = sum_{d = 0}^{D - 1} pmf[d] * I[t - d] ──
     delay(pmf::vector[D], I::vector[T], past::vector[H])::vector[T] = begin
@@ -386,10 +410,10 @@ StanBlocks.@deffun begin
     # comes back T × P.
     seeded_history(log_I0::vector[P], R::matrix[T, P], gen_pmf::vector[G], H::int)::matrix[H, P] =
         seeded_history(log_I0, to_vector(R), gen_pmf, H)
-    renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P]; pop = positive_infinity())::matrix[T, P] =
-        to_matrix(renewal(gen_pmf, to_vector(R), past; pop = pop), T, P)
-    renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], K::matrix[P, P]; pop = positive_infinity())::matrix[T, P] =
-        to_matrix(renewal(gen_pmf, to_vector(R), past, K; pop = pop), T, P)
+    renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P]; pop = no_pool, infect = no_rule)::matrix[T, P] =
+        to_matrix(renewal(gen_pmf, to_vector(R), past; pop = pop, infect = infect), T, P)
+    renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], K::matrix[P, P]; pop = no_pool, infect = no_rule)::matrix[T, P] =
+        to_matrix(renewal(gen_pmf, to_vector(R), past, K; pop = pop, infect = infect), T, P)
     delay(pmf::vector[D], I::matrix[T, P], past::matrix[H, P])::matrix[T, P] =
         to_matrix(delay(pmf, to_vector(I), past), T, P)
     delay(pmf, I::matrix[T, P], past::matrix[H, P], D::int)::matrix[T, P] =
@@ -398,11 +422,11 @@ StanBlocks.@deffun begin
     delay(pmf::vector[D], I::matrix[T, P])::matrix[T, P] = delay(pmf, I, rep_matrix(0.0, 0, P))
     delay(pmf, I::matrix[T, P], D::int)::matrix[T, P] = delay(pmf, I, rep_matrix(0.0, 0, P), D)
     redistributed_renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], flows::matrix[P, P],
-                          share::vector[N]; pop = positive_infinity())::matrix[T, P] =
-        to_matrix(redistributed_renewal(gen_pmf, to_vector(R), past, flows, share; pop = pop), T, P)
+                          share::vector[N]; pop = no_pool, infect = no_rule)::matrix[T, P] =
+        to_matrix(redistributed_renewal(gen_pmf, to_vector(R), past, flows, share; pop = pop, infect = infect), T, P)
     redistributed_renewal(gen_pmf::vector[G], R::matrix[T, P], past::matrix[H, P], flows::matrix[P, P],
-                          share::matrix[T, P]; pop = positive_infinity())::matrix[T, P] =
-        to_matrix(redistributed_renewal(gen_pmf, to_vector(R), past, flows, to_vector(share); pop = pop), T, P)
+                          share::matrix[T, P]; pop = no_pool, infect = no_rule)::matrix[T, P] =
+        to_matrix(redistributed_renewal(gen_pmf, to_vector(R), past, flows, to_vector(share); pop = pop, infect = infect), T, P)
 
     # ── mixing between patches ──
     # gravity weights: K[g, h] is the share of patch g's infection pressure that comes from patch h;

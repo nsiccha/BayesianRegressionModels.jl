@@ -52,6 +52,29 @@ end
         @test isnothing(BRMDocsComparisons.validate_required_stan_outputs(
             path, (:grouping_projection_model,)))
     end
+
+    hyper_block = only(source_eval_blocks("terms-reference.md", ":grouped_hsgp_hyper_model"))
+    hyper_rendered = Core.eval(Module(), Meta.parseall(hyper_block; filename=page))
+    @test hyper_rendered isa Markdown.MD
+    hyper_panes = [pane for pane in hyper_rendered.content if pane isa Markdown.Code]
+    @test getfield.(hyper_panes[1:6], :language) ==
+        ["brm-comparison", "julia", "julia", "julia", "stan", "julia"]
+    @test StanBlocks.stanc_check(hyper_panes[5].code; warn_pedantic=false).ok
+    if last(hyper_panes).language == "text"
+        @test length(hyper_panes) == 7
+        @test startswith(last(hyper_panes).code, "This model has no JAX module yet.\n\n")
+    else
+        @test getfield.(hyper_panes[7:8], :language) == ["python", "python"]
+        @test occursin("def log_density", hyper_panes[8].code)
+    end
+    mktemp() do path, io
+        show(io, MIME"text/markdown"(), rendered)
+        println(io)
+        show(io, MIME"text/markdown"(), hyper_rendered)
+        close(io)
+        @test isnothing(BRMDocsComparisons.validate_required_stan_outputs(
+            path, (:grouping_projection_model, :grouped_hsgp_hyper_model)))
+    end
 end
 
 for (page, source) in DOCS_MODEL_PAGES

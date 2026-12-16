@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.40
+## 0.3.46
 
 - **Breaking:** on RKBRMI, an `mi()` response whose completed column no other
   statement reads states its completion like every other `mi()` response, and
@@ -35,7 +35,7 @@ instead of failing at run time.
     law is no location-scale family keeps its law. Non-centered, its entries
     observe a density remainder, which is a likelihood term and would make
     them parameters of the fit.
-- A state that 0.3.39 or an earlier version stored for such a fit is still
+- A state that 0.3.45 or an earlier version stored for such a fit is still
   recognised by `RKBRMI(brmi, state)` and `reprocess`: its program is this one
   without the completion, with the observed rows under the response's own name.
 - A named transform of a completed column can supply a second `mi()`
@@ -43,7 +43,7 @@ instead of failing at run time.
   RKBRMI now selects the entries of `lv` for the observed and missing rows
   of `w` separately, even when `v` and `w` have different missing rows.
 
-## 0.3.39
+## 0.3.45
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
   ReactiveKernelsPPL 0.2.52 or later. Move both pins with the BRM pin.
@@ -99,15 +99,15 @@ instead of failing at run time.
   coordinates keep their names and, with the two exceptions below, their
   order; the density is unchanged.
 - **Breaking:** two kinds of coordinates change place, because the term that
-  reads them stood first through 0.3.38:
+  reads them stood first through 0.3.44:
   - a sampled value that the prior of an `hsgp` or `gmrf` term reads stands
     before that term's hyperparameters, with the sampled parameters declared
     above it: `s0` in `sd(mu, hsgp(x)) ~ Exponential(s0)`, or in the scale or
-    length-scale prior of a `gmrf` field. Through 0.3.38 the term's
+    length-scale prior of a `gmrf` field. Through 0.3.44 the term's
     hyperparameters came first. `brm_laplace_problem` names its population
     coordinates in the same order;
   - the correlation factor `Omega` of `hsgp(x; by=g, cor=Omega)` stands
-    before the coefficients of the term that reads it. Through 0.3.38 it came
+    before the coefficients of the term that reads it. Through 0.3.44 it came
     after every block.
 
   Read draws by coordinate name (`rk_draw_values`, the names of
@@ -164,7 +164,7 @@ instead of failing at run time.
   marginal law as before, and `b_<id>_<g>_rest`, the completion of the other
   margins, which RKPPL draws after the fit. A `@plate` cell keeps every
   statement; before, a cell lost the statements only an omitted response reads.
-- **Breaking:** a fitted state stored by BRM 0.3.38 or earlier from a fit with
+- **Breaking:** a fitted state stored by BRM 0.3.44 or earlier from a fit with
   an omitted response, or with a declaration no response reads, holds the
   program BRM cut down then. `RKBRMI(source, state)` recognises it when that
   program is this BRM's without the statements no likelihood reads, in either
@@ -175,7 +175,7 @@ instead of failing at run time.
   the fit. A state with every response observed is read as before.
 - **Breaking:** a checkpoint, a carried posterior and a filter name their model
   by its program (`brm_smc`, the streaming and filter extensions, an NLME SVI
-  state). One written by 0.3.38 is not resumed where the program changed: a
+  state). One written by 0.3.44 is not resumed where the program changed: a
   fit with an omitted response or a declaration no response reads, an
   `ar(...)` term, or a block that reads a value sampled below it. Other models
   keep their identity.
@@ -185,7 +185,7 @@ instead of failing at run time.
   from that fit's draws and redraws `y`
   (`prepare_predictive(rk.model, rk_bound_plan(rk))`).
   `rk_logdensity_problem` and the pointwise and likelihood readers refuse it;
-  to fit without a response, omit its column. Through 0.3.38 the program
+  to fit without a response, omit its column. Through 0.3.44 the program
   dropped the held-out observation statement and could be sampled, with a
   parameter only the held-out response reads drawn from its prior by the
   sampler. ReactiveKernelsPPL does not sample a parameter no likelihood reads.
@@ -205,6 +205,65 @@ instead of failing at run time.
 - An assignment no response reads is a graph value also when it reads data
   (`w = sigma .* elapsed`): `rk_draw_values` reads it at fitted draws, on the
   fit's rows and on a replay's. It failed with `kernel has no port` before.
+
+## 0.3.44
+
+- EpiRenewal (example package): `renewal` and `redistributed_renewal` take
+  `infect = (x, used, day) -> …`, the model's own rule for a day's infections
+  from that day's pressure `x`, the infections so far `used` (the seeded past
+  included) and the day. With several patches the patch number comes fourth.
+  It states depletions `pop = N` cannot, such as EpiNow2's, which divides by
+  the susceptibles left, has a floor, and starts on a day chosen by data, in
+  one program per backend. The operator adds no clamp to the rule's value.
+  Passing `pop` and `infect` together is refused. Calls without `infect` are
+  unchanged. It needs StanBlocks 0.2.108 or later, which the example package
+  already requires.
+
+## 0.3.43
+
+- Grouped HSGP hyper-predictors (`log(length_scale(mu, hsgp(x)))` and
+  `log(sd(mu, hsgp(x)))` on `hsgp(x; by=g)`) now support raw finite group-level
+  population slopes (`1 + z + (1 | g)`) and nested prior addresses for slopes
+  (`effect(length_scale(mu, hsgp(x)), z)`, `effect(sd(mu, hsgp(x)), z)`) and
+  random-intercept SDs (`sd(length_scale(mu, hsgp(x)), g)`,
+  `sd(sd(mu, hsgp(x)), g)`) on both `SBBRMI` and `RKBRMI`, including frozen
+  replay by group label, `brm_fitted_state` export, `rk_design_binder`,
+  `brm_coordinate_transport`, `brm_start`, `hsgp_boundary_check`, and adaptive
+  HSGP level centering.
+
+## 0.3.42
+
+- `family_by` scalar priors whose lower bound depends on the integer code
+  (for example `family_by(k, LogNormal(…), Normal(…))`) are now verified on
+  both `SBBRMI` and `RKBRMI` across both support assignments with one shared
+  Stan program, lifting the 0.2.520 test caveat once StanBlocks 0.2.94 or
+  later is installed.
+
+## 0.3.41
+
+- `brm_description` now produces complete English and German scientific
+  descriptions when a `@plate` cell uses its loop ordinal as a value, such as
+  indexing a local matrix (`N[i, 1]`) or multiplying by the index (`a * step`),
+  rendering the ordinal with the plate's loop index symbol.
+
+## 0.3.40
+
+- **Breaking:** Frozen SBBRMI replay now refuses a changed data scalar used
+  as the upper bound of a length-scale prior with `length_scale_floor`.
+  Previously the check read the new value while Stan kept the fitted one.
+  Omit the field to keep the fitted prior or use `freeze_constants=false`
+  to fit with the new bound.
+
+## 0.3.39
+
+- BRM now accepts ReactiveKernels 0.2 alongside 0.1.704 and later 0.1
+  releases. For `RKBRMI` on ReactiveKernels 0.2, use ReactiveKernelsPPL
+  0.1.414 or later in the 0.1 series. BRM still excludes ReactiveKernelsPPL
+  0.2.
+- On ReactiveKernels 0.2, a record member with an `hsgp` term that uses
+  the default length-scale prior still fails to build. ReactiveKernelsPPL
+  0.1 emits the prior bound before the value it reads. ReactiveKernelsPPL
+  0.2.2 fixes that ordering.
 
 ## 0.3.38
 

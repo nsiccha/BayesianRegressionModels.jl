@@ -240,14 +240,21 @@ end
         @test options_data(valid)[:rho_lower_hsgp_t] == exact
         @test_throws "is not below the upper bound 6.0" reprocess(valid,
             (; t=2 .* df.t, y=df.y, span=6.0); freeze_constants=false)
-        # A changed bound is read from the new data, not cached from the fit.
+        # A fresh replay may change the bound. A frozen one keeps the prior,
+        # even when the new value would also leave the floor admissible.
         @test_throws "is not below the upper bound 3.0" reprocess(valid,
             (; df..., span=3.0); freeze_constants=false)
-        @test_throws "is not below the upper bound 3.0" reprocess(valid,
-            (; df..., span=3.0))
+        for span in (3.0, 6.5)
+            @test_throws ["span = 6.0", "freeze_constants=false"] reprocess(valid,
+                (; df..., span))
+        end
+        @test options_data(reprocess(valid, df))[:span] == 6.0
+        @test options_data(reprocess(valid, (; df..., span=6.0)))[:span] == 6.0
         enlarged = reprocess(valid, (; t=2 .* df.t, y=df.y, span=12.0);
             freeze_constants=false)
         @test options_data(enlarged)[:rho_lower_hsgp_t] ≈ 2exact
+        @test options_data(enlarged)[:span] == 12.0
+        @test options_data(reprocess(enlarged, df))[:span] == 12.0
         @test StanBlocks.stan_code(enlarged) == StanBlocks.stan_code(valid)
         @test options_data(reprocess(valid, (; df..., span=6.0)))[:rho_lower_hsgp_t] == exact
     end
@@ -262,9 +269,12 @@ end
         length_scale(:, hsgp(t)) ~ Uniform(length_scale_floor, span)
         y .~ Normal.(mu, 1)
     end), (; df..., span=5.0))
-    @test_throws "is not below the upper bound 1.0" reprocess(
+    @test_throws "span = 5.0" reprocess(
         periodic_data, (; df..., span=1.0))
-    @test reprocess(periodic_data, (; df..., span=6.0)) isa SBBRMI
+    @test_throws "span = 5.0" reprocess(periodic_data, (; df..., span=6.0))
+    @test options_data(reprocess(periodic_data, df))[:span] == 5.0
+    @test options_data(reprocess(periodic_data, (; df..., span=6.0);
+        freeze_constants=false))[:span] == 6.0
     # Each anisotropic axis is checked: `u`'s floor is about 94.
     @test_throws "floor of axis 2" options_model(@brm(begin
         mu ~ 1 + hsgp(t, u; k=3, iso=false)

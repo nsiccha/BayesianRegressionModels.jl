@@ -38,6 +38,7 @@ page's fits and figures are this package's fits and figures.
 | renewal recursion, independent patches (`past` is `H × P`) | `renewal(gen_pmf, R, past)` |
 | renewal recursion, coupled patches | `renewal(gen_pmf, R, past, mixing)` |
 | a finite susceptible pool, in any of the renewal forms | `renewal(...; pop = N)` |
+| the model's own rule for a day's infections, in any of the renewal forms | `renewal(...; infect = (x, used, day) -> …)` |
 | patches that export a share of the transmission they generate (each origin's own `R`) | `redistributed_renewal(gen_pmf, R, past, flows, share; pop = N)` |
 | gravity mixing matrix | `gravity(pop, dist_flat, gamma)` |
 | one value per patch from a per-row predictor | `per_patch(x, pop)` |
@@ -105,6 +106,36 @@ size). Without `pop`, or with `pop = Inf` (also per patch), the renewal is the
 plain one. On RKBRMI the keyword reaches the operator's graph as an ordinary
 port: BRM asks `_rk_callable_source!(…, renewal, ::Val{3}, ::Val{(:pop,)})` for
 it and passes the pool after the positional arguments.
+
+## The model's own rule for a day's infections
+
+`infect` hands the last step of each day to the model. It is a function of the
+day's pressure `x`, the infections so far `used` (the seeded past included) and
+the day number, and returns that day's infections. This is the depletion of
+EpiNow2, which takes the *effective* reproduction number: infections follow the
+pressure until they approach the people left, on the days the data choose:
+
+```julia
+I = renewal(gen_pmf, exp.(log_R), past; infect = (x, used, day) -> begin
+    left = max(population - used, pop_floor)
+    depleted = use_pop == 2 || (use_pop == 1 && day > n_time - future_time)
+    depleted ? left * max(-expm1(-x / left), 0.0) : x
+end)
+```
+
+`use_pop`, `pop_floor` and `future_time` are data here, so one compiled program
+per backend covers every setting. The rule may read sampled parameters as well.
+
+- With several patches the rule takes the patch number fourth,
+  `(x, used, day, g) -> …`, and `used` is that patch's own count. This holds
+  for `redistributed_renewal` too.
+- The value is used as it is. The operator adds no floor and no clamp, so what
+  the rule does to a negative or overflowing pressure is the model's choice.
+- `pop` and `infect` are two answers to the same question, so passing both is
+  refused when the model is built. RKBRMI says why; on Stan the call has no
+  method (`pop_without_infect`).
+- `pop = N` is the rule for the *basic* reproduction number, where the pressure
+  is divided by `N` instead of by the people left.
 
 ## Transmission exported between patches
 

@@ -158,6 +158,10 @@ const PINS = [
     # 0.2.102 (e8750dd2) evaluates a data-only size written `c ? a : b`, such
     # as `convolve_delays`' `vector[D > 0 ? D : A + B - 1]` (snag
     # stan-descriptor-031aa848; examples/EpiRenewal/test/runtests.jl).
+    # 0.2.105 lets an `@deffun` keyword hold a function beside other keywords
+    # (snag function-valued-3d11a3cb), and 0.2.108 (47bbd989) lets a closure
+    # capture a name the function it is passed to also uses (snag
+    # closure-capture-cc03b368; both examples/EpiRenewal/test/runtests.jl).
     # 0.2.110 (b7a666ee) offers no `:fit` on a program with a `maybecv` mark,
     # so a `held_out=` model or a forecast is for prediction given a fit (snag
     # stanblocks-use-3-5eb79cd7; test/prior_predictive.jl).

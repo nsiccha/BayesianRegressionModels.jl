@@ -5769,6 +5769,34 @@ function _rk_gate_hsgp_periodic_kw!(target::Symbol, hsgp_raw::AbstractVector)
     nothing
 end
 
+function _rk_hsgp_level_inputs!(plans, by, data, columns, taken, derived, id)
+    names = _brm_hyper_columns(plans)
+    isempty(names) && return (;)
+    levels, group = by.levels, by.source
+    fitted = _brm_frozen_replay()
+    inputs = Dict{Symbol,Symbol}()
+    tables = Dict{Symbol,Vector{Float64}}()
+    for column in names
+        # A fitted-state replay has no training rows. Export the same
+        # level table used by a replay from a live fit.
+        prior = if fitted !== nothing
+            _brm_frozen_fit(fitted, (Symbol(:hsgp_level_, group), column)) do
+                training = fitted.training
+                labels = _brm_fit_levels(training[group])
+                idx = _brm_apply_levels(labels, training[group])
+                values = _brm_hyper_level_values(column, training[column], group, labels, idx)
+                (; levels=labels, values)
+            end
+        end
+        values = _brm_hyper_level_values(column, data[column], group, levels, by.idx;
+            fitted=prior)
+        tables[column] = values
+        inputs[column] = _rk_fit_input!(derived, columns, taken,
+            Symbol(id, :_level_, column), values)
+    end
+    (; hyper_inputs=inputs, hyper_tables=tables)
+end
+
 function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector}, taken::Set{Symbol}; hyper_plans=(),
@@ -5957,6 +5985,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         # renames when that name is taken.
         (; group_index=idx, group_source=source, group_column=state.by.source,
             group_levels=collect(state.by.levels), n_groups=length(state.by.levels),
+            _rk_hsgp_level_inputs!(hyper_plans, state.by, data, columns, taken, derived, id)...,
             level_cor, level_fit..., _rk_plan_level_coordinates!(level_cor, data, columns, taken,
                 derived; id, source=state.by.source, levels=state.by.levels,
                 hyper_plans, orthogonal)...,

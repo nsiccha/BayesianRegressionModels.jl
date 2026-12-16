@@ -169,12 +169,51 @@ truncation form with `length_scale_floor` when retaining that bound.
 `k` lowers the floor; widening the domain without increasing `k` raises it.
 A fitted curve alone cannot establish that length hyperparameters are resolved.
 
-Stan HSGP hyper-predictors such as
-`log(length_scale(hsgp(x))) ~ 1 + (1 | g)` predict group-specific lengths.
-The analogous `log(sd(hsgp(x)))` predicts amplitudes. They support an
-intercept and the term's own grouping, isotropic lengths, log-scale
-intercept priors `Normal(0,1)` and half-normal group SDs. The length remains
-at least its approximation floor. Constant level correlation `cor=Omega`
+### Group-specific lengths and amplitudes
+
+Suppose each site `g` has a curve over time `x` and an elevation `z` in
+kilometres. To let the curve vary more slowly or more quickly with elevation,
+give its log length a slope on `z` and a random intercept for each site.
+
+```@eval
+mod = Main.BRMDocsComparisons.example_module(:grouped_hsgp_hyper)
+Main.BRMDocsComparisons.comparison(mod, raw"""
+function grouped_hsgp_hyper_model()
+    g = repeat(["site-a", "site-b", "site-c", "site-d"]; inner=5)
+    z = repeat([0.2, 0.8, 1.4, 2.1]; inner=5)
+    x = repeat(collect(range(-1.0, 1.0; length=5)); outer=4)
+    y = sin.(x .+ 0.2 .* z)
+    model = @brm begin
+        mu ~ 1 + hsgp(x; by=g, k=12)
+        log(length_scale(mu, hsgp(x))) ~ 1 + z + (1 | g)
+        effect(length_scale(mu, hsgp(x)), z) ~ Normal(0.2, 0.7)
+        sd(length_scale(mu, hsgp(x)), g) ~ Exponential(2)
+        y .~ Normal.(mu, 1)
+    end
+    model((; x, g, z, y))
+end
+""", :grouped_hsgp_hyper_model;
+    title="Group-specific length scales with a site elevation slope", require_stan=true)
+```
+
+BRM uses `z` as supplied. For example, a slope of 0.2 multiplies the length
+scale by `exp(0.2) ≈ 1.22` per kilometre of elevation, holding the random
+intercept fixed. The approximation floor applies after this calculation.
+
+Repeat each site's elevation on every row. Both backends require one
+finite value per site. A frozen replay checks
+the supplied elevations against the fitted ones by site label, even if
+rows are reordered or some sites are absent. To fit new values, use
+`reprocess(fit, new_data; freeze_constants=false)`. This rebuilds the
+table of elevations by site. Replacing only the raw `z` column in the
+Stan model would leave that table unchanged, so StanBlocks rejects it.
+
+The intercept and each slope default to independent `Normal(0, 1)` priors.
+The random-intercept SD defaults to a half-normal with scale 1. Set the
+log-intercept prior with `length_scale(mu, hsgp(x)) ~ Normal(0, 1)`.
+For amplitude use `log(sd(mu, hsgp(x)))`, with `effect(sd(mu, hsgp(x)), z)`
+and `sd(sd(mu, hsgp(x)), g)` for the slope and group SD. These predictors
+require isotropic lengths. Constant level correlation `cor=Omega`
 can combine with predicted amplitudes and lengths. A frequency-dependent
 `multigroup(...)` correlation requires one shared length, so it accepts
 predicted amplitudes but refuses predicted lengths.

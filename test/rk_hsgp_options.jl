@@ -149,10 +149,13 @@ end
         rk = RKBRMI(builder(data))
         @test rk isa RKBRMI
         @test_throws "is not below the upper bound" reprocess(rk, (; data..., span=1.0))
+        @test_throws "changes the fitted RK program" reprocess(rk, (; data..., span=6.5))
+        @test rk_bound_data(reprocess(rk, RK_HSGP_OPTION_DATA)).span == data.span
         @test_throws "is not below the upper bound" reprocess(rk,
             (; data..., t=3 .* data.t); freeze_constants=false)
-        @test reprocess(rk, (; data..., t=3 .* data.t, span=20.0);
-            freeze_constants=false) isa RKBRMI
+        fresh = reprocess(rk, (; data..., t=3 .* data.t, span=20.0);
+            freeze_constants=false)
+        @test rk_bound_data(fresh).span == 20.0
         @test reprocess(rk, data) isa RKBRMI
     end
 end
