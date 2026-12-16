@@ -114,7 +114,12 @@ instead of failing at run time.
   response, with that response not conditioned. `rk_generated_draws`,
   `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their
   signatures, and the replay target of `rk_generated_replay` keeps the layout of
-  the fully observed model.
+  the fully observed model. Editing the matrix returned by
+  `rk_generated_replay` or an array returned by `rk_draw_values` leaves
+  the batch unchanged.
+- Both `brm_output` and `brm_output_draws` require measured values to
+  report mixture membership. Supply the observed response column when
+  reprocessing a fit to compute membership probabilities.
 - When the data omit a Normal response with `aweights(k)`, RKBRMI now
   uses the predictive scale `sigma ./ sqrt.(k)`. Replaying a draw batch
   reads the new positive precisions, even if the new design also supplies
