@@ -1103,14 +1103,24 @@ Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize
     # Earlier Diagonal(v) priors stored literal standard deviations. Identify
     # the argument by the name its law reads, even if the name was freshened.
     literals = Set{Symbol}()
+    fits = state.fits
     for line in state.program
+        # Older programs held an indirect predictor input as a checked
+        # prior array. A computed column can appear here without a raw
+        # field in state.scalars. Preserve the input and its value check.
+        if startswith(line, "input: prior_input_")
+            name = _rk_program_line_name(line)
+            name === nothing && continue
+            fits === state.fits && (fits = copy(fits))
+            fits[(:prior_input, Symbol(chopprefix(name, "prior_input_")))] = true
+            continue
+        end
         startswith(line, "statement: ") && occursin(" = [", line) || continue
         stmt = Meta.parse(chopprefix(line, "statement: "); raise=false)
         Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Symbol &&
             Meta.isexpr(stmt.args[2], :vect) && push!(literals, stmt.args[1])
     end
-    isempty(retained) && isempty(literals) && return state.fits
-    fits = state.fits
+    isempty(retained) && isempty(literals) && return fits
     for line in state.program
         startswith(line, "statement: ") && occursin("Normal", line) || continue
         stmt = Meta.parse(chopprefix(line, "statement: "); raise=false)

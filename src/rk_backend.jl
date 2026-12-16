@@ -9570,17 +9570,16 @@ preparation on both regression routes. The extension emits and binds the
 current RKPPL surface; unsupported formula terms fail with RK attribution.
 """
 Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRMI),
-        @nospecialize(known_scalars::Ref{Any}=Ref{Any}(nothing)))
+        @nospecialize(known_scalars::Ref{Any}=Ref{Any}(nothing)), @nospecialize(data_assignments=()))
     prefix = "RK backend"
     # A kernel(...) model routes to the panel kernel planner; it has no
     # top-level observation, so it must not enter the GLM flow below.
-    isempty(_rk_kernel_ops(brmi)) || return _brm_rk_composed_kernel_plan(brmi)
+    isempty(_rk_kernel_ops(brmi)) || return _brm_rk_composed_kernel_plan(brmi, data_assignments)
     observations = _brm_direct_observation_list(brmi; prefix, require_observation=false)
     keys = Symbol[observation.key for observation in observations]
     length(unique(keys)) == length(keys) || error(
         "$prefix: multi-response observation names must be unique")
-    program = _brm_prepare_program(
-        brmi; context=_brm_backend_context(brmi; retain_mm_sources=true))
+    program = _rk_prepare_program(brmi, data_assignments)
     submodels = _rk_prepare_submodel_values(program)
     !isempty(submodels) && return _brm_rk_value_plan(brmi, program, observations; submodels)
     # A model consisting of priors and assignments still has a program.

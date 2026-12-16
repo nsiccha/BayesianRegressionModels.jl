@@ -307,8 +307,7 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
     instance, constants = _brm_resolve_constants(instance;
         fitted=fitted_constant, prefix="BRM component")
     instance, assignments = _brm_resolve_data_assignments(instance; prefix="BRM component")
-    program = _brm_prepare_program(instance;
-        context=_brm_backend_context(instance; retain_mm_sources=true))
+    program = _rk_prepare_program(instance, assignments)
     submodels = _rk_prepare_submodel_values(program; collection_cell)
     kernels = _rk_prepare_kernel_values(program)
     observations = _brm_direct_observation_list(instance;

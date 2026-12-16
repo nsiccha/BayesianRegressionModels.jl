@@ -1161,6 +1161,48 @@ end
     @test_throws "changes the fitted RK program" RKBRMI(build(rows),
         BRM._rk_with_fitted_program(state, changed))
 end
+@stestset "a prior reads the training column behind a predictor assignment" begin
+    # BRM 0.2.227. The design reads prior_t through both assignments.
+    # Only the prior reads t_fit. Its generated copy and the training
+    # input for prior_t would both be named prior_t_fit.
+    model(location, scale) = brm(quote
+        tt = prior_t .+ t2
+        d = 2 .* tt
+        mu ~ 0 + d
+        z ~ MvNormal($location, $scale)
+        b ~ Normal(sum(t_fit), 1.0)
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(mu[i] + z[1] + b, 0.7)
+        end
+    end; mod=@__MODULE__)
+    build = model(:prior_t, :(mean(prior_t)))
+    training = (; prior_t=[0.6, 0.2, 0.9], t2=[0.9, 0.2, 0.6],
+        t_fit=[0.1, 0.3], y=[-0.1, 0.3, 1.0])
+    new = (; prior_t=[-0.8, -0.2], t2=[-0.3, 0.6], t_fit=training.t_fit, y=[0.4, 0.5])
+    fit = RKBRMI(build(training))
+    state = brm_fitted_state(fit)
+    scale = sum(training.prior_t) / length(training.prior_t)
+    @test !haskey(state.scalars, :prior_t)
+    @test state.scalars[:t_fit] == training.t_fit
+    @test training.prior_t in values(state.fitted.values)
+    @test any(x -> x isa Real && x ≈ scale, values(state.fitted.values))
+    @test_throws "needs σ > 0" RKBRMI(build(new))
+    changed = merge(training, (; t_fit=reverse(training.t_fit)))
+    @test_throws "changes the fitted RK program" RKBRMI(build(changed), state)
+    reference = RKBRMI(model(:a, scale)(merge(new, (; a=training.prior_t))))
+    u = rk_point(reference)
+    expected = sampler_query(reference)(u)
+    @test isfinite(expected)
+    for replay in (reprocess(fit, new), RKBRMI(build(new), state))
+        inputs = rk_bound_data(replay)
+        @test inputs.prior_t == new.prior_t
+        @test inputs.t2 == new.t2
+        @test sampler_query(replay)(u) ≈ expected atol=1e-12 rtol=1e-12
+        again = RKBRMI(build(new), brm_fitted_state(replay))
+        @test sampler_query(again)(u) ≈ expected atol=1e-12 rtol=1e-12
+    end
+end
+
 @stestset "a level count is an input" begin
     # Three and four levels of one ordinal column, and of one response. The
     # densities are RK-against-Stan parity's (`rk_parity.jl`, `mo_shared_column.jl`).

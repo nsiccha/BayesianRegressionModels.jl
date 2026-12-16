@@ -137,12 +137,45 @@ function _rk_prior_read_expr(node::_BRMPreparedExpr, data)
         node.kwargs)
 end
 
+# Resolving tt = t .+ t2 replaces tt by a column for planning. Keep its
+# original inputs so a prior on mean(t) still reads the training t when
+# the predictor uses tt. The graph computes tt from the current rows.
+Base.@nospecializeinfer function _rk_prepare_program(@nospecialize(brmi::BRMI),
+        @nospecialize(assignments))
+    context = _brm_backend_context(brmi; retain_mm_sources=true)
+    if !isempty(assignments)
+        inputs = Dict{Symbol,Set{Symbol}}()
+        for assignment in assignments
+            inputs[assignment.name] = assignment.inputs
+        end
+        context.prepass[:data_assignment_inputs] = inputs
+    end
+    _brm_prepare_program(brmi; context)
+end
+
 # The data a statement other than a prior reads: what a design supplies. A route's
 # columns cannot tell, since the value route binds whatever a prior reads as well.
-_rk_design_reads(prepared) = union!(
-    Set{Symbol}(observation.name for observation in prepared.observations),
-    (dependency for op in prepared.program.operations if op.role !== :parameter
-        for dependency in op.dependencies))
+function _rk_design_reads(prepared)
+    design = union!(Set{Symbol}(observation.name for observation in prepared.observations),
+        (dependency for op in prepared.program.operations if op.role !== :parameter
+            for dependency in op.dependencies))
+    inputs = get(prepared.context.prepass, :data_assignment_inputs, nothing)
+    inputs === nothing && return design
+    replay = _brm_frozen_replay()
+    pending = [name for name in keys(inputs) if name in design]
+    while !isempty(pending)
+        for source in inputs[pop!(pending)]
+            source in design && continue
+            # Earlier exports recorded indirect sources as checked prior
+            # inputs. Keep their original spelling and value check.
+            replay !== nothing && replay.fits !== nothing &&
+                haskey(replay.fits, (:prior_input, source)) && continue
+            push!(design, source)
+            haskey(inputs, source) && push!(pending, source)
+        end
+    end
+    design
+end
 
 # Defines what the priors as authored read from data arrays in `derived`, whose
 # data assignments the emitter writes first, and returns the generated inputs, each
@@ -166,10 +199,18 @@ function _rk_prior_read_values!(derived, columns, inputs, taken, prepared, data:
         push!(arrays, source)
         push!(law_inputs, source)
     end
+    isempty(arrays) && isempty(summaries) && return Dict{Symbol,Any}()
     design = _rk_design_reads(prepared)
     # A reduction of an array only priors read sums the array's definition.
     for (_reduction, source) in Base.values(summaries)
         source in design || push!(arrays, source)
+    end
+    # The fit copy of prior_z and the prior's copy of z_fit would both
+    # be prior_z_fit. Give the fit input a fresh name in that case.
+    union!(taken, keys(summaries))
+    for source in arrays
+        push!(taken, _rk_prior_array_name(source))
+        source in design || push!(taken, _rk_prior_array_input(source))
     end
     function fit_copy(source)
         value = _brm_fit_input_source(source, data[source])

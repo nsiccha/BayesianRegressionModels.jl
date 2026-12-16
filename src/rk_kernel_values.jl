@@ -1461,9 +1461,9 @@ function _rk_prepare_kernel_values(program)
     Tuple(prepared)
 end
 
-Base.@nospecializeinfer function _brm_rk_composed_kernel_plan(@nospecialize(brmi::BRMI))
-    program = _brm_prepare_program(brmi;
-        context=_brm_backend_context(brmi; retain_mm_sources=true))
+Base.@nospecializeinfer function _brm_rk_composed_kernel_plan(@nospecialize(brmi::BRMI),
+        @nospecialize(data_assignments))
+    program = _rk_prepare_program(brmi, data_assignments)
     kernels = _rk_prepare_kernel_values(program)
     direct = Any[(; key, lhs=getargs(parent(node))[1], rhs=getargs(parent(node))[2])
         for (key, node) in _brm_operation_entries(brmi) if node isa NamedColumn &&
