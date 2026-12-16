@@ -812,6 +812,179 @@ end
     end
 end
 
+module ConstantOnlyInputs
+using BayesianRegressionModels, Distributions, Statistics
+
+@brm function fixed_mean(t)
+    fixed = constant(t)
+    offset ~ Normal(mean(fixed), 1)
+    return offset
+end
+
+# This global must never supply the argument of the same name.
+const samples = [41.0, 42.0, 43.0]
+const evaluations = Ref(0)
+counted_mean(x) = (evaluations[] += 1; mean(x))
+@brm function reduced_mean(samples)
+    fixed = constant(counted_mean(samples))
+    offset ~ Normal(fixed, 1)
+    return offset
+end
+
+const vector = @brm begin
+    val ~ fixed_mean(x)
+    y .~ Normal.(val, 1)
+end
+const scalar = @brm begin
+    val ~ reduced_mean(x)
+    y .~ Normal.(val, 1)
+end
+const invalid = @brm begin
+    v ~ Normal(0, 1)
+    val ~ reduced_mean(v)
+    y .~ Normal.(val, 1)
+end
+end
+
+@stestset "a component argument read only by a constant takes precedence over globals" begin
+    C = ConstantOnlyInputs
+    train = (; x=[1.0, 2.0, 3.0], y=[-0.1, 0.3, 1.0])
+    future = (; x=[8.0, 9.0, 10.0], y=train.y)
+    fitted(rk) = brm_fitted_state(rk).fits[(:constant, Symbol("val.fixed"))]
+    for (builder, component, expected, calls) in (
+            (C.vector, C.fixed_mean, train.x, 0), (C.scalar, C.reduced_mean, mean(train.x), 1))
+        C.evaluations[] = 0
+        model = builder(train)
+        @test only(brm_components(component)).definition === component
+        @test only(brm_components(model)).definition === component
+        @test isempty(brm_documentation(model))
+        @test C.evaluations[] == 0
+        rk = RKBRMI(model)
+        sb = SBBRMI(model; mod=C)
+        @test fitted(rk) == stan_data(sb)[:val_component_fixed] == expected
+        @test fitted(reprocess(rk, future)) == expected
+        @test stan_data(reprocess(sb, future))[:val_component_fixed] == expected
+        @test C.evaluations[] == calls
+    end
+
+    # A model parameter cannot supply a fitted constant, even if the
+    # component's module defines the same name (decision 00kjor3).
+    invalid = C.invalid(train)
+    @test_throws "reads `samples`, a model value" RKBRMI(invalid)
+    @test_throws "reads `samples`, a model value" SBBRMI(invalid; mod=C)
+end
+
+@brm function counted_shift(x)
+    k = constant(drawn_number(x))
+    a ~ Normal(0, 1)
+    out = a .+ x .+ k
+    return out
+end
+
+@brm function nested_shift(x)
+    shifted ~ counted_shift(x)
+    return shifted
+end
+
+@stestset "a component constant is evaluated once per call across backends" begin
+    builder = @brm begin
+        left ~ counted_shift(x)
+        right ~ counted_shift(z)
+        y .~ Normal.(left .+ right, 1)
+    end
+    train = (; x=[0.1, 0.2], z=[1.0, 2.0], y=[-0.1, 0.2])
+    future = (; x=[4.0, 5.0], z=[7.0, 8.0], y=train.y)
+    bound = draws(() -> builder(train))
+    @test isempty(bound.values)
+    @test isempty(draws(() -> brm_documentation(bound.result)).values)
+    sb = draws(() -> SBBRMI(bound.result; mod=@__MODULE__))
+    rk = draws(() -> RKBRMI(bound.result))
+    function stan_shifts(backend)
+        [stan_data(backend)[Symbol(side, "_component_k")] for side in (:left, :right)]
+    end
+    function fitted_shifts(state)
+        [state.fits[(:constant, Symbol(side, ".k"))] for side in (:left, :right)]
+    end
+    @test parent(sb.result) === parent(rk.result) === bound.result
+    @test length(sb.values) == 2
+    @test isempty(rk.values)
+    @test stan_shifts(sb.result) == sb.values
+    state = draws(() -> brm_fitted_state(rk.result))
+    @test isempty(state.values)
+    @test fitted_shifts(state.result) == sb.values
+    template = builder(future)
+    frozen = draws() do
+        stan = reprocess(sb.result, future)
+        replay = reprocess(rk.result, future)
+        saved = RKBRMI(template, state.result)
+        (; stan, replay, saved)
+    end
+    @test isempty(frozen.values)
+    @test stan_shifts(frozen.result.stan) == sb.values
+    for replay in (frozen.result.replay, frozen.result.saved)
+        exported = draws(() -> brm_fitted_state(replay))
+        @test isempty(exported.values)
+        @test fitted_shifts(exported.result) == sb.values
+    end
+    # Opening the saved fit leaves the new model free to fit its own values.
+    own = draws(() -> RKBRMI(template))
+    @test length(own.values) == 2
+    @test fitted_shifts(brm_fitted_state(own.result)) == own.values
+    for backend in (sb.result, rk.result)
+        fresh = draws(() -> reprocess(backend, future; freeze_constants=false))
+        @test length(fresh.values) == 2
+        if backend isa SBBRMI
+            @test sort(stan_shifts(fresh.result)) == sort(fresh.values)
+        else
+            @test fitted_shifts(brm_fitted_state(fresh.result)) == fresh.values
+        end
+    end
+    # A nested call owns its constants under its full component path.
+    nested = @brm train begin
+        m ~ nested_shift(x)
+        y .~ Normal.(m, 1)
+    end
+    nested_rk = draws(() -> RKBRMI(nested))
+    nested_sb = draws(() -> SBBRMI(nested; mod=@__MODULE__))
+    @test length(nested_rk.values) == 1
+    @test isempty(nested_sb.values)
+    @test parent(nested_rk.result) === parent(nested_sb.result) === nested
+    nested_export = draws(() -> brm_fitted_state(nested_rk.result))
+    @test isempty(nested_export.values)
+    @test nested_export.result.fits[(:constant, Symbol("m.shifted.k"))] == only(nested_rk.values)
+
+    # The caller binds a derived column after the first shape probe.
+    assigned = @brm train begin
+        v = x .+ 1
+        m ~ counted_shift(v)
+        y .~ Normal.(m, 1)
+    end
+    assigned_sb = draws(() -> SBBRMI(assigned; mod=@__MODULE__))
+    @test stan_data(assigned_sb.result)[:m_component_k] == only(assigned_sb.values)
+    @test isempty(draws(() -> brm_documentation(assigned)).values)
+    assigned_rk = draws(() -> RKBRMI(assigned))
+    @test isempty(assigned_rk.values)
+    assigned_export = draws(() -> brm_fitted_state(assigned_rk.result))
+    @test isempty(assigned_export.values)
+    @test assigned_export.result.fits[(:constant, Symbol("m.k"))] == only(assigned_sb.values)
+
+    invalid = @brm train begin
+        v ~ Normal(0, 1)
+        m ~ counted_shift(v)
+        y .~ Normal.(m, 1)
+    end
+    @test_throws "k = constant" SBBRMI(invalid; mod=@__MODULE__)
+    @test_throws "k = constant" RKBRMI(invalid)
+    indirect = @brm train begin
+        a ~ Normal(0, 1)
+        v = x .+ a
+        m ~ counted_shift(v)
+        y .~ Normal.(m, 1)
+    end
+    @test_throws "k = constant" SBBRMI(indirect; mod=@__MODULE__)
+    @test_throws "k = constant" RKBRMI(indirect)
+end
+
 @stestset "a backend owns its copy of an array constant" begin
     brmi = (@brm begin
         k = constant(cumsum(x))

@@ -210,14 +210,17 @@ function svi_frozen_share(d)
 end
 
 @stestset "a fit whose draws reach the steep part of the density keeps moving" begin
-    # On this seed a run without the bound ends with every global's step more than
-    # ten times too small. A healthy coordinate reads that 8% of the time, by
-    # chance, since |m| averages only about ten draws.
+    # In the original unclipped run every global's final step was more than ten
+    # times too small. A healthy coordinate reads that 8% of the time, by chance,
+    # since |m| averages only about ten draws.
     m = svi_weak_field_target()
-    controls = (; batch_size=4, window=100, ndraws=0, max_iterations=20_000)
+    # Use the default budget for both runs. At 20,000 iterations this seed
+    # reaches final averaging while the global iterates still fail stationarity.
+    controls = (; batch_size=4, window=100, ndraws=0)
     fit = brm_svi_fit(m; rng=Xoshiro(1000), controls...)
     d = fit.diagnostics
     @test d.converged
+    @test d.stationarity.enabled && d.stationarity.current.passed
     @test d.clipped_steps > 0
     @test svi_frozen_share(d) < 0.5
     # Every window is reported, the last polishing one too, by both statistics.

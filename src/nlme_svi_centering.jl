@@ -633,7 +633,7 @@ function _brm_svi_centering_plan(t, centering::LearnedCentering; field_pass=cent
         end
         isempty(owned) && isempty(missing_elements) && continue
         law = (record.gaussian.mean, record.gaussian.scale)
-        reads = _rk_spl_value_reads(m.backend, law, m.unit)
+        reads = _rk_spl_value_reads(m.backend, law, m.prepared)
         # A law that reads no estimated coordinate: the map is a fixed affine one
         # (see the header), so the elements stay in their packed coordinates.
         if !centering.constant_laws && !any(p -> owner[p] > 0 || haskey(global_index, p), reads)
@@ -746,7 +746,7 @@ function _brm_svi_centering_plan(t, centering::LearnedCentering; field_pass=cent
     end
     names = Tuple(ports)
     read = isempty(names) ? nothing : _rk_value_reader(m.backend, names)
-    pullback = isempty(names) ? nothing : _rk_value_pullback(m.backend, names, copy(m.unit))
+    pullback = isempty(names) ? nothing : _rk_value_pullback(m.backend, names, copy(m.prepared))
     _BRMSVICenteringPlan(centering.start, centering.step, centering.constant_laws, names,
         families, instances, ncells, cells,
         uncentered, absent, absent_blocks, absent_instances, read, pullback, copy(m.unit))

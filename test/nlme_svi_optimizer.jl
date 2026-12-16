@@ -112,6 +112,23 @@ end
     controls = (; SVI_OPT..., family=LowRankGlobal(1))
     full, states = svi_reference(m; rng=Xoshiro(202), controls..., ndraws=25)
     @test full.diagnostics.converged
+    # The extra mean direction has its own Adam history through both phases.
+    # Stopping after a step in either phase must preserve it exactly.
+    stages = full.diagnostics.stages
+    for i in (stages.exploring + 1, full.diagnostics.optimizer.run.polish_start + 1)
+        state = states[i]
+        n = length(BRM._brm_svi_global_vector(state.run.q))
+        @test length(state.run.adam.m) == length(state.run.adam.v) == n + 1
+        @test svi_same_result(brm_svi_resume(m, state; ndraws=25), full)
+        # A previous release stored just the parameter moments. Continuing
+        # adds the missing pair on the working copy only.
+        old = deepcopy(state)
+        resize!(old.run.adam.m, n)
+        resize!(old.run.adam.v, n)
+        next = brm_svi_resume(m, old; stop_after=1, ndraws=0).diagnostics.optimizer
+        @test length(next.run.adam.m) == length(next.run.adam.v) == n + 1
+        @test length(old.run.adam.m) == length(old.run.adam.v) == n
+    end
     # A cooperative interrupt passes the state of the window it stops at to
     # `save` before it propagates; the run continues from there.
     saved = BRMSVIOptimizerState[]

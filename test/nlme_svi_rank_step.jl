@@ -1,9 +1,9 @@
 # LowRankGlobal's global steps (src/nlme_svi.jl). In exploration
 # (`_brm_svi_exploration_global_step!`) each row of the global rank part Β moves
 # in units of its coordinate's scale exp(ρ_k) while μ and ρ step exactly as
-# before; in polishing (`_brm_svi_polish_global_step!`) μ moves in units of
-# exp(ρ_k) too, not of a square root of the whole covariance. A mean-field factor
-# steps as before in both.
+# before. In settling and polishing (`_brm_svi_polish_global_step!`) μ also
+# moves along Β, with one bound on the shared step. A mean-field factor
+# steps as before in both phases.
 #
 # Β's gradient w ηᵀ carries the minibatch noise of w, so Adam's normalized step is
 # mostly a random walk of one step size per iteration. Before 0.2.245 that step
@@ -65,19 +65,46 @@ end
     end
 end
 
-@stestset "a low-rank polishing step moves μ in units of its diagonal scale" begin
-    # A rank column couples the two coordinates. The whitened step moves μ along
-    # it, the polishing step in units of each coordinate's own scale only.
-    s = [1.0, 0.01]
-    q = svi_rank_q(s, 1)
-    q.Β .= [0.0, 5.0]
-    g = [1.0, 1.0, 0, 0, 0, 0]
-    x = BRM._brm_svi_global_vector(q)
-    BRM._brm_svi_polish_global_step!(BRM._BRMSVIAdam(6, 0.05), q, x, g, 0.05)
-    @test x[2] / x[1] ≈ 0.01 rtol=1e-6
-    w = BRM._brm_svi_global_vector(q)
-    BRM._brm_svi_whitened_global_step!(BRM._BRMSVIAdam(6, 0.05), q, w, g, 0.05)
-    @test abs(w[2]) > 10 * abs(x[2])
+@stestset "a low-rank polishing step moves μ along the ridge and stays narrow across it" begin
+    lr = 0.05
+    # The second mean must follow the first even with no gradient of its own.
+    # A marginal scale per coordinate would instead step off the ridge.
+    for s in (3e-4, 1e-10)
+        q = svi_rank_q(fill(s, 2), 1)
+        q.Β .= [0.115, -0.115]
+        move(g) = let x = BRM._brm_svi_global_vector(q)
+            BRM._brm_svi_polish_global_step!(BRM._BRMSVIAdam(6, lr), q, x,
+                vcat(g, zeros(4)), lr; rank=0.2)
+            x[1:2]
+        end
+        δ = move([1.0, 0.0])
+        @test δ[1] ≈ lr * hypot(s, 0.115) rtol=0.01
+        @test δ[2] ≈ -lr * 0.115 rtol=1e-6
+        @test abs(sum(δ)) <= lr * s
+        # A gradient orthogonal to the column takes only the diagonal step.
+        across = move([1.0, 1.0])
+        @test 0 < across[1] == across[2] <= lr * s
+    end
+end
+
+@stestset "a restarted low-rank mean step is bounded independently of dimension and rank" begin
+    # The covariance has the same common direction however many copies of
+    # the column represent it. Neither D signed steps nor r may add up there.
+    lr = 0.05
+    for (D, r) in ((2, 1), (1024, 1), (1024, 8))
+        q = svi_rank_q(fill(1e-4, D), r)
+        q.Β .= 1 / sqrt(r)
+        x = BRM._brm_svi_global_vector(q)
+        g = vcat(ones(D), zeros(length(x) - D))
+        opt = BRM._BRMSVIAdam(length(x), lr)
+        BRM._brm_svi_polish_global_step!(opt, q, x, g, lr)
+        @test all(δ -> 0.99lr < δ <= 1.0001lr, x[1:D])
+        @test x[D+1:end] == BRM._brm_svi_global_vector(q)[D+1:end]
+        @test opt.t == 1
+    end
+end
+
+@stestset "mean-field polishing is unchanged" begin
     # Without a rank part the polishing step is the whitened step to the last bit.
     rng = Xoshiro(3)
     q = svi_rank_q(exp.(randn(rng, 4)), 0)

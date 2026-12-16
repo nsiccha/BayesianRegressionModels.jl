@@ -724,14 +724,15 @@ function _rk_mi_free_part(bindings, taken, completion, rows=completion.totals.fr
     (; noncentered=false, law, reads=law)
 end
 
+# Map the draws, values and law arguments together. RK broadcasts scalars and
+# singleton axes, and a partition can read just the entries for its own row.
 function _rk_entry_weights_template(n, weight)
     args = [Symbol(:argument_, j) for j in 1:n]
+    entries = [Symbol(:entry_, j) for j in 1:n]
     name = Symbol(:brm_entry_weights_, n)
-    at = [:($a isa Real ? $a : $a[k]) for a in args]
     :($name(z, x, $(args...)) = begin
-        indices = eachindex(z)
-        weights = ReactiveKernels.plate(indices) do k
-            $weight(z[k], x[k], $(at...))
+        weights = ReactiveKernels.plate(z, x, $(args...)) do draw, value, $(entries...)
+            $weight(draw, value, $(entries...))
         end
         return weights
     end)
@@ -756,10 +757,8 @@ function _rk_emit_mi_free!(definitions, taken, block, part, free_rows; draws=:z_
                 weights = _rk_block_local!(block, Symbol(value, :_weights))
                 # A lower-bounded law's weight has a graph adapter
                 # (`ext/rk_distribution_graphs.jl`), which a dotted call would
-                # leave opaque, so it runs in an explicit plate. Any other
-                # law's weight stays a dotted call: the plate's `eachindex(z)`
-                # has no row form, which a strict per-unit partition (NLME)
-                # refuses.
+                # leave opaque, so it runs in an explicit plate. Other laws
+                # keep their dotted weight call.
                 n = length(part.arguments)
                 push!(block.statements, Expr(:(=), weights, part.value === nothing ?
                     _rk_ast_statistical_call!(definitions, taken, Symbol(:brm_entry_weights_, n),

@@ -1087,10 +1087,13 @@ function _rk_centering_plate_submodel(emitted, r)
     taken = _rk_source_symbols!(Set{Symbol}(), body_args)
     union!(taken, formals)
     level_tables = Dict{Symbol,Symbol}(t.block => t.level_set for t in r.member_levels)
-    hsgps = Dict{Symbol,Any}(m.declaration => m for m in r.members if m.kind === :hsgp)
+    # The shared program's declarations include adaptive-only R2D2 blocks,
+    # which the coordinate transport's r.members deliberately omits.
+    records = first(r.member_adaptive).coordinates
+    hsgps = Dict{Symbol,Any}(m.declaration => m for m in records if m.kind === :hsgp)
     ranefs = Dict{Symbol,Any}(_rk_adaptive_binding(m) => m
-        for m in r.members if m.kind in (:ranef, :r2d2_ranef))
-    (; plate, record=r, ivar, formals, param_map, param_outer, statements, assignments,
+        for m in records if m.kind in (:ranef, :r2d2_ranef))
+    (; plate, records, r.member_fits, ivar, formals, param_map, param_outer, statements, assignments,
        calls, locals, taken, level_tables, hsgps, ranefs,
        n_members=length(r.member_adaptive))
 end
@@ -1221,7 +1224,7 @@ function _rk_centering_member_log_scale(cx::_RKCenteringContext, sub, m::Int, ls
 end
 
 function _rk_centering_member_matched(cx::_RKCenteringContext, sub, m::Int, margin, i::Int)
-    for r in sub.record.members
+    for r in sub.records
         r.kind === :population && r.predictor === margin.predictor &&
             r.coefficient === margin.coefficient || continue
         index = get(r, :index, ())
@@ -1287,7 +1290,7 @@ function _rk_centering_member_hsgp(cx::_RKCenteringContext, rows, b, ids,
     all(c -> c.target == first(b.target), cells) || return "its basis functions have " *
         "different compiled frames"
     raw_basis = record.fit isa Pair ? first(record.fit) : record.fit
-    basis = raw_basis === nothing ? nothing : get(sub.record.member_fits, raw_basis, raw_basis)
+    basis = raw_basis === nothing ? nothing : get(sub.member_fits, raw_basis, raw_basis)
     table = nothing
     member_n_levels = 1
     if record.grouped
@@ -1481,7 +1484,7 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
         margin = rows.cells[first(m_ids_k[first(active)])].margin
         margin === nothing && return "its cells name no margin whose population the location reads"
         predictor = margin.predictor
-        joint = _rk_centering_joint_design_in(sub.assignments, sub.record.members,
+        joint = _rk_centering_joint_design_in(sub.assignments, sub.records,
             local_binding, record.group, k, predictor, read)
         joint isa AbstractString && return joint
         columns = joint === nothing ? (read.column,) : joint.columns
@@ -1506,7 +1509,7 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
                 member_ids=m_ids_k, member_covered=nothing))
             continue
         end
-        population = _rk_centering_population_in(sub.assignments, sub.calls, sub.record.members,
+        population = _rk_centering_population_in(sub.assignments, sub.calls, sub.records,
             cx.entries, read.name; entry_name=s -> Symbol(plate, ".", s), members=sub.n_members)
         population === nothing && return "the program's population summands are not in " *
             "a form the bridge reads"

@@ -1,8 +1,6 @@
 # A range `a:b` in a block that also indexes with a bare `:` (`M[a:b, :]`)
-# reads rows a..b, as in Julia, on RKBRMI. The macro binds that `:` as a
-# column, so the range is a call of it; preparation reads the call as Julia's
-# `Colon()` (snag rkbrmi-range-col-f6b3ecd6). Before, construction failed with
-# "objects of type NamedColumn{Symbol} are not callable".
+# reads rows a..b, as in Julia, on RKBRMI. The macro used to bind `:` as a
+# column, so the range called a NamedColumn (snag rkbrmi-range-col-f6b3ecd6).
 # Run: julia --project=test test/rk_range_colon_reads.jl [testset substring ...]
 using Test, BayesianRegressionModels, Distributions, Enzyme, LogDensityProblems
 using ReactiveKernels, ReactiveKernelsPPL
@@ -91,6 +89,8 @@ rows_of(v, w, d) = sum((v * transpose(w))[d.a:d.b, :])
 cols_of(v, w, d) = sum((v * transpose(w))[:, d.a:d.b])
 
 @stestset "a range beside a bare `:` prints as the range" begin
+    block = last(getargs(parent(assigned_block(DATA).operations.R)))
+    @test last(getargs(block)) === Colon()
     @test occursin("M[a:b, :]", string(likelihood_rows(DATA)))
     @test occursin("M[:, a:b]", string(assigned_columns(DATA)))
     @test occursin("M[2:3, :]", string(likelihood_literal_rows(DATA)))

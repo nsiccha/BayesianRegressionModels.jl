@@ -1033,8 +1033,43 @@ function _rk_joint_identity_statement(statement::AbstractString)
         Expr(:call, :MvNormalCholesky, Expr(:vect, means...), shared.args[2])))
 end
 
-_rk_identity_program(emitted::_RKEmittedProgram) =
-    map(_rk_joint_identity_statement, _rk_program_statements(emitted))
+# Older programs indexed the free entries in the body of the plate. Keep
+# that spelling for checkpoint identities and recognise it on frozen replay.
+# Both names can have suffixes after a collision. Check the entire generated
+# definition before translating it, including which density the plate calls.
+function _rk_entry_weights_identity(line, definition)
+    startswith(line, "definition: #= line 0 =# ReactiveKernels.@kernel(brm_entry_weights_") ||
+        return line
+    (; name, parameters, statements) = _rk_definition_parts(definition)
+    n = length(parameters) - 2
+    n > 0 || return line
+    function statement(template)
+        template.args[1].args[1] = name
+        "definition: " * _rk_program_text(Expr(:macrocall, _RK_KERNEL_MACRO, LineNumberNode(0), template))
+    end
+    for weight in _rk_source_symbols!(Symbol[], statements)
+        startswith(string(weight), "brm_value_function") || continue
+        line == statement(_rk_entry_weights_template(n, weight)) || continue
+        args = [Symbol(:argument_, j) for j in 1:n]
+        at = [:($a isa Real ? $a : $a[k]) for a in args]
+        return statement(:($name(z, x, $(args...)) = begin
+            indices = eachindex(z)
+            weights = ReactiveKernels.plate(indices) do k
+                $weight(z[k], x[k], $(at...))
+            end
+            return weights
+        end))
+    end
+    line
+end
+
+function _rk_identity_program(emitted::_RKEmittedProgram)
+    lines = map(_rk_joint_identity_statement, _rk_program_statements(emitted))
+    for (i, definition) in enumerate(emitted.defs)
+        lines[i] = _rk_entry_weights_identity(lines[i], definition)
+    end
+    lines
+end
 
 # A ragged join's partition statement as BRM wrote it before 0.2.270, the
 # columns read through the join as trailing arguments
@@ -1150,6 +1185,11 @@ function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmitted
     for i in 1:min(trimmed_end, length(current))
         s_line, c_line = trimmed[i], current[i]
         s_line == c_line && continue
+        if i <= length(emitted.defs) && s_line == _rk_entry_weights_identity(c_line, emitted.defs[i])
+            trimmed[i] = c_line
+            changed = true
+            continue
+        end
         pfx = startswith(s_line, "statement: ") && startswith(c_line, "statement: ") ?
             "statement: " :
             startswith(s_line, "definition: ") && startswith(c_line, "definition: ") ?
@@ -1182,6 +1222,17 @@ function _rk_equivalent_emitted_expr(s, c, stan_ops::Dict{Symbol,Symbol},
     end
     if !(s isa Expr) || !(c isa Expr)
         return typeof(s) === typeof(c) && isequal(s, c)
+    end
+    # A model value's unary negation as BRM wrote it before 0.3.17, `-x`, matching
+    # the broadcast `(-).(x)` it writes now: the same entries, now fused with the
+    # dotted calls around them. Authored cell code keeps its own `-x` on both sides.
+    if Meta.isexpr(s, :call, 2) && s.args[1] === :- &&
+            Meta.isexpr(c, :., 2) && c.args[1] === :- && Meta.isexpr(c.args[2], :tuple, 1)
+        local_used = Set{Symbol}()
+        _rk_equivalent_emitted_expr(s.args[2], only(c.args[2].args), stan_ops, local_used) ||
+            return false
+        union!(used, local_used)
+        return true
     end
     # A 0.2 `stan_add(x, y)` / `stan_sub(x, y)` call matching Julia's `+`/`.+`
     # or `-`/`.-` (including a left-folded n-ary `+` kept undotted in 0.3).

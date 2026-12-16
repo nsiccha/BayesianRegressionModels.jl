@@ -20,7 +20,7 @@ DocumenterVitepress = "0.3.14"
 JSON = "1"
 KLU = "0.6.2"
 NodeJS = "2.0.2"
-StanBlocks = "0.2.93"
+StanBlocks = "0.2.112"
 ZipFile = "0.10"
 
 [sources.BayesianRegressionModels]
@@ -43,16 +43,16 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "4b05925209dc543321c59a915341ea8b6c32d287"
+rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
 
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "0845fb80355b7230fac06c05af9ee4d1b35dfa46"
+rev = "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
-rev = "373fc62776a56adb8d45308d5a046fc65f477848"
+rev = "c997aa5e879554ac0f606614db5f970e9d403037"
 
 [sources.SelectedInversion]
 url = "https://github.com/nsiccha/SelectedInversion.jl.git"

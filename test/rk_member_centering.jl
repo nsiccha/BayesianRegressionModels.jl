@@ -318,19 +318,54 @@ end
     rows_known = adaptive_centering_cells(rk_known)
     @test length(rows_known.cells) == 5
 
-    # Case 5, an `r2d2` budget over a member's population slope (snag
-    # rk-centering-cel-21f5b3be), does not lower yet: ReactiveKernelsPPL
-    # 0.1.418 reads a plate cell's declaration with the scalar laws, which lack
-    # the budget's `Dirichlet` simplex (ReactiveKernelsPPL snag
-    # dirichlet-bare-p-3ce741e4, fixed in 0.1.419). Flips with that pin; then
-    # add the model to the cases below and to the Python/JAX list.
-    @test_broken (RKBRMI(member_r2d2((; records=records_slope, y=[0.2, -0.1]))); true)
+    cases = Tuple[
+        ("shift", rk_shift, rows_shift, 1),
+        ("correlated slope", rk_slope, rows_slope, 2),
+        ("student-t", rk_student, rows_student, 1),
+        ("known scale", rk_known, rows_known, 1)]
 
-    for (label, rk, rows, expected_k) in (
-            ("shift", rk_shift, rows_shift, 1),
-            ("correlated slope", rk_slope, rows_slope, 2),
-            ("student-t", rk_student, rows_student, 1),
-            ("known scale", rk_known, rows_known, 1))
+    # Case 5: each member shares one R2D2 budget across its random intercept
+    # and population slope. Check the records even before plate lowering.
+    model = member_r2d2((; records=records_slope, y=[0.2, -0.1]))
+    plan = BRM._brm_rk_plan(model)
+    component(adaptive) = only(r for r in BRM._rk_coordinate_records(plan; adaptive)
+                               if r.kind === :cell_component)
+    @test [r.kind for r in component(false).members] == [:population]
+    members = component(true).member_adaptive
+    @test length(members) == 2
+    @test all(m -> count(r -> r.kind === :r2d2_ranef, m.coordinates) == 1, members)
+    # ReactiveKernelsPPL first lowered Dirichlet draws inside a plate in 0.1.419.
+    if pkgversion(ReactiveKernelsPPL) >= v"0.1.419"
+        rk = RKBRMI(model)
+        rows = adaptive_centering_cells(rk)
+        @test length(rows.cells) == 5
+        @test [b.n_levels for b in rows.blocks] == [3, 2]
+        @test [b.levels for b in rows.blocks] == [["u1", "u2", "u3"], ["v1", "v2"]]
+        names = String.(BRM._rk_layout_coordinate_names(rk))
+        for (i, b) in pairs(rows.blocks)
+            @test b.binding == Symbol("curves_member_all.$i.b_q_config_unit")
+            ls = only(b.log_scales)
+            stem = "curves_member_all.b_q_config_unit_r2d2_1"
+            @test names[only(ls.linear).coordinate] == "$(stem)_ref_1.$i"
+            @test names[only(ls.unit).coordinate] == "$(stem)_R2.$i"
+            share = only(ls.simplex)
+            @test names[share.coordinates] == ["$(stem)_phi.$i.1"]
+            @test share.entry == 1
+            for c in rows.cells
+                c.block == i || continue
+                @test c.name == "curves_member_all.b_q_config_unit.z.$i.$(c.level_index).1"
+                @test names[c.location.coefficient] == "curves_member_all.pop_base.beta_pop.$i.1"
+                @test isempty(c.location.terms)
+            end
+        end
+        fewer = [(; r..., unit=r.unit[1:2], x=r.x[1:2]) for r in records_slope]
+        @test adaptive_centering_cells(reprocess(rk, (; records=fewer, y=[0.2, -0.1]))) == rows
+        push!(cases, ("r2d2", rk, rows, 1))
+    else
+        @test_broken (RKBRMI(model); true)
+    end
+
+    for (label, rk, rows, expected_k) in cases
         names = String.(BRM._rk_layout_coordinate_names(rk))
         chart = check_accounting(rk, rows; nskipped=0)
         key = only(keys(chart.cells))
@@ -399,6 +434,16 @@ end
                 fill(ltau(b2, 2) + log(vals[L_port][2][2, 2]), 2)) atol=1e-12
         elseif label == "known scale"
             @test want_ls ≈ fill(log(0.5), 5) atol=1e-12
+        elseif label == "r2d2"
+            # The first share of a two-way Stan simplex is logistic(√2 u).
+            expected = map(rows.blocks) do b
+                ls = only(b.log_scales)
+                ref = u_pt[only(ls.linear).coordinate]
+                odds = u_pt[only(ls.unit).coordinate]
+                phi = u_pt[only(only(ls.simplex).coordinates)]
+                ref + (odds - log1p(exp(-sqrt(2) * phi))) / 2
+            end
+            @test want_ls ≈ vcat(fill(expected[1], 3), fill(expected[2], 2)) atol=1e-12
         end
         q = Base.invokelatest(q_fn(prog.wants.from_model), u_pt, c_scalar)
         @test Base.invokelatest(q_fn(prog.wants.to_model), q, c_scalar) ≈ u_pt atol=1e-12
@@ -671,6 +716,15 @@ end
                     t=collect(range(-1.0, 1.0; length=6)), g=repeat(["a", "b"], 3),
                     z=[0.2, -0.1, 0.3, 0.0, -0.2, 0.1])))))
             check_member_jax_chart(rk)
+        end
+
+        # R2D2 needs a sampled scale in the population slope's dotted law
+        # (ReactiveKernelsPPL 0.2.40) and packed matrix chart endpoints (0.2.41).
+        if pkgversion(ReactiveKernelsPPL) >= v"0.2.41"
+            @testset "r2d2" begin
+                rk = RKBRMI(member_r2d2((; records=records_slope, y=[0.2, -0.1])))
+                check_member_jax_chart(rk)
+            end
         end
 
         # Remaining upstream ReactiveKernels JAX gaps; each flips when

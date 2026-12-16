@@ -194,6 +194,8 @@ function brm_mvnormal_lpdfs end
 function brm_mvnormal_rng end
 function brm_nlme_joint_map end
 function brm_nlme_joint_start end
+function brm_normcdf end
+function brm_norminvcdf end
 function brm_ordinal end
 function brm_ordinal_cdf end
 function brm_ordinal_explicit end

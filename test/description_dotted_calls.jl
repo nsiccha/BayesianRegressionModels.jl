@@ -211,7 +211,7 @@ const MATRIX_CASES = (
      end)),
     (label="product of three matrices", callable=*, stan="((M * A) * A)", text=:matrix_product,
      math=_ -> "\\mathrm{N}=\\left(\\mathrm{M} \\cdot \\mathrm{A} \\cdot \\mathrm{A}\\right)",
-     entrywise="\\mathrm{N}=\\left(\\left(\\mathrm{M} \\cdot \\mathrm{A}\\right) \\cdot \\mathrm{A}\\right)",
+     entrywise="\\mathrm{N}=\\left(\\left(\\mathrm{M} \\odot \\mathrm{A}\\right) \\odot \\mathrm{A}\\right)",
      whole=@brm(MATRIX_DATA, begin
          a ~ Normal(0, 1)
          s ~ Exponential(1)

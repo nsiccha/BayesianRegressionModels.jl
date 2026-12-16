@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.15
+## 0.3.39
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
   ReactiveKernelsPPL 0.2.52 or later. Move both pins with the BRM pin.
@@ -68,15 +68,15 @@ instead of failing at run time.
   coordinates keep their names and, with the two exceptions below, their
   order; the density is unchanged.
 - **Breaking:** two kinds of coordinates change place, because the term that
-  reads them stood first through 0.3.14:
+  reads them stood first through 0.3.38:
   - a sampled value that the prior of an `hsgp` or `gmrf` term reads stands
     before that term's hyperparameters, with the sampled parameters declared
     above it: `s0` in `sd(mu, hsgp(x)) ~ Exponential(s0)`, or in the scale or
-    length-scale prior of a `gmrf` field. Through 0.3.14 the term's
+    length-scale prior of a `gmrf` field. Through 0.3.38 the term's
     hyperparameters came first. `brm_laplace_problem` names its population
     coordinates in the same order;
   - the correlation factor `Omega` of `hsgp(x; by=g, cor=Omega)` stands
-    before the coefficients of the term that reads it. Through 0.3.14 it came
+    before the coefficients of the term that reads it. Through 0.3.38 it came
     after every block.
 
   Read draws by coordinate name (`rk_draw_values`, the names of
@@ -133,7 +133,7 @@ instead of failing at run time.
   marginal law as before, and `b_<id>_<g>_rest`, the completion of the other
   margins, which RKPPL draws after the fit. A `@plate` cell keeps every
   statement; before, a cell lost the statements only an omitted response reads.
-- **Breaking:** a fitted state stored by BRM 0.3.14 or earlier from a fit with
+- **Breaking:** a fitted state stored by BRM 0.3.38 or earlier from a fit with
   an omitted response, or with a declaration no response reads, holds the
   program BRM cut down then. `RKBRMI(source, state)` recognises it when that
   program is this BRM's without the statements no likelihood reads, in either
@@ -144,7 +144,7 @@ instead of failing at run time.
   the fit. A state with every response observed is read as before.
 - **Breaking:** a checkpoint, a carried posterior and a filter name their model
   by its program (`brm_smc`, the streaming and filter extensions, an NLME SVI
-  state). One written by 0.3.14 is not resumed where the program changed: a
+  state). One written by 0.3.38 is not resumed where the program changed: a
   fit with an omitted response or a declaration no response reads, an
   `ar(...)` term, or a block that reads a value sampled below it. Other models
   keep their identity.
@@ -154,7 +154,7 @@ instead of failing at run time.
   from that fit's draws and redraws `y`
   (`prepare_predictive(rk.model, rk_bound_plan(rk))`).
   `rk_logdensity_problem` and the pointwise and likelihood readers refuse it;
-  to fit without a response, omit its column. Through 0.3.14 the program
+  to fit without a response, omit its column. Through 0.3.38 the program
   dropped the held-out observation statement and could be sampled, with a
   parameter only the held-out response reads drawn from its prior by the
   sampler. ReactiveKernelsPPL does not sample a parameter no likelihood reads.
@@ -174,6 +174,268 @@ instead of failing at run time.
 - An assignment no response reads is a graph value also when it reads data
   (`w = sigma .* elapsed`): `rk_draw_values` reads it at fitted draws, on the
   fit's rows and on a replay's. It failed with `kernel has no port` before.
+
+## 0.3.38
+
+- `adaptive_centering_cells` and `rk_centering_cells` now include random
+  effects with R2D2 scales inside record components. Each member uses its
+  own fitted levels, reference scale, R² and variance shares. Building a
+  per-member Dirichlet draw requires ReactiveKernelsPPL 0.1.419 or later.
+  Exporting the joint population and random-effect chart to Python/JAX
+  requires ReactiveKernelsPPL 0.2.41 or later.
+
+## 0.3.37
+
+- A component now uses the supplied argument even when only `constant(...)`
+  reads it. Previously, `fixed = constant(t)` could report a missing `t` or
+  silently use a global named `t` from the component's module.
+
+## 0.3.36
+
+- **Breaking change.** In deprecated `kernel(...) do` cells, BRM now checks
+  `+`, `-`, `*`, `/`, `\` and `^` when building the model. If Julia has no
+  method for the operands, BRM suggests the dotted spelling. For a number
+  `b` and a vector `base`, write `b .+ base`. SBBRMI previously applied
+  `b + base` per entry and RKBRMI failed during evaluation. Undotted laws
+  still apply to each entry.
+- A bare index in `state[:, 1]` now means Julia's `Colon()`. A range such
+  as `x[1:3]` in the same block used to call a missing column named `:`.
+  That name no longer appears in `brm_columns`.
+- A dotted law now takes computed numbers one at a time in expressions
+  such as `y .~ Normal.([v[1] * 2, v[2] * 3], 1.0)`. BRM previously
+  treated this list as mixture components.
+- SBBRMI now rejects a list of arrays inside a `@plate` cell at build time,
+  just as it does at model scope. For vectors `a` and `b`, write `a .+ b`
+  for `sum([a, b])`. RKBRMI runs either form.
+- SBBRMI now computes StatsFuns' `normcdf(mu, sigma, x)` and
+  `norminvcdf(mu, sigma, p)`, including the point mass at `mu` for zero
+  scale. It previously passed all three arguments to Stan's one-argument
+  `Phi` and `inv_Phi`. Model descriptions now show the location and scale.
+
+## 0.3.35
+
+An intercept with a multiple-membership effect such as
+`1 + (1 | mm(g1, g2))` can now take its row count from the membership
+columns when the response is omitted. Existing replay rules still apply.
+Use `resample_groups=(:g1, :g2)` to take membership levels from the new data.
+
+## 0.3.34
+
+- A named component's `constant(expr)` is now evaluated once per call.
+  StanBlocks and ReactiveKernels share the value when built from the same
+  model. Frozen replay and fitted-state export keep it, while
+  `freeze_constants=false` evaluates the expression on the new inputs.
+
+## 0.3.33
+
+- `reprocess(fit, design)` and `RKBRMI(model(design), state)` now accept a
+  design without `y` when an unused assignment such as `difference = y .- x`
+  reads it. A predictor that needs the difference to build its design still
+  requires `y`, and a likelihood query still requires the observations.
+
+## 0.3.32
+
+- `brm_coordinate_transport` now pairs categorical coefficients in components
+  repeated over records by member and fitted level. This includes a single
+  member with one free contrast on each of several predictors.
+
+## 0.3.31
+
+- In non-centered imputation with lower bounds, each free entry's density
+  correction now reads only its own row and shared inputs. When a predictor
+  gathers rows from different subjects, `brm_nlme_model` can assign each
+  entry to its source subject. A total that couples subjects is still
+  rejected. Saved fits and checkpoint identities keep their meaning.
+
+## 0.3.30
+
+- The per-unit Laplace mode search now backtracks when a kernel cell raises
+  `ReactiveKernels.NumericalFailure`, including a failed ODE solve. If the
+  initial evaluation fails or backtracking cannot find a valid step, the
+  population point scores `-Inf` with a `NaN` gradient. Other errors still
+  propagate.
+
+## 0.3.29
+
+- **Breaking:** The Stan backend now requires StanBlocks 0.2.112. Rebinding
+  a raw input such as `age` without its precomputed `zscale_age` now raises
+  an error even when Stan reads `age` for the row count. Use
+  `reprocess(sb, new_df)` or `restan_data(sb, new_df)` to apply the fitted
+  transforms. Direct replacements must include all affected outputs.
+
+## 0.3.28
+
+- Sparse Laplace and minibatch SVI now prepare their observation queries at
+  the population prior medians, as `brm_nlme_model` does. A model whose two
+  rates coincide at the zero population point can now pass the sparse
+  width check and the connected SVI derivative checks. The integrated draws
+  and their covariance coordinates keep their unit-point values.
+
+## 0.3.27
+
+- `RKBRMI(model, state)` now replays `offset(slope * x)` when the design
+  omits the scalar `slope`. The fitted value supplies the missing operand,
+  including when the product is assigned a name or written `x * slope`.
+  Supplying a new design value still overrides the fitted one.
+
+## 0.3.26
+
+- `rk_design_binder` now accepts an HSGP axis with missing values outside
+  its `rows=` mask on the graph of a fit with a complete axis. It checks
+  the raw axis and supplies the numeric axis to the graph, omitting the
+  redundant raw input for both complete and incomplete designs. A missing
+  value in a row the mask selects is still an error.
+
+## 0.3.25
+
+- When you omit the response data, the `SBBRMI` warning names only the
+  `restricted` priors Stan keeps as sampled parameters. A half-normal prior
+  that Stan draws directly no longer triggers a sampler warning.
+
+## 0.3.24
+
+- `adaptive_centering_problem` now accepts a fixed marginal SD such as
+  `sd(mu, cdar(t)) = 0.5` in both the default level frame and
+  `cdar_coordinates = :innovations`. This works on SBBRMI and on RKBRMI
+  with `fields = true`. The SD has no sampler coordinate. The innovation
+  scale still depends on persistence.
+
+## 0.3.23
+
+- `cpp_entry(rk; want=:data)` now computes group indices from numeric labels
+  for ordinary and multi-membership (`mm`) group effects. One compiled entry
+  can prepare different row counts and sets of group labels.
+
+## 0.3.22
+
+- On RKBRMI, `brm_start` can now use a data start for a weighted
+  `family_by` response that selects `NegativeBinomial2`. This requires
+  Enzyme's `logbeta_mixed_type_partials` repair, included in the test pin.
+
+## 0.3.21
+
+- In native minibatch SVI, `LowRankGlobal` means keep moving during settling
+  and polishing when the loading columns carry most of a coordinate's
+  variance. Adam now steps along those columns as well as on the diagonal
+  scales. A single bound on the shared step prevents large jumps on restart.
+  Exploration, loading updates and `MeanFieldGlobal` are unchanged. Older
+  optimizer checkpoints start the extra moments at zero on continuation.
+
+## 0.3.20
+
+- **Wrong results, fixed: refit a model where the law of a declared parameter
+  has a dotted call of matrices, such as `T[1:2, 1:2] .~ Normal.(p .* A, 1)`
+  or `b ~ Normal(sum(A .* B), 1)`.** The backends dropped the dot there and
+  computed Julia's undotted call, without a message. The laws of observations,
+  assignments and dotted calls with a number on one side were right.
+  - SBBRMI emitted Stan's matrix product `p * A` for `p .* A`. This needs two
+    matrices whose matrix product has the shape of the product per entry, such
+    as two square ones, or any two that fit inside a `sum`.
+  - RKBRMI did so for `p .* r` of two declared matrices, and computed `p .^ 2`
+    of a declared square matrix as the matrix power `p ^ 2`.
+- Such laws of vectors and matrices that failed now run: `q .* x` and `q ./ w`
+  on SBBRMI, `exp.(p)` of a declared matrix and `q .^ 2` of a declared vector on
+  RKBRMI, and `x .* w` of two data vectors on both. RKBRMI still refuses a law
+  that combines a data array with a declared parameter.
+- RKBRMI builds a declared matrix whose law has the matrix power `p ^ 2`. It
+  failed with an internal `UndefVarError`.
+
+## 0.3.19
+
+- **Breaking**, for code written on a generated `_N` name: an `@plate` cell
+  that slices a column, `time[p]`, and names the same column bare in a prior
+  address, such as the component selector in `length_scale(field, gmrf(…,
+  time[p], …), time) ~ …`, keeps the column's name again. Since 0.2.567 the
+  slice was bound as `time_3`, so a cell field was called
+  `gmrf_field_east_north_time_3_channel` instead of
+  `gmrf_field_east_north_time_channel`, and `integrate=`, coordinate names and
+  fitted states used that name (snag `gmrf-cell-field-0112d4b3`).
+  - Write `integrate=` and priors on the authored name. A fitted state saved
+    from such a model by 0.2.567 to 0.3.18 holds the `_3` name, which the
+    model no longer has: refit it.
+  - A prior address now reads no value: it names a target, a term and a
+    component. Its law or the value it is set to is still a read, so a cell
+    whose law reads the whole column, `LogNormal(log(maximum(time)), 0.6)`,
+    keeps the slice apart from the column, as `v[i] + sum(v)` does. Such a
+    cell's field is still named after the slice, `…_time_3_channel`.
+
+## 0.3.18
+
+- `@plate` cell syntax probing no longer treats a vacuous zero-length broadcast
+  (where Julia returns an empty array such as `Union{}[]` or `Any[]` without
+  invoking the callee) as proof that the dotted call exists, and
+  `_brm_cell_laws` no longer matches `Union{}[]` as an array of distributions.
+  Whole-vector calls such as `addprop(loc[i], sigma_add, sigma_prop)` and
+  methodless StanBlocks `@deffun` helpers inside `@plate` cells are now
+  accepted when the first cell has an empty slice, while missing dots on
+  genuine scalar operations and laws on empty slices are still refused with
+  their dotted spellings.
+
+## 0.3.17
+
+- RKBRMI writes a model value's unary negation as the broadcast `(-).(x)`, so
+  it fuses with the dotted calls around it. A model-scope
+  `prediction = exp.(-exp.(eta))` now computes `exp(-exp(eta[i]))` per entry,
+  and Enzyme's stable derivative of that composition applies. Before 0.3.17
+  the negation was a separate array, and the gradient (with the sparse
+  Laplace's curvature and marginal gradient) was `NaN` wherever `exp(eta)`
+  overflowed, though the density was finite there. Values are unchanged.
+  An offset's negation of a model value is written the same way.
+- `rkppl_source` prints an operator broadcast as `(-).(x)`; it printed
+  `-.(x)`, which does not parse.
+- A fitted state exported by an earlier version with such a negation replays
+  and re-exports the fused program. An SMC or SVI checkpoint of such a model
+  taken before 0.3.17 identifies another program and is refused on resume.
+
+## 0.3.16
+
+- **Breaking:** a formula term over an expression is named after the
+  expression, in words: `zscale(log(w))` is `zscale_log_w`, `log(w)` is `log_w`,
+  `w / 10` is `w_div_10`, `x * z` is `x_times_z`. The name was a hash
+  (`zscale_expr_beb3cbf7`) that changed with the Julia build, when a package was
+  recompiled and, for a function of a module defined at run time, in every
+  process. A prior written on it (`effect(mu, zscale_expr_beb3cbf7)`) then no
+  longer built, and a saved fitted state was refused.
+  - Write such priors on the new name; `popcoefnames` lists it. Export a fitted
+    state that holds such a term again: one saved by an earlier version is
+    refused.
+  - Terms over one column (`zscale(age)`, `standardize(age)[subject]`) keep
+    their names.
+  - SBBRMI compiles a term whose outer call is an operator other than `*`,
+    such as `w / 10`, `w^2` or `w - v`. Its name held the operator
+    (`/_expr_6ebfa5a0`), which Stan refuses.
+- `sum(x)`, `mean(x)`, `std(x)`, `var(x)`, `minimum(x)`, `maximum(x)` and
+  `length(x)` in a formula term are one number over the column, as in Julia and
+  in the rest of a model. **Refit** an SBBRMI model with one in a formula term.
+  SBBRMI applied them to each row with no error: `exp(w - mean(w))` was a column
+  of ones, `w * sum(v)` was `w .* v`, and `mu ~ 1 + sum(w)` fitted `w`. The
+  fitted mean and scale of a transform over an `mi(x)` column, such as
+  `zscale(x / sum(z))`, were wrong in the same way. RKBRMI stopped with
+  "internal: derived column … disagrees with shared lowering values" and now
+  builds these models. A formula term that is one number alone is refused.
+  `reprocess` takes the reduction of the new data; `center(w)` and `zscale(w)`
+  keep the fitted constants.
+- SBBRMI refuses a model in which a formula term's name already means something
+  else, as RKBRMI does. **Check fits made on SBBRMI** whose data has a column
+  named like a term of the same model, such as `zscale_w` beside `zscale(w)`:
+  the model read one of the two columns twice and never the other, with no
+  error. Two terms that share a spelling, such as `log(w / 10 + 1)` and
+  `log(w) / 10 + 1`, are refused on both backends.
+- RKBRMI builds a model that writes one term with an intermediate value in two
+  predictors, such as `zscale(log(w))` or `zscale(w) & v` in both `mu` and
+  `log(sigma)`. It stopped with "internal: derived column … has conflicting
+  definitions".
+
+## 0.3.15
+
+- `brm_description` writes the product of each entry of two arrays, `M .* B`,
+  as `M ⊙ B` (`\odot`). A matrix product `M * B` keeps its dot, so the two
+  models no longer have the same formula. A product with a number, where both
+  spellings mean the same, and a product inside a sum over a plate's rows, whose
+  factors are numbers, keep their dot too. The component of a product of each
+  entry has `entrywise=true` among its `keywords`, for a hook for `*`. The prior
+  of a declared vector or matrix whose law has such a product is written with
+  the names of its data, not their values. No model, code or fit changes.
 
 ## 0.3.14
 

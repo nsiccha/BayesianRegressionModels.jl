@@ -760,6 +760,13 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
     end
     resolved = brm_population_effect_coordinates(d, record.predictor, stan;
         coefficient=record.coefficient)
+    _brm_transport_categorical!(pairs, record, resolved, stan)
+end
+
+# A member's fitted levels need not be those of the first call sharing its
+# program. Pair the fitted values before adding the member's leading RK index.
+function _brm_transport_categorical!(pairs, record, resolved, stan;
+        scope=nothing, declaration=record.declaration, prefix=())
     hasproperty(resolved, :nonreference_levels) || error(
         "brm_coordinate_transport: categorical term `$(record.coefficient)` of " *
         "predictor `$(record.predictor)` resolves to no SB categorical block")
@@ -774,17 +781,23 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         "brm_coordinate_transport: categorical term `$(record.coefficient)` of " *
         "predictor `$(record.predictor)` has $(length(record.level_values)) RK " *
         "and $(length(sb_levels)) SB coefficients")
-    for (i, level) in enumerate(record.level_values)
-        j = findall(l -> isequal(l, _brm_transport_level(level)), sb_levels)
-        length(j) == 1 || error(
+    positions = Dict(level => j for (j, level) in enumerate(sb_levels))
+    length(positions) == length(sb_levels) || error(
+        "brm_coordinate_transport: duplicate SB levels for `$(record.coefficient)`")
+    for (i, raw) in enumerate(record.level_values)
+        level = _brm_transport_level(raw)
+        j = get(positions, level, nothing)
+        isnothing(j) && error(
             "brm_coordinate_transport: categorical level $(repr(level)) of " *
-            "`$(record.coefficient)` matches $(length(j)) SB coefficients " *
+            "`$(record.coefficient)` matches no SB coefficient " *
             "(SB levels $(repr(sb_levels)))")
         address = (; kind=:categorical, predictor=record.predictor,
-            coefficient=record.coefficient, level=_brm_transport_level(level))
+            coefficient=record.coefficient, level)
+        isnothing(scope) || (address = (; scope, address...))
+        index = (prefix..., i)
         push!(pairs, BRMCoordinatePair(address,
-            Symbol(record.declaration, ".", i), stan[resolved.coordinates[only(j)]],
-            record.declaration, (i,), :identity))
+            Symbol(declaration, ".", join(index, ".")), stan[resolved.coordinates[j]],
+            declaration, index, :identity))
     end
 end
 
@@ -1962,7 +1975,7 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
     _brm_transport_scoped_pairs!(pairs, correlations, simplexes,
         :submodel, record.name, rk, d, stan, stan_pos;
         context=(record.kernel,), declaration_scope=record.declaration, member_first=true)
-    members = _brm_transport_member_population(record, d, stan)
+    members = _brm_transport_member_population(record, d, stan, stan_pos)
     _brm_transport_member_blocks!(members, record, d, stan)
     isempty(members) && return nothing
     rk_claimed = Set(pair.rk for pair in members)
@@ -2046,15 +2059,61 @@ function _brm_transport_member_blocks!(pairs, record, d, stan)
     nothing
 end
 
+# As at SB emission, a local alias of a record field is a data column.
+# Use the resolved formula to identify the blocks and the member's original
+# fit for the levels and coding. RK addresses a factor by its source column.
+function _brm_transport_member_factors(plan, rk_plan, factors, scope)
+    predictors = Set(r.predictor for r in factors)
+    options = Dict{Tuple{Symbol,Symbol},NamedTuple}()
+    for p in _rk_replay_predictors(rk_plan), term in p.terms
+        p.name in predictors && term.kind === :factor || continue
+        key = (p.name, term.addressee)
+        haskey(options, key) && error(
+            "brm_coordinate_transport: member $scope has multiple RK factors for $key")
+        options[key] = term.options
+    end
+    formula, _ = _brm_resolve_data_assignments(plan.parent; prefix="brm_coordinate_transport")
+    blocks = Dict{Tuple{Symbol,Symbol},NamedTuple}()
+    for entry in _brm_population_effect_entries(formula)
+        entry.logical in predictors || continue
+        for fitted in _brm_categorical_effect_entries(plan, entry.logical, entry.link; formula)
+            key = (entry.logical, fitted.predictor)
+            haskey(blocks, key) && error(
+                "brm_coordinate_transport: member $scope has multiple categorical blocks for $key")
+            blocks[key] = fitted
+        end
+    end
+    (; options, blocks)
+end
+
+function _brm_transport_member_categorical(call, scope, fitted, stan_pos)
+    carrier = _brm_categorical_carrier(fitted.emitted)
+    output = _brm_member_population_carrier(call, (; carrier), scope, "brm_coordinate_transport")
+    output.kind === :parameter || _brm_transport_error(:unsupported_coverage,
+        "brm_coordinate_transport: member $scope categorical carrier `$(output.name)` " *
+        "is not a sampled parameter")
+    coordinates = Int[]
+    for j in eachindex(fitted.nonreference_levels)
+        index = _brm_transport_member_index(output, (output.member, j))
+        position = isnothing(index) ? nothing :
+            get(stan_pos, string(output.name, ".", join(index, ".")), nothing)
+        isnothing(position) && error(
+            "brm_coordinate_transport: member $scope categorical carrier `$(output.name)` " *
+            "has no Stan coordinate for element $j")
+        push!(coordinates, position)
+    end
+    (; fitted..., coordinates)
+end
+
 # A collection member's population coefficients. RK declares them in the
-# member's program, as a scalar per coefficient or a `beta_pop` vector, and
-# indexes the cell's copy by member first. StanBlocks stacks each member's
-# coefficient vector in one carrier with the member last. A coefficient pairs
-# by its label, read from that member's own SB fit, never by position.
-function _brm_transport_member_population(record, d, stan)
+# member's program and indexes the cell's copy by member first. StanBlocks
+# puts the member last or packs unequal vectors end to end. Coefficients pair
+# by design label or fitted factor level within that member.
+function _brm_transport_member_population(record, d, stan, stan_pos)
     pairs = BRMCoordinatePair[]
-    population = [r for r in get(record, :members, ()) if r.kind === :population]
-    isempty(population) && return pairs
+    population = NamedTuple[r for r in get(record, :members, ()) if r.kind === :population]
+    factors = [r for r in get(record, :members, ()) if r.kind === :population_block]
+    isempty(population) && isempty(factors) && return pairs
     path = (record.kernel, record.name)
     axis = get(_brm_collection_paths(d.plan.parent), path, nothing)
     axis === nothing && return pairs
@@ -2066,8 +2125,28 @@ function _brm_transport_member_population(record, d, stan)
     for (i, key) in enumerate(axis.keys)
         scope = (axis.collection, key)
         call = _brm_submodel_entry(d, scope)
+        scalars = isempty(factors) ? population : copy(population)
+        categorical = isempty(factors) ? nothing :
+            _brm_transport_member_factors(_brm_plan_of(fits[i]), record.member_plans[i],
+                factors, scope)
+        for r in factors
+            address = (r.predictor, r.coefficient)
+            options = categorical.options[address]
+            fitted = get(categorical.blocks, address, nothing)
+            if isnothing(fitted)
+                # SB puts plain string indicators in the shared population design.
+                for (j, label) in enumerate(options.labels)
+                    push!(scalars, (; r.predictor, r.declaration, coefficient=label, index=(j,)))
+                end
+            else
+                resolved = _brm_transport_member_categorical(call, scope, fitted, stan_pos)
+                local_record = (; r.predictor, r.coefficient, options.coding, options.level_values)
+                _brm_transport_categorical!(pairs, local_record, resolved, stan;
+                    scope, declaration=Symbol(record.declaration, ".", r.declaration), prefix=(i,))
+            end
+        end
         blocks = Dict{Symbol,Any}()
-        for r in population
+        for r in scalars
             block = get!(blocks, r.predictor) do
                 binding = _brm_member_population_block(fits[i], r.predictor, scope, caller)
                 binding.kind === :ordinary || _brm_transport_error(:unsupported_coverage,
@@ -2079,18 +2158,21 @@ function _brm_transport_member_population(record, d, stan)
                     "brm_coordinate_transport: member $scope population carrier " *
                     "`$(output.name)` has $(length(binding.labels)) labels but " *
                     "$(length(elements)) Stan coordinates")
-                (; labels=binding.labels, names=stan[elements])
+                names = Dict(zip(binding.labels, stan[elements]))
+                length(names) == length(binding.labels) || _brm_transport_error(:unsupported_coverage,
+                    "brm_coordinate_transport: member $scope population carrier " *
+                    "`$(output.name)` has duplicate coefficient labels")
+                names
             end
-            position = findall(==(r.coefficient), block.labels)
-            length(position) == 1 || _brm_transport_error(:unsupported_coverage,
+            haskey(block, r.coefficient) || _brm_transport_error(:unsupported_coverage,
                 "brm_coordinate_transport: member $scope coefficient " *
-                "`$(r.coefficient)` of `$(r.predictor)` occurs $(length(position)) " *
-                "times among the SB labels $(Tuple(block.labels))")
+                "`$(r.coefficient)` of `$(r.predictor)` is absent from the SB labels " *
+                "$(Tuple(keys(block)))")
             declaration = Symbol(record.declaration, ".", r.declaration)
             index = (i, get(r, :index, ())...)
             push!(pairs, BRMCoordinatePair((; kind=:population, scope,
                     predictor=r.predictor, coefficient=r.coefficient),
-                Symbol(declaration, ".", join(index, ".")), block.names[only(position)],
+                Symbol(declaration, ".", join(index, ".")), block[r.coefficient],
                 declaration, index, :identity))
         end
     end

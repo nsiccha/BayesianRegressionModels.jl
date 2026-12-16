@@ -10,7 +10,7 @@ function _sb_population_ranef(base::StanBlocks.SlicModel, family::Symbol)
         "population_model: random-effect submodel `$family` has no top-level `return`")
     returned = only(body.args[at].args)
     body.args[at] = Expr(:return, :(0.0 * $returned))
-    _sb_slic(body, deepcopy(base.data), base.mod, base.observations)
+    _sb_slic(body, deepcopy(base.data), base)
 end
 
 # The submodel a random-effect declaration calls: a spliced value (configured
@@ -42,7 +42,7 @@ function _sb_population_member_hsgp(body::Expr, blocks)
                 _sb_population_grouped_hsgp!(model, b)
                 hits[b.weights] += 1
             end
-            return _sb_slic(model, deepcopy(x.data), x.mod, x.observations)
+            return _sb_slic(model, deepcopy(x.data), x)
         end
         x isa Expr || return x
         Expr(x.head, map(rewrite, x.args)...)
@@ -75,7 +75,7 @@ function _sb_population_member_ranef(body::Expr, blocks, mod::Module)
                 rhs.args[1] = _sb_population_ranef(base, something(b.family, :member))
                 hits[b.z] += 1
             end
-            return _sb_slic(model, deepcopy(x.data), x.mod, x.observations)
+            return _sb_slic(model, deepcopy(x.data), x)
         end
         x isa Expr || return x
         Expr(x.head, map(rewrite, x.args)...)
@@ -130,8 +130,7 @@ function _sb_population_grouped_hsgp!(body::Expr, b)
             "population_model: grouped HSGP term `$(b.term)` assigns its ",
             "$(h.hyper) level effects `$r` $(hits[]) times; expected exactly once")
     end
-    rhs.args[1] = _sb_slic(model, deepcopy(callee.data), callee.mod,
-                                       callee.observations)
+    rhs.args[1] = _sb_slic(model, deepcopy(callee.data), callee)
     nothing
 end
 
@@ -288,7 +287,7 @@ function population_model(sb::SBBRMI; groups)
         _sb_population_total!(body, b)
         bindings[b.binding] = merge(bindings[b.binding], (; population=true))
     end
-    model = _sb_slic(body, sb.data, sb.model.mod, sb.model.observations)
+    model = _sb_slic(body, sb.data, sb.model)
     pop = SBBRMI(sb.parent, model, sb.data, sb.preproc, copy(sb.held_out), bindings,
                  sb.source)
     isempty(rewritten_totals) && return pop

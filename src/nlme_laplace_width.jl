@@ -70,7 +70,7 @@ function _brm_spl_screen(backend, candidates, forced, max_cell_width)
         end
         push!(constraints, (; observation, cell, part, extra, counts=sort!(collect(counts))))
     end
-    u0 = zeros(length(layout.names))
+    u0 = _brm_spl_preparation_point(backend, layout)
     pointwise = _rk_pointwise_values(_rk_pointwise_query(backend), u0)
     for name in sort!(collect(keys(pointwise)))
         ncells = length(pointwise[name])

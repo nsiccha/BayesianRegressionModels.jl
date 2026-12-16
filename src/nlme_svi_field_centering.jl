@@ -47,7 +47,7 @@ function _brm_svi_sweep_field(field, t, cell, authored; absent=Dict{Int,NamedTup
     places = sort!(unique!(filter(>(0), [field.spatial.place; field.temporal.place; field.factor.places])))
     if field.conditional_reader[] === nothing
         field.conditional_reader[] = _rk_svi_conditional_reader(t.m.backend, field.record,
-            t.m.unit, t.globals[places], t.m.population_prior.ad_backend)
+            t.m.prepared, t.globals[places], t.m.population_prior.ad_backend)
     end
     reader = field.conditional_reader[]
     layout, parents = reader.layout, reader.layout.inputs

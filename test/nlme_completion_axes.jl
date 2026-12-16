@@ -73,3 +73,49 @@ end
     check_lockstep(m, Xoshiro(45))
     check_unit_problems(m, Xoshiro(46))
 end
+
+@stestset "bounded free weights follow three different source subjects" begin
+    d = COMPLETION_AXES_DATA
+    data = merge(d, (; pos=[d.pos; 3; 10], v=[d.v; missing; missing],
+        part=[d.part; 5; 6], w=ones(10), lo=collect(0.1:0.1:1.0)))
+    rk = RKBRMI(bounded_gathered_completion(data); completions=:noncentered)
+    m = brm_nlme_model(rk; ad_backend=NLME_AD, subject_group=:subject)
+    owners = data.subject[data.pos[[7, 9, 10]]]
+    @test only(last(a) for a in m.attribution if first(a) === :v_free_weights) == owners
+    for (j, owner) in enumerate(owners)
+        k = only(findall(==(Symbol("v.z_free.", j)), m.view.coordinates))
+        @test m.view.subject[k] == owner
+    end
+    check_lockstep(m, Xoshiro(51))
+    check_unit_problems(m, Xoshiro(52))
+
+    # The first total now couples two subjects through its shares.
+    crossed = merge(data, (; pos=[8, 1, data.pos[3:end]...]))
+    bad = RKBRMI(bounded_gathered_completion(crossed); completions=:noncentered)
+    @test_throws BRM.BRMNLMEViewError brm_nlme_view(bad; subject_group=:subject)
+end
+
+@stestset "the indexed bounded weight plate replays only with its original density" begin
+    model = bounded_gathered_completion(COMPLETION_AXES_DATA)
+    rk = RKBRMI(model; completions=:noncentered)
+    state = brm_fitted_state(rk)
+    program = copy(state.program)
+    i = only(findall(contains("brm_entry_weights_3(z, x,"), program))
+    program[i] = "definition: " * BRM._rk_program_text(:(ReactiveKernels.@kernel brm_entry_weights_3(
+            z, x, argument_1, argument_2, argument_3) = begin
+        indices = eachindex(z)
+        weights = ReactiveKernels.plate(indices) do k
+            brm_value_function(z[k], x[k], argument_1 isa Real ? argument_1 : argument_1[k],
+                argument_2 isa Real ? argument_2 : argument_2[k],
+                argument_3 isa Real ? argument_3 : argument_3[k])
+        end
+        return weights
+    end))
+    @test program[i] != state.program[i]
+    @test BRM._rk_identity_program(BRM._rk_retained_program(rk))[i] == program[i]
+    replay = RKBRMI(model, BRM._rk_with_fitted_program(state, program))
+    @test brm_fitted_state(replay).program == state.program
+    program[i] = replace(program[i], "x[k]" => "x[1]")
+    @test_throws "emits this model differently from this one" RKBRMI(
+        model, BRM._rk_with_fitted_program(state, program))
+end

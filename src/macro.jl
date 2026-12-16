@@ -667,10 +667,13 @@ Replay keeps the fitted value, like `standardize`'s mean and SD: `reprocess`,
 without the new data supplying it, and `reprocess(...; freeze_constants=false)`
 evaluates `expr` again on the new data.
 
-Two places still compute `expr` themselves, so let it depend on its inputs
-alone there (no random draw, no changing state): `RKBRMI`'s graph, where a
-data-only assignment reads the constant, and each backend for a constant
-declared inside a component. Dispatch tag — see `_brm_resolve_constants`.
+A named component's constants are evaluated once per call when a backend
+first binds its arguments. Both backends built from the same model use
+that value. A component argument takes precedence over a same-named global
+even when only `constant(expr)` reads it.
+When a data-only assignment reads a constant, the RK graph can
+compute it too, so use an expression that depends only on its inputs there.
+Dispatch tag — see `_brm_resolve_constants`.
 """
 function constant end
 
@@ -1656,8 +1659,12 @@ _brm_plate_indexed(x, i) = Meta.isexpr(x, :ref, 2) && x.args[2] === i
 
 # Keep slices distinct from names until the entire cell has been rewritten.
 # In `v[i] + sum(v)` only the second v is then a free read, in either order.
+# A prior address reads no value: its slots name a target, a term and a
+# component, so `time` in `length_scale(field, gmrf(…, time[p]), time)` leaves
+# the slice `time[p]` its own name. Only the law or value it is given is read.
 function _brm_plate_formals(positionals, aliases, body, rewritten)
-    reads = _brm_cell_value_refs!(Set{Symbol}(), rewritten)
+    reads = _brm_cell_value_refs!(Set{Symbol}(), Expr(:block, (_is_prior_address_statement(stmt) ?
+        _brm_prior_statement_value(stmt) : stmt for stmt in rewritten.args)...))
     # A generated alias must also avoid an inner binding that could hide it.
     taken = _brm_body_names!(Set{Symbol}(), body)
     params = Symbol[]
@@ -2301,7 +2308,13 @@ function _brm_print_source(io::IO, x::Expr, outer::Int=0; left::Bool=false)
         _brm_print_source(io, x.args[1], typemax(Int))
         _brm_print_arguments(io, x.args[2:end], "(", ")")
     elseif _brm_is_broadcast_call(x)
-        _brm_print_source(io, x.args[1], typemax(Int))
+        # An operator broadcast as a function reads `(-).(x)`, as Julia
+        # prints it: `-.(x)` does not parse.
+        callee = x.args[1]
+        operator = callee isa Symbol && Base.isoperator(callee)
+        operator && print(io, "(")
+        _brm_print_source(io, callee, typemax(Int))
+        operator && print(io, ")")
         _brm_print_arguments(io, x.args[2].args, ".(", ")")
     elseif Meta.isexpr(x, :ref)
         _brm_print_source(io, x.args[1], typemax(Int))
@@ -2489,6 +2502,9 @@ end
 _brm_statement_lhs(x) = _brm_is_doc(x) ? _brm_statement_lhs(x.args[4]) :
     isxcall(x, :~) || isxcall(x, :.~) ? x.args[2] :
     Meta.isexpr(x, :(=), 2) ? x.args[1] : nothing
+# What a prior statement reads: its law, or the value it is set to.
+_brm_prior_statement_value(x) = _brm_is_doc(x) ? _brm_prior_statement_value(x.args[4]) :
+    Meta.isexpr(x, :(=), 2) ? x.args[2] : Expr(:tuple, x.args[3:end]...)
 _is_prior_address_statement(x) =
     (lhs = _brm_statement_lhs(x); _is_optional_prior_lhs(lhs) || _is_effect_lhs(lhs))
 # A bare `:` reaches the macro as an ordinary Symbol, so the address vector
@@ -3134,6 +3150,9 @@ end
 
 parselocals!(x; kwargs...) = x
 function parselocals!(x::Symbol; info, val)
+    # A bare `:` is Julia's `Colon()`: the whole dimension in `state[:, 1]` and
+    # the callee of a range `1:n`, never a model column.
+    x === :(:) && return x
     hasproperty(info, :jointkeys) && x in info.jointkeys && error(
         "@brm: formula name `$x` collides with a generated joint-response " *
         "binding; rename that formula name or one of the outcome columns")
@@ -3350,12 +3369,11 @@ function _brm_constant_inputs!(found, x::Expr, bound)
     found
 end
 
-# Bind one input of a constant when the builder runs: the data's field of that
-# name, or else the builder's own binding of it. A data field missing from
-# this frame stays unbound; only evaluating the constant needs it, and replay
-# restores the fitted value instead.
-function _brm_constant_input(df, key::Symbol, input::Symbol, scope)
-    hasproperty(df, input) && return NamedColumn(input, DataColumn(getproperty(df, input)))
+# Look up the same columns as an ordinary read, including a component's
+# explicit arguments. Keep the column intact so inspection can carry an
+# unbound argument and _brm_constant_argument can reject a model value.
+function _brm_constant_input(columns, key::Symbol, input::Symbol, scope)
+    hasproperty(columns, input) && return getproperty(columns, input)
     value = try
         scope()
     catch err
@@ -3364,6 +3382,9 @@ function _brm_constant_input(df, key::Symbol, input::Symbol, scope)
     end
     value isa NamedColumn || return _BRMConstantScopeValue(value)
     parent(value) isa Union{DataColumn,MissingColumn} && return NamedColumn(input, parent(value))
+    _brm_constant_model_input(key, input)
+end
+function _brm_constant_model_input(key, input)
     error("@brm: `$key = constant(...)` reads `$input`, a model value. A " *
           "constant reads only fields of the data and Julia values; it is " *
           "computed once, before anything is sampled.")
@@ -3383,7 +3404,7 @@ function _parse_constant!(lhs, rhs; info)
     hasproperty(info, :inventory) && union!(info.inventory.constant_reads, inputs)
     parselocals!(lhs; info, val=:local)
     evaluate = Expr(:->, Expr(:tuple, inputs...), expr)
-    bound = [:($_brm_constant_input(__df__, $(QuoteNode(lhs)), $(QuoteNode(s)), () -> $s))
+    bound = [:($_brm_constant_input(__ddf__, $(QuoteNode(lhs)), $(QuoteNode(s)), () -> $s))
              for s in inputs]
     spec = :($_BRMConstantSpec($(QuoteNode(expr)), ($(map(QuoteNode, inputs)...),), $evaluate))
     node = :($_brm_bind_constant(__df__, $spec, $(bound...)))
@@ -3442,10 +3463,6 @@ _brm_formula_callee_expr(head::Expr) =
 
 _brm_formula_callee(_name, f::Union{Function,Type}, _mod) = f
 function _brm_formula_callee(name, @nospecialize(f), mod)
-    # A block that indexes with a bare `:` (`d[:, 2]`) reads it as a column, so
-    # a range `1:n` in that block calls the read: Julia's `Colon()` for the data
-    # evaluator and the RK lowering (`_brm_is_colon`), not a shadowing value.
-    _brm_is_colon(f) && return f
     isempty(methods(f)) || return f
     error(_brm_formula_callee_message(name, f, mod))
 end
@@ -3993,8 +4010,10 @@ function _brm_dotted_law(@nospecialize(f), @nospecialize(args...); kwargs...)
 end
 
 # A list of laws, as the components of a mixture are: `[Normal(m1, s), Normal(m2, s)]`.
+# Every entry is a law: `[v[1], v[2]]` is a list of two numbers, which
+# `Normal.([v[1], v[2]], 1.0)` takes one at a time, as Julia does.
 _brm_is_law_list(@nospecialize(x)) =
-    x isa AbstractVector && !isempty(x) && all(entry -> entry isa ExprColumn, x)
+    x isa AbstractVector && !isempty(x) && all(_brm_julia_is_law, x)
 # `vcat.(A, B)` in a dotted law is, for each entry, the list of that entry's
 # laws from `A` and `B`: the components of `MixtureModel.(vcat.(Normal.(m1, s),
 # Normal.(m2, s)), Ref(w))`. The node holds the list `[A, B]` every backend
@@ -4947,11 +4966,11 @@ end
 # here are left-associative). A term printed on its own is parenthesized.
 _brm_infix_symbol(_) = nothing
 function _brm_infix_symbol(x::ExprColumn)
-    # A range in a block that also indexes with a bare `:` calls the column
-    # named `:` (`_brm_is_colon`); it prints as the range it is.
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    f = getf(x)
     f === doublepipe && return :||
-    f isa _BRMMatrixProduct && return :*
+    # A missing operand can defer shape resolution until replay. The model
+    # declaration still spells the same bare product as the fitted one.
+    (f isa _BRMMatrixProduct || f === _brm_pending_product) && return :*
     (f === _brm_broadcast_matvec || f === _brm_dotted_product) && return :.*
     # A dotted operator prints as written, `a .+ b`: the entrywise node of a
     # builtin, or Julia's broadcast of any other operator (`a .÷ b`).
@@ -5007,6 +5026,8 @@ function _brm_show_operand(io::IO, x, outer::Int; left::Bool=false)
 end
 # A bare symbol argument is a name as written (a `|ID|`, an address slot).
 _brm_show_operand(io::IO, x::Symbol, _outer::Int; left::Bool=false) = print(io, x)
+# The whole dimension, `state[:, 1]`, as written.
+_brm_show_operand(io::IO, ::Colon, _outer::Int; left::Bool=false) = print(io, ":")
 # A literal vector of model values prints as written: the components of
 # `MixtureModel([Normal(mu1, s), Normal(mu2, s)], w)`.
 function _brm_show_operand(io::IO, x::AbstractVector, _outer::Int; left::Bool=false)

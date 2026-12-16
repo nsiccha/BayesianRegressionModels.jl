@@ -81,7 +81,7 @@ end
 # observation cell reads, and every coordinate a prior of a reached coordinate
 # reads (its hyperparameters, transitively). A slice's factor says nothing
 # about the others beyond the prior, so they contribute no site.
-function _brm_svi_informed(m::BRMNLMEModel, factors=_rk_svi_factors(m.backend, m.unit))
+function _brm_svi_informed(m::BRMNLMEModel, factors=_brm_svi_factors(m))
     n = length(m.unit)
     reached = falses(n)
     queue = Int[]

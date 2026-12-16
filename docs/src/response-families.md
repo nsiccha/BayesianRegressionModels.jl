@@ -176,6 +176,11 @@ selected law, and a `@plate` cell observes `y[i] .~ family_by.(code[i], ...)`
 the same way. Unlike a mixture, every row has one known law. RK supplies the
 density, gradient and pointwise likelihood; Stan also supplies predictive draws.
 
+For the weighted Poisson and `NegativeBinomial2` model above, `brm_start(rk)`
+can use the data to initialize an RKBRMI fit even when every row selects
+`NegativeBinomial2`. The Laplace calculation needs the Enzyme repair
+`logbeta_mixed_type_partials` for integer counts and a real dispersion.
+
 With graph-mapped component laws, RKBRMI also exports unmodified and weighted
 model-scope responses to JAX and C++. The Poisson/`NegativeBinomial2` example
 above retains row weights and reads family codes as runtime data in both exports.

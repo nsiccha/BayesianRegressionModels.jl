@@ -2819,6 +2819,28 @@ function _rk_push_derived!(derived::Vector{_RKDerivedSpec}, name::Symbol,
     name
 end
 
+# The staging name of an intermediate value of a term. Equal definitions share
+# one name, so a term written in two predictors lowers to one definition.
+# `label` is the coefficient label of an `&` operand, which is kept apart.
+function _rk_staged_name!(derived::Vector{_RKDerivedSpec}, taken::Set{Symbol},
+        columns::Dict{Symbol,AbstractVector}, expression::Expr, hint::String,
+        label=nothing)
+    for spec in derived
+        startswith(String(spec.name), "rkd_") && spec.expression == expression &&
+            spec.label === something(label, spec.name) && return spec.name
+    end
+    _rk_mint_derived!(derived, taken, columns, hint)
+end
+
+function _rk_stage_derived!(derived::Vector{_RKDerivedSpec}, taken::Set{Symbol},
+        columns::Dict{Symbol,AbstractVector}, data::AbstractDict,
+        expression::Expr, target::Symbol, hint::String=_rk_derived_hint(expression))
+    staged = _rk_staged_name!(derived, taken, columns, expression, hint)
+    _rk_push_derived!(derived, staged, expression, staged, target)
+    _rk_cross_derived_refs!(expression, data, columns)
+    staged
+end
+
 # Cross every raw data column a dotted definition touches (bind needs them). A
 # numeric scalar is no column: it binds as an input (`_RKStructuralPlan.inputs`).
 function _rk_cross_derived_refs!(expression, data::AbstractDict,
@@ -2984,10 +3006,8 @@ function _rk_lower_data_expr(node, target::Symbol, origin::String,
             data, columns, derived, taken)
         lowered isa Symbol &&
             return Expr(:call, _RK_DERIVED_REDNAME[f], lowered), false
-        staged = _rk_mint_derived!(derived, taken, columns,
-            _rk_derived_hint(lowered))
-        _rk_push_derived!(derived, staged, lowered, staged, target)
-        _rk_cross_derived_refs!(lowered, data, columns)
+        staged = _rk_stage_derived!(
+            derived, taken, columns, data, lowered, target)
         return Expr(:call, _RK_DERIVED_REDNAME[f], staged), false
     end
     if isempty(kwargs) && f isa Function && haskey(_RK_DERIVED_MATH, f)
@@ -3237,11 +3257,7 @@ function _rk_transform_inner_name(f::Function, inner, target::Symbol,
     lowered isa Expr || error(
         "$prefix: internal: `$head()` inner form lowered to " *
         "`$(repr(lowered))`")
-    staged = _rk_mint_derived!(
-        derived, taken, columns, _rk_derived_hint(lowered))
-    _rk_push_derived!(derived, staged, lowered, staged, target)
-    _rk_cross_derived_refs!(lowered, data, columns)
-    staged
+    _rk_stage_derived!(derived, taken, columns, data, lowered, target)
 end
 
 # The anchors read `fit`, the fit-role twin of `vname` (`_rk_fit_twin!`): the
@@ -3342,11 +3358,8 @@ function _rk_staged_transform(f::Function, inner, target::Symbol,
         data, columns, derived, taken)
     defexpr = _rk_transform_defexpr(f, vname,
         _rk_fit_twin!(derived, columns, taken, data, vname))
-    staged = _rk_mint_derived!(derived, taken, columns,
+    _rk_stage_derived!(derived, taken, columns, data, defexpr, target,
         string(nameof(f)) * "_" * _rk_derived_hint(vname))
-    _rk_push_derived!(derived, staged, defexpr, staged, target)
-    _rk_cross_derived_refs!(defexpr, data, columns)
-    staged
 end
 
 # `offset(x)` whose `x` reads a model value (`_brm_reads_model_value`: a
@@ -3404,9 +3417,9 @@ function _rk_model_offset_expr(node, target::Symbol, data::AbstractDict,
     # A gather `x[rows]` has one value per row of its index
     # (`_rk_model_value_axis`).
     f === getindex && length(args) == 2 && return Expr(:ref, args...)
-    # Match assignment emission: unary negation works for scalars and arrays,
-    # and its printed form round-trips as a supported call.
-    f === (-) && length(args) == 1 && return Expr(:call, :-, only(args))
+    # Match assignment emission: unary negation is the broadcast `(-).(x)`,
+    # which fuses with the dotted calls around it and prints as it parses.
+    f === (-) && length(args) == 1 && return _rk_ast_dotted(:-, only(args))
     haskey(_RK_DERIVED_BINOPS, f) && return Expr(:call, _RK_DERIVED_BINOPS[f], args...)
     haskey(_RK_DERIVED_CMP, f) && return Expr(:call, _RK_DERIVED_CMP[f], args...)
     haskey(_RK_DERIVED_MATH, f) &&
@@ -3638,8 +3651,7 @@ end
 # row column: its in-graph definition, verified against the shared column. The
 # population design and random-effect slopes read it alike. Returns the derived
 # name and the column label. Interaction operands keep a separate staging
-# name: repeated uses can lower through different intermediate nodes while
-# retaining the same semantic label.
+# name under the same semantic label.
 function _rk_derived_column(term::ExprColumn, target::Symbol,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
         derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; staged::Bool=false)
@@ -3678,8 +3690,14 @@ function _rk_derived_column(term::ExprColumn, target::Symbol,
     scol = only(shared)
     _rk_verify_derived_values!(definition, scol.values, scol.label,
         target, data, derived)
-    name = staged ? _rk_mint_derived!(
-        derived, taken, columns, _rk_derived_hint(definition)) : scol.label
+    name = staged ? _rk_staged_name!(derived, taken, columns, definition,
+        _rk_derived_hint(definition), scol.label) : scol.label
+    # `taken` holds the model's own declarations. A raw column of that name is
+    # refused where the plan knows which columns the model reads.
+    !staged && name in taken && !haskey(data, name) &&
+        _brm_generated_name_taken(prefix, name, term)
+    any(spec -> spec.name === name && spec.expression != definition, derived) &&
+        _brm_generated_name_shared(prefix, name, term)
     dname = _rk_push_derived!(derived, name, definition, scol.label, target)
     _rk_cross_derived_refs!(definition, data, columns)
     dname, scol.label

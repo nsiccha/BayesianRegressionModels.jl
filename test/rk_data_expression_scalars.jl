@@ -469,13 +469,16 @@ end
     data = scalar_data()
     rows = (; x=data.x[1:3], y=data.y[1:3])
     for (label, builder) in (("offset", OFFSETS[1].builder),
+            ("column times scalar", OFFSETS[2].builder),
             ("assignment", OFFSET_ASSIGNMENT.builder),
             ("a scalar alone", OFFSET_ALONE.builder))
         @testset "$label" begin
             fit = RKBRMI(builder(data))
             state = brm_fitted_state(fit)
             for design in (rows, merge(rows, (; slope=0.9)))
-                free = RKBRMI(builder(design), state)
+                template = builder(design)
+                @test BRM._brm_declaration_text(template) == state.declaration
+                free = RKBRMI(template, state)
                 frozen = reprocess(fit, design)
                 for u in scalar_probes(1)
                     @test Base.invokelatest(scalar_likelihood(free), u) ≈
@@ -484,6 +487,9 @@ end
             end
         end
     end
+    # An unbound operand must not make different declarations interchangeable.
+    state = brm_fitted_state(RKBRMI(OFFSETS[1].builder(data)))
+    @test_throws "exported from another model" RKBRMI(OFFSETS[2].builder(rows), state)
     transform = @brm begin
         mu ~ 0 + standardize(slope * x)
         effect(mu, :) ~ Normal(0, 2)
