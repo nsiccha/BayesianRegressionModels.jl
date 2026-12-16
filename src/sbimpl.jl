@@ -3066,10 +3066,10 @@ function _sb_reprocess_strata!(new_data, handled, e::PreprocEntry, idx, df, free
     (; by, strata, stratum_idx, stratum_idx_key, n_strata_key)
 end
 
-# A record whose replay reads regenerated grouping codes: a `by=` HSGP's
-# per-level projection.
+# A grouped HSGP's projection and hyper-predictor columns use replayed codes.
 _sb_reads_level_codes(e::PreprocEntry) =
-    e.kind === :hsgp && e.const_ isa NamedTuple && haskey(e.const_, :level_index)
+    e.kind === :hsgp_level_value ||
+    (e.kind === :hsgp && e.const_ isa NamedTuple && haskey(e.const_, :level_index))
 
 function _sb_reprocess_column_length(df, column, what)
     col = _brm_df_column(df, column)
@@ -3480,6 +3480,14 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
              c.keys.rho_lower, c.at))
         new_preproc[key] = PreprocEntry(:space_periodic_hsgp,
             merge(c, (; projection=space.projection)), e.raw_ref, false)
+    elseif e.kind === :hsgp_level_value
+        c = e.const_
+        levels = new_preproc[c.idx_key].const_.levels
+        raw = _brm_df_column(df, e.raw_ref)
+        values = _brm_hyper_level_values(e.raw_ref, raw, c.group, levels,
+            new_data[c.idx_key]; fitted=freeze ? c : nothing)
+        new_data[key] = values
+        new_preproc[key] = PreprocEntry(e.kind, merge(c, (; levels, values)), e.raw_ref, false)
     elseif e.kind === :hsgp && get(e.const_, :cov, :exp_quad) === :periodic
         _sb_check_replay_settings(df, :hsgp, get(e.const_, :setting_fields, ()))
         replay_and_bind(_sb_hsgp_replay_input(df, e; allow_empty=true))
@@ -3820,6 +3828,29 @@ function _sb_reprocess_submodel_hook!(new_data, new_preproc, handled, key::Symbo
     nothing
 end
 
+# A frozen replay cannot change a scalar upper bound of a floor-marked
+# prior. Read the value Stan actually uses, including after a fresh replay.
+# A declared constant already has a replay value of its own.
+function _sb_frozen_hsgp_bound!(values, sb, df, entry)
+    bound = get(entry.const_, :floor_upper, nothing)
+    isnothing(bound) && return
+    source = get(bound, :source, nothing)
+    source isa NamedColumn && parent(source) isa DataColumn || return
+    field = name(source)
+    haskey(values, field) && return
+    fitted = get(sb.data, field, nothing)
+    fitted isa Real || return
+    if _brm_df_has_column(df, field)
+        supplied = _brm_df_column(df, field)
+        isequal(supplied, fitted) || throw(ArgumentError(
+            "sbimpl: reprocess: `$(bound.statement)` uses the fitted prior input " *
+            "`$field = $(repr(fitted))`, but the new data supplies $(repr(supplied)). " *
+            "Omit `$field` or use `freeze_constants=false` to change the prior."))
+    else
+        values[field] = fitted
+    end
+end
+
 # A replay's data with every constant and every data-only assignment of the
 # model (`_brm_resolve_data_assignments`) evaluated on its rows, so each record
 # that reads one by name reads its replay value. A constant keeps its fitted
@@ -3831,16 +3862,22 @@ end
 # something reads it.
 function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
     prefix = "sbimpl: reprocess"
-    constants = Dict{Symbol,Any}()
+    inputs = Dict{Symbol,Any}()
     for (key, e) in sb.preproc
         e.kind === :constant || continue
         # A copy, as the record binds: the fitted array is never aliased.
-        constants[key] = copy(_sb_replayed_constant(key, e, df, freeze))
+        inputs[key] = copy(_sb_replayed_constant(key, e, df, freeze))
     end
-    source = isempty(constants) ? sb.parent :
-        _brm_rebind_brmi(sb.parent, _BRMConstantSubstitution(constants))
-    base = _BRMReplayData(df, constants)
-    values = Dict{Symbol,Any}(constants)
+    source = isempty(inputs) ? sb.parent :
+        _brm_rebind_brmi(sb.parent, _BRMConstantSubstitution(inputs))
+    # A data-only assignment may read the same omitted field as the prior.
+    if freeze
+        for (_, entry) in sb.preproc
+            entry.kind === :hsgp && _sb_frozen_hsgp_bound!(inputs, sb, df, entry)
+        end
+    end
+    base = _BRMReplayData(df, inputs)
+    values = copy(inputs)
     for (key, op) in _brm_operation_entries(source)
         assignment = _brm_assignment_column(op)
         (assignment === nothing || hasproperty(df, key)) && continue
@@ -7050,10 +7087,9 @@ function _sb_hyper_spelling(hyper, lp, term_key)
     "$hyper($lpstr, $term_key)"
 end
 
-# A hyper random effect must be exactly `(1 | <bare data column>)`: no
-# slopes (level-grid covariate semantics are undecided), no shared `|ID|`
-# blocks (hyper blocks are per-(term, hyper)), no `gr(...)` (bare columns
-# only), and its group must be the addressed term's own `by=` grouping.
+# A hyper-predictor can have a random intercept for the term's own
+# `by=` column. Each predictor has a separate block. Write population
+# slopes outside `(1 | group)`.
 function _sb_hyper_ranef_group(t, spelling, term_key, kw; prefix="sbimpl")
     args = getargs(t)
     length(args) in (2, 3) || error(
@@ -7064,8 +7100,7 @@ function _sb_hyper_ranef_group(t, spelling, term_key, kw; prefix="sbimpl")
         "not supported; hyper random effects use plain `(1 | group)`")
     first(args) == 1 || error(
         "$prefix: hyper-predictor `$spelling` — hyper random-effect " *
-        "effects must be exactly `1`; population slopes need level-grid " *
-        "covariate semantics that are not decided yet")
+        "effects must be exactly `1`; write population slopes outside `|`")
     raw_group = last(args)
     (raw_group isa NamedColumn && parent(raw_group) isa DataColumn) || error(
         "$prefix: hyper-predictor `$spelling` — hyper random-effect group " *
@@ -7090,12 +7125,17 @@ end
 Base.@nospecializeinfer function _sb_collect_hyper_plans(@nospecialize(brmi::BRMI); prefix="sbimpl")
     lps = [p.name for p in linear_predictors(brmi)]
     plans = Any[]
+    priors = Any[]
     for (key, op_nc) in pairs(brmi.operations)
         op = _named_op(op_nc)
         isnothing(op) && continue
         matched = _hyper_predictor_statement(op)
         isnothing(matched) && continue
         address, rhs = matched
+        if length(address) == 5
+            push!(priors, matched)
+            continue
+        end
         class, term_key = address[1], address[2]
         isempty(last(_brm_split_term_key(term_key))) || error(
             "$prefix: keyword-qualified term addresses (`$term_key`) are not " *
@@ -7160,12 +7200,19 @@ Base.@nospecializeinfer function _sb_collect_hyper_plans(@nospecialize(brmi::BRM
             "`$spelling ~ LogNormal(0, 1)`")
         intercept = false
         ranefs = Symbol[]
+        slopes = Symbol[]
         for t in _brm_additive_terms(rhs)
             if t isa Integer
                 t == 1 || error(
                     "$prefix: hyper-predictor `$spelling` — `~ $t` is not " *
                     "a hyper-predictor formula; use `1` and `(1 | group)` terms")
                 intercept = true
+            elseif t isa NamedColumn && parent(t) isa DataColumn
+                by = get(kw, :by, nothing)
+                by isa NamedColumn && parent(by) isa DataColumn || error(
+                    "$prefix: a slope in `$spelling` needs a grouped HSGP with `by=group`")
+                name(t) in slopes && error("$prefix: repeated slope `$(name(t))` in `$spelling`")
+                push!(slopes, name(t))
             elseif t isa ExprColumn && getf(t) === (|)
                 push!(ranefs, _sb_hyper_ranef_group(t, spelling, term_key, kw;
                                                    prefix))
@@ -7174,22 +7221,22 @@ Base.@nospecializeinfer function _sb_collect_hyper_plans(@nospecialize(brmi::BRM
                       "`||`; hyper random effects use `|`")
             elseif t isa ExprColumn && (getf(t) === s || getf(t) === t2)
                 error("$prefix: hyper-predictor `$spelling` cannot use a " *
-                      "smooth term; hyper-predictors accept only `1` and " *
+                      "smooth term; use an intercept, group-level columns and " *
                       "`(1 | group)` over the term's grouping")
             else
                 error("$prefix: hyper-predictor `$spelling` cannot use `$t`; " *
-                      "population slopes need level-grid covariate semantics " *
-                      "that are not decided yet — use `1` and `(1 | group)`")
+                      "use `1`, a raw column constant within groups, or `(1 | group)`")
             end
         end
-        (intercept || !isempty(ranefs)) || error(
+        (intercept || !isempty(ranefs) || !isempty(slopes)) || error(
             "$prefix: hyper-predictor `$spelling` needs at least an " *
-            "intercept `1` or a random effect `(1 | group)`")
+            "intercept `1`, a population slope or a random effect `(1 | group)`")
         length(unique(ranefs)) == length(ranefs) || error(
             "$prefix: hyper-predictor `$spelling` repeats a random-effect " *
             "grouping; each group may appear once")
         push!(plans, (; key, lp, term_key, term, hyper, spelling, intercept,
-                      ranefs))
+                      ranefs, slopes=Tuple(slopes), slope_priors=Dict{Symbol,Any}(),
+                      sd_prior=nothing))
     end
     seen = Set()
     for p in plans
@@ -7198,6 +7245,27 @@ Base.@nospecializeinfer function _sb_collect_hyper_plans(@nospecialize(brmi::BRM
             "$prefix: duplicate hyper-predictor `$(p.spelling)` — one " *
             "hyper-predictor statement per (predictor, term, hyperparameter)")
         push!(seen, k)
+    end
+    for (address, law) in priors
+        class, term_key, target, head, column = address
+        hyper = _sb_hyper_class(Val(class))
+        label = "$head($(_sb_hyper_spelling(hyper, target, term_key)), $column)"
+        matches = findall(p -> p.hyper === hyper && p.term_key === term_key &&
+            (target === _EFFECT_COLON || p.lp === target), plans)
+        length(matches) == 1 || error(
+            "$prefix: `$label` matches $(length(matches)) hyper-predictors; name exactly one")
+        i = only(matches)
+        p = plans[i]
+        law isa ExprColumn || error("$prefix: `$label` needs a scalar prior law")
+        if head === :effect
+            column in p.slopes || error("$prefix: `$label` names no population slope")
+            haskey(p.slope_priors, column) && error("$prefix: duplicate prior `$label`")
+            p.slope_priors[column] = law
+        else
+            column in p.ranefs || error("$prefix: `$label` names no random intercept")
+            p.sd_prior === nothing || error("$prefix: duplicate prior `$label`")
+            plans[i] = merge(p, (; sd_prior=law))
+        end
     end
     Tuple(plans)
 end
@@ -7223,15 +7291,41 @@ end
 # exactly — a literal LogNormal intercept would constrain it positive):
 # intercept ~ Normal(0,1), ranef SD ~ half-Normal(0,1), NCP deviations.
 # The per-group loop lives in the `@stanonly brm_hsgp_by_hyper_sqrt_spd`
-# deffun (`@slic` bodies cannot contain control flow); each row reads its
-# group's weights through `group_idx`, so no hyper data is emitted and replay
-# needs no new preproc entry.
+# deffun (`@slic` bodies cannot contain control flow). The slope inputs are
+# fitted in the same level order as the rows of the basis-weight matrix.
 function _sb_hyper_names(hyper)
     hyper === :length_scale && return (; beta=:beta0_rho, sd=:sd_rho,
         z=:z_rho, r=:r_rho, eta=:eta_rho, sampled=:rho_iso)
     hyper === :sd && return (; beta=:beta0_sigma, sd=:sd_sigma, z=:z_sigma,
         r=:r_sigma, eta=:eta_sigma, sampled=:sigma)
     error("sbimpl: internal error — unknown hyper `$hyper`")
+end
+
+_sb_hyper_slope(hyper, column) = Symbol(:beta_, hyper === :sd ? :sigma : :rho, :_, column)
+_sb_hyper_column(column) = Symbol(:hyper_value_, column)
+
+function _sb_hyper_inputs!(data, plans, stem, group, idx_key)
+    inputs = Pair{Symbol,Symbol}[]
+    columns = _brm_hyper_columns(plans)
+    isempty(columns) && return inputs
+    (; idx, levels) = _sb_hsgp_projection_group(data, (; idx_key))
+    for column in columns
+        values = _brm_hyper_level_values(column, data[column], group, levels, idx)
+        input = _sb_hyper_column(column)
+        key = Symbol(stem, :_, input)
+        haskey(data, key) && error("sbimpl: hyper-predictor input `$key` is already in use")
+        data[key] = values
+        _sb_record_preproc!(data, key, PreprocEntry(:hsgp_level_value,
+            (; group, idx_key, levels, values), column, false))
+        push!(inputs, input => key)
+    end
+    inputs
+end
+
+function _sb_hyper_prior_stmt(lhs, prior, spelling; positive)
+    spec = (; expression=prior, family=getf(prior), arguments=getargs(prior),
+        keywords=getkwargs(prior))
+    _sb_gp_prior_stmt(lhs, _sb_gp_scale_prior(spec, spelling; positive))
 end
 
 function _sb_hyper_param_stmts!(body, hyper, plan)
@@ -7249,16 +7343,24 @@ function _sb_hyper_param_stmts!(body, hyper, plan)
         return nothing
     end
     plan.intercept && push!(body, :($(nm.beta) ~ normal(0., 1.)))
+    parts = plan.intercept ? Any[nm.beta] : Any[]
+    for column in plan.slopes
+        beta = _sb_hyper_slope(hyper, column)
+        prior = get(plan.slope_priors, column, nothing)
+        push!(body, isnothing(prior) ? :($beta ~ normal(0., 1.)) :
+            _sb_hyper_prior_stmt(beta, prior, plan.spelling; positive=false))
+        push!(parts, :($beta * $(_sb_hyper_column(column))))
+    end
     if !isempty(plan.ranefs)
-        push!(body, :($(nm.sd) ~ normal(0., 1.; lower=0.)))
+        push!(body, isnothing(plan.sd_prior) ? :($(nm.sd) ~ normal(0., 1.; lower=0.)) :
+            _sb_hyper_prior_stmt(nm.sd, plan.sd_prior, plan.spelling; positive=true))
         push!(body, :($(nm.z) ~ std_normal(; n=G)))
         push!(body, :($(nm.r) = $(nm.sd) * $(nm.z)))
-        eta_rhs = plan.intercept ? :($(nm.beta) + $(nm.r)) : nm.r
-        push!(body, :($(nm.eta) = $eta_rhs))
-    else
-        # B1 guarantees an intercept when there is no ranef.
-        push!(body, :($(nm.eta) = rep_vector($(nm.beta), G)))
+        push!(parts, nm.r)
     end
+    eta_rhs = isempty(plan.ranefs) && isempty(plan.slopes) ? :(rep_vector($(nm.beta), G)) :
+        reduce((a, b) -> :($a + $b), parts)
+    push!(body, :($(nm.eta) = $eta_rhs))
     # Vectorized link inversion; the rho floor applies per element inside
     # the deffun (a `@slic` body cannot loop over groups).
     push!(body, :($vec = exp($(nm.eta))))
@@ -7532,9 +7634,15 @@ end
 # A known value (`length_scale(lp, hsgp(x)) = value`) becomes the static datum
 # `<stem>_known_<slot>` in `data`, read through `_sb_known_input`.
 function _sb_term_model_call(submodel, overrides, term; data=nothing, stem=nothing,
+                             hyper_priors=(),
                              kwargs...)
     per_term = _brm_term_override(overrides, term)
     refs = _sb_prior_references(per_term)
+    for p in hyper_priors
+        for prior in (values(p.slope_priors)..., p.sd_prior)
+            isnothing(prior) || union!(refs, _sb_prior_references(prior))
+        end
+    end
     args = Any[Expr(:kw, key, value) for (key, value) in pairs(kwargs)]
     append!(args, (Expr(:kw, _sb_term_prior_input(ref), ref) for ref in refs))
     known = isnothing(per_term) ? () :
@@ -12130,6 +12238,11 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
             info.resampled || haskey(data, G_name) || error(
                 "sbimpl: internal error — hyper-predictor needs `$G_name`, " *
                 "which prepass 2.5 should have stashed")
+            hyper_inputs = _sb_hyper_inputs!(data, hyper_plans, col_name, gname, info.idx_name)
+            # A predictor made entirely from slope vectors already has
+            # one entry per level. G sizes a broadcast scalar or a ranef.
+            count_input = any(p -> isnothing(p) || isempty(p.slopes) || !isempty(p.ranefs),
+                (rho_plan, sigma_plan)) ? (; G=G_name) : (;)
             submodel = _sb_hsgp_by_hyper_model(
                 term_overrides, t, rho_plan, sigma_plan, lc;
                 matern=choice === nothing && _brm_hsgp_matern(cov),
@@ -12137,7 +12250,8 @@ _sb_predictor_term!(stmts, data, ::typeof(hsgp), t; group_block_lookup=Dict(),
             push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(
                 submodel, term_overrides, t; data, stem=col_name, PHI=PHI_name, omega2=omega2_name,
                 rho_lower=rho_lower_name, beta=info.block_name,
-                group_idx=info.idx_name, G=G_name, level_arguments...,
+                group_idx=info.idx_name, count_input..., hyper_priors=hyper_plans,
+                hyper_inputs..., level_arguments...,
                 spectrum_inputs...)))
         end
         return col_name

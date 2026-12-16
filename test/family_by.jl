@@ -141,17 +141,19 @@ end
         sum(logpdf.(Normal(nt.q + nt.s + nt.u + nt.v, 1.0), d.z))
     base = (; z=[0.4, 1.0, -0.5, 2.0])
     check_family_by(model, (merge(base, (; k=1)), merge(base, (; k=2))), oracle; label="scalar")
+end
 
-    # A bound the code chooses: RKBRMI declares it from the code.
+@stestset "scalar priors with a code-selected lower bound" begin
+    # One program covers both q > 0 and unbounded q.
     chosen = @brm begin
         q ~ family_by(k, LogNormal(0.2, 0.5), Normal(0.1, 1.0))
         z .~ Normal.(q, 1.0)
     end
-    for k in (1, 2)
-        d = merge(base, (; k))
-        check_family_by_rk(chosen(d), nt -> logpdf((LogNormal(0.2, 0.5), Normal(0.1, 1.0))[k], nt.q) +
-            sum(logpdf.(Normal(nt.q, 1.0), d.z)))
-    end
+    base = (; z=[0.4, 1.0, -0.5, 2.0])
+    laws = (LogNormal(0.2, 0.5), Normal(0.1, 1.0))
+    oracle(d) = nt -> logpdf(laws[d.k], nt.q) + sum(logpdf.(Normal(nt.q, 1.0), d.z))
+    check_family_by(chosen, (merge(base, (; k=1)), merge(base, (; k=2))), oracle;
+        label="chosen_bound")
 end
 
 @stestset "responses" begin

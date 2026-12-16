@@ -414,6 +414,237 @@ end
     same_jax_module(same_posterior_rk(epirenewal_pooled_patch_model(merge(patches, (; pool))); seeds=1:1)...; seeds=1:1)
 end
 
+# ── the model's own rule for a day's infections: `renewal(...; infect)` ──────────────
+# The reference is EpiNow2's depletion as the snag that asked for it wrote it, in 256-bit BigFloat:
+# with x_t the day's pressure and C the infections so far (the seeded past included), a depleted day
+#     S = max(N - C, floor),  I_t = S * max(1 - exp(-x_t / S), 0),
+# and any other day I_t = x_t. `use_pop` 0 depletes no day, 1 the last `future_time` days, 2 all.
+function ruled_reference(gen, R, past::AbstractMatrix, K, N, floor, use_pop, future_time)
+    setprecision(BigFloat, 256) do
+        H, P = size(past)
+        T = length(R) ÷ P
+        Rm, I = reshape(big.(R), T, P), zeros(BigFloat, T, P)
+        pops = big.(N isa Number ? fill(N, P) : N)
+        day(t, h) = t >= 1 ? I[t, h] : (H + t >= 1 ? big(past[H + t, h]) : big(0.0))
+        for t in 1:T
+            force = [sum(big(gen[s]) * day(t - s, h) for s in eachindex(gen)) for h in 1:P]
+            for g in 1:P
+                x = Rm[t, g] * sum(K[g, h] * force[h] for h in 1:P)
+                S = max(pops[g] - sum(big.(past[:, g])) - sum(I[1:(t - 1), g]; init=big(0.0)), big(floor))
+                depleted = use_pop == 2 || (use_pop == 1 && t > T - future_time)
+                I[t, g] = depleted ? S * max(1 - exp(-x / S), 0) : x
+            end
+        end
+        Float64.(vec(I))
+    end
+end
+ruled_reference(gen, R, past::AbstractVector, law...) =
+    ruled_reference(gen, R, reshape(past, :, 1), ones(1, 1), law...)
+
+module RuledModels
+using BayesianRegressionModels, StanBlocks
+using Distributions: Normal
+using ..EpiRenewal
+single(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; infect = (x, used, day) -> begin
+        left = max(population - used, pop_floor)
+        use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+    end)
+    y .~ Normal.(I, 1.0)
+end
+single_function(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(R .* exp(scale), past, 13; infect = (x, used, day) -> begin
+        left = max(population - used, pop_floor)
+        use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+    end) do s
+        gen_pmf[s]
+    end
+    y .~ Normal.(I, 1.0)
+end
+independent(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; infect = (x, used, day, g) -> begin
+        left = max(population[g] - used, pop_floor)
+        use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+    end)
+    y .~ Normal.(I, 1.0)
+end
+coupled(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past, mixing; infect = (x, used, day, g) -> begin
+        left = max(population[g] - used, pop_floor)
+        use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+    end)
+    y .~ Normal.(I, 1.0)
+end
+redistributed(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = redistributed_renewal(gen_pmf, R .* exp(scale), past, flows, share; infect = (x, used, day, g) -> begin
+        left = max(population[g] - used, pop_floor)
+        use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+    end)
+    y .~ Normal.(I, 1.0)
+end
+# the pressure itself is the undepleted renewal
+pressure(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; infect = (x, used, day) -> x)
+    y .~ Normal.(I, 1.0)
+end
+# rules reading data named like the operator's own keyword, locals and sizes
+own_names(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; infect = (x, used, day) -> S * x * exp(-used / pop))
+    y .~ Normal.(I, 1.0)
+end
+other_names(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; infect = (x, used, day) -> factor_x * x * exp(-used / population))
+    y .~ Normal.(I, 1.0)
+end
+own_patch_names(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past, mixing; infect = (x, used, day, g) -> x * exp(-used / N[g]))
+    y .~ Normal.(I, 1.0)
+end
+other_patch_names(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past, mixing; infect = (x, used, day, g) -> x * exp(-used / population[g]))
+    y .~ Normal.(I, 1.0)
+end
+both(data) = @brm data begin
+    scale ~ Normal(0.0, 1.0)
+    I = renewal(gen_pmf, R .* exp(scale), past; pop = population, infect = (x, used, day) -> x)
+    y .~ Normal.(I, 1.0)
+end
+end
+
+@testset "the model's own rule: EpiNow2's depletion, chosen by data" begin
+    gen = Float64.(Page.renewal_single_data().gen_pmf)
+    T = 60
+    R = 1.6 .+ 0.4 .* sin.((1:T) ./ 9)
+    past = 20.0 .* exp.(0.1 .* (-13:0))
+    base = (; time=collect(1:T), y=zeros(T), gen_pmf=gen, R, past, population=5e3, n_time=T, future_time=14)
+    plain = pooled_reference(gen, R, past, Inf)
+    programs = Set{String}()
+    for use_pop in 0:2, pop_floor in (1.0, 400.0)
+        reference = ruled_reference(gen, R, past, 5e3, pop_floor, use_pop, 14)
+        for model in (RuledModels.single, RuledModels.single_function)
+            brmi = model(merge(base, (; use_pop, pop_floor)))
+            stan_I, rk_I = infections_both(brmi)
+            @test stan_I ≈ reference rtol = 1e-12
+            @test rk_I ≈ reference rtol = 1e-12
+            model === RuledModels.single &&
+                push!(programs, StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__).model))
+        end
+    end
+    # one Stan program for the three settings and both floors
+    @test length(programs) == 1
+    # the rule bites on the forecast alone under 1, earlier under 2, and the floor is reached
+    late = ruled_reference(gen, R, past, 5e3, 1.0, 1, 14)
+    always = ruled_reference(gen, R, past, 5e3, 1.0, 2, 14)
+    @test late[1:(T - 14)] ≈ plain[1:(T - 14)] rtol = 1e-12
+    @test late[end] < 0.5 * plain[end] && always[T - 14] < 0.9 * plain[T - 14]
+    @test ruled_reference(gen, R, past, 5e3, 400.0, 2, 14) != always
+    # no depletion is the plain renewal
+    stan_I, rk_I = infections_both(RuledModels.pressure(merge(base, (; use_pop=0, pop_floor=1.0))))
+    @test stan_I ≈ plain rtol = 1e-12
+    @test rk_I ≈ plain rtol = 1e-12
+    # the rule's names are the model's, and never meet the operator's
+    named = infections_both(RuledModels.own_names(merge(base, (; pop=5e3, S=0.9))))
+    renamed = infections_both(RuledModels.other_names(merge(base, (; factor_x=0.9))))
+    for (own, other) in zip(named, renamed)
+        @test own ≈ other rtol = 1e-12
+        @test !(own ≈ plain)
+    end
+    @test named[1] ≈ named[2] rtol = 1e-12
+    # a day follows one law
+    both = RuledModels.both(merge(base, (; use_pop=0, pop_floor=1.0)))
+    @test_throws "`pop` and `infect`" RKBRMI(both)
+    @test_throws "pop_without_infect" build(both)
+
+    # patches: the rule reads its own patch's population
+    P = length(Page.renewal_patch_data().pop)
+    Rp = vec(1.4 .+ 0.3 .* sin.((1:T) ./ 7 .+ (1:P)' ./ 2))
+    pasts = 10.0 .* exp.(0.1 .* (-13:0)) .* (1:P)'
+    mixing = [g == h ? 0.7 : 0.3 / (P - 1) for g in 1:P, h in 1:P]
+    alone = [g == h ? 1.0 : 0.0 for g in 1:P, h in 1:P]
+    weights = [p == q ? 0.0 : exp(-abs(p - q) / 2) for p in 1:P, q in 1:P]
+    flows = weights ./ sum(weights; dims=1)
+    share = 0.1 .* (1:P) ./ P
+    population = [1.5e3 * g for g in 1:P]
+    patches = (; time=repeat(1:T; outer=P), y=zeros(T * P), gen_pmf=gen, R=Rp, past=pasts, mixing)
+    named = infections_both(RuledModels.own_patch_names(merge(patches, (; N=population))))
+    renamed = infections_both(RuledModels.other_patch_names(merge(patches, (; population))))
+    for (own, other) in zip(named, renamed)
+        @test own ≈ other rtol = 1e-12
+    end
+    @test named[1] ≈ named[2] rtol = 1e-12
+    for use_pop in 0:2
+        law = (population, 1.0, use_pop, 14)
+        data = (; time=repeat(1:T; outer=P), y=zeros(T * P), gen_pmf=gen, R=Rp, past=pasts, mixing,
+            population, pop_floor=1.0, use_pop, n_time=T, future_time=14)
+        for (model, K) in ((RuledModels.independent, alone), (RuledModels.coupled, mixing))
+            reference = ruled_reference(gen, Rp, pasts, K, law...)
+            stan_I, rk_I = infections_both(model(data))
+            @test stan_I ≈ reference rtol = 1e-12
+            @test rk_I ≈ reference rtol = 1e-12
+            # R and I as T × P matrices are the same operator
+            stan_m, rk_m = infections_both(model(merge(data, (; time=1:T, y=zeros(T, P), R=reshape(Rp, T, P)))))
+            @test vec(stan_m) ≈ reference rtol = 1e-12
+            @test vec(rk_m) ≈ reference rtol = 1e-12
+        end
+        # one R for every patch: then patch p's pressure is R[t] * sum_q M[p, q] force[q]
+        Rs = repeat(1.4 .+ 0.3 .* sin.((1:T) ./ 7); outer=P)
+        moved = [(p == q ? 1 - share[p] * sum(flows[:, p]) : 0.0) + flows[p, q] * share[q] for p in 1:P, q in 1:P]
+        reference = ruled_reference(gen, Rs, pasts, moved, law...)
+        stan_I, rk_I = infections_both(RuledModels.redistributed(
+            merge(data, (; R=Rs, flows, share=repeat(share; inner=T)))))
+        @test stan_I ≈ reference rtol = 1e-12
+        @test rk_I ≈ reference rtol = 1e-12
+    end
+end
+
+# The rule in the page's model, reading a sampled population: the same posterior on Stan and RK
+# (Enzyme reverse mode), and the RK program's JAX module equals it.
+function epirenewal_ruled_single_model(data)
+    @brm data begin
+        log_pop ~ Normal(log(N), 0.1)
+        log_I0  ~ Normal(log(50.0), 0.5)
+        cluster ~ Normal(0.0, 0.1; lower=0.0)
+        log_R   ~ 1 + rw(time)
+        effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+        sd(:, rw(time)) ~ Normal(0.0, 0.05)
+        past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+        I       = renewal(gen_pmf, exp.(log_R), past; infect = (x, used, day) -> begin
+            left = max(exp(log_pop) - used, pop_floor)
+            use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+        end)
+        Y       = delay(delay_pmf, I, past)
+        cases   ~ nb_cases(Y, cluster, observed)
+    end
+end
+
+@testset "RKBRMI: the model's own rule is Stan's posterior" begin
+    data = Page.renewal_single_data()
+    for use_pop in 0:2
+        ruled = merge(data, (; N=1e3, pop_floor=1.0, use_pop, n_time=length(data.time), future_time=14))
+        same_jax_module(same_posterior_rk(epirenewal_ruled_single_model(ruled); seeds=1:2)...)
+    end
+    # the patch forms, whose rule also reads the patch number, depleted on the last days
+    T, P = 30, 3
+    gen = Float64.(data.gen_pmf)
+    patches = (; time=repeat(1:T; outer=P), y=zeros(T * P), gen_pmf=gen,
+        R=vec(1.4 .+ 0.3 .* sin.((1:T) ./ 7 .+ (1:P)' ./ 2)), past=10.0 .* exp.(0.1 .* (-13:0)) .* (1:P)',
+        mixing=[g == h ? 0.7 : 0.15 for g in 1:P, h in 1:P], flows=[p == q ? 0.0 : 0.5 for p in 1:P, q in 1:P],
+        share=fill(0.1, T * P), population=[1e3 * g for g in 1:P], pop_floor=1.0, use_pop=1, n_time=T, future_time=14)
+    for model in (RuledModels.independent, RuledModels.coupled, RuledModels.redistributed)
+        same_jax_module(same_posterior_rk(model(patches); seeds=1:1)...; seeds=1:1)
+    end
+end
+
 # ── redistributed_renewal: each origin's transmission, a share of it exported ─────────
 # The reference is the process as the snag that asked for it wrote it, in 256-bit BigFloat: per day
 #     F[q] = sum_s gen[s] I[t - s, q],   G[q] = R[t, q] F[q],   o[q] = sum_p K[p, q]   (K's diagonal 0),

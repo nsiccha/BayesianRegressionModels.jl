@@ -1758,10 +1758,31 @@ end
 # 0 with its own level's scale. A grouped term with neither keeps the shared
 # per-level blocks of `_adaptive_grouped_hsgp_blocks!`.
 
+# One slope's contribution at one level. A lower bound of -Inf denotes
+# an identity coordinate. Keep entries flat for WarmupHMC's level cells.
+struct _HSGPLevelSlope
+    coordinate::Int
+    lower::Float64
+    upper::Float64
+    value::Float64
+end
+
+function _adaptive_level_slopes(resolve, columns, G)
+    slopes = Vector{_HSGPLevelSlope}(undef, G * length(columns))
+    for (j, column) in enumerate(columns)
+        i, lower, upper, values = resolve(column)
+        length(values) == G || error("HSGP slope `$column` needs $G fitted level values")
+        for g in 1:G
+            slopes[(g - 1) * length(columns) + j] = _HSGPLevelSlope(i, lower, upper, values[g])
+        end
+    end
+    slopes
+end
+
 # One spectral hyperparameter of such a term (its marginal SD or length
 # scale): shared, one coordinate per axis or exactly one (coordinate `0` a
 # known value, both bounds at it), or predicted per level, where level `g`'s
-# log value is `intercept + sd * z[g]` (each piece absent as `0`/empty).
+# log value is `intercept + sum(beta .* covariates[g, :]) + sd * z[g]`.
 struct _HSGPLevelScale
     predicted::Bool
     coordinates::Vector{Int}
@@ -1772,7 +1793,13 @@ struct _HSGPLevelScale
     sd_lower::Float64
     sd_upper::Float64
     z::Vector{Int}
+    n_slopes::Int
+    slopes::Vector{_HSGPLevelSlope}
 end
+
+_HSGPLevelScale(predicted, coordinates, lower, upper, intercept, sd, lo, hi, z) =
+    _HSGPLevelScale(predicted, coordinates, lower, upper, intercept, sd, lo, hi, z,
+                    0, _HSGPLevelSlope[])
 
 _HSGPLevelScale(shared::NamedTuple) = _HSGPLevelScale(false, shared.coordinates,
     shared.lower, shared.upper, 0, 0, 0.0, Inf, Int[])
@@ -1961,10 +1988,7 @@ function _adaptive_hsgp_level_block(descriptor, plan, pos, unc_names, logical,
         _adaptive_hsgp_kernel(_brm_gp_cov(kw, :hsgp), size(omega2, 2))...)
 end
 
-# A hyper-predicted SD or length scale: level `g`'s log value is
-# `intercept + sd * z[g]` (`_sb_hyper_param_stmts!`), each piece the plan's,
-# read through the term's hyper roles (`:sd_intercept`, `:sd_ranef_sd`,
-# `:sd_ranef_z`, and the `length_scale_` ones).
+# Read each piece of the level predictor through the term's hyper roles.
 function _adaptive_hsgp_level_predicted(descriptor, logical, unc_names, entry, owner,
                                         hyper_plan, hyper, G)
     prefix = hyper === :sd ? "sd" : "length_scale"
@@ -1993,15 +2017,27 @@ function _adaptive_hsgp_level_predicted(descriptor, logical, unc_names, entry, o
             "$G levels.")
         z = collect(zr.coordinates)
     end
+    slopes = _adaptive_level_slopes(hyper_plan.slopes, G) do column
+        r = resolve(Symbol(:slope_, column))
+        lo, hi = isempty(r.output.constraints) ? ([-Inf], [Inf]) :
+            _adaptive_bounds(descriptor, r.output, 1, entry.term, "$what slope $column")
+        values = descriptor.plan.data[owner.keywords[_sb_hyper_column(column)]]
+        only(r.coordinates), only(lo), only(hi), values
+    end
     _HSGPLevelScale(true, Int[], Float64[], Float64[], intercept, sd, sd_lower,
-                    sd_upper, z)
+                    sd_upper, z, length(hyper_plan.slopes), slopes)
 end
 
-# A predicted hyper's log value at one level, `intercept + sd * x[z]`, each
-# piece absent as `0` (`_sb_hyper_param_stmts!`). Shared by the reference
-# below and the WarmupHMC extension's level cells.
-@inline function _adaptive_hsgp_predicted_log(x, intercept, sd, sd_lower, sd_upper, z)
+# Shared by the reference below and the WarmupHMC extension's level cells.
+@inline function _adaptive_hsgp_predicted_log(x, intercept, sd, sd_lower, sd_upper, z,
+                                             slopes, offset, n, g)
     v = intercept == 0 ? zero(eltype(x)) : x[intercept]
+    for j in 1:n
+        slope = slopes[offset + (g - 1) * n + j]
+        b = x[slope.coordinate]
+        v += slope.value * (isfinite(slope.lower) ?
+            _adaptive_constrain(b, slope.lower, slope.upper) : b)
+    end
     sd == 0 && return v
     v + _adaptive_constrain(x[sd], sd_lower, sd_upper) * x[z]
 end
@@ -2014,13 +2050,14 @@ function _adaptive_hsgp_level_log_sigma(x, block::_HSGPLevelAdaptiveCenteringBlo
     s.predicted || return log(_adaptive_hsgp_hyper(x, only(s.coordinates),
                                                    only(s.lower), only(s.upper)))
     _adaptive_hsgp_predicted_log(x, s.intercept, s.sd, s.sd_lower, s.sd_upper,
-                                 s.sd == 0 ? 0 : s.z[g])
+                                 s.sd == 0 ? 0 : s.z[g], s.slopes, 0, s.n_slopes, g)
 end
 
 function _adaptive_hsgp_level_rho(x, block::_HSGPLevelAdaptiveCenteringBlock, g, axis)
     s = block.rho
     s.predicted && return max(exp(_adaptive_hsgp_predicted_log(x, s.intercept, s.sd,
-        s.sd_lower, s.sd_upper, s.sd == 0 ? 0 : s.z[g])), block.rho_floor)
+        s.sd_lower, s.sd_upper, s.sd == 0 ? 0 : s.z[g], s.slopes, 0, s.n_slopes, g)),
+        block.rho_floor)
     j = length(s.coordinates) == 1 ? 1 : axis
     _adaptive_hsgp_hyper(x, s.coordinates[j], s.lower[j], s.upper[j])
 end
@@ -2052,7 +2089,9 @@ end
 # scales and their predictors.
 _adaptive_read_coordinates(block::_HSGPLevelAdaptiveCenteringBlock) = filter(!iszero,
     vcat(block.cholesky_free,
-         (vcat(s.coordinates, s.intercept, s.sd, s.z) for s in (block.sigma, block.rho))...))
+         (vcat(s.coordinates, s.intercept, s.sd, s.z,
+               [s.slopes[j].coordinate for j in 1:s.n_slopes])
+          for s in (block.sigma, block.rho))...))
 
 # The level correlation's lower Cholesky factor at `x`: Stan's
 # `cholesky_factor_corr` of the sampled coordinates, a known factor rebuilt

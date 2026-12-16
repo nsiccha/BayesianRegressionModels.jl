@@ -312,7 +312,7 @@ function hsgp_boundary_check(d::BRMDescriptor, draws::AbstractMatrix, names;
             "constrained length scales")
         draws_mat
     else
-        _brm_hyper_eta_rho_draws(d, draws, names, predictor, term, rho_plan)
+        _brm_hyper_eta_rho_draws(d, draws, names, predictor, term, owner, rho_plan)
     end
     n_groups = size(rho_draws, 2)
     mean_rho = vec(sum(rho_draws; dims=1) ./ size(rho_draws, 1))
@@ -323,32 +323,34 @@ function hsgp_boundary_check(d::BRMDescriptor, draws::AbstractMatrix, names;
 end
 
 # Per-draw per-group hyper values from the sampled hyper-LP coefficients,
-# following the emitter's eta construction (`_sb_hyper_param_stmts!`): full
-# `beta + sd*z` when a ranef is present, the bare intercept when it is not.
-# B1 guarantees at least one of the two.
-function _brm_hyper_eta_rho_draws(d, draws, names, predictor, term, plan)
+# following the emitter's eta construction (`_sb_hyper_param_stmts!`).
+function _brm_hyper_eta_rho_draws(d, draws, names, predictor, term, owner, plan)
     at(role) = brm_term_coordinates(d, predictor, names; term,
                                     parameter=role).coordinates
-    if isempty(plan.ranefs)
-        beta = vec(Matrix(@view draws[:, at(:length_scale_intercept)]))
-        all(isfinite, beta) || error(
-            "HSGP boundary check: term `$term` needs finite hyper-LP " *
-            "intercept draws")
-        return reshape(exp.(beta), :, 1)
-    end
-    z = Matrix(@view draws[:, at(:length_scale_ranef_z)])
-    sd = vec(Matrix(@view draws[:, at(:length_scale_ranef_sd)]))
-    all(isfinite, z) && all(isfinite, sd) && all(>(0), sd) || error(
-        "HSGP boundary check: term `$term` needs finite hyper-LP " *
-        "deviation draws and a finite positive group scale")
+    eta = zeros(eltype(draws), size(draws, 1), 1)
     if plan.intercept
-        beta = vec(Matrix(@view draws[:, at(:length_scale_intercept)]))
-        all(isfinite, beta) || error(
+        eta = Matrix(@view draws[:, at(:length_scale_intercept)])
+        all(isfinite, eta) || error(
             "HSGP boundary check: term `$term` needs finite hyper-LP " *
             "intercept draws")
-        return exp.(beta .+ sd .* z)
     end
-    exp.(sd .* z)
+    for column in plan.slopes
+        role = _brm_hyper_slope_role(:length_scale, column)
+        beta = @view draws[:, only(at(role))]
+        all(isfinite, beta) || error(
+            "HSGP boundary check: term `$term` needs finite `$role` draws")
+        values = d.plan.data[owner.keywords[_sb_hyper_column(column)]]
+        eta = eta .+ beta .* transpose(values)
+    end
+    if !isempty(plan.ranefs)
+        z = @view draws[:, at(:length_scale_ranef_z)]
+        sd = @view draws[:, only(at(:length_scale_ranef_sd))]
+        all(isfinite, z) && all(isfinite, sd) && all(>(0), sd) || error(
+            "HSGP boundary check: term `$term` needs finite hyper-LP " *
+            "deviation draws and a finite positive group scale")
+        eta = eta .+ sd .* z
+    end
+    exp.(eta)
 end
 
 """

@@ -697,9 +697,20 @@ Base.@nospecializeinfer function _rk_design_class_of(binder::RKDesignBinder, @no
 end
 
 # The fit-role inputs of a plan, by the column each one twins.
-_rk_plan_fit_inputs(plan::_RKStructuralPlan) = _rk_fit_inputs(plan.derived)
+function _rk_plan_fit_inputs(plan::_RKStructuralPlan)
+    inputs = _rk_fit_inputs(plan.derived)
+    # Each table has one row per fitted group. A design that redraws
+    # the levels also needs its own table, including on data-free replay.
+    for predictor in plan.predictors, term in predictor.terms
+        term.kind === :hsgp && haskey(term.options, :hyper_inputs) || continue
+        for input in values(term.options.hyper_inputs)
+            inputs[input] = term.options.group_column
+        end
+    end
+    inputs
+end
 function _rk_plan_fit_inputs(plan::_RKValuePlan)
-    inputs = _rk_fit_inputs(plan.regression.derived)
+    inputs = _rk_plan_fit_inputs(plan.regression)
     for assignment in plan.assignments
         if assignment isa _RKPreparedSubmodelAssignment
             merge!(inputs, assignment.fit_inputs)
@@ -886,6 +897,15 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
                 continue
             end
             add(_rk_design_hsgp_check(term), _rk_design_hsgp_columns(term))
+            if haskey(options, :hyper_tables)
+                group = options.group_column
+                columns = _brm_hyper_columns(options.hyper_plans)
+                if group in binder.resample_groups || !all(has, (group, columns...))
+                    push!(derived, Symbol(predictor.name, "#hsgp_levels"))
+                else
+                    add(_rk_design_hyper_check(options, columns), (group, columns...))
+                end
+            end
             if get(options, :level_cor, nothing) isa _BRMMultigroupCoordinates
                 required = (options.group_column, options.level_cor.axes...)
                 if all(has, required)
@@ -986,6 +1006,20 @@ function _rk_design_weight_checks!(add, binder::RKDesignBinder, weighted, has)
             target, source; prefix), response === nothing ? (source,) : (source, response))
     end
     nothing
+end
+
+# A cached design must enforce the same fitted values as its first replay.
+function _rk_design_hyper_check(options, columns)
+    levels, group = options.group_levels, options.group_column
+    function check(design)
+        idx = _brm_apply_levels(levels, _brm_df_column(design, group))
+        for column in columns
+            fitted = (; levels, values=options.hyper_tables[column])
+            _brm_hyper_level_values(column, _brm_df_column(design, column), group,
+                levels, idx; fitted)
+        end
+        nothing
+    end
 end
 
 # The design columns a raw-axis HSGP term reads: its axes and `rows=` column.
