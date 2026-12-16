@@ -401,25 +401,39 @@ _brm_is_colon(x::NamedColumn) = name(x) === _EFFECT_COLON && parent(x) isa Missi
 # parameter, a predictor, an assignment that is not data-only) or calls
 # something without a Julia method for its data. `inputs` collects the data
 # fields it reads.
-_brm_data_assignment_value(x::Real, _state, _inputs) = x
-_brm_data_assignment_value(_x, _state, _inputs) = nothing
-function _brm_data_assignment_value(x::NamedColumn, state, inputs)
+_brm_data_assignment_value(x, state, inputs) =
+    _brm_data_assignment_value(x, state, inputs, false)
+_brm_data_assignment_value(x::Real, _state, _inputs, _observed) = x
+_brm_data_assignment_value(_x, _state, _inputs, _observed) = nothing
+function _brm_data_assignment_value(x::NamedColumn, state, inputs, observed)
     _brm_is_colon(x) && return Colon()
     backing = parent(x)
-    backing isa DataColumn && (push!(inputs, name(x)); return parent(backing))
+    # A builder without y resolves a read above `y ~ ...` to the declaration.
+    # A fitted data assignment read its raw column, even on a later replay
+    # that supplies y again.
+    if backing isa DataColumn || observed
+        data = _brm_julia_data(x)
+        isnothing(data) || (push!(inputs, name(x)); return data)
+    end
     backing isa ExprColumn{typeof(assign)} || return nothing
     value = _brm_data_assignment!(state, name(x), last(getargs(backing, 2)))
     value === nothing || push!(inputs, name(x))
     value
 end
-function _brm_data_assignment_value(x::ExprColumn, state, inputs)
+function _brm_data_assignment_value(x::ExprColumn, state, inputs, observed)
     f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f) ||
         (f isa Type && f <: Distributions.Distribution)) && return nothing
-    args = map(arg -> _brm_data_assignment_value(arg, state, inputs), getargs(x))
+    evaluate(arg) = _brm_data_assignment_value(arg, state, inputs, observed)
+    args = map(evaluate, getargs(x))
     any(isnothing, args) && return nothing
-    kwargs = map(arg -> _brm_data_assignment_value(arg, state, inputs), getkwargs(x))
+    kwargs = map(evaluate, getkwargs(x))
     any(isnothing, values(kwargs)) && return nothing
+    # Propagate the missing input through data calls. Only a consumer that
+    # needs values or a length during planning has to refuse the design.
+    for arg in Iterators.flatten((args, values(kwargs)))
+        arg isa _BRMAbsentResponse && return arg
+    end
     kept = isempty(kwargs) && (f === getindex || f === Base.vect)
     elementwise = isempty(kwargs) && _brm_is_elementwise_builtin(f)
     kept || elementwise || hasmethod(f, Tuple{map(typeof, args)...}, keys(kwargs)) ||
@@ -450,13 +464,38 @@ function _brm_data_assignment!(state::_BRMDataAssignments, key::Symbol, rhs)
     haskey(state.values, key) && return state.values[key]
     key in state.unresolved && return nothing
     inputs = Set{Symbol}()
-    value = _brm_data_assignment_value(rhs, state, inputs)
+    frozen = _brm_frozen_replay()
+    observed = frozen !== nothing && frozen.fits !== nothing &&
+        haskey(frozen.fits, (:data_assignment, key))
+    value = _brm_data_assignment_value(rhs, state, inputs, observed)
     # A value no data field can hold (a tuple) keeps its assignment, and so
     # does every assignment that reads it.
     (value === nothing || !_brm_is_data_value(value)) &&
         (push!(state.unresolved, key); return nothing)
     state.inputs[key] = inputs
     state.values[key] = value
+end
+
+# An unavailable call tells us neither whether it produced a column nor its
+# element type. Keep that distinction from the fit without retaining rows.
+# Older exports lack this metadata and keep the omitted input's element type.
+function _brm_assignment_column_value(key, value)
+    frozen = _brm_frozen_replay()
+    frozen === nothing && return value
+    tag = (:data_assignment, key)
+    if value isa _BRMAbsentResponse
+        kind = if frozen.fits === nothing
+            column = get(frozen.training, key, nothing)
+            column isa AbstractArray ? eltype(column) : :scalar
+        else
+            get(frozen.fits, tag, eltype(value))
+        end
+        value = kind isa Type ? _BRMAbsentResponse{kind}(value.name) : nothing
+    else
+        kind = value isa AbstractArray ? eltype(value) : :scalar
+    end
+    _brm_record_fit(frozen, tag, kind)
+    value
 end
 
 """
@@ -479,10 +518,12 @@ Base.@nospecializeinfer function _brm_resolve_data_assignments(@nospecialize(brm
         assignment === nothing && continue
         node = last(getargs(parent(assignment), 2))
         value = _brm_data_assignment!(state, key, node)
+        (value === nothing || isempty(state.inputs[key])) && continue
+        value = _brm_assignment_column_value(key, value)
         # A literal alone (`n = 3`) reads no data and stays a model constant. A
         # scalar (`m = mean(x)`) stays a model value that a prior or bound reads
         # by name; a column assignment that reads it computes it inline.
-        value isa AbstractArray && !isempty(state.inputs[key]) || continue
+        value isa AbstractArray || continue
         push!(resolved, (; name=key, value, node, inputs=state.inputs[key]))
     end
     isempty(resolved) && return brmi, ()

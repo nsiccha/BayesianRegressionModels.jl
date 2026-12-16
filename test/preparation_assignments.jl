@@ -56,3 +56,88 @@ end
               sum(expected_a) + sum(expected_b)
     end
 end
+
+@testset "a data assignment reads an omitted response" begin
+    rows = (; subject=[1, 1, 2, 2, 3, 3], x=[0., 0.2, 0.4, 0.6, 0.8, 1.],
+        y=[0., 1., 0., 1., 0., 1.])
+    builder = @brm begin
+        mu ~ 1 + x + (1 | subject)
+        difference = y .- x
+        y .~ Normal.(mu, 1)
+    end
+    fit = RKBRMI(builder(rows))
+    state = brm_fitted_state(fit)
+    u = collect(range(-0.6, 0.8; length=fit.model.layout.total))
+    function predictions(model)
+        bound = rk_bound_data(model)
+        query = ReactiveKernels.prepare(model.model.spec;
+            have=(:unconstrained, keys(bound)...), want=(:mu, :ranef_mu_subject), bound)
+        Base.invokelatest(query, u)
+    end
+    # Compare both the original rows and a different prediction design to
+    # the corresponding replay with responses.
+    for data in (rows, (; subject=[3, 1, 3], x=[0.1, 0.3, 0.9], y=[4., 3., 2.]))
+        design = (; data.subject, data.x)
+        control = reprocess(fit, data)
+        expected = predictions(control)
+        for replay in (reprocess(fit, design), RKBRMI(builder(design), state))
+            @test BRM._rk_layout_coordinate_names(replay) == state.coordinates
+            program = BRM._rk_retained_program(replay)
+            @test BRM._rk_replay_statements(program, replay.plan) == state.program
+            @test !haskey(BRM._rk_source_data_columns(replay, program), :y)
+            @test predictions(replay) == expected
+            err = try
+                likelihood_query(replay)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ReactiveKernelsPPL.ContractValidationError
+            @test occursin("`y`", sprint(showerror, err))
+            @test Base.invokelatest(likelihood_query(reprocess(replay, data)), u) ≈
+                  Base.invokelatest(likelihood_query(control), u)
+        end
+    end
+
+    # A second predictor really needs the column while building its design.
+    required = @brm begin
+        difference = y .- x
+        mu ~ 1 + x + (1 | subject)
+        eta ~ 1 + difference
+        y .~ Normal.(mu, 1)
+        z .~ Normal.(eta, 1)
+    end
+    data = merge(rows, (; z=copy(rows.x)))
+    design = (; data.subject, data.x, data.z)
+    fit = RKBRMI(required(data))
+    state = brm_fitted_state(fit)
+    @test_throws "omits response `y`" reprocess(fit, design)
+    @test_throws "omits response `y`" RKBRMI(required(design), state)
+end
+
+@testset "replay keeps column, scalar and model assignments distinct" begin
+    data = (; x=[-0.7, 0.1, 0.8], y=[0.1, 0.5, 0.4])
+    design = (; data.x)
+    # A reduction stays a scalar model value. The column that reads it is
+    # data. The read below the likelihood already referred to the model's y.
+    builder = @brm begin
+        mu ~ 1 + x
+        q = exp.(mu)
+        total = sum(y)
+        difference = y .- total
+        squared = difference .* difference
+        y .~ Normal.(mu, 1)
+        residual = y .- x
+    end
+    fit = RKBRMI(builder(data))
+    state = brm_fitted_state(fit)
+    @test any(occursin("total = ", s) for s in state.program)
+    @test any(occursin("residual = ", s) for s in state.program)
+    @test all(!occursin("difference = ", s) for s in state.program)
+    for replay in (reprocess(fit, design), RKBRMI(builder(design), state))
+        program = BRM._rk_retained_program(replay)
+        @test BRM._rk_replay_statements(program, replay.plan) == state.program
+        @test !haskey(BRM._rk_source_data_columns(replay, program), :y)
+        @test BRM._rk_layout_coordinate_names(replay) == state.coordinates
+    end
+end

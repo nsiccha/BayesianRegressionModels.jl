@@ -312,9 +312,9 @@ function _rk_lower_data_assignment(x::NamedColumn, assignments, constants, raw, 
     _brm_is_colon(x) && return :(:)
     key = name(x)
     backing = parent(x)
-    if backing isa DataColumn
+    value = _brm_julia_data(x)
+    if !isnothing(value)
         haskey(constants, key) && (push!(used, key); return key)
-        value = parent(backing)
         value isa AbstractArray || _rk_scalar_value(value) || return value
         raw[key] = value
         return key
