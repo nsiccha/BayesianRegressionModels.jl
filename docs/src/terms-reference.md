@@ -175,14 +175,25 @@ Suppose each site `g` has a curve over time `x` and an elevation `z` in
 kilometres. To let the curve vary more slowly or more quickly with elevation,
 give its log length a slope on `z` and a random intercept for each site.
 
-```julia
-model = @brm data begin
-    mu ~ 1 + hsgp(x; by=g, k=12)
-    log(length_scale(mu, hsgp(x))) ~ 1 + z + (1 | g)
-    effect(length_scale(mu, hsgp(x)), z) ~ Normal(0.2, 0.7)
-    sd(length_scale(mu, hsgp(x)), g) ~ Exponential(2)
-    y .~ Normal.(mu, 1)
+```@eval
+mod = Main.BRMDocsComparisons.example_module(:grouped_hsgp_hyper)
+Main.BRMDocsComparisons.comparison(mod, raw"""
+function grouped_hsgp_hyper_model()
+    g = repeat(["site-a", "site-b", "site-c", "site-d"]; inner=5)
+    z = repeat([0.2, 0.8, 1.4, 2.1]; inner=5)
+    x = repeat(collect(range(-1.0, 1.0; length=5)); outer=4)
+    y = sin.(x .+ 0.2 .* z)
+    model = @brm begin
+        mu ~ 1 + hsgp(x; by=g, k=12)
+        log(length_scale(mu, hsgp(x))) ~ 1 + z + (1 | g)
+        effect(length_scale(mu, hsgp(x)), z) ~ Normal(0.2, 0.7)
+        sd(length_scale(mu, hsgp(x)), g) ~ Exponential(2)
+        y .~ Normal.(mu, 1)
+    end
+    model((; x, g, z, y))
 end
+""", :grouped_hsgp_hyper_model;
+    title="Group-specific length scales with a site elevation slope", require_stan=true)
 ```
 
 BRM uses `z` as supplied. For example, a slope of 0.2 multiplies the length
