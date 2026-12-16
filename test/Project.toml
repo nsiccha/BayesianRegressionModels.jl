@@ -643,8 +643,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # and RK 0.1.704 (fbc66da9) fixes the stack-width check in plate kernels,
 # enabling end-to-end CPU Python/JAX export of record-member HSGP and
 # random-effect charts (test/rk_member_centering.jl).
-# RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.25.
-rev = "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"
+# RK 0.2.45 (8c8415b4) recognizes computed coefficients in bound Gaussian
+# design products, including both spellings in the HSGP overlay check.
+# RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
+# in JAX member charts (test/rk_member_centering.jl).
+rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -673,7 +676,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"
+rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -703,12 +706,21 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # to their plate (test/component_member_reading_group.jl).
 # RKPPL 0.2.25 (5aac910e) restores filtered and nested comprehensions
 # and lazy generator arguments (test/model_comprehensions.jl).
+# RKPPL 0.2.44 (cf9787bf) sizes omitted responses from the design before
+# binding shared plate arguments (test/rk_activity_roles.jl).
+# RKPPL 0.2.46 (6ad5b03b) keeps fitted aliases separate from current
+# predictor inputs when a model is bound again (test/runtime_numeric_settings.jl).
+# RKPPL 0.2.50 (18187a4f) exposes generated_dependents for assignments
+# that read an omitted response (test/rk_activity_roles.jl).
+# RKPPL 0.2.51 (df813c12) lists both observed outcomes of a joint law.
+# RKPPL 0.2.52 (1763d59d) lists generated sampled sites by their authored
+# paths so replay can retain independent draws inside a component.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "5aac910e21f1ee1f3131b75b6394c620aa02d970"
+rev = "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"
+rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

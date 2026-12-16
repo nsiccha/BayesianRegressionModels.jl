@@ -239,6 +239,10 @@ cell outputs) at each draw, the columns of `U` in `rk`'s unconstrained
 coordinates: one vector of per-draw values per name, from one prepared value
 kernel.
 
+Use [`rk_generated_draws`](@ref) for assignments that read an omitted
+response. Separate reads from one batch on the same design use the same
+simulated response.
+
 For a prior-only model, pass a batch from [`rk_prior_draws`](@ref) to read
 the same parameter realizations on the fit or its frozen design replays.
 
@@ -287,7 +291,7 @@ end
 
 # Resolve the whole request against one set of RKPPL roles. Use the collected
 # cells of a plate output so each draw retains the shape of every cell.
-function _rk_draw_sources(rk::RKBRMI, names, submodel)
+function _rk_draw_sources(rk::RKBRMI, names, submodel, recorded=())
     member, outputs = isnothing(submodel) ? (nothing, names) :
         _rk_member_outputs(rk, submodel, names)
     cells = _rk_plate_output_cell_names(rk)
@@ -295,15 +299,20 @@ function _rk_draw_sources(rk::RKBRMI, names, submodel)
     generated = Set(roles.generated)
     graph = Dict{Symbol,Symbol}()
     drawn = Dict{Symbol,Symbol}()
+    saved = Dict{Symbol,Symbol}()
     for (name, output) in zip(names, outputs)
         source = get(cells, output, output)
-        if source in generated || output in generated
+        # A conditioned target only has the shape of an omitted response.
+        # Its derived outputs come from the original generation query.
+        if source in recorded || output in recorded
+            saved[name] = source in recorded ? source : output
+        elseif source in generated || output in generated
             drawn[name] = source in generated ? source : output
         else
             graph[name] = source
         end
     end
-    (; member, graph, drawn, roles)
+    (; member, graph, drawn, saved, roles)
 end
 
 function _rk_read_draw_columns(rk, U, names, graph, member)
@@ -315,22 +324,30 @@ function _rk_read_draw_columns(rk, U, names, graph, member)
 end
 
 function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=nothing)
-    (; backend, points) = _rk_generated_replay(rk, draws, (;); copy_points=false)
+    readout = _rk_checked_readout(rk, draws)
+    backend = readout.backend
     names = Tuple(Symbol.(names))
-    # A quantity generated on the replay target too is no graph value of its
-    # kernel: RKPPL's generated-quantity query computes it from the batch, on
-    # this design, from the sampled sites the batch carries.
-    (; member, graph, drawn, roles) = _rk_draw_sources(backend, names, submodel)
-    isempty(drawn) && return _rk_read_draw_columns(backend, points, names, graph, member)
+    recorded = isnothing(draws.readouts) ? () : draws.readouts.names
+    (; member, graph, drawn, saved, roles) = _rk_draw_sources(backend, names, submodel, recorded)
+    points, readouts = _rk_replay_columns(rk, draws, readout, Tuple(unique(values(saved)));
+        copy_points=false)
+    isempty(drawn) && isempty(saved) &&
+        return _rk_read_draw_columns(backend, points, names, graph, member)
     kept = Tuple(name for name in names if haskey(graph, name))
     read = isempty(kept) ? (;) : _rk_read_draw_columns(backend, points, kept, graph, member)
-    generated = _rk_generated_values(backend, points, draws.generated,
-        Tuple(unique(values(drawn))), roles.generated)
+    generated = isempty(drawn) ? (;) : _rk_generated_values(backend, points, draws.generated,
+        Tuple(unique(values(drawn))), setdiff(roles.generated, recorded))
     # The generated query can return the very arrays it read from the batch,
     # including inside a completion record. Copy only the requested output.
     at(values) = deepcopy(isnothing(member) ? values : [value[member] for value in values])
-    NamedTuple{names}(Tuple(haskey(drawn, name) ? at(generated[drawn[name]]) : read[name]
-        for name in names))
+    function column(name)
+        if haskey(saved, name)
+            source = saved[name]
+            return at([v[source] for v in readouts])
+        end
+        haskey(drawn, name) ? at(generated[drawn[name]]) : read[name]
+    end
+    NamedTuple{names}(map(column, names))
 end
 
 """
@@ -352,26 +369,38 @@ the design and pass its columns to the query.
 """
 function rk_generated_replay(rk::RKBRMI, draws::_RKGeneratedBatch;
         response_cell_ranks::Union{NamedTuple,AbstractDict}=(;))
-    _rk_generated_replay(rk, draws, response_cell_ranks; copy_points=true)
+    readout = _rk_checked_readout(rk, draws)
+    points, _ = _rk_replay_columns(rk, draws, readout, (); copy_points=true)
+    backend = isempty(response_cell_ranks) ? readout.backend :
+        _rk_ranked_replay(readout.backend, response_cell_ranks)
+    (; backend, points)
 end
 
-# Only public replay hands the matrix to the caller. Internal value readers
-# borrow its columns without copying the entire batch.
-function _rk_generated_replay(rk, draws, response_cell_ranks; copy_points)
+function _rk_checked_readout(rk, draws)
     rk.prepared.draw_binding === draws.binding || throw(ArgumentError(
         "rk_draw_values: use the generated batch on its fit or a compatible frozen design replay"))
     readout = _rk_generated_readout(rk)
     issetequal(readout.coordinates, draws.coordinates) || throw(DimensionMismatch(
         "rk_draw_values: the replay changes the generated parameter coordinates"))
+    readout
+end
+
+# Only public replay hands the matrix to the caller. Internal value readers
+# borrow its columns without copying the entire batch.
+function _rk_replay_columns(rk, draws, readout, names; copy_points)
+    batch = draws.readouts
+    outputs = ()
+    if !isempty(names) || (!isnothing(batch) && batch.repack && !isnothing(rk.generated_design))
+        packed, outputs = _rk_response_readouts(rk, batch, names)
+        isnothing(packed) || return packed, outputs
+    end
     points = if readout.coordinates == draws.coordinates
         copy_points ? copy(draws.points) : draws.points
     else
         positions = Dict(name => i for (i, name) in pairs(draws.coordinates))
         draws.points[[positions[name] for name in readout.coordinates], :]
     end
-    backend = isempty(response_cell_ranks) ? readout.backend :
-        _rk_ranked_replay(readout.backend, response_cell_ranks)
-    (; backend, points)
+    points, outputs
 end
 function _rk_ranked_replay end
 
