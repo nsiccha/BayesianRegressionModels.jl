@@ -784,6 +784,68 @@ rk_constant(rk) = BRM._rk_fitted_constants(rk)[:k]
     end
 end
 
+module ConstantOnlyInputs
+using BayesianRegressionModels, Distributions, Statistics
+
+@brm function fixed_mean(t)
+    fixed = constant(t)
+    offset ~ Normal(mean(fixed), 1)
+    return offset
+end
+
+# This global must never supply the argument of the same name.
+const samples = [41.0, 42.0, 43.0]
+const evaluations = Ref(0)
+counted_mean(x) = (evaluations[] += 1; mean(x))
+@brm function reduced_mean(samples)
+    fixed = constant(counted_mean(samples))
+    offset ~ Normal(fixed, 1)
+    return offset
+end
+
+const vector = @brm begin
+    val ~ fixed_mean(x)
+    y .~ Normal.(val, 1)
+end
+const scalar = @brm begin
+    val ~ reduced_mean(x)
+    y .~ Normal.(val, 1)
+end
+const invalid = @brm begin
+    v ~ Normal(0, 1)
+    val ~ reduced_mean(v)
+    y .~ Normal.(val, 1)
+end
+end
+
+@stestset "a component argument read only by a constant takes precedence over globals" begin
+    C = ConstantOnlyInputs
+    train = (; x=[1.0, 2.0, 3.0], y=[-0.1, 0.3, 1.0])
+    future = (; x=[8.0, 9.0, 10.0], y=train.y)
+    fitted(rk) = brm_fitted_state(rk).fits[(:constant, Symbol("val.fixed"))]
+    for (builder, component, expected, calls) in (
+            (C.vector, C.fixed_mean, train.x, 0), (C.scalar, C.reduced_mean, mean(train.x), 1))
+        C.evaluations[] = 0
+        model = builder(train)
+        @test only(brm_components(component)).definition === component
+        @test only(brm_components(model)).definition === component
+        @test isempty(brm_documentation(model))
+        @test C.evaluations[] == 0
+        rk = RKBRMI(model)
+        sb = SBBRMI(model; mod=C)
+        @test fitted(rk) == stan_data(sb)[:val_component_fixed] == expected
+        @test fitted(reprocess(rk, future)) == expected
+        @test stan_data(reprocess(sb, future))[:val_component_fixed] == expected
+        @test C.evaluations[] == calls
+    end
+
+    # A model parameter cannot supply a fitted constant, even if the
+    # component's module defines the same name (decision 00kjor3).
+    invalid = C.invalid(train)
+    @test_throws "reads `samples`, a model value" RKBRMI(invalid)
+    @test_throws "reads `samples`, a model value" SBBRMI(invalid; mod=C)
+end
+
 @brm function counted_shift(x)
     k = constant(drawn_number(x))
     a ~ Normal(0, 1)

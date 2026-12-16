@@ -614,6 +614,11 @@ replay from a serialized partial and from disk. It needs ReactiveKernelsPPL
 0.1.98 or later. The `setup_env.jl` pin also carries the selective-window
 capture-footprint repair, covered by `smc_window_selective_api.jl`.
 
+Run `julia --project=test test/fitted_constants.jl "a component"` to check
+component constants on both backends. These tests cover arguments used only
+inside `constant(...)`, name collisions with module globals, evaluation once
+per call, and replay with changed data.
+
 `scoped_components.jl` checks function-style BRM components with independent
 local priors, explicit shared inputs, nested calls, vector results, and plate
 cells. It compares normalized densities and native Reverse gradients with

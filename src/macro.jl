@@ -669,7 +669,9 @@ evaluates `expr` again on the new data.
 
 A named component's constants are evaluated once per call when a backend
 first binds its arguments. Both backends built from the same model use
-that value. When a data-only assignment reads a constant, the RK graph can
+that value. A component argument takes precedence over a same-named global
+even when only `constant(expr)` reads it.
+When a data-only assignment reads a constant, the RK graph can
 compute it too, so use an expression that depends only on its inputs there.
 Dispatch tag — see `_brm_resolve_constants`.
 """
@@ -3367,12 +3369,11 @@ function _brm_constant_inputs!(found, x::Expr, bound)
     found
 end
 
-# Bind one input of a constant when the builder runs: the data's field of that
-# name, or else the builder's own binding of it. A data field missing from
-# this frame stays unbound; only evaluating the constant needs it, and replay
-# restores the fitted value instead.
-function _brm_constant_input(df, key::Symbol, input::Symbol, scope)
-    hasproperty(df, input) && return NamedColumn(input, DataColumn(getproperty(df, input)))
+# Look up the same columns as an ordinary read, including a component's
+# explicit arguments. Keep the column intact so inspection can carry an
+# unbound argument and _brm_constant_argument can reject a model value.
+function _brm_constant_input(columns, key::Symbol, input::Symbol, scope)
+    hasproperty(columns, input) && return getproperty(columns, input)
     value = try
         scope()
     catch err
@@ -3381,14 +3382,6 @@ function _brm_constant_input(df, key::Symbol, input::Symbol, scope)
     end
     value isa NamedColumn || return _BRMConstantScopeValue(value)
     parent(value) isa Union{DataColumn,MissingColumn} && return NamedColumn(input, parent(value))
-    # Source inspection sees an assignment passed to a component before the
-    # backend can turn it into data. Leave it unbound here. An assignment
-    # that still reads a model value at compilation is refused by name.
-    if parent(value) isa _BRMComponentInput
-        argument = parent(value).value
-        argument isa NamedColumn && parent(argument) isa ExprColumn{typeof(assign)} &&
-            return NamedColumn(input, parent(value))
-    end
     _brm_constant_model_input(key, input)
 end
 function _brm_constant_model_input(key, input)
@@ -3411,7 +3404,7 @@ function _parse_constant!(lhs, rhs; info)
     hasproperty(info, :inventory) && union!(info.inventory.constant_reads, inputs)
     parselocals!(lhs; info, val=:local)
     evaluate = Expr(:->, Expr(:tuple, inputs...), expr)
-    bound = [:($_brm_constant_input(__df__, $(QuoteNode(lhs)), $(QuoteNode(s)), () -> $s))
+    bound = [:($_brm_constant_input(__ddf__, $(QuoteNode(lhs)), $(QuoteNode(s)), () -> $s))
              for s in inputs]
     spec = :($_BRMConstantSpec($(QuoteNode(expr)), ($(map(QuoteNode, inputs)...),), $evaluate))
     node = :($_brm_bind_constant(__df__, $spec, $(bound...)))

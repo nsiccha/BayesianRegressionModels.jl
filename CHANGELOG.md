@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.37
+
+- A component now uses the supplied argument even when only `constant(...)`
+  reads it. Previously, `fixed = constant(t)` could report a missing `t` or
+  silently use a global named `t` from the component's module.
+
 ## 0.3.36
 
 - **Breaking change.** In deprecated `kernel(...) do` cells, BRM now checks
