@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.35
+
+- BRM now accepts ReactiveKernels 0.2 alongside 0.1.704 and later 0.1
+  releases. For `RKBRMI` on ReactiveKernels 0.2, use ReactiveKernelsPPL
+  0.1.414 or later in the 0.1 series. BRM still excludes ReactiveKernelsPPL
+  0.2.
+- On ReactiveKernels 0.2, a record member with an `hsgp` term that uses
+  the default length-scale prior still fails to build. ReactiveKernelsPPL
+  0.1 emits the prior bound before the value it reads. ReactiveKernelsPPL
+  0.2.2 fixes that ordering.
+
 ## 0.3.34
 
 - A named component's `constant(expr)` is now evaluated once per call.
