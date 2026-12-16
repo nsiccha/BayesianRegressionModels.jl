@@ -75,6 +75,24 @@ end
 
 function _rk_backend_from_plan end
 
+# Marking a response changes only its value. Rebinding every column from the
+# numerical inputs would replace collection axes with integer positions and
+# lose the record fields their component calls need.
+struct _RKResponseSubstitution <: _BRMRebindPass
+    responses::Dict{Symbol,Any}
+    rebuilt::_BRMRebuiltDeclarations
+end
+_RKResponseSubstitution(responses) =
+    _RKResponseSubstitution(responses, _BRMRebuiltDeclarations())
+function _brm_rebind_value(x::NamedColumn, pass::_RKResponseSubstitution)
+    if parent(x) isa Union{DataColumn,MissingColumn}
+        haskey(pass.responses, name(x)) || return x
+        return NamedColumn(name(x), DataColumn(pass.responses[name(x)]))
+    end
+    _brm_rebuild_declaration(x, pass, pass.rebuilt)
+end
+_brm_rebind_value(x::ExprColumn{typeof(constant)}, ::_RKResponseSubstitution) = x
+
 # A response the data hold no column for is an ordinary unobserved site of the
 # model. Declare it as a response without values, so planning gives it and
 # everything it reads their place in the one emitted program. It is not among
@@ -84,7 +102,7 @@ function _rk_backend_from_plan end
 Base.@nospecializeinfer function _rk_declare_omitted_responses(@nospecialize(brmi::BRMI))
     omitted = _rk_omitted_response_columns(brmi)
     isempty(omitted) && return brmi
-    _brm_rebind_brmi(brmi, _BRMReplayData((;), merge(_rk_training_columns(brmi), omitted)))
+    _brm_rebind_brmi(brmi, _RKResponseSubstitution(omitted))
 end
 
 # The names a lowering conditions on: the plan's responses that the model
@@ -428,7 +446,7 @@ Base.@nospecializeinfer function _rk_hold_out_values(@nospecialize(brmi::BRMI), 
         for name in selected
         if haskey(columns, name) && !(columns[name] isa _BRMAbsentResponse))
     isempty(absent) ? brmi :
-        _brm_rebind_brmi(brmi, _BRMReplayData((;), merge(columns, absent)))
+        _brm_rebind_brmi(brmi, _RKResponseSubstitution(absent))
 end
 
 _rk_observed_names(plan::_RKStructuralPlan) = (_rk_structural_responses(plan)...,

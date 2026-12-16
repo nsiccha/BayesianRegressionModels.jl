@@ -330,11 +330,7 @@ function _rk_ordinary_readout(rk)
         isnothing(rk.fitted) || throw(ArgumentError(
             "rk_generated_draws: completing an omitted response needs the data-bound fit " *
             "to prepare that response's predictors on the training design"))
-        # The completed fit keeps the constants of this one.
-        constants = Dict{Symbol,Any}(c.name => c.value
-            for c in last(_brm_resolve_constants(brmi; prefix="rk_generated_draws")))
-        columns = merge(_rk_training_columns(brmi), constants, missing)
-        source = _brm_rebind_brmi(brmi, _BRMReplayData((;), columns))
+        source = _brm_rebind_brmi(brmi, _RKResponseSubstitution(missing))
         # The model with every response conditioned, stated by its own roles:
         # the program and layout of a fit that observes them all.
         _rk_build_backend(source; held_out=_rk_held_out_names(rk.plan),
