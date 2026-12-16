@@ -965,6 +965,13 @@ function BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple)
     end
     NamedTuple{names}(Tuple(values[name] for name in names))
 end
+# A plate Dirichlet packs its unconstrained values in an identity array.
+# Its per-member simplex is recorded on the cell geometry instead.
+function _rk_centering_transform(layout, entry)
+    cell = get(layout.cell_geometries, entry.name, nothing)
+    cell === nothing && return entry.transform
+    cell.geometry.support === :simplex ? :simplex : :cell_geometry
+end
 function BRM._rk_centering_entries(built)
     layout = built.layout
     latents = layout.cell_latents
@@ -976,7 +983,7 @@ function BRM._rk_centering_entries(built)
                  Symbol(join(layout.name_paths[entry.name], ".")) :
                  geoms[entry.name].name) :
              entry.name) =>
-            (; transform=haskey(geoms, entry.name) ? :cell_geometry : entry.transform,
+            (; transform=_rk_centering_transform(layout, entry),
                entry.offset, entry.size)
         for entry in layout.entries)
 end
@@ -1124,11 +1131,12 @@ function BRM._rk_layout_empty_declarations(backend::BRM.RKBRMI)
     empty
 end
 # Each packed coordinate's layout transform, in coordinate order.
-function BRM._rk_layout_coordinate_transforms(backend::BRM.RKBRMI)
+function BRM._rk_layout_coordinate_transforms(backend::BRM.RKBRMI; centering=false)
     layout = backend.model.layout
     transforms = fill(:unassigned, layout.total)
     for entry in layout.entries
-        transforms[entry.offset:(entry.offset + entry.size - 1)] .= entry.transform
+        transform = centering ? _rk_centering_transform(layout, entry) : entry.transform
+        transforms[entry.offset:(entry.offset + entry.size - 1)] .= transform
     end
     any(==(:unassigned), transforms) && error(
         "brm_coordinate_transport: internal: the RK layout leaves coordinates " *

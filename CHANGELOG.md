@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.35
+
+- `adaptive_centering_cells` and `rk_centering_cells` now include random
+  effects with R2D2 scales inside record components. Each member uses its
+  own fitted levels, reference scale, R² and variance shares. Building a
+  per-member Dirichlet draw requires ReactiveKernelsPPL 0.1.419 or later.
+  Exporting the joint population and random-effect chart to Python/JAX
+  requires ReactiveKernelsPPL 0.2.41 or later.
+
 ## 0.3.34
 
 - A named component's `constant(expr)` is now evaluated once per call.
