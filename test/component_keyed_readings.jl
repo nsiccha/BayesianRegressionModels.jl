@@ -270,7 +270,17 @@ end
             delta = u[coordinate(names, :calibration_bias)]
             score + sum(logpdf(Normal(delta * t, 1), y) for (t, y) in zip(design.t, calibration))
         end
-        check_consumer_point(problem, collect(range(-0.3, 0.2; length=length(names))), oracle)
+        u = collect(range(-0.3, 0.2; length=length(names)))
+        check_consumer_point(problem, u, oracle)
+        if isnothing(calibration)
+            batch = rk_generated_draws(rk, reshape(u, :, 1); seed=79)
+            draws = rk_draw_values(rk, batch, (:loc,); submodel=(:sensors, record.id))
+            expected_loc = [u[coordinate(names, :gain)] * x[s][row] + u[coordinate(names, bias)]
+                for s in eachindex(x) for row in record.picks[s]]
+            @test only(draws.loc) ≈ expected_loc
+            generated = rk_draw_values(rk, batch, (:calibration_bias,))
+            @test isfinite(only(generated.calibration_bias))
+        end
     end
 end
 
