@@ -165,6 +165,27 @@ const measured_records = @brm begin
     end
 end
 
+@brm function shifted_mean(c)
+    a ~ Normal(0, 1)
+    return a + c
+end
+@brm function two_locations(c, d)
+    a ~ Normal(0, 1)
+    return (; adjustment=a + d, location=a + c)
+end
+const returned_prior = @brm begin
+    m ~ shifted_mean(center)
+    z ~ Normal(m, 1)
+    y .~ Normal.(z + offset, 1)
+end
+const returned_field_prior = @brm begin
+    m ~ two_locations(center, offset)
+    location = m.location
+    adjustment = m.adjustment
+    z ~ Normal(location, 1)
+    y .~ Normal.(z + adjustment, 1)
+end
+
 @brm function local_mean(t)
     offset ~ Normal(mean(t), 1)
     return offset
@@ -1145,6 +1166,34 @@ const PRIOR_READS = (
     end; mod=FM),
 )
 
+@stestset "a prior reads the returned value of a component" begin
+    train = (; center=0.0, offset=0.0, y=[0.0])
+    changed = merge(train, (; center=1.0))
+    design = merge(train, (; offset=2.0))
+    score(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)(
+        zeros(rk.model.layout.total))
+    for build in (FM.returned_prior, FM.returned_field_prior)
+        fit = RKBRMI(build(train))
+        state = brm_fitted_state(fit)
+        # At zero the prior reads center, the observation reads offset.
+        fresh = reprocess(fit, changed; freeze_constants=false)
+        @test score(fresh) - score(fit) ≈ -0.5
+        @test BRM._rk_identity_statements(fresh) != BRM._rk_identity_statements(fit)
+        @test_throws "prior input: center" RKBRMI(build(changed), state)
+        opened = RKBRMI(build(design), state)
+        @test score(opened) - score(fit) ≈ -2.0
+        @test BRM._rk_identity_statements(opened) == BRM._rk_identity_statements(fit)
+        for rk in (fit, opened)
+            @test score(reprocess(rk, design)) ≈ score(opened)
+            @test_throws "prior input: center" reprocess(rk, changed)
+            binder = rk_design_binder(rk)
+            good = deepcopy(binder(design))
+            @test_throws "prior input: center" binder(changed)
+            @test isequal(binder(design), good)
+        end
+    end
+end
+
 @stestset "a replay refuses a changed scalar a prior reads by name" begin
     for (label, build) in PRIOR_READS
         @testset "$label" begin
@@ -1308,6 +1357,26 @@ end
     reads = BRM._rk_prior_reads(BRM._RKEmittedProgram(defs, main), (:y,))
     @test issubset((:loc_in, :a, :q, :rate, :cell_scale, :nested_scale), reads)
     @test isdisjoint(reads, (:X, :n, :G, :w, :m_in, :noise_in, :dose, :t, :out, :known_sd, :y))
+
+    # In a plate, the prior reads the second field and the row index.
+    # The default return only affects the observation.
+    push!(defs, :(parts(c, d) = begin
+        u ~ Normal(0, 1)
+        adjustment = u + d
+        location = u + c
+        return adjustment
+    end))
+    plate = quote
+        @plate for i in eachindex(y)
+            m[i] ~ parts(centers[i], offsets[i])
+            loc = m[rows[i]].location
+            z[i] ~ Normal(loc, 1)
+            y[i] ~ Normal(z[i] + m[i].adjustment, 1)
+        end
+    end
+    reads = BRM._rk_prior_reads(BRM._RKEmittedProgram(defs, plate), (:y,))
+    @test issubset((:centers, :rows), reads)
+    @test :offsets ∉ reads
 end
 
 # A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them so
