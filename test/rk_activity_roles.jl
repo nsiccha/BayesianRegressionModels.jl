@@ -55,6 +55,20 @@ with_readout(data) = @brm data begin
     yb .~ Normal.(mu, 0.5)
     doubled = yb .* 2
 end
+@brm function shift_draw(v)
+    offset ~ Normal(0, 1)
+    return v .+ offset
+end
+
+with_shift(data) = @brm data begin
+    mu ~ 1 + x
+    ya .~ Normal.(mu, 0.5)
+    yb .~ Normal.(mu, 0.5)
+    s ~ shift_draw(yb)
+    sim = yb .* 1.0
+    adjusted = s .* 1.0
+end
+
 # A shared block; `b_loc` is read only by `yb`.
 blocked(data) = @brm data begin
     a_loc ~ 1 + x + (1 + x | p | subject)
@@ -90,6 +104,25 @@ end
         @test length(draw.yb) == length(RAR.DF.ya)
         @test draw.doubled == draw.yb .* 2
     end
+
+    U = zeros(2, 2)
+    batch = rk_generated_draws(fit, U; seed=82)
+    mixed = rk_draw_values(fit, batch, (:mu, :doubled))
+    @test mixed.doubled == [draw.doubled for draw in draws]
+    @test mixed.mu == rk_draw_values(fit, U, (:mu,)).mu
+    @test rk_draw_values(fit, batch, (:doubled,)).doubled == mixed.doubled
+    @test_throws "generated quantity" rk_draw_values(fit, U, (:doubled,))
+    # Supplying the omitted response does not turn it into an observation.
+    supplied = reprocess(fit, RAR.DF)
+    omitted = reprocess(fit, RAR.OMIT_B)
+    @test rk_draw_values(supplied, batch, (:doubled,)) ==
+        rk_draw_values(omitted, batch, (:doubled,))
+    short = reprocess(fit, (; x=[-0.7, 0.3, 0.5], ya=ones(3)))
+    query = prepare_generated(rk_bound_plan(short))
+    rng = Xoshiro(82)
+    expected = [query(collect(u), Xoshiro(~rand(rng, UInt64))) for u in eachcol(U)]
+    @test rk_draw_values(short, batch, (:doubled,)).doubled == [d.doubled for d in expected]
+    @test rk_draw_values(fit, batch, (:doubled,)).doubled == mixed.doubled
 
     full = RKBRMI(RAR.with_readout(RAR.DF))
     @test :yb in authored_roles(rk_bound_plan(full)).observed
@@ -133,6 +166,230 @@ end
     @test generated(:center) == generated(:(mean(x)))
 end
 
+@stestset "a reprocessed response uses its own stream with the same generated offset" begin
+    model = @brm begin
+        mu ~ 1 + x
+        shift ~ Normal(0, 1)
+        ya .~ Normal.(mu, 0.5)
+        yb .~ Normal.(mu .+ shift, 1.0)
+        sim = yb .* 1.0
+        plus = yb .+ x
+    end
+    fit = RKBRMI(model(RAR.OMIT_B))
+    U = [0.2 0.7; 0.3 -0.5]
+    batch = rk_generated_draws(fit, U; seed=83)
+    fields = (:shift, :sim, :plus, :mu)
+    train = rk_draw_values(fit, batch, fields)
+    direct = rkppl_generated(fit, U, 83)
+    @test train.sim == [a.yb for a in direct]
+    @test train.shift == [a.shift for a in direct]
+    short = [-0.7, 0.3, 0.5]
+    previous = nothing
+    for x in (short, [0.1, 0.4, -0.5, 0.1], short)
+        design = reprocess(fit, (; x, ya=ones(length(x)), yb=fill(4567.0, length(x))))
+        replay = rk_draw_values(design, batch, fields)
+        @test replay.shift == train.shift
+        @test replay.sim == rk_draw_values(design, batch, (:sim,)).sim
+        @test replay.mu == rk_draw_values(design, U, (:mu,)).mu
+        for k in axes(U, 2)
+            @test replay.plus[k] ≈ replay.sim[k] .+ x
+            # Reusing the offset's stream makes the first residual the offset itself.
+            residual = first(replay.sim[k]) - first(replay.mu[k]) - replay.shift[k]
+            @test !(residual ≈ replay.shift[k])
+        end
+        if x === short
+            if !isnothing(previous)
+                @test replay == previous
+            end
+            previous = replay
+        end
+    end
+    @test rk_draw_values(fit, batch, fields) == train
+end
+
+@stestset "a mixed read shares both omitted responses and retains the other generated values" begin
+    model = @brm begin
+        mu ~ 1 + x
+        shift ~ Normal(0, 1)
+        gain ~ Exponential(1)
+        ya .~ Normal.(mu, 0.5)
+        yb .~ Normal.(mu .+ shift, 0.5)
+        yc .~ Normal.(mu, 1.0)
+        offset = 2 * shift
+        scaled = gain * shift
+        first_sim = yb .* 1.0
+        second_sim = yc .* 1.0
+        total = first_sim .+ second_sim
+        adjusted = gain .* total
+    end
+    fit = RKBRMI(model((; RAR.DF.x, RAR.DF.ya)))
+    U = [0.2 0.7; 0.3 -0.5]
+    batch = rk_generated_draws(fit, U; seed=83)
+    target = rk_generated_replay(fit, batch).backend
+    roles = authored_roles(rk_bound_plan(target))
+    @test issubset((:offset, :first_sim, :second_sim, :total), roles.unreached)
+    @test issubset((:scaled, :adjusted), roles.generated)
+    @test issubset((:offset, :scaled, :first_sim, :second_sim, :total, :adjusted),
+        authored_roles(rk_bound_plan(fit)).generated)
+    @test generated_dependents(rk_bound_plan(fit), (:yb, :yc)) ==
+        [:first_sim, :second_sim, :total, :adjusted]
+    expected = rkppl_generated(fit, U, 83)
+    fields = (:shift, :gain, :offset, :scaled, :first_sim, :second_sim, :total, :adjusted)
+    train = rk_draw_values(fit, batch, fields)
+    @test train.first_sim == [d.yb for d in expected]
+    @test train.second_sim == [d.yc for d in expected]
+    @test train.adjusted == [d.adjusted for d in expected]
+    @test train.scaled == [d.gain * d.shift for d in expected]
+    @test train.offset == [2 * d.shift for d in expected]
+    short = [-0.5, 0.2, 0.9]
+    previous = nothing
+    for x in (short, [1., 0., -1., 0.], short)
+        rows = (; x, ya=zeros(length(x)))
+        replay = reprocess(fit, rows)
+        provided = reprocess(fit, (; rows..., yb=ones(length(x)), yc=ones(length(x))))
+        current = rk_draw_values(replay, batch, fields)
+        @test current.shift == train.shift
+        @test current.scaled == train.scaled
+        @test current.offset == train.offset
+        @test current.gain == train.gain
+        @test current.adjusted == rk_draw_values(provided, batch, (:adjusted,)).adjusted
+        @test current.total == rk_draw_values(replay, batch, (:total,)).total
+        @test current.first_sim == rk_draw_values(replay, batch, (:first_sim,)).first_sim
+        @test current.second_sim == rk_draw_values(replay, batch, (:second_sim,)).second_sim
+        for k in axes(U, 2)
+            @test length(current.adjusted[k]) == length(x)
+            @test current.total[k] == current.first_sim[k] .+ current.second_sim[k]
+            @test current.adjusted[k] == train.gain[k] .* current.total[k]
+        end
+        if x === short
+            if !isnothing(previous)
+                @test current == previous
+            end
+            previous = current
+        end
+    end
+    @test rk_draw_values(fit, batch, fields) == train
+    second = rk_generated_draws(fit, U; seed=981)
+    design = reprocess(fit, (; x=short, ya=zeros(3)))
+    one = rk_draw_values(design, batch, fields)
+    two = rk_draw_values(design, second, fields)
+    @test one.first_sim != two.first_sim
+    @test one.shift != two.shift
+    @test rk_draw_values(design, batch, fields) == one
+    @test rk_draw_values(deepcopy(fit), batch, fields) == train
+    # Mutating a returned vector must not change later reads from the batch.
+    original = deepcopy(train)
+    train.first_sim[1][1] = NaN
+    @test rk_draw_values(fit, batch, fields) == original
+    U .= -22.0
+    @test rk_draw_values(design, batch, fields) == one
+end
+
+@stestset "a component keeps its offset when its return reads a simulated response" begin
+    fit = RKBRMI(RAR.with_shift(RAR.OMIT_B))
+    bound = rk_bound_plan(fit)
+    @test ReactiveKernelsPPL.generated_sampled_sites(bound) == [:yb, Symbol("s.offset")]
+    @test Symbol("s.offset") ∉ generated_dependents(bound, :yb)
+    @test :adjusted in generated_dependents(bound, :yb)
+    U = [0.2 0.7; 0.3 -0.5]
+    batch = rk_generated_draws(fit, U; seed=7)
+    fields = (:sim, :adjusted, :mu)
+    train = rk_draw_values(fit, batch, fields)
+    rk_generated_replay(fit, batch).points[1, 1] = NaN
+    @test rk_draw_values(fit, batch, fields) == train
+    short = reprocess(fit, (; x=[0.1, 0.7, -0.2], ya=ones(3)))
+    replay = rk_draw_values(short, batch, fields)
+    @test replay.adjusted == rk_draw_values(short, batch, (:adjusted,)).adjusted
+    for k in axes(U, 2)
+        offset = first(train.adjusted[k]) - first(train.sim[k])
+        @test all(isapprox.(replay.adjusted[k] .- replay.sim[k], offset))
+    end
+end
+
+@stestset "only a requested assignment needs its measured inputs on replay" begin
+    fit = RKBRMI(@brm RAR.OMIT_B begin
+        mu ~ 1 + x
+        ya .~ Normal.(mu, 0.5)
+        yb .~ Normal.(mu, 0.5)
+        sim = yb .* 1.0
+        err = yb .- ya
+    end)
+    U = [0.2 0.7; 0.3 -0.5]
+    batch = rk_generated_draws(fit, U; seed=7)
+    x = [0.1, 0.7, -0.2]
+    provided = reprocess(fit, (; x, ya=ones(3)))
+    both = rk_draw_values(provided, batch, (:sim, :err))
+    @test both.err == [s .- 1.0 for s in both.sim]
+    absent = reprocess(fit, (; x))
+    @test rk_draw_values(absent, batch, (:sim,)).sim == both.sim
+    @test_throws "absent input `ya`" rk_draw_values(absent, batch, (:err,))
+    @test rk_draw_values(absent, batch, (:sim,)).sim == both.sim
+end
+
+@stestset "a later draw uses the new rows in both replay coordinates and assignments" begin
+    fit = RKBRMI(@brm (; RAR.DF.x, RAR.DF.ya) begin
+        mu ~ 1 + x
+        ya .~ Normal.(mu, 0.5)
+        yb .~ Normal.(mu, 0.5)
+        n = length(yb)
+        z ~ Normal(n, 0.1)
+        yc .~ Normal.(mu .+ z, 0.5)
+        sim = yc .* 1.0
+    end)
+    U = [0.2 0.7; 0.3 -0.5]
+    @test :z in generated_dependents(rk_bound_plan(fit), :yb)
+    batch = rk_generated_draws(fit, U; seed=7)
+    short = reprocess(fit, (; x=[0.1, 0.7, -0.2], ya=ones(3)))
+    for (backend, n) in ((fit, 8), (short, 3), (fit, 8))
+        replay = rk_generated_replay(backend, batch)
+        @test :z in authored_roles(rk_bound_plan(replay.backend)).fitted
+        read = rk_draw_values(backend, batch, (:z, :sim))
+        @test rk_draw_values(replay.backend, replay.points, (:z,)).z == read.z
+        @test rk_draw_values(backend, batch, (:z,)).z == read.z
+        @test all(v -> length(v) == n, read.sim)
+        @test all(x -> abs(x - n) < 1, read.z)
+    end
+end
+
+@stestset "a later prior can read a scalar from a simulated response" begin
+    U = [0.2 0.7; 0.3 -0.5]
+    function read_outputs(location, assign_first)
+        statements = assign_first ? [:(m = $location)] : Expr[]
+        center = assign_first ? :m : location
+        model = brm(:(begin
+            mu ~ 1 + x
+            ya .~ Normal.(mu, 0.5)
+            yb .~ Normal.(mu, 0.5)
+            $(statements...)
+            z ~ Normal($center, 1.0)
+            out = z + 1
+        end); mod=@__MODULE__)
+        fit = RKBRMI(model(RAR.OMIT_B))
+        plan = rk_bound_plan(fit)
+        @test :yb in authored_roles(plan).generated
+        @test :z in generated_dependents(plan, :yb)
+        @test length(coordinate_names(fit.model.layout)) == 2
+        batch = rk_generated_draws(fit, U; seed=7)
+        expected = rkppl_generated(fit, U, 7)
+        train = rk_draw_values(fit, batch, (:z, :out))
+        @test train.z == [d.z for d in expected]
+        @test train.out == train.z .+ 1
+        short = reprocess(fit, (; x=[0.1, 0.7, -0.2], ya=ones(3)))
+        replay = rk_draw_values(short, batch, (:z, :out))
+        query = prepare_generated(rk_bound_plan(short))
+        rng = Xoshiro(7)
+        expected_short = [query(collect(u), Xoshiro(~rand(rng, UInt64))) for u in eachcol(U)]
+        @test replay.z == [d.z for d in expected_short]
+        @test replay.out == replay.z .+ 1
+        @test replay.out == rk_draw_values(short, batch, (:out,)).out
+        @test replay.z != train.z
+        (; train, replay)
+    end
+    for location in (:(mean(yb)), :(yb[2]))
+        @test read_outputs(location, false) == read_outputs(location, true)
+    end
+end
+
 @stestset "readouts of an omitted response need no values during planning" begin
     model = @brm begin
         mu ~ 1 + x
@@ -147,7 +404,12 @@ end
     batch = rk_generated_draws(fit, U; seed=83)
     @test rk_generated_replay(fit, batch).points == U
     means = rk_draw_values(fit, U, (:mu,)).mu
+    values = rk_draw_values(fit, batch, (:weighted, :mu, :total, :first_y))
+    @test values.mu == means
     for (i, draw) in enumerate(rkppl_generated(fit, U, 83))
+        @test values.total[i] ≈ draw.total
+        @test values.first_y[i] == draw.first_y
+        @test values.weighted[i] ≈ draw.weighted
         @test length(draw.yb) == length(RAR.DF.ya)
         @test draw.total ≈ sum(draw.yb)
         @test draw.first_y == first(draw.yb)
@@ -318,6 +580,8 @@ end
         [ya, yb] ~ MvNormalCholesky([mu1, mu2], L_res)
     end)
     roles = authored_roles(rk_bound_plan(fit))
+    @test roles.observed == [:ya, :yb]
+    @test Set(d.name for d in brm_descriptor(fit).inputs if d.observed) == Set(roles.observed)
     @test :mu3 in roles.generated
     @test isdisjoint((:mu1, :mu2), roles.generated)
     # Four regression coefficients, two scales and one correlation.
@@ -412,6 +676,10 @@ end
     @test rk_generated_replay(fit, rk_generated_draws(fit, U; seed=3)).points == points
     @test rk_generated_replay(fit, rk_generated_draws(fit, U; seed=5)).points != points
     @test allunique(first.(values.nu))
+    # The matrix returned to a caller is independent of later batch reads.
+    points[1, 1] = NaN
+    @test all(isfinite, rk_generated_replay(fit, batch).points)
+    @test rk_draw_values(fit, batch, (:nu, :mu1, :mu2)) == values
 end
 
 @stestset "A dense design keeps fit-time omissions on saved replay" begin

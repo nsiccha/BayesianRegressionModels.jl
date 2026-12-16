@@ -14,8 +14,12 @@ instead of failing at run time.
 
 ## 0.3.15
 
-- **Breaking:** RKBRMI needs ReactiveKernels 0.2.24 or later and
-  ReactiveKernelsPPL 0.2.25 or later. Move both pins with the BRM pin.
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
+  ReactiveKernelsPPL 0.2.52 or later. Move both pins with the BRM pin.
+  Both forms of a non-centered HSGP use the same Gaussian design statistics.
+  JAX export supports row and column sums of packed matrices in member models.
+  On replay, a prior can keep its training values while its predictor
+  reads new rows. Omitted nested responses take their sizes from the design.
   ReactiveKernelsPPL 0.2.22 keeps nested observation projections local to
   their plate so an input may be named `subject`. ReactiveKernelsPPL
   0.2.25 restores filtered and nested comprehensions in model values
@@ -83,7 +87,16 @@ instead of failing at run time.
   response, with that response not conditioned. `rk_generated_draws`,
   `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their
   signatures, and the replay target of `rk_generated_replay` keeps the layout of
-  the fully observed model.
+  the fully observed model. Editing the matrix returned by
+  `rk_generated_replay` or an array returned by `rk_draw_values` leaves
+  the batch unchanged.
+- Both `brm_output` and `brm_output_draws` require measured values to
+  report mixture membership. Supply the observed response column when
+  reprocessing a fit to compute membership probabilities.
+- To read an assignment such as `total = sum(yb)` when the fit omitted
+  `yb`, use `rk_draw_values(rk, batch, (:total,))`. The assignments in
+  a batch share the same response draw on each design. On a new design
+  the model draws the response using the retained parameters.
 - When the data omit a Normal response with `aweights(k)`, RKBRMI now
   uses the predictive scale `sigma ./ sqrt.(k)`. Replaying a draw batch
   reads the new positive precisions, even if the new design also supplies
@@ -100,6 +113,10 @@ instead of failing at run time.
 - **Breaking:** the draws of `rk_generated_draws` and `rk_prior_draws` for a
   given seed change, because RKPPL's generated-quantity query draws them now.
   Their joint law is the same.
+- **Breaking:** When a generated draw fails, `rk_generated_draws` and
+  `rk_prior_draws` now report an `ArgumentError` with the quantity's name
+  and Julia's original message. If you caught a `DomainError` for an invalid
+  scale, handle the `ArgumentError` at the draw call instead.
 - `rk_prior_draws` still refuses a prior with a `family_by` law whose
   restriction keeps a mass that moves with a sampled value, and now names
   every declaration the fit keeps: for

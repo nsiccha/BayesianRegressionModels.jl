@@ -720,8 +720,11 @@ const PINS = [
     # HSGP 1:prod(modes) hoisting, and active-width stack checks, enabling
     # end-to-end Python/JAX export of record-member HSGP and random-effect
     # charts (test/rk_member_centering.jl).
-    # RK 0.2.25 (ce6167a7) satisfies the RK 0.2.24 floor of RKPPL 0.2.25.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "ce6167a7e49ff39786b0843bfb6bbc81f4fb550d"),
+    # RK 0.2.45 (8c8415b4) recognizes computed coefficients in bound Gaussian
+    # design products, including both spellings in the HSGP overlay check.
+    # RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
+    # in JAX member charts (test/rk_member_centering.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "12b0b405c54f16a6b1402365e89de25c2438750d"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -752,7 +755,16 @@ const PINS = [
     # their plate, so an input may be named `subject` (test/component_member_reading_group.jl).
     # RKPPL 0.2.25 (5aac910e) restores filtered and nested comprehensions
     # and lazy generator arguments (test/model_comprehensions.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "5aac910e21f1ee1f3131b75b6394c620aa02d970"),  # master
+    # RKPPL 0.2.44 (cf9787bf) sizes omitted responses from the design before
+    # binding shared plate arguments (test/rk_activity_roles.jl).
+    # RKPPL 0.2.46 (6ad5b03b) keeps fitted aliases separate from current
+    # predictor inputs when a model is bound again (test/runtime_numeric_settings.jl).
+    # RKPPL 0.2.50 (18187a4f) exposes generated_dependents for assignments
+    # that read an omitted response (test/rk_activity_roles.jl).
+    # RKPPL 0.2.51 (df813c12) lists both observed outcomes of a joint law.
+    # RKPPL 0.2.52 (1763d59d) lists generated sampled sites by their authored
+    # paths so replay can retain independent draws inside a component.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
