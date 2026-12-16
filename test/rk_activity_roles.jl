@@ -412,6 +412,10 @@ end
     @test rk_generated_replay(fit, rk_generated_draws(fit, U; seed=3)).points == points
     @test rk_generated_replay(fit, rk_generated_draws(fit, U; seed=5)).points != points
     @test allunique(first.(values.nu))
+    # The matrix returned to a caller is independent of later batch reads.
+    points[1, 1] = NaN
+    @test all(isfinite, rk_generated_replay(fit, batch).points)
+    @test rk_draw_values(fit, batch, (:nu, :mu1, :mu2)) == values
 end
 
 @stestset "A dense design keeps fit-time omissions on saved replay" begin
