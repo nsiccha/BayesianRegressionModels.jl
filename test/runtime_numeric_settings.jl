@@ -1128,6 +1128,39 @@ end
     @test state.program == before.program
 end
 
+@stestset "a saved literal diagonal scale still identifies its prior" begin
+    # Earlier exports put standard deviations and the length directly in
+    # the program. The variance column is a prior input here, so no frozen
+    # summary in the graph can select the earlier spelling.
+    build = @brm begin
+        mu ~ 0 + z_length + z_prior_scale
+        z ~ MvNormal(zeros(2), Diagonal(s))
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(mu[i] + z[1], 0.7)
+        end
+    end
+    rows = (; z_length=[0.6, 0.2], z_prior_scale=[-0.7, 0.9],
+        s=[4.0, 9.0], y=[-0.1, 0.3])
+    fit = RKBRMI(build(rows))
+    state = brm_fitted_state(fit)
+    @test state.scalars[:s] == rows.s
+    @test isempty(state.fitted.values)
+    @test "statement: z_prior_scale_ = sqrt.(prior_s)" in state.program
+    @test "statement: z[1:z_length_] .~ Normal.(z_prior_mean, z_prior_scale_)" in state.program
+    program = [replace(line, "sqrt.(prior_s)" => "[2.0, 3.0]", "z[1:z_length_]" => "z[1:2]")
+        for line in state.program]
+    earlier = BRM._rk_with_fitted_program(state, program)
+    reopened = RKBRMI(build(rows), earlier)
+    u = rk_point(fit)
+    @test sampler_query(reopened)(u) ≈ sampler_query(fit)(u) atol=1e-12 rtol=1e-12
+    @test coordinate_names(reopened.model.layout) == state.coordinates
+    changed_rows = merge(rows, (; s=reverse(rows.s)))
+    @test_throws "changes the fitted RK program" RKBRMI(build(changed_rows), earlier)
+    changed = replace(program, "statement: z_prior_scale_ = [2.0, 3.0]" =>
+        "statement: z_prior_scale_ = [3.0, 2.0]")
+    @test_throws "changes the fitted RK program" RKBRMI(build(rows),
+        BRM._rk_with_fitted_program(state, changed))
+end
 @stestset "a level count is an input" begin
     # Three and four levels of one ordinal column, and of one response. The
     # densities are RK-against-Stan parity's (`rk_parity.jl`, `mo_shared_column.jl`).
