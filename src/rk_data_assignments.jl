@@ -308,8 +308,9 @@ end
 # literals as written, any other call on whole arrays. A data column, another
 # data-only assignment and a numeric scalar data field are read by name.
 _rk_lower_data_assignment(x, _assignments, _constants, _raw, _used) = x
+# The whole dimension of an index, `d[:, 2]`, as written.
+_rk_lower_data_assignment(::Colon, _assignments, _constants, _raw, _used) = :(:)
 function _rk_lower_data_assignment(x::NamedColumn, assignments, constants, raw, used)
-    _brm_is_colon(x) && return :(:)
     key = name(x)
     backing = parent(x)
     value = _brm_julia_data(x)
@@ -328,7 +329,7 @@ function _rk_lower_data_assignment(x::NamedColumn, assignments, constants, raw, 
 end
 function _rk_lower_data_assignment(x::ExprColumn, assignments, constants, raw, used)
     lower(arg) = _rk_lower_data_assignment(arg, assignments, constants, raw, used)
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    f = getf(x)
     args = map(lower, getargs(x))
     kwargs = getkwargs(x)
     if isempty(kwargs)

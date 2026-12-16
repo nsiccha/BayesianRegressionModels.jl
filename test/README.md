@@ -85,11 +85,21 @@ a model value of the same name, and checks that SBBRMI refuses the comprehension
 by name. The nested case requires Enzyme's `reverse_phi_anything_bytes` repair
 for `collect` of a flattened generator.
 
+`field_access.jl` checks that a bare index in `state[:, 1]` leaves the range
+in `x[1:3]` intact. It checks the builder's columns, the bound range, the
+printed model and the compiled Stan density and gradient. `rk_range_colon_reads.jl`
+checks both axes, including replay with changed range endpoints.
+
+`normal_cdf_location_scale.jl` compares the density and gradient on each
+backend with Julia for StatsFuns' three-argument `normcdf` and `norminvcdf`
+in model expressions and plate cells. It also checks zero and negative scales.
+
 `vector_literals.jl` checks that a list `[a, b]` of vectors in a model-scope
-value holds the vectors, as in Julia: `reduce(vcat, …)`, `reduce(hcat, …)`,
+value holds the vectors, as in Julia. It covers `reduce(vcat, …)`, `reduce(hcat, …)`,
 `stack`, `sum`, an indexed list, data columns alone and formula predictors.
 RKBRMI's density and gradient are compared with plain Julia, and SBBRMI must
-refuse each list by name when it is built. It also checks lists of numbers,
+refuse each list by name when it is built. It checks the same distinction
+inside a `@plate` cell, lists of computed numbers passed to a dotted law,
 `vcat(a, b)`, a list per row (`vcat.`), and that a mixture's law says whether
 its rows share their weights, on both backends where both run the form. A
 fitted state with the program BRM 0.3.0 exported must replay when its list

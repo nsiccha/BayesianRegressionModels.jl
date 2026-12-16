@@ -66,6 +66,9 @@ mutable struct _BRMCellReader
     # One representative element for each empty array produced during the cell
     # probe, so enclosing calls can verify scalar dispatch on empty slices.
     samples::IdDict{Any,Any}
+    # A deprecated `kernel(...) do` cell: only its arithmetic Julia does not
+    # define is reported (user decision `1cqcuta`).
+    arithmetic::Bool
 end
 
 _brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
@@ -121,7 +124,7 @@ function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
     reader = _BRMCellReader(key, _BRMSyntaxIssue[], IdDict{Any,Any}(), IdDict{Any,Int}(),
         Symbol[], String[], Tuple{String,Int}[], Bool[], 0, IdDict{Any,String}(),
         IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}(),
-        IdDict{Any,Bool}(), IdDict{Any,Any}())
+        IdDict{Any,Bool}(), IdDict{Any,Any}(), !body.follows_julia)
     block = body.expression.args[2]
     lowered = Meta.isexpr(block, :block) ? block.args : Any[block]
     authored = isnothing(body.plate) ? () : get(body.plate, :statements, ())
@@ -309,6 +312,16 @@ function _brm_cell_whole!(reader::_BRMCellReader, x::Expr, @nospecialize(f), arg
     nothing
 end
 
+# Record a list `[a, b]` that holds an array: Julia's list holds the arrays
+# whole. RKBRMI runs it as written. A list in Stan code holds one number in
+# each place, so SBBRMI refuses it when it is built (`_sb_cell_value`), as it
+# does a model-scope one (`_sb_list`).
+function _brm_cell_list!(reader::_BRMCellReader, x::Expr, values)
+    any(value -> value isa AbstractArray, values) || return nothing
+    reader.whole[get(reader.origins, x, x)] = Base.vect
+    nothing
+end
+
 # A value to continue with where a whole-array call fails on the placeholder
 # values alone (the inverse power or the quotient of a singular matrix), or
 # `nothing`: whether Julia defines the call does not depend on them.
@@ -324,17 +337,26 @@ _brm_cell_whole_value(f::Function, args) = _brm_is_elementwise_builtin(f) &&
     fill(_BRM_PROBE_PLACEHOLDER, size(first(args))) : nothing
 
 # The lowered `x` with its whole-array calls marked, and `x` itself without any.
+# A list of arrays `[a, b]` is marked as the call Julia lowers it to,
+# `Base.vect(a, b)`.
 _brm_cell_marked(_reader::_BRMCellReader, x) = x
 function _brm_cell_marked(reader::_BRMCellReader, x::Expr)
     args = Any[_brm_cell_marked(reader, arg) for arg in x.args]
-    haskey(reader.whole, x) && (args[1] = _BRMJuliaCall(reader.whole[x]))
+    if haskey(reader.whole, x)
+        x.head === :vect && return Expr(:call, _BRMJuliaCall(reader.whole[x]), args...)
+        args[1] = _BRMJuliaCall(reader.whole[x])
+    end
     all(splat(===), zip(args, x.args)) ? x : Expr(x.head, args...)
 end
 
 # The marked `x` as the cell wrote it, for a message.
 _brm_cell_unmarked(x) = x
 _brm_cell_unmarked(call::_BRMJuliaCall) = nameof(call.f)
-_brm_cell_unmarked(x::Expr) = Expr(x.head, map(_brm_cell_unmarked, x.args)...)
+function _brm_cell_unmarked(x::Expr)
+    _brm_cell_is_list(x) && return Expr(:vect, map(_brm_cell_unmarked, x.args[2:end])...)
+    Expr(x.head, map(_brm_cell_unmarked, x.args)...)
+end
+_brm_cell_is_list(x) = Meta.isexpr(x, :call) && first(x.args) === _BRMJuliaCall(Base.vect)
 
 # One call of the cell, as Julia evaluates it. A call Julia has no method for
 # is recorded and the evaluation continues with its broadcast, so that one
@@ -357,6 +379,7 @@ function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args,
         end
         value = something(dotted)
         x === reader.broadcast && return value
+        reader.arithmetic && !_brm_cell_arithmetic(f) && return value
         law = _brm_cell_laws(value)
         detail = (law ? "Julia has no `$(_brm_cell_callee_name(f))` of " :
             "Julia does not define `$(_brm_cell_callee_name(f))` for ") *
@@ -373,6 +396,11 @@ function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args,
     _brm_cell_whole!(reader, x, f, args, kwargs)
     value
 end
+
+# The arithmetic a deprecated `kernel(...) do` cell reports when Julia does not
+# define it for the operands, such as a number plus a vector.
+_brm_cell_arithmetic(@nospecialize(f)) =
+    f === (+) || f === (-) || f === (*) || f === (/) || f === (\) || f === (^)
 
 _brm_cell_draw_value(law) = _brm_probe_draw(law)
 _brm_cell_draw_value(laws::AbstractArray{<:Distributions.UnivariateDistribution}) =
@@ -523,9 +551,6 @@ function _brm_julia_cells!(state::_BRMJuliaValues, entries, resolved)
         backing = parent(op)
         _brm_is_plate_declaration(backing) || continue
         body = first(getargs(last(getargs(backing, 2))))
-        # The deprecated `kernel(...) do` takes a plate's dotted laws
-        # (`_brm_closure_cell`) and keeps the per-entry reading of undotted ones.
-        body.follows_julia || continue
         reader = _BRMCellReader(key, body)
         try
             task_local_storage(_BRM_CELL_READER, reader) do
@@ -534,12 +559,17 @@ function _brm_julia_cells!(state::_BRMJuliaValues, entries, resolved)
         catch err
             err isa InterruptException && rethrow()
         end
-        state.final && !isempty(reader.whole) &&
+        # The deprecated `kernel(...) do` takes a plate's dotted laws
+        # (`_brm_closure_cell`) and keeps the per-entry reading of undotted
+        # ones: its body is emitted as written, and only the arithmetic Julia
+        # does not define for its operands is refused (user decision `1cqcuta`).
+        body.follows_julia && state.final && !isempty(reader.whole) &&
             (resolved[index] = _brm_cell_marked_plate(reader, resolved[index]))
         # A pruned cell was read as authored when the model was built. Its
         # lowered statements no longer say which laws were written with dots.
-        isnothing(body.plate) && continue
+        isnothing(body.plate) && body.follows_julia && continue
         for issue in reader.issues
+            body.follows_julia || issue.kind === :refused || continue
             issue in state.issues || push!(state.issues, issue)
         end
     end

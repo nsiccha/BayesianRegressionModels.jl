@@ -116,6 +116,11 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typem
         "the plate's inputs have different numbers of cells ($(join(counts, ", ")))"))
     # The model values the cell reads by name, as placeholders of their shape.
     shared = _BRMScope(Dict{Symbol,Any}(), nothing, _brm_inline_scope(body))
+    # A deprecated `kernel(...) do` cell may call Stan's `inv_logit` without a
+    # definition in its module; RKBRMI binds the Julia equivalent
+    # (`_rk_kernel_bind_calls`), and so does the probe.
+    body.follows_julia || isdefined(shared.mod, :inv_logit) ||
+        (shared.vars[:inv_logit] = _rk_kernel_inv_logit)
     locals = _brm_probe_cell_locals(block)
     reads = _brm_cell_value_refs!(Set{Symbol}(), block)
     for key in setdiff(reads, params)

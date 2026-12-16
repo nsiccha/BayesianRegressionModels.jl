@@ -13,6 +13,26 @@ StanBlocks.@deffun begin
     end
 end
 
+# StatsFuns' location-scale normal CDF and quantile, `normcdf(mu, sigma, x)` and
+# `norminvcdf(mu, sigma, p)`, computed as StatsFuns computes them: through the
+# standard normal's, and with a scale of zero as the point mass at `mu`
+# (`normcdf(mu, 0, mu)` is 1). A dotted call runs them entry by entry.
+StanBlocks.@deffun begin
+    brm_normcdf(mu::real, sigma::real, x::real)::real = begin
+        if sigma == 0 && x == mu
+            return 1.0
+        end
+        return Phi((x - mu) / sigma)
+    end
+    brm_norminvcdf(mu::real, sigma::real, p::real)::real = begin
+        z::real = inv_Phi(p)
+        if sigma == 0 && is_inf(z) == 1
+            return mu + z
+        end
+        return mu + sigma * z
+    end
+end
+
 StanBlocks.@deffun begin
     brm_cell_vector_arg(x::real, k::int)::vector[k] = rep_vector(x, k)
     brm_cell_vector_arg(x::vector[n], k::int)::vector[k] = begin

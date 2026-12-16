@@ -350,10 +350,7 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
         end
         return _BRMPreparedRef(key, axis)
     elseif x isa ExprColumn
-        # A range `a:b` in a block that also indexes with a bare `:` calls the
-        # column named `:` (`_brm_is_colon`); its call is Julia's `Colon()`.
-        f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
-        return _brm_prepare_call_expr(f, x, axes)
+        return _brm_prepare_call_expr(getf(x), x, axes)
     elseif x isa Tuple
         return map(value -> _brm_prepare_expr(value, axes), x)
     elseif x isa AbstractArray

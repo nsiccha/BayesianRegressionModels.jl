@@ -328,7 +328,6 @@ end
 # an ordinary Julia closure with its model captures bound to probe values.
 _brm_probe_value(body::_BRMInlineBody, _cache) = body
 function _brm_probe_value(x::NamedColumn, cache)
-    _brm_is_colon(x) && return Colon()
     backing = parent(x)
     backing isa MissingColumn && return _brm_probe_unbound(x, cache)
     backing isa DataColumn && return parent(backing)
@@ -357,7 +356,7 @@ end
 # Whole-array calls and products have their own nodes. The remaining
 # elementwise nodes already passed the Julia syntax check on their operands.
 function _brm_probe_value(x::ExprColumn, cache)
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f)) && return nothing
     # A distribution inside a computed value is an ordinary call, e.g.
     # censored_pmf(Gamma(exp(a), 1); D=4). Sampled declarations were replaced

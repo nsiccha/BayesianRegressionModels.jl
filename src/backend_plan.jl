@@ -390,13 +390,6 @@ _brm_is_data_value(_x) = false
 _brm_is_data_value(::Union{Real,AbstractString}) = true
 _brm_is_data_value(::AbstractArray) = true
 
-# A bare `:` index (`m[:, 2]`) reaches the IR as a read of a column named `:`
-# that no data field backs, because `parselocals!` registers every symbol of an
-# index; once a block reads `:` so, a range `1:n` calls that read too. Both
-# mean Julia's `Colon()`.
-_brm_is_colon(_x) = false
-_brm_is_colon(x::NamedColumn) = name(x) === _EFFECT_COLON && parent(x) isa MissingColumn
-
 # The value of a data-only node, or `nothing` when it reads a model value (a
 # parameter, a predictor, an assignment that is not data-only) or calls
 # something without a Julia method for its data. `inputs` collects the data
@@ -404,9 +397,10 @@ _brm_is_colon(x::NamedColumn) = name(x) === _EFFECT_COLON && parent(x) isa Missi
 _brm_data_assignment_value(x, state, inputs) =
     _brm_data_assignment_value(x, state, inputs, false)
 _brm_data_assignment_value(x::Real, _state, _inputs, _observed) = x
+# The whole dimension of an index, `d[:, 2]`.
+_brm_data_assignment_value(x::Colon, _state, _inputs, _observed) = x
 _brm_data_assignment_value(_x, _state, _inputs, _observed) = nothing
 function _brm_data_assignment_value(x::NamedColumn, state, inputs, observed)
-    _brm_is_colon(x) && return Colon()
     backing = parent(x)
     # A builder without y resolves a read above `y ~ ...` to the declaration.
     # A fitted data assignment read its raw column, even on a later replay
@@ -421,7 +415,7 @@ function _brm_data_assignment_value(x::NamedColumn, state, inputs, observed)
     value
 end
 function _brm_data_assignment_value(x::ExprColumn, state, inputs, observed)
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f) ||
         (f isa Type && f <: Distributions.Distribution)) && return nothing
     evaluate(arg) = _brm_data_assignment_value(arg, state, inputs, observed)
