@@ -107,12 +107,21 @@ _brmd_builtin_call(::typeof(StanBlocks.stan.builtin.logit),c)=BRMDescriptionFrag
 # The standard normal CDF Phi and its inverse, by their StatsFuns and Stan names.
 for (fs,op) in (((StatsFuns.normcdf,StanBlocks.stan.builtin.Phi),"\\Phi"),
         ((StatsFuns.norminvcdf,StanBlocks.stan.builtin.inv_Phi),"\\Phi^{-1}"))
+    f=last(fs)
+    @eval _brmd_call_math(::$(typeof(f)),args,_kwargs,_c) =
+        $op*"\\left("*only(args)*"\\right)"
     for f in fs
-        @eval _brmd_call_math(::$(typeof(f)),args,_kwargs,_c) =
-            $op*"\\left("*only(args)*"\\right)"
         @eval _brmd_builtin_call(::$(typeof(f)),c)=BRMDescriptionFragment(covers=(c.id,))
     end
 end
+# The StatsFuns names also have location-scale forms: `normcdf(mu, sigma, x)` is
+# Phi((x - mu) / sigma) and `norminvcdf(mu, sigma, p)` is mu + sigma Phi^{-1}(p).
+_brmd_call_math(::typeof(StatsFuns.normcdf),args,_kwargs,_c) = length(args)==3 ?
+    "\\Phi\\left(\\frac{"*args[3]*"-"*args[1]*"}{"*args[2]*"}\\right)" :
+    "\\Phi\\left("*only(args)*"\\right)"
+_brmd_call_math(::typeof(StatsFuns.norminvcdf),args,_kwargs,_c) = length(args)==3 ?
+    "\\left("*args[1]*"+"*args[2]*"\\,\\Phi^{-1}\\left("*args[3]*"\\right)\\right)" :
+    "\\Phi^{-1}\\left("*only(args)*"\\right)"
 
 for f in (StanBlocks.stan.builtin.max,StanBlocks.stan.builtin.min)
     op=f===StanBlocks.stan.builtin.max ? "max" : "min"

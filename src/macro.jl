@@ -3148,6 +3148,9 @@ end
 
 parselocals!(x; kwargs...) = x
 function parselocals!(x::Symbol; info, val)
+    # A bare `:` is Julia's `Colon()`: the whole dimension in `state[:, 1]` and
+    # the callee of a range `1:n`, never a model column.
+    x === :(:) && return x
     hasproperty(info, :jointkeys) && x in info.jointkeys && error(
         "@brm: formula name `$x` collides with a generated joint-response " *
         "binding; rename that formula name or one of the outcome columns")
@@ -3467,10 +3470,6 @@ _brm_formula_callee_expr(head::Expr) =
 
 _brm_formula_callee(_name, f::Union{Function,Type}, _mod) = f
 function _brm_formula_callee(name, @nospecialize(f), mod)
-    # A block that indexes with a bare `:` (`d[:, 2]`) reads it as a column, so
-    # a range `1:n` in that block calls the read: Julia's `Colon()` for the data
-    # evaluator and the RK lowering (`_brm_is_colon`), not a shadowing value.
-    _brm_is_colon(f) && return f
     isempty(methods(f)) || return f
     error(_brm_formula_callee_message(name, f, mod))
 end
@@ -4018,8 +4017,10 @@ function _brm_dotted_law(@nospecialize(f), @nospecialize(args...); kwargs...)
 end
 
 # A list of laws, as the components of a mixture are: `[Normal(m1, s), Normal(m2, s)]`.
+# Every entry is a law: `[v[1], v[2]]` is a list of two numbers, which
+# `Normal.([v[1], v[2]], 1.0)` takes one at a time, as Julia does.
 _brm_is_law_list(@nospecialize(x)) =
-    x isa AbstractVector && !isempty(x) && all(entry -> entry isa ExprColumn, x)
+    x isa AbstractVector && !isempty(x) && all(_brm_julia_is_law, x)
 # `vcat.(A, B)` in a dotted law is, for each entry, the list of that entry's
 # laws from `A` and `B`: the components of `MixtureModel.(vcat.(Normal.(m1, s),
 # Normal.(m2, s)), Ref(w))`. The node holds the list `[A, B]` every backend
@@ -4972,9 +4973,7 @@ end
 # here are left-associative). A term printed on its own is parenthesized.
 _brm_infix_symbol(_) = nothing
 function _brm_infix_symbol(x::ExprColumn)
-    # A range in a block that also indexes with a bare `:` calls the column
-    # named `:` (`_brm_is_colon`); it prints as the range it is.
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    f = getf(x)
     f === doublepipe && return :||
     # A missing operand can defer shape resolution until replay. The model
     # declaration still spells the same bare product as the fitted one.
@@ -5034,6 +5033,8 @@ function _brm_show_operand(io::IO, x, outer::Int; left::Bool=false)
 end
 # A bare symbol argument is a name as written (a `|ID|`, an address slot).
 _brm_show_operand(io::IO, x::Symbol, _outer::Int; left::Bool=false) = print(io, x)
+# The whole dimension, `state[:, 1]`, as written.
+_brm_show_operand(io::IO, ::Colon, _outer::Int; left::Bool=false) = print(io, ":")
 # A literal vector of model values prints as written: the components of
 # `MixtureModel([Normal(mu1, s), Normal(mu2, s)], w)`.
 function _brm_show_operand(io::IO, x::AbstractVector, _outer::Int; left::Bool=false)

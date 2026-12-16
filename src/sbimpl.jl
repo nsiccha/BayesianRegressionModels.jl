@@ -14829,6 +14829,8 @@ _sb_lik_family!(stmts, target, fam, args, data) =
 
 _sb_scalar_expr(x::Symbol, _) = x
 _sb_scalar_expr(x::Real, _) = x
+# The whole dimension of an index, `state[:, 1]`.
+_sb_scalar_expr(::Colon, _) = :(:)
 # @brm evaluates vector literals into ordinary Julia containers. Restore the
 # literal AST recursively so model references keep their Stan dependencies and
 # data leaves use the same registration path as any other expression argument.
@@ -14838,14 +14840,18 @@ _sb_scalar_expr(x::AbstractVector, data) =
 # Julia's list of arrays has no Stan expression, so a model that computes with
 # one is refused here, when it is built.
 function _sb_list(x::AbstractVector, entries)
-    any(value -> !isempty(something(_brm_entry_shape(value), ())), x) && throw(ArgumentError(
-        "SBBRMI: `$(sprint(_show_bare, x))` is a list of whole arrays, and a list in " *
-        "Stan code holds one number in each place. Write the value it is used for " *
-        "without the list, such as `vcat(a, b)` for `reduce(vcat, [a, b])` and " *
-        "`a .+ b` for `sum([a, b])`, and put the weights of a mixture in its law, " *
-        "`MixtureModel(laws, [1 - w, w])`. `RKBRMI` runs the list as written."))
+    any(value -> !isempty(something(_brm_entry_shape(value), ())), x) &&
+        throw(_sb_array_list_error(sprint(_show_bare, x)))
     Expr(:vect, entries...)
 end
+# A list of arrays, `list` as written, in a model-scope value or a `@plate`
+# cell (`_sb_cell_value`).
+_sb_array_list_error(list::AbstractString) = ArgumentError(
+    "SBBRMI: `$list` is a list of whole arrays, and a list in " *
+    "Stan code holds one number in each place. Write the value it is used for " *
+    "without the list, such as `vcat(a, b)` for `reduce(vcat, [a, b])` and " *
+    "`a .+ b` for `sum([a, b])`, and put the weights of a mixture in its law, " *
+    "`MixtureModel(laws, [1 - w, w])`. `RKBRMI` runs the list as written.")
 _sb_scalar_expr(x::NamedColumn, data) = begin
     _record_scalar_data!(data, name(x), parent(x))
     name(x)

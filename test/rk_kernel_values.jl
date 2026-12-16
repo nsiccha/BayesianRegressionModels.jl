@@ -30,10 +30,10 @@ end
         sd(:, p) ~ Exponential(1)
         loc ~ kernel(z, x, y, slope) do zz, xx, yy, b
             base = inv_logit(xx .* b)
-            shifted = b + base
-            shifted_twice = shifted + b
-            shifted_back = shifted_twice - b
-            mu = shifted_back + 0.5 .* (b - base)
+            shifted = b .+ base
+            shifted_twice = shifted .+ b
+            shifted_back = shifted_twice .- b
+            mu = shifted_back .+ 0.5 .* (b .- base)
             sigma = inv_logit(b)
             zz ~ normal(mu, sigma)
             yy ~ normal(mu, sigma)
@@ -185,6 +185,50 @@ end
         check_consumer_point(problem, u[[findfirst(==(n), (:a, :c, :sigma))
             for n in names]], oracle)
     end
+end
+
+# A deprecated `kernel(...) do` cell's arithmetic is Julia's too (decision
+# `0qvzfus`, user decision `1cqcuta`): a number added to a vector is refused when
+# the model is built, naming the dotted spelling. SBBRMI read it per entry, as
+# Stan does, and RKBRMI failed when it evaluated the cell (todo `0xfg5cn`). An
+# undotted law there stays one law per entry (user decision `1gopny8`), and its
+# other calls (`exp(xx)` of the subject's vector) keep their reading.
+@stestset "a kernel(...) do cell's arithmetic is Julia's" begin
+    data = (; subject=[1, 2], x=[[0.5, 1.0], [1.5]], y=[[0.2, 0.7], [-0.3]])
+    message = try
+        @brm data begin
+            slope ~ 1 + (1 | p | subject)
+            effect(slope, Intercept) ~ Normal(0, 1)
+            sd(:, p) ~ Exponential(1)
+            loc ~ kernel(x, y, slope) do xx, yy, b
+                base = inv_logit(xx .* b)
+                shifted = b + base
+                yy ~ normal(shifted, inv_logit(b))
+                shifted
+            end
+        end
+        nothing
+    catch err
+        err isa ArgumentError || rethrow()
+        sprint(showerror, err)
+    end
+    @test message !== nothing
+    message === nothing || @test occursin("Write `b .+ base`", message)
+    # The same cell dotted builds, with its undotted law one per entry and an
+    # undotted `exp` of the subject's vector.
+    brmi = @brm data begin
+        slope ~ 1 + (1 | p | subject)
+        effect(slope, Intercept) ~ Normal(0, 1)
+        sd(:, p) ~ Exponential(1)
+        loc ~ kernel(x, y, slope) do xx, yy, b
+            base = inv_logit(xx .* b)
+            shifted = b .+ base .+ 0.0 .* exp(xx)
+            yy ~ normal(shifted, inv_logit(b))
+            shifted
+        end
+    end
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(
+        SBBRMI(brmi; mod=@__MODULE__, total_groups=())); warn_pedantic=false).ok
 end
 
 module DottedCellScope

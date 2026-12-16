@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.36
+
+- **Breaking change.** In deprecated `kernel(...) do` cells, BRM now checks
+  `+`, `-`, `*`, `/`, `\` and `^` when building the model. If Julia has no
+  method for the operands, BRM suggests the dotted spelling. For a number
+  `b` and a vector `base`, write `b .+ base`. SBBRMI previously applied
+  `b + base` per entry and RKBRMI failed during evaluation. Undotted laws
+  still apply to each entry.
+- A bare index in `state[:, 1]` now means Julia's `Colon()`. A range such
+  as `x[1:3]` in the same block used to call a missing column named `:`.
+  That name no longer appears in `brm_columns`.
+- A dotted law now takes computed numbers one at a time in expressions
+  such as `y .~ Normal.([v[1] * 2, v[2] * 3], 1.0)`. BRM previously
+  treated this list as mixture components.
+- SBBRMI now rejects a list of arrays inside a `@plate` cell at build time,
+  just as it does at model scope. For vectors `a` and `b`, write `a .+ b`
+  for `sum([a, b])`. RKBRMI runs either form.
+- SBBRMI now computes StatsFuns' `normcdf(mu, sigma, x)` and
+  `norminvcdf(mu, sigma, p)`, including the point mass at `mu` for zero
+  scale. It previously passed all three arguments to Stan's one-argument
+  `Phi` and `inv_Phi`. Model descriptions now show the location and scale.
+
 ## 0.3.35
 
 An intercept with a multiple-membership effect such as

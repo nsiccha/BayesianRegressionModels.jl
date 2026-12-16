@@ -200,6 +200,53 @@ end
     check_rk_list(per_row, by_row)
 end
 
+# A list of numbers written as a dotted law's argument: one law per entry, as
+# Julia reads `Normal.([v[1], v[2]], 1.0)`. Each entry an expression of a
+# declared value, not a law (todo `1cmb82u`).
+law_entries(d) = @brm d begin
+    v[1:2] .~ Normal.(0.0, 1.0)
+    y2 .~ Normal.([v[1], v[2]], 1.0)
+end
+law_products(d) = @brm d begin
+    v[1:2] .~ Normal.(0.0, 1.0)
+    y2 .~ Normal.([v[1] * 2, v[2] * 3], 1.0)
+end
+law_number_first(d) = @brm d begin
+    v[1:2] .~ Normal.(0.0, 1.0)
+    y2 .~ Normal.([1.0, v[2] * 3], 1.0)
+end
+
+@stestset "a list of numbers as a dotted law's argument" begin
+    for (name, build, list, oracle) in (
+            ("law_entries", law_entries, "[v[1], v[2]]", v -> list_normal(v, LIST_DATA.y2)),
+            ("law_products", law_products, "[v[1] * 2, v[2] * 3]",
+                v -> list_normal([2 * v[1], 3 * v[2]], LIST_DATA.y2)),
+            ("law_number_first", law_number_first, "[1.0, v[2] * 3]",
+                v -> list_normal([1.0, 3 * v[2]], LIST_DATA.y2)))
+        backend = check_rk_list(build, oracle)
+        # The list stays the law's argument as written.
+        @test occursin("Normal.($list, 1.0)", list_program(backend))
+        check_stan_list(build, oracle, name)
+    end
+end
+
+# A cell's list of two vectors: Julia's list holds them, and a list in Stan code
+# holds numbers, so SBBRMI refuses it when it is built (todo `1jf65z7`).
+in_cell_arrays(d) = @brm d begin
+    v[1:2] .~ Normal.(0.0, 1.0)
+    @plate for i in eachindex(y3)
+        m[i] = sum(sum([x1 .* v[1], x2 .* v[2]])) * x1[i]
+        y3[i] ~ Normal(m[i], 1.0)
+    end
+end
+
+@stestset "a cell's list of arrays" begin
+    check_rk_list(in_cell_arrays,
+        v -> list_normal(sum(LIST_DATA.x1 .* v[1] .+ LIST_DATA.x2 .* v[2]) .* LIST_DATA.x1,
+            LIST_DATA.y3))
+    check_stan_refuses(in_cell_arrays, "[x1 .* v[1], x2 .* v[2]]")
+end
+
 # Weights: `w` is one number computed from a column, one value per row, or an
 # intercept-only predictor, whose rows all hold the same number.
 shared_weights(d) = @brm d begin

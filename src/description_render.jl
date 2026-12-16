@@ -101,6 +101,8 @@ brm_description_math(_c::BRMDescriptionContext, x::AbstractString) =
 brm_description_math(c::BRMDescriptionContext, xs::Tuple) =
     "\\left[" * join((brm_description_math(c,x) for x in xs), ", ") * "\\right]"
 brm_description_math(_c::BRMDescriptionContext, x::Symbol) = _brmd_identifier(x)
+# The whole dimension of an index, `state[:, 1]`: ${state}_{{:},1}$.
+brm_description_math(_c::BRMDescriptionContext, ::Colon) = "{:}"
 function brm_description_math(c::BRMDescriptionContext,x::NamedTuple)
     haskey(x,:size) && haskey(x,:values) && return "\\operatorname{"*_brmd_text(c,:math_reshape)*"}\\left("*
         brm_description_math(c,x.values)*","*join(x.size,",")*"\\right)"

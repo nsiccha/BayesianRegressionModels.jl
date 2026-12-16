@@ -1419,6 +1419,8 @@ _rk_value_expr!(bindings, value, taken) = value
 # function objects are not literals in the emitted RKPPL source.
 _rk_value_expr!(bindings, value::Function, taken) =
     _rk_value_callee!(bindings, value, taken)
+# The whole dimension of an index, `state[:, 1]`, as written.
+_rk_value_expr!(bindings, ::Colon, taken) = :(:)
 _rk_value_expr!(bindings, value::_BRMPreparedRef, taken) = value.name
 # A `do` body passed to a call (`delay(I, past, 15) do d ... end`) stays a
 # lambda in the program. Its calls are bound as in a `kernel(...) do` cell, so a
@@ -1455,7 +1457,9 @@ end
 # holds the names of a cell that are such an integer in every cell.
 _rk_julia_call_differentiates(@nospecialize(f), args, exponents=()) =
     haskey(_RK_DERIVED_CMP, f) ||
-    (f === (^) && length(args) == 2 && _rk_matrix_exponent(last(args), exponents))
+    (f === (^) && length(args) == 2 && _rk_matrix_exponent(last(args), exponents)) ||
+    # A cell's list of arrays `[a, b]` (`_brm_cell_list!`) holds them as they are.
+    f === Base.vect
 _rk_matrix_exponent(@nospecialize(_x), _exponents) = false
 _rk_matrix_exponent(x::Integer, _exponents) = x >= 0
 _rk_matrix_exponent(x::Symbol, exponents) = x in exponents
