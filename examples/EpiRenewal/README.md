@@ -288,9 +288,19 @@ Enzyme reverse mode) and writes `results/shared_delay.json`. Its last run took
   graph, reached through BRM's `_rk_callable_source!` and
   `_rk_observation_source!` hooks. The test requires the RK program to have the
   Stan program's log density and gradient, and its JAX module (`jax_source`)
-  the RK program's. Each graph is a scan, plate or sum RK's emitters
-  translate: the one-population chain, with and without a pool, also
-  translates to C++ (`cpp_source`) and agrees with the native kernel.
+  the RK program's.
+- One population translates to C++ (`cpp_source` with `runtime = :portable`):
+  `seeded_history`, `renewal` plain, with a pool (`pop`) and with a rule
+  (`infect`), and `renewal` and `delay` with `do` bodies. The test compiles that
+  chain and requires the native kernel's value. Passing a function (`infect` or
+  a `do` body) needs ReactiveKernels 0.2.9 or later.
+- Several patches translate in part; the test does not cover them. On
+  ReactiveKernels 0.2.47, independent patches with `R` or `I` as a long vector
+  gave the native kernel's value: `renewal` with and without `infect`, and
+  `delay` with a `do` body. `cpp_source` refuses coupled patches
+  (`renewal(gen_pmf, R, past, K)`) and `redistributed_renewal`, which read a
+  matrix inside a scan, and `renewal` with `R` as a T × P matrix, whose size
+  check builds its error message with `string`.
 - On RKBRMI the `do` forms (`renewal(R, past, G) do s … end`, `delay(I, past,
   D) do d … end`) build and equal Stan with the ReactiveKernels that BRM
   0.2.527's test environment pins (RK 0.1.610, RKPPL 0.1.393). Earlier RKPPL
