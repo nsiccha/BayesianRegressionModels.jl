@@ -33,8 +33,8 @@ from jax.typing import ArrayLike
 jax.config.update("jax_enable_x64", True)
 
 DATA = {"g": {"dtype": "object", "ndim": 1, "ragged": False}, "g_fit": {"dtype": "object", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
-INPUTS = ("unconstrained", "ppl_last_b_mu_g_g_z", "ppl_axis1_b_mu_g_g_z", "ppl_first_pop_mu_beta_pop", "ppl_last_pop_mu_beta_pop", "g_level", "x", "X_mu", "y")
-PREPARED = {"ppl_last_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_axis1_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_first_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_last_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "g_level": {"dtype": "int64", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "X_mu": {"dtype": "float64", "ndim": 2, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}}
+INPUTS = ("unconstrained", "ppl_last_b_mu_g_g_z", "ppl_axis1_b_mu_g_g_z", "ppl_first_pop_mu_beta_pop", "ppl_last_pop_mu_beta_pop", "g_level", "x", "X_mu", "y", "_rk_cell_index_bound")
+PREPARED = {"ppl_last_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_axis1_b_mu_g_g_z": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_first_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "ppl_last_pop_mu_beta_pop": {"dtype": "int64", "ndim": 0, "ragged": False}, "g_level": {"dtype": "int64", "ndim": 1, "ragged": False}, "x": {"dtype": "float64", "ndim": 1, "ragged": False}, "X_mu": {"dtype": "float64", "ndim": 2, "ragged": False}, "y": {"dtype": "float64", "ndim": 1, "ragged": False}, "_rk_cell_index_bound": {"dtype": "int64", "ndim": 0, "ragged": False}}
 UNTRANSLATED = {}
 
 
@@ -223,6 +223,30 @@ if _rk_shared is None:
 StaticInt = _rk_shared.StaticInt
 
 
+def _rk_check(valid: ArrayLike, message: str) -> None:
+    # ReactiveKernels._runtime_check: raises when the program runs on values
+    # that fail the check.
+    def check(v):
+        import numpy as np
+        if not np.all(v):
+            raise ValueError(message)
+    # A plate checks all active lanes together. Re-entering checked
+    # batches outer vmap axes too; an empty axis executes no checks.
+    @jax.custom_batching.custom_vmap
+    def checked(v):
+        # Keep a successful check on the device, including inside scans.
+        jax.lax.cond(jnp.all(v), lambda: None, lambda: jax.debug.callback(check, v))
+        return ()
+    @checked.def_vmap
+    def checked_batch(axis_size, in_batched, v):
+        if axis_size:
+            checked(jnp.all(v))
+        return (), ()
+    # Indexed reads may batch this call: every lane shares its failure guard.
+    checked_batch._rk_checks_all_lanes = True
+    checked(valid)
+
+
 def _ppl_lkj_weights_np(K, P):
     weights = np.zeros((P,), dtype=np.float64)
     p = 0
@@ -258,6 +282,7 @@ def brm_population_effects(X: ArrayLike, beta_pop: ArrayLike, *, outputs: tuple[
                 raise ValueError("authored argument requires Float64")
             if not (jnp.asarray(beta_pop_2).ndim == 0 and (jnp.asarray(beta_pop_2).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
+            _rk_check(jnp.all(jnp.logical_not(scale < 0)), "DomainError: log of a negative real value")
             log_scale = jnp.log(scale)
             standardized_z = (beta_pop_2 - 0.0) / jnp.where(jnp.logical_and(scale == 0, beta_pop_2 == 0.0), 1.0, scale)
             logpdf_z = standardized_z
@@ -310,7 +335,9 @@ def brm_correlated_group_effects_density(
     """
     results = {}
     if any(name in outputs for name in ("ppl_lkj_coordinates_L", "ppl_lkj_logdiagonal_L", "ppl_prior_L")):
-        ppl_lkj_raw_L = unconstrained[3:4]
+        if not ((4 < 4) or (1 <= 4 and 4 <= unconstrained.shape[0])):
+            raise ValueError("BoundsError: range exceeds array bounds")
+        ppl_lkj_raw_L = unconstrained[(3 if 4 <= 4 else 0):(4 if 4 <= 4 else 0)]
         ppl_lkj_coordinates_L = ppl_lkj_raw_L
     if any(name in outputs for name in ("ppl_lkj_logdiagonal_L", "ppl_prior_L")):
         ppl_lkj_logdiagonal_L = _ppl_lkj_rows(ppl_lkj_coordinates_L, 2)[0]
@@ -332,6 +359,7 @@ def brm_correlated_group_effects_density(
         total = -0.6931471805599453
         def loop_body(i, carry):
             (total_2,) = carry
+            if not ((2) >= 1 and (2) <= ppl_lkj_logdiagonal_L.shape[0]): _rk_check(((i >= 1) & (i <= ppl_lkj_logdiagonal_L.shape[0])), "BoundsError: index outside array axis 1")
             total_3 = total_2 + (2 - i) * ppl_lkj_logdiagonal_L[i - 1]
             return (total_3,)
         loop_carry = jax.lax.fori_loop(2, 3, loop_body, (jnp.asarray(total, dtype=jnp.float64),))
@@ -400,28 +428,74 @@ def brm_correlated_group_effects_density_2(
     return results
 
 
-def _rk_check(valid: ArrayLike, message: str) -> None:
-    # ReactiveKernels._runtime_check: raises when the program runs on values
-    # that fail the check.
-    def check(v):
-        import numpy as np
-        if not np.all(v):
-            raise ValueError(message)
-    # A plate checks all active lanes together. Re-entering checked
-    # batches outer vmap axes too; an empty axis executes no checks.
-    @jax.custom_batching.custom_vmap
-    def checked(v):
-        # Keep a successful check on the device, including inside scans.
-        jax.lax.cond(jnp.all(v), lambda: None, lambda: jax.debug.callback(check, v))
-        return ()
-    @checked.def_vmap
-    def checked_batch(axis_size, in_batched, v):
-        if axis_size:
-            checked(jnp.all(v))
-        return (), ()
-    # Indexed reads may batch this call: every lane shares its failure guard.
-    checked_batch._rk_checks_all_lanes = True
-    checked(valid)
+def _rk_host_integer_arithmetic(operation, a, b):
+    # Floating arithmetic is not an exact shadow: x*y-z can round to zero
+    # in NumPy but become negative after device fusion. Keep its check.
+    if np.asarray(a).dtype.kind not in "iu" or np.asarray(b).dtype.kind not in "iu":
+        raise TypeError("floating arithmetic has no exact host shadow")
+    value = operation(a, b)
+    if np.asarray(value).dtype.kind not in "iu":
+        raise TypeError("integer operands promoted to floating arithmetic")
+    return value
+
+def _rk_host_take(x, i, rows=False):
+    # `x[i]` as JAX reads an array at traced indices: a negative index counts
+    # from the end, and past either end reads the nearest entry. With `rows`,
+    # `i` holds one index per plate cell, `(C, 1)`, and selects its row.
+    x, i = np.asarray(x), np.asarray(i)
+    if x.shape[0] == 0:
+        raise IndexError("an index into an empty array")
+    i = np.clip(np.where(i < 0, i + x.shape[0], i), 0, x.shape[0] - 1)
+    return x[i[:, 0]] if rows else x[i]
+
+def _rk_host_cells(x):
+    # A mapped plate argument as its cells read it: one row per cell, so a
+    # cell's scalar is `(C, 1)` and a cell's row is a row of the table.
+    x = np.asarray(x)
+    return x.reshape(x.shape[0], 1) if x.ndim == 1 else x
+
+def _rk_host_broadcast_length(*lengths):
+    n = np.asarray(lengths[0])
+    for m in lengths[1:]:
+        n = np.where(n == 1, m, n)
+    return n
+
+def _rk_host_live(values, lengths):
+    # `values` with where their entries are live: positions below `lengths`
+    # along the last axis, or all of them for a value without lengths.
+    values = np.asarray(values)
+    if lengths is None:
+        return values, np.ones(values.shape, dtype=bool)
+    live = np.arange(values.shape[-1]) < np.asarray(lengths)
+    return np.broadcast_arrays(values, live)
+
+def _rk_host_index_valid(index, lengths, bound, one):
+    # Where the live entries of `index` are valid indices into `bound`
+    # entries: one-based, or zero-based positions.
+    index, live = _rk_host_live(index, lengths)
+    index, live, bound = np.broadcast_arrays(index, live, np.asarray(bound))
+    return np.where(live, (index >= one) & (index < bound + one), True)
+
+def _rk_host_nonnegative(values, lengths):
+    values, live = _rk_host_live(values, lengths)
+    return np.where(live, np.logical_not(values < 0), True)
+
+
+def _rk_cell_index_bound(rows, prepared):
+    # The largest one-based index the live entries of a cell's prepared index
+    # read hold (`rows(prepared)`: the indices, their row lengths and whether
+    # they are one-based), 0 when there are none: the cell's check is proven
+    # while tracing for an array at least that long. -1 when an index is
+    # below one or cannot be read, so the cell keeps its check.
+    try:
+        index, lengths, one = rows(prepared)
+        index, live = _rk_host_live(index, lengths)
+        index = index[live] + (1 - one)
+        if index.size == 0:
+            return StaticInt(0)
+        return StaticInt(int(index.max()) if index.min() >= 1 else -1)
+    except (ValueError, IndexError, TypeError):
+        return StaticInt(-1)
 
 
 class PreparedData(collections.abc.Mapping):
@@ -566,7 +640,7 @@ def _rk_pack_number(value: Any, dtype: Any) -> Any:
 jax.tree_util.register_pytree_node(PreparedData, PreparedData._flatten, PreparedData._unflatten)
 
 
-_RK_PREPARED_SCALARS = {"ppl_last_b_mu_g_g_z": "int64", "ppl_axis1_b_mu_g_g_z": "int64", "ppl_first_pop_mu_beta_pop": "int64", "ppl_last_pop_mu_beta_pop": "int64"}
+_RK_PREPARED_SCALARS = {"ppl_last_b_mu_g_g_z": "int64", "ppl_axis1_b_mu_g_g_z": "int64", "ppl_first_pop_mu_beta_pop": "int64", "ppl_last_pop_mu_beta_pop": "int64", "_rk_cell_index_bound": "int64"}
 
 
 def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> PreparedData:
@@ -588,7 +662,9 @@ def prepare_data(g: Any, g_fit: Any, x: ArrayLike, y: ArrayLike) -> PreparedData
     ppl_last_b_mu_g_g_z = 4 + 2 * ppl_axis1_b_mu_g_g_z
     ppl_first_pop_mu_beta_pop = ppl_last_b_mu_g_g_z + 1
     ppl_last_pop_mu_beta_pop = ppl_first_pop_mu_beta_pop + 1
-    return PreparedData({"ppl_last_b_mu_g_g_z": StaticInt(ppl_last_b_mu_g_g_z), "ppl_axis1_b_mu_g_g_z": StaticInt(ppl_axis1_b_mu_g_g_z), "ppl_first_pop_mu_beta_pop": StaticInt(ppl_first_pop_mu_beta_pop), "ppl_last_pop_mu_beta_pop": StaticInt(ppl_last_pop_mu_beta_pop), "g_level": np.asarray(g_level, dtype=np.int64), "x": np.asarray(x, dtype=np.float64), "X_mu": np.asarray(X_mu, dtype=np.float64), "y": np.asarray(y, dtype=np.float64)})
+    _rk_prepared = {"ppl_last_b_mu_g_g_z": StaticInt(ppl_last_b_mu_g_g_z), "ppl_axis1_b_mu_g_g_z": StaticInt(ppl_axis1_b_mu_g_g_z), "ppl_first_pop_mu_beta_pop": StaticInt(ppl_first_pop_mu_beta_pop), "ppl_last_pop_mu_beta_pop": StaticInt(ppl_last_pop_mu_beta_pop), "g_level": np.asarray(g_level, dtype=np.int64), "x": np.asarray(x, dtype=np.float64), "X_mu": np.asarray(X_mu, dtype=np.float64), "y": np.asarray(y, dtype=np.float64)}
+    _rk_prepared["_rk_cell_index_bound"] = _rk_cell_index_bound(lambda P: (P["g_level"], None, 1), _rk_prepared)
+    return PreparedData(_rk_prepared)
 
 
 def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
@@ -601,6 +677,7 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     x = prepared["x"]
     X_mu = prepared["X_mu"]
     y = prepared["y"]
+    _rk_cell_index_bound = prepared["_rk_cell_index_bound"]
     if not (jnp.asarray(unconstrained).ndim == 1 and (jnp.asarray(unconstrained).dtype == jnp.float64)):
         raise ValueError("authored argument requires AbstractVector{Float64}")
     unconstrained = jnp.asarray(unconstrained)
@@ -625,13 +702,16 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         raise ValueError("authored argument requires AbstractVector{Float64}")
     y = jnp.asarray(y)
     if _entry in ("log_density", "log_prior", "log_likelihood", "constrain"):
+        if not ((1) >= 1 and (1) <= unconstrained.shape[0]): _rk_check(((1 >= 1) & (1 <= unconstrained.shape[0])), "BoundsError: index outside array axis 1")
         u_argument = unconstrained[0]
         if not (jnp.asarray(u_argument).ndim == 0 and (jnp.asarray(u_argument).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
         sigma_constrain = jnp.exp(u_argument)
         sigma_checked_call = sigma_constrain
         sigma = sigma_checked_call
-        plate_argument = unconstrained[1:3]
+        if not ((3 < 2) or (1 <= 2 and 3 <= unconstrained.shape[0])):
+            raise ValueError("BoundsError: range exceeds array bounds")
+        plate_argument = unconstrained[(1 if 2 <= 3 else 0):(3 if 2 <= 3 else 0)]
         def b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
             if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
@@ -641,7 +721,9 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
             return endpoint_value
         b_mu_g_g_tau = (jnp.zeros(plate_argument.shape[:1], dtype=jnp.float64) if 0 in plate_argument.shape[:1] else jax.vmap(b_mu_g_g_tau_cell, in_axes=(0,))(plate_argument))
     if _entry in ("log_density", "log_jacobian"):
-        plate_argument_2 = unconstrained[1:3]
+        if not ((3 < 2) or (1 <= 2 and 3 <= unconstrained.shape[0])):
+            raise ValueError("BoundsError: range exceeds array bounds")
+        plate_argument_2 = unconstrained[(1 if 2 <= 3 else 0):(3 if 2 <= 3 else 0)]
         def ppl_ljcells_b_mu_g_g_tau_cell(ppl_cell_b_mu_g_g_tau):
             if not (jnp.asarray(ppl_cell_b_mu_g_g_tau).ndim == 0 and (jnp.asarray(ppl_cell_b_mu_g_g_tau).dtype == jnp.float64)):
                 raise ValueError("authored argument requires Float64")
@@ -652,9 +734,13 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         value = _ppl_lkj_weights_np(2, 1)
         ppl_lkj_weights_b_mu_g_g_L = jnp.asarray(value)
     if _entry in ("log_density", "log_prior", "log_likelihood", "constrain"):
-        ppl_arrflat_b_mu_g_g_z = unconstrained[4:ppl_last_b_mu_g_g_z]
+        if not ((ppl_last_b_mu_g_g_z < 5) or (1 <= 5 and ppl_last_b_mu_g_g_z <= unconstrained.shape[0])):
+            raise ValueError("BoundsError: range exceeds array bounds")
+        ppl_arrflat_b_mu_g_g_z = unconstrained[(4 if 5 <= ppl_last_b_mu_g_g_z else 0):(ppl_last_b_mu_g_g_z if 5 <= ppl_last_b_mu_g_g_z else 0)]
         b_mu_g_g_z = jnp.reshape(ppl_arrflat_b_mu_g_g_z, (ppl_axis1_b_mu_g_g_z, 2), order="F")
-        pop_mu_beta_pop = unconstrained[ppl_first_pop_mu_beta_pop - 1:ppl_last_pop_mu_beta_pop]
+        if not ((ppl_last_pop_mu_beta_pop < ppl_first_pop_mu_beta_pop) or (1 <= ppl_first_pop_mu_beta_pop and ppl_last_pop_mu_beta_pop <= unconstrained.shape[0])):
+            raise ValueError("BoundsError: range exceeds array bounds")
+        pop_mu_beta_pop = unconstrained[(ppl_first_pop_mu_beta_pop - 1 if ppl_first_pop_mu_beta_pop <= ppl_last_pop_mu_beta_pop else 0):(ppl_last_pop_mu_beta_pop if ppl_first_pop_mu_beta_pop <= ppl_last_pop_mu_beta_pop else 0)]
         pop_mu = brm_population_effects(
             X=(X_mu if _entry in ("log_density", "log_likelihood", "constrain") else None),
             beta_pop=(pop_mu_beta_pop if _entry in ("log_density", "log_prior", "log_likelihood", "constrain") else None),
@@ -720,6 +806,10 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
                 if _entry in needed
             ),
         )
+        if not (0 <= _rk_cell_index_bound <= b_mu_g_g_2["b"].shape[0]):
+            _rk_check(jnp.all(((g_level >= 1) & (g_level <= b_mu_g_g_2["b"].shape[0]))), "BoundsError: index outside array axis 1")
+        if not ((1) >= 1 and (1) <= b_mu_g_g_2["b"].shape[1]): _rk_check(((1 >= 1) & (1 <= b_mu_g_g_2["b"].shape[1])), "BoundsError: index outside array axis 2")
+        if not ((2) >= 1 and (2) <= b_mu_g_g_2["b"].shape[1]): _rk_check(((2 >= 1) & (2 <= b_mu_g_g_2["b"].shape[1])), "BoundsError: index outside array axis 2")
         ranef_mu_mu_g_g = b_mu_g_g_2["b"][g_level - 1, 0] + b_mu_g_g_2["b"][g_level - 1, 1] * x
         ppl_offset_mu = pop_mu["value"] + ranef_mu_mu_g_g
     if _entry in ("log_density", "log_likelihood"):
