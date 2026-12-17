@@ -63,3 +63,35 @@ end
     end
     @test_throws ErrorException BRM._brm_rk_plan(invalid)
 end
+
+# A data vector in a plain `~` prior's bounds is no evidence that the name is a
+# response with its column omitted (snag `rk-vector-for-sc-910d07cf`): whatever
+# else the data hold, one draw takes one bound per side. One bound per element
+# is the declared vector's, and a broadcast response keeps a bound per row.
+@testset "a data vector bounds elements and rows, never one draw" begin
+    vector_bound = (; lower_bound=[0.0, 0.1, 0.2], upper_bound=1.0)
+    for data in (merge(bounded_data, vector_bound), vector_bound)
+        @test !(:scale in BRM._rk_omitted_responses(bounded_data_builder(data)))
+        @test_throws "parameter `scale` lower bound" BRM._brm_rk_plan(bounded_data_builder(data))
+    end
+    restricted_builder = @brm begin
+        scale ~ restricted(Normal(0.0, 1.0), lower_bound, upper_bound)
+        y .~ Normal.(0.0, scale)
+    end
+    @test_throws "parameter `scale` lower bound" BRM._brm_rk_plan(
+        restricted_builder(merge(bounded_data, vector_bound)))
+
+    declared_builder = @brm begin
+        scale[1:3] .~ Normal.(0.0, 1.0; lower=lower_bound, upper=upper_bound)
+        y .~ Normal.(0.0, scale)
+    end
+    @test occursin("restricted.(Normal.(0.0, 1.0), lower_bound, upper_bound)",
+        bounded_emission(declared_builder, merge(bounded_data, vector_bound)))
+
+    row_builder = @brm begin
+        location ~ Normal(0.0, 1.0)
+        z .~ Normal.(location, 1.0; lower=lower_bound)
+        y .~ Normal.(location, 1.0)
+    end
+    @test BRM._rk_omitted_responses(row_builder(merge(bounded_data, vector_bound))) == (:z,)
+end

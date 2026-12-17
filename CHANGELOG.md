@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.52
+
+- RKBRMI refuses a data vector as a setting of one scalar prior by the
+  parameter's name again. `scale ~ Normal(0, 1; lower=lo)` with a vector `lo`
+  (also written `restricted(Normal(0, 1); lower=lo)`) says that the lower bound
+  of `scale` must be a number, and `L ~ LKJCholesky(K, eta)` with a vector `K`
+  or `eta` names the argument it refuses. From 0.3.46 the bound was accepted:
+  `scale` was taken for a response whose column the data omit, with one value
+  per entry of `lo`. For one bound per element, declare the vector:
+  `scale[1:n] .~ Normal.(0, 1; lower=lo)`. A broadcast response
+  (`z .~ Normal.(mu, 1; lower=lo)`) keeps a bound per row.
+
 ## 0.3.51
 
 - A record member's own observations are addressed by its key.
