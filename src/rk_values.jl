@@ -791,6 +791,10 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
                 !(head in _RK_ASSIGNMENT_CALLABLES)
             return true
         end
+        # The formula route has one `Beta` law. Any other spelling of its shapes,
+        # links or wrappers is an ordinary value law, not a refusal.
+        head === Beta && !_rk_beta_formula_law(program, rhs, collect(predictors)) &&
+            return true
         if head === LocationScale || (head isa Type && head <: UnivariateDistribution)
             reachable = _brm_reachable_operations(program,
                 _brm_prepared_references(_brm_prepare_expr(family)))
@@ -1028,6 +1032,37 @@ function _rk_formula_shape_argument(::Type{<:Beta}, arg, predictors)
             any(p -> _rk_beta_is_complement(mu, p), predictors))
     a, b = getargs(arg)
     shape(a, b) || shape(b, a)
+end
+
+# Whether a whole response law is the formula route's `Beta`: unwrapped,
+# `Beta(mu*kappa, (1-mu)*kappa)` with a `logit(mu)` predictor and one `kappa` in
+# both shapes, which is a number, a scalar or a `log(kappa)` predictor. Each
+# shape alone cannot tell: `mu*kappa2` is a formula spelling that does not match
+# `mu*kappa`.
+function _rk_beta_formula_law(program, law, predictors::Vector{Symbol})
+    law isa ExprColumn && getf(law) === Beta || return false
+    shapes = getargs(law)
+    length(shapes) == 2 || return false
+    all(s -> _rk_beta_product(s) && length(getargs(s)) == 2, shapes) || return false
+    first_factors, second_factors = map(getargs, shapes)
+    orders(factors) = (factors, reverse(factors))
+    any(orders(first_factors)) do (mu, kappa)
+        _rk_is_predictor_ref(mu, predictors) &&
+            _rk_authored_link(program, name(mu)) === :logit &&
+            (kappa isa Number || kappa isa NamedColumn) &&
+            (!_rk_is_predictor_ref(kappa, predictors) ||
+                _rk_authored_link(program, name(kappa)) === :log) &&
+            any(orders(second_factors)) do (complement, other)
+                _rk_beta_is_complement(complement, name(mu)) &&
+                    _rk_gamma_same_alpha(kappa, other)
+            end
+    end
+end
+# The link a predictor's declaration names, `nothing` if it is not a function.
+function _rk_authored_link(program, key::Symbol)
+    op = only(op for op in program.operations if op.name === key && op.role === :predictor)
+    link = first(_peel_lp_lhs(first(getargs(op.expression))))
+    link isa Function ? nameof(link) : nothing
 end
 
 # A bare-column reduction is scalar on the structural route. A computed
