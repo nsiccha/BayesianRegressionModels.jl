@@ -5,6 +5,17 @@ const _RK_LEGACY_COLLECTION_REPLAY = gensym(:legacy_collection_replay)
 _rk_legacy_collection_replay() =
     get(task_local_storage(), _RK_LEGACY_COLLECTION_REPLAY, false)::Bool
 
+# An expression in a component's prior (`LogNormal(log(g), 1)`) formerly held the
+# number of a scalar data input `g` instead of reading it. A fit saved then is
+# the same model: the replay writes such priors that way again to compare the
+# saved program (`_rk_checked_fitted_state`).
+const _RK_NUMBER_COMPONENT_INPUTS = gensym(:number_component_inputs)
+_rk_number_component_inputs() =
+    get(task_local_storage(), _RK_NUMBER_COMPONENT_INPUTS, false)::Bool
+# Thrown in that spelling only: the members' numbers differ, so it cannot write
+# the design, and no fit saved in it is this model's.
+struct _RKMembersDiffer <: Exception end
+
 struct _RKValuePlan
     regression::_RKStructuralPlan
     assignments::Tuple
@@ -1264,7 +1275,11 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     assignments = Tuple(operations[name] for name in program.order if haskey(operations, name))
     parameter_names = Set{Symbol}(p.name for p in prepared.parameters)
     assignment_names = Set{Symbol}(a.name for a in assignments)
-    union!(assignment_names, external_inputs)
+    # A prior reads a component's input as a value its caller computes, except a
+    # data scalar: that it reads by name, as at model scope, so one program serves
+    # every value and every member of a collection (user principle `0ikeidi`).
+    union!(assignment_names, _rk_number_component_inputs() ? external_inputs :
+        (input for input in external_inputs if !_rk_data_scalar(input, context.data)))
     consts = _rk_data_constants!(Dict{Symbol,Float64}(a.name => Float64(a.expression)
         for a in ordinary_assignments if a.expression isa Number), context.data)
     parameters = _rk_plan_parameters!(prepared, context.data, consts,

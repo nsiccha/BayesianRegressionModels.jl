@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.48
+
+- RKBRMI builds a record collection whose member prior computes an argument from
+  a record field, `scale ~ LogNormal(log(entry.guess), 1)`, when the records hold
+  different values. It failed with "component has different programs within a
+  collection variant", because the computed number was written into each member's
+  program. The prior now reads the field, so the members share one program. The
+  same holds for a bound and for a prior that also reads a parameter,
+  `LogNormal(a + log(entry.guess), 1)`.
+  - A component called on its own, `s ~ component(guess)`, also reads a scalar
+    data input in such a prior instead of holding its number. Another value runs
+    the same program. Densities are unchanged.
+  - A fitted state saved by an earlier version, with the number in its program,
+    still replays.
+
 ## 0.3.47
 
 - The embedded Laplace's mode search follows each unit's mode from the prior's

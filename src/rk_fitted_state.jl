@@ -1280,6 +1280,30 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
         earlier === nothing || return _rk_with_fitted_program(earlier,
             _rk_replay_statements(emitted, plan))
     end
+    # A component's prior formerly held the number of a scalar data input it
+    # reads in an expression (`_rk_number_component_inputs`). The saved program is
+    # compared in that spelling, whole, and replays as this BRM's. The numbers are
+    # the fit's, so a design with another value is refused.
+    if replan !== nothing && !_rk_number_component_inputs() && _rk_calls_components(plan)
+        numbered = task_local_storage(_RK_NUMBER_COMPONENT_INPUTS, true) do
+            previous = try
+                replan()
+            catch err
+                err isa _RKMembersDiffer || rethrow()
+                return nothing
+            end
+            old = _rk_emit_ast(previous; documentation)
+            _rk_replay_statements(old, previous) == _rk_replay_statements(emitted, plan) &&
+                return nothing
+            _, nearer = _rk_recognised_fitted_state(state, previous, old, documentation;
+                prefix, roles)
+            closest = _rk_closer_program(closest, nearer)
+            _rk_checked_fitted_state(state, previous, old, documentation; prefix, replan,
+                roles, refuse=false)
+        end
+        numbered === nothing || return _rk_with_fitted_program(numbered,
+            _rk_replay_statements(emitted, plan))
+    end
     # Earlier collection programs indexed parent margins with the fitted
     # table's row stride and omitted unread named returns. Compare the entire
     # former program before upgrading its spelling; its fit coordinates and
@@ -1315,6 +1339,12 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     # where the definitions end, whatever statement keeps it from replaying.
     refuse ? _rk_check_replay_program(closest...; prefix, exported=true) : nothing
 end
+
+# Whether a plan calls `@brm` components: as submodels, or in a plate's cells.
+_rk_calls_components(plan::_RKValuePlan) = !isempty(_rk_plan_kernels(plan)) ||
+    any(a -> a isa _RKPreparedSubmodelAssignment, plan.assignments)
+_rk_calls_components(plan::_RKHeldOutPlan) = _rk_calls_components(plan.parent)
+_rk_calls_components(_plan) = false
 
 # Before 0.2.363 a grouped HSGP's index embedded its ordered labels and its
 # block embedded their count. Re-emit that spelling only for comparison with
