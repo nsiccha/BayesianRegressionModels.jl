@@ -144,7 +144,8 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         all(p -> p.defs == head.defs && p.body == head.body &&
             keys(p.data) == keys(head.data) && p.bindings == head.bindings && p.fits == head.fits &&
             p.law == head.law, programs) ||
-            throw(ArgumentError("component `$(component.name)` has different programs within a collection variant"))
+            throw(_rk_number_component_inputs() ? _RKMembersDiffer() :
+                ArgumentError("component `$(component.name)` has different programs within a collection variant"))
         append!(defs, head.defs)
         append!(statements, head.body)
         append!(bound, head.bindings)
