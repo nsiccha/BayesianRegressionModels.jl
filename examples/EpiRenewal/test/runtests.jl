@@ -1013,7 +1013,8 @@ end
 # One population, operator by operator, as the RK C++ emitter sees it: the providers' entries, as
 # BRM calls them (each deciding its shape by the argument types, the seeding through `vcat`),
 # composed into one kernel, translated, compiled, and evaluated against the native kernel. The
-# kernel scores the counts twice, through the plain renewal and through a finite pool `pop`.
+# kernel scores the counts through the plain renewal, through a finite pool `pop`, through the
+# model's own rule (`infect`, EpiNow2's depletion chosen by the data) and through `do` kernels.
 module RKChain
 using ReactiveKernels
 import ReactiveKernels: plate
@@ -1023,7 +1024,10 @@ end
     EpiRenewal._rk_callable_source!(definitions, bindings, :seed_entry, EpiRenewal.seeded_history)
     EpiRenewal._rk_callable_source!(definitions, bindings, :renewal_entry, EpiRenewal.renewal, Val(3))
     EpiRenewal._rk_callable_source!(definitions, bindings, :pooled_entry, EpiRenewal.renewal, Val(3), Val((:pop,)))
+    EpiRenewal._rk_callable_source!(definitions, bindings, :ruled_entry, EpiRenewal.renewal, Val(3), Val((:infect,)))
+    EpiRenewal._rk_callable_source!(definitions, bindings, :ruled_do_entry, EpiRenewal.renewal, Val(4), Val((:infect,)))
     EpiRenewal._rk_callable_source!(definitions, bindings, :delay_entry, EpiRenewal.delay, Val(3))
+    EpiRenewal._rk_callable_source!(definitions, bindings, :delay_do_entry, EpiRenewal.delay, Val(4))
     EpiRenewal._rk_callable_source!(definitions, bindings, :nopast_entry, EpiRenewal.delay, Val(2))
     EpiRenewal._rk_observation_source!(definitions, bindings, :nb_law, EpiRenewal.nb_cases)
     for (name, value) in bindings
@@ -1035,7 +1039,8 @@ end
     end
     Core.eval(RKChain, :(ReactiveKernels.@kernel chain(log_I0::Float64, log_R::Vector{Float64},
             gen_pmf::Vector{Float64}, delay_pmf::Vector{Float64}, cases::Vector{Float64},
-            observed::Vector{Float64}, cluster::Float64, pop::Float64, H::Int64) = begin
+            observed::Vector{Float64}, cluster::Float64, pop::Float64, H::Int64,
+            pop_floor::Float64, use_pop::Int64, future_time::Int64) = begin
         R = exp.(log_R)
         past = seed_entry(log_I0, R, gen_pmf, H)
         I = renewal_entry(gen_pmf, R, past)
@@ -1043,17 +1048,32 @@ end
         pooled = pooled_entry(gen_pmf, R, past, pop)
         pooled_Y = delay_entry(delay_pmf, pooled, past)
         unseeded_Y = nopast_entry(delay_pmf, I)
+        n_time = length(cases)
+        ruled = ruled_entry(gen_pmf, R, past, (x, used, day) -> begin
+            left = max(pop - used, pop_floor)
+            use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+        end)
+        ruled_Y = delay_entry(delay_pmf, ruled, past)
+        ruled_do = ruled_do_entry(s -> gen_pmf[s], R, past, length(gen_pmf), (x, used, day) -> begin
+            left = max(pop - used, pop_floor)
+            use_pop == 2 || (use_pop == 1 && day > n_time - future_time) ? left * max(-expm1(-x / left), 0.0) : x
+        end)
+        ruled_do_Y = delay_do_entry(d -> delay_pmf[d + 1], ruled_do, past, length(delay_pmf))
         lp = sum(nb_law(cases[t], Y[t], cluster, observed[t]) +
             nb_law(cases[t], pooled_Y[t], cluster, observed[t]) +
-            nb_law(cases[t], unseeded_Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
+            nb_law(cases[t], unseeded_Y[t], cluster, observed[t]) +
+            nb_law(cases[t], ruled_Y[t], cluster, observed[t]) +
+            nb_law(cases[t], ruled_do_Y[t], cluster, observed[t]) for t in 1:length(cases); init = 0.0)
         return lp
     end))
     data = Page.renewal_single_data()
     log_R = log(1.3) .+ 0.05 .* randn(Xoshiro(3), length(data.cases))
     args = (3.9, log_R, Float64.(data.gen_pmf), Float64.(data.delay_pmf), Float64.(data.cases),
-            Float64.(data.observed), 0.1, 2e4, 14)
-    native = ReactiveKernels.prepare(Base.invokelatest(getfield, RKChain, :chain))(args...)
-    @test isfinite(native)
+            Float64.(data.observed), 0.1, 2e4, 14, 1.0)
+    # no depletion, depletion on the last 14 days, depletion on every day
+    prepared = ReactiveKernels.prepare(Base.invokelatest(getfield, RKChain, :chain))
+    natives = [prepared(args..., use_pop, 14) for use_pop in 0:2]
+    @test all(isfinite, natives) && allunique(natives)
     source = ReactiveKernels.cpp_source(Base.invokelatest(getfield, RKChain, :chain);
         want=:lp, runtime=:portable, name=:epi_chain)
     clang = Sys.which("clang++")
@@ -1066,16 +1086,20 @@ end
             run(`$clang -std=c++17 -O2 -fPIC -fno-exceptions -shared $file -o $library`)
             handle = Libdl.dlopen(library)
             try
-                log_I0, log_R, gen, delay_pmf, cases, observed, cluster, pop, H = args
-                value = Ref(0.0)
-                status = GC.@preserve log_R gen delay_pmf cases observed ccall(
-                    Libdl.dlsym(handle, :epi_chain), Cint,
-                    (Float64, Ptr{Float64}, Int64, Ptr{Float64}, Int64, Ptr{Float64}, Int64,
-                     Ptr{Float64}, Int64, Ptr{Float64}, Int64, Float64, Float64, Int64, Ref{Float64}),
-                    log_I0, log_R, length(log_R), gen, length(gen), delay_pmf, length(delay_pmf),
-                    cases, length(cases), observed, length(observed), cluster, pop, H, value)
-                @test status == 0
-                @test value[] ≈ native rtol=1e-12
+                log_I0, log_R, gen, delay_pmf, cases, observed, cluster, pop, H, pop_floor = args
+                for (use_pop, native) in zip(0:2, natives)
+                    value = Ref(0.0)
+                    status = GC.@preserve log_R gen delay_pmf cases observed ccall(
+                        Libdl.dlsym(handle, :epi_chain), Cint,
+                        (Float64, Ptr{Float64}, Int64, Ptr{Float64}, Int64, Ptr{Float64}, Int64,
+                         Ptr{Float64}, Int64, Ptr{Float64}, Int64, Float64, Float64, Int64,
+                         Float64, Int64, Int64, Ref{Float64}),
+                        log_I0, log_R, length(log_R), gen, length(gen), delay_pmf, length(delay_pmf),
+                        cases, length(cases), observed, length(observed), cluster, pop, H,
+                        pop_floor, use_pop, 14, value)
+                    @test status == 0
+                    @test value[] ≈ native rtol=1e-12
+                end
             finally
                 Libdl.dlclose(handle)
             end
