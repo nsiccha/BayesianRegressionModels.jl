@@ -16,6 +16,17 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
 
 Enzyme.require_dogfood_repairs(:fftw_complex_transforms, :complex_power_derivatives)
 
+# A small grid stores its matrix (`brm_hsgp_transform_pays`). These testsets
+# build their models with the transform on every uniform grid, so that small
+# models compare it with the stored matrix.
+macro transform_testset(label, body)
+    esc(:(@stestset $label begin
+        BRM._rk_with_hsgp_transform() do
+            $body
+        end
+    end))
+end
+
 const _U_N = 24
 const _U_XU = collect(range(-1.5, 2.5; length=_U_N))
 const _U_XI = sort(collect(range(-1.5, 2.5; length=_U_N)) .+ 0.03 .* sin.(1:_U_N))
@@ -115,7 +126,7 @@ function _check_uniform_variant(builder, data_uni, data_irr;
     end
 end
 
-@stestset "1D uniform-grid ungrouped sine kernels, Enzyme Reverse and JAX" begin
+@transform_testset "1D uniform-grid ungrouped sine kernels, Enzyme Reverse and JAX" begin
     _check_uniform_variant(
         d -> @brm(d, begin mu ~ 1 + hsgp(x; k=8); y .~ Normal.(mu, 0.5) end),
         _U_BASE_U, _U_BASE_I; check_enzyme=true)
@@ -130,7 +141,7 @@ end
         _U_BASE_U, _U_BASE_I)
 end
 
-@stestset "1D uniform-grid periodic kernel, Enzyme Reverse and JAX" begin
+@transform_testset "1D uniform-grid periodic kernel, Enzyme Reverse and JAX" begin
     _check_uniform_variant(
         d -> @brm(d, begin mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=P); y .~ Normal.(mu, 0.5) end),
         _U_BASE_U, _U_BASE_I; check_enzyme=true)
@@ -139,7 +150,7 @@ end
         _U_BASE_U, _U_BASE_I)
 end
 
-@stestset "1D uniform-grid ungrouped clamp, anchor, mask and projections" begin
+@transform_testset "1D uniform-grid ungrouped clamp, anchor, mask and projections" begin
     _check_uniform_variant(
         d -> @brm(d, begin mu ~ 1 + hsgp(x; k=7, extrapolate=:clamp, anchor=A, rows=mask); y .~ Normal.(mu, 0.5) end),
         _U_BASE_U, _U_BASE_I)
@@ -157,7 +168,7 @@ end
         _U_BASE_U, _U_BASE_I; check_jax=false)
 end
 
-@stestset "1D uniform-grid ungrouped at/multiply and k=0" begin
+@transform_testset "1D uniform-grid ungrouped at/multiply and k=0" begin
     _check_uniform_variant(
         d -> @brm(d, begin mu ~ 1 + hsgp(x; k=7, at=idx, multiply=mult); y .~ Normal.(mu, 0.5) end),
         _U_BASE_U, _U_BASE_I)
@@ -166,7 +177,7 @@ end
         merge(_U_BASE_U, (; K=0)), merge(_U_BASE_I, (; K=0)))
 end
 
-@stestset "1D uniform-grid ungrouped cov_by" begin
+@transform_testset "1D uniform-grid ungrouped cov_by" begin
     # One cov_by program and one JAX module serve both sine (code=1) and
     # periodic (code=3) kernels across uniform and irregular grids.
     cov_builder(d) = @brm d begin
@@ -210,7 +221,7 @@ end
     end
 end
 
-@stestset "1D uniform-grid grouped by= panel and interleaved" begin
+@transform_testset "1D uniform-grid grouped by= panel and interleaved" begin
     _check_uniform_variant(
         d -> @brm(d, begin mu ~ 1 + hsgp(x; k=6, by=g); y .~ Normal.(mu, 0.5) end),
         _U_PANEL_U, _U_PANEL_I; check_enzyme=true)
@@ -222,7 +233,7 @@ end
         inter_u, _U_PANEL_I; check_fs=false)
 end
 
-@stestset "1D uniform-grid grouped by= projections" begin
+@transform_testset "1D uniform-grid grouped by= projections" begin
     _check_uniform_variant(
         d -> @brm(d, begin mu ~ 1 + hsgp(x; k=6, by=g, orthogonal_to=:intercept); y .~ Normal.(mu, 0.5) end),
         _U_PANEL_U, _U_PANEL_I)
@@ -231,7 +242,7 @@ end
         _U_PANEL_U, _U_PANEL_I)
 end
 
-@stestset "1D uniform-grid grouped by= hyper-predictors and multigroup" begin
+@transform_testset "1D uniform-grid grouped by= hyper-predictors and multigroup" begin
     _check_uniform_variant(
         d -> @brm(d, begin
             mu ~ 1 + hsgp(x; k=5, by=g)
@@ -244,7 +255,7 @@ end
         _U_PANEL_U, _U_PANEL_I; check_fs=false)
 end
 
-@stestset "1D uniform-grid edge prediction grids and non-snapping replay" begin
+@transform_testset "1D uniform-grid edge prediction grids and non-snapping replay" begin
     builder(d) = @brm d begin
         mu ~ 1 + hsgp(x; k=9, domain=(-3.0, 4.0))
         y .~ Normal.(mu, 0.5)
@@ -304,24 +315,33 @@ end
     @test !occursin("brm_hsgp_uniform_grid", prog_2d)
 end
 
-@stestset "RKBRMI 1D uniform-grid prepared storage scales O(n + M) at n = M up to 3200" begin
-    for (label, builder) in (
-        ("exp_quad", d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0)); y .~ Normal.(mu, 0.5) end)),
-        ("periodic", d -> @brm(d, begin mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=5.0); y .~ Normal.(mu, 0.5) end)),
-        ("orthogonal_to=:intercept", d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0), orthogonal_to=:intercept); y .~ Normal.(mu, 0.5) end)),
+@stestset "RKBRMI uses the transform where it costs less, and its storage then grows with n + M" begin
+    for (label, columns, builder) in (
+        ("exp_quad", 1, d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0)); y .~ Normal.(mu, 0.5) end)),
+        ("periodic", 2, d -> @brm(d, begin mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=5.0); y .~ Normal.(mu, 0.5) end)),
+        ("orthogonal_to=:intercept", 1, d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0), orthogonal_to=:intercept); y .~ Normal.(mu, 0.5) end)),
     )
-        sizes = Int[]
-        for n in (50, 200, 800, 3200)
+        # The bytes of the prepared log density, and its value against the dense program.
+        function prepared(n, K; build=f -> f())
             x = collect(range(-2.0, 2.0; length=n))
-            d = (; x, y=0.3 .* sin.(x), K=n)
-            rk = RKBRMI(builder(d))
+            d = (; x, y=0.3 .* sin.(x), K)
+            rk = build(() -> RKBRMI(builder(d)))
             q = prepare_query(rk.model, rk_bound_plan(rk), :sampler)
             u = 0.05 .* randn(Xoshiro(11), rk.model.layout.total)
-            @test isfinite(Base.invokelatest(q, u))
-            push!(sizes, Base.summarysize(q))
+            Base.summarysize(q), Base.invokelatest(q, u)
         end
-        # Dense PHI alone at n = M = 3200 is 81.9 MB (sine) / 163.8 MB (periodic).
-        @test sizes[4] < 15_000_000
-        @test sizes[4] < 6.0 * sizes[3]
+        # Few basis functions, or a small grid: the matrix is stored.
+        for (n, K) in ((200, 20), (800, 50), (200, 200))
+            stored, lp = prepared(n, K)
+            small, lp_transform = prepared(n, K; build=BRM._rk_with_hsgp_transform)
+            @test stored > 8 * columns * n * K
+            n * K > 2000 && @test small < stored
+            @test lp ≈ lp_transform rtol=1e-10
+        end
+        # One basis function per row: the transform takes over, with no switch.
+        # The matrix alone is 81.9 MB (sine) or 163.8 MB (periodic) at 3200.
+        @test first(prepared(3200, 3200)) < 15_000_000
+        sizes = [first(prepared(n, n; build=BRM._rk_with_hsgp_transform)) for n in (800, 3200)]
+        @test sizes[2] < 6.0 * sizes[1]
     end
 end

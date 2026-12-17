@@ -5274,6 +5274,12 @@ const _RK_DENSE_HSGP_PROGRAM = gensym(:dense_hsgp_program)
 _rk_dense_hsgp() = get(task_local_storage(), _RK_DENSE_HSGP_PROGRAM, false)::Bool
 _rk_with_dense_hsgp(f) = task_local_storage(f, _RK_DENSE_HSGP_PROGRAM, true)
 
+# Emit one-axis HSGP terms that use the transform on every uniform grid, however
+# small. Tests compare the transform with the stored matrix under this switch.
+const _RK_HSGP_TRANSFORM_PROGRAM = gensym(:hsgp_transform_program)
+_rk_hsgp_transform() = get(task_local_storage(), _RK_HSGP_TRANSFORM_PROGRAM, false)::Bool
+_rk_with_hsgp_transform(f) = task_local_storage(f, _RK_HSGP_TRANSFORM_PROGRAM, true)
+
 # A member of a component repeated over records names every smooth term as
 # SBBRMI names its carrier: for its axes, and for its predictor as well where
 # the axes repeat, also where the predictor is that one term. The member's

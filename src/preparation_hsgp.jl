@@ -1076,6 +1076,20 @@ _brm_hsgp_masked_group(group::NamedTuple, mask) = (; idx=group.idx[mask], group.
     (ok, x0, dx)
 end
 
+# Whether evaluating a basis on a uniform grid by chirp-z transforms is expected
+# to cost less than a product with its stored matrix. `entries` is the matrix's
+# size; each of `transforms` transforms takes `modes` coefficients to `points`
+# grid points, work that grows as `N * log(N)` for `N = points + modes`. In
+# gradients of whole formula models one unit of it cost as much as 125 matrix
+# entries while the matrix fitted the processor's cache, and as much as 34
+# beyond about 2 million entries (16 MB).
+@_brm_source function brm_hsgp_transform_pays(entries::Integer, points::Integer,
+        modes::Integer, transforms::Integer)
+    N = Float64(points + modes)
+    stored = Float64(entries)
+    stored > (stored > 2.0e6 ? 34.0 : 125.0) * Float64(transforms) * N * log(max(N, 2.0))
+end
+
 # Classify whether every entry of a one-axis coordinate vector `x` (length `n`)
 # lies on a single shared finite uniform grid `x0 .+ (0:(T - 1)) .* dx` of length
 # `T >= 2` with `G * T <= 4 * n`, so grouped (`by=`) evaluation stays linear in

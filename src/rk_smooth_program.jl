@@ -775,6 +775,14 @@ function _rk_ast_hsgp_periodic_frequencies!(definitions, taken)
         Any[:basis], body; kernel=true, doc)
 end
 
+# When a prepare kernel below uses the transform: on a uniform grid, where
+# `brm_hsgp_transform_pays` expects it to cost less than the stored matrix.
+# `_rk_with_hsgp_transform` leaves out the size rule, for tests on small grids.
+_rk_hsgp_transform_condition(entries, points, transforms) = _rk_hsgp_transform() ?
+    :(is_uni_grid && M > 0) :
+    :(is_uni_grid && M > 0 &&
+        brm_hsgp_transform_pays($entries, $points, M, $transforms))
+
 # Prepare one-axis sine-basis evaluation: detect a strict finite uniform grid,
 # plan `FourierTools.plan_czt` with zero dense matrix materialization on uniform
 # grids, and fall back to exact dense eigenfunctions on irregular, empty,
@@ -786,7 +794,7 @@ function _rk_ast_hsgp_sine_prepare!(definitions, taken; empty::Bool=false)
         axis_f = Float64.(axis)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 1))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width)
         L = Float64(width[1])
@@ -820,7 +828,7 @@ function _rk_ast_hsgp_grouped_sine_prepare!(definitions, taken; empty::Bool=fals
         axis_f = Float64.(axis)
         (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
         M = Int(modes[1])
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :grid_T, :n_groups))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width)
         L = Float64(width[1])
@@ -854,7 +862,7 @@ function _rk_ast_hsgp_periodic_prepare!(definitions, taken)
         axis_f = Float64.(axis)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(2 * length(axis_f) * M), :(length(axis_f)), 1))
         n_out = use_czt ? length(axis_f) : 0
         n_in = use_czt ? M : 0
         w0 = 2pi / Float64(period[1])
@@ -888,7 +896,7 @@ function _rk_ast_hsgp_grouped_periodic_prepare!(definitions, taken)
         axis_f = Float64.(axis)
         (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
         M = Int(modes[1])
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(2 * length(axis_f) * M), :grid_T, :n_groups))
         n_out = use_czt ? grid_T : 0
         n_in = use_czt ? M : 0
         w0 = 2pi / Float64(period[1])
@@ -922,7 +930,7 @@ function _rk_ast_hsgp_cyclic_prepare!(definitions, taken; empty::Bool=false)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
         is_periodic = spectrum[4] == 3
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 1))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width, period, spectrum)
         L = Float64(width[1])
@@ -954,7 +962,7 @@ function _rk_ast_hsgp_grouped_cyclic_prepare!(definitions, taken; empty::Bool=fa
         (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
         M = Int(modes[1])
         is_periodic = spectrum[4] == 3
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :grid_T, :n_groups))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width, period, spectrum)
         L = Float64(width[1])
@@ -990,7 +998,7 @@ function _rk_ast_hsgp_sine_adjoint!(definitions, taken; empty::Bool=false)
         w_f = Float64.(weights)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 1))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width)
         L = Float64(width[1])
@@ -1023,7 +1031,7 @@ function _rk_ast_hsgp_grouped_sine_adjoint_prepare!(definitions, taken; empty::B
         axis_f = Float64.(axis)
         (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
         M = Int(modes[1])
-        use_czt = is_uni_grid && M > 0
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :grid_T, :n_groups))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width)
         L = Float64(width[1])
