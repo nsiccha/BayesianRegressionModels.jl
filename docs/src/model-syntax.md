@@ -463,7 +463,8 @@ submodel=(:meters, :left))`. For a member with a formula predictor, use
 term parameters, such as `parameter=:basis_weights` on a time smooth.
 For a shared intercept margin, `brm_ranef_sd_coordinates(descriptor,
 :shift, names; id=:p, submodel=(:meters, :left))` selects the fitted
-between-site standard deviation for the member's `shift` predictor. When
+between-site standard deviation for the member's `shift` predictor, with the
+link of that predictor. When
 that SD is measured against a parameter of the member, it is the product of two
 coordinates: add `relative=true` to get both, or read the SD and the site
 effects from `brm_ranef_draws(descriptor, draws, names; id=:p)`.

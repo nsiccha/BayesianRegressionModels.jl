@@ -18,16 +18,26 @@ Base.getindex(c::_BRMMemberCodes, i::Int) = c.rows[i]
 Base.IndexStyle(::Type{_BRMMemberCodes}) = IndexLinear()
 _brm_fit_levels(c::_BRMMemberCodes) = collect(eachindex(c.keys))
 
+# The member margins of every parent block, one entry per member statement and
+# group of members that share it.
+function _brm_member_codes(brmi)
+    out = _BRMMemberCodes[]
+    for column in _brm_operation_values(brmi)
+        column isa NamedColumn && parent(column) isa DataColumn || continue
+        codes = parent(parent(column))
+        codes isa _BRMMemberCodes && push!(out, codes)
+    end
+    out
+end
+
 # The margins of block `id` that a member measures in a quantity of its own:
 # `margin`, the position in `ranefcoefnames(brmi, id)`; `member`, the member's
 # `(collection, key)`; and `reference`, the quantity's name in the member. The
 # block holds such a margin divided by the reference.
 function _brm_member_references(brmi, id::Symbol)
     out = NamedTuple{(:margin, :member, :reference),Tuple{Int,Tuple{Symbol,Union{Int,Symbol}},Symbol}}[]
-    for column in _brm_operation_values(brmi)
-        column isa NamedColumn && parent(column) isa DataColumn || continue
-        codes = parent(parent(column))
-        codes isa _BRMMemberCodes && codes.id === id && !isnothing(codes.reference) || continue
+    for codes in _brm_member_codes(brmi)
+        codes.id === id && !isnothing(codes.reference) || continue
         margins = findall(m -> m.predictor === codes.predictor, ranefcoefnames(brmi, id))
         for (margin, key) in zip(margins, codes.keys)
             push!(out, (; margin, member=(codes.collection, key), codes.reference))
