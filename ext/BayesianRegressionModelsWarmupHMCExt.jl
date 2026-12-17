@@ -3412,20 +3412,26 @@ correlated block (at least two margins) has nothing to order and gets exactly
 the `:declared` wrapper. [`adaptive_centering_controls`](@ref) reports every
 cell's control and, for random-effect cells, its place in the current order.
 
-With `scale_centering = true` (WarmupHMC 0.3.43 or later),
-`WarmupHMC.adaptive_warmup_mcmc` and `completion_warmup_mcmc` sample every
-wrapper above that scores cell by cell. A cell's centering may then follow its
-own sampled scale as a `WarmupHMC.ScaleCentered` midpoint. BRM's scoring reads
-such a source, and scores such a candidate, at the cell's log-scale through
+Default warm-up can fail on a `cdar` walk whose innovations are small compared
+with the noise in the data: check R-hat, divergences and effective sample sizes
+before using the draws.
+
+Do not use WarmupHMC's `scale_centering = true` in new work. WarmupHMC 0.3.48
+deprecates it, because it chooses the centering from a first run whose draws it
+discards. For existing code that still passes it: `WarmupHMC.adaptive_warmup_mcmc`
+and `completion_warmup_mcmc` (0.3.43 or later) accept it for every wrapper above
+that scores cell by cell. A cell's centering may then follow its own sampled
+scale as a `WarmupHMC.ScaleCentered` midpoint. BRM's scoring reads such a
+source, and scores such a candidate, at the cell's log-scale through
 `WarmupHMC.centering_at`. A cell that reads no other cell and that no other
 cell reads scores exactly as WarmupHMC's own score; a correlated block's cell
-still uses no other cell's control. With WarmupHMC 0.3.47 or later,
-`scale_centering = true` also widens `cdar_coordinates = :level` Markov chains
-with scale-dependent midpoints; Enzyme reverse differentiation requires the
-dogfood build carrying `:boxed_constant_argument_slot` (`5296a321` or later).
-WarmupHMC refuses `scale_centering` for the wrappers
-of `ranef_order = :learned`, sampled totals and `s2z_rule = :fisher`: their
-window rule chooses every control itself, so no per-cell midpoint reaches it.
+still uses no other cell's control. With WarmupHMC 0.3.47 or later, it also
+widens `cdar_coordinates = :level` Markov chains with scale-dependent
+midpoints; Enzyme reverse differentiation requires the dogfood build carrying
+`:boxed_constant_argument_slot` (`5296a321` or later). WarmupHMC refuses
+`scale_centering` for the wrappers of `ranef_order = :learned`, sampled totals
+and `s2z_rule = :fisher`: their window rule chooses every control itself, so no
+per-cell midpoint reaches it.
 
 This changes coordinates, not the statistical model or its priors. Conditional
 on a block's `C = diag(tau) * L`, an intermediate source coordinate is Gaussian
