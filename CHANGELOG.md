@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.55
+
+- `brm_description` describes a model that reads a data column named like a
+  keyword of a prior BRM generates, for example `n` beside a grouped HSGP
+  (`hsgp(x; by = g)`). It failed with a `MethodError` converting the column's
+  value to a `Symbol`.
+
 ## 0.3.54
 
 - RKBRMI builds a record collection whose member prior computes an argument from
