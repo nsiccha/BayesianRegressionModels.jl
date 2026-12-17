@@ -3045,12 +3045,20 @@ source. Those pages find the declaration and the helper prelude by text markers
 such as `StanBlocks.@deffun @juliacompat begin`, so a changed marker fails here
 and not only in the Docs workflow. It also checks the Stan pane with `stanc`.
 On ReactiveKernels 0.1.180 or later it checks that the JAX pane holds the
-emitted module rather than the emission error. Its first testset renders the
-joint grouping-projection example of `docs/src/terms-reference.md`. While the
-exporter refuses that model (ReactiveKernels todo `0lmbc0a`), the test
-requires the JAX pane to read "This model has no JAX module yet." followed by
-the exporter's own `JAXEmissionError`, not a particular message. Once the
-model translates, it requires the emitted module.
+emitted module rather than the emission error.
+
+The same file checks both comparisons in `docs/src/adaptive-centering.md`
+(Eight Schools and HSGP). It finds Stan by language, runs `stanc`, and checks
+that the displayed SLIC body calls the configured submodels shown above it.
+For the grouping projection in `docs/src/terms-reference.md`, the JAX pane
+must show the emitted module or the exporter's own `JAXEmissionError`.
+
+The page tests load `Main.BRMDocsComparisons` once, as Documenter does.
+Run them together with
+
+```sh
+julia --project=test test/run.jl docs_model_pages renewal_docs_page space_time_fields_docs_page variational_inference_docs_page
+```
 
 `api_docstrings.jl` parses every `@docs` block in `docs/src/api.md` and verifies
 that each listed binding has a docstring registered in `BayesianRegressionModels`

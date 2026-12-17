@@ -7,14 +7,14 @@
 # summary table under research/space_time_fields/results/ must render, and each
 # figure must emit the `brm-figure` payload the page runtime draws.
 using Test, Markdown, BayesianRegressionModels, StanBlocks
-include(joinpath(@__DIR__, "..", "docs", "backend_comparisons.jl"))
+include("docs_page_support.jl")
 const SPATIAL_PAGE = joinpath(@__DIR__, "..", "docs", "src", "spatial-fields.md")
 
 @testset "spatial example: model, summaries and figures" begin
     @test BRMDocsComparisons.validate_no_bypasses([SPATIAL_PAGE]) === nothing
     @test BRMDocsComparisons.validate_generated_templates([SPATIAL_PAGE]) === nothing
     page_module = Module(gensym(:SpatialDocs))
-    blocks = [m.captures[1] for m in eachmatch(r"(?ms)^```@eval[^\n]*\n(.*?)^```\s*$", read(SPATIAL_PAGE, String))]
+    blocks = docs_eval_blocks(read(SPATIAL_PAGE, String))
     comparisons = 0
     figures = 0
     for (index, block) in enumerate(blocks)
@@ -23,9 +23,7 @@ const SPATIAL_PAGE = joinpath(@__DIR__, "..", "docs", "src", "spatial-fields.md"
         rendered = BRMDocsComparisons.evaluate_source(page_module, block)
         if occursin("Main.BRMDocsComparisons.comparison(", block)
             comparisons += 1
-            @test rendered isa Markdown.MD
-            stan = only([x.code for x in rendered.content if x isa Markdown.Code && x.language == "stan"])
-            @test StanBlocks.stanc_check(stan; warn_pedantic=false).ok
+            check_stan_pane(rendered)
         elseif occursin("Main.BRMDocsComparisons.results_table(", block)
             @test any(x -> x isa Markdown.Table, rendered.content)
         elseif occursin("Main.BRMDocsComparisons.source_code_region(", block)

@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.45
+## 0.3.46
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
   ReactiveKernelsPPL 0.2.52 or later. Move both pins with the BRM pin.
@@ -68,15 +68,15 @@ instead of failing at run time.
   coordinates keep their names and, with the two exceptions below, their
   order; the density is unchanged.
 - **Breaking:** two kinds of coordinates change place, because the term that
-  reads them stood first through 0.3.44:
+  reads them stood first before BRM 0.3.46:
   - a sampled value that the prior of an `hsgp` or `gmrf` term reads stands
     before that term's hyperparameters, with the sampled parameters declared
     above it: `s0` in `sd(mu, hsgp(x)) ~ Exponential(s0)`, or in the scale or
-    length-scale prior of a `gmrf` field. Through 0.3.44 the term's
+    length-scale prior of a `gmrf` field. Before BRM 0.3.46 the term's
     hyperparameters came first. `brm_laplace_problem` names its population
     coordinates in the same order;
   - the correlation factor `Omega` of `hsgp(x; by=g, cor=Omega)` stands
-    before the coefficients of the term that reads it. Through 0.3.44 it came
+    before the coefficients of the term that reads it. Before BRM 0.3.46 it came
     after every block.
 
   Read draws by coordinate name (`rk_draw_values`, the names of
@@ -133,7 +133,7 @@ instead of failing at run time.
   marginal law as before, and `b_<id>_<g>_rest`, the completion of the other
   margins, which RKPPL draws after the fit. A `@plate` cell keeps every
   statement; before, a cell lost the statements only an omitted response reads.
-- **Breaking:** a fitted state stored by BRM 0.3.44 or earlier from a fit with
+- **Breaking:** a fitted state stored before BRM 0.3.46 from a fit with
   an omitted response, or with a declaration no response reads, holds the
   program BRM cut down then. `RKBRMI(source, state)` recognises it when that
   program is this BRM's without the statements no likelihood reads, in either
@@ -144,7 +144,7 @@ instead of failing at run time.
   the fit. A state with every response observed is read as before.
 - **Breaking:** a checkpoint, a carried posterior and a filter name their model
   by its program (`brm_smc`, the streaming and filter extensions, an NLME SVI
-  state). One written by 0.3.44 is not resumed where the program changed: a
+  state). One written before BRM 0.3.46 is not resumed where the program changed: a
   fit with an omitted response or a declaration no response reads, an
   `ar(...)` term, or a block that reads a value sampled below it. Other models
   keep their identity.
@@ -154,7 +154,7 @@ instead of failing at run time.
   from that fit's draws and redraws `y`
   (`prepare_predictive(rk.model, rk_bound_plan(rk))`).
   `rk_logdensity_problem` and the pointwise and likelihood readers refuse it;
-  to fit without a response, omit its column. Through 0.3.44 the program
+  to fit without a response, omit its column. Before BRM 0.3.46 the program
   dropped the held-out observation statement and could be sampled, with a
   parameter only the held-out response reads drawn from its prior by the
   sampler. ReactiveKernelsPPL does not sample a parameter no likelihood reads.
@@ -174,6 +174,20 @@ instead of failing at run time.
 - An assignment no response reads is a graph value also when it reads data
   (`w = sigma .* elapsed`): `rk_draw_values` reads it at fitted draws, on the
   fit's rows and on a replay's. It failed with `kernel has no port` before.
+
+## 0.3.45
+
+- `adaptive_centering_problem(...; cdar_coordinates = :level)` now keeps each
+  `cdar` walk in deviations from its baseline inside the fixed map
+  (`brm_cdar_deviations_v2`) and passes the baseline as the `MarkovChain`
+  offset, preserving tiny innovations near the innovation endpoint instead of
+  cancelling them against a nonzero level in floating-point arithmetic.
+  Checkpoints written under the earlier `brm_cdar_levels_v1` map migrate on
+  resume when the frame matches.
+- Raised the `WarmupHMC` compat floor and pin to `0.3.47` (whole-chain
+  innovation comparison in default warm-up and opt-in `scale_centering = true`
+  on `cdar` level chains; test environment Enzyme dogfood pin updated to
+  `5296a321` with `:boxed_constant_argument_slot`).
 
 ## 0.3.44
 
