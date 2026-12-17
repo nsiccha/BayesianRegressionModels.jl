@@ -30,7 +30,6 @@ using Bessels: besselk, besselk0, besselk1
 import SparseArrays
 import PowerScaling
 import FixedEffects
-import FourierTools
 # Fitting-time packages (KLU, Krylov, KrylovKit, LimitedLDLFactorizations,
 # MCMCDiagnosticTools, MUMPS, SelectedInversion, SparseMatrixColorings) are weak
 # dependencies: a consumer that fits loads them, and BRM's extension for each;
