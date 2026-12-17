@@ -28,7 +28,8 @@ instead of failing at run time.
   cannot establish the values the fit used. Export the state again from the
   original fit with `brm_fitted_state`, or refit. A state that omitted a whole
   generated call still opens, and so does one with the computed number in its
-  program (see 0.3.54), because that number is the fit's.
+  program (see 0.3.54), because that number is the fit's. A design with another
+  number is refused as changed data, not as a file to export again.
 - A column can supply a predictor and a prior at the same time. With
   `mu ~ 0 + x` and `z ~ MvNormal(x, 0.8)`, a frozen replay reads the new rows
   of `x` for `mu` and keeps the fitted mean of `z`, also when the new design

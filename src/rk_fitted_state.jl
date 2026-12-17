@@ -1447,7 +1447,11 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
                 return nothing
             _, nearer = _rk_recognised_fitted_state(state, previous, old, documentation;
                 prefix, roles)
-            closest = _rk_closer_program(closest, nearer)
+            # Such a program lists no component prior inputs either. Against a
+            # design with another number it first differs where this BRM's
+            # spelling does, at that prior, but by the number alone: the
+            # refusal is the changed data's, not a missing input's.
+            closest = _rk_closer_program(closest, nearer; shared=true)
             _rk_checked_fitted_state(state, previous, old, documentation; prefix, replan,
                 roles, refuse=false)
         end
@@ -1685,8 +1689,23 @@ function _rk_defines_frozen(emitted, frozen)
     all(in(defined), keys(frozen.values))
 end
 
-_rk_closer_program(a, b) =
-    _rk_first_program_difference(b...) > _rk_first_program_difference(a...) ? b : a
+# Of two (stored, replay) pairs, the one whose replay agrees longer with the
+# stored program. With `shared`, at the same first difference, the one with fewer
+# statements only one side has.
+function _rk_closer_program(a, b; shared::Bool=false)
+    ka, kb = _rk_first_program_difference(a...), _rk_first_program_difference(b...)
+    shared && ka == kb &&
+        return _rk_unshared_statements(b...) < _rk_unshared_statements(a...) ? b : a
+    kb > ka ? b : a
+end
+
+# How many statements one program has and the other lacks, repeats counted.
+function _rk_unshared_statements(fitted, replay)
+    counts = Dict{String,Int}()
+    foreach(line -> counts[line] = get(counts, line, 0) + 1, fitted)
+    foreach(line -> counts[line] = get(counts, line, 0) - 1, replay)
+    sum(abs, values(counts); init=0)
+end
 
 # `state` with `program` as the program it stores, every other field as it is.
 _rk_with_fitted_program(state::BRMFittedState, program) = BRMFittedState(
