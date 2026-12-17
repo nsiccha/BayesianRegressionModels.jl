@@ -571,6 +571,14 @@ along its coordinate, and covers a nested call and a call whose input is a
 number. The SD case is also checked on `RKBRMI`. It accepts testset substring
 filters; run it as a standalone script in the test environment.
 
+`component_prior_scalar_fields.jl` checks component priors that compute an
+argument or a bound from a scalar data input, such as
+`LogNormal(log(entry.guess), 1)`, on `RKBRMI`: members of a record collection
+with different values share one program, with densities and gradients compared
+with an independent density. It also replays fitted states whose program holds
+the number instead of the input. It accepts testset substring filters; run it as
+a standalone script in the test environment.
+
 `component_start_values.jl` checks native component-local starts, recursive
 scalar prior medians, repeated and nested call paths, constrained values,
 explicit precedence, numeric-base preservation and input immutability.
