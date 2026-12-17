@@ -179,7 +179,7 @@ end
     @test count(==(:shared_latent), brm_nlme_view(rk; SHARES_NESTED...).role) == 0
 end
 
-@stestset "a regression-plan mi(y) lowers the same under every spelling" begin
+@stestset "an mi(y) that nothing reads lowers the same under every spelling" begin
     g = repeat(1:4, inner=6)
     x = collect(range(0.0, 1.0; length=length(g)))
     y = Union{Missing,Float64}[i % 5 == 0 ? missing : 0.3 * x[i] + 0.1 * sin(i)
@@ -191,7 +191,10 @@ end
     end
     data = (; g, x, y)
     centred = RKBRMI(model(data))
-    @test centred.plan isa BRM._RKStructuralPlan
+    # The plan states the completion; its entries are generated, so every
+    # spelling of them is the same fit.
+    @test only(centred.plan.completions).source === :y
+    @test !any(n -> startswith(string(n), "y."), coordinate_names(centred.model.layout))
     check_same_density(centred, RKBRMI(model(data); completions=:noncentered))
     check_same_density(centred, RKBRMI(model(data); completions=(:y,)))
     @test_throws "`x`, which is not a completion" RKBRMI(model(data); completions=(:x,))
