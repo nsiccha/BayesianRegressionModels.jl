@@ -1129,7 +1129,7 @@ function _rk_ast_mixture_leaves(response::_RKLikelihoodSpec,
             response.trials, nothing, nothing, Symbol[], Symbol[], nothing,
             nothing, Symbol[], nothing, Symbol[], nothing,
             _RKMixtureComponent[], nothing, nothing, nothing, nothing,
-            nothing, nothing)
+            nothing)
         cleaf = Dict{Symbol,Any}(:predictor => loc)
         if _rk_ast_response_uses_scale(comp.family)
             cleaf[:scale] =
@@ -1178,7 +1178,7 @@ end
 # floats; the thin layer normalizes them back to nothing at bind.
 function _rk_ast_response_stmt(response::_RKLikelihoodSpec,
         rename::Dict{Symbol,Symbol}, predictor_link::Dict{Symbol,Symbol},
-        fused_heads::Bool, row_names=Set{Symbol}(), threshold_effects_name=nothing)
+        fused_heads::Bool, threshold_effects_name=nothing)
     family = response.family
     leaf = Dict{Symbol,Any}(
         :predictor => get(rename, response.predictor, response.predictor))
@@ -1249,12 +1249,6 @@ function _rk_ast_response_stmt(response::_RKLikelihoodSpec,
     if family === :multinomial
         lhs = Expr(:call, :eachrow, Expr(:call, :hcat, lhs, response.count_columns...))
     end
-    if response.mi_jobs !== nothing
-        jobs = response.mi_jobs
-        for (role, value) in leaf
-            leaf[role] = _rk_ast_observed_slice(value, jobs, row_names)
-        end
-    end
     Expr(:call, :.~, lhs,
         _rk_ast_response_dist(response, leaf, fused_heads))
 end
@@ -1282,12 +1276,6 @@ function _rk_ast_multinomial_response_stmt!(definitions, statements, taken,
         `logdensity` (a row's multinomial log probability) for the `LogDensity` law.""")))
     Expr(:call, :.~, response.response, _rk_ast_dotted(:LogDensity, reader, scores))
 end
-
-_rk_ast_observed_slice(value, jobs, rows) = value
-_rk_ast_observed_slice(value::Symbol, jobs, rows) =
-    value in rows ? Expr(:ref, value, jobs) : value
-_rk_ast_observed_slice(value::Expr, jobs, rows) =
-    Expr(value.head, (_rk_ast_observed_slice(arg, jobs, rows) for arg in value.args)...)
 
 # SBBRMI's `<target>`: a linked predictor's carries its link (`log_v`).
 _rk_ast_linked_target(predictor) = predictor.link === :identity ?
@@ -3098,8 +3086,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         end
         push!(stmts,
             _rk_ast_response_stmt(response, rename, predictor_link,
-                fused_heads, union(Set(keys(plan.columns)), Set(Base.values(rename)),
-                    Set(p.name for p in plan.predictors)), effects_name))
+                fused_heads, effects_name))
     end
     # A linked predictor's response-scale value is read by no response, and
     # stays a graph value a query can ask for by its authored name, as does an

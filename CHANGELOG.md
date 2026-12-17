@@ -12,6 +12,37 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.49
+
+- **Breaking:** on RKBRMI, an `mi()` response whose completed column no other
+  statement reads states its completion like every other `mi()` response, and
+  ReactiveKernelsPPL's roles decide what the fit samples of it. Before, BRM
+  looked for a reader itself and stated only the observed rows when it found
+  none. The fit does not change: its coordinates, density and gradient are
+  those of the model on the observed rows, as before. What does change:
+  - The missing entries are generated quantities of the model.
+    `rk_generated_draws(rk, U; seed)` draws them from their law at each fitted
+    draw, and `rk_draw_values(rk, batch, (:y,)).y[k].y_mis` holds the entries
+    of draw `k`, one per missing row in row order. ReactiveKernelsPPL returns a
+    generated call that samples as the record of its draws, so this read gives
+    the entries and not the completed column. Before, nothing drew them.
+  - The program (`rkppl_source`, an exported artifact, a stored state) names
+    the observed rows `y_obs` and states `y ~ brm_missing_covariate(...)`, and
+    the backend's plan is the value plan every other completion has. Code that
+    read the emitted text or `rk.plan.responses` of such a model reads the new
+    shape.
+  - With `RKBRMI(brmi; completions = :noncentered)`, such a completion whose
+    law is no location-scale family keeps its law. Non-centered, its entries
+    observe a density remainder, which is a likelihood term and would make
+    them parameters of the fit.
+- A state stored before BRM 0.3.49 for such a fit is still
+  recognised by `RKBRMI(brmi, state)` and `reprocess`: its program is this one
+  without the completion, with the observed rows under the response's own name.
+- A named transform of a completed column can supply a second `mi()`
+  response. For example, with `lv = log.(v)` and `mi(w) .~ Normal.(lv, 0.5)`,
+  RKBRMI now selects the entries of `lv` for the observed and missing rows
+  of `w` separately, even when `v` and `w` have different missing rows.
+
 ## 0.3.48
 
 - A record component sets the SD prior of its own margin in the parent's
