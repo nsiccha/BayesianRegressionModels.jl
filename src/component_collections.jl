@@ -124,6 +124,9 @@ struct _BRMCollectionAxis <: AbstractVector{Int}
     # mapped back to the authored field (or ordinary component argument).
     parent_groups::Dict{Symbol,Symbol}
     documentation::Tuple{Vararg{BRMDocumentation}}
+    # The member predictors in a parent block whose R2D2 budget also allocates
+    # population coefficients, `(; target, id, include)`.
+    budgets::Vector{NamedTuple}
 end
 Base.size(axis::_BRMCollectionAxis) = size(axis.positions)
 Base.getindex(axis::_BRMCollectionAxis, i::Int) = axis.positions[i]
@@ -180,8 +183,9 @@ function _brm_collection_variant!(out, frame, observers, builder, occupied, loop
     declarations = filter(st -> !_brm_is_observer(st), selected)
     index = fresh("brm_entry")
     parent_groups = Dict{Symbol,Symbol}()
-    declarations, ports, shared = _brm_parent_margins!(out, frame, occupied, loop,
-        records, positions, keys, variant, declarations, index, df, parent_groups)
+    declarations, ports, shared, budgets = _brm_parent_margins!(out, frame, occupied, loop,
+        records, positions, keys, variant, declarations, index, df, parent_groups,
+        builder.statements, builder.scope)
     group_sources === nothing || merge!(group_sources, parent_groups)
     component, fields = _brm_variant_component(loop, declarations, value, ports)
     args = Any[arg for (i, arg) in enumerate(loop.arguments) if i != loop.record]
@@ -206,7 +210,7 @@ function _brm_collection_variant!(out, frame, observers, builder, occupied, loop
     # Keep the selected branch's original record-field spelling in doc paths.
     documentation = _brm_source_documentation(Expr(:block, selected...))
     frame[axis_name] = _BRMCollectionAxis(builder, name, keys[positions], positions, (last(results), member),
-        Tuple(public_names), (; projection...), parent_groups, documentation)
+        Tuple(public_names), (; projection...), parent_groups, documentation, budgets)
     call = Expr(:call, component, args...)
     reads = isnothing(returned) ? [member] :
         [Expr(:., member, QuoteNode(field)) for field in Base.keys(returned)]
@@ -256,7 +260,7 @@ function _brm_lower_collection!(out, frame, observers, fields, builder, occupied
     end
     if isempty(groups)
         frame[loop.target] = _BRMCollectionAxis(builder, loop.target, keys, Int[], (),
-            Tuple(public_names), (;), Dict{Symbol,Symbol}(), ())
+            Tuple(public_names), (;), Dict{Symbol,Symbol}(), (), NamedTuple[])
         for name in public_names
             frame[name] = frame[loop.target]
         end

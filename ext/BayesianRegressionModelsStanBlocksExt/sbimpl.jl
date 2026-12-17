@@ -4105,28 +4105,27 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
         isempty(missing) || error(
             "sbimpl: R2D2 reference scale(s) $(join(sort!(collect(missing)), ", ")) " *
             "are not model declarations")
-        last_reference = maximum(positions[key] for key in reference_prior_keys)
-        # Move the scalar-prior prefix as a unit, in formula order. This keeps
-        # a reference scale whose prior depends on an earlier sampled scalar
-        # valid after both declarations move ahead of the ranef prepass.
-        for key in operation_keys[1:last_reference]
+        function is_scalar_prior(key)
             nc = _as_named_column(brmi.operations[key])
-            isnothing(nc) && continue
+            isnothing(nc) && return false
             op = _as_expr_column(parent(nc))
-            (!isnothing(op) && getf(op) === (~)) || continue
+            (!isnothing(op) && getf(op) === (~)) || return false
             lhs, rhs_raw = getargs(op, 2)
             lhs_nc = _as_named_column(lhs)
             rhs = _as_expr_column(rhs_raw)
-            (!isnothing(lhs_nc) && name(lhs_nc) === key &&
-             parent(lhs_nc) isa MissingColumn && !isnothing(rhs) &&
-             _sb_is_scalar_prior(rhs)) || continue
-            push!(early_prior_keys, key)
+            !isnothing(lhs_nc) && name(lhs_nc) === key &&
+                parent(lhs_nc) isa MissingColumn && !isnothing(rhs) &&
+                _sb_is_scalar_prior(rhs)
         end
-        unresolved = setdiff(reference_prior_keys, early_prior_keys)
-        isempty(unresolved) || error(
-            "sbimpl: R2D2 reference scale(s) " *
-            "$(join(sort!(collect(unresolved)), ", ")) must be backed by " *
-            "supported sampled scalar priors")
+        sampled = filter(is_scalar_prior, reference_prior_keys)
+        # Move the scalar-prior prefix as a unit, in formula order. This keeps
+        # a reference scale whose prior depends on an earlier sampled scalar
+        # valid after both declarations move ahead of the ranef prepass.
+        last_reference = maximum(key -> positions[key], sampled; init=0)
+        union!(early_prior_keys, filter(is_scalar_prior, operation_keys[1:last_reference]))
+        # A reference read from data, or computed from other model values, takes
+        # the route of every other prior argument below.
+        union!(prior_value_refs, setdiff(reference_prior_keys, sampled))
     end
     union!(early_prior_keys, _brm_prior_value_dependencies(prepared.program, prior_value_refs))
     for key in prepared.order

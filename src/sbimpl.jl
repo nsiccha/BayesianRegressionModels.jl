@@ -9160,11 +9160,7 @@ function _sb_ranef_r2d2_joint(brmi::BRMI, id, margins, include, effect_overrides
         hits = findall(m -> m.predictor === lp, margins)
         intercept = findfirst(i -> margins[i].coefficient === :Intercept, hits)
         ref_index = !isnothing(intercept) ? hits[intercept] :
-            length(hits) == 1 ? only(hits) :
-            error("sbimpl: `sd(:, $id) ~ r2d2(...; include=...)` cannot pick a " *
-                  "reference margin for the population coefficients of `$lp`: " *
-                  "it contributes $(length(hits)) margins to `|$id|` and none " *
-                  "is its intercept")
+            length(hits) == 1 ? only(hits) : nothing
         resolved = try
             _sb_popcoefnames(brmi, lp; frozen_preproc)
         catch err
@@ -9213,6 +9209,14 @@ function _sb_ranef_r2d2_joint(brmi::BRMI, id, margins, include, effect_overrides
                               n_contrasts, phi_start=cursor))
                 cursor += n_contrasts
             end
+        end
+        if isnothing(ref_index)
+            # Only an allocated coefficient is measured against a margin.
+            n_shares == 0 && isempty(cats) && continue
+            error("sbimpl: `sd(:, $id) ~ r2d2(...; include=...)` cannot pick a " *
+                  "reference margin for the population coefficients of `$lp`: " *
+                  "it contributes $(length(hits)) margins to `|$id|` and none " *
+                  "is its intercept")
         end
         predictors[lp] = (; labels, share_idx, n_shares, ref_index, cats)
     end

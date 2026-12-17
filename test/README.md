@@ -490,6 +490,16 @@ or Student-t `nu` outside its support is checked as a refusal, which BRM's
 ReactiveKernelsPPL 0.1.105 compat floor guarantees. It accepts testset substring
 filters.
 
+`rk_beta_values.jl` checks `Beta` responses on RKBRMI whose shapes are
+computed from model values: one shared concentration (sampled, literal, or
+modeled with a log, logit or identity link), a probit mean, different
+concentrations, shapes outside the mean and concentration form, and frequency
+weights. It also checks that `mi(y)`
+under `Normal`, `Gamma` and `Beta` scores only the observed rows. Full
+normalized densities are compared with Distributions.jl and Enzyme reverse
+gradients with central differences of that calculation, whichever route plans
+the model.
+
 `rk_value_weighted_observations.jl` checks formula-level `fweights` and
 `weights` on RKBRMI responses whose law reads an assigned value: a Julia
 reader's probability under `weighted(Bernoulli(p), fweights(n))` against
@@ -678,6 +688,11 @@ checks a member's linked predictor beside its parent-block margin
 `log(rate) ~ 0 + (1 | parentblock(:p) | g)`) against the identity spelling of
 the same member: compiled Stan and native RK densities and gradients, the
 RK-Stan coordinate transport, and each member coefficient's address.
+`member_margin_sd_priors.jl` checks the SD priors a member states for its own
+parent-block margin (`sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`,
+direct laws and known values) against the model that writes each member out:
+compiled Stan and native RK densities and gradients, the SD and effect readers,
+adaptive centering's derived scales, replay, and the refusals.
 `component_collection_observations.jl` checks
 Gaussian, Student-t and censored readings of a shared subject trajectory,
 including readings indexed into each instrument's fitted curve.

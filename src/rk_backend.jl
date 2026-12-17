@@ -5813,7 +5813,7 @@ end
 # Whether term `id` is evaluated by a transform instead of its matrix, decided
 # from the fit's data. Its program differs, so the choice is a fit: a replay
 # reads it back, and a saved state holds it under `(:hsgp_transform, id)` where
-# it is the transform. A state without that entry, as every state before 0.3.48,
+# it is the transform. A state without that entry, as every state before 0.3.49,
 # holds a term that keeps its matrix, whose program is the one it always had.
 function _rk_hsgp_transforms(prepared, id::Symbol, data)
     state = prepared.state

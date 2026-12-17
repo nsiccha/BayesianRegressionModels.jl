@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.48
+## 0.3.49
 
 - A large `hsgp(x)` term over one axis of evenly spaced points now evaluates in
   `O((n + M) log(n + M))` time for `n` rows and `M` basis functions, and keeps
@@ -43,6 +43,35 @@ instead of failing at run time.
   `Enzyme.require_dogfood_repairs(:fftw_complex_transforms,
   :complex_power_derivatives)` fails early on an older build.
 - RKBRMI needs ReactiveKernels 0.2.59 or later.
+
+## 0.3.48
+
+- A record component sets the SD prior of its own margin in the parent's
+  correlation block: `sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`
+  beside `base ~ 1 + (1 | parentblock(:p) | entry.site)`. `scale` can be a
+  parameter or an assignment of the member, a record field, a component input
+  or a number. Every member shares the `R2` and simplex of the parent's
+  `sd(:, p) ~ r2d2(...)`, with its own reference; a member without a statement,
+  or whose statement is under an `if entry.flag` it does not take, keeps the
+  parent's. Without a block-wide statement the same address takes a full
+  `r2d2(...)` for that margin, a direct law
+  (`sd(base, parentblock(:p)) ~ Exponential(entry.rate)`) or a known value
+  (`= entry.sd`); these are sampled by the parent, so they cannot read a
+  parameter of the member. `sd(...)` on a `parentblock` was refused before.
+  SBBRMI and RKBRMI.
+- `brm_ranef_sd_coordinates(...; relative=true)` returns a margin's SD as its
+  two factors when a member measures it against its own parameter: the
+  coordinate of the block's `tau` and `reference=(; submodel, name, output,
+  coordinates)`. Without `relative=true` such a margin is refused, since no
+  single coordinate holds its SD. `brm_ranef_draws` returns the SD and effects
+  with the reference included.
+- On SBBRMI, `r2d2(reference_scale=...)` reads a data scalar or a computed model
+  value (`total = sqrt(sigma_a^2 + sigma_b^2)`), as on RKBRMI. It accepted only
+  a number or a sampled scalar.
+- `sd(:, p) ~ r2d2(...; include=...)` accepts record components in block `p`
+  whose predictors have no population coefficients to allocate. A member
+  predictor that has some is refused by name, because the member samples them
+  itself.
 
 ## 0.3.47
 

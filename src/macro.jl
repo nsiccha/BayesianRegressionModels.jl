@@ -320,10 +320,35 @@ LKJ prior and the non-centred draw geometry is unchanged.
 Without a block-wide `sd(:, id)` statement, every R2D2 SD address owns its own
 R2 and simplex. A one-margin address has a deterministic `simplex[1]` and is
 therefore the per-margin ICC construction. Unaddressed margins retain their
-ordinary half-standard-Normal scale prior. Random-effect R2D2 is SBBRMI-only;
-centered and stratified buckets remain unsupported, while non-centred
-`resample_groups` replay redraws only the standardised group coordinates and
-transports the fitted R2, simplex, reference scales, and correlation factor.
+ordinary half-standard-Normal scale prior. SBBRMI and RKBRMI both emit
+random-effect R2D2; centered and stratified buckets remain unsupported, while
+non-centred `resample_groups` replay redraws only the standardised group
+coordinates and transports the fitted R2, simplex, reference scales, and
+correlation factor.
+
+`reference_scale=` reads a number, a data scalar, a sampled scalar or a value
+computed from them. A record component states it for its own margin in the
+parent's block, where it can also be a quantity of that member:
+
+```julia
+@brm function assay(entry)
+    scale ~ LogNormal(log(0.5), 1)
+    base ~ 1 + (1 | parentblock(:p) | entry.site)
+    sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)
+    @plate for i in eachindex(entry.y)
+        entry.y[i] ~ Normal(base[i], scale)
+    end
+    return base
+end
+```
+
+Under the parent's `sd(:, p) ~ r2d2(...)` each member's margin shares the one
+`R2` and simplex and is measured against that member's `scale`. Without a
+block-wide statement the member's `r2d2(...)` is that margin's own ICC prior.
+The same address takes a direct law, `sd(base, parentblock(:p)) ~
+Exponential(entry.rate)`, or a known value, when it reads numbers, record
+fields and component inputs: the parent samples that SD before any member's
+parameters exist.
 
 Adding `include=` to the block-wide statement makes it the JOINT R2D2M2 budget:
 the block's one `R2` and one Dirichlet simplex also allocate population
@@ -2621,7 +2646,23 @@ end
 
 # A canonicalised term key is the one address symbol that can contain `(`, so
 # it needs no separate carrier to be told apart from a coefficient or group id.
-_is_term_key(s::Symbol) = occursin('(', string(s))
+_is_term_key(s::Symbol) = occursin('(', string(s)) && !_is_parentblock_key(s)
+
+# ---- parent-block slots -----------------------------------------------------
+#
+# In a record component, `(1 | parentblock(:p) | entry.site)` puts the member's
+# margin in the parent's `|p|` block, and `sd(base, parentblock(:p)) ~ ...`
+# addresses that margin's SD the same way. The slot only has to parse here:
+# binding the component over records resolves the statement against the parent's
+# block (`_brm_parent_margins!`).
+function _brm_parentblock_id(marker)
+    length(marker.args) == 2 && marker.args[2] isa QuoteNode &&
+        marker.args[2].value isa Symbol || throw(ArgumentError(
+        "@brm: use parentblock(:id) to name the parent's correlation block"))
+    marker.args[2].value
+end
+_parentblock_key(marker::Expr) = Symbol("parentblock(:", _brm_parentblock_id(marker), ")")
+_is_parentblock_key(s::Symbol) = startswith(string(s), "parentblock(")
 
 # ---- interaction-address slots ----------------------------------------------
 #
@@ -2668,7 +2709,8 @@ _is_interaction_key(s::Symbol) = occursin('&', string(s))
 _interaction_key_operands(s::Symbol) =
     Tuple(Symbol(p) for p in split(string(s), '&'))
 
-_prior_slot(x) = _is_term_address(x) ? _term_address_key(x) :
+_prior_slot(x) = isxcall(x, :parentblock) ? _parentblock_key(x) :
+                 _is_term_address(x) ? _term_address_key(x) :
                  _is_interaction_address(x) ? _interaction_address_key(x) :
                  _effect_address_symbol(x)
 
@@ -2692,6 +2734,7 @@ const _TERM_PRIOR_HEAD_EXAMPLE =
 #     sd(<lp|:>, <ID>[, <coefficient>]) -> [:sd, ID, lp[, coefficient]]
 #     cor(:, <ID>)                      -> [:cor, ID]
 #     cor(<lp>, <group>)                -> [:cor, group, lp]
+#     sd(<lp|:>, parentblock(:<ID>))    -> [:sd, key, lp], in a record component
 #     sd(<lp|:>, <term>[, <block>])     -> [:term_sd, key, lp[, block]]
 #     simplex(<lp|:>, <term>)           -> [:term_simplex, key, lp]
 #     latent(<lp|:>, <term>)            -> [:term_latent, key, lp]
@@ -2710,6 +2753,16 @@ const _TERM_PRIOR_HEAD_EXAMPLE =
 # symbol, a term is a call, so the two can never be confused.
 function _prior_address(head::Symbol, args::Vector{Symbol})
     spelling = "$head($(join(args, ", ")))"
+    parent_slots = findall(_is_parentblock_key, args)
+    if !isempty(parent_slots) && (head === :cor || head === :ranef)
+        error("@brm: `$spelling`: the parent's block owns its one " *
+              "$(head === :cor ? "correlation" : "random-effect law"), which every " *
+              "member shares; write `$head(:, <ID>)` in the parent.")
+    elseif !isempty(parent_slots) && (head !== :sd || parent_slots != [2])
+        error("@brm: `parentblock(:id)` in a prior address names the block of a " *
+              "member's own margin, as in `sd(<linear_predictor|:>, " *
+              "parentblock(:id)) ~ ...`; got `$spelling`.")
+    end
     term_slots = findall(_is_term_key, args)
     if !isempty(term_slots) && (head === :effect || head === :cor)
         error("@brm: `$head` addresses a coefficient or a grouping factor, not " *

@@ -10,6 +10,7 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     rhs = _brm_component_cell_ir(component, call, scope)
     calls = _brm_collection_cell_calls(component, rhs, columns, length(axis))
     isnothing(calls) && return body
+    _brm_check_member_budgets(axis, component, first(calls))
     # A frozen parent re-emission must also freeze each keyed member's
     # preprocessing. Collection replay has already checked the member layout;
     # the axis identifies the variant, and its fits follow the same key order.
