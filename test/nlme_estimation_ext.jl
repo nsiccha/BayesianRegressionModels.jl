@@ -517,6 +517,18 @@ nlme_step_model(data, ::Val{:reference}) = @brm data begin
     end
 end
 
+# At these points the predictions lie far above the data, and each unit's
+# conditional has a second mode far from the one followed from the prior. The
+# check compares the Laplace gradient with central differences, so it fails where
+# neighbouring points end at different modes. With equal stages of the
+# likelihood's weight they did, by up to 1e6 in the derivative.
+@stestset "check_protocol holds far from the data" begin
+    m = brm_nlme_model(nlme_far_model(NLME_FAR_DATA); ad_backend=NLME_AD)
+    for (sigma, omega) in (([-0.4], [-0.4, 0.0, -0.4]), ([0.0], [0.0, 0.0, 0.0]))
+        @test check_protocol(m, [0.0, 0.0], sigma, omega)
+    end
+end
+
 # Omitting `dv` is how a regime stops conditioning on a response. It is here
 # because the sparse Laplace is what `check_protocol` reaches on such a model.
 @stestset "check_protocol and the Laplace gradient of a cell that sorts its data, $name" for (name, data) in (

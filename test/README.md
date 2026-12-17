@@ -2413,6 +2413,12 @@ of the population line. On both the whole-model and the sparse target:
 - the sparse target's `search` record names each component's stop and counts
   its refused full steps.
 
+A second model puts four one-compartment units far from their data, where equal
+stages of the likelihood's weight land in one mode or another from one
+population point to the next. Both targets' modes match a much finer path in a
+closed-form copy of the density, along a line and at a point where a mode ceases
+to exist, and the gradient matches finite differences.
+
 A log-concave Poisson model takes one stage. Run it in the test environment
 with `julia --project=test test/laplace_continuation.jl`.
 

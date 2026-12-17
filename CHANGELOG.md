@@ -39,6 +39,28 @@ instead of failing at run time.
   :complex_power_derivatives)` fails early on an older build.
 - RKBRMI needs ReactiveKernels 0.2.59 or later.
 
+## 0.3.47
+
+- The embedded Laplace's mode search follows each unit's mode from the prior's
+  in steps the unit chooses for itself. Until now it raised the likelihood's
+  weight in 10 equal stages. Far from the data the first stage could already
+  lose the mode, and the search then ended at one local mode or another from one
+  population point to the next: the marginal jumped although no mode had ceased
+  to exist, and `folds` did not count it. A unit whose plain Newton steps would
+  leave its mode now goes back and takes a shorter step.
+  - **Log densities can change** at population points where a unit's conditional
+    has several modes, for `brm_laplace_problem` (every `structured`, `integrate`
+    and `solver` choice) and for the NLMEEstimation hook behind `check_protocol`,
+    `covariance_step` and SAEM with integrated families. Where the 10 stages
+    followed the mode, the value is the same to rounding. Units known to have one
+    mode are searched as before.
+  - `problem.folds` now counts evaluations in which a followed mode ceased to
+    exist, at any weight. It counted modified Newton steps after the first stage.
+  - A sparse problem's `search` also records `weights`, the likelihood weights
+    each component tried, and `folds`, the modes that ended on its path.
+  - `maxiter` bounds the Newton steps at one weight, as it did for one stage.
+  - Units no longer wait for each other between stages.
+
 ## 0.3.46
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
