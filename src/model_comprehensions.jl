@@ -43,10 +43,11 @@ function _brm_prepare_call_expr(callable::typeof(_brm_comprehension), expression
         (body, map(read -> _brm_comprehension_read(read, axes), reads)...), (;))
 end
 
-# RKBRMI: the authored expression, its calls bound as in a `do` body, its reads
-# spelled as the program spells them, and its comprehensions and
-# generator-consuming calls written as module calls. Its arithmetic is Julia's,
-# not a Stan cell's.
+# RKBRMI: the authored expression as written, its calls bound as in a `do`
+# body and its reads spelled as the program spells them. Its comprehensions and
+# generator-consuming calls reach RKPPL unchanged, so RKPPL and ReactiveKernels
+# lower them as they lower the same expression in a hand-written `@rkppl` model
+# (rkppl-use §9). Its arithmetic is Julia's, not a Stan cell's.
 function _rk_value_expr!(bindings, expression::_BRMPreparedExpr{typeof(_brm_comprehension)},
         taken)
     body = first(expression.args)
@@ -58,27 +59,7 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr{typeof(_brm_comp
     end
     scope = _brm_inline_scope(body)
     bound = _rk_kernel_bind_calls(lambda.args[2], scope, bindings, taken; julia=true)
-    _brm_julia_calls(_brm_substitute_free(bound, renamed), scope)
-end
-
-# RKPPL runs a module call, one whose callee is a `GlobalRef`, as Julia in the
-# generated kernel, and a generator in its arguments binds its own names there
-# (rkppl-use, module calls). It takes no comprehension as a value and reads a
-# bare `sum` in its own vocabulary, which has no generator. So a comprehension
-# is the module call `Base.collect(generator)` (`T[…]` is `Base.collect(T, …)`):
-# the same value and element type. A call that consumes a generator,
-# `sum(exp(d[k]) for k in 1:n)`, calls its binding in the model's module.
-_brm_julia_calls(x, _scope) = x
-function _brm_julia_calls(x::Expr, scope)
-    args = Any[_brm_julia_calls(arg, scope) for arg in x.args]
-    collect = GlobalRef(Base, :collect)
-    Meta.isexpr(x, :comprehension, 1) && return Expr(:call, collect, only(args))
-    Meta.isexpr(x, :typed_comprehension, 2) && return Expr(:call, collect, args...)
-    callee = Meta.isexpr(x, :call) ? first(args) : nothing
-    if callee isa Symbol && isdefined(scope, callee) && any(_brm_is_generator, args[2:end])
-        args[1] = GlobalRef(Base.binding_module(scope, callee), callee)
-    end
-    Expr(x.head, args...)
+    _brm_substitute_free(bound, renamed)
 end
 
 # Replace the free names of an expression, keeping Julia's scoping: a name a
