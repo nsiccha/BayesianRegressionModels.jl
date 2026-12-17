@@ -16,11 +16,12 @@ instead of failing at run time.
 
 - A large `hsgp(x)` term over one axis of evenly spaced points now evaluates in
   `O((n + M) log(n + M))` time for `n` rows and `M` basis functions, and keeps
-  `O(n + M)` numbers instead of an `n × M` matrix. With one basis function per
-  row it switches from about 1400 rows; a gradient at 3200 rows took 0.5 ms
-  instead of 8 ms. RKBRMI decides by itself from the data. Smaller terms, and
-  terms with a few dozen basis functions, keep the matrix, which is faster
-  there. This covers squared-exponential, Matérn and periodic terms, `by=`
+  `O(n + M)` numbers instead of an `n × M` matrix. With `k` equal to the number
+  of rows it switches from about 1400 rows (950 for a periodic term); a gradient
+  at 3200 rows took 0.5 ms instead of 8 ms. RKBRMI decides by itself from the
+  data. Smaller terms, and long ones with `k` up to about 200 (100 for a
+  periodic term), keep the matrix, which is expected to be faster there. This
+  covers squared-exponential, Matérn and periodic terms, `by=`
   groups whose rows share one grid, `anchor=`, `rows=`, `at=`, `multiply=`,
   `extrapolate=:clamp` and the projections of `orthogonal_to=`. The model, its
   coordinates and their order do not change, and nothing is rounded onto a

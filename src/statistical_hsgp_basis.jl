@@ -178,7 +178,8 @@ f = PHI * (hsgp_sqrt_spd(lambda, sigma, rho) .* z)
 
 `PHI` is a read-only matrix that chooses how to multiply. Where `x` is evenly
 spaced, forwards or backwards, and the matrix would be large (from about 1400
-points with as many basis functions), it stores no entries: `PHI * b`,
+points with as many basis functions, or about 950 for a periodic basis with as
+many harmonics), it stores no entries: `PHI * b`,
 `transpose(PHI) * v` and `mul!` take `O((n + M) log(n + M))` time and `O(n + M)`
 memory, through `FourierTools.plan_czt`. Otherwise it holds its entries and
 multiplies as a `Matrix` does, which costs less at smaller sizes. No point is
