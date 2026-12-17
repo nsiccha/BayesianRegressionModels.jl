@@ -3,21 +3,35 @@ using BayesianRegressionModels
 using Enzyme
 const Prep = BayesianRegressionModels.StatisticalPreparation
 
+const PB = Prep._HSGPBasis
+
 Enzyme.require_dogfood_repairs(:fftw_complex_transforms, :complex_power_derivatives)
 
+# One-axis bases that use the transform on every uniform grid.
+# `hsgp_uniform_basis` and `hsgp_uniform_periodic_basis` store the entries of a small basis (`brm_hsgp_transform_pays`), so
+# the transform is tested on small grids through these.
+function sine_transform(x, K, lo, hi)
+    grid = BayesianRegressionModels.brm_hsgp_uniform_grid(x)
+    Prep._hsgp_sine_axis_on(grid[1], grid, x, K, (lo + hi) / 2, (hi - lo) / 2)
+end
+function periodic_transform(x, K, period)
+    grid = BayesianRegressionModels.brm_hsgp_uniform_grid(x)
+    Prep._hsgp_periodic_axis_on(grid[1], grid, x, K, 2pi / period)
+end
+
 function sine_loss(width, x, coefficients)
-    basis, _ = Prep.hsgp_basis(x; k=length(coefficients), domain=(-width, width))
+    basis = sine_transform(x, length(coefficients), -width, width)
     sum(abs2, basis * coefficients)
 end
 
 function uniform_range_loss(width, a, b, n, coefficients)
     x = collect(range(a, b; length=n))
-    basis, _ = Prep.hsgp_basis(x; k=length(coefficients), domain=(-width, width))
+    basis = sine_transform(x, length(coefficients), -width, width)
     sum(abs2, basis * coefficients)
 end
 
 function periodic_loss(period, x, coefficients)
-    basis, _ = Prep.hsgp_periodic_basis(x; k=length(coefficients) ÷ 2, period=period)
+    basis = periodic_transform(x, length(coefficients) ÷ 2, period)
     sum(abs2, basis * coefficients)
 end
 
@@ -27,27 +41,47 @@ end
     z = [0.2, 0.5, 1.7, 0.9, 0.5]
     modes = (3, 2)
     domain = ((-1.5, 1.5), (-0.5, 2.5))
-    A, lambda = @inferred Prep.hsgp_basis(x, z; k=modes, domain)
-    reference = [prod(sin(j[d] * pi / 3 * ((x, z)[d][i] - (0.0, 1.0)[d] + 1.5)) /
-        sqrt(1.5) for d in 1:2) for i in eachindex(x), j in vec(collect(CartesianIndices(modes)))]
-    @test A isa AbstractMatrix{Float64}
-    @test !(A isa Matrix)
-    @test Matrix(A) ≈ reference
-    @test lambda ≈ [j[d]^2 * (pi / 3)^2 for j in vec(collect(CartesianIndices(modes))), d in 1:2]
-
-    P, h = @inferred Prep.hsgp_periodic_basis(x; k=3, period=2.7)
     periodic = hcat([cos(j * 2pi / 2.7 * t) for t in x, j in 1:3],
         [sin(j * 2pi / 2.7 * t) for t in x, j in 1:3])
-    @test !(P isa Matrix)
-    @test Matrix(P) ≈ periodic
+    # `hsgp_basis` and `hsgp_periodic_basis` return plain matrices.
+    @test first(@inferred Prep.hsgp_basis(x, z; k=modes, domain)) isa Matrix{Float64}
+    @test first(@inferred Prep.hsgp_basis(x; k=3, domain=(-1.5, 1.5))) isa Matrix{Float64}
+    @test first(@inferred Prep.hsgp_periodic_basis(x; k=3, period=2.7)) isa Matrix{Float64}
+
+    P, h = @inferred Prep.hsgp_uniform_periodic_basis(x; k=3, period=2.7)
+    @test P isa PB
     @test h == [1, 2, 3, 1, 2, 3]
 
-    for (basis, dense) in ((A, reference), (P, periodic))
+    # Irregular points keep their entries, evenly spaced ones none.
+    S, lambda = @inferred Prep.hsgp_uniform_basis(x; k=4, domain=(-1.5, 1.5))
+    @test lambda == last(Prep.hsgp_basis(x; k=4, domain=(-1.5, 1.5)))
+    @test last(Prep.hsgp_uniform_basis(x; k=4)) ≈ last(Prep.hsgp_basis(x; k=4)) rtol=1e-14
+    @test Matrix(first(Prep.hsgp_uniform_basis(x; k=4, c=2.0))) ≈ first(Prep.hsgp_basis(x; k=4, c=2.0)) rtol=1e-13
+    sines = [sin(m * pi / 3 * (t + 1.5)) / sqrt(1.5) for t in x, m in 1:4]
+    grid = collect(range(-0.9, 0.7; length=5))
+    U = @inferred sine_transform(grid, 4, -1.5, 1.5)
+    W = @inferred periodic_transform(grid, 3, 2.7)
+    @test typeof(S) === typeof(U) === typeof(W) === typeof(P)
+    @test (S.uniform, P.uniform, U.uniform, W.uniform) == (false, false, true, true)
+    @test S.entries ≈ sines && P.entries ≈ periodic
+    @test isempty(U.entries) && isempty(W.entries)
+    uniform_sines = [sin(m * pi / 3 * (t + 1.5)) / sqrt(1.5) for t in grid, m in 1:4]
+    uniform_periodic = hcat([cos(j * 2pi / 2.7 * t) for t in grid, j in 1:3],
+        [sin(j * 2pi / 2.7 * t) for t in grid, j in 1:3])
+
+    for (basis, dense) in ((P, periodic), (S, sines), (U, uniform_sines),
+            (W, uniform_periodic))
         b = randn(rng, size(basis, 2))
         @test basis * b ≈ dense * b
         @test basis * complex.(b, reverse(b)) ≈ dense * complex.(b, reverse(b))
         @test transpose(basis) * x ≈ transpose(dense) * x
         @test basis * hcat(b, -b) ≈ dense * hcat(b, -b)
+        @test basis' * hcat(x, -x) ≈ dense' * hcat(x, -x)
+        @test basis' * basis ≈ dense' * dense
+        @test basis * Diagonal(b) ≈ dense * Diagonal(b)
+        # Element types no double-precision transform serves read the entries.
+        @test basis * big.(b) ≈ Matrix(basis) * big.(b)
+        @test (basis * big.(b)) isa Vector{BigFloat}
         @test basis[2:4, [1, 3]] ≈ dense[2:4, [1, 3]]
         out = fill(NaN, length(x))
         @test mul!(out, basis, b) === out
@@ -60,46 +94,15 @@ end
         @test_throws BoundsError basis[0, 1]
         @test_throws BoundsError basis[1, size(basis, 2) + 1]
     end
+end
 
-    groups = ["a", "b", "b", "a", "b"]
-    for (constructor, keywords) in ((Prep.hsgp_basis, (; k=3, domain=(-1.5, 1.5))),
-            (Prep.hsgp_periodic_basis, (; k=3, period=2.7)))
-        basis, _ = constructor(x; keywords...)
-        grouped, _ = constructor(x; keywords..., by=groups)
-        expected = zeros(length(x), 2 * size(basis, 2))
-        for i in eachindex(x), m in axes(basis, 2)
-            expected[i, 2m - (groups[i] == "a")] = basis[i, m]
-        end
-        @test !(grouped isa Matrix)
-        @test Matrix(grouped) == expected
-        b = randn(rng, size(grouped, 2))
-        v = randn(rng, size(grouped, 1))
-        @test grouped * b ≈ expected * b
-        @test transpose(grouped) * v ≈ transpose(expected) * v
-        @test grouped' * v ≈ expected' * v
-        out_gt = fill(NaN, size(grouped, 2))
-        @test mul!(out_gt, grouped', v) === out_gt
-        @test out_gt ≈ expected' * v
-        prev_gt = copy(out_gt)
-        mul!(out_gt, transpose(grouped), v, 0.7, -0.2)
-        @test out_gt ≈ 0.7 .* (transpose(expected) * v) .- 0.2 .* prev_gt
-    end
-    # Uniform per-group panel basis: every group uses the O((n + M) log(n + M)) CZT action.
-    x_panel = repeat(collect(range(-1.2, 1.2; length=9)), 2)
-    g_panel = repeat(["a", "b"]; inner=9)
-    for (constructor, keywords) in ((Prep.hsgp_basis, (; k=6, domain=(-1.5, 1.5))),
-            (Prep.hsgp_periodic_basis, (; k=6, period=2.7)))
-        grouped, _ = constructor(x_panel; keywords..., by=g_panel)
-        @test all(gb -> gb.uniform, grouped.group_bases)
-        dense_g = Matrix(grouped)
-        b = randn(rng, size(grouped, 2))
-        v = randn(rng, size(grouped, 1))
-        @test grouped * b ≈ dense_g * b rtol=1e-12 atol=1e-12
-        @test grouped' * v ≈ dense_g' * v rtol=1e-12 atol=1e-12
-        B = randn(rng, size(grouped, 2), 3)
-        C = fill(NaN, size(grouped, 1), 3)
-        @test mul!(C, grouped, B) === C
-        @test C ≈ dense_g * B rtol=1e-12 atol=1e-12
+@testset "the one-axis products are unambiguous" begin
+    for a in (PB,), wrap in (identity, T -> Transpose{Float64,T}, T -> Adjoint{Float64,T}),
+            b in (Vector{Float64}, SubArray{Float64,1,Vector{Float64},Tuple{UnitRange{Int}},true},
+                Matrix{Float64}, Vector{ComplexF64}, Diagonal{Float64,Vector{Float64}}, a)
+        @test which(*, Tuple{wrap(a),b}) isa Method
+        b <: Union{Vector{Float64},Matrix{Float64}} || continue
+        @test which(mul!, Tuple{b,wrap(a),b,Bool,Bool}).module === Prep
     end
 end
 
@@ -127,8 +130,7 @@ end
     for (label, a, b, n) in (("ascending", -0.9, 0.8, 11), ("reversed", 0.8, -0.9, 9),
             ("zero-step", 0.3, 0.3, 8))
         x_uni = collect(range(a, b; length=n))
-        basis, _ = Prep.hsgp_basis(x_uni; k=length(coefficients), domain=(-width, width))
-        @test basis.uniform
+        @test sine_transform(x_uni, length(coefficients), -width, width).uniform
         dc_u = zeros(length(coefficients))
         dw_u = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(sine_loss), Enzyme.Active,
             Enzyme.Active(width), Enzyme.Const(x_uni),
@@ -158,8 +160,7 @@ end
     for (x_p, expect_uni) in ((collect(range(-0.5, 1.9; length=13)), true),
             (collect(range(1.9, -0.5; length=10)), true),
             (fill(0.4, 7), true), ([0.1, 0.4, 1.3, 1.8], false))
-        pb, _ = Prep.hsgp_periodic_basis(x_p; k=3, period)
-        @test pb.uniform == expect_uni
+        @test periodic_transform(x_p, 3, period).uniform == expect_uni
         dcp = zeros(length(pcoef))
         dp = Enzyme.autodiff(Enzyme.Reverse, Enzyme.Const(periodic_loss), Enzyme.Active,
             Enzyme.Active(period), Enzyme.Const(x_p),
@@ -181,7 +182,7 @@ end
         grid = origin .+ [0.0, 1.0, 2.0, 3.0]
         irregular = origin .+ [0.0, 1.0, 2.25, 3.0]
         for (x, expected) in ((grid, true), (irregular, false))
-            basis, _ = Prep.hsgp_basis(x; k=4, domain=(origin - 1, origin + 4))
+            basis = sine_transform(x, 4, origin - 1, origin + 4)
             @test basis.uniform == expected
             @test basis * ones(4) ≈ Matrix(basis) * ones(4)
             shared = BayesianRegressionModels.brm_hsgp_shared_uniform_grid(repeat(x, 2), 2)
@@ -199,7 +200,9 @@ end
         ("near-uniform non-snapped",
             collect(range(0.0, 1.0; length=20)) .+ [i == 10 ? 1e-6 : 0.0 for i in 1:20], 8, false),
     )
-        s_basis, s_lam = Prep.hsgp_basis(x; k=M, domain=(-3.0, 3.5))
+        stored, s_lam = Prep.hsgp_uniform_basis(x; k=M, domain=(-3.0, 3.5))
+        s_basis = sine_transform(x, M, -3.0, 3.5)
+        @test Matrix(s_basis) == Matrix(stored)
         @test s_basis.uniform == expect_uni
         u_s = randn(rng, M)
         v_s = randn(rng, length(x))
@@ -210,7 +213,9 @@ end
         @test s_basis * w_mat ≈ D_s * w_mat rtol=1e-12 atol=1e-12
         @test transpose(s_basis) * v_s ≈ transpose(D_s) * v_s rtol=1e-12 atol=1e-12
 
-        p_basis, p_h = Prep.hsgp_periodic_basis(x; k=M, period=3.2)
+        stored_periodic, p_h = Prep.hsgp_uniform_periodic_basis(x; k=M, period=3.2)
+        p_basis = periodic_transform(x, M, 3.2)
+        @test Matrix(p_basis) == Matrix(stored_periodic)
         @test p_basis.uniform == expect_uni
         u_p = Prep.hsgp_periodic_sqrt_spd(p_h, 1.1, 0.8) .* randn(rng, 2M)
         D_p = Matrix(p_basis)
@@ -219,15 +224,37 @@ end
     end
 end
 
+@testset "the transform is used only where it is expected to cost less" begin
+    # (points, modes, whether the transform is used)
+    for (n, M, expected) in ((200, 20, false), (800, 50, false), (200, 200, false),
+            (3200, 50, false), (1200, 1200, false), (1600, 1600, true), (3200, 3200, true))
+        x = collect(range(-1.0, 1.0; length=n))
+        # A periodic basis has two columns per mode.
+        for (basis, _) in (Prep.hsgp_uniform_basis(x; k=M, domain=(-1.5, 1.5)),
+                Prep.hsgp_uniform_periodic_basis(x; k=M ÷ 2, period=2.7))
+            @test basis.uniform == expected
+            @test isempty(basis.entries) == expected
+        end
+        # Uneven points keep their entries at every size.
+        n * M > 10^6 && continue
+        bent = x .+ 1e-3 .* sin.(eachindex(x))
+        @test !first(Prep.hsgp_uniform_basis(bent; k=M, domain=(-1.5, 1.5))).uniform
+    end
+    # The stored matrix never grows without bound along n = M.
+    pays(n) = BayesianRegressionModels.brm_hsgp_transform_pays(n * n, n, n, 1)
+    @test issorted(pays.(2 .^ (0:16)))
+    @test pays(2^16) && !pays(1)
+end
+
 @testset "lazy HSGP storage snapshots inputs and scales with points plus modes" begin
     for periodic in (false, true)
-        make(x, k) = periodic ? Prep.hsgp_periodic_basis(x; k, period=3.7) :
-            Prep.hsgp_basis(x; k, domain=(-1.5, 1.5))
+        make(x, k) = periodic ? Prep.hsgp_uniform_periodic_basis(x; k, period=3.7) :
+            Prep.hsgp_uniform_basis(x; k, domain=(-1.5, 1.5))
         sizes = Int[]
         for n in (200, 800, 3200)
             x = collect(range(-1.0, 1.0; length=n))
-            basis, metadata = make(x, n)
-            push!(sizes, Base.summarysize((basis, metadata)))
+            basis = periodic ? periodic_transform(x, n, 3.7) : sine_transform(x, n, -1.5, 1.5)
+            push!(sizes, Base.summarysize(basis))
             @test size(basis) == (n, periodic ? 2n : n)
         end
         @test sizes[2] < 4.1 * sizes[1]

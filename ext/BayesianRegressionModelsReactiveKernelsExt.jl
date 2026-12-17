@@ -35,7 +35,7 @@ for (def, signature, mod) in BRM._BRM_SOURCE_DEFINITIONS
     positional, keywords = BRM._brm_source_formals(def)
     names = Tuple(f isa Symbol ? f : f.args[1] for f in positional)
     push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
-               Base.unwrap_unionall(signature).parameters[1].instance),
+               signature.parameters[1].instance),
           signature => ReactiveKernels.TraceableSource(names, def.args[2], mod; keywords))
 end
 # `_brm_log_besselix` translates as RK's own `rk_logbesselix` (ReactiveKernels

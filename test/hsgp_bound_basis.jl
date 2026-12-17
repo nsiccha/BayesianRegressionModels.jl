@@ -20,8 +20,9 @@ end
 
 @testset "a bound HSGP design keeps its product through sampler preparation" begin
     x = collect(range(-1.0, 1.0; length=24))
-    phi, _ = BayesianRegressionModels.StatisticalPreparation.hsgp_basis(
-        x; k=6, domain=(-1.5, 1.5))
+    # A grid this small would store its entries: ask for the transform.
+    phi = BayesianRegressionModels.StatisticalPreparation._hsgp_sine_axis_on(true,
+        BayesianRegressionModels.brm_hsgp_uniform_grid(x), x, 6, 0.0, 1.5)
     y = sin.(x)
     u = collect(range(-0.2, 0.3; length=size(phi, 2)))
     dense = Matrix(phi)

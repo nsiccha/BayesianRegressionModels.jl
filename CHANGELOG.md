@@ -14,28 +14,27 @@ instead of failing at run time.
 
 ## 0.3.48
 
-- An `hsgp(x)` term over one axis of evenly spaced points now evaluates in
+- A large `hsgp(x)` term over one axis of evenly spaced points now evaluates in
   `O((n + M) log(n + M))` time for `n` rows and `M` basis functions, and keeps
-  `O(n + M)` numbers instead of an `n × M` matrix. RKBRMI recognizes such an
-  axis by itself, also when it runs backwards. This covers squared-exponential,
-  Matérn and periodic terms, `by=` groups whose rows share one grid,
-  `anchor=`, `rows=`, `at=`, `multiply=`, `extrapolate=:clamp` and the
-  projections of `orthogonal_to=`. The model, its coordinates and their order
-  do not change, and nothing is rounded onto a grid. Irregular axes, terms over
-  several axes and axes the model computes evaluate as before. A fitted state
-  stored by an earlier version still replays.
-- **Breaking:** `StatisticalPreparation.hsgp_basis` and
-  `hsgp_periodic_basis` return read-only matrix-like bases instead of dense
-  matrices. Use `Matrix(PHI)` when a concrete, mutable matrix is needed.
-  Indexed entries, coefficient ordering, grouping and matrix operations keep
-  their mathematical meaning. Each basis copies its coordinates and stores
-  per-axis parameters instead of all entries, and `PHI * b`,
-  `transpose(PHI) * v` and `mul!` use the same fast evaluation on evenly
-  spaced points.
+  `O(n + M)` numbers instead of an `n × M` matrix. With one basis function per
+  row it switches from about 1400 rows; a gradient at 3200 rows took 0.5 ms
+  instead of 8 ms. RKBRMI decides by itself from the data. Smaller terms, and
+  terms with a few dozen basis functions, keep the matrix, which is faster
+  there. This covers squared-exponential, Matérn and periodic terms, `by=`
+  groups whose rows share one grid, `anchor=`, `rows=`, `at=`, `multiply=`,
+  `extrapolate=:clamp` and the projections of `orthogonal_to=`. The model, its
+  coordinates and their order do not change, and nothing is rounded onto a
+  grid. Irregular axes, terms over several axes and axes the model computes
+  evaluate as before. A fitted state stored by an earlier version still replays.
+- New `StatisticalPreparation.hsgp_uniform_basis(x; k, c, domain)` and
+  `hsgp_uniform_periodic_basis(x; k, period)` give hand-written kernels the same
+  evaluation: `PHI * b`, `transpose(PHI) * v` and `mul!` use it under the same
+  rule, also in the kernel's C++ and JAX exports. `hsgp_basis` and
+  `hsgp_periodic_basis` are unchanged and still return a `Matrix{Float64}`.
 - **Breaking:** BRM depends on FourierTools 0.5.2 from `nsiccha/FourierTools.jl`
   (`88464d6c`), which is not in the General registry: add it to your
   environment's `[sources]` with the BRM pin. Native Enzyme gradients through
-  evenly spaced axes need Enzyme's `dogfood` line at `6652f6a4` or later.
+  the fast evaluation need Enzyme's `dogfood` line at `6652f6a4` or later.
   `Enzyme.require_dogfood_repairs(:fftw_complex_transforms,
   :complex_power_derivatives)` fails early on an older build.
 - RKBRMI needs ReactiveKernels 0.2.59 or later.

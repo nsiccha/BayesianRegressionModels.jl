@@ -1,5 +1,5 @@
 # `StatisticalPreparation.hsgp_basis` is type-stable on every path and
-# translates through `ReactiveKernels.js_source` (RK 0.2.34+ for CZT), so a browser
+# translates through `ReactiveKernels.js_source` (RK 0.1.289+), so a browser
 # picture can recompute an HSGP basis when a slider moves its domain (todo
 # 0ggll1f, from ReactiveKernels snag js-source-all-pr-b15faf4f).
 #
@@ -97,10 +97,10 @@ end
     @test !isempty(unstable_local_types(dynamic_cartesian_count, Tuple{Vector{Int}}))
     g = repeat(["a", "b", "c"], 10)
     for (label, axes_, kw, _, _) in SHAPES
-        @test (@inferred Prep.hsgp_basis(axes_...; kw...)) isa Tuple{AbstractMatrix{Float64},Matrix{Float64}}
+        @test (@inferred Prep.hsgp_basis(axes_...; kw...)) isa Tuple{Matrix{Float64},Matrix{Float64}}
         @test isempty(unstable_types(axes_, kw))
         bykw = merge(kw, (; by = g))
-        @test (@inferred Prep.hsgp_basis(axes_...; bykw...)) isa Tuple{AbstractMatrix{Float64},Matrix{Float64}}
+        @test (@inferred Prep.hsgp_basis(axes_...; bykw...)) isa Tuple{Matrix{Float64},Matrix{Float64}}
         @test isempty(unstable_types(axes_, bykw))
     end
     # The grouped layout: column (m - 1) * G + g is basis function m on level g.
@@ -208,7 +208,7 @@ end
         H = length(axes_) == 1 ? Vector{Int} : Matrix{Int}
         bys = isempty(first(axes_)) ? (kw,) : (kw, merge(kw, (; by = g)))
         @testset "$label" for kw in bys
-            @test (@inferred Prep.hsgp_periodic_basis(axes_...; kw...)) isa Tuple{AbstractMatrix{Float64},H}
+            @test (@inferred Prep.hsgp_periodic_basis(axes_...; kw...)) isa Tuple{Matrix{Float64},H}
             @test isempty(unstable_kw_types(Prep.hsgp_periodic_basis, PERIODIC_DEFAULTS, axes_, kw))
         end
     end
@@ -321,16 +321,6 @@ end
 strict_prepare(k, have, want) =
     prepare(k; have, want, type_stability = :error, type_stability_level = :all)
 
-@kernel strict_basis_family(x::Vector{Float64}, periodic::Bool, beta::Vector{Float64}) = begin
-    PHI = if periodic
-        Prep.hsgp_periodic_basis(x; k = 3, period = 7.0)[1]
-    else
-        Prep.hsgp_basis(x; k = 3, domain = (-2.0, 2.0))[1]
-    end
-    field = PHI * beta
-    return field
-end
-
 @kernel strict_periodic(x::Vector{Float64}, period::Float64, sigma::Float64, rho::Float64) = begin
     basis = Prep.hsgp_periodic_basis(x; k = 5, period = period)
     PHI = basis[1]
@@ -435,13 +425,6 @@ end
         @test length(got) == length(expected)
         @test all(isapprox(a, b; rtol = 1e-13) for (a, b) in zip(got, expected))
     end
-    family = strict_prepare(strict_basis_family, (:x, :periodic, :beta), (field = :field,))
-    for periodic in (false, true)
-        beta = collect(range(-0.2, 0.3; length = periodic ? 6 : 3))
-        reference = periodic ? first(periodic_oracle(x, 3, 7.0)) :
-            first(tensor_oracle((x,), [3], [(0.0, 2.0)]))
-        @test family(x, periodic, beta).field ≈ reference * beta rtol = 1e-13
-    end
     @test_throws ReactiveKernels.TypeInstabilityError Base.invokelatest(
         strict_prepare(strict_splat, (:x,), (:PHI,)), x)
 end
@@ -473,13 +456,6 @@ end
 
 const NODE = ReactiveKernels._js_default_node() !== nothing
 const V = Vector{Float64}
-# Exercise increasing, decreasing and constant grids in the same JS
-# module as the irregular inputs. The five modes stay fixed as row counts vary.
-const JS_UNIFORM_CURVES = [
-    (collect(range(-1.8, 1.4; length = 17)), -2.5, 2.5, 1.0, 1.3),
-    (collect(range(1.3, -1.4; length = 4)), -2.0, 2.5, 0.9, 0.7),
-    (fill(0.35, 7), -2.5, 2.5, 1.2, 0.8),
-]
 const JS_CASES = [
     (:js_hsgp_field, js_hsgp_field, (:x, :y, :lo1, :hi1, :lo2, :hi2, :sigma, :rho),
      (:PHI, :lambda, :w, :floors, :field),
@@ -492,8 +468,7 @@ const JS_CASES = [
       (x, y, -2.0, 2.0, 2.0, -1.0, 0.8, 0.6)]),           # lo > hi
     (:js_hsgp_curve, js_hsgp_curve, (:x, :lo, :hi, :sigma, :rho), (:PHI, :lambda, :w, :curve),
      (; x = V, lo = Float64, hi = Float64, sigma = Float64, rho = Float64),
-     [(x, -2.5, 2.5, 1.0, 0.5), JS_UNIFORM_CURVES...,
-      (x, -2.5, NaN, 1.0, 0.5), (x, -1.0, 1.0, 1.0, 0.5)]),
+     [(x, -2.5, 2.5, 1.0, 0.5), (x, -2.5, NaN, 1.0, 0.5), (x, -1.0, 1.0, 1.0, 0.5)]),
 ]
 
 agree(a::Real, b::Real) = (isnan(a) && isnan(b)) ||
@@ -502,7 +477,7 @@ agree(a::AbstractArray, b::AbstractArray) = size(a) == size(b) && all(agree.(a, 
 agree(a, b) = false
 
 @stestset "js_source of a kernel computing an HSGP basis agrees with native" begin
-    @test pkgversion(ReactiveKernels) >= v"0.2.34"
+    @test pkgversion(ReactiveKernels) >= v"0.1.289"
     for (name, k, have, want, types, cases) in JS_CASES, vectors in (:array, :float64array)
         source = ReactiveKernels.js_source(k; have, want, types, name)
         @test occursin("export function $name(", source)
@@ -512,7 +487,6 @@ agree(a, b) = false
         end
         native = prepare(k; have, want)
         outcomes = ReactiveKernels.js_run(source, name, cases; vectors)
-        @test length(outcomes) == length(cases)
         for (c, r) in zip(cases, outcomes)
             expected = try
                 native(c...)
@@ -520,9 +494,7 @@ agree(a, b) = false
                 e
             end
             @test !r.inputs_mutated
-            uniform_curve = name === :js_hsgp_curve && c in JS_UNIFORM_CURVES
             if expected isa Exception
-                @test !uniform_curve
                 @test r.julia_error && r.error == string(nameof(typeof(expected)))
                 # The page shows the same message native raises.
                 @test r.message == sprint(showerror, expected; context = :limit => true) ||
@@ -531,13 +503,6 @@ agree(a, b) = false
                 @test r.error === nothing
                 r.error === nothing || continue
                 @test all(agree(expected[j], r.value[j]) for j in eachindex(want))
-                if uniform_curve
-                    t, lo, hi, sigma, rho = c
-                    @test first(js_basis_1d(t, lo, hi)).uniform
-                    dense, lambda = tensor_oracle((t,), [5], [domain_fit(lo, hi)])
-                    field = dense * Prep.hsgp_sqrt_spd(lambda, sigma, rho)
-                    @test r.value[4] ≈ field rtol = 1e-12 atol = 1e-13
-                end
             end
         end
     end

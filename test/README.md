@@ -351,19 +351,19 @@ through ReactiveKernels' `cpp_source` and `jax_source` (snag
 
 Run it with `julia --startup-file=no --project=test test/hsgp_cpp_source.jl`.
 
-`hsgp_lazy_basis.jl` checks the read-only lazy `AbstractMatrix{Float64}` basis
-returned by `StatisticalPreparation.hsgp_basis` and
-`StatisticalPreparation.hsgp_periodic_basis`. It covers `O((n + M) log(n + M))`
-chirp-z evaluation on 1D strict evenly spaced grids (`PHI * w`, `mul!`,
-`transpose(PHI) * v`, `PHI' * v`, vector and matrix right-hand sides, grouped
-`by=` matrices, explicit `Matrix(PHI)` materialization, strict non-snapping on
-irregular/singleton/near-uniform/non-uniform-range grids, input snapshots,
-multi-axis dense fallbacks, Enzyme reverse-mode gradients on coefficients,
-domain/period, endpoints, and irregular `x`, and `O(n + M)` memory scaling up to
-`n = M = 3200`). Run it with
+`hsgp_lazy_basis.jl` checks the matrix returned by
+`StatisticalPreparation.hsgp_uniform_basis` and `hsgp_uniform_periodic_basis`
+against direct sums: the entries it stores at ordinary sizes and on irregular
+points, and the chirp-z products that replace them on large even grids
+(`PHI * w`, `mul!`, `transpose(PHI) * v`, `PHI' * v`, vector and matrix right-hand
+sides, no point moved onto a grid, Enzyme reverse-mode gradients for
+coefficients, domain or period, endpoints and irregular `x`, and `O(n + M)`
+memory up to `n = M = 3200`). It also checks the sizes at which
+`brm_hsgp_transform_pays` switches, and that `hsgp_basis` still returns a
+`Matrix`. Run it with
 `julia --startup-file=no --project=test test/hsgp_lazy_basis.jl`.
 
-`hsgp_bound_basis.jl` checks that binding a lazy basis in a linear Gaussian
+`hsgp_bound_basis.jl` checks that binding such a basis in a linear Gaussian
 `@rkppl` model and preparing its sampler require no elementwise reads. It
 compares the value and Enzyme gradient with the dense Gaussian calculation.
 Run it with `julia --startup-file=no --project=test test/hsgp_bound_basis.jl`.
@@ -376,8 +376,9 @@ for ungrouped and grouped (`by=`) sine (`:exp_quad`, `:matern12`, `:matern32`,
 `orthogonal_to=:intercept|:linear|:groups`, panel/interleaved/hyper-predicted/
 `cor=multigroup` groups, edge/irregular/empty-axis prediction replays, latent
 and 2D dense retention, `brm_fitted_state` round-trips, Enzyme reverse-mode
-gradients, JAX modules (`BRM_JAX_REQUIRE=1` requires `RK_JAX_PYTHON`), and
-`O(n + M)` scaling up to `n = M = 3200`. Run it with
+gradients, and JAX modules (`BRM_JAX_REQUIRE=1` requires `RK_JAX_PYTHON`). Those
+small models switch the transform on with `_rk_with_hsgp_transform`; the last
+testset leaves the choice to the size rule, up to `n = M = 3200`. Run it with
 `julia --startup-file=no --project=test test/hsgp_uniform_rk.jl`.
 
 `rk_jax_inputs.jl` checks `rk_bound_data(rk, source)` on macro and runtime-source
