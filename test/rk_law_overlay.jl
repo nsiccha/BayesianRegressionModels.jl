@@ -836,9 +836,15 @@ end
     @test any(n -> startswith(string(n), "v.y_shares."), written_coordinates(backend))
     @test !any(n -> startswith(string(n), "v.z_shares."), written_coordinates(backend))
     @test any(n -> startswith(string(n), "v.z_shares."), coordinate_names(backend.model.layout))
-    # Nothing reads the completion: only the grouped entries, stated alike.
+    @test Symbol("v.z_free") in authored_roles(rk_bound_plan(backend)).fitted
+    # The unread completion states the same law. Only the shares contribute
+    # coordinates to the fit because the free entry has no downstream use.
     unread = RKBRMI(model_named("mi(v)::shares(tot, rows) .~ LogNormal, unread"); completions=:noncentered)
-    @test collect(law_names(unread)) == [:brm_missing_shares]
+    @test collect(law_names(unread)) == [:brm_missing_totals]
+    roles = authored_roles(rk_bound_plan(unread))
+    @test Symbol("v.z_shares") in roles.fitted
+    @test Symbol("v.z_free") in roles.generated
+    @test !any(n -> startswith(string(n), "v.z_free."), coordinate_names(unread.model.layout))
     # A bounded free part keeps the whole completion non-centred; centred
     # completions are the law itself.
     @test isempty(law_names(RKBRMI(model_named("mi(v)::shares(tot, rows) .~ Gamma, read");

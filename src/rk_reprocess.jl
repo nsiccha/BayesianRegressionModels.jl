@@ -186,7 +186,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     _, fitted = _brm_resolve_constants(parent(rk); prefix)
     constants = Dict{Symbol,Any}(c.name => c.value for c in fitted)
     plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, held_out, constants,
-        (_rk_completion_mode(rk.plan), car_units), _rk_plan_inactive(rk.plan)),
+        (_rk_completion_request(rk.plan), car_units), _rk_plan_inactive(rk.plan)),
         _BRMFrozenReplay(training, groups))
     retained = _rk_retained_program(rk)
     # This emission's coordinate inventory is the replay's, so preparing the
@@ -339,10 +339,10 @@ function _rk_ordinary_readout(rk)
             "rk_generated_draws: completing an omitted response needs the data-bound fit " *
             "to prepare that response's predictors on the training design"))
         source = _brm_rebind_brmi(brmi, _RKResponseSubstitution(missing))
-        # The model with every response conditioned, stated by its own roles:
-        # the program and layout of a fit that observes them all.
+        # Conditioning the omitted responses can turn generated entries into
+        # fitted ones. Keep their original coordinates for the draw transfer.
         _rk_build_backend(source; held_out=_rk_held_out_names(rk.plan),
-            completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
+            completions=_rk_completion_request(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
     end
     (; fit=rk, target=backend, backend, coordinates=_rk_layout_coordinate_names(backend),
         generator=_RKOnce())
@@ -1182,14 +1182,21 @@ function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmitted
     trimmed_end = prog_end - length(stripped)
     used_stan_ops = Set{Symbol}()
     changed = false
+    # A formerly omitted completion may add a definition before this plate.
+    # Rewrite only the original full spelling, in its saved position. The
+    # program comparison still checks order, missing lines and duplicates.
+    for (i, definition) in enumerate(emitted.defs)
+        previous = _rk_entry_weights_identity(current[i], definition)
+        previous == current[i] && continue
+        for j in 1:trimmed_end
+            trimmed[j] == previous || continue
+            trimmed[j] = current[i]
+            changed = true
+        end
+    end
     for i in 1:min(trimmed_end, length(current))
         s_line, c_line = trimmed[i], current[i]
         s_line == c_line && continue
-        if i <= length(emitted.defs) && s_line == _rk_entry_weights_identity(c_line, emitted.defs[i])
-            trimmed[i] = c_line
-            changed = true
-            continue
-        end
         pfx = startswith(s_line, "statement: ") && startswith(c_line, "statement: ") ?
             "statement: " :
             startswith(s_line, "definition: ") && startswith(c_line, "definition: ") ?

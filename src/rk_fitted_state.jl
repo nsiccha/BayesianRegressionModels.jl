@@ -1228,7 +1228,8 @@ end
 const _RK_STANDARDIZED_DRAWS = r"\b(z_mis|z_free|z_shares)\b"
 function _rk_stored_completion_mode(program, completions)
     any(line -> occursin(_RK_STANDARDIZED_DRAWS, line), program) || return :centered
-    sources = Symbol[c.source for c in completions()]
+    planned = completions()
+    sources = Symbol[c.source for c in planned]
     callees = Dict{Symbol,Symbol}()
     for line in program
         startswith(line, "statement: ") || continue
@@ -1247,8 +1248,23 @@ function _rk_stored_completion_mode(program, completions)
                 occursin(_RK_STANDARDIZED_DRAWS, line)
         end
     end
-    isempty(noncentered) ? :centered :
-        length(noncentered) == length(sources) ? :noncentered : Tuple(noncentered)
+    isempty(noncentered) && return :centered
+    # The free entries of a non-centered completion with group totals keep
+    # their law as written when the fit does not sample them
+    # (`_rk_written_completions`): the program then states them under their law
+    # where it would draw their standardized `z_free`.
+    written = filter(noncentered) do source
+        c = planned[findfirst(==(source), sources)]
+        c.totals !== nothing && c.free_weights !== nothing || return false
+        callee = get(callees, source, nothing)
+        !any(program) do line
+            (startswith(line, "overlay: $source.") ||
+                callee !== nothing && startswith(line, "definition: $callee(")) &&
+                occursin(r"\bz_free\b", line)
+        end
+    end
+    isempty(written) || return _RKCompletionRequest(Tuple(noncentered), Tuple(written))
+    length(noncentered) == length(sources) ? :noncentered : Tuple(noncentered)
 end
 
 # A stored program that is not the current one may be an older spelling of it,
@@ -1333,7 +1349,7 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     # stored program is then this one without some of its unfitted statements,
     # which add no coordinate and no density: the same fit.
     if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted,
-            () -> roles(emitted, plan))
+            () -> roles(emitted, plan); completions=_rk_value_completions(plan))
         return _rk_with_fitted_program(state, current), (stored, current)
     end
     closest = (stored, current)
@@ -1355,7 +1371,8 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
         # That era's program without its unfitted statements is the same fit
         # too, by the roles RKPPL finds in that era's program.
         if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier,
-                () -> _rk_with_law_era(() -> roles(earlier, plan), era))
+                () -> _rk_with_law_era(() -> roles(earlier, plan), era);
+                completions=_rk_value_completions(plan))
             return _rk_with_fitted_program(state, current), legacy
         end
         closest = _rk_closer_program(closest, legacy)
@@ -1404,26 +1421,49 @@ end
 # read. An overlay line is never left out: it states how a block is sampled.
 # `roles()` lowers the program, so it is asked only when the lines alone do
 # not already rule the stored program out.
-function _rk_program_less_unfitted(stored, current, emitted, roles)
-    length(stored) < length(current) && issubset(stored, current) || return false
+#
+# Through 0.3.15 an `mi()` response whose completed column nothing read was
+# stated as its observed rows under the response's own name (`y = …`,
+# `y .~ law`). This program names those rows `y_obs` beside the completion
+# `y ~ …`. Where the roles leave that completion out, the lines of `current`
+# are compared with the observed rows under the name the stored program gave
+# them (`completions`: the plan's).
+function _rk_program_less_unfitted(stored, current, emitted, roles; completions=())
+    length(stored) < length(current) || return false
+    whole = issubset(stored, current)
+    whole || !isempty(completions) || return false
     found = roles()
     found === nothing && return false
     unfitted = _rk_unfitted_names(found)
-    skippable = Set{String}()
+    left_out = Pair{Set{Symbol},String}[]
     for statement in emitted.main.args
         statement isa LineNumberNode && continue
         written = _rk_source_outputs!(Set{Symbol}(), statement)
         isempty(written) || !issubset(written, unfitted) ||
-            push!(skippable, _rk_statement_text(statement))
+            push!(left_out, written => _rk_statement_text(statement))
     end
+    unread = whole ? () : filter(c -> any(statement -> c.source in first(statement), left_out),
+        collect(completions))
+    whole || !isempty(unread) || return false
+    rows = Pair{Regex,String}[Regex("\\b\\Q$(c.observed)\\E\\b") => string(c.source)
+        for c in unread]
+    stated(line) = foldl(replace, rows; init=line)
+    skippable = Set{String}(stated(last(statement)) for statement in left_out)
+    # The stored program stated such a response's law on its observed rows by
+    # the name this one binds for the completion: the same callable.
+    laws = Set{String}("binding: " * string(first(binding)) for binding in emitted.bindings
+        if any(c -> c.distribution.callable === last(binding), unread))
     next = 1
     for line in current
+        line = stated(line)
         if next <= length(stored) && stored[next] == line
             next += 1
         elseif startswith(line, "statement: ")
             line in skippable || return false
         elseif startswith(line, "overlay: ")
             return false
+        elseif line in laws
+            continue
         else
             name = _rk_program_line_name(line)
             name === nothing && return false
