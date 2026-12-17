@@ -61,19 +61,17 @@ function _rk_law_references(@nospecialize(expression::ExprColumn), varying=nothi
             (getf(expression) === (~) && rhs isa ExprColumn && _sb_observation_only_law(getf(rhs), rhs))
         return _brm_operation_references!(refs, rhs)
     end
-    bounded = rhs isa ExprColumn && _rk_declares_bounds(rhs)
+    bounded = rhs isa ExprColumn && _brm_declares_bounds(rhs)
     bounded || return _rk_row_references!(refs, rhs, varying)
     foreach((@nospecialize(arg)) -> _rk_row_references!(refs, arg, varying), getargs(rhs))
     _rk_bound_references!(refs, rhs, varying)
 end
 
-# `x ~ D(args...; lower, upper)`, which `restricted(D, lower, upper)` becomes,
-# limits the support of the one draw `x`. A data vector there gives `x` no rows:
-# the scalar checks refuse it by the parameter's name (`_rk_parameter_bound`).
-# One bound per element is the declared vector's, `x[1:n] .~ D.(args...; lower,
-# upper)`. The other names a bound reads stay dependencies of the law.
-_rk_declares_bounds(@nospecialize(law::ExprColumn)) =
-    getf(law) !== truncated && any(in((:lower, :upper)), keys(getkwargs(law)))
+# `x ~ D(args...; lower, upper)` (`_brm_declares_bounds`) limits the support of
+# the one draw `x`. A data vector there gives `x` no rows: the scalar checks
+# refuse it by the parameter's name (`_rk_parameter_bound`). One bound per
+# element is a declared vector's argument, `x[1:n] .~ restricted.(D, lo, hi)`.
+# The other names a bound reads stay dependencies of the law.
 function _rk_bound_references!(refs, @nospecialize(law::ExprColumn), varying)
     for (key, value) in pairs(getkwargs(law))
         reads = _rk_row_references!(Set{Symbol}(), value, varying)

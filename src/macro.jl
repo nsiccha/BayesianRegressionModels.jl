@@ -4797,6 +4797,14 @@ function _brm_restricted_reads!(names, @nospecialize(x))
     false
 end
 
+# `D(args...; lower, upper)` bounds the declaration of its one draw, as
+# `restricted(D, lower, upper)` does once rewritten (`_brm_restricted_law`). The
+# same keywords on a truncation, censoring or coarsening wrapper are that
+# wrapper's own limits.
+_brm_declares_bounds(@nospecialize(law::ExprColumn)) =
+    any(in((:lower, :upper)), keys(getkwargs(law))) &&
+    !(getf(law) in (truncated, censored, interval_censored, coarsened, restricted))
+
 # Warn once about `lower`/`upper` keywords on a statement that is surely a
 # prior. Whether an unbound `name ~ D(...)` is a prior or an omitted response
 # is decided later, by the backend (brm-use "Which unbound statements are
@@ -4837,9 +4845,8 @@ Base.@nospecializeinfer function _brm_warn_prior_bound_keywords(
         op = parent(value)
         op isa ExprColumn && getf(op) === (~) || continue
         lhs, rhs = getargs(op, 2)
-        rhs isa ExprColumn && any(in((:lower, :upper)), keys(getkwargs(rhs))) || continue
-        getf(rhs) in (truncated, censored, interval_censored, coarsened, restricted) && continue
-        prior = (lhs isa ExprColumn && isnothing(_nested_observed_values(lhs))) ||
+        rhs isa ExprColumn && _brm_declares_bounds(rhs) || continue
+        prior =(lhs isa ExprColumn && isnothing(_nested_observed_values(lhs))) ||
             (lhs isa NamedColumn &&
             !(parent(lhs) isa DataColumn) && !(key in varying) && key in read_elsewhere)
         prior || continue
