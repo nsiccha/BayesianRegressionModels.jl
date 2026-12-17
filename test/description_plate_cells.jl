@@ -45,6 +45,30 @@ no_input_bindings(r) = !any(p -> startswith(p, "Cell input"), r.prose) &&
     end
 end
 
+@testset "a data column named like a generated prior's keyword" begin
+    # A grouped HSGP's weights have the generated prior `std_normal(; n = ...)`.
+    # The same model and data, with a value it reads named `n` or `divisor`.
+    data = (; y=[0.1, 0.4, -0.2, 0.3], x=[0.1, 0.2, 0.3, 0.4], g=[1, 1, 2, 2])
+    by_n = @brm merge(data, (; n=2)) begin
+        f ~ 0 + hsgp(x; by = g, k = 3)
+        y .~ Normal.(f ./ n, 1.0)
+    end
+    by_divisor = @brm merge(data, (; divisor=2)) begin
+        f ~ 0 + hsgp(x; by = g, k = 3)
+        y .~ Normal.(f ./ divisor, 1.0)
+    end
+    renamed(equations) = replace.(equations, raw"\mathrm{n}" => raw"\mathrm{divisor}")
+    for language in (:en, :de)
+        texts = description_texts(language)
+        named_n, named_divisor = describe(by_n; texts), describe(by_divisor; texts)
+        @test named_n.complete == named_divisor.complete
+        @test renamed(named_n.equations) == renamed(named_divisor.equations)
+    end
+    substitute = BayesianRegressionModels._brmd_substitute
+    @test substitute(:(f(x; n=n, m=g(n))), (; n=2)) == :(f(x; n=2, m=g(2)))
+    @test substitute(:(f(x, n=n)), (; n=2)) == :(f(x, n=2))
+end
+
 const TOTALS = let rng = Xoshiro(1)
     units, years = 24, 3
     district = string.("d", 1 .+ (0:units-1) .÷ 6)

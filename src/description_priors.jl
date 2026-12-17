@@ -310,8 +310,11 @@ end
 # semantic calls for the public description hook.
 _brmd_substitute(x, _values) = x
 _brmd_substitute(x::Symbol, values) = get(values,x,x)
-_brmd_substitute(x::Expr, values) = Expr(x.head,
-    (_brmd_substitute(a,values) for a in x.args)...)
+# A keyword's name is the callee's, not a value: `n` in `f(; n = k)` stays `n`
+# beside a data column `n`.
+_brmd_substitute(x::Expr, values) = Meta.isexpr(x,:kw,2) ?
+    Expr(:kw,first(x.args),_brmd_substitute(last(x.args),values)) :
+    Expr(x.head,(_brmd_substitute(a,values) for a in x.args)...)
 struct _BRMDFlatPrior end
 const _brmd_flat_prior = _BRMDFlatPrior()
 function _brmd_flat_priors!(priors,d,model,values,path,declarations,anchors,notation,texts)

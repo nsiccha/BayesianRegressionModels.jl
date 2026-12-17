@@ -146,7 +146,7 @@ const SAVED_PRIORS = (
     plain = (CPS.single(:guess), single_data, "log(g)" => "-0.6931471805599453"),
     called = (CPS.members(:called), g -> record_data(g, g), "log(entry_guess)" => "-0.6931471805599453"),
     live = (CPS.members(:live), g -> record_data(g, g), "a + log(entry_guess)" => "a + log(0.5)"))
-# Before 0.3.55 a saved program did not list the component inputs its priors read.
+# Before 0.3.56 a saved program did not list the component inputs its priors read.
 old_program(state, read, number) = [replace(line, read => number) for line in state.program
     if !startswith(line, "component prior input: ")]
 with_program(state, program) = BRM.BRMFittedState(map(

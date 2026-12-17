@@ -72,8 +72,8 @@ can rebuild the wrapper's exact map and Jacobian, for example in another
 language. The wrapper exposes a grid from zero
 to one per supported cell. A position loss measures scale variation in
 candidate frames; a gradient loss measures position–gradient dependence.
-A pilot-based choice requires a fresh fit, while online adaptation updates
-during warmup. Compare their full gradient costs, including pilots.
+WarmupHMC chooses each control from these losses during warm-up, so no pilot
+fit is needed.
 
 A `cdar` walk starts by default in level-path coordinates
 (`cdar_coordinates = :level`). Each path group's absolute level includes
@@ -81,21 +81,25 @@ the intercept and common group effect. WarmupHMC adapts each state between
 that level and its standardized innovation. At the innovation endpoint
 the map works with deviations from the baseline directly, preserving
 innovations too small to change the baseline in floating-point arithmetic.
-Passing `scale_centering = true` (WarmupHMC 0.3.47 or later, with an Enzyme
-dogfood build carrying `:boxed_constant_argument_slot`) also lets each walk
-state's centering vary smoothly with its sampled innovation scale.
 This frame has no plain-data cells: `adaptive_centering_cells` refuses a
 model with `cdar` walks unless both it and the wrapper receive
 `cdar_coordinates = :innovations`, the per-innovation cells.
 
 When a shared walk's innovations are small compared with the noise in the
-data, default warm-up can leave some chains in coordinates that mix poorly
-at small scales. The fit then shows R-hat above 1.01 and can miss the lower
-tail of the walk's standard deviation. Fit such a model with
-`scale_centering = true`, which took about 1.5 to 2.2 times as many gradient
-evaluations on our synthetic panels. Without the repaired Enzyme build it
-needs, compare the default fit with one that uses
-`cdar_coordinates = :innovations`.
+data, default warm-up can fail: some chains stay in coordinates that mix
+poorly at small scales, and the fit can miss the lower tail of the walk's
+standard deviation. On our synthetic panels with such weak walks, the maximum
+R-hat exceeded 1.01 in 14 of 26 completed fits, and one more fit kept too few
+chains. Check R-hat, divergences and effective sample sizes, and do not use
+the draws of a fit that fails them.
+
+No setting is reliable for both weak and strong walks yet. The default stayed
+at or below 1.01 in all 9 fits on panels with strong walks. With
+`cdar_coordinates = :innovations`, the maximum R-hat exceeded 1.01 in 5 of 21
+fits on the weak panels and in all 6 on the strong ones. Do not choose between
+the two from a trial fit. Do not use WarmupHMC's `scale_centering = true` for
+this either: it is deprecated, because it chooses the centering from a first
+run whose draws it discards.
 
 Returned `posterior_position` draws are in the original model frame.
 Checkpoint positions may be in the sampler's adapted frame. Keep their

@@ -1,5 +1,5 @@
 module DescriptionRecordMembers
-using Test, BayesianRegressionModels, Distributions
+using Test, BayesianRegressionModels, Distributions, StanBlocks
 
 @brm function instrument(record)
     bias ~ Normal(0, record.width)

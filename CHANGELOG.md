@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.55
+## 0.3.56
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
   call and of every record in a collection, as it already did for priors in the
@@ -55,6 +55,13 @@ instead of failing at run time.
   `z[1:length(axis) / 2] .~ Normal.(0, 1)`, can grow with the array in a
   growing SMC window. If a prior also reads the array, the replay still refuses
   other values.
+
+## 0.3.55
+
+- `brm_description` describes a model that reads a data column named like a
+  keyword of a prior BRM generates, for example `n` beside a grouped HSGP
+  (`hsgp(x; by = g)`). It failed with a `MethodError` converting the column's
+  value to a `Symbol`.
 
 ## 0.3.54
 
