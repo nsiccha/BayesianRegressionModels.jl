@@ -48,7 +48,7 @@ function brm_hyperparameters(rk::RKBRMI)
         "brm_hyperparameters: internal: $(length(transforms)) layout transforms " *
         "for $(length(names)) coordinates")
     hyper = falses(length(names))
-    for record in _brm_nlme_records(rk.plan)
+    for record in _brm_nlme_records(rk)
         _brm_mark_hyperparameters!(hyper, names, transforms, record)
     end
     names[hyper]

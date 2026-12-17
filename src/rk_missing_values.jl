@@ -60,6 +60,7 @@ _rk_model_value_axis(value::NamedColumn, walk::_RKAxisWalk) =
     get!(() -> _rk_model_value_axis(value, parent(value), walk), walk.axes, value)
 function _rk_model_value_axis(value::NamedColumn, backing::DataColumn, _context)
     raw = parent(backing)
+    raw isa _BRMAbsentResponse && return nothing
     raw isa Real && return ()
     raw isa AbstractVector{<:Union{Missing,Real}} || return nothing
     (source=name(value), nrows=length(raw))
@@ -157,6 +158,20 @@ function _rk_model_value_axis(value::ExprColumn, context)
     scalar_cells = Tuple(unique(Iterators.flatten(get(row, :scalar_cells, ()) for row in rows)))
     _rk_axis_reductions(isempty(scalar_cells) ? axis : (; axis..., scalar_cells), axes)
 end
+# A replay can know the entry type of an omitted response without knowing
+# its length. This proves scalar reductions and scalar indexing, but gives
+# no row count to a formula. A nested response can have vector entries.
+_rk_absent_real_vector(_) = false
+function _rk_absent_real_vector(column::NamedColumn)
+    node = parent(column)
+    if node isa ExprColumn{typeof(~)}
+        lhs = first(getargs(node))
+        lhs isa NamedColumn || return false
+        node = parent(lhs)
+    end
+    node isa DataColumn && parent(node) isa _BRMAbsentResponse{<:Real}
+end
+
 # A whole-value reduction `sum(x)` (any `_RK_ASSIGNMENT_REDUCTIONS` callable:
 # `mean`, `std`, `var`, `minimum`, `maximum`, `length`) is one scalar and adds
 # no row axis, so `path .- sum(window .* path)` lies on `path`'s rows, as it
@@ -171,7 +186,7 @@ end
 function _rk_reduction_axis(value::ExprColumn, context)
     args = getargs(value)
     length(args) == 1 && isempty(getkwargs(value)) || return nothing
-    getf(value) === length && return ()
+    (getf(value) === length || _rk_absent_real_vector(only(args))) && return ()
     axis = _rk_model_value_axis(only(args), context)
     if axis !== nothing && (_rk_scalar_axis(axis) || isempty(get(axis, :scalar_cells, ()))) &&
             isempty(_rk_scalar_reductions(axis))
@@ -188,6 +203,7 @@ function _rk_model_value_axis(value::ExprColumn{typeof(getindex)}, context)
     source, index = args
     axis = _rk_model_value_axis(index, context)
     if axis !== nothing && _rk_scalar_axis(axis)
+        _rk_absent_real_vector(source) && return axis
         # Indexing an unknown array by a scalar does not prove its element is
         # scalar: it could select a whole vector-valued cell.
         source_axis = _rk_model_value_axis(source, context)
@@ -917,7 +933,12 @@ end
 # Completion, formula columns, sampled priors and readers may depend on one
 # another. Order ordinary emitted statements by their declared outputs before
 # PPL authoring, preserving independent source order and bound data ownership.
-function _rk_order_value_statements(statements, data_names, definitions=(); observed=())
+#
+# `strict=false` orders a program whose statements already mean something in
+# their written order (the structural emitter's, `_rk_define_before_use`).
+# `references` collects the names a statement reads.
+function _rk_order_value_statements(statements, data_names, definitions=(); observed=(),
+        references=_rk_source_symbols!, strict::Bool=true, leading=Int[])
     block_reads = _rk_block_free_reads(definitions)
     outputs = map(statements) do statement
         names = _rk_source_outputs!(Set{Symbol}(), statement)
@@ -925,19 +946,23 @@ function _rk_order_value_statements(statements, data_names, definitions=(); obse
         setdiff!(names, data_names)
         setdiff!(names, _rk_source_loop_indices!(Set{Symbol}(), statement))
     end
-    producers = Dict{Symbol,Int}()
+    producers = Dict{Symbol,Vector{Int}}()
     for (index, names) in enumerate(outputs), name in names
-        haskey(producers, name) && error("RK backend: multiple emitted definitions of `$name`")
-        producers[name] = index
+        strict && haskey(producers, name) &&
+            error("RK backend: multiple emitted definitions of `$name`")
+        push!(get!(Vector{Int}, producers, name), index)
     end
     dependencies = map(eachindex(statements)) do index
-        references = _rk_source_symbols!(Set{Symbol}(), statements[index])
-        for name in collect(references)
-            haskey(block_reads, name) && union!(references, block_reads[name])
+        read = references(Set{Symbol}(), statements[index])
+        # A block is named by its call's head, which `references` may leave out.
+        for name in _rk_source_symbols!(Set{Symbol}(), statements[index])
+            haskey(block_reads, name) && union!(read, block_reads[name])
         end
-        Set(producers[name] for name in references if haskey(producers, name) &&
-            producers[name] != index)
+        # A statement of a name follows that name's earlier statements only.
+        Set{Int}(producer for name in read for producer in get(producers, name, ())
+            if producer != index && (producer < index || !(name in outputs[index])))
     end
+    strict || return _rk_define_before_use(statements, dependencies, leading)
     pending, finished, ordered = collect(eachindex(statements)), Set{Int}(), Expr[]
     while !isempty(pending)
         next = findfirst(index -> issubset(dependencies[index], finished), pending)
@@ -947,4 +972,50 @@ function _rk_order_value_statements(statements, data_names, definitions=(); obse
         push!(ordered, statements[index])
     end
     ordered
+end
+
+# `statements` in definition order, each keeping its place where it can: a
+# definition a statement reads from below moves up to just above that
+# statement, after the definitions it reads itself. `leading` are the places,
+# ascending, of the emitter's sampled scalars, whose coordinates come first in
+# the layout in the scalars' own order: the scalars written above a scalar that
+# moves up come with it when their own reads are defined by then, so the
+# scalars keep their order. Any other definition moves alone, and the
+# statements below its reader keep theirs. A program already in order is
+# returned as it is. Statements that read one another have no order: the
+# written one stays, for the lowering to judge.
+function _rk_define_before_use(statements, dependencies, leading)
+    placed, entered = falses(length(statements)), falses(length(statements))
+    ordered = Expr[]
+    foreach(index -> _rk_place_statement!(ordered, placed, entered, index,
+        statements, dependencies, leading), eachindex(statements))
+    ordered
+end
+function _rk_place_statement!(ordered, placed, entered, index, statements, dependencies, leading)
+    (placed[index] || entered[index]) && return ordered
+    entered[index] = true
+    place!(other) = _rk_place_statement!(ordered, placed, entered, other,
+        statements, dependencies, leading)
+    for needed in sort!(collect(dependencies[index]))
+        placed[needed] && continue
+        _rk_reads_entered(needed, placed, entered, dependencies) && continue
+        if insorted(needed, leading)
+            for earlier in leading
+                earlier < needed || break
+                all(read -> placed[read], dependencies[earlier]) && place!(earlier)
+            end
+        end
+        place!(needed)
+    end
+    placed[index], entered[index] = true, false
+    push!(ordered, statements[index])
+end
+# Whether statement `index` reads, through statements not yet placed, one that
+# is being placed.
+function _rk_reads_entered(index, placed, entered, dependencies, seen=Set{Int}())
+    (placed[index] || index in seen) && return false
+    entered[index] && return true
+    push!(seen, index)
+    any(read -> _rk_reads_entered(read, placed, entered, dependencies, seen),
+        dependencies[index])
 end

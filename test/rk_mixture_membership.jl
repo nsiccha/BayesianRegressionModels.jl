@@ -107,6 +107,11 @@ end
     end
     b = membership_backends(builder, data)
     @test brm_output(b.rk, :y; role=:membership).dims == (6, 2)
+    absent = reprocess(b.rk, (; data.x))
+    @test_throws "no observed values" brm_output(absent, :y; role=:membership)
+    @test_throws "no observed values" brm_output_draws(absent, points(length(b.names)),
+        b.names; logical=:y, role=:membership)
+    @test brm_output(reprocess(b.rk, data), :y; role=:membership).dims == (6, 2)
     check_membership(b, points(length(b.names)), 6, 2, (v, i) -> reference_membership(
         MixtureModel([Normal(v["mu1"], v["sigma"]), Normal(v["mu2"], v["sigma"])],
             [1 - v["w.$i"], v["w.$i"]]), data.y[i]))

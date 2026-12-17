@@ -258,9 +258,10 @@ function brm_laplace_problem(backend::RKBRMI; ad_backend, subject_group=nothing,
         "brm_laplace_problem: structured = $(repr(structured)); pass :auto, true or false"))
     if structured !== false
         view = brm_nlme_view(backend; subject_group, nested_groups, shared_groups, unit_partition)
-        refusal = _brm_slap_refusal(backend, view)
-        refusal === nothing && return _brm_structured_laplace_problem(backend, view;
-            ad_backend, tol, maxiter)
+        observations = _brm_slap_observations(backend)
+        refusal = _brm_slap_refusal(backend, view, observations)
+        refusal === nothing && return _brm_structured_laplace_problem(backend, view,
+            observations.responses; ad_backend, tol, maxiter)
         structured === true && _brm_nlme_error(
             "brm_laplace_problem: structured = true, but the model has no row structure: " *
             refusal)

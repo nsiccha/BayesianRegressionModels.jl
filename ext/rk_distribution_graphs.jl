@@ -96,6 +96,9 @@ function _rk_family_by_score(Fs, arities, normalized, value, code, lower, upper,
     :($lower <= $value <= $upper ? $body : -Inf)
 end
 
+ReactiveKernelsPPL.sampling_distribution_graph(
+        ::Type{<:BRM._BRMFamilyByDensity{Fs,Ar,Nm}}, args::Tuple) where {Fs,Ar,Nm} =
+    ReactiveKernelsPPL.sampling_distribution_graph(BRM._BRMFamilyByLaw{Fs,Ar,Nm}, args)
 function ReactiveKernelsPPL.sampling_distribution_graph(
         ::Type{<:BRM._BRMFamilyByLaw{Fs,Ar,Nm}}, args::Tuple) where {Fs,Ar,Nm}
     ports = (:code, :lower, :upper, ntuple(j -> Symbol(:argument_, j), length(args)-3)...)

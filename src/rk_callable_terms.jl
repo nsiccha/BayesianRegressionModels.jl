@@ -17,6 +17,7 @@ function _rk_callable_broadcast_columns(predictors, responses, derived, columns)
         for term in predictor.terms for column in term.columns)
     for response in responses, field in fieldnames(typeof(response))
         value = getfield(response, field)
+        field === :weights && value !== nothing && (value = _rk_weight_source(value))
         value isa Symbol && push!(aligned, value)
         value isa AbstractVector{Symbol} && union!(aligned, value)
     end

@@ -284,6 +284,62 @@ laplace_fd(f, φ; h=1e-3) = map(eachindex(φ)) do j
     (-f(φ .+ 2h .* e) + 8f(φ .+ h .* e) - 8f(φ .- h .* e) + f(φ .- 2h .* e)) / 12h
 end
 
+@stestset "Laplace counts only observed responses sharing a predictor" begin
+    data = (; g=LAPLACE_G, x=LAPLACE_X, y=LAPLACE_Y)
+    both = @brm begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x + (1 | g)
+        y .~ Normal.(mu, sigma)
+        future .~ Normal.(mu, sigma)
+    end
+    base = RKBRMI(laplace_intercept_model(data))
+    generated = RKBRMI(both(data))
+    future = reverse(data.y)
+    measured = RKBRMI(both((; data..., future)))
+    @test :future in authored_roles(rk_bound_plan(generated)).generated
+    @test :future in authored_roles(rk_bound_plan(measured)).observed
+
+    # With both outcomes measured the exact marginal stacks the two panels,
+    # sharing each group's random intercept across both sets of rows.
+    stacked = (; g=repeat(data.g, 2), x=repeat(data.x, 2), y=vcat(data.y, future))
+    reference = laplace_problem(base, true)
+    φ = collect(range(-0.2, 0.3; length=length(reference.names)))
+    value, gradient = LogDensityProblems.logdensity_and_gradient(reference, φ)
+    marginal(x) = laplace_gaussian_marginal(reference, base, stacked, x)
+    stacked_value, stacked_gradient = marginal(φ), laplace_fd(marginal, φ)
+    @testset "options=$options" for options in ((; structured=true), (; integrate=:g))
+        p = brm_laplace_problem(generated; ad_backend=NLME_AD, options...)
+        @test p.names == reference.names
+        @test length(p.family) == length(data.y)
+        v, g = LogDensityProblems.logdensity_and_gradient(p, φ)
+        @test v ≈ value atol=1e-10
+        @test g ≈ gradient atol=1e-9
+        q = brm_laplace_problem(measured; ad_backend=NLME_AD, options...)
+        @test q.names == reference.names
+        @test length(q.family) == length(stacked.y)
+        w, h = LogDensityProblems.logdensity_and_gradient(q, φ)
+        @test w ≈ stacked_value atol=1e-10
+        @test h ≈ stacked_gradient rtol=1e-7 atol=1e-7
+    end
+
+    # A derived mean routes the responses through a value plan. The generated
+    # response must not become a cell after the measured rows are promoted.
+    derived = RKBRMI(@brm data begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + x + (1 | g)
+        pred = 2 .* mu
+        y .~ Normal.(mu, sigma)
+        future .~ Normal.(pred, sigma)
+    end)
+    sparse = brm_laplace_problem(derived; ad_backend=NLME_AD, integrate=:g)
+    @test sparse.names == reference.names
+    @test sparse.response == fill(:y, length(data.y))
+    @test isempty(sparse.cells)
+    v, g = LogDensityProblems.logdensity_and_gradient(sparse, φ)
+    @test v ≈ value atol=1e-10
+    @test g ≈ gradient atol=1e-9
+end
+
 @stestset "the Laplace gradient follows the implicit-function theorem" begin
     # Gaussian: the gradient of the analytic marginal.
     data = (; g=LAPLACE_G, x=LAPLACE_X, y=LAPLACE_Y)

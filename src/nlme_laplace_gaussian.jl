@@ -5,7 +5,7 @@
 function _rk_spl_value_reads end
 
 function _brm_spl_gaussian_prior_reads(backend, u0)
-    records = _rk_coordinate_records(backend.plan)
+    records = _rk_coordinate_records(backend)
     ports = Tuple(s for r in records if r.kind === :vector && get(r, :gaussian, nothing) !== nothing
         for s in (r.gaussian.mean, r.gaussian.scale))
     isempty(ports) ? Int[] : _rk_spl_value_reads(backend, ports, u0)

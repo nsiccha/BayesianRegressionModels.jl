@@ -281,7 +281,13 @@ field_variance(PHI, omega2, sigma, rho) =
             # The data-free replay of the fitted state is the same model.
             free = RKBRMI(builder(design), state; resample_groups = [:subject])
             @test BRM._rk_bound_coordinate_names(free) == BRM._rk_bound_coordinate_names(replay)
-            @test Set(keys(rk_bound_data(free))) == Set(keys(rk_bound_data(replay)))
+            # The live graph folds the basis from the training rows. The
+            # saved fit supplies that same tuple directly, without those rows.
+            frozen_inputs = rk_bound_data(free)
+            live_inputs = rk_bound_data(replay)
+            @test !haskey(live_inputs, :hsgp_t_basis)
+            @test Set(keys(frozen_inputs)) == union(Set(keys(live_inputs)), (:hsgp_t_basis,))
+            @test isequal(frozen_inputs.hsgp_t_basis, state.fitted.values.hsgp_t_basis)
             # The binder keeps the fit's level set; at a draw of the fit with
             # the new levels' values in HAVE it is the replay carrying them.
             bound = binder(design)
@@ -292,8 +298,11 @@ field_variance(PHI, omega2, sigma, rho) =
                 values = reshape(collect(range(-1.0, 1.0; length = n * width)), n, width)
                 push!(cut, name => (name === Symbol("hsgp_t.sigma_z") ? vec(values) : values))
             end
-            @test rk_cut(rk, bound, :mu, u, cut...) ≈
-                rk_cut(replay, rk_bound_data(replay), :mu, carried(fit_names, u, replay), cut...) atol = 1e-12
+            expected = rk_cut(rk, bound, :mu, u, cut...)
+            @test rk_cut(replay, live_inputs, :mu, carried(fit_names, u, replay), cut...) ≈
+                expected atol = 1e-12
+            @test rk_cut(free, frozen_inputs, :mu, carried(fit_names, u, free), cut...) ≈
+                expected atol = 1e-12
             free_binder = rk_design_binder(free; resample_groups = [:subject])
             @test rk_cut(free, free_binder(design), :mu, u, cut...) ≈
                 rk_cut(rk, bound, :mu, u, cut...) atol = 1e-12

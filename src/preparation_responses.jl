@@ -143,7 +143,17 @@ function _brm_ordered_outcome_levels(target, raw, training)
         "BRM: `OrderedLogistic($target)` contains an outcome beyond its fitted levels")
     n_levels
 end
-_brm_ordered_outcome_levels(target, ::_BRMAbsentResponse, training) = training.n_levels
+# A response without values has the fit's level count. A response a first fit
+# holds out has its own outcomes' (`_brm_withheld_values`); one the data hold no
+# column for has none.
+function _brm_ordered_outcome_levels(target, raw::_BRMAbsentResponse, training)
+    isnothing(training) || return training.n_levels
+    withheld = _brm_withheld_values(raw)
+    isnothing(withheld) && error(
+        "BRM: `OrderedLogistic($target)` reads its number of levels from the outcomes, " *
+        "and the data hold no column `$(raw.name)`; supply `$(raw.name)`")
+    _brm_ordered_outcome_levels(target, withheld, nothing)
+end
 
 _brm_ordered_outcomes(raw) = Int.(raw)
 _brm_ordered_outcomes(raw::_BRMAbsentResponse) = raw

@@ -102,11 +102,6 @@ const _RK_SLICE2_FAMILIES = Set{Symbol}([
     :hurdle_poisson, :zero_inflated_poisson, :wald, :von_mises,
     :negative_binomial, :lognormal, :weibull, :exponential_log,
 ])
-# Leveled simplex responses (multinomial/categorical) name a simplex
-# vector parameter instead of a linear predictor, so they skip the
-# triple (the thin-layer scan-state precedent) and validate on the
-# simplex path.
-const _RK_SIMPLEX_FAMILIES = Set{Symbol}([:multinomial, :categorical])
 const _RK_ORDINAL_LINKS = Dict{Symbol,Symbol}(
     :LogitLink => :logit, :ProbitLink => :probit, :CloglogLink => :cloglog)
 const _RK_SLICE1_PRIOR_ARITY = Dict{Symbol,Int}(
@@ -191,6 +186,14 @@ struct _RKMixtureComplement
     complement_first::Bool
 end
 
+# A Normal precision changes the predictive scale. A frequency or power
+# weight instead multiplies a log density and leaves the scale alone.
+struct _RKPrecisionWeights
+    source::Symbol
+end
+_rk_weight_source(weights::_RKPrecisionWeights) = weights.source
+_rk_weight_source(weights::Symbol) = weights
+
 struct _RKLikelihoodSpec
     family::Symbol # :gaussian | :bernoulli_logit | :poisson_log |
                    # :binomial_logit | :nb2_log | :gamma_log |
@@ -233,7 +236,7 @@ struct _RKLikelihoodSpec
     # vector-scale support (tracked by the vector-scale decision on this
     # lane's queue); the thin-layer lowering fails closed until then.
     scale_predictor::Union{Nothing,Symbol}
-    weights::Union{Nothing,Symbol}
+    weights::Union{Nothing,Symbol,_RKPrecisionWeights}
     evidence::_RKResponseEvidence
     label::Symbol
     trials::Union{Nothing,Symbol,Int} # binomial/multinomial: data col or literal
@@ -442,6 +445,11 @@ struct _RKRanefBucket
     eta_input::Any
     # The generated input holding `known_cor`'s lower Cholesky factor.
     known_input::Union{Nothing,Symbol}
+    # The remaining margins of a shared `|ID|` block whose other margins are
+    # stated apart (`_rk_block_remaining`): `(; active, dimension)`, the number
+    # of margins the other bucket states and the block's own. `nothing` for
+    # every other bucket.
+    completes::Union{Nothing,NamedTuple}
     # `gr(g; cor=Omega)`: the correlation of the block's LEVELS
     # (src/level_correlation.jl); the block's draws are multiplied on the left
     # by its Cholesky factor before the rows gather them. Stays the last field:
@@ -449,9 +457,16 @@ struct _RKRanefBucket
     level_cor::Union{Nothing,_BRMLevelCorrelation}
 end
 _RKRanefBucket(id, group, kind, margins, slices, lkj_eta, label, grouping, sd_priors,
+        decomposition, dist, known_cor, eta_input, known_input, level_cor) =
+    _RKRanefBucket(id, group, kind, margins, slices, lkj_eta, label, grouping,
+        sd_priors, decomposition, dist, known_cor, eta_input, known_input, nothing, level_cor)
+_RKRanefBucket(id, group, kind, margins, slices, lkj_eta, label, grouping, sd_priors,
         decomposition, dist, known_cor, level_cor) =
     _RKRanefBucket(id, group, kind, margins, slices, lkj_eta, label, grouping,
         sd_priors, decomposition, dist, known_cor, nothing, nothing, level_cor)
+# `bucket` with the named fields replaced.
+_rk_bucket_with(bucket::_RKRanefBucket; changes...) = _RKRanefBucket(
+    (get(changes, f, getfield(bucket, f)) for f in fieldnames(_RKRanefBucket))...)
 _RKRanefBucket(id, group, kind, margins, slices, lkj_eta, label, grouping, sd_priors,
         decomposition, dist, known_cor) =
     _RKRanefBucket(id, group, kind, margins, slices, lkj_eta, label, grouping,
@@ -508,6 +523,12 @@ struct _RKStructuralPlan
     inputs::Dict{Symbol,Any}
     # What priors read from the data's arrays (`_rk_prior_read_values!`).
     prior_reads::Dict{Symbol,Any}
+    # The predictors no likelihood term reads while it reads others, as RKPPL's
+    # activity analysis found them on a first lowering of the same model
+    # (`_rk_split_predictors`). Emission states what it would otherwise pool
+    # over both kinds once per kind, so the sampler fits the active part only.
+    # Empty when every predictor has one role.
+    inactive::Set{Symbol}
 end
 _RKStructuralPlan(responses, predictors, population_priors, parameters, assignments,
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
@@ -515,6 +536,19 @@ _RKStructuralPlan(responses, predictors, population_priors, parameters, assignme
     _RKStructuralPlan(responses, predictors, population_priors, parameters, assignments,
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
         horseshoe_priors, inputs, Dict{Symbol,Any}())
+_RKStructuralPlan(responses, predictors, population_priors, parameters, assignments,
+        derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
+        horseshoe_priors, inputs, prior_reads) =
+    _RKStructuralPlan(responses, predictors, population_priors, parameters, assignments,
+        derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
+        horseshoe_priors, inputs, prior_reads, _rk_planned_inactive())
+
+# The activity decision a planning pass works under (`_brm_rk_plan`'s
+# `inactive`). Each pass sets its own, so a model planned inside another never
+# inherits one.
+const _RK_INACTIVE_PREDICTORS = gensym(:inactive_predictors)
+_rk_planned_inactive() =
+    get(() -> Set{Symbol}(), task_local_storage(), _RK_INACTIVE_PREDICTORS)::Set{Symbol}
 
 # A callable a prior argument or bound calls that RK source does not spell by
 # name (`eps`, a caller's own function), in the head of its lowered call
@@ -610,13 +644,16 @@ mutable struct _BRMPreparedSlot
     const lock::ReentrantLock
     const factors::_RKOnce
     const coordinates::_RKOnce
-    # The prior graph of an unconditioned fit, or the augmented readout graph
-    # of a conditioned fit with unobserved collection members.
+    # The graph a batch of generated draws is read on: the model conditioned on
+    # its omitted responses, or the augmented readout graph of a fit with
+    # unobserved collection members.
     const readout::_RKOnce
+    # The backend's generated-quantity query (RKPPL's `prepare_generated`).
+    const generated::_RKOnce
     # A batch belongs to the fit and replays that keep its sampled units.
     const draw_binding::Base.RefValue{Nothing}
     _BRMPreparedSlot(draw_binding=Ref(nothing)) =
-        new(nothing, ReentrantLock(), _RKOnce(), _RKOnce(), _RKOnce(), draw_binding)
+        new(nothing, ReentrantLock(), _RKOnce(), _RKOnce(), _RKOnce(), _RKOnce(), draw_binding)
 end
 Base.deepcopy_internal(slot::_BRMPreparedSlot, ::IdDict) = _BRMPreparedSlot(slot.draw_binding)
 
@@ -629,8 +666,11 @@ RK-independent structural plan; `model` is the executable thin-layer program
 provided by `BayesianRegressionModelsReactiveKernelsExt` when ReactiveKernels
 is loaded. Implemented only by that extension; the generic here lets the core
 validate and materialise plans without loading RK.
-`held_out` selects a strict subset of response names whose likelihoods are
-withheld. Authored priors and sampled coordinates remain in the program.
+`held_out` selects a strict subset of response names to hold out. The program
+and its coordinates stay those of the fit that observes them, and the selected
+responses are conditioned on without their values: such a backend reads that
+fit's draws (values, priors, redraws of the held-out responses) and has no
+density to sample. To fit without a response, omit its column.
 `completions` parametrizes the `mi(...)` completions of a model:
 `:centered` samples each missing value under its law; `:noncentered`
 samples one standard-normal draw `z` per missing value. A
@@ -4936,15 +4976,30 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
         lookup[(target, gname, nothing)] = bucket
         isnothing(bucket) || push!(buckets, bucket)
     end
+    inactive = _rk_planned_inactive()
     for key in id_keys
         id, gname = key
         decls = id_decls[key]
+        rest = _rk_block_remaining(brmi, context, id, decls, inactive)
+        stated = isempty(rest) ? decls : Any[d for d in decls if !(d.predictor in inactive)]
         bucket = _rk_lower_ranef_bucket(context, id, gname,
-            Any[(d.predictor, d) for d in decls], columns, taken, derived)
-        for d in decls
+            Any[(d.predictor, d) for d in stated], columns, taken, derived)
+        for d in stated
             lookup[(d.predictor, name(d.descriptor), id)] = bucket
         end
         isnothing(bucket) || push!(buckets, bucket)
+        isempty(rest) && continue
+        completion = _rk_lower_ranef_bucket(context, id, gname,
+            Any[(d.predictor, d) for d in rest], columns, taken, derived)
+        (isnothing(bucket) || isnothing(completion)) && error(
+            "$prefix: internal: `|$id|` states no margins for one of its roles")
+        completion = _rk_bucket_with(completion; label=Symbol(completion.label, :_rest),
+            completes=(; active=length(bucket.margins),
+                dimension=length(bucket.margins) + length(completion.margins)))
+        for d in rest
+            lookup[(d.predictor, name(d.descriptor), id)] = completion
+        end
+        push!(buckets, completion)
     end
     for key in mm_keys
         target, sym = key
@@ -5047,8 +5102,16 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
         sd_priors = override === nothing ? bucket.sd_priors : override.sd_prior
         marginal = 0.0
         if reduced
-            marginal = (length(all_margins) - length(bucket.margins)) / 2
-            eta += marginal
+            if bucket.completes === nothing
+                marginal = (length(all_margins) - length(bucket.margins)) / 2
+                eta += marginal
+            else
+                # A completion states its margins under the block's own `eta`
+                # (`_rk_ast_group_completion!`).
+                bucket.completes.dimension == length(all_margins) || error(
+                    "$prefix: internal: `|$(bucket.id)|` completes a block of " *
+                    "$(bucket.completes.dimension) margins, and declares $(length(all_margins))")
+            end
             override === nothing || (sd_priors = sd_priors[positions])
         end
         known_cor = override === nothing ? nothing : override.known_cor
@@ -5081,7 +5144,7 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
             _rk_ranef_eta_input(bucket, override, known_cor, marginal, columns, taken),
             known === nothing ? nothing : _rk_mint_generated!(taken, columns,
                 string(bucket.label, "_known_L")),
-            bucket.level_cor)
+            bucket.completes, bucket.level_cor)
         buckets[i] = replacement
         for (key, value) in lookup
             value === bucket && (lookup[key] = replacement)
@@ -5095,8 +5158,9 @@ end
 # marginal shift, or a generated input holding a literal's number. The default
 # law and a known correlation read none.
 function _rk_ranef_eta_input(bucket, override, known_cor, marginal, columns, taken)
+    # One margin has no correlation to draw, unless it completes a block.
     (override === nothing || known_cor !== nothing || !override.has_cor ||
-        length(bucket.margins) < 2) && return nothing
+        (length(bucket.margins) < 2 && bucket.completes === nothing)) && return nothing
     source = override.lkj_eta_source
     source === nothing && return _rk_mint_generated!(taken, columns,
         string(bucket.label, "_lkj_eta"))
@@ -7171,9 +7235,11 @@ function _rk_assignment_expr_problem(node, name::Symbol,
         "admits pure scalar calls over parameters, assignments, and " *
         "whole-column reductions")
     callable = node.callable
-    # One element of a data array, at a fixed index.
+    # A fixed index also selects one entry of a simulated response. This
+    # checks the element type only, without requiring the values to exist.
     if callable === getindex && isempty(node.kwargs) && !isempty(node.args) &&
-            first(node.args) isa _BRMPreparedRef && _rk_data_array(first(node.args).name, data)
+            first(node.args) isa _BRMPreparedRef &&
+            get(data, first(node.args).name, nothing) isa AbstractArray{<:Real}
         all(index -> index isa Integer, Base.tail(Tuple(node.args))) && return nothing
         return "$prefix: $origin reads data array `$(first(node.args).name)` at a " *
             "computed index; slice 1 reads a data array at integer literals"
@@ -7425,8 +7491,8 @@ function _rk_prior_argument_expr(arg, name::Symbol, data::AbstractDict,
     _rk_walk_assignment_expr!(rewritten, name, data, parameters,
         assign_names; origin, any_callable=true)
     refs = _brm_prepared_references(rewritten)
-    if all(ref -> haskey(data, ref) && !(ref in parameters) &&
-            !(ref in assign_names), refs)
+    if all(ref -> haskey(data, ref) && !(data[ref] isa _BRMAbsentResponse) &&
+            !(ref in parameters) && !(ref in assign_names), refs)
         value = Float64(_brm_eval_prepared_expr(rewritten,
             NamedTuple{refs}(map(ref -> data[ref], refs))))
         isfinite(value) || error(
@@ -8050,17 +8116,16 @@ function _rk_plan_assignments!(kept, exprs::Dict{Symbol,Any},
     specs
 end
 
-# The `=` assignments no response reads that `_rk_with_unread_assignments`
-# admits, each as its own statement so a query finds it by its authored name:
-# a literal or an alias is not folded away as a read one is. Nothing reads
-# them, so no other statement changes. One the structural route cannot lower
-# (`_rk_assignment_expr_problem`), or one reading such an assignment, stays
-# out as before rather than refusing a model whose likelihood never reads it.
-# So does one reading data: this route writes a data column or scalar that a
-# statement reads into the program as a literal (`_rk_define_read_scalars!`,
-# constant folding), so keeping it would make the program depend on the rows
-# and refuse a `reprocess` of other data.
-function _rk_plan_unread_assignments(prepared, admitted, referenced,
+# The `=` assignments no response reads that this route can lower, each as its
+# own statement so a query finds it by its authored name: a literal or an alias
+# is not folded away as a read one is. Nothing reads them, so no other
+# statement changes. This route cannot lower every assignment
+# (`_rk_assignment_expr_problem`), nor one reading data: it writes a data
+# column or scalar that a statement reads into the program as a literal
+# (`_rk_define_read_scalars!`, constant folding), so keeping it would make the
+# program depend on the rows and refuse a `reprocess` of other data. The caller
+# sends a program with such an assignment to the value route.
+function _rk_plan_unread_assignments(prepared, referenced,
         data::AbstractDict, consts::Dict{Symbol,Float64},
         aliases::Dict{Symbol,Symbol}, parameters::Set{Symbol},
         assign_names::Set{Symbol})
@@ -8068,7 +8133,7 @@ function _rk_plan_unread_assignments(prepared, admitted, referenced,
     names = copy(assign_names)
     for assignment in prepared.assignments
         name = assignment.name
-        name in admitted && !(name in referenced) || continue
+        name in referenced && continue
         any(ref -> haskey(data, ref), assignment.dependencies) && continue
         all(ref -> ref in names || ref in parameters || haskey(consts, ref) ||
             haskey(aliases, ref), assignment.dependencies) || continue
@@ -8342,7 +8407,12 @@ Base.@nospecializeinfer function _rk_peel_observation(@nospecialize(brmi::BRMI),
     weight_plan = _brm_observation_weight_plan(
         rhs, observation.key, raw_response; prefix)
     if !isnothing(weight_plan)
-        weight_plan.kind in (:frequency, :power) || error(
+        # An absent response and its replay target both need the predictive
+        # law. Observed formula-level analytic weights remain unsupported.
+        precision = weight_plan.kind === :analytic &&
+            raw_response isa _BRMAbsentResponse && raw_response.withheld === nothing &&
+            getf(weight_plan.distribution) === Normal
+        precision || weight_plan.kind in (:frequency, :power) || error(
             "$prefix: response `$(observation.key)` weights are " *
             "$(weight_plan.kind); slice 1 admits frequency/power " *
             "objective weights only")
@@ -8837,14 +8907,11 @@ function _rk_plan_joint_response!(entry, link::Symbol, predictor::Symbol,
         nothing, nothing, nothing, nothing)
 end
 
-# Joint responses link their LKJ factor stem explicitly (SB's
-# factor-first contract): the stem must be a planned
-# `LKJCovarianceFactor` declaration of matching width, feeding exactly
-# one joint response. The thin layer derives `<stem>_scales` /
-# `<stem>_L_corr` and enforces the same linkage — this gate gives BRM
-# attribution instead of a thin-layer error.
-function _rk_gate_joint_factors!(response_specs::AbstractVector,
-        parameters::AbstractVector, assignment_names::Set{Symbol})
+# Validate the shape at each use. A simplex or factor may have no reader,
+# and using it in a legal position does not make it a scalar elsewhere.
+function _rk_gate_response_parameters!(response_specs::AbstractVector,
+        parameters::AbstractVector, vector_by_name::Dict{Symbol,_RKVectorParameter},
+        assignment_names::Set{Symbol})
     prefix = "RK backend"
     stems = Dict{Symbol,Int}()
     for spec in parameters
@@ -8862,8 +8929,30 @@ function _rk_gate_joint_factors!(response_specs::AbstractVector,
             "`$theta` is not a scalar parameter or assignment " *
             "(sampled scales ride the scalar-prior shape)")
     end
+    function check_scalar(arg, response)
+        arg isa Symbol || return
+        family = if haskey(stems, arg)
+            :LKJCovarianceFactor
+        elseif haskey(vector_by_name, arg) &&
+                vector_by_name[arg].family === :simplex_dirichlet
+            :Dirichlet
+        else
+            return
+        end
+        error("$prefix: parameter `$arg` is declared `$family`-sampled " *
+              "but response `$response` uses it as a scalar")
+    end
     used = Set{Symbol}()
     for spec in response_specs
+        for arg in (spec.scale, spec.nu, spec.zero_inflation, spec.discrimination)
+            check_scalar(arg, spec.response)
+        end
+        for component in spec.mixture_components
+            check_scalar(component.location, spec.response)
+            check_scalar(component.scale, spec.response)
+        end
+        spec.mixture_weights isa _RKMixtureComplement &&
+            check_scalar(spec.mixture_weights.parameter, spec.response)
         spec.family === :mvnormal_cholesky || continue
         stem = spec.factor
         K = 1 + length(spec.extra_responses)
@@ -8879,13 +8968,6 @@ function _rk_gate_joint_factors!(response_specs::AbstractVector,
             "factor per joint response (declare one stem per " *
             "`[..] ~ MvNormalCholesky(..)` statement)")
         push!(used, stem)
-    end
-    for stem in keys(stems)
-        stem in used || error(
-            "$prefix: parameter `$stem` is declared " *
-            "`LKJCovarianceFactor`-sampled but no joint response uses " *
-            "it; write `[y1, ...] ~ MvNormalCholesky([mu1, ...], $stem)`, " *
-            "or drop the declaration")
     end
     nothing
 end
@@ -9517,8 +9599,6 @@ current RKPPL surface; unsupported formula terms fail with RK attribution.
 Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRMI),
         @nospecialize(known_scalars::Ref{Any}=Ref{Any}(nothing)))
     prefix = "RK backend"
-    unconditioned = _rk_unconditioned_plan(brmi)
-    unconditioned === nothing || return unconditioned
     # A kernel(...) model routes to the panel kernel planner; it has no
     # top-level observation, so it must not enter the GLM flow below.
     isempty(_rk_kernel_ops(brmi)) || return _brm_rk_composed_kernel_plan(brmi)
@@ -9530,7 +9610,12 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         brmi; context=_brm_backend_context(brmi; retain_mm_sources=true))
     submodels = _rk_prepare_submodel_values(program)
     !isempty(submodels) && return _brm_rk_value_plan(brmi, program, observations; submodels)
-    isempty(observations) && error("$prefix: direct execution requires at least one observed likelihood")
+    # A model consisting of priors and assignments still has a program.
+    # Let RKPPL determine its roles even when it conditions on nothing.
+    if isempty(observations)
+        isempty(program.operations) && error("$prefix: direct execution requires a model declaration")
+        return _brm_rk_value_plan(brmi, program, observations)
+    end
     _rk_needs_value_plan(program, observations) &&
         return _brm_rk_value_plan(brmi, program, observations)
     context = program.context
@@ -9562,13 +9647,13 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             end
         end
     end
+    # Plan the assignments read by every parameter's prior. A draw used
+    # only in postprocessing still needs the arguments of its law.
+    union!(roots, (p.name for p in prepared.parameters))
+    authored = program
     program = _rk_with_ranef_prior_dependencies(brmi, program, roots)
     referenced = _brm_reachable_operations(program, roots)
-    # Only likelihood-reaching declarations are fitted. An omitted outcome
-    # and independent unused priors forward-simulate on the Stan route; they
-    # must not be planned as extra scalar sampler parameters first.
-    prepared = _BRMPreparedModel(program,
-        Tuple(p for p in prepared.parameters if p.name in referenced),
+    prepared = _BRMPreparedModel(program, prepared.parameters,
         prepared.predictors, prepared.assignments, prepared.observations)
     kept_assignments = Tuple(node for node in prepared.assignments
                              if node.name in referenced)
@@ -9595,9 +9680,13 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         spec.name => spec for spec in vector_specs)
     assignments = _rk_plan_assignments!(kept_assignments, exprs,
         context.data, consts, aliases, parameter_names, assignment_names)
-    append!(assignments, _rk_plan_unread_assignments(prepared,
-        _rk_with_unread_assignments(program, referenced), referenced,
-        context.data, consts, aliases, parameter_names, assignment_names))
+    unread = _rk_plan_unread_assignments(prepared, referenced,
+        context.data, consts, aliases, parameter_names, assignment_names)
+    if length(unread) != count(a -> !(a.name in referenced), prepared.assignments)
+        known_scalars[] = nothing
+        return _brm_rk_value_plan(brmi, authored, observations)
+    end
+    append!(assignments, unread)
     _rk_gate_acyclic!(parameters, assignments)
     # Phase 4: discover and plan predictors (deduped, first-referenced order).
     # A distributional response references two (location + scale/shape;
@@ -9651,6 +9740,11 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             target in predictor_order || push!(predictor_order, target)
         end
     end
+    # Resolve each response's positional arguments before adding the other
+    # declarations. An extra predictor must neither supply a missing mean nor
+    # divert a joint response to scalar lowering. RKPPL assigns the roles.
+    n_response_predictors = length(predictor_order)
+    union!(predictor_order, (op.name for op in program.operations if _rk_own_predictor(op)))
     columns = Dict{Symbol,AbstractVector}()
     derived = _RKDerivedSpec[]
     taken = union(Set{Symbol}(predictor_order), parameter_names,
@@ -9838,7 +9932,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             # replay binds its weights without planning them.
             source = entry.weight_plan.source
             columns[source] = entry.weight_plan.column
-            source
+            entry.weight_plan.kind === :analytic ? _RKPrecisionWeights(source) : source
         end
         evidence = coarsened_upper === nothing ? _rk_plan_evidence(entry.modifier,
             _rk_evidence_family(family, mixture_components),
@@ -9923,11 +10017,20 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     # values, and name hygiene (mirrors thin-side validation, R8). The axis
     # is the bound responses' rows; a replay design without its responses
     # takes it from its row columns once the whole-input columns are known.
+    _rk_gate_response_parameters!(response_specs, parameters, vector_by_name,
+        assignment_names)
+    joint = any(spec -> spec.family === :mvnormal_cholesky, response_specs)
     n_obs = nothing
     for entry in peeled
         rows = _rk_response_rows(entry.raw_response)
         rows === nothing && continue
         n_obs === nothing && (n_obs = rows)
+        if rows != n_obs && !joint
+            # Ordinary responses can have different row counts. Use the same
+            # plan whether or not a third formula shares one of those axes.
+            known_scalars[] = nothing
+            return _brm_rk_value_plan(brmi, authored, observations)
+        end
         rows == n_obs || error(
             "$prefix: response `$(entry.key)` has $rows rows, expected " *
             "$n_obs (one observation axis in slice 1)")
@@ -9984,6 +10087,40 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
         length(columns[raw]) == n_obs || error(
             "$prefix: internal: `mi()` source `$raw` does not retain the full row axis")
     end
+    # An independent formula has its own design axis. Only the joint means
+    # and columns used by a response must align with the observed outcomes.
+    extra_designs = Iterators.drop(predictor_specs, n_response_predictors)
+    if any(p -> _rk_response_rows(columns[p.row_source]) != n_obs, extra_designs)
+        if !joint
+            known_scalars[] = nothing
+            return _brm_rk_value_plan(brmi, authored, observations)
+        end
+        # Only column references constrain the axis. A term kind, link or
+        # family can have the same spelling as an unrelated data column.
+        aligned = Set{Symbol}()
+        for spec in response_specs
+            push!(aligned, spec.response)
+            union!(aligned, spec.extra_responses, spec.count_columns, spec.threshold_columns)
+            spec.weights === nothing || push!(aligned, _rk_weight_source(spec.weights))
+            for column in (spec.trials, spec.discrimination, spec.scale,
+                    spec.evidence.lower, spec.evidence.upper, spec.mi_jobs)
+                column isa Symbol && push!(aligned, column)
+            end
+        end
+        for predictor in Iterators.take(predictor_specs, n_response_predictors)
+            predictor.row_source === nothing || push!(aligned, predictor.row_source)
+            for term in predictor.terms
+                union!(aligned, term.columns)
+            end
+        end
+        for predictor in extra_designs
+            _rk_response_rows(columns[predictor.row_source]) == n_obs && continue
+            predictor.row_source in aligned || push!(statistical_inputs, predictor.row_source)
+            for term in predictor.terms, column in term.columns
+                column in aligned || push!(statistical_inputs, column)
+            end
+        end
+    end
     masked_axes = Set{Symbol}(spec.expression.args[2] for spec in derived
         if spec.expression.head === :_rk_data_preparation &&
             first(spec.expression.args) === :brm_hsgp_masked_axis)
@@ -10002,30 +10139,6 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     _rk_gate_trials_values!(response_specs, columns, n_obs)
     _rk_gate_multinomial_trials!(response_specs, columns, n_obs)
     _rk_gate_evidence_values!(response_specs, columns, n_obs)
-    # A declared simplex must back a multinomial/categorical response
-    # or mixture weights — an unreferenced `s ~ Dirichlet(...)` does
-    # nothing (and the longtail lane pins that shape closed), so it
-    # fails here, not silently.
-    used_simplex = Set{Symbol}(spec.predictor for spec in response_specs
-        if spec.family in _RK_SIMPLEX_FAMILIES)
-    for spec in response_specs
-        spec.family === :mixture && spec.mixture_weights isa Symbol &&
-            push!(used_simplex, spec.mixture_weights)
-    end
-    has_mixture = any(spec -> spec.family === :mixture, response_specs)
-    for spec in vector_specs
-        spec.family === :simplex_dirichlet || continue
-        spec.name in used_simplex || error(
-            "$prefix: parameter `$(spec.name)` is declared " *
-            "`Dirichlet`-sampled but no multinomial/categorical " *
-            "response" *
-            (has_mixture ? " or mixture weights" : "") *
-            " use$(has_mixture ? "" : "s") it; write `Multinomial(N, " *
-            "$(spec.name))`, `Categorical($(spec.name))`" *
-            (has_mixture ? ", or `MixtureModel(..., $(spec.name))`" : "") *
-            ", or drop the declaration")
-    end
-    _rk_gate_joint_factors!(response_specs, parameters, assignment_names)
     _rk_gate_name_hygiene!(predictor_specs, parameters, assignments,
         derived, columns, response_specs,
         [vector_specs; implicit_vectors; components.vectors])

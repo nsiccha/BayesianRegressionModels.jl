@@ -950,10 +950,8 @@ end
 @stestset "a law callee read outside an overlayable call is refused" begin
     emitted = EXT._rk_program(RKBRMI(last(MODELS[1])())).emitted
     callee = only(keys(emitted.laws))
-    # Scan and generated-plate calls remain outside the overlay contract.
+    # Scan calls remain outside the overlay contract.
     for extra in (:(extra = $callee), :(@scan for i in 1:2
-            extra[i] ~ $callee()
-        end), :(@generate @plate for i in 1:2
             extra[i] ~ $callee()
         end))
         main = Expr(:block, emitted.main.args..., extra)

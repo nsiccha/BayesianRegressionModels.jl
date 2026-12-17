@@ -513,10 +513,13 @@ end
         y2 .~ Normal.(mu, 0.8)
     end
     backend = check_rk_source_roundtrip(RKBRMI(builder(data); held_out=(:y2,)))
-    likelihood = scalar_likelihood(backend)
-    for u in scalar_probes(1)
-        @test Base.invokelatest(likelihood, u) ≈
-            offset_oracle(data, data.slope .* data.x, u) atol=1e-10 rtol=1e-11
+    @test rk_bound_data(backend).slope == data.slope
+    @test !haskey(BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan)), :y2)
+    # A held-out program reads a fit's draws: the predictor holds the scalar's offset.
+    U = reduce(hcat, scalar_probes(1))
+    mu = rk_draw_values(backend, U, (:mu,)).mu
+    for (k, u) in enumerate(eachcol(U))
+        @test mu[k] ≈ only(u) .+ data.slope .* data.x atol=1e-12 rtol=1e-12
     end
 end
 

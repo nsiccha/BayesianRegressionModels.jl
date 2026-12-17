@@ -160,9 +160,9 @@ end
 
 @stestset "a prior only a generated cell response reads owns no NLME coordinate" begin
     # `c` reaches only `z`, which binds no data column. The Stan route
-    # forward-simulates both and the fitted RK program omits them, so the
-    # partition, the semantic records and the subject likelihoods are those of
-    # the same model without them.
+    # forward-simulates both. RKPPL keeps the prior as a generated draw.
+    # The fitted partition, records and subject likelihoods therefore match
+    # the model without those declarations.
     plate = @brm NLME_PLATE_DATA begin
         sigma ~ Exponential(1)
         c ~ Normal(-1.0, 1.0; upper=0.0)
@@ -199,8 +199,9 @@ end
     for brmi in (plate, closure)
         backend = RKBRMI(brmi)
         @test coordinate_names(backend.model.layout) == coordinate_names(twin.model.layout)
-        @test isequal(BRM._rk_coordinate_records(backend.plan),
-            BRM._rk_coordinate_records(twin.plan))
+        @test :c in authored_roles(rk_bound_plan(backend)).generated
+        @test isequal(BRM._rk_coordinate_records(backend),
+            BRM._rk_coordinate_records(twin))
         view = brm_nlme_view(backend)
         @test view.coordinates == twin_view.coordinates
         @test view.role == twin_view.role
@@ -990,6 +991,9 @@ end
         view = brm_nlme_view(rk)
         twin = brm_nlme_view(RKBRMI(without(data)))
         @test BRM._rk_layout_empty_declarations(rk) == empty
+        # A fitted block with no contrasts still names a term in the estimates.
+        @test Set(r.declaration for r in BRM._brm_nlme_records(rk)
+            if r.kind === :population_block) == empty
         # The same partition as the model without the factor.
         @test view.coordinates == twin.coordinates
         @test view.role == twin.role

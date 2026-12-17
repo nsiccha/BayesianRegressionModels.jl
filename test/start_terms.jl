@@ -376,6 +376,28 @@ end
     @test isfinite(BridgeStan.log_density(model, s))
 end
 
+@stestset "prior bases: generated HSGP hyperparameters" begin
+    data = (; x=repeat(collect(range(-1, 1; length=4)), 2),
+        g=repeat(["a", "b"], inner=4), y=zeros(8))
+    fit = RKBRMI(@brm data begin
+        used ~ 1 + x
+        mu ~ 1 + hsgp(x; k=3, by=g)
+        log(sd(hsgp(x))) ~ 1 + (1 | g)
+        z .~ Normal.(mu, 1)
+        y .~ Normal.(used, 1)
+    end)
+    control = RKBRMI(@brm data begin
+        used ~ 1 + x
+        y .~ Normal.(used, 1)
+    end)
+    @test :mu in authored_roles(rk_bound_plan(fit)).generated
+    @test coordinate_names(fit.model.layout) == coordinate_names(control.model.layout)
+    @test BRM._rk_preparation_point(fit) ≈ BRM._rk_preparation_point(control)
+    @test brm_start(fit, (;); base=:prior_median) ≈ brm_start(control, (;); base=:prior_median)
+    @test_throws "no fitted RK coordinate to initialize" brm_start(fit, (;);
+        term_inits=[:(length_scale(mu, hsgp(x))) => .3])
+end
+
 @stestset "prior bases: predicted HSGP hyperparameters" begin
     builder = @brm begin
         mu ~ 1 + hsgp(x; k=3, by=g)

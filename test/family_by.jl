@@ -316,7 +316,8 @@ end
         q ~ family_by(k, restricted(Normal(m, 1.0), 0.5, Inf), Gamma(2.0, 1.0))
         z ~ Normal(q, 1.0)
     end
-    @test occursin("keeps sampled parameters: q",
+    # The fit keeps the restricted declaration and what its law reads.
+    @test occursin("keeps sampled parameters: m, q",
         refusal(() -> rk_prior_draws(RKBRMI(moving((; k=1))), 10; seed=1)))
 end
 

@@ -4,7 +4,7 @@ filter_extension() = Base.get_extension(BRM, :BayesianRegressionModelsFilterExt)
 function filter_calibration(fit; scale, basis, inputs, max_reflections, maxiter, progress)
     rk = fit.backend
     inputs = Tuple(Symbol.(inputs))
-    observations = Tuple(BRM._rk_observed_names(rk.plan))
+    observations = Tuple(BRM._rk_conditioned_names(rk.plan))
     names = PPL.filter_parameter_names(BRM._rk_target_model(rk);
         observations, inputs, data=BRM.rk_bound_data(rk))
     isempty(names) && throw(ArgumentError("BRM filter learning: no static parameters to learn"))

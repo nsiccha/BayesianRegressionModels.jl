@@ -727,38 +727,19 @@ end
             end
         end
 
-        # Remaining upstream ReactiveKernels JAX gaps; each flips when
-        # ReactiveKernels lands its fix.
-        @testset "upstream ReactiveKernels JAX gaps" begin
-            # Snag plate-hcat-drops-c3addaf7: correlated member ranef with
-            # multi-column population location emits both plain and charted
-            # modules cleanly on RK 0.1.704, but hcat inside a plate drops
-            # ragged row lengths ([3, 2] -> [3, 3]).
-            rk_corr = RKBRMI(member_slopes((; records=records_slope, y=[0.2, -0.1])))
-            c_corr = check_accounting(rk_corr, adaptive_centering_cells(rk_corr); nskipped=0)
-            plain_c = jax_source(rk_corr.model, rk_bound_plan(rk_corr))
-            src_c = jax_source(c_corr.model, c_corr.plan; cells=c_corr.cells)
-            @test rk_bound_data(rk_corr, src_c) == rk_bound_data(rk_corr, plain_c)
-            pt_c = 0.25 .* randn(Xoshiro(13), length(BRM._rk_layout_coordinate_names(rk_corr)))
-            chart_c = Dict(String(k) => 0.35 for k in keys(c_corr.cells))
-            @test_broken (brm_jax_member_charted_run(src_c.text, plain_c.text,
-                rk_bound_data(rk_corr, src_c), [pt_c], [chart_c]); true)
-
-            # Snag plate-stack-padd-e2535de5: ungrouped member HSGP with
-            # differing per-record basis counts k=[3, 4] emits cleanly in
-            # Julia, but plain.py's stack check compares active width 3 against
-            # the outer plate's padded width 4.
-            records_vary_k = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6))),
-                              (; id=:b, k=4, time=collect(range(-2.0, 2.0; length=8)))]
-            rk_vary = RKBRMI(ungrouped_trends((; records=records_vary_k, y=[0.3, -0.2])))
-            c_vary = check_accounting(rk_vary, adaptive_centering_cells(rk_vary); nskipped=0)
-            plain_v = jax_source(rk_vary.model, rk_bound_plan(rk_vary))
-            src_v = jax_source(c_vary.model, c_vary.plan; cells=c_vary.cells)
-            @test rk_bound_data(rk_vary, src_v) == rk_bound_data(rk_vary, plain_v)
-            pt_v = 0.25 .* randn(Xoshiro(11), length(BRM._rk_layout_coordinate_names(rk_vary)))
-            chart_v = Dict(String(k) => 0.35 for k in keys(c_vary.cells))
-            @test_broken (brm_jax_member_charted_run(src_v.text, plain_v.text,
-                rk_bound_data(rk_vary, src_v), [pt_v], [chart_v]); true)
+        # Both RK 0.1 JAX gaps (`plate-hcat-drops-c3addaf7` and
+        # `plate-stack-padd-e2535de5`) are fixed on ReactiveKernels 0.2.
+        @testset "correlated member slopes and varying-k HSGP in Python/JAX" begin
+            @testset "corr_slopes" begin
+                rk_corr = RKBRMI(member_slopes((; records=records_slope, y=[0.2, -0.1])))
+                check_member_jax_chart(rk_corr)
+            end
+            @testset "ungrouped_hsgp_vary_k" begin
+                records_vary_k = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6))),
+                                  (; id=:b, k=4, time=collect(range(-2.0, 2.0; length=8)))]
+                rk_vary = RKBRMI(ungrouped_trends((; records=records_vary_k, y=[0.3, -0.2])))
+                check_member_jax_chart(rk_vary)
+            end
         end
     end
 end

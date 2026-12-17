@@ -150,7 +150,7 @@ end
 function _brm_svi_footprint_fields(m)
     names = m.view.coordinates
     fields = NamedTuple[]
-    for record in _brm_nlme_records(m.backend.plan)
+    for record in _brm_nlme_records(m.backend)
         record.kind === :gmrf_footprint || continue
         support = only(m.backend.plan.columns[record.fitted])
         base = Symbol(record.declaration, ".", record.locals.field)

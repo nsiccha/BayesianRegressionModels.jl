@@ -575,12 +575,12 @@ end
     call = BRM._rk_ast_varying_draws!(definitions, taken, 1, 1.0, nothing;
         group=:subject, scale_priors=:(Exponential(z)), coordinates=records,
         coordinate_record=address, scope=:draws)
-    emitted = BRM._rk_fitted_source(BRM._RKEmittedProgram(definitions, quote
+    emitted = BRM._RKEmittedProgram(definitions, Base.remove_linenums!(quote
         z ~ Exponential(.8)
         draws ~ $call
         mu = draws[subject, 1]
         y .~ Normal.(mu, 1)
-    end), (:y,))
+    end))
     parsed = BRM._RKEmittedProgram(
         [Meta.parse(sprint(Base.show_unquoted, definition)) for definition in emitted.defs],
         Meta.parse(sprint(Base.show_unquoted, emitted.main)))
@@ -1280,9 +1280,9 @@ end
 end
 
 @stestset "coordinate transport omits a prior only a generated cell response reads" begin
-    # The Stan route forward-simulates `z` and therefore `c`; the fitted RK
-    # program omits both. Neither backend packs `c`, and RK files no record
-    # for it, so the two inventories still pair completely.
+    # The Stan route forward-simulates `z` and therefore `c`; RKPPL's roles
+    # call both generated. Neither backend packs `c`, and the fit's records
+    # hold no entry for it, so the two inventories still pair completely.
     data = (; subject=["a", "b", "c"], x=[0.1, -0.2, 0.3],
         t=[[0.5, 1.0, 2.0], [0.5, 3.0], [1.0, 2.0, 4.0, 8.0]],
         y=[[0.6, 1.1, 2.3], [0.4, 2.9], [1.2, 1.8, 4.5, 7.6]])
@@ -1294,8 +1294,7 @@ end
     @test "c" ∉ transport.stan_names
     @test only(o.kind for o in brm_descriptor(sb).outputs if o.name === :c) ===
         :generated_quantity
-    @test !any(r -> get(r, :declaration, nothing) === :c,
-        BRM._rk_coordinate_records(rk.plan))
+    @test !any(r -> get(r, :declaration, nothing) === :c, BRM._rk_coordinate_records(rk))
     check_coordinate_transport(fixture)
     @test isequal(data, saved)
 end

@@ -299,28 +299,34 @@ _brm_slap_other_observations(plan) = Symbol[]
 _brm_slap_other_observations(plan::_RKValuePlan) = sort!(collect(union(
     Set{Symbol}(_rk_observed_names(plan)), _brm_nlme_plate_observations(plan))))
 
+# The declaration lists include generated responses, even when they share a
+# predictor with a measured one. Use the bound program's activity once for
+# both eligibility and term construction.
+function _brm_slap_observations(backend::RKBRMI)
+    declared = _brm_slap_responses(backend.plan)
+    declared === nothing && return nothing
+    observed = Set(_rk_bound_roles(backend).observed)
+    responses = filter(o -> o.response in observed, declared)
+    other = intersect(observed, _brm_slap_other_observations(backend.plan))
+    (; responses, other)
+end
+
 # Why a model has no row structure, or `nothing` when it has one.
-function _brm_slap_refusal(backend::RKBRMI, view::BRMNLMEView)
+function _brm_slap_refusal(backend::RKBRMI, view::BRMNLMEView, observations)
     _brm_nlme_ragged(view) && return "nested groupings give units ragged effect blocks"
     any(==(:subject_mixing), view.role) && return "a random-effect block is Student-t"
-    _brm_slap_response_refusal(backend)
+    _brm_slap_response_refusal(backend, observations)
 end
 
 # Why the model's observations are not all regression responses of a family
 # with supported rows, or `nothing` (shared with the sparse Laplace).
-function _brm_slap_response_refusal(backend::RKBRMI; cells::Bool=false,
-        values::Bool=false)
-    responses = _brm_slap_responses(backend.plan)
-    responses === nothing && return "the RK plan has no likelihood specs"
-    other = _brm_slap_other_observations(backend.plan)
-    # the sparse Laplace takes `@plate` cells as terms of their own
-    cells && setdiff!(other, _brm_nlme_plate_observations(backend.plan))
-    # The sparse engine also prepares each model-value observation as an
-    # exact likelihood factor, including emitted completion corrections.
-    # The row-only engine must still refuse these terms.
-    values && backend.plan isa _RKValuePlan &&
-        setdiff!(other, _rk_observed_names(backend.plan))
-    isempty(other) || return "observation `$(first(other))` is not a regression " *
+function _brm_slap_response_refusal(backend::RKBRMI,
+        observations=_brm_slap_observations(backend); sparse::Bool=false)
+    observations === nothing && return "the RK plan has no likelihood specs"
+    (; responses, other) = observations
+    # Sparse Laplace also prepares plate cells, model-value observations
+    # and emitted completion corrections as exact likelihood factors.
+    sparse || isempty(other) || return "observation `$(minimum(other))` is not a regression " *
         "response (it reads a model value or sits in a `@plate` cell)"
     for spec in responses
         _brm_slap_family(spec) === nothing &&
@@ -343,9 +349,8 @@ function _brm_slap_response_refusal(backend::RKBRMI; cells::Bool=false,
     nothing
 end
 
-function _brm_structured_laplace_problem(backend::RKBRMI, view::BRMNLMEView; ad_backend,
-        tol, maxiter)
-    responses = _brm_slap_responses(backend.plan)
+function _brm_structured_laplace_problem(backend::RKBRMI, view::BRMNLMEView, responses;
+        ad_backend, tol, maxiter)
     population = findall(!=(:subject_effect), view.role)
     blocks = view.subject_coordinates
     d = length(first(blocks))
@@ -387,7 +392,7 @@ end
 function _brm_slap_ports(backend::RKBRMI, responses)
     # A linked predictor's slots read its linear predictor, by the name the
     # responses read it under; its authored name is the response-scale value.
-    linked = _rk_link_scale_names(backend.plan, _brm_slap_predictors(backend.plan))
+    linked = _rk_link_scale_names(_rk_retained_program(backend), _brm_slap_predictors(backend.plan))
     families = map(responses) do spec
         f, link, slots = _brm_slap_family(spec)
         f, link, map(((name, l),) -> (get(linked, name, name), l), slots)

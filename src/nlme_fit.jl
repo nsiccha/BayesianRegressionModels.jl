@@ -226,7 +226,7 @@ function brm_nlme_estimates(m::BRMNLMEModel, θ::AbstractVector, σ::AbstractVec
     values = _rk_constrained_values(backend, u)
     acc = (; population=OrderedDict{Symbol,Vector{Pair{Symbol,Any}}}(),
         scalars=Pair{Symbol,Any}[], other=Pair{Symbol,Any}[])
-    for record in _brm_nlme_records(backend.plan)
+    for record in _brm_nlme_records(backend)
         _brm_nlme_named!(Val(record.kind), acc, record, values)
     end
     blocks = Pair{Symbol,Any}[]
@@ -245,7 +245,7 @@ function brm_nlme_estimates(m::BRMNLMEModel, θ::AbstractVector, σ::AbstractVec
         _brm_nlme_add_block!(blocks, record, stratum,
             _brm_nlme_ragged(view) ? Ω[family] : Ω[indices, indices], backend)
     end
-    for record in _brm_nlme_records(backend.plan)
+    for record in _brm_nlme_records(backend)
         record.kind in (:ranef, :stratified_ranef) && record.group in view.shared_groups ||
             continue
         push!(blocks, _brm_nlme_block_key(record) =>

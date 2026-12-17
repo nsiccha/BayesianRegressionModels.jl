@@ -158,7 +158,13 @@ function _RKSourceInputs(emitted::_RKEmittedProgram)
     for stmt in emitted.main.args
         _rk_source_assignments!(computed, stmt)
     end
-    read = _rk_source_symbols!(Set{Symbol}(), [emitted.defs; emitted.main])
+    read = _rk_source_symbols!(Set{Symbol}(), emitted.main)
+    # A definition reads what it names beyond its own parameters: a column
+    # that shares a parameter's name is not read by that.
+    for definition in emitted.defs
+        names = _rk_source_symbols!(Set{Symbol}(), definition)
+        union!(read, setdiff!(names, _rk_definition_parts(definition).parameters))
+    end
     declared = copy(computed)
     foreach(stmt -> _rk_source_outputs!(declared, stmt), emitted.main.args)
     _RKSourceInputs(computed, read, setdiff!(_rk_program_value_reads(emitted), declared))
@@ -266,14 +272,21 @@ _rk_extent_bindings(plan::_RKStructuralPlan) = Iterators.flatten((
         for extent in parameter.spelled.extents if extent.spelling isa Symbol)))
 
 _rk_bind_source_column!(columns, name, value, plan) = (columns[name] = value; columns)
-# An absent response (a `reprocess` design without it) is never bound: RKPPL
-# keeps its observation and leaves the value out of every query's inputs
-# (rkppl-use §14, "Predicting without the response").
+# An absent response (a `reprocess` design without it, or a held-out one) is
+# never bound: RKPPL keeps its observation and leaves the value out of every
+# query's inputs (rkppl-use §14, "Predicting without the response"). An omitted
+# response is never bound either, and is no observation.
+#
+# A fit input the program computes a response's facts from (`c_fit`, an ordinal
+# response's levels) is not the observation. A response a first fit holds out
+# binds it from the values it withholds, as the fit that observes it does.
 function _rk_bind_source_column!(columns, name, value::_BRMAbsentResponse, plan)
-    name in _rk_observed_names(plan) || error(
-        "RK reprocess: `new_data` omits response `$(value.name)`, which this " *
+    value.omitted && return columns
+    name in _rk_response_names(plan) && return columns
+    withheld = _brm_withheld_values(value)
+    withheld === nothing || return (columns[name] = withheld; columns)
+    error("RK reprocess: `new_data` omits response `$(value.name)`, which this " *
         "model also reads as `$name`; supply `$(value.name)`")
-    columns
 end
 
 function _rk_source_assignments!(names, statement)
@@ -1068,8 +1081,8 @@ function _rk_ast_response_dist(response::_RKLikelihoodSpec,
     evidence = response.evidence
     dist = _rk_ast_response_modifier(base, evidence.kind,
         get(leaf, :lower, -Inf), get(leaf, :upper, Inf))
-    response.weights === nothing ? dist :
-        _rk_ast_dotted(:weighted, dist, leaf[:weights])
+    response.weights isa Symbol ?
+        _rk_ast_dotted(:weighted, dist, leaf[:weights]) : dist
 end
 
 function _rk_ast_response_modifier(base, kind, lower, upper)
@@ -1197,7 +1210,10 @@ function _rk_ast_response_stmt(response::_RKLikelihoodSpec,
             family === :multinomial
         leaf[:trials] = response.trials
     end
-    if response.weights !== nothing
+    if response.weights isa _RKPrecisionWeights
+        leaf[:scale] = Expr(:call, :./, leaf[:scale],
+            _rk_ast_dotted(:sqrt, response.weights.source))
+    elseif response.weights isa Symbol
         leaf[:weights] = response.weights
     end
     kind = response.evidence.kind
@@ -1284,10 +1300,12 @@ _rk_ast_sole_smooth(predictor, name::Symbol) = any(term ->
 # Each linked predictor's linear predictor, by the name its responses read it
 # under: `log_v` of `log(v) ~ …`, whose authored name is the response-scale
 # value `v = exp.(log_v)`. A reader of link-scale values reads these.
-function _rk_link_scale_names(plan, predictors)
+function _rk_link_scale_names(emitted::_RKEmittedProgram, predictors)
     linked = Set(p.name for p in predictors if p.link !== :identity)
     names = Dict{Symbol,Symbol}()
-    for statement in _rk_emit_ast(plan).main.args
+    isempty(linked) && return names
+    for entry in emitted.main.args
+        statement = _brm_undoc(entry)
         Meta.isexpr(statement, :(=), 2) && first(statement.args) in linked || continue
         value = last(statement.args)
         Meta.isexpr(value, :., 2) && Meta.isexpr(value.args[2], :tuple, 1) || continue
@@ -1388,7 +1406,8 @@ function _rk_ast_ranef_names!(
     for (bi, bucket) in enumerate(plan.ranef_buckets)
         suffix = bucket.id === nothing ? string(bucket.group) :
             string(bucket.id, "_", bucket.group)
-        draws[bi] = _rk_ast_coef_name("b_" * suffix, taken)
+        draws[bi] = _rk_ast_coef_name(
+            "b_" * suffix * (bucket.completes === nothing ? "" : "_rest"), taken)
         for (target, _) in bucket.slices
             effect = _rk_ast_coef_name(
                 "ranef_" * string(target) * "_" * suffix, taken)
@@ -1650,8 +1669,10 @@ function _rk_ast_gp_names(plan::_RKStructuralPlan)
 end
 
 # An AR(1) latent path, as StanBlocks' `_sb_ar1`: the sampled
-# `phi_raw ~ Normal(0, 1)`, the non-centered `@scan` recurrence and the
-# `phi = tanh(phi_raw)` stationarity map, returning the path. The loop bound
+# `phi_raw ~ Normal(0, 1)`, the `phi = tanh(phi_raw)` stationarity map and the
+# non-centered `@scan` recurrence that reads it, returning the path. The map
+# stands above the recurrence: a model's code reads a name its earlier
+# statements define (RKPPL 0.2). The loop bound
 # is the authored term's explicit data-axis length; the seed + innovation
 # shape is SB's `ar1_recurse` verbatim (`u[1] = eps[1]`,
 # `u[t] = phi*u[t-1] + eps[t]`).
@@ -1666,9 +1687,9 @@ function _rk_ast_ar_block!(definitions, taken, nsteps)
     loop = Expr(:for, Expr(:(=), t, Expr(:call, :(:), 2, T)),
         Expr(:block, Expr(:call, :~, eps, Expr(:call, :Normal, 0.0, 1.0)), carry))
     push!(block.statements, Expr(:call, :~, phi_raw, Expr(:call, :Normal, 0.0, 1.0)),
+        Expr(:(=), phi, Expr(:call, :tanh, phi_raw)),
         Expr(:macrocall, Symbol("@scan"), LineNumberNode(0), Expr(:block,
-            Expr(:call, :~, Expr(:ref, state, 1), Expr(:call, :Normal, 0.0, 1.0)), loop)),
-        Expr(:(=), phi, Expr(:call, :tanh, phi_raw)))
+            Expr(:call, :~, Expr(:ref, state, 1), Expr(:call, :Normal, 0.0, 1.0)), loop)))
     doc = @_rk_definition_doc """
         An AR(1) latent path over `$T` steps, non-centered.
 
@@ -2374,6 +2395,25 @@ function _rk_ast_class_block_predictor!(defs, stmts, taken, coordinates, predict
     name
 end
 
+# An omitted response has a column for its shape but no input value. Its
+# sampling statement defines it, so it must precede any assignment reading
+# it. Apply the same rule to the structural and value emitters.
+function _rk_ordered_statements(stmts, defs, plan; kwargs...)
+    data = Set{Symbol}(name for (name, value) in pairs(plan.columns)
+        if !_rk_omitted_column(value))
+    computed = Set{Symbol}()
+    foreach(statement -> _rk_source_assignments!(computed, statement), stmts)
+    _rk_order_value_statements(stmts, setdiff!(data, computed), defs;
+        observed=_rk_conditioned_names(plan), kwargs...)
+end
+_rk_ast_operand_names!(names, _value) = names
+_rk_ast_operand_names!(names, value::Symbol) = push!(names, value)
+function _rk_ast_operand_names!(names, value::Expr)
+    foreach(operand -> _rk_ast_operand_names!(names, operand),
+        last(_rk_ast_value_operands(value)))
+    names
+end
+
 function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         values::Bool=false, reserved=(), coordinates=nothing,
         lone_intercepts=Dict{Symbol,Any}(), documentation=(), collection_cell=false,
@@ -2525,9 +2565,13 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     end
     for (bi, bucket) in enumerate(plan.ranef_buckets)
         bucket.decomposition === nothing || continue
+        # A completion reads the bucket that states the block's other margins.
+        completed = bucket.completes === nothing ? nothing :
+            ranef_draws[findfirst(b -> b.completes === nothing && b.id === bucket.id &&
+                b.group === bucket.group, plan.ranef_buckets)]
         append!(stmts, _rk_ast_value_bucket(defs, bucket, ranef_draws[bi],
             ranef_effects, taken, bindings; level_indices, level_sources, coordinates, collection_cell,
-            columns=plan.columns, laws))
+            columns=plan.columns, laws, completed))
     end
     vector_priors = Dict(v.name => v for v in plan.vector_parameters)
     owned_vectors = Set{Symbol}()
@@ -2830,6 +2874,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             # fitted value holding the term's automatic interval (`nothing` for
             # a fixed domain or a periodic basis), which adaptive centring reads
             # the basis frequencies from (src/rk_adaptive_centering.jl).
+            hyper_plans = get(term.options, :hyper_plans, ())
             _rk_coordinate_record!(coordinates, (; kind=:hsgp,
                 declaration=term.options.id, predictor=predictor.name,
                 axes=Tuple(term.columns),
@@ -2839,8 +2884,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 levels=get(term.options, :group_levels, nothing),
                 level_correlation=get(term.options, :level_cor, nothing) !== nothing,
                 spectral=isnothing(locals) ? :spectral_scale : locals.spectral,
-                fit, locals))
-            hyper_plans = get(term.options, :hyper_plans, ())
+                fit, locals, hyper_plans))
             rho = isnothing(locals) ? _rk_hsgp_length_carriers(term) : locals.scales.length_scale
             sigma = isnothing(locals) ? :sigma : locals.scales.sd
             _rk_start_term_record!(coordinates, predictor.name, term, term.options.id,
@@ -2935,8 +2979,11 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             push!(stmts, Expr(:(=), predictor.name, value))
         end
     end
-    _rk_ast_join_shared_designs!(defs, stmts, designs, taken, coordinates)
+    _rk_ast_join_shared_designs!(defs, stmts, designs, taken, coordinates;
+        inactive=plan.inactive)
     _rk_ast_emit_joint_monotonic!(defs, stmts, monotonic_joint.groups, taken, coordinates)
+    # Where the sampled scalars stand (`_rk_define_before_use`).
+    scalar_statements = Int[]
     for parameter in plan.parameters
         if parameter.family === :LKJCovarianceFactor
             K, theta, eta = parameter.args
@@ -2957,12 +3004,15 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 K=something(parameter.dimension, first(parameter.args))))
         elseif _rk_is_family_by(parameter)
             # One declaration by the law each entry's code selects.
+            before = length(stmts)
             _rk_ast_family_by!(stmts, bindings, taken, parameter)
+            append!(scalar_statements, before+1:length(stmts))
             _rk_coordinate_record!(coordinates, (; kind=:scalar, declaration=parameter.name,
                 prior=_rk_family_by_spelled_law(only(parameter.args))))
         else
             sampled = _rk_ast_sampled(parameter)
             push!(stmts, sampled)
+            push!(scalar_statements, length(stmts))
             _rk_coordinate_record!(coordinates,
                 (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3]))
         end
@@ -3057,9 +3107,22 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     authored = union(Set(p.name for p in plan.predictors if p.link !== :identity),
         (a.name for a in plan.assignments))
     values || _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan)
-    emitted = _rk_fitted_source(_rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
-            laws=something(laws, Dict{Symbol,Any}())),
-        _rk_structural_responses(plan); retained=authored, coordinates)
+    # A program defines each name before its first read, as Julia requires. The
+    # emission above goes by kind (blocks, predictors, parameters, assignments,
+    # responses), so a definition that a statement above it reads moves up to
+    # that statement (`_rk_define_before_use`): the sampled `scale` of a block's
+    # scale prior, a Student-t block's `nu`, an R2D2 term's allocation simplex,
+    # the assignment that computes a prior's argument. The blocks keep their
+    # order and the sampled scalars theirs, so the coordinates keep the order
+    # the kinds give them, but for a definition that is no scalar and moves up:
+    # the correlation factor of `hsgp(x; by=g, cor=Omega)` comes before the
+    # term's coefficients. The statement-wise reductions above keep each
+    # statement's place. The value route orders its own statements
+    # (`_rk_emit_ast(::_RKValuePlan)`).
+    values || (stmts = _rk_ordered_statements(stmts, defs, plan;
+        references=_rk_ast_operand_names!, strict=false, leading=scalar_statements))
+    emitted = _rk_source_program(defs, Expr(:block, stmts...), bindings, taken;
+        laws=something(laws, Dict{Symbol,Any}()))
     # A value plan resolves lone intercepts once its own readers are emitted.
     emitted = values ? emitted : _rk_scalar_lone_intercepts(emitted, lone_intercepts)
     # Linked predictors retain their response-scale authored name. The one

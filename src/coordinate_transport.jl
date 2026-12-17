@@ -55,23 +55,6 @@ _rk_record_roots(record) = foldl(_RK_RECORD_DECLARATION_FIELDS; init=Set{Symbol}
     _rk_record_roots!(roots, get(record, field, nothing))
 end
 
-# The fitted pass removes the declarations no response reads; on the Stan route
-# they are generated draws, so neither backend packs a coordinate for them.
-# A record leaves with them only when every program name it declares is an
-# output of a removed statement and of no kept one; any other record stays, so
-# a genuine emission/build disagreement still fails by name downstream.
-_rk_drop_unfitted_records!(::Nothing, outputs, kept) = nothing
-function _rk_drop_unfitted_records!(records::AbstractVector, outputs, kept)
-    fitted = reduce(union!, outputs[kept]; init=Set{Symbol}())
-    removed = setdiff!(reduce(union!, outputs[.!kept]; init=Set{Symbol}()), fitted)
-    isempty(removed) && return nothing
-    filter!(records) do record
-        roots = _rk_record_roots(record)
-        isempty(roots) || !issubset(roots, removed)
-    end
-    nothing
-end
-
 # Records only adaptive centring reads (`src/rk_adaptive_centering.jl`): a
 # multi-membership block and an R2D2-scaled block. Every other reader of the
 # inventory (transport, NLME, starts) never sees them unless it asks with
@@ -83,17 +66,26 @@ _rk_strip_adaptive_records!(records) =
 _rk_coordinate_records(plan::Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan};
         term_starts=false, adaptive=false) =
     _rk_select_records!(last(_rk_emit_with_records(plan)); term_starts, adaptive)
-# An unconditioned program fits no declaration: each one is drawn in generated
-# quantities, so its inventory is empty, as the fitted pass leaves it for a
-# declaration no response reads (`_rk_drop_unfitted_records!`).
-_rk_coordinate_records(::_RKUnconditionedPlan; term_starts=false, adaptive=false) = Any[]
 # A backend's inventory is its plan's, emitted once (`_BRMPreparedSlot`); each
 # call gets its own vector to filter. Neither specializes on the backend, so
 # every model reuses one compilation (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer _rk_coordinate_records(@nospecialize(rk::RKBRMI);
         term_starts=false, adaptive=false) =
-    _rk_select_records!(copy(_rk_once!(_rk_complete_records, rk.plan,
-        rk.prepared.coordinates)); term_starts, adaptive)
+    _rk_select_records!(_rk_fitted_records!(copy(_rk_once!(_rk_complete_records, rk.plan,
+        rk.prepared.coordinates)), rk); term_starts, adaptive)
+# A plan's inventory holds every sampled declaration of the program. The ones
+# RKPPL's activity analysis left out of the layout are generated quantities.
+# A fitted declaration can have zero coordinates, as for the contrasts of a
+# one-level factor. Keep its record so named estimates can report the term.
+Base.@nospecializeinfer function _rk_fitted_records!(records, @nospecialize(rk::RKBRMI))
+    fitted = Set{Symbol}(_rk_record_root(name) for name in _rk_layout_coordinate_names(rk))
+    union!(fitted, (_rk_record_root(name) for name in _rk_layout_empty_declarations(rk)))
+    filter!(record -> _rk_record_in_layout(record, fitted), records)
+end
+function _rk_record_in_layout(record, fitted)
+    roots = _rk_record_roots(record)
+    isempty(roots) || !isdisjoint(roots, fitted)
+end
 _rk_complete_records(plan) = _rk_coordinate_records(plan; term_starts=true, adaptive=true)
 _rk_coordinate_records(plan; term_starts=false, adaptive=false) =
     _brm_transport_error(:unsupported_coverage,
@@ -112,7 +104,6 @@ function _rk_emit_with_records(plan::Union{_RKStructuralPlan,_RKValuePlan,_RKHel
     records = Any[]
     _rk_emit_ast(plan; coordinates=records), records
 end
-_rk_emit_with_records(plan::_RKUnconditionedPlan) = (_rk_emit_ast(plan), Any[])
 _rk_emit_with_records(plan) = (_rk_emit_ast(plan), nothing)
 
 # A backend whose inventory came from an emission already made.

@@ -279,8 +279,9 @@ end
             y .~ Normal.(mu, 1.0)
         end
         prior = RKBRMI(model((; dose=[1.0, 2.0])))
-        println("PLAN ", prior.plan isa BRM._RKUnconditionedPlan, " ",
-            join(BRM._rk_prior_response_names(prior.plan), ","))
+        println("PLAN ", isempty(BRM._rk_conditioned_names(prior.plan)), " ",
+            join((name for (name, column) in prior.plan.columns
+                if BRM._rk_omitted_column(column)), ","))
         draws = rk_prior_draws(prior, 64; seed=5)
         values = rk_draw_values(prior, draws, (:scale, :slope))
         println("DRAWS ", length(values.scale), " ", all(>(0), values.scale))

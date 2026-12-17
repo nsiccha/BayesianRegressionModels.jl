@@ -254,13 +254,12 @@ end
 
 The `merge` block that turns the program as written (`emitted.defs`,
 `emitted.main`) into the program the backend samples: the standard overlay of
-every main-block, plate-cell or `@generate` call of a law definition
-(`emitted.laws`), in the calling program's names. `nothing` when the program
-states no law.
+every main-block or plate-cell call of a law definition (`emitted.laws`), in
+the calling program's names. `nothing` when the program states no law.
 
-A law definition must be called by a main-block, plate-cell or `@generate`
-statement `lhs ~ callee(…)`. Generated plate cells and other reads remain an
-emission error rather than a silently centred block.
+A law definition must be called by a main-block or plate-cell statement
+`lhs ~ callee(…)`. Other reads remain an emission error rather than a
+silently centred block.
 """
 function _rk_law_overlay(emitted::_RKEmittedProgram)
     isempty(emitted.laws) && return nothing
@@ -286,7 +285,7 @@ function _rk_law_overlay(emitted::_RKEmittedProgram)
     foreach(definition -> _rk_count_symbols!(reads, definition), emitted.defs)
     for (name, count) in reads
         count == calls[name] + 1 || error("RK backend: internal: law definition `$name` is " *
-            "read $(count - calls[name] - 1) time(s) outside a main-block, plate-cell or @generate call " *
+            "read $(count - calls[name] - 1) time(s) outside a main-block or plate-cell call " *
             "`lhs ~ $name(…)`, where no standard overlay reaches")
     end
     isempty(statements) ? nothing : Expr(:block, statements...)
@@ -294,16 +293,13 @@ end
 
 # Only follow statement containers. A call hidden in a scan, comprehension,
 # conditional value or arbitrary expression is not an addressable law call.
-# Generated calls retain their declarations inside @generate after merge;
-# they add neither fitted coordinates nor density. Generated plate cells
-# retain the separate unsupported boundary of the generated-call contract.
-function _rk_law_calls!(calls, statement; plate=false, generated=false)
+# Whether a call's declarations are sampled or generated is RKPPL's activity
+# analysis of the merged program; the overlay is the same either way.
+function _rk_law_calls!(calls, statement; plate=false)
     plain = _brm_undoc(statement)
     if Meta.isexpr(plain, :block)
-        foreach(s -> _rk_law_calls!(calls, s; plate, generated), plain.args)
-    elseif !plate && Meta.isexpr(plain, :macrocall) && first(plain.args) === Symbol("@generate")
-        _rk_law_calls!(calls, last(plain.args); generated=true)
-    elseif !generated && _is_brm_plate(plain)
+        foreach(s -> _rk_law_calls!(calls, s; plate), plain.args)
+    elseif _is_brm_plate(plain)
         loop = last(plain.args)
         Meta.isexpr(loop, :for, 2) && _rk_law_calls!(calls, last(loop.args); plate=true)
     elseif Meta.isexpr(plain, :call, 3) && plain.args[1] === :~

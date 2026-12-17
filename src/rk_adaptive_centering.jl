@@ -154,6 +154,11 @@ function _rk_adaptive_effects(rk, record, pos)
     z = String(record.z)
     z_names = [string(z, ".", g, ".", k) for k in 1:K, g in 1:G]
     all(n -> !haskey(pos, n), z_names) && return nothing
+    # A fitted member can also contain generated blocks. Only blocks
+    # in the sampler layout need a centering map.
+    haskey(record, :level_correlation) && _rk_adaptive_refuse(record,
+        "correlates the levels of its grouping (`gr(g; cor=...)`); per-level " *
+        "centring of such a block is not implemented on either backend.")
     haskey(pos, string(z, ".", G + 1, ".1")) && error(
         "BRM adaptive centering on RKBRMI: block `$(_rk_adaptive_binding(record))` ",
         "has more rows of draws in the RK layout than its $G grouping levels.")
@@ -217,7 +222,7 @@ scales and factor, as [`adaptive_centering_blocks`](@ref) does for an SBBRMI.
 Covered groupings: one grouping column or a shared `|ID|` bucket's joint
 columns, scalar or correlated, `||` blocks included.
 
-A block whose levels are correlated (`gr(g; cor=...)`) raises, as on SBBRMI.
+A fitted block whose levels are correlated (`gr(g; cor=...)`) raises, as on SBBRMI.
 HSGP basis weights, `car`, `cdar` and `gmrf` fields, cell latents and
 completions are not random-effect blocks and are not returned here; the
 wrapper adapts HSGP basis weights, grouped HSGP level cells under
@@ -238,9 +243,6 @@ end
 function _rk_adaptive_blocks!(out, rk, layout, pos)
     (; names, transforms, bounds) = layout
     for record in _rk_adaptive_records(rk)
-        haskey(record, :level_correlation) && _rk_adaptive_refuse(record,
-            "correlates the levels of its grouping (`gr(g; cor=...)`); per-level " *
-            "centring of such a block is not implemented on either backend.")
         if record.kind === :stratified_ranef
             append!(out, _rk_adaptive_stratified_blocks(rk, record, pos, bounds))
             continue

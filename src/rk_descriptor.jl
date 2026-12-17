@@ -26,7 +26,7 @@ runs. Construct with [`brm_descriptor`](@ref)`(rk::RKBRMI; name)`.
 | `formula` | the canonical rendering of the declaration (`show` of [`brm_source`](@ref)`(rk)`), as on a [`BRMDescriptor`](@ref) |
 | `inputs` | `Tuple` of [`BRMInput`](@ref), one per input the RK graph binds ([`rk_bound_data`](@ref)), in that order |
 | `columns` | the dataframe columns the declaration reads ([`brm_columns`](@ref)) |
-| `held_out` | the responses whose likelihoods the backend withholds. The program does not read them, so they are not among `inputs` |
+| `held_out` | the responses the backend holds out. The program conditions on them without their values, so they are not among `inputs` |
 | `program` | `(; defs, main, bindings)`: a copy of the emitted program `id` hashes |
 
 The fields of each input mean what they mean on a Stan descriptor, read for an
@@ -98,15 +98,18 @@ function brm_descriptor(rk::RKBRMI; name::Union{Nothing,Symbol}=nothing)
     foreach(i -> isnothing(i.column) || push!(columns, i.column), inputs)
     program = (; defs=deepcopy(emitted.defs), main=deepcopy(emitted.main),
         bindings=copy(emitted.bindings))
-    BRMRKDescriptor(_brm_rk_program_id(emitted), something(name, :model),
+    BRMRKDescriptor(_brm_rk_program_id(emitted, held_out), something(name, :model),
         _brm_descriptor_formula(brmi), inputs, Tuple(sort!(collect(columns))), held_out,
         program)
 end
 
-function _brm_rk_program_id(emitted::_RKEmittedProgram)
+# A held-out program is its full fit's program, bound without the held-out
+# values, so the selection is part of its identity.
+function _brm_rk_program_id(emitted::_RKEmittedProgram, held_out=())
     io = IOBuffer()
-    serialize(io, (format=1, program=_rk_program_statements(emitted),
-        callables=_brm_stable_bindings(emitted.bindings)))
+    identity = (format=1, program=_rk_program_statements(emitted),
+        callables=_brm_stable_bindings(emitted.bindings))
+    serialize(io, isempty(held_out) ? identity : merge(identity, (; held_out)))
     "rk:" * bytes2hex(sha256(take!(io)))
 end
 
@@ -140,10 +143,12 @@ function _brm_rk_descriptor_inputs(rk, emitted)
         copied = _brm_rk_fit_column(fits, name)
         copied in data ? copied : get(ports, copied, nothing)
     end
+    # A held-out response is conditioned on without its values: no input.
+    held_out = _rk_held_out_names(plan)
     Tuple(_brm_rk_input(name, value; observed=name in observed,
             generated=get(generated, name, nothing), derived=name in extents,
             column=column(name), fit=haskey(fits, name), computed=!(name in source))
-        for (name, value) in pairs(bound))
+        for (name, value) in pairs(bound) if !(name in held_out))
 end
 
 # The value a fit-role input copies, followed through a copy of a copy (a

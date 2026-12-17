@@ -84,7 +84,7 @@ _brm_svi_globals(m::BRMNLMEModel) = sort!(vcat(m.theta, m.sigma,
 # with closed-form optima, a spatial length of 0.017 where the truth was 0.5). A read-pair
 # field's states sit where the data is, so the same factor stays close to the posterior.
 function _brm_svi_check_fields(m::BRMNLMEModel)
-    for record in _brm_nlme_records(m.backend.plan)
+    for record in _brm_nlme_records(m.backend)
         record.kind === :gmrf || continue
         _brm_nlme_error("brm_svi_fit: `$(record.predictor)` is a mesh `gmrf` field. Its " *
             "independent factors per mesh state drive the learned lengths to collapse, so " *

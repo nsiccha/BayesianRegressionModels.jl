@@ -34,7 +34,7 @@ rk_artifact_version() = 5
 # (`rk_translate_artifact`) consult. It currently equals the extension's
 # `_RK_PLAN_TYPES`; it is kept as its own predicate so a future plan kind
 # can join the RK backend without silently becoming an artifact kind.
-const _RK_ARTIFACT_PLAN_TYPES = Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan,_RKUnconditionedPlan}
+const _RK_ARTIFACT_PLAN_TYPES = Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan}
 
 """
     emit_rk_artifact(brmi::BRMI; case_id, provenance=nothing, brm_pin=nothing, held_out=())
@@ -69,8 +69,6 @@ Base.@nospecializeinfer function emit_rk_artifact(@nospecialize(brmi::BRMI);
     emitted = _rk_emit_ast(plan; documentation=brm_documentation(brmi))
     _check_emitted(emitted, case_id)
     columns = plan.columns
-    isempty(columns) && !(plan isa _RKUnconditionedPlan) && error(
-        "RK artifact: case `$(case_id)` planned zero data columns")
     meta = (;
         case_id=String(case_id),
         provenance,
@@ -177,7 +175,8 @@ the worker splices it verbatim.
 function show_rk_plan(plan::_RKStructuralPlan)
     rs = ["($(r.family) $(r.link), response $(r.response), " *
           "predictor $(r.predictor), scale $(_rk_show_scale(r.scale)))" *
-          (r.weights === nothing ? "" : ", weights $(r.weights)") *
+          (r.weights isa _RKPrecisionWeights ? ", precision $(r.weights.source)" :
+           r.weights === nothing ? "" : ", weights $(r.weights)") *
           ", evidence ($(r.evidence.kind))" for r in plan.responses]
     ps = ["($(p.name), $(p.link), terms [$(_rk_show_terms(p.terms))])"
         for p in plan.predictors]
@@ -214,12 +213,6 @@ end
 function show_rk_plan(plan::_RKHeldOutPlan)
     "held_out    = [$(join(sort!(string.(collect(plan.held_out))), ", "))]\n" *
         show_rk_plan(plan.parent)
-end
-
-function show_rk_plan(plan::_RKUnconditionedPlan)
-    string(_rk_plan_summary(plan), "\n",
-        "  data keys = ", sort!(collect(keys(plan.columns))), "\n",
-        "  joint prior draws = rk_prior_draws(rk, n; seed)\n")
 end
 
 function _rk_show_terms(terms)

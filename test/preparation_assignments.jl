@@ -131,9 +131,25 @@ end
     end
     fit = RKBRMI(builder(data))
     state = brm_fitted_state(fit)
-    @test any(occursin("total = ", s) for s in state.program)
-    @test any(occursin("residual = ", s) for s in state.program)
-    @test all(!occursin("difference = ", s) for s in state.program)
+    # The program keeps the entire chain. RKPPL reports which definitions
+    # are unused by the likelihood, and the saved types drive replay without y.
+    roles = authored_roles(rk_bound_plan(fit))
+    @test issubset((:difference, :squared), roles.unreached)
+    @test state.fits[(:data_assignment, :total)] === :scalar
+    @test state.fits[(:data_assignment, :difference)] === eltype(data.y)
+    @test state.fits[(:data_assignment, :squared)] === eltype(data.y)
+    @test !haskey(state.fits, (:data_assignment, :residual))
+
+    rows = (; x=[0.1, -0.2], y=[4.0, 9.0])
+    u = zeros(fit.model.layout.total, 1)
+    for replay in (reprocess(fit, rows), RKBRMI(builder(rows), state))
+        out = rk_draw_values(replay, u, (:total, :difference, :squared, :residual))
+        difference = rows.y .- sum(rows.y)
+        @test only(out.total) ≈ sum(rows.y)
+        @test only(out.difference) ≈ difference
+        @test only(out.squared) ≈ difference .^ 2
+        @test only(out.residual) ≈ rows.y .- rows.x
+    end
     for replay in (reprocess(fit, design), RKBRMI(builder(design), state))
         program = BRM._rk_retained_program(replay)
         @test BRM._rk_replay_statements(program, replay.plan) == state.program

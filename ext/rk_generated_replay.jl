@@ -10,151 +10,155 @@ function BRM._rk_ranked_replay(backend, ranks)
         draw_binding=backend.prepared.draw_binding, generated_design=backend.generated_design)
 end
 
-function _rk_ordinary_generator(readout)
+# A generated draw is the fit's draw with the model's generated quantities
+# added: RKPPL draws every unobserved site that reaches no likelihood, at the
+# fitted parameters, in dependency order (`prepare_generated`). The replay
+# target is the same model conditioned on its omitted responses, so its layout
+# holds the fitted parameters and the generated ones those responses read. Each
+# of its parameters is taken by its authored path, and the declarations the two
+# programs state by role by their records (`BRM._rk_replay_transfer`).
+# The fit's activity analysis identifies which outputs read an omitted draw.
+# A replay gives the draw a new shape while keeping independent sampled sites,
+# including individual parameters of the same component.
+function _rk_response_plan(bound, fit, target, generated)
+    fit === target && return nothing
+    omitted = [n for n in generated if BRM._rk_omitted_column(get(fit.plan.columns, n, nothing))]
+    isempty(omitted) && return nothing
+    dependents = ReactiveKernelsPPL.generated_dependents(bound, omitted)
+    isempty(dependents) && return nothing
+    sampled = ReactiveKernelsPPL.generated_sampled_sites(bound)
+    independent = setdiff(sampled, omitted, dependents)
+    active = filter(n -> !isempty(ReactiveKernelsPPL.generated_dependents(bound, n)), omitted)
+    redraw = union(active, intersect(sampled, dependents))
+    roots = Tuple(unique(BRM._rk_record_root.(dependents)))
+    repack = !isdisjoint(redraw, BRM._rk_bound_roles(target).fitted)
+    (; names=roots, reuse=BRM._rk_draw_path.(independent), redraw=Tuple(redraw), repack)
+end
+
+function _rk_replay_generator(readout)
     (; fit, target) = readout
-    emitted = BRM._rk_retained_program(target)
-    fitted = Dict(p.path => p for p in parameter_metadata(_rk_bound_layout(fit)))
-    params = parameter_metadata(target.model.layout)
-    source_slots = BRM._rk_population_slots(fit)
-    target_slots = BRM._rk_population_slots(target)
-    widened = BRM._rk_widened_groups(fit, target)
-    unmapped = setdiff(keys(source_slots), keys(target_slots))
-    isempty(unmapped) || throw(ArgumentError("rk_generated_draws: the replay has no " *
-        "population coefficient for $(collect(unmapped))"))
-    source_pop = Set(s.path for s in values(source_slots))
-    target_pop = Set(s.path for s in values(target_slots))
-    transfers = Dict{Tuple,Vector{NamedTuple}}()
-    target_params = Dict(p.path => p for p in params)
-    for path in copy(source_pop)
-        at(slots) = Dict(address => s.index for (address, s) in slots if s.path == path)
-        # Unpaired coefficients can share this declaration. If the block is
-        # unchanged, keep every entry, including those without an address.
-        if get(target_params, path, nothing) == fitted[path] && at(source_slots) == at(target_slots)
-            delete!(source_pop, path)
-            delete!(target_pop, path)
-        elseif length(at(source_slots)) != prod(fitted[path].shape)
-            throw(ArgumentError("rk_generated_draws: some fitted coefficients at $path " *
-                "have no address in the regrouped population block"))
-        end
+    BRM._rk_once!(readout.generator) do
+        bound = BRM.rk_bound_plan(fit)
+        generated = ReactiveKernelsPPL.authored_roles(bound).generated
+        isempty(generated) && return nothing
+        selected = _rk_generated_parameters(fit, generated)
+        responses = _rk_response_plan(bound, fit, target, generated)
+        carried = target === fit ? generated : BRM._rk_bound_roles(target).generated
+        roots = unique(BRM._rk_record_root.(carried))
+        isnothing(responses) || setdiff!(roots, responses.names)
+        (; draw=ReactiveKernelsPPL.prepare_generated(bound, selected),
+            carried=Tuple(roots), responses,
+            transfer=target === fit ? nothing : BRM._rk_replay_transfer(fit, target))
     end
-    for (address, source) in source_slots
-        source.path in source_pop || continue
-        dest = target_slots[address]
-        push!(get!(Vector{NamedTuple}, transfers, dest.path), (; dest.index, source))
-    end
-    copied = Set{Tuple}(source_pop)
-    seen = Set{Symbol}()
-    steps = NamedTuple[]
-    roots = unique(first(p.path) for p in params)
-    for statement in emitted.main.args
-        outputs = BRM._rk_source_outputs!(Set{Symbol}(), statement)
-        for root in filter(in(outputs), roots)
-            root in seen && continue
-            push!(seen, root)
-            entries = filter(p -> first(p.path) === root, params)
-            group = get(widened, root, nothing)
-            generate = if isnothing(group)
-                needed = map(entries) do p
-                    if p.path in target_pop
-                        return length(get(transfers, p.path, ())) < prod(p.shape)
-                    end
-                    haskey(fitted, p.path) && p.path ∉ source_pop || return true
-                    fitted[p.path] == p || throw(DimensionMismatch(
-                        "rk_generated_draws: incompatible fitted and target shapes at $(p.path)"))
-                    push!(copied, p.path)
-                    false
-                end
-                # Each pooled population coefficient has an independent law.
-                # A different partially retained submodel would need its own
-                # conditional law before any of its locals could be redrawn.
-                any(needed) && !all(needed) && !all(p -> p.path in target_pop, entries) &&
-                    throw(ArgumentError("rk_generated_draws: no conditional law for the " *
-                        "partially retained parameters of `$root`"))
-                any(needed)
-            else
-                union!(copied, (path for path in keys(fitted) if first(path) === group.source))
-                true
-            end
-            push!(steps, (; root, entries, group, statement, generate))
-        end
-    end
-    isempty(setdiff(roots, seen)) || error("rk_generated_draws: missing declarations for $(setdiff(roots, seen))")
-    lost = setdiff(keys(fitted), copied)
-    isempty(lost) || throw(ArgumentError("rk_generated_draws: the replay has no " *
-        "conditional transport for fitted parameters $(collect(lost))"))
-    layers = map(BRM._rk_generation_layers(emitted, steps)) do layer
-        taken = BRM._rk_source_symbols!(Set{Symbol}(), emitted.main)
-        generated = Any[]
-        sites = map(layer) do step
-            aliases = if !isnothing(step.group)
-                levels = first(only(p.shape for p in step.entries if last(p.path) === :z))
-                BRM._rk_generate_group!(generated, taken, step.root, step.group, levels)
-            elseif step.generate
-                BRM._rk_generated_site!(generated, taken, step.statement, step.root,
-                    [p.path for p in step.entries])
-            else
-                Symbol[]
-            end
-            (; step.root, step.entries, step.group, aliases)
-        end
-        query = if !isempty(generated)
-            block = Expr(:macrocall, Symbol("@generate"), LineNumberNode(0), Expr(:block, generated...))
-            source = BRM._rk_with_main(emitted, Expr(:block, emitted.main.args..., block))
-            program = _RKProgram(BRM._rk_prior_rng_source(source, BRM._rk_constant_restriction_mass))
-            bound = _rk_bind_program(program, target.plan; frozen=_rk_frozen(target))
-            ReactiveKernelsPPL.prepare_generated(bound)
-        end
-        (; sites, query)
-    end
-    (; layers, transfers, target_pop)
 end
 
 function BRM._rk_generate_replay_points(readout, U, rng)
-    fit_layout = _rk_bound_layout(readout.fit)
-    readout.target === readout.fit && return U
-    target_layout = readout.target.model.layout
-    points = Matrix{Float64}(undef, target_layout.total, size(U, 2))
-    generator = BRM._rk_once!(() -> _rk_ordinary_generator(readout), readout.generator)
+    (; fit, target) = readout
+    query = _rk_replay_generator(readout)
+    isnothing(query) && return U, Any[], nothing
+    fit_layout = _rk_bound_layout(fit)
+    target_layout = target.model.layout
+    points = target === fit ? U : Matrix{Float64}(undef, target_layout.total, size(U, 2))
+    generated = Vector{Any}(undef, size(U, 2))
+    plan = query.responses
+    readouts = isnothing(plan) ? nothing :
+        (; plan.names, plan.repack, points=U, seeds=Vector{UInt64}(undef, size(U, 2)),
+            held=Vector{Any}(undef, size(U, 2)))
     for (k, u) in enumerate(eachcol(U))
-        fitted = constrain(fit_layout, u)
-        physical = (;)
-        for layer in generator.layers
-            sampled = isnothing(layer.query) ? nothing :
-                layer.query(physical, Random.Xoshiro(rand(rng, UInt64)))
-            for step in layer.sites
-                if !isnothing(step.group)
-                    group = BRM._rk_complete_group(fitted[step.group.source],
-                        step.group, step.aliases, sampled)
-                    physical = _rk_with_generated(physical, (step.root,), group)
-                    continue
-                end
-                physical = _rk_transfer_site(physical, fitted, step, generator, sampled)
+        point = collect(u)
+        seed = rand(rng, UInt64)
+        drawn = query.draw(point, Random.Xoshiro(seed))
+        if !isnothing(readouts)
+            readouts.seeds[k] = seed
+            held = (;)
+            for path in plan.reuse
+                held = BRM._rk_with_path(held, path, BRM._rk_at_path(drawn, path))
             end
+            readouts.held[k] = held
         end
-        points[:, k] = unconstrain(target_layout, physical)
+        if target !== fit
+            drawn = BRM._rk_transferred(query.transfer,
+                _rk_draw_merge(constrain(fit_layout, point), drawn))
+            points[:, k] = unconstrain(target_layout, drawn)
+        end
+        generated[k] = NamedTuple(name => drawn[name] for name in query.carried if haskey(drawn, name))
     end
-    points
+    points, generated, readouts
 end
 
-function _rk_transfer_site(physical, fitted, step, generator, sampled)
-    for (i, p) in pairs(step.entries)
-        value = if !isempty(step.aliases)
-            sampled[step.aliases[i]]
-        elseif p.path in generator.target_pop
-            isempty(p.shape) ? nothing : Array{Float64}(undef, p.shape)
-        else
-            BRM._rk_at_path(fitted, p.path)
-        end
-        for slot in get(generator.transfers, p.path, ())
-            source = BRM._rk_at_path(fitted, slot.source.path)
-            coefficient = isempty(slot.source.index) ? source : source[slot.source.index...]
-            if isempty(slot.index)
-                value = coefficient
-            else
-                value[slot.index...] = coefficient
-            end
-        end
-        physical = _rk_with_generated(physical, p.path, value)
+# Sample once per column in stable order, regardless of the requested fields.
+# On a new design only the requested definitions should be evaluated. Another
+# definition could require a measured response absent on that design.
+function BRM._rk_response_readouts(rk, batch, names)
+    readout = BRM._rk_generated_readout(rk)
+    query = _rk_replay_generator(readout)
+    if isnothing(rk.generated_design)
+        return nothing, [query.draw(batch.points[:, k], Random.Xoshiro(batch.seeds[k]))
+            for k in eachindex(batch.seeds)]
     end
-    physical
+    bound = BRM.rk_bound_plan(rk)
+    sample = BRM._rk_once!(rk.prepared.generated) do
+        ReactiveKernelsPPL.prepare_generated(bound, query.responses.redraw)
+    end
+    values = isempty(names) ? nothing : ReactiveKernelsPPL.prepare_generated(bound, names)
+    layout = _rk_bound_layout(readout.fit)
+    target = readout.backend.model.layout
+    points = batch.repack ? Matrix{Float64}(undef, target.total, length(batch.seeds)) : nothing
+    outputs = isnothing(values) ? () : Vector{Any}(undef, length(batch.seeds))
+    for k in eachindex(batch.seeds)
+        given = _rk_draw_merge(constrain(layout, batch.points[:, k]), batch.held[k])
+        # Do not reuse the independent parameter's stream for the first
+        # response residual on a new design.
+        fresh = sample(given, Random.Xoshiro(~batch.seeds[k]))
+        draw = _rk_draw_merge(given, fresh)
+        # Conditioning a second response can put a draw downstream of the
+        # first into the layout. Use the same draw for both representations.
+        if !isnothing(points)
+            points[:, k] = unconstrain(target, BRM._rk_transferred(query.transfer, draw))
+        end
+        isnothing(values) || (outputs[k] = values(draw, Random.Xoshiro(k)))
+    end
+    points, outputs
+end
+
+BRM._rk_bound_roles(backend::BRM.RKBRMI) =
+    ReactiveKernelsPPL.authored_roles(BRM.rk_bound_plan(backend))
+
+# Omitted responses are predicted separately. RKPPL draws one here only
+# when the selected outputs read it, so unrelated parameters can still
+# be generated when the response law lacks a generator.
+function _rk_generated_parameters(backend, generated)
+    Tuple(name for name in unique(BRM._rk_record_root.(generated))
+        if !BRM._rk_omitted_column(get(backend.plan.columns, name, nothing)))
+end
+
+function BRM._rk_generated_values(backend, points, generated, names, generated_names)
+    # A generated value asked for by name is selected with what the batch
+    # holds; the query of the batch's own sites is prepared once.
+    bound = BRM.rk_bound_plan(backend)
+    held = BRM._rk_once!(backend.prepared.generated) do
+        selected = _rk_generated_parameters(backend, generated_names)
+        (; selected, query=ReactiveKernelsPPL.prepare_generated(bound, selected))
+    end
+    roots = unique(BRM._rk_record_root.(names))
+    query = issubset(roots, held.selected) ? held.query :
+        ReactiveKernelsPPL.prepare_generated(bound, Tuple(union(held.selected, roots)))
+    layout = _rk_bound_layout(backend)
+    values = map(axes(points, 2)) do k
+        draw = constrain(layout, points[:, k])
+        isempty(generated) || (draw = _rk_draw_merge(draw, generated[k]))
+        # Every generated site is in the batch, so nothing is drawn here.
+        query(draw, Random.Xoshiro(k))
+    end
+    NamedTuple{names}(Tuple([value[name] for value in values] for name in names))
+end
+
+_rk_draw_merge(_, generated) = generated
+function _rk_draw_merge(fitted::NamedTuple, generated::NamedTuple)
+    merged = fitted
+    for (name, value) in pairs(generated)
+        field = haskey(fitted, name) ? _rk_draw_merge(fitted[name], value) : value
+        merged = merge(merged, NamedTuple{(name,)}((field,)))
+    end
+    merged
 end

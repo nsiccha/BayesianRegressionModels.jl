@@ -1,4 +1,30 @@
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+using Random: Xoshiro
+
+@stestset "a prior and its deterministic readout need no observation" begin
+    single = @brm begin
+        a ~ Normal(0, 1)
+    end
+    chain = @brm begin
+        a ~ Normal(0, 1)
+        y ~ Normal(a, 1)
+        doubled = 2 * y
+    end
+    for (model, names) in ((single, (:a,)), (chain, (:a, :y, :doubled)))
+        rk = RKBRMI(model((;)))
+        bound = rk_bound_plan(rk)
+        roles = authored_roles(bound)
+        @test isempty(coordinate_names(rk.model.layout))
+        @test isempty(roles.observed) && isempty(roles.fitted)
+        @test issubset(names, roles.generated)
+        draw = prepare_generated(bound)
+        first = draw(Float64[], Xoshiro(12))
+        @test first.a != draw(Float64[], Xoshiro(13)).a
+        if :doubled in names
+            @test first.doubled == 2 * first.y
+        end
+    end
+end
 
 @stestset "unconditioned BRM retains generated roles and zero fitted coordinates" begin
     regression = @brm begin
@@ -33,21 +59,25 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         before = deepcopy(data)
         brmi = factory(data)
         backend = check_rk_source_roundtrip(RKBRMI(brmi))
-        @test backend.plan isa BRM._RKUnconditionedPlan
+        # The program is the whole model. It conditions on nothing, so RKPPL's
+        # activity analysis finds no likelihood term and fits no declaration.
         @test isempty(coordinate_names(backend.model.layout))
-        @test isempty(BRM._rk_emit_ast(backend.plan).main.args)
-        @test isempty(BRM._rk_observed_names(backend.plan))
+        @test isempty(BRM._rk_conditioned_names(backend.plan))
+        roles = authored_roles(BRM.rk_bound_plan(backend))
+        @test isempty(roles.observed) && isempty(roles.fitted)
+        response = label == "prior-ragged-bounds" ? :pk_conc : :y
+        @test response in roles.generated
+        @test BRM._rk_omitted_column(backend.plan.columns[response])
         # The omitted top-level responses are the ones the Stan backend's
         # declaration plan names; a cell's outcome (`pk_conc`) is the cell's.
         generated = generative_plan(SBBRMI(brmi; BRM._rk_cell_module(brmi)...))
-        @test backend.plan.responses == Tuple(d.target for d in generated.declarations
+        responses = BRM._rk_omitted_responses(brmi)
+        @test responses == Tuple(d.target for d in generated.declarations
             if d.role === :observation && isempty(d.context))
-        @test occursin("rk_prior_draws", BRM.show_rk_plan(backend.plan))
         if label == "prior-ragged-bounds"
-            @test isempty(backend.plan.responses)
-            @test !haskey(backend.plan.columns, :pk_conc)
+            @test isempty(responses)
         else
-            @test backend.plan.responses == (:y,)
+            @test responses == (:y,)
             label == "prior-regression" && @test backend.plan.columns[:x] == data.x
         end
         problem = rk_logdensity_problem(backend;
@@ -115,8 +145,8 @@ end
         ("grouped", grouped((; x=[-0.2, 0.4, 0.8, 0.1], g=["a", "b", "a", "c"])),
             (; mu=(; Intercept=0.1), sigma=1.2, p=(; sd=0.5)), ("`mu`", "`sigma`", "`p`")))
         rk = RKBRMI(brmi)
-        @test rk.plan isa BRM._RKUnconditionedPlan
-        @test isempty(BRM._rk_coordinate_records(rk.plan; term_starts=true))
+        @test isempty(coordinate_names(rk.model.layout))
+        @test isempty(BRM._rk_coordinate_records(rk; term_starts=true))
         for base in (Float64[], :prior_median)
             @test brm_start(rk, (;); base) == Float64[]
         end
@@ -155,9 +185,13 @@ end
             end
         end
         backend, problem = consumer_problem(brmi)
-        @test !(backend.plan isa BRM._RKUnconditionedPlan)
         @test length(coordinate_names(backend.model.layout)) == 1
-        @test BRM._rk_observed_names(backend.plan) == (:baseline,)
+        @test BRM._rk_conditioned_names(backend.plan) == (:baseline,)
+        # The prior nothing reads and the omitted endpoint are generated
+        # quantities of the one program.
+        roles = authored_roles(BRM.rk_bound_plan(backend))
+        @test roles.observed == [:baseline]
+        @test issubset((:unused, :y), roles.generated)
         stan = consumer_stan(brmi, "prior-baseline-$value_route")
         @test BridgeStan.param_unc_num(stan.model) == 1
         oracle(u) = logpdf(Normal(), u[1]) +

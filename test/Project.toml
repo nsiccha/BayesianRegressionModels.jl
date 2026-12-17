@@ -1,5 +1,6 @@
 [deps]
 Eigen_jll = "bc6bbf8a-a594-5541-9c57-10b0d0312c70"
+boost_jll = "28df3c45-c428-5900-9ff8-a3135698ca75"
 Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
 HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
@@ -271,7 +272,7 @@ rev = "d3a322394c7a1df07e3b5e941acc2960f4daf656"
 
 [sources.OutputSignatures]
 url = "https://github.com/nsiccha/OutputSignatures.jl"
-# ReactiveKernels' own `[sources]` revision (RK compat 0.1.6).
+# Includes the revision required by ReactiveKernels.
 rev = "fbb9bedbd8710d3284791ab52d1df0361443bbdf"
 
 [sources.MutatingFunctions]
@@ -648,7 +649,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # and RK 0.1.704 (fbc66da9) fixes the stack-width check in plate kernels,
 # enabling end-to-end CPU Python/JAX export of record-member HSGP and
 # random-effect charts (test/rk_member_centering.jl).
-rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
+# RK 0.2.45 (8c8415b4) recognizes computed coefficients in bound Gaussian
+# design products, including both spellings in the HSGP overlay check.
+# RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
+# in JAX member charts (test/rk_member_centering.jl).
+rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -677,7 +682,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
+rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -702,12 +707,26 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # RKPPL 0.1.411 (3ab017e6) charts scoped plate vectors (0.1.408) and plate
 # matrices with a shared column count and varying rows in JAX (0.1.411), used
 # by `rk_centering_cells` for record-member HSGP and random-effect blocks.
+# RKPPL 0.2.20 infers site roles by activity analysis, without `@generate`.
+# RKPPL 0.2.22 (2405c821) also keeps nested observation projections local
+# to their plate (test/component_member_reading_group.jl).
+# RKPPL 0.2.25 (5aac910e) restores filtered and nested comprehensions
+# and lazy generator arguments (test/model_comprehensions.jl).
+# RKPPL 0.2.44 (cf9787bf) sizes omitted responses from the design before
+# binding shared plate arguments (test/rk_activity_roles.jl).
+# RKPPL 0.2.46 (6ad5b03b) keeps fitted aliases separate from current
+# predictor inputs when a model is bound again (test/runtime_numeric_settings.jl).
+# RKPPL 0.2.50 (18187a4f) exposes generated_dependents for assignments
+# that read an omitted response (test/rk_activity_roles.jl).
+# RKPPL 0.2.51 (df813c12) lists both observed outcomes of a joint law.
+# RKPPL 0.2.52 (1763d59d) lists generated sampled sites by their authored
+# paths so replay can retain independent draws inside a component.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "3ab017e69e899b2ec08d5d3f9f1621325dfbe725"
+rev = "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "fbc66da9a453bd4165f08b5c5890e937013fa340"
+rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

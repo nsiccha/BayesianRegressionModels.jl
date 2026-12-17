@@ -262,23 +262,26 @@ function _brm_rk_start_prior_writes(rk, records, values, explicit, inits, term_t
         x === nothing || push!(writes, (d, i, x))
     end
     _brm_rk_start_prior_records!(add, records, values; scalars=true)
-    for p in _sb_collect_hyper_plans(parent(rk))
-        term = _brm_rk_start_term_record((; predictor=p.lp, term=p.term, spelling=p.spelling), records)
-        record = only(r for r in records if r.kind === :hsgp && r.declaration === term.declaration)
-        if p.intercept
-            declaration = Symbol(record.declaration, ".", record.locals.scales[p.hyper])
-            add(declaration, (), _brm_start_hyper_prior(p, env.context), "log($(p.spelling)) intercept")
-        end
-        for column in p.slopes
-            role = _brm_hyper_slope_role(p.hyper, column)
-            declaration = Symbol(record.declaration, ".", record.locals.slopes[role])
-            add(declaration, (), get(p.slope_priors, column, _brmd_default_normal()),
-                "effect($(p.spelling), $column)")
-        end
-        if !isempty(p.ranefs)
-            declaration = Symbol(record.declaration, ".", record.locals.hypers[p.hyper].scale)
-            add(declaration, (), something(p.sd_prior, _brmd_default_normal()),
-                "log($(p.spelling)) group SD"; lower=0.0)
+    # A generated HSGP term has no start. Read hyperparameter priors from
+    # the fitted terms, just as for the other declarations.
+    for record in records
+        record.kind === :hsgp || continue
+        for p in record.hyper_plans
+            if p.intercept
+                declaration = Symbol(record.declaration, ".", record.locals.scales[p.hyper])
+                add(declaration, (), _brm_start_hyper_prior(p, env.context), "log($(p.spelling)) intercept")
+            end
+            for column in p.slopes
+                role = _brm_hyper_slope_role(p.hyper, column)
+                declaration = Symbol(record.declaration, ".", record.locals.slopes[role])
+                add(declaration, (), get(p.slope_priors, column, _brmd_default_normal()),
+                    "effect($(p.spelling), $column)")
+            end
+            if !isempty(p.ranefs)
+                declaration = Symbol(record.declaration, ".", record.locals.hypers[p.hyper].scale)
+                add(declaration, (), something(p.sd_prior, _brmd_default_normal()),
+                    "log($(p.spelling)) group SD"; lower=0.0)
+            end
         end
     end
     inventory = [r for r in records if r.kind === :term_start]

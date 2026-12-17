@@ -728,6 +728,34 @@ end
 const NEW_PANEL = merge(PANEL, (; x=PANEL.x .+ 2.0))
 rk_constant(rk) = BRM._rk_fitted_constants(rk)[:k]
 
+@stestset "an omitted response keeps its fitted constant through generated replay" begin
+    builder = @brm begin
+        k = constant(drawn_number(x))
+        mu ~ 1 + x
+        delta ~ Normal(k, 1)
+        y .~ Normal.(mu, 0.5)
+        z .~ Normal.(mu .+ delta, 0.5)
+    end
+    function centered_draws()
+        bound = draws(() -> builder(PANEL))
+        k = only(bound.values)
+        replay = draws() do
+            fit = RKBRMI(bound.result)
+            @test :delta in authored_roles(rk_bound_plan(fit)).generated
+            U = zeros(fit.model.layout.total, 2)
+            batch = rk_generated_draws(fit, U; seed=79)
+            target = rk_generated_replay(fit, batch).backend
+            @test rk_constant(fit) == rk_constant(target) == brm_fitted_state(fit).constants[:k] == k
+            rk_draw_values(fit, batch, (:delta,)).delta .- k
+        end
+        @test isempty(replay.values)
+        replay.result
+    end
+    # Fresh bindings draw different prior centers. The same seed gives the
+    # same deviations from each center.
+    @test centered_draws() ≈ centered_draws()
+end
+
 # The model and every backend and replay built from it read one evaluation (snag
 # `constant-expr-is-6beda64b`).
 @stestset "a constant is evaluated once, when the data is bound" begin

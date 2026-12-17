@@ -117,7 +117,7 @@ end
     end
 end
 
-@stestset "prior value graph replays the same hierarchical parameter points" begin
+@stestset "the prior's replay target reads the same hierarchical parameter points" begin
     model = @brm begin
         scale ~ Exponential(1.0)
         slope ~ Normal(0.0, scale)
@@ -125,9 +125,12 @@ end
         y .~ Normal.(mu, 1.0)
     end
     prior = RKBRMI(model((; dose=[1.0, 2.0])))
-    fit = BRM._rk_prior_values(prior).backend
+    # The batch's points are packed draws of the model conditioned on its
+    # omitted response: the layout holds every parameter the response reads.
+    batch = rk_prior_draws(prior, 2; seed=5)
+    fit = rk_generated_replay(prior, batch).backend
     @test isempty(coordinate_names(prior.model.layout))
-    @test BRM._rk_prior_response_names(prior.plan) == (:y,)
+    @test BRM._rk_omitted_responses(parent(prior)) == (:y,)
     names = coordinate_names(fit.model.layout)
     @test Set(names) == Set((:scale, :slope))
     U = zeros(length(names), 2)
@@ -137,7 +140,7 @@ end
         # Measured outcomes on a reporting design never change the prior fit.
         rk = reprocess(prior, (; dose, y=fill(11.0, length(dose))))
         @test isempty(coordinate_names(rk.model.layout))
-        values = BRM._rk_prior_values(rk).backend
+        values = rk_generated_replay(rk, batch).backend
         @test values.model === fit.model
         rk_draw_values(values, U, (:scale, :slope, :mu))
     end
@@ -152,7 +155,7 @@ end
     end
 end
 
-@stestset "prior value graph retains shared group effects and cell readouts" begin
+@stestset "the prior's replay target retains shared group effects and cell readouts" begin
     model = @brm begin
         eta ~ 1 + (1 | p | subject)
         offset ~ 1 + (1 | p | subject)
@@ -166,12 +169,14 @@ end
     end
     data = (; subject=["s2", "s1"], dose=[1.0, 2.0])
     prior = RKBRMI(model(data))
-    fit = BRM._rk_prior_values(prior).backend
+    @test isempty(coordinate_names(prior.model.layout))
+    batch = rk_prior_draws(prior, 1; seed=5)
+    fit = rk_generated_replay(prior, batch).backend
     U = reshape(collect(range(-0.4, 0.4; length=fit.model.layout.total)), :, 1)
     @test size(U, 1) > 4
     function values_on(dose)
         target = reprocess(prior, merge(data, (; dose, y=[0.5, 0.2])))
-        values = BRM._rk_prior_values(target).backend
+        values = rk_generated_replay(target, batch).backend
         map(only, rk_draw_values(values, U, (:eta, :offset, :curve)))
     end
     a, b = values_on(data.dose), values_on(2 .* data.dose)
@@ -191,16 +196,15 @@ end
     end
 end
 
-# An RK program that binds no observation plans its prior from BRM's own
-# program, without the Stan backend (snag `stanblocks-and-b-0e9cf921`, step
-# 3): its gate (`_rk_has_bound_observation`), its
-# omitted top-level responses (`_rk_omitted_responses`) and what keeps it from
-# forward simulation (`_rk_prior_kept_sampled`: moving restrictions and a
-# measured covariate's latent values). Each must
-# agree with the Stan backend's declaration plan on the same model: its
-# observation triage, its top-level observation declarations and the
-# parameters its prior-only program still samples.
-@stestset "the RK-native prior plan classifies as the Stan declaration plan does" begin
+# An RK program that binds no observation is the whole model, conditioned on
+# nothing. Which of its declarations the sampler still fits is RKPPL's activity
+# analysis: a restriction whose mass moves with a sampled value, and a measured
+# covariate's latent values, which the measurement conditions. It must agree
+# with the Stan backend's declaration plan on the same model: the parameters
+# the Stan prior-only program still samples. BRM's own part is the shape of an
+# omitted declaration: its omitted top-level responses (`_rk_omitted_responses`)
+# are the Stan plan's top-level observation declarations.
+@stestset "RKPPL's roles of a prior-only program are the Stan declaration plan's" begin
     model_regression = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + x
@@ -278,17 +282,20 @@ end
         @testset "$label" begin
             sb = SBBRMI(brmi; BRM._rk_cell_module(brmi)...)
             triage = BRM._sb_observation_triage(sb)
-            unconditioned = !BRM._rk_has_bound_observation(brmi)
-            @test unconditioned == (triage.bound == 0)
             responses = BRM._rk_omitted_responses(brmi)
             @test Set(responses) == Set(t for t in triage.unbound if !occursin('.', string(t)))
+            # The planner refuses this model's sampled bounds on either route.
+            label == "restricted-moving" && return
+            rk = RKBRMI(brmi)
+            unconditioned = isempty(BRM._rk_conditioned_names(rk.plan))
+            @test unconditioned == (triage.bound == 0)
             if unconditioned
                 plan = generative_plan(sb)
                 @test responses == Tuple(d.target for d in plan.declarations
                     if d.role === :observation && isempty(d.context))
                 stan_sampled = [o.name for o in StanBlocks.stan_descriptor(plan.model).outputs
                     if o.kind === :parameter]
-                native = BRM._rk_prior_kept_sampled(brmi)
+                native = unique(BRM._rk_record_root.(coordinate_names(rk.model.layout)))
                 @test isempty(native) == isempty(stan_sampled)
                 @test all(n -> any(s -> startswith(string(s), string(n)), stan_sampled), native)
             end

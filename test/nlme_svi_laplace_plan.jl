@@ -8,9 +8,9 @@ isdefined(BRM, :_brm_svi_gaussian_certificate) ||
 
 function gaussian_certificate_fixture(; observation=:(y[p] .~ Normal.(mu[p], 0.7)),
         population=:(effect(mu, Intercept) ~ Normal(0, 1)),
-        extra=Any[], body=Any[], linked=false, direct=false)
-    data = (; probe=repeat(1:3; inner=3), time=repeat([.1, .8, 1.6], 3),
-        sx=[-.7,.2,1.1], sy=[.3,-.8,.6], y=collect(range(-1.,1.;length=9)))
+        extra=Any[], body=Any[], linked=false, direct=false, extra_data=(;))
+    data = (; arm=repeat([1,1,2]; inner=3), probe=repeat(1:3; inner=3), time=repeat([.1, .8, 1.6], 3),
+        sx=[-.7,.2,1.1], sy=[.3,-.8,.6], y=collect(range(-1.,1.;length=9)), extra_data...)
     predictor = linked ? :(log(mu) ~ 1 + (1 | probe) +
         hsgp(time; k=2, by=probe, cor=multigroup((sx,sy), 2.; k=2))) :
         :(mu ~ 1 + (1 | probe) + hsgp(time; k=2, by=probe, cor=multigroup((sx,sy), 2.; k=2)))
@@ -25,6 +25,96 @@ function gaussian_certificate_fixture(; observation=:(y[p] .~ Normal.(mu[p], 0.7
     source = Expr(:block, extra..., predictor, population, response)
     backend = RKBRMI(BRM.brm(source; mod=@__MODULE__)(data))
     (; backend, view=brm_nlme_view(backend))
+end
+
+@testset "generated vector and its scale leave the Gaussian block unchanged" begin
+    base = gaussian_certificate_fixture()
+    extra = [:(tau ~ Exponential(1)), :(width ~ Exponential(tau)),
+        :(future[1:3] .~ Normal.(0, width))]
+    f = gaussian_certificate_fixture(; extra)
+    @test issubset((:tau, :width, :future), authored_roles(rk_bound_plan(f.backend)).generated)
+    @test f.view.coordinates == base.view.coordinates
+    @test BRM._brm_svi_gaussian_certificate(f.backend, f.view) ==
+        BRM._brm_svi_gaussian_certificate(base.backend, base.view)
+    # Once the observation uses the scale, the nonliteral prior matters.
+    used = gaussian_certificate_fixture(extra=extra[1:2],
+        observation=:(y[p] .~ Normal.(mu[p], width)))
+    @test :width in used.view.coordinates
+    @test_throws "UncertifiedPrior" BRM._brm_svi_gaussian_certificate(used.backend, used.view)
+end
+
+@testset "postprocessing assignments do not change Gaussian eligibility" begin
+    base = gaussian_certificate_fixture()
+    expected = BRM._brm_svi_gaussian_certificate(base.backend, base.view)
+    @testset "generated path direct=$direct" for direct in (false, true)
+        f = gaussian_certificate_fixture(; direct, extra=[:(tau ~ Exponential(1)),
+            :(twice = 2 * tau)])
+        @test issubset((:tau, :twice), authored_roles(rk_bound_plan(f.backend)).generated)
+        @test f.view.coordinates == base.view.coordinates
+        @test BRM._brm_svi_gaussian_certificate(f.backend, f.view) == expected
+    end
+    @testset "unread transform of a fitted scale" begin
+        scale = gaussian_certificate_fixture(extra=[:(noise ~ Exponential(1)),
+            :(twice = 2 * noise)], observation=:(y[p] .~ Normal.(mu[p], noise)))
+        roles = authored_roles(rk_bound_plan(scale.backend))
+        @test :noise in roles.fitted
+        @test :twice in roles.unreached
+        @test length(BRM._brm_svi_gaussian_certificate(scale.backend, scale.view).globals) == 4
+    end
+    @testset "a fitted vector still needs its own certificate" begin
+        f = gaussian_certificate_fixture(extra=[:(delta[1:9] .~ Normal.(0, 1))],
+            observation=:(y[p] .~ Normal.(mu[p] .+ delta[p], 0.7)))
+        @test :delta in authored_roles(rk_bound_plan(f.backend)).fitted
+        @test_throws "UncertifiedRegression" BRM._brm_svi_gaussian_certificate(f.backend, f.view)
+    end
+end
+
+@testset "a log link matters only on a fitted predictor" begin
+    base = gaussian_certificate_fixture()
+    expected = BRM._brm_svi_gaussian_certificate(base.backend, base.view)
+    @testset "generated predictor direct=$direct" for direct in (false, true)
+        f = gaussian_certificate_fixture(; direct, extra=[:(log(rate) ~ 1 + time)])
+        @test :rate in authored_roles(rk_bound_plan(f.backend)).generated
+        @test f.view.coordinates == base.view.coordinates
+        @test BRM._brm_svi_gaussian_certificate(f.backend, f.view) == expected
+    end
+    fitted = gaussian_certificate_fixture(; linked=true)
+    @test_throws "NonAffinePredictor" BRM._brm_svi_gaussian_certificate(fitted.backend, fitted.view)
+end
+
+@testset "only an observed Poisson response rules out Gaussian integration" begin
+    predictor = :(log(rate) ~ 1 + time)
+    extra = [predictor, :(future .~ Poisson.(rate))]
+    @testset "route=$route" for route in (:direct, :beside_plate, :in_plate)
+        direct = route === :direct
+        options = route === :in_plate ?
+            (; extra=[predictor], body=[:(future[p] .~ Poisson.(rate[p]))]) : (; extra)
+        base = gaussian_certificate_fixture(; direct)
+        f = gaussian_certificate_fixture(; direct, options...)
+        @test :future in authored_roles(rk_bound_plan(f.backend)).generated
+        @test f.view.coordinates == base.view.coordinates
+        @test BRM._brm_svi_gaussian_certificate(f.backend, f.view) ==
+            BRM._brm_svi_gaussian_certificate(base.backend, base.view)
+        observed = gaussian_certificate_fixture(; direct, options..., extra_data=(; future=ones(Int, 9)))
+        @test :future in authored_roles(rk_bound_plan(observed.backend)).observed
+        @test_throws "NonAffinePredictor" BRM._brm_svi_gaussian_certificate(observed.backend, observed.view)
+    end
+end
+
+@testset "an unrelated stratified group contributes no fitted term" begin
+    base = gaussian_certificate_fixture()
+    expected = BRM._brm_svi_gaussian_certificate(base.backend, base.view)
+    @testset "stratified effects direct=$direct" for direct in (false,true)
+        f = gaussian_certificate_fixture(;direct, extra=[:(preview ~ 1 + (1 | gr(probe, by=arm)))])
+        roles = authored_roles(rk_bound_plan(f.backend))
+        reg = BRM._brm_nlme_regression(f.backend.plan)
+        @test :preview in roles.generated
+        @test :preview in reg.inactive
+        b = only(filter(b -> b.grouping.form === :gr, reg.ranef_buckets))
+        @test only(b.margins).predictor === :preview
+        @test f.view.coordinates == base.view.coordinates
+        @test BRM._brm_svi_gaussian_certificate(f.backend, f.view) == expected
+    end
 end
 
 @testset "GaussianBlockLaplace structural certificate" begin
@@ -69,7 +159,8 @@ end
         name === :inputs ? (kernel.inputs..., first(kernel.inputs)) :
         name === :globals ? filter(!=(local_scale), kernel.globals) :
         getfield(kernel, name) for name in fieldnames(typeof(kernel)))...)
-    @test_throws ArgumentError BRM._brm_svi_gaussian_kernel(shadowed, Set([:mu]), Set([:noise]))
+    @test_throws ArgumentError BRM._brm_svi_gaussian_kernel(shadowed, Set([:mu]),
+        Set([:noise]), Set([:y]))
 
     # These are valid general BRM models, but fail the declared Gaussian
     # certificate: nonlinear means/scales or non-Gaussian collapsed priors

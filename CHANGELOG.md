@@ -12,6 +12,169 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.46
+
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
+  ReactiveKernelsPPL 0.2.52 or later. Move both pins with the BRM pin.
+  Both forms of a non-centered HSGP use the same Gaussian design statistics.
+  JAX export supports row and column sums of packed matrices in member models.
+  On replay, a prior can keep its training values while its predictor
+  reads new rows. Omitted nested responses take their sizes from the design.
+  ReactiveKernelsPPL 0.2.22 keeps nested observation projections local to
+  their plate so an input may be named `subject`. ReactiveKernelsPPL
+  0.2.25 restores filtered and nested comprehensions in model values
+  and keeps generator arguments lazy.
+  ReactiveKernelsPPL 0.2 reads a model's code
+  as Julia does, so `@rkppl` code of your own, and a program a custom RK hook
+  emits, must define each name before its first read (ReactiveKernelsPPL's
+  changelog, 0.2.0).
+- **Breaking:** two library submodels of `rkppl_model` take as an argument what
+  ReactiveKernelsPPL 0.1 inferred from the response:
+  `rkppl_model(:differenced_ar1)(beta, sigma, T)` the number of steps `T`, and
+  `rkppl_model(:ordered_logistic)(eta, K)` the number of categories `K`. Add
+  the argument at each call (`length(y)` works for `T`). With the old calls
+  ReactiveKernelsPPL 0.2 refuses the model when it lowers.
+- **Breaking:** RKBRMI no longer decides which declarations a fit samples.
+  It emits the whole model, and ReactiveKernelsPPL's activity analysis gives
+  each unobserved site its role, as StanBlocks does for SBBRMI: a parameter
+  when a likelihood term reads it, a generated quantity otherwise. BRM emits
+  no `@generate` block. The density and gradient the sampler evaluates hold
+  nothing of a generated quantity, as before.
+- `brm_nlme_view` uses the fitted layout when assigning coordinates. A
+  collection that ReactiveKernelsPPL draws after fitting owns no NLME
+  coordinates. Fitted terms with zero coefficients, such as a factor
+  with one level, still appear in `brm_nlme_estimates` with empty values.
+- `GaussianBlockLaplace` uses ReactiveKernelsPPL's activity analysis when
+  checking the fitted model. Adding a vector draw, a derived value or a
+  log-linked predictor just for prediction leaves the Gaussian block
+  unchanged. A fitted predictor still needs an identity link.
+- A model can keep an independent predictor alongside the means of a
+  `MvNormalCholesky` response. That predictor, an unused `Dirichlet` simplex
+  or an unused `LKJCovarianceFactor` is available through
+  `rk_generated_draws` without adding fitted coordinates. The independent
+  predictor may use a different number of rows. Each joint mean still
+  needs one entry per joint observation. A covariance factor keeps its
+  scale when the prior reads a named scalar such as `width = 2.0` in
+  `scale_prior=Exponential(width)`.
+- On RKBRMI, `brm_start(rk, (;); base=:prior_median)` skips generated
+  local parameters inside fitted components and hyperparameters of
+  generated HSGP terms. An explicit start for either is rejected because
+  the fit has no corresponding coordinate.
+- A program states each name above its first read, so the statement of a
+  sampled value that a block above it reads moves up to that block: a sampled
+  `scale` in `sd(mu, g) ~ Exponential(scale)`, the `nu` of a Student-t block,
+  an R2D2 term's allocation, the assignment that computes a prior's argument.
+  An AR(1) block states `phi = tanh(phi_raw)` above its `@scan`. The
+  coordinates keep their names and, with the two exceptions below, their
+  order; the density is unchanged.
+- **Breaking:** two kinds of coordinates change place, because the term that
+  reads them stood first before BRM 0.3.46:
+  - a sampled value that the prior of an `hsgp` or `gmrf` term reads stands
+    before that term's hyperparameters, with the sampled parameters declared
+    above it: `s0` in `sd(mu, hsgp(x)) ~ Exponential(s0)`, or in the scale or
+    length-scale prior of a `gmrf` field. Before BRM 0.3.46 the term's
+    hyperparameters came first. `brm_laplace_problem` names its population
+    coordinates in the same order;
+  - the correlation factor `Omega` of `hsgp(x; by=g, cor=Omega)` stands
+    before the coefficients of the term that reads it. Before BRM 0.3.46 it came
+    after every block.
+
+  Read draws by coordinate name (`rk_draw_values`, the names of
+  `rk_logdensity_problem`), not by a column position kept from an earlier
+  version. A fitted state of such a model stored by an earlier version is
+  refused with the row order that carries its draws over.
+- A model with an omitted response is the same program as the fit of every
+  response, with that response not conditioned. `rk_generated_draws`,
+  `rk_generated_replay`, `rk_prior_draws` and `rk_draw_values` keep their
+  signatures, and the replay target of `rk_generated_replay` keeps the layout of
+  the fully observed model. Editing the matrix returned by
+  `rk_generated_replay` or an array returned by `rk_draw_values` leaves
+  the batch unchanged.
+- Both `brm_output` and `brm_output_draws` require measured values to
+  report mixture membership. Supply the observed response column when
+  reprocessing a fit to compute membership probabilities.
+- To read an assignment such as `total = sum(yb)` when the fit omitted
+  `yb`, use `rk_draw_values(rk, batch, (:total,))`. The assignments in
+  a batch share the same response draw on each design. On a new design
+  the model draws the response using the retained parameters.
+- When the data omit a Normal response with `aweights(k)`, RKBRMI now
+  uses the predictive scale `sigma ./ sqrt.(k)`. Replaying a draw batch
+  reads the new positive precisions, even if the new design also supplies
+  that response. For observed formula-level responses, RKBRMI
+  still accepts only frequency or power weights.
+- `brm_fitted_state` records which responses were absent at fit time.
+  Reopening a saved fit keeps those responses out of the likelihood even
+  if the new data supply them. If a design omits a response the fit did
+  observe, providing that column again restores its likelihood.
+  **Breaking:** for a partial fit exported before omissions were recorded,
+  first reopen it with the original response columns and export it again.
+  Opening that older state directly with additional responses now raises
+  an error because it could silently change the likelihood.
+- **Breaking:** the draws of `rk_generated_draws` and `rk_prior_draws` for a
+  given seed change, because RKPPL's generated-quantity query draws them now.
+  Their joint law is the same.
+- **Breaking:** When a generated draw fails, `rk_generated_draws` and
+  `rk_prior_draws` now report an `ArgumentError` with the quantity's name
+  and Julia's original message. If you caught a `DomainError` for an invalid
+  scale, handle the `ArgumentError` at the draw call instead.
+- `rk_prior_draws` still refuses a prior with a `family_by` law whose
+  restriction keeps a mass that moves with a sampled value, and now names
+  every declaration the fit keeps: for
+  `q ~ family_by(k, restricted(Normal(m, 1.0), 0.5, Inf), Gamma(2.0, 1.0))` it
+  lists `m, q` (before, `q`). Such a law states a density and no draw, so the
+  sampler fits `q` and the `m` its law reads.
+- **Breaking:** a value that reads a generated parameter is a generated
+  quantity. `rk_draw_values(rk, U, names)` on a matrix of fitted draws refuses
+  it and names `rk_generated_draws`; before, the fitted program did not
+  contain it and the read failed with `kernel has no port`. Read it from the
+  batch: `rk_draw_values(rk, rk_generated_draws(rk, U; seed), names)`.
+- **Breaking:** a shared `|ID|` block with margins only an omitted response
+  reads is two statements: the block of the read margins, with its exact
+  marginal law as before, and `b_<id>_<g>_rest`, the completion of the other
+  margins, which RKPPL draws after the fit. A `@plate` cell keeps every
+  statement; before, a cell lost the statements only an omitted response reads.
+- **Breaking:** a fitted state stored before BRM 0.3.46 from a fit with
+  an omitted response, or with a declaration no response reads, holds the
+  program BRM cut down then. `RKBRMI(source, state)` recognises it when that
+  program is this BRM's without the statements no likelihood reads, in either
+  order of the statements. It refuses the state, naming the first difference,
+  when the two programs differ inside a `@plate` cell or a component
+  definition, which held only the statements a fitted response reads: replay
+  such a state with the version that stored it, or store the state again from
+  the fit. A state with every response observed is read as before.
+- **Breaking:** a checkpoint, a carried posterior and a filter name their model
+  by its program (`brm_smc`, the streaming and filter extensions, an NLME SVI
+  state). One written before BRM 0.3.46 is not resumed where the program changed: a
+  fit with an omitted response or a declaration no response reads, an
+  `ar(...)` term, or a block that reads a value sampled below it. Other models
+  keep their identity.
+- **Breaking:** `RKBRMI(brmi; held_out=:y)` is the given-a-fit program and is
+  no longer sampled. It is the full fit's program with `y` conditioned on and
+  no value bound: it keeps the full fit's coordinates, reads values and priors
+  from that fit's draws and redraws `y`
+  (`prepare_predictive(rk.model, rk_bound_plan(rk))`).
+  `rk_logdensity_problem` and the pointwise and likelihood readers refuse it;
+  to fit without a response, omit its column. Before BRM 0.3.46 the program
+  dropped the held-out observation statement and could be sampled, with a
+  parameter only the held-out response reads drawn from its prior by the
+  sampler. ReactiveKernelsPPL does not sample a parameter no likelihood reads.
+  `SBBRMI(...; held_out)` is unchanged.
+- A latent with one of BRM's own laws that no likelihood reads is a generated
+  quantity where the law has a generator: a cell simplex is drawn from its
+  Dirichlet law, a normalized lower-bounded value from its truncated law. A
+  `shares(total)` latent and an unnormalized `restricted` value stay
+  parameters, because their density is evidence about their arguments. A
+  `gmrf` or `car_units` field that no likelihood reads has a density and no
+  generator: drawing it is refused by name.
+- The data RKBRMI binds holds every input of the whole program. A first-fit
+  data entry (`entry_kernel(rk; want=:data)`, `cpp_entry`) therefore also
+  prepares an input that only a generated quantity or an unread definition
+  takes, such as BRM's copy of a data array that only a declaration's extent
+  reads.
+- An assignment no response reads is a graph value also when it reads data
+  (`w = sigma .* elapsed`): `rk_draw_values` reads it at fitted draws, on the
+  fit's rows and on a replay's. It failed with `kernel has no port` before.
+
 ## 0.3.45
 
 - `adaptive_centering_problem(...; cdar_coordinates = :level)` now keeps each

@@ -107,7 +107,7 @@ function brm_cut_family(joint::RKBRMI, upstream::RKBRMI, U::AbstractMatrix;
             "cannot be pinned yet; for a model whose stages fuse, build the " *
             "explicit cut, brm_cut_family(inputs, downstream, data, upstream, U).")
     end
-    _brm_cut_check_block_margins(upstream, up_names, U; prefix)
+    _brm_cut_check_block_margins(upstream, joint; prefix)
     pinned = Set{Int}(i for name in keys(up_entries) for i in joint_entries[name])
     free = [i for i in eachindex(joint_names) if !(i in pinned)]
     restored = rk_restore_draws(upstream, U)
@@ -239,6 +239,10 @@ cell outputs) at each draw, the columns of `U` in `rk`'s unconstrained
 coordinates: one vector of per-draw values per name, from one prepared value
 kernel.
 
+Use [`rk_generated_draws`](@ref) for assignments that read an omitted
+response. Separate reads from one batch on the same design use the same
+simulated response.
+
 For a prior-only model, pass a batch from [`rk_prior_draws`](@ref) to read
 the same parameter realizations on the fit or its frozen design replays.
 
@@ -257,86 +261,100 @@ parameters across separate reads and compatible frozen design replays.
 function rk_draw_values(rk::RKBRMI, U::AbstractMatrix, names; submodel=nothing)
     names = Tuple(Symbol.(names))
     U = _brm_cut_draws(U, _rk_layout_coordinate_names(rk); prefix="rk_draw_values")
-    cells = _rk_plate_output_cell_names(rk)
-    if isnothing(submodel)
-        sources = map(name -> get(cells, name, name), names)
-        return _rk_read_draw_columns(rk, U, names, sources, nothing)
+    (; member, graph, drawn) = _rk_draw_sources(rk, names, submodel)
+    # A value that reads a parameter no likelihood reaches is a generated
+    # quantity of the model (RKPPL's roles): no graph value of the fitted
+    # kernel, and a fitted point does not determine it.
+    if !isempty(drawn)
+        needed = join((name for name in names if haskey(drawn, name)), ", ")
+        isnothing(submodel) || throw(ArgumentError("rk_draw_values: reading $names from member " *
+            "`$submodel` requires generated draws for $needed. Use rk_generated_draws(rk, U; seed)."))
+        throw(ArgumentError("rk_draw_values: " * needed *
+            (length(drawn) == 1 ? " is a generated quantity" : " are generated quantities") *
+            " of this model, which no likelihood reads, so the fitted draws do not " *
+            "determine " * (length(drawn) == 1 ? "it" : "them") *
+            ". Use rk_generated_draws(rk, U; seed)."))
     end
+    _rk_read_draw_columns(rk, U, names, graph, member)
+end
+
+# The position of the keyed member `submodel` among its collection's cells, and
+# the `@plate` output holding each of its returned fields `names`.
+function _rk_member_outputs(rk::RKBRMI, submodel, names)
     axis, member = _brm_collection_member(brm_source(rk), submodel, :rk_draw_values)
     fields = _rk_collection_return_outputs(rk.plan, axis)
     missing = setdiff(names, keys(fields))
     isempty(missing) || throw(ArgumentError("rk_draw_values: member `$submodel` has no " *
         "returned graph value $(join(missing, ", ")); available fields: $(Tuple(keys(fields)))"))
-    outputs = map(name -> fields[name], names)
-    if all(in(keys(cells)), outputs)
-        return _rk_read_draw_columns(rk, U, names, map(output -> cells[output], outputs), member)
-    end
-    readout = _rk_keyed_readout(rk)
-    sources = map(output -> readout.cells[output], outputs)
-    _rk_read_draw_columns(readout.backend, U, names, sources, member; readout, submodel)
+    member, map(name -> fields[name], names)
 end
 
-function _rk_read_draw_columns(rk, U, names, sources, member; readout=nothing, submodel=nothing)
-    ports = Tuple(unique(sources))
-    values = if isnothing(readout)
-        read = _rk_value_reader(rk, ports)
-        [read(U[:, k]) for k in axes(U, 2)]
-    else
-        query = _rk_member_value_reader(readout, ports, member)
-        map(eachcol(U)) do u
-            # A field may index by the draw. Check its structural support at
-            # that point before evaluating it. Filler slots must be unread.
-            point = zeros(length(readout.coordinates))
-            point[readout.fitted] = u
-            needed = query.footprint(point)
-            absent = needed === :whole ? readout.absent : intersect(readout.absent, needed)
-            isempty(absent) || throw(ArgumentError("rk_draw_values: reading $names from member " *
-                "`$submodel` requires generated draws for $(join(readout.coordinates[absent], ", ")). " *
-                "Use rk_generated_draws(rk, U; seed)."))
-            query.read(point)
+# Resolve the whole request against one set of RKPPL roles. Use the collected
+# cells of a plate output so each draw retains the shape of every cell.
+function _rk_draw_sources(rk::RKBRMI, names, submodel, recorded=())
+    member, outputs = isnothing(submodel) ? (nothing, names) :
+        _rk_member_outputs(rk, submodel, names)
+    cells = _rk_plate_output_cell_names(rk)
+    roles = _rk_bound_roles(rk)
+    generated = Set(roles.generated)
+    graph = Dict{Symbol,Symbol}()
+    drawn = Dict{Symbol,Symbol}()
+    saved = Dict{Symbol,Symbol}()
+    for (name, output) in zip(names, outputs)
+        source = get(cells, output, output)
+        # A conditioned target only has the shape of an omitted response.
+        # Its derived outputs come from the original generation query.
+        if source in recorded || output in recorded
+            saved[name] = source in recorded ? source : output
+        elseif source in generated || output in generated
+            drawn[name] = source in generated ? source : output
+        else
+            graph[name] = source
         end
     end
-    at(value) = isnothing(member) || !isnothing(readout) ? value : value[member]
+    (; member, graph, drawn, saved, roles)
+end
+
+function _rk_read_draw_columns(rk, U, names, graph, member)
+    sources = map(name -> graph[name], names)
+    read = _rk_value_reader(rk, Tuple(unique(sources)))
+    values = [read(U[:, k]) for k in axes(U, 2)]
+    at(value) = isnothing(member) ? value : value[member]
     NamedTuple{names}(Tuple([at(v[source]) for v in values] for source in sources))
 end
 
-# A collection return can share its cell with a prior absent from the fitted
-# density. Root the member returns in a separate graph. RK's query footprint
-# identifies the packed coordinates the requested fields actually read.
-function _rk_keyed_readout(rk::RKBRMI)
-    _rk_once!(rk.prepared.readout) do
-        roots = [first(axis.path) for axis in _brm_collection_axes(brm_source(rk))
-            if !isempty(axis.path)]
-        emitted = _rk_emit_ast(rk.plan; value_roots=roots)
-        frozen = isnothing(rk.fitted) ? nothing : rk.fitted.frozen
-        backend = _rk_backend_from_plan(parent(rk), rk.plan, brm_source(rk); emitted, frozen)
-        coordinates = _rk_layout_coordinate_names(backend)
-        positions = Dict(name => i for (i, name) in pairs(coordinates))
-        fitted = [positions[name] for name in _rk_layout_coordinate_names(rk)]
-        cells = _rk_plate_output_cell_names(backend)
-        selected = Dict(source => gensym(source) for source in values(cells))
-        (; backend, cells, selected, index=gensym(:member), generator=_RKOnce(), coordinates, fitted,
-            absent=setdiff(eachindex(coordinates), fitted))
-    end
-end
-function _rk_member_value_reader end
-
-function rk_draw_values(rk::RKBRMI, draws::_RKPriorDraws, names; submodel=nothing)
-    target = _rk_prior_values(rk)
-    target.id == draws.binding_id || throw(ArgumentError(
-        "rk_draw_values: generate the prior batch from this fit and use its frozen design replays"))
-    rk_draw_values(target.backend, draws.points, names; submodel)
-end
-
 function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=nothing)
-    (; backend, points) = rk_generated_replay(rk, draws)
-    rk_draw_values(backend, points, names; submodel)
+    readout = _rk_checked_readout(rk, draws)
+    backend = readout.backend
+    names = Tuple(Symbol.(names))
+    recorded = isnothing(draws.readouts) ? () : draws.readouts.names
+    (; member, graph, drawn, saved, roles) = _rk_draw_sources(backend, names, submodel, recorded)
+    points, readouts = _rk_replay_columns(rk, draws, readout, Tuple(unique(values(saved)));
+        copy_points=false)
+    isempty(drawn) && isempty(saved) &&
+        return _rk_read_draw_columns(backend, points, names, graph, member)
+    kept = Tuple(name for name in names if haskey(graph, name))
+    read = isempty(kept) ? (;) : _rk_read_draw_columns(backend, points, kept, graph, member)
+    generated = isempty(drawn) ? (;) : _rk_generated_values(backend, points, draws.generated,
+        Tuple(unique(values(drawn))), setdiff(roles.generated, recorded))
+    # The generated query can return the very arrays it read from the batch,
+    # including inside a completion record. Copy only the requested output.
+    at(values) = deepcopy(isnothing(member) ? values : [value[member] for value in values])
+    function column(name)
+        if haskey(saved, name)
+            source = saved[name]
+            return at([v[source] for v in readouts])
+        end
+        haskey(drawn, name) ? at(generated[drawn[name]]) : read[name]
+    end
+    NamedTuple{names}(map(column, names))
 end
 
 """
     rk_generated_replay(rk::RKBRMI, draws; response_cell_ranks=(;))
 
 Return `(; backend, points)` for a batch from [`rk_generated_draws`](@ref).
+The returned matrix can be edited without changing the batch.
 Each column of `points` is a packed unconstrained draw for `backend`, including
 the parameters of omitted responses. Use this pair with RK graph readers,
 [`rk_design_binder`](@ref), or a posterior-predictive query on
@@ -351,22 +369,39 @@ the design and pass its columns to the query.
 """
 function rk_generated_replay(rk::RKBRMI, draws::_RKGeneratedBatch;
         response_cell_ranks::Union{NamedTuple,AbstractDict}=(;))
+    readout = _rk_checked_readout(rk, draws)
+    points, _ = _rk_replay_columns(rk, draws, readout, (); copy_points=true)
+    backend = isempty(response_cell_ranks) ? readout.backend :
+        _rk_ranked_replay(readout.backend, response_cell_ranks)
+    (; backend, points)
+end
+
+function _rk_checked_readout(rk, draws)
     rk.prepared.draw_binding === draws.binding || throw(ArgumentError(
         "rk_draw_values: use the generated batch on its fit or a compatible frozen design replay"))
     readout = _rk_generated_readout(rk)
     issetequal(readout.coordinates, draws.coordinates) || throw(DimensionMismatch(
         "rk_draw_values: the replay changes the generated parameter coordinates"))
+    readout
+end
+
+# Only public replay hands the matrix to the caller. Internal value readers
+# borrow its columns without copying the entire batch.
+function _rk_replay_columns(rk, draws, readout, names; copy_points)
+    batch = draws.readouts
+    outputs = ()
+    if !isempty(names) || (!isnothing(batch) && batch.repack && !isnothing(rk.generated_design))
+        packed, outputs = _rk_response_readouts(rk, batch, names)
+        isnothing(packed) || return packed, outputs
+    end
     points = if readout.coordinates == draws.coordinates
-        draws.points
+        copy_points ? copy(draws.points) : draws.points
     else
         positions = Dict(name => i for (i, name) in pairs(draws.coordinates))
         draws.points[[positions[name] for name in readout.coordinates], :]
     end
-    backend = isempty(response_cell_ranks) ? readout.backend :
-        _rk_ranked_replay(readout.backend, response_cell_ranks)
-    (; backend, points)
+    points, outputs
 end
-function _rk_generated_points end
 function _rk_ranked_replay end
 
 # Resolve authored fields through the actual property reads emitted by the
@@ -428,38 +463,26 @@ function _brm_cut_entries(rk::RKBRMI, names)
     entries
 end
 
-# A group block whose margins split across the stages: when stage 1 keeps a
-# margin that no upstream likelihood reads, that margin is sampled from its
-# prior there, and pinning the block would fix a downstream random effect at a
-# prior draw. A margin is read when moving its standardized effects
-# (`<block>.z.<level>.<margin>`) moves the upstream likelihood; an unread one
-# leaves it bit-identical.
-function _brm_cut_check_block_margins(upstream::RKBRMI, names, U; prefix)
-    columns = Dict{Tuple{String,String},Vector{Int}}()
-    for (i, n) in enumerate(names)
-        parts = split(string(n), '.')
-        k = findlast(==("z"), parts)
-        (k === nothing || k == 1 || length(parts) != k + 2) && continue
-        push!(get!(columns, (join(parts[1:k-1], '.'), parts[end]), Int[]), i)
+# The coordinate check above catches shared blocks that the upstream plan
+# split. A Student-t block, for instance, stays whole. In that case consult
+# the predictors RKPPL found inactive when planning the two stages. Neither
+# the draw nor the design values can decide whether a margin is upstream.
+function _brm_cut_check_block_margins(upstream::RKBRMI, joint::RKBRMI; prefix)
+    buckets = _rk_replay_buckets(upstream.plan)
+    isempty(buckets) && return
+    inactive = _rk_plan_inactive(upstream.plan)
+    isempty(inactive) && return
+    joint_inactive = _rk_plan_inactive(joint.plan)
+    for bucket in buckets
+        any(m -> m.predictor ∉ inactive, bucket.margins) || continue
+        downstream = unique(m.predictor for m in bucket.margins
+            if m.predictor in inactive && m.predictor ∉ joint_inactive)
+        isempty(downstream) && continue
+        error("$prefix: the group block `$(bucket.label)` includes downstream " *
+            "predictors $(join(downstream, ", ")). Pinning it would fix downstream " *
+            "random effects at prior draws. A block whose margins split across " *
+            "the stages is not supported yet.")
     end
-    isempty(columns) && return nothing
-    likelihood = _rk_likelihood_reader(upstream)
-    bases = (U[:, 1], size(U, 2) > 1 ? U[:, end] : U[:, 1] .+ 0.1)
-    reference = map(likelihood, bases)
-    unread = Dict{String,Vector{String}}()
-    for ((block, margin), positions) in sort!(collect(columns))
-        moved = any(eachindex(bases)) do b
-            u = copy(bases[b]); u[positions] .+= 0.5
-            likelihood(u) != reference[b]
-        end
-        moved || push!(get!(unread, block, String[]), margin)
-    end
-    isempty(unread) && return nothing
-    error("$prefix: " * join(("the group block `$block` has margin(s) $(join(m, ", ")) " *
-        "that no upstream likelihood reads" for (block, m) in sort!(collect(unread))), "; ") *
-        ". Stage 1 samples them from their prior, so pinning the block would fix " *
-        "downstream random effects at prior draws. A block whose margins split across " *
-        "the stages is not supported yet.")
 end
 
 # Draw `k` of one restored declaration: numeric arrays hold draws in their last

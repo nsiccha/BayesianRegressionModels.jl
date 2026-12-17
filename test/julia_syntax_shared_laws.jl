@@ -186,7 +186,12 @@ end
     for build in (fixed_law, fixed_broadcast, sampled_law, sampled_broadcast)
         model = build(rows(3))
         fit = RKBRMI(model)
-        @test_throws "bind_data requires non-empty columns" reprocess(fit, (;))
+        # ReactiveKernelsPPL 0.2 binds a model that holds no data column, so
+        # the replay with every response omitted is the fit's program and
+        # graph, with `y` to predict. Through 0.3.14 `bind_data` refused it.
+        replay = reprocess(fit, (;))
+        @test replay.model === fit.model
+        @test :y in keys(predictive_targets(replay.model, rk_bound_plan(replay)))
         code = StanBlocks.stan_code(reprocess(stan_backend(model), (;)))
         @test occursin("real y_gen = y;", code)
         @test !occursin("y_likelihood", code)

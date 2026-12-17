@@ -551,7 +551,7 @@ function _brm_svi_centering_plan(t, centering::LearnedCentering; field_pass=cent
     # instance over its margins, so its draws map through that unit's controls.
     absent_blocks = Dict{Int,Tuple{Int,Int}}()
     absent_instances = _BRMSVICenteringBlock[]
-    shared_records = [r for r in _brm_nlme_records(m.backend.plan)
+    shared_records = [r for r in _brm_nlme_records(m.backend)
         if r.kind in (:ranef, :stratified_ranef) && r.group in view.shared_groups]
     references = isempty(shared_records) ? nothing : _brm_svi_location_references(m)
     position = Dict(name => j for (j, name) in enumerate(view.coordinates))
@@ -621,7 +621,7 @@ function _brm_svi_centering_plan(t, centering::LearnedCentering; field_pass=cent
         end
     end
     absent = Dict{Int,NTuple{3,Int}}()
-    for record in _brm_nlme_records(m.backend.plan)
+    for record in _brm_nlme_records(m.backend)
         record.kind === :vector && get(record, :gaussian, nothing) !== nothing || continue
         owned = Dict{Int,Vector{Tuple{Int,Int}}}()
         missing_elements = Tuple{Int,Int}[]
@@ -676,7 +676,7 @@ function _brm_svi_centering_plan(t, centering::LearnedCentering; field_pass=cent
     # coincide with units are handled above. An `rw` walk is shared by the units
     # and its increments' scales are computed inside its kernel.
     globals = Set(t.globals)
-    for record in _brm_nlme_records(m.backend.plan)
+    for record in _brm_nlme_records(m.backend)
         record.kind in (:hsgp, :gmrf_footprint, :car, :cdar, :rw) || continue
         if record.kind === :hsgp
             weights = Symbol(record.declaration, ".",
@@ -727,7 +727,7 @@ function _brm_svi_centering_plan(t, centering::LearnedCentering; field_pass=cent
     # `@plate` cell latents and the sampled locals of a component called in a cell: the
     # plan reads no location or scale for them, so they keep their packed coordinates
     # (linear coupling still conditions a unit's on the globals, src/nlme_svi_coupling.jl).
-    for record in _brm_nlme_records(m.backend.plan)
+    for record in _brm_nlme_records(m.backend)
         record.kind in (:cell_latent, :cell_component) || continue
         owned = [p for (p, name) in enumerate(view.coordinates)
             if _brm_nlme_owned(name, record.declaration)]

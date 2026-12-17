@@ -77,6 +77,22 @@ julia_threads() = Threads.nthreads(:default) + Threads.nthreads(:interactive)
 subject_eta(H::AbstractMatrix, i) = H[:, i]
 subject_eta(H::AbstractVector, i) = H[i]
 
+# The shuffled calls can finish serially on a busy machine. Synchronize
+# two calls at the first read of η, when each already holds its evaluator.
+struct OverlapEta{V} <: AbstractVector{Float64}
+    values::V
+    arrivals::Threads.Atomic{Int}
+end
+Base.size(v::OverlapEta) = size(v.values)
+function Base.getindex(v::OverlapEta, i::Int)
+    if i == 1
+        Threads.atomic_add!(v.arrivals, 1)
+        timedwait(() -> v.arrivals[] >= 2, 120) === :ok ||
+            error("two subject calls could not acquire evaluators together")
+    end
+    v.values[i]
+end
+
 # Every one-unit route at every point and subject, once serially and many
 # times from tasks on every thread, in shuffled order. Returns the number of
 # evaluators the model's pool prepared.
@@ -88,6 +104,13 @@ function overlapping_calls_match(m, points)
          NE.conditional_loglikelihood_and_population_gradient(m, i, θ, σ, η))
     end
     serial = Dict((p, i) => calls(p, i) for p in eachindex(points) for i in 1:n)
+    arrivals = Threads.Atomic{Int}(0)
+    pair = map(1:2) do p
+        θ, σ, H = points[p]
+        η = OverlapEta(subject_eta(H, 1), arrivals)
+        Threads.@spawn NE.conditional_loglikelihood(m, 1, θ, σ, η)
+    end
+    @test isequal(fetch.(pair), [first(serial[(p, 1)]) for p in 1:2])
     jobs = shuffle!(Xoshiro(7), repeat(collect(keys(serial)), 30))
     results = Vector{Any}(undef, length(jobs))
     Threads.@threads :dynamic for k in eachindex(jobs)
@@ -157,7 +180,9 @@ end
     reports = map((1, 4, N)) do k
         cmd = `$(Base.julia_cmd()) --startup-file=no --threads=$k
             --project=$(Base.active_project()) $(@__FILE__)`
-        out = read(addenv(cmd, "BRM_NLME_THREADS_FIT" => "1"), String)
+        # The child reports a fit and exits before it runs any testsets.
+        out = read(addenv(cmd, "BRM_NLME_THREADS_FIT" => "1",
+            "BRM_TEST_FILTER" => nothing), String)
         line = only(filter(startswith("NLME_THREADS_FIT"), split(out, '\n')))
         println(line)
         @test occursin("threads=$k ", line)

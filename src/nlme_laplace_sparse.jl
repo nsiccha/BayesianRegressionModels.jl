@@ -588,13 +588,14 @@ end
 # `NegativeBinomial2` or `Poisson` whose location is a row predictor with the
 # family's link, with a positive scale or shape fixed in the integrated block
 # (Poisson has none). The rest stay exact per-observation cells.
-function _brm_spl_fixed_scale_rows(backend, records)
+function _brm_spl_fixed_scale_rows(backend, records, observations=_brm_slap_observations(backend))
     plan = backend.plan
-    responses = _brm_slap_responses(plan)
+    responses = observations.responses
     promoted = Symbol[]
     plan isa _RKValuePlan && isempty(plan.completions) &&
         all(r -> r.kind in (:ranef, :cdar), records) || return backend, responses, promoted
     candidates = filter(plan.observations) do o
+        o.name in observations.other || return false
         o isa _BRMPreparedObservation && o.modifier === nothing && o.weight === nothing &&
             o.missing_response === nothing || return false
         d = o.distribution
@@ -676,7 +677,8 @@ function _brm_sparse_laplace_problem(backend::RKBRMI, integrate; ad_backend, tol
     public_backend = backend
     selected_records = _brm_spl_records(backend, integrate; declarations)
     backend, walks = _brm_laplace_field_backend(backend, _brm_spl_record_declaration.(selected_records))
-    refusal = _brm_slap_response_refusal(backend; cells=true, values=true)
+    observations = _brm_slap_observations(backend)
+    refusal = _brm_slap_response_refusal(backend, observations; sparse=true)
     refusal === nothing || _brm_nlme_error("brm_laplace_problem: integrate = " *
         "$(repr(Tuple(integrate))) needs every observation to be a regression row " *
         "of a supported family or an observation factor, but $refusal")
@@ -694,7 +696,7 @@ function _brm_sparse_laplace_problem(backend::RKBRMI, integrate; ad_backend, tol
     sampled = any(r -> r.kind in _BRM_SPL_LATENT && _brm_spl_record_declaration(r) ∉ selected,
         _rk_coordinate_records(backend))
     u0 = _brm_spl_preparation_point(backend, layout)
-    backend, responses, promoted = _brm_spl_fixed_scale_rows(backend, records)
+    backend, responses, promoted = _brm_spl_fixed_scale_rows(backend, records, observations)
     families, ports = _brm_slap_ports(backend, responses)
     kernels = _rk_slap_kernels(backend, Tuple(ports), (), omega, u0, ad_backend)
     nrows = isempty(responses) ? 0 :
@@ -724,7 +726,7 @@ function _brm_sparse_laplace_problem(backend::RKBRMI, integrate; ad_backend, tol
     if !sampled && isempty(promoted)
         _brm_slap_population_design!(p, u0)
     end
-    cells = setdiff(Set(_brm_slap_other_observations(backend.plan)), promoted)
+    cells = setdiff(observations.other, promoted)
     _brm_slap_verify!(p, u0, t.response, t.row; cells)
     _brm_spl_verify_prior(p, u0)
     _brm_spl_cells!(p, u0, sort!(collect(cells)), ad_backend; partitioned, progress)

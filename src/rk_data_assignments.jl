@@ -15,7 +15,6 @@ function _rk_attach_data_assignments!(plan, assignments, constants)
         _rk_plan_taken(plan), assignments, constants)
     plan
 end
-_rk_attach_data_assignments!(plan::_RKUnconditionedPlan, _assignments, _constants) = plan
 
 _rk_plan_taken(plan::_RKStructuralPlan) = union!(Set{Symbol}(keys(plan.columns)),
     keys(_rk_input_bindings(plan)), keys(_rk_generated_inputs(plan)),
@@ -121,7 +120,12 @@ end
 # are (`prior_mean_x = mean(x_fit)`, `prior_x = copy(x_fit)`): a replay on other rows
 # and a prediction design keep the fit's value, and a fitted state holds what the
 # graph computes from it, as `frozen_values` record it.
-_rk_data_array(name::Symbol, data::AbstractDict) = get(data, name, nothing) isa AbstractArray{<:Real}
+# An absent response has an array type for binding. Its values come from the
+# model, so a prior reading it must keep the original expression.
+function _rk_data_array(name::Symbol, data::AbstractDict)
+    value = get(data, name, nothing)
+    value isa AbstractArray{<:Real} && !(value isa _BRMAbsentResponse)
+end
 _rk_prior_summary_name(reduction, source::Symbol) = Symbol(:prior_, nameof(reduction), :_, source)
 _rk_prior_array_name(source::Symbol) = Symbol(:prior_, source)
 _rk_prior_array_input(source::Symbol) = Symbol(:prior_input_, source)

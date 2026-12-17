@@ -56,6 +56,14 @@ function _rk_membership_components(rk::RKBRMI, logical::Symbol, role; prefix)
         throw(ArgumentError("$prefix: `$logical` is not a `MixtureModel` response " *
             "of this model; its mixture responses are $(Tuple(map(first, mixtures)))"))
     end
+    # A replay can condition on the response without binding any values.
+    # Such a response has a row count, but no membership probabilities.
+    if !(logical in _rk_bound_roles(rk).observed) ||
+            get(rk.plan.columns, logical, nothing) isa _BRMAbsentResponse ||
+            !haskey(rk_bound_data(rk), logical)
+        throw(ArgumentError("$prefix: the mixture response `$logical` holds no observed " *
+            "values in this backend, so it has no component membership"))
+    end
     last(mixtures[index])
 end
 
@@ -82,9 +90,6 @@ graph values with [`rk_draw_values`](@ref).
 function brm_output(rk::RKBRMI, logical::Symbol; role=nothing)
     K = _rk_membership_components(rk, logical, role; prefix="brm_output")
     bound = rk_bound_data(rk)
-    haskey(bound, logical) || throw(ArgumentError(
-        "brm_output: the mixture response `$logical` holds no observed values in " *
-        "this backend, so it has no component membership"))
     dims = (length(bound[logical]), K)
     BRMOutput(_brm_mixture_membership_name(logical), :replayed, :matrix, dims, (;),
         :derived, logical, :membership, nothing, logical,

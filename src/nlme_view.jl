@@ -186,6 +186,11 @@ Base.show(io::IO, v::BRMNLMEView) = print(io, "BRMNLMEView(",
 _brm_nlme_records(plan::Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan}) =
     _brm_nlme_component_blocks(plan, _rk_coordinate_records(plan))
 
+# A plan describes all declarations. Only those that RKPPL packed into the
+# backend's fitted layout can own coordinates in an NLME partition.
+_brm_nlme_records(backend::RKBRMI) =
+    _brm_nlme_component_blocks(backend.plan, _rk_coordinate_records(backend))
+
 # A random-effect block a function-style component call declares
 # (`kin ~ f(subject)`, with `(1 | pk | subject)` in `f`) is read as the same
 # block at model scope, over the column the call passes for the grouping
@@ -761,7 +766,7 @@ function _brm_nlme_unit_reading_priors(backend::RKBRMI, view)
     none = Pair{Symbol,Int}[]
     any(r -> r.kind in (:submodel, :cell_latent, :cell_component) ||
             (r.kind === :missing_value && !r.noncentered),
-        _brm_nlme_records(backend.plan)) || return none
+        _brm_nlme_records(backend)) || return none
     shared = view.role .=== :shared_latent
     any(shared) || return none
     unit = falses(length(view.role))
@@ -772,7 +777,7 @@ function _brm_nlme_unit_reading_priors(backend::RKBRMI, view)
     try
         _rk_nlme_unit_reading_factors(backend, shared, unit)
     catch error
-        latents = unique!(Symbol[r.name for r in _brm_nlme_records(backend.plan)
+        latents = unique!(Symbol[r.name for r in _brm_nlme_records(backend)
             if r.kind === :cell_latent])
         _rk_nlme_is_partition_locality_error(error) && !isempty(latents) || rethrow()
         # RKPPL flattens a dotted cell latent's per-cell law arguments with a
@@ -801,7 +806,7 @@ function _rk_nlme_unit_reading_factors end
 # The centred completions among those factors' sites, by `mi` source.
 function _brm_nlme_unit_reading_completions(backend::RKBRMI, readers)
     declarations = Dict{Symbol,Symbol}(record.declaration => record.target
-        for record in _brm_nlme_records(backend.plan)
+        for record in _brm_nlme_records(backend)
         if record.kind === :missing_value && !record.noncentered)
     unique!(Symbol[declarations[site] for (site, _) in readers if haskey(declarations, site)])
 end
@@ -809,7 +814,7 @@ end
 # The `@plate` cell latents among those factors' sites, by authored name.
 function _brm_nlme_unit_reading_cell_latents(backend::RKBRMI, readers)
     declarations = Dict{Symbol,Symbol}(record.declaration => record.name
-        for record in _brm_nlme_records(backend.plan) if record.kind === :cell_latent)
+        for record in _brm_nlme_records(backend) if record.kind === :cell_latent)
     unique!(Symbol[declarations[site] for (site, _) in readers if haskey(declarations, site)])
 end
 
@@ -860,14 +865,14 @@ end
 function _brm_nlme_lowered(brmi::BRMI; subject_group=nothing, nested_groups=NamedTuple(),
         shared_groups=(), unit_partition=nothing)
     rk = RKBRMI(brmi)
-    shares = unique!(Symbol[r.target for r in _brm_nlme_records(rk.plan)
+    shares = unique!(Symbol[r.target for r in _brm_nlme_records(rk)
         if r.kind === :missing_value && !r.noncentered &&
             get(r, :bijection, nothing) === :shares])
     isempty(shares) || (rk = RKBRMI(brmi; completions=shares))
     # Only a centred completion's parametrization depends on the groupings; a
     # model without one is lowered without reading them (preparation checks
     # them), so a resume compares its identity first.
-    any(r -> r.kind === :missing_value && !r.noncentered, _brm_nlme_records(rk.plan)) ||
+    any(r -> r.kind === :missing_value && !r.noncentered, _brm_nlme_records(rk)) ||
         return rk
     view = _brm_nlme_view(rk; subject_group, nested_groups, shared_groups,
         unit_partition=something(unit_partition, :subjects))
@@ -881,7 +886,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
         "unit_partition must be :subjects or :connected"))
     names = Vector{Symbol}(_rk_layout_coordinate_names(backend))
     position = Dict{Symbol,Int}(n => i for (i, n) in enumerate(names))
-    records = _brm_nlme_records(backend.plan)
+    records = _brm_nlme_records(backend)
     nested_groups isa NamedTuple || throw(ArgumentError(
         "nested_groups must be a NamedTuple mapping each nested grouping to its parent-label column"))
     shared_groups = _brm_nlme_shared_groups(shared_groups)

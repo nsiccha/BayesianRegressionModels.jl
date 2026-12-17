@@ -1,6 +1,10 @@
-# Cell observations identify their missing data explicitly. For ambiguous
-# top-level leaves, use the same omitted-response classification as prior
-# replay (`_rk_omitted_responses`).
+# The responses `brmi`'s data hold no column for, each as a response without
+# values. Cell observations identify their missing data explicitly. For
+# ambiguous top-level leaves, use the plan-shape classification shared with the
+# Stan backend (`_rk_omitted_responses`).
+#
+# Only the initial declaration needs to identify these inputs. Generated
+# draws use the omissions recorded in the plan, even on a different design.
 Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi::BRMI))
     missing = Dict{Symbol,Any}()
     outputs = keys(_brm_kernel_output_reads(brmi))
@@ -14,101 +18,131 @@ Base.@nospecializeinfer function _rk_omitted_response_columns(@nospecialize(brmi
             gathered = arg isa ExprColumn
             column = gathered ? first(getargs(arg)) : arg
             key = name(column)
-            missing[key] = gathered ? _BRMAbsentResponse{Float64}(key) :
-                _BRMAbsentResponse{Vector{Float64}}(key)
+            missing[key] = gathered ? _BRMAbsentResponse{Float64}(key, true) :
+                _BRMAbsentResponse{Vector{Float64}}(key, true)
         end
     end
-    program = _brm_prepare_program(brmi)
-    read = Set(dep for op in program.operations for dep in op.dependencies)
-    if any(op -> op.role === :parameter && !(op.name in read) &&
-            (!isempty(op.dependencies) || _sb_plan_observation_only(brmi, op.name)), program.operations)
-        for key in _rk_omitted_responses(brmi)
-            get!(missing, key, _BRMAbsentResponse{Float64}(key))
-        end
+    # Resolve optional addresses before inspecting the model declarations.
+    # A row-valued response stays absent even if a later assignment reads it.
+    for key in _rk_omitted_responses(_brm_resolve_optional_priors(brmi))
+        get!(missing, key, _BRMAbsentResponse{Float64}(key, true))
     end
     missing
 end
 
-# Conditional generation works in the full model's declaration order. A
-# generated prior can therefore read a fitted value or a completed predecessor.
-# Coordinates that get a different name or matrix column when predictors are
-# pooled are identified by their BRM coefficient addresses.
+# The replay target conditions on the responses the fit omitted, so RKPPL gives
+# it other roles than the fit, and the declarations BRM states by role
+# (`_rk_split_predictors`) differ between the two programs: the population
+# coefficients of predictors that share a design are one joint block per role,
+# and a shared `|ID|` block is the block of the margins the fit reads plus the
+# completion of the others (`brm_group_effects_completion`). Every other
+# declaration has one name in both and moves by it. A coordinate record names
+# what a declaration holds, so these values move by their records: a population
+# coefficient by its predictor and coefficient, a block by its ID and grouping.
 _rk_draw_path(name::Symbol) = Tuple(Symbol.(split(string(name), '.')))
 _rk_at_path(value, path) = foldl(getproperty, path; init=value)
+function _rk_with_path(values::NamedTuple, path, value)
+    name = first(path)
+    field = length(path) == 1 ? value :
+        _rk_with_path(get(values, name, (;)), Base.tail(path), value)
+    merge(values, NamedTuple{(name,)}((field,)))
+end
+
+# Every declaration the program states, fitted or generated.
+_rk_stated_records(rk) = _rk_select_records!(copy(_rk_once!(_rk_complete_records, rk.plan,
+    rk.prepared.coordinates)); term_starts=false, adaptive=true)
 
 function _rk_population_slots(rk)
     Dict((r.predictor, r.coefficient) =>
         (; path=_rk_draw_path(r.declaration), index=get(r, :index, ()))
-        for r in _rk_coordinate_records(rk) if r.kind === :population)
+        for r in _rk_stated_records(rk) if r.kind === :population)
 end
 
+# The target's population declarations that the fit states otherwise: each
+# with the fit's declaration and index of every coefficient it holds.
+function _rk_population_transfers(fit, target)
+    from, to = _rk_population_slots(fit), _rk_population_slots(target)
+    stated = Dict{Tuple,Vector{Any}}()
+    for (address, slot) in to
+        push!(get!(stated, slot.path, Any[]), (; slot.index, address))
+    end
+    transfers = Pair{Tuple,Vector{Any}}[]
+    for (path, slots) in stated
+        absent = [slot.address for slot in slots if !haskey(from, slot.address)]
+        isempty(absent) || throw(ArgumentError("rk_generated_draws: the fit states no " *
+            "population coefficient for $absent, which the replay's `$(join(path, '.'))` holds"))
+        sources = [from[slot.address] for slot in slots]
+        all(((slot, source),) -> source.path == path && source.index == slot.index,
+            zip(slots, sources)) &&
+            count(slot -> slot.path == path, values(from)) == length(slots) && continue
+        dims = ntuple(d -> maximum(slot.index[d] for slot in slots), length(first(slots).index))
+        length(slots) == prod(dims) || throw(ArgumentError("rk_generated_draws: some " *
+            "coefficients of the replay's population block `$(join(path, '.'))` have no " *
+            "address in the fit's program"))
+        push!(transfers, path => Any[(; slot.index, source) for (slot, source) in zip(slots, sources)])
+    end
+    transfers
+end
+
+# The target's blocks that the fit states as a block of some margins and the
+# completion of the others: where each of those margins stands in the target's
+# block, in the order the fit states them.
 function _rk_widened_groups(fit, target)
-    groups(rk) = filter(r -> r.kind === :ranef, _rk_coordinate_records(rk))
-    fitted = groups(fit)
+    stated = _rk_stated_records(fit)
     widened = Dict{Symbol,Any}()
-    for full in groups(target)
-        matches = filter(fitted) do r
-            r.group == full.group && r.id == full.id && r.bucket_kind == full.bucket_kind &&
-                !isdisjoint(r.margins, full.margins)
-        end
+    for full in _rk_stated_records(target)
+        full.kind === :ranef || continue
+        same(r) = r.group == full.group && r.id == full.id && r.bucket_kind == full.bucket_kind
+        matches = filter(r -> r.kind === :ranef && same(r) &&
+            !isdisjoint(r.margins, full.margins), stated)
         isempty(matches) && continue
         active = only(matches)
         active.margins == full.margins && continue
-        positions = [only(findall(==(m), full.margins)) for m in active.margins]
-        root = _rk_record_root(full.z)
-        bucket = only(b for b in _rk_replay_buckets(target.plan)
-            if b.id == full.id && b.group == full.group && b.kind == full.bucket_kind &&
-                Tuple((m.predictor, m.coefficient) for m in b.margins) == full.margins)
-        remaining = setdiff(eachindex(full.margins), positions)
-        widened[root] = (; source=_rk_record_root(active.z), positions, remaining,
-            eta=_rk_bucket_eta(bucket), priors=full.scale_priors, split=full.scales !== nothing)
+        completions = filter(r -> r.kind === :ranef_completion && same(r), stated)
+        rest = isempty(completions) ? nothing : only(completions)
+        rest !== nothing && length(active.margins) + length(rest.margins) == length(full.margins) &&
+            issetequal((active.margins..., rest.margins...), full.margins) ||
+            throw(ArgumentError("rk_generated_draws: the fit and its replay state the " *
+                "`|$(full.id)|` block of `$(full.group)` over margins that neither holds whole " *
+                "(fit: $(active.margins); replay: $(full.margins))"))
+        at(margins) = [only(findall(==(m), full.margins)) for m in margins]
+        widened[_rk_record_root(full.z)] = (; source=_rk_record_root(active.z),
+            rest=_rk_record_root(rest.z), positions=at(active.margins),
+            remaining=at(rest.margins), split=full.scales !== nothing)
+    end
+    # A block the replay itself completes takes the fit's completion by name.
+    for partial in _rk_stated_records(target)
+        partial.kind === :ranef_completion || continue
+        any(r -> r.kind === :ranef_completion && r.group == partial.group &&
+            r.id == partial.id && r.margins == partial.margins, stated) ||
+            throw(ArgumentError("rk_generated_draws: the replay completes the " *
+                "`|$(partial.id)|` block of `$(partial.group)` over other margins than the fit"))
     end
     widened
 end
 
-# LKJ onion rows are independent in active-first order. At row j of the
-# full K-dimensional factor the squared radius is Beta((j-1)/2, η+(K-j)/2)
-# and the direction is uniform on the (j-2)-sphere. This is the conditional
-# used by the Stan completion in sb_marginal_ranef.jl.
-function _rk_generate_group!(generated, taken, root, group, levels)
-    fresh(suffix) = _rk_ast_fresh_name(string("generated_", root, "_", suffix), taken)
-    a, m = length(group.positions), length(group.remaining)
-    K = a + m
-    scales = map(group.remaining) do i
-        name = fresh("scale_$i")
-        push!(generated, Expr(:call, :~, name, group.priors[i]))
-        name
-    end
-    radii = map(a+1:K) do j
-        name = fresh("radius_$j")
-        beta = :($(group.eta) + $((K-j)/2))
-        push!(generated, :($name ~ Beta($((j-1)/2), $beta)))
-        name
-    end
-    direction, innovation = fresh("direction"), fresh("innovation")
-    n = sum(a:K-1)
-    push!(generated, :($direction[1:$n] .~ Normal.(0, 1)))
-    push!(generated, :($innovation[1:$levels, 1:$m] .~ Normal.(0, 1)))
-    (; scales, radii, direction, innovation)
-end
-
-function _rk_complete_group(active, group, names, sampled)
+# The whole block of a fit's stated margins (`active`: their scales, correlation
+# factor and standardized effects) and its completion (`rest`: the remaining
+# margins' scales, the squared radius and direction of each of their rows of
+# the factor, and their standardized effects).
+#
+# In the order the fit states them, the stated margins then the remaining ones,
+# row `j` of the factor is `[sqrt(y) * u / norm(u), sqrt(1 - y)]`. The target's
+# block has the margins in its own order.
+function _rk_complete_group(active, rest, group)
     (; positions, remaining) = group
-    a = length(positions)
+    a, m = length(positions), length(remaining)
     order = vcat(positions, remaining)
-    K = length(order)
+    K = a + m
     L = zeros(K, K)
     L[1:a, 1:a] = a == 1 ? ones(1, 1) : active.L
-    offset = 0
-    for (r, name) in enumerate(names.radii)
+    for r in 1:m
         j = a + r
-        u = view(sampled[names.direction], offset+1:offset+j-1)
-        y = sampled[name]
+        u, y = rest[Symbol(:direction_, r)], rest[Symbol(:radius_, r)]
         L[j, 1:j-1] = (sqrt(y) / norm(u)) .* u
-        L[j, j] = sqrt(1-y)
-        offset += j-1
+        L[j, j] = sqrt(1 - y)
     end
-    z = hcat(active.z, sampled[names.innovation])
+    z = hcat(active.z, rest.innovation)
     if !issorted(order)
         # Permuting the rows permutes the effects. Restore the positive
         # Cholesky diagonal by an orthogonal change of basis, without forming
@@ -118,86 +152,42 @@ function _rk_complete_group(active, group, names, sampled)
         L = Matrix(factor.L) .* signs
         z = (z * factor.Q') .* signs
     end
+    scales(values, n) = haskey(values, :tau) ? values.tau :
+        [values[Symbol(:tau_, i)] for i in 1:n]
     tau = zeros(K)
-    tau[positions] = haskey(active, :tau) ? active.tau : [active[Symbol(:tau_, i)] for i in 1:a]
-    tau[remaining] = [sampled[name] for name in names.scales]
-    scales = group.split ? (; (Symbol(:tau_, i) => tau[i] for i in 1:K)...) : (; tau)
-    merge(scales, (; L, z))
+    tau[positions] .= scales(active, a)
+    tau[remaining] .= scales(rest, m)
+    stated = group.split ? (; (Symbol(:tau_, i) => tau[i] for i in 1:K)...) : (; tau)
+    merge(stated, (; L, z))
 end
 
-# Lift one sampling declaration under a fresh name, reading its parents from
-# the target model. Project all its sampled locals, including those its return
-# value does not expose on the prediction design.
-function _rk_generated_site!(generated, taken, statement, root, paths)
-    fresh = _rk_ast_fresh_name("generated_" * string(root), taken)
-    lifted = _rk_rename_symbols(_brm_undoc(statement), Dict(root => fresh))
-    push!(generated, lifted)
-    map(paths) do path
-        length(path) == 1 && return fresh
-        field = foldl((base, key) -> Expr(:., base, QuoteNode(key)), Base.tail(path); init=fresh)
-        alias = _rk_ast_fresh_name(join(("generated", path...), "_"), taken)
-        push!(generated, Expr(:(=), alias, field))
-        alias
-    end
-end
+_rk_replay_transfer(fit, target) = (; population=_rk_population_transfers(fit, target),
+    groups=_rk_widened_groups(fit, target))
 
-# A restricted law with constant mass has the same conditional draw as its
-# normalized truncation. Leave other restrictions to RKPPL's generator check.
-function _rk_fixed_law_expression(x)
-    x isa Number || x in (:Inf, :(-Inf)) ||
-        (Meta.isexpr(x, :call) && all(_rk_fixed_law_expression, x.args[2:end]))
-end
-function _rk_constant_restriction_mass(law)
-    args = law.head === :. ? last(law.args).args : law.args[2:end]
-    all(_rk_fixed_law_expression, args) && return true
-    length(args) == 3 || return false
-    base, lo, hi = args
-    # A zero-centred Gaussian has half its mass on each side of zero even
-    # when another sampled parameter supplies its scale.
-    Meta.isexpr(base, :call, 3) && base.args[1] === :Normal && base.args[2] == 0 &&
-        lo == 0 && hi in (Inf, :Inf)
-end
-
-# A prior may depend on another sampled declaration through arbitrary model
-# assignments. Group independent declarations into one native @generate query.
-# Only a conditional dependency needs a second query on the completed draw.
-function _rk_generation_layers(emitted, steps)
-    free = _rk_block_free_reads(emitted.defs)
-    reads = Dict{Symbol,Set{Symbol}}()
-    for statement in emitted.main.args
-        outputs = _rk_source_outputs!(Set{Symbol}(), statement)
-        refs = setdiff(_rk_source_references(statement, free), outputs)
-        for name in outputs
-            reads[name] = refs
-        end
-    end
-    roots = Set(s.root for s in steps)
-    function parents(name)
-        pending = collect(reads[name])
-        visited = Set{Symbol}()
-        found = Set{Symbol}()
-        while !isempty(pending)
-            dep = pop!(pending)
-            dep in visited && continue
-            push!(visited, dep)
-            if dep in roots
-                push!(found, dep)
-            else
-                append!(pending, get(reads, dep, ()))
+# A fitted draw with the fit's generated quantities (`values`, by authored
+# name), with the target's declarations added where it states them otherwise.
+function _rk_transferred(transfer, values::NamedTuple)
+    moved = values
+    for (path, slots) in transfer.population
+        value = if isempty(first(slots).index)
+            source = only(slots).source
+            element = _rk_at_path(values, source.path)
+            isempty(source.index) ? element : element[source.index...]
+        else
+            dims = ntuple(d -> maximum(slot.index[d] for slot in slots), length(first(slots).index))
+            block = Array{Float64}(undef, dims)
+            for slot in slots
+                element = _rk_at_path(values, slot.source.path)
+                block[slot.index...] = isempty(slot.source.index) ? element :
+                    element[slot.source.index...]
             end
+            block
         end
-        found
+        moved = _rk_with_path(moved, path, value)
     end
-    dependencies = Dict(s.root => (s.generate ? parents(s.root) : Set{Symbol}()) for s in steps)
-    remaining = copy(steps)
-    layers = Vector{typeof(steps)}()
-    while !isempty(remaining)
-        layer = filter(s -> isempty(dependencies[s.root]), remaining)
-        isempty(layer) && error("rk_generated_draws: cyclic dependencies between generated priors")
-        push!(layers, layer)
-        done = Set(s.root for s in layer)
-        filter!(s -> !(s.root in done), remaining)
-        foreach(deps -> setdiff!(deps, done), values(dependencies))
+    for (root, group) in transfer.groups
+        moved = merge(moved, NamedTuple{(root,)}((_rk_complete_group(values[group.source],
+            values[group.rest], group),)))
     end
-    layers
+    moved
 end

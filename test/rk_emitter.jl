@@ -1931,7 +1931,7 @@ end
     @test term.options.beta == :dar_mu_t_beta_2
 end
 
-@stestset "unused simplex prior is pruned while fitted scalar scales stay closed" begin
+@stestset "unused simplex prior stays in the program and scales must be scalar" begin
     # An unreferenced simplex contributes no fitted coordinates.
     # Only the scalar scale is used by this response.
     plan = BRM._brm_rk_plan(@brm df begin
@@ -1941,7 +1941,8 @@ end
         y .~ Normal.(mu, sigma)
     end)
     @test [p.name for p in plan.parameters] == [:sigma]
-    @test isempty(plan.vector_parameters)
+    simplex = only(plan.vector_parameters)
+    @test (simplex.name, simplex.family, simplex.size) == (:s, :simplex_dirichlet, 3)
 
     # Broadcasting rejects three scales for the six rows before RK planning.
     @test_throws "the arguments of `Normal` have 6 entries and 3 entries" (@brm df begin
@@ -1956,6 +1957,38 @@ end
         s ~ Dirichlet(6, 1.0)
         y .~ Normal.(mu, s)
     end)
+    # A valid use of the same simplex cannot mask a scalar misuse.
+    six = merge(df, (; category=collect(1:6)))
+    @test_throws "uses it as a scalar" BRM._brm_rk_plan(@brm six begin
+        mu ~ 1 + x
+        s ~ Dirichlet(6, 1.0)
+        category .~ Categorical(s)
+        y .~ Normal.(mu, s)
+    end)
+end
+
+@stestset "independent predictor keeps its own row axis" begin
+    data = merge(df, (; other=[-0.8, 0.1, 0.4]))
+    plan = BRM._brm_rk_plan(@brm data begin
+        mu ~ 1 + x
+        eta ~ 1 + other
+        y .~ Normal.(mu, 1)
+    end)
+    @test plan.columns[:other] == data.other
+    @test plan.columns[:x] == data.x
+    @test plan.columns[:y] == data.y
+    pair = merge(data, (; short=[1.0, 0.3, 0.4]))
+    both = BRM._brm_rk_plan(@brm pair begin
+        mu ~ 1 + x
+        eta ~ 1 + other
+        independent ~ 1 + other
+        y .~ Normal.(mu, 1)
+        short .~ Normal.(eta, 1)
+    end)
+    @test both.columns[:y] == data.y
+    @test both.columns[:short] == pair.short
+    @test [p.name for p in both.regression.predictors] == [:mu, :eta, :independent]
+    @test BRM._rk_emit_ast(both) isa BRM._RKEmittedProgram
 end
 
 @stestset "LKJ factor + joint plan shape" begin
@@ -1990,6 +2023,50 @@ end
     @test plan.columns[:y1] == dfj.y1
     @test plan.columns[:y2] == dfj.y2
     @test plan.columns[:x] == dfj.x
+    # An extra declaration before the joint means does not change their slots.
+    extra = BRM._brm_rk_plan(@brm dfj begin
+        mu3 ~ 1 + x
+        mu1 ~ 1 + x
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
+    joint = only(extra.responses)
+    @test joint.family === :mvnormal_cholesky
+    @test (joint.predictor, joint.extra_predictors) == (:mu1, [:mu2])
+    @test [p.name for p in extra.predictors] == [:mu1, :mu2, :mu3]
+    short = merge(dfj, (; other=[1.0, 0.7, 0.2], second=[-0.1, 0.2, 0.5]))
+    independent = BRM._brm_rk_plan(@brm short begin
+        mu3 ~ 1 + other + second
+        mu1 ~ 1 + x
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
+    @test independent.n_obs == length(dfj.y1)
+    @test independent.columns[:other] == short.other
+    @test independent.columns[:second] == short.second
+    @test only(independent.responses).extra_predictors == [:mu2]
+    # These are data names on the short axis and metadata on the joint one.
+    named = merge(dfj, (; continuous=short.other, identity=short.second))
+    collision = BRM._brm_rk_plan(@brm named begin
+        mu3 ~ 1 + continuous + identity
+        mu1 ~ 1 + x
+        mu2 ~ 1 + x
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
+    @test collision.n_obs == length(dfj.y1)
+    @test collision.columns[:continuous] == named.continuous
+    @test collision.columns[:identity] == named.identity
+    # A column also used in a joint mean still has to align.
+    @test_throws ErrorException BRM._brm_rk_plan(@brm short begin
+        mu3 ~ 1 + other + second
+        mu1 ~ 1 + x
+        mu2 ~ 1 + other
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+    end)
     # Omitted scale_prior defaults to Exponential(1); shape rides.
     plan = BRM._brm_rk_plan(@brm dfj begin
         mu1 ~ 1 + x
@@ -2108,14 +2185,24 @@ end
         s ~ Exponential(1)
         y1 .~ Normal.(mu, s)
     end)
-    @test [p.name for p in unused_factor.parameters] == [:s]
+    @test [p.name for p in unused_factor.parameters] == [:L_res, :s]
+    @test first(unused_factor.parameters).family === :LKJCovarianceFactor
+    named_scale = BRM._brm_rk_plan(@brm dfj begin
+        mu ~ 1 + x
+        width = 2.0
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(width))
+        y1 .~ Normal.(mu, 1)
+    end)
+    @test only(named_scale.parameters).args == (2, 2.0, 1.0)
+    @test only(named_scale.responses).response === :y1
     unused_single_factor = BRM._brm_rk_plan(@brm dfj begin
         mu ~ 1 + x
         L1 ~ LKJCovarianceFactor(1; scale_prior=Exponential(1))
         s ~ Exponential(1)
         y1 .~ Normal.(mu, s)
     end)
-    @test [p.name for p in unused_single_factor.parameters] == [:s]
+    @test [p.name for p in unused_single_factor.parameters] == [:L1, :s]
+    @test first(unused_single_factor.parameters).args[1] == 1
     # Factor linkage: unknown stem, scalar-backed stem, width mismatch.
     @test_throws "must be a sampled parameter" BRM._brm_rk_plan(@brm dfj begin
         mu1 ~ 1 + x
@@ -2930,7 +3017,7 @@ end
         s ~ Exponential(1)
         y .~ Normal.(0, s)
     end)
-    @test isempty(scalar_response.regression.predictors)
+    @test only(scalar_response.regression.predictors).name === :mu
     @test only(scalar_response.regression.parameters).name === :s
     @test only(scalar_response.observations).distribution.callable === Normal
 end
@@ -3596,7 +3683,7 @@ end
         mu ~ 1 + x
         y .~ VonMises.(1.7)
     end)
-    @test isempty(scalar_von_mises.regression.predictors)
+    @test only(scalar_von_mises.regression.predictors).name === :mu
     @test only(scalar_von_mises.observations).distribution.args == (1.7,)
     # Non-positive literal kappa (positivity).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
@@ -4433,7 +4520,7 @@ end
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end)
-    @test isempty(unused.vector_parameters)
+    @test only(unused.vector_parameters).name === :s
     @test [p.name for p in unused.parameters] == [:sigma]
     # Multinomial shape errors.
     badsums = rk_plan_error(@brm (;
@@ -5437,13 +5524,14 @@ end
         m ~ Normal(0, 1)
         y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], w)
     end))
-    # Independent unused simplex declarations do not add fitted coordinates.
+    # Fixed weights leave the independent simplex declaration intact.
     unused_weights = BRM._brm_rk_plan((@brm dfmix begin
         w ~ Dirichlet(2, 1.0)
         m ~ Normal(0, 1)
         y .~ MixtureModel([Normal(m, 1), Normal(m, 1)], [0.5, 0.5])
     end))
-    @test isempty(unused_weights.vector_parameters)
+    @test only(unused_weights.vector_parameters).name === :w
+    @test only(unused_weights.responses).mixture_weights == [0.5, 0.5]
     @test [p.name for p in unused_weights.parameters] == [:m]
     @test_throws "fully fixed" BRM._brm_rk_plan((@brm dfmix begin
         y .~ MixtureModel([Normal(-1.0, 0.5), Normal(1.0, 0.5)], [0.4, 0.6])
