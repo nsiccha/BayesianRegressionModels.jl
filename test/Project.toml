@@ -653,7 +653,10 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # design products, including both spellings in the HSGP overlay check.
 # RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
 # in JAX member charts (test/rk_member_centering.jl).
-rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
+# RK 0.2.67 (fe73e8b5) exports row gathers of a packed matrix, which the
+# grouped HSGP of a record member reads (test/rk_member_centering.jl). It
+# also has 0.2.59's repair of a cell factor graph's bound data prefix.
+rev = "fe73e8b528a26b088ed45d8335b5075f1b09b255"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -682,7 +685,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
+rev = "fe73e8b528a26b088ed45d8335b5075f1b09b255"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -726,7 +729,7 @@ rev = "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "12b0b405c54f16a6b1402365e89de25c2438750d"
+rev = "fe73e8b528a26b088ed45d8335b5075f1b09b255"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

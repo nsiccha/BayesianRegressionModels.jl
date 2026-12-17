@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.49
+
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.67 or later. Move its pin
+  with the BRM pin; ReactiveKernelsPPL stays at 0.2.52 or later.
+- The Python/JAX module of a model with record members (`for e in records`)
+  takes plain arrays again. From ReactiveKernels 0.2.51 on, its `prepare_data`
+  expected some integer columns, such as `curves_axis_all`, as the tuple of an
+  internal BRM type's fields, and stopped with an `IndexError` on the array.
+  `rk_bound_data` now returns these columns as ordinary vectors. An SVI
+  optimizer or SMC checkpoint of such a model that an earlier version saved is
+  refused on resume, because the bound data it recorded differ: start that
+  run again. Fitted states are unaffected.
+- A record member with a grouped HSGP (`hsgp(x; by=g)`) exports to Python/JAX
+  again, with and without adaptive centering charts. BRM 0.3.46
+  and 0.3.47 stopped with `non-integer index into a packed matrix` on the
+  ReactiveKernels 0.2.47 they pin.
+
 ## 0.3.48
 
 - A record component sets the SD prior of its own margin in the parent's
