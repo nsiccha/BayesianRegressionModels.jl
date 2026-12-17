@@ -232,6 +232,29 @@ function _brm_derive_operations(plan, stan, outputs, columns)
     ops
 end
 
+# What one value of a ragged response's `_likelihood` twin covers, as
+# `(per, entries)`: `entries` values for each `:reading`, `:vector` or `:member`.
+# StanBlocks sizes the twin by the table of the data it has a value for, the
+# readings (field 1), the vectors (2) or the outer groups of vectors (3), times
+# the number of entries the model observes of each.
+function _brm_loglik_layout(o::StanBlocks.ModelOutput)
+    size = only(o.size)
+    entries = 1
+    if size isa StanBlocks.CanonicalExpr && StanBlocks.head(size) === (*)
+        entries, size = _brm_stan_literal(size.args[1]), StanBlocks.expr(size.args[2])
+    end
+    if entries isa Int && size isa StanBlocks.CanonicalExpr &&
+       StanBlocks.head(size) === StanBlocks.builtin.num_elements
+        table = StanBlocks.expr(only(size.args))
+        field = table isa StanBlocks.CanonicalExpr && StanBlocks.head(table) === getfield ?
+            _brm_stan_literal(table.args[2]) : nothing
+        field in (1, 2, 3) && return (:reading, :vector, :member)[field], entries
+    end
+    error("brm_descriptor: cannot tell which values of log-likelihood output `$(o.name)` " *
+          "belong to which member of its collection; StanBlocks declares its size as `$(only(o.size))`.")
+end
+_brm_stan_literal(x) = (value = StanBlocks.expr(x); value isa Integer ? Int(value) : nothing)
+
 # The names a submodel body binds at its top level, in body order: its `~`
 # declarations, `=` assignments and bare `x::T` declarations, each LHS read
 # through the planner's own rule (`_sb_plan_param_names`), so a typed

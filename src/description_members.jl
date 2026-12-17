@@ -142,26 +142,14 @@ function _brmd_member_inputs(axis, loop, d, index, plan, env)
 end
 
 # A fitted member sees its local response port; the parent carries predictive
-# and log-likelihood draws under the projected input column. Segment ends are
-# cumulative, including repeated ends for a member with zero readings.
+# and log-likelihood draws under the projected input column.
 function _brmd_member_responses(d, axis)
-    outputs = [OrderedDict{Tuple{Symbol,Symbol},NamedTuple}() for _ in axis.keys]
-    held_out = Set{Symbol}()
-    for port in axis.ports
-        port.column in d.plan.held_out && push!(held_out,port.formal)
-        for o in d.outputs
-            o.logical === port.column && o.source !== nothing || continue
-            stan_output = only(s for s in d.stan.outputs if s.name === o.name)
-            ends = isnothing(stan_output.groups) ? o.segments :
-                [g == 0 ? 0 : o.segments[g] for g in stan_output.groups]
-            common = (; o.name, logical=port.formal, o.role, o.kind, source=port.column,
-                segments=_brmd_snapshot(o.segments))
-            for (index,key) in enumerate(axis.keys)
-                selection = isnothing(ends) ? index : _brm_member_segment(ends,index)
-                output = (; common..., member=(axis.collection,key), selection)
-                outputs[index][(port.formal,o.name)] = output
-            end
-        end
+    held_out = Set{Symbol}(port.formal for port in axis.ports if port.column in d.plan.held_out)
+    outputs = map(axis.keys, _brm_member_observations(axis, d.outputs, d.stan)) do key, observed
+        OrderedDict{Tuple{Symbol,Symbol},NamedTuple}((port.formal, output.name) =>
+            (; output.name, logical=port.formal, output.role, output.kind, source=port.column,
+               segments=_brmd_snapshot(output.segments), member=(axis.collection, key),
+               selection=output.member) for (; port, output) in observed)
     end
     outputs, held_out
 end

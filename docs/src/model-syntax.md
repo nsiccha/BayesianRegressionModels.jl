@@ -476,12 +476,17 @@ with another kernel. These values follow the design's record order.
 
 Query a member's observation draws with
 `brm_output_coordinates(descriptor, :y, names; role=:posterior_predictive,
-submodel=(:meters, :left))`. For a member with a formula predictor, use
-`brm_term_coordinates` with the same `submodel` address to select its
-term parameters, such as `parameter=:basis_weights` on a time smooth.
+submodel=(:meters, :left))`. The same call reads a member that observes its
+field in a plate of its own, `setting.y[s] .~ Normal.(loc[s], scale)`: the
+coordinates cover that member's readings in subject order, and
+`role=:pointwise_loglik` selects its log densities, one per subject.
+For a member with a formula predictor, use `brm_term_coordinates` with the
+same `submodel` address to select its term parameters, such as
+`parameter=:basis_weights` on a time smooth.
 For a shared intercept margin, `brm_ranef_sd_coordinates(descriptor,
 :shift, names; id=:p, submodel=(:meters, :left))` selects the fitted
-between-site standard deviation for the member's `shift` predictor. When
+between-site standard deviation for the member's `shift` predictor, with the
+link of that predictor. When
 that SD is measured against a parameter of the member, it is the product of two
 coordinates: add `relative=true` to get both, or read the SD and the site
 effects from `brm_ranef_draws(descriptor, draws, names; id=:p)`.
