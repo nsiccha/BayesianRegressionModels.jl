@@ -28,6 +28,12 @@ using BayesianRegressionModels, Distributions
     scale ~ LogNormal(a + log(entry.guess), 1)
     return scale
 end
+@brm function livecut(entry)
+    a ~ Normal(0, 1)
+    scale ~ truncated(Normal(0, 1); lower=a + log(entry.guess))
+    return scale
+end
+@brm function elements(entry); z[1:2] .~ Normal.(log(entry.guess), 1); return sum(z); end
 @brm function plain(g); scale ~ LogNormal(log(g), 1); return scale; end
 members(component) = brm(Expr(:block,
     Expr(:for, :(entry = records), Expr(:block, :(blocks[entry.id] ~ $component(entry)))),
@@ -77,17 +83,41 @@ const MEMBER_FORMS = (
             @test allequal(map(program, backends))
         end
     end
-    # A prior that also reads a parameter.
-    for guesses in ((0.5, 2.0), (3.0, 0.25))
-        rk, problem = consumer_problem(CPS.members(:live)(record_data(guesses...)))
-        names = string.(coordinate_names(rk.model.layout))
-        shift, scale = findall(contains(r"\ba\b"), names), findall(contains("scale"), names)
-        @test length(shift) == length(scale) == 2
-        check_consumer_point(problem, [0.3, -0.4, 0.2, 0.1], function (u)
-            a, s = u[shift], exp.(u[scale])
-            sum(logpdf.(Normal(0, 1), a)) + observed(s) +
-                sum(logpdf.(LogNormal.(a .+ log.(guesses), 1), s)) + sum(u[scale])
-        end)
+    # A prior that also reads a parameter, in its argument and in its bound.
+    for (form, value, prior) in (
+            (:live, (_, u) -> exp(u), shift -> LogNormal(shift, 1)),
+            (:livecut, (shift, u) -> shift + exp(u), shift -> truncated(Normal(0, 1); lower=shift)))
+        @testset "$form" begin
+            backends = map(((0.5, 2.0), (3.0, 0.25))) do guesses
+                rk, problem = consumer_problem(CPS.members(form)(record_data(guesses...)))
+                names = string.(coordinate_names(rk.model.layout))
+                a, scale = findall(contains(r"\ba\b"), names), findall(contains("scale"), names)
+                @test length(a) == length(scale) == 2
+                check_consumer_point(problem, [0.3, -0.4, 0.2, 0.1], function (u)
+                    shifts = u[a] .+ log.(guesses)
+                    scales = value.(shifts, u[scale])
+                    sum(logpdf.(Normal(0, 1), u[a])) + observed(scales) +
+                        sum(logpdf.(prior.(shifts), scales)) + sum(u[scale])
+                end)
+                rk
+            end
+            @test allequal(map(program, backends))
+        end
+    end
+    # An elementwise prior: each member has two elements and returns their sum.
+    @testset "elements" begin
+        backends = map(((0.5, 2.0), (3.0, 0.25))) do guesses
+            rk, problem = consumer_problem(CPS.members(:elements)(record_data(guesses...)))
+            @test rk.model.layout.total == 4
+            # Coordinates 1:2 are the first member's elements, 3:4 the second's.
+            check_consumer_point(problem, [0.3, -0.4, 0.2, 0.1], function (u)
+                z = (u[1:2], u[3:4])
+                sum(sum(logpdf.(Normal(log(g), 1), x)) for (g, x) in zip(guesses, z)) +
+                    observed(sum.(z))
+            end)
+            rk
+        end
+        @test allequal(map(program, backends))
     end
 end
 

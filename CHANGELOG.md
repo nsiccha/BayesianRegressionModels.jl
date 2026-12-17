@@ -19,8 +19,9 @@ instead of failing at run time.
   different values. It failed with "component has different programs within a
   collection variant", because the computed number was written into each member's
   program. The prior now reads the field, so the members share one program. The
-  same holds for a bound and for a prior that also reads a parameter,
-  `LogNormal(a + log(entry.guess), 1)`.
+  same holds for the limits of a `Uniform`, for an elementwise prior
+  (`z[1:2] .~ Normal.(log(entry.guess), 1)`), and for an argument or a bound that
+  also reads a parameter, `LogNormal(a + log(entry.guess), 1)`.
   - A component called on its own, `s ~ component(guess)`, also reads a scalar
     data input in such a prior instead of holding its number. Another value runs
     the same program. Densities are unchanged.
