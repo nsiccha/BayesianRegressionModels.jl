@@ -496,6 +496,9 @@ configured prior templates) are not consumer submodels and are not listed.
   included. Their emitted names are compiler-owned; resolve one value the body
   binds with `brm_output(d, name; submodel=target)` (or
   `brm_output_coordinates` with the same keyword), never by building a name.
+  A record member that observes its own field (`entry.y[s] .~ …`) also lists
+  that field's predictive and log-likelihood carriers, with `logical` the
+  field name and the member's own elements selected.
 - `source` — the submodel body as Julia prints the value BRM lowers, one
   statement per line. It is derived from the model that runs, so it cannot
   drift from it; author comments and alignment are not kept. `nothing` for a
@@ -930,6 +933,48 @@ function _brm_member_predictions(preproc, outputs)
     predictions
 end
 
+# The carriers of the record fields a collection's members observe themselves,
+# as in `record.y[s] .~ Normal.(loc[s], scale)` inside the member's own plate.
+# Every member of one emitted collection shares the field's `_gen` and
+# `_likelihood` twins. The result holds, per member, `(; port, output)` with
+# `output` selecting that member's elements under the authored field name.
+# `d.submodels` and `brm_description` both read members' observations here.
+function _brm_member_observations(axis, outputs, stan)
+    emitted = Dict(o.name => o for o in stan.outputs)
+    observed = [NamedTuple[] for _ in axis.keys]
+    for (field, port) in pairs(axis.ports), o in outputs
+        o.logical === port.column && !isnothing(o.source) || continue
+        ends = _brm_member_twin_ends(emitted[o.name])
+        for j in eachindex(axis.keys)
+            output = BRMOutput(o.name, o.kind, o.type, o.size, o.constraints, o.generative,
+                o.source, o.role, o.declaration, field, o.labels, o.segments, o.component,
+                o.dims, o.predictors, o.term,
+                isnothing(ends) ? j : _brm_member_segment(ends, j))
+            push!(observed[j], (; port, output))
+        end
+    end
+    observed
+end
+
+# Each member's last element in a twin of a ragged response, or `nothing` when
+# every member has one entry of its own. `groups` ends each member's vectors
+# and `segments` each vector's readings; without `groups` a member is a vector.
+# A draw has one element per reading. A log density has the elements its
+# declaration gives it, which is one per vector for `record.y[s] .~ law`.
+function _brm_member_twin_ends(o)
+    isnothing(o.segments) && return nothing
+    vectors = isnothing(o.groups) ? collect(eachindex(o.segments)) : o.groups
+    readings = [v == 0 ? 0 : o.segments[v] for v in vectors]
+    o.generative === :pointwise_loglik || return readings
+    per, entries = _brm_loglik_layout(o)
+    ends = entries .* (per === :reading ? readings : per === :vector ? vectors :
+                       eachindex(vectors))
+    last(ends) == only(o.dims) || error(
+        "brm_descriptor: log-likelihood output `$(o.name)` holds $(only(o.dims)) values, but " *
+        "its members' layout accounts for $(last(ends)).")
+    ends
+end
+
 function _brm_collection_submodels(native, axes, preproc, all_outputs, stan, calls=Dict())
     isempty(axes) && return Tuple(BRMSubmodel(e.name, e.model, e.target, e.path, e.parent,
         e.trigger, e.declaration, e.inputs, e.declarations,
@@ -938,6 +983,8 @@ function _brm_collection_submodels(native, axes, preproc, all_outputs, stan, cal
     entries = BRMSubmodel[]
     indices = Dict{Tuple,Int}()
     predictions = _brm_member_predictions(preproc, all_outputs)
+    observations = Dict(path => _brm_member_observations(axis, all_outputs, stan)
+                        for (path, axis) in axes)
     # Each outer group ends at a subject index. Translate it to the number
     # of readings through that subject, including a possible empty first group.
     reading_ends = Dict(o.name => [s == 0 ? 0 : o.segments[s] for s in o.groups]
@@ -965,6 +1012,7 @@ function _brm_collection_submodels(native, axes, preproc, all_outputs, stan, cal
                         parts)
                     for o in entry.outputs]
                 append!(outputs, get(predictions, address, ()))
+                path == axis.path && append!(outputs, (x.output for x in observations[path][j]))
                 push!(entries, BRMSubmodel(entry.name, entry.model, last(address), Base.front(address),
                     parent, entry.trigger, entry.declaration, entry.inputs, entry.declarations,
                     Tuple(outputs), entry.source, path))
@@ -2277,19 +2325,22 @@ end
 # The outputs entry `s` owns that carry the value its body binds to `name`. The
 # call inlines the body under its `(path..., target)` prefix, which is the rule
 # `_brm_submodels` assigns outputs to entries by.
+# A record field the member observes itself names that observation's carriers
+# too, listed after the bound value's.
 function _brm_submodel_carriers(d::BRMDescriptor, s::BRMSubmodel, name::Symbol)
     observations = BRMOutput[o for o in s.outputs if o.member isa Vector{Int} && o.logical === name]
     isempty(observations) || return observations
+    observed = BRMOutput[o for o in s.outputs if !isnothing(o.source) && o.logical === name]
     bound = _brm_submodel_bound_names(s)
     # A BRM component's returned field (`return (; hi = expr)`) is carried by
     # its local result; an authored local of the same name is the same value.
     isnothing(bound) || name in bound || (name = _brm_submodel_returned_local(d, s, name))
-    isnothing(bound) || name in bound || return BRMOutput[]
+    isnothing(bound) || name in bound || return observed
     owned = Set{Symbol}(o.name for o in s.outputs)
     resolved = Symbol(join((s.native_path..., name), "_"))
     found = _brm_binding_carriers(d.stan, Set{Symbol}(o.name for o in d.stan.outputs),
                                   Set{Symbol}(keys(d.stan.model)), resolved, owned)
-    BRMOutput[o for o in s.outputs if o.name in found]
+    vcat(BRMOutput[o for o in s.outputs if isnothing(o.source) && o.name in found], observed)
 end
 
 function _brm_submodel_returned_local(d::BRMDescriptor, s::BRMSubmodel, name::Symbol)
@@ -2320,7 +2371,11 @@ end
 
 function _brm_submodel_output(d::BRMDescriptor, s::BRMSubmodel, name::Symbol, role)
     carriers = _brm_submodel_carriers(d, s, name)
-    found = BRMOutput[o for o in carriers if _brm_matches(o.role, role)]
+    # Without `role=`, a name the body binds is that value, not the record field
+    # of the same name that the member observes.
+    bound_value = isnothing(role) && any(o -> isnothing(o.source), carriers)
+    found = BRMOutput[o for o in carriers
+                      if _brm_matches(o.role, role) && !(bound_value && !isnothing(o.source))]
     length(found) == 1 && return only(found)
     call = "the consumer submodel call `submodel=$(_brm_submodel_spelling(d, s))` " *
            "in model `$(d.name)`"
@@ -2408,6 +2463,20 @@ a name the submodel body binds (a `~` declaration or an `=` assignment):
 brm_output(d, :slope; submodel=:effect)
 brm_output(d, :loc; submodel=(:effect, :inner))     # a call inside another submodel
 ```
+
+A member of a record collection (`blocks[entry.id] ~ sensor(entry)`) that
+observes a field of its record, as in `entry.y[s] .~ Normal.(loc[s], scale)`,
+owns that field's carriers. `role` selects one, and the output covers only that
+member's elements, in subject and reading order:
+
+```julia
+brm_output(d, :y; submodel=(:blocks, :left), role=:posterior_predictive)
+brm_output(d, :y; submodel=(:blocks, :left), role=:pointwise_loglik)
+```
+
+The draws have one element per reading. `entry.y[s] .~ …` has one log density
+per subject `s`, the joint density of that subject's readings. If the body also
+binds a value named `y`, the call without `role` returns that value.
 
 An address matching no call or several calls, and a name the body does not
 bind, are errors that list what is available. A bare `brm_output(d, :slope)`

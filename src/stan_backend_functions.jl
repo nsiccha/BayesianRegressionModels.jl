@@ -10,6 +10,7 @@
 function _brm_constrain_grid_lps end
 function _brm_derive_operations end
 function _brm_highlights end
+function _brm_loglik_layout end
 function _brm_sb_component_scope end
 function _brm_sb_start_block_effects end
 function _brm_sb_start_check_shares end

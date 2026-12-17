@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.50
+## 0.3.53
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.73 or later. Move its pin
   with the BRM pin; ReactiveKernelsPPL stays at 0.2.52 or later. With
@@ -35,15 +35,87 @@ instead of failing at run time.
   those types keeps checkpoints valid.
 - A record member with a grouped HSGP (`hsgp(x; by=g)`) exports to Python/JAX
   again, with and without adaptive centering charts. BRM 0.3.46
-  to 0.3.49 stopped with `non-integer index into a packed matrix` on the
-  ReactiveKernels 0.2.47 they pin.
+  to 0.3.52 stopped with `non-integer index into a packed matrix` on the
+  ReactiveKernels versions they pin.
+
+## 0.3.52
+
+**Broken, do not use. Use 0.3.53.** No ReactiveKernels version this release
+accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
+for some models. From 0.2.51 on, the Python/JAX export of models with record
+members fails. The 0.3.53 entry describes both.
+
+- The evaluation of large `hsgp(x)` terms on evenly spaced data by a fast
+  Fourier transform (0.3.50) is removed, and with it the FourierTools
+  dependency. No known model reached the size at which it helped. Every HSGP
+  term is evaluated through its basis matrix again; models and their
+  coordinates do not change. An environment that added the FourierTools source
+  for 0.3.50 can drop it.
+- `StatisticalPreparation.hsgp_uniform_basis` and
+  `hsgp_uniform_periodic_basis` (0.3.50) are removed. Use `hsgp_basis` and
+  `hsgp_periodic_basis`.
+
+## 0.3.51
+
+**Broken, do not use. Use 0.3.53.** The Python/JAX export of models with record
+members fails with every ReactiveKernels version this release accepts. The
+0.3.53 entry describes the error.
+
+- A record member's own observations are addressed by its key.
+  `brm_output(d, :y; submodel=(:blocks, :left), role=:posterior_predictive)`
+  returns the simulated readings of a member that observes
+  `entry.y[s] .~ Normal.(loc[s], scale)` in its own plate, with only that
+  member's elements selected. Before, only a member with an `@observe` clause
+  had this output. `role=:pointwise_loglik` selects the member's log
+  densities, one per subject vector.
+  `brm_outputs(d; submodel=...)` and `d.submodels` list both. Without `role=`,
+  a component's own value named like the field is still the one returned.
+- `brm_description` gives a member's log-likelihood output the elements that
+  hold that member's densities. It gave the positions of the member's
+  readings, which differ when a subject has several readings or none.
+
+## 0.3.50
+
+**Broken, do not use. Use 0.3.53.** The Python/JAX export of models with record
+members fails with every ReactiveKernels version this release accepts. The
+0.3.53 entry describes the error.
+
+- A large `hsgp(x)` term over one axis of evenly spaced points now evaluates in
+  `O((n + M) log(n + M))` time for `n` rows and `M` basis functions, and keeps
+  `O(n + M)` numbers instead of an `n × M` matrix. With `k` equal to the number
+  of rows it switches from about 1400 rows (950 for a periodic term); a gradient
+  at 3200 rows took 0.5 ms instead of 8 ms. RKBRMI decides by itself when it
+  builds the model, and a replay keeps the fit's choice. Smaller terms, and long
+  ones with `k` up to about 200 (100 for a periodic term), keep the matrix and
+  the program they had. So does a term in an unusually tight `domain=` with many
+  more rows than `k`, where RK's reduction of a normal response is expected to
+  be faster. The transform covers squared-exponential, Matérn and periodic
+  terms, `by=` groups whose rows share one grid, `anchor=`, `rows=`, `at=`,
+  `multiply=`, `extrapolate=:clamp` and the projections of `orthogonal_to=`. The
+  model, its coordinates and their order do not change, and nothing is rounded
+  onto a grid. Irregular axes, terms over several axes and axes the model
+  computes evaluate as before. A fitted state stored by an earlier version
+  replays by its matrix.
+- New `StatisticalPreparation.hsgp_uniform_basis(x; k, c, domain)` and
+  `hsgp_uniform_periodic_basis(x; k, period)` give hand-written kernels the same
+  evaluation: `PHI * b`, `transpose(PHI) * v` and `mul!` use it under the same
+  rule, also in the kernel's C++ and JAX exports. `hsgp_basis` and
+  `hsgp_periodic_basis` are unchanged, still return a `Matrix{Float64}`, and
+  remain the faster choice at smaller sizes.
+- **Breaking:** BRM depends on FourierTools 0.5.2 from `nsiccha/FourierTools.jl`
+  (`88464d6c`), which is not in the General registry: add it to your
+  environment's `[sources]` with the BRM pin. Native Enzyme gradients through
+  the fast evaluation need Enzyme's `dogfood` line at `6652f6a4` or later.
+  `Enzyme.require_dogfood_repairs(:fftw_complex_transforms,
+  :complex_power_derivatives)` fails early on an older build.
+- RKBRMI needs ReactiveKernels 0.2.59 or later.
 
 ## 0.3.49
 
-**Broken, do not use. Use 0.3.50.** No ReactiveKernels version this release
+**Broken, do not use. Use 0.3.53.** No ReactiveKernels version this release
 accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
 for some models. From 0.2.51 on, the Python/JAX export of models with record
-members fails. The 0.3.50 entry describes both.
+members fails. The 0.3.53 entry describes both.
 
 - **Breaking:** on RKBRMI, an `mi()` response whose completed column no other
   statement reads states its completion like every other `mi()` response, and
@@ -76,10 +148,10 @@ members fails. The 0.3.50 entry describes both.
 
 ## 0.3.48
 
-**Broken, do not use. Use 0.3.50.** No ReactiveKernels version this release
+**Broken, do not use. Use 0.3.53.** No ReactiveKernels version this release
 accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
 for some models. From 0.2.51 on, the Python/JAX export of models with record
-members fails. The 0.3.50 entry describes both.
+members fails. The 0.3.53 entry describes both.
 
 - A record component sets the SD prior of its own margin in the parent's
   correlation block: `sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`
@@ -110,10 +182,10 @@ members fails. The 0.3.50 entry describes both.
 
 ## 0.3.47
 
-**Broken, do not use. Use 0.3.50.** No ReactiveKernels version this release
+**Broken, do not use. Use 0.3.53.** No ReactiveKernels version this release
 accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
 for some models. From 0.2.51 on, the Python/JAX export of models with record
-members fails. The 0.3.50 entry describes both.
+members fails. The 0.3.53 entry describes both.
 
 - The embedded Laplace's mode search follows each unit's mode from the prior's
   in steps the unit chooses for itself. Until now it raised the likelihood's
@@ -137,10 +209,10 @@ members fails. The 0.3.50 entry describes both.
 
 ## 0.3.46
 
-**Broken, do not use. Use 0.3.50.** No ReactiveKernels version this release
+**Broken, do not use. Use 0.3.53.** No ReactiveKernels version this release
 accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
 for some models. From 0.2.51 on, the Python/JAX export of models with record
-members fails. The 0.3.50 entry describes both.
+members fails. The 0.3.53 entry describes both.
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
   ReactiveKernelsPPL 0.2.52 or later. Move both pins with the BRM pin.
