@@ -484,6 +484,15 @@ lowered_program(rk) = string(rk.model.program)
 sampler_query(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)
 reverse_problem(rk) = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
 
+# Whether `rk` binds the input `name`, with the value of that field if `d` has
+# one. RKPPL can bind a number under an input of its own, so `rk_bound_data`
+# holds `tt` of `multigroup(Omega, tt)` under that name.
+function binds_input(rk, d, name)
+    bound = rk_bound_data(rk)
+    key = haskey(bound, name) ? name : ReactiveKernelsPPL._bound_value_input(name)
+    haskey(bound, key) && (!haskey(d, name) || isequal(bound[key], d[name]))
+end
+
 # The models `build(d)` for `d` in `data` emit one source, lower to one program
 # and prepare one query type, read their numbers from bound inputs, and differ in
 # their density (unless `differ=false`: the values are labels of one law).
@@ -494,7 +503,7 @@ function check_one_lowering(label, build, data, inputs; differ=true)
         @test allequal(lowered_program(rk) for rk in models)
         @test allequal(typeof(sampler_query(rk)) for rk in models)
         for name in inputs
-            @test all(haskey(rk_bound_data(rk), name) for rk in models)
+            @test all(binds_input(rk, d, name) for (rk, d) in zip(models, data))
         end
         u = rk_point(first(models))
         @test differ != allequal(sampler_query(rk)(u) for rk in models)
