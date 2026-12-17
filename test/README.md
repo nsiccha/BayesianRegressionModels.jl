@@ -687,7 +687,10 @@ checks a member's linked predictor beside its parent-block margin
 (`logit(share) ~ 1 + (1 | parentblock(:p) | g)`, also with a covariate, and
 `log(rate) ~ 0 + (1 | parentblock(:p) | g)`) against the identity spelling of
 the same member: compiled Stan and native RK densities and gradients, the
-RK-Stan coordinate transport, and each member coefficient's address.
+RK-Stan coordinate transport, and each member coefficient's address. It also
+checks the link that `brm_ranef_sd_coordinates` and `brm_ranef_draws` report for
+each member margin, against the member's value as the compiled model computes
+it, and that unlinked members report `identity`.
 `member_margin_sd_priors.jl` checks the SD priors a member states for its own
 parent-block margin (`sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`,
 direct laws and known values) against the model that writes each member out:

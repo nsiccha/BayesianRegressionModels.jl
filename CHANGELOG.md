@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.52
+
+- A record member's margin in the parent's correlation block reports the link
+  of the member's own predictor: `logit` for
+  `logit(share) ~ 1 + (1 | parentblock(:p) | entry.site)`. Until now
+  `brm_ranef_sd_coordinates(d, :share, names; id=:p, submodel=(:panels, key))`
+  and the member margins of `brm_ranef_draws` returned `identity` for it, so
+  `inverse_link.(population .+ effect)` stayed on the link scale without an
+  error. Coordinates, SDs and effects are unchanged, as are the links of
+  unlinked members and of margins outside record components. Code that worked
+  around this by taking the link from `brm_population_effect_coordinates` gets
+  the same link from both.
+
 ## 0.3.51
 
 - A record member's own observations are addressed by its key.

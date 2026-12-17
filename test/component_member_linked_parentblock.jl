@@ -6,10 +6,13 @@ module MemberLinkedParentBlockTest
 # `share = logistic.(logit_share)` does (snag member-linked-lp-39f85b56). The
 # two spellings name the same coordinates, so their densities and gradients
 # agree at every point, in compiled Stan and in RK, and RK agrees with Stan
-# through the coordinate transport.
+# through the coordinate transport. The readers of the block report each member
+# margin on the scale of the member's own predictor (snag
+# member-ranef-sd-224eb2f2).
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using ReactiveKernelsDistributionKernels
+import InverseFunctions
 
 # The member's own terms come from the record: an intercept, or an intercept
 # and a covariate, beside its margin in the parent's block.
@@ -95,8 +98,30 @@ function check_spellings(linked, identity_spelled, name)
     (; m, sb, stan, names)
 end
 
+# The link pair of each member margin, by the member's address and in the
+# block's per-draw entry. `root` keeps its own identity link.
+function check_margin_links((; sb, stan), logical, link)
+    d = brm_descriptor(sb)
+    cnames = BridgeStan.param_names(stan; include_tp=true, include_gq=true)
+    u = last(points(BridgeStan.param_unc_num(stan)))
+    draws = permutedims(BridgeStan.param_constrain(stan, u; include_tp=true,
+        include_gq=true, rng=BridgeStan.StanRNG(stan, 1)))
+    block = only(brm_ranef_draws(d, draws, cnames; id=:p))
+    @test block.link == [identity, link, link]
+    @test block.inverse_link == InverseFunctions.inverse.(block.link)
+    taus = map((:a, :b)) do key
+        tau = brm_ranef_sd_coordinates(d, logical, cnames; id=:p, submodel=(:readings, key))
+        @test tau.logical === logical
+        @test tau.link === link
+        @test tau.inverse_link === InverseFunctions.inverse(link)
+        tau
+    end
+    (; d, cnames, draws, block, taus)
+end
+
 @stestset "A member's linked predictor puts its margin in the parent's block" begin
-    (; sb, names) = check_spellings(linked_share, identity_share, "share")
+    fit = check_spellings(linked_share, identity_share, "share")
+    (; sb, names) = fit
     # Each member's coefficients keep their linked predictor's address.
     d = brm_descriptor(sb)
     for (key, coefficients) in ((:a, (:Intercept, :settings_dose)), (:b, (:Intercept,)))
@@ -107,10 +132,41 @@ end
             @test r.link === logit
         end
     end
+    (; cnames, draws, block, taus) = check_margin_links(fit, :share, logit)
+    # The population value and the effect add on that link, so its inverse gives
+    # each reading's `share`, here as the model computes it.
+    tau = last(taus)
+    margin = only(findall(==(draws[1, only(tau.coordinates)]), block.sd[1, :]))
+    mu = brm_population_effect_coordinates(d, :share, cnames; submodel=(:readings, :b))
+    eta = draws[1, only(mu.coordinates)] .+ block.effects[1, :, margin]
+    share = draws[1, brm_output_coordinates(d, :share, cnames; submodel=(:readings, :b))]
+    rows = indexin(first(records).site, block.levels)
+    @test tau.inverse_link.(eta)[rows] ≈ share
+    @test block.inverse_link[margin].(eta)[rows] ≈ share
 end
 
 @stestset "A linked member predictor that is only its parent-block margin" begin
-    check_spellings(linked_margin, identity_margin, "margin")
+    check_margin_links(check_spellings(linked_margin, identity_margin, "margin"), :rate, log)
+end
+
+# Unlinked member predictors: one that keeps its own intercept, and one that is
+# only its margin, which the member assigns instead of fitting.
+@brm function intercept_margin(settings)
+    shift ~ 1 + (1 | parentblock(:p) | settings.site)
+    return sum(shift)
+end
+@brm function assigned_margin(settings)
+    shift ~ 0 + (1 | parentblock(:p) | settings.site)
+    return sum(shift)
+end
+
+@stestset "An unlinked member predictor reports the identity link" begin
+    for (component, name) in ((intercept_margin, "intercept"), (assigned_margin, "assigned"))
+        m = panels(component)(input)
+        sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
+        stan = consumer_stan(m, "member-unlinked-" * name; mod=@__MODULE__).model
+        check_margin_links((; sb, stan), :shift, identity)
+    end
 end
 
 end
