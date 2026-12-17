@@ -3087,41 +3087,43 @@ end
 end
 
 # Slice-2 group-A scope edges of the formula route (per the rk:brm scoping
-# answer): no weights/evidence on the new triples, logit-only Beta mu,
-# log-only Beta kappa predictor, and identical kappa in both Beta positions.
+# answer): no weights/evidence on the probit and cloglog triples.
 # An inline computed probability or shape (an inline cloglog, `probit(eta)`,
 # `mu + kappa`) is a model value the value route plans, as its assigned twin.
+# So is a `Beta` outside the formula route's one law (logit mean, one scalar or
+# log-link concentration, no weights); test/rk_beta_values.jl checks the
+# densities and gradients of these models.
 @stestset "fail closed: group-A scope edges" begin
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         probit(p) ~ 1 + x
         b .~ weighted.(Bernoulli.(p), fweights(n))
     end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
         prop .~ weighted.(Beta.(mu * kappa, (1 .- mu) * kappa), fweights(n))
-    end)
+    end) == "prop .~ weighted.(Beta.(mu * kappa, (1 .- mu) * kappa), n)"
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         cloglog(p) ~ 1 + x
         b .~ truncated.(Binomial.(h, p); lower=0, upper=2)
     end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    @test value_observation(@brm dfp begin
         probit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
         prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)
-    end)
+    end) == "prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)"
     # An inline inverse cloglog is a computed probability: the value route.
     # Its negation is the fused broadcast `(-).(x)` (test/rk_fused_negation.jl).
     @test value_observation(@brm df begin
         eta ~ 1 + x
         b .~ Bernoulli.(1 .- exp.(-exp.(eta)))
     end) == "b .~ Bernoulli.(1 .- exp.((-).(exp.(eta))))"
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
         kappa2 ~ Gamma(2.0, 1000.0)
         prop .~ Beta.(mu * kappa, (1 .- mu) * kappa2)
-    end)
+    end) == "prop .~ Beta.(mu * kappa, (1 .- mu) * kappa2)"
     # Shapes that are not the mean-concentration form are ordinary values.
     @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
@@ -3144,36 +3146,35 @@ end
         kappa ~ Gamma(2.0, 1000.0)
         prop .~ Beta.(logistic.(mu) * kappa, (1 .- logistic.(mu)) * kappa)
     end), "prop .~ Beta.(")
-    # Kappa submodel must be log-link (only log inverts into (0, Inf)).
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    # A concentration with another link, whose values must be positive.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ 1 + z
         prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
-    end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)"
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         logit(kappa) ~ 1 + z
         prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
-    end)
-    # The complement names the location: a swapped complement fails closed.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)"
+    # The complement reads the concentration.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
         prop .~ Beta.(mu .* kappa, (1 .- kappa) .* kappa)
-    end)
-    # The location predictor cannot feed the kappa slot too (the
-    # log-link pin fires first).
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- kappa) .* kappa)"
+    # The location stands in for the concentration.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         prop .~ Beta.(mu .* mu, (1 .- mu) .* mu)
-    end)
-    # A third referenced predictor fits neither slot.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* mu, (1 .- mu) .* mu)"
+    # The complement reads a third predictor.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
         log(extra) ~ 1 + x
         prop .~ Beta.(mu .* kappa, (1 .- extra) .* kappa)
-    end)
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- extra) .* kappa)"
 end
 
 @stestset "Student-t numeric scalar data degrees of freedom" begin
