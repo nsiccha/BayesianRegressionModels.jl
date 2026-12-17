@@ -734,7 +734,10 @@ const PINS = [
     # RK 0.2.67 (fe73e8b5) exports row gathers of a packed matrix, which the
     # grouped HSGP of a record member reads (test/rk_member_centering.jl). It
     # also has 0.2.59's repair of a cell factor graph's bound data prefix.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "fe73e8b528a26b088ed45d8335b5075f1b09b255"),
+    # RK 0.2.75 (51819b4e) has 0.2.73's repair of the guard on a hoisted plate
+    # invariant: from 0.2.63 on, evaluating a model whose group-level scale
+    # prior is computed from data could call `nothing` (test/rk_fitted_state.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "51819b4ed6279a26f509c72126c82310b9b7ccbc"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

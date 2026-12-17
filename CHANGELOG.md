@@ -14,8 +14,11 @@ instead of failing at run time.
 
 ## 0.3.49
 
-- **Breaking:** RKBRMI needs ReactiveKernels 0.2.67 or later. Move its pin
-  with the BRM pin; ReactiveKernelsPPL stays at 0.2.52 or later.
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.73 or later. Move its pin
+  with the BRM pin; ReactiveKernelsPPL stays at 0.2.52 or later. With
+  ReactiveKernels 0.2.63 to 0.2.72, a model whose group-level scale prior is
+  computed from data, such as `sd(:, p) ~ Exponential(maximum(rates))`, can
+  stop with `MethodError: objects of type Nothing are not callable`.
 - `brm_laplace_problem` works again for a model whose observation reads values
   computed from data alone. With ReactiveKernels 0.2.44 to 0.2.58 it stopped
   with a `MethodError` about `_data_prefix!`.

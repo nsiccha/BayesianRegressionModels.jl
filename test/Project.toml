@@ -656,7 +656,10 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK 0.2.67 (fe73e8b5) exports row gathers of a packed matrix, which the
 # grouped HSGP of a record member reads (test/rk_member_centering.jl). It
 # also has 0.2.59's repair of a cell factor graph's bound data prefix.
-rev = "fe73e8b528a26b088ed45d8335b5075f1b09b255"
+# RK 0.2.75 (51819b4e) has 0.2.73's repair of the guard on a hoisted plate
+# invariant: from 0.2.63 on, evaluating a model whose group-level scale
+# prior is computed from data could call `nothing` (test/rk_fitted_state.jl).
+rev = "51819b4ed6279a26f509c72126c82310b9b7ccbc"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -685,7 +688,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "fe73e8b528a26b088ed45d8335b5075f1b09b255"
+rev = "51819b4ed6279a26f509c72126c82310b9b7ccbc"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -729,7 +732,7 @@ rev = "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "fe73e8b528a26b088ed45d8335b5075f1b09b255"
+rev = "51819b4ed6279a26f509c72126c82310b9b7ccbc"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

@@ -681,7 +681,7 @@ function check_member_jax_chart(rk)
 end
 
 @testset "record-member charts in Python/JAX" begin
-    @test pkgversion(ReactiveKernels) >= v"0.2.67"
+    @test pkgversion(ReactiveKernels) >= v"0.2.73"
     @test pkgversion(ReactiveKernelsPPL) >= v"0.2.52"
     if brm_jax_require_python()
         records_shift = [(; id=:a, unit=["u1", "u2", "u3", "u1"]),
