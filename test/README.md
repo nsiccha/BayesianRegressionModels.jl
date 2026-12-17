@@ -456,6 +456,16 @@ or Student-t `nu` outside its support is checked as a refusal, which BRM's
 ReactiveKernelsPPL 0.1.105 compat floor guarantees. It accepts testset substring
 filters.
 
+`rk_beta_values.jl` checks `Beta` responses on RKBRMI whose shapes are
+computed from model values: one shared concentration (sampled, literal, or
+modeled with a log, logit or identity link), a probit mean, different
+concentrations, shapes outside the mean and concentration form, and frequency
+weights. It also checks that `mi(y)`
+under `Normal`, `Gamma` and `Beta` scores only the observed rows. Full
+normalized densities are compared with Distributions.jl and Enzyme reverse
+gradients with central differences of that calculation, whichever route plans
+the model.
+
 `rk_value_weighted_observations.jl` checks formula-level `fweights` and
 `weights` on RKBRMI responses whose law reads an assigned value: a Julia
 reader's probability under `weighted(Bernoulli(p), fweights(n))` against
