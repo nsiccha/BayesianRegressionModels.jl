@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.47
+## 0.3.48
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
   call and of every record in a collection, as it already did for priors in the
@@ -53,6 +53,14 @@ instead of failing at run time.
   `z[1:length(axis) / 2] .~ Normal.(0, 1)`, can grow with the array in a
   growing SMC window. If a prior also reads the array, the replay still refuses
   other values.
+
+## 0.3.47
+
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.59 or later. Move its pin
+  with the BRM pin; ReactiveKernelsPPL stays at 0.2.52 or later. With
+  ReactiveKernels 0.2.44 to 0.2.58, `brm_laplace_problem` throws a
+  `MethodError` about `_data_prefix!` for a model whose observation reads
+  values computed from data alone.
 
 ## 0.3.46
 
