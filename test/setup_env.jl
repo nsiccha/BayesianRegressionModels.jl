@@ -923,7 +923,14 @@ const PINS = [
     # `boxed_constant_argument_slot`: Reverse keeps constant boxed structs
     # untouched, which WarmupHMC 0.3.46+ / 0.3.47 requires before accepting
     # `scale_centering = true` on `MarkovChain`s (snag markovchain-leve-166430a8).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"),  # dogfood
+    # 6dc0c7a9 (0.13.224), the dogfood tip of 2026-12-16, contains 5296a321 and
+    # 5ee9f516 (`guarded_curvature`): Forward over Reverse keeps the curvature of
+    # a guarded expression whose first-order adjoint is zero. At the zero mode of a
+    # shared Poisson field the Laplace Newton step otherwise read curvature 0
+    # instead of -1 (test/laplace_shared_prefix.jl). It also contains 63cfa9f0, the
+    # guarded slot of a union that carries a boxed value (Enzyme snag
+    # ordinary-reverse-0594d051; "dormant branch" in test/nlme_svi_owned.jl).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "6dc0c7a9c1cbfd99c397c9b4af5e32228821ff4e"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag
