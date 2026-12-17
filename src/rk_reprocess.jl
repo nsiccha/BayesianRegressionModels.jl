@@ -1391,19 +1391,6 @@ method to collect inputs for the emitted module.
 """
 function rk_bound_data end
 
-# The bound inputs as a checkpoint's identity hashes them. A record model's
-# columns that bind their numbers alone (`_rk_bound_column`) are hashed as the
-# structs the plan holds, which is what programs bound before BRM 0.3.48, so
-# the checkpoints those versions saved still resume.
-function _rk_identity_data(rk)
-    data = rk_bound_data(rk)
-    planned = rk.plan.columns
-    NamedTuple{keys(data)}(map(keys(data)) do name
-        column = get(planned, name, nothing)
-        _rk_bound_column(column) === column ? data[name] : column
-    end)
-end
-
 # The identity of the density a backend binds: its emitted program and
 # callables, its complete bound inputs (data and frozen preprocessing, not a
 # truncated display or just their shapes) and its packed coordinate names,
@@ -1414,7 +1401,7 @@ end
 # checkpoints of a model with such a callable hold.
 function _brm_rk_binding_identity(rk, tag; stable=true)
     emitted = _rk_retained_program(rk)
-    data = _rk_identity_data(rk)
+    data = rk_bound_data(rk)
     io = IOBuffer()
     serialize(io, (format=1, program=_rk_identity_program(emitted),
         callables=stable ? _brm_stable_bindings(emitted.bindings) : emitted.bindings,
@@ -1432,7 +1419,7 @@ function _brm_rk_binding_parts(rk)
         for (name, value) in entries]
     (; format=2, program=_brm_value_digest(_rk_identity_program(emitted)),
        callables=digests(emitted.bindings),
-       data=digests(pairs(_rk_identity_data(rk))),
+       data=digests(pairs(rk_bound_data(rk))),
        coordinates=_brm_value_digest(_rk_bound_coordinate_names(rk)))
 end
 

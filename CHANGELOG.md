@@ -26,14 +26,24 @@ instead of failing at run time.
   takes plain arrays again. From ReactiveKernels 0.2.51 on, its `prepare_data`
   expected some integer columns, such as `curves_axis_all`, as the tuple of an
   internal BRM type's fields, and stopped with an `IndexError` on the array.
-  `rk_bound_data` now returns these columns as ordinary vectors. Saved SVI
-  optimizer and SMC checkpoints of such models still resume.
+  `rk_bound_data` now returns these columns as ordinary vectors.
+- An SVI optimizer or SMC checkpoint of a model with record members that an
+  earlier version saved is refused on resume: start that run again. 0.3.48
+  already refused those of 0.3.47 and earlier. The checkpoint's identity
+  included the fields of internal BRM types, and 0.3.48 added one to two of
+  them. It now includes only the numbers the model binds, so a later change to
+  those types keeps checkpoints valid.
 - A record member with a grouped HSGP (`hsgp(x; by=g)`) exports to Python/JAX
   again, with and without adaptive centering charts. BRM 0.3.46
-  and 0.3.47 stopped with `non-integer index into a packed matrix` on the
+  to 0.3.48 stopped with `non-integer index into a packed matrix` on the
   ReactiveKernels 0.2.47 they pin.
 
 ## 0.3.48
+
+**Broken, do not use. Use 0.3.49.** No ReactiveKernels version this release
+accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
+for some models. From 0.2.51 on, the Python/JAX export of models with record
+members fails. The 0.3.49 entry describes both.
 
 - A record component sets the SD prior of its own margin in the parent's
   correlation block: `sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`
@@ -64,10 +74,10 @@ instead of failing at run time.
 
 ## 0.3.47
 
-**Broken, do not use. Use 0.3.48.** No ReactiveKernels version this release
+**Broken, do not use. Use 0.3.49.** No ReactiveKernels version this release
 accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
 for some models. From 0.2.51 on, the Python/JAX export of models with record
-members fails. The 0.3.48 entry describes both.
+members fails. The 0.3.49 entry describes both.
 
 - The embedded Laplace's mode search follows each unit's mode from the prior's
   in steps the unit chooses for itself. Until now it raised the likelihood's
@@ -91,10 +101,10 @@ members fails. The 0.3.48 entry describes both.
 
 ## 0.3.46
 
-**Broken, do not use. Use 0.3.48.** No ReactiveKernels version this release
+**Broken, do not use. Use 0.3.49.** No ReactiveKernels version this release
 accepts avoids both of its errors. Before 0.2.59, `brm_laplace_problem` fails
 for some models. From 0.2.51 on, the Python/JAX export of models with record
-members fails. The 0.3.48 entry describes both.
+members fails. The 0.3.49 entry describes both.
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.47 or later and
   ReactiveKernelsPPL 0.2.52 or later. Move both pins with the BRM pin.

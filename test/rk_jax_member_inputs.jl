@@ -74,18 +74,10 @@ end
             bound = rk_bound_data(rk)
             @test !isempty(bound)
             @test isempty([name for (name, v) in pairs(bound) if brm_struct(v)])
-            # The same numbers, under the same names. A checkpoint's identity
-            # hashes the structs, as it did when programs bound them.
-            hashed = BayesianRegressionModels._rk_identity_data(rk)
-            @test keys(hashed) == keys(bound)
+            # The same numbers, under the same names.
             for name in keys(bound)
                 v = get(rk.plan.columns, name, nothing)
-                if brm_struct(v)
-                    @test bound[name] == collect(v)
-                    @test hashed[name] === v
-                else
-                    @test isequal(hashed[name], bound[name])
-                end
+                brm_struct(v) && @test bound[name] == collect(v)
             end
         end
     end
