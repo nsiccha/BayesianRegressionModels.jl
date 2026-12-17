@@ -14,7 +14,7 @@ using Test, Markdown, Random
 using BayesianRegressionModels, StanBlocks
 import LogDensityProblems
 
-include(joinpath(@__DIR__, "..", "docs", "backend_comparisons.jl"))
+include("docs_page_support.jl")
 
 const RENEWAL_PAGE = joinpath(@__DIR__, "..", "docs", "src", "renewal.md")
 const RENEWAL_SOURCE = joinpath(@__DIR__, "..", "research", "epi_renewal", "renewal.jl")
@@ -25,25 +25,16 @@ const RENEWAL_SOURCE = joinpath(@__DIR__, "..", "research", "epi_renewal", "rene
 end
 
 @testset "renewal docs page: build-time blocks evaluate in order" begin
-    source = read(RENEWAL_PAGE, String)
-    blocks = [m.captures[1] for m in eachmatch(r"(?ms)^```@eval[^\n]*\n(.*?)^```\s*$", source)]
+    blocks = docs_eval_blocks(read(RENEWAL_PAGE, String))
     @test count(b -> occursin("Main.BRMDocsComparisons.comparison(", b), blocks) == 1
     page_module = Module(gensym(:RenewalDocs))
     comparisons = 0
     for block in blocks
-        rendered = nothing
-        for expression in Meta.parseall(block).args
-            expression isa LineNumberNode && continue
-            rendered = Core.eval(page_module, expression)
-        end
+        rendered = BRMDocsComparisons.evaluate_source(page_module, block)
         if occursin("Main.BRMDocsComparisons.comparison(", block)
             comparisons += 1
             @test occursin("require_stan=true", block)
-            @test rendered isa Markdown.MD
-            stan_panes = [pane for pane in rendered.content
-                          if pane isa Markdown.Code && pane.language == "stan"]
-            @test length(stan_panes) == 1
-            @test StanBlocks.stanc_check(only(stan_panes).code; warn_pedantic=false).ok
+            check_stan_pane(rendered)
         elseif occursin("source_code_region", block)
             @test rendered isa Markdown.MD
             @test only(rendered.content) isa Markdown.Code
