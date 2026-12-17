@@ -19,7 +19,7 @@ WarmupHMC.InverseFunctions.inverse(map::_BRMCDARFixedMap) =
     _BRMCDARFixedMap(map.frame, !map.forward)
 
 WarmupHMC.reparam_controls(map::_BRMCDARFixedMap) =
-    (; definition=:brm_cdar_levels_v1, forward=map.forward,
+    (; definition=:brm_cdar_deviations_v2, forward=map.forward,
         frame=BRM._adaptive_cdar_frame_definition(map.frame))
 
 # `adaptive` is one `IndexedReparametrization`, or an `OrderedReparametrization`
@@ -36,10 +36,10 @@ end
 _cdar_marginal_accessor(f::Real, paths) = f
 _cdar_marginal_accessor(f, paths) = _CDARMarginalAccessor(f, paths)
 
-# The fixed map already stores absolute level paths. Their Markov prior has
-# initial location m and drift (1-rho)*m. It therefore takes no additional
-# `offset`: that would add the observed baseline twice. A shared stage computes
-# the prior once per chain rather than once for every accessor.
+# Pass deviations to the fixed map. WarmupHMC's offset keeps the sampled
+# coordinate (level - phi * conditional_level) / scale^(1-c), but applies
+# the baseline as (1-phi)*m. At phi=1 even an innovation below one ulp of m
+# reaches the fixed map intact. Selection still regresses absolute levels.
 struct _CDARLevelChainStage{F}
     frame::F
     path::Int
@@ -55,7 +55,7 @@ function (stage::_CDARLevelChainStage)(x)
     ls, lq = BRM._adaptive_cdar_frame_scales(block, x)
     scales = fill(lq, block.n_steps)
     scales[1] = ls
-    (; initial=m, drift=(1-rho)*m, coefficient=rho, log_scale=scales)
+    (; offset=m, coefficient=rho, log_scale=scales)
 end
 
 function _cdar_level_chains(frame::BRM._CDARFixedFrame, pair_indices=Int[];
@@ -75,8 +75,7 @@ function _cdar_level_chains(frame::BRM._CDARFixedFrame, pair_indices=Int[];
         phi = isnothing(centeredness) ? zeros(block.n_steps) : 1 .- c
         first_control += block.n_steps
         WarmupHMC.MarkovChain(states;
-            initial=WarmupHMC.SharedAccessor(stage, :initial),
-            drift=WarmupHMC.SharedAccessor(stage, :drift),
+            offset=WarmupHMC.SharedAccessor(stage, :offset),
             coefficient=WarmupHMC.SharedAccessor(stage, :coefficient),
             log_scale=WarmupHMC.SharedAccessor(stage, :log_scale), phi, c)
     end
@@ -270,6 +269,28 @@ _cdar_level_cells_problem(model, problem, ad_backend, names, ordinary, derived,
 const _CDARLevelMap = WarmupHMC.ComposedReparametrization{<:_BRMCDARFixedMap}
 const _CDARLevelProblem = WarmupHMC.ReparametrizedProblem{<:_CDARLevelMap}
 
+# Earlier level checkpoints put the offset in the fixed map. Their sampler
+# coordinates and (phi,c) are identical, including in an ordered chain stage.
+# Translate the two metadata tags only. WarmupHMC still checks the entire
+# frame, coordinate layout and controls before applying anything.
+_cdar_offset_controls(c) = c
+_cdar_offset_controls(c::NamedTuple{(:pairs, :chains)}) =
+    (; c.pairs, chains=[(; offset=true, chain...) for chain in c.chains])
+_cdar_offset_controls(c::NamedTuple{(:ordered, :layout, :stages)}) =
+    merge(c, (; stages=map(_cdar_offset_controls, c.stages)))
+
+function WarmupHMC.restore_reparam_controls!(ir::_CDARLevelMap,
+        controls::NamedTuple{(:composed, :fixed, :layout, :indexed)})
+    fixed = controls.fixed
+    if fixed isa NamedTuple && get(fixed, :definition, nothing) === :brm_cdar_levels_v1
+        controls = merge(controls, (;
+            fixed=merge(fixed, (; definition=:brm_cdar_deviations_v2)),
+            indexed=_cdar_offset_controls(controls.indexed)))
+    end
+    invoke(WarmupHMC.restore_reparam_controls!,
+           Tuple{WarmupHMC.ComposedReparametrization,Any}, ir, controls)
+end
+
 # As for per-innovation cells (`_outside_cdar_support`): a finite proposal
 # whose marginal or innovation SD rounds to zero or infinity has log density
 # -Inf, instead of a NaN from dividing a level path by that scale. The scale
@@ -277,8 +298,8 @@ const _CDARLevelProblem = WarmupHMC.ReparametrizedProblem{<:_CDARLevelMap}
 # so the sampler position holds them in the fixed frame's meaning.
 function _outside_cdar_level_support(problem, x)
     for block in problem.reparametrizer.fixed.frame.paths
-        iszero(block.sigma) && continue
-        isfinite(x[block.sigma]) || continue
+        # Even with fixed sigma, persistence can drive the innovation SD to zero.
+        iszero(block.sigma) || isfinite(x[block.sigma]) || continue
         ls, lq = BRM._adaptive_cdar_frame_scales(block, x)
         s, q = exp(ls), exp(lq)
         if iszero(s) || s == Inf || iszero(q) || q == Inf
@@ -307,8 +328,8 @@ end
 # Controls report: stage by stage, the order of `centeredness`: pair cells
 # (or the learned-order stage's cells, with their current ranks), then every
 # level chain's states, path by path, group by group, step by step. A chain
-# state's `c = 1` samples the absolute level path, the frame the fixed map
-# reads, so that is its `target`. A common block's cells are its standardized
+# state's `c = 1` endpoint samples the absolute level path, so that is its
+# `target`. A common block's cells are its standardized
 # contrasts (`level = (:contrast, i)`).
 _accessor_state(a::_CDARMarginalAccessor) = _accessor_state(a.accessor)
 _accessor_state(a) = a.state

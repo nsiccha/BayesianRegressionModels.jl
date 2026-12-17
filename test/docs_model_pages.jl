@@ -1,13 +1,10 @@
-# The state-space, wastewater and filtering docs pages read their declarations from the
-# research files by text markers and evaluate the files' helper preludes.
-# Evaluate, in page order and as Documenter does, every `@eval` block that reads
-# its page's research source, so a moved marker or a broken prelude fails here
-# and not only in the Docs workflow. No sampling.
+# Render the inline centering and grouping examples and the blocks that read
+# research sources, including their helper preludes, in page order. No sampling.
 # Run: julia --project=test test/docs_model_pages.jl
 using Test, Markdown
 using BayesianRegressionModels, StanBlocks
 
-include(joinpath(@__DIR__, "..", "docs", "backend_comparisons.jl"))
+include("docs_page_support.jl")
 
 const DOCS_MODEL_PAGES = [
     "state-space.md" => "research/ema_ctsem/docs_model.jl",
@@ -17,8 +14,33 @@ const DOCS_MODEL_PAGES = [
 
 function source_eval_blocks(page, source)
     text = read(joinpath(@__DIR__, "..", "docs", "src", page), String)
-    blocks = [m.captures[1] for m in eachmatch(r"^```@eval\n(.*?)^```$"ms, text)]
-    filter(block -> occursin(source, block), blocks)
+    filter(block -> occursin(source, block), docs_eval_blocks(text))
+end
+
+@testset "adaptive centering: configured submodels and Stan" begin
+    page = "adaptive-centering.md"
+    blocks = source_eval_blocks(page, "Main.BRMDocsComparisons.comparison(")
+    @test length(blocks) == 2  # Eight schools and HSGP
+    page_module = Module(gensym(:CenteringDocs))
+    for block in blocks
+        @test occursin("require_stan=true", block)
+        rendered = Core.eval(page_module, Meta.parseall(block; filename=page))
+        check_stan_pane(rendered)
+
+        # Several panes contain Julia. Only the StanBlocks display prints a
+        # SLIC body. Its configured names depend on the submodel and its inputs.
+        slic = only(pane.code for pane in rendered.content
+                    if pane isa Markdown.Code && pane.language == "julia" &&
+                       occursin("emitted @slic body:", pane.code))
+        @test !occursin("SlicModel(untraced", slic)
+        header, body = split(slic, "emitted @slic body:"; limit=2)
+        @test occursin("configured submodels:", header)
+        names = [m.captures[1] for m in eachmatch(r"^(\w+)\s*=\s*Base\.merge\("m, header)]
+        @test !isempty(names)
+        for name in names
+            @test occursin(Regex("\\b$name\\("), body)
+        end
+    end
 end
 
 @testset "group-projection reference emits native panes and JAX export status" begin
@@ -27,18 +49,12 @@ end
     BRMDocsComparisons.validate_generated_templates([page])
     block = only(source_eval_blocks("terms-reference.md", ":grouping_projection_model"))
     rendered = Core.eval(Module(), Meta.parseall(block; filename=page))
-    @test rendered isa Markdown.MD
+    check_stan_pane(rendered)
     panes = [pane for pane in rendered.content if pane isa Markdown.Code]
     @test getfield.(panes[1:6], :language) ==
         ["brm-comparison", "julia", "julia", "julia", "stan", "julia"]
-    @test StanBlocks.stanc_check(panes[5].code; warn_pedantic=false).ok
-    # The exporter currently refuses the joint grouping projection: its basis
-    # reads `brm_level_indices(projection_groups[j], levels[j])` over a tuple
-    # whose fields differ in type (ReactiveKernels todo
-    # ReactiveKernels:jax-device/todos/2026-11-29T16-25-41-285-0lmbc0a; the
-    # earlier fitted-state gap, RK snag jax-data-only-hs-ce4e43d3, is fixed).
-    # The page shows that measured boundary as the exporter's own refusal, not
-    # a particular message, and switches to the real module once it translates.
+    # Depending on the exporter version, the page shows the JAX module or
+    # the exporter's own diagnostic for the mixed-type grouping tuple.
     if last(panes).language == "text"
         @test length(panes) == 7
         @test startswith(last(panes).code, "This model has no JAX module yet.\n\nJAXEmissionError")
@@ -51,6 +67,29 @@ end
         close(io)
         @test isnothing(BRMDocsComparisons.validate_required_stan_outputs(
             path, (:grouping_projection_model,)))
+    end
+
+    hyper_block = only(source_eval_blocks("terms-reference.md", ":grouped_hsgp_hyper_model"))
+    hyper_rendered = Core.eval(Module(), Meta.parseall(hyper_block; filename=page))
+    @test hyper_rendered isa Markdown.MD
+    hyper_panes = [pane for pane in hyper_rendered.content if pane isa Markdown.Code]
+    @test getfield.(hyper_panes[1:6], :language) ==
+        ["brm-comparison", "julia", "julia", "julia", "stan", "julia"]
+    @test StanBlocks.stanc_check(hyper_panes[5].code; warn_pedantic=false).ok
+    if last(hyper_panes).language == "text"
+        @test length(hyper_panes) == 7
+        @test startswith(last(hyper_panes).code, "This model has no JAX module yet.\n\n")
+    else
+        @test getfield.(hyper_panes[7:8], :language) == ["python", "python"]
+        @test occursin("def log_density", hyper_panes[8].code)
+    end
+    mktemp() do path, io
+        show(io, MIME"text/markdown"(), rendered)
+        println(io)
+        show(io, MIME"text/markdown"(), hyper_rendered)
+        close(io)
+        @test isnothing(BRMDocsComparisons.validate_required_stan_outputs(
+            path, (:grouping_projection_model, :grouped_hsgp_hyper_model)))
     end
 end
 
@@ -67,11 +106,7 @@ for (page, source) in DOCS_MODEL_PAGES
                        if occursin("BRMDocsComparisons.comparison(", block)]
         @test !isempty(comparisons)
         for comparison in comparisons
-            @test comparison isa Markdown.MD
-            stan = [pane.code for pane in comparison.content
-                    if pane isa Markdown.Code && pane.language == "stan"]
-            @test length(stan) == 1
-            @test StanBlocks.stanc_check(only(stan); warn_pedantic=false).ok
+            check_stan_pane(comparison)
             # These models' JAX modules need ReactiveKernels 0.1.180 (test/README.md);
             # on it the page's JAX pane holds the module, not the emission error.
             if pkgversion(BRMDocsComparisons.ReactiveKernels) >= v"0.1.180"

@@ -671,7 +671,7 @@ function _rk_ast_term_hsgp(definitions, term, taken, bindings; collection_cell=f
         extent = :(1:prod(modes))
     end
     if grouped
-        call, locals = _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent,
+        call, locals = _rk_ast_hsgp_grouped(definitions, stmts, term, inputs, floors, extent,
             taken, bindings)
         push!(stmts, Expr(:call, :~, options.id, call))
         return stmts, locals, fit
@@ -1432,6 +1432,8 @@ _rk_value_expr!(bindings, value, taken) = value
 # function objects are not literals in the emitted RKPPL source.
 _rk_value_expr!(bindings, value::Function, taken) =
     _rk_value_callee!(bindings, value, taken)
+# The whole dimension of an index, `state[:, 1]`, as written.
+_rk_value_expr!(bindings, ::Colon, taken) = :(:)
 _rk_value_expr!(bindings, value::_BRMPreparedRef, taken) = value.name
 # A `do` body passed to a call (`delay(I, past, 15) do d ... end`) stays a
 # lambda in the program. Its calls are bound as in a `kernel(...) do` cell, so a
@@ -1468,7 +1470,9 @@ end
 # holds the names of a cell that are such an integer in every cell.
 _rk_julia_call_differentiates(@nospecialize(f), args, exponents=()) =
     haskey(_RK_DERIVED_CMP, f) ||
-    (f === (^) && length(args) == 2 && _rk_matrix_exponent(last(args), exponents))
+    (f === (^) && length(args) == 2 && _rk_matrix_exponent(last(args), exponents)) ||
+    # A cell's list of arrays `[a, b]` (`_brm_cell_list!`) holds them as they are.
+    f === Base.vect
 _rk_matrix_exponent(@nospecialize(_x), _exponents) = false
 _rk_matrix_exponent(x::Integer, _exponents) = x >= 0
 _rk_matrix_exponent(x::Symbol, exponents) = x in exponents
@@ -1656,10 +1660,14 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
     # reductions and authored whole-array calls keep their own Julia semantics
     # and exact callable bindings.
     if isempty(expression.kwargs)
-        # Unary negation is `-x` for scalars and arrays. The dotted operator
-        # spelling below belongs to binary subtraction in native source.
+        # Unary negation is entrywise too: the broadcast `(-).(x)`, which fuses
+        # with the dotted calls around it, so `exp.((-).(exp.(v)))` computes
+        # `exp(-exp(v[i]))` per entry and its derivative sees the composition.
+        # As `-x` it was an array of its own, and the derivative was NaN where
+        # `exp(v)` overflows (test/rk_fused_negation.jl). RKPPL admits the
+        # dotted operator spelling below, `.-`, as subtraction only.
         expression.callable === (-) && length(args) == 1 &&
-            return Expr(:call, :-, only(args))
+            return _rk_ast_dotted(:-, only(args))
         if haskey(_RK_DERIVED_BINOPS, expression.callable)
             return Expr(:call, _RK_DERIVED_BINOPS[expression.callable], args...)
         elseif haskey(_RK_DERIVED_CMP, expression.callable)

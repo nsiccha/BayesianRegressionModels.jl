@@ -1004,6 +1004,13 @@ function BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple)
     end
     NamedTuple{names}(Tuple(values[name] for name in names))
 end
+# A plate Dirichlet packs its unconstrained values in an identity array.
+# Its per-member simplex is recorded on the cell geometry instead.
+function _rk_centering_transform(layout, entry)
+    cell = get(layout.cell_geometries, entry.name, nothing)
+    cell === nothing && return entry.transform
+    cell.geometry.support === :simplex ? :simplex : :cell_geometry
+end
 function BRM._rk_centering_entries(built)
     layout = built.layout
     latents = layout.cell_latents
@@ -1015,7 +1022,7 @@ function BRM._rk_centering_entries(built)
                  Symbol(join(layout.name_paths[entry.name], ".")) :
                  geoms[entry.name].name) :
              entry.name) =>
-            (; transform=haskey(geoms, entry.name) ? :cell_geometry : entry.transform,
+            (; transform=_rk_centering_transform(layout, entry),
                entry.offset, entry.size)
         for entry in layout.entries)
 end
@@ -1165,11 +1172,12 @@ Base.@nospecializeinfer function BRM._rk_layout_empty_declarations(
     empty
 end
 # Each packed coordinate's layout transform, in coordinate order.
-function BRM._rk_layout_coordinate_transforms(backend::BRM.RKBRMI)
+function BRM._rk_layout_coordinate_transforms(backend::BRM.RKBRMI; centering=false)
     layout = backend.model.layout
     transforms = fill(:unassigned, layout.total)
     for entry in layout.entries
-        transforms[entry.offset:(entry.offset + entry.size - 1)] .= entry.transform
+        transform = centering ? _rk_centering_transform(layout, entry) : entry.transform
+        transforms[entry.offset:(entry.offset + entry.size - 1)] .= transform
     end
     any(==(:unassigned), transforms) && error(
         "brm_coordinate_transport: internal: the RK layout leaves coordinates " *
@@ -1348,6 +1356,7 @@ BRM._rk_nlme_is_partition_separability_error(error) =
     error isa ReactiveKernels.PartitionSeparabilityError
 BRM._rk_nlme_is_partition_locality_error(error) =
     error isa ReactiveKernels.PartitionLocalityError
+BRM._rk_nlme_is_numerical_failure(error) = error isa ReactiveKernels.NumericalFailure
 BRM._rk_nlme_partition_labels(query) = partition_labels(query)
 BRM._rk_nlme_partition_value(query, point, label) = query(point, label)
 

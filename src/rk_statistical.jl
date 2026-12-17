@@ -460,10 +460,9 @@ brm_gp_latent(covariance, z) = StatisticalPreparation.gp_chol_latent(covariance,
 
 # A grouping's level coding: its fitted levels (`g_fit_levels =
 # brm_fit_levels(g_fit)`) and each row's position among them (`g_level =
-# brm_level_indices(g, g_fit_levels)`). A JAX module computes them from the
-# raw labels in `prepare_data` (snag `rkbrmi-grouping-589e4a34`). Walks also
-# read the fitted levels in the C++ data entry. Register the source of the
-# method Julia selects there, since C++ checks method identity.
+# brm_level_indices(g, g_fit_levels)`). JAX's `prepare_data` and the C++
+# data entry compute them from the raw labels. Register the source of the
+# methods Julia selects, since C++ checks method identity.
 #
 # The fitted levels: the labels' distinct non-missing values sorted by
 # `isless`, as `CategoricalArrays.levels` gives them for a plain vector, so
@@ -501,34 +500,20 @@ _brm_categorical_fit_levels(source) = CA.categorical(CA.levels(source);
 end
 # Each label's position among the levels of `source`: a grouping's fitted
 # levels, which `brm_fit_levels` gives back unchanged, or a multi-membership
-# block's members' labels (`vcat(g1, g2)`), whose levels it computes. One lookup
-# table per call, so the rows cost rows plus levels, not rows times levels. Its
-# keys compare with `isequal` (whose `hash` agrees with it).
-@_brm_traceable function brm_level_indices(labels::AbstractVector, source::AbstractVector)
-    levels = brm_fit_levels(source)
-    lookup = Dict{eltype(levels),Int}()
-    for k in 1:length(levels)
-        lookup[levels[k]] = k
-    end
-    indices = zeros(Int, length(labels))
-    for r in 1:length(labels)
-        position = get(lookup, labels[r], 0)
-        if position == 0
-            throw(ErrorException("RK backend: group label `$(labels[r])` is not one of \
-                the $(length(levels)) fitted levels. A replay keeps the fitted levels of \
-                every grouping it does not resample; name the grouping in \
-                `resample_groups` to take the new data's own levels."))
-        end
-        indices[r] = position
-    end
-    indices
-end
+# block's members' labels (`vcat(g1, g2)`), whose levels it computes.
+@_brm_source brm_level_indices(labels::AbstractVector, source::AbstractVector) =
+    _brm_group_indices(labels, brm_fit_levels(source), false)
 # An `mm(...)` member column's positions among its block's joint levels
 # (`vcat(g1, g2)`): `brm_level_indices`, except that a `missing` label marks an
 # absent member (decision 0wliplh). Its weight is 0 (`brm_member_weights`), so
 # it reads level 1, which every block has.
-@_brm_traceable function brm_member_level_indices(labels::AbstractVector, source::AbstractVector)
-    levels = brm_fit_levels(source)
+@_brm_source brm_member_level_indices(labels::AbstractVector, source::AbstractVector) =
+    _brm_group_indices(labels, brm_fit_levels(source), true)
+
+# Native lookup is linear in rows plus levels. Keep the table for JAX's
+# nonnumeric labels too, including absent members and tuple keys.
+_brm_group_indices(labels, levels, member) = _brm_group_dict_indices(labels, levels, member)
+@_brm_source function _brm_group_dict_indices(labels, levels, member)
     lookup = Dict{eltype(levels),Int}()
     for k in 1:length(levels)
         lookup[levels[k]] = k
@@ -536,29 +521,52 @@ end
     indices = zeros(Int, length(labels))
     for r in 1:length(labels)
         position = 1
-        if !ismissing(labels[r])
+        if !(member && ismissing(labels[r]))
             position = get(lookup, labels[r], 0)
-            if position == 0
-                throw(ErrorException("RK backend: group label `$(labels[r])` is not one of \
-                    the $(length(levels)) fitted levels. A replay keeps the fitted levels of \
-                    every grouping it does not resample; name the grouping in \
-                    `resample_groups` to take the new data's own levels."))
-            end
         end
-        indices[r] = position
+        indices[r] = _brm_checked_group_position(levels, labels[r], position)
     end
     indices
+end
+
+# C++ has numeric array ports and no Dict. The fitted numeric levels are
+# sorted, so a binary search per row suffices. An insertion point alone
+# would silently map a new label on replay to the next fitted label.
+@_brm_translation function _brm_group_indices(labels, levels, member)
+    if eltype(labels) <: Real && eltype(levels) <: Real
+        indices = zeros(Int, length(labels))
+        for r in 1:length(labels)
+            k = searchsortedfirst(levels, labels[r])
+            if k > length(levels) || !isequal(levels[k], labels[r])
+                k = 0
+            end
+            indices[r] = _brm_checked_group_position(levels, labels[r], k)
+        end
+    else
+        indices = _brm_group_dict_indices(labels, levels, member)
+    end
+    indices
+end
+
+@_brm_source function _brm_checked_group_position(levels, label, position)
+    if position == 0
+        throw(ErrorException("RK backend: group label `$label` is not one of \
+            the $(length(levels)) fitted levels. A replay keeps the fitted levels of \
+            every grouping it does not resample; name the grouping in \
+            `resample_groups` to take the new data's own levels."))
+    end
+    position
 end
 # An `mm(...)` member's weight in each row: its supplied weight, and 0 where the
 # member is absent (a `missing` label, whose supplied weight may be `missing`).
 # It refuses what `_brm_prepare_mm` refuses, so a design bound without that
 # preparation (`rk_design_binder`, a `jax_source` module) is refused as a
 # replay is.
-@_brm_traceable function brm_member_weights(labels::AbstractVector, weights::AbstractVector)
+@_brm_source function brm_member_weights(labels::AbstractVector, weights::AbstractVector)
     out = zeros(Float64, length(labels))
     for r in 1:length(labels)
-        if ismissing(labels[r])
-            if !ismissing(weights[r])
+        if _brm_member_missing(labels, r)
+            if !_brm_member_missing(weights, r)
                 if weights[r] != 0
                     throw(ErrorException("RK backend: an `mm(...)` member is missing \
                         at row $r, which marks no member in that slot, but its weight is \
@@ -566,7 +574,7 @@ end
                 end
             end
         else
-            if ismissing(weights[r])
+            if _brm_member_missing(weights, r)
                 throw(ErrorException("RK backend: an `mm(...)` weight is missing at \
                     row $r, where its group column names a member; a weight may be \
                     missing only where its member is"))
@@ -581,19 +589,28 @@ end
     out
 end
 # With omitted weights: 1 where the member is present, 0 where it is absent.
-@_brm_traceable function brm_member_presence(labels::AbstractVector)
+@_brm_source function brm_member_presence(labels::AbstractVector)
     out = zeros(Float64, length(labels))
     for r in 1:length(labels)
-        if !ismissing(labels[r])
+        if !_brm_member_missing(labels, r)
             out[r] = 1.0
         end
     end
     out
 end
+# Only Julia and JAX can receive a column with missing values.
+@_brm_source function _brm_member_missing(values, r)
+    if Missing <: eltype(values)
+        absent = ismissing(values[r])
+    else
+        absent = false
+    end
+    absent
+end
 # The row totals a normalized `mm(...)` block divides by. A row needs a positive
 # one; the planner refuses a zero total before binding, and a bound design is
 # refused here instead of dividing by zero.
-@_brm_traceable function brm_member_total(total::AbstractVector)
+@_brm_source function brm_member_total(total::AbstractVector)
     for r in 1:length(total)
         if !(total[r] > 0)
             throw(ErrorException("RK backend: an `mm(...)` row has no positive \

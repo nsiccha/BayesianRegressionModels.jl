@@ -57,7 +57,7 @@ function _brmd_value(x::ExprColumn, env, id)
         end
     end
     coordinates=_brmd_vector_prior_coordinates(env,getf(x),args,id)
-    callable,kwargs=_brmd_called(getf(x),kwargs)
+    callable,kwargs=_brmd_column_call(x,kwargs,env)
     _brmd_component(env, id, :call, callable, args, kwargs;extra_children=(included...,coordinates...),
         argument_children=isempty(coordinates))
 end
@@ -127,6 +127,13 @@ function _brmd_call_binding(env, head, args, distribution; broadcast=false)
 end
 
 function _brmd_value(x::Expr, env, id)
+    if x.head === :brm_plate_index
+        # A local subscript or an arithmetic expression uses the ordinal
+        # directly. It shares the index of the plate's input reads.
+        plate = get(env.provenance, :cell_plate, nothing)
+        isnothing(plate) || return BRMDescriptionReference(plate.index, :plate_index,
+            (:plate_index, env.provenance.cell_owner, plate.index))
+    end
     declaration=_brmd_documented(x)
     declaration===x || return _brmd_value(declaration,env,(id...,:documented))
     # Only this expression is in distribution position, never its arguments.
@@ -217,7 +224,13 @@ function _brmd_value(x::Expr, env, id)
             base=Symbol(string(head)[2:end])
             bound=_brmd_binding(base,env.mod)
             if bound isa Function
-                return _brmd_component(env,id,:call,bound,args,merge(kwargs,(;broadcast=true)))
+                kwargs=merge(kwargs,(;broadcast=true))
+                # Only a cell knows which of its products are of two arrays:
+                # the values of an included SLIC model have no shapes here.
+                products=get(env,:products,nothing)
+                bound===(*) && !isnothing(products) && get(products,x,false) &&
+                    (kwargs=merge(kwargs,(;entrywise=true)))
+                return _brmd_component(env,id,:call,bound,args,kwargs)
             end
         end
         callable=_brmd_call_binding(env, head, x.args[2:end], distribution)
@@ -248,6 +261,7 @@ end
 function _brmd_components(d, priors, constants, notation, texts;groups=(), collections=(), members=Dict())
     program = _brm_prepare_program(d.plan.parent)
     byname = Dict(op.name => op for op in program.operations)
+    shape_probe = Ref{Any}(nothing)
     result = BRMDescriptionComponent[]
     for key in program.order
         if haskey(members, key)
@@ -273,7 +287,7 @@ function _brmd_components(d, priors, constants, notation, texts;groups=(), colle
             f=_brmd_binding(only(sites).family,d.plan.model.mod)
             f isa StanBlocks.SlicModel && f.mod !== (@__MODULE__) && (role=:submodel_output)
         end
-        env = _brmd_environment(d, owner, role, priors, constants, notation, texts;groups)
+        env = _brmd_environment(d, owner, role, priors, constants, notation, texts;groups,shape_probe)
         expr = _brmd_value(rhs, env, (role, owner, :expression))
         outputs = Tuple((; name=o.name, logical=o.logical, role=o.role,
                           kind=o.kind, segments=_brmd_snapshot(o.segments))

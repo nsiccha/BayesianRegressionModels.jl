@@ -989,13 +989,14 @@ struct _HSGPLevelTerm
     known::Bool
     cpc::Int
     # The marginal SD: shared (`sigma`, coordinate 0 a known value at both
-    # bounds) or predicted per level (`intercept + sd * z[g]` on the log scale,
-    # `z[g]` the pair's `pair_sigma_z`).
+    # bounds) or predicted per level with optional slopes in level-major order.
     sigma_predicted::Bool
     sigma::Int
     sigma_lower::Float64
     sigma_upper::Float64
     sigma_intercept::Int
+    sigma_slope_offset::Int
+    n_sigma_slopes::Int
     sigma_sd::Int
     sigma_sd_lower::Float64
     sigma_sd_upper::Float64
@@ -1005,6 +1006,8 @@ struct _HSGPLevelTerm
     rho::Int
     n_rho::Int
     rho_intercept::Int
+    rho_slope_offset::Int
+    n_rho_slopes::Int
     rho_sd::Int
     rho_sd_lower::Float64
     rho_sd_upper::Float64
@@ -1027,6 +1030,7 @@ mutable struct BRMHSGPLevelCenteringState{N}
     pair_index::Vector{Int}
     pair_sigma_z::Vector{Int}
     pair_rho_z::Vector{Int}
+    slopes::Vector{BRM._HSGPLevelSlope}
     cpc_index::Vector{Int}
     cpc_value::Vector{Float64}
     rho_index::Vector{Int}
@@ -1046,6 +1050,7 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
     terms = _HSGPLevelTerm[]
     pair_blocks, pair_level, pair_basis, pair_index = Int[], Int[], Int[], Int[]
     pair_sigma_z, pair_rho_z = Int[], Int[]
+    slopes = BRM._HSGPLevelSlope[]
     cpc_index, cpc_value = Int[], Float64[]
     rho_index, rho_lower, rho_upper, omega2 = Int[], Float64[], Float64[], Float64[]
     for (bi, block) in enumerate(blocks)
@@ -1056,10 +1061,12 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
             block.correlation === :data ? length(cpc_value) : length(cpc_index),
             s.predicted, s.predicted ? 0 : only(s.coordinates),
             s.predicted ? 0.0 : only(s.lower), s.predicted ? 0.0 : only(s.upper),
-            s.intercept, s.sd, s.sd_lower, s.sd_upper,
+            s.intercept, length(slopes), s.n_slopes, s.sd, s.sd_lower, s.sd_upper,
             r.predicted, length(rho_index), length(r.coordinates),
-            r.intercept, r.sd, r.sd_lower, r.sd_upper, block.rho_floor,
+            r.intercept, length(slopes) + length(s.slopes), r.n_slopes,
+            r.sd, r.sd_lower, r.sd_upper, block.rho_floor,
             size(block.omega2, 2), length(omega2), block.nu, block.matern_log_constant))
+        append!(slopes, s.slopes, r.slopes)
         append!(cpc_index, block.cholesky_free)
         append!(cpc_value, block.cholesky_cpc)
         append!(rho_index, r.coordinates)
@@ -1076,7 +1083,7 @@ function BRMHSGPLevelCenteringState{N}(blocks) where {N}
         end
     end
     BRMHSGPLevelCenteringState{N}(collect(blocks), terms, pair_blocks, pair_level,
-        pair_basis, pair_index, pair_sigma_z, pair_rho_z, cpc_index, cpc_value,
+        pair_basis, pair_index, pair_sigma_z, pair_rho_z, slopes, cpc_index, cpc_value,
         rho_index, rho_lower, rho_upper, omega2, zeros(length(pair_index)),
         _constant_midpoints(pair_index), BitSet(pair_index))
 end
@@ -1094,7 +1101,8 @@ BRMHSGPLevelCenteringState(blocks) =
 @inline function _level_log_scale(x, state, term, b, q)
     value = term.sigma_predicted ?
         BRM._adaptive_hsgp_predicted_log(x, term.sigma_intercept, term.sigma_sd,
-            term.sigma_sd_lower, term.sigma_sd_upper, state.pair_sigma_z[q]) :
+            term.sigma_sd_lower, term.sigma_sd_upper, state.pair_sigma_z[q],
+            state.slopes, term.sigma_slope_offset, term.n_sigma_slopes, state.pair_level[q]) :
         log(BRM._adaptive_hsgp_hyper(x, term.sigma, term.sigma_lower, term.sigma_upper))
     base = term.omega2_offset + (b - 1) * term.n_axes
     matern = isfinite(term.nu)
@@ -1102,7 +1110,8 @@ BRMHSGPLevelCenteringState(blocks) =
     for axis in 1:term.n_axes
         rho = if term.rho_predicted
             max(exp(BRM._adaptive_hsgp_predicted_log(x, term.rho_intercept, term.rho_sd,
-                term.rho_sd_lower, term.rho_sd_upper, state.pair_rho_z[q])), term.rho_floor)
+                term.rho_sd_lower, term.rho_sd_upper, state.pair_rho_z[q], state.slopes,
+                term.rho_slope_offset, term.n_rho_slopes, state.pair_level[q])), term.rho_floor)
         else
             j = term.rho + (term.n_rho == 1 ? 1 : axis)
             BRM._adaptive_hsgp_hyper(x, state.rho_index[j], state.rho_lower[j],
@@ -2813,6 +2822,7 @@ _cdar_blocks(::Nothing) = _NO_CDAR_BLOCKS
 
 function _outside_cdar_support(problem, x)
     for block in _cdar_blocks(_centering_state(problem.reparametrizer))
+        iszero(block.sigma) && continue
         sigma = BRM._adaptive_cdar_sigma(block, x)
         if (iszero(sigma) || sigma == Inf) && isfinite(x[block.sigma])
             length(x) == LogDensityProblems.dimension(problem) ||
@@ -3329,22 +3339,24 @@ scale `sigma * sqrt(1 - rho)` (`sigma` for an island) and location
 `c=0` is the emitted frame. Car cells follow every other joint cell in the pair
 order: `:icar` cells in emitted `phi` order, `:bym2` cells in sorted area order.
 
-For a `cdar` walk, a finite proposal whose constrained marginal standard
-deviation rounds to zero or infinity has log density `-Inf` in every frame.
-`cdar_coordinates` chooses its frame.
+For a `cdar` walk, `cdar_coordinates` chooses the frame. Both frames accept a
+fixed marginal SD (`sd(mu, cdar(t)) = value`) without adding a coordinate.
+For a sampled SD, a finite proposal whose constrained marginal standard
+deviation rounds to zero or infinity has log density `-Inf` in either frame.
 
 `cdar_coordinates = :level` (the default) samples each walk in level-path
 coordinates behind a fixed map, then adapts them with WarmupHMC's own
 Markov-chain and pair selection (`WarmupHMC.ComposedReparametrization`). In a
 panel the data pin the sum of the intercept, the groups' common effect and the
-path, not each piece. The fixed map therefore samples, per path group, the
-absolute level `m + state[t]`. Here `m` is the group's constant level: its
+path. Each path group therefore starts at the absolute level `m + state[t]`.
+The chain treats `m` as an offset so that tiny innovations survive the
+conversion to model coordinates. The group's constant level `m` includes its
 predictor's population coefficients, categorical levels and numeric columns
 projected on the group's rows (the projection of hierarchical centring), plus
 the common effect of every random-effect block with an intercept margin on the
 same predictor. An orthogonal reflection splits such a block's levels into
 that common coordinate (kept fixed) and contrasts. The contrasts are adapted
-pairs, standardized (`c = 0` targets them). The path's scale coordinate is
+pairs, standardized (`c = 0` targets them). A sampled scale coordinate is
 shifted to the innovation SD `sigma * sqrt(1 - rho^2)` (for other bounds, the
 same additive shift of the unconstrained coordinate). The authored prior on
 `sigma` and the whole model are unchanged, and returned draws are in the
@@ -3407,7 +3419,11 @@ own sampled scale as a `WarmupHMC.ScaleCentered` midpoint. BRM's scoring reads
 such a source, and scores such a candidate, at the cell's log-scale through
 `WarmupHMC.centering_at`. A cell that reads no other cell and that no other
 cell reads scores exactly as WarmupHMC's own score; a correlated block's cell
-still uses no other cell's control. WarmupHMC refuses `scale_centering` for the wrappers
+still uses no other cell's control. With WarmupHMC 0.3.47 or later,
+`scale_centering = true` also widens `cdar_coordinates = :level` Markov chains
+with scale-dependent midpoints; Enzyme reverse differentiation requires the
+dogfood build carrying `:boxed_constant_argument_slot` (`5296a321` or later).
+WarmupHMC refuses `scale_centering` for the wrappers
 of `ranef_order = :learned`, sampled totals and `s2z_rule = :fisher`: their
 window rule chooses every control itself, so no per-cell midpoint reaches it.
 

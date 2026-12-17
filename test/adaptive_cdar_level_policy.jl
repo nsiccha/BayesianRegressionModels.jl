@@ -230,6 +230,29 @@ const WALKED_SB = build(WALKED, :sb)
     end
 end
 
+@testset "scale_centering = true widens cdar level chains without mutating the wrapper" begin
+    model, problem, kw = SHARED_SB
+    wrapped = wrap(model, problem, kw)
+    before = WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(wrapped))
+    result = WarmupHMC.adaptive_warmup_mcmc(Xoshiro(0x20261216), wrapped;
+        n_draws=20, n_evaluations=300, stepsize_adaptation_limit=20,
+        max_tree_depth=7, progress=nothing, monitor_ess=false,
+        scale_centering=true)
+    @test size(result.posterior_position, 1) == LDP.dimension(problem)
+    @test size(result.posterior_position, 2) >= 20
+    @test all(isfinite, result.posterior_position)
+    @test result.total_evaluation_counter > result.first_pass.total_evaluation_counter > 0
+    @test result.selected_centering.composed
+    @test result.selected_centering.fixed.definition === :brm_cdar_deviations_v2
+    chain = only(result.selected_centering.indexed.chains)
+    @test haskey(chain, :midpoint) && haskey(chain, :kappa)
+    @test length(chain.midpoint) == 3 && length(chain.kappa) == 3
+    @test all(!isnan, chain.midpoint) && all(isfinite, chain.kappa)
+    # The caller's wrapper remains on constant controls.
+    @test isnothing(only(WarmupHMC.reparametrizer(wrapped).indexed.chains).curves)
+    @test isequal(WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(wrapped)), before)
+end
+
 # Decision 08pzxwi: "Existing warm-up checkpoints need an explicit
 # map-compatibility check." A level-frame checkpoint resumes with the same
 # controls; a checkpoint of either frame is refused before sampling by a
@@ -263,10 +286,53 @@ end
     @test all(s -> s.phi == 1 .- s.c, again.chains)
 end
 
+const FIXED_SD = @brm(DATA, begin
+    mu ~ 1 + (1 | g) + cdar(t; by=world)
+    sd(mu, cdar(t)) = 0.5
+    y .~ Normal.(mu, 1)
+end)
+
+@testset "fixed marginal SD in both cdar frames ($backend)" for backend in (:sb, :rk)
+    model, problem, kw = build(FIXED_SD, backend)
+    names = backend === :sb ? StanBlocks.BridgeStan.param_unc_names(problem.model) :
+        String.(ReactiveKernelsPPL.coordinate_names(model.model.layout))
+    cells = adaptive_centering_cells(model, names; kw..., cdar_coordinates=:innovations).cells
+    walk = filter(c -> c.family === :cdar, cells)
+    @test length(walk) == 3
+    @test all(c -> c.scale.sigma == (; coordinate=0, lower=0.5, upper=0.5), walk)
+    rho = first(walk).scale.rho.coordinate
+    @test rho > 0
+
+    for cdar_coordinates in (:level, :innovations)
+        wrapped = wrap(model, problem, kw; cdar_coordinates, centeredness=0.4)
+        check_exact(wrapped, problem)
+        @test count(r -> r.family === :cdar, adaptive_centering_controls(wrapped, model)) == 3
+    end
+
+    # A self-consistent change of variables could still use the wrong scale.
+    # At rho = 1/2, a unit initial shock decays geometrically in the level map.
+    level = wrap(model, problem, kw)
+    effects = [c.effect for c in walk]
+    x = zeros(length(names))
+    x[effects[1]] = 1
+    _, source = WarmupHMC.InverseFunctions.inverse(WarmupHMC.reparametrizer(level))(x)
+    @test source[effects] ≈ [0.5, 0.25, 0.125]
+    # In the innovations frame each cell uses its own marginal spread.
+    innovations = wrap(model, problem, kw; cdar_coordinates=:innovations, centeredness=1.0)
+    x[effects] .= 1
+    _, source = WarmupHMC.InverseFunctions.inverse(WarmupHMC.reparametrizer(innovations))(x)
+    @test source[effects] ≈ 0.5 .* sqrt.([1.0, 1.25, 1.3125])
+
+    # Even though the marginal scale cannot underflow, the innovation scale can.
+    x[rho] = 1600
+    @test Base.invokelatest(LDP.logdensity, level, x) == -Inf
+    value, gradient = Base.invokelatest(LDP.logdensity_and_gradient, level, x)
+    @test value == -Inf && axes(gradient) == axes(x)
+end
+
 # Decision 08pzxwi asks the level frame to cover supported scale bounds: a
 # `Uniform`-bounded walk scale and persistence, and a Student-t common block
-# (per-level mixing in its reflection). A known marginal SD is refused by the
-# block builder of either frame (`_adaptive_cdar_centering_blocks`), as before.
+# (per-level mixing in its reflection).
 const BOUNDED = @brm(DATA, begin
     mu ~ 1 + (1 | g) + cdar(t; by=g, cor=C)
     sd(:, cdar(t)) ~ Uniform(0.05, 2.0)

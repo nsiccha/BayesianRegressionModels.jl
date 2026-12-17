@@ -36,7 +36,8 @@ no external compiler.
 `rk_cpp_data.jl` checks the `RKBRMI` first-fit C++ data entry surface
 (`entry_data(rk; derived=false)`, `entry_kernel(rk; want=:data)`,
 `cpp_entry(rk; want=:data)`, and `cpp_source(rk; want=:data)`): declaration-only
-inputs on the HSGP + RW + vector-parameter toy model (native and compiled C++17
+inputs for ordinary and multi-membership groups, group codes across label sets
+in compiled C++17, the HSGP + RW + vector-parameter toy model (native and compiled C++17
 end-to-end against `:sampler` across changed sizes and kernels), single-output
 and zero-output models, broader BRM constructs (computed vector/matrix extents,
 fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
@@ -84,11 +85,21 @@ a model value of the same name, and checks that SBBRMI refuses the comprehension
 by name. The nested case requires Enzyme's `reverse_phi_anything_bytes` repair
 for `collect` of a flattened generator.
 
+`field_access.jl` checks that a bare index in `state[:, 1]` leaves the range
+in `x[1:3]` intact. It checks the builder's columns, the bound range, the
+printed model and the compiled Stan density and gradient. `rk_range_colon_reads.jl`
+checks both axes, including replay with changed range endpoints.
+
+`normal_cdf_location_scale.jl` compares the density and gradient on each
+backend with Julia for StatsFuns' three-argument `normcdf` and `norminvcdf`
+in model expressions and plate cells. It also checks zero and negative scales.
+
 `vector_literals.jl` checks that a list `[a, b]` of vectors in a model-scope
-value holds the vectors, as in Julia: `reduce(vcat, …)`, `reduce(hcat, …)`,
+value holds the vectors, as in Julia. It covers `reduce(vcat, …)`, `reduce(hcat, …)`,
 `stack`, `sum`, an indexed list, data columns alone and formula predictors.
 RKBRMI's density and gradient are compared with plain Julia, and SBBRMI must
-refuse each list by name when it is built. It also checks lists of numbers,
+refuse each list by name when it is built. It checks the same distinction
+inside a `@plate` cell, lists of computed numbers passed to a dotted law,
 `vcat(a, b)`, a list per row (`vcat.`), and that a mixture's law says whether
 its rows share their weights, on both backends where both run the form. A
 fitted state with the program BRM 0.3.0 exported must replay when its list
@@ -102,6 +113,16 @@ that a `@scan` block and a pruned cell are read the same way.
 
 ```sh
 julia --project=test test/cell_matrix_functions.jl
+```
+
+`prior_entrywise.jl` compares the laws of declared vectors and matrices with
+plain Julia: the dotted product, quotient, power and functions beside the matrix
+product and the matrix power. It checks the compiled Stan model, and RKBRMI with
+its gradient for the laws RKBRMI takes: those of declared arrays alone and of
+data alone.
+
+```sh
+julia --project=test test/prior_entrywise.jl
 ```
 
 `julia_generator_scope.jl` checks that comma-separated ranges read the
@@ -593,6 +614,11 @@ replay from a serialized partial and from disk. It needs ReactiveKernelsPPL
 0.1.98 or later. The `setup_env.jl` pin also carries the selective-window
 capture-footprint repair, covered by `smc_window_selective_api.jl`.
 
+Run `julia --project=test test/fitted_constants.jl "a component"` to check
+component constants on both backends. These tests cover arguments used only
+inside `constant(...)`, name collisions with module globals, evaluation once
+per call, and replay with changed data.
+
 `scoped_components.jl` checks function-style BRM components with independent
 local priors, explicit shared inputs, nested calls, vector results, and plate
 cells. It compares normalized densities and native Reverse gradients with
@@ -799,7 +825,9 @@ late parameter dependencies, cell-local name collisions, scan-local names,
 and compiled Stan/native density and gradient agreement with an independent oracle.
 `plate_vector_capture.jl` checks that `v[i] + sum(v)` uses the full vector in
 the sum. It compares RKBRMI and compiled Stan with a Julia density and analytic
-gradient, then checks a cross-subject predictor read and nested lexical scopes.
+gradient, then checks a cross-subject predictor read and nested lexical scopes,
+and that a prior address such as `length_scale(field, gmrf(…, time[p]), time)`
+leaves the slice `time[p]` its own name (snag `gmrf-cell-field-0112d4b3`).
 `rk_multigroup_replay.jl` checks coordinate multigroup HSGPs across changing
 windows, including data-free state serialization, shared weight identities,
 new and returning labels, reordered levels, cached binder validation, frozen
@@ -1603,6 +1631,18 @@ model's transformed Stan data bit for bit, follows frozen and refitted
 coefficient's name. On RKBRMI the records equal the graph's own transformed
 values, a frozen replay keeps them, and an `&` operand is refused by name.
 
+`generated_names.jl` checks the names of formula terms over expressions
+(`zscale(log(w))` is `zscale_log_w`): the spelling of each kind of expression,
+the same names and emitted programs for one function defined in two run-time
+modules, priors written on the names, and the refusal of a name that also means
+something else, in both term orders. All of it runs on SBBRMI and RKBRMI.
+
+`formula_reductions.jl` checks `sum(x)`, `mean(x)` and the other whole-value
+reductions in formula terms: the compiled Stan and RK densities equal those of
+the same model over columns computed by hand, a replay reduces the new data, a
+reduction alone is refused as a term, and a transform of an `mi(...)` column
+fits the right constants.
+
 `plate_index_into.jl` checks `indexin(idx[rows[i]], target[i])`, an index
 vector into another grouping's entries: the per-subject positions equal
 hand-rebased pre-grouped columns on BridgeStan and RK,
@@ -2143,12 +2183,13 @@ the batch's largest unit weight, keeps its globals moving on the same model.
 (`_brm_svi_exploration_global_step!`): two coordinates with scales 1 and 0.01
 given the same gradient on their rows of Β move them 1 : 0.01, μ and ρ step
 exactly as `_brm_svi_step!` steps them, and with no rank part the step is
-`_brm_svi_step!` to the last bit. Its polishing step
-(`_brm_svi_polish_global_step!`) moves μ 1 : 0.01 too where a rank column couples
-the two coordinates (the whitened step moves the second along the column, more
-than ten times as far), and with no rank part it is
+`_brm_svi_step!` to the last bit. Its settling and polishing step
+(`_brm_svi_polish_global_step!`) moves μ along a ridge even as the diagonal
+scale shrinks, while a gradient across the ridge takes only the diagonal step.
+The shared move stays bounded on restarting Adam with many coordinates or
+aligned columns. With no rank part the step is
 `_brm_svi_whitened_global_step!` to the last bit. In settling and polishing Β's
-rows step `_brm_svi_rank_step_ratio` (0.2 at the defaults) times as far as μ's, and
+rows retain the `_brm_svi_rank_step_ratio` cap (0.2 at the defaults), and
 a mean-field step ignores that factor. On `svi_gauss_model` (200 subjects, batches of
 4), 15,000 iterations of exploration leave every global's sd below 1.2 times the
 NUTS sd and its mean within one NUTS sd; with the absolute step (0.2.242 and earlier) one
@@ -2738,6 +2779,15 @@ matrices are described, in English and German, apart from their dotted calls.
 julia --startup-file=no --project=test test/description_dotted_calls.jl
 ```
 
+`description_products.jl` checks the signs of products: `M .* B` of two arrays
+is written with ⊙, and a matrix product or a product with a number with a dot,
+at model scope, in a `@plate` cell and in a sum over its rows. It runs under the
+test project:
+
+```sh
+julia --startup-file=no --project=test test/description_products.jl
+```
+
 `description_link_callables.jl` describes the `logit` and `logistic` links as
 the fitted model evaluates them, in English and German: a formula's
 `logit(p) ~ 1 + x`, and a cell's `logistic(eta[i])`, `logistic.(u[i])` and
@@ -2995,12 +3045,20 @@ source. Those pages find the declaration and the helper prelude by text markers
 such as `StanBlocks.@deffun @juliacompat begin`, so a changed marker fails here
 and not only in the Docs workflow. It also checks the Stan pane with `stanc`.
 On ReactiveKernels 0.1.180 or later it checks that the JAX pane holds the
-emitted module rather than the emission error. Its first testset renders the
-joint grouping-projection example of `docs/src/terms-reference.md`. While the
-exporter refuses that model (ReactiveKernels todo `0lmbc0a`), the test
-requires the JAX pane to read "This model has no JAX module yet." followed by
-the exporter's own `JAXEmissionError`, not a particular message. Once the
-model translates, it requires the emitted module.
+emitted module rather than the emission error.
+
+The same file checks both comparisons in `docs/src/adaptive-centering.md`
+(Eight Schools and HSGP). It finds Stan by language, runs `stanc`, and checks
+that the displayed SLIC body calls the configured submodels shown above it.
+For the grouping projection in `docs/src/terms-reference.md`, the JAX pane
+must show the emitted module or the exporter's own `JAXEmissionError`.
+
+The page tests load `Main.BRMDocsComparisons` once, as Documenter does.
+Run them together with
+
+```sh
+julia --project=test test/run.jl docs_model_pages renewal_docs_page space_time_fields_docs_page variational_inference_docs_page
+```
 
 `api_docstrings.jl` parses every `@docs` block in `docs/src/api.md` and verifies
 that each listed binding has a docstring registered in `BayesianRegressionModels`
@@ -3198,6 +3256,10 @@ Its observed model compares complete printed RK replay, ordinary Reverse and
 an independent normalized oracle with compiled same-BRMI Stan on distinct
 subject, ECG-row and response axes. Omitted-data geometry checks do not claim
 native prior-draw execution.
+`rk_membership_rows.jl` checks that multiple-membership intercepts use the
+member columns when a response is omitted. It compares both predictors on
+shorter designs through live and saved-state replay with resampled groups,
+and checks the precedence of covariates and declared consumer axes.
 `rk_monotonic_consumer.jl` combines sampled monotonic contrasts and an HSGP
 on operation rows consumed by a subject kernel. It checks complete source and
 artifact replay, independent density/all-gradient oracles, compiled same-BRMI
@@ -3771,6 +3833,14 @@ sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
 
+`rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
+as the fused broadcast `(-).(x)`: the printed program parses back to the one
+RKBRMI runs, and the joint gradient of a model-scope `exp.(-exp.(eta))` is the
+priors' score where `exp(eta)` overflows, not `NaN`. A fitted state exported
+with the earlier `-x` replays and re-exports the fused program; any other
+change of the statement is refused. Run it with
+`julia --project=test test/rk_fused_negation.jl`.
+
 `laplace_domain_errors.jl` puts a logarithmic support boundary across a Newton
 trial in ordinary and sum cells, with exact and matrix-free solvers. It checks
 that the affected block backtracks while an independent block takes its full
@@ -3870,6 +3940,14 @@ model-scope assignments (`s = sum(M[2:3, :])`, `s = sum(M[:, 2:3])`,
 `s = sum(v[2:3])`) are checked the same way; ReactiveKernelsPPL reads them as
 slices from 0.1.400 (snag `rkppl-literal-ra-386ee72e`). Run it with
 `julia --project=test test/run.jl rk_range_colon_reads changelog`.
+
+## Stan data rebinding
+
+`sb_rebind_guard.jl` checks the StanBlocks errors for stale preprocessed
+columns, including descriptor calls and rewritten models. It evaluates a
+fixed draw in BridgeStan before and after replay. Run it alongside the
+group-index cross-validation check with
+`julia --project=test test/run.jl sb_rebind_guard sbbrmi_cv_stan_data`.
 
 ## One-time bootstrap
 

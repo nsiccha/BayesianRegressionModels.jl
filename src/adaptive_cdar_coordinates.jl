@@ -308,19 +308,22 @@ end
 # `offset[p]` is in the independent spatial basis: L \ predictor_level for
 # a correlated term, predictor_level for an independent one. These routines
 # only write the walk's owned coordinates and return their log-Jacobian.
+# Omit the offset for paths already expressed as deviations from that level.
 function _adaptive_cdar_level_to_innovations!(y, x,
-        block::_CDARAdaptiveCenteringBlock, offset)
+        block::_CDARAdaptiveCenteringBlock, offset=nothing)
     P, W = block.n_groups, block.n_steps
-    length(offset) == P || throw(DimensionMismatch("one cdar offset per path required"))
+    isnothing(offset) || length(offset) == P ||
+        throw(DimensionMismatch("one cdar offset per path required"))
     ls, lq = _adaptive_cdar_frame_scales(block, x)
     rho = _adaptive_cdar_rho(block, x)
     for p in 1:P
+        m = isnothing(offset) ? zero(eltype(x)) : offset[p]
         j = block.effects[p]
-        prev = x[j] - offset[p]
+        prev = x[j] - m
         y[j] = prev * exp(-ls)
         for t in 2:W
             j = block.effects[p + (t - 1) * P]
-            cur = x[j] - offset[p]
+            cur = x[j] - m
             y[j] = (cur - rho * prev) * exp(-lq)
             prev = cur
         end
@@ -331,22 +334,24 @@ function _adaptive_cdar_level_to_innovations!(y, x,
 end
 
 function _adaptive_cdar_innovations_to_level!(y, x,
-        block::_CDARAdaptiveCenteringBlock, offset)
+        block::_CDARAdaptiveCenteringBlock, offset=nothing)
     P, W = block.n_groups, block.n_steps
-    length(offset) == P || throw(DimensionMismatch("one cdar offset per path required"))
+    isnothing(offset) || length(offset) == P ||
+        throw(DimensionMismatch("one cdar offset per path required"))
     h = _adaptive_cdar_log_complement(block, x)
     ls = iszero(block.sigma) ? log(block.sigma_lower) :
         _adaptive_log_constrain(x[block.sigma], block.sigma_lower, block.sigma_upper)
     lq = ls + h
     rho = _adaptive_cdar_rho(block, x)
     for p in 1:P
+        m = isnothing(offset) ? zero(eltype(x)) : offset[p]
         j = block.effects[p]
         prev = exp(ls) * x[j]
-        y[j] = offset[p] + prev
+        y[j] = m + prev
         for t in 2:W
             j = block.effects[p + (t - 1) * P]
             prev = rho * prev + exp(lq) * x[j]
-            y[j] = offset[p] + prev
+            y[j] = m + prev
         end
     end
     iszero(block.sigma) || (y[block.sigma] = x[block.sigma] + h)
@@ -417,39 +422,17 @@ function _adaptive_cdar_projected_value(x, location::_CDARFixedLocation, p::Int)
     value
 end
 
-function _adaptive_cdar_fixed_location(x, location::_CDARFixedLocation, commons)
-    P = size(location.weights, 1)
-    out = zeros(eltype(x), P)
-    for p in 1:P
-        out[p] = _adaptive_cdar_projected_value(x, location, p)
-    end
-    for k in eachindex(location.common_blocks)
-        value = _adaptive_cdar_common_mean(commons[location.common_blocks[k]],
-                                          x, location.common_terms[k])
-        for p in 1:P
-            out[p] += location.common_weights[p, k] * value
-        end
-    end
-    out
-end
-
+# The adaptive chains own the baseline. Pass only deviations across the
+# stage boundary, so neither direction has to undo a rounded addition.
 function _adaptive_cdar_fixed_to_model!(y, x, frame::_CDARFixedFrame)
     copyto!(y, x)
-    # Decode the scale coordinates before reading any other block's scale or
-    # offset: a group's derived scale may read a path's marginal SD. Keep its
-    # common/contrast coordinates untouched until every offset has been read.
-    hyper = copy(x)
-    for block in frame.paths
-        iszero(block.sigma) ||
-            (hyper[block.sigma] -= _adaptive_cdar_log_complement(block, x))
-    end
     jac = zero(eltype(x))
-    for (block, location) in zip(frame.paths, frame.locations)
-        offset = _adaptive_cdar_fixed_location(hyper, location, frame.commons)
-        jac += _adaptive_cdar_level_to_innovations!(y, x, block, offset)
+    for block in frame.paths
+        jac += _adaptive_cdar_level_to_innovations!(y, x, block)
     end
+    # A group's derived scale may read a path's decoded marginal SD.
     for block in frame.commons
-        jac += _adaptive_cdar_common_to_model!(y, hyper, block)
+        jac += _adaptive_cdar_common_to_model!(y, y, block)
     end
     jac
 end
@@ -460,19 +443,15 @@ function _adaptive_cdar_fixed_from_model!(y, x, frame::_CDARFixedFrame)
     for block in frame.commons
         jac += _adaptive_cdar_common_from_model!(y, x, block)
     end
-    # Offsets read common coordinates with the original hyperparameters. A
-    # later path must not see an earlier path's already-shifted scale.
-    hyper = copy(y)
-    for (block, location) in zip(frame.paths, frame.locations)
-        offset = _adaptive_cdar_fixed_location(hyper, location, frame.commons)
-        jac += _adaptive_cdar_innovations_to_level!(y, x, block, offset)
+    for block in frame.paths
+        jac += _adaptive_cdar_innovations_to_level!(y, x, block)
     end
     jac
 end
 
 # Keep the projector's sparse support. In particular a separate categorical
-# coefficient per group needs one entry per group. Sorting the keys preserves
-# the same summation order for the full map and a single chain.
+# coefficient per group needs one entry per group. Sorting the keys gives
+# each chain a deterministic summation order.
 function _adaptive_cdar_projection_weights(projection)
     P = size(projection.factors, 2)
     groups, keys_, values = Int[], Tuple{Int,Int}[], Float64[]

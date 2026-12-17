@@ -328,7 +328,6 @@ end
 # an ordinary Julia closure with its model captures bound to probe values.
 _brm_probe_value(body::_BRMInlineBody, _cache) = body
 function _brm_probe_value(x::NamedColumn, cache)
-    _brm_is_colon(x) && return Colon()
     backing = parent(x)
     backing isa MissingColumn && return _brm_probe_unbound(x, cache)
     backing isa DataColumn && return parent(backing)
@@ -345,7 +344,7 @@ function _brm_probe_value(x::NamedColumn, cache)
             return _brm_probe_plate_output(name(x), x, cache)
         if backing isa ExprColumn{typeof(~)}
             call = last(getargs(backing))
-            call isa ExprColumn{BRMComponent} && return _brm_probe_component(call)
+            call isa ExprColumn && getf(call) isa BRMComponent && return _brm_probe_component(call)
         end
         # A sampled value or a formula predictor.
         shape = _brm_operand_shape(x)
@@ -357,7 +356,7 @@ end
 # Whole-array calls and products have their own nodes. The remaining
 # elementwise nodes already passed the Julia syntax check on their operands.
 function _brm_probe_value(x::ExprColumn, cache)
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f)) && return nothing
     # A distribution inside a computed value is an ordinary call, e.g.
     # censored_pmf(Gamma(exp(a), 1); D=4). Sampled declarations were replaced
@@ -401,6 +400,13 @@ function _brm_probe_call(f, args, kwargs)
     shape = Base.invokelatest(_brm_stan_return_shape, f, args; kwargs...)
     shape isa Tuple || throw(MethodError(f, args))
     isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)
+end
+
+# A design can omit a scalar supplied by the fitted state. Once it is
+# bound, decide the pending product as the builder does for a forward read.
+function _brm_rebind_value(x::ExprColumn{typeof(_brm_pending_product)}, frame::_BRMRebindFrame)
+    a, b = map(arg -> _brm_rebind_value(arg, frame), getargs(x))
+    _brm_assignment_product(*, false, a, b)
 end
 
 function _brm_rebind_value(x::ExprColumn{F}, reads::_BRMForwardReads) where
@@ -499,7 +505,10 @@ function _brm_data_value(read, x::ExprColumn)
     any(isnothing, args) && return nothing
     kwargs = map(read, getkwargs(x))
     any(isnothing, values(kwargs)) && return nothing
-    getf(x)(args...; kwargs...)
+    f = getf(x)
+    # `x .* w` and `exp.(A)` are the plain nodes of `*` and `exp`.
+    _brm_is_dotted(x) && isempty(kwargs) && _brm_is_elementwise_builtin(f) ?
+        broadcast(f, args...) : f(args...; kwargs...)
 end
 
 # A column can supply new predictor rows and still belong to a prior

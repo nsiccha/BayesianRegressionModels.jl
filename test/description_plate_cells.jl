@@ -17,6 +17,34 @@ no_input_bindings(r) = !any(p -> startswith(p, "Cell input"), r.prose) &&
     !any(e -> startswith(e, "a_{") || occursin("\\mathcal K", e) || occursin("ragged", e) ||
         occursin("\\mathrm{nothing}", e), r.equations)
 
+@testset "a plate ordinal in a local subscript and in arithmetic" begin
+    data = (; A=[0.1 0.2; 0.3 0.4], B=[1.0 2.0; 3.0 5.0], u=[0.2, 0.5])
+    indexed = @brm data begin
+        s ~ Exponential(1)
+        @plate for i in eachindex(u)
+            N = A .* B
+            u[i] ~ Normal(N[i, 1], s)
+        end
+    end
+    linear = @brm data begin
+        a ~ Normal(0, 1)
+        @plate for step in eachindex(u)
+            u[step] ~ Normal(a * step, 1.0)
+        end
+    end
+    for language in (:en, :de)
+        texts = description_texts(language)
+        matrix = describe(indexed; texts)
+        @test matrix.complete
+        @test any(e -> occursin(raw"{\mathrm{u}}_{i}\sim", e) &&
+            occursin(raw"{\mathrm{u\_cell.N}}_{i,1}", e), matrix.equations)
+        number = describe(linear; texts)
+        @test number.complete
+        @test any(e -> occursin(raw"{\mathrm{u}}_{\mathit{step}}\sim", e) &&
+            occursin(raw"\mathrm{a} \cdot \mathit{step}", e), number.equations)
+    end
+end
+
 const TOTALS = let rng = Xoshiro(1)
     units, years = 24, 3
     district = string.("d", 1 .+ (0:units-1) .÷ 6)

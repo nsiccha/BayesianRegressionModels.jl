@@ -227,7 +227,7 @@ function brm_svi_checkpoint(fit)
     if get(d, :field_projection, nothing) !== nothing
         layout = merge(layout, (; field_projection=d.field_projection))
     end
-    factors = _rk_svi_factors(m.backend, m.unit)
+    factors = _brm_svi_factors(m)
     BRMSVIState(3, deepcopy(state), _brm_svi_source_id(m.backend),
         copy(m.view.coordinates[d.globals]),
         _brm_svi_global_record(m, d.q, d.globals, factors),

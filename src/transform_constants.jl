@@ -27,8 +27,8 @@ Each record is
 
 - `name` — the transformed value's name, which is also its population
   coefficient label (`:standardize_age_yr` for `standardize(age_yr)`). An
-  expression inner has a hashed name (`:zscale_expr_301a4a5c` for
-  `zscale(log(w))`); list the records to find it by `source`. A per-group
+  expression inner is spelled in words (`:zscale_log_w` for
+  `zscale(log(w))`, `:zscale_w_div_10` for `zscale(w / 10)`). A per-group
   field read at row positions, `standardize(age_yr)[subject]`, is
   `:standardize_age_yr_subject`; its constants are fitted over `age_yr` and
   each row's value is `(age_yr[subject] - center) / scale`.

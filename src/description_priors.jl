@@ -1,10 +1,15 @@
 # Effective priors share the emitter's selector resolver. Never reinterpret
 # selector precedence in a reporting consumer.
-function _brmd_prior(d, id, expression, support, source, anchors, notation, texts;bindings=(),cell=nothing)
-    env = _brmd_environment(d, id, :prior, (), _brmd_constants(d.plan), notation, texts)
+function _brmd_prior(d, id, expression, support, source, anchors, notation, texts;bindings=(),cell=nothing,
+        emitted=expression,shape_probe=Ref{Any}(nothing))
+    env = _brmd_environment(d, id, :prior, (), _brmd_constants(d.plan), notation, texts;shape_probe)
     isempty(bindings) || (env=merge(env,(;bindings)))
     # A cell latent's prior reads in the cell's names, as its statement does.
-    isnothing(cell) || (env=last(_brmd_cell_environment(cell.column,env,(:prior,id...,:cell);owner=cell.owner)))
+    # `emitted` is its law with the names of the data `expression` writes out.
+    if !isnothing(cell)
+        env=last(_brmd_cell_environment(cell.column,env,(:prior,id...,:cell);owner=cell.owner))
+        _brmd_cell_products!(env.products,emitted,expression,env.factors)
+    end
     if expression isa ExprColumn
         support=merge(support,(; (k=>_brmd_snapshot(v) for (k,v) in pairs(getkwargs(expression))
             if k in (:lower,:upper))...))
@@ -373,31 +378,42 @@ end
 
 # A top-level declaration's own family and keywords, with data substituted.
 function _brmd_declared_prior(d,logical,declaration,anchors,notation,texts;cell=nothing)
-    law = _brmd_family_by_law(d,declaration)
-    isnothing(law) || return _brmd_prior(d,logical,law,declaration.constraints,
+    law = _brmd_authored_law(d,declaration)
+    _brmd_has_family_by(law) && return _brmd_prior(d,logical,law,declaration.constraints,
         (; kind=:declaration, family=family_by),anchors,notation,texts;cell)
     f = _brmd_binding(declaration.family,d.plan.model.mod)
-    raw = Expr(:call,declaration.family,Expr(:parameters,
-        (Expr(:kw,k,_brmd_substitute(v,d.plan.data)) for (k,v) in pairs(declaration.keywords))...),
-        (_brmd_substitute(a,d.plan.data) for a in declaration.arguments)...)
-    _brmd_prior(d,logical,raw,merge(_brmd_support(f),declaration.constraints),
-        (; kind=:declaration, family=f),anchors,notation,texts;cell)
+    support,source = merge(_brmd_support(f),declaration.constraints),(; kind=:declaration, family=f)
+    shapes = (; descriptor=d,shape_probe=Ref{Any}(nothing))
+    _brmd_has_entrywise_product(law,shapes) && return _brmd_prior(d,logical,law,support,source,
+        anchors,notation,texts;shapes.shape_probe)
+    emitted = Expr(:call,declaration.family,Expr(:parameters,
+        (Expr(:kw,k,v) for (k,v) in pairs(declaration.keywords))...),declaration.arguments...)
+    raw = _brmd_substitute(emitted,d.plan.data)
+    _brmd_prior(d,logical,raw,support,source,anchors,notation,texts;cell,emitted)
 end
 
-# A `family_by` prior is described as written, `family_by(code, D1, …, DK)`
-# with its bounds: what a backend emits for it (one slice of the vector per
-# law, a generated family for a scalar) is its lowering, not the model. A
-# declared vector's prior is its coordinates' law with vector arguments, as
-# every declared vector's is (`_brm_vector_prior(n, law)` is BRM's marker).
-function _brmd_family_by_law(d,declaration)
+# The law a declared parameter was written with, outside a cell. A declared
+# vector's or matrix's is its entries' law with array arguments, as it is
+# emitted (`_brm_vector_prior(n, law)` is BRM's marker).
+#
+# Two kinds of prior are described by it. A `family_by` prior is, with its
+# bounds: what a backend emits for it (one slice of the vector per law, a
+# generated family for a scalar) is its lowering, not the model. So is one that
+# multiplies two arrays entry by entry: the emitted law has no shapes to tell
+# that product by.
+function _brmd_authored_law(d,declaration)
     isempty(declaration.context) || return nothing
     brmi,target = d.plan.parent,declaration.target
     target isa Symbol && _brm_has_operation(brmi,target) || return nothing
     op = _named_op(_brm_operation(brmi,target))
     op isa ExprColumn{typeof(~)} || return nothing
     law = last(getargs(op,2))
-    law isa ExprColumn && getf(law) === _brm_vector_prior && (law = last(getargs(law)))
-    _brmd_has_family_by(law) ? law : nothing
+    law isa ExprColumn && getf(law) in (_brm_vector_prior,_brm_matrix_prior) &&
+        (law = last(getargs(law)))
+    law
 end
 _brmd_has_family_by(x::ExprColumn) = getf(x) === family_by || any(_brmd_has_family_by,getargs(x))
 _brmd_has_family_by(_) = false
+_brmd_has_entrywise_product(x::ExprColumn,env) = _brmd_entrywise_product(x,env) ||
+    any(a->_brmd_has_entrywise_product(a,env),(getargs(x)...,values(getkwargs(x))...))
+_brmd_has_entrywise_product(_,_env) = false

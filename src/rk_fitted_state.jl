@@ -31,7 +31,8 @@ what [`brm_fitted_state`](@ref) returns. It holds
   fitted from, and the data column each fit-role input copies, so a replay that
   resamples a grouping refits that grouping's values from its own data;
 - `fits`: the fits the planner computes in Julia (factor and `mo` level sets,
-  spline fits), keyed by what they fit;
+  spline fits), and which assignments produced data columns with what element
+  types, keyed by what they fit;
 - `constants`: the `name = constant(expr)` values;
 - `scalars` holds numeric scalar data inputs, including prior arguments and
   inputs of `constant(...)`, and raw data arrays read only by a prior in the

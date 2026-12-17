@@ -2755,10 +2755,9 @@ _brm_term_has_value(::typeof(gmrf)) = true
 # drop `rho_iso`/`sigma` entirely, while ungrouped terms keep the name as a
 # transformed-parameter deterministic (which `_brm_carrier_indices`
 # deliberately never selects). The sampled hyper coefficients resolve under
-# their own roles instead — the standard population-intercept / ranef-scale /
-# ranef-deviation vocabulary, scoped per hyper so the two hypers of one term
-# never collide:
+# their own roles, scoped per hyper so both predictors can use the same column.
 #   `:length_scale_intercept` / `:sd_intercept` (beta0; exactly 1),
+#   `:length_scale_slope_z` / `:sd_slope_z` (one coefficient for column z),
 #   `:length_scale_ranef_sd` / `:sd_ranef_sd` (sd; exactly 1),
 #   `:length_scale_ranef_z` / `:sd_ranef_z` (z; one per term group).
 # A role exists only for a hyper with a validated plan, and the intercept /
@@ -2782,6 +2781,10 @@ function _brm_hyper_role_bindings(plans)
         if p.intercept
             push!(names, Symbol(prefix, "_intercept"))
             push!(vals, nm.beta)
+        end
+        for column in p.slopes
+            push!(names, _brm_hyper_slope_role(p.hyper, column))
+            push!(vals, _sb_hyper_slope(p.hyper, column))
         end
         if !isempty(p.ranefs)
             push!(names, Symbol(prefix, "_ranef_sd"))
@@ -2855,7 +2858,7 @@ not term labels. Supported parameter roles are:
 | `mo1(...)` | `:simplex`, `:value` |
 | ungrouped `hsgp(...)` | `:length_scale`, `:sd`, `:basis_weights`, `:value` |
 | grouped `hsgp(...; by=...)` | `:length_scale`, `:sd`, `:value` |
-| `hsgp(...)` with hyper-predictor(s) | `:length_scale_intercept`, `:length_scale_ranef_sd`, `:length_scale_ranef_z`, `:sd_intercept`, `:sd_ranef_sd`, `:sd_ranef_z` — only the planned pieces — and `:value` |
+| `hsgp(...)` with hyper-predictor(s) | `:length_scale_intercept`, `:length_scale_slope_z` (for column `z`), `:length_scale_ranef_sd`, `:length_scale_ranef_z`, the corresponding `:sd_…` roles, and `:value` |
 | `dar(...)` | `:ar`, `:sd`, `:innovations`, `:value` |
 | `rw(...)`, `rw(...; order = 2)` | `:sd`, `:innovations`, `:value` |
 | `rw(...; sum_to_zero = true)` | `:sd`, `:structured`, `:value` |
@@ -3339,13 +3342,13 @@ _brm_categorical_effect_entries(d::BRMDescriptor, logical::Symbol, link) =
     _brm_categorical_effect_entries(d.plan, logical, link)
 
 function _brm_categorical_effect_entries(plan::GenerativePlan, logical::Symbol,
-                                         link)
-    op = linear_predictor_op(plan.parent, logical)
+                                         link; formula=plan.parent)
+    op = linear_predictor_op(formula, logical)
     isnothing(op) && return NamedTuple[]
     _, rhs = getargs(op, 2)
     emitted_lp = _brm_lp_emitted_name(logical, link)
     # The same first-match rule the emitter applies (`_sb_linear_predictor!`).
-    cellmeans_block = _brm_predictor_cellmeans_block(plan.parent, logical)
+    cellmeans_block = _brm_predictor_cellmeans_block(formula, logical)
     entries = NamedTuple[]
     for term in _brm_additive_terms(rhs)
         cellmeans = !isnothing(cellmeans_block) &&

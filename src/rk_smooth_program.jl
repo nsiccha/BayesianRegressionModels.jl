@@ -164,8 +164,9 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
         nothing
     words = _rk_hsgp_basis_words(v)
     locals = nothing
+    level_fits = Expr[]
     if haskey(options, :group_index) || !isempty(hyper_plans)
-        call, locals = _rk_ast_hsgp_grouped(definitions, term, inputs, floors, extent,
+        call, locals = _rk_ast_hsgp_grouped(definitions, level_fits, term, inputs, floors, extent,
             taken, bindings; reads=Any[term.columns..., _rk_hsgp_mask_actuals(term)...],
             laws=_rk_states_law(laws, "brm_grouped_hsgp") ? laws : nothing)
         push!(statements, Expr(:call, :~, id, call))
@@ -196,7 +197,7 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
             multiply === nothing ? "" : "multiplied")
     end
     statements = _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base;
-        cell=collection_cell, laws)
+        cell=collection_cell, laws, extra_fitted=level_fits)
     # The flat form minted names for values this program does not hold.
     held = _rk_source_symbols!(Set{Symbol}(), Any[statements..., definitions[first_new:end]...])
     setdiff!(taken, setdiff(setdiff(taken, before), held))
@@ -1113,7 +1114,7 @@ end
 # statement binds one name, so a pair of values is bound whole and then read by
 # position. Returns the term's two statements.
 function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, base;
-        cell::Bool=false, laws=nothing)
+        cell::Bool=false, laws=nothing, extra_fitted=Expr[])
     fitted, derived, draw = first(statements), statements[2:end-1], last(statements)
     call = draw.args[3]
     callee, actuals = call.args[1], collect(Any, call.args[2:end])
@@ -1223,6 +1224,6 @@ function _rk_ast_enclose_hsgp!(definitions, taken, statements, first_new, id, ba
         _rk_record_law!(laws, name, Any[_rk_rename_symbols(statement, renames)
             for statement in overlay.statements])
     end
-    Expr[fitted, Expr(:call, :~, draw.args[2],
+    Expr[fitted, extra_fitted..., Expr(:call, :~, draw.args[2],
         Expr(:call, name, read_actuals..., kept_actuals...))]
 end

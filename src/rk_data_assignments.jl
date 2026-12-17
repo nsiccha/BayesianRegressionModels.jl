@@ -83,6 +83,12 @@ function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
         _rk_fit_scalar!(derived, columns, taken, x, raw[x])
     twin(x::Expr) = Expr(x.head, map(twin, x.args)...)
     twin(x) = x
+    # A formula term's column of the same name is planned already.
+    for spec in derived
+        spec.name in order && !Meta.isexpr(spec.expression,
+            (:_rk_data_assignment, :_rk_data_preparation, :_rk_fit_input)) &&
+            _brm_generated_name_taken("RK backend", spec.name)
+    end
     for name in order
         push!(derived, _RKDerivedSpec(live(name),
             Expr(:_rk_data_assignment, live(lowered[name])), name))
@@ -364,13 +370,14 @@ end
 # literals as written, any other call on whole arrays. A data column, another
 # data-only assignment and a numeric scalar data field are read by name.
 _rk_lower_data_assignment(x, _assignments, _constants, _raw, _used) = x
+# The whole dimension of an index, `d[:, 2]`, as written.
+_rk_lower_data_assignment(::Colon, _assignments, _constants, _raw, _used) = :(:)
 function _rk_lower_data_assignment(x::NamedColumn, assignments, constants, raw, used)
-    _brm_is_colon(x) && return :(:)
     key = name(x)
     backing = parent(x)
-    if backing isa DataColumn
+    value = _brm_julia_data(x)
+    if !isnothing(value)
         haskey(constants, key) && (push!(used, key); return key)
-        value = parent(backing)
         value isa AbstractArray || _rk_scalar_value(value) || return value
         raw[key] = value
         return key
@@ -384,14 +391,15 @@ function _rk_lower_data_assignment(x::NamedColumn, assignments, constants, raw, 
 end
 function _rk_lower_data_assignment(x::ExprColumn, assignments, constants, raw, used)
     lower(arg) = _rk_lower_data_assignment(arg, assignments, constants, raw, used)
-    f = _brm_is_colon(getf(x)) ? Colon() : getf(x)
+    f = getf(x)
     args = map(lower, getargs(x))
     kwargs = getkwargs(x)
     if isempty(kwargs)
         f === getindex && return Expr(:ref, args...)
         f === Base.vect && return Expr(:vect, args...)
-        # Negation is `-x`, as `_rk_value_expr!` writes it: RKPPL admits the
-        # dotted `.-` as subtraction only.
+        # Negation of data is `-x`: RKPPL admits the dotted `.-` as
+        # subtraction only. No derivative reads data, so unlike a model value
+        # (`_rk_value_expr!`) it need not fuse with the calls around it.
         f === (-) && length(args) == 1 && return Expr(:call, :-, only(args))
         haskey(_RK_DERIVED_BINOPS, f) && return Expr(:call, _RK_DERIVED_BINOPS[f], args...)
         haskey(_RK_DERIVED_CMP, f) && return Expr(:call, _RK_DERIVED_CMP[f], args...)

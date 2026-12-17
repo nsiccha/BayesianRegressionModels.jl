@@ -44,7 +44,7 @@ _brm_consumer_submodel(::StanBlocks.SubmodelFn) = true
 # its module binding is found by content, not identity.
 _brm_same_submodel(a::StanBlocks.SlicModel, b::StanBlocks.SlicModel) =
     a.mod === b.mod && isequal(a.model, b.model) && isequal(a.data, b.data) &&
-    isequal(a.observations, b.observations)
+    isequal(a.observations, b.observations) && isequal(a.derived, b.derived)
 
 function _brm_bound_submodel_name(value::StanBlocks.SlicModel)
     scope = value.mod
@@ -112,7 +112,7 @@ hand, so an operation that appears can be executed.
 | --- | --- | --- |
 | `:transpile` | `:stan` | always |
 | `:instantiate` | `:stan` | always |
-| `:fit` | `:stan` | the traced model has ≥1 parameter and ≥1 likelihood term |
+| `:fit` | `:stan` | the traced model has ≥1 parameter, ≥1 likelihood term and, from StanBlocks 0.2.110, no hold-out (`held_out=`, a forecast's omitted response, a `maybecv` mark) |
 | `:predict` | `:stan` | the Stan program emits ≥1 posterior-predictive draw **and** ≥1 BRM observation resolves to it |
 | `:pointwise_loglik` | `:stan` | the Stan program emits ≥1 pointwise log-likelihood |
 | `:replay` | `:brm` | the descriptor was built from a `@brm` builder (rebuild on a new dataframe, e.g. new subjects) |
@@ -128,9 +128,11 @@ out), as for [`reprocess`](@ref) and [`generative_plan`](@ref).
 
 The builder form's `held_out` keyword names one response or a collection of
 responses — a strict subset; holding out every observation is refused. A
-partial selection removes only those likelihoods; the remaining observations
-still offer `:fit`, and the parameters a held-out likelihood reads stay
-parameters (given a fit). To not condition on a response, omit its column
+partial selection removes only those likelihoods, and the parameters a held-out
+likelihood reads stay parameters: the program predicts or scores the held-out
+responses given a fit. From StanBlocks 0.2.110 it offers `:predict` and
+`:pointwise_loglik` but no `:fit`, although other observations stay; fit the
+model without `held_out`. To not condition on a response, omit its column
 instead. For prior draws there is no separate operation: keep the
 model identical, omit the response column from the data, and sample the
 `:instantiate` problem (fixed_param) — the program lowers to generated

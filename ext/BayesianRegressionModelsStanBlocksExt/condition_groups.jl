@@ -477,7 +477,7 @@ function _sb_condition_rewrite(stmt, intercept, draw, extra;
         end
     end
     drew || error("conditional replay: expected standardized draw `$z` in `$(stmt.args[2])`")
-    model = _sb_slic(Expr(:block, stmts...), base.data, base.mod, base.observations)
+    model = _sb_slic(Expr(:block, stmts...), base.data, base)
     kwargs = only(call.args[2:end])
     Expr(:call, :~, stmt.args[2], Expr(:call, model, Expr(:parameters, kwargs.args..., extra...)))
 end
@@ -658,6 +658,6 @@ function _sb_condition_groups(sb, conditions, redraw)
     end
     ordered = _sb_condition_order(body, producers, changed,
         Dict(producers[k] => g for (k, g) in redrawn), joint, deferred)
-    model = _sb_slic(ordered, sb.data, sb.model.mod, sb.model.observations)
+    model = _sb_slic(ordered, sb.data, sb.model)
     SBBRMI(sb.parent, model, sb.data, sb.preproc, copy(sb.held_out), bindings, sb.source)
 end

@@ -82,6 +82,10 @@ input names and order; additional values frozen for caching stay internal.
   weights and the rows' totals. A design with absent members (`missing`
   labels) then binds to the fit's graph, which declares those columns without
   `missing`, under the same input names as one without.
+- For an HSGP axis with `rows=`, the binder validates the raw column, then
+  supplies its numeric axis. It omits the raw input when the fit's graph
+  reads it only through values already supplied. The design may then hold
+  `missing` in rows outside the mask even when the fit's axis was complete.
 - `binder.fitted` holds the inputs no design changes (the training columns
   behind fitted anchors, a `car(...)` term's fitted graph, `constant(...)`
   values, a resampled grouping's fitted level set). Bind them once with
@@ -124,8 +128,7 @@ struct RKDesignBinder
     held_out::Tuple{Vararg{Symbol}}
     # The fit's data columns: what a design's kind is read from.
     columns::Vector{Symbol}
-    # Raw `mm(...)` member columns no cut of the fit's graph reads
-    # (`_rk_unread_member_columns`), left out of `binder(design)`.
+    # Raw columns no cut of the fit's graph reads, left out of `binder(design)`.
     unread::Vector{Symbol}
     fitted::NamedTuple
     # The values a cut supplies for the resampled groupings' new levels, by
@@ -198,7 +201,7 @@ Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
         for (name, input) in _brm_named_entries(levels.inputs))
     sites = _rk_condition_sites(rk, conditions, redrawn, Tuple(held_out))
     RKDesignBinder(rk, groups, sites, Tuple(held_out), sort!(collect(training)),
-        _rk_unread_member_columns(rk), merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
+        _rk_unread_design_columns(rk), merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
         _RKOnce(), Dict{Any,Any}(), ReentrantLock())
 end
 
@@ -270,18 +273,21 @@ Base.@nospecializeinfer function (binder::RKDesignBinder)(@nospecialize(design))
     merge(NamedTuple{kept}(_rk_plan_columns(plan)), binder.levels.values)
 end
 
-# The raw `mm(...)` member columns (labels and supplied weights) that no cut of
-# the fit's graph reads: each statement reading one is a data-only definition
-# among the fit's bound inputs (the members' level positions, their weights and
-# the rows' totals, `src/rk_values.jl`, and the block's joint level set), whose
-# values a design's inputs hold. A `missing` label or weight (an absent member,
-# decision 0wliplh) makes such a column `Union{Missing,…}`, an element type the
-# fit's graph does not declare, and ReactiveKernels checks every bound input
-# against its declaration (rkppl-use §1), so `binder(design)` leaves these
-# columns out, for every design, so its names do not depend on whether one has
-# absent members (snag `rkppl-fitted-gra-9f428b0c`).
-Base.@nospecializeinfer function _rk_unread_member_columns(@nospecialize(rk::RKBRMI))
+# An absent mm member or a masked HSGP row can give a raw input an element
+# type the fit's graph does not declare. RK checks every bound input, even
+# when the cut reads only the level positions, weights or numeric axis.
+# Omit the raw column for every design if each reader is itself bound.
+Base.@nospecializeinfer function _rk_unread_design_columns(@nospecialize(rk::RKBRMI))
     candidates = Set{Symbol}()
+    derived = isempty(_rk_replay_predictors(rk.plan)) ? () : _rk_plan_derived(rk.plan)
+    for spec in derived
+        expr = spec.expression
+        Meta.isexpr(expr, :_rk_data_preparation, 2) &&
+            expr.args[1] === :brm_hsgp_masked_axis || continue
+        source = expr.args[2]
+        # A model assignment supplies its own raw value inside the graph.
+        any(d -> d.name === source, derived) || push!(candidates, source)
+    end
     for bucket in _rk_replay_buckets(rk.plan)
         grouping = bucket.grouping
         grouping.form === :mm || continue
@@ -691,9 +697,20 @@ Base.@nospecializeinfer function _rk_design_class_of(binder::RKDesignBinder, @no
 end
 
 # The fit-role inputs of a plan, by the column each one twins.
-_rk_plan_fit_inputs(plan::_RKStructuralPlan) = _rk_fit_inputs(plan.derived)
+function _rk_plan_fit_inputs(plan::_RKStructuralPlan)
+    inputs = _rk_fit_inputs(plan.derived)
+    # Each table has one row per fitted group. A design that redraws
+    # the levels also needs its own table, including on data-free replay.
+    for predictor in plan.predictors, term in predictor.terms
+        term.kind === :hsgp && haskey(term.options, :hyper_inputs) || continue
+        for input in values(term.options.hyper_inputs)
+            inputs[input] = term.options.group_column
+        end
+    end
+    inputs
+end
 function _rk_plan_fit_inputs(plan::_RKValuePlan)
-    inputs = _rk_fit_inputs(plan.regression.derived)
+    inputs = _rk_plan_fit_inputs(plan.regression)
     for assignment in plan.assignments
         if assignment isa _RKPreparedSubmodelAssignment
             merge!(inputs, assignment.fit_inputs)
@@ -895,6 +912,15 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
                 continue
             end
             add(_rk_design_hsgp_check(term), _rk_design_hsgp_columns(term))
+            if haskey(options, :hyper_tables)
+                group = options.group_column
+                columns = _brm_hyper_columns(options.hyper_plans)
+                if group in binder.resample_groups || !all(has, (group, columns...))
+                    push!(derived, Symbol(predictor.name, "#hsgp_levels"))
+                else
+                    add(_rk_design_hyper_check(options, columns), (group, columns...))
+                end
+            end
             if get(options, :level_cor, nothing) isa _BRMMultigroupCoordinates
                 required = (options.group_column, options.level_cor.axes...)
                 if all(has, required)
@@ -995,6 +1021,20 @@ function _rk_design_weight_checks!(add, binder::RKDesignBinder, weighted, has)
             target, source; prefix), response === nothing ? (source,) : (source, response))
     end
     nothing
+end
+
+# A cached design must enforce the same fitted values as its first replay.
+function _rk_design_hyper_check(options, columns)
+    levels, group = options.group_levels, options.group_column
+    function check(design)
+        idx = _brm_apply_levels(levels, _brm_df_column(design, group))
+        for column in columns
+            fitted = (; levels, values=options.hyper_tables[column])
+            _brm_hyper_level_values(column, _brm_df_column(design, column), group,
+                levels, idx; fitted)
+        end
+        nothing
+    end
 end
 
 # The design columns a raw-axis HSGP term reads: its axes and `rows=` column.

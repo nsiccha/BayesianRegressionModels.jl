@@ -137,3 +137,66 @@ end
         @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-8 rtol=2e-8
     end
 end
+
+@stestset "censored addprop plate cell with empty first subject keeps RK and Stan parity" begin
+    data = (;
+        subject=["a", "b"],
+        t=[Float64[], [1.0, 2.0]],
+        y=[Float64[], [0.05, 0.2]],
+        lloq=[Float64[], [0.05, 0.05]],
+    )
+    brmi = @brm data begin
+        sigma_add ~ Exponential(1.0)
+        sigma_prop ~ Exponential(1.0)
+        log_k ~ 1 + (1 | p | subject)
+        @plate for i in eachindex(log_k)
+            loc[i] = exp.(-exp(log_k[i]) .* t[i])
+            y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+                lloq[i], nothing)
+        end
+    end
+    backend, problem = consumer_problem(brmi)
+    sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    stan = StanBlocks.stan_instantiate(sb;
+        path=joinpath(mktempdir(), "incell_censored_empty_first.stan"))
+    transport = brm_coordinate_transport(backend, sb,
+        BridgeStan.param_unc_names(stan.model))
+    names = coordinate_names(backend.model.layout)
+    ia, ib = findfirst(==(:sigma_add), names), findfirst(==(:sigma_prop), names)
+    im = findfirst(==(:log_k_Intercept), names)
+    it = findfirst(n -> occursin(".tau.", string(n)), names)
+    iz = findall(n -> occursin(".z.", string(n)), names)
+    order = [findfirst(==(s), sort(unique(data.subject))) for s in data.subject]
+    function expected_rows(u)
+        a, b, tau = exp(u[ia]), exp(u[ib]), exp(u[it])
+        log_k = u[im] .+ tau .* u[iz][order]
+        map(eachindex(data.subject)) do i
+            map(eachindex(data.t[i])) do j
+                loc = exp(-exp(log_k[i]) * data.t[i][j])
+                law = Normal(loc, sqrt(a^2 + (loc * b)^2))
+                data.y[i][j] == data.lloq[i][j] ? logcdf(law, data.lloq[i][j]) :
+                    logpdf(law, data.y[i][j])
+            end
+        end
+    end
+    oracle(u) = logpdf(Normal(), u[im]) + sum(logpdf.(Normal(), u[iz])) +
+        sum(logpdf.(Exponential(), exp.(u[[ia, ib]]))) +
+        logpdf(Normal(), exp(u[it])) +
+        sum(u[[ia, ib, it]]) + sum(row -> sum(row; init=0.0), expected_rows(u))
+    translated = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt).
+        _rk_translated_plan(backend.plan)
+    pointwise = prepare_query(backend.model, translated, :pointwise)
+    for u in (zeros(length(names)), [0.15 * sin(i) for i in eachindex(names)])
+        value, gradient = check_consumer_point(problem, u, oracle)
+        stan_u = brm_rk_point_to_stan(transport, u)
+        stan_gradient = similar(stan_u)
+        stan_value, _ = BridgeStan.log_density_gradient!(stan.model, stan_u,
+            stan_gradient; propto=false, jacobian=true)
+        @test value ≈ stan_value + transport.logdensity_offset atol=2e-10 rtol=2e-10
+        @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-8 rtol=2e-8
+        actual = Base.invokelatest(pointwise, u).y
+        @test length.(actual) == [0, 2]
+        @test actual[2] ≈ expected_rows(u)[2] atol=2e-11 rtol=2e-11
+    end
+end

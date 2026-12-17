@@ -59,6 +59,16 @@ mutable struct _BRMCellReader
     # its function.
     origins::IdDict{Any,Any}
     whole::IdDict{Any,Any}
+    # Each factor of a lowered `.*`, with whether it is an array. A description
+    # writes a product of two arrays apart from one with a number
+    # (`_brmd_cell_factors`).
+    factors::IdDict{Any,Bool}
+    # One representative element for each empty array produced during the cell
+    # probe, so enclosing calls can verify scalar dispatch on empty slices.
+    samples::IdDict{Any,Any}
+    # A deprecated `kernel(...) do` cell: only its arithmetic Julia does not
+    # define is reported (user decision `1cqcuta`).
+    arithmetic::Bool
 end
 
 _brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
@@ -113,7 +123,8 @@ end
 function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
     reader = _BRMCellReader(key, _BRMSyntaxIssue[], IdDict{Any,Any}(), IdDict{Any,Int}(),
         Symbol[], String[], Tuple{String,Int}[], Bool[], 0, IdDict{Any,String}(),
-        IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}())
+        IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}(),
+        IdDict{Any,Bool}(), IdDict{Any,Any}(), !body.follows_julia)
     block = body.expression.args[2]
     lowered = Meta.isexpr(block, :block) ? block.args : Any[block]
     authored = isnothing(body.plate) ? () : get(body.plate, :statements, ())
@@ -207,17 +218,88 @@ _brm_cell_callee_name(@nospecialize(f)) = try
 catch
     string(f)
 end
-_brm_cell_laws(@nospecialize(value)) = value isa AbstractArray{<:Distributions.Distribution}
+_brm_cell_laws(@nospecialize(value)) =
+    value isa AbstractArray{<:Distributions.Distribution} && eltype(value) !== Union{}
+
+# One representative element of `arg` as `broadcast` passes it to `f`, or
+# `nothing` when an empty array has no known element value or numeric type.
+function _brm_cell_type_sample(@nospecialize(T))
+    T === Union{} && return nothing
+    T === Bool && return Some(true)
+    T <: Integer && isconcretetype(T) && return Some(one(T))
+    T <: Number && isconcretetype(T) && return Some(convert(T, _BRM_PROBE_PLACEHOLDER))
+    !(Any <: T) && Float64 <: T && return Some(_BRM_PROBE_PLACEHOLDER)
+    !(Any <: T) && Int <: T && return Some(1)
+    nothing
+end
+
+function _brm_cell_sample(reader::_BRMCellReader, @nospecialize(arg))
+    arg isa Ref && return Some(arg[])
+    if arg isa Tuple
+        return isempty(arg) ? nothing : Some(first(arg))
+    end
+    if arg isa AbstractArray
+        isempty(arg) || return Some(first(arg))
+        haskey(reader.samples, arg) && return Some(reader.samples[arg])
+        return _brm_cell_type_sample(eltype(arg))
+    end
+    Some(arg)
+end
+
+function _brm_cell_sample_args(reader::_BRMCellReader, args)
+    samples = Any[]
+    for arg in args
+        sample = _brm_cell_sample(reader, arg)
+        isnothing(sample) && return nothing
+        push!(samples, something(sample))
+    end
+    samples
+end
+
+# Record a sample element for an empty array built by a dotted call inside a
+# cell (`Normal.(Float64[], sigma)`), so an enclosing call can test dispatch.
+function _brm_cell_record_sample!(reader::_BRMCellReader, result::AbstractArray,
+        @nospecialize(f), args, kwargs)
+    isempty(result) && eltype(result) !== Union{} || return nothing
+    samples = _brm_cell_sample_args(reader, args)
+    isnothing(samples) && return nothing
+    try
+        reader.samples[result] = f(samples...; kwargs...)
+    catch err
+        err isa InterruptException && rethrow()
+    end
+    nothing
+end
 
 # Julia's broadcast of a call it has no method for, or `nothing`.
-function _brm_cell_broadcast(err, @nospecialize(f), args, kwargs)
+# Broadcasting over an empty array returns an empty array without calling `f`
+# once (e.g. `Union{}[]` for methodless `@deffun` helpers like `addprop`, or
+# `Any[]` when keywords are splatted), so empty results verify `f` on one
+# representative element of each operand before counting as valid broadcast.
+function _brm_cell_broadcast(reader::_BRMCellReader, err, @nospecialize(f), args, kwargs)
     err isa MethodError && any(arg -> arg isa AbstractArray, args) || return nothing
-    try
-        Some(isempty(kwargs) ? broadcast(f, args...) :
-            broadcast((entries...) -> f(entries...; kwargs...), args...))
+    value = try
+        isempty(kwargs) ? broadcast(f, args...) :
+            broadcast((entries...) -> f(entries...; kwargs...), args...)
     catch
-        nothing
+        return nothing
     end
+    if value isa AbstractArray && isempty(value)
+        eltype(value) === Union{} && return nothing
+        samples = _brm_cell_sample_args(reader, args)
+        isnothing(samples) && return nothing
+        try
+            sample = f(samples...; kwargs...)
+            if eltype(value) === Any
+                value = similar(value, typeof(sample))
+            end
+            reader.samples[value] = sample
+        catch sample_err
+            sample_err isa InterruptException && rethrow()
+            sample_err isa Union{MethodError,TypeError,DimensionMismatch} && return nothing
+        end
+    end
+    Some(value)
 end
 
 # Record a call Julia applies to whole arrays where the backends read the
@@ -227,6 +309,16 @@ function _brm_cell_whole!(reader::_BRMCellReader, x::Expr, @nospecialize(f), arg
         any(arg -> arg isa AbstractArray, args) && !_brm_julia_entrywise(f, args) ||
         return nothing
     reader.whole[get(reader.origins, x, x)] = f
+    nothing
+end
+
+# Record a list `[a, b]` that holds an array: Julia's list holds the arrays
+# whole. RKBRMI runs it as written. A list in Stan code holds one number in
+# each place, so SBBRMI refuses it when it is built (`_sb_cell_value`), as it
+# does a model-scope one (`_sb_list`).
+function _brm_cell_list!(reader::_BRMCellReader, x::Expr, values)
+    any(value -> value isa AbstractArray, values) || return nothing
+    reader.whole[get(reader.origins, x, x)] = Base.vect
     nothing
 end
 
@@ -245,26 +337,40 @@ _brm_cell_whole_value(f::Function, args) = _brm_is_elementwise_builtin(f) &&
     fill(_BRM_PROBE_PLACEHOLDER, size(first(args))) : nothing
 
 # The lowered `x` with its whole-array calls marked, and `x` itself without any.
+# A list of arrays `[a, b]` is marked as the call Julia lowers it to,
+# `Base.vect(a, b)`.
 _brm_cell_marked(_reader::_BRMCellReader, x) = x
 function _brm_cell_marked(reader::_BRMCellReader, x::Expr)
     args = Any[_brm_cell_marked(reader, arg) for arg in x.args]
-    haskey(reader.whole, x) && (args[1] = _BRMJuliaCall(reader.whole[x]))
+    if haskey(reader.whole, x)
+        x.head === :vect && return Expr(:call, _BRMJuliaCall(reader.whole[x]), args...)
+        args[1] = _BRMJuliaCall(reader.whole[x])
+    end
     all(splat(===), zip(args, x.args)) ? x : Expr(x.head, args...)
 end
 
 # The marked `x` as the cell wrote it, for a message.
 _brm_cell_unmarked(x) = x
 _brm_cell_unmarked(call::_BRMJuliaCall) = nameof(call.f)
-_brm_cell_unmarked(x::Expr) = Expr(x.head, map(_brm_cell_unmarked, x.args)...)
+function _brm_cell_unmarked(x::Expr)
+    _brm_cell_is_list(x) && return Expr(:vect, map(_brm_cell_unmarked, x.args[2:end])...)
+    Expr(x.head, map(_brm_cell_unmarked, x.args)...)
+end
+_brm_cell_is_list(x) = Meta.isexpr(x, :call) && first(x.args) === _BRMJuliaCall(Base.vect)
 
 # One call of the cell, as Julia evaluates it. A call Julia has no method for
 # is recorded and the evaluation continues with its broadcast, so that one
 # reading names every such call of the cell.
 function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args, kwargs)
+    if f isa Base.BroadcastFunction{typeof(*)} && isempty(kwargs)
+        for (factor, value) in zip(get(reader.origins, x, x).args[2:end], args)
+            reader.factors[factor] = value isa AbstractArray
+        end
+    end
     value = try
         f(args...; kwargs...)
     catch err
-        dotted = _brm_cell_broadcast(err, f, args, kwargs)
+        dotted = _brm_cell_broadcast(reader, err, f, args, kwargs)
         if isnothing(dotted)
             value = _brm_cell_whole_value(err, f, args)
             isnothing(value) && rethrow()
@@ -273,6 +379,7 @@ function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args,
         end
         value = something(dotted)
         x === reader.broadcast && return value
+        reader.arithmetic && !_brm_cell_arithmetic(f) && return value
         law = _brm_cell_laws(value)
         detail = (law ? "Julia has no `$(_brm_cell_callee_name(f))` of " :
             "Julia does not define `$(_brm_cell_callee_name(f))` for ") *
@@ -289,6 +396,11 @@ function _brm_cell_call(reader::_BRMCellReader, x::Expr, @nospecialize(f), args,
     _brm_cell_whole!(reader, x, f, args, kwargs)
     value
 end
+
+# The arithmetic a deprecated `kernel(...) do` cell reports when Julia does not
+# define it for the operands, such as a number plus a vector.
+_brm_cell_arithmetic(@nospecialize(f)) =
+    f === (+) || f === (-) || f === (*) || f === (/) || f === (\) || f === (^)
 
 _brm_cell_draw_value(law) = _brm_probe_draw(law)
 _brm_cell_draw_value(laws::AbstractArray{<:Distributions.UnivariateDistribution}) =
@@ -439,9 +551,6 @@ function _brm_julia_cells!(state::_BRMJuliaValues, entries, resolved)
         backing = parent(op)
         _brm_is_plate_declaration(backing) || continue
         body = first(getargs(last(getargs(backing, 2))))
-        # The deprecated `kernel(...) do` takes a plate's dotted laws
-        # (`_brm_closure_cell`) and keeps the per-entry reading of undotted ones.
-        body.follows_julia || continue
         reader = _BRMCellReader(key, body)
         try
             task_local_storage(_BRM_CELL_READER, reader) do
@@ -450,12 +559,17 @@ function _brm_julia_cells!(state::_BRMJuliaValues, entries, resolved)
         catch err
             err isa InterruptException && rethrow()
         end
-        state.final && !isempty(reader.whole) &&
+        # The deprecated `kernel(...) do` takes a plate's dotted laws
+        # (`_brm_closure_cell`) and keeps the per-entry reading of undotted
+        # ones: its body is emitted as written, and only the arithmetic Julia
+        # does not define for its operands is refused (user decision `1cqcuta`).
+        body.follows_julia && state.final && !isempty(reader.whole) &&
             (resolved[index] = _brm_cell_marked_plate(reader, resolved[index]))
         # A pruned cell was read as authored when the model was built. Its
         # lowered statements no longer say which laws were written with dots.
-        isnothing(body.plate) && continue
+        isnothing(body.plate) && body.follows_julia && continue
         for issue in reader.issues
+            body.follows_julia || issue.kind === :refused || continue
             issue in state.issues || push!(state.issues, issue)
         end
     end

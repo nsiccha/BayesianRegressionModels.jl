@@ -299,9 +299,13 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
         frozen === nothing && return nothing
         node = last(getargs(parent(_brm_operation(instance, name))))
         _brm_frozen_fit(frozen, (:constant, name)) do
-            raw = _rk_training_columns(instance)
-            rebound = _brm_rebind_value(node, _BRMReplayData((; raw...), frozen.training))
-            _brm_evaluate_constant(name, rebound; prefix="BRM component")
+            # A named call holds the value the fit used. Only an unbound
+            # constant still needs the original training arguments.
+            if isnothing(first(getargs(node)).outcome)
+                raw = _rk_training_columns(instance)
+                node = _brm_rebind_value(node, _BRMReplayData((; raw...), frozen.training))
+            end
+            _brm_evaluate_constant(name, node; prefix="BRM component")
         end
     end
     instance, constants = _brm_resolve_constants(instance;
@@ -355,7 +359,13 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     stated = _rk_emit_ast(plan; cell_sources=Dict{Symbol,Symbol}(), coordinates=Any[],
         collection_cell, documentation=brm_documentation(instance), laws=Dict{Symbol,Any}())
     isempty(stated.laws) && (stated = nothing)
-    _rk_strip_adaptive_records!(coordinates)
+    if cell === nothing
+        _rk_strip_adaptive_records!(coordinates)
+    else
+        # Record members retain their R2D2 scale recipes for centering.
+        # Multi-membership blocks still have no member chart.
+        filter!(r -> r.kind !== :mm_ranef, coordinates)
+    end
     cell_output = _brm_component_cell_output(component, instance)
     if cell_output !== nothing
         # Keep the raw cells in the returned binding. Its public local plate

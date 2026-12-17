@@ -296,4 +296,25 @@ end
     check_membership(b, points(length(b.names)), 4, 2, (v, i) -> reference_membership(
         MixtureModel([Normal(v["mu1"], v["sigma"]), Normal(v["mu2"], v["sigma"])],
             [1 - v["w.$i"], v["w.$i"]]), data.y[i]))
+
+    # A frequency repeats the evidence, including a lower-limit mass.
+    # It does not change the probabilities for a single occurrence.
+    limited = (; y=[-2.0, -1.7, 0.3, 2.2], data.x, n=[3, 2, 1, 3], lloq=fill(-2.0, 4))
+    censored_builder = @brm begin
+        mu1 ~ Normal(-1, 0.5)
+        mu2 ~ Normal(2, 0.5)
+        sigma ~ Exponential(1)
+        logit(w) ~ 1 + x
+        y .~ weighted.(censored.(MixtureModel.(
+            Ref([Normal(mu1, sigma), Normal(mu2, sigma)]), vcat.(1 .- w, w)),
+            lloq, nothing), fweights(n))
+    end
+    limited_b = membership_backends(censored_builder, limited)
+    check_membership(limited_b, points(length(limited_b.names)), 4, 2, (v, i) -> begin
+        components = [Normal(v["mu1"], v["sigma"]), Normal(v["mu2"], v["sigma"])]
+        w = v["w.$i"]
+        evidence = limited.y[i] <= limited.lloq[i] ? logcdf.(components, limited.lloq[i]) :
+            logpdf.(components, limited.y[i])
+        evidence_membership([log1p(-w), log(w)] .+ evidence)
+    end)
 end

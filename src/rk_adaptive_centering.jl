@@ -41,7 +41,7 @@ _rk_adaptive_inventory(m::_RKAdaptiveMember) = m.records
 function _rk_adaptive_member_records(records, tables, i)
     isempty(tables) && return records
     map(records) do r
-        if r.kind === :ranef
+        if r.kind in (:ranef, :r2d2_ranef)
             levels = get(tables, _rk_adaptive_binding(r), nothing)
             levels === nothing || return (; r..., fitted_levels=levels[i])
         elseif r.kind === :hsgp && r.grouped
@@ -107,7 +107,7 @@ end
 _rk_adaptive_layout(::RKBRMI, layout::_RKAdaptiveLayout) = layout
 function _rk_adaptive_layout(rk::RKBRMI, unc_names, population=nothing)
     names = [String(n) for n in unc_names]
-    transforms = _rk_layout_coordinate_transforms(rk)
+    transforms = _rk_layout_coordinate_transforms(rk; centering=true)
     bounds = _rk_adaptive_scale_bounds(rk, transforms)
     if !isnothing(population)
         transforms = transforms[population]
@@ -321,10 +321,10 @@ end
 # `log(phi[entry]) / 2` (RK's simplex, Stan's transform since ReactiveKernelsPPL
 # 0.1.377). A margin a partial ICC
 # statement leaves unaddressed samples its own scale (`free`).
-function _rk_adaptive_r2d2_block(rk::RKBRMI, record, levels, effects, pos, transforms,
+function _rk_adaptive_r2d2_block(rk, record, levels, effects, pos, transforms,
                                  bounds, names)
     K, G = size(effects)
-    binding = _rk_adaptive_binding(record)
+    binding = _rk_adaptive_label(rk, _rk_adaptive_binding(record))
     coordinate(name, role) = only(_rk_adaptive_positions(pos, [String(name)], record, role))
     function scale_atom!(linear, bounded, i)
         b = bounds[i]
@@ -375,7 +375,7 @@ function _rk_adaptive_r2d2_block(rk::RKBRMI, record, levels, effects, pos, trans
         _rk_adaptive_positions(pos,
             [string(record.L, ".", m) for m in 1:(K * (K - 1)) ÷ 2], record, "Cholesky")
     ranef = RanefBlock(binding, K == 1 ? :ranef_intercept_r2d2 : :ranef_correlated_r2d2,
-        record.group, record.id, nothing, levels, K, G, record.z, true, false)
+        record.group, record.id, nothing, levels, K, G, _rk_adaptive_draws(rk, record.z), true, false)
     R2D2AdaptiveCenteringBlock(ranef, 0.0, effects, cholesky_free, collect(scales))
 end
 
@@ -792,8 +792,11 @@ function _rk_adaptive_cdar_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
         any(iszero, effects) && error(
             "BRM adaptive centering on RKBRMI: cdar walk `$(r.declaration)` lacks ",
             "innovation coordinates in the RK layout.")
-        sigma = _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.sigma,
-                                   "marginal SD")
+        prior = _rk_adaptive_term(rk, :cdar, r.declaration).options.sigma_param
+        sigma = _adaptive_cdar_sd(prior) do
+            _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.sigma,
+                               "marginal SD")
+        end
         rho = _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.rho,
                                  "persistence"; unit=true)
         L = r.cor_factor
@@ -1055,8 +1058,16 @@ function _rk_adaptive_hsgp_level_scale(pos, bounds, transforms, names, r, o, hyp
         z = _rk_adaptive_positions(pos, [string(decl, ".", effects.z, ".", g) for g in 1:G],
             (; z=decl), "$what level-effect")
     end
+    columns = _sb_hyper_plan_for(o.hyper_plans, hyper).slopes
+    slopes = _adaptive_level_slopes(columns, G) do column
+        ref = r.locals.slopes[_brm_hyper_slope_role(hyper, column)]
+        i = only(_rk_adaptive_positions(pos, [string(decl, ".", ref)], (; z=decl),
+            "$what slope $column"))
+        lo, hi = transforms[i] === :identity ? (-Inf, Inf) : bounds[i]
+        i, lo, hi, o.hyper_tables[column]
+    end
     _HSGPLevelScale(true, Int[], Float64[], Float64[], intercept, sd, sd_lower,
-                    sd_upper, z)
+                    sd_upper, z, length(columns), slopes)
 end
 
 # A grouped HSGP term whose levels are correlated (`cor =`) or scaled per level

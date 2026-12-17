@@ -20,7 +20,7 @@ end
 function _brm_sampled_laplace_problem(backend, plan; ad_backend, tol, maxiter)
     names = _rk_layout_coordinate_names(backend)
     u = zeros(length(names))
-    target = rk_logdensity_problem(backend; ad_backend, u0=copy(u))
+    target = rk_logdensity_problem(backend; ad_backend)
     _BRMSampledLaplaceProblem(backend, target, collect(eachindex(names)), names,
         Int[], Symbol[], _BRMSlapBlock[], Vector{Int}[], u, plan, Float64(tol), Int(maxiter), 0, 0)
 end
