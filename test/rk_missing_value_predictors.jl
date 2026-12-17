@@ -157,7 +157,9 @@ end
     saved = deepcopy(data)
     brmi = PublicMissingValuePredictors.build_observed_only_mi(data)
     backend,problem = consumer_problem(brmi)
-    @test isempty(backend.plan.completions)
+    # The plan states the completion; RKPPL's roles call its missing entry
+    # generated, so the fit holds no coordinate of it.
+    @test only(backend.plan.completions).source === :age
     @test coordinate_names(backend.model.layout) == [:mu]
     @test !haskey(backend.plan.columns,:age)
     observed = collect(skipmissing(data.age))

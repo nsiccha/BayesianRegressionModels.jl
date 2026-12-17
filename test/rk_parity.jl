@@ -2905,7 +2905,7 @@ end
     translated = _rk_translated(backend)
     source = sprint(Base.show_unquoted, BRM._rk_emit_ast(backend.plan).main)
     @test occursin("mu_tau ~ HalfCauchy", source)
-    @test occursin("mu[Jobs_y]", source)
+    @test occursin("y ~ brm_missing_covariate", source)
     obs = [1, 3, 5]
     twin = _parity_backend(@brm (; x=cols.x[obs], z=cols.z[obs],
             y=Float64[0.2, -0.4, 0.7]) begin

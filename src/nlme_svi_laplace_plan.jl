@@ -210,7 +210,7 @@ function _brm_svi_gaussian_observations(plan::_RKStructuralPlan, predictors, par
     for o in responses
         _brm_svi_gaussian_require(o.family === :gaussian && o.link === :identity &&
             o.predictor in predictors && o.scale_predictor === nothing && o.weights === nothing &&
-            o.evidence.kind === :none && o.mi_jobs === nothing && o.interval === nothing,
+            o.evidence.kind === :none && o.interval === nothing,
             "UnsupportedObservation: requires direct unmodified Gaussian regression")
         _brm_svi_gaussian_require(_brm_svi_gaussian_scale(o.scale, parameters),
             "UncertifiedScale: scale depends on an uncertified expression")

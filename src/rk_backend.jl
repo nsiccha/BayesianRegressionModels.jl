@@ -272,11 +272,6 @@ struct _RKLikelihoodSpec
     # mirror); every other family leaves it at default.
     zero_inflation::Union{Nothing,Float64,Symbol} # literal or sampled/assignment name
         # (`nothing` when a `logit(zi)` submodel rides `scale_predictor`)
-    # Modelled-missingness trailing field (thin-layer LikelihoodSpec
-    # mirror): the `Jobs_<response>` observed-row index column when the
-    # response is `mi(...)` (Case A obs-rows-only likelihood over the
-    # packed `y_obs` column); every other response leaves it `nothing`.
-    mi_jobs::Union{Nothing,Symbol}
     # Von-Mises trailing field: the `CircularVonMises` principal
     # interval `(lo, hi)` (validated `2pi` pair); exact `VonMises`
     # and every other family leave it `nothing`.
@@ -289,7 +284,7 @@ struct _RKLikelihoodSpec
     class_rows::Bool
 end
 # Every construction site but the class-block response leaves `class_rows` off.
-_RKLikelihoodSpec(fields::Vararg{Any,27}) = _RKLikelihoodSpec(fields..., false)
+_RKLikelihoodSpec(fields::Vararg{Any,26}) = _RKLikelihoodSpec(fields..., false)
 
 struct _RKTermSpec
     kind::Symbol # :intercept | :continuous | :factor | :offset |
@@ -687,9 +682,9 @@ draw of [`brm_nlme_view`](@ref) (two-stage, SVI, Laplace and the NLME
 estimators) instead of a shared latent. A centred completion whose law reads
 the units' draws is refused there, since its density would then be a prior
 term reading them; the fits that take a `@brm` model lower exactly such
-completions non-centered themselves. An `mi(y)` response that nothing else
-reads lowers to the regression plan, which samples none of its missing
-entries, so it lowers the same way under every spelling.
+completions non-centered themselves. The missing entries of an `mi(y)`
+response that no likelihood term reads are a generated quantity, and their
+free entries keep their law under every spelling.
 [`brm_coordinate_transport`](@ref) pairs the non-centered draws with Stan's
 centred entries. [`reprocess`](@ref) keeps the backend's
 parametrization. The grouped entries of `mi(x)::shares(total, rows)` take
@@ -5813,8 +5808,8 @@ end
 # Whether term `id` is evaluated by a transform instead of its matrix, decided
 # from the fit's data. Its program differs, so the choice is a fit: a replay
 # reads it back, and a saved state holds it under `(:hsgp_transform, id)` where
-# it is the transform. A state without that entry, as every state before 0.3.49,
-# holds a term that keeps its matrix, whose program is the one it always had.
+# it is the transform. A state without that entry holds a term that keeps its
+# matrix, whose program is the one it always had; so does every older state.
 function _rk_hsgp_transforms(prepared, id::Symbol, data)
     state = prepared.state
     (state.latent || length(prepared.source) != 1 || _rk_legacy_smooth() ||
@@ -7019,7 +7014,7 @@ function _rk_plan_me_observations!(response_specs::Vector{_RKLikelihoodSpec},
             source, nothing, nothing, nothing, Symbol[], Symbol[],
             nothing, nothing, Symbol[], nothing, Symbol[], nothing,
             _RKMixtureComponent[], nothing, nothing, nothing, nothing,
-            nothing, nothing))
+            nothing))
     end
     nothing
 end
@@ -8451,10 +8446,6 @@ end
 
 Base.@nospecializeinfer function _rk_peel_observation(@nospecialize(brmi::BRMI), observation)
     prefix = "RK backend"
-    missing_response = _brm_missing_response_plan(observation.lhs; prefix)
-    if !isnothing(missing_response)
-        return _rk_peel_mi_observation(brmi, observation, missing_response)
-    end
     observation.lhs isa JointResponseColumn &&
         return _rk_peel_joint_observation(observation)
     observation.lhs isa NamedColumn || error(
@@ -8497,74 +8488,8 @@ Base.@nospecializeinfer function _rk_peel_observation(@nospecialize(brmi::BRMI),
             "a distribution call")
     end
     (; key=observation.key, rhs, raw_response, weight_plan, modifier,
-        joint_outcomes=Symbol[], missing_response=nothing)
+        joint_outcomes=Symbol[])
 end
-
-# `mi(y)` peel (Case A only — the merged response feeds no downstream
-# likelihood; `_rk_gate_mi_case_a!` enforces that). The plan's
-# full-length `values` keep the observation axis (predictors and levels
-# stay full-length — a group level seen only in missing rows keeps its
-# prior-only coefficient, exactly as in SB); Phase 5 crosses the packed
-# `observed_values` under the response name plus the `Jobs_<response>`
-# index column, and the thin layer restricts the likelihood to
-# observed rows. Compositions SB never tested (weights, evidence) fail
-# closed.
-Base.@nospecializeinfer function _rk_peel_mi_observation(@nospecialize(brmi::BRMI), observation, plan)
-    prefix = "RK backend"
-    _brm_mi_grouped(plan.totals) && error(
-        "$prefix: internal: `mi($(plan.source))::shares(total, rows)` lowers on the value plan")
-    _rk_gate_mi_case_a!(brmi, observation.key, plan.source)
-    rhs = observation.rhs
-    rhs isa ExprColumn || error(
-        "$prefix: response `$(observation.key)` likelihood must be a " *
-        "distribution call")
-    _brm_distribution_shape(rhs) == (Univariate, Continuous) || error(
-        "$prefix: response `$(observation.key)` `mi()` needs an " *
-        "elementwise continuous distribution (SB admits the same shapes)")
-    raw_response = plan.values
-    weight_plan = _brm_observation_weight_plan(
-        rhs, observation.key, raw_response; prefix)
-    isnothing(weight_plan) || error(
-        "$prefix: response `$(observation.key)` `mi()` cannot be composed " *
-        "with observation weights")
-    modifier = _brm_response_modifier_plan(rhs; prefix)
-    isnothing(modifier) || error(
-        "$prefix: response `$(observation.key)` `mi()` cannot be composed " *
-        "with response modifiers (`$(modifier.kind)` is out of v1)")
-    (; key=observation.key, rhs, raw_response, weight_plan, modifier,
-        joint_outcomes=Symbol[], missing_response=plan)
-end
-
-# Case-B soundness gate (decision 05aemvx P3): any formula outside the
-# `mi()` observation itself that references the merged response name
-# means StanBlocks would promote `y_mis` to parameters (Case B); v1
-# lowers Case A only, so that reference fails closed here with the
-# offending operation named.
-Base.@nospecializeinfer function _rk_gate_mi_case_a!(@nospecialize(brmi::BRMI), mi_key::Symbol, inner::Symbol)
-    prefix = "RK backend"
-    for (key, op_nc) in _brm_operation_entries(brmi)
-        key === mi_key && continue
-        op_nc isa NamedColumn || continue
-        _rk_refs_name(parent(op_nc), inner, _BRMVisitedDeclarations()) || continue
-        error("$prefix: response `$mi_key` is `mi()`-modelled but " *
-              "`$inner` is also referenced by `$key`; Case B " *
-              "(downstream use of the merged response) is out of v1 — " *
-              "the merged response must feed no other formula")
-    end
-    nothing
-end
-
-_rk_refs_name(_x, _target, _seen) = false
-_rk_refs_name(x::NamedColumn, target::Symbol, seen) = name(x) === target ||
-    _brm_first_visit!(seen, x) && _rk_refs_name(parent(x), target, seen)
-function _rk_refs_name(x::ExprColumn, target::Symbol, seen)
-    any(a -> _rk_refs_name(a, target, seen), getargs(x)) ||
-        any(v -> _rk_refs_name(v, target, seen), values(getkwargs(x)))
-end
-_rk_refs_name(x::Union{Tuple,AbstractVector}, target::Symbol, seen) =
-    any(a -> _rk_refs_name(a, target, seen), x)
-_rk_refs_name(x::JointResponseColumn, target::Symbol, seen) =
-    any(a -> _rk_refs_name(a, target, seen), joint_response_columns(x))
 
 # Joint correlated-outcomes peel (SB `[y1..yK] ~ MvNormalCholesky(...)`):
 # the vector LHS takes the explicit joint family only (row weights and
@@ -8595,7 +8520,7 @@ function _rk_peel_joint_observation(observation)
     raw_outcomes = Tuple(parent(parent(column)) for column in
         joint_response_columns(observation.lhs))
     (; key=observation.key, rhs, raw_response=rows, raw_outcomes, weight_plan=nothing,
-        modifier=nothing, joint_outcomes=outcomes, missing_response=nothing)
+        modifier=nothing, joint_outcomes=outcomes)
 end
 
 function _rk_referenced_predictors(program, rhs, response::Symbol)
@@ -8972,7 +8897,7 @@ function _rk_plan_joint_response!(entry, link::Symbol, predictor::Symbol,
         nothing, nothing, nothing, evidence, entry.key, nothing, nothing,
         nothing, extra, Symbol[], nothing, nothing, Symbol[], nothing,
         outcomes[2:end], stem, _RKMixtureComponent[], nothing, nothing,
-        nothing, nothing, nothing, nothing)
+        nothing, nothing, nothing)
 end
 
 # Validate the shape at each use. A simplex or factor may have no reader,
@@ -9697,7 +9622,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     overrides = Dict(entry.key => (;
         distribution=entry.rhs, response=entry.raw_response,
         modifier=entry.modifier, weight=entry.weight_plan,
-        missing_response=entry.missing_response) for entry in peeled)
+        missing_response=nothing) for entry in peeled)
     prepared = _brm_prepare_model(brmi; program,
         additional_parameters=(), observation_overrides=overrides)
     roots = Set{Symbol}()
@@ -9886,12 +9811,6 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
                 get(classified, :zero_inflation, nothing),
                 get(classified, :interval, nothing))
         end
-        if entry.missing_response !== nothing &&
-                family ∉ (:gaussian, :gamma_log, :beta_logit)
-            error("$prefix: response `$(entry.key)` `mi()` admits " *
-                  "Gaussian/Gamma/Beta likelihoods in v1; family " *
-                  "`$family` is out of scope")
-        end
         leveled = family in _RK_LEVELED_FAMILIES ?
             _rk_plan_leveled!(entry, family, predictor, extra,
                 implicit_vectors, vector_by_name, context.data,
@@ -10021,39 +9940,9 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
                 "is not a vector")
             columns[col] = raw
         end
-        mi_plan = entry.missing_response
-        mi_jobs = nothing
         if family === :multinomial
             _rk_split_multinomial_counts!(columns, entry.key,
                 context.data[entry.key], leveled.count_columns, derived, taken)
-        elseif mi_plan !== nothing
-            # Packed crossing (decision 05aemvx P2): observed values under
-            # the response name plus the `Jobs_<response>` observed-row
-            # indices. Everything else (predictors, levels, `n_obs`) stays
-            # full-length — only the likelihood restricts to observed rows.
-            gated = _rk_gate_response_values!(family,
-                mi_plan.observed_values, entry.key, interval)
-            columns[entry.key] = entry.raw_response
-            mi_jobs = Symbol(:Jobs_, entry.key)
-            haskey(columns, mi_jobs) && error(
-                "$prefix: response `$(entry.key)` `mi()` index column " *
-                "`$mi_jobs` collides with existing data; rename it")
-            raw = _rk_mint_generated!(taken, columns, string(entry.key, "_raw"))
-            present = _rk_mint_generated!(taken, columns, string(entry.key, "_present"))
-            columns[raw], columns[present] = _rk_presence_columns(mi_plan.values)
-            columns[entry.key] = mi_plan.observed_values
-            for i in eachindex(predictor_specs)
-                spec = predictor_specs[i]
-                spec.row_source === entry.key || continue
-                predictor_specs[i] = _RKPredictorSpec(spec.name, spec.link,
-                    spec.terms, spec.label, raw)
-            end
-            push!(derived, _RKDerivedSpec(entry.key,
-                Expr(:_rk_data_preparation, :brm_covariate_observed, raw, present),
-                entry.key))
-            columns[mi_jobs] = mi_plan.observed_indices
-            push!(derived, _RKDerivedSpec(mi_jobs,
-                Expr(:_rk_data_preparation, :brm_covariate_observed_rows, present), mi_jobs))
         else
             # Mixture responses gate on the shared component family (the
             # same-family check ran at classification).
@@ -10072,7 +9961,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             leveled.ordinal_structure, leveled.discrimination,
             leveled.threshold_columns, leveled.threshold_coefs, Symbol[],
             nothing, mixture_components, mixture_weights, nu,
-            nu_predictor, zero_inflation, mi_jobs, interval,
+            nu_predictor, zero_inflation, interval,
             get(leveled, :class_rows, false)))
     end
     # Measurement-error observations ride synthetic responses (SB's
@@ -10103,16 +9992,8 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             "$prefix: response `$(entry.key)` has $rows rows, expected " *
             "$n_obs (one observation axis in slice 1)")
     end
-    # Packed `mi()` columns ride the managed exemption (uniform-axis rule
-    # does not apply); each packed pair must still agree in length.
+    # The columns of an `mi()` source are exempt from the uniform-axis rule.
     mi_packed = Set{Symbol}()
-    for spec in response_specs
-        spec.mi_jobs === nothing && continue
-        push!(mi_packed, spec.response, spec.mi_jobs)
-        length(columns[spec.response]) == length(columns[spec.mi_jobs]) ||
-            error("$prefix: internal: `mi()` packed columns for " *
-                  "response `$(spec.response)` disagree on observed rows")
-    end
     # Each `mi()` source: its values and presence mask (`_rk_presence_columns`).
     mi_sources = Symbol[]
     for spec in derived
@@ -10171,7 +10052,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
             union!(aligned, spec.extra_responses, spec.count_columns, spec.threshold_columns)
             spec.weights === nothing || push!(aligned, _rk_weight_source(spec.weights))
             for column in (spec.trials, spec.discrimination, spec.scale,
-                    spec.evidence.lower, spec.evidence.upper, spec.mi_jobs)
+                    spec.evidence.lower, spec.evidence.upper)
                 column isa Symbol && push!(aligned, column)
             end
         end
