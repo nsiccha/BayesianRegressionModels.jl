@@ -415,6 +415,29 @@ member's formula can carry its own terms beside that margin, as in
 `effect(shift, Intercept) ~ Normal(0, 1)` then sets that member's intercept
 prior.
 
+The member can also set the between-site SD prior of its own margin:
+
+```julia
+@brm function meter(setting)
+    scale ~ LogNormal(log(0.5), 1)
+    shift ~ 1 + (1 | parentblock(:p) | setting.site)
+    sd(shift, parentblock(:p)) ~ r2d2(reference_scale=scale)
+    setting.y .~ Normal.(shift, scale)
+    return shift
+end
+```
+
+With `sd(:, p) ~ r2d2(...; reference_scale=sigma)` in the parent, every
+member's margin shares the block's one `R2` and is measured against that
+member's `scale`; a member without a statement keeps `sigma`. The reference
+can be a parameter or assignment of the member, a record field, a component
+input or a number, and the statement can sit under `if setting.flag`. When the
+parent gives no block-wide R2D2 prior, the same address takes a full
+`r2d2(...)` for that margin alone, a direct law such as
+`Exponential(setting.rate)`, or a known value
+`sd(shift, parentblock(:p)) = setting.sd`. A direct law or known value cannot
+read a parameter of the member, because the parent samples the SD first.
+
 For RK prediction, select these groupings by the authored field name:
 `rk_design_binder(fit; resample_groups=[:site])` includes both the parent's
 site effects and member margins joined through `parentblock(:p)`. A member's
@@ -438,7 +461,10 @@ submodel=(:meters, :left))`. For a member with a formula predictor, use
 term parameters, such as `parameter=:basis_weights` on a time smooth.
 For a shared intercept margin, `brm_ranef_sd_coordinates(descriptor,
 :shift, names; id=:p, submodel=(:meters, :left))` selects the fitted
-between-site standard deviation for the member's `shift` predictor.
+between-site standard deviation for the member's `shift` predictor. When
+that SD is measured against a parameter of the member, it is the product of two
+coordinates: add `relative=true` to get both, or read the SD and the site
+effects from `brm_ranef_draws(descriptor, draws, names; id=:p)`.
 
 Use `merge(structure_a, structure_b, priors_a, priors_b)` for fragments that
 share one namespace. Put structure first and priors last within each scope;

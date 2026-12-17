@@ -44,7 +44,11 @@ Each block is one named tuple:
   the same pair [`brm_ranef_sd_coordinates`](@ref) returns.
 - `sd` — draws × margins: each margin's between-group standard deviation
   `tau`, on its predictor's linear-predictor (link) scale. A Student-t block
-  reports its scale `tau`; a known margin (`sd(...) = value`) its value.
+  reports its scale `tau`; a known margin (`sd(...) = value`) its value. A
+  record member's margin whose R2D2 reference is a quantity of that member
+  (`sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`) is sampled
+  relative to it; `sd` and `effects` include the reference, so `draws` must
+  hold the member's own parameters too.
 - `cor` — draws × margins × margins: the correlation matrix `L L'`, the
   identity for a one-margin block.
 - `effects` — draws × levels × margins: what each level adds to each margin's
@@ -165,7 +169,8 @@ function _brm_ranef_block_draws(d, block::RanefBlock, draws, names)
     spec = _RANEF_FAMILIES[block.family]
     keywords = _brm_ranef_keywords(d, block)
     n, K = size(draws, 1), block.n_terms
-    sd = _brm_ranef_scale_draws(d, block, spec, keywords, draws, names)
+    tau = _brm_ranef_scale_draws(d, block, spec, keywords, draws, names)
+    references = _brm_member_reference_draws(d, block, draws, names)
     cor = K == 1 ? ones(n, 1, 1) : _brm_ranef_cor_draws(reshape(
         _brm_ranef_carrier_draws(d, block, get(keywords, :L, Symbol(block.binding, :_L)),
                                  K * K, draws, names), n, K, K))
@@ -174,8 +179,29 @@ function _brm_ranef_block_draws(d, block::RanefBlock, draws, names)
     level_cor = haskey(spec, :level_correlation) ? _brm_ranef_cor_draws(reshape(
         _brm_ranef_carrier_draws(d, block, keywords[spec.level_correlation],
                                  G * G, draws, names), n, G, G)) : nothing
-    (; sd, cor, effects=_brm_ranef_effect_draws(d, block, spec, sd, draws, names),
-       level_cor)
+    effects = _brm_ranef_effect_draws(d, block, spec, tau, draws, names)
+    (; sd=_brm_times_references(tau, references), cor,
+       effects=_brm_times_references(effects, references), level_cor)
+end
+
+# The draws of each reference a member measures its margin of `block` in
+# (`_brm_member_references`), by margin position.
+function _brm_member_reference_draws(d, block::RanefBlock, draws, names)
+    isnothing(block.id) && return Pair{Int,Vector{Float64}}[]
+    Pair{Int,Vector{Float64}}[
+        r.margin => draws[:, _brm_member_reference_coordinate(d, r, names, "brm_ranef_draws").coordinate]
+        for r in _brm_member_references(d.plan.parent, block.id)]
+end
+
+# `x`, whose last axis is the block's margins, with the referenced margins on
+# their member predictors' scale. `x` can be a view of the caller's draws.
+function _brm_times_references(x, references)
+    isempty(references) && return x
+    out = Array(x)
+    for (margin, reference) in references
+        selectdim(out, ndims(out), margin) .*= reference
+    end
+    out
 end
 
 # One stratified `gr(g, by=b)` block: the `tau` and `L` it emitted for each
@@ -211,7 +237,8 @@ function _brm_ranef_block_effects(d, block::RanefBlock, draws, names)
     sd = isnothing(block.by) && isnothing(spec.effects) ?
         _brm_ranef_scale_draws(d, block, spec, _brm_ranef_keywords(d, block), draws, names) :
         nothing
-    _brm_ranef_effect_draws(d, block, spec, sd, draws, names)
+    _brm_times_references(_brm_ranef_effect_draws(d, block, spec, sd, draws, names),
+        _brm_member_reference_draws(d, block, draws, names))
 end
 
 # A stratified `gr(g, by=b)` block's stratum labels in index order and the

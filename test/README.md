@@ -644,6 +644,11 @@ checks a member's linked predictor beside its parent-block margin
 `log(rate) ~ 0 + (1 | parentblock(:p) | g)`) against the identity spelling of
 the same member: compiled Stan and native RK densities and gradients, the
 RK-Stan coordinate transport, and each member coefficient's address.
+`member_margin_sd_priors.jl` checks the SD priors a member states for its own
+parent-block margin (`sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`,
+direct laws and known values) against the model that writes each member out:
+compiled Stan and native RK densities and gradients, the SD and effect readers,
+adaptive centering's derived scales, replay, and the refusals.
 `component_collection_observations.jl` checks
 Gaussian, Student-t and censored readings of a shared subject trajectory,
 including readings indexed into each instrument's fitted curve.
