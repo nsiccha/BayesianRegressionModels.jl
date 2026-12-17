@@ -351,6 +351,40 @@ through ReactiveKernels' `cpp_source` and `jax_source` (snag
 
 Run it with `julia --startup-file=no --project=test test/hsgp_cpp_source.jl`.
 
+`hsgp_lazy_basis.jl` checks the matrix returned by
+`StatisticalPreparation.hsgp_uniform_basis` and `hsgp_uniform_periodic_basis`
+against direct sums: the entries it stores at ordinary sizes and on irregular
+points, and the chirp-z products that replace them on large even grids
+(`PHI * w`, `mul!`, `transpose(PHI) * v`, `PHI' * v`, vector and matrix right-hand
+sides, no point moved onto a grid, Enzyme reverse-mode gradients for
+coefficients, domain or period, endpoints and irregular `x`, and `O(n + M)`
+memory up to `n = M = 3200`). It also checks the sizes at which
+`brm_hsgp_transform_pays` switches, and that `hsgp_basis` still returns a
+`Matrix`. Run it with
+`julia --startup-file=no --project=test test/hsgp_lazy_basis.jl`.
+
+`hsgp_bound_basis.jl` checks that binding such a basis in a linear Gaussian
+`@rkppl` model and preparing its sampler require no elementwise reads. It
+compares the value and Enzyme gradient with the dense Gaussian calculation.
+Run it with `julia --startup-file=no --project=test test/hsgp_bound_basis.jl`.
+
+`hsgp_uniform_rk.jl` checks automatic 1D uniform-grid `plan_czt` evaluation in
+`RKBRMI` `hsgp(...)` formulas against the dense fallback (`_rk_with_dense_hsgp`)
+for ungrouped and grouped (`by=`) sine (`:exp_quad`, `:matern12`, `:matern32`,
+`:matern52`) and `:periodic` kernels, `cov_by` (including cyclic), `k=0`,
+`extrapolate=:clamp`, `anchor=`, `rows=`, `at=`, `multiply=`,
+`orthogonal_to=:intercept|:linear|:groups`, panel/interleaved/hyper-predicted/
+`cor=multigroup` groups, edge/irregular/empty-axis prediction replays, latent
+and 2D dense retention, `brm_fitted_state` round-trips, Enzyme reverse-mode
+gradients, and JAX modules (`BRM_JAX_REQUIRE=1` requires `RK_JAX_PYTHON`). Those
+small models switch the transform on with `_rk_with_hsgp_transform`. The last
+four testsets leave the choice to the size rule (`_rk_hsgp_transforms`): a term
+it keeps on the matrix has the same program as before, a fit by the transform
+replays by it on a few, uneven and no new rows, a state saved with the matrix
+replays by the matrix, and storage grows with `n + M` up to `n = M = 3200`. Run
+it with
+`julia --startup-file=no --project=test test/hsgp_uniform_rk.jl`.
+
 `rk_jax_inputs.jl` checks `rk_bound_data(rk, source)` on macro and runtime-source
 models: scalar constants read by a ragged plate, ordinary scalar inputs, array
 constants, untranslated data-only definitions, and frozen/fresh/data-free

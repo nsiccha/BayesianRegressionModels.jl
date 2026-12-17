@@ -1053,5 +1053,126 @@ _brm_hsgp_masked_group(::Nothing, _mask) = nothing
 _brm_hsgp_masked_group(group::NamedTuple, ::Nothing) = group
 _brm_hsgp_masked_group(group::NamedTuple, mask) = (; idx=group.idx[mask], group.levels)
 
+# Classify whether a one-axis coordinate vector lies on a finite evenly spaced
+# grid (`n >= 2`) without snapping irregular points. Returns `(is_uniform, x0, dx)`
+# with `x0 = Float64(x[1])` and `dx = (Float64(x[n]) - x0) / (n - 1)` so reversed
+# (`dx < 0`) and constant (`dx == 0`) grids are preserved cleanly. Empty and
+# singleton vectors return `is_uniform = false` (their direct evaluation is O(M)).
+@_brm_source function brm_hsgp_uniform_grid(x::AbstractVector{<:Real})
+    n = length(x)
+    x0 = n >= 1 ? Float64(x[1]) : 0.0
+    x1 = n >= 2 ? Float64(x[n]) : x0
+    dx = n >= 2 ? (x1 - x0) / (n - 1) : 0.0
+    ok = (n >= 2) & isfinite(x0) & isfinite(x1) & isfinite(dx)
+    # Compare offsets on the scale of the span. A large origin must not
+    # make a visibly irregular grid look uniform.
+    tol = 32.0 * 2.220446049250313e-16 * abs(x1 - x0)
+    if ok
+        for j in 1:n
+            v = Float64(x[j])
+            ok = ok & isfinite(v) & (abs((v - x0) - (j - 1) * dx) <= tol)
+        end
+    end
+    (ok, x0, dx)
+end
+
+# Whether evaluating a basis on a uniform grid by chirp-z transforms is expected
+# to cost less than a product with its stored matrix. `entries` is the matrix's
+# size. A transform takes `modes` coefficients to `points` grid points, work that
+# grows as `N * log(N)` for `N = points + modes`; there is one per group of a
+# `by=` term, and one for an ungrouped term (`groups = 0`). In gradients of whole
+# formula models one unit of that work cost as much as 125 matrix entries while
+# the matrix fitted the processor's cache, and as much as 34 beyond about 2
+# million entries (16 MB). A grouped term reads its matrix row by row, each with
+# its group's weights: beyond half a million entries a unit cost as much as 20.
+@_brm_source function brm_hsgp_transform_pays(entries::Integer, points::Integer,
+        modes::Integer, groups::Integer)
+    N = Float64(points + modes)
+    stored = Float64(entries)
+    large = groups > 0 ? stored > 5.0e5 : stored > 2.0e6
+    unit = large ? (groups > 0 ? 20.0 : 34.0) : 125.0
+    stored > unit * Float64(max(groups, 1)) * N * log(max(N, 2.0))
+end
+
+# Classify whether every entry of a one-axis coordinate vector `x` (length `n`)
+# lies on a single shared finite uniform grid `x0 .+ (0:(T - 1)) .* dx` of length
+# `T >= 2` with `G * T <= 4 * n`, so grouped (`by=`) evaluation stays linear in
+# `n` and never falls into O(G * n * log(n)) work. Handles direct uniform grids
+# as well as panel-by-group, interleaved, permuted, and repeated grids without
+# sorting, hash tables, or snapping. Returns `(is_uniform, x0, dx, T, pos)`.
+@_brm_source function brm_hsgp_shared_uniform_grid(x::AbstractVector{<:Real}, G::Integer)
+    n = length(x)
+    gcount = Int(G)
+    direct = brm_hsgp_uniform_grid(x)
+    use_direct = direct[1] & (gcount >= 1) & (gcount <= 4)
+    ok = use_direct
+    x0 = use_direct ? direct[2] : 0.0
+    dx = use_direct ? direct[3] : 0.0
+    T = use_direct ? n : 0
+    pos = use_direct ? Int[j for j in 1:n] : zeros(Int, 0)
+    if !use_direct && n >= 2 && gcount >= 1
+        x_min = Float64(x[1])
+        x_max = x_min
+        all_fin = isfinite(x_min)
+        for j in 2:n
+            v = Float64(x[j])
+            all_fin = all_fin & isfinite(v)
+            x_min = v < x_min ? v : x_min
+            x_max = v > x_max ? v : x_max
+        end
+        if all_fin && x_max > x_min
+            x_next = x_max
+            for j in 1:n
+                v = Float64(x[j])
+                if v > x_min && v < x_next
+                    x_next = v
+                end
+            end
+            dx_raw = x_next - x_min
+            span = x_max - x_min
+            cand = isfinite(dx_raw) & (dx_raw > 0.0) & isfinite(span)
+            T_float = cand ? (span / dx_raw + 1.0) : 0.0
+            max_T = div(4 * n, gcount)
+            cand = cand & isfinite(T_float) & (T_float >= 2.0) &
+                (T_float <= Float64(max_T) + 0.5)
+            T_cand = cand ? Int(floor(T_float + 0.5)) : 0
+            cand = cand & (T_cand >= 2) & (T_cand <= max_T) &
+                (abs(T_float - Float64(T_cand)) <= 1e-9 * Float64(T_cand))
+            dx_cand = cand ? (span / Float64(T_cand - 1)) : 0.0
+            tol = 32.0 * 2.220446049250313e-16 * span
+            if cand
+                for j in 1:n
+                    v = Float64(x[j])
+                    kf = (v - x_min) / dx_cand
+                    k = Int(floor(kf + 0.5))
+                    good = (k >= 0) & (k < T_cand) &
+                        (abs((v - x_min) - Float64(k) * dx_cand) <= tol)
+                    cand = cand & good
+                end
+            end
+            if cand
+                ok = true
+                x0 = x_min
+                dx = dx_cand
+                T = T_cand
+                pos = Int[Int(floor((Float64(x[j]) - x_min) / dx_cand + 0.5)) + 1 for j in 1:n]
+            end
+        end
+    end
+    ok ? (true, x0, dx, T, pos) : (false, 0.0, 0.0, 0, zeros(Int, 0))
+end
+
+# Accumulate row weights `w` onto a shared uniform grid of length `T` indexed by
+# `pos`, used for grouped (`by=`) projection fitting without materializing an
+# n x M basis matrix.
+@_brm_source function brm_hsgp_scatter_sum(w::AbstractVector{Float64},
+        pos::AbstractVector{Int}, T::Integer)
+    out = zeros(Float64, Int(T))
+    for i in 1:length(w)
+        out[pos[i]] += w[i]
+    end
+    out
+end
+
 
 # ==============================================================================

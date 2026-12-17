@@ -12,6 +12,38 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.50
+
+- A large `hsgp(x)` term over one axis of evenly spaced points now evaluates in
+  `O((n + M) log(n + M))` time for `n` rows and `M` basis functions, and keeps
+  `O(n + M)` numbers instead of an `n × M` matrix. With `k` equal to the number
+  of rows it switches from about 1400 rows (950 for a periodic term); a gradient
+  at 3200 rows took 0.5 ms instead of 8 ms. RKBRMI decides by itself when it
+  builds the model, and a replay keeps the fit's choice. Smaller terms, and long
+  ones with `k` up to about 200 (100 for a periodic term), keep the matrix and
+  the program they had. So does a term in an unusually tight `domain=` with many
+  more rows than `k`, where RK's reduction of a normal response is expected to
+  be faster. The transform covers squared-exponential, Matérn and periodic
+  terms, `by=` groups whose rows share one grid, `anchor=`, `rows=`, `at=`,
+  `multiply=`, `extrapolate=:clamp` and the projections of `orthogonal_to=`. The
+  model, its coordinates and their order do not change, and nothing is rounded
+  onto a grid. Irregular axes, terms over several axes and axes the model
+  computes evaluate as before. A fitted state stored by an earlier version
+  replays by its matrix.
+- New `StatisticalPreparation.hsgp_uniform_basis(x; k, c, domain)` and
+  `hsgp_uniform_periodic_basis(x; k, period)` give hand-written kernels the same
+  evaluation: `PHI * b`, `transpose(PHI) * v` and `mul!` use it under the same
+  rule, also in the kernel's C++ and JAX exports. `hsgp_basis` and
+  `hsgp_periodic_basis` are unchanged, still return a `Matrix{Float64}`, and
+  remain the faster choice at smaller sizes.
+- **Breaking:** BRM depends on FourierTools 0.5.2 from `nsiccha/FourierTools.jl`
+  (`88464d6c`), which is not in the General registry: add it to your
+  environment's `[sources]` with the BRM pin. Native Enzyme gradients through
+  the fast evaluation need Enzyme's `dogfood` line at `6652f6a4` or later.
+  `Enzyme.require_dogfood_repairs(:fftw_complex_transforms,
+  :complex_power_derivatives)` fails early on an older build.
+- RKBRMI needs ReactiveKernels 0.2.59 or later.
+
 ## 0.3.49
 
 - **Breaking:** on RKBRMI, an `mi()` response whose completed column no other

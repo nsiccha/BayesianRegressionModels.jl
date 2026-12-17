@@ -201,6 +201,9 @@ smallest length scale the basis resolves. Use them with
 [`hsgp_effect`](@ref) or [`hsgp_grouped_effect`](@ref). For one length scale
 per axis, write the explicit statements documented under [`hsgp_effect`](@ref).
 
+For thousands of evenly spaced points with about as many basis functions, use
+[`hsgp_uniform_basis`](@ref), which multiplies without storing the matrix.
+
 `hsgp_basis` infers a concrete `(Matrix{Float64}, Matrix{Float64})` for every
 argument shape. A `ReactiveKernels` kernel that calls it with a fixed `domain`
 (with [`hsgp_sqrt_spd`](@ref) and [`hsgp_rho_floors`](@ref)) translates through
@@ -322,6 +325,12 @@ end
 # basis is not translated, its level codes sort and compare arbitrary labels.
 BRM.@_brm_translation function hsgp_basis(x::AbstractVector{<:Real}; k = 20, c = 1.5,
         domain = false)
+    K, mu, L = _hsgp_axis_interval(x, k, c, domain)
+    (_hsgp_axis_sines(x, K, mu, L), _hsgp_axis_lambda(K, L))
+end
+# One axis's number of basis functions and its interval's center and half-width,
+# `domain = false` fitting the interval to `x`.
+BRM.@_brm_source function _hsgp_axis_interval(x, k, c, domain)
     k isa Integer || length(k) == 1 || throw(ArgumentError(
         "hsgp_basis: `k` takes one value or one per axis"))
     K = k isa Integer ? Int(k) : Int(k[1])
@@ -356,11 +365,14 @@ BRM.@_brm_translation function hsgp_basis(x::AbstractVector{<:Real}; k = 20, c =
         mu = (lo + hi) / 2
         L = (hi - lo) / 2
     end
+    (K, mu, L)
+end
+BRM.@_brm_source function _hsgp_axis_lambda(K, L)
     lambda = zeros(K, 1)
     for kk in 1:K
         lambda[kk, 1] = _hsgp_lambda(kk, L)
     end
-    (_hsgp_axis_sines(x, K, mu, L), lambda)
+    lambda
 end
 
 # `hsgp_basis`'s per-axis arguments as concrete vectors: a scalar applies to
@@ -433,6 +445,9 @@ Hilbert-space approximate GP basis for the periodic kernel with the given
 (length `2k`) is the harmonic index of each column (`1..k, 1..k`).
 [`hsgp_periodic_sqrt_spd`](@ref) turns it into the coefficient weights. Use
 them with [`hsgp_periodic_effect`](@ref).
+
+[`hsgp_uniform_periodic_basis`](@ref) is its counterpart for large, evenly
+spaced axes.
 
 `hsgp_periodic_basis` infers a concrete `(Matrix{Float64}, Vector{Int})`, with or
 without `by`, so a `ReactiveKernels` kernel that calls it prepares under RK's
@@ -773,4 +788,5 @@ end
 
 include("statistical_gp.jl")
 
+include("statistical_hsgp_basis.jl")
 end # StatisticalPreparation

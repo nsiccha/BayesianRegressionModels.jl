@@ -76,6 +76,8 @@ function _rk_hsgp_variant(term)
         orthogonal=periodic ? nothing : _rk_hsgp_orthogonal(options),
         by_level=!periodic && _rk_hsgp_level_projected(options),
         latent=!periodic && options.latent,
+        # Evaluated by a transform, the choice of the fit (`_rk_hsgp_transforms`).
+        transform=get(options, :transform, false),
         scalar=_rk_hsgp_length_axes(term) == 1)
 end
 
@@ -126,13 +128,24 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
     # where a size is written `1:n`.
     if v.periodic
         # A periodic basis is prepared from the axis alone: a value of the
-        # submodel, with its harmonics.
+        # submodel, with its harmonics. A term evaluated by a transform has no
+        # such matrix: its value graph reads the axis, and only the harmonics are
+        # a value here.
         extent = collection_cell ? :(1:size(omega2, 1)) : :(axes(omega2, 1))
-        PHI = _rk_ast_fresh_name(string(id, "_PHI"), taken)
-        omega2 = _rk_ast_fresh_name(string(id, "_omega2"), taken)
-        entry, _, actuals = _rk_ast_hsgp_basis_matrix!(definitions, term, taken, v, basis)
-        push!(statements, Expr(:(=), Expr(:tuple, PHI, omega2), Expr(:call, entry, actuals...)))
-        inputs = Pair{Symbol,Any}[:PHI => PHI, :omega2 => omega2]
+        if !v.transform
+            PHI = _rk_ast_fresh_name(string(id, "_PHI"), taken)
+            omega2 = _rk_ast_fresh_name(string(id, "_omega2"), taken)
+            entry, _, actuals = _rk_ast_hsgp_basis_matrix!(definitions, term, taken, v, basis)
+            push!(statements, Expr(:(=), Expr(:tuple, PHI, omega2), Expr(:call, entry, actuals...)))
+            inputs = Pair{Symbol,Any}[:PHI => PHI, :omega2 => omega2]
+        else
+            omega2 = _rk_ast_fresh_name(string(id, "_omega2"), taken)
+            freq_entry = _rk_ast_hsgp_periodic_frequencies!(definitions, taken)
+            push!(statements, Expr(:(=), omega2, Expr(:call, freq_entry, basis)))
+            inputs = Pair{Symbol,Any}[:axis => only(term.columns)]
+            v.masked && push!(inputs, :mask => _rk_hsgp_mask(term))
+            push!(inputs, :basis => basis, :omega2 => omega2)
+        end
     else
         # A squared-exponential effect takes its axes and its fitted basis; its
         # value graph composes the basis at the rows, so the basis matrix is a
@@ -345,13 +358,21 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
     end
     if v.orthogonal !== nothing && v.fitted
         # The projection is fitted on the basis at the fit rows, as the rows'
-        # basis is evaluated (clamped, and zero outside a mask).
-        raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, v.empty)
-        at = v.clamped ? :(clamp.(X_fit, transpose(lower), transpose(upper))) : :X_fit
-        fit_basis = v.masked ? :fit_basis : :fit_raw
-        push!(body.args, :((fit_raw, omega2) = $raw($at, modes, center, width)))
-        v.masked && push!(body.args, :(fit_basis = mask_fit .* fit_raw))
-        append!(pieces, _rk_ast_hsgp_projection_fit!(body, v, fit_basis))
+        # basis is evaluated (clamped, and zero outside a mask). A term evaluated
+        # by a transform fits an `:intercept` or `:linear` projection by the
+        # adjoint transform, which returns the same fitted tuple without the
+        # n_fit × B matrix.
+        if v.transform && v.orthogonal in (:intercept, :linear)
+            at = v.clamped ? :(clamp.(Float64.(X_fit), lower[1], upper[1])) : :(Float64.(X_fit))
+            append!(pieces, _rk_ast_hsgp_uniform_projection_fit!(definitions, taken, body, v, at))
+        else
+            raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, v.empty)
+            at = v.clamped ? :(clamp.(X_fit, transpose(lower), transpose(upper))) : :X_fit
+            fit_basis = v.masked ? :fit_basis : :fit_raw
+            push!(body.args, :((fit_raw, omega2) = $raw($at, modes, center, width)))
+            v.masked && push!(body.args, :(fit_basis = mask_fit .* fit_raw))
+            append!(pieces, _rk_ast_hsgp_projection_fit!(body, v, fit_basis))
+        end
         push!(held, v.orthogonal === :intercept ?
             "the basis columns' means$(v.by_level ? " per level" : "")" :
             v.orthogonal === :groups ? "the grouping factors' fitted levels and joint projection coefficients" :
@@ -735,6 +756,379 @@ function _rk_ast_hsgp_periodic_basis_body!(body, v)
         "basis_matrix"), doc
 end
 
+# -- One-axis uniform-grid CZT preparation and adjoint projection -------------
+
+# The harmonic-index vector of a periodic HSGP term, without materializing the
+# n × 2K basis matrix.
+function _rk_ast_hsgp_periodic_frequencies!(definitions, taken)
+    body = Base.remove_linenums!(quote
+        modes = basis[1]
+        harmonics = Float64.(1:modes[1])
+        omega2 = vcat(harmonics, harmonics)
+        return omega2
+    end)
+    doc = @_rk_definition_doc """
+        The harmonic-index vector of a periodic HSGP basis: `1:K` for the cosine columns
+        followed by `1:K` for the sine columns."""
+    _rk_ast_shared_definition!(definitions, taken, "brm_hsgp_periodic_frequencies",
+        Any[:basis], body; kernel=true, doc)
+end
+
+# When a prepare kernel below uses the transform. The fit's data chose it
+# (`_rk_hsgp_transforms`), but the program also binds new rows: an uneven grid
+# has no transform, and a few rows cost less by the matrix.
+# `_rk_with_hsgp_transform` leaves out the size rule, for tests on small grids.
+_rk_hsgp_transform_condition(entries, points, groups) =
+    _rk_hsgp_evaluation() === :transform ?
+    :(is_uni_grid && M > 0) :
+    :(is_uni_grid && M > 0 &&
+        brm_hsgp_transform_pays($entries, $points, M, $groups))
+
+# Prepare one-axis sine-basis evaluation: detect a strict finite uniform grid,
+# plan `FourierTools.plan_czt` with zero dense matrix materialization on uniform
+# grids, and fall back to exact dense eigenfunctions on irregular, empty,
+# singleton, or `k = 0` grids. Keeps the literal `(PHI, omega2) = brm_hsgp_...`
+# call so downstream graph-structure checks still see the eigenfunction kernel.
+function _rk_ast_hsgp_sine_prepare!(definitions, taken; empty::Bool=false)
+    raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, empty)
+    body = Base.remove_linenums!(quote
+        axis_f = Float64.(axis)
+        (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
+        M = Int(modes[1])
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 0))
+        X = use_czt ? zeros(Float64, 0) : axis_f
+        (PHI, omega2) = $raw(X, modes, center, width)
+        L = Float64(width[1])
+        n_out = use_czt ? length(axis_f) : 0
+        n_in = use_czt ? M : 0
+        w0 = use_czt ? (pi / (2.0 * L)) : 0.0
+        phase0 = use_czt ? (w0 * (x0 - Float64(center[1]) + L)) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        inv_sqrt_L = use_czt ? (1.0 / sqrt(L)) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-phase0), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? (inv_sqrt_L .* cis.(phase0 .+ step .* Float64.(0:(n_out - 1)))) :
+            zeros(ComplexF64, 0)
+        return (use_czt, plan, shift, PHI, omega2)
+    end)
+    doc = @_rk_definition_doc """
+        Prepare a one-axis HSGP sine basis at `axis`: plans a `FourierTools.plan_czt`
+        transform on strict finite uniform grids without materializing an n × M matrix,
+        and falls back to exact dense eigenfunctions otherwise."""
+    _rk_ast_shared_definition!(definitions, taken,
+        _rk_hsgp_name("brm_hsgp", empty ? "possibly_empty" : "", "sine_prepare"),
+        Any[:axis, :modes, :center, :width], body; kernel=true, doc)
+end
+
+# Prepare grouped (`by=`) one-axis sine-basis evaluation on a shared uniform
+# grid of length `T` (`n_groups * T <= 4 * n`), falling back to exact dense
+# eigenfunctions when no bounded shared grid covers every row.
+function _rk_ast_hsgp_grouped_sine_prepare!(definitions, taken; empty::Bool=false)
+    raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, empty)
+    body = Base.remove_linenums!(quote
+        axis_f = Float64.(axis)
+        (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
+        M = Int(modes[1])
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :grid_T, :n_groups))
+        X = use_czt ? zeros(Float64, 0) : axis_f
+        (PHI, omega2) = $raw(X, modes, center, width)
+        L = Float64(width[1])
+        n_out = use_czt ? grid_T : 0
+        n_in = use_czt ? M : 0
+        w0 = use_czt ? (pi / (2.0 * L)) : 0.0
+        phase0 = use_czt ? (w0 * (x0 - Float64(center[1]) + L)) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        inv_sqrt_L = use_czt ? (1.0 / sqrt(L)) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-phase0), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? (inv_sqrt_L .* cis.(phase0 .+ step .* Float64.(0:(n_out - 1)))) :
+            zeros(ComplexF64, 0)
+        return (use_czt, grid_pos, plan, shift, PHI, omega2)
+    end)
+    doc = @_rk_definition_doc """
+        Prepare a grouped (`by=`) one-axis HSGP sine basis at `axis`: plans one shared
+        `FourierTools.plan_czt` transform when every row lies on a bounded shared uniform
+        grid, and falls back to exact dense eigenfunctions otherwise."""
+    _rk_ast_shared_definition!(definitions, taken,
+        _rk_hsgp_name("brm_hsgp", empty ? "possibly_empty" : "", "grouped_sine_prepare"),
+        Any[:axis, :modes, :center, :width, :n_groups], body; kernel=true, doc)
+end
+
+# Prepare one-axis periodic-basis evaluation without materializing n × 2K on
+# strict uniform grids.
+function _rk_ast_hsgp_periodic_prepare!(definitions, taken)
+    body = Base.remove_linenums!(quote
+        modes = basis[1]
+        period = basis[2]
+        axis_f = Float64.(axis)
+        (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
+        M = Int(modes[1])
+        use_czt = $(_rk_hsgp_transform_condition(:(2 * length(axis_f) * M), :(length(axis_f)), 0))
+        n_out = use_czt ? length(axis_f) : 0
+        n_in = use_czt ? M : 0
+        w0 = 2pi / Float64(period[1])
+        phase0 = use_czt ? (w0 * x0) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-phase0), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? cis.(phase0 .+ step .* Float64.(0:(n_out - 1))) :
+            zeros(ComplexF64, 0)
+        harmonics = Float64.(1:M)
+        frequencies = w0 .* harmonics
+        x_dense = use_czt ? zeros(Float64, 0) : axis_f
+        angles = x_dense .* transpose(frequencies)
+        PHI = hcat(cos.(angles), sin.(angles))
+        return (use_czt, M, plan, shift, PHI, frequencies)
+    end)
+    doc = @_rk_definition_doc """
+        Prepare a one-axis periodic HSGP Fourier basis at `axis`: plans a
+        `FourierTools.plan_czt` transform on strict finite uniform grids without
+        materializing an n × 2K matrix, and falls back to exact cosines and sines otherwise."""
+    _rk_ast_shared_definition!(definitions, taken, "brm_hsgp_periodic_prepare",
+        Any[:axis, :basis], body; kernel=true, doc)
+end
+
+# Prepare grouped (`by=`) one-axis periodic-basis evaluation on a shared
+# uniform grid.
+function _rk_ast_hsgp_grouped_periodic_prepare!(definitions, taken)
+    body = Base.remove_linenums!(quote
+        modes = basis[1]
+        period = basis[2]
+        axis_f = Float64.(axis)
+        (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
+        M = Int(modes[1])
+        use_czt = $(_rk_hsgp_transform_condition(:(2 * length(axis_f) * M), :grid_T, :n_groups))
+        n_out = use_czt ? grid_T : 0
+        n_in = use_czt ? M : 0
+        w0 = 2pi / Float64(period[1])
+        phase0 = use_czt ? (w0 * x0) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-phase0), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? cis.(phase0 .+ step .* Float64.(0:(n_out - 1))) :
+            zeros(ComplexF64, 0)
+        harmonics = Float64.(1:M)
+        frequencies = w0 .* harmonics
+        x_dense = use_czt ? zeros(Float64, 0) : axis_f
+        angles = x_dense .* transpose(frequencies)
+        PHI = hcat(cos.(angles), sin.(angles))
+        return (use_czt, M, grid_pos, plan, shift, PHI, frequencies)
+    end)
+    doc = @_rk_definition_doc """
+        Prepare a grouped (`by=`) one-axis periodic HSGP Fourier basis at `axis`: plans
+        one shared `FourierTools.plan_czt` transform on a bounded shared uniform grid and
+        falls back to exact cosines and sines otherwise."""
+    _rk_ast_shared_definition!(definitions, taken, "brm_hsgp_grouped_periodic_prepare",
+        Any[:axis, :basis, :n_groups], body; kernel=true, doc)
+end
+
+# Prepare a one-axis `cov_by` basis that may select `:periodic` (`spectrum[4] == 3`)
+# or a sine kernel.
+function _rk_ast_hsgp_cyclic_prepare!(definitions, taken; empty::Bool=false)
+    raw = _rk_ast_hsgp_cyclic_eigenfunctions!(definitions, taken; empty)
+    body = Base.remove_linenums!(quote
+        axis_f = Float64.(axis)
+        (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
+        M = Int(modes[1])
+        is_periodic = spectrum[4] == 3
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 0))
+        X = use_czt ? zeros(Float64, 0) : axis_f
+        (PHI, omega2) = $raw(X, modes, center, width, period, spectrum)
+        L = Float64(width[1])
+        n_out = use_czt ? length(axis_f) : 0
+        n_in = use_czt ? M : 0
+        w0 = use_czt ? (is_periodic ? (2pi / Float64(period[1])) : (pi / (2.0 * L))) : 0.0
+        phase0 = use_czt ? (is_periodic ? (w0 * x0) : (w0 * (x0 - Float64(center[1]) + L))) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        scale = use_czt ? (is_periodic ? 1.0 : (1.0 / sqrt(L))) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-phase0), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? (scale .* cis.(phase0 .+ step .* Float64.(0:(n_out - 1)))) :
+            zeros(ComplexF64, 0)
+        return (use_czt, is_periodic, M, plan, shift, PHI, omega2)
+    end)
+    doc = @_rk_definition_doc """
+        Prepare a one-axis HSGP basis whose runtime kernel may be periodic or sine:
+        plans a `FourierTools.plan_czt` transform on strict uniform grids and falls back
+        to exact dense eigenfunctions otherwise."""
+    _rk_ast_shared_definition!(definitions, taken,
+        _rk_hsgp_name("brm_hsgp", empty ? "possibly_empty" : "", "with_periodic_prepare"),
+        Any[:axis, :modes, :center, :width, :period, :spectrum], body; kernel=true, doc)
+end
+
+function _rk_ast_hsgp_grouped_cyclic_prepare!(definitions, taken; empty::Bool=false)
+    raw = _rk_ast_hsgp_cyclic_eigenfunctions!(definitions, taken; empty)
+    body = Base.remove_linenums!(quote
+        axis_f = Float64.(axis)
+        (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
+        M = Int(modes[1])
+        is_periodic = spectrum[4] == 3
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :grid_T, :n_groups))
+        X = use_czt ? zeros(Float64, 0) : axis_f
+        (PHI, omega2) = $raw(X, modes, center, width, period, spectrum)
+        L = Float64(width[1])
+        n_out = use_czt ? grid_T : 0
+        n_in = use_czt ? M : 0
+        w0 = use_czt ? (is_periodic ? (2pi / Float64(period[1])) : (pi / (2.0 * L))) : 0.0
+        phase0 = use_czt ? (is_periodic ? (w0 * x0) : (w0 * (x0 - Float64(center[1]) + L))) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        scale = use_czt ? (is_periodic ? 1.0 : (1.0 / sqrt(L))) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-phase0), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? (scale .* cis.(phase0 .+ step .* Float64.(0:(n_out - 1)))) :
+            zeros(ComplexF64, 0)
+        return (use_czt, is_periodic, M, grid_pos, plan, shift, PHI, omega2)
+    end)
+    doc = @_rk_definition_doc """
+        Prepare a grouped (`by=`) one-axis HSGP basis whose runtime kernel may be periodic
+        or sine: plans a shared `FourierTools.plan_czt` transform on a bounded shared
+        uniform grid and falls back to exact dense eigenfunctions otherwise."""
+    _rk_ast_shared_definition!(definitions, taken,
+        _rk_hsgp_name("brm_hsgp", empty ? "possibly_empty" : "", "grouped_with_periodic_prepare"),
+        Any[:axis, :modes, :center, :width, :period, :spectrum, :n_groups], body;
+        kernel=true, doc)
+end
+
+# Adjoint one-axis sine-basis action `PHI' * weights`, used during `basis_fit`
+# for `orthogonal_to=:intercept` and `:linear` so projection fitting stays
+# O((n + M) log(n + M)) time and O(n + M) memory on uniform grids.
+function _rk_ast_hsgp_sine_adjoint!(definitions, taken; empty::Bool=false)
+    raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, empty)
+    body = Base.remove_linenums!(quote
+        axis_f = Float64.(axis)
+        w_f = Float64.(weights)
+        (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
+        M = Int(modes[1])
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 0))
+        X = use_czt ? zeros(Float64, 0) : axis_f
+        (PHI, omega2) = $raw(X, modes, center, width)
+        L = Float64(width[1])
+        n_in = use_czt ? length(axis_f) : 0
+        n_out = use_czt ? M : 0
+        w0 = use_czt ? (pi / (2.0 * L)) : 0.0
+        phase0 = use_czt ? (w0 * (x0 - Float64(center[1]) + L)) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        inv_sqrt_L = use_czt ? (1.0 / sqrt(L)) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-step), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? (inv_sqrt_L .* cis.(phase0 .* Float64.(1:n_out))) :
+            zeros(ComplexF64, 0)
+        result = use_czt ? imag.(shift .* (plan * complex.(w_f, 0.0))) :
+            transpose(PHI) * w_f
+        return result
+    end)
+    doc = @_rk_definition_doc """
+        Adjoint one-axis HSGP sine-basis product `transpose(PHI) * weights`, evaluated via
+        `FourierTools.plan_czt` on strict finite uniform grids without materializing an
+        n × M matrix, and via dense eigenfunctions otherwise."""
+    _rk_ast_shared_definition!(definitions, taken,
+        _rk_hsgp_name("brm_hsgp", empty ? "possibly_empty" : "", "sine_adjoint"),
+        Any[:axis, :modes, :center, :width, :weights], body; kernel=true, doc)
+end
+
+function _rk_ast_hsgp_grouped_sine_adjoint_prepare!(definitions, taken; empty::Bool=false)
+    raw = _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, empty)
+    body = Base.remove_linenums!(quote
+        axis_f = Float64.(axis)
+        (is_uni_grid, x0, dx, grid_T, grid_pos) = brm_hsgp_shared_uniform_grid(axis_f, n_groups)
+        M = Int(modes[1])
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :grid_T, :n_groups))
+        X = use_czt ? zeros(Float64, 0) : axis_f
+        (PHI, omega2) = $raw(X, modes, center, width)
+        L = Float64(width[1])
+        n_in = use_czt ? grid_T : 0
+        n_out = use_czt ? M : 0
+        w0 = use_czt ? (pi / (2.0 * L)) : 0.0
+        phase0 = use_czt ? (w0 * (x0 - Float64(center[1]) + L)) : 0.0
+        step = use_czt ? (w0 * dx) : 0.0
+        inv_sqrt_L = use_czt ? (1.0 / sqrt(L)) : 0.0
+        plan = plan_czt(zeros(ComplexF64, n_in), (1.0,), (1,), (n_out,);
+            a=cis(-step), w=cis(step), src_center=(1,), dst_center=(1,))
+        shift = use_czt ? (inv_sqrt_L .* cis.(phase0 .* Float64.(1:n_out))) :
+            zeros(ComplexF64, 0)
+        return (use_czt, grid_T, grid_pos, plan, shift, PHI)
+    end)
+    doc = @_rk_definition_doc """
+        Prepare adjoint one-axis HSGP sine-basis projections over a bounded shared uniform
+        grid for grouped (`by=`) `orthogonal_to=` fitting, falling back to dense
+        eigenfunctions otherwise."""
+    _rk_ast_shared_definition!(definitions, taken,
+        _rk_hsgp_name("brm_hsgp", empty ? "possibly_empty" : "", "grouped_sine_adjoint_prepare"),
+        Any[:axis, :modes, :center, :width, :n_groups], body; kernel=true, doc)
+end
+
+function _rk_ast_hsgp_uniform_projection_fit!(definitions, taken, body, v, at)
+    if !v.by_level
+        adjoint = _rk_ast_hsgp_sine_adjoint!(definitions, taken; v.empty)
+        if v.orthogonal === :intercept
+            mean_weights = v.masked ? :(Float64.(mask_fit) ./ sum(mask_fit)) :
+                :(fill(1.0 / length(X_fit), length(X_fit)))
+            push!(body.args, :(mean_weights = $mean_weights),
+                :(column_means = $adjoint($at, modes, center, width, mean_weights)))
+            return Any[:column_means]
+        end
+        v.masked && error(
+            "BRM backend lowering: internal error — `orthogonal_to=:linear` with `rows=`")
+        push!(body.args, :(x = Float64.(X_fit)),
+            :(axis_mean = sum(x) / length(x)),
+            :(fit_axis_centered = x .- axis_mean),
+            :(axis_ss = sum(fit_axis_centered .^ 2)),
+            :(mean_weights = fill(1.0 / length(x), length(x))),
+            :(column_means = $adjoint($at, modes, center, width, mean_weights)),
+            :(raw_dots = $adjoint($at, modes, center, width, fit_axis_centered)),
+            :(slopes = axis_ss > 1e-12 ?
+                (raw_dots .- sum(fit_axis_centered) .* column_means) ./ axis_ss :
+                zeros(Float64, prod(modes))))
+        return Any[:axis_mean, :axis_ss, :column_means, :slopes]
+    end
+    prep_adj = _rk_ast_hsgp_grouped_sine_adjoint_prepare!(definitions, taken; v.empty)
+    push!(body.args, :(n_fit_groups = maximum(group_fit)),
+        :((use_czt, grid_T, grid_pos, plan_adj, shift_adj, fit_raw) =
+            $prep_adj($at, modes, center, width, n_fit_groups)))
+    if v.orthogonal === :intercept
+        in_level = v.masked ? :(ifelse.(group_fit .== g, 1.0, 0.0) .* mask_fit) :
+            :(ifelse.(group_fit .== g, 1.0, 0.0))
+        w_expr = v.masked ? :((mask_fit .* in_level) ./ level_rows) : :(in_level ./ level_rows)
+        level = Expr(:block,
+            :(in_level = $in_level),
+            :(level_rows = sum(in_level)),
+            :(w_mean = $w_expr),
+            :(return use_czt ?
+                imag.(shift_adj .* (plan_adj * complex.(brm_hsgp_scatter_sum(w_mean, grid_pos, grid_T), 0.0))) :
+                transpose(fit_raw) * w_mean))
+        push!(body.args,
+            :(level_means = $(_rk_hsgp_plate(:(1:n_fit_groups), :g, level))),
+            :(column_means = stack(level_means; dims=2)))
+        return Any[:column_means]
+    end
+    v.masked && error(
+        "BRM backend lowering: internal error — `orthogonal_to=:linear` with `rows=`")
+    level = Expr(:block,
+        :(in_level = ifelse.(group_fit .== g, 1.0, 0.0)),
+        :(level_rows = sum(in_level)),
+        :(axis_mean = sum(x .* in_level) / level_rows),
+        :(fit_axis_centered = (x .- axis_mean) .* in_level),
+        :(axis_ss = sum(fit_axis_centered .^ 2)),
+        :(w_mean = in_level ./ level_rows),
+        :(phi_mean = use_czt ?
+            imag.(shift_adj .* (plan_adj * complex.(brm_hsgp_scatter_sum(w_mean, grid_pos, grid_T), 0.0))) :
+            transpose(fit_raw) * w_mean),
+        :(raw_dots = use_czt ?
+            imag.(shift_adj .* (plan_adj * complex.(brm_hsgp_scatter_sum(fit_axis_centered, grid_pos, grid_T), 0.0))) :
+            transpose(fit_raw) * fit_axis_centered),
+        :(phi_slope = axis_ss > 1e-12 ?
+            (raw_dots .- sum(fit_axis_centered) .* phi_mean) ./ axis_ss :
+            zeros(Float64, B)),
+        :(return vcat([axis_mean], phi_mean, phi_slope)))
+    push!(body.args, :(x = Float64.(X_fit)), :(B = prod(modes)),
+        :(level_fits = $(_rk_hsgp_plate(:(1:n_fit_groups), :g, level))),
+        :(projection = stack(level_fits; dims=2)),
+        :(axis_means = projection[1, :]),
+        :(column_means = projection[2:(1 + B), :]),
+        :(slopes = projection[(2 + B):(1 + 2 * B), :]))
+    Any[:axis_means, :column_means, :slopes]
+end
+
 # -- The length-scale floor ---------------------------------------------------
 
 # `<id>_rho_floor = <floor>(basis)`: the validity floor
@@ -839,8 +1233,8 @@ end
 # is the value graph of a term stated as its law (law era 3): `z` is then the
 # weights themselves, `beta ~ Normal(0, scales)`, and the graph reads no scales.
 function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z, scales,
-        bindings; group_index=nothing, multigroup=nothing, at=nothing, multiply=nothing,
-        prescaled::Bool=false)
+        bindings; group_index=nothing, group_rows=nothing, multigroup=nothing, at=nothing,
+        multiply=nothing, prescaled::Bool=false)
     prescaled && multigroup !== nothing && error("RK backend: internal: a multigroup " *
         "HSGP term's weights are not independent, so it has no pre-scaled value graph")
     options = term.options
@@ -958,6 +1352,13 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     scale_call = Expr(:call, scale_entry, held[periodic ? :omega2 : :basis], sigma, rho,
         (matern ? (held[:spectrum],) : ())...)
 
+    if v.transform
+        value_call = _rk_ast_hsgp_uniform_value_call!(definitions, term, taken, v, held,
+            periodic, rho, z, scales; group_index, group_rows, multigroup, by_group, at,
+            multiply, prescaled)
+        return scale_call, value_call
+    end
+
     body = Expr(:block)
     if periodic
         arguments = prescaled ? Any[:PHI, :z] : Any[:PHI, :scales, :z]
@@ -1042,6 +1443,330 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
             multiply === nothing ? "" : "multiplied"),
         arguments, body; kernel=true, doc)
     scale_call, Expr(:call, entry, values...)
+end
+
+# The value graph of a one-axis term whose fit chose the transform
+# (`_rk_hsgp_transforms`): evaluates strict finite uniform grids
+# via `FourierTools.plan_czt` in O((n + M) log(n + M)) time and O(n + M) memory
+# without materializing an n × M basis matrix, keeping every modifier
+# (`extrapolate=:clamp`, `anchor=`, `rows=`, `orthogonal_to=`, `by=`, `at=`,
+# `multiply=`, `cov_by`, `k=0`) and falling back cleanly to exact dense
+# eigenfunctions for irregular, empty, or singleton axes.
+function _rk_ast_hsgp_uniform_value_call!(definitions, term, taken, v, held,
+        periodic::Bool, rho, z, scales; group_index=nothing, group_rows=nothing,
+        multigroup=nothing, by_group::Bool=false, at=nothing, multiply=nothing,
+        prescaled::Bool=false)
+    body = Expr(:block)
+    fitted_projection = !periodic && v.orthogonal !== nothing && v.fitted
+    if periodic
+        row_formals = Any[:axis]
+        v.masked && push!(row_formals, :mask)
+        push!(row_formals, :basis)
+        arguments = prescaled ? Any[row_formals..., :z] : Any[row_formals..., :scales, :z]
+        values = Any[(held[formal] for formal in row_formals)...,
+            (prescaled ? () : (scales,))..., z]
+        if multigroup !== nothing
+            insert!(arguments, length(row_formals) + 1, :omega2)
+            insert!(values, length(row_formals) + 1, held[:omega2])
+        end
+        if group_index === nothing
+            prep = _rk_ast_hsgp_periodic_prepare!(definitions, taken)
+            push!(body.args,
+                :((use_czt, M, plan, shift, PHI, frequencies) = $prep(axis, basis)))
+        else
+            prep = _rk_ast_hsgp_grouped_periodic_prepare!(definitions, taken)
+            push!(body.args,
+                :((use_czt, M, grid_pos, plan, shift, PHI, frequencies) =
+                    $prep(axis, basis, n_groups)))
+        end
+        if v.anchored
+            push!(body.args,
+                :(anchor = basis[3]),
+                :(anchor_angles = frequencies .* anchor[1]),
+                :(anchor_waves = vcat(cos.(anchor_angles), sin.(anchor_angles))))
+        end
+    else
+        row_formals = Any[:X]
+        v.masked && push!(row_formals, :mask)
+        push!(row_formals, :basis)
+        v.cyclic && push!(row_formals, :spectrum)
+        v.orthogonal === :groups && push!(row_formals, :projection_groups)
+        arguments = prescaled ? Any[row_formals..., :z] : Any[row_formals..., :scales, :z]
+        values = Any[(held[formal] for formal in row_formals)...,
+            (prescaled ? () : (scales,))..., z]
+        pieces = Any[:modes, :center, :width]
+        v.cyclic && push!(pieces, :period)
+        v.clamped && push!(pieces, :lower, :upper)
+        v.anchored && push!(pieces, :anchor)
+        fitted_projection && append!(pieces,
+            v.orthogonal === :groups ? (:group_projection,) :
+            v.orthogonal === :intercept ? (:column_means,) :
+            v.by_level ? (:axis_means, :column_means, :slopes) :
+            (:axis_mean, :axis_ss, :column_means, :slopes))
+        push!(body.args, Expr(:(=), Expr(:tuple, pieces...), :basis))
+        x_eval = v.clamped ? :(clamp.(Float64.(X), lower[1], upper[1])) : :(Float64.(X))
+        push!(body.args, :(x_eval = $x_eval))
+        if v.cyclic
+            if group_index === nothing
+                prep = _rk_ast_hsgp_cyclic_prepare!(definitions, taken; v.empty)
+                push!(body.args,
+                    :((use_czt, is_periodic, M, plan, shift, PHI, omega2) =
+                        $prep(x_eval, modes, center, width, period, spectrum)))
+            else
+                prep = _rk_ast_hsgp_grouped_cyclic_prepare!(definitions, taken; v.empty)
+                push!(body.args,
+                    :((use_czt, is_periodic, M, grid_pos, plan, shift, PHI, omega2) =
+                        $prep(x_eval, modes, center, width, period, spectrum, n_groups)))
+            end
+        else
+            if group_index === nothing
+                prep = _rk_ast_hsgp_sine_prepare!(definitions, taken; v.empty)
+                push!(body.args,
+                    :((use_czt, plan, shift, PHI, omega2) = $prep(x_eval, modes, center, width)))
+            else
+                prep = _rk_ast_hsgp_grouped_sine_prepare!(definitions, taken; v.empty)
+                push!(body.args,
+                    :((use_czt, grid_pos, plan, shift, PHI, omega2) =
+                        $prep(x_eval, modes, center, width, n_groups)))
+            end
+        end
+        if v.anchored
+            raw_anchor = v.cyclic ?
+                _rk_ast_hsgp_cyclic_eigenfunctions!(definitions, taken; v.empty) :
+                _rk_ast_hsgp_eigenfunctions!(definitions, taken; latent=false, v.empty)
+            settings = v.cyclic ? (:modes, :center, :width, :period, :spectrum) :
+                (:modes, :center, :width)
+            anchor_x = v.clamped ? :(clamp.(transpose(anchor), transpose(lower), transpose(upper))) :
+                :(transpose(anchor))
+            push!(body.args, :((at_anchor, anchor_omega2) = $raw_anchor($anchor_x, $(settings...))))
+        end
+        if v.orthogonal === :groups && fitted_projection
+            labels = v.masked ? :(ifelse.(mask .> 0, projection_groups[j],
+                first(group_projection.levels[j]))) : :(projection_groups[j])
+            push!(body.args, :(group_indices = $(_rk_hsgp_plate(:(1:length(projection_groups)), :j,
+                :(return brm_level_indices($labels, group_projection.levels[j]))))))
+        end
+    end
+    zw = :z
+    if multigroup !== nothing
+        push!(arguments, :rho)
+        push!(values, rho)
+        weights_value = multigroup.weights
+        if Meta.isexpr(weights_value, :block)
+            statements = filter(x -> !(x isa LineNumberNode), weights_value.args)
+            append!(body.args, statements[1:end-1])
+            weights_value = last(statements)
+        end
+        push!(body.args, :(z_multigroup = $weights_value))
+        zw = :z_multigroup
+    end
+    if group_index === nothing
+        push!(body.args, prescaled ? :(u = z) : :(u = scales .* z))
+        if periodic
+            push!(body.args,
+                :(raw = use_czt ?
+                    real.(shift .* (plan * complex.(u[1:M], -u[(M + 1):(2 * M)]))) :
+                    PHI * u))
+        elseif v.cyclic
+            push!(body.args, :(raw = if use_czt
+                if is_periodic
+                    real.(shift .* (plan * complex.(u[1:M], -u[(M + 1):(2 * M)])))
+                else
+                    imag.(shift .* (plan * complex.(u, 0.0)))
+                end
+            else
+                PHI * u
+            end))
+        else
+            push!(body.args,
+                :(raw = use_czt ?
+                    imag.(shift .* (plan * complex.(u, 0.0))) :
+                    PHI * u))
+        end
+        value = :raw
+        if v.anchored
+            push!(body.args, periodic ?
+                :(shifted = raw .- sum(anchor_waves .* u)) :
+                :(shifted = raw .- (at_anchor * u)[1]))
+            value = :shifted
+        end
+        if v.masked
+            push!(body.args, periodic ?
+                :(kept = ifelse.(mask .!= 0, $value, 0.0)) :
+                :(kept = mask .* $value))
+            value = :kept
+        end
+        if v.orthogonal === :groups && fitted_projection
+            offsets = _rk_hsgp_plate(:(1:length(projection_groups)), :j, Expr(:block,
+                :(level_offset = group_projection.coefficients[j] * u),
+                :(return level_offset[group_indices[j]])))
+            push!(body.args, :(offsets = $offsets),
+                :(projected = $value .- sum(offsets)))
+            if v.masked
+                push!(body.args, :(masked_projected = mask .* projected))
+                value = :masked_projected
+            else
+                value = :projected
+            end
+        elseif v.orthogonal === :intercept && fitted_projection
+            push!(body.args, :(centered = $value .- sum(column_means .* u)))
+            if v.masked
+                push!(body.args, :(masked_centered = mask .* centered))
+                value = :masked_centered
+            else
+                value = :centered
+            end
+        elseif v.orthogonal === :linear && fitted_projection
+            push!(body.args,
+                :(axis_centered = Float64.(X) .- axis_mean),
+                :(centered = $value .- sum(column_means .* u)),
+                :(projected = axis_ss > 1e-12 ?
+                    centered .- axis_centered .* sum(slopes .* u) : centered))
+            value = :projected
+        end
+        result = value
+        if at !== nothing
+            push!(arguments, :row_index)
+            push!(values, :row_index)
+            result = :($value[row_index])
+        end
+        if multiply !== nothing
+            push!(arguments, :multiplier)
+            push!(values, :multiplier)
+            result = :($result .* multiplier)
+        end
+        push!(body.args, Expr(:return, result))
+    else
+        push!(arguments, :group_index, :n_groups)
+        push!(values, group_index, group_rows)
+        push!(body.args, prescaled ? :(scaled_z = $zw) : by_group ? :(scaled_z = $zw .* scales) :
+            :(scaled_z = $zw .* transpose(scales)))
+        # Keep every `ReactiveKernels.plate` at top level of the `@kernel` body
+        # (never inside an `if` branch) with a data-only extent that collapses to
+        # `1:0` when `!use_czt`, so native RK, Enzyme, JAX `vmap`, and C++ all
+        # lower the plates cleanly and skip all CZT work on irregular grids.
+        push!(body.args, :(n_rows_czt = use_czt ? length(group_index) : 0))
+        gather_grid = _rk_hsgp_plate(:(1:n_rows_czt), :i,
+            :(return grid_vals[group_index[i], grid_pos[i]]))
+        if periodic
+            rows_czt = _rk_hsgp_plate(:(1:n_groups_czt), :g,
+                :(return real.(shift .* (plan * complex.(scaled_z[g, 1:M], -scaled_z[g, (M + 1):(2 * M)])))))
+            push!(body.args,
+                :(n_groups_czt = use_czt ? n_groups : 0),
+                :(grid_rows = $rows_czt),
+                :(grid_vals = use_czt ? stack(grid_rows; dims=1) : zeros(Float64, 0, 0)),
+                :(czt_raw = $gather_grid),
+                :(dense_raw = use_czt ? zeros(Float64, 0) :
+                    vec(sum(PHI .* scaled_z[group_index, :]; dims=2))),
+                :(raw = use_czt ? czt_raw : dense_raw))
+        elseif v.cyclic
+            rows_per = _rk_hsgp_plate(:(1:n_groups_per), :g,
+                :(return real.(shift .* (plan * complex.(scaled_z[g, 1:M], -scaled_z[g, (M + 1):(2 * M)])))))
+            rows_sin = _rk_hsgp_plate(:(1:n_groups_sin), :g,
+                :(return imag.(shift .* (plan * complex.(scaled_z[g, :], 0.0)))))
+            push!(body.args,
+                :(n_groups_per = (use_czt && is_periodic) ? n_groups : 0),
+                :(n_groups_sin = (use_czt && !is_periodic) ? n_groups : 0),
+                :(grid_rows_per = $rows_per),
+                :(grid_rows_sin = $rows_sin),
+                :(grid_vals = use_czt ?
+                    (is_periodic ? stack(grid_rows_per; dims=1) : stack(grid_rows_sin; dims=1)) :
+                    zeros(Float64, 0, 0)),
+                :(czt_raw = $gather_grid),
+                :(dense_raw = use_czt ? zeros(Float64, 0) :
+                    vec(sum(PHI .* scaled_z[group_index, :]; dims=2))),
+                :(raw = use_czt ? czt_raw : dense_raw))
+        else
+            rows_czt = _rk_hsgp_plate(:(1:n_groups_czt), :g,
+                :(return imag.(shift .* (plan * complex.(scaled_z[g, :], 0.0)))))
+            push!(body.args,
+                :(n_groups_czt = use_czt ? n_groups : 0),
+                :(grid_rows = $rows_czt),
+                :(grid_vals = use_czt ? stack(grid_rows; dims=1) : zeros(Float64, 0, 0)),
+                :(czt_raw = $gather_grid),
+                :(dense_raw = use_czt ? zeros(Float64, 0) :
+                    vec(sum(PHI .* scaled_z[group_index, :]; dims=2))),
+                :(raw = use_czt ? czt_raw : dense_raw))
+        end
+        value = :raw
+        if v.anchored
+            push!(body.args, periodic ?
+                :(anchor_offsets = scaled_z * anchor_waves) :
+                :(anchor_offsets = vec(scaled_z * transpose(at_anchor))),
+                :(shifted = raw .- anchor_offsets[group_index]))
+            value = :shifted
+        end
+        if v.masked
+            push!(body.args, periodic ?
+                :(kept = ifelse.(mask .!= 0, $value, 0.0)) :
+                :(kept = mask .* $value))
+            value = :kept
+        end
+        if v.orthogonal === :groups && fitted_projection
+            inner_gather = _rk_hsgp_plate(:(1:length(group_index)), :i,
+                :(return level_mat[group_index[i], idx_j[i]]))
+            offsets = _rk_hsgp_plate(:(1:length(projection_groups)), :j, Expr(:block,
+                :(level_mat = scaled_z * transpose(group_projection.coefficients[j])),
+                :(idx_j = group_indices[j]),
+                :(return $inner_gather)))
+            push!(body.args, :(offsets = $offsets),
+                :(projected = $value .- sum(offsets)))
+            if v.masked
+                push!(body.args, :(masked_projected = mask .* projected))
+                value = :masked_projected
+            else
+                value = :projected
+            end
+        elseif v.orthogonal === :intercept && fitted_projection
+            push!(body.args,
+                :(group_mean_offsets = vec(sum(scaled_z .* transpose(column_means); dims=2))),
+                :(centered = $value .- group_mean_offsets[group_index]))
+            if v.masked
+                push!(body.args, :(masked_centered = mask .* centered))
+                value = :masked_centered
+            else
+                value = :centered
+            end
+        elseif v.orthogonal === :linear && fitted_projection
+            push!(body.args,
+                :(axis_centered = Float64.(X) .- axis_means[group_index]),
+                :(group_mean_offsets = vec(sum(scaled_z .* transpose(column_means); dims=2))),
+                :(group_slope_offsets = vec(sum(scaled_z .* transpose(slopes); dims=2))),
+                :(projected = ($value .- group_mean_offsets[group_index]) .-
+                    axis_centered .* group_slope_offsets[group_index]))
+            value = :projected
+        end
+        push!(body.args, Expr(:return, value))
+    end
+    if multigroup !== nothing
+        append!(arguments, multigroup.formals)
+        append!(values, multigroup.values)
+    end
+    doc = prescaled ? @_rk_definition_doc("""
+        A one-axis HSGP term's value at each row: applies the basis directly to the
+        weighted basis coefficients `z` via `FourierTools.plan_czt` on strict uniform
+        grids without materializing an n × M matrix, falling back to dense eigenfunctions
+        otherwise$(group_index === nothing ? "" : ", each row reading its group's coefficients")$(at === nothing ? "" : ", read at the observation rows `row_index`")$(multiply === nothing ? "" : ", times each row's `multiplier`").""") :
+        @_rk_definition_doc """
+        A one-axis HSGP term's value at each row: applies the basis directly to the basis
+        weights `scales` times the standardized coefficients `z` via `FourierTools.plan_czt`
+        on strict uniform grids without materializing an n × M matrix, falling back to
+        dense eigenfunctions otherwise$(group_index === nothing ? "" : ", each row reading its group's weights")$(at === nothing ? "" : ", read at the observation rows `row_index`")$(multiply === nothing ? "" : ", times each row's `multiplier`")."""
+    name = periodic ?
+        _rk_hsgp_name("brm_hsgp", "periodic", v.masked ? "masked" : "",
+            v.anchored ? "anchored" : "",
+            multigroup !== nothing ? "multigroup" : group_index !== nothing ? "level" : "",
+            by_group && !prescaled ? "scaled" : "", prescaled ? "weighted" : "", "value",
+            at === nothing ? "" : "at_rows",
+            multiply === nothing ? "" : "multiplied") :
+        _rk_hsgp_name("brm_hsgp", v.empty ? "possibly_empty" : "", _rk_hsgp_basis_words(v)...,
+            multigroup !== nothing ? "multigroup" : group_index !== nothing ? "level" : "",
+            by_group && !prescaled ? "scaled" : "", prescaled ? "weighted" : "", "value",
+            at === nothing ? "" : "at_rows",
+            multiply === nothing ? "" : "multiplied", "axis")
+    entry = _rk_ast_shared_definition!(definitions, taken, name, arguments, body;
+        kernel=true, doc)
+    Expr(:call, entry, values...)
 end
 
 # The weights of a kernel chosen by data (`cov = cov_by(…)`): each listed
