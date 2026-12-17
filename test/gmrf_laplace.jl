@@ -226,8 +226,9 @@ end
     @test state.u[field] ≈ m atol=1e-8 rtol=1e-7
     # The mode search's likelihood weight leaves the field's prior whole: at
     # weight zero the density is the prior alone (whose mode is zero), halfway
-    # its precision is Q + (h − Q) / 2, and the continuation's stages end at the
-    # mode a single stage finds, although Normal rows take one stage here.
+    # its precision is Q + (h − Q) / 2, and the path through the continuation's
+    # stages ends at the mode a single stage finds, although Normal rows take one
+    # stage here.
     pop = BRM._brm_spl_population(target, φ)
     n = length(target.integrated)
     nc = length(target.components)
@@ -243,13 +244,10 @@ end
     @test prior.g ≈ -Q * zprobe
     @test Matrix(Symmetric(half.h, :L)) ≈ (Q + Matrix(Symmetric(full.h, :L))) / 2
     @test iszero(BRM._brm_spl_prior_mode(target, pop))
-    stages = BRM._brm_lap_stages(false)
-    search = BRM._brm_spl_search(nc, stages)
+    search = BRM._brm_spl_search(nc, BRM._brm_lap_stages(false))
     followed = zeros(n)
-    for (k, s) in enumerate(stages)
-        @test BRM._brm_spl_stage!(target, pop, followed, s, target.tol, search, k).status ===
-            :converged
-    end
+    @test BRM._brm_spl_follow!(target, pop, followed, search).status === :converged
+    @test all(==(BRM._BRM_LAP_STAGES), search.weights) && all(==(0), search.folds)
     @test followed ≈ state.z rtol=1e-7
     draws = brm_laplace_draws(target, repeat(φ, 1, 4000); rng=Xoshiro(20261103)).draws
     z = draws[field, :]

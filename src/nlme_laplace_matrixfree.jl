@@ -113,9 +113,10 @@ _brm_spl_reference_point(p) = p.gmrf === nothing ? zeros(length(p.population)) :
 # Backtrack all unresolved components together, with a fixed cap. A local
 # Gauss-Seidel fallback would reassemble the whole field once per level.
 # Like the exact step, require finite derivatives and return them at the
-# accepted point for the next Newton iteration.
-function _brm_operator_step!(p, pop, z, direction, g, h, fc, converged; weight::Float64=1.0,
-        search=nothing)
+# accepted point for the next Newton iteration, and let a component in `plain`
+# take its full step or none (`refused`).
+function _brm_operator_step!(p, pop, z, direction, g, h, fc, converged; weight=1.0,
+        search=nothing, plain=nothing, refused=nothing)
     accepted = copy(converged)
     decrement = [dot(view(g, I), view(direction, I)) for I in p.components]
     steps = ones(length(fc))
@@ -138,7 +139,12 @@ function _brm_operator_step!(p, pop, z, direction, g, h, fc, converged; weight::
                 z[p.components[c]] .= trial[p.components[c]]
             else
                 search === nothing || steps[c] < 1 || (search.backtracks[c] += 1)
-                steps[c] /= 2
+                if plain !== nothing && plain[c]
+                    refused[c] = accepted[c] = true
+                    trial[p.components[c]] .= view(z, p.components[c])
+                else
+                    steps[c] /= 2
+                end
             end
         end
         if all(accepted)

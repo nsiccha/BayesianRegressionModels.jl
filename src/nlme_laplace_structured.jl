@@ -245,8 +245,8 @@ mutable struct BRMStructuredLaplaceProblem{K}
     maxiter::Int
     nonfinite::Int
     unconverged::Int
-    # evaluations in which a unit's followed mode needed a modified Newton step
-    # after the continuation's first stage (`_brm_slap_unit_mode`)
+    # evaluations in which a unit's followed mode ceased to exist along its path
+    # (`_BRMLapPath`)
     folds::Int
     # the last mode search and its population point (`_brm_laplace_last!`)
     last::Any
@@ -736,56 +736,75 @@ function _brm_slap_at_floor(p::BRMStructuredLaplaceProblem, A, M, i, z, step, g,
     _brm_lap_at_floor(dot(r, first(_brm_slap_step(H, r))), λ)
 end
 
-# Unit i's mode by continuation from its prior's mode, zero: Newton's method on
-# the continuation density −|z|²/2 + s × likelihood for each stage s of
-# `_brm_lap_stages` (one stage when every term is log-concave in the effects:
-# no term's second parameter moves with them), each from the last stage's
-# mode, with its own iterations (at most `maxiter` per stage), backtracking
-# and stop (Newton decrement at most `tol`, `_BRM_LAP_STAGE_TOL` before the
-# last stage, or at its rounding floor on a plain Newton step). Returns
-# (status, steps, mode, Hessian there, modified steps after the first stage).
+# Newton's method for unit i on the continuation density −|z|²/2 + weight ×
+# likelihood at the target weight of its path, from z, with at most `maxiter`
+# steps and its own stop (Newton decrement at most `tol`, or at its rounding floor
+# on a plain Newton step). It takes plain full Newton steps, and is `:lost` where
+# those may leave the mode followed (`_BRMLapPath` in nlme_laplace.jl); a damped
+# search modifies and backtracks its steps instead. Returns (status, steps, mode,
+# Hessian there).
+function _brm_slap_newton(p::BRMStructuredLaplaceProblem, A, M::SMatrix{D,D,Float64}, i,
+        z::SVector{D,Float64}, path::_BRMLapPath) where {D}
+    weight = path.target
+    damped = path.damped
+    tol = _brm_lap_tol(path, p.tol)
+    f, g, H = _brm_slap_unit(p, A, M, i, z; weight)
+    isfinite(f) && all(isfinite, g) || return :nonfinite, 0, z, H
+    previous = Inf
+    for steps in 0:p.maxiter
+        all(isfinite, H) || return :nonfinite, steps, z, H
+        step, exact = _brm_slap_step(H, g)
+        λ = dot(g, step)
+        damped || (exact && !_brm_lap_strays(λ, previous, path)) ||
+            return :lost, steps, z, H
+        if λ <= tol || (exact && _brm_lap_floor_candidate(λ, previous, tol) &&
+                _brm_slap_at_floor(p, A, M, i, z, step, g, H, λ; weight))
+            return :converged, steps, z, H
+        end
+        steps == p.maxiter && break
+        previous = exact ? λ : Inf
+        t = _brm_lap_reach(path, norm(step))
+        accepted = false
+        for _ in 1:60
+            trial = z + t * step
+            ft, gt, Ht = _brm_slap_unit(p, A, M, i, trial; weight)
+            if isfinite(ft) && all(isfinite, gt) && (damped || all(isfinite, Ht)) &&
+                    (λ <= 1e-8 || _brm_lap_gains(ft, f, t, λ, dot(gt, step)))
+                z, f, g, H = trial, ft, gt, Ht
+                accepted = true
+                break
+            end
+            damped || return :lost, steps + 1, z, H
+            t /= 2
+        end
+        accepted || return :nonfinite, steps + 1, z, H
+    end
+    :unconverged, p.maxiter, z, H
+end
+
+# Unit i's mode by continuation from its prior's mode, zero, along its own path
+# (`_BRMLapPath`; one damped stage when every term is log-concave in the effects:
+# no term's second parameter moves with them). Returns (status, steps, mode,
+# Hessian there, modes that ceased to exist along the path).
 function _brm_slap_unit_mode(p::BRMStructuredLaplaceProblem, A, M::SMatrix{D,D,Float64},
         i) where {D}
     z = zero(SVector{D,Float64})
-    stages = _brm_lap_stages(!any(t -> p.moving[t], p.unit_terms[i]))
-    steps = 0; late = 0
+    path = _brm_lap_path(_brm_lap_stages(!any(t -> p.moving[t], p.unit_terms[i])))
+    steps = 0
     H = zero(SMatrix{D,D,Float64})
-    for (k, s) in enumerate(stages)
-        tol = s == 1 ? p.tol : max(p.tol, _BRM_LAP_STAGE_TOL)
-        f, g, H = _brm_slap_unit(p, A, M, i, z; weight=s)
-        isfinite(f) && all(isfinite, g) || return :nonfinite, steps, z, H, late
-        previous = Inf
-        converged = false
-        for iteration in 1:p.maxiter
-            all(isfinite, H) || return :nonfinite, steps, z, H, late
-            step, exact = _brm_slap_step(H, g)
-            λ = dot(g, step)
-            if λ <= tol || (exact && _brm_lap_floor_candidate(λ, previous, tol) &&
-                    _brm_slap_at_floor(p, A, M, i, z, step, g, H, λ; weight=s))
-                converged = true
-                break
-            end
-            previous = exact ? λ : Inf
-            exact || k == 1 || (late += 1)
-            t = 1.0
-            accepted = false
-            for _ in 1:60
-                trial = z + t * step
-                ft, gt, Ht = _brm_slap_unit(p, A, M, i, trial; weight=s)
-                if isfinite(ft) && all(isfinite, gt) &&
-                        (λ <= 1e-8 || _brm_lap_gains(ft, f, t, λ, dot(gt, step)))
-                    z, f, g, H = trial, ft, gt, Ht
-                    accepted = true
-                    break
-                end
-                t /= 2
-            end
-            steps += 1
-            accepted || return :nonfinite, steps, z, H, late
+    while path.weight < 1
+        status, taken, mode, H = _brm_slap_newton(p, A, M, i, z, path)
+        steps += taken
+        if status === :converged
+            z = mode
+            path = _brm_lap_held(path)
+        elseif status === :lost
+            path = _brm_lap_lost(path)
+        else
+            return status, steps, mode, H, path.folds
         end
-        converged || return :unconverged, steps, z, H, late
     end
-    :converged, steps, z, H, late
+    :converged, steps, z, H, path.folds
 end
 
 # Every unit's mode at population point φ, from zero effects, and the
@@ -821,10 +840,10 @@ function _brm_slap_modes!(p::BRMStructuredLaplaceProblem, φ, uA, values, A,
     u = copy(uA)
     factors = Vector{typeof(cholesky(Symmetric(one(M))))}(undef, length(p.blocks))
     iterations = 0
-    late = 0
+    folds = 0
     for (i, block) in enumerate(p.blocks)
-        status, steps, z, H, modified = _brm_slap_unit_mode(p, A, M, i)
-        late += modified
+        status, steps, z, H, ended = _brm_slap_unit_mode(p, A, M, i)
+        folds += ended
         if status !== :converged
             status === :nonfinite ? (p.nonfinite += 1) : (p.unconverged += 1)
             status === :unconverged && @warn("brm_laplace_problem: unit " *
@@ -841,7 +860,7 @@ function _brm_slap_modes!(p::BRMStructuredLaplaceProblem, φ, uA, values, A,
         factors[i] = F
         iterations = max(iterations, steps)
     end
-    late > 0 && (p.folds += 1)
+    folds > 0 && (p.folds += 1)
     p.u = u
     p.factors[] = factors
     (; finite=true, u, uA, values, A, M, dM, factors, iterations)

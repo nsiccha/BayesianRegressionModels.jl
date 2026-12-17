@@ -105,8 +105,7 @@ domain_dense(h::BRM._BRMSumPrecision) = Matrix(h.D + h.B' * h.W * h.B)
             # Invalid starts follow the existing start-halving/nonfinite
             # policy; one bad point cannot poison a later valid evaluation.
             start = [3.0, 0.0]
-            status = BRM._brm_spl_stage!(p, pop, start, 1.0, p.tol,
-                BRM._brm_spl_search(2, (1.0,)), 1; start=true)
+            status = BRM._brm_spl_follow!(p, pop, start, BRM._brm_spl_search(2, (1.0,)))
             @test status.status === :converged
             @test all(<(2), start)
             @test LogDensityProblems.logdensity(p, [3.0]) == -Inf

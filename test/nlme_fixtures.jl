@@ -350,3 +350,24 @@ end
 const NLME_LEVEL_MODELS = (
     (flat_level, flat_no_level, NLME_LEVEL_DATA, Set([:s_g])),
     (plate_level, plate_no_level, NLME_PLATE_LEVEL_DATA, Set([:log_CL_src, :log_V_sex])))
+
+# One-compartment units far from their data: at intercepts zero the predictions
+# are about a hundred against observations below ten. Every unit's conditional
+# has a second mode far below the followed one, and equal stages of 1/10 land in
+# either from one population point to the next.
+const NLME_FAR_DATA = (; subject=["a", "b", "c", "d"], dose=[100.0, 80.0, 100.0, 100.0],
+    t=fill([0.5, 2.1, 3.8, 5.4, 7.1, 8.7, 10.4, 12.0], 4),
+    dv=[[8.82, 7.03, 5.22, 4.98, 3.28, 3.2, 2.59, 1.52],
+        [6.5, 5.73, 4.02, 3.31, 2.16, 1.17, 1.35, -0.32],
+        [9.47, 6.87, 6.47, 4.08, 3.74, 2.87, 2.24, 1.63],
+        [9.52, 7.38, 5.14, 4.29, 2.36, 2.76, 1.51, 1.81]])
+nlme_far_model(data) = RKBRMI(@brm data begin
+    sigma ~ Exponential(1)
+    log_CL ~ 1 + (1 | pk | subject)
+    log_V ~ 1 + (1 | pk | subject)
+    @plate for i in eachindex(log_CL)
+        rate = exp(log_CL[i] - log_V[i])
+        conc = dose[i] / exp(log_V[i]) .* exp.(-rate .* t[i])
+        dv[i] .~ Normal.(conc, sigma)
+    end
+end)
