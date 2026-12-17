@@ -62,6 +62,7 @@ url = "https://github.com/nsiccha/LMDB.jl.git"
 rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [extras]
+FourierTools = "b18b359b-aebc-45ac-a139-9c0ccbb2871e"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
@@ -69,6 +70,10 @@ OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
+
+[sources.FourierTools]
+url = "https://github.com/nsiccha/FourierTools.jl"
+rev = "88464d6c04a06cd2c5fb62e7622d07a19f58a27c"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"

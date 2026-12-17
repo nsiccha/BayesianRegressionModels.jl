@@ -731,9 +731,8 @@ const PINS = [
     # design products, including both spellings in the HSGP overlay check.
     # RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
     # in JAX member charts (test/rk_member_centering.jl).
-    # RK 0.2.51 (a5c7bfad) exports the lazy HSGP basis and its FourierTools
-    # transform to JavaScript, JAX and portable C++ (test/hsgp_basis_js.jl,
-    # test/hsgp_cpp_source.jl).
+    # RK 0.2.51 (a5c7bfad) exports `hsgp_uniform_basis` and its FourierTools
+    # transform to JAX and portable C++ (test/hsgp_cpp_source.jl).
     # RK 0.2.59 (bfb1976b) runs a cell factor graph's bound data prefix again,
     # which `brm_laplace_problem` needs (test/laplace_shared_prefix.jl); 0.2.44
     # to 0.2.58 throw a MethodError there. The pin is RK 0.2.60 (e86b0e91).
