@@ -854,14 +854,32 @@ Base.@nospecializeinfer BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
         completions=:centered, car_units=nothing) =
     BRM._rk_build_backend(source; held_out, completions, car_units)
 
-# Keep the two models out of a closure type so both passes reuse compilation
+# Keep the model out of a closure type so each pass reuses compilation
 # across models with different operation names.
-Base.@nospecializeinfer function _rk_lower_backend(@nospecialize(brmi::BRM.BRMI),
-        @nospecialize(source::BRM.BRMI), held_out, completions, car_units, inactive)
-    plan = BRM._rk_plan_car_units(BRM._rk_plan_completions(
-        BRM._brm_rk_plan(brmi; held_out, inactive), completions), car_units)
-    program = _RKProgram(BRM._rk_emit_ast(plan; documentation=BRM.brm_documentation(source)))
-    (; plan, program, bound=_rk_bind_program(program, plan))
+Base.@nospecializeinfer function _rk_lower_backend(@nospecialize(plan), documentation;
+        coordinates=nothing)
+    program = _RKProgram(BRM._rk_emit_ast(plan; documentation, coordinates))
+    bound = _rk_bind_program(program, plan)
+    (; plan, program, bound, roles=ReactiveKernelsPPL.authored_roles(bound))
+end
+
+# A non-centered free entry that observes its density remainder is fitted
+# through that term alone. Ask RKPPL about the original law before adding
+# the term. When every requested change falls away, keep that very lowering.
+Base.@nospecializeinfer function _rk_lower_completions(@nospecialize(base), documentation,
+        completions)
+    plan = BRM._rk_plan_completions(base, completions)
+    weighted = BRM._rk_weighted_completions(plan)
+    if !isempty(weighted) && !(completions isa BRM._RKCompletionRequest)
+        records = Any[]
+        original = _rk_lower_backend(base, documentation; coordinates=records)
+        written = BRM._rk_written_completions(weighted, records, original.roles)
+        if !isempty(written)
+            plan = BRM._rk_plan_completions(base, BRM._rk_completion_mode(plan); written)
+            BRM._rk_completion_mode(plan) === :centered && return original
+        end
+    end
+    _rk_lower_backend(plan, documentation)
 end
 
 # The first lowering is of the model planned without an activity decision. Its
@@ -873,13 +891,18 @@ Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM
     # The retained parent holds its constants' values, so every replay of this
     # fit reads the ones it was planned with.
     brmi = BRM._brm_evaluate_constants(BRM._brm_resolve_optional_priors(source))
-    split(build) = BRM._rk_split_predictors(build.plan,
-        ReactiveKernelsPPL.authored_roles(build.bound), build.program.emitted)
-    build = _rk_lower_backend(brmi, source, held_out, completions, car_units, something(inactive, ()))
+    documentation = BRM.brm_documentation(source)
+    split(build) = BRM._rk_split_predictors(build.plan, build.roles, build.program.emitted)
+    decision = something(inactive, ())
+    base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+    build = _rk_lower_completions(base, documentation, completions)
     if isnothing(inactive)
         decision = split(build)
         if !isempty(decision)
-            build = _rk_lower_backend(brmi, source, held_out, completions, car_units, decision)
+            # Keep the first plan's completion decisions when splitting blocks.
+            request = BRM._rk_completion_request(build.plan)
+            base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+            build = _rk_lower_backend(BRM._rk_plan_completions(base, request), documentation)
             split(build) == decision || error("RK backend: internal: stating the blocks of " *
                 "`$(join(sort!(collect(decision)), ", "))` apart changed which predictors " *
                 "the model fits")
@@ -1151,6 +1174,8 @@ function BRM.rk_restore_draws(backend::BRM.RKBRMI, U::AbstractMatrix)
 end
 
 # Cross-backend coordinate transport (src/coordinate_transport.jl).
+Base.@nospecializeinfer BRM._rk_layout_parameters(@nospecialize(backend::BRM.RKBRMI)) =
+    parameter_metadata(backend.model.layout)
 # The assertion keeps callers' loops typed: RKPPL's `coordinate_names` returns
 # a `Vector{Symbol}`, which inference no longer sees through the backend.
 Base.@nospecializeinfer BRM._rk_layout_coordinate_names(@nospecialize(backend::BRM.RKBRMI)) =

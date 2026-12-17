@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.48
+## 0.3.51
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
   call and of every record in a collection, as it already did for priors in the
@@ -54,13 +54,87 @@ instead of failing at run time.
   growing SMC window. If a prior also reads the array, the replay still refuses
   other values.
 
+## 0.3.49
+
+- **Breaking:** on RKBRMI, an `mi()` response whose completed column no other
+  statement reads states its completion like every other `mi()` response, and
+  ReactiveKernelsPPL's roles decide what the fit samples of it. Before, BRM
+  looked for a reader itself and stated only the observed rows when it found
+  none. The fit does not change: its coordinates, density and gradient are
+  those of the model on the observed rows, as before. What does change:
+  - The missing entries are generated quantities of the model.
+    `rk_generated_draws(rk, U; seed)` draws them from their law at each fitted
+    draw, and `rk_draw_values(rk, batch, (:y,)).y[k].y_mis` holds the entries
+    of draw `k`, one per missing row in row order. ReactiveKernelsPPL returns a
+    generated call that samples as the record of its draws, so this read gives
+    the entries and not the completed column. Before, nothing drew them.
+  - The program (`rkppl_source`, an exported artifact, a stored state) names
+    the observed rows `y_obs` and states `y ~ brm_missing_covariate(...)`, and
+    the backend's plan is the value plan every other completion has. Code that
+    read the emitted text or `rk.plan.responses` of such a model reads the new
+    shape.
+  - With `RKBRMI(brmi; completions = :noncentered)`, such a completion whose
+    law is no location-scale family keeps its law. Non-centered, its entries
+    observe a density remainder, which is a likelihood term and would make
+    them parameters of the fit.
+- A state stored before BRM 0.3.49 for such a fit is still
+  recognised by `RKBRMI(brmi, state)` and `reprocess`: its program is this one
+  without the completion, with the observed rows under the response's own name.
+- A named transform of a completed column can supply a second `mi()`
+  response. For example, with `lv = log.(v)` and `mi(w) .~ Normal.(lv, 0.5)`,
+  RKBRMI now selects the entries of `lv` for the observed and missing rows
+  of `w` separately, even when `v` and `w` have different missing rows.
+
+## 0.3.48
+
+- A record component sets the SD prior of its own margin in the parent's
+  correlation block: `sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`
+  beside `base ~ 1 + (1 | parentblock(:p) | entry.site)`. `scale` can be a
+  parameter or an assignment of the member, a record field, a component input
+  or a number. Every member shares the `R2` and simplex of the parent's
+  `sd(:, p) ~ r2d2(...)`, with its own reference; a member without a statement,
+  or whose statement is under an `if entry.flag` it does not take, keeps the
+  parent's. Without a block-wide statement the same address takes a full
+  `r2d2(...)` for that margin, a direct law
+  (`sd(base, parentblock(:p)) ~ Exponential(entry.rate)`) or a known value
+  (`= entry.sd`); these are sampled by the parent, so they cannot read a
+  parameter of the member. `sd(...)` on a `parentblock` was refused before.
+  SBBRMI and RKBRMI.
+- `brm_ranef_sd_coordinates(...; relative=true)` returns a margin's SD as its
+  two factors when a member measures it against its own parameter: the
+  coordinate of the block's `tau` and `reference=(; submodel, name, output,
+  coordinates)`. Without `relative=true` such a margin is refused, since no
+  single coordinate holds its SD. `brm_ranef_draws` returns the SD and effects
+  with the reference included.
+- On SBBRMI, `r2d2(reference_scale=...)` reads a data scalar or a computed model
+  value (`total = sqrt(sigma_a^2 + sigma_b^2)`), as on RKBRMI. It accepted only
+  a number or a sampled scalar.
+- `sd(:, p) ~ r2d2(...; include=...)` accepts record components in block `p`
+  whose predictors have no population coefficients to allocate. A member
+  predictor that has some is refused by name, because the member samples them
+  itself.
+
 ## 0.3.47
 
-- **Breaking:** RKBRMI needs ReactiveKernels 0.2.59 or later. Move its pin
-  with the BRM pin; ReactiveKernelsPPL stays at 0.2.52 or later. With
-  ReactiveKernels 0.2.44 to 0.2.58, `brm_laplace_problem` throws a
-  `MethodError` about `_data_prefix!` for a model whose observation reads
-  values computed from data alone.
+- The embedded Laplace's mode search follows each unit's mode from the prior's
+  in steps the unit chooses for itself. Until now it raised the likelihood's
+  weight in 10 equal stages. Far from the data the first stage could already
+  lose the mode, and the search then ended at one local mode or another from one
+  population point to the next: the marginal jumped although no mode had ceased
+  to exist, and `folds` did not count it. A unit whose plain Newton steps would
+  leave its mode now goes back and takes a shorter step.
+  - **Log densities can change** at population points where a unit's conditional
+    has several modes, for `brm_laplace_problem` (every `structured`, `integrate`
+    and `solver` choice) and for the NLMEEstimation hook behind `check_protocol`,
+    `covariance_step` and SAEM with integrated families. Where the 10 stages
+    followed the mode, the value is the same to rounding. Units known to have one
+    mode are searched as before.
+  - `problem.folds` now counts evaluations in which a followed mode ceased to
+    exist, at any weight. It counted modified Newton steps after the first stage.
+  - A sparse problem's `search` also records `weights`, the likelihood weights
+    each component tried, and `folds`, the modes that ended on its path.
+  - `maxiter` bounds the Newton steps at one weight, as it did for one stage.
+  - Units no longer wait for each other between stages.
 
 ## 0.3.46
 

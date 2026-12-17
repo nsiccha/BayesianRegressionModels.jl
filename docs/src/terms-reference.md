@@ -409,6 +409,7 @@ Main.BRMTermsReference.table(:parameters)
 | `effect(lp,:) ~ r2d2(R2=Beta(a,b), tau_bsv=..., alpha=1)` | Predictor's non-intercept coefficient budget and one random-intercept residual |
 | `sd(:,p) ~ r2d2(reference_scale=..., R2=Beta(a,b), alpha=1)` | Shared random-effect block budget |
 | `sd(lp,p) ~ r2d2(...)` without a block-wide declaration | Independent per-margin ICC construction |
+| `sd(lp,parentblock(:p)) ~ r2d2(reference_scale=...)` in a record component | That member's margin, measured against the member's own scale |
 | `sd(:,p) ~ r2d2(include=(:population,:contrasts), ...)` | One joint budget over random effects and selected coefficient groups |
 
 For the population construction, coefficient variance is

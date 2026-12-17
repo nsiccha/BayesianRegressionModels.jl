@@ -3960,55 +3960,51 @@ end
     @test_throws ErrorException BRM._rk_gate_acyclic!([cyclic_a, cyclic_b], [])
 end
 
-@stestset "mi() packed response values with observed-row indices" begin
-    # Case A (decision 05aemvx): the likelihood restricts to observed rows
-    # while predictors, levels, and `n_obs` stay full-length.
+@stestset "an mi() response states its completion and observes its observed rows" begin
+    # Every `mi()` response lowers on the value plan and states its completion,
+    # whether or not another statement reads the completed column; predictors
+    # and levels stay full-length.
     missing_df = (; df..., y=[0.5, missing, 0.1, 0.9, 1.4, 1.1])
     plan = BRM._brm_rk_plan(@brm missing_df begin
         mu ~ 1 + x
         s ~ Exponential(1)
         mi(y) .~ Normal.(mu, s)
     end)
-    spec = only(plan.responses)
-    @test (spec.family, spec.link) === (:gaussian, :identity)
-    @test spec.mi_jobs === :Jobs_y
-    @test plan.n_obs == 6
-    @test isequal(plan.columns[:y], collect(skipmissing(missing_df.y)))
+    completion = only(plan.completions)
+    @test completion.source === :y
+    @test completion.nmissing == 1
+    @test completion.distribution.callable === Normal
+    @test only(plan.observations).name === completion.observed
+    @test isequal(plan.columns[completion.observed], collect(skipmissing(missing_df.y)))
     # The raw column binds as concretely typed values and presence
     # (snag mi-raw-columns-r-2b85d8f9): `one(T)` stands at the missing entry.
     @test plan.columns[:y_raw] == [0.5, 1.0, 0.1, 0.9, 1.4, 1.1]
     @test plan.columns[:y_present] == .!ismissing.(missing_df.y)
-    @test plan.columns[:Jobs_y] == [1, 3, 4, 5, 6]
+    @test plan.columns[completion.observed_rows] == [1, 3, 4, 5, 6]
+    @test plan.columns[completion.missing_rows] == [2]
+    @test !haskey(plan.columns, :y)
     @test plan.columns[:x] == df.x
-    # Distributional scale takes the same packed route.
+    # A distributional scale and the Gamma and Beta spellings state theirs too.
     dist_plan = BRM._brm_rk_plan(@brm missing_df begin
         mu ~ 1 + x
         log(s) ~ 1 + x
         mi(y) .~ Normal.(mu, s)
     end)
-    dist_spec = only(dist_plan.responses)
-    @test (dist_spec.family, dist_spec.link) === (:gaussian, :identity)
-    @test dist_spec.mi_jobs === :Jobs_y
-    @test isequal(dist_plan.columns[:y], collect(skipmissing(missing_df.y)))
-    # RK-admitted Gamma/Beta spellings take the same packed route.
+    @test only(dist_plan.completions).source === :y
     gdf = (; df..., y=[0.5, missing, 0.1, 0.9, 1.4, 1.1])
     gplan = BRM._brm_rk_plan(@brm gdf begin
         log(mu) ~ 1 + x
         mi(y) .~ Gamma.(2.0, mu / 2.0)
     end)
-    gspec = only(gplan.responses)
-    @test (gspec.family, gspec.link) === (:gamma_log, :log)
-    @test gspec.mi_jobs === :Jobs_y
-    @test isequal(gplan.columns[:y], collect(skipmissing(gdf.y)))
+    @test only(gplan.completions).distribution.callable === Gamma
+    @test isequal(gplan.columns[only(gplan.completions).observed], collect(skipmissing(gdf.y)))
     udf = (; df..., y=[0.2, missing, 0.7, 0.3, 0.6, 0.5])
     uplan = BRM._brm_rk_plan(@brm udf begin
         logit(mu) ~ 1 + x
         mi(y) .~ Beta.(mu * 5.0, (1 .- mu) * 5.0)
     end)
-    uspec = only(uplan.responses)
-    @test (uspec.family, uspec.link) === (:beta_logit, :logit)
-    @test uspec.mi_jobs === :Jobs_y
-    @test isequal(uplan.columns[:y], collect(skipmissing(udf.y)))
+    @test only(uplan.completions).distribution.callable === Beta
+    @test isequal(uplan.columns[only(uplan.completions).observed], collect(skipmissing(udf.y)))
     # Unsupported observation compositions and discrete completion laws.
     wdf = (; missing_df..., w=[1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
     @test_throws ErrorException BRM._brm_rk_plan(@brm wdf begin

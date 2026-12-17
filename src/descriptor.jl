@@ -2527,6 +2527,10 @@ _brm_element_coordinates(output::BRMOutput, constrained_names) =
 _brm_element_coordinates(output::BRMOutput, index::_BRMNameIndex) =
     _brm_element_coordinates_among(output,
         ((i, index.names[i]) for i in get(index.stems, String(output.name), Int[])))
+function _brm_emitted_coordinates(output::BRMOutput, index::_BRMNameIndex)
+    candidates = get(index.stems, String(output.name), Int[])
+    candidates[_brm_emitted_coordinates(output, index.names[candidates])]
+end
 
 function _brm_element_coordinates_among(output::BRMOutput, candidates)
     stem = String(output.name)
@@ -3875,7 +3879,8 @@ end
 
 """
     brm_ranef_sd_coordinates(d::BRMDescriptor, logical::Symbol, constrained_names;
-                             id::Symbol, coefficient=:Intercept)
+                             id::Symbol, coefficient=:Intercept,
+                             submodel=nothing, relative=false)
 
 Resolve one margin's FITTED between-group standard deviation (`tau`) in a shared
 correlated random-effect block to its exact constrained posterior coordinate,
@@ -3939,6 +3944,18 @@ with `include_gq=true` (and, as for the R2D2 derived-scale family,
 `include_tp=true`) and it resolves the GQ `tau` carrier exactly as it resolves
 the sampled one in a fit.
 
+`submodel=(:sensors, key)` addresses a record member's margin in its parent's
+block by the member's own predictor: `brm_ranef_sd_coordinates(d, :base, names;
+id=:p, submodel=(:sensors, :a))` for `base ~ 1 + (1 | parentblock(:p) | site)`.
+
+A member can measure its margin in a quantity of its own,
+`sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`. The between-group SD
+is then the block's `tau` times that member's `scale`: a product of two
+posterior coordinates, which no single coordinate holds, so the margin is
+refused. `relative=true` returns both factors: the coordinate of `tau`, and a
+field `reference = (; submodel, name, output, coordinates)` (`nothing` for
+every other margin). [`brm_ranef_draws`](@ref) returns the product.
+
 Exact totals: an `|ID|` that an exact total-coefficient block absorbed (see
 [`total_effect_blocks`](@ref); `total_groups=:auto` does this for
 independent margins) keeps this address. Its margin's SD is that block's total
@@ -3948,7 +3965,29 @@ quantities needs `constrained_names` that include them.
 """
 function brm_ranef_sd_coordinates(d::BRMDescriptor, logical::Symbol,
                                   constrained_names;
-                                  id::Symbol, coefficient::Symbol=:Intercept, submodel=nothing)
+                                  id::Symbol, coefficient::Symbol=:Intercept, submodel=nothing,
+                                  relative::Bool=false)
+    (; margin, fit) = _brm_block_ranef_sd(d, logical, constrained_names;
+        id, coefficient, submodel)
+    hits = [r for r in _brm_member_references(d.plan.parent, id) if r.margin == margin]
+    r = isempty(hits) ? nothing : only(hits)
+    relative || isnothing(r) || error(
+        "brm_ranef_sd_coordinates: the SD of margin `$logical` of block `|$id|` is " *
+        "the product of two posterior coordinates, the block's `tau` and " *
+        "`$(r.reference)` of member `$(r.member)` (its `reference_scale`). Pass " *
+        "`relative=true` for both, or read the SD from `brm_ranef_draws`.")
+    relative || return fit
+    isnothing(r) && return (; fit..., reference=nothing)
+    (; output, coordinate) = _brm_member_reference_coordinate(d, r, constrained_names,
+        "brm_ranef_sd_coordinates")
+    (; fit..., reference=(; submodel=r.member, name=r.reference, output,
+        coordinates=[coordinate]))
+end
+
+# `fit`, the coordinate of one margin's element of the block's scale carrier,
+# and `margin`, its position in `ranefcoefnames(brmi, id)`.
+function _brm_block_ranef_sd(d::BRMDescriptor, logical::Symbol, constrained_names;
+                             id::Symbol, coefficient::Symbol, submodel)
     brmi = d.plan.parent
     if !isnothing(submodel)
         call = _brm_submodel_entry(d, submodel)
@@ -3961,9 +4000,9 @@ function brm_ranef_sd_coordinates(d::BRMDescriptor, logical::Symbol,
             pos = findfirst(==(last(address)), codes.keys)
             isnothing(pos) && continue
             margins = filter(m -> m.predictor === codes.predictor, ranefcoefnames(brmi, id))
-            fit = brm_ranef_sd_coordinates(d, codes.predictor, constrained_names;
-                id, coefficient=margins[pos].coefficient)
-            return (; fit..., logical, coefficient, submodel=address)
+            (; margin, fit) = _brm_block_ranef_sd(d, codes.predictor, constrained_names;
+                id, coefficient=margins[pos].coefficient, submodel=nothing)
+            return (; margin, fit=(; fit..., logical, coefficient, submodel=address))
         end
         throw(ArgumentError("brm_ranef_sd_coordinates: member `$submodel` has no `$logical` margin in parent block `$id`"))
     end
@@ -3974,14 +4013,15 @@ function brm_ranef_sd_coordinates(d::BRMDescriptor, logical::Symbol,
     if isempty(blocks)
         scales = _brm_claimed_id_scales(d, id)
         if !isempty(scales)
-            matches = [s for s in scales if s.margin == (logical, coefficient)]
+            matches = findall(s -> s.margin == (logical, coefficient), scales)
             length(matches) == 1 || error(
                 "brm_descriptor: margin `(predictor=$logical, coefficient=$coefficient)` " *
                 "occurs $(length(matches)) times in block `|$id|`; its ordered margins " *
                 "are $(Tuple(s.margin for s in scales)).")
-            s = only(matches)
-            return _brm_ranef_sd_result(brmi, logical, id, coefficient, s.output,
-                _brm_claimed_scale_coordinate(s, constrained_names, "brm_descriptor"))
+            margin = only(matches)
+            s = scales[margin]
+            return (; margin, fit=_brm_ranef_sd_result(brmi, logical, id, coefficient,
+                s.output, _brm_claimed_scale_coordinate(s, constrained_names, "brm_descriptor")))
         end
         available = unique!(Symbol[b.id for b in all_blocks if !isnothing(b.id)])
         for (; ids) in _brm_claimed_id_blocks(d), cid in ids
@@ -4056,8 +4096,8 @@ function brm_ranef_sd_coordinates(d::BRMDescriptor, logical::Symbol,
         "constrained coordinates. Re-reflect the model that produced the " *
         "posterior draws.")
 
-    _brm_ranef_sd_result(brmi, logical, id, coefficient, output,
-        coordinates[margin_index])
+    (; margin=margin_index, fit=_brm_ranef_sd_result(brmi, logical, id, coefficient,
+        output, coordinates[margin_index]))
 end
 
 function _brm_ranef_sd_result(brmi, logical, id, coefficient, output, coordinate)

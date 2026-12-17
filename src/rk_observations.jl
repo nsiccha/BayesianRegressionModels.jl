@@ -227,9 +227,22 @@ end
 # coordinates are standard normal draws, and each group observes the rest of
 # its density (`_rk_emit_missing_totals!`). The density is the centred one in
 # every case; only its split into prior and pointwise terms differs.
-function _rk_plan_completions(plan, mode)
+#
+# `written` names the completions whose completed column no likelihood term
+# reads in the model as written (`_rk_written_completions`). Their entries of
+# no group are a generated quantity and keep their law: the density remainder a
+# non-centered entry observes is a likelihood term, which would make them
+# parameters fitted through their own prior. A replay passes the fit's request
+# and decision together (`_RKCompletionRequest`).
+struct _RKCompletionRequest
+    noncentered::Tuple{Vararg{Symbol}}
+    written::Tuple{Vararg{Symbol}}
+end
+_rk_plan_completions(plan, request::_RKCompletionRequest; written=()) =
+    _rk_plan_completions(plan, request.noncentered; written=request.written)
+function _rk_plan_completions(plan, mode; written=())
     mode === :centered && return plan
-    mode === :noncentered && return _rk_noncentered_completions(plan, nothing)
+    mode === :noncentered && return _rk_noncentered_completions(plan, nothing, written)
     mode isa Symbol && throw(ArgumentError("completions must be :centered, " *
         ":noncentered or a collection of `mi` sources to non-center, got :$mode"))
     sources = Set{Symbol}()
@@ -239,29 +252,25 @@ function _rk_plan_completions(plan, mode)
         push!(sources, source)
     end
     isempty(sources) && return plan
-    _rk_noncentered_completions(plan, sources)
+    _rk_noncentered_completions(plan, sources, written)
 end
 # `sources === nothing` non-centers every completion.
-function _rk_noncentered_completions(plan::_RKValuePlan, sources)
+function _rk_noncentered_completions(plan::_RKValuePlan, sources, written)
     _rk_check_completion_sources(sources, _rk_completion_sources(plan))
     _RKValuePlan(plan.regression, plan.assignments, plan.observations, plan.columns,
         map(c -> sources === nothing || c.source in sources ?
-            _rk_noncentered_completion(c) : c, plan.completions))
+            _rk_noncentered_completion(c, c.source in written) : c, plan.completions))
 end
-_rk_noncentered_completions(plan::_RKHeldOutPlan, sources) =
-    _RKHeldOutPlan(_rk_noncentered_completions(plan.parent, sources), plan.held_out)
-# The regression plan's `mi(y)` responses feed nothing downstream: their
-# missing rows are integrated out of the likelihood, which reads the observed
-# rows only, and sample no coordinate. Nothing is left to non-center.
-function _rk_noncentered_completions(plan::_RKStructuralPlan, sources)
+_rk_noncentered_completions(plan::_RKHeldOutPlan, sources, written) =
+    _RKHeldOutPlan(_rk_noncentered_completions(plan.parent, sources, written), plan.held_out)
+# A plan without completions has nothing to non-center.
+function _rk_noncentered_completions(plan::_RKStructuralPlan, sources, written)
     _rk_check_completion_sources(sources, _rk_completion_sources(plan))
     plan
 end
 # The `mi` sources a `completions` collection may name in a plan.
 _rk_completion_sources(plan::_RKValuePlan) = (c.source for c in plan.completions)
 _rk_completion_sources(plan::_RKHeldOutPlan) = _rk_completion_sources(plan.parent)
-_rk_completion_sources(plan::_RKStructuralPlan) =
-    (r.response for r in plan.responses if r.mi_jobs !== nothing)
 _rk_completion_sources(plan) = ()
 function _rk_check_completion_sources(sources, completions)
     sources === nothing && return nothing
@@ -277,14 +286,17 @@ end
 const _RK_NONCENTERED_LAWS = (Normal, LogNormal)
 _rk_location_scale_law(d) =
     d.callable in _RK_NONCENTERED_LAWS && isempty(d.kwargs) && length(d.args) == 2
-function _rk_noncentered_completion(c::_RKMissingValueSpec)
+function _rk_noncentered_completion(c::_RKMissingValueSpec, written::Bool=false)
+    # A completion without group totals that no likelihood term reads has free
+    # entries only: it stays as written.
+    written && c.totals === nothing && return c
     d = c.distribution
     F = d.callable
     # Free entries (all of a plain completion's; those of no group with a
     # total) keep the law's support transform and observe its density
     # remainder, which need a continuous univariate law of positional
     # arguments. Grouped entries alone take any shares law (their group terms).
-    free = c.totals === nothing || c.free_weights !== nothing
+    free = !written && (c.totals === nothing || c.free_weights !== nothing)
     !free || _rk_location_scale_law(d) || _brm_lower_family(F) ||
         (!(F isa Type) || F <: ContinuousUnivariateDistribution) && isempty(d.kwargs) ||
         error("RK backend: completions=:noncentered draws `mi($(c.source))`'s " *
@@ -294,14 +306,54 @@ function _rk_noncentered_completion(c::_RKMissingValueSpec)
                 " with keywords $(join(keys(d.kwargs), ", "))"))
     _RKMissingValueSpec(c.source, c.observed, c.observed_rows, c.missing_rows,
         c.observed_component, c.order, c.nmissing, d, true,
-        c.totals, c.free_weights)
+        c.totals, c.free_weights, written)
 end
-# The completion parametrization of an existing plan, which a replay keeps:
-# `:centered`, `:noncentered`, or the non-centered sources when only some are.
+# The completion parametrization of an existing plan, as `RKBRMI(brmi;
+# completions)` takes it: `:centered`, `:noncentered`, or the non-centered
+# sources when only some are.
 function _rk_completion_mode(plan::_RKValuePlan)
     noncentered = Symbol[c.source for c in plan.completions if c.noncentered]
     isempty(noncentered) ? :centered :
         length(noncentered) == length(plan.completions) ? :noncentered : Tuple(noncentered)
+end
+# What a replay plans a fit's completions with: its parametrization, and with
+# it the completions whose free entries keep their law as written, when there
+# are any (`_RKCompletionRequest`). A replay reads the fit's draws, so it takes
+# the fit's decision and reads no roles of its own.
+function _rk_completion_request(plan::_RKValuePlan)
+    written = Symbol[c.source for c in plan.completions if c.free_written]
+    isempty(written) && return _rk_completion_mode(plan)
+    _RKCompletionRequest(Tuple(c.source for c in plan.completions if c.noncentered),
+        Tuple(written))
+end
+_rk_completion_request(plan::_RKHeldOutPlan) = _rk_completion_request(plan.parent)
+_rk_completion_request(plan) = :centered
+# The completions of `plan` that sample a standard normal draw per free entry
+# and observe its density remainder. Only they need the roles of the model as
+# written: a location-scale completion observes nothing, so its role is the
+# same either way.
+_rk_weighted_completions(plan::_RKValuePlan) =
+    Symbol[c.source for c in plan.completions if _rk_mi_free_weight_name(c) !== nothing]
+_rk_weighted_completions(plan::_RKHeldOutPlan) = _rk_weighted_completions(plan.parent)
+_rk_weighted_completions(plan) = Symbol[]
+# Of `sources`, the completions whose free entries the fit does not sample,
+# given the coordinate records and ReactiveKernelsPPL's roles
+# (`authored_roles`) of the model with every completion as written. The record
+# of a completion's free entries names them by the path the roles do.
+function _rk_written_completions(sources, records, roles)
+    free = Dict{Symbol,Symbol}(record.target => record.declaration for record in records
+        if record.kind === :missing_value && record.bijection === nothing)
+    fitted = Set{Symbol}(roles.fitted)
+    unfitted = union!(Set{Symbol}(roles.generated), roles.unreached)
+    filter(collect(Symbol, sources)) do source
+        # A completion without free entries files no record of them.
+        entries = get(free, source, nothing)
+        entries === nothing && return false
+        entries in fitted && return false
+        entries in unfitted || error("RK backend: internal: the free entries " *
+            "`$entries` of `mi($source)` have no role in the model as written")
+        true
+    end
 end
 _rk_completion_mode(plan::_RKHeldOutPlan) = _rk_completion_mode(plan.parent)
 _rk_completion_mode(plan) = :centered
@@ -461,7 +513,7 @@ _rk_placeholder_names(plan::_RKValuePlan) = (
 _rk_placeholder_names(plan::_RKHeldOutPlan) = _rk_placeholder_names(plan.parent)
 
 function _rk_mi_free_weight_name(c::_RKMissingValueSpec)
-    c.noncentered ? c.free_weights : nothing
+    _rk_mi_free_noncentered(c) ? c.free_weights : nothing
 end
 # The placeholders a `car_units` field's unit terms observe (`_rk_ast_car_separated!`).
 _rk_car_term_placeholders(plan) = Tuple(term.options.separation.terms

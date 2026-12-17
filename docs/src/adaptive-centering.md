@@ -88,6 +88,15 @@ This frame has no plain-data cells: `adaptive_centering_cells` refuses a
 model with `cdar` walks unless both it and the wrapper receive
 `cdar_coordinates = :innovations`, the per-innovation cells.
 
+When a shared walk's innovations are small compared with the noise in the
+data, default warm-up can leave some chains in coordinates that mix poorly
+at small scales. The fit then shows R-hat above 1.01 and can miss the lower
+tail of the walk's standard deviation. Fit such a model with
+`scale_centering = true`, which took about 1.5 to 2.2 times as many gradient
+evaluations on our synthetic panels. Without the repaired Enzyme build it
+needs, compare the default fit with one that uses
+`cdar_coordinates = :innovations`.
+
 Returned `posterior_position` draws are in the original model frame.
 Checkpoint positions may be in the sampler's adapted frame. Keep their
 frame and control metadata when resuming or auditing a fit; do not feed

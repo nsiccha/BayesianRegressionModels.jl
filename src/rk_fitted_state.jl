@@ -1362,7 +1362,8 @@ end
 const _RK_STANDARDIZED_DRAWS = r"\b(z_mis|z_free|z_shares)\b"
 function _rk_stored_completion_mode(program, completions)
     any(line -> occursin(_RK_STANDARDIZED_DRAWS, line), program) || return :centered
-    sources = Symbol[c.source for c in completions()]
+    planned = completions()
+    sources = Symbol[c.source for c in planned]
     callees = Dict{Symbol,Symbol}()
     for line in program
         startswith(line, "statement: ") || continue
@@ -1381,8 +1382,23 @@ function _rk_stored_completion_mode(program, completions)
                 occursin(_RK_STANDARDIZED_DRAWS, line)
         end
     end
-    isempty(noncentered) ? :centered :
-        length(noncentered) == length(sources) ? :noncentered : Tuple(noncentered)
+    isempty(noncentered) && return :centered
+    # The free entries of a non-centered completion with group totals keep
+    # their law as written when the fit does not sample them
+    # (`_rk_written_completions`): the program then states them under their law
+    # where it would draw their standardized `z_free`.
+    written = filter(noncentered) do source
+        c = planned[findfirst(==(source), sources)]
+        c.totals !== nothing && c.free_weights !== nothing || return false
+        callee = get(callees, source, nothing)
+        !any(program) do line
+            (startswith(line, "overlay: $source.") ||
+                callee !== nothing && startswith(line, "definition: $callee(")) &&
+                occursin(r"\bz_free\b", line)
+        end
+    end
+    isempty(written) || return _RKCompletionRequest(Tuple(noncentered), Tuple(written))
+    length(noncentered) == length(sources) ? :noncentered : Tuple(noncentered)
 end
 
 # A stored program that is not the current one may be an older spelling of it,
@@ -1538,38 +1554,64 @@ end
 # read. An overlay line is never left out: it states how a block is sampled.
 # `roles()` lowers the program, so it is asked only when the lines alone do
 # not already rule the stored program out.
+#
+# Through 0.3.15 an `mi()` response whose completed column nothing read was
+# stated as its observed rows under the response's own name (`y = …`,
+# `y .~ law`). This program names those rows `y_obs` beside the completion
+# `y ~ …`. Where the roles leave that completion out, the lines of `current`
+# are compared with the observed rows under the name the stored program gave
+# them.
 function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
-    length(stored) < length(current) && issubset(stored, current) || return false
+    length(stored) < length(current) || return false
+    completions = _rk_value_completions(plan)
+    whole = issubset(stored, current)
+    whole || !isempty(completions) || return false
     found = roles()
     found === nothing && return false
     unfitted = _rk_unfitted_names(found)
-    skippable = Dict{String,Set{Symbol}}()
-    omitted = Set{Symbol}()
+    left_out = Pair{Set{Symbol},String}[]
     for statement in emitted.main.args
         statement isa LineNumberNode && continue
         written = _rk_source_outputs!(Set{Symbol}(), statement)
-        !isempty(written) && issubset(written, unfitted) &&
-            (skippable[_rk_statement_text(statement)] = written)
+        isempty(written) || !issubset(written, unfitted) ||
+            push!(left_out, written => _rk_statement_text(statement))
     end
+    unread = whole ? () : filter(c -> any(statement -> c.source in first(statement), left_out),
+        collect(completions))
+    whole || !isempty(unread) || return false
+    rows = Pair{Regex,String}[Regex("\\b\\Q$(c.observed)\\E\\b") => string(c.source)
+        for c in unread]
+    stated(line) = foldl(replace, rows; init=line)
+    skippable = Dict{String,Set{Symbol}}(
+        stated(last(statement)) => first(statement) for statement in left_out)
+    omitted = Set{Symbol}()
+    # The stored program stated such a response's law on its observed rows by
+    # the name this one binds for the completion: the same callable.
+    laws = Set{String}("binding: " * string(first(binding)) for binding in emitted.bindings
+        if any(c -> c.distribution.callable === last(binding), unread))
     next = 1
-    for line in current
+    for written_line in current
+        line = stated(written_line)
         if next <= length(stored) && stored[next] == line
             next += 1
         elseif startswith(line, "statement: ")
             haskey(skippable, line) || return false
             union!(omitted, skippable[line])
-        elseif startswith(line, "component prior input: ")
+        elseif startswith(written_line, "component prior input: ")
             # Older files could omit a whole unfitted call. Never waive
             # a missing input of a call that the file did retain.
-            any(name -> startswith(line, "component prior input: $name."), omitted) || return false
+            any(name -> startswith(written_line, "component prior input: $name."), omitted) ||
+                return false
             # A collection's flattened result can be unused even though
             # the plate that writes its cells still contributes to the fit.
             for kernel in _rk_plan_kernels(plan)
-                startswith(line, "component prior input: $(kernel.name).") || continue
+                startswith(written_line, "component prior input: $(kernel.name).") || continue
                 kernel.cells in omitted || return false
             end
         elseif startswith(line, "overlay: ")
             return false
+        elseif line in laws
+            continue
         else
             name = _rk_program_line_name(line)
             name === nothing && return false

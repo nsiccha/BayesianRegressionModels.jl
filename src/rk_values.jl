@@ -716,15 +716,9 @@ _rk_plan_summary(plan::_RKValuePlan) = string(
 # Observation records carry their whole formula tree in their types; this scan
 # reads them as syntax.
 Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @nospecialize(observations))
-    for observation in observations
-        plan = _brm_missing_response_plan(observation.lhs; prefix="RK backend")
-        plan === nothing && continue
-        # Grouped totals keep their completion in the density (`mi(x)::shares`).
-        _brm_mi_grouped(plan.totals) && return true
-        rhs = _as_expr_column(observation.rhs)
-        rhs === nothing || _brm_lower_parts(rhs) === nothing || return true
-        _rk_mi_downstream(program, observation.key, plan.source) && return true
-    end
+    # An `mi()` response states its completion, which only the value plan emits.
+    any(observation -> _brm_missing_response_plan(observation.lhs; prefix="RK backend") !== nothing,
+        observations) && return true
     assignments = Set(op.name for op in program.operations if op.role === :assignment)
     predictors = Set(op.name for op in program.operations if op.role === :predictor)
     value_parents = union(assignments, predictors)
@@ -1319,7 +1313,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
               original.distribution.callable === weighted) || error(
             "RK backend: response `$(original.name)` combines `mi()` with " *
             "`weighted(...)`; the reader route weights only fully observed responses")
-        o = _rk_prepare_missing_value!(value_columns, taken, original, program, completions, derived)
+        o = _rk_prepare_missing_value!(value_columns, taken, original, completions, derived, context)
         o = _rk_value_observation_weight(value_columns, o, o.weight)
         layout = isempty(kernels) ? (; values=o.response, lengths=nothing) :
             _rk_observed_layout(o.response)
@@ -1819,7 +1813,8 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
             _rk_coordinate_record!(coordinates,
                 (; kind=:missing_value, target=completion.source,
                    declaration=scoped(part.sampled),
-                   noncentered=completion.noncentered,
+                   noncentered=shares ? completion.noncentered :
+                       _rk_mi_free_noncentered(completion),
                    bijection=shares ? :shares : nothing, standardized,
                    carrier=haskey(part, :carrier) ? scoped(part.carrier) : nothing))
         end
