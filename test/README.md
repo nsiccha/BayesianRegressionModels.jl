@@ -696,6 +696,11 @@ adaptive centering's derived scales, replay, and the refusals.
 `component_collection_observations.jl` checks
 Gaussian, Student-t and censored readings of a shared subject trajectory,
 including readings indexed into each instrument's fitted curve.
+`component_member_readings.jl` checks the predictive draws and log densities of
+members that observe their own record field, selected by member key: ragged
+readings, subjects and members without readings, two declarations of one
+collection, replays and a new population, against densities computed from each
+member's fitted locations.
 `component_length_scale_floor.jl` checks `length_scale_floor` in a record
 member's own `length_scale(trend, hsgp(config.time))` prior, with and without
 a declaration guard: each member against the same smooth fitted alone

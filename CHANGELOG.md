@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.51
+
+- A record member's own observations are addressed by its key.
+  `brm_output(d, :y; submodel=(:blocks, :left), role=:posterior_predictive)`
+  returns the simulated readings of a member that observes
+  `entry.y[s] .~ Normal.(loc[s], scale)` in its own plate, with only that
+  member's elements selected. Before, only a member with an `@observe` clause
+  had this output. `role=:pointwise_loglik` selects the member's log
+  densities, one per subject vector.
+  `brm_outputs(d; submodel=...)` and `d.submodels` list both. Without `role=`,
+  a component's own value named like the field is still the one returned.
+- `brm_description` gives a member's log-likelihood output the elements that
+  hold that member's densities. It gave the positions of the member's
+  readings, which differ when a subject has several readings or none.
+
 ## 0.3.50
 
 - A large `hsgp(x)` term over one axis of evenly spaced points now evaluates in
