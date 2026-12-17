@@ -121,10 +121,9 @@ function _brm_ranef_views(d::BRMDescriptor, draws::AbstractMatrix, constrained_n
               "group=$(repr(group)). This model's blocks are: " *
               (isempty(available) ? "(none)" : available) * ".")
     end
-    brmi = d.plan.parent
     result = NamedTuple[]
     for m in selected
-        links = [_brm_margin_link(brmi, margin.predictor) for margin in m.margins]
+        links = [_brm_margin_link(d, margin.predictor) for margin in m.margins]
         for entry in _brm_ranef_entries(d, m, draws, constrained_names)
             push!(result, (; binding=m.block.binding, family=m.block.family,
                 group=m.block.group, id=m.block.id, by=m.block.by,

@@ -4016,6 +4016,8 @@ the sampled one in a fit.
 `submodel=(:sensors, key)` addresses a record member's margin in its parent's
 block by the member's own predictor: `brm_ranef_sd_coordinates(d, :base, names;
 id=:p, submodel=(:sensors, :a))` for `base ~ 1 + (1 | parentblock(:p) | site)`.
+`link` and `inverse_link` are that member predictor's: `logit` for
+`logit(share) ~ 1 + (1 | parentblock(:p) | site)`.
 
 A member can measure its margin in a quantity of its own,
 `sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)`. The between-group SD
@@ -4061,10 +4063,8 @@ function _brm_block_ranef_sd(d::BRMDescriptor, logical::Symbol, constrained_name
     if !isnothing(submodel)
         call = _brm_submodel_entry(d, submodel)
         address = _brm_submodel_address(call)
-        for column in _brm_operation_values(brmi)
-            column isa NamedColumn && parent(column) isa DataColumn || continue
-            codes = parent(parent(column))
-            codes isa _BRMMemberCodes && codes.id === id && codes.logical === logical &&
+        for codes in _brm_member_codes(brmi)
+            codes.id === id && codes.logical === logical &&
                 coefficient === :Intercept && length(address) == 2 && first(address) === codes.collection || continue
             pos = findfirst(==(last(address)), codes.keys)
             isnothing(pos) && continue
@@ -4089,7 +4089,7 @@ function _brm_block_ranef_sd(d::BRMDescriptor, logical::Symbol, constrained_name
                 "are $(Tuple(s.margin for s in scales)).")
             margin = only(matches)
             s = scales[margin]
-            return (; margin, fit=_brm_ranef_sd_result(brmi, logical, id, coefficient,
+            return (; margin, fit=_brm_ranef_sd_result(d, logical, id, coefficient,
                 s.output, _brm_claimed_scale_coordinate(s, constrained_names, "brm_descriptor")))
         end
         available = unique!(Symbol[b.id for b in all_blocks if !isnothing(b.id)])
@@ -4165,24 +4165,45 @@ function _brm_block_ranef_sd(d::BRMDescriptor, logical::Symbol, constrained_name
         "constrained coordinates. Re-reflect the model that produced the " *
         "posterior draws.")
 
-    (; margin=margin_index, fit=_brm_ranef_sd_result(brmi, logical, id, coefficient,
+    (; margin=margin_index, fit=_brm_ranef_sd_result(d, logical, id, coefficient,
         output, coordinates[margin_index]))
 end
 
-function _brm_ranef_sd_result(brmi, logical, id, coefficient, output, coordinate)
-    link = _brm_margin_link(brmi, logical)
+function _brm_ranef_sd_result(d, logical, id, coefficient, output, coordinate)
+    link = _brm_margin_link(d, logical)
     (; logical, id, coefficient, output, coordinates=[coordinate],
        link, inverse_link=InverseFunctions.inverse(link))
 end
 
 # The LHS link of a random-effect margin's linear predictor: the scale its
-# population location, between-group SD and per-level effects all live on.
-function _brm_margin_link(brmi, logical::Symbol)
+# population location, between-group SD and per-level effects all live on. The
+# parent holds a record member's `parentblock` margin as a generated identity
+# predictor, which the member adds inside its own linear predictor, so that
+# margin lives on the scale of the member's predictor.
+function _brm_margin_link(d::BRMDescriptor, logical::Symbol)
+    brmi = d.plan.parent
+    for codes in _brm_member_codes(brmi)
+        codes.predictor === logical && return _brm_member_margin_link(d, codes)
+    end
     predictors = [lp for lp in linear_predictors(brmi) if lp.name === logical]
     length(predictors) == 1 || error(
         "brm_descriptor: margin predictor `$logical` resolves to " *
         "$(length(predictors)) linear predictors; expected exactly one.")
     only(predictors).link_lhs_fn
+end
+
+# The link of the member statement behind `codes`, read from its first member
+# because they all share the statement. An unlinked predictor that is only its
+# margin, `x ~ 0 + (1 | parentblock(:p) | g)`, is lowered to an assignment, so
+# the member then has no linear predictor `x`, or no fitted formula at all.
+function _brm_member_margin_link(d::BRMDescriptor, codes::_BRMMemberCodes)
+    axis, member = _brm_collection_member(d.plan.parent,
+        (codes.collection, first(codes.keys)), "brm_descriptor")
+    fits = _brm_member_fits(d, axis)
+    isnothing(fits) && return identity
+    links = [lp.link_lhs_fn for lp in linear_predictors(fits[member].parent)
+             if lp.name === codes.logical]
+    isempty(links) ? identity : only(links)
 end
 
 # The exact total-coefficient and sum-to-zero (S2Z) blocks that claimed
