@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.53
+
+- The evaluation of large `hsgp(x)` terms on evenly spaced data by a fast
+  Fourier transform (0.3.50) is removed, and with it the FourierTools
+  dependency. No known model reached the size at which it helped. Every HSGP
+  term is evaluated through its basis matrix again; models and their
+  coordinates do not change. An environment that added the FourierTools source
+  for 0.3.50 can drop it.
+- `StatisticalPreparation.hsgp_uniform_basis` and
+  `hsgp_uniform_periodic_basis` (0.3.50) are removed. Use `hsgp_basis` and
+  `hsgp_periodic_basis`.
+
 ## 0.3.52
 
 - A record member's margin in the parent's correlation block reports the link

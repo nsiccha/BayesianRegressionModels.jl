@@ -8,8 +8,7 @@ function setup_start()
     test = TOML.parsefile(joinpath(root, "test", "Project.toml"))["sources"]
     paths = [root]
     for name in ("PowerScaling", "ReparametrizableDistributions", "Distributions",
-            "FourierTools", "SpecialFunctions", "StatsFuns", "StanBlocks",
-            "RecipesBase", "PrecompileTools")
+            "SpecialFunctions", "StatsFuns", "StanBlocks", "RecipesBase", "PrecompileTools")
         # The release table names a branch for SpecialFunctions and StatsFuns
         # (`dogfood`, as the pinned Distributions declares them); this
         # environment takes the test environment's exact commit instead.

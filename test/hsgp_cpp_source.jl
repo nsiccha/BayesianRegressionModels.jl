@@ -14,7 +14,6 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Distributions, Random
 using ReactiveKernels: JAXSource
 using BayesianRegressionModels.StatisticalPreparation: hsgp_basis, hsgp_periodic_basis,
-    hsgp_uniform_basis, hsgp_uniform_periodic_basis,
     hsgp_sqrt_spd, hsgp_periodic_sqrt_spd, hsgp_matern_sqrt_spd
 include(joinpath(@__DIR__, "testset_filter.jl"))
 const BRM = BayesianRegressionModels
@@ -147,24 +146,6 @@ end
     w = hsgp_periodic_sqrt_spd(harmonics, alpha, rho)
 end
 
-# The large even-grid bases. `gp_type` chooses the family by data: one
-# expression, since C++ gives a local one type, and both bases have the same.
-@kernel cpp_uniform(gp_type::Int64, x::Vector{Float64}, beta::Vector{Float64}, M::Int64,
-        L::Float64, period::Float64) = begin
-    PHI = gp_type == 1 ? hsgp_uniform_periodic_basis(x; k = M, period = period)[1] :
-        hsgp_uniform_basis(x; k = M, domain = (-L, L))[1]
-    f = PHI * beta
-    y = sum(abs2, f)
-end
-
-# Its value by the dense helpers. The C++ transform is compared with this: it
-# agrees to 1e-13, where the native transform rounds to about 1e-11.
-function uniform_by_matrix(gp_type, x, beta, M, L, period)
-    PHI = gp_type == 1 ? hsgp_periodic_basis(x; k = M, period)[1] :
-        hsgp_basis(x; k = M, domain = (-L, L))[1]
-    PHI * beta
-end
-
 # A flat portable entry (RK `cpp.md`): a vector input is a pointer and a length,
 # the vector result a buffer, its capacity and a length pointer; it returns a
 # status, and the result only on success.
@@ -193,18 +174,7 @@ const X = sort(4 .* rand(rng, 30) .- 2)
 const XR = [X; X[3:9]; X[3]]                       # repeated values
 const B7 = randn(rng, 7)
 const B10 = randn(rng, 10)
-# Evenly spaced points, as many as basis functions, where the uniform bases
-# transform; and grids and uneven points where they store their entries.
-const XU = collect(range(-1.9, 1.7; length = 1500))
-const BU = randn(rng, 2 * length(XU)) ./ (1:2 * length(XU))
 const CPP_ENTRIES = [
-    (:cpp_uniform, cpp_uniform, (:gp_type, :x, :beta, :M, :L, :period), :f, Float64, [
-        (0, XU, BU[1:1500], 1500, 2.0, 3.0), (1, XU, BU, 1500, 2.0, 3.0),
-        (0, reverse(XU), BU[1:1500], 1500, 2.5, 3.0), (0, XU[1:40], B7, 7, 2.0, 3.0),
-        (0, X, B7, 7, 2.0, 3.0), (1, X, B10, 5, 2.0, 1.7), (0, [0.3], B7, 7, 2.0, 3.0),
-        (0, Float64[], B7, 7, 2.0, 3.0), (1, Float64[], B10, 5, 2.0, 3.0),
-        (0, X, B7, 7, 1.0, 3.0),                   # values outside the domain
-        (0, X, B7, 0, 2.0, 3.0), (1, X, B10, 5, 2.0, 0.0)]),
     (:cpp_basis, cpp_basis, (:x, :beta, :M, :lo, :hi), :f, Float64, [
         (X, B7, 7, -2.0, 2.0), (X, B7, 7, -2.5, 3.0), (Float64[], B7, 7, -1.0, 1.0),
         (X, B7, 7, -1.0, 1.0),                     # values outside the domain
@@ -257,10 +227,6 @@ const CPP_ENTRIES = [
                     status, got = call_flat(handle, name, T, args...)
                     @test status == expected_status(expected)
                     expected isa Exception && continue
-                    if name === :cpp_uniform
-                        @test expected ≈ uniform_by_matrix(args...) rtol = 1e-10
-                        expected = uniform_by_matrix(args...)
-                    end
                     @test length(got) == length(expected)
                     if T <: Integer
                         @test got == expected
@@ -271,45 +237,6 @@ const CPP_ENTRIES = [
                     end
                 end
             end
-        end
-    end
-end
-
-@stestset "the uniform bases agree with the dense ones, gradients in JAX included" begin
-    for x in (XU, reverse(XU), XU[1:40]), gp_type in (0, 1)
-        M = length(x)
-        beta = BU[1:(gp_type == 1 ? 2M : M)]
-        dense = gp_type == 1 ? hsgp_periodic_basis(x; k = M, period = 3.0)[1] :
-            hsgp_basis(x; k = M, domain = (-2.0, 2.0))[1]
-        # The public functions switch to the transform at 1500 points, not at 40.
-        basis = gp_type == 1 ? hsgp_uniform_periodic_basis(x; k = M, period = 3.0)[1] :
-            hsgp_uniform_basis(x; k = M, domain = (-2.0, 2.0))[1]
-        @test basis.uniform == (M == 1500)
-        f = dense * beta
-        @test basis * beta ≈ f rtol = 1e-10
-        src = jax_source(cpp_uniform; want = :y, data = (:gp_type, :x, :M, :L, :period))
-        rk_jax_python = get(ENV, "RK_JAX_PYTHON", "")
-        if isempty(rk_jax_python)
-            @test_skip "JAX execution requires RK_JAX_PYTHON"
-            continue
-        end
-        mktempdir() do dir
-            write(joinpath(dir, "uniform_basis.py"), string(src))
-            write(joinpath(dir, "x.txt"), join(x, "\n"))
-            write(joinpath(dir, "beta.txt"), join(beta, "\n"))
-            write(joinpath(dir, "run.py"), """
-import jax, numpy as np
-jax.config.update("jax_enable_x64", True)
-import uniform_basis as m
-x, beta = np.loadtxt("x.txt"), np.loadtxt("beta.txt")
-data = m.prepare_data(gp_type=$gp_type, x=x, M=$M, L=2.0, period=3.0)
-value, slope = jax.jit(jax.value_and_grad(lambda b: m.kernel(beta=b, **data)))(beta)
-np.savetxt("out.txt", np.concatenate([[value], slope]), fmt="%.17g")
-""")
-            run(Cmd(`$rk_jax_python run.py`; dir))
-            out = parse.(Float64, readlines(joinpath(dir, "out.txt")))
-            @test out[1] ≈ sum(abs2, f) rtol = 1e-10
-            @test out[2:end] ≈ 2 .* (dense' * f) rtol = 1e-9
         end
     end
 end
