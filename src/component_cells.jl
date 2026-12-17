@@ -121,6 +121,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         axis isa _BRMCollectionAxis && !isempty(axis.path) && last(axis.path) === lhs || continue
         raw = Dict(param => kernel_columns[source] for (param, source) in sources)
         calls = _brm_collection_cell_calls(component, rhs, raw, length(axis))
+        isnothing(calls) || _brm_check_member_budgets(axis, component, first(calls))
         member_axis = axis
         break
     end
