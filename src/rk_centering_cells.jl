@@ -1733,22 +1733,26 @@ function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
         doc = "The per-member log scale of `$(p.latent)`'s adaptive-centring cells: " *
             "the log of the spectral scales `$(p.spectral)`, floored smoothly at `exp(-150)`."
         if p.table !== nothing
-            zeros_local = _rk_centering_member_name!(p.sub, string("centering_level_zeros_", key))
-            zeros_ref = Expr(:., Expr(:ref, p.plate, idx), QuoteNode(zeros_local))
-            zeros_def = _rk_documented_definition(
-                Expr(:(=), zeros_ref, Expr(:call, :zeros, Expr(:call, :length, Expr(:ref, p.table, idx)), 1)),
-                _RKDefinitionDoc("Per-member zero column sized to `$(p.table)` × 1 (data-only), " *
-                    "for shaping `$(p.latent)`'s cell log scales.",
+            # The levels share one row of log scales. A product repeats it: its
+            # result has sizes of its own in a JAX module, where a broadcast of
+            # a column against a row whose lengths differ between members is
+            # refused (ReactiveKernels 0.2.56).
+            ones_local = _rk_centering_member_name!(p.sub, string("centering_level_ones_", key))
+            ones_ref = Expr(:., Expr(:ref, p.plate, idx), QuoteNode(ones_local))
+            ones_def = _rk_documented_definition(
+                Expr(:(=), ones_ref, Expr(:call, :ones, Expr(:call, :length, Expr(:ref, p.table, idx)), 1)),
+                _RKDefinitionDoc("Per-member column of ones, one per level of `$(p.table)` (data-only), " *
+                    "for repeating `$(p.latent)`'s log scales in every level.",
                     LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
-            log_scale = Expr(:call, :.+,
-                zeros_ref,
+            log_scale = Expr(:call, :*,
+                ones_ref,
                 Expr(:call, :transpose, log_scale))
             doc = "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
                 "levels × basis functions: in every level of `$(p.table)` the log of the " *
                 "spectral scales `$(p.spectral)` the levels share, floored smoothly at `exp(-150)`."
             def = _rk_documented_definition(Expr(:(=), lhs, log_scale),
                 _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
-            return Any[zeros_def, def], 0.0, Symbol(p.term, ".", local_log)
+            return Any[ones_def, def], 0.0, Symbol(p.term, ".", local_log)
         end
         def = _rk_documented_definition(Expr(:(=), lhs, log_scale),
             _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
