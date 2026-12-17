@@ -219,7 +219,7 @@ uniform range endpoints, and irregular coordinates differentiate smoothly.
 
 A `ReactiveKernels` kernel that calls it with a fixed `domain`
 (with [`hsgp_sqrt_spd`](@ref) and [`hsgp_rho_floors`](@ref)) translates through
-`ReactiveKernels.js_source` (ReactiveKernels 0.1.289 or later), so a page can
+`ReactiveKernels.js_source` (ReactiveKernels 0.2.34 or later), so a page can
 recompute the basis when a slider moves the domain; its errors (axes of different
 lengths, values outside the domain) are raised there too. One axis, without
 `by`, also translates through `ReactiveKernels.cpp_source` and `jax_source`
