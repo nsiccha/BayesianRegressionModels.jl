@@ -70,10 +70,11 @@ jobs:
         #
         # The pins come from BRM itself: the release sources in Project.toml
         # (PowerScaling, ReparametrizableDistributions, Distributions,
-        # FourierTools) and the test environment's exact commits for the rest: SpecialFunctions and
-        # StatsFuns (the release table names their `dogfood` branch, as the
-        # pinned Distributions does), and ReactiveKernels with the two
-        # unregistered packages it needs (OutputSignatures, MutatingFunctions).
+        # FourierTools) and the test environment's exact commits for the rest:
+        # SpecialFunctions and StatsFuns (the release table names their
+        # `dogfood` branch, as the pinned Distributions does), and
+        # ReactiveKernels with the two unregistered packages it needs
+        # (OutputSignatures, MutatingFunctions).
         # The docs' JAX panes call ReactiveKernelsPPL.jax_source, so
         # ReactiveKernels contributes two packages from one checkout and
         # ReactiveKernelsPPL comes from its own repository at the test pin.
