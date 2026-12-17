@@ -76,6 +76,8 @@ function _rk_hsgp_variant(term)
         orthogonal=periodic ? nothing : _rk_hsgp_orthogonal(options),
         by_level=!periodic && _rk_hsgp_level_projected(options),
         latent=!periodic && options.latent,
+        # Evaluated by a transform, the choice of the fit (`_rk_hsgp_transforms`).
+        transform=get(options, :transform, false),
         scalar=_rk_hsgp_length_axes(term) == 1)
 end
 
@@ -126,12 +128,11 @@ function _rk_ast_value_hsgp(definitions, term, taken, bindings; collection_cell=
     # where a size is written `1:n`.
     if v.periodic
         # A periodic basis is prepared from the axis alone: a value of the
-        # submodel, with its harmonics. The uniform-grid path defers basis
-        # evaluation to the value graph so uniform grids never materialize an
-        # n × 2K matrix. `_rk_dense_hsgp()` keeps the dense spelling for
-        # saved fitted-state recognition.
+        # submodel, with its harmonics. A term evaluated by a transform has no
+        # such matrix: its value graph reads the axis, and only the harmonics are
+        # a value here.
         extent = collection_cell ? :(1:size(omega2, 1)) : :(axes(omega2, 1))
-        if _rk_dense_hsgp()
+        if !v.transform
             PHI = _rk_ast_fresh_name(string(id, "_PHI"), taken)
             omega2 = _rk_ast_fresh_name(string(id, "_omega2"), taken)
             entry, _, actuals = _rk_ast_hsgp_basis_matrix!(definitions, term, taken, v, basis)
@@ -357,13 +358,11 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
     end
     if v.orthogonal !== nothing && v.fitted
         # The projection is fitted on the basis at the fit rows, as the rows'
-        # basis is evaluated (clamped, and zero outside a mask). On one-axis
-        # data terms, `:intercept` and `:linear` projections use the adjoint
-        # CZT when the fit axis lies on a uniform grid, avoiding an n_fit × B
-        # matrix while returning the exact same fitted tuple.
-        one_axis_proj = !_rk_dense_hsgp() && length(term.columns) == 1 && !v.latent &&
-            v.orthogonal in (:intercept, :linear)
-        if one_axis_proj
+        # basis is evaluated (clamped, and zero outside a mask). A term evaluated
+        # by a transform fits an `:intercept` or `:linear` projection by the
+        # adjoint transform, which returns the same fitted tuple without the
+        # n_fit × B matrix.
+        if v.transform && v.orthogonal in (:intercept, :linear)
             at = v.clamped ? :(clamp.(Float64.(X_fit), lower[1], upper[1])) : :(Float64.(X_fit))
             append!(pieces, _rk_ast_hsgp_uniform_projection_fit!(definitions, taken, body, v, at))
         else
@@ -775,13 +774,15 @@ function _rk_ast_hsgp_periodic_frequencies!(definitions, taken)
         Any[:basis], body; kernel=true, doc)
 end
 
-# When a prepare kernel below uses the transform: on a uniform grid, where
-# `brm_hsgp_transform_pays` expects it to cost less than the stored matrix.
+# When a prepare kernel below uses the transform. The fit's data chose it
+# (`_rk_hsgp_transforms`), but the program also binds new rows: an uneven grid
+# has no transform, and a few rows cost less by the matrix.
 # `_rk_with_hsgp_transform` leaves out the size rule, for tests on small grids.
-_rk_hsgp_transform_condition(entries, points, transforms) = _rk_hsgp_transform() ?
+_rk_hsgp_transform_condition(entries, points, groups) =
+    _rk_hsgp_evaluation() === :transform ?
     :(is_uni_grid && M > 0) :
     :(is_uni_grid && M > 0 &&
-        brm_hsgp_transform_pays($entries, $points, M, $transforms))
+        brm_hsgp_transform_pays($entries, $points, M, $groups))
 
 # Prepare one-axis sine-basis evaluation: detect a strict finite uniform grid,
 # plan `FourierTools.plan_czt` with zero dense matrix materialization on uniform
@@ -794,7 +795,7 @@ function _rk_ast_hsgp_sine_prepare!(definitions, taken; empty::Bool=false)
         axis_f = Float64.(axis)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
-        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 1))
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 0))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width)
         L = Float64(width[1])
@@ -862,7 +863,7 @@ function _rk_ast_hsgp_periodic_prepare!(definitions, taken)
         axis_f = Float64.(axis)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
-        use_czt = $(_rk_hsgp_transform_condition(:(2 * length(axis_f) * M), :(length(axis_f)), 1))
+        use_czt = $(_rk_hsgp_transform_condition(:(2 * length(axis_f) * M), :(length(axis_f)), 0))
         n_out = use_czt ? length(axis_f) : 0
         n_in = use_czt ? M : 0
         w0 = 2pi / Float64(period[1])
@@ -930,7 +931,7 @@ function _rk_ast_hsgp_cyclic_prepare!(definitions, taken; empty::Bool=false)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
         is_periodic = spectrum[4] == 3
-        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 1))
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 0))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width, period, spectrum)
         L = Float64(width[1])
@@ -998,7 +999,7 @@ function _rk_ast_hsgp_sine_adjoint!(definitions, taken; empty::Bool=false)
         w_f = Float64.(weights)
         (is_uni_grid, x0, dx) = brm_hsgp_uniform_grid(axis_f)
         M = Int(modes[1])
-        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 1))
+        use_czt = $(_rk_hsgp_transform_condition(:(length(axis_f) * M), :(length(axis_f)), 0))
         X = use_czt ? zeros(Float64, 0) : axis_f
         (PHI, omega2) = $raw(X, modes, center, width)
         L = Float64(width[1])
@@ -1351,8 +1352,7 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     scale_call = Expr(:call, scale_entry, held[periodic ? :omega2 : :basis], sigma, rho,
         (matern ? (held[:spectrum],) : ())...)
 
-    one_axis = !_rk_dense_hsgp() && length(term.columns) == 1 && !v.latent
-    if one_axis
+    if v.transform
         value_call = _rk_ast_hsgp_uniform_value_call!(definitions, term, taken, v, held,
             periodic, rho, z, scales; group_index, group_rows, multigroup, by_group, at,
             multiply, prescaled)
@@ -1445,7 +1445,8 @@ function _rk_ast_hsgp_spectral!(definitions, term, taken, inputs, sigma, rho, z,
     scale_call, Expr(:call, entry, values...)
 end
 
-# One-axis non-latent HSGP value graph: evaluates strict finite uniform grids
+# The value graph of a one-axis term whose fit chose the transform
+# (`_rk_hsgp_transforms`): evaluates strict finite uniform grids
 # via `FourierTools.plan_czt` in O((n + M) log(n + M)) time and O(n + M) memory
 # without materializing an n × M basis matrix, keeping every modifier
 # (`extrapolate=:clamp`, `anchor=`, `rows=`, `orthogonal_to=`, `by=`, `at=`,

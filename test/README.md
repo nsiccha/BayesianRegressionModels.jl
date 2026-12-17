@@ -377,8 +377,12 @@ for ungrouped and grouped (`by=`) sine (`:exp_quad`, `:matern12`, `:matern32`,
 `cor=multigroup` groups, edge/irregular/empty-axis prediction replays, latent
 and 2D dense retention, `brm_fitted_state` round-trips, Enzyme reverse-mode
 gradients, and JAX modules (`BRM_JAX_REQUIRE=1` requires `RK_JAX_PYTHON`). Those
-small models switch the transform on with `_rk_with_hsgp_transform`; the last
-testset leaves the choice to the size rule, up to `n = M = 3200`. Run it with
+small models switch the transform on with `_rk_with_hsgp_transform`. The last
+four testsets leave the choice to the size rule (`_rk_hsgp_transforms`): a term
+it keeps on the matrix has the same program as before, a fit by the transform
+replays by it on a few, uneven and no new rows, a state saved with the matrix
+replays by the matrix, and storage grows with `n + M` up to `n = M = 3200`. Run
+it with
 `julia --startup-file=no --project=test test/hsgp_uniform_rk.jl`.
 
 `rk_jax_inputs.jl` checks `rk_bound_data(rk, source)` on macro and runtime-source

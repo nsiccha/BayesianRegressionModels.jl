@@ -85,16 +85,10 @@ fitted(name) = brm_fitted_state(backend(name))
 # for that.
 const SMOOTH_SPELLING = v"0.2.441"
 const LAW_SPELLING = v"0.2.451"
-function spelled(f, version, program=nothing)
-    version < SMOOTH_SPELLING &&
-        return BRM._rk_with_legacy_smooth(() -> BRM._rk_with_noncentred_bodies(f))
-    function emit()
-        version < LAW_SPELLING && return BRM._rk_with_noncentred_bodies(f)
-        program === nothing ? f() : BRM._RKLawEra(BRM._rk_program_law_era(program))(f)
-    end
-    # These are the two archived fixtures with the dense one-axis program.
-    version in (SMOOTH_SPELLING, LAW_SPELLING) ? BRM._rk_with_dense_hsgp(emit) : emit()
-end
+spelled(f, version, program=nothing) = version >= LAW_SPELLING ?
+    (program === nothing ? f() : BRM._RKLawEra(BRM._rk_program_law_era(program))(f)) :
+    version >= SMOOTH_SPELLING ? BRM._rk_with_noncentred_bodies(f) :
+    BRM._rk_with_legacy_smooth(() -> BRM._rk_with_noncentred_bodies(f))
 expected_program(version, name) = spelled(() -> fitted(name).program, version)
 # A stored program as this BRM writes it for the model's own program.
 stored_program(program, rk) = BRM._rk_stored_program(program, BRM._rk_retained_program(rk))
@@ -313,23 +307,6 @@ end
     a, b = RKBRMI(build(data), old), RKBRMI(build(data), state)
     @test isequal(rk_bound_data(a), rk_bound_data(b))
     @test brm_fitted_state(a).program == state.program
-end
-
-@stestset "a dense HSGP fitted state replays and upgrades cleanly" begin
-    build, data = VM.MODELS[:smooth]
-    state = fitted(:smooth)
-    for version in (SMOOTH_SPELLING, LAW_SPELLING)
-        old = with_program(state, STORED[version][:smooth])
-        @test old.program != state.program
-        a, b = RKBRMI(build(data), old), RKBRMI(build(data), state)
-        @test isequal(rk_bound_data(a), rk_bound_data(b))
-        @test BRM._rk_bound_coordinate_names(a) == BRM._rk_bound_coordinate_names(b)
-        @test brm_fitted_state(a).program == state.program
-        u = fill(0.1, a.model.layout.total)
-        qa = prepare_query(a.model, rk_bound_plan(a), :sampler)
-        qb = prepare_query(b.model, rk_bound_plan(b), :sampler)
-        @test Base.invokelatest(qa, u) ≈ Base.invokelatest(qb, u) rtol=1e-12 atol=1e-12
-    end
 end
 
 @stestset "a stored program that differs in what it computes is still refused" begin

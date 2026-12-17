@@ -241,7 +241,7 @@ end
         @test !first(Prep.hsgp_uniform_basis(bent; k=M, domain=(-1.5, 1.5))).uniform
     end
     # The stored matrix never grows without bound along n = M.
-    pays(n) = BayesianRegressionModels.brm_hsgp_transform_pays(n * n, n, n, 1)
+    pays(n) = BayesianRegressionModels.brm_hsgp_transform_pays(n * n, n, n, 0)
     @test issorted(pays.(2 .^ (0:16)))
     @test pays(2^16) && !pays(1)
 end

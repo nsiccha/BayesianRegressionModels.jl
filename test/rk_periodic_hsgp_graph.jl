@@ -41,22 +41,23 @@ function check_periodic_graph(builder, anchor, mask, datasets)
         for rk in backends]
     references = map(backends, datasets, us) do rk, data, points
         plan = rk_bound_plan(rk)
-        # `mu` is this one term, so the draw has its name; its frequencies and
-        # floor are values of its submodel while basis evaluation defers to the
-        # value graph so uniform grids avoid materializing an n × 2K matrix.
+        # `mu` is this one term, so the draw has its name; the basis and the
+        # floor are values of its submodel.
+        phi_query = prepare_query(rk.model, plan, (Symbol("mu.PHI"),))
         floor_query = data.K == 1 ? nothing : prepare_query(rk.model, plan, (Symbol("mu.rho_floor"),))
         value_query = prepare_query(rk.model, plan, (:mu,))
         problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-        # The retained helper is the old native path. Compiled CZT/scan/spectral
-        # arithmetic can differ in the last bits.
+        # The retained helper is the old native path. The basis is exact;
+        # compiled scan/spectral arithmetic can differ in the last bits.
         old = BRM._brm_hsgp_basis_state((data.x,), (data.K,), :periodic, true, data.P;
             anchor=anchor ? (data.A,) : nothing, mask=mask ? data.carried : nothing)
+        @test Base.invokelatest(phi_query, first(points)) == old.PHI
         floor_query === nothing || @test Base.invokelatest(floor_query, first(points)) ≈ old.rho_lower rtol=4eps(Float64)
         result = map(points) do u
             c = ReactiveKernelsPPL.constrain(rk.model.layout, u).mu
             scales = BRM.brm_hsgp_periodic_sqrt_spd(old.harmonics, c.sigma, c.rho_iso)
             expected_mu = old.PHI * (scales .* c.beta_raw)
-            @test Base.invokelatest(value_query, u) ≈ expected_mu rtol=1e-12 atol=1e-12
+            @test Base.invokelatest(value_query, u) ≈ expected_mu rtol=8eps(Float64) atol=8eps(Float64)
             lp, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
             @test isfinite(lp) && all(isfinite, gradient)
             (; lp, gradient, mu=expected_mu)

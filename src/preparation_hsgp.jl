@@ -1078,16 +1078,20 @@ end
 
 # Whether evaluating a basis on a uniform grid by chirp-z transforms is expected
 # to cost less than a product with its stored matrix. `entries` is the matrix's
-# size; each of `transforms` transforms takes `modes` coefficients to `points`
-# grid points, work that grows as `N * log(N)` for `N = points + modes`. In
-# gradients of whole formula models one unit of it cost as much as 125 matrix
-# entries while the matrix fitted the processor's cache, and as much as 34
-# beyond about 2 million entries (16 MB).
+# size. A transform takes `modes` coefficients to `points` grid points, work that
+# grows as `N * log(N)` for `N = points + modes`; there is one per group of a
+# `by=` term, and one for an ungrouped term (`groups = 0`). In gradients of whole
+# formula models one unit of that work cost as much as 125 matrix entries while
+# the matrix fitted the processor's cache, and as much as 34 beyond about 2
+# million entries (16 MB). A grouped term reads its matrix row by row, each with
+# its group's weights: beyond half a million entries a unit cost as much as 20.
 @_brm_source function brm_hsgp_transform_pays(entries::Integer, points::Integer,
-        modes::Integer, transforms::Integer)
+        modes::Integer, groups::Integer)
     N = Float64(points + modes)
     stored = Float64(entries)
-    stored > (stored > 2.0e6 ? 34.0 : 125.0) * Float64(transforms) * N * log(max(N, 2.0))
+    large = groups > 0 ? stored > 5.0e5 : stored > 2.0e6
+    unit = large ? (groups > 0 ? 20.0 : 34.0) : 125.0
+    stored > unit * Float64(max(groups, 1)) * N * log(max(N, 2.0))
 end
 
 # Classify whether every entry of a one-axis coordinate vector `x` (length `n`)

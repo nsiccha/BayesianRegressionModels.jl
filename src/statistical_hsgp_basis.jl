@@ -50,12 +50,12 @@ BRM.@_brm_source function _hsgp_axis_transform(periodic, x, K, center, width, om
 end
 BRM.@_brm_source function _hsgp_sine_axis(x, K, center, width)
     grid = BRM.brm_hsgp_uniform_grid(x)
-    uniform = grid[1] && BRM.brm_hsgp_transform_pays(length(x) * K, length(x), K, 1)
+    uniform = grid[1] && BRM.brm_hsgp_transform_pays(length(x) * K, length(x), K, 0)
     _hsgp_sine_axis_on(uniform, grid, x, K, center, width)
 end
 BRM.@_brm_source function _hsgp_periodic_axis(x, K, omega)
     grid = BRM.brm_hsgp_uniform_grid(x)
-    uniform = grid[1] && BRM.brm_hsgp_transform_pays(2 * length(x) * K, length(x), K, 1)
+    uniform = grid[1] && BRM.brm_hsgp_transform_pays(2 * length(x) * K, length(x), K, 0)
     _hsgp_periodic_axis_on(uniform, grid, x, K, omega)
 end
 # The same bases with the representation given: `uniform` needs a uniform grid.
@@ -186,6 +186,11 @@ multiplies as a `Matrix` does, which costs less at smaller sizes. No point is
 moved onto a grid. Both cases have one type. `Matrix(PHI)` gives an ordinary
 matrix. The transform's products agree with the matrix's to about `1e-10`,
 relative to their norm, at a few thousand points.
+
+Use [`hsgp_basis`](@ref) below those sizes. In a linear model with a normal
+response ReactiveKernels evaluates its `Matrix` from a small factor, however
+many rows there are, which it does not do for this type: a gradient at 800
+points with `k = 50` took 3 µs with `hsgp_basis` and 22 µs with this function.
 
 Under Enzyme's reverse mode the coefficients, the `domain`, the endpoints of a
 `range` and irregular points carry derivatives. The transform needs Enzyme's

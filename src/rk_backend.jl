@@ -5267,18 +5267,13 @@ _rk_with_legacy_smooth(f) = task_local_storage(_RK_LEGACY_SMOOTH_PROGRAM, true) 
     _rk_with_noncentred_bodies(f)
 end
 
-# Reproduce the dense one-axis HSGP program for fitted states written before
-# uniform-grid evaluation. Both spellings keep the same fitted tuple, coordinates
-# and density, so `_rk_recognised_fitted_state` can upgrade a matching program.
-const _RK_DENSE_HSGP_PROGRAM = gensym(:dense_hsgp_program)
-_rk_dense_hsgp() = get(task_local_storage(), _RK_DENSE_HSGP_PROGRAM, false)::Bool
-_rk_with_dense_hsgp(f) = task_local_storage(f, _RK_DENSE_HSGP_PROGRAM, true)
-
-# Emit one-axis HSGP terms that use the transform on every uniform grid, however
-# small. Tests compare the transform with the stored matrix under this switch.
-const _RK_HSGP_TRANSFORM_PROGRAM = gensym(:hsgp_transform_program)
-_rk_hsgp_transform() = get(task_local_storage(), _RK_HSGP_TRANSFORM_PROGRAM, false)::Bool
-_rk_with_hsgp_transform(f) = task_local_storage(f, _RK_HSGP_TRANSFORM_PROGRAM, true)
+# Tests compare the two evaluations of a one-axis HSGP term on one data set. Under
+# `_rk_with_dense_hsgp` every term keeps its matrix; under
+# `_rk_with_hsgp_transform` every uniform grid, however small, is transformed.
+const _RK_HSGP_EVALUATION = gensym(:hsgp_evaluation)
+_rk_hsgp_evaluation() = get(task_local_storage(), _RK_HSGP_EVALUATION, :cheaper)::Symbol
+_rk_with_dense_hsgp(f) = task_local_storage(f, _RK_HSGP_EVALUATION, :matrix)
+_rk_with_hsgp_transform(f) = task_local_storage(f, _RK_HSGP_EVALUATION, :transform)
 
 # A member of a component repeated over records names every smooth term as
 # SBBRMI names its carrier: for its axes, and for its predictor as well where
@@ -5815,6 +5810,66 @@ function _rk_hsgp_level_inputs!(plans, by, data, columns, taken, derived, id)
     (; hyper_inputs=inputs, hyper_tables=tables)
 end
 
+# Whether term `id` is evaluated by a transform instead of its matrix, decided
+# from the fit's data. Its program differs, so the choice is a fit: a replay
+# reads it back, and a saved state holds it under `(:hsgp_transform, id)` where
+# it is the transform. A state without that entry, as every state before 0.3.48,
+# holds a term that keeps its matrix, whose program is the one it always had.
+function _rk_hsgp_transforms(prepared, id::Symbol, data)
+    state = prepared.state
+    (state.latent || length(prepared.source) != 1 || _rk_legacy_smooth() ||
+        _rk_member_smooth_names() || _rk_hsgp_evaluation() === :matrix) && return false
+    frozen = _brm_frozen_replay()
+    key = (:hsgp_transform, id)
+    chosen = frozen !== nothing && frozen.fits !== nothing ? haskey(frozen.fits, key) :
+        _rk_hsgp_transform_costs_less(state, only(prepared.source), data)
+    chosen && frozen !== nothing && _brm_record_fit(frozen, key, true)
+    chosen
+end
+
+function _rk_hsgp_transform_costs_less(state, source::Symbol, data)
+    haskey(data, source) || return false
+    raw = _brm_fit_input_source(source, data[source])
+    any(ismissing, raw) && return false
+    axis = Float64.(collect(raw))
+    get(state, :extrapolate, :error) === :clamp && get(state, :support, nothing) !== nothing &&
+        (axis = clamp.(axis, only(state.support)...))
+    # One program serves every kernel of a `cov_by(…)`, so its choice does not
+    # ask which of them the data select.
+    cyclic = _brm_hsgp_cyclic(get(state, :choice, nothing))
+    periodic = state.cov === :periodic && !cyclic
+    n, modes = length(axis), only(state.K)
+    columns = periodic ? 2modes : modes
+    modes > 0 || return false
+    if state.by !== nothing
+        by = state.by.source
+        groups = length(_brm_fit_levels(_brm_fit_input_source(by, data[by])))
+        uniform, _, _, points, _ = brm_hsgp_shared_uniform_grid(axis, groups)
+        return uniform && (_rk_hsgp_evaluation() === :transform ||
+            brm_hsgp_transform_pays(n * columns, points, modes, groups))
+    end
+    uniform, _, step = brm_hsgp_uniform_grid(axis)
+    uniform || return false
+    _rk_hsgp_evaluation() === :transform && return true
+    span = n * abs(step)
+    brm_hsgp_transform_pays(n * columns, n, modes, 0) &&
+        !(!periodic && _rk_hsgp_matrix_reduces(n, modes, modes, span / 2last(only(state.fits)))) &&
+        !((periodic || cyclic) && _rk_hsgp_matrix_reduces(n, modes, 2modes, span / state.period))
+end
+
+# Whether RK may evaluate the stored matrix in fewer steps than the transform.
+# For a normal response whose location is a data matrix times coefficients, RK
+# keeps the matrix's triangular factor, and an evaluation then costs
+# `columns^2` whatever the number of rows (src/bound_statistics.jl in RK). It
+# needs two rows per coefficient and columns that are numerically independent,
+# as they are unless the data leave some 30 of them beyond the share of the
+# basis interval that they cover. One unit of transform work cost as much as
+# 12.5 entries of that factor.
+function _rk_hsgp_matrix_reduces(rows, modes, columns, covered)
+    work = (rows + modes) * log(rows + modes)
+    rows >= 2columns && columns * (1 - covered) < 30 && columns^2 <= 12.5 * work
+end
+
 function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector}, taken::Set{Symbol}; hyper_plans=(),
@@ -5946,7 +6001,7 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
     # 0) is built by graphs that admit one; every other keeps its graphs.
     empty_basis = get(state, :k_data, false) || any(iszero, state.K)
     common = (; rho_prior=state.rho_prior, sigma_prior=state.sigma_prior,
-        empty_basis,
+        empty_basis, transform=_rk_hsgp_transforms(prepared, id, data),
         setting_sources=get(state, :setting_sources, nothing),
         rho_truncated=!rho_floor_named && (floor_moves ||
             any(>(0), state.rho_lower isa Real ? (state.rho_lower,) : state.rho_lower)),

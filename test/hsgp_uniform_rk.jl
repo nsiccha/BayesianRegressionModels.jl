@@ -16,7 +16,7 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
 
 Enzyme.require_dogfood_repairs(:fftw_complex_transforms, :complex_power_derivatives)
 
-# A small grid stores its matrix (`brm_hsgp_transform_pays`). These testsets
+# A term on a small grid keeps its matrix (`_rk_hsgp_transforms`). These testsets
 # build their models with the transform on every uniform grid, so that small
 # models compare it with the stored matrix.
 macro transform_testset(label, body)
@@ -27,12 +27,17 @@ macro transform_testset(label, body)
     end))
 end
 
+# Whether a term of `rk` is evaluated by the transform: its program then looks
+# for an even grid.
+transforms(rk) = any(contains(r"brm_hsgp_(shared_)?uniform_grid"),
+    BRM._rk_program_statements(BRM._rk_retained_program(rk)))
+
 const _U_N = 24
 const _U_XU = collect(range(-1.5, 2.5; length=_U_N))
 const _U_XI = sort(collect(range(-1.5, 2.5; length=_U_N)) .+ 0.03 .* sin.(1:_U_N))
 const _U_YU = 0.5 .* sin.(_U_XU) .+ 0.1 .* cos.(2 .* _U_XU)
 const _U_YI = 0.5 .* sin.(_U_XI) .+ 0.1 .* cos.(2 .* _U_XI)
-const _U_MASK = [i % 4 != 0 for i in 1:_U_N]
+const _U_MASK = [i % 4 != 2 for i in 1:_U_N]
 const _U_G = repeat(["a", "b", "c"]; inner=8)
 const _U_XU_PANEL = repeat(collect(range(-1.0, 1.8; length=8)), 3)
 const _U_XI_PANEL = _U_XU_PANEL .+ 0.04 .* sin.(1:_U_N)
@@ -50,12 +55,15 @@ const _U_PANEL_U = merge(_U_BASE_U, (; x=_U_XU_PANEL))
 const _U_PANEL_I = merge(_U_BASE_I, (; x=_U_XI_PANEL))
 
 function _check_uniform_variant(builder, data_uni, data_irr;
-        check_jax::Bool=true, check_fs::Bool=true, check_enzyme::Bool=false)
+        check_jax::Bool=true, check_fs::Bool=true, check_enzyme::Bool=false,
+        transformed::Bool=true)
     rk_uni = RKBRMI(builder(data_uni))
     rk_uni_dense = BRM._rk_with_dense_hsgp(() -> RKBRMI(builder(data_uni)))
     rep_irr = reprocess(rk_uni, data_irr)
     rep_irr_dense = BRM._rk_with_dense_hsgp(() -> reprocess(rk_uni_dense, data_irr))
 
+    @test transforms(rk_uni) == transformed
+    @test !transforms(rk_uni_dense)
     # Uniform and irregular bindings share one program text.
     @test BRM._rk_program_statements(BRM._rk_retained_program(rk_uni)) ==
         BRM._rk_program_statements(BRM._rk_retained_program(rep_irr))
@@ -89,13 +97,15 @@ function _check_uniform_variant(builder, data_uni, data_irr;
     end
 
     if check_fs
+        # A saved fit replays as the evaluation it was fitted with.
         st_uni = brm_fitted_state(rk_uni)
         st_dense = BRM._rk_with_dense_hsgp(() -> brm_fitted_state(rk_uni_dense))
-        rk_from_dense = RKBRMI(builder(data_irr), st_dense)
-        @test brm_fitted_state(rk_from_dense).program == st_uni.program
-        lp_fs = Base.invokelatest(
-            prepare_query(rk_from_dense.model, rk_bound_plan(rk_from_dense), :sampler), u)
-        @test lp_fs ≈ lps[2] rtol=1e-11 atol=1e-11
+        for st in (st_uni, st_dense)
+            rk_fs = RKBRMI(builder(data_irr), st)
+            @test brm_fitted_state(rk_fs).program == st.program
+            lp_fs = Base.invokelatest(prepare_query(rk_fs.model, rk_bound_plan(rk_fs), :sampler), u)
+            @test lp_fs ≈ lps[2] rtol=1e-11 atol=1e-11
+        end
     end
 
     if check_jax && brm_jax_require_python()
@@ -174,7 +184,10 @@ end
         _U_BASE_U, _U_BASE_I)
     _check_uniform_variant(
         d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K); y .~ Normal.(mu, 0.5) end),
-        merge(_U_BASE_U, (; K=0)), merge(_U_BASE_I, (; K=0)))
+        merge(_U_BASE_U, (; K=0)), merge(_U_BASE_I, (; K=0)); transformed=false)
+    _check_uniform_variant(
+        d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K); y .~ Normal.(mu, 0.5) end),
+        _U_BASE_U, _U_BASE_I)
 end
 
 @transform_testset "1D uniform-grid ungrouped cov_by" begin
@@ -315,33 +328,109 @@ end
     @test !occursin("brm_hsgp_uniform_grid", prog_2d)
 end
 
-@stestset "RKBRMI uses the transform where it costs less, and its storage then grows with n + M" begin
-    for (label, columns, builder) in (
-        ("exp_quad", 1, d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0)); y .~ Normal.(mu, 0.5) end)),
-        ("periodic", 2, d -> @brm(d, begin mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=5.0); y .~ Normal.(mu, 0.5) end)),
-        ("orthogonal_to=:intercept", 1, d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0), orthogonal_to=:intercept); y .~ Normal.(mu, 0.5) end)),
+# The values of one query of `rk` at `u`.
+evaluate(rk, u, query=:sampler) =
+    Base.invokelatest(prepare_query(rk.model, rk_bound_plan(rk), query), u)
+grid_data(n, K; lower=-2.0, upper=2.0, rest...) = (x = collect(range(lower, upper; length=n));
+    (; x, y=0.3 .* sin.(x), K, rest...))
+
+@stestset "a term the transform does not help keeps the program it had" begin
+    # `_rk_with_dense_hsgp` writes the program of a term without a transform, so
+    # an equal program means nothing in the model changed, RK's own reductions of
+    # the matrix included.
+    for builder in (
+        d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K); y .~ Normal.(mu, 0.5) end),
+        d -> @brm(d, begin mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=5.0); y .~ Normal.(mu, 0.5) end),
+        d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, orthogonal_to=:intercept); y .~ Normal.(mu, 0.5) end),
+        d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, by=g); y .~ Normal.(mu, 0.5) end),
+    ), (n, K) in ((24, 8), (800, 50))
+        d = grid_data(n, K; g=repeat(["a", "b"]; inner=n ÷ 2))
+        rk = RKBRMI(builder(d))
+        dense = BRM._rk_with_dense_hsgp(() -> RKBRMI(builder(d)))
+        @test !transforms(rk)
+        @test BRM._rk_program_statements(BRM._rk_retained_program(rk)) ==
+            BRM._rk_program_statements(BRM._rk_retained_program(dense))
+        @test !any(key -> first(key) === :hsgp_transform, keys(brm_fitted_state(rk).fits))
+    end
+end
+
+@stestset "the size rule: basis functions, rows, groups and RK's matrix factor" begin
+    sine(d) = @brm(d, begin mu ~ 1 + hsgp(x; k=K); y .~ Normal.(mu, 0.5) end)
+    tight(d) = @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-2.0, 2.0)); y .~ Normal.(mu, 0.5) end)
+    grouped(d) = @brm(d, begin mu ~ 1 + hsgp(x; k=K, by=g); y .~ Normal.(mu, 0.5) end)
+    chosen(builder, d) = transforms(RKBRMI(builder(d)))
+    @test !chosen(sine, grid_data(3200, 200))
+    @test !chosen(sine, grid_data(4800, 400))
+    @test chosen(sine, grid_data(5200, 400))
+    # Data that fill the basis interval leave its columns independent, and RK
+    # then evaluates a normal response from a 400 × 400 factor.
+    @test !chosen(tight, grid_data(5200, 400))
+    # Where the factor is no smaller than the transform's work, it is no reason.
+    @test chosen(tight, grid_data(3200, 800))
+    # A grouped matrix is read row by row, so the transform pays sooner.
+    two(n, K) = (d = grid_data(n ÷ 2, K); (; x=repeat(d.x, 2), y=repeat(d.y, 2), K, g=repeat(["a", "b"]; inner=n ÷ 2)))
+    @test chosen(grouped, two(6400, 200))
+    @test !chosen(grouped, two(1600, 100))
+    # Uneven points have no transform at any size.
+    bent = grid_data(5200, 400)
+    @test !chosen(sine, merge(bent, (; x=bent.x .+ 1e-4 .* sin.(1:5200))))
+end
+
+@stestset "a fit by the transform replays on a few, uneven and no rows" begin
+    # One term that pays beside one that does not, the second on another axis.
+    builder(d) = @brm d begin
+        mu ~ 1 + hsgp(x; k=K) + hsgp(w; k=6)
+        y .~ Normal.(mu, 0.5)
+    end
+    with_w(d) = merge(d, (; w=cos.(d.x)))
+    data = with_w(grid_data(1500, 1500))
+    rk = RKBRMI(builder(data))
+    dense = BRM._rk_with_dense_hsgp(() -> RKBRMI(builder(data)))
+    @test transforms(rk)
+    state = brm_fitted_state(rk)
+    dense_state = BRM._rk_with_dense_hsgp(() -> brm_fitted_state(dense))
+    @test count(key -> first(key) === :hsgp_transform, keys(state.fits)) == 1
+    @test !any(key -> first(key) === :hsgp_transform, keys(dense_state.fits))
+    u = 0.05 .* randn(Xoshiro(5), rk.model.layout.total)
+    @test evaluate(rk, u) ≈ evaluate(dense, u) rtol=1e-9
+    few = with_w((; x=collect(range(-1.0, 1.5; length=10)), y=zeros(10), K=1500))
+    uneven = with_w((; x=[-1.7, 0.2, 0.3, 1.9], y=zeros(4), K=1500))
+    for design in (few, uneven, data)
+        reference = evaluate(BRM._rk_with_dense_hsgp(() -> reprocess(dense, design)), u, (:mu,))
+        replays = (reprocess(rk, design), RKBRMI(builder(design), state),
+            # A state saved with the matrix, as every earlier release saved it.
+            RKBRMI(builder(design), dense_state))
+        @test map(transforms, replays) == (true, true, false)
+        for replay in replays
+            @test evaluate(replay, u, (:mu,)) ≈ reference rtol=1e-8
+        end
+        @test brm_fitted_state(replays[2]).program == state.program
+        @test brm_fitted_state(replays[3]).program == dense_state.program
+    end
+    # A replay of a saved fit replays again, by the same evaluation.
+    for (saved, transformed) in ((state, true), (dense_state, false))
+        again = reprocess(RKBRMI(builder(data), saved), few)
+        @test transforms(again) == transformed
+        @test evaluate(again, u, (:mu,)) ≈ evaluate(reprocess(rk, few), u, (:mu,)) rtol=1e-8
+    end
+    # A rebuild on new data is a new fit, which chooses again.
+    @test !transforms(reprocess(rk, few; freeze_constants=false))
+end
+
+@stestset "storage of a transformed term grows with n + M" begin
+    for builder in (
+        d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0)); y .~ Normal.(mu, 0.5) end),
+        d -> @brm(d, begin mu ~ 0 + hsgp(x; k=K, cov=:periodic, period=5.0); y .~ Normal.(mu, 0.5) end),
+        d -> @brm(d, begin mu ~ 1 + hsgp(x; k=K, domain=(-3.0, 3.0), orthogonal_to=:intercept); y .~ Normal.(mu, 0.5) end),
     )
-        # The bytes of the prepared log density, and its value against the dense program.
-        function prepared(n, K; build=f -> f())
-            x = collect(range(-2.0, 2.0; length=n))
-            d = (; x, y=0.3 .* sin.(x), K)
-            rk = build(() -> RKBRMI(builder(d)))
-            q = prepare_query(rk.model, rk_bound_plan(rk), :sampler)
-            u = 0.05 .* randn(Xoshiro(11), rk.model.layout.total)
-            Base.summarysize(q), Base.invokelatest(q, u)
+        # The bytes of the prepared log density.
+        function stored(n, K)
+            rk = RKBRMI(builder(grid_data(n, K)))
+            Base.summarysize(prepare_query(rk.model, rk_bound_plan(rk), :sampler))
         end
-        # Few basis functions, or a small grid: the matrix is stored.
-        for (n, K) in ((200, 20), (800, 50), (200, 200))
-            stored, lp = prepared(n, K)
-            small, lp_transform = prepared(n, K; build=BRM._rk_with_hsgp_transform)
-            @test stored > 8 * columns * n * K
-            n * K > 2000 && @test small < stored
-            @test lp ≈ lp_transform rtol=1e-10
-        end
-        # One basis function per row: the transform takes over, with no switch.
         # The matrix alone is 81.9 MB (sine) or 163.8 MB (periodic) at 3200.
-        @test first(prepared(3200, 3200)) < 15_000_000
-        sizes = [first(prepared(n, n; build=BRM._rk_with_hsgp_transform)) for n in (800, 3200)]
-        @test sizes[2] < 6.0 * sizes[1]
+        @test stored(3200, 3200) < 15_000_000
+        small, large = BRM._rk_with_hsgp_transform(() -> (stored(800, 800), stored(3200, 3200)))
+        @test large < 6.0 * small
     end
 end
