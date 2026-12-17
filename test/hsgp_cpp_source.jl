@@ -26,7 +26,8 @@ function with_cpp_library(f, sources, stem)
         src = joinpath(dir, stem * ".cpp")
         lib = joinpath(dir, stem * "." * _Libdl.dlext)
         write(src, join(sources, "\n"))
-        run(`$COMPILER -std=c++17 -O1 -fPIC -shared -fno-exceptions $src -o $lib`)
+        # RK's matrix-vector products use Eigen's headers unless this is defined.
+        run(`$COMPILER -std=c++17 -O1 -fPIC -shared -fno-exceptions -DRK_CPP_MATVEC_LOOP $src -o $lib`)
         handle = _Libdl.dlopen(lib)
         try
             f(handle)
