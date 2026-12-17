@@ -422,7 +422,9 @@ The member can also set the between-site SD prior of its own margin:
     scale ~ LogNormal(log(0.5), 1)
     shift ~ 1 + (1 | parentblock(:p) | setting.site)
     sd(shift, parentblock(:p)) ~ r2d2(reference_scale=scale)
-    setting.y .~ Normal.(shift, scale)
+    @plate for i in eachindex(setting.y)
+        setting.y[i] ~ Normal(shift[i], scale)
+    end
     return shift
 end
 ```

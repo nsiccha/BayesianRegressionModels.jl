@@ -335,7 +335,9 @@ parent's block, where it can also be a quantity of that member:
     scale ~ LogNormal(log(0.5), 1)
     base ~ 1 + (1 | parentblock(:p) | entry.site)
     sd(base, parentblock(:p)) ~ r2d2(reference_scale=scale)
-    entry.y .~ Normal.(base, scale)
+    @plate for i in eachindex(entry.y)
+        entry.y[i] ~ Normal(base[i], scale)
+    end
     return base
 end
 ```

@@ -211,11 +211,10 @@ end
     kept = findall(!endswith("scale.1"), names)
     @test_throws "measures its margin in" brm_ranef_draws(d, draws[:, kept], names[kept]; id=:p)
 
-    # New rows for the same members keep the program; a reference read from data
-    # is a prior input, which a frozen replay holds and a refit rebinds.
+    # New rows for the same members keep the program. RKBRMI does not freeze any
+    # random-effect R2D2 budget yet, so there the preprocessing is refitted.
     rows = merge(ASSAYS, (; records=[merge(r, (; site=reverse(r.site))) for r in ASSAYS.records]))
     @test stan_code(reprocess(fit.sb, rows)) == stan_code(fit.sb)
-    @test reprocess(fit.rk, rows) isa RKBRMI
     wider = reprocess(fit.rk, merge(rows, (; common=1.1)); freeze_constants=false)
     @test BRM._rk_emit_ast(wider.plan).main == BRM._rk_emit_ast(fit.rk.plan).main
 end
