@@ -155,6 +155,7 @@ end
 
 # What a member's statement may read from the parent's point of view.
 struct _BRMMemberReads
+    name::Symbol                    # the component's, for messages
     record::Symbol
     inputs::Dict{Symbol,Any}        # other component inputs => the call's arguments
     assignments::Dict{Symbol,Any}   # the member's `name = value` statements
@@ -177,7 +178,8 @@ function _brm_member_reads(loop, selected, parent)
             _brm_bound_names!(declared, source)
         end
     end
-    _BRMMemberReads(record, inputs, assignments, declared, loop.component.scope, parent)
+    _BRMMemberReads(loop.component.name, record, inputs, assignments, declared,
+        loop.component.scope, parent)
 end
 
 function _brm_bound_names!(out, ex)
@@ -217,33 +219,46 @@ _brm_reads_record(ex::Symbol, reads) = haskey(reads.assignments, ex) ?
     _brm_reads_record(reads.assignments[ex], reads) : ex === reads.record
 _brm_reads_record(ex::Expr, reads) = any(arg -> _brm_reads_record(arg, reads), ex.args)
 
-# Rewrite `ex` from the member's scope into the parent's. `field(key)` supplies
-# a record field.
+# Rewrite `ex`, which reads nothing the member declares, from the member's scope
+# into the parent's. `field(key)` supplies a record field. A component reads
+# only its inputs, so any other name is refused as in the component's body: it
+# must not capture a parameter or data column of the caller.
 _brm_parent_value(ex, reads, field) = ex
 function _brm_parent_value(ex::Symbol, reads, field)
     haskey(reads.assignments, ex) && return _brm_parent_value(reads.assignments[ex], reads, field)
     haskey(reads.inputs, ex) && return reads.inputs[ex]
-    ex === reads.record && throw(ArgumentError(
-        "@brm: use a field of component record `$ex` in a prior"))
-    _brm_parent_global(ex, reads)
+    ex === :Inf && return ex
+    throw(ArgumentError(ex === reads.record ?
+        "@brm: use a field of component record `$ex` in a prior" :
+        "component `$(reads.name)` reads undeclared input `$ex`"))
 end
 function _brm_parent_value(ex::Expr, reads, field)
     key = _brm_observer_field(ex, reads.record)
     isnothing(key) || return field(key)
-    Meta.isexpr(ex, :., 2) && ex.args[2] isa QuoteNode &&
-        return Expr(:., _brm_parent_value(ex.args[1], reads, field), ex.args[2])
-    if Meta.isexpr(ex, :call) && first(ex.args) isa Symbol
-        return Expr(:call, _brm_parent_global(first(ex.args), reads),
+    if Meta.isexpr(ex, :., 2)
+        return ex.args[2] isa QuoteNode ?
+            Expr(:., _brm_parent_value(ex.args[1], reads, field), ex.args[2]) :
+            Expr(:., _brm_parent_function(ex.args[1], reads),
+                _brm_parent_value(ex.args[2], reads, field))
+    elseif Meta.isexpr(ex, :call)
+        return Expr(:call, _brm_parent_function(first(ex.args), reads),
             (_brm_parent_value(arg, reads, field) for arg in ex.args[2:end])...)
     elseif Meta.isexpr(ex, :kw, 2)
         return Expr(:kw, first(ex.args), _brm_parent_value(last(ex.args), reads, field))
+    elseif Meta.isexpr(ex, :parameters)
+        return Expr(:parameters, (_brm_parent_value(
+            arg isa Symbol ? Expr(:kw, arg, arg) : arg, reads, field) for arg in ex.args)...)
     end
     Expr(ex.head, (_brm_parent_value(arg, reads, field) for arg in ex.args)...)
 end
-# A component may live in another module than the model that calls it.
-_brm_parent_global(name, reads) =
-    reads.component !== reads.parent && isdefined(reads.component, name) ?
-        GlobalRef(reads.component, name) : name
+
+# A called function, `f` or `Module.f`, is the one the component's module binds;
+# the model that calls the component may live in another module.
+function _brm_parent_function(f, reads)
+    reads.component === reads.parent && return f
+    Meta.isexpr(f, :., 2) && return Expr(:., _brm_parent_function(f.args[1], reads), f.args[2])
+    f isa Symbol && isdefined(reads.component, f) ? GlobalRef(reads.component, f) : f
+end
 
 # Move a member's SD statement onto its margins in the parent's block. Returns
 # the reference the member multiplies its draws by, or `nothing` when the
@@ -298,13 +313,15 @@ function _brm_hoist_parent_sd!(out, columns, statement, reads, budget, fresh; lo
         isnothing(found) || refuse(found)
     end
     reference = keywords[:reference_scale]
-    for i in eachindex(positions)
-        _brm_check_reference(reference, reads, key -> value(i, key), df, shown)
-    end
     # A number, a data field or a parent quantity can be the block's reference
     # itself, which keeps `tau` the margin's SD. Anything else scales the draws.
-    direct = isnothing(_brm_member_local(reference, reads)) &&
-        _brm_parent_value(reference, reads, identity) isa Union{Real,Symbol}
+    direct = false
+    if isnothing(_brm_member_local(reference, reads))
+        direct = _brm_parent_value(reference, reads, identity) isa Union{Real,Symbol}
+        for i in eachindex(positions)
+            _brm_check_reference(reference, reads, key -> value(i, key), df, shown)
+        end
+    end
     for i in eachindex(positions)
         function field(key)
             column = fresh(string(key, "_", i))

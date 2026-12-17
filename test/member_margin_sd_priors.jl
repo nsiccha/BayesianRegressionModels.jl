@@ -332,11 +332,65 @@ end); mod=@__MODULE__)
     @test_throws "matches no margin of this member" bind(:(sd(base, parentblock(:q)) ~ r2d2(reference_scale=scale)))
     @test_throws "one margin in its parent's block" bind(
         :(sd(base, parentblock(:p), dose) ~ r2d2(reference_scale=scale)))
+    # A component reads only its inputs: a name it does not declare captures
+    # neither the parent's parameter nor its data.
+    limited = merge(data, (; limit=0.8))
+    for (statement, name) in ((:(sd(base, parentblock(:p)) ~ r2d2(reference_scale=sigma)), "sigma"),
+            (:(sd(base, parentblock(:p)) ~ r2d2(reference_scale=2 * limit)), "limit"),
+            (:(sd(base, parentblock(:p)) ~ r2d2(reference_scale=sqrt(scale * sigma))), "sigma"))
+        model = collection(member(statement); arguments=(:common,), block=SHARED_BUDGET)
+        @test_throws "reads undeclared input `$name`" SBBRMI(model(limited); mod=@__MODULE__, total_groups=())
+        @test_throws "reads undeclared input `$name`" RKBRMI(model(limited))
+    end
+    @test_throws "reads undeclared input `limit`" collection(
+        member(:(sd(base, parentblock(:p)) ~ Exponential(limit))); arguments=(:common,))(limited)
     # One block has direct SDs or derived ones.
     @test_throws "mixes" SBBRMI(bind(:(sd(base, parentblock(:p)) ~ Exponential(1)));
         mod=@__MODULE__, total_groups=())
     @test_throws "mixes" RKBRMI(bind(:(sd(base, parentblock(:p)) ~ Exponential(1))))
     # The parent owns the block's correlation and its law.
     @test_throws "owns its one correlation" member(:(cor(:, parentblock(:p)) ~ LKJCholesky(3, 2)))
+end
+
+module Elsewhere
+using BayesianRegressionModels, Distributions
+const Rate = Exponential
+@brm function away(entry)
+    scale ~ LogNormal(log(0.5), 1)
+    base ~ 1 + (1 | parentblock(:p) | entry.site)
+    if entry.own
+        sd(base, parentblock(:p)) ~ r2d2(R2=Beta(2, 3), reference_scale=scale)
+    else
+        sd(base, parentblock(:p)) ~ Rate(2 * entry.sd)
+    end
+    return sum(base) + scale
+end
+end
+@brm function nearby(entry)
+    scale ~ LogNormal(log(0.5), 1)
+    base ~ 1 + (1 | parentblock(:p) | entry.site)
+    if entry.own
+        sd(base, parentblock(:p)) ~ r2d2(R2=Beta(2, 3), reference_scale=scale)
+    else
+        sd(base, parentblock(:p)) ~ Exponential(2 * entry.sd)
+    end
+    return sum(base) + scale
+end
+
+@stestset "A statement means the same wherever its component is defined and called" begin
+    for (own, block) in ((true, ()), (false, (:(sd(root, p) ~ Exponential(1)),)))
+        data = (; site=SITES, primary=[0.3, -0.4], y=[0.2, -0.5],
+            records=[record(:a, 1.0, [1, 2]; own), record(:b, 0.6, [2, 1]; own)])
+        sb(component, data) = SBBRMI(collection(component; block)(data); mod=@__MODULE__, total_groups=())
+        rk(component, data) = BRM._rk_emit_ast(RKBRMI(collection(component; block)(data)).plan).main
+        expected = sb(nearby, data)
+        # The caller's own `scale` column is not the member's `scale`.
+        for (component, columns) in ((Elsewhere.away, data), (nearby, merge(data, (; scale=[1.0, 2.0]))))
+            model = sb(component, columns)
+            @test stan_code(model) == stan_code(expected)
+            @test BRM.ranef_effect_priors(model.parent) == BRM.ranef_effect_priors(expected.parent)
+            @test rk(component, columns) == rk(nearby, data)
+        end
+    end
 end
 end
