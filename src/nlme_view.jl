@@ -992,7 +992,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
     # The subject owning each row of the grouping column.
     row_subject = Int[subject_index[_brm_transport_level(label)]
         for label in backend.plan.columns[group]]
-    completion_subjects = _brm_nlme_row_subjects(backend.plan, row_subject).completions
+    completion_subjects = _brm_nlme_row_subjects(backend, row_subject).completions
     role = fill(:unclaimed, length(names))
     subject = zeros(Int, length(names))
     claim!(i, r) = (role[i] === :unclaimed || error(
@@ -1672,11 +1672,21 @@ end
 # rows, or a permutation of the subject column's rows. Cache by authored name
 # so shared expression paths are visited once; never allocate row-by-row
 # dependency matrices or probe one coordinate at a time.
-_brm_nlme_row_subjects(plan::_RKHeldOutPlan, subjects) =
-    _brm_nlme_row_subjects(plan.parent, subjects)
-_brm_nlme_row_subjects(_plan, _subjects) =
+#
+# Only the responses and completions in the fit are traced. Those RKPPL's roles
+# place after it (`unfitted`: generated or unreached, such as a response the
+# data omit, or an all-missing `mi()` column nothing reads) take no part in the
+# subjects' likelihoods, so a law of theirs that compares subjects does not
+# stop the model. A completion with measured entries is in the fit through
+# them. A fitted value they read is still traced when something in the fit
+# reads it.
+_brm_nlme_row_subjects(backend::RKBRMI, subjects) = _brm_nlme_row_subjects(
+    backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)))
+_brm_nlme_row_subjects(plan::_RKHeldOutPlan, subjects, unfitted) =
+    _brm_nlme_row_subjects(plan.parent, subjects, unfitted)
+_brm_nlme_row_subjects(_plan, _subjects, _unfitted) =
     (; completions=Dict{Symbol,Any}(), observations=Dict{Symbol,Any}())
-function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects)
+function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
     assignments = Dict(a.name => a.expression for a in plan.assignments
         if a isa _BRMPreparedAssignment)
     predictors = Dict(p.name => p for p in plan.regression.predictors)
@@ -1749,13 +1759,20 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects)
         delete!(active, name)
         cache[name] = result
     end
-    completed = Dict(c.source => named(c.source, c.source) for c in plan.completions)
+    # A completion whose completed values nothing in the fit reads still has
+    # its measured entries in the fit when it has any: their law then decides
+    # which subjects they belong to, as the completed values' law would.
+    fitted(c) = c.source ∉ unfitted ||
+        c.observed ∉ unfitted && !isempty(get(plan.columns, c.observed_rows, ()))
+    completed = Dict(c.source => named(c.source, c.source) for c in plan.completions
+        if fitted(c))
     # Consumers of a gathered completion retain that order too. In
     # particular, equal lengths do not imply equal axes: assigning a
     # permuted response by position would silently change its unit density.
     observed = Dict{Symbol,Any}()
     for o in plan.observations
         o isa _BRMPreparedObservation && o.modifier === nothing || continue
+        o.name in unfitted && continue
         d = o.distribution
         d isa _BRMPreparedExpr || continue
         owned = combine(map(arg -> rows(arg, o.name), (d.args..., o.weight)), o.name)
@@ -1899,7 +1916,7 @@ function _brm_nlme_attribution(backend::RKBRMI, view::BRMNLMEView, query, point)
     end
     any(iszero, row_subject) && error(
         "brm_nlme_model: internal: a row of `$(view.group)` belongs to no subject")
-    traced = _brm_nlme_row_subjects(backend.plan, row_subject)
+    traced = _brm_nlme_row_subjects(backend, row_subject)
     completion_subjects = traced.completions
     attribution = Pair{Symbol,Vector{Int}}[]
     measured = Symbol[]

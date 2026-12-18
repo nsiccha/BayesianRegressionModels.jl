@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.61
+
+- `brm_nlme_view`, and with it every NLME route (FOCE, SAEM, Laplace, SVI),
+  accepts a model whose response the data leave out compares rows of
+  different subjects, for example `contrast .~ Normal.(mu[a] .- mu[b], sigma)`
+  without data for `contrast`. It failed with "the law of `contrast` combines
+  rows of different subjects", although RKPPL draws such a response after the
+  fit and it ties no subjects together there. The same holds for a completion
+  `mi(contrast)` that nothing reads. The model now has the view, likelihoods
+  and gradients of the model without that response. A measured response that
+  compares subjects is refused as before.
+
 ## 0.3.60
 
 - `brm_nlme_model` decides from the observed responses alone whether a model
