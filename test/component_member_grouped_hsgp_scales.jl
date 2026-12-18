@@ -70,7 +70,7 @@ collection(component) = brm(quote
     for record in records
         curves[record.id] ~ $component(record)
     end
-    y ~ Normal(curves, 1.0)
+    y .~ Normal.(curves, 1.0)
 end; mod=@__MODULE__)
 
 const RECORDS = [

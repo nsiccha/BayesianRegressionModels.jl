@@ -697,8 +697,9 @@ that moving one member's scale coordinate leaves the other member unchanged.
 `rk_centering_cells` couples all 17 weights in one chart cell; its log scales,
 maps and density are compared with the same oracle, and moving one member's
 length scale moves only that member's log scales.
-It needs ReactiveKernelsPPL 0.1.420, which resolves a nested submodel's free
-names in the calls around it (RKPPL snag `nested-submodel-405c01f0`).
+It needs ReactiveKernelsPPL 0.1.420 or later, which resolves a nested
+submodel's free names in the calls around it (RKPPL snag
+`nested-submodel-405c01f0`).
 
 `component_collection_named_returns.jl` checks record components whose named
 return holds a per-member vector: a curve beside a fitted scale, and a margin

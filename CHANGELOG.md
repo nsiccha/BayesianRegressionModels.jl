@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.65
+
+- `RKBRMI` builds a grouped HSGP, `hsgp(record.x; by = record.g)`, inside a
+  record member whose length scale or amplitude the member computes, written
+  inline (`length_scale(f, hsgp(record.x)) = exp(w)`) or through a named local
+  (`rho = exp(w)`). Each member reads its own scales, and
+  `rk_centering_cells` couples all members' weights in one chart cell.
+  `test/component_member_grouped_hsgp_scales.jl` now covers this. With
+  ReactiveKernelsPPL before 0.1.420, construction failed with `array plate
+  column reads unknown name w`; 0.1.420 resolves a nested submodel's free names
+  in the calls around it, and BRM's `[compat]` floor is already above it.
+
 ## 0.3.64
 
 - A declared matrix's law `W[1:m, 1:n] .~ restricted.(D, lo, hi)` builds on
