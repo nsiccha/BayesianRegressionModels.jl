@@ -4721,10 +4721,11 @@ Base.@nospecializeinfer function _brm_finalize_operations(
         @nospecialize(operations::NamedTuple), @nospecialize(captures::NamedTuple),
         forward::Tuple{Vararg{Symbol}}=(), locations::Tuple=())
     isempty(captures) || (operations = Base.merge(operations, captures))
-    operations = _brm_restricted_operations(operations)
+    restricted = Dict{Symbol,Any}()
+    operations = _brm_restricted_operations(operations, restricted)
     _brm_julia_values(_brm_bind_plate_products(
         _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward));
-        locations)
+        locations, restricted)
 end
 
 # Where each statement of a `@brm` block is written, `(name, file, line)`, for
@@ -4754,11 +4755,16 @@ end
 # form `x ~ D(args...; lower, upper)`, which every backend reads: the family's
 # density on the bounds, not renormalized. Those keywords written on a prior
 # directly are deprecated in favour of `restricted` (decision 0q18o98).
+# `written` receives each rewritten statement as the model wrote it, by name,
+# for a refusal to quote (`_brm_julia_restricted_law!`).
 Base.@nospecializeinfer function _brm_restricted_operations(
-        @nospecialize(operations::NamedTuple))
+        @nospecialize(operations::NamedTuple), written::Dict{Symbol,Any}=Dict{Symbol,Any}())
     entries = _brm_named_entries(operations)
     rewritten = Any[_brm_restricted_operation(last(entry)) for entry in entries]
     _brm_warn_prior_bound_keywords(operations)
+    for (index, (key, value)) in enumerate(entries)
+        rewritten[index] === value || (written[key] = parent(value))
+    end
     all(index -> rewritten[index] === last(entries[index]), eachindex(entries)) &&
         return operations
     NamedTuple{Tuple(first.(entries))}(Tuple(rewritten))
@@ -4804,6 +4810,14 @@ end
 _brm_declares_bounds(@nospecialize(law::ExprColumn)) =
     any(in((:lower, :upper)), keys(getkwargs(law))) &&
     !(getf(law) in (truncated, censored, interval_censored, coarsened, restricted))
+
+# One draw takes one bound per side. Each backend refuses a vector bound of
+# `x ~ D(...; lower, upper)` with this text, naming the parameter and the bound
+# as written, and points to the declaration that takes one bound per element.
+_brm_vector_bound_message(target, side, written) =
+    "parameter `$target` $side bound `$written` is a vector, but `$target` is one " *
+    "draw, which takes one $side bound. To bound each element, declare a vector " *
+    "parameter: `$target[1:n] .~ restricted.(D, lower, upper)`"
 
 # Warn once about `lower`/`upper` keywords on a statement that is surely a
 # prior. Whether an unbound `name ~ D(...)` is a prior or an omitted response
@@ -4861,6 +4875,17 @@ Base.@nospecializeinfer function _brm_warn_prior_bound_keywords(
 end
 
 function _brm_restricted_law(rhs::ExprColumn)
+    base, bounds = _brm_restricted_parts(rhs)
+    # A literal -Inf/Inf denotes an open end. Declaration keywords carry
+    # only the sides that actually constrain the parameter.
+    declared_bounds = (key => value for (key, value) in pairs(bounds)
+                       if !_brm_open_endpoint(value, key === :lower ? -Inf : Inf))
+    _brm_respelled(base, getargs(base)...; getkwargs(base)..., declared_bounds...)
+end
+
+# The law `restricted(D, lower, upper)` or `restricted(D; lower, upper)` bounds,
+# and its bounds by name.
+function _brm_restricted_parts(rhs::ExprColumn)
     args, kwargs = getargs(rhs), getkwargs(rhs)
     base, bounds = if length(args) == 3 && isempty(kwargs)
         args[1], (; lower=args[2], upper=args[3])
@@ -4874,11 +4899,7 @@ function _brm_restricted_law(rhs::ExprColumn)
     base isa ExprColumn && !any(in((:lower, :upper)), keys(getkwargs(base))) || error(
         "@brm: `restricted(D, ...)` needs a distribution call `D(args...)` " *
         "without `lower`/`upper` keywords of its own")
-    # A literal -Inf/Inf denotes an open end. Declaration keywords carry
-    # only the sides that actually constrain the parameter.
-    declared_bounds = (key => value for (key, value) in pairs(bounds)
-                       if !_brm_open_endpoint(value, key === :lower ? -Inf : Inf))
-    _brm_respelled(base, getargs(base)...; getkwargs(base)..., declared_bounds...)
+    base, bounds
 end
 
 _brm_open_endpoint(value, endpoint) = value isa Real && value == endpoint

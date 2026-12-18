@@ -12,6 +12,31 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.63
+
+- RKBRMI builds a declared vector or matrix whose element law reads a data
+  array beside a parameter, as Julia's broadcast reads it against the
+  declaration: `z[1:n] .~ Normal.(m .* x, 1.0)` draws `z[i]` from
+  `Normal(m * x[i], 1.0)`, and so does
+  `z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)`;
+  `W[1:n, 1:2] .~ Normal.(m .* X, 1.0)` draws `W[i, j]` from
+  `Normal(m * X[i, j], 1.0)`, and a column or a 1×2 row repeats along the
+  other axis. A law of data matrices alone, `W[1:n, 1:2] .~ Normal.(X, 2 .* X)`,
+  builds too. Before, RKBRMI refused these ("references data column `x` outside
+  a reduction", or an unknown name `X`), while SBBRMI built the vector forms
+  and the full-size matrix ones.
+- A data vector as the `lower` or `upper` bound of one draw,
+  `scale ~ Normal(0, 1; lower=lo)`, is refused with the same text by SBBRMI and
+  RKBRMI: it names the parameter and the bound, and points to the declared
+  vector `scale[1:n] .~ restricted.(D, lower, upper)` for one bound per
+  element. Before, SBBRMI took `scale` for a response with its column omitted
+  and refused it as an observation through `restricted`.
+- The refusal of `z .~ restricted.(D.(…), lo, hi)` quotes the statement as
+  written. It names spellings `@brm` builds: `truncated.(D, lo, hi)` for a
+  response, and `z[1:n] .~ restricted.(D, lo, hi)` for a vector parameter.
+  Before, it quoted BRM's rewrite and suggested a dotted spelling the same
+  check refuses.
+
 ## 0.3.62
 
 - The RK backend reads an indexed value written inside an `mi()` law at the

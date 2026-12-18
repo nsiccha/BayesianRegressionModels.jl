@@ -36,7 +36,9 @@ function _rk_family_by_parameter(name::Symbol, prior::_BRMPreparedExpr, data,
     parts = _brm_family_by_parts(prior, name; prefix)
     K = length(parts.laws)
     code, value = _rk_family_by_code(name, parts.code, data)
-    value = _brm_family_by_check_code(name, value, K, elements; prefix)
+    # One code per element: a declared matrix's codes run column-major.
+    value = _brm_family_by_check_code(name, value, K,
+        elements === nothing ? nothing : prod(elements); prefix)
     components = _RKSampledParameter[]
     families = Any[]
     lowers, uppers = Any[], Any[]
