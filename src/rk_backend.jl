@@ -7194,7 +7194,7 @@ end
 function _rk_walk_assignment_expr!(node, name::Symbol,
         data::AbstractDict, parameters::Set{Symbol}, assign_names::Set{Symbol};
         origin::String="assignment `$name`", any_callable::Bool=false,
-        elements::Union{Nothing,Int}=nothing)
+        elements::Union{Nothing,Dims}=nothing)
     problem = _rk_assignment_expr_problem(node, name, data, parameters,
         assign_names; origin, any_callable, elements)
     problem === nothing || error(problem)
@@ -7205,14 +7205,15 @@ end
 # expression, or `nothing` when it can. With `any_callable` (a prior argument or
 # bound, `_rk_prior_argument_expr`) a call may name any callable: the program
 # binds one RK source cannot spell (`_RKUnboundCallee`), as the value route does.
-# With `elements = n` the expression is an argument of a declared vector's element
-# law, `name[1:n] .~ Normal.(m .* x, s)`: a data vector with `n` entries applies
-# per element there, as Julia's broadcast reads it and as a bare data column does
+# With `elements = dims` the expression is an argument of the element law of a
+# declared array of that shape, `name[1:n] .~ Normal.(m .* x, s)` or
+# `W[1:m, 1:k] .~ Normal.(m .* X, s)`: a data array applies per element there, as
+# Julia's broadcast reads it against the declaration and as a bare data array does
 # (`_rk_vector_prior_arg`). The program reads it whole (`prior_x`).
 function _rk_assignment_expr_problem(node, name::Symbol,
         data::AbstractDict, parameters::Set{Symbol}, assign_names::Set{Symbol};
         origin::String="assignment `$name`", any_callable::Bool=false,
-        elements::Union{Nothing,Int}=nothing)
+        elements::Union{Nothing,Dims}=nothing)
     prefix = "RK backend"
     node isa Number && return nothing
     if node isa _BRMPreparedRef
@@ -7226,7 +7227,7 @@ function _rk_assignment_expr_problem(node, name::Symbol,
         ref in assign_names && return nothing # scalarity by the callee's walk
         _rk_data_scalar(ref, data) && return nothing
         elements === nothing || !_rk_data_array(ref, data) ||
-            return _rk_vector_prior_length_problem(name, ref, data[ref], elements)
+            return _rk_element_data_problem(name, ref, data[ref], elements)
         haskey(data, ref) && return (
             "$prefix: $origin references data column `$ref` " *
             "outside a reduction; assignments are scalar in slice 1 " *
@@ -7343,14 +7344,14 @@ _rk_vector_prior_callable(f) =
     f === Dirichlet || f === _brm_vector_prior || f isa _BRMMatrixMarker ||
     (f isa Type && f <: MvNormal)
 
-# One scalar sampled parameter `name ~ prior`. With `elements = n` it is the
-# element law of a declared vector `name[1:n] .~ prior` instead: a data-vector
-# argument with `n` elements applies elementwise (`_rk_vector_prior_arg`);
-# every other argument resolves as in a scalar prior.
+# One scalar sampled parameter `name ~ prior`. With `elements = dims` it is the
+# element law of a declared array of that shape instead, `name[1:n] .~ prior` or
+# `name[1:m, 1:k] .~ prior`: a data-array argument applies elementwise
+# (`_rk_vector_prior_arg`); every other argument resolves as in a scalar prior.
 function _rk_sampled_parameter(name::Symbol, prior::_BRMPreparedExpr,
         data::AbstractDict, consts::Dict{Symbol,Float64},
         aliases::Dict{Symbol,Symbol}, parameters::Set{Symbol},
-        assign_names::Set{Symbol}; elements::Union{Nothing,Int}=nothing)
+        assign_names::Set{Symbol}; elements::Union{Nothing,Dims}=nothing)
     prefix = "RK backend"
     callable = prior.callable
     # `family_by(code, D1, …)`, bare or in a bounds wrapper (src/rk_family_by.jl).
@@ -7445,34 +7446,47 @@ function _rk_sampled_parameter(name::Symbol, prior::_BRMPreparedExpr,
     _RKSampledParameter(name, family, Tuple(resolved), support_override, name)
 end
 
-# A data-vector argument of a declared vector's element law, which has `n`
-# elements and applies elementwise: a data column (by its name, which the
-# program binds) or a data-only expression (as its values, like a Dirichlet
-# concentration). `nothing` for a scalar or sampled argument.
-_rk_vector_prior_arg(_arg, _name, _data, _n) = nothing
-function _rk_vector_prior_arg(arg::_BRMPreparedRef, name, data, n)
+# A data-array argument of the element law of a declared array of shape `dims`,
+# which applies elementwise: a data array (by its name, which the program binds)
+# or a data-only expression (as its values, like a Dirichlet concentration).
+# `nothing` for a scalar or sampled argument.
+_rk_vector_prior_arg(_arg, _name, _data, _dims) = nothing
+function _rk_vector_prior_arg(arg::_BRMPreparedRef, name, data, dims)
     value = get(data, arg.name, nothing)
-    value isa AbstractVector || return nothing
-    _rk_vector_prior_length_check(name, arg.name, value, n)
+    value isa AbstractArray || return nothing
+    _rk_element_data_check(name, arg.name, value, dims)
     arg.name
 end
-function _rk_vector_prior_arg(arg::_BRMPreparedExpr, name, data, n)
+function _rk_vector_prior_arg(arg::_BRMPreparedExpr, name, data, dims)
     value = _rk_data_only_value(arg, data)
-    value isa AbstractVector{<:Real} || return nothing
-    _rk_vector_prior_length_check(name, arg, value, n)
-    Expr(:vect, Float64.(value)...)
+    value isa AbstractArray{<:Real} || return nothing
+    _rk_element_data_check(name, arg, value, dims)
+    _rk_literal_array(value)
 end
-function _rk_vector_prior_length_check(name, arg, value, n)
-    problem = _rk_vector_prior_length_problem(name, arg, value, n)
+function _rk_element_data_check(name, arg, value, dims)
+    problem = _rk_element_data_problem(name, arg, value, dims)
     problem === nothing || error(problem)
     true
 end
-# A data array an element law reads applies per element: one entry for each.
-_rk_vector_prior_length_problem(name, arg, value, n) =
-    value isa AbstractVector && length(value) == n ? nothing :
-    "RK backend: `$name[1:$n] .~ ...`: the element law reads `$arg`, which has " *
-    (value isa AbstractVector ? "$(length(value)) elements" : "size $(size(value))") *
-    ", not one per element ($n)"
+# A data array an element law reads applies per element, as Julia broadcasts it
+# against the declared array (RKPPL's two-axis declarations read it so): each of
+# its axes has one entry per element along that axis, or one for all of them.
+_rk_element_data_problem(name, arg, value, dims) =
+    _rk_broadcasts_to(value, dims) ? nothing :
+    "RK backend: `$(_rk_declared_array(name, dims)) .~ ...`: the element law reads " *
+    "`$arg`, which has $(_rk_entries_text(value)), not one per element " *
+    "($(join(dims, " × ")))"
+_rk_broadcasts_to(value::AbstractArray, dims) = ndims(value) <= length(dims) &&
+    all(axis -> size(value, axis) in (1, dims[axis]), 1:ndims(value))
+_rk_broadcasts_to(_value, _dims) = false
+_rk_declared_array(name, dims) = string(name, "[", join(("1:$d" for d in dims), ", "), "]")
+_rk_entries_text(value::AbstractVector) = "$(length(value)) entries"
+_rk_entries_text(value::AbstractArray) = "size $(size(value))"
+_rk_entries_text(value) = "type $(typeof(value))"
+# An array of numbers as the literal the program reads: `[a, b]` or `[a b; c d]`.
+_rk_literal_array(value::AbstractVector{<:Real}) = Expr(:vect, Float64.(value)...)
+_rk_literal_array(value::AbstractMatrix{<:Real}) =
+    Expr(:vcat, (Expr(:row, Float64.(row)...) for row in eachrow(value))...)
 # The value of a prepared expression over literals and data only, else `nothing`.
 function _rk_data_only_value(arg::_BRMPreparedExpr, data)
     refs = _brm_prepared_references(arg)
@@ -7497,7 +7511,7 @@ _rk_gate_literal_args(family::Symbol, name::Symbol) =
 function _rk_prior_argument_expr(arg, name::Symbol, data::AbstractDict,
         consts, aliases, parameters, assign_names;
         origin::String="parameter `$name` prior", fold::Bool=false,
-        elements::Union{Nothing,Int}=nothing)
+        elements::Union{Nothing,Dims}=nothing)
     rewritten = _rk_rewrite_assignment_refs!(arg, consts, aliases,
         parameters, assign_names, data, origin)
     _rk_walk_assignment_expr!(rewritten, name, data, parameters,
@@ -7534,9 +7548,9 @@ function _rk_bound_spelling(bound::_BRMPreparedExpr, value, data, name)
         _rk_literal_bound(value)
 end
 # A bound written with literals only is its value; an array of them is spelled
-# as the vector literal the model wrote.
+# as the array literal the model wrote.
 _rk_literal_bound(value) = value
-_rk_literal_bound(value::AbstractVector{<:Real}) = Expr(:vect, Float64.(value)...)
+_rk_literal_bound(value::AbstractArray{<:Real}) = _rk_literal_array(value)
 
 # `lower < upper`, for numbers and for one bound per element alike; a live
 # bound is checked by the program.
@@ -7558,7 +7572,7 @@ function _rk_truncation_bound(bound, name, side, data, consts, aliases,
     frozen = bound === nothing ? nothing : _rk_frozen_bound(bound, name, side,
         data, consts, aliases, parameters, assign_names)
     (bound === nothing || frozen isa Real ||
-        (elements !== nothing && frozen isa AbstractVector{<:Real})) &&
+        (elements !== nothing && frozen isa AbstractArray{<:Real})) &&
         return _rk_parameter_bound(bound, name, side, data, consts, aliases,
             parameters, assign_names; elements)
     _rk_prior_argument_expr(bound, name, data, consts, aliases, parameters,
@@ -7576,23 +7590,24 @@ function _rk_parameter_bound(bound, name, side, data, consts, aliases,
         parameters, assign_names)
     elements === nothing && bound isa AbstractArray && error("RK backend: " *
         _brm_vector_bound_message(name, side, _rk_written_bound(written, name)))
-    # A declared vector `name[1:n]` takes one bound per element from data,
-    # as Stan's `vector<lower=L, upper=U>[n]`; infinite entries leave that
-    # side of their element open.
-    if elements !== nothing && bound isa AbstractVector{<:Real}
-        length(bound) == elements || error(
-            "RK backend: `$name[1:$elements]` $side bound has $(length(bound)) " *
-            "entries, not one per element ($elements)")
+    # A declared array `name[1:n]` (or `name[1:m, 1:k]`) takes one bound per
+    # element from data, as Stan's `vector<lower=L, upper=U>[n]`; infinite
+    # entries leave that side of their element open.
+    if elements !== nothing && bound isa AbstractArray{<:Real}
+        declared = _rk_declared_array(name, elements)
+        size(bound) == elements || error(
+            "RK backend: `$declared` $side bound has $(_rk_entries_text(bound)), " *
+            "not one per element ($(join(elements, " × ")))")
         all(x -> !(x isa Bool) && !isnan(x) &&
             (side === :lower ? x < Inf : x > -Inf), bound) || error(
-            "RK backend: `$name[1:$elements]` $side bound entries must be numbers, " *
+            "RK backend: `$declared` $side bound entries must be numbers, " *
             "with no `$(side === :lower ? "Inf" : "-Inf")` and no NaN, got $(repr(collect(bound)))")
         return Float64.(bound)
     end
     bound isa Real && !(bound isa Bool) && !isnan(bound) || error(
         "RK backend: parameter `$name` $side bound must be a numeric scalar, " *
-        "a frozen scalar reference, or for a declared vector `$name[1:n]` a data " *
-        "vector with one bound per element (sampled or assigned live bounds are unsupported)")
+        "a frozen scalar reference, or for a declared array `$name[1:n]` a data " *
+        "array with one bound per element (sampled or assigned live bounds are unsupported)")
     value = Float64(bound)
     (side === :lower ? value < Inf : value > -Inf) || error(
         "RK backend: parameter `$name` $side bound has the wrong infinity")
@@ -7827,7 +7842,7 @@ function _rk_plan_vector_parameters!(prepared, data::AbstractDict,
             law isa _BRMPreparedExpr || error(
                 "$prefix: `$name[1:n] .~ ...` needs a scalar distribution")
             element = _rk_sampled_parameter(name, law, data, consts, aliases,
-                parameters, assign_names; elements=n)
+                parameters, assign_names; elements=(n,))
             refs = _brm_prepared_references(len)
             extent = !isempty(refs) && all(ref -> haskey(data, ref), refs) ?
                 _rk_ast_fresh_name(string(name, "_length"), taken) : nothing
@@ -7866,7 +7881,7 @@ function _rk_matrix_parameter(name, prior, data, consts, aliases, parameters,
         "$prefix: the declared matrix `$name` needs a distribution call")
     if prior.callable === _brm_matrix_prior
         element = _rk_sampled_parameter(name, law, data, consts, aliases,
-            parameters, assign_names; elements=rows.value * cols.value)
+            parameters, assign_names; elements=(rows.value, cols.value))
         return _RKVectorParameter(name, :matrix_elementwise, (element,),
             rows.value * cols.value, name, nothing, (; extents=(rows, cols)))
     end
