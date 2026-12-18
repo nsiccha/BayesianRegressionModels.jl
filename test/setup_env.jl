@@ -731,10 +731,13 @@ const PINS = [
     # design products, including both spellings in the HSGP overlay check.
     # RK 0.2.47 (12b0b405) exports row and column sums of packed matrices
     # in JAX member charts (test/rk_member_centering.jl).
-    # RK 0.2.59 (bfb1976b) runs a cell factor graph's bound data prefix again,
-    # which `brm_laplace_problem` needs (test/laplace_shared_prefix.jl); 0.2.44
-    # to 0.2.58 throw a MethodError there. The pin is RK 0.2.60 (e86b0e91).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "e86b0e91b70fa3fe6128528ebf222a4bb0d08a19"),
+    # RK 0.2.67 (fe73e8b5) exports row gathers of a packed matrix, which the
+    # grouped HSGP of a record member reads (test/rk_member_centering.jl). It
+    # also has 0.2.59's repair of a cell factor graph's bound data prefix.
+    # RK 0.2.75 (51819b4e) has 0.2.73's repair of the guard on a hoisted plate
+    # invariant: from 0.2.63 on, evaluating a model whose group-level scale
+    # prior is computed from data could call `nothing` (test/rk_fitted_state.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "51819b4ed6279a26f509c72126c82310b9b7ccbc"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

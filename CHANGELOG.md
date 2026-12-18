@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.56
+## 0.3.57
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
   call and of every record in a collection, as it already did for priors in the
@@ -55,6 +55,39 @@ instead of failing at run time.
   `z[1:length(axis) / 2] .~ Normal.(0, 1)`, can grow with the array in a
   growing SMC window. If a prior also reads the array, the replay still refuses
   other values.
+
+## 0.3.56
+
+**Do not use BRM 0.3.46 to 0.3.54.** Every ReactiveKernels version they accept
+has at least one of two errors, which this release repairs. Before
+ReactiveKernels 0.2.59, `brm_laplace_problem` fails for some models. From
+ReactiveKernels 0.2.51 on, the Python/JAX export of models with record members
+fails.
+
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.73 or later. Move its pin
+  with the BRM pin; ReactiveKernelsPPL stays at 0.2.52 or later. With
+  ReactiveKernels 0.2.63 to 0.2.72, a model whose group-level scale prior is
+  computed from data, such as `sd(:, p) ~ Exponential(maximum(rates))`, can
+  stop with `MethodError: objects of type Nothing are not callable`.
+- `brm_laplace_problem` works again for a model whose observation reads values
+  computed from data alone. With ReactiveKernels 0.2.44 to 0.2.58 it stopped
+  with a `MethodError` about `_data_prefix!`.
+- The Python/JAX module of a model with record members (`for e in records`)
+  takes plain arrays again. From ReactiveKernels 0.2.51 on, its `prepare_data`
+  expected some integer columns, such as `curves_axis_all`, as the tuple of an
+  internal BRM type's fields, and stopped with an `IndexError` on the array.
+  `rk_bound_data` now returns these columns as ordinary vectors.
+- An SVI optimizer or SMC checkpoint of a model with record members that an
+  earlier version saved is refused on resume: start that run again. 0.3.48
+  already refused those of 0.3.47 and earlier. The checkpoint's identity
+  included the fields of internal BRM types, and 0.3.48 added one to two of
+  them. It now includes only the numbers the model binds, so a later change to
+  those types keeps checkpoints valid.
+- A record member with a grouped HSGP (`hsgp(x; by=g)`) exports to Python/JAX,
+  with and without adaptive centering charts. ReactiveKernels before 0.2.67
+  could not read the rows of its weights (`non-integer index into a packed
+  matrix`), and the module with charts used a broadcast that ReactiveKernels
+  refuses from 0.2.56 on.
 
 ## 0.3.55
 

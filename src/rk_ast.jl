@@ -272,7 +272,18 @@ _rk_extent_bindings(plan::_RKStructuralPlan) = Iterators.flatten((
         if parameter.spelled isa NamedTuple && haskey(parameter.spelled, :extents)
         for extent in parameter.spelled.extents if extent.spelling isa Symbol)))
 
-_rk_bind_source_column!(columns, name, value, plan) = (columns[name] = value; columns)
+# The numbers a column binds. BRM keeps a record table's cell axis, a member's
+# codes and an observer's rows as integer or data vectors that also carry where
+# they came from. Planning and replay read that provenance from the plan and the
+# model; a program reads the numbers alone, and RK's exporters take a package's
+# array struct for the record of its fields (ReactiveKernels 0.2.51).
+_rk_bound_column(value) = value
+_rk_bound_column(axis::_BRMCollectionAxis) = axis.positions
+_rk_bound_column(codes::_BRMMemberCodes) = codes.rows
+_rk_bound_column(observed::_BRMObservedMemberRows) = _rk_bound_column(observed.rows)
+
+_rk_bind_source_column!(columns, name, value, plan) =
+    (columns[name] = _rk_bound_column(value); columns)
 # An absent response (a `reprocess` design without it, or a held-out one) is
 # never bound: RKPPL keeps its observation and leaves the value out of every
 # query's inputs (rkppl-use §14, "Predicting without the response"). An omitted
