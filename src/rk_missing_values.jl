@@ -411,6 +411,11 @@ function _rk_mi_gather(value::_BRMPreparedRef, rows)
     _BRMPreparedExpr(getindex, (value, indices), (;))
 end
 function _rk_mi_gather(value::_BRMPreparedExpr, rows)
+    # `v[i]` has the rows of its index `i`: gather `i`, never `v`, whose rows
+    # can be another response's (`y`'s `mu` in `mi(c) .~ Normal.(mu[i], s)`).
+    value.callable === getindex && length(value.args) == 2 &&
+        return _BRMPreparedExpr(getindex,
+            (first(value.args), _rk_mi_gather(last(value.args), rows)), value.kwargs)
     _BRMPreparedExpr(value.callable,
         map(argument -> _rk_mi_gather(argument, rows), value.args),
         map(argument -> _rk_mi_gather(argument, rows), value.kwargs))

@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.58
+
+- The RK backend reads an indexed value written inside an `mi()` law at the
+  rows of its index, for example `mi(v) .~ Normal.(mu[pos], sigma)` where `mu`
+  belongs to another response's rows. It gathered `mu` itself at the rows of
+  `v` before indexing (`mu[rows][pos[rows]]`). A partly measured `v` got a
+  wrong log density or a `BoundsError`, and a fully measured `v`, or an
+  all-missing one that another statement reads, a `BoundsError`. The density
+  is now that of the measured entries at `mu[pos]`, as when the gather is
+  named first (`mu_pub = mu[pos]`), which was and is correct. `brm_nlme_view`
+  traces such a law to the subjects of its index's rows.
+
 ## 0.3.57
 
 - `brm_nlme_view`, and with it every NLME route (FOCE, SAEM, Laplace, SVI),
