@@ -878,7 +878,7 @@ function _brm_julia_law_detail(target, @nospecialize(f), @nospecialize(shape), e
     if !explicit
         isempty(target.size) ? nothing :
             entries * ", and one draw of `$(_brm_julia_law_name(f))` is a number"
-    elseif shape isa Tuple && !_brm_julia_broadcasts_to(shape, target.size)
+    elseif shape isa Tuple && !_brm_broadcasts_to(shape, target.size)
         entries * " and the laws have $(prod(shape))"
     else
         nothing
@@ -973,13 +973,6 @@ function _brm_julia_grouped_hint(state::_BRMJuliaValues, @nospecialize(lhs), law
     ". Check the lengths of the groups in `$column` against `$response`"
 end
 
-_brm_julia_broadcasts_to(shape::Tuple, target::Tuple) = try
-    Base.Broadcast.broadcast_shape(shape, target) == target
-catch err
-    err isa DimensionMismatch || rethrow()
-    false
-end
-
 function _brm_julia_declared_law!(state::_BRMJuliaValues, @nospecialize(lhs), marker::ExprColumn)
     extents = getargs(marker)[1:end-1]
     law = last(getargs(marker))
@@ -991,7 +984,7 @@ function _brm_julia_declared_law!(state::_BRMJuliaValues, @nospecialize(lhs), ma
     detail = if shape isa _BRMLawProblem
         shape.detail
     elseif shape isa Tuple && !isnothing(declared) &&
-            !_brm_julia_broadcasts_to(shape, Tuple(Int.(declared)))
+            !_brm_broadcasts_to(shape, Tuple(Int.(declared)))
         "the declared size is $(join(Int.(declared), " × ")) and the laws have " *
         "$(join(shape, " × ")) entries"
     else
@@ -1083,7 +1076,7 @@ function _brm_julia_dotted_law(state::_BRMJuliaValues, law::ExprColumn, outer::B
         candidate = _brm_spelled_column(getf(law), Tuple(args), kwargs, spelling)
         shape = _brm_julia_law_shape(candidate, state)
         shape isa Tuple || continue
-        isnothing(target) || _brm_julia_broadcasts_to(shape, target) || continue
+        isnothing(target) || _brm_broadcasts_to(shape, target) || continue
         # Preserve a shared law already written undotted. For an incorrect
         # dotted call the candidate adds the missing Ref around its argument.
         outer && isempty(shape) && !isempty(wrapped) && !_brm_is_dotted(law) && return law
