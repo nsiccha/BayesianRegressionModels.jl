@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.68
+
+- RKBRMI hands ReactiveKernelsPPL a model's comprehensions and generators as
+  the model writes them, instead of respelling them around refusals of the
+  ReactiveKernelsPPL 0.1 line.
+  - A model-scope `[…]` or `T[…]` is no longer emitted as
+    `Base.collect(generator)` or `Base.collect(T, generator)`, and a call that
+    consumes a generator (`sum(exp(d[k]) for k in 1:n)`) no longer has its
+    callee replaced by a `GlobalRef`. ReactiveKernelsPPL and ReactiveKernels
+    lower the expression as they lower it in a hand-written `@rkppl` model.
+  - A generator in an `@plate` cell stays in the cell instead of moving into a
+    separate `brm_generator` kernel.
+  - Values and gradients are unchanged. The emitted program text changes for
+    models that use these forms, so fitted-state replay refuses a state saved
+    by an earlier BRM from such a model, as it refuses any change to the
+    program text.
+
 ## 0.3.67
 
 - A keyed collection whose member draws `w ~ Dirichlet(entry.n, a)` from its
