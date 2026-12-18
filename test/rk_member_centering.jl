@@ -681,8 +681,8 @@ function check_member_jax_chart(rk)
 end
 
 @testset "record-member charts in Python/JAX" begin
-    @test pkgversion(ReactiveKernels) >= v"0.1.704"
-    @test pkgversion(ReactiveKernelsPPL) >= v"0.1.411"
+    @test pkgversion(ReactiveKernels) >= v"0.2.73"
+    @test pkgversion(ReactiveKernelsPPL) >= v"0.2.52"
     if brm_jax_require_python()
         records_shift = [(; id=:a, unit=["u1", "u2", "u3", "u1"]),
                          (; id=:b, unit=["u1", "u2", "u1", "u2"])]
@@ -738,6 +738,16 @@ end
                 records_vary_k = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6))),
                                   (; id=:b, k=4, time=collect(range(-2.0, 2.0; length=8)))]
                 rk_vary = RKBRMI(ungrouped_trends((; records=records_vary_k, y=[0.3, -0.2])))
+                check_member_jax_chart(rk_vary)
+            end
+            # A grouped term draws a level by basis matrix per record, so here
+            # both the rows ([3, 2]) and the columns ([3, 4]) differ.
+            @testset "grouped_hsgp_vary_k" begin
+                records_vary_k = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6)),
+                                    unit=repeat(["u1", "u2", "u3"], 2)),
+                                  (; id=:b, k=4, time=collect(range(-2.0, 2.0; length=8)),
+                                    unit=repeat(["v1", "v2"], 4))]
+                rk_vary = RKBRMI(simple_grouped_trends((; records=records_vary_k, y=[0.3, -0.2])))
                 check_member_jax_chart(rk_vary)
             end
         end

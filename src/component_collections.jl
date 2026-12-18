@@ -109,7 +109,8 @@ _brm_member_vectors(::Type{T}, x::_BRMScalarMembers) where {T} = convert(Vector{
 _brm_member_vectors(::Type{T}, x::_BRMVectorMembers) where {T} = convert(Vector{Vector{T}}, x)
 
 # A numeric cell axis is also the provenance for rebuilding columns from a new
-# table of records. It is an ordinary integer vector to the two emitters.
+# table of records. It is an ordinary integer vector to the two emitters, and
+# both bind its `positions` (`_brm_data_vec`, `_rk_bound_column`).
 struct _BRMCollectionAxis <: AbstractVector{Int}
     builder::_BRMCollectionBuilder
     collection::Symbol
