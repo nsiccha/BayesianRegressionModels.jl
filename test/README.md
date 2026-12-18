@@ -1908,7 +1908,11 @@ decide whether a model has the Gaussian observation model FOCE needs: with an
 omitted Poisson or Normal response, in a structural plan, beside a derived mean
 and inside a plate, the observations, moments and η Jacobians are those of the
 model without it, and a measured Poisson response removes the observation
-model. It runs in the test environment above.
+model. A response that compares two subjects' rows ties them together only
+when the fit observes it: left out of the data, or completed by an `mi()` that
+nothing reads, it leaves the view, likelihoods and gradients of the model
+without it, while a measured or partly measured one is refused. It runs in the
+test environment above.
 
 `nlme_component_blocks.jl` checks that `brm_nlme_view` reads a random-effect
 block declared inside a function-style component call (`kin ~ kinetics(subject)`

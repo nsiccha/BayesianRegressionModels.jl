@@ -691,6 +691,56 @@ end
     end
 end
 
+@stestset "a response the fit does not observe does not tie subjects together" begin
+    # Rows 1-3 belong to s1, s2, s3 and rows 5, 1, 2 to s4, s1, s2: each
+    # contrast compares two subjects.
+    rows = (; first_row=[1, 2, 3], second_row=[5, 1, 2])
+    law = :(contrast .~ Normal.(mu[first_row] .- mu[second_row], sigma))
+    completion = :(mi(contrast) .~ Normal.(mu[first_row] .- mu[second_row], sigma))
+    model(data, extra...) = RKBRMI(BRM.brm(Expr(:block, :(sigma ~ Exponential(1)),
+        :(mu ~ 1 + t + (1 | subject)), :(y .~ Normal.(mu, sigma)), extra...);
+        mod=@__MODULE__)(data))
+    # Without NLMEEstimation loaded, the Jacobians need their backend named.
+    prepare(backend) = brm_nlme_model(backend; ad_backend=NLME_AD,
+        observation_ad_backend=AutoEnzyme(; mode=Enzyme.Forward))
+    base = prepare(model(NLME_DATA))
+    d, n = length(first(base.view.subject_coordinates)), length(base.view.levels)
+    θ = collect(range(0.2, 0.6; length=length(base.theta)))
+    σ = fill(-0.3, length(base.sigma))
+    H = 0.1 .* reshape(collect(1:(d * n)), d, n) ./ n
+    reference = brm_nlme_loglikelihoods(base, θ, σ, H)
+    # Left out of the data, or completed but read by nothing, the contrast is
+    # drawn after the fit and the model is the one without it.
+    unread = (
+        ("omitted response", model((; NLME_DATA..., rows...), law)),
+        ("unread completion", model((; NLME_DATA..., rows...,
+            contrast=Union{Missing,Float64}[missing, missing, missing]), completion)),
+    )
+    @testset "$label" for (label, backend) in unread
+        @test :contrast in BRM._rk_unfitted_names(BRM._rk_bound_roles(backend))
+        m = prepare(backend)
+        @test m.view.coordinates == base.view.coordinates
+        m.view.coordinates == base.view.coordinates || continue
+        @test m.view.subject_coordinates == base.view.subject_coordinates
+        @test brm_nlme_loglikelihoods(m, θ, σ, H) ≈ reference rtol=1e-12
+        for i in 1:n
+            value, gradient = brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, H[:, i])
+            expected, expected_gradient =
+                brm_nlme_loglikelihood_and_gradient(base, i, θ, σ, H[:, i])
+            @test value ≈ expected rtol=1e-12
+            @test gradient ≈ expected_gradient rtol=1e-10 atol=1e-12
+        end
+    end
+    # Measured, even in part, the contrast compares subjects in the fit.
+    message = "the law of `contrast` combines rows of different subjects"
+    measured = model((; NLME_DATA..., rows..., contrast=[0.1, -0.2, 0.3]), law)
+    @test :contrast in BRM._rk_bound_roles(measured).observed
+    @test_throws message brm_nlme_view(measured)
+    partly = model((; NLME_DATA..., rows...,
+        contrast=Union{Missing,Float64}[0.1, missing, missing]), completion)
+    @test_throws message brm_nlme_view(partly)
+end
+
 @stestset "one subject's flat-row work stays flat as other subjects are added" begin
     # The interleaved rows of 4 subjects, then `k - 1` relabelled copies of
     # them as further subjects: subject `s1` keeps exactly its rows.
