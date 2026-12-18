@@ -9,10 +9,12 @@
 # inputs, so a replay freezes both at their fitted values
 # (`_rk_fitted_definitions`). The structural emitter writes these definitions
 # first, in this order (`:_rk_data_assignment`).
-function _rk_attach_data_assignments!(plan, assignments, constants)
+# `scalar_constants=false` writes a scalar field a constant reads into the program
+# as its value.
+function _rk_attach_data_assignments!(plan, assignments, constants; scalar_constants::Bool=true)
     isempty(assignments) && return plan
     _rk_attach_data_assignments!(_rk_plan_derived(plan), plan.columns,
-        _rk_plan_taken(plan), assignments, constants)
+        _rk_plan_taken(plan), assignments, constants; scalar_constants)
     plan
 end
 
@@ -26,7 +28,7 @@ _rk_plan_taken(plan::_RKValuePlan) = union!(_rk_plan_taken(plan.regression),
     keys(plan.columns), (a.name for a in plan.assignments))
 
 function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
-        taken::Set{Symbol}, assignments, constants)
+        taken::Set{Symbol}, assignments, constants; scalar_constants::Bool=true)
     by_name = Dict{Symbol,Any}(a.name => a for a in assignments)
     constant_nodes = Dict{Symbol,Any}(c.name => c.node for c in constants)
     constant_values = Dict{Symbol,Any}(c.name => c.value for c in constants)
@@ -65,8 +67,8 @@ function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
     for key in unique(used_constants)
         node = constant_nodes[key]
         spec = first(getargs(node))
-        inputs = map(input -> _rk_constant_fit_input!(derived, columns, taken, input),
-            Base.tail(getargs(node)))
+        inputs = map(input -> _rk_constant_fit_input!(derived, columns, taken, input;
+                scalar=scalar_constants), Base.tail(getargs(node)))
         evaluate = _RKConstantEvaluator(key, spec.evaluate, constant_values[key])
         push!(derived, _RKDerivedSpec(key, Expr(:_rk_data_assignment,
             Expr(:call, _rk_whole_call(evaluate, length(inputs), ()), inputs...)), key))
@@ -412,21 +414,98 @@ end
 _rk_whole_call(f, npos::Int, keywords::Tuple) =
     _RKDataCall(f, npos, keywords, ntuple(_ -> false, npos + length(keywords)))
 
-# One input of a constant computed in the graph: a column's fit-role copy (the
-# training column on a frozen replay), a scalar data field's fitted value, or a
-# builder-scope value.
-_rk_constant_fit_input!(_derived, _columns, _taken, input::_BRMConstantScopeValue) =
+# One input of a constant computed in the graph: the fit-role copy of a column or
+# of a numeric scalar field (the training value on a frozen replay), any other
+# field's fitted value, or a builder-scope value. The scalar is data, so one
+# program, and the kernel construction RKPPL stores for it, serves every value
+# (RKPPL's `KernelBuildCache` takes a number in the source as part of the program).
+_rk_constant_fit_input!(_derived, _columns, _taken, input::_BRMConstantScopeValue; scalar) =
     input.value
-function _rk_constant_fit_input!(derived, columns, taken, input::NamedColumn)
+function _rk_constant_fit_input!(derived, columns, taken, input::NamedColumn; scalar::Bool)
     key = name(input)
     backing = parent(input)
     # A replay that does not carry the input restores the constant's fitted
     # value without reading it.
     values = backing isa DataColumn ? parent(backing) : Float64[]
     values = _brm_fit_input_source(key, values)
+    scalar && _rk_scalar_value(values) && return _rk_fit_scalar!(derived, columns, taken, key, values)
     values isa AbstractVector || return values
     _rk_fit_input!(derived, columns, taken, key, values)
 end
+
+# The constants of a plan that read scalar fields as data, each with the value of
+# those fit-role inputs by name.
+function _rk_constant_scalar_inputs(plan)
+    inputs = Dict{Symbol,Dict{Symbol,Any}}()
+    plan isa Union{_RKStructuralPlan,_RKValuePlan} || return inputs
+    derived = _rk_plan_derived(plan)
+    fitted = Dict{Symbol,Any}(spec.name => only(spec.expression.args) for spec in derived
+        if Meta.isexpr(spec.expression, :_rk_fit_input, 1))
+    for spec in derived
+        Meta.isexpr(spec.expression, :_rk_data_assignment, 1) || continue
+        call = only(spec.expression.args)
+        Meta.isexpr(call, :call) && first(call.args) isa _RKDataCall &&
+            first(call.args).callable isa _RKConstantEvaluator || continue
+        scalars = Dict{Symbol,Any}(first(arg.args) => only(fitted[first(arg.args)])
+            for arg in Iterators.drop(call.args, 1) if _rk_fit_scalar_read(arg))
+        isempty(scalars) || (inputs[spec.name] = scalars)
+    end
+    inputs
+end
+_rk_fit_scalar_read(_x) = false
+_rk_fit_scalar_read(x::Expr) = Meta.isexpr(x, :ref, 2) && first(x.args) isa Symbol &&
+    last(x.args) === 1
+
+# `emitted`, the program of `plan`, as an earlier BRM wrote it: each scalar
+# field a constant reads as its value instead of as data. A saved fit of that
+# spelling is compared with it (`_rk_recognised_fitted_state`), and every identity
+# a checkpoint or a carried posterior stores is computed from it
+# (`_rk_identity_program`), so those written earlier stay valid and two fits with
+# different constants stay different models. Returns `emitted` itself when no
+# constant reads a scalar.
+function _rk_constant_literals(emitted::_RKEmittedProgram, plan)
+    constants = _rk_constant_scalar_inputs(plan)
+    isempty(constants) && return emitted
+    args = map(emitted.main.args) do statement
+        scalars = get(constants, _rk_assigned_name(statement), nothing)
+        scalars === nothing ? statement : _rk_scalar_literals(statement, scalars)
+    end
+    _rk_with_main(emitted, Expr(emitted.main.head, args...))
+end
+_rk_assigned_name(statement) = let bare = _brm_undoc(statement)
+    Meta.isexpr(bare, :(=), 2) ? first(bare.args) : nothing
+end
+_rk_scalar_literals(x, _scalars) = x
+_rk_scalar_literals(x::Expr, scalars) = _rk_fit_scalar_read(x) && haskey(scalars, first(x.args)) ?
+    scalars[first(x.args)] : Expr(x.head, (_rk_scalar_literals(arg, scalars) for arg in x.args)...)
+
+# `candidate`, or its literal spelling when the saved `program` does not state every
+# such constant as `candidate` does.
+function _rk_constants_as_stored(program, candidate::_RKEmittedProgram, plan)
+    literal = _rk_constant_literals(candidate, plan)
+    literal === candidate && return candidate
+    constants = _rk_constant_scalar_inputs(plan)
+    all(candidate.main.args) do statement
+        !haskey(constants, _rk_assigned_name(statement)) || _rk_statement_text(statement) in program
+    end ? candidate : literal
+end
+
+# The bound data beside that spelling, for the identities that hash it: the data
+# bound to that program (`_rk_literal_bound_data`), which reads none of the inputs
+# only such constants read. A binding lists its columns in the order of the `Dict`
+# that holds them, and that order follows how the `Dict` grew while it was filled
+# (a twenty-column model reads them in another order with two inputs more), so
+# only binding that program gives the order an identity written earlier hashed.
+function _rk_identity_data(rk)
+    data = rk_bound_data(rk)
+    literal = _rk_constant_literals(_rk_retained_program(rk), rk.plan)
+    added = setdiff(Set{Symbol}(name for scalars in values(_rk_constant_scalar_inputs(rk.plan))
+        for name in keys(scalars)), _rk_source_symbols!(Set{Symbol}(), literal.main))
+    any(in(added), keys(data)) || return data
+    _rk_literal_bound_data(rk, literal)
+end
+# Defined by the ReactiveKernels extension: `rk`'s data bound to `literal`.
+function _rk_literal_bound_data end
 
 # A constant computed in the graph calls its evaluator there, and RK infers
 # every value that reads it from that call. A `brm(source; mod)` evaluator is

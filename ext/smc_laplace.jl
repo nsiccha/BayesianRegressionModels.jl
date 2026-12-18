@@ -45,7 +45,7 @@ function laplace_identity(x)
 end
 
 function laplace_preprocessing(rk)
-    data = BRM.rk_bound_data(rk)
+    data = BRM._rk_identity_data(rk)
     inputs = Dict(name => getproperty(data, name)
         for name in keys(BRM._rk_plan_fit_inputs(rk.plan)) if hasproperty(data, name))
     # A fit may retain training inputs (CAR adjacency, thin-plate knots, ...)
@@ -67,7 +67,7 @@ function laplace_frame(p)
        configuration=laplace_configuration(p))
 end
 function binding_identity(p::BRM._BRMSMCLaplaceProblem)
-    binding = (; frame=laplace_frame(p), data=BRM.rk_bound_data(laplace_backend(p)))
+    binding = (; frame=laplace_frame(p), data=BRM._rk_identity_data(laplace_backend(p)))
     numerical = laplace_numerical_binding(p)
     laplace_identity(numerical === nothing ? binding : (; binding..., numerical))
 end

@@ -321,7 +321,9 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
         external_inputs=component.inputs)
     plan = member ? _rk_with_member_smooth_names(planned) : planned()
     isempty(kernels) || (plan = _rk_with_kernel_observations(plan, kernels, program))
-    _rk_attach_data_assignments!(plan, assignments, constants)
+    # Such an input would be a port of the component's own kernel, so a scalar its
+    # constants read stays part of the program.
+    _rk_attach_data_assignments!(plan, assignments, constants; scalar_constants=false)
     plan, instance
 end
 

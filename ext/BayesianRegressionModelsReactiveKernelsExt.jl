@@ -809,6 +809,18 @@ _rk_same_input_type(x::AbstractArray, y::AbstractArray) =
 _rk_same_input_type(x, y) = typeof(x) == typeof(y)
 Base.@nospecializeinfer BRM._rk_retained_program(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_program(backend).emitted
+# The backend's data bound to `literal`, its program with each scalar a constant
+# reads written as its value (`BRM._rk_identity_data`). The two programs share
+# their definitions, so `literal` is lowered where the backend's own program
+# defined them, without a lowering cache, and as the backend binds its own.
+Base.@nospecializeinfer function BRM._rk_literal_bound_data(@nospecialize(backend::BRM.RKBRMI),
+        literal::BRM._RKEmittedProgram)
+    own = _rk_program(backend)
+    program = _RKProgram(literal, own.mod, BRM._RKOnce(), BRM._RKOnce(),
+        BRM._RKSourceInputs(literal), nothing, nothing, own.child_revisions)
+    _rk_bound_inputs(_rk_bind_program(program, backend.plan; frozen=_rk_frozen(backend),
+        graph_plan=backend.model_plan))
+end
 Base.@nospecializeinfer BRM._rk_emitted_roles(emitted::BRM._RKEmittedProgram,
         @nospecialize(plan), @nospecialize(frozen)) =
     ReactiveKernelsPPL.authored_roles(_rk_bind_program(_RKProgram(emitted), plan; frozen))

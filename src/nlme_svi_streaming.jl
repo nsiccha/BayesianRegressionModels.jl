@@ -333,7 +333,8 @@ function _brm_svi_check_preprocessing(rk, old::BRMFittedState, groups;
         caller="brm_svi_fit", hint="replay with the previous frozen preprocessing")
     isequal(_rk_fitted_constants(rk), old.constants) || throw(ArgumentError(
         "$caller: preprocessing changed: constant(...) values differ; $hint"))
-    names, _ = _rk_fitted_value_names(rk; prefix="brm_svi_fit")
+    names, _ = _rk_fitted_value_names(rk; prefix="brm_svi_fit",
+        spelled=emitted -> _rk_constants_as_stored(old.program, emitted, rk.plan))
     values = _rk_frozen_values(rk, names).values
     allowed = _brm_svi_level_values(rk, groups)
     for name in union(keys(old.fitted.values), keys(values))
