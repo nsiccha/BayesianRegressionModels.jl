@@ -105,6 +105,12 @@ its rows share their weights, on both backends where both run the form. A
 fitted state with the program BRM 0.3.0 exported must replay when its list
 holds numbers and be refused when it holds vectors.
 
+`rk_nested_column_calls.jl` checks that a dotted call over two or more data
+columns nested in a model value, as in `m = v[1] .* hypot.(loc, x)` or a
+caller-defined `g3.(loc, scale, x)`, gives one number per row on RKBRMI. It
+compares the density and gradient with plain Julia, beside the same call with
+one sampled argument. ReactiveKernelsPPL 0.2.32 restored the row axis.
+
 `cell_matrix_functions.jl` compares a `@plate` cell's matrix exponential and
 matrix powers with plain Julia on the compiled Stan model, and the power on
 RKBRMI with its gradient. It checks that SBBRMI refuses the whole-array calls
