@@ -245,8 +245,9 @@ const PARTITION_DEFINITIONS = [:_brm_group_values, :_brm_cell_labels,
     recorded = [BRM._brm_definition_name(def) for (def, _, _) in BRM._BRM_SOURCE_DEFINITIONS]
     @test issubset(PARTITION_DEFINITIONS, recorded)
     for name in PARTITION_DEFINITIONS
-        # No untyped copy in the extension: the one method is BRM's.
-        @test only(methods(getfield(BRM, name))).module === BRM
+        # No untyped copy in the extension: every method is BRM's (a few have
+        # other BRM methods too, `_brm_group_values` of a categorical column).
+        @test all(m -> m.module === BRM, methods(getfield(BRM, name)))
         @test count(==(name), recorded) == 1
     end
     # The graph's calls with the argument types a bound design gives them.
