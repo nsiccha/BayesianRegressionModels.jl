@@ -12,6 +12,26 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.59
+
+- RKBRMI builds a declared vector whose element law reads a data vector
+  beside a parameter, with one entry per element: `z[1:n] .~ Normal.(m .* x, 1.0)`
+  draws `z[i]` from `Normal(m * x[i], 1.0)`, as Julia's broadcast reads it, and
+  so does `z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)`. Before,
+  RKBRMI refused both ("references data column `x` outside a reduction"), while
+  SBBRMI built them. A data vector of another length is refused by name.
+- A data vector as the `lower` or `upper` bound of one draw,
+  `scale ~ Normal(0, 1; lower=lo)`, is refused with the same text by SBBRMI and
+  RKBRMI: it names the parameter and the bound, and points to the declared
+  vector `scale[1:n] .~ restricted.(D, lower, upper)` for one bound per
+  element. Before, SBBRMI took `scale` for a response with its column omitted
+  and refused it as an observation through `restricted`.
+- The refusal of `z .~ restricted.(D.(…), lo, hi)` quotes the statement as
+  written. It names spellings `@brm` builds: `truncated.(D, lo, hi)` for a
+  response, and `z[1:n] .~ restricted.(D, lo, hi)` for a vector parameter.
+  Before, it quoted BRM's rewrite and suggested a dotted spelling the same
+  check refuses.
+
 ## 0.3.58
 
 **Do not use BRM 0.3.46 to 0.3.57.** Every ReactiveKernels version they accept
