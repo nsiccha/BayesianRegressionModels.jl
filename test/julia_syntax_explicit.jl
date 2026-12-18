@@ -78,6 +78,119 @@ end
     check_consumer_point(problem, collect(range(-0.4, 0.5; length=8)), oracle)
 end
 
+# A declared vector's element law may read a data column beside a parameter:
+# `z[1:n] .~ Normal.(m .* x, 1.0)` draws `z[i]` from `Normal(m * x[i], 1.0)`, as
+# Julia's broadcast reads it. RKBRMI refused it as a column "outside a
+# reduction" (todo
+# `BayesianRegressionModels:bound-refusals/todos/2026-12-18T03-48-43-362-0yywtb8`):
+# the restriction was its own lowering's, which `no_unexplained_restrictions`
+# does not keep. The `restricted` form is the one the refusal of
+# `z .~ restricted.(D.(…), lo, hi)` suggests (`julia_syntax_refusals.jl`).
+@stestset "a declared vector's law reads a data column beside a parameter" begin
+    d = (; explicit_rows..., n=6)
+    plain = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        z[1:n] .~ Normal.(m .* x, 1.0)
+        y .~ Normal.(m .+ z, 0.5)
+    end
+    bounded = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)
+        y .~ Normal.(m .+ z, 0.5)
+    end
+    @test occursin("z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)",
+        sprint(show, bounded))
+    # `restricted` bounds the support without renormalizing the law: each
+    # coordinate is `lo[i] + exp(u)`, with log Jacobian `u`.
+    for (label, model, element) in (
+            ("plain", plain, (u, i) -> (u, 0.0)),
+            ("restricted", bounded, (u, i) -> (d.lo[i] + exp(u), u)))
+        @testset "$label" begin
+            backend, problem = consumer_problem(model)
+            names = coordinate_names(backend.model.layout)
+            im = coordinate(names, :m)
+            iz = [coordinate(names, Symbol("z.", i)) for i in 1:d.n]
+            oracle(u) = begin
+                m = u[im]
+                parts = [element(u[iz[i]], i) for i in 1:d.n]
+                z, logjac = first.(parts), last.(parts)
+                logpdf(Normal(0.0, 1.0), m) + sum(logjac) +
+                    sum(logpdf.(Normal.(m .* d.x, 1.0), z)) +
+                    sum(logpdf.(Normal.(m .+ z, 0.5), d.y))
+            end
+            stan = consumer_stan(model, "julia_syntax_explicit_element_column_$label")
+            mapping = [names[im] => "m"; [names[iz[i]] => "z.$i" for i in 1:d.n]]
+            for u in (collect(range(-0.4, 0.5; length=7)), [0.8; fill(-0.3, 6)])
+                check_consumer_point(problem, u, oracle)
+                check_consumer_stan(problem, stan, mapping, backend, u)
+            end
+        end
+    end
+    # One entry per element: `@brm` refuses a column of another length before
+    # either backend reads it, with the statement as written and both sizes.
+    @test_throws r"`z\[1:n\] \.~ Normal\.\(m \.\* x, 1\.0\)` \(julia_syntax_explicit\.jl:\d+\): the declared size is 5 and the laws have 6 entries" @brm (; d..., n=5) begin
+        m ~ Normal(0.0, 1.0)
+        z[1:n] .~ Normal.(m .* x, 1.0)
+        y .~ Normal.(m, 0.5)
+    end
+end
+
+# A declared matrix's element law reads a data array as Julia broadcasts it
+# against the declaration: `W[1:n, 1:2] .~ Normal.(m .* X, 1.0)` draws `W[i, j]`
+# from `Normal(m * X[i, j], 1.0)`, a column `x` repeats along the columns and a
+# 1×2 row `r` along the rows. RKBRMI refused a data matrix there, as a column
+# "outside a reduction" or an unknown name (todo
+# `BayesianRegressionModels:bound-refusals/todos/2026-12-18T03-48-43-362-0yywtb8`).
+# SBBRMI does not build the column and row shapes yet (todo
+# `BayesianRegressionModels:bound-refusals/todos/2026-12-18T12-30-27-511-0w6nxbd`),
+# so those are checked against the oracle alone.
+@stestset "a declared matrix's law reads a data matrix beside a parameter" begin
+    d = (; explicit_rows..., n=6, r=[0.5 1.5])
+    entry(u, names, label) = [u[coordinate(names, Symbol(label, ".", i, ".", j))]
+        for i in 1:d.n, j in 1:2]
+    total(location, scale, value) = sum(logpdf.(Normal.(location, scale), value))
+    whole = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        W[1:n, 1:2] .~ Normal.(m .* X, exp.(m .* X))
+        V[1:n, 1:2] .~ Normal.(X, 2 .* X)
+        y .~ Normal.(m .+ W[:, 1] .+ V[:, 2], 0.5)
+    end
+    along = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        C[1:n, 1:2] .~ Normal.(m .* x, 1.0)
+        R[1:n, 1:2] .~ Normal.(m .* r, 1.0)
+        y .~ Normal.(m .+ C[:, 1] .+ R[:, 2], 0.5)
+    end
+    points(n) = (collect(range(-0.4, 0.5; length=n)), [0.3 * sin(1.7k) + 0.05k for k in 1:n])
+    @testset "a data matrix entry by entry" begin
+        backend, problem = consumer_problem(whole)
+        names = coordinate_names(backend.model.layout)
+        oracle(u) = let m = u[coordinate(names, :m)], W = entry(u, names, "W"),
+                V = entry(u, names, "V")
+            logpdf(Normal(0.0, 1.0), m) + total(m .* d.X, exp.(m .* d.X), W) +
+                total(d.X, 2 .* d.X, V) + total(m .+ W[:, 1] .+ V[:, 2], 0.5, d.y)
+        end
+        stan = consumer_stan(whole, "julia_syntax_explicit_element_matrix")
+        mapping = [name => string(name) for name in names]
+        for u in points(length(names))
+            check_consumer_point(problem, u, oracle)
+            check_consumer_stan(problem, stan, mapping, backend, u)
+        end
+    end
+    @testset "a column along the rows and a row along the columns" begin
+        backend, problem = consumer_problem(along)
+        names = coordinate_names(backend.model.layout)
+        oracle(u) = let m = u[coordinate(names, :m)], C = entry(u, names, "C"),
+                R = entry(u, names, "R")
+            logpdf(Normal(0.0, 1.0), m) + total(m .* d.x, 1.0, C) +
+                total(m .* d.r, 1.0, R) + total(m .+ C[:, 1] .+ R[:, 2], 0.5, d.y)
+        end
+        for u in points(length(names))
+            check_consumer_point(problem, u, oracle)
+        end
+    end
+end
+
 # A dotted operator between a matrix and a vector repeats the vector along the
 # matrix's other axis, as Julia's broadcast does: a row (`v'`) for each row, a
 # column for each column. SBBRMI hands SLIC the dot as it was written, and

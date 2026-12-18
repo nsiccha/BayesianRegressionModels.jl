@@ -29,18 +29,24 @@ prior_points(n) = (zeros(n), [0.3 * sin(1.7k) + 0.05k for k in 1:n])
     code = prior_code(model)
     @test prior_law(code, "each") == "normal((p .* A), 1)"
     @test prior_law(code, "whole") == "normal((p * A), 1)"
-    problem = consumer_stan(model, "prior_entrywise_matrix")
+    stan = consumer_stan(model, "prior_entrywise_matrix")
     (; A, B, u) = PRIOR_DATA
-    for z in prior_points(24)
+    function oracle(z)
         p, each, whole, ratio, powers, known =
             (reshape(z[4k .+ (1:4)], 2, 2) for k in 0:5)
-        oracle = total_logpdf(0, 1, p) + total_logpdf(p .* A, 1, each) +
+        total_logpdf(0, 1, p) + total_logpdf(p .* A, 1, each) +
             total_logpdf(p * A, 1, whole) +
             total_logpdf(p ./ B, exp.(p .* A) .* B, ratio) +
             total_logpdf(p .^ 2 .- A .+ 1, 1, powers) +
             total_logpdf(A .* B, A ./ B, known) +
             total_logpdf((each + whole + ratio + powers + known)[:, 1], 1, u)
-        @test BridgeStan.log_density(problem.model, z; propto=false) ≈ oracle rtol=1e-12
+    end
+    # RKBRMI reads the data matrices `A` and `B` per entry, as SBBRMI does (todo
+    # `BayesianRegressionModels:bound-refusals/todos/2026-12-18T03-48-43-362-0yywtb8`).
+    _, problem = consumer_problem(model)
+    for z in prior_points(24)
+        @test BridgeStan.log_density(stan.model, z; propto=false) ≈ oracle(z) rtol=1e-12
+        check_consumer_point(problem, z, oracle)
     end
 end
 
@@ -83,8 +89,7 @@ end
     end
 end
 
-# RKBRMI reads a data array in a prior only through a whole-column summary, so
-# these laws read declared arrays.
+# The same laws over declared arrays alone.
 @stestset "a law of declared arrays has Julia's value on both backends" begin
     model = @brm PRIOR_DATA begin
         p[1:2, 1:2] .~ Normal.(0, 1)
