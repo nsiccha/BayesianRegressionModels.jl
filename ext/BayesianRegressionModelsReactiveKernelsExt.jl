@@ -226,10 +226,21 @@ function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMCellStickDirichle
         unconstrain=symmetric ? _brm_stick_unconstrain_symmetric : _brm_stick_unconstrain,
         logjac=symmetric ? _brm_stick_logjac_symmetric : _brm_stick_logjac)
 end
-_brm_stick_constrain_symmetric(u, shape, n, total, K, a) = BRM._brm_stick_values(u, n, K, a)
-_brm_stick_constrain(u, shape, n, total, alpha) = BRM._brm_stick_values(u, n, alpha)
-_brm_stick_logjac_symmetric(u, shape, n, total, K, a) = BRM._brm_stick_logdensity(u, n, K, a)
-_brm_stick_logjac(u, shape, n, total, alpha) = BRM._brm_stick_logdensity(u, n, alpha)
+# The map and the coordinates' density are `@kernel` graphs over BRM's
+# `@_brm_source` stick helpers (ReparametrizableDistributions provides
+# `dirichlet_log_simplex!`'s source), so `cpp_source` translates the latent.
+@kernel _brm_stick_constrain_symmetric(u, shape, n, total, K, a) = begin
+    return BRM._brm_stick_values(u, n, K, a)
+end
+@kernel _brm_stick_constrain(u, shape, n, total, alpha) = begin
+    return BRM._brm_stick_values(u, n, alpha)
+end
+@kernel _brm_stick_logjac_symmetric(u, shape, n, total, K, a) = begin
+    return BRM._brm_stick_logdensity(u, n, K, a)
+end
+@kernel _brm_stick_logjac(u, shape, n, total, alpha) = begin
+    return BRM._brm_stick_logdensity(u, n, alpha)
+end
 _brm_stick_unconstrain_symmetric(w, shape, n, total, K, a) =
     BRM._brm_stick_coordinates(_brm_check_cell_simplex(w), n, K, a)
 _brm_stick_unconstrain(w, shape, n, total, alpha) =

@@ -570,11 +570,11 @@ _BRMCellStickDirichlet(n::Real, total::Real, args...) = _BRMCellStickDirichlet{t
 # The concentration as `dirichlet_log_simplex!` reads it: the one number of
 # `Dirichlet(K, a)`, or the vector of `Dirichlet(alpha)`; `n` is the simplex's
 # length.
-@inline function _brm_stick_concentration(n::Integer, K::Real, a::Real)
+@_brm_source function _brm_stick_concentration(n::Integer, K::Real, a::Real)
     n == K || _brm_cell_dirichlet_length_error(K, n)
     a
 end
-@inline function _brm_stick_concentration(n::Integer, alpha::AbstractVector)
+@_brm_source function _brm_stick_concentration(n::Integer, alpha::AbstractVector)
     length(alpha) == n || _brm_cell_dirichlet_length_error(length(alpha), n)
     alpha
 end
@@ -594,17 +594,17 @@ end
     density, pos = dirichlet_log_simplex!(log_values, s; alpha=alpha)
     (log_values, density)
 end
-_brm_stick_log_values(s::AbstractVector, n::Real, K::Real, a::Real) =
+@_brm_source _brm_stick_log_values(s::AbstractVector, n::Real, K::Real, a::Real) =
     first(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), K, a)))
-_brm_stick_log_values(s::AbstractVector, n::Real, alpha::AbstractVector) =
+@_brm_source _brm_stick_log_values(s::AbstractVector, n::Real, alpha::AbstractVector) =
     first(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), alpha)))
-_brm_stick_values(s::AbstractVector, n::Real, K::Real, a::Real) =
+@_brm_source _brm_stick_values(s::AbstractVector, n::Real, K::Real, a::Real) =
     exp.(_brm_stick_log_values(s, n, K, a))
-_brm_stick_values(s::AbstractVector, n::Real, alpha::AbstractVector) =
+@_brm_source _brm_stick_values(s::AbstractVector, n::Real, alpha::AbstractVector) =
     exp.(_brm_stick_log_values(s, n, alpha))
-_brm_stick_logdensity(s::AbstractVector, n::Real, K::Real, a::Real) =
+@_brm_source _brm_stick_logdensity(s::AbstractVector, n::Real, K::Real, a::Real) =
     last(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), K, a)))
-_brm_stick_logdensity(s::AbstractVector, n::Real, alpha::AbstractVector) =
+@_brm_source _brm_stick_logdensity(s::AbstractVector, n::Real, alpha::AbstractVector) =
     last(_brm_stick_frame(s, Int(n), _brm_stick_concentration(Int(n), alpha)))
 
 # The coordinates of the simplex `w` (brm_start, the RK geometry's inverse).
