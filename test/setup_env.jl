@@ -780,7 +780,10 @@ const PINS = [
     # RKPPL 0.2.70 (713c8eb3) reads an operator broadcast written as a function,
     # `(-).(x)`, inside a response as `.-x`. RKBRMI writes a model value's
     # negation that way (test/rk_fused_negation.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "713c8eb3cfad2b28f74644bfab2fb3ed00564aad"),  # master
+    # RKPPL 0.2.76 (21740126) gives a dotted `@plate` cell's observation record
+    # the cell's own linked scale, `sigma[i]` of `sigma = exp.(log_sigma)`, not
+    # the whole vector (test/nlme_estimation_ext.jl, per-cell Gaussian scales).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "2174012606359a2985c8ad0ec47eecec7bc9be60"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
