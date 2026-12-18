@@ -26,10 +26,13 @@ end
 empty!(ARGS)
 
 # A fresh module per file, with the `include` and `eval` a `module` block defines.
+# `Main` binds it by name, as a `module` block would: `Serialization` writes a type
+# the file defines as `Main.TestFileN.T` and reads it back through that name.
 function _run_module(name)
     mod = Module(name)
     setglobal!(mod, :include, path -> Base.include(mod, path))
     setglobal!(mod, :eval, x -> Core.eval(mod, x))
+    Core.eval(Main, Expr(:const, Expr(:(=), name, mod)))
     mod
 end
 
