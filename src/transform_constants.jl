@@ -192,7 +192,6 @@ _brm_transform_sites!(sites, _x) = sites
 
 _rk_plan_derived(plan::_RKStructuralPlan) = plan.derived
 _rk_plan_derived(plan::_RKValuePlan) = plan.regression.derived
-_rk_plan_derived(plan::_RKHeldOutPlan) = _rk_plan_derived(plan.parent)
 _rk_plan_derived(plan) = error(
     "brm_transform_constants: an RK $(nameof(typeof(plan))) evaluates no " *
     "fitted predictor transforms")

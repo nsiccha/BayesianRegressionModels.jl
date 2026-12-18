@@ -34,19 +34,20 @@ end
         y2 .~ Normal.(eta, sigma)
     end
     saved_data = deepcopy(data)
+    artifact = BRM.emit_rk_artifact(brmi; case_id="retained-transport")
+    bound = rk_translate_artifact(artifact)
+    built = build_kernel(bound)
+    fit = RKBRMI(brmi, artifact.plan, built)
+    @test parent(fit) === brmi
+    @test fit.plan === artifact.plan
+    @test fit.model === built
     for held_out in ((), :y2)
-        println("Retained transport held_out=", repr(held_out)); flush(stdout)
-        artifact = BRM.emit_rk_artifact(brmi; case_id="retained-transport", held_out)
-        bound = rk_translate_artifact(artifact)
-        built = build_kernel(bound)
-        # A held-out program reads a fit's draws and has no density
-        # (test/rk_held_out.jl): its transport is checked on values alone.
+        println("Retained transport, Stan held_out=", repr(held_out)); flush(stdout)
         scored = held_out === ()
+        # A design without y2 still uses the retained kernel and the fit's
+        # coordinates. Compare values with the corresponding Stan CV program.
+        rk = scored ? fit : reprocess(fit, (; data.subject, data.x, data.y))
         native = scored ? prepare_query(built, bound, :sampler) : nothing
-        rk = RKBRMI(brmi, artifact.plan, built)
-        @test parent(rk) === brmi
-        @test rk.plan === artifact.plan
-        @test rk.model === built
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out)
         stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
             "brm-coordinate-transport", "retained-$(held_out === () ? "all" : "y2").stan"))
@@ -76,8 +77,8 @@ end
                 @test value ≈ sv atol=2e-11 rtol=2e-11
                 @test gradient ≈ brm_stan_to_rk(transport, sg) atol=2e-10 rtol=2e-10
             else
-                @test_throws "holds out y2" rk_logdensity_problem(rk;
-                    ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+                @test_throws ReactiveKernelsPPL.ContractValidationError LogDensityProblems.logdensity(
+                    rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
             end
             @test isequal(u, saved)
             @test rk.model === built

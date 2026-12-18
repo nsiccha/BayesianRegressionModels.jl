@@ -53,8 +53,9 @@ function laplace_preprocessing(rk)
     # data-free export: fingerprint those frozen bindings directly. A backend
     # reconstructed from a fitted state instead holds frozen summary values.
     frozen = rk.fitted === nothing ? nothing : rk.fitted.frozen
+    # Preserve the fingerprint of checkpoints written before RK dropped `held_out`.
     (; inputs, frozen, fits=BRM._rk_recorded_fits(rk),
-       constants=BRM._rk_fitted_constants(rk), held_out=BRM._rk_held_out_names(rk.plan))
+       constants=BRM._rk_fitted_constants(rk), held_out=())
 end
 
 function laplace_frame(p)

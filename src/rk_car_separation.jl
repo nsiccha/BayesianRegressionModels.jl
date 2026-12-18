@@ -20,8 +20,6 @@ end
 
 _rk_plan_car_units(plan, ::Nothing) = plan
 _rk_plan_car_units(plan, units) = _rk_separate_car_fields(plan, units)
-_rk_separate_car_fields(plan::_RKHeldOutPlan, units) =
-    _RKHeldOutPlan(_rk_separate_car_fields(plan.parent, units), plan.held_out)
 function _rk_separate_car_fields(plan::_RKValuePlan, units)
     columns = Dict{Symbol,Any}(plan.columns)
     regression = _rk_separate_car_fields(plan.regression, units;

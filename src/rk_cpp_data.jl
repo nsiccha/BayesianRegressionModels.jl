@@ -343,7 +343,6 @@ end
 
 _rk_cpp_unwrap_structural(plan::_RKStructuralPlan) = plan
 _rk_cpp_unwrap_structural(plan::_RKValuePlan) = plan.regression
-_rk_cpp_unwrap_structural(plan::_RKHeldOutPlan) = _rk_cpp_unwrap_structural(plan.parent)
 _rk_cpp_unwrap_structural(_plan) = nothing
 
 function _rk_cpp_raw_decl_columns(brmi::BRMI)

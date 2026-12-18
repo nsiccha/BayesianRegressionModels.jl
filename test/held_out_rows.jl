@@ -1,7 +1,7 @@
 # Held-out rows: a fit receives only the rows it conditions on (user decision
 # 1bwqnxs), so `held_out` takes no per-row masks. A window is fitted on its
 # kept rows and its draws are replayed onto the rest with `reprocess`; a
-# replay's own `held_out=` replaces the fit's whole-response hold-outs.
+# Stan replay's `held_out=` replaces the fit's whole-response hold-outs.
 #
 #   julia --startup-file=no --project=test test/held_out_rows.jl
 
@@ -23,16 +23,20 @@ const joint = @brm begin
     y .~ Normal.(mu, sigma)
 end
 
-@testset "per-row held_out masks are refused" begin
+@testset "Stan accepts response Symbols and RK rejects the keyword" begin
     brmi = joint(flat)
     sb = SBBRMI(brmi; mod=@__MODULE__)
+    # SBBRMI's documented selection is a response Symbol or a collection of them.
+    @test SBBRMI(brmi; mod=@__MODULE__, held_out=:y).held_out == Set([:y])
+    @test_throws "expects a response Symbol" SBBRMI(brmi; mod=@__MODULE__, held_out="y")
+    @test_throws "response must be a Symbol" SBBRMI(brmi; mod=@__MODULE__, held_out=(1,))
     # refused: a fit receives only the rows it conditions on; drop the other
     # rows from the data and replay the fit's draws onto them (user decision
     # 1bwqnxs, guiding principle 0q8hcwq)
     rows = r"`held_out` takes response Symbols, not per-row masks.*`reprocess`"
     for held_out in ((; y=late), :y => late, [:z, :y => late])
         @test_throws rows SBBRMI(brmi; mod=@__MODULE__, held_out)
-        @test_throws rows RKBRMI(brmi; held_out)
+        @test_throws r"no longer accepts `held_out`.*reprocess" RKBRMI(brmi; held_out)
         @test_throws rows generative_plan(joint, flat; mod=@__MODULE__, held_out)
         @test_throws rows reprocess(sb, flat; held_out)
     end
