@@ -308,6 +308,50 @@ end
         !occursin("truncated", message) && !occursin("lower=", message)
 end
 
+# A data vector in the bounds of a plain `~` gives its one draw no rows: one draw
+# takes one bound per side. SBBRMI read the vector as row evidence and refused
+# `scale` as "an observation" through `restricted`. Both backends now refuse the
+# parameter's bound by name with one text (`_brm_vector_bound_message`; todo
+# `BayesianRegressionModels/todos/2026-12-18T02-15-20-755-0d5ofge`, snag
+# `rk-vector-for-sc-910d07cf`). A wrapper's own limits, a truncation's or a
+# censoring's, still vary by row: an unbound statement with them is a response
+# left out of the data.
+@testset "a data vector bounds elements and rows, never one draw, on both backends" begin
+    d = (; y=[0.1, 0.2], lo=[0.0, 0.1], k=0.3, entry=[0.0, 0.1])
+    unread = @brm d begin
+        scale ~ Normal(0.0, 1.0; lower=lo)
+        y .~ Normal.(0.0, 1.0)
+    end
+    read = @brm d begin
+        t ~ LogNormal(k, 1.0; lower=entry)
+        y .~ Normal.(t, 1.0)
+    end
+    for (model, target, bound) in ((unread, :scale, :lo), (read, :t, :entry))
+        text = "parameter `$target` lower bound `$bound` is a vector, but `$target` is " *
+            "one draw, which takes one lower bound. To bound each element, declare a " *
+            "vector parameter: `$target[1:n] .~ restricted.(D, lower, upper)`"
+        @test_throws "SBBRMI: " * text SBBRMI(model; mod=@__MODULE__)
+        @test_throws "RK backend: " * text RKBRMI(model)
+    end
+    # Bounds that differ by row are a truncation's or a censoring's own, and an
+    # unbound statement with them is the omitted response.
+    roles(model) = Dict(declaration.target => declaration.role
+        for declaration in generative_plan(SBBRMI(model; mod=@__MODULE__)).declarations)
+    truncation = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        z .~ truncated.(Normal.(m, 1.0), lo, nothing)
+        y .~ Normal.(m, 1.0)
+    end
+    censoring = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        c .~ censored.(Normal.(m, 1.0), lo, nothing)
+        y .~ Normal.(m, 1.0)
+    end
+    @test roles(truncation)[:z] === :observation
+    @test roles(censoring)[:c] === :observation
+    @test roles(truncation)[:m] === :prior
+end
+
 # `coarsened(law; upper)` is a law like any other wrapper: a range per row is
 # one law per row, and Julia's broadcast passes the keyword whole, so the
 # per-row upper end is its second argument.

@@ -7554,8 +7554,11 @@ end
 function _rk_parameter_bound(bound, name, side, data, consts, aliases,
         parameters, assign_names; elements=nothing)
     bound === nothing && return side === :lower ? -Inf : Inf
+    written = bound
     bound = _rk_frozen_bound(bound, name, side, data, consts, aliases,
         parameters, assign_names)
+    elements === nothing && bound isa AbstractArray && error("RK backend: " *
+        _brm_vector_bound_message(name, side, _rk_written_bound(written, name)))
     # A declared vector `name[1:n]` takes one bound per element from data,
     # as Stan's `vector<lower=L, upper=U>[n]`; infinite entries leave that
     # side of their element open.
@@ -7578,6 +7581,11 @@ function _rk_parameter_bound(bound, name, side, data, consts, aliases,
         "RK backend: parameter `$name` $side bound has the wrong infinity")
     value
 end
+# A bound as the model wrote it, for a refusal.
+_rk_written_bound(bound::_BRMPreparedRef, _name) = bound.name
+_rk_written_bound(bound::_BRMPreparedExpr, name) = isempty(bound.kwargs) ?
+    sprint(Base.show_unquoted, _rk_lower_assignment_expr(bound, name)) : string(bound)
+_rk_written_bound(bound, _name) = string(bound)
 
 # A bound's number: `Inf`, a data scalar or constant, or literal arithmetic over
 # them (`-Inf`, `log(2)`). A sampled or assigned reference stays a name, which

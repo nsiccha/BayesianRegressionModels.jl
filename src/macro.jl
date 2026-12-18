@@ -4811,6 +4811,14 @@ _brm_declares_bounds(@nospecialize(law::ExprColumn)) =
     any(in((:lower, :upper)), keys(getkwargs(law))) &&
     !(getf(law) in (truncated, censored, interval_censored, coarsened, restricted))
 
+# One draw takes one bound per side. Each backend refuses a vector bound of
+# `x ~ D(...; lower, upper)` with this text, naming the parameter and the bound
+# as written, and points to the declaration that takes one bound per element.
+_brm_vector_bound_message(target, side, written) =
+    "parameter `$target` $side bound `$written` is a vector, but `$target` is one " *
+    "draw, which takes one $side bound. To bound each element, declare a vector " *
+    "parameter: `$target[1:n] .~ restricted.(D, lower, upper)`"
+
 # Warn once about `lower`/`upper` keywords on a statement that is surely a
 # prior. Whether an unbound `name ~ D(...)` is a prior or an omitted response
 # is decided later, by the backend (brm-use "Which unbound statements are

@@ -2403,7 +2403,9 @@ function _sb_plan_observation_keys(body, data, @nospecialize(brmi), mod::Module)
     for stmt in statements
         rhs = _sb_plan_statement_rhs(stmt)
         isnothing(rhs) && continue
-        refs = _sb_plan_value_refs(rhs)
+        bounded = stmt.head === :call &&
+            _sb_plan_declares_bounds(brmi, _sb_plan_lhs_name(stmt.args[2]))
+        refs = bounded ? _sb_plan_bounded_refs(rhs, varying) : _sb_plan_value_refs(rhs)
         if stmt.head === :call
             target = _sb_plan_lhs_name(stmt.args[2])
             _sb_plan_submodel_term(brmi, target, rhs, mod) && delete!(observable, target)
@@ -2415,7 +2417,7 @@ function _sb_plan_observation_keys(body, data, @nospecialize(brmi), mod::Module)
         end
         if any(in(varying), refs)
             union!(varying, _sb_plan_param_names(stmt.args[end - 1]))
-        elseif stmt.head === :call && !isempty(refs)
+        elseif stmt.head === :call && (bounded || !isempty(refs))
             target = _sb_plan_lhs_name(stmt.args[2])
             # Scalar data constants can parameterize an observation-only law
             # too. Its omission remains an observation, even without row data
@@ -2426,6 +2428,34 @@ function _sb_plan_observation_keys(body, data, @nospecialize(brmi), mod::Module)
         end
     end
     observable
+end
+
+# `x ~ D(args...; lower, upper)` (`_brm_declares_bounds`) bounds the one draw
+# `x`, and the emitted law keeps those keywords (`_sb_restricted_prior!`).
+function _sb_plan_declares_bounds(@nospecialize(brmi), target)
+    target isa Symbol && _brm_has_operation(brmi, target) || return false
+    op = _named_op(_brm_operation(brmi, target))
+    op isa ExprColumn{typeof(~)} || return false
+    rhs = last(getargs(op, 2))
+    rhs isa ExprColumn && _brm_declares_bounds(rhs)
+end
+# Such a law's value references, as RKBRMI reads them (`_rk_bound_references!`):
+# a row-varying bound gives the one draw no rows, and the draw's own check refuses
+# it by the parameter's name (`_sb_check_scalar_bounds`). The other names a bound
+# reads, and every argument's, count as for any law. A bounded law with nothing
+# else to read is a prior, as a literal law is.
+function _sb_plan_bounded_refs(rhs, varying)
+    refs = Set{Symbol}()
+    law = _sb_plan_unrestricted(rhs)
+    Meta.isexpr(law, :call) || return _sb_plan_value_refs!(refs, law)
+    for arg in law.args[2:end], kw in (Meta.isexpr(arg, :parameters) ? arg.args : (arg,))
+        if Meta.isexpr(kw, :kw) && kw.args[1] in (:lower, :upper)
+            union!(refs, setdiff!(_sb_plan_value_refs(kw.args[2]), varying))
+        else
+            _sb_plan_value_refs!(refs, kw)
+        end
+    end
+    refs
 end
 
 function _sb_plan_observation_only(@nospecialize(brmi), target)
@@ -3986,6 +4016,7 @@ function _sb_emit_sampled_declaration!(stmts, data, key, callable, rhs)
         return _sb_likelihood!(stmts, key, rhs, data)
     _sb_emit_vector_prior!(stmts, data, key, callable, rhs) && return
     _sb_is_family_by(rhs) && return _sb_emit_family_by_scalar!(stmts, data, key, rhs)
+    _sb_check_scalar_bounds(key, rhs)
     # A caller's `@lpxf` family is its own Stan family, whatever shape
     # `brm_distribution_type` declares for it, unless the caller gave it a
     # Stan translation of its own.
@@ -3993,6 +4024,23 @@ function _sb_emit_sampled_declaration!(stmts, data, key, callable, rhs)
      _sb_emit_custom_family_prior!(stmts, key, callable, rhs) ||
      _sb_emit_prior!(stmts, key, callable, rhs)) && (_sb_restricted_prior!(stmts[end]); return)
     error("sbimpl: sampled declaration `$key` has no Stan prior translation for `$callable`")
+end
+# One draw takes one bound per side: a bound of `x ~ D(...; lower, upper)`
+# (`_brm_declares_bounds`) with a row axis is refused by the parameter's name, as
+# RKBRMI's `_rk_parameter_bound` refuses it, before Stan reads it as a vector.
+# A declared vector, `x[1:n] .~ restricted.(D, lo, hi)`, takes one per element.
+function _sb_check_scalar_bounds(key, @nospecialize(rhs))
+    rhs isa ExprColumn && _brm_declares_bounds(rhs) || return nothing
+    for side in (:lower, :upper)
+        bound = get(getkwargs(rhs), side, nothing)
+        # Only a bound with a known row axis: a scalar summary (`mean(lo)`), one
+        # entry (`lo[1]`) or a value whose axis is not measured here is left to
+        # the law's own checks, as before.
+        axis = bound isa AbstractColumn ? _rk_model_value_axis(bound, nothing) : nothing
+        axis isa NamedTuple && haskey(axis, :source) || continue
+        error("SBBRMI: " * _brm_vector_bound_message(key, side, sprint(show, bound)))
+    end
+    nothing
 end
 # A law no parameter can be sampled from makes its sampled declaration an
 # observation with its response omitted. It emits the bound response's
