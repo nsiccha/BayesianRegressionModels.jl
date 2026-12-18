@@ -189,6 +189,50 @@ end
     check_rk(product, product_oracle)
 end
 
+# The program RKBRMI hands ReactiveKernelsPPL holds each comprehension and
+# generator as the author wrote it (snag rkbrmi-rewrites-41766801), so RKPPL and
+# ReactiveKernels lower it as they lower a hand-written `@rkppl` model.
+@testset "the emitted program keeps comprehensions and generators as written" begin
+    data = (; n3=3, w=[0.5, 1.5, 2.0], y=[0.5, 1.0, 2.0])
+    model = @brm data begin
+        dg[1:n3] .~ Normal.(0.0, 1.0)
+        s = sum(exp(dg[k]) for k in 1:n3)
+        v = Float64[w[k] * dg[k] + s for k in 1:n3]
+        y .~ Normal.([v[i] - dg[i] / 2 for i in 1:n3], 1.0)
+    end
+    source = rkppl_source(RKBRMI(model); part=:main)
+    @test occursin(r"sum\(\(exp\(\w+\[k\]\) for k = 1:\w+\)\)", source)
+    @test occursin("Float64[", source)
+    @test occursin(r"for i = 1:\w+\]", source)
+    @test !occursin("Base.collect", source)
+    @test !occursin("Base.sum", source)
+end
+
+@testset "a generator in an @plate cell stays in the cell" begin
+    # It reaches the cell as written, not as a separate `brm_generator` kernel.
+    cell = (; v=[1.0, 2.0, 4.0], y=[0.1, 0.5, 1.0])
+    plate = @brm cell begin
+        a ~ Normal(0.0, 1.0)
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(v[i] + a + sum(t for k in 1:1, t in v), 1.0)
+        end
+    end
+    rk = RKBRMI(plate)
+    full = rkppl_source(rk)
+    @test occursin(r"sum\(\(t for k = 1:1, t = \w+\)\)", full)
+    @test !occursin("brm_generator", full)
+    @test !occursin("Base.collect", full)
+    problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    for a in (0.3, -0.7)
+        expected = logpdf(Normal(), a) +
+            sum(logpdf.(Normal.(cell.v .+ a .+ sum(cell.v), 1.0), cell.y))
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problem, [a])
+        @test value ≈ expected atol=1e-10
+        @test gradient ≈ fd_gradient(u -> logpdf(Normal(), u[1]) +
+            sum(logpdf.(Normal.(cell.v .+ u[1] .+ sum(cell.v), 1.0), cell.y)), [a]) atol=1e-6
+    end
+end
+
 @testset "SBBRMI refuses a model-scope comprehension by name" begin
     error = try
         SBBRMI(comprehension_model(tri_data); mod=@__MODULE__)
