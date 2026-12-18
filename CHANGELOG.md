@@ -28,7 +28,8 @@ instead of failing at run time.
   error, or "a matrix argument of an elementwise family must have the
   variate's own shape"), while RKBRMI built them.
 - RKBRMI takes a declared array's data bound as a column or row that
-  broadcasts against the declaration, not only one bound per element. An
+  broadcasts against the declaration, not only one bound per element, and as
+  a data-only expression of data arrays, `lo .+ 2.0`, as SBBRMI does. An
   element-law argument or bound that does not broadcast is refused with its
   size and the declared one on both backends.
 
