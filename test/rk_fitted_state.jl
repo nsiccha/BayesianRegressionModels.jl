@@ -120,6 +120,134 @@ shrunk(d) = @brm d begin
     effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
     y .~ Normal.(mu, sigma)
 end
+@brm function trend(t, t2)
+    tt = t .+ t2
+    mu ~ 0 + tt
+    z ~ MvNormal(zeros(3), mean(t))
+    return mu .+ z[1]
+end
+@brm function nested_trend(t, t2)
+    inner ~ trend(t, t2)
+    return inner
+end
+const trends = @brm begin
+    left ~ nested_trend(x, x2)
+    right ~ trend(x2, x)
+    y .~ Normal.(left + right, 0.7)
+end
+
+@brm function reading(record)
+    tt = record.x .+ record.x2
+    mu ~ 0 + tt
+    z ~ MvNormal(record.x, 0.8)
+    return sum(mu) + z[1]
+end
+const readings = @brm begin
+    for entry in records
+        values_here[entry.id] ~ reading(entry)
+    end
+    y .~ Normal.(values_here, 0.7)
+end
+
+@brm function measured_member(entry)
+    doubled = entry.w .+ entry.w
+    mu ~ 0 + doubled + (1 | entry.g)
+    offset ~ Normal(mean(entry.x), 1)
+    @plate for i in eachindex(entry.y)
+        entry.y[i] ~ Normal(mu[i] + offset, 1)
+    end
+    return (; mu)
+end
+const measured_records = @brm begin
+    control ~ Normal(0, 1)
+    for entry in records
+        readings[entry.id] ~ measured_member(entry)
+    end
+end
+
+@brm function shifted_mean(c)
+    a ~ Normal(0, 1)
+    return a + c
+end
+@brm function two_locations(c, d)
+    a ~ Normal(0, 1)
+    return (; adjustment=a + d, location=a + c)
+end
+const returned_prior = @brm begin
+    m ~ shifted_mean(center)
+    z ~ Normal(m, 1)
+    y .~ Normal.(z + offset, 1)
+end
+const returned_field_prior = @brm begin
+    m ~ two_locations(center, offset)
+    location = m.location
+    adjustment = m.adjustment
+    z ~ Normal(location, 1)
+    y .~ Normal.(z + adjustment, 1)
+end
+
+@brm function local_mean(t)
+    offset ~ Normal(mean(t), 1)
+    return offset
+end
+@brm function nested_mean(x)
+    u = x .+ x
+    v = u .+ u
+    out ~ local_mean(v)
+    return out
+end
+const direct_mean = @brm begin
+    val ~ local_mean(x)
+    y .~ Normal.(val, 1)
+end
+const outer_mean = @brm begin
+    val ~ nested_mean(x)
+    y .~ Normal.(val, 1)
+end
+const unused_mean = @brm begin
+    val ~ local_mean(x)
+    theta ~ Normal(0, 1)
+    y .~ Normal.(theta, 1)
+end
+const checked_mean = @brm begin
+    theta ~ Normal(mean(x), 1)
+    y .~ Normal.(theta, 1)
+end
+const computed_mean = @brm begin
+    t = x .+ x
+    theta ~ Normal(mean(t), 1)
+    y .~ Normal.(theta, 1)
+end
+
+@brm function calibrated_reading(entry)
+    if entry.calibrated
+        shift ~ Normal(0, entry.scale)
+        reading = entry.offset + shift
+    else
+        reading = entry.offset
+    end
+    return reading
+end
+const calibrated_records = @brm begin
+    for entry in records
+        channels[entry.id] ~ calibrated_reading(entry)
+    end
+    y .~ Normal.(channels, 1)
+end
+
+@brm function two_readings(entry)
+    a ~ Normal(0, 1)
+    return (; adjustment=a + entry.offset, location=a + entry.center)
+end
+const returned_readings = @brm begin
+    for entry in records
+        readings_here[entry.id] ~ two_readings(entry)
+    end
+    location = sum(readings_here.location)
+    z ~ Normal(location, 1)
+    y .~ Normal.(z + readings_here.adjustment, 1)
+end
+
 completed(d) = @brm d begin
     sigma ~ Exponential(1)
     mi(xm) .~ LogNormal.(0.5, 0.6)
@@ -356,6 +484,194 @@ end
     end)
     state = brm_fitted_state(RKBRMI(linear(TRAIN)))
     @test_throws "matches no `hsgp(x)` term" RKBRMI(required(TRAIN), state)
+end
+
+@stestset "saved component priors keep each call's training rows" begin
+    train = (; x=[0.6, 0.2, 0.9], x2=[1.0, 1.1, 0.9], y=[-0.1, 0.3, 1.0])
+    design = (; x=[-0.8, -0.2], x2=[-0.8, -1.2], y=[0.4, 0.5])
+    # Both training means give valid scales. Both new means would be invalid.
+    @test_throws "needs σ > 0" RKBRMI(FM.trends(design))
+    panels(d) = (; records=[(; id=:a, x=d.x, x2=d.x2),
+        (; id=:b, x=2 .* d.x[2:end], x2=d.x2[2:end])], y=d.y[1:2])
+    @testset "$name" for (name, build, data, future) in (
+            ("nested calls", FM.trends, train, design),
+            ("ragged records", FM.readings, panels(train), panels(design)))
+        fit = RKBRMI(build(data))
+        io = IOBuffer()
+        serialize(io, brm_fitted_state(fit))
+        state = deserialize(seekstart(io))
+        original = deepcopy(state.fits)
+        # Validation must use each call's scale, even when both are positive.
+        if build === FM.trends
+            args = BRM._rk_replay_prior_arguments(state, state.fitted.values, ())
+            @test args[(:mvnormal_scale, Symbol("left.inner.z"))] ≈ mean(train.x)
+            @test args[(:mvnormal_scale, Symbol("right.z"))] ≈ mean(train.x2)
+        end
+        live = reprocess(fit, future)
+        opened = RKBRMI(build(future), state)
+        @test opened.model.layout.total == fit.model.layout.total
+        @test BRM._rk_layout_coordinate_names(opened) == state.coordinates
+        query(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)
+        expected, actual = query(live), query(opened)
+        for u in (zeros(fit.model.layout.total), point(fit), -point(fit))
+            @test isfinite(expected(u))
+            @test actual(u) ≈ expected(u)
+        end
+        exported = brm_fitted_state(opened)
+        @test exported.program == state.program
+        @test exported.fitted.values == state.fitted.values
+        @test exported.fits == state.fits == original
+    end
+end
+
+@stestset "a prior-only input belongs to its record" begin
+    member(id, x; w=[1.0, 2.0, 3.0]) = (; id, x, w, g=[1, 2, 1], y=[0.1, 0.3, -0.5])
+    a, b = member(:a, [1.0, 2.0, 3.0]), member(:b, [3.0, 4.0, 5.0])
+    rows(first, second) = (; control=0.0, records=[first, second])
+    data = rows(a, b)
+    build = FM.measured_records
+    fit = RKBRMI(build(data))
+    io = IOBuffer()
+    serialize(io, brm_fitted_state(fit))
+    state = deserialize(seekstart(io))
+    score(rk, u) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)(u)
+    origin = zeros(fit.model.layout.total)
+    target = score(fit, origin)
+    @test isfinite(target)
+    @test score(RKBRMI(build(data), state), origin) ≈ target
+    @test score(reprocess(fit, data), origin) ≈ target
+    # At zero the likelihood is unchanged. Only the prior of one
+    # offset moves, by the change in its squared mean divided by two.
+    for (changed, delta) in ((rows(member(:a, a.x .+ 1), b), -2.5),
+            (rows(a, member(:b, b.x .+ 1)), -4.5))
+        @test score(RKBRMI(build(changed)), origin) - target ≈ delta
+        @test_throws "prior input" reprocess(fit, changed)
+        @test_throws "prior input" RKBRMI(build(changed), state)
+    end
+    # The predictor can still change, and the inputs follow the record keys.
+    design = rows(member(:b, b.x; w=[7.0, 1.0, -2.0]), a)
+    opened = RKBRMI(build(design), state)
+    @test score(opened, point(fit)) ≈ score(reprocess(fit, design), point(fit))
+    @test brm_fitted_state(opened).program == state.program
+    # A missing input cannot be excused as a new generated quantity.
+    filter!(!startswith("component prior input: "), state.program)
+    @test_throws "component prior input" RKBRMI(build(data), state)
+end
+
+@stestset "a component checks prior inputs across calls and cached bindings" begin
+    train = (; x=[1.0, 2.0, 3.0], y=[-0.1, 0.3, 1.0])
+    changed = merge(train, (; x=train.x .+ 1))
+    # The outer component passes v = 4x to the inner one. Its prior
+    # mean changes from 8 to 12 when the data changes.
+    for build in (FM.direct_mean, FM.outer_mean)
+        fit = RKBRMI(build(train))
+        state = brm_fitted_state(fit)
+        @test BRM._rk_identity_statements(fit) != BRM._rk_identity_statements(RKBRMI(build(changed)))
+        @test_throws "prior input" RKBRMI(build(changed), state)
+        for rk in (fit, RKBRMI(build(train), state))
+            @test_throws "prior input" reprocess(rk, changed)
+            binder = rk_design_binder(rk)
+            firstcall = binder(train)
+            @test_throws "prior input" binder(changed)
+            @test isequal(binder(train), firstcall)
+        end
+    end
+end
+
+@stestset "a warm design checks the original prior input after mutation" begin
+    train = (; x=[1.0, 2.0, 3.0], y=[-0.1, 0.3, 1.0])
+    for build in (FM.direct_mean, FM.checked_mean, FM.computed_mean)
+        fit = RKBRMI(build(train))
+        for rk in (fit, RKBRMI(build(train), brm_fitted_state(fit)))
+            design = deepcopy(train)
+            binder = rk_design_binder(rk)
+            expected = deepcopy(binder(design))
+            design.x[1] += 1
+            @test_throws "input" reprocess(rk, design)
+            @test_throws "input" binder(design)
+            design.x[1] -= 1
+            @test isequal(binder(design), expected)
+        end
+    end
+end
+
+@stestset "an older program can omit a whole generated component" begin
+    model = FM.unused_mean((; x=[1.0, 2.0, 3.0], y=[-0.1, 0.3, 1.0]))
+    state = brm_fitted_state(RKBRMI(model))
+    missing = filter(!startswith("component prior input: "), state.program)
+    @test length(missing) + 1 == length(state.program)
+    @test_throws "prior input" RKBRMI(model, BRM._rk_with_fitted_program(state, missing))
+    earlier = filter(line -> !occursin("val_component", line), missing)
+    @test length(earlier) + 2 == length(missing)
+    restored = RKBRMI(model, BRM._rk_with_fitted_program(state, earlier))
+    @test brm_fitted_state(restored).program == state.program
+end
+
+@stestset "a scalar record field used by a prior keeps its fitted value" begin
+    row(id, scale, offset) = (; id, calibrated=id !== :b, scale, offset)
+    design(a, b, c; offset=0.0) = (; y=zeros(3),
+        records=[row(:c, c, offset), row(:b, b, 0.0), row(:a, a, 0.0)])
+    train = design(2.0, 3.0, 4.0)
+    changed = design(2.0, 3.0, 5.0)
+    build = FM.calibrated_records
+    fit = RKBRMI(build(train))
+    io = IOBuffer()
+    serialize(io, brm_fitted_state(fit))
+    state = deserialize(seekstart(io))
+    score(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)(
+        zeros(rk.model.layout.total))
+    # Only c's Normal scale changes at zero. A new fit takes that scale.
+    target = score(fit)
+    @test score(reprocess(fit, changed; freeze_constants=false)) - target ≈ log(4 / 5)
+    @test_throws "prior input" RKBRMI(build(changed), state)
+    # The uncalibrated b ignores scale. The offset is a design input for c.
+    good = design(2, 7, 4; offset=1.0)
+    reverse!(good.records)
+    opened = RKBRMI(build(good), state)
+    @test score(opened) - target ≈ -0.5
+    @test brm_fitted_state(opened).program == state.program
+    for rk in (fit, opened)
+        @test score(reprocess(rk, good)) ≈ score(opened)
+        @test_throws "prior input" reprocess(rk, changed)
+        binder = rk_design_binder(rk)
+        firstcall = deepcopy(binder(train))
+        @test_throws "prior input" binder(changed)
+        @test isequal(binder(train), firstcall)
+    end
+    filter!(!startswith("component prior input: "), state.program)
+    @test_throws "prior input" RKBRMI(build(train), state)
+end
+
+@stestset "a prior outside the plate reads one returned record field" begin
+    row(id, center, offset) = (; id, center, offset)
+    data(c, d) = (; records=[row(:a, 0.0, 0.0), row(:b, c, d)], y=zeros(2))
+    train, changed, design = data(0.0, 0.0), data(1.0, 0.0), data(0.0, 2.0)
+    build = FM.returned_readings
+    fit = RKBRMI(build(train))
+    state = brm_fitted_state(fit)
+    score(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)(
+        zeros(rk.model.layout.total))
+    base = score(fit)
+    @test score(RKBRMI(build(changed))) - base ≈ -0.5
+    @test score(RKBRMI(build(design), state)) - base ≈ -2.0
+    @test_throws "prior input" RKBRMI(build(changed), state)
+    @test_throws "prior input" reprocess(fit, changed)
+    binder = rk_design_binder(fit)
+    good = deepcopy(binder(design))
+    @test_throws "prior input" binder(changed)
+    @test isequal(binder(design), good)
+
+    # The plate supplies both fields even when the file lacks the unused
+    # flattened outputs. Its inputs still have to match.
+    kept = filter(line -> !occursin(" = flatten_cells(", line), state.program)
+    @test length(kept) < length(state.program)
+    earlier = BRM._rk_with_fitted_program(state, kept)
+    @test score(RKBRMI(build(design), earlier)) - base ≈ -2.0
+    missing = filter(!startswith("component prior input: "), kept)
+    @test length(missing) + 2 == length(kept)
+    unverifiable = BRM._rk_with_fitted_program(state, missing)
+    @test_throws "prior input" RKBRMI(build(train), unverifiable)
+    @test_throws "prior input" RKBRMI(build(changed), unverifiable)
 end
 
 @stestset "data-free replay preserves scalar prior inputs" begin
@@ -946,6 +1262,34 @@ const PRIOR_READS = (
     end; mod=FM),
 )
 
+@stestset "a prior reads the returned value of a component" begin
+    train = (; center=0.0, offset=0.0, y=[0.0])
+    changed = merge(train, (; center=1.0))
+    design = merge(train, (; offset=2.0))
+    score(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)(
+        zeros(rk.model.layout.total))
+    for build in (FM.returned_prior, FM.returned_field_prior)
+        fit = RKBRMI(build(train))
+        state = brm_fitted_state(fit)
+        # At zero the prior reads center, the observation reads offset.
+        fresh = reprocess(fit, changed; freeze_constants=false)
+        @test score(fresh) - score(fit) ≈ -0.5
+        @test BRM._rk_identity_statements(fresh) != BRM._rk_identity_statements(fit)
+        @test_throws "prior input: center" RKBRMI(build(changed), state)
+        opened = RKBRMI(build(design), state)
+        @test score(opened) - score(fit) ≈ -2.0
+        @test BRM._rk_identity_statements(opened) == BRM._rk_identity_statements(fit)
+        for rk in (fit, opened)
+            @test score(reprocess(rk, design)) ≈ score(opened)
+            @test_throws "prior input: center" reprocess(rk, changed)
+            binder = rk_design_binder(rk)
+            good = deepcopy(binder(design))
+            @test_throws "prior input: center" binder(changed)
+            @test isequal(binder(design), good)
+        end
+    end
+end
+
 @stestset "a replay refuses a changed scalar a prior reads by name" begin
     for (label, build) in PRIOR_READS
         @testset "$label" begin
@@ -1109,6 +1453,26 @@ end
     reads = BRM._rk_prior_reads(BRM._RKEmittedProgram(defs, main), (:y,))
     @test issubset((:loc_in, :a, :q, :rate, :cell_scale, :nested_scale), reads)
     @test isdisjoint(reads, (:X, :n, :G, :w, :m_in, :noise_in, :dose, :t, :out, :known_sd, :y))
+
+    # In a plate, the prior reads the second field and the row index.
+    # The default return only affects the observation.
+    push!(defs, :(parts(c, d) = begin
+        u ~ Normal(0, 1)
+        adjustment = u + d
+        location = u + c
+        return adjustment
+    end))
+    plate = quote
+        @plate for i in eachindex(y)
+            m[i] ~ parts(centers[i], offsets[i])
+            loc = m[rows[i]].location
+            z[i] ~ Normal(loc, 1)
+            y[i] ~ Normal(z[i] + m[i].adjustment, 1)
+        end
+    end
+    reads = BRM._rk_prior_reads(BRM._RKEmittedProgram(defs, plate), (:y,))
+    @test issubset((:centers, :rows), reads)
+    @test :offsets ∉ reads
 end
 
 # A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them so

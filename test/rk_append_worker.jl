@@ -16,7 +16,7 @@
 # informational only).
 #
 # PROBE (probe.jl, fusion-authored from docs/examples builders + data):
-# a script included into Main that MUST define
+# a script included into the worker's module that MUST define
 #   PROBE = (; builder, data, sb_map, oracle=nothing)
 # where builder(data)::BRMI, data is the data table, sb_map is the
 # explicit Vector{Pair{Symbol,String}} RK-name ⇒ Stan-unc-name map (see
@@ -251,9 +251,9 @@ function _load_probe(probe_path::AbstractString)
     isfile(probe_path) || error("worker: probe `$probe_path` is not a file")
     layer1 = _extract_layer1(probe_path)
     include(probe_path)
-    isdefined(Main, :PROBE) || error(
+    isdefined(@__MODULE__, :PROBE) || error(
         "worker: probe `$probe_path` defines no PROBE")
-    probe = Main.PROBE
+    probe = PROBE
     probe isa NamedTuple || error(
         "worker: probe `$probe_path`: PROBE is not a NamedTuple")
     for key in (:builder, :data, :sb_map)
@@ -329,11 +329,11 @@ function _resolve_reporter_v2()
         "worker: RK reporter `$report` is missing (ReactiveKernelsPPL " *
         "checkout too old for the append sweep)")
     include(report)
-    isdefined(Main, :transpile_report_v2) || error(
+    isdefined(@__MODULE__, :transpile_report_v2) || error(
         "worker: loaded RK reporter has no transpile_report_v2 — the " *
         "twin's reporter-v2 piece is unlanded; cannot render the RK " *
         "sections (refusing a hand-rendered divergent copy)")
-    return Main.transpile_report_v2
+    return transpile_report_v2
 end
 
 function _toml_str(s::AbstractString)
@@ -445,7 +445,7 @@ function _run_case_loaded(spec, probe, outdir::AbstractString;
     mkpath(outdir)
     if print_coords
         prepared = Base.invokelatest(BRM.sb_prepare_model, brmi;
-            mod=Main, case_id, stan_path=joinpath(outdir, "coords.stan"))
+            mod=@__MODULE__, case_id, stan_path=joinpath(outdir, "coords.stan"))
         println("rk_names = $(repr(rk_names))")
         println("stan_names = $(repr(prepared.stan_names))")
         println("dim = $dim")
@@ -574,7 +574,7 @@ end
 
 function _run_sb(case_id, brmi, probe, rk_names, u_probes, outdir)
     prepared = Base.invokelatest(BRM.sb_prepare_model, brmi;
-        mod=Main, case_id, stan_path=joinpath(outdir, "sb_model.stan"))
+        mod=@__MODULE__, case_id, stan_path=joinpath(outdir, "sb_model.stan"))
     out = map(1:length(u_probes)) do i
         u = Vector{Float64}(u_probes[i])
         nums = Base.invokelatest(BRM.sb_probe_numbers, prepared, u,

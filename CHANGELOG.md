@@ -12,6 +12,50 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.66
+
+- **Breaking:** a frozen replay checks the prior inputs of every component
+  call and of every record in a collection, as it already did for priors in the
+  main program. If `sd(effect, entry.group) ~ Normal(0, entry.width)`, then
+  `reprocess(rk, data)`, `RKBRMI(model, state)` and a reused
+  `rk_design_binder` now refuse another `width` for a fitted record. Such a
+  change was accepted silently and moved the log density. The check follows
+  the record keys, so records can be reordered, and it follows a scalar or an
+  array through a component's return. A field that only shifts the
+  observations can still change.
+- **Breaking:** `RKBRMI(model, state)` refuses an older fitted state that kept
+  a component call but not the prior inputs of that call, because the file
+  cannot establish the values the fit used. Export the state again from the
+  original fit with `brm_fitted_state`, or refit. A state that omitted a whole
+  generated call still opens, and so does one with the computed number in its
+  program (see 0.3.54), because that number is the fit's. A design with another
+  number is refused as changed data, not as a file to export again.
+- A column can supply a predictor and a prior at the same time. With
+  `mu ~ 0 + x` and `z ~ MvNormal(x, 0.8)`, a frozen replay reads the new rows
+  of `x` for `mu` and keeps the fitted mean of `z`, also when the new design
+  has another number of rows. This holds for vectors of standard deviations,
+  for `MvNormal(Diagonal(x))`, for a covariance matrix, for a prior on
+  `mean(t)` when the predictor reads `tt = t .+ t2`, and for each call of a
+  component. A state from `brm_fitted_state` can therefore contain a whole
+  training vector or matrix that a prior uses.
+- A `MvNormal` parameter whose mean, scale or covariance is a data array can be
+  read in a `@plate` whose rows come from another column. Planning it on RKBRMI
+  failed before.
+- `reprocess(rk, data; freeze_constants=false)` evaluates each
+  `constant(...)` once on the new data. `brm_source` and `parent` of the result
+  now share those values.
+- RKBRMI recognises the mean and concentration of a Beta response in both
+  Julia spellings, `Beta.(mu * kappa, (1 .- mu) * kappa)` for one shared
+  concentration and `Beta.(mu .* kappa, (1 .- mu) .* kappa)` for one per row,
+  in either order of the factors and inside a mixture.
+- `y .~ CategoricalLogit.(@brm(1 + x + g))` with a factor `g` keeps its
+  broadcast when BRM expands it into one predictor per class. The expanded
+  law received whole predictor vectors before.
+- A vector whose length comes from a data array, such as
+  `z[1:length(axis) / 2] .~ Normal.(0, 1)`, can grow with the array in a
+  growing SMC window. If a prior also reads the array, the replay still refuses
+  other values.
+
 ## 0.3.65
 
 - `RKBRMI` builds a grouped HSGP, `hsgp(record.x; by = record.g)`, inside a

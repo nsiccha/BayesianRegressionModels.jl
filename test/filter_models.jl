@@ -49,7 +49,7 @@ drifting_intercept(d) = @brm d begin
                 coefficient[t] ~ Normal(coefficient[t-1], 0.35)
             end
         end
-        y[i] ~ Normal(coefficient, 0.2)
+        y[i] .~ Normal.(coefficient, 0.2)
     end
 end
 end

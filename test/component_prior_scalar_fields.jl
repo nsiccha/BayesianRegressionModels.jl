@@ -146,6 +146,9 @@ const SAVED_PRIORS = (
     plain = (CPS.single(:guess), single_data, "log(g)" => "-0.6931471805599453"),
     called = (CPS.members(:called), g -> record_data(g, g), "log(entry_guess)" => "-0.6931471805599453"),
     live = (CPS.members(:live), g -> record_data(g, g), "a + log(entry_guess)" => "a + log(0.5)"))
+# Before 0.3.56 a saved program did not list the component inputs its priors read.
+old_program(state, read, number) = [replace(line, read => number) for line in state.program
+    if !startswith(line, "component prior input: ")]
 with_program(state, program) = BRM.BRMFittedState(map(
     f -> f === :program ? program : getfield(state, f), fieldnames(BRM.BRMFittedState))...)
 function refusal(f)
@@ -163,7 +166,7 @@ end
             design = data(0.5)
             fit = RKBRMI(build(design))
             state = brm_fitted_state(fit)
-            respell(text) = with_program(state, map(line -> replace(line, read => text), state.program))
+            respell(text) = with_program(state, old_program(state, read, text))
             saved = respell(number)
             @test count(splat(!=), zip(saved.program, state.program)) == 1
             replayed = RKBRMI(build(design), saved)
@@ -186,8 +189,8 @@ end
     # the member comparison's.
     build, data, (read, number) = SAVED_PRIORS.called
     state = brm_fitted_state(RKBRMI(build(data(0.5))))
-    saved = with_program(state, map(line -> replace(line, read => number), state.program))
+    saved = with_program(state, old_program(state, read, number))
     message = refusal(() -> RKBRMI(build(record_data(0.5, 2.0)), saved))
-    @test occursin("RK data-free replay: the new data changes the fitted RK program", message)
+    @test occursin("RK data-free replay: the saved program lacks a component prior input", message)
     @test !occursin("different programs", message)
 end

@@ -78,8 +78,9 @@ function brm_smc_recover end
     brm_smc_carry(model::Union{BRMI,RKBRMI}; reference, ad_backend=AutoEnzyme())
 
 Summarize a completed posterior with RKPPL's `carry_smc`, retaining BRM's
-fitted preprocessing without training rows. For a complete-frame cloud, the
-default reference has its weighted mean and marginal standard deviations.
+fitted preprocessing. The carry can include a training vector or matrix
+used as a prior argument. For a complete-frame cloud, the default reference
+has its weighted mean and marginal standard deviations.
 A selective window updates its compact marginal and combines it with the
 old inactive conditional to produce a full joint Gaussian summary.
 A supplied portable

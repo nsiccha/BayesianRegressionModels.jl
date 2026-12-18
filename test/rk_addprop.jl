@@ -15,12 +15,24 @@ function build(data, route)
             y .~ Normal.(reads, scale_alias(reads, a, b))
             """; df=data))
     end
-    tail = route === :assignment ? """
-        scales = scale_alias(reads, a, b)
-        y .~ censored.(Normal.(reads, scales), lo, nothing)
-        """ : "y .~ censored.(Normal.(reads, addprop(reads, a, b)), lo, nothing)"
+    # BRM 0.3.0: reads holds a vector per subject. Broadcast within each
+    # subject or concatenate the vectors for the flat response.
+    tail = if route === :assignment
+        """
+        flat = reduce(vcat, reads)
+        scales = scale_alias(flat, a, b)
+        y .~ censored.(Normal.(flat, scales), lo, nothing)
+        """
+    else
+        law = route === :cell ? "Normal.(reads[i], 0.8)" :
+            "censored.(Normal.(reads[i], addprop(reads[i], a, b)), lo[i], nothing)"
+        """
+        @plate for i in eachindex(theta)
+            y[i] .~ $law
+        end
+        """
+    end
     cell = route === :cell ? "scale_alias(xs .+ t, a, b)" : "xs .+ t"
-    route === :cell && (tail = "y .~ Normal.(reads, 0.8)")
     Core.eval(@__MODULE__, BayesianRegressionModels._brm(priors * """
         theta ~ 1 + (1 | p | subject)
         effect(theta, Intercept) ~ Normal(0.0, 1.0)
@@ -49,8 +61,7 @@ end
             y=[[0.0, 0.3], [0.2], [0.5]], lo=[[0.0, 0.0], [0.0], [0.0]])),
         (:assignment, (; subject=["b", "empty", "a"],
             x=[[0.2, 0.6], Float64[], [0.4]],
-            y=[[-0.1, 0.5], Float64[], [0.2]],
-            lo=[[-0.1, 0.0], Float64[], [0.0]])),
+            y=[-0.1, 0.5, 0.2], lo=[-0.1, 0.0, 0.0])),
         (:cell, (; subject=["b", "empty", "a"],
             x=[[0.2, 0.6], Float64[], [0.4]],
             y=[[0.1, -0.2], Float64[], [0.3]])),
@@ -67,8 +78,10 @@ end
         @test length(names) == 7
         @test length(iz) == 3
         order = [findfirst(==(s), sort(unique(data.subject))) for s in data.subject]
-        observed = reduce(vcat, data.y)
-        lower = route === :cell ? zeros(length(observed)) : reduce(vcat, data.lo)
+        nested = route in (:cell, :inline)
+        flat_rows(v) = nested ? reduce(vcat, v) : v
+        observed = flat_rows(data.y)
+        lower = route === :cell ? nothing : flat_rows(data.lo)
         function pointwise(u)
             a, b, tau = exp(u[ia]), exp(u[ib]), exp(u[it])
             theta = u[im] .+ tau .* u[iz][order]
@@ -89,13 +102,13 @@ end
             _, gradient = check_consumer_point(problem, u, oracle)
             check_consumer_stan(problem, stan, mapping, backend, u)
             actual = Base.invokelatest(prepare_query(backend.model, translated, :pointwise), u)
-            # The cell route, and the inline route whose `addprop` scale is
-            # row-local, observe their per-subject response per subject: one
-            # array of densities per subject, in subject order. The assigned
-            # scale is a whole value, so that route stays flattened.
-            nested = route in (:cell, :inline)
-            nested && @test length.(actual.y) == length.(data.y)
-            flat = nested ? reduce(vcat, actual.y) : actual.y
+            flat = if nested
+                @test length.(actual.y) == length.(data.y)
+                reduce(vcat, actual.y)
+            else
+                @test actual.y isa AbstractVector{<:Real}
+                actual.y
+            end
             @test flat ≈ pointwise(u) atol=2e-11 rtol=2e-11
             @test abs(gradient[ia]) > 1e-8
             @test abs(gradient[ib]) > 1e-8
@@ -155,8 +168,8 @@ function build(route, add, prop)
     observation = """
         @plate for i in eachindex(log_k)
             loc[i] = exp.(-exp(log_k[i]) .* obs_time[obs[i]])
-            y[obs[i]] ~ censored(Normal(loc[i], addprop(loc[i], $add, $prop));
-                lower=obs_limit[obs[i]])
+            y[obs[i]] .~ censored.(Normal.(loc[i], addprop(loc[i], $add, $prop)),
+                obs_limit[obs[i]], nothing)
         end
         """
     Core.eval(@__MODULE__, BayesianRegressionModels._brm("""
@@ -180,23 +193,22 @@ end
     assay_prop(s, j) = s.b1 + (s.b2 - s.b1) * data.obs_assay[j]
     cases = (
         # The cell route: both scales, either one, chosen per observation.
-        (:cell, P.by_assay_add, P.by_assay_prop, assay_add, assay_prop),
-        (:cell, P.by_assay_add, "b1", assay_add, (s, j) -> s.b1),
-        (:cell, "a1", P.by_assay_prop, (s, j) -> s.a1, assay_prop),
+        (:cell, P.by_assay_add, P.by_assay_prop, assay_add, assay_prop, (:a1, :a2, :b1, :b2)),
+        (:cell, P.by_assay_add, "b1", assay_add, (s, j) -> s.b1, (:a1, :a2, :b1)),
+        (:cell, "a1", P.by_assay_prop, (s, j) -> s.a1, assay_prop, (:a1, :b1, :b2)),
         # A per-row data scale read through the binding, and a scale computed
         # from parameters and per-row data.
-        (:cell, "obs_sd[obs[i]]", "b1", (s, j) -> data.obs_sd[j], (s, j) -> s.b1),
-        (:cell, "a1 .+ (a2 - a1) .* obs_assay[obs[i]]", "b1", assay_add, (s, j) -> s.b1),
+        (:cell, "obs_sd[obs[i]]", "b1", (s, j) -> data.obs_sd[j], (s, j) -> s.b1, (:b1,)),
+        (:cell, "a1 .+ (a2 - a1) .* obs_assay[obs[i]]", "b1", assay_add, (s, j) -> s.b1,
+            (:a1, :a2, :b1)),
     )
     rows = [findall(==(s), data.obs_subject) for s in data.subject]
     order = [findfirst(==(s), sort(unique(data.subject))) for s in data.subject]
-    for (route, add, prop, add_of, prop_of) in cases
+    for (route, add, prop, add_of, prop_of, scales) in cases
         saved = deepcopy(data)
         brmi = P.build(route, add, prop)
         backend, problem = consumer_problem(brmi)
         names = coordinate_names(backend.model.layout)
-        # A scale no observation reads has no coordinate.
-        scales = Tuple(filter(in(names), (:a1, :a2, :b1, :b2)))
         is = [findfirst(==(n), names) for n in scales]
         im = findfirst(==(:log_k_Intercept), names)
         it = findfirst(n -> occursin(".tau.", string(n)), names)
@@ -246,6 +258,8 @@ end
             @test all(abs.(gradient[is]) .> 1e-8)
         end
         model = brm_nlme_model(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        # BRM 0.3.15: a scale no observation reads is a generated quantity.
+        @test Set(model.view.coordinates[model.sigma]) == Set(scales)
         u = collect(range(-0.3, 0.4; length=N))
         eta = zeros(length(first(model.view.subject_coordinates)), length(data.subject))
         u[iz] .= 0

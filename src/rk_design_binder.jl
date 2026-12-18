@@ -163,8 +163,8 @@ _RKDesignChecks() = _RKDesignChecks(Any[], Any[], Pair{Symbol,Symbol}[])
 # One kind of design: how its inputs are read, the program lowered for it, the
 # value checks, and the definitions it binds frozen (RKPPL's `FrozenValues`, or
 # `nothing`). `derived` names the inputs that force a planned replay. `scalars`
-# are the numeric scalars the kind holds whose values its cached lowering cannot
-# take from a later design (`_rk_design_kept_scalars`).
+# holds scalar inputs and checked prior arrays that must retain their values
+# on a cache hit.
 struct _RKDesignClass
     sources::Vector{Pair{Symbol,Any}}
     # The first replay's public inputs, before caching adds frozen definitions.
@@ -815,25 +815,40 @@ Base.@nospecializeinfer function _rk_design_class(binder::RKDesignBinder,
     end
     checks = _rk_design_checks(binder, replay.plan, design, derived)
     isempty(derived) || return _RKDesignClass(sort!(derived), inputs)
+    # Recheck prior inputs on cache hits. A computed array can be the
+    # very same object as one of its arguments for just the first design.
+    # Only follow named arguments all the way to a raw design column.
+    emitted = _rk_retained_program(rk)
+    priors = _rk_prior_reads(emitted, _rk_data_response_names(replay.plan),
+        _rk_placeholder_names(replay.plan))
+    kept = _rk_design_kept_scalars(rk, priors, design, columns)
+    for entry in _rk_checked_prior_inputs(replay.plan, emitted, priors)
+        column = entry.column
+        if column === nothing || !(column in binder.columns)
+            return _RKDesignClass([Symbol(entry.path, entry.source)], inputs)
+        end
+        # The design key already records columns omitted on this replay.
+        _brm_df_has_column(design, column) || continue
+        _brm_df_column(design, column) === entry.value || return _RKDesignClass([column], inputs)
+        any(p -> first(p) === column, kept) || push!(kept, column => deepcopy(entry.value))
+    end
     # What the program fits from the fixed inputs alone is the same for every
     # design: bound frozen, it is computed once, here, not on every binding.
     fixed = Set{Symbol}(name for (name, source) in sources if source isa _RKFixedInput)
     _RKDesignClass(sources, inputs, _rk_design_lowering(replay), checks, Symbol[],
-        _rk_design_frozen(replay, fixed), _rk_design_kept_scalars(rk, replay, design, columns))
+        _rk_design_frozen(replay, fixed), kept)
 end
 
 # The numeric scalars this design holds that a later design of its kind must not
 # change on the cached path: those a prior reads, and those the program binds no
 # input for (a literal, or an input of `constant(...)`). A later design holding
 # another value replays in full, and `reprocess` refuses it or plans it.
-Base.@nospecializeinfer function _rk_design_kept_scalars(@nospecialize(rk::RKBRMI), @nospecialize(replay::RKBRMI),
+Base.@nospecializeinfer function _rk_design_kept_scalars(@nospecialize(rk::RKBRMI), priors,
         @nospecialize(design), @nospecialize(columns))
-    priors = _rk_prior_reads(_rk_retained_program(rk), _rk_data_response_names(replay.plan),
-        _rk_placeholder_names(replay.plan))
     kept = Pair{Symbol,Any}[]
     for name in keys(_rk_fitted_scalars(rk))
         _brm_df_has_column(design, name) && (name in priors || !haskey(columns, name)) &&
-            push!(kept, name => _brm_df_column(design, name))
+            push!(kept, name => deepcopy(_brm_df_column(design, name)))
     end
     kept
 end

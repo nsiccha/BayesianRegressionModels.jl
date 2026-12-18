@@ -526,15 +526,33 @@ function _brm_data_value(x::NamedColumn)
     backing = parent(x)
     backing isa DataColumn ? parent(backing) : nothing
 end
-function _brm_data_value(x::ExprColumn)
-    args = map(_brm_data_value, getargs(x))
+_brm_data_value(x::ExprColumn) = _brm_data_value(_brm_data_value, x)
+function _brm_data_value(read, x::ExprColumn)
+    args = map(read, getargs(x))
     any(isnothing, args) && return nothing
-    kwargs = map(_brm_data_value, getkwargs(x))
+    kwargs = map(read, getkwargs(x))
     any(isnothing, values(kwargs)) && return nothing
     f = getf(x)
     # `x .* w` and `exp.(A)` are the plain nodes of `*` and `exp`.
     _brm_is_dotted(x) && isempty(kwargs) && _brm_is_elementwise_builtin(f) ?
         broadcast(f, args...) : f(args...; kwargs...)
+end
+
+# A column can supply new predictor rows and still belong to a prior
+# fitted on the original rows. Live replay has the original inputs. A
+# saved fit can supply the argument itself, e.g. mean(x) without x.
+_brm_prior_data_value(x) = _brm_data_value(x)
+_brm_prior_data_value(x::ExprColumn) = _brm_data_value(_brm_prior_data_value, x)
+function _brm_prior_data_value(x::NamedColumn)
+    value = _brm_data_value(x)
+    value isa AbstractArray ? _brm_fit_input_source(name(x), value) : value
+end
+function _brm_prior_data_value(target, tag, arg)
+    frozen = _brm_frozen_replay()
+    frozen === nothing && return _brm_data_value(arg)
+    key = (tag, target)
+    frozen.fits !== nothing && haskey(frozen.fits, key) && return frozen.fits[key]
+    _brm_prior_data_value(arg)
 end
 
 # A vector prior owns its axis. Its constructor's data are hyperparameters,
@@ -614,8 +632,8 @@ function _brm_mvnormal_parts(target, op; prefix)
         "$prefix: `$target ~ MvNormal(...)` takes `MvNormal(mu, scale)`, `MvNormal(Σ)` or ",
         "`MvNormal(n, σ)`; got $(length(args)) positional arguments.")
     mu_arg, scale_arg = length(args) == 2 ? (args[1], args[2]) : (nothing, only(args))
-    mu_val = _brm_data_value(mu_arg)
-    scale_val = _brm_data_value(scale_arg)
+    mu_val = _brm_prior_data_value(target, :mvnormal_mean, mu_arg)
+    scale_val = _brm_prior_data_value(target, :mvnormal_scale, scale_arg)
 
     n = nothing
     if mu_arg === nothing || mu_val isa Integer

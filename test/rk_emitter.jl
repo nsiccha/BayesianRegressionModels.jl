@@ -586,6 +586,14 @@ end
         prop .~ Beta.(10.0 * mu, (1 .- mu) * 10.0)
     end
     @test only(BRM._brm_rk_plan(brmi).responses).scale == 10.0
+    # An inline concentration is still a computed value (brm-use, ordinary
+    # readers of named formula values).
+    inline = @brm dfp begin
+        logit(mu) ~ 1 + x
+        a ~ Normal(0, 1)
+        prop .~ Beta.(mu * exp(a), (1 .- mu) * exp(a))
+    end
+    @test BRM._brm_rk_plan(inline) isa BRM._RKValuePlan
 end
 
 @stestset "group-B student-t plan shapes" begin
@@ -3079,41 +3087,43 @@ end
 end
 
 # Slice-2 group-A scope edges of the formula route (per the rk:brm scoping
-# answer): no weights/evidence on the new triples, logit-only Beta mu,
-# log-only Beta kappa predictor, and identical kappa in both Beta positions.
+# answer): no weights/evidence on the probit and cloglog triples.
 # An inline computed probability or shape (an inline cloglog, `probit(eta)`,
 # `mu + kappa`) is a model value the value route plans, as its assigned twin.
+# So is a `Beta` outside the formula route's one law (logit mean, one scalar or
+# log-link concentration, no weights); test/rk_beta_values.jl checks the
+# densities and gradients of these models.
 @stestset "fail closed: group-A scope edges" begin
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         probit(p) ~ 1 + x
         b .~ weighted.(Bernoulli.(p), fweights(n))
     end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
         prop .~ weighted.(Beta.(mu * kappa, (1 .- mu) * kappa), fweights(n))
-    end)
+    end) == "prop .~ weighted.(Beta.(mu * kappa, (1 .- mu) * kappa), n)"
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         cloglog(p) ~ 1 + x
         b .~ truncated.(Binomial.(h, p); lower=0, upper=2)
     end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    @test value_observation(@brm dfp begin
         probit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
         prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)
-    end)
+    end) == "prop .~ Beta.(mu * kappa, (1 .- mu) * kappa)"
     # An inline inverse cloglog is a computed probability: the value route.
     # Its negation is the fused broadcast `(-).(x)` (test/rk_fused_negation.jl).
     @test value_observation(@brm df begin
         eta ~ 1 + x
         b .~ Bernoulli.(1 .- exp.(-exp.(eta)))
     end) == "b .~ Bernoulli.(1 .- exp.((-).(exp.(eta))))"
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ Gamma(2.0, 1000.0)
         kappa2 ~ Gamma(2.0, 1000.0)
         prop .~ Beta.(mu * kappa, (1 .- mu) * kappa2)
-    end)
+    end) == "prop .~ Beta.(mu * kappa, (1 .- mu) * kappa2)"
     # Shapes that are not the mean-concentration form are ordinary values.
     @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
@@ -3136,36 +3146,35 @@ end
         kappa ~ Gamma(2.0, 1000.0)
         prop .~ Beta.(logistic.(mu) * kappa, (1 .- logistic.(mu)) * kappa)
     end), "prop .~ Beta.(")
-    # Kappa submodel must be log-link (only log inverts into (0, Inf)).
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    # A concentration with another link, whose values must be positive.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         kappa ~ 1 + z
         prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
-    end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)"
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         logit(kappa) ~ 1 + z
         prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)
-    end)
-    # The complement names the location: a swapped complement fails closed.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- mu) .* kappa)"
+    # The complement reads the concentration.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
         prop .~ Beta.(mu .* kappa, (1 .- kappa) .* kappa)
-    end)
-    # The location predictor cannot feed the kappa slot too (the
-    # log-link pin fires first).
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- kappa) .* kappa)"
+    # The location stands in for the concentration.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         prop .~ Beta.(mu .* mu, (1 .- mu) .* mu)
-    end)
-    # A third referenced predictor fits neither slot.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm dfp begin
+    end) == "prop .~ Beta.(mu .* mu, (1 .- mu) .* mu)"
+    # The complement reads a third predictor.
+    @test value_observation(@brm dfp begin
         logit(mu) ~ 1 + x
         log(kappa) ~ 1 + z
         log(extra) ~ 1 + x
         prop .~ Beta.(mu .* kappa, (1 .- extra) .* kappa)
-    end)
+    end) == "prop .~ Beta.(mu .* kappa, (1 .- extra) .* kappa)"
 end
 
 @stestset "Student-t numeric scalar data degrees of freedom" begin
@@ -4702,6 +4711,21 @@ mmgrdf = (;
     @test gather.addressee === :r_mu_mm__g1__g2
     @test eq.columns[:g1] == ["a", "a", "b", "c", "b", "a"]
     @test eq.columns[:g2] == ["b", "c", "c", "a", "a", "b"]
+    # BRM 0.2.503: an ID gives even a single intercept the shared block.
+    named = BRM._brm_rk_plan(@brm df begin
+        mu ~ 1 + x + (1 | ID | mm(g, h))
+        s ~ Exponential(1)
+        y .~ Normal.(mu, s)
+    end)
+    nb = only(named.ranef_buckets)
+    @test nb.id === :ID
+    @test nb.kind === :correlated
+    @test nb.lkj_eta == 1.0
+    @test nb.grouping.form === :mm
+    @test nb.grouping.columns == (:g, :h)
+    @test [(m.predictor, m.coefficient) for m in nb.margins] ==
+        [(:mu, :Intercept)]
+    @test only(named.predictors).terms[end].options.bucket_id === :ID
     # Weighted + raw spellings ride the payload; the symbol mirrors SB.
     wt = BRM._brm_rk_plan(@brm mmgrdf begin
         mu ~ 1 + x + (1 | mm(g1, g2; weights=(w1, w2)))
@@ -5017,12 +5041,12 @@ end
 end
 
 @stestset "fail closed: ranef draws-regime battery" begin
-    # `|ID|` over mm(...) is rejected (mirrors SB: one shared block).
-    rk_throws_admission("already defines one shared") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 | ID | mm(g, h))
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
+    # One ID cannot name two mm calls with different membership weights.
+    rk_throws_admission("conflicting grouping factors") do
+        BRM._brm_rk_plan(@brm mmgrdf begin
+            mu ~ 1 + x + (1 | ID | mm(g1, g2))
+            log(sigma) ~ 1 + (1 | ID | mm(g1, g2; weights=(w1, w2)))
+            y .~ Normal.(mu, sigma)
         end)
     end
     # refused: one `|ID|` names one grouping (mirrors SB's one bucket per ID).
@@ -5352,6 +5376,16 @@ end
     @test sort!([p.name for p in plan.parameters]) == [:mu1, :mu2]
     @test plan.columns[:y] == dfmix.y
 
+    # A Beta mixture reads the same mean-concentration products.
+    brmi = @brm dfp begin
+        logit(mu) ~ 1 + x
+        prop .~ MixtureModel.(vcat.(Beta.(mu * 5.0, (1 .- mu) * 5.0),
+            Beta.(10.0 .* mu, 10.0 .* (1 .- mu))), Ref([0.4, 0.6]))
+    end
+    components = only(BRM._brm_rk_plan(brmi).responses).mixture_components
+    @test [(c.family, c.location, c.scale) for c in components] ==
+        [(:beta_logit, :mu, 5.0), (:beta_logit, :mu, 10.0)]
+
     # All-scalar Poisson mixture: zero predictors, param anchor.
     dfpois = (; y=[0, 1, 3, 5, 2])
     brmi = @brm dfpois begin
@@ -5458,9 +5492,11 @@ end
     @test Set(p.name for p in plan.regression.predictors) == Set((:w,:mu))
     @test length(plan.regression.ranef_buckets) == 2
     source = value_observation(model)
-    @test occursin("MixtureModel.",source)
-    @test occursin("vcat_.(1 .- w, w)",source)
-    @test !occursin("Ref",source)
+    # brm-use, finite mixtures: both the components and the linked weights
+    # form a vector for each observation.
+    @test occursin("MixtureModel.(vcat.(Normal.(mu, sigma), Normal.(mu, tau))", source)
+    @test occursin("vcat.(1 .- w, w)", source)
+    @test !occursin("Ref", source)
 end
 
 @stestset "fail closed: mixture" begin

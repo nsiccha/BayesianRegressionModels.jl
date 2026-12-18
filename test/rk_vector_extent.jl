@@ -33,10 +33,26 @@ include("rk_source_roundtrip.jl")
         grown = BRM._rk_fitted_replay(builder(window), window, state;
             coordinates=:growing)
         @test coordinate_names(grown.model.layout) == coordinate_names(fresh.model.layout)
+        # A growing SMC window also compares its source with the carried fit.
+        @test BRM._rk_identity_statements(grown) == BRM._rk_identity_statements(fitted)
         smaller = merge(window, (; n=1, axis=zeros(2), block=[1, 1]))
         @test_throws r"cannot remove fitted coordinates" BRM._rk_fitted_replay(
             builder(smaller), smaller, state; coordinates=:growing)
     end
+end
+
+@testset "An extent input also read by a prior keeps its fitted value" begin
+    builder = @brm begin
+        a ~ Normal(sum(axis), 1)
+        z[1:length(axis)] .~ Normal.(0, 1)
+        y .~ Normal.(z .+ a, 1)
+    end
+    training = (; axis=[1.0, 2.0], y=[0.1, 0.3])
+    fitted = RKBRMI(builder(training))
+    state = brm_fitted_state(fitted)
+    changed = merge(training, (; axis=[1.0, 3.0]))
+    @test_throws "changes the fitted RK program" RKBRMI(builder(changed), state)
+    @test_throws "changes the fitted RK program" reprocess(fitted, changed)
 end
 
 @testset "A computed extent cannot alias an equal scalar data input" begin

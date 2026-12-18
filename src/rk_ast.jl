@@ -193,9 +193,10 @@ function _rk_source_data_columns(plan, source::_RKSourceInputs; frozen=nothing)
             "RK source: vector extent input `$name` collides with another binding")
         columns[name] = value
     end
-    # A number the program reads by name is an input of it. A name bound to a
-    # number pins a declaration of that name, so those are never inputs.
+    # Numeric scalars and whole predictor matrices bind by name. An input
+    # must neither pin a declaration nor replace a frozen fit-role copy.
     for (name, value) in _rk_input_bindings(plan)
+        frozen !== nothing && haskey(frozen.inputs, name) && continue
         name in source.scalar_inputs && !haskey(columns, name) && (columns[name] = value)
     end
     # A generated input may size a declaration, which no value read counts.

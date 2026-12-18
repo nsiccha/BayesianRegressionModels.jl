@@ -1230,6 +1230,12 @@ function _rk_beta_shape_args(args, candidates::Vector{Symbol},
     concentration, concentration_predictor, location
 end
 
+# A broadcast observation preserves Julia's distinction between a scalar
+# concentration multiplying a predictor (*) and two predictors combined
+# row by row (.*). Both spell the two factors of a Beta shape.
+_rk_beta_product(x) = x isa ExprColumn &&
+    getf(x) in (*, _brm_julia_product, _brm_dotted_product)
+
 # Split one `Beta` position into its two factors: a bare product, no
 # keywords. Orientation (which factor is mu-side) happens in
 # `_rk_beta_orient_factors`, so either multiplication order admits. The
@@ -1237,7 +1243,7 @@ end
 # unidentified (the Gamma `<location>` precedent).
 function _rk_beta_split_product(position, predictor::Union{Symbol,AbstractString},
         response::Symbol, which::String)
-    position isa ExprColumn && getf(position) === (*) ||
+    _rk_beta_product(position) ||
         error("RK backend: response `$response` `Beta` $which argument " *
               "must be a product (`$predictor*kappa` / " *
               "`(1-$predictor)*kappa`)")
@@ -2395,7 +2401,7 @@ end
 
 # A bare two-factor product, or `nothing` (the caller reports the form).
 function _rk_mixture_beta_factors(position)
-    position isa ExprColumn && getf(position) === (*) || return nothing
+    _rk_beta_product(position) || return nothing
     isempty(getkwargs(position)) || return nothing
     pargs = getargs(position)
     length(pargs) == 2 || return nothing
@@ -3307,11 +3313,11 @@ function _rk_fit_twin!(derived::Vector{_RKDerivedSpec},
 end
 
 # The fit-role input of `vname`, bound to `values` (already the training
-# values on a frozen replay). `columns` are the plan's bound columns: a
-# regression plan's, or a value plan's (`_RKValuePlan`), which hold any value.
+# values on a frozen replay). A whole matrix binds alongside the other
+# named inputs. Only vectors belong in the regression column dictionary.
 function _rk_fit_input!(derived::Vector{_RKDerivedSpec},
         columns::AbstractDict{Symbol}, taken::Set{Symbol},
-        vname::Symbol, values::AbstractVector)
+        vname::Symbol, values::AbstractArray)
     label = _rk_fit_label(vname)
     for spec in derived
         spec.label === label && return spec.name
@@ -7850,7 +7856,7 @@ function _rk_plan_vector_parameters!(prepared, data::AbstractDict,
             push!(specs, _RKVectorParameter(name, :elementwise, (element,), n, name, extent, spelled))
         elseif prior.callable isa Type && prior.callable <: MvNormal
             push!(specs, _rk_mvnormal_parameter(name, prior, prepared, data,
-                consts, aliases, parameters, assign_names))
+                consts, aliases, parameters, assign_names, taken))
         elseif prior.callable isa _BRMMatrixMarker
             push!(specs, _rk_matrix_parameter(name, prior, data, consts, aliases,
                 parameters, assign_names, taken))
@@ -7920,13 +7926,27 @@ function _rk_vector_prior_length(name, len, data, consts)
     _brm_declared_vector_length(name, value; prefix="RK backend")
 end
 
+# A diagonal covariance supplies variances. On replay, the frozen argument
+# can already be the vector of standard deviations, so read the expression.
+function _rk_variance_source(target, arg, data)
+    arg isa _BRMPreparedExpr && arg.callable === Diagonal && length(arg.args) == 1 ||
+        return nothing
+    v = only(arg.args)
+    v isa _BRMPreparedRef && get(data, v.name, nothing) isa AbstractVector{<:Real} ||
+        return nothing
+    replay = _brm_frozen_replay()
+    replay !== nothing && replay.fits !== nothing &&
+        haskey(replay.fits, (:literal_prior_scale, target)) && return nothing
+    v.name
+end
+
 # `name ~ MvNormal(...)` (decision `187g4va`), read by `_brm_mvnormal_parts`
 # exactly as SBBRMI reads it: a covariance matrix is RKPPL's one-draw
 # `name[1:n] ~ MvNormal(mean, Σ)`; every other scale is independent normals,
-# `name[1:n] .~ Normal.(mean, σ)`. Data values enter as literals, except a
-# data column used as the mean, which is referenced by its own name.
+# `name[1:n] .~ Normal.(mean, σ)`. A data vector for the mean or scale,
+# or a data covariance matrix, supplies its size as a whole array.
 function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
-        parameters, assign_names)
+        parameters, assign_names, taken)
     op = _named_op(prepared.source_operations[target])
     (; n, mean, mean_arg, scale) = _brm_mvnormal_parts(target, last(getargs(op, 2));
         prefix="RK backend")
@@ -7935,17 +7955,18 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
     mean_source = mean_arg isa NamedColumn && parent(mean_arg) isa DataColumn &&
         _rk_data_array(name(mean_arg), data) ? name(mean_arg) : nothing
     scale_arg = last(prior.args)
+    variance_source = _rk_variance_source(target, scale_arg, data)
     scale_source = scale_arg isa _BRMPreparedRef && _rk_data_array(scale_arg.name, data) &&
-        !(scale isa Diagonal) ? scale_arg.name : nothing
+        !(scale isa Diagonal) ? scale_arg.name : variance_source
     # A data array sizes the parameter as it does in the Stan program.
     extent = isnothing(mean_source) && isnothing(scale_source) ? nothing :
-        Symbol(target, :_length)
+        _rk_ast_fresh_name(string(target, "_length"), taken)
     extent_source = !isnothing(mean_source) ?
-        _BRMPreparedExpr(length, (_BRMPreparedRef(mean_source, :vector),), (;)) :
+        _BRMPreparedExpr(length, (_BRMPreparedRef(mean_source, :whole),), (;)) :
         !isnothing(scale_source) ?
             (covariance ?
-                _BRMPreparedExpr(size, (_BRMPreparedRef(scale_source, :matrix), 1), (;)) :
-                _BRMPreparedExpr(length, (_BRMPreparedRef(scale_source, :vector),), (;))) :
+                _BRMPreparedExpr(size, (_BRMPreparedRef(scale_source, :whole), 1), (;)) :
+                _BRMPreparedExpr(length, (_BRMPreparedRef(scale_source, :whole),), (;))) :
         nothing
     extent_spelled = extent_source === nothing ? nothing : (; extent_source)
     mu = mean === :zero ? (covariance ? Expr(:call, :zeros, something(extent, n)) : 0.0) :
@@ -7958,7 +7979,8 @@ function _rk_mvnormal_parameter(target, prior, prepared, data, consts, aliases,
         sigma = isnothing(scale_source) ? Expr(:vcat, rows...) : _rk_prior_array_name(scale_source)
         return _RKVectorParameter(target, :mvnormal, (mu, sigma), n, target, extent, extent_spelled)
     end
-    sigma = scale isa Diagonal ? literal(sqrt.(diag(scale))) :
+    sigma = !isnothing(variance_source) ? _rk_ast_dotted(:sqrt, _rk_prior_array_name(variance_source)) :
+        scale isa Diagonal ? literal(sqrt.(diag(scale))) :
         scale isa UniformScaling ? sqrt(Float64(scale.λ)) :
         scale isa AbstractVector ? (isnothing(scale_source) ? literal(scale) :
             _rk_prior_array_name(scale_source)) :
@@ -9562,17 +9584,16 @@ preparation on both regression routes. The extension emits and binds the
 current RKPPL surface; unsupported formula terms fail with RK attribution.
 """
 Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRMI),
-        @nospecialize(known_scalars::Ref{Any}=Ref{Any}(nothing)))
+        @nospecialize(known_scalars::Ref{Any}=Ref{Any}(nothing)), @nospecialize(data_assignments=()))
     prefix = "RK backend"
     # A kernel(...) model routes to the panel kernel planner; it has no
     # top-level observation, so it must not enter the GLM flow below.
-    isempty(_rk_kernel_ops(brmi)) || return _brm_rk_composed_kernel_plan(brmi)
+    isempty(_rk_kernel_ops(brmi)) || return _brm_rk_composed_kernel_plan(brmi, data_assignments)
     observations = _brm_direct_observation_list(brmi; prefix, require_observation=false)
     keys = Symbol[observation.key for observation in observations]
     length(unique(keys)) == length(keys) || error(
         "$prefix: multi-response observation names must be unique")
-    program = _brm_prepare_program(
-        brmi; context=_brm_backend_context(brmi; retain_mm_sources=true))
+    program = _rk_prepare_program(brmi, data_assignments)
     submodels = _rk_prepare_submodel_values(program)
     !isempty(submodels) && return _brm_rk_value_plan(brmi, program, observations; submodels)
     # A model consisting of priors and assignments still has a program.
@@ -9713,7 +9734,7 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     columns = Dict{Symbol,AbstractVector}()
     derived = _RKDerivedSpec[]
     taken = union(Set{Symbol}(predictor_order), parameter_names,
-        assignment_names, Set{Symbol}(spec.name for spec in vector_specs))
+        assignment_names, Set{Symbol}(spec.name for spec in vector_specs), Base.keys(context.data))
     components = _rk_predictor_components(brmi, context, predictor_order,
         columns, derived, taken, parameters)
     predictor_specs, prior_specs = components.predictors, components.priors
@@ -10063,9 +10084,11 @@ Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRM
     _rk_gate_name_hygiene!(predictor_specs, parameters, assignments,
         derived, columns, response_specs,
         [vector_specs; implicit_vectors; components.vectors])
+    inputs = _rk_predictor_inputs(context.data, predictor_specs)
+    prior_reads = _rk_prior_read_values!(derived, columns, inputs, taken, prepared,
+        context.data, prior_specs)
     _RKStructuralPlan(response_specs, predictor_specs, prior_specs,
         parameters, assignments, derived, columns, n_obs, ranef_buckets,
         [vector_specs; implicit_vectors; components.vectors],
-        r2d2_specs, hs_specs, _rk_predictor_inputs(context.data, predictor_specs),
-        _rk_prior_read_values!(derived, columns, taken, prepared, context.data, prior_specs))
+        r2d2_specs, hs_specs, inputs, prior_reads)
 end
