@@ -10,13 +10,17 @@
 # (`_rk_fitted_definitions`). The structural emitter writes these definitions
 # first, in this order (`:_rk_data_assignment`).
 # `scalar_constants=false` writes a scalar field a constant reads into the program
-# as its value.
-function _rk_attach_data_assignments!(plan, assignments, constants; scalar_constants::Bool=true)
+# as its value. A set of input names does so for those inputs alone.
+function _rk_attach_data_assignments!(plan, assignments, constants;
+        scalar_constants::Union{Bool,AbstractSet{Symbol}}=true)
     isempty(assignments) && return plan
     _rk_attach_data_assignments!(_rk_plan_derived(plan), plan.columns,
         _rk_plan_taken(plan), assignments, constants; scalar_constants)
     plan
 end
+_rk_scalar_constant(scalar::Bool, _input) = scalar
+_rk_scalar_constant(literal::AbstractSet{Symbol}, input) =
+    !(input isa NamedColumn && name(input) in literal)
 
 _rk_plan_taken(plan::_RKStructuralPlan) = union!(Set{Symbol}(keys(plan.columns)),
     keys(_rk_input_bindings(plan)), keys(_rk_generated_inputs(plan)),
@@ -28,7 +32,8 @@ _rk_plan_taken(plan::_RKValuePlan) = union!(_rk_plan_taken(plan.regression),
     keys(plan.columns), (a.name for a in plan.assignments))
 
 function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
-        taken::Set{Symbol}, assignments, constants; scalar_constants::Bool=true)
+        taken::Set{Symbol}, assignments, constants;
+        scalar_constants::Union{Bool,AbstractSet{Symbol}}=true)
     by_name = Dict{Symbol,Any}(a.name => a for a in assignments)
     constant_nodes = Dict{Symbol,Any}(c.name => c.node for c in constants)
     constant_values = Dict{Symbol,Any}(c.name => c.value for c in constants)
@@ -68,7 +73,7 @@ function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
         node = constant_nodes[key]
         spec = first(getargs(node))
         inputs = map(input -> _rk_constant_fit_input!(derived, columns, taken, input;
-                scalar=scalar_constants), Base.tail(getargs(node)))
+                scalar=_rk_scalar_constant(scalar_constants, input)), Base.tail(getargs(node)))
         evaluate = _RKConstantEvaluator(key, spec.evaluate, constant_values[key])
         push!(derived, _RKDerivedSpec(key, Expr(:_rk_data_assignment,
             Expr(:call, _rk_whole_call(evaluate, length(inputs), ()), inputs...)), key))

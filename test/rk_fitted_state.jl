@@ -1199,6 +1199,69 @@ end
     @test BRM._brm_rk_binding_parts(rk).data == BRM._brm_rk_binding_parts(written).data
 end
 
+module MemberConstantModels
+using BayesianRegressionModels, Distributions
+@brm function offset(entry)
+    c = constant(entry.scale)
+    z = entry.x .- c
+    b ~ Normal(0, 1)
+    return sum(z) * b
+end
+# The member's prior reads the number its constant reads.
+@brm function prior_offset(entry)
+    c = constant(entry.scale)
+    z = entry.x .- c
+    b ~ Normal(log(entry.scale), 1)
+    return sum(z) * b
+end
+end
+
+@stestset "members whose constants read different numbers share one program" begin
+    # Each member's constant reads its own record's number. The numbers are
+    # then data of one program; an earlier BRM gave the members different
+    # programs and refused the collection.
+    build = brm(quote
+        for entry in records
+            blocks[entry.id] ~ offset(entry)
+        end
+        y .~ Normal.(blocks, 1)
+    end; mod=MemberConstantModels)
+    records(a, b; u=[1.0, 2.0]) = (; y=[0.1, 0.2],
+        records=[(id=:a, scale=a, x=u), (id=:b, scale=b, x=[0.5, 1.0])])
+    rk = RKBRMI(build(records(1.0, 4.0)))
+    other = RKBRMI(build(records(2.0, 5.0)))
+    # Their numbers are fitted values, as a centering mean is: the checkpoints
+    # of the two fits stay apart, while their SVI source, which hashes the
+    # program alone, is one.
+    @test brm_fitted_state(rk).program == brm_fitted_state(other).program
+    @test BRM._brm_rk_binding_identity(rk, "t") != BRM._brm_rk_binding_identity(other, "t")
+    @test BRM._brm_svi_source_id(rk) == BRM._brm_svi_source_id(other)
+    design = records(1.0, 4.0; u=[3.0, 1.0])
+    free = check_data_free(build, brm_fitted_state(rk), rk, design; want=:blocks)
+    check_data_free(build, brm_fitted_state(free), rk, design; want=:blocks)
+    # Equal numbers keep the program BRM wrote before, with the number in it.
+    same = RKBRMI(build(records(2.0, 2.0)))
+    @test brm_fitted_state(same).program != brm_fitted_state(rk).program
+    @test any(line -> occursin("2.0", line), brm_fitted_state(same).program)
+    @test !any(line -> occursin("4.0", line), brm_fitted_state(rk).program)
+    # When the member's prior reads the number as well, it is also a prior
+    # input of its record, which a replay checks (0.3.66). The members still
+    # share one program; the two fits' states differ only in those inputs.
+    priors = brm(quote
+        for entry in records
+            blocks[entry.id] ~ prior_offset(entry)
+        end
+        y .~ Normal.(blocks, 1)
+    end; mod=MemberConstantModels)
+    first_fit, second_fit = RKBRMI(priors(records(1.0, 4.0))), RKBRMI(priors(records(2.0, 5.0)))
+    statements(fit) = BRM._rk_program_statements(BRM._rk_retained_program(fit))
+    @test statements(first_fit) == statements(second_fit)
+    prior_input = startswith("component prior input: ")
+    a, b = brm_fitted_state(first_fit).program, brm_fitted_state(second_fit).program
+    @test any(prior_input, a) && a != b
+    @test filter(!prior_input, a) == filter(!prior_input, b)
+end
+
 @stestset "scalar replay re-exports mixed constants and resampled groups" begin
     build = brm(quote
         anchor_fit = constant(mean(reference) + anchor)
