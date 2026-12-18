@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.55
+
+- RKBRMI builds a model whose response negates a model value inline, such as
+  `t .~ Exponential.(w .* exp.(-eta))` with `eta ~ 1 + x`. Since 0.3.17 it
+  refused these with "calls `-.`, which is neither a built-in value function
+  nor defined in the model module", unless a definition named the negated value
+  first. The same holds inside `interval_censored` and for
+  `Bernoulli.(-expm1.(-exp.(eta)))`.
+- **Breaking:** RKBRMI needs ReactiveKernelsPPL 0.2.70 or later, which reads
+  the negation. Move its pin with the BRM pin.
+
 ## 0.3.54
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.73 or later. Move its pin

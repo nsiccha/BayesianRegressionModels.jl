@@ -777,7 +777,10 @@ const PINS = [
     # RKPPL 0.2.51 (df813c12) lists both observed outcomes of a joint law.
     # RKPPL 0.2.52 (1763d59d) lists generated sampled sites by their authored
     # paths so replay can retain independent draws inside a component.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"),  # master
+    # RKPPL 0.2.70 (713c8eb3) reads an operator broadcast written as a function,
+    # `(-).(x)`, inside a response as `.-x`. RKBRMI writes a model value's
+    # negation that way (test/rk_fused_negation.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "713c8eb3cfad2b28f74644bfab2fb3ed00564aad"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
