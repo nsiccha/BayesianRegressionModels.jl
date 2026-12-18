@@ -141,9 +141,11 @@ end
 # 1×2 row `r` along the rows. RKBRMI refused a data matrix there, as a column
 # "outside a reduction" or an unknown name (todo
 # `BayesianRegressionModels:bound-refusals/todos/2026-12-18T03-48-43-362-0yywtb8`).
-# SBBRMI does not build the column and row shapes yet (todo
-# `BayesianRegressionModels:bound-refusals/todos/2026-12-18T12-30-27-511-0w6nxbd`),
-# so those are checked against the oracle alone.
+# SBBRMI refused the column and the row (todo
+# `BayesianRegressionModels:bound-refusals/todos/2026-12-18T12-30-27-511-0w6nxbd`):
+# a Stan matrix variate takes each argument whole, so it now repeats them to
+# the declared shape. Both restrictions were their lowering's own, which
+# `no_unexplained_restrictions` does not keep.
 @stestset "a declared matrix's law reads a data matrix beside a parameter" begin
     d = (; explicit_rows..., n=6, r=[0.5 1.5])
     entry(u, names, label) = [u[coordinate(names, Symbol(label, ".", i, ".", j))]
@@ -159,7 +161,8 @@ end
         m ~ Normal(0.0, 1.0)
         C[1:n, 1:2] .~ Normal.(m .* x, 1.0)
         R[1:n, 1:2] .~ Normal.(m .* r, 1.0)
-        y .~ Normal.(m .+ C[:, 1] .+ R[:, 2], 0.5)
+        D[1:n, 1:2] .~ Normal.(x, r)
+        y .~ Normal.(m .+ C[:, 1] .+ R[:, 2] .+ D[:, 1], 0.5)
     end
     points(n) = (collect(range(-0.4, 0.5; length=n)), [0.3 * sin(1.7k) + 0.05k for k in 1:n])
     @testset "a data matrix entry by entry" begin
@@ -181,13 +184,68 @@ end
         backend, problem = consumer_problem(along)
         names = coordinate_names(backend.model.layout)
         oracle(u) = let m = u[coordinate(names, :m)], C = entry(u, names, "C"),
-                R = entry(u, names, "R")
+                R = entry(u, names, "R"), D = entry(u, names, "D")
             logpdf(Normal(0.0, 1.0), m) + total(m .* d.x, 1.0, C) +
-                total(m .* d.r, 1.0, R) + total(m .+ C[:, 1] .+ R[:, 2], 0.5, d.y)
+                total(m .* d.r, 1.0, R) + total(d.x, d.r, D) +
+                total(m .+ C[:, 1] .+ R[:, 2] .+ D[:, 1], 0.5, d.y)
         end
+        # SBBRMI repeats a model value's column or row to the declared shape
+        # in Stan and ships a data argument repeated.
+        stan_code = explicit_stan(along)
+        @test occursin("rep_matrix(to_vector((m .* x)), C_n)", stan_code)
+        @test occursin("rep_matrix(to_row_vector((m .* r)), R_m)", stan_code)
+        stan = consumer_stan(along, "julia_syntax_explicit_element_along")
+        mapping = [name => string(name) for name in names]
         for u in points(length(names))
             check_consumer_point(problem, u, oracle)
+            check_consumer_stan(problem, stan, mapping, backend, u)
         end
+    end
+end
+
+# `restricted.(D, lo, hi)` on a declared matrix bounds each entry as it does a
+# declared vector's, `D(...; lower=lo, upper=hi)` with bounds broadcast against
+# the declaration: a number, a column `lo` for every column, a 1×2 row `cap`
+# for every row, a matrix entry by entry. Both backends refused it, even with a
+# literal bound (todo
+# `BayesianRegressionModels:bound-refusals/todos/2026-12-18T12-30-27-509-0mwboxq`):
+# the declared vector's rewrite to declaration bounds had no matrix twin, a
+# restriction `no_unexplained_restrictions` does not keep.
+@stestset "a declared matrix's restricted law bounds each entry" begin
+    d = (; explicit_rows..., n=6, r=[0.5 1.5], cap=[2.0 3.0], L=explicit_rows.X .- 1.0)
+    model = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        P[1:n, 1:2] .~ restricted.(Normal.(0.0, 1.0), 0.0, nothing)
+        B[1:n, 1:2] .~ restricted.(Normal.(m .* X, 1.0), lo, nothing)
+        T[1:n, 1:2] .~ restricted.(Normal.(m .* r, 1.0), nothing, cap)
+        Q[1:n, 1:2] .~ restricted.(Normal.(m, 1.0), L, L .+ 2.0)
+        y .~ Normal.(m .+ P[:, 1] .+ B[:, 2] .+ T[:, 1] .+ Q[:, 2], 0.5)
+    end
+    @test occursin("P[1:n, 1:2] .~ restricted.(Normal.(0.0, 1.0), 0.0, nothing)",
+        sprint(show, model))
+    entry(u, names, label) = [u[coordinate(names, Symbol(label, ".", i, ".", j))]
+        for i in 1:d.n, j in 1:2]
+    total(location, scale, value) = sum(logpdf.(Normal.(location, scale), value))
+    backend, problem = consumer_problem(model)
+    names = coordinate_names(backend.model.layout)
+    # `restricted` bounds the support without renormalizing the law: a lower
+    # bound is `lo + exp(u)`, an upper one `hi - exp(u)`, each with log
+    # Jacobian `u`, and both is `lo + (hi - lo) * logistic(u)`.
+    oracle(u) = let m = u[coordinate(names, :m)], uP = entry(u, names, "P"),
+            uB = entry(u, names, "B"), uT = entry(u, names, "T"), uQ = entry(u, names, "Q")
+        P, B, T = exp.(uP), d.lo .+ exp.(uB), d.cap .- exp.(uT)
+        Q = uniform_value.(uQ, d.L, d.L .+ 2.0)
+        logpdf(Normal(0.0, 1.0), m) + sum(uP) + sum(uB) + sum(uT) +
+            sum(uniform_logjac.(uQ, d.L, d.L .+ 2.0)) +
+            total(0.0, 1.0, P) + total(m .* d.X, 1.0, B) + total(m .* d.r, 1.0, T) +
+            total(m, 1.0, Q) + total(m .+ P[:, 1] .+ B[:, 2] .+ T[:, 1] .+ Q[:, 2], 0.5, d.y)
+    end
+    stan = consumer_stan(model, "julia_syntax_explicit_element_restricted")
+    mapping = [name => string(name) for name in names]
+    for u in (collect(range(-0.4, 0.5; length=length(names))),
+            [0.3 * sin(1.7k) + 0.05k for k in eachindex(names)])
+        check_consumer_point(problem, u, oracle)
+        check_consumer_stan(problem, stan, mapping, backend, u)
     end
 end
 
