@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.71
+
+- Reopening a saved RK fit (`RKBRMI(builder(design), state)`) no longer
+  confuses a data field with a value of the same name in the model's module. A
+  `constant(...)` input is a field of the data or else a value in scope. When
+  the design left out a field the fit had read, such as `scale` beside
+  `using Distributions` or `time`, which Base defines, the model took the value
+  in scope instead of the fitted one. It now uses the fitted value, as it does
+  for every other omitted field. The same holds for `reprocess` and
+  `rk_design_binder` on a reopened fit.
+
 ## 0.3.70
 
 - **Breaking:** RK no longer accepts `held_out`, even `held_out=()`. Remove
