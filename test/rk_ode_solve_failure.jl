@@ -152,12 +152,18 @@ end
     catch err
         err
     end
-    # Stan's RK45 returns a non-finite state past the blow-up, and the
-    # observation's density rejects the point (`normal_lpdf: Location
-    # parameter[2] is -nan, but must be finite!`).
-    println("STAN_REJECTION ", rejection === nothing ? "none" : sprint(showerror, rejection))
-    @test rejection isa ErrorException
-    @test occursin("log_density() failed", sprint(showerror, rejection))
-    @test occursin("must be finite", sprint(showerror, rejection))
+    # Stan rejects the point with a `std::domain_error`, which the pinned
+    # BridgeStan (test/Project.toml `[sources.BridgeStan]`) raises as
+    # `BridgeStan.StanDomainError`. Which check raises it depends on Stan's
+    # toolchain, and both come from the blow-up: on BridgeStan 2.9 RK45 stops
+    # at its step limit before output time 1 (`ode_rk45: Failed to integrate
+    # to next output time (1) in less than max_num_steps steps`); before, it
+    # returned a non-finite state that the observation's density rejected
+    # (`normal_lpdf: Location parameter[2] is -nan, but must be finite!`).
+    message = rejection === nothing ? "none" : sprint(showerror, rejection)
+    println("STAN_REJECTION ", message)
+    @test rejection isa BridgeStan.StanDomainError
+    @test occursin("log_density() failed", message)
+    @test occursin(r"Failed to integrate to next output time|must be finite", message)
     @test LogDensityProblems.logdensity(problem, bad) == -Inf
 end
