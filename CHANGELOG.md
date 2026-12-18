@@ -23,12 +23,12 @@ instead of failing at run time.
   for the other BRM helpers an RK program calls that met this refusal: the
   `shares(total)` and cell `Dirichlet` coordinates and densities, a cell
   vector argument, the centering cells, the `constant(...)` finiteness check
-  and the `rw(…; order = 2)` walk. Each of these now records the source of
-  the one method Julia calls, and BRM's ReactiveKernels extension hands it
-  to `jax_source` and `cpp_source` for that method. Before, the recorded
-  source was that of a second, untyped copy of each, defined in the
-  extension, which `cpp_source` does not read. Native results, refusals and
-  messages are unchanged.
+  and the `rw(…; order = 2, sum_to_zero = true)` walk. Each of these now
+  records the source of the one method Julia calls, and BRM's
+  ReactiveKernels extension hands it to `jax_source` and `cpp_source` for
+  that method. Before, the recorded source was that of a second, untyped
+  copy of each, defined in the extension, which `cpp_source` does not read.
+  Native results, refusals and messages are unchanged.
 
 ## 0.3.93
 
