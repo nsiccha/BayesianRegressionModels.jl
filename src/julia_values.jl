@@ -232,6 +232,9 @@ mutable struct _BRMJuliaValues
     pending::Bool
     # A backend is being built: every read is bound, or never will be.
     final::Bool
+    # Each statement written `restricted(...)`, as written, by name: this pass
+    # reads its declaration-bound law (`_brm_restricted_operations`).
+    restricted::Dict{Symbol,Any}
 end
 
 # The probe of a finished model: every declaration by name, so that a read
@@ -848,22 +851,10 @@ function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprCo
         state.pending = true
         return nothing
     end
-    detail = if shape isa _BRMLawProblem
-        shape.detail
-    elseif !target.observed || isnothing(target.size)
-        nothing
-    elseif !explicit
-        isempty(target.size) ? nothing :
-            "`$(target.name)` has $(prod(target.size)) " *
-            "$(prod(target.size) == 1 ? "entry" : "entries"), and one draw of " *
-            "`$(_brm_julia_law_name(f))` is a number"
-    elseif shape isa Tuple && !_brm_julia_broadcasts_to(shape, target.size)
-        "`$(target.name)` has $(prod(target.size)) " *
-        "$(prod(target.size) == 1 ? "entry" : "entries") and the laws have $(prod(shape))"
-    else
-        nothing
-    end
+    detail = _brm_julia_law_detail(target, f, shape, explicit)
     isnothing(detail) && return nothing
+    restricted = get(state.restricted, state.key, nothing)
+    isnothing(restricted) || return _brm_julia_restricted_law!(state, law, target, restricted)
     # Dots cannot fix a mismatch between the law and the response axes.
     statement = _brm_julia_law_text(lhs, written, explicit, nothing)
     hint = shape isa _BRMLawProblem ? _brm_julia_grouped_hint(state, lhs, law) : ""
@@ -876,6 +867,67 @@ function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprCo
     push!(state.issues, _BRMSyntaxIssue(:law, state.key, statement, statement,
         replacement, detail * hint))
     nothing
+end
+
+# What the target of laws of `shape` does not fit, in words, or `nothing`.
+function _brm_julia_law_detail(target, @nospecialize(f), @nospecialize(shape), explicit::Bool)
+    shape isa _BRMLawProblem && return shape.detail
+    (!target.observed || isnothing(target.size)) && return nothing
+    entries = "`$(target.name)` has $(prod(target.size)) " *
+        (prod(target.size) == 1 ? "entry" : "entries")
+    if !explicit
+        isempty(target.size) ? nothing :
+            entries * ", and one draw of `$(_brm_julia_law_name(f))` is a number"
+    elseif shape isa Tuple && !_brm_julia_broadcasts_to(shape, target.size)
+        entries * " and the laws have $(prod(shape))"
+    else
+        nothing
+    end
+end
+
+# A statement written `restricted(D, lower, upper)` is read here as its
+# declaration-bound law `D(...; lower, upper)` (`_brm_restricted_operations`),
+# and that law does not fit its target. The refusal quotes the statement as
+# written. If `D` fits the target without the bounds, the bounds are what does
+# not: `restricted` bounds a parameter's declaration, so its bounds can differ
+# by entry only on a declared vector, and a response's bounds are a truncation.
+function _brm_julia_restricted_law!(state::_BRMJuliaValues, law::ExprColumn, target,
+        statement::ExprColumn)
+    text = _brm_julia_statement_text(state.key, statement)
+    lhs, written = getargs(statement, 2)
+    kwargs = getkwargs(law)
+    unbounded = _brm_respelled(law, getargs(law)...;
+        (key => kwargs[key] for key in keys(kwargs) if !(key in (:lower, :upper)))...)
+    shape = _brm_julia_law_shape(unbounded, state; dotted=_brm_is_dotted(unbounded))
+    if ismissing(shape)
+        state.pending = true
+        return nothing
+    end
+    detail = _brm_julia_law_detail(target, getf(law), shape,
+        get(getkwargs(statement), :broadcast_observation, false))
+    isnothing(detail) && (detail = _brm_julia_restricted_detail(lhs, written, target))
+    push!(state.issues, _BRMSyntaxIssue(:law, state.key, text, text, "", detail))
+    nothing
+end
+
+# Why the bounds of `lhs ~ restricted(...)` do not fit, with the statements
+# that say what the model means: a truncation for a response, a declared size
+# for a vector parameter. Both are a change to the model, not a respelling, so
+# they stay out of the syntax report's replacement.
+function _brm_julia_restricted_detail(@nospecialize(lhs), written::ExprColumn, target)
+    base, bounds = _brm_restricted_parts(written)
+    args = (base, get(bounds, :lower, nothing), get(bounds, :upper, nothing))
+    spelling = _brm_spelling(written) | _BRM_DOTTED
+    wrapped(f) = _brm_spelled_column(f, args, (;), spelling)
+    truncation = _brm_julia_law_text(lhs, wrapped(truncated), true, nothing)
+    response = "a response's bounds are a truncation, which renormalizes the law on them: " *
+        "`$truncation`"
+    target.observed && !isnothing(target.size) && return "`restricted` bounds a " *
+        "parameter's declaration, and `$(target.name)` is data: " * response
+    "`restricted` bounds a parameter's declaration, and `$(target.name)` declares no " *
+        "size, so its bounds cannot differ by entry. As a vector parameter, it declares " *
+        "its size `n`: `$(_brm_julia_law_text(lhs, wrapped(restricted), true, "[1:n]"))`. " *
+        "As a response, " * response
 end
 
 # A single broadcast over a vector of vectors passes one vector to each
@@ -1191,30 +1243,31 @@ function _brm_julia_message(issues, locations)
 end
 
 """
-    _brm_julia_values(brmi; locations=()) -> BRMI
+    _brm_julia_values(brmi; locations=(), restricted=Dict()) -> BRMI
 
 Read every model-scope value of the finished model `brmi` as Julia reads it
 (this file's header): refuse the calls Julia does not define, with their dotted
 spellings, and give the whole-array calls Julia's meaning. A model whose code
 is Julia's already is returned as it is. `locations` names the source line of
-each statement, `(key, file, line)`, for the message. `final` says a backend
+each statement, `(key, file, line)`, for the message, and `restricted` each
+statement written `restricted(...)`, as written, by name. `final` says a backend
 is being built from `brmi`, so that no read is left for a later merge to bind.
 """
 Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); locations=(),
-        final::Bool=false)
+        final::Bool=false, restricted::Dict{Symbol,Any}=Dict{Symbol,Any}())
     previous = _brm_enter_task_local!(_BRM_BINDING_SYNTAX, !final)
     try
-        return _brm_check_julia_values(brmi, locations, final)
+        return _brm_check_julia_values(brmi, locations, final, restricted)
     finally
         _brm_leave_task_local!(_BRM_BINDING_SYNTAX, previous)
     end
 end
 Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRMI),
-        @nospecialize(locations), final::Bool)
+        @nospecialize(locations), final::Bool, restricted::Dict{Symbol,Any})
     entries = _brm_operation_entries(brmi)
     state = _BRMJuliaValues(_brm_model_shape_probe(entries), _BRMDeclarationTable{Any}(),
         _BRMSyntaxIssue[], _BRMOperandValues(), _BRMDeclarationTable{Any}(),
-        :model, nothing, false, final)
+        :model, nothing, false, final, restricted)
     resolved = Any[]
     for (key, op) in entries
         if op isa NamedColumn && parent(op) isa ExprColumn{<:Union{typeof(assign),typeof(~)}}

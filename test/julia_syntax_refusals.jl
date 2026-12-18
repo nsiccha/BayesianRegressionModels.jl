@@ -236,6 +236,75 @@ end
     end
 end
 
+# `restricted(D, lower, upper)` bounds a parameter's declaration; BRM reads it as
+# `D(...; lower, upper)`. Bounds that differ by entry need a declared vector,
+# `z[1:n] .~ restricted.(D, lo, hi)` (decision
+# `BayesianRegressionModels/decisions/2026-11-22T00-29-10-757-0gq7q09`), and a
+# response's bounds are a truncation. A refusal quotes the statement as the model
+# wrote it and names both, never the keyword form BRM reads, which it also
+# refuses (todo `BayesianRegressionModels/todos/2026-12-18T02-15-29-618-1c44tzt`).
+@testset "a restricted bound by entry is refused as written, with statements @brm builds" begin
+    d = refusal_rows
+    # An unbound target: a response left out, or a vector parameter.
+    message = refusal(() -> @brm(d, begin
+        m ~ Normal(0.0, 1.0)
+        z .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)
+        y .~ Normal.(m, 1.0)
+    end))
+    @test message !== nothing
+    if message !== nothing
+        @test occursin("`z .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)`", message)
+        @test occursin("`z .~ truncated.(Normal.(m .* x, 1.0), lo, nothing)`", message)
+        @test occursin("`z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)`", message)
+        @test !occursin("lower=", message)
+        @test !occursin("Write `", message)
+    end
+    # The keyword spelling of the bounds reads the same.
+    message = refusal(() -> @brm(d, begin
+        m ~ Normal(0.0, 1.0)
+        z .~ restricted.(Normal.(m .* x, 1.0); lower=lo)
+        y .~ Normal.(m, 1.0)
+    end))
+    @test message !== nothing &&
+        occursin("`z .~ restricted.(Normal.(m .* x, 1.0); lower=lo)`", message) &&
+        occursin("`z .~ truncated.(Normal.(m .* x, 1.0), lo, nothing)`", message) &&
+        occursin("`z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)`", message)
+    # Both statements the message names build.
+    @test refusal(() -> @brm(d, begin
+        m ~ Normal(0.0, 1.0)
+        z .~ truncated.(Normal.(m .* x, 1.0), lo, nothing)
+        y .~ Normal.(m, 1.0)
+    end)) === nothing
+    @test refusal(() -> @brm((; d..., n=4), begin
+        m ~ Normal(0.0, 1.0)
+        z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)
+        y .~ Normal.(m, 1.0)
+    end)) === nothing
+    # Data: a response, whose bounds are a truncation.
+    message = refusal(() -> @brm(d, begin
+        mu ~ 1 + x
+        y .~ restricted.(Normal.(mu, 1.0), lo, hi)
+    end))
+    @test message !== nothing &&
+        occursin("`y .~ restricted.(Normal.(mu, 1.0), lo, hi)`", message) &&
+        occursin("`y` is data", message) &&
+        occursin("`y .~ truncated.(Normal.(mu, 1.0), lo, hi)`", message) &&
+        !occursin("[1:n]", message) && !occursin("lower=", message)
+    @test refusal(() -> @brm(d, begin
+        mu ~ 1 + x
+        y .~ truncated.(Normal.(mu, 1.0), lo, hi)
+    end)) === nothing
+    # A law that does not fit its target without the bounds either is refused
+    # for that, as written.
+    message = refusal(() -> @brm(d, begin
+        mu ~ 1 + x
+        y ~ restricted(Normal(mu, 1.0), lo, hi)
+    end))
+    @test message !== nothing &&
+        occursin("`y ~ restricted(Normal(mu, 1.0), lo, hi)`", message) &&
+        !occursin("truncated", message) && !occursin("lower=", message)
+end
+
 # `coarsened(law; upper)` is a law like any other wrapper: a range per row is
 # one law per row, and Julia's broadcast passes the keyword whole, so the
 # per-row upper end is its second argument.
