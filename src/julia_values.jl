@@ -919,15 +919,16 @@ function _brm_julia_restricted_detail(@nospecialize(lhs), written::ExprColumn, t
     args = (base, get(bounds, :lower, nothing), get(bounds, :upper, nothing))
     spelling = _brm_spelling(written) | _BRM_DOTTED
     wrapped(f) = _brm_spelled_column(f, args, (;), spelling)
-    truncation = _brm_julia_law_text(lhs, wrapped(truncated), true, nothing)
-    response = "a response's bounds are a truncation, which renormalizes the law on them: " *
-        "`$truncation`"
+    truncation = "a truncation, which renormalizes the law on them: " *
+        "`$(_brm_julia_law_text(lhs, wrapped(truncated), true, nothing))`"
     target.observed && !isnothing(target.size) && return "`restricted` bounds a " *
-        "parameter's declaration, and `$(target.name)` is data: " * response
+        "parameter's declaration, and `$(target.name)` is data. A response's bounds are " *
+        truncation
     "`restricted` bounds a parameter's declaration, and `$(target.name)` declares no " *
-        "size, so its bounds cannot differ by entry. As a vector parameter, it declares " *
-        "its size `n`: `$(_brm_julia_law_text(lhs, wrapped(restricted), true, "[1:n]"))`. " *
-        "As a response, " * response
+        "size, so its bounds cannot differ by entry. As a vector parameter, " *
+        "`$(target.name)` declares its size `n`: " *
+        "`$(_brm_julia_law_text(lhs, wrapped(restricted), true, "[1:n]"))`. " *
+        "As a response, its bounds are " * truncation
 end
 
 # A single broadcast over a vector of vectors passes one vector to each

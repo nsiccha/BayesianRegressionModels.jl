@@ -254,6 +254,8 @@ end
     @test message !== nothing
     if message !== nothing
         @test occursin("`z .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)`", message)
+        @test occursin("`restricted` bounds a parameter's declaration, and `z` declares " *
+            "no size, so its bounds cannot differ by entry", message)
         @test occursin("`z .~ truncated.(Normal.(m .* x, 1.0), lo, nothing)`", message)
         @test occursin("`z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)`", message)
         @test !occursin("lower=", message)
@@ -287,7 +289,8 @@ end
     end))
     @test message !== nothing &&
         occursin("`y .~ restricted.(Normal.(mu, 1.0), lo, hi)`", message) &&
-        occursin("`y` is data", message) &&
+        occursin("`restricted` bounds a parameter's declaration, and `y` is data. " *
+            "A response's bounds are a truncation", message) &&
         occursin("`y .~ truncated.(Normal.(mu, 1.0), lo, hi)`", message) &&
         !occursin("[1:n]", message) && !occursin("lower=", message)
     @test refusal(() -> @brm(d, begin
