@@ -124,13 +124,18 @@ BRM._rk_kernel_function_arguments(::BRM._BRMCellODE) = (1,)
 # `log.(T)` (Stan's simplex coordinates of the shares), mapped by BRM's own
 # maps onto positive values summing to `total`. The log-Jacobian is
 # `sum(log.(T)) - log(total)`, as on SBBRMI; it reads the total, which may be
-# a sampled value.
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMShares}, args, shape) =
+# a sampled value. The map and its log-Jacobian are `@kernel` graphs that name
+# every argument (the law's take any number), so RKPPL composes them into the
+# program and `cpp_source` translates the latent, as for the cell Dirichlet below.
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMShares}, args, shape)
+    inputs = (:u, :shape, :n, :total, ntuple(j -> Symbol(:argument_, j), length(args) - 2)...)
+    values = GlobalRef(BRM, :_brm_shares_values)
+    log_values = GlobalRef(BRM, :_brm_shares_log_values)
     ReactiveKernelsPPL.ParameterGeometry((args[1],), :($(args[1]) - 1); support=:positive,
-        constrain=(u, shape, n, total, rest...) -> BRM._brm_shares_values(u, total),
+        constrain=_rk_density_spec(inputs, :($values(u, total))),
         unconstrain=(T, shape, n, total, rest...) -> _brm_shares_unconstrain(T, total),
-        logjac=(u, shape, n, total, rest...) ->
-            sum(BRM._brm_shares_log_values(u, total)) - log(total))
+        logjac=_rk_density_spec(inputs, :(sum($log_values(u, total)) - log(total))))
+end
 
 # Values that do not sum to the total are no point of the latent: refused, never
 # rescaled.
