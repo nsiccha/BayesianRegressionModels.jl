@@ -20,8 +20,9 @@
 #
 # The partition, its checks and the ordered join's sort are written once
 # (`src/ragged_rows.jl`, snag `jax-source-brm-r-f6503407`): each is a
-# `@_brm_traceable` definition that BRM's RK extension also registers as RK
-# `@traceable` source, so `jax_source` translates the RK graph's partition
+# `@_brm_source` definition, one method whose recorded source BRM's RK
+# extension hands to `jax_source` and `cpp_source` for a call that selects it
+# (snag `translating-web-10c74a8e`), so both translate the RK graph's partition
 # (`test/rk_jax.jl`). The graph helpers take the join's axis columns as one
 # tuple. The ordered join's merge sort orders as Base's stable sort by `isless`
 # does, NaN last, except that a -0.0 and a 0.0 tie.
@@ -224,7 +225,49 @@ end
     end
 end
 
-@testset "each recorded partition definition can be registered for RK" begin
+# Every definition in `src/ragged_rows.jl` that the graph's partition calls.
+const PARTITION_DEFINITIONS = [:_brm_group_values, :_brm_cell_labels,
+    :_brm_check_ragged_axis, :_brm_check_ragged_axes, :_brm_check_missing_labels,
+    :_brm_dense_labels, :_brm_dense_label_table, :_brm_hashed_label_table,
+    :_brm_label_position, :_brm_partition_rows, :_brm_ragged_partition, :_brm_check_order,
+    :_brm_stable_order, :_brm_order_cells, :brm_ragged_rows, :brm_ragged_rows_ordered,
+    :brm_ragged_rows_shared]
+
+# Under `@_brm_traceable`, `cpp_source` refused the partition ("the selected
+# method of `brm_ragged_rows` differs from its recorded source", snag
+# `translating-web-10c74a8e`): Julia's call selected the typed method, and the
+# recorded source was an untyped copy's. As `@_brm_source` each definition is
+# one method, and the extension's provider hands `jax_source` and `cpp_source`
+# the source recorded for exactly the method a call selects.
+@testset "each partition definition is one method, its source read for that method" begin
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+    @test ext !== nothing
+    recorded = [BRM._brm_traceable_name(def) for (def, _, _) in BRM._BRM_SOURCE_DEFINITIONS]
+    @test issubset(PARTITION_DEFINITIONS, recorded)
+    @test isempty(intersect(PARTITION_DEFINITIONS,
+        map(BRM._brm_traceable_name, BRM._BRM_TRACEABLE_DEFINITIONS)))
+    for name in PARTITION_DEFINITIONS
+        # No untyped copy in the extension: the one method is BRM's.
+        @test only(methods(getfield(BRM, name))).module === BRM
+        @test count(==(name), recorded) == 1
+    end
+    # The graph's calls with the argument types a bound design gives them.
+    names, groups, cells, times = [:x, :g, :c, :t], [2, 1, 2], [1, 2], [0.5, 0.2, 0.1]
+    rows = BRM.brm_ragged_rows(names, groups, cells, ())
+    for (f, args) in ((BRM.brm_ragged_rows, (names, groups, cells, (times,))),
+            (BRM.brm_ragged_rows, (names, ["b", "a", "b"], ["a", "b"], ())),
+            (BRM.brm_ragged_rows_ordered, (names, groups, cells, times, ())),
+            (BRM.brm_ragged_rows_shared, (rows, names, groups, (times,))),
+            (BRM._brm_label_position, (BRM._brm_dense_label_table(cells), 1, 2, 2)),
+            (BRM._brm_label_position,
+                (BRM._brm_hashed_label_table(["a"]), nothing, nothing, "a")))
+        source = ext._brm_source_provider(f, typeof(args))
+        @test source isa ReactiveKernels.TraceableSource
+        @test length(source.argument_names) == length(args)
+    end
+end
+
+@testset "each remaining @_brm_traceable definition can be registered for RK" begin
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     @test ext !== nothing
     defs = BRM._BRM_TRACEABLE_DEFINITIONS
@@ -235,8 +278,7 @@ end
     parameters = map(BRM._brm_traceable_formals, untyped)
     arities = length.(parameters)
     @test allunique(zip(names, arities))
-    @test issubset([:brm_ragged_rows, :brm_ragged_rows_ordered, :brm_ragged_rows_shared,
-        :_brm_ragged_partition, :_brm_partition_rows], names)
+    @test :_brm_cell_dirichlet_logpdf in names
     for (def, formals) in zip(defs, parameters)
         @test all(f -> f isa Symbol, formals)
         @test length(formals) == length(BRM._brm_traceable_formals(def))

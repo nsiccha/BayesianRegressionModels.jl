@@ -11,7 +11,7 @@
 # `stanblocks-and-b-0e9cf921` their only Julia methods were the ones StanBlocks
 # generated from that block (`@juliacompat`), so an RK `rw(…; order=2)` term
 # needed StanBlocks to run. The bodies follow the Stan definitions line for
-# line, and each is a `@_brm_traceable` definition (ragged_rows.jl), so
+# line, and each is a `@_brm_traceable` definition (traceable_definitions.jl), so
 # `jax_source` translates the RK program's calls from this source.
 
 # Columns 1:3 and 4:6 hold the diagonal and first two subdiagonals of the

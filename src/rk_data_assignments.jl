@@ -587,7 +587,7 @@ end
 # module's `prepare_data` (snag `jax-source-canno-e77e6b61`), so each step is
 # in what RK translates on the host: the planned type is decided by dispatch,
 # which RK resolves while emitting (each method's body is straight-line), and
-# the finiteness check is `@_brm_traceable` source (`src/ragged_rows.jl`).
+# the finiteness check is `@_brm_traceable` source (`src/traceable_definitions.jl`).
 _rk_constant_result(::Type{T}, name, result) where {T} =
     _brm_constant_finite(name, _rk_constant_typed(T, name, result))::T
 _rk_constant_typed(::Type{T}, _name, value::T) where {T<:Real} = value

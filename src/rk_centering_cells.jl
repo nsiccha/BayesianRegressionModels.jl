@@ -21,7 +21,7 @@
 
 # ---- In-graph helpers ----------------------------------------------------------
 #
-# `@_brm_traceable` (src/ragged_rows.jl): Julia runs these typed methods, and
+# `@_brm_traceable` (src/traceable_definitions.jl): Julia runs these typed methods, and
 # `jax_source` translates the same bodies, the data-only ones into the module's
 # `prepare_data`. Their names are imported into every program module
 # (`_RK_SOURCE_IMPORTS`).

@@ -7,8 +7,12 @@
 # the same expression once more under `ReactiveKernels.@traceable`, with
 # untyped formals, and Julia keeps calling the typed method. `jax_source`
 # reads that source. `cpp_source` does not: it refuses an `@traceable` source
-# when the call selects another method, as it does here. Users: the
-# ragged-row partition (`ragged_rows.jl`) and other data-preparation helpers.
+# when the call selects another method, as it does here, so a definition RK's
+# C++ must translate is an `@_brm_source` one (below). Users: the cell-total
+# coordinates and cell Dirichlet densities (`cell_total_coordinates.jl`), a
+# cell vector argument (`preparation_shapes.jl`), the centering cells
+# (`rk_centering_cells.jl`), the `constant(...)` finiteness check
+# (`rk_data_assignments.jl`) and the RW2 walk (`rw2_walk.jl`).
 #
 # `@_brm_source`: BRM defines the method once and records its source, and
 # BRM's ReactiveKernels extension hands that source to `jax_source` and
@@ -20,7 +24,8 @@
 # reads that submodule's globals. `@_brm_translation` records a source for an
 # existing method without defining one. Users: the censored-delay law and its
 # daily masses (`censored_delays.jl`), grouping levels and codes
-# (`rk_statistical.jl`), and the one-axis HSGP helpers
+# (`rk_statistical.jl`), the ragged-row partition (`ragged_rows.jl`; snag
+# `translating-web-10c74a8e`), and the one-axis HSGP helpers
 # (`preparation_hsgp.jl`, `StatisticalPreparation`).
 
 # The `@_brm_traceable` definitions, in definition order, for the RK extension.

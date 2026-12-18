@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.94
+
+- `cpp_source` and `cpp_entry` no longer refuse a grouped read's row
+  partition with a `CppEmissionError` saying that "the selected method of
+  `brm_ragged_rows` differs from its recorded source" (or the same for
+  `brm_ragged_rows_ordered` or `brm_ragged_rows_shared`). A grouped read is
+  `x[rows[i]]` with `rows = groups(group => cells)`, with or without
+  `order=`; RKBRMI computes its partition in the RK program. The partition's
+  helpers now record the source of the one method Julia calls, and BRM's
+  ReactiveKernels extension hands it to `jax_source` and `cpp_source` for
+  that method. Before, the recorded source was that of a second, untyped
+  copy, which `cpp_source` does not read. Native partitions, their refusals
+  and messages, and the `jax_source` module are unchanged.
+
 ## 0.3.93
 
 - The R2D2 check now catches a population column whose entries all equal
