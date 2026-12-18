@@ -501,6 +501,12 @@ module _RKSourceScope
 using ReactiveKernelsPPL
 import ReactiveKernels, BayesianRegressionModels
 const CategoricalArrays = BayesianRegressionModels.CA
+# RKPPL reads a law's family by its name in this module; a captured
+# constructor is an external law, which needs its own `sampling_geometry`.
+# A Distributions export keeps its own name in emitted source
+# (`BRM._rk_callable_name_free`), so that name must mean it here.
+const Distributions = BayesianRegressionModels.Distributions
+using .Distributions
 
 macro _imports()
     imports = pairs(BayesianRegressionModels._RK_SOURCE_IMPORTS)
@@ -510,8 +516,13 @@ end
 @_imports
 end
 
+# A binding the source scope already makes under that name is read there,
+# not captured: only a module-visible name is a built-in law family.
+_rk_scope_binds((name, value)) =
+    isdefined(_RKSourceScope, name) && getglobal(_RKSourceScope, name) === value
+
 function _rk_definitions(emitted::BRM._RKEmittedProgram, law_reads=BRM._rk_law_reads(emitted))
-    values = copy(emitted.bindings)
+    values = filter(!_rk_scope_binds, emitted.bindings)
     positions = Dict(first(pair) => i for (i, pair) in enumerate(values))
     for (; name, kind, def, used) in BRM._rk_definition_order(emitted, law_reads)
         indices = BRM._rk_read_indices(positions, used)
