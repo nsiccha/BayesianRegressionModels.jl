@@ -68,7 +68,7 @@ end
 # response with its column omitted (snag `rk-vector-for-sc-910d07cf`): whatever
 # else the data hold, one draw takes one bound per side, so the parameter's own
 # bound check names it. One bound per element is a declared vector's argument,
-# and a broadcast response keeps a bound per row.
+# and a broadcast response keeps its truncation bound per row.
 @testset "a data vector bounds elements and rows, never one draw" begin
     vector_bound = (; lower_bound=[0.0, 0.1, 0.2], upper_bound=1.0)
     for data in (merge(bounded_data, vector_bound), vector_bound)
@@ -82,12 +82,12 @@ end
     end
     declared = declared_builder(merge(bounded_data, vector_bound))
     @test !(:scale in BRM._rk_omitted_responses(declared))
-    @test occursin("scale[1:3] .~ restricted.(Normal(0.0, 1.0), lower_bound, upper_bound)",
+    @test occursin("scale[1:3] .~ restricted.(Normal.(0.0, 1.0), lower_bound, upper_bound)",
         bounded_emission(declared_builder, merge(bounded_data, vector_bound)))
 
     row_builder = @brm begin
         location ~ Normal(0.0, 1.0)
-        z .~ restricted.(Normal.(location, 1.0), lower_bound, nothing)
+        z .~ truncated.(Normal.(location, 1.0), lower_bound, nothing)
         y .~ Normal.(location, 1.0)
     end
     @test BRM._rk_omitted_responses(row_builder(merge(bounded_data, vector_bound))) == (:z,)
