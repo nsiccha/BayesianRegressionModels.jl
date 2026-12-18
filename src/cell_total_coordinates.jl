@@ -327,7 +327,7 @@ function _brm_sum_to_zero_free(z::AbstractVector)
     s = cumsum(z)
     [(s[j] - j * z[j+1]) / sqrt(j * (j + 1)) for j in 1:K-1]
 end
-@_brm_traceable function _brm_sum_to_zero_values(y::AbstractVector)
+@_brm_source function _brm_sum_to_zero_values(y::AbstractVector)
     j = 1:length(y)
     # A padded empty JAX row has index zero. Keep its unused division finite
     # so reverse mode cannot carry a NaN into another cell's coordinates.
@@ -345,11 +345,11 @@ function _brm_shares_coordinates(T::AbstractVector{<:Real})
     eta = log.(T)
     _brm_sum_to_zero_free(eta .- sum(eta) / length(eta))
 end
-@_brm_traceable function _brm_shares_log_values(y::AbstractVector{<:Real}, total::Real)
+@_brm_source function _brm_shares_log_values(y::AbstractVector{<:Real}, total::Real)
     z = _brm_sum_to_zero_values(y)
     log(total) .- logsumexp(z) .+ z
 end
-@_brm_traceable _brm_shares_values(y::AbstractVector{<:Real}, total::Real) =
+@_brm_source _brm_shares_values(y::AbstractVector{<:Real}, total::Real) =
     exp.(_brm_shares_log_values(y, total))
 
 
@@ -540,18 +540,22 @@ _BRMCellDirichlet(n::Real, total::Real, args...) = _BRMCellDirichlet{typeof(args
 # The Dirichlet's log density at the simplex `w`, with the concentration of
 # `Dirichlet(K, a)` (every entry `a`; `K` is the simplex's length) or of
 # `Dirichlet(alpha)`.
-@_brm_traceable function _brm_cell_dirichlet_logpdf(w, K::Real, a::Real)
+@_brm_source function _brm_cell_dirichlet_logpdf(w, K::Real, a::Real)
     n = length(w)
     n == K || _brm_cell_dirichlet_length_error(K, n)
     SpecialFunctions.loggamma(n * a) - n * SpecialFunctions.loggamma(a) + (a - 1) * sum(log.(w))
 end
-@_brm_traceable function _brm_cell_dirichlet_logpdf(w, alpha::AbstractVector)
+@_brm_source function _brm_cell_dirichlet_logpdf(w, alpha::AbstractVector)
     length(alpha) == length(w) || _brm_cell_dirichlet_length_error(length(alpha), length(w))
     SpecialFunctions.loggamma(sum(alpha)) +
         sum((alpha .- 1) .* log.(w) .- SpecialFunctions.loggamma.(alpha))
 end
 @noinline _brm_cell_dirichlet_length_error(K, n) = throw(DimensionMismatch(
     "a `Dirichlet` cell latent has $n entries in this cell; its concentration has $K"))
+# Its ReactiveKernels translation (`@_brm_translation`): the same error with a
+# fixed message, since `cpp_source` formats no strings.
+@_brm_translation _brm_cell_dirichlet_length_error(K, n) = throw(DimensionMismatch(
+    "a `Dirichlet` cell latent's length differs from its concentration's"))
 
 # The same latent in the stick frame, for a concentration the model samples:
 # RKBRMI declares `name[i] ~ _BRMCellStickDirichlet(K, 1.0, args…)`. Its
