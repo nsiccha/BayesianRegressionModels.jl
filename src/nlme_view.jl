@@ -1675,9 +1675,11 @@ end
 #
 # Only the responses and completions in the fit are traced. Those RKPPL's roles
 # place after it (`unfitted`: generated or unreached, such as a response the
-# data omit) take no part in the subjects' likelihoods, so a law of theirs
-# that compares subjects does not stop the model. A fitted value they read is
-# still traced when something in the fit reads it.
+# data omit, or an all-missing `mi()` column nothing reads) take no part in the
+# subjects' likelihoods, so a law of theirs that compares subjects does not
+# stop the model. A completion with measured entries is in the fit through
+# them. A fitted value they read is still traced when something in the fit
+# reads it.
 _brm_nlme_row_subjects(backend::RKBRMI, subjects) = _brm_nlme_row_subjects(
     backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)))
 _brm_nlme_row_subjects(plan::_RKHeldOutPlan, subjects, unfitted) =
@@ -1757,8 +1759,13 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
         delete!(active, name)
         cache[name] = result
     end
+    # A completion whose completed values nothing in the fit reads still has
+    # its measured entries in the fit when it has any: their law then decides
+    # which subjects they belong to, as the completed values' law would.
+    fitted(c) = c.source ∉ unfitted ||
+        c.observed ∉ unfitted && !isempty(get(plan.columns, c.observed_rows, ()))
     completed = Dict(c.source => named(c.source, c.source) for c in plan.completions
-        if c.source ∉ unfitted)
+        if fitted(c))
     # Consumers of a gathered completion retain that order too. In
     # particular, equal lengths do not imply equal axes: assigning a
     # permuted response by position would silently change its unit density.
