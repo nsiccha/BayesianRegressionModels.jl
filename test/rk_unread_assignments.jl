@@ -81,6 +81,23 @@ column_scale(d) = @brm d begin
     scaled = sigma * decay
     y .~ Normal.(mu, sigma)
 end
+# Two responses per subject in one cell; `b` is read only by `z`. Fitted
+# without `z`, `b`'s margin of block `p` is its completion, and the cell's `q`,
+# `shifted` and `z` statements are generated. `half` reads only fitted values.
+cell_pair(d) = @brm d begin
+    a ~ 1 + (1 | p | subject)
+    b ~ 1 + (1 | p | subject)
+    sigma ~ Exponential(1)
+    @plate for i in eachindex(a)
+        m = a[i] .+ t[i]
+        half[i] = m ./ 2
+        q = b[i] .+ half[i]
+        shifted[i] = q
+        z[i] .~ Normal.(q, sigma)
+        level[i] = m
+        y[i] .~ Normal.(level[i], sigma)
+    end
+end
 end
 const UM = UnreadModels
 
@@ -240,4 +257,68 @@ end
     replay = reprocess(rk, other)
     @test coordinate_names(replay.model.layout) == coordinate_names(rk.model.layout)
     check(replay, other)
+end
+
+# Through 0.3.45 a `@plate` cell also left out the statements only an omitted
+# response reads, beside the block completion and the statements of `b` (a
+# downstream PKPD consumer's stored fit). A state stored then is this fit's: the
+# cell's other statements are this cell's, whole and in order.
+@stestset "a state stored with its cell less the unfitted statements is the same fit" begin
+    data = (; subject=[1, 2, 3, 4], t=[[0.0, 1.0], [0.5], [1.5, 2.0, 2.5], [3.0]],
+        y=[[0.1, 1.2], [0.4], [1.6, 2.2, 2.4], [3.1]])
+    fit = RKBRMI(UM.cell_pair(data))
+    state = brm_fitted_state(fit)
+    generated = Set{Symbol}(authored_roles(rk_bound_plan(fit)).generated)
+    @test :z in generated && :b in generated
+    parsed(line) = Meta.parse(chopprefix(line, "statement: "); raise=false)
+    is_plate(line) = startswith(line, "statement: ") && BRM._rk_plate_body(parsed(line)) !== nothing
+    writes(s) = BRM._rk_source_outputs!(Set{Symbol}(), s)
+    # What the earlier BRM wrote: no statement writing only generated values, and
+    # in a cell none reading one, or reading what such a statement wrote.
+    function stored_program(drop=s -> false)
+        program = String[]
+        for line in state.program
+            startswith(line, "definition: brm_group_effects_completion") && continue
+            if is_plate(line)
+                plate = BRM._brm_undoc(parsed(line))
+                loop = last(plate.args)
+                gone = copy(generated)
+                body = Any[]
+                for s in last(loop.args).args
+                    s isa LineNumberNode && continue
+                    written = writes(s)
+                    Meta.isexpr(s, :(=)) && first(s.args) isa Symbol && push!(written, first(s.args))
+                    if drop(s) || !isdisjoint(BRM._rk_source_symbols!(Set{Symbol}(), s), gone) ||
+                            !isempty(written) && issubset(written, generated)
+                        union!(gone, written)
+                    else
+                        push!(body, s)
+                    end
+                end
+                isempty(body) || push!(program, BRM._rk_statement_text(Expr(:macrocall,
+                    plate.args[1:end-1]..., Expr(:for, first(loop.args), Expr(:block, body...)))))
+            elseif !startswith(line, "statement: ") || isempty(writes(parsed(line))) ||
+                    !issubset(writes(parsed(line)), generated)
+                push!(program, line)
+            end
+        end
+        program
+    end
+    earlier = stored_program()
+    @test any(line -> is_plate(line) && !(line in state.program), earlier)
+    @test !any(line -> occursin("_rest", line) || occursin(r"\bq\b", line), earlier)
+    @test any(line -> occursin("half_cells[i]", line), earlier)
+    restored = RKBRMI(UM.cell_pair(data), BRM._rk_with_fitted_program(state, earlier))
+    @test coordinate_names(restored.model.layout) == state.coordinates
+    @test brm_fitted_state(restored).program == state.program
+    U = draws(fit)
+    @test rk_draw_values(restored, U, (:a, :level)) == rk_draw_values(fit, U, (:a, :level))
+    # A cell without a fitted statement, or with another one, is not this fit's.
+    without_y = stored_program(s -> any(n -> occursin("_argument_y", string(n)), writes(s)))
+    @test without_y != earlier
+    @test_throws "program" RKBRMI(UM.cell_pair(data), BRM._rk_with_fitted_program(state, without_y))
+    invented = [is_plate(line) ? replace(line, r"\n\s*end\)?$" => "\n        extra[i] = 1\n    end)") :
+        line for line in earlier]
+    @test invented != earlier
+    @test_throws "program" RKBRMI(UM.cell_pair(data), BRM._rk_with_fitted_program(state, invented))
 end

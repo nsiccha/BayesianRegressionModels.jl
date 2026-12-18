@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.57
+## 0.3.59
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
   call and of every record in a collection, as it already did for priors in the
@@ -56,9 +56,9 @@ instead of failing at run time.
   growing SMC window. If a prior also reads the array, the replay still refuses
   other values.
 
-## 0.3.56
+## 0.3.58
 
-**Do not use BRM 0.3.46 to 0.3.54.** Every ReactiveKernels version they accept
+**Do not use BRM 0.3.46 to 0.3.57.** Every ReactiveKernels version they accept
 has at least one of two errors, which this release repairs. Before
 ReactiveKernels 0.2.59, `brm_laplace_problem` fails for some models. From
 ReactiveKernels 0.2.51 on, the Python/JAX export of models with record members
@@ -88,6 +88,33 @@ fails.
   could not read the rows of its weights (`non-integer index into a packed
   matrix`), and the module with charts used a broadcast that ReactiveKernels
   refuses from 0.2.56 on.
+
+## 0.3.57
+
+- RKBRMI refuses a data vector as a setting of one scalar prior by the
+  parameter's name again. `scale ~ Normal(0, 1; lower=lo)` with a vector `lo`
+  says that the lower bound of `scale` must be a number, and
+  `L ~ LKJCholesky(K, eta)` with a vector `K` or `eta` names the argument it
+  refuses. From 0.3.46 the bound was accepted: `scale` was taken for a
+  response whose column the data omit, with one value per entry of `lo`. For
+  one bound per element, declare the vector and pass the bounds as arguments:
+  `scale[1:n] .~ restricted.(Normal(0, 1), lo, hi)`. A broadcast response
+  (`z .~ restricted.(Normal.(mu, 1), lo, nothing)`) keeps a bound per row.
+
+## 0.3.56
+
+- `RKBRMI(brmi, state)` and the data-free replay read a fitted state stored
+  before BRM 0.3.46 from a fit with an omitted response whose statements share
+  a `@plate` cell with an observed one. That BRM left the omitted response's
+  cell statements out of the cell (a local such as `q = b[i] .+ m`, a write
+  `shifted[i] = q`, the observation `z[i] .~ law`); this one keeps every cell
+  statement, so the state was refused, naming the first difference of the two
+  programs. A stored cell is now read as this BRM's cell without such
+  statements: each one left out writes only values RKPPL's roles do not fit, or
+  is a local no kept statement reads, and the kept statements are the same and
+  in the same order. The fit's coordinates and density are unchanged, and the
+  replay stores this BRM's program. A cell that lacks any other statement is
+  still refused. A component definition that lost statements is still refused.
 
 ## 0.3.55
 

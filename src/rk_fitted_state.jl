@@ -1595,14 +1595,37 @@ end
 # `y ~ …`. Where the roles leave that completion out, the lines of `current`
 # are compared with the observed rows under the name the stored program gave
 # them.
+#
+# Through 0.3.45 a `@plate` cell also left out the statements only an omitted
+# response reads. A stored `@plate` statement that is not one of `current` is
+# read as the `@plate` of `current` it is without such statements
+# (`_rk_plate_less_unfitted`).
 function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
-    length(stored) < length(current) || return false
+    # A cell that alone lost statements leaves as many lines.
+    length(stored) <= length(current) || return false
     completions = _rk_value_completions(plan)
     whole = issubset(stored, current)
-    whole || !isempty(completions) || return false
+    lines = Set{String}(current)
+    plates = whole ? Pair{String,Any}[] : Pair{String,Any}[
+        _rk_statement_text(statement) => statement for statement in emitted.main.args
+        if !(statement isa LineNumberNode) && _rk_plate_body(statement) !== nothing]
+    filter!(plate -> !(first(plate) in stored), plates)
+    whole || !isempty(plates) || !isempty(completions) || return false
     found = roles()
     found === nothing && return false
     unfitted = _rk_unfitted_names(found)
+    # The stored `@plate` statement each `@plate` of `current` stands for.
+    cells = Dict{String,String}()
+    for line in stored
+        line in lines && continue
+        for (text, statement) in plates
+            haskey(cells, text) && continue
+            _rk_plate_less_unfitted(line, statement, unfitted) || continue
+            cells[text] = line
+            break
+        end
+    end
+    whole = issubset(stored, union(lines, values(cells)))
     left_out = Pair{Set{Symbol},String}[]
     for statement in emitted.main.args
         statement isa LineNumberNode && continue
@@ -1625,8 +1648,9 @@ function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
         if any(c -> c.distribution.callable === last(binding), unread))
     next = 1
     for written_line in current
+        cell = get(cells, written_line, nothing)
         line = stated(written_line)
-        if next <= length(stored) && stored[next] == line
+        if next <= length(stored) && (stored[next] == line || stored[next] == cell)
             next += 1
         elseif startswith(line, "statement: ")
             haskey(skippable, line) || return false
@@ -1654,6 +1678,44 @@ function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
         end
     end
     next > length(stored)
+end
+
+# Whether the stored program line `line` is the `@plate` `statement` without
+# some of its cell statements, the others kept whole and in order. A statement
+# left out writes only `unfitted` names (`_rk_source_outputs!`), or is a cell
+# local (`q = …`) that no kept statement reads. Either adds no coordinate and
+# no density.
+function _rk_plate_less_unfitted(line, statement, unfitted)
+    body = _rk_plate_body(statement)
+    body === nothing && return false
+    startswith(line, "statement: ") || return false
+    parsed = Meta.parse(chopprefix(line, "statement: "); raise=false)
+    _rk_ast_has_error(parsed) && return false
+    stored = _rk_plate_body(parsed)
+    stored === nothing && return false
+    texts = String[_rk_program_text(cell) for cell in stored]
+    kept = Any[]
+    locals = Symbol[]
+    for cell in body
+        if length(kept) < length(texts) && _rk_program_text(cell) == texts[length(kept) + 1]
+            push!(kept, cell)
+            continue
+        end
+        cell = _brm_undoc(cell)
+        if Meta.isexpr(cell, :(=), 2) && first(cell.args) isa Symbol
+            push!(locals, first(cell.args))
+            continue
+        end
+        written = _rk_source_outputs!(Set{Symbol}(), cell)
+        !isempty(written) && issubset(written, unfitted) || return false
+    end
+    length(kept) == length(texts) || return false
+    reads = _rk_source_symbols!(Set{Symbol}(), kept)
+    any(in(reads), locals) && return false
+    plate = _brm_undoc(statement)
+    loop = last(plate.args)
+    _rk_statement_text(Expr(:macrocall, plate.args[1:end-1]...,
+        Expr(:for, first(loop.args), Expr(:block, kept...)))) == line
 end
 
 # The name a definition, binding or input line of a program gives.

@@ -25,16 +25,23 @@ for file in _RUN_FILES
 end
 empty!(ARGS)
 
-# Serialization follows module bindings from Main to recover a file's own
-# types and functions. Give each file a fresh binding even on repeat runs.
-_run_module() = Core.eval(Main, :(module $(gensym(:TestFile)) end))
+# A fresh module per file, with the `include` and `eval` a `module` block defines.
+# `Main` binds it by name, as a `module` block would: `Serialization` writes a type
+# the file defines as `Main.TestFileN.T` and reads it back through that name.
+function _run_module(name)
+    mod = Module(name)
+    setglobal!(mod, :include, path -> Base.include(mod, path))
+    setglobal!(mod, :eval, x -> Core.eval(mod, x))
+    Core.eval(Main, Expr(:const, Expr(:(=), name, mod)))
+    mod
+end
 
 const _RUN_RESULTS = Tuple{String,Float64,Any}[]
-for file in _RUN_FILES
+for (i, file) in enumerate(_RUN_FILES)
     println("\n==> ", relpath(file, dirname(@__DIR__)))
     started = time()
     failure = try
-        Base.include(_run_module(), file)
+        Base.include(_run_module(Symbol(:TestFile, i)), file)
         nothing
     catch err
         showerror(stdout, err)
