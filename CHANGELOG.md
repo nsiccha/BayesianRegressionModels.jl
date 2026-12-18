@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.67
+
+- A keyed collection whose member draws `w ~ Dirichlet(entry.n, a)` from its
+  own record (`a[entry.id] ~ member(entry)`) gets a separate simplex for each
+  record on RKBRMI and in its JAX export: `entry.n - 1` coordinates each, none
+  for `n = 1`, whose simplex is `[1.0]`. Each simplex stays with its key when
+  the records are reordered. `test/rk_collection_dirichlet.jl` now checks this
+  against separate single-simplex models. With ReactiveKernelsPPL before
+  0.1.419, RKBRMI refused the draw ("unknown distribution `:Dirichlet`").
+
 ## 0.3.66
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
