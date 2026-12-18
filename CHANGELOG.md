@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.56
+
+- `RKBRMI(brmi, state)` and the data-free replay read a fitted state stored
+  before BRM 0.3.46 from a fit with an omitted response whose statements share
+  a `@plate` cell with an observed one. That BRM left the omitted response's
+  cell statements out of the cell (a local such as `q = b[i] .+ m`, a write
+  `shifted[i] = q`, the observation `z[i] .~ law`); this one keeps every cell
+  statement, so the state was refused, naming the first difference of the two
+  programs. A stored cell is now read as this BRM's cell without such
+  statements: each one left out writes only values RKPPL's roles do not fit, or
+  is a local no kept statement reads, and the kept statements are the same and
+  in the same order. The fit's coordinates and density are unchanged, and the
+  replay stores this BRM's program. A cell that lacks any other statement is
+  still refused. A component definition that lost statements is still refused.
+
 ## 0.3.55
 
 - `brm_description` describes a model that reads a data column named like a
