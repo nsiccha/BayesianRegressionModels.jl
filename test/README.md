@@ -379,6 +379,13 @@ records and on reordered records with a changed vector. Set `RK_JAX_PYTHON`
 and `BRM_JAX_REQUIRE=1` to require eager and JIT comparisons with the native
 log density and gradient.
 
+`rk_collection_dirichlet.jl` checks a keyed record member that declares
+`w ~ Dirichlet(entry.n, 1.0)`. With widths 2 and 2, 1 and 1, and 1 and 7, the
+collection has `sum(n - 1)` coordinates, and each member's first share and the
+sampler density equal those of separate single-simplex models. Members keep
+their values by key when records reorder. With `RK_JAX_PYTHON` set, the JAX
+export matches the native density and Enzyme reverse gradient.
+
 `seal_density_dependence.jl` checks both grey-seal model forms against Vanko
 et al. (2026): birth and pregnancy boundary identities, compiled gradients
 against an independently integrated loss hazard, and a finite full-model start.
