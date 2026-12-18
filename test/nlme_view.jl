@@ -618,6 +618,79 @@ end
     end
 end
 
+# `brm_nlme_model` prepares the observation model FOCE(I) linearizes when the
+# responses are unmodified Normals. A plan also lists the responses the data
+# omit. RKPPL draws those after the fit, so they must not decide it.
+nlme_gaussian_flat(data; extra...) = nlme_gaussian_model(data, quote
+    mu ~ 1 + t + (1 | subject)
+    y .~ Normal.(mu, sigma)
+end; extra...)
+nlme_gaussian_derived(data; extra...) = nlme_gaussian_model(data, quote
+    log(CL) ~ 1 + wt + (1 | pk | subject)
+    log(V) ~ 1 + (1 | pk | subject)
+    mu = dose ./ V .* exp.(-CL ./ V .* t)
+    y .~ Normal.(mu, sigma)
+end; extra...)
+nlme_gaussian_plate(data; extra...) = nlme_gaussian_model(data, quote
+    mu ~ 1 + t + (1 | subject)
+    @plate for p in groups(subject)
+        y[p] .~ Normal.(mu[p], sigma)
+    end
+end; extra...)
+function nlme_gaussian_model(data, model; statements=[], cell=[], last=[])
+    isempty(cell) || append!(model.args[end].args[end].args[2].args, cell)
+    body = Any[:(sigma ~ Exponential(1)), statements..., model.args..., last...]
+    # Without NLMEEstimation loaded, the Jacobians need their backend named.
+    brm_nlme_model(RKBRMI(BRM.brm(Expr(:block, body...); mod=@__MODULE__)(data));
+        ad_backend=NLME_AD, observation_ad_backend=AutoEnzyme(; mode=Enzyme.Forward))
+end
+
+# Each subject's means and variances and their η Jacobians.
+function nlme_gaussian_moments(m)
+    d, n = length(first(m.view.subject_coordinates)), length(m.view.levels)
+    u = BRM._brm_nlme_point(m, fill(0.1, length(m.theta)), [log(2.0)],
+        0.1 .* reshape(collect(1:(d * n)), d, n) ./ n)
+    BRM._brm_nlme_moments(m,
+        BRM._rk_observation_value_and_pushforward(m.observations_pushforward, u)...)
+end
+
+@stestset "only observed responses decide on the Gaussian observation model" begin
+    rate = :(log(rate) ~ 1 + wt)
+    poisson = :(future .~ Poisson.(rate))
+    normal = :(future .~ Normal.(mu, sigma))
+    cases = (
+        (nlme_gaussian_flat, (; statements=[rate, poisson]), (; last=[normal])),
+        (nlme_gaussian_derived, (; statements=[rate, poisson]), (; last=[normal])),
+        (nlme_gaussian_plate,
+            (; statements=[rate], cell=[:(future[p] .~ Poisson.(rate[p]))]),
+            (; cell=[:(future[p] .~ Normal.(mu[p], sigma))])),
+    )
+    counts, values = collect(1:13), reverse(NLME_DATA.y)
+    @testset "$build" for (build, with_poisson, with_normal) in cases
+        base = build(NLME_DATA)
+        @test base.observations_query !== nothing
+        reference = nlme_gaussian_moments(base)
+        @testset "omitted $law response" for (law, extra) in
+                (("Poisson", with_poisson), ("Normal", with_normal))
+            m = build(NLME_DATA; extra...)
+            @test :future in authored_roles(rk_bound_plan(m.backend)).generated
+            @test m.view.coordinates == base.view.coordinates
+            @test m.observations_query !== nothing
+            m.observations_query === nothing && continue
+            @test m.observed == base.observed
+            @test all(zip(nlme_gaussian_moments(m), reference)) do (a, b)
+                all(isapprox.(a, b; rtol=1e-12))
+            end
+        end
+        counted = build((; NLME_DATA..., future=counts); with_poisson...)
+        @test :future in authored_roles(rk_bound_plan(counted.backend)).observed
+        @test counted.observations_query === nothing
+        both = build((; NLME_DATA..., future=values); with_normal...)
+        @test both.observations_query !== nothing
+        @test sort(reduce(vcat, both.observed)) == sort(vcat(NLME_DATA.y, values))
+    end
+end
+
 @stestset "one subject's flat-row work stays flat as other subjects are added" begin
     # The interleaved rows of 4 subjects, then `k - 1` relabelled copies of
     # them as further subjects: subject `s1` keeps exactly its rows.

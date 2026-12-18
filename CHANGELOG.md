@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.60
+
+- `brm_nlme_model` decides from the observed responses alone whether a model
+  offers the Gaussian observation model that FOCE and FOCEI linearize. A
+  response the data omit is a generated quantity and takes no part in the fit,
+  but a non-Gaussian one, such as `future .~ Poisson.(rate)` beside a measured
+  Normal `y`, still ruled FOCE out. Such a model now has the same observations,
+  moments and η Jacobians as the model without that response. Measuring the
+  response rules FOCE out as before.
+
 ## 0.3.59
 
 - RKBRMI builds a model whose response negates a model value inline, such as
