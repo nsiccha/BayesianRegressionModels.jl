@@ -7193,9 +7193,10 @@ end
 
 function _rk_walk_assignment_expr!(node, name::Symbol,
         data::AbstractDict, parameters::Set{Symbol}, assign_names::Set{Symbol};
-        origin::String="assignment `$name`", any_callable::Bool=false)
+        origin::String="assignment `$name`", any_callable::Bool=false,
+        elements::Union{Nothing,Int}=nothing)
     problem = _rk_assignment_expr_problem(node, name, data, parameters,
-        assign_names; origin, any_callable)
+        assign_names; origin, any_callable, elements)
     problem === nothing || error(problem)
     nothing
 end
@@ -7204,9 +7205,14 @@ end
 # expression, or `nothing` when it can. With `any_callable` (a prior argument or
 # bound, `_rk_prior_argument_expr`) a call may name any callable: the program
 # binds one RK source cannot spell (`_RKUnboundCallee`), as the value route does.
+# With `elements = n` the expression is an argument of a declared vector's element
+# law, `name[1:n] .~ Normal.(m .* x, s)`: a data vector with `n` entries applies
+# per element there, as Julia's broadcast reads it and as a bare data column does
+# (`_rk_vector_prior_arg`). The program reads it whole (`prior_x`).
 function _rk_assignment_expr_problem(node, name::Symbol,
         data::AbstractDict, parameters::Set{Symbol}, assign_names::Set{Symbol};
-        origin::String="assignment `$name`", any_callable::Bool=false)
+        origin::String="assignment `$name`", any_callable::Bool=false,
+        elements::Union{Nothing,Int}=nothing)
     prefix = "RK backend"
     node isa Number && return nothing
     if node isa _BRMPreparedRef
@@ -7219,6 +7225,8 @@ function _rk_assignment_expr_problem(node, name::Symbol,
         end
         ref in assign_names && return nothing # scalarity by the callee's walk
         _rk_data_scalar(ref, data) && return nothing
+        elements === nothing || !_rk_data_array(ref, data) ||
+            return _rk_vector_prior_length_problem(name, ref, data[ref], elements)
         haskey(data, ref) && return (
             "$prefix: $origin references data column `$ref` " *
             "outside a reduction; assignments are scalar in slice 1 " *
@@ -7259,7 +7267,7 @@ function _rk_assignment_expr_problem(node, name::Symbol,
     end
     for arg in node.args
         problem = _rk_assignment_expr_problem(arg, name, data, parameters,
-            assign_names; origin, any_callable)
+            assign_names; origin, any_callable, elements)
         problem === nothing || return problem
     end
     nothing
@@ -7417,9 +7425,9 @@ function _rk_sampled_parameter(name::Symbol, prior::_BRMPreparedExpr,
             push!(numbers, value)
         else
             value = _rk_prior_argument_expr(arg, name, data,
-                consts, aliases, parameters, assign_names)
+                consts, aliases, parameters, assign_names; elements)
             number = family in _RK_SAMPLED_LITERAL_ARGS ? _rk_prior_argument_expr(arg, name,
-                data, consts, aliases, parameters, assign_names; fold=true) : value
+                data, consts, aliases, parameters, assign_names; fold=true, elements) : value
             number isa Number || _rk_gate_literal_args(family, name)
             push!(resolved, value)
             push!(numbers, number)
@@ -7454,9 +7462,17 @@ function _rk_vector_prior_arg(arg::_BRMPreparedExpr, name, data, n)
     _rk_vector_prior_length_check(name, arg, value, n)
     Expr(:vect, Float64.(value)...)
 end
-_rk_vector_prior_length_check(name, arg, value, n) = length(value) == n || error(
-    "RK backend: `$name[1:$n] .~ ...`: the argument `$arg` has $(length(value)) " *
-    "elements, not $n")
+function _rk_vector_prior_length_check(name, arg, value, n)
+    problem = _rk_vector_prior_length_problem(name, arg, value, n)
+    problem === nothing || error(problem)
+    true
+end
+# A data array an element law reads applies per element: one entry for each.
+_rk_vector_prior_length_problem(name, arg, value, n) =
+    value isa AbstractVector && length(value) == n ? nothing :
+    "RK backend: `$name[1:$n] .~ ...`: the element law reads `$arg`, which has " *
+    (value isa AbstractVector ? "$(length(value)) elements" : "size $(size(value))") *
+    ", not one per element ($n)"
 # The value of a prepared expression over literals and data only, else `nothing`.
 function _rk_data_only_value(arg::_BRMPreparedExpr, data)
     refs = _brm_prepared_references(arg)
@@ -7480,11 +7496,12 @@ _rk_gate_literal_args(family::Symbol, name::Symbol) =
 # expression calls it in the graph as written.
 function _rk_prior_argument_expr(arg, name::Symbol, data::AbstractDict,
         consts, aliases, parameters, assign_names;
-        origin::String="parameter `$name` prior", fold::Bool=false)
+        origin::String="parameter `$name` prior", fold::Bool=false,
+        elements::Union{Nothing,Int}=nothing)
     rewritten = _rk_rewrite_assignment_refs!(arg, consts, aliases,
         parameters, assign_names, data, origin)
     _rk_walk_assignment_expr!(rewritten, name, data, parameters,
-        assign_names; origin, any_callable=true)
+        assign_names; origin, any_callable=true, elements)
     refs = _brm_prepared_references(rewritten)
     if all(ref -> haskey(data, ref) && !(data[ref] isa _BRMAbsentResponse) &&
             !(ref in parameters) && !(ref in assign_names), refs)

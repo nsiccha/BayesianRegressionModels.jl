@@ -78,6 +78,62 @@ end
     check_consumer_point(problem, collect(range(-0.4, 0.5; length=8)), oracle)
 end
 
+# A declared vector's element law may read a data column beside a parameter:
+# `z[1:n] .~ Normal.(m .* x, 1.0)` draws `z[i]` from `Normal(m * x[i], 1.0)`, as
+# Julia's broadcast reads it. RKBRMI refused it as a column "outside a
+# reduction" (todo
+# `BayesianRegressionModels:bound-refusals/todos/2026-12-18T03-48-43-362-0yywtb8`):
+# the restriction was its own lowering's, which `no_unexplained_restrictions`
+# does not keep. The `restricted` form is the one the refusal of
+# `z .~ restricted.(D.(…), lo, hi)` suggests (`julia_syntax_refusals.jl`).
+@stestset "a declared vector's law reads a data column beside a parameter" begin
+    d = (; explicit_rows..., n=6)
+    plain = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        z[1:n] .~ Normal.(m .* x, 1.0)
+        y .~ Normal.(m .+ z, 0.5)
+    end
+    bounded = @brm d begin
+        m ~ Normal(0.0, 1.0)
+        z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)
+        y .~ Normal.(m .+ z, 0.5)
+    end
+    @test occursin("z[1:n] .~ restricted.(Normal.(m .* x, 1.0), lo, nothing)",
+        sprint(show, bounded))
+    # `restricted` bounds the support without renormalizing the law: each
+    # coordinate is `lo[i] + exp(u)`, with log Jacobian `u`.
+    for (label, model, element) in (
+            ("plain", plain, (u, i) -> (u, 0.0)),
+            ("restricted", bounded, (u, i) -> (d.lo[i] + exp(u), u)))
+        @testset "$label" begin
+            backend, problem = consumer_problem(model)
+            names = coordinate_names(backend.model.layout)
+            im = coordinate(names, :m)
+            iz = [coordinate(names, Symbol("z.", i)) for i in 1:d.n]
+            oracle(u) = begin
+                m = u[im]
+                parts = [element(u[iz[i]], i) for i in 1:d.n]
+                z, logjac = first.(parts), last.(parts)
+                logpdf(Normal(0.0, 1.0), m) + sum(logjac) +
+                    sum(logpdf.(Normal.(m .* d.x, 1.0), z)) +
+                    sum(logpdf.(Normal.(m .+ z, 0.5), d.y))
+            end
+            stan = consumer_stan(model, "julia_syntax_explicit_element_column_$label")
+            mapping = [names[im] => "m"; [names[iz[i]] => "z.$i" for i in 1:d.n]]
+            for u in (collect(range(-0.4, 0.5; length=7)), [0.8; fill(-0.3, 6)])
+                check_consumer_point(problem, u, oracle)
+                check_consumer_stan(problem, stan, mapping, backend, u)
+            end
+        end
+    end
+    # One entry per element: a column of another length is refused by name.
+    @test_throws r"`z\[1:5\] \.~ \.\.\.`: the element law reads `x`, which has 6 elements, not one per element \(5\)" RKBRMI(@brm (; d..., n=5) begin
+        m ~ Normal(0.0, 1.0)
+        z[1:n] .~ Normal.(m .* x, 1.0)
+        y .~ Normal.(m, 0.5)
+    end)
+end
+
 # A dotted operator between a matrix and a vector repeats the vector along the
 # matrix's other axis, as Julia's broadcast does: a row (`v'`) for each row, a
 # column for each column. SBBRMI hands SLIC the dot as it was written, and
