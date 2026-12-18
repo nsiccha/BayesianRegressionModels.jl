@@ -136,3 +136,53 @@ end
     backend = check_rk_source_roundtrip(RKBRMI(brmi))
     @test count(n->occursin(".y_mis.",string(n)),coordinate_names(backend.model.layout)) == 4
 end
+
+@stestset "an indexed value in an mi() law is gathered by its index" begin
+    # `mu` belongs to `y`'s 8 rows; `pos` picks 3 of them for `v`. Inline
+    # `mu[pos]` once gathered `mu` itself at `v`'s rows (`mu[rows][pos[rows]]`):
+    # a wrong density, or a BoundsError past `mu[rows]`.
+    y = [0.3, -0.1, 0.8, 0.2, 1.1, 0.4, -0.5, 0.9]
+    t = collect(range(-1.0, 1.0; length=8))
+    pos = [5, 1, 2]
+    model(data, statements...) = RKBRMI(BRM.brm(Expr(:block, :(sigma ~ Exponential(1)),
+        :(mu ~ 1 + t), :(y .~ Normal.(mu, sigma)), statements...); mod=@__MODULE__)(data))
+    problem(backend) = rk_logdensity_problem(backend;
+        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    layout(backend) = coordinate_names(backend.model.layout)
+    inline = :(mi(v) .~ Normal.(mu[pos], sigma))
+    named = (:(mu_pub = mu[pos]), :(mi(v) .~ Normal.(mu_pub, sigma)))
+    reader = :(w .~ Normal.(v, 0.5))
+    w = [0.2, 0.5, -0.1]
+    cases = (("row 2 measured", Union{Missing,Float64}[missing, 0.4, missing]),
+        ("rows 1 and 3 measured", Union{Missing,Float64}[0.1, missing, -0.2]),
+        ("all measured", Union{Missing,Float64}[0.1, 0.4, -0.2]),
+        ("all missing", Union{Missing,Float64}[missing, missing, missing]))
+    @testset "$label" for (label, v) in cases
+        data = (; y, t, pos, v, w)
+        measured = findall(!ismissing, v)
+        # Read by nothing, the missing entries are drawn after the fit: the
+        # density is that of the measured entries observed directly.
+        unread = model(data, inline)
+        oracle = isempty(measured) ? model((; y, t)) :
+            model((; y, t, pm=pos[measured], vm=Float64[v[k] for k in measured]),
+                :(vm .~ Normal.(mu[pm], sigma)))
+        @test layout(unread) == layout(oracle)
+        layout(unread) == layout(oracle) || continue
+        u = collect(range(-0.4, 0.5; length=length(layout(unread))))
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problem(unread), u)
+        expected, expected_gradient =
+            LogDensityProblems.logdensity_and_gradient(problem(oracle), u)
+        @test value ≈ expected rtol=1e-12
+        @test gradient ≈ expected_gradient rtol=1e-10 atol=1e-12
+        # Read by `w`, the missing entries are parameters under the same law:
+        # the inline and the named gather are one model.
+        a, b = model(data, inline, reader), model(data, named..., reader)
+        @test layout(a) == layout(b)
+        layout(a) == layout(b) || continue
+        u = collect(range(-0.4, 0.5; length=length(layout(a))))
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problem(a), u)
+        expected, expected_gradient = LogDensityProblems.logdensity_and_gradient(problem(b), u)
+        @test value ≈ expected rtol=1e-12
+        @test gradient ≈ expected_gradient rtol=1e-10 atol=1e-12
+    end
+end

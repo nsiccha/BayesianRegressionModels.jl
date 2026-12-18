@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.59
+## 0.3.63
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
   call and of every record in a collection, as it already did for priors in the
@@ -55,6 +55,51 @@ instead of failing at run time.
   `z[1:length(axis) / 2] .~ Normal.(0, 1)`, can grow with the array in a
   growing SMC window. If a prior also reads the array, the replay still refuses
   other values.
+
+## 0.3.62
+
+- The RK backend reads an indexed value written inside an `mi()` law at the
+  rows of its index, for example `mi(v) .~ Normal.(mu[pos], sigma)` where `mu`
+  belongs to another response's rows. It gathered `mu` itself at the rows of
+  `v` before indexing (`mu[rows][pos[rows]]`). A partly measured `v` got a
+  wrong log density or a `BoundsError`, and a fully measured `v`, or an
+  all-missing one that another statement reads, a `BoundsError`. The density
+  is now that of the measured entries at `mu[pos]`, as when the gather is
+  named first (`mu_pub = mu[pos]`), which was and is correct. `brm_nlme_view`
+  traces such a law to the subjects of its index's rows.
+
+## 0.3.61
+
+- `brm_nlme_view`, and with it every NLME route (FOCE, SAEM, Laplace, SVI),
+  accepts a model whose response the data leave out compares rows of
+  different subjects, for example `contrast .~ Normal.(mu[a] .- mu[b], sigma)`
+  without data for `contrast`. It failed with "the law of `contrast` combines
+  rows of different subjects", although RKPPL draws such a response after the
+  fit and it ties no subjects together there. The same holds for a completion
+  `mi(contrast)` that nothing reads. The model now has the view, likelihoods
+  and gradients of the model without that response. A measured response that
+  compares subjects is refused as before.
+
+## 0.3.60
+
+- `brm_nlme_model` decides from the observed responses alone whether a model
+  offers the Gaussian observation model that FOCE and FOCEI linearize. A
+  response the data omit is a generated quantity and takes no part in the fit,
+  but a non-Gaussian one, such as `future .~ Poisson.(rate)` beside a measured
+  Normal `y`, still ruled FOCE out. Such a model now has the same observations,
+  moments and η Jacobians as the model without that response. Measuring the
+  response rules FOCE out as before.
+
+## 0.3.59
+
+- RKBRMI builds a model whose response negates a model value inline, such as
+  `t .~ Exponential.(w .* exp.(-eta))` with `eta ~ 1 + x`. Since 0.3.17 it
+  refused these with "calls `-.`, which is neither a built-in value function
+  nor defined in the model module", unless a definition named the negated value
+  first. The same holds inside `interval_censored` and for
+  `Bernoulli.(-expm1.(-exp.(eta)))`.
+- **Breaking:** RKBRMI needs ReactiveKernelsPPL 0.2.70 or later, which reads
+  the negation. Move its pin with the BRM pin.
 
 ## 0.3.58
 

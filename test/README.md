@@ -1903,7 +1903,19 @@ Flat-row grouped models retain lockstep evaluation and refuse
 the single-subject method by name. A model whose closed form has no value at
 the zero unconstrained point is prepared: `brm_nlme_model` runs it at the unit
 point with θ and σ at their prior medians (`m.prepared`), and its subjects'
-likelihoods equal a written-out oracle. It runs in the test environment above.
+likelihoods equal a written-out oracle. A response the data omit does not
+decide whether a model has the Gaussian observation model FOCE needs: with an
+omitted Poisson or Normal response, in a structural plan, beside a derived mean
+and inside a plate, the observations, moments and η Jacobians are those of the
+model without it, and a measured Poisson response removes the observation
+model. A response that compares two subjects' rows ties them together only
+when the fit observes it: left out of the data, or completed by an `mi()` that
+nothing reads, it leaves the view, likelihoods and gradients of the model
+without it, while a measured or partly measured one is refused. A measured
+contrast whose rows stay within one subject, written inline as
+`mu[first_row] .- mu[second_row]`, has the view, likelihoods and gradients of
+the same gathers named first, and adds to that subject's likelihood alone. It
+runs in the test environment above.
 
 `nlme_component_blocks.jl` checks that `brm_nlme_view` reads a random-effect
 block declared inside a function-style component call (`kin ~ kinetics(subject)`
@@ -3185,7 +3197,11 @@ and two correlated subject predictors. It compares normalized densities and
 all native Reverse gradients with an independent oracle and compiled
 same-BRMI Stan, including cell-row permutations and separate pointwise terms.
 Printed source replay, completion graph ports, multiple missing entries and
-callable name collisions are included. Run `julia --project=test
+callable name collisions are included. An indexed value inside an `mi()` law,
+`mu[pos]` with `mu` on another response's rows, has the density of the measured
+entries observed directly when nothing reads the completion, and the density
+of the same gather named first when something does; partly measured, fully
+measured and all-missing columns are covered. Run `julia --project=test
 test/rk_completed_covariate_axes.jl`. The verified native closure is RK/PPL
 `3bdbfbbbb1c82caf4acf7b6ecb5fa28e3a089c58`, StanBlocks
 `e355994384d44b86108105264ae3e34e0f2a0625`, and Enzyme 0.13.209.

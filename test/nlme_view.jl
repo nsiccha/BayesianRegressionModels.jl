@@ -618,6 +618,168 @@ end
     end
 end
 
+# `brm_nlme_model` prepares the observation model FOCE(I) linearizes when the
+# responses are unmodified Normals. A plan also lists the responses the data
+# omit. RKPPL draws those after the fit, so they must not decide it.
+nlme_gaussian_flat(data; extra...) = nlme_gaussian_model(data, quote
+    mu ~ 1 + t + (1 | subject)
+    y .~ Normal.(mu, sigma)
+end; extra...)
+nlme_gaussian_derived(data; extra...) = nlme_gaussian_model(data, quote
+    log(CL) ~ 1 + wt + (1 | pk | subject)
+    log(V) ~ 1 + (1 | pk | subject)
+    mu = dose ./ V .* exp.(-CL ./ V .* t)
+    y .~ Normal.(mu, sigma)
+end; extra...)
+nlme_gaussian_plate(data; extra...) = nlme_gaussian_model(data, quote
+    mu ~ 1 + t + (1 | subject)
+    @plate for p in groups(subject)
+        y[p] .~ Normal.(mu[p], sigma)
+    end
+end; extra...)
+function nlme_gaussian_model(data, model; statements=[], cell=[], last=[])
+    isempty(cell) || append!(model.args[end].args[end].args[2].args, cell)
+    body = Any[:(sigma ~ Exponential(1)), statements..., model.args..., last...]
+    # Without NLMEEstimation loaded, the Jacobians need their backend named.
+    brm_nlme_model(RKBRMI(BRM.brm(Expr(:block, body...); mod=@__MODULE__)(data));
+        ad_backend=NLME_AD, observation_ad_backend=AutoEnzyme(; mode=Enzyme.Forward))
+end
+
+# Each subject's means and variances and their η Jacobians.
+function nlme_gaussian_moments(m)
+    d, n = length(first(m.view.subject_coordinates)), length(m.view.levels)
+    u = BRM._brm_nlme_point(m, fill(0.1, length(m.theta)), [log(2.0)],
+        0.1 .* reshape(collect(1:(d * n)), d, n) ./ n)
+    BRM._brm_nlme_moments(m,
+        BRM._rk_observation_value_and_pushforward(m.observations_pushforward, u)...)
+end
+
+@stestset "only observed responses decide on the Gaussian observation model" begin
+    rate = :(log(rate) ~ 1 + wt)
+    poisson = :(future .~ Poisson.(rate))
+    normal = :(future .~ Normal.(mu, sigma))
+    cases = (
+        (nlme_gaussian_flat, (; statements=[rate, poisson]), (; last=[normal])),
+        (nlme_gaussian_derived, (; statements=[rate, poisson]), (; last=[normal])),
+        (nlme_gaussian_plate,
+            (; statements=[rate], cell=[:(future[p] .~ Poisson.(rate[p]))]),
+            (; cell=[:(future[p] .~ Normal.(mu[p], sigma))])),
+    )
+    counts, values = collect(1:13), reverse(NLME_DATA.y)
+    @testset "$build" for (build, with_poisson, with_normal) in cases
+        base = build(NLME_DATA)
+        @test base.observations_query !== nothing
+        reference = nlme_gaussian_moments(base)
+        @testset "omitted $law response" for (law, extra) in
+                (("Poisson", with_poisson), ("Normal", with_normal))
+            m = build(NLME_DATA; extra...)
+            @test :future in authored_roles(rk_bound_plan(m.backend)).generated
+            @test m.view.coordinates == base.view.coordinates
+            @test m.observations_query !== nothing
+            m.observations_query === nothing && continue
+            @test m.observed == base.observed
+            @test all(zip(nlme_gaussian_moments(m), reference)) do (a, b)
+                all(isapprox.(a, b; rtol=1e-12))
+            end
+        end
+        counted = build((; NLME_DATA..., future=counts); with_poisson...)
+        @test :future in authored_roles(rk_bound_plan(counted.backend)).observed
+        @test counted.observations_query === nothing
+        both = build((; NLME_DATA..., future=values); with_normal...)
+        @test both.observations_query !== nothing
+        @test sort(reduce(vcat, both.observed)) == sort(vcat(NLME_DATA.y, values))
+    end
+end
+
+@stestset "a response the fit does not observe does not tie subjects together" begin
+    # Rows 1-3 belong to s1, s2, s3 and rows 5, 1, 2 to s4, s1, s2: each
+    # contrast compares two subjects.
+    rows = (; first_row=[1, 2, 3], second_row=[5, 1, 2])
+    law = :(contrast .~ Normal.(mu[first_row] .- mu[second_row], sigma))
+    completion = :(mi(contrast) .~ Normal.(mu[first_row] .- mu[second_row], sigma))
+    model(data, extra...) = RKBRMI(BRM.brm(Expr(:block, :(sigma ~ Exponential(1)),
+        :(mu ~ 1 + t + (1 | subject)), :(y .~ Normal.(mu, sigma)), extra...);
+        mod=@__MODULE__)(data))
+    # Without NLMEEstimation loaded, the Jacobians need their backend named.
+    prepare(backend) = brm_nlme_model(backend; ad_backend=NLME_AD,
+        observation_ad_backend=AutoEnzyme(; mode=Enzyme.Forward))
+    base = prepare(model(NLME_DATA))
+    d, n = length(first(base.view.subject_coordinates)), length(base.view.levels)
+    θ = collect(range(0.2, 0.6; length=length(base.theta)))
+    σ = fill(-0.3, length(base.sigma))
+    H = 0.1 .* reshape(collect(1:(d * n)), d, n) ./ n
+    reference = brm_nlme_loglikelihoods(base, θ, σ, H)
+    # Left out of the data, or completed but read by nothing, the contrast is
+    # drawn after the fit and the model is the one without it.
+    unread = (
+        ("omitted response", model((; NLME_DATA..., rows...), law)),
+        ("unread completion", model((; NLME_DATA..., rows...,
+            contrast=Union{Missing,Float64}[missing, missing, missing]), completion)),
+    )
+    @testset "$label" for (label, backend) in unread
+        @test :contrast in BRM._rk_unfitted_names(BRM._rk_bound_roles(backend))
+        m = prepare(backend)
+        @test m.view.coordinates == base.view.coordinates
+        m.view.coordinates == base.view.coordinates || continue
+        @test m.view.subject_coordinates == base.view.subject_coordinates
+        @test brm_nlme_loglikelihoods(m, θ, σ, H) ≈ reference rtol=1e-12
+        for i in 1:n
+            value, gradient = brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, H[:, i])
+            expected, expected_gradient =
+                brm_nlme_loglikelihood_and_gradient(base, i, θ, σ, H[:, i])
+            @test value ≈ expected rtol=1e-12
+            @test gradient ≈ expected_gradient rtol=1e-10 atol=1e-12
+        end
+    end
+    # Measured, even in part, the contrast compares subjects in the fit.
+    message = "the law of `contrast` combines rows of different subjects"
+    measured = model((; NLME_DATA..., rows..., contrast=[0.1, -0.2, 0.3]), law)
+    @test :contrast in BRM._rk_bound_roles(measured).observed
+    @test_throws message brm_nlme_view(measured)
+    partly = model((; NLME_DATA..., rows...,
+        contrast=Union{Missing,Float64}[0.1, missing, missing]), completion)
+    @test_throws message brm_nlme_view(partly)
+end
+
+@stestset "a measured inline gather within one subject belongs to that subject" begin
+    # Rows 1-3 belong to s1, s2, s3 and rows 4, 6, 7 to s1, s2, s3: each
+    # contrast stays within one subject. Only the contrast of row 2 (s2) is
+    # measured. Written inline, its law once gathered `mu` itself at that row
+    # and failed past `mu[[2]]`.
+    rows = (; first_row=[1, 2, 3], second_row=[4, 6, 7])
+    data = (; NLME_DATA..., rows..., contrast=Union{Missing,Float64}[missing, 0.4, missing])
+    model(data, statements...) = RKBRMI(BRM.brm(Expr(:block, :(sigma ~ Exponential(1)),
+        :(mu ~ 1 + t + (1 | subject)), :(y .~ Normal.(mu, sigma)), statements...);
+        mod=@__MODULE__)(data))
+    # Without NLMEEstimation loaded, the Jacobians need their backend named.
+    prepare(backend) = brm_nlme_model(backend; ad_backend=NLME_AD,
+        observation_ad_backend=AutoEnzyme(; mode=Enzyme.Forward))
+    base = prepare(model(NLME_DATA))
+    inline = prepare(model(data,
+        :(mi(contrast) .~ Normal.(mu[first_row] .- mu[second_row], sigma))))
+    named = prepare(model(data, :(mu_first = mu[first_row]),
+        :(mu_second = mu[second_row]), :(mi(contrast) .~ Normal.(mu_first .- mu_second, sigma))))
+    @test inline.view.coordinates == named.view.coordinates == base.view.coordinates
+    @test inline.view.subject_coordinates == named.view.subject_coordinates
+    d, n = length(first(base.view.subject_coordinates)), length(base.view.levels)
+    θ = collect(range(0.2, 0.6; length=length(base.theta)))
+    σ = fill(-0.3, length(base.sigma))
+    H = 0.1 .* reshape(collect(1:(d * n)), d, n) ./ n
+    ll = brm_nlme_loglikelihoods(inline, θ, σ, H)
+    @test ll ≈ brm_nlme_loglikelihoods(named, θ, σ, H) rtol=1e-12
+    # The measured contrast adds to its subject's likelihood alone.
+    changed = .!isapprox.(ll, brm_nlme_loglikelihoods(base, θ, σ, H); rtol=1e-12)
+    @test count(changed) == 1
+    @test string(base.view.levels[findfirst(changed)]) == "s2"
+    for i in 1:n
+        value, gradient = brm_nlme_loglikelihood_and_gradient(inline, i, θ, σ, H[:, i])
+        expected, expected_gradient =
+            brm_nlme_loglikelihood_and_gradient(named, i, θ, σ, H[:, i])
+        @test value ≈ expected rtol=1e-12
+        @test gradient ≈ expected_gradient rtol=1e-10 atol=1e-12
+    end
+end
+
 @stestset "one subject's flat-row work stays flat as other subjects are added" begin
     # The interleaved rows of 4 subjects, then `k - 1` relabelled copies of
     # them as further subjects: subject `s1` keeps exactly its rows.
