@@ -727,8 +727,11 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # RKPPL 0.2.51 (df813c12) lists both observed outcomes of a joint law.
 # RKPPL 0.2.52 (1763d59d) lists generated sampled sites by their authored
 # paths so replay can retain independent draws inside a component.
+# RKPPL 0.2.70 (713c8eb3) reads an operator broadcast written as a function,
+# `(-).(x)`, inside a response as `.-x`. RKBRMI writes a model value's
+# negation that way (test/rk_fused_negation.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "1763d59d2661b7c47a8b4e9a2a2f2e5bf39badd9"
+rev = "713c8eb3cfad2b28f74644bfab2fb3ed00564aad"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

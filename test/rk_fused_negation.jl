@@ -90,3 +90,69 @@ end
     @test_throws "emits this model differently from this one" RKBRMI(
         SATURATED(SATURATED_DATA), BRM._rk_with_fitted_program(state, other))
 end
+
+# A negation written inside the response itself, over a formula predictor. The
+# response's arguments are lowered apart from model values, and ReactiveKernelsPPL
+# before 0.2.70 refused `(-).(eta)` there, so these models did not build from 0.3.17 on
+# although the same model with the value named first did.
+const RESPONSE_DATA = (; x=[-1.0, 0.0, 1.0, 2.0], w=28.0, t=[3.0, 8.0, 9.0, 2.0],
+    hi=[4.5, 9.5, 10.5, 3.5], b=[0, 1, 1, 0])
+const RESPONSE_NEGATIONS = let (; w, t, hi, b) = RESPONSE_DATA
+    [
+        "exponential scale" => ((@brm begin
+            eta ~ 1 + x
+            t .~ Exponential.(w .* exp.(-eta))
+        end), eta -> sum(logpdf.(Exponential.(w .* exp.(-eta)), t))),
+        "interval-censored exponential scale" => ((@brm begin
+            eta ~ 1 + x
+            t .~ interval_censored.(Exponential.(w .* exp.(-eta)), hi)
+        end), eta -> sum(log.(cdf.(Exponential.(w .* exp.(-eta)), hi) .-
+            cdf.(Exponential.(w .* exp.(-eta)), t)))),
+        "normal location" => ((@brm begin
+            eta ~ 1 + x
+            t .~ Normal.(exp.(-eta), 1.0)
+        end), eta -> sum(logpdf.(Normal.(exp.(-eta), 1.0), t))),
+        "complementary log-log probability" => ((@brm begin
+            eta ~ 1 + x
+            b .~ Bernoulli.(-expm1.(-exp.(eta)))
+        end), eta -> sum(logpdf.(Bernoulli.(-expm1.(-exp.(eta))), b))),
+        "normal location, nested" => ((@brm begin
+            eta ~ 1 + x
+            t .~ Normal.(exp.(-exp.(eta)), 1.0)
+        end), eta -> sum(logpdf.(Normal.(exp.(-exp.(eta)), 1.0), t))),
+    ]
+end
+
+# Both coefficients of `eta ~ 1 + x` have the default standard normal prior.
+response_density(loglikelihood, u) =
+    sum(logpdf.(Normal(), u)) + loglikelihood(u[1] .+ u[2] .* RESPONSE_DATA.x)
+
+@stestset "a response negates a model value inline" begin
+    @testset "$name" for (name, (model, loglikelihood)) in RESPONSE_NEGATIONS
+        rk = RKBRMI(model(RESPONSE_DATA))
+        @test occursin("(-).(", rkppl_source(rk; part=:main))
+        problem = rk_logdensity_problem(rk; ad_backend=FUSED_AD)
+        for u in ([0.2, -0.3], [-0.4, 0.1])
+            value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+            @test value ≈ response_density(loglikelihood, u)
+            eps = 1e-6
+            fd = [(response_density(loglikelihood, u .+ eps .* (1:2 .== k)) -
+                   response_density(loglikelihood, u .- eps .* (1:2 .== k))) / 2eps for k in 1:2]
+            @test gradient ≈ fd rtol=1e-6
+        end
+    end
+end
+
+@stestset "a response's inline `exp.(-exp.(eta))` keeps a finite gradient" begin
+    rk = RKBRMI((@brm begin
+        eta ~ 1 + x
+        t .~ Normal.(exp.(-exp.(eta)), 1.0)
+    end)(RESPONSE_DATA))
+    problem = rk_logdensity_problem(rk; ad_backend=FUSED_AD)
+    # `exp(1000 + …)` overflows in every row and every mean rounds to zero: only
+    # the priors' scores remain.
+    u = [1000.0, 0.5]
+    value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+    @test value ≈ sum(logpdf.(Normal(), u)) + sum(logpdf.(Normal(), RESPONSE_DATA.t))
+    @test gradient == [-1000.0, -0.5]
+end
