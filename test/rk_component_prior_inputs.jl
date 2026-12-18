@@ -32,7 +32,7 @@ const CASES = (
             backend = check_rk_source_roundtrip(RKBRMI(brmi);
                 ad_backend=AutoEnzyme(;mode=Enzyme.Reverse))
             layout = backend.model.layout
-            bound = EXT._rk_translated_plan(backend.plan)
+            bound = BRM.rk_bound_plan(backend)
             prior = prepare_query(backend.model,bound,:prior)
             query = prepare_sampler(backend.model,bound,zeros(layout.total);
                 backend=AutoEnzyme(;mode=Enzyme.Reverse))

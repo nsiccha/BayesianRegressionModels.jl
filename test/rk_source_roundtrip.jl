@@ -13,7 +13,7 @@ function check_rk_source_roundtrip(backend; ad_backend=nothing, want=())
     retyped = brm._RKEmittedProgram(
         [retype(definition) for definition in emitted.defs],
         retype(emitted.main), emitted.bindings, Dict{Symbol,Any}(), laws)
-    original = ext._rk_translated_plan(backend.plan)
+    original = brm.rk_bound_plan(backend)
     translated = ext._rk_translate_from_emitted(backend.plan, retyped)
     rebuilt = ReactiveKernelsPPL.build_kernel(translated)
     @test ReactiveKernelsPPL.coordinate_names(rebuilt.layout) ==

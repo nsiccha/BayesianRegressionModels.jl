@@ -63,8 +63,7 @@ end
         slope = last(population)
         @test Set(BridgeStan.param_unc_names(stan.model)) == Set(last.(mapping))
         rebuilt, plan = computed_public_replay(backend)
-        original = Base.get_extension(BRM,
-            :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        original = BRM.rk_bound_plan(backend)
         intercept_name = intercept ? first(population) : nothing
         function oracle(u)
             coefficients = Dict(name => u[j] for (j, name) in enumerate(names))

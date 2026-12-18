@@ -757,7 +757,6 @@ end
     observed = (reader="y[i] .~ Normal.(loc_cells[i], sigma)",
         arithmetic="y[i] .~ Normal.(y_cell_argument_y_1[i], sigma)",
         cell="y[i] .~ Normal.(loc_argument_y_1[i], sigma)")
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     structure(program) = [(e.kind, e.depth) for e in recipe_inventory(program)
         if e.kind !== :ordinary]
     for (label, brmi) in pairs(models)
@@ -788,7 +787,7 @@ end
         end
         # The prepared density keeps the group plate with its observation
         # plate inside, one retained body whatever the number of subjects.
-        translated = ext._rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         sampler = prepare_sampler(backend.model, translated, zeros(2);
             backend=AutoEnzyme(; mode=Enzyme.Reverse))
         @test (:plate, 1) in structure(sampler.kernel)

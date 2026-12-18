@@ -14,6 +14,7 @@
 # Run: julia --startup-file=no --project=test test/rk_chi_priors.jl [testset substring ...]
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 using Random
 
 const BARTLETT = @brm begin
@@ -72,7 +73,7 @@ end
         ea, eb = BRM._rk_emit_ast(a.plan), BRM._rk_emit_ast(b.plan)
         @test ea.main == eb.main
         @test ea.defs == eb.defs
-        @test string(a.model.program) == string(b.model.program)
+        @test rk_program_text(a.model) == rk_program_text(b.model)
         @test coordinate_names(a.model.layout) == coordinate_names(b.model.layout)
         source = sprint(Base.show_unquoted, ea.main)
         @test occursin(builder === BARTLETT ? "Chi" : "Chisq", source)

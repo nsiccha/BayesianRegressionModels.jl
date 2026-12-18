@@ -229,7 +229,7 @@ end
     backend = BRM.RKBRMI(brmi)
     rt_model = build_kernel(translated)
     for u in (zeros(3), [0.5, -0.25, 0.1])
-        live = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        live = BRM.rk_bound_plan(backend)
         v_live = _spec_posterior(backend.model, live, u)
         v_rt = _spec_posterior(rt_model, translated, u)
         @test v_rt == v_live

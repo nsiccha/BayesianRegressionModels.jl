@@ -91,8 +91,7 @@ end
                 logpdf(Normal(u[ib], 1), only(data.z)) +
                 sum(sum(sum, count_cell_rows(family, data, u[ia], u[ib], side))
                     for side in (:upper, :lower, :both))
-            extension = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-            pointwise = prepare_query(backend.model, extension._rk_translated_plan(backend.plan), :pointwise)
+            pointwise = prepare_query(backend.model, BRM.rk_bound_plan(backend), :pointwise)
             for u in (zeros(2), [0.3, -0.2], [-0.4, 0.6])
                 check_consumer_point(problem, u, oracle)
                 actual = Base.invokelatest(pointwise, u)

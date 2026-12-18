@@ -24,7 +24,7 @@ spl_point(p, φ) = (u = copy(p.u); u[p.population] .= φ; u[p.integrated] .= 0.0
 # RK's population prior and log-Jacobians at a point, less the integrated
 # draws' N(0, 1) terms.
 function spl_population_logprior(rk, p, u)
-    plan = RKEXT._rk_translated_plan(rk.plan)
+    plan = BRM.rk_bound_plan(rk)
     prior = prepare_query(rk.model, plan, :prior)
     jacobian = prepare_query(rk.model, plan, :log_jacobian)
     Base.invokelatest(prior, u) + Base.invokelatest(jacobian, u) -
@@ -523,7 +523,7 @@ function spl_icar_oracle(p, rk, data, φ; coefficients=0.0)
     X = hcat(ones(length(data.x)), data.x)
     Σ = Diagonal(σ .^ 2) + τ^2 * spl_car_row_covariance(data.area, data.from, data.to) +
         coefficients * X * X'
-    plan = RKEXT._rk_translated_plan(rk.plan)
+    plan = BRM.rk_bound_plan(rk)
     prior = Base.invokelatest(prepare_query(rk.model, plan, :prior), u) +
         Base.invokelatest(prepare_query(rk.model, plan, :log_jacobian), u)
     prior + logpdf(MvNormal(μ0, Symmetric(Σ)), data.y)
@@ -648,7 +648,7 @@ end
         σ = [exp(ψ[p.entry[t] + 1]) for t in eachindex(p.family)]
         τ = only(spl_block_values(rk, p, u, 1).sigma)
         Σ = Diagonal(σ .^ 2) + τ^2 * spl_scaled_car_row_covariance(data.area, data.from, data.to)
-        plan = RKEXT._rk_translated_plan(rk.plan)
+        plan = BRM.rk_bound_plan(rk)
         prior = Base.invokelatest(prepare_query(rk.model, plan, :prior), u) +
             Base.invokelatest(prepare_query(rk.model, plan, :log_jacobian), u)
         prior + logpdf(MvNormal(μ0, Symmetric(Σ)), data.y)
@@ -779,7 +779,7 @@ end
         sw, ρ = only(walk.sigma), only(walk.rho)
         Σ = Diagonal(σ .^ 2) + [k1 == k2 ? sw^2 * ρ^abs(t1 - t2) : 0.0
             for (k1, t1) in zip(data.kreis, data.year), (k2, t2) in zip(data.kreis, data.year)]
-        plan = RKEXT._rk_translated_plan(rk.plan)
+        plan = BRM.rk_bound_plan(rk)
         prior = Base.invokelatest(prepare_query(rk.model, plan, :prior), u) +
             Base.invokelatest(prepare_query(rk.model, plan, :log_jacobian), u)
         prior - sum(logpdf(Normal(), u[j]) for j in p.integrated; init=0.0) +

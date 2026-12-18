@@ -186,7 +186,7 @@ end
         append!(mapping,[names[scales[k]]=>"b_effect_subject_tau.$k" for k in 1:2])
         append!(mapping,[names[z[j,k]]=>"b_effect_subject_z_flat.$(k+2*(j-1))" for j in 1:3 for k in 1:2])
         append!(mapping,[names[weights_z[b]]=>"hsgp_x_beta_raw.$b" for b in 1:3])
-        bound = ext._rk_translated_plan(backend.plan)
+        bound = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, bound, :pointwise)
         translated = BRM.rk_translate_artifact(artifact)
         rebuilt = build_kernel(translated)

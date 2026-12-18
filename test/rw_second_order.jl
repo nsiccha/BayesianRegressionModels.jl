@@ -162,7 +162,7 @@ end
     for order in (1, 2)
         rk = RKBRMI(RW_BUILDERS[(order=order, sum_to_zero=true)](RW2_DATA))
         names = coordinate_names(rk.model.layout)
-        plan = RKEXT._rk_translated_plan(rk.plan)
+        plan = BRM.rk_bound_plan(rk)
         prior = prepare_query(rk.model, plan, :prior)
         jacobian = prepare_query(rk.model, plan, :log_jacobian)
         lp(u) = Base.invokelatest(prior, u) + Base.invokelatest(jacobian, u)
@@ -393,7 +393,7 @@ end
             C = Matrix(LowerTriangular(ones(n - 1, n - 1)))
             A * vcat(zeros(1, n - 1), law.order == 1 ? C : C * C), Matrix(1.0I, n - 1, n - 1)
         end
-        plan = RKEXT._rk_translated_plan(rk.plan)
+        plan = BRM.rk_bound_plan(rk)
         prior = prepare_query(rk.model, plan, :prior)
         jacobian = prepare_query(rk.model, plan, :log_jacobian)
         # ∫ exp(-½ zᵀPz) N(y | μ₀ + τ M₀ z, diag(σ²)) dz, with RK's prior at z = 0:

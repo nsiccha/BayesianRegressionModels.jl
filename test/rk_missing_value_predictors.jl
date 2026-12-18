@@ -114,8 +114,7 @@ end
     physical = brm_check_coordinate_transport(transport, backend, stan.model, u)
     @test physical.pairs == N - 1
     @test physical.factors == 1
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    bound = ext._rk_translated_plan(backend.plan)
+    bound = BRM.rk_bound_plan(backend)
     pointwise = prepare_query(backend.model, bound, :pointwise)
     for point in (zeros(N), collect(range(-0.2,0.3;length=N)), fill(-0.1,N))
         check_consumer_point(problem, point, oracle)

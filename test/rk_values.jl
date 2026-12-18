@@ -10,12 +10,12 @@ using LinearAlgebra: cholesky, Symmetric, diagind
 using Statistics: mean
 using LogExpFunctions: logit, logistic
 include(joinpath(@__DIR__, "testset_filter.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 const BRM = BayesianRegressionModels
 include(joinpath(@__DIR__, "rk_source_roundtrip.jl"))
 
 function value_query(backend, name, u)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    translated = ext._rk_translated_plan(backend.plan)
+    translated = BRM.rk_bound_plan(backend)
     prepare_query(backend.model, translated, name)(u)
 end
 
@@ -480,7 +480,7 @@ end
     @test smaller.model.layout.total == backend.model.layout.total - 2
     @test BRM._rk_program_statements(BRM._rk_emit_ast(smaller.plan)) ==
         BRM._rk_program_statements(BRM._rk_emit_ast(backend.plan))
-    @test string(smaller.model.program) == string(backend.model.program)
+    @test rk_program_text(smaller.model) == rk_program_text(backend.model)
     u = check_value_gradient(backend)
     nt = constrain(backend.model.layout, u)
     c = nt.y_cutpoints
@@ -553,7 +553,7 @@ end
             @test larger.model.layout.total == backend.model.layout.total + 1 + Int(effects)
             @test BRM._rk_program_statements(BRM._rk_emit_ast(larger.plan)) ==
                 BRM._rk_program_statements(BRM._rk_emit_ast(backend.plan))
-            @test string(larger.model.program) == string(backend.model.program)
+            @test rk_program_text(larger.model) == rk_program_text(backend.model)
             u = check_value_gradient(backend)
             nt = constrain(backend.model.layout, u)
             c = nt.y_thresholds

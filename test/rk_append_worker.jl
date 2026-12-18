@@ -558,8 +558,7 @@ function _check_reporter_rows(case_id, rep, u_probes)
 end
 
 function _assert_live_equal(case_id, live, rt_model, translated, u)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    live_plan = Base.invokelatest(ext._rk_translated_plan, live.plan)
+    live_plan = BRM.rk_bound_plan(live)
     klive = Base.invokelatest(prepare_query, live.model, live_plan, :sampler)
     krt = Base.invokelatest(prepare_query, rt_model, translated, :sampler)
     # Call-site invokelatest: prepare() eval'd these kernel methods after

@@ -79,8 +79,7 @@ end
     append!(mapping, [names[z[j,k]]=>"b_p_subject_z_flat.$(k+2*(j-1))" for j in 1:3 for k in 1:2])
     append!(mapping, [names[beta[j]]=>"pop_log_a_beta_pop.$j" for j in 1:2])
     push!(mapping,names[beta[3]]=>"pop_log_b_beta_pop.1")
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    bound = ext._rk_translated_plan(backend.plan)
+    bound = BRM.rk_bound_plan(backend)
     pointwise = prepare_query(backend.model,bound,:pointwise)
     # Complete source replay is also checked by consumer_problem above.
     translated = BRM.rk_translate_artifact(artifact)

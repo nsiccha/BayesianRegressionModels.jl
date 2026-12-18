@@ -191,8 +191,7 @@ end
         problem = rk_logdensity_problem(backend;
             ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         names = coordinate_names(backend.model.layout)
-        translated = Base.get_extension(BRM,
-            :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, translated, :pointwise)
         stan = consumer_stan(brmi, "heterogeneous-custom-$row_alpha")
         mapping = [name => string(name) for name in names]
@@ -247,8 +246,7 @@ end
         @test backend.plan isa BRM._RKValuePlan
         names = coordinate_names(backend.model.layout)
         stan = consumer_stan(brmi, "heterogeneous-$kind")
-        translated = Base.get_extension(BRM,
-            :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, translated, :pointwise)
         for u in ([0.0, 0.0, 0.0], [0.3, -0.4, 0.7])
             check_consumer_point(problem, u,
