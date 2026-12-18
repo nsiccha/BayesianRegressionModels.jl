@@ -7478,17 +7478,7 @@ end
 # against the declared array (RKPPL's two-axis declarations read it so): each of
 # its axes has one entry per element along that axis, or one for all of them.
 _rk_element_data_problem(name, arg, value, dims) =
-    _rk_broadcasts_to(value, dims) ? nothing :
-    "RK backend: `$(_rk_declared_array(name, dims)) .~ ...`: the element law reads " *
-    "`$arg`, which has $(_rk_entries_text(value)), not one per element " *
-    "($(join(dims, " × ")))"
-_rk_broadcasts_to(value::AbstractArray, dims) = ndims(value) <= length(dims) &&
-    all(axis -> size(value, axis) in (1, dims[axis]), 1:ndims(value))
-_rk_broadcasts_to(_value, _dims) = false
-_rk_declared_array(name, dims) = string(name, "[", join(("1:$d" for d in dims), ", "), "]")
-_rk_entries_text(value::AbstractVector) = "$(length(value)) entries"
-_rk_entries_text(value::AbstractArray) = "size $(size(value))"
-_rk_entries_text(value) = "type $(typeof(value))"
+    _brm_element_shape_problem("RK backend", name, arg, value, dims)
 # An array of numbers as the literal the program reads: `[a, b]` or `[a b; c d]`.
 _rk_literal_array(value::AbstractVector{<:Real}) = Expr(:vect, Float64.(value)...)
 _rk_literal_array(value::AbstractMatrix{<:Real}) =
@@ -7539,20 +7529,26 @@ end
 # the data scalars it reads, so the emitted program serves every value, and from
 # RKPPL 0.1.108 (below BRM's floor) so does the lowered one: the constrain transform
 # reads the bound at run time (ReactiveKernels snag `rkppl-sized-vect-69604d32`).
-# A declared vector's bound with one entry per element is a data vector, read
-# by its name or its data expression in the same way.
+# A declared array's bound with one entry per element is a data array, read
+# by its name or its data expression in the same way. One that broadcasts
+# against the declaration (a column of a declared matrix) is spelled as the
+# repeated entries `value` holds, since RKPPL reads one bound per element; a
+# prior's data reads are the fit's values either way.
 _rk_bound_spelling(_bound, value, _data, _name) = _rk_literal_bound(value)
 _rk_bound_spelling(bound::_BRMPreparedRef, value, data, _name) =
     value isa Real && _rk_data_scalar(bound.name, data) ? bound.name :
-    value isa AbstractArray && _rk_data_array(bound.name, data) ? bound.name :
+    value isa AbstractArray && _rk_data_array(bound.name, data) &&
+        size(data[bound.name]) == size(value) ? bound.name :
     _rk_literal_bound(value)
 function _rk_bound_spelling(bound::_BRMPreparedExpr, value, data, name)
     value isa Real || value isa AbstractArray || return value
     refs = _brm_prepared_references(bound)
-    !isempty(refs) && all(ref -> _rk_data_scalar(ref, data) || _rk_data_array(ref, data), refs) ?
+    !isempty(refs) && all(ref -> _rk_data_scalar(ref, data) || _rk_data_array(ref, data), refs) &&
+        _rk_same_size(_rk_data_only_value(bound, data), value) ?
         _rk_lower_assignment_expr(_rk_prior_read_expr(bound, data), name) :
         _rk_literal_bound(value)
 end
+_rk_same_size(written, value) = written !== nothing && size(written) == size(value)
 # A bound written with literals only is its value; an array of them is spelled
 # as the array literal the model wrote.
 _rk_literal_bound(value) = value
@@ -7596,19 +7592,21 @@ function _rk_parameter_bound(bound, name, side, data, consts, aliases,
         parameters, assign_names)
     elements === nothing && bound isa AbstractArray && error("RK backend: " *
         _brm_vector_bound_message(name, side, _rk_written_bound(written, name)))
-    # A declared array `name[1:n]` (or `name[1:m, 1:k]`) takes one bound per
-    # element from data, as Stan's `vector<lower=L, upper=U>[n]`; infinite
-    # entries leave that side of their element open.
+    # A declared array `name[1:n]` (or `name[1:m, 1:k]`) takes its bounds from
+    # data, as Stan's `vector<lower=L, upper=U>[n]`: one per element, or a column
+    # or row Julia's broadcast repeats against the declaration, as it does for
+    # `restricted.(D, lo, hi)`. Infinite entries leave that side of their
+    # element open.
     if elements !== nothing && bound isa AbstractArray{<:Real}
-        declared = _rk_declared_array(name, elements)
-        size(bound) == elements || error(
-            "RK backend: `$declared` $side bound has $(_rk_entries_text(bound)), " *
-            "not one per element ($(join(elements, " × ")))")
+        declared = _brm_declared_array(name, elements)
+        _brm_broadcasts_to(bound, elements) || error(
+            "RK backend: `$declared` $side bound has $(_brm_entries_text(bound)) and " *
+            "does not broadcast against the declared $(join(elements, " × "))")
         all(x -> !(x isa Bool) && !isnan(x) &&
             (side === :lower ? x < Inf : x > -Inf), bound) || error(
             "RK backend: `$declared` $side bound entries must be numbers, " *
             "with no `$(side === :lower ? "Inf" : "-Inf")` and no NaN, got $(repr(collect(bound)))")
-        return Float64.(bound)
+        return Float64.(bound) .+ zeros(elements)
     end
     bound isa Real && !(bound isa Bool) && !isnan(bound) || error(
         "RK backend: parameter `$name` $side bound must be a numeric scalar, " *
@@ -7626,8 +7624,9 @@ _rk_written_bound(bound::_BRMPreparedExpr, name) = isempty(bound.kwargs) ?
 _rk_written_bound(bound, _name) = string(bound)
 
 # A bound's number: `Inf`, a data scalar or constant, or literal arithmetic over
-# them (`-Inf`, `log(2)`). A sampled or assigned reference stays a name, which
-# the caller refuses.
+# them (`-Inf`, `log(2)`). A data-only expression over a data array (`lo .+ 2.0`)
+# is its values, a declared array's bound as a data array is. A sampled or
+# assigned reference stays a name, which the caller refuses.
 function _rk_frozen_bound(bound::_BRMPreparedRef, name, side, data, consts,
         aliases, parameters, assign_names)
     bound.name === :Inf && return Inf
@@ -7635,11 +7634,12 @@ function _rk_frozen_bound(bound::_BRMPreparedRef, name, side, data, consts,
     last(_rk_resolve_use_ref(bound.name, consts, aliases, parameters,
         assign_names, "parameter `$name` $side bound"))
 end
-function _rk_frozen_bound(bound::_BRMPreparedExpr, args...)
+function _rk_frozen_bound(bound::_BRMPreparedExpr, name, side, data, args...)
     isempty(bound.kwargs) || return bound
-    values = map(arg -> _rk_frozen_bound(arg, args...), bound.args)
-    all(value -> value isa Real, values) || return bound
-    bound.callable(values...)
+    values = map(arg -> _rk_frozen_bound(arg, name, side, data, args...), bound.args)
+    all(value -> value isa Real, values) && return bound.callable(values...)
+    all(value -> value isa Union{Real,AbstractArray{<:Real}}, values) || return bound
+    something(_rk_data_only_value(bound, data), bound)
 end
 _rk_frozen_bound(bound, _args...) = bound
 

@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.64
+## 0.3.65
 
 - **Breaking:** a frozen replay checks the prior inputs of every component
   call and of every record in a collection, as it already did for priors in the
@@ -55,6 +55,27 @@ instead of failing at run time.
   `z[1:length(axis) / 2] .~ Normal.(0, 1)`, can grow with the array in a
   growing SMC window. If a prior also reads the array, the replay still refuses
   other values.
+
+## 0.3.64
+
+- A declared matrix's law `W[1:m, 1:n] .~ restricted.(D, lo, hi)` builds on
+  SBBRMI and RKBRMI, as a declared vector's does: each entry is bounded,
+  without renormalizing `D`, by bounds broadcast against the declaration, a
+  number, a column (`m` entries), a 1×n row or an m×n matrix. Before, both
+  refused it, even with a literal bound ("prior `restricted` is out of slice
+  1", "the element law `restricted` has no Stan translation").
+- SBBRMI builds a declared matrix whose element law reads a column or a 1×n
+  row, as Julia's broadcast repeats it against the declaration:
+  `W[1:n, 1:2] .~ Normal.(m .* x, 1.0)` draws `W[i, j]` from
+  `Normal(m * x[i], 1.0)`, and `Normal.(m .* r, 1.0)` with a 1×2 row `r` from
+  `Normal(m * r[j], 1.0)`. Before, SBBRMI refused both (a StanBlocks transpile
+  error, or "a matrix argument of an elementwise family must have the
+  variate's own shape"), while RKBRMI built them.
+- RKBRMI takes a declared array's data bound as a column or row that
+  broadcasts against the declaration, not only one bound per element, and as
+  a data-only expression of data arrays, `lo .+ 2.0`, as SBBRMI does. An
+  element-law argument or bound that does not broadcast is refused with its
+  size and the declared one on both backends.
 
 ## 0.3.63
 

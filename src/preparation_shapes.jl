@@ -445,13 +445,40 @@ _brm_prior_constructor(::typeof(weighted)) = true
 # A declared vector, `name[1:n] .~ law`, is a parameter whose value is the whole
 # vector of `n` elements of `law`'s support.
 _brm_prior_constructor(::typeof(_brm_vector_prior)) = true
-# Semantic readers use the declaration-bound law. Source printing and
-# rebinding use getargs to preserve the authored wrapper.
+# Semantic readers use the declaration-bound law of a declared vector or matrix,
+# `name[1:n] .~ restricted.(D, lo, hi)` read as `D(...; lower=lo, upper=hi)`.
+# Source printing and rebinding use getargs to preserve the authored wrapper.
 _brm_semantic_args(x::ExprColumn) = getargs(x)
-function _brm_semantic_args(prior::ExprColumn{typeof(_brm_vector_prior)})
-    n, law = getargs(prior, 2)
-    n, law isa ExprColumn{typeof(restricted)} ? _brm_restricted_law(law) : law
+function _brm_semantic_args(prior::ExprColumn{<:Union{typeof(_brm_vector_prior),
+        typeof(_brm_matrix_prior)}})
+    args = getargs(prior)
+    law = last(args)
+    (args[1:end-1]..., law isa ExprColumn{typeof(restricted)} ? _brm_restricted_law(law) : law)
 end
+
+# Whether a value of `shape` broadcasts to `dims`, as Julia's broadcast against
+# a declared array (or a response) of that size reads it: each axis it has is 1
+# or the declaration's.
+_brm_broadcasts_to(shape::Tuple, dims::Tuple) = try
+    Base.Broadcast.broadcast_shape(shape, dims) == dims
+catch err
+    err isa DimensionMismatch || rethrow()
+    false
+end
+_brm_broadcasts_to(value::AbstractArray, dims) = _brm_broadcasts_to(size(value), dims)
+_brm_broadcasts_to(_value, _dims) = false
+_brm_declared_array(name, dims) = string(name, "[", join(("1:$d" for d in dims), ", "), "]")
+_brm_entries_text(shape::Tuple{Int}) = "$(only(shape)) entries"
+_brm_entries_text(shape::Tuple) = "size $shape"
+_brm_entries_text(value::AbstractArray) = _brm_entries_text(size(value))
+_brm_entries_text(value) = "type $(typeof(value))"
+# The refusal of an element-law argument that does not broadcast against the
+# declared array, or `nothing`.
+_brm_element_shape_problem(prefix, name, arg, value, dims) =
+    _brm_broadcasts_to(value, dims) ? nothing :
+    "$prefix: `$(_brm_declared_array(name, dims)) .~ ...`: the element law reads " *
+    "`$arg`, which has $(_brm_entries_text(value)) and does not broadcast against " *
+    "the declared $(join(dims, " × "))"
 
 function _brm_distribution_shape(::typeof(_brm_vector_prior), args)
     shape = _brm_distribution_shape(last(args))
