@@ -737,7 +737,9 @@ const PINS = [
     # RK 0.2.75 (51819b4e) has 0.2.73's repair of the guard on a hoisted plate
     # invariant: from 0.2.63 on, evaluating a model whose group-level scale
     # prior is computed from data could call `nothing` (test/rk_fitted_state.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "51819b4ed6279a26f509c72126c82310b9b7ccbc"),
+    # RK 0.2.117 (a7d160af, main) is the RK main RKPPL 0.2.78's C++ entries of
+    # a plate's joint cell latents were verified with (test/rk_cpp_cells.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "a7d160af5ad59d7744ad76f73cbb86db094859bc"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -780,7 +782,10 @@ const PINS = [
     # RKPPL 0.2.70 (713c8eb3) reads an operator broadcast written as a function,
     # `(-).(x)`, inside a response as `.-x`. RKBRMI writes a model value's
     # negation that way (test/rk_fused_negation.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "713c8eb3cfad2b28f74644bfab2fb3ed00564aad"),  # master
+    # RKPPL 0.2.78 (cd46ffc5) translates a plate's joint cell latents to C++:
+    # a cell latent whose geometry gives `@kernel` endpoints, such as BRM's
+    # cell `Dirichlet` (test/rk_cpp_cells.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "cd46ffc543ef37e93fa58250645fdb86c19caaa1"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
