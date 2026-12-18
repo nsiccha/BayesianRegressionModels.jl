@@ -22,8 +22,9 @@
 # test could not compute kept out of reach; and no closures, keyword
 # arguments, `break` or early `return`.
 
-# Refusals whose message names a type. Out of line, so the `@_brm_source`
-# bodies hold no `typeof`: RK translates a call that never returns as a raise.
+# Refusals whose message names a type. Out of line, so no `@_brm_source` body
+# interpolates a type into a message: RK translates a call that never returns
+# as a raise.
 @noinline _brm_not_a_label_vector(raw, group, prefix) = throw(ErrorException(
     "$prefix: kernel(...) subject grouping column `$group` must be a vector, got \
     $(typeof(raw))."))
@@ -61,7 +62,7 @@ end
 # A column read through a join lies on the join's rows: `x` has `len` entries
 # in its data vector `column`, and `group` has `n`.
 @_brm_source function _brm_check_ragged_axis(x, group::Symbol, column, len::Integer,
-                                                n::Integer, prefix::AbstractString)
+                                             n::Integer, prefix::AbstractString)
     if len != n
         throw(ErrorException("$prefix: `$x` read through `$group`: `$x` has $len entries \
             (data vector `$column`) but `$group` has $n. The grouping column must label \
@@ -73,8 +74,8 @@ end
 # `x` and `names[2]` the grouping column. The tuple is iterated, not indexed:
 # RK's host code indexes a tuple at literal positions only.
 @_brm_source function _brm_check_ragged_axes(names::AbstractVector, offset::Integer,
-                                                axes::Tuple, n::Integer,
-                                                prefix::AbstractString)
+                                             axes::Tuple, n::Integer,
+                                             prefix::AbstractString)
     # No axes, decided while emitting (a tuple's length is a literal there): an
     # empty tuple's elements have no type to translate.
     if length(axes) > 0
@@ -89,7 +90,7 @@ end
 
 # A row label is never missing.
 @_brm_source function _brm_check_missing_labels(x, group::Symbol, values::AbstractVector,
-                                                   prefix::AbstractString)
+                                                prefix::AbstractString)
     if Missing <: eltype(values)
         for r in eachindex(values)
             if ismissing(values[r])
@@ -125,7 +126,7 @@ end
 # The position of `v`'s label, 0 when no cell has it: `lo` and `hi` are a
 # dense table's smallest and largest label.
 @_brm_source _brm_label_position(table::Union{AbstractDict,AbstractVector{Int}}, lo, hi,
-                                    v) =
+                                 v) =
     typeof(table) <: AbstractDict ? get(table, v, 0) :
         lo <= v && v <= hi ? table[Int(Int128(v) - Int128(lo)) + 1] : 0
 
@@ -134,7 +135,7 @@ end
 # and nothing per row. Rows usually arrive grouped by label, so a row
 # repeating the previous row's label reuses its position.
 @_brm_source function _brm_partition_rows(values::AbstractVector, ncells::Integer, table,
-                                             lo, hi)
+                                          lo, hi)
     counts = zeros(Int, ncells)
     if !isempty(values)
         previous = values[1]
@@ -174,8 +175,8 @@ end
 # A row whose label names no cell is in no cell (decision `0z97g0b`); a
 # missing label is refused.
 @_brm_source function _brm_ragged_partition(x, group::Symbol, values::AbstractVector,
-                                               labels::AbstractVector,
-                                               prefix::AbstractString)
+                                            labels::AbstractVector,
+                                            prefix::AbstractString)
     _brm_check_missing_labels(x, group, values, prefix)
     if eltype(values) <: Base.BitInteger && eltype(labels) <: Base.BitInteger
         if _brm_dense_labels(labels)
@@ -195,7 +196,7 @@ end
 # The order column of an ordered join (`ragged(…, group; order=order)`): a
 # column on the join's `nrows` rows with no missing values.
 @_brm_source function _brm_check_order(times, order::Symbol, group::Symbol,
-                                          nrows::Integer, prefix::AbstractString)
+                                       nrows::Integer, prefix::AbstractString)
     if !(typeof(times) <: AbstractVector)
         _brm_order_not_a_column(times, order, group, nrows, prefix)
     end
@@ -277,7 +278,7 @@ end
 # The same with each cell's rows in ascending `order`, ties in row order:
 # `names` is `[x, group, cell, order, axes...]`.
 @_brm_source function brm_ragged_rows_ordered(names::AbstractVector, groups, cells, order,
-                                                 axes::Tuple)
+                                              axes::Tuple)
     labels = _brm_cell_labels(cells, names[3], "RK backend")
     values = _brm_group_values(groups)
     _brm_check_ragged_axes(names, 4, axes, length(values), "RK backend")
@@ -292,7 +293,7 @@ end
 # The partition is returned as it is, so the graph partitions each join once
 # however many columns its cells read through it.
 @_brm_source function brm_ragged_rows_shared(rows::AbstractVector, names::AbstractVector,
-                                                groups, axes::Tuple)
+                                             groups, axes::Tuple)
     _brm_check_ragged_axes(names, 2, axes, length(groups), "RK backend")
     rows
 end
