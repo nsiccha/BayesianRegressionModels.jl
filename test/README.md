@@ -3129,7 +3129,10 @@ The same file checks both comparisons in `docs/src/adaptive-centering.md`
 (Eight Schools and HSGP). It finds Stan by language, runs `stanc`, and checks
 that the displayed SLIC body calls the configured submodels shown above it.
 For the grouping projection in `docs/src/terms-reference.md`, the JAX pane
-must show the emitted module or the exporter's own `JAXEmissionError`.
+must show the emitted module or the exporter's own `JAXEmissionError`. For the
+grouped HSGP length scale with a site slope on the same page, it must show the
+module, with `prepare_data` and `log_density`. That needs ReactiveKernels 0.2.12
+or later.
 
 The page tests load `Main.BRMDocsComparisons` once, as Documenter does.
 Run them together with
