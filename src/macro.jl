@@ -4846,7 +4846,7 @@ Base.@nospecializeinfer function _brm_warn_prior_bound_keywords(
         op isa ExprColumn && getf(op) === (~) || continue
         lhs, rhs = getargs(op, 2)
         rhs isa ExprColumn && _brm_declares_bounds(rhs) || continue
-        prior =(lhs isa ExprColumn && isnothing(_nested_observed_values(lhs))) ||
+        prior = (lhs isa ExprColumn && isnothing(_nested_observed_values(lhs))) ||
             (lhs isa NamedColumn &&
             !(parent(lhs) isa DataColumn) && !(key in varying) && key in read_elsewhere)
         prior || continue
