@@ -1,1 +1,0 @@
-import{at as e,it as t,n,yt as r}from"./chunks/framework.RV-bduHm.js";var i=JSON.parse(`{"title":"Warfarin PK/PD","description":"","frontmatter":{},"headers":[],"relativePath":"warfarin.md","filePath":"warfarin.md","lastUpdated":0}`),a=n({name:`warfarin.md`},[[`render`,function(n,i,a,o,s,c){return r(),t(`div`,null,[...i[0]||=[e("",96)]])}]]);export{i as __pageData,a as default};
