@@ -741,6 +741,45 @@ end
     @test_throws message brm_nlme_view(partly)
 end
 
+@stestset "a measured inline gather within one subject belongs to that subject" begin
+    # Rows 1-3 belong to s1, s2, s3 and rows 4, 6, 7 to s1, s2, s3: each
+    # contrast stays within one subject. Only the contrast of row 2 (s2) is
+    # measured. Written inline, its law once gathered `mu` itself at that row
+    # and failed past `mu[[2]]`.
+    rows = (; first_row=[1, 2, 3], second_row=[4, 6, 7])
+    data = (; NLME_DATA..., rows..., contrast=Union{Missing,Float64}[missing, 0.4, missing])
+    model(data, statements...) = RKBRMI(BRM.brm(Expr(:block, :(sigma ~ Exponential(1)),
+        :(mu ~ 1 + t + (1 | subject)), :(y .~ Normal.(mu, sigma)), statements...);
+        mod=@__MODULE__)(data))
+    # Without NLMEEstimation loaded, the Jacobians need their backend named.
+    prepare(backend) = brm_nlme_model(backend; ad_backend=NLME_AD,
+        observation_ad_backend=AutoEnzyme(; mode=Enzyme.Forward))
+    base = prepare(model(NLME_DATA))
+    inline = prepare(model(data,
+        :(mi(contrast) .~ Normal.(mu[first_row] .- mu[second_row], sigma))))
+    named = prepare(model(data, :(mu_first = mu[first_row]),
+        :(mu_second = mu[second_row]), :(mi(contrast) .~ Normal.(mu_first .- mu_second, sigma))))
+    @test inline.view.coordinates == named.view.coordinates == base.view.coordinates
+    @test inline.view.subject_coordinates == named.view.subject_coordinates
+    d, n = length(first(base.view.subject_coordinates)), length(base.view.levels)
+    θ = collect(range(0.2, 0.6; length=length(base.theta)))
+    σ = fill(-0.3, length(base.sigma))
+    H = 0.1 .* reshape(collect(1:(d * n)), d, n) ./ n
+    ll = brm_nlme_loglikelihoods(inline, θ, σ, H)
+    @test ll ≈ brm_nlme_loglikelihoods(named, θ, σ, H) rtol=1e-12
+    # The measured contrast adds to its subject's likelihood alone.
+    changed = .!isapprox.(ll, brm_nlme_loglikelihoods(base, θ, σ, H); rtol=1e-12)
+    @test count(changed) == 1
+    @test string(base.view.levels[findfirst(changed)]) == "s2"
+    for i in 1:n
+        value, gradient = brm_nlme_loglikelihood_and_gradient(inline, i, θ, σ, H[:, i])
+        expected, expected_gradient =
+            brm_nlme_loglikelihood_and_gradient(named, i, θ, σ, H[:, i])
+        @test value ≈ expected rtol=1e-12
+        @test gradient ≈ expected_gradient rtol=1e-10 atol=1e-12
+    end
+end
+
 @stestset "one subject's flat-row work stays flat as other subjects are added" begin
     # The interleaved rows of 4 subjects, then `k - 1` relabelled copies of
     # them as further subjects: subject `s1` keeps exactly its rows.
