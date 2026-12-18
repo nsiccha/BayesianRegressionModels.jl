@@ -242,10 +242,8 @@ const PARTITION_DEFINITIONS = [:_brm_group_values, :_brm_cell_labels,
 @testset "each partition definition is one method, its source read for that method" begin
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     @test ext !== nothing
-    recorded = [BRM._brm_traceable_name(def) for (def, _, _) in BRM._BRM_SOURCE_DEFINITIONS]
+    recorded = [BRM._brm_definition_name(def) for (def, _, _) in BRM._BRM_SOURCE_DEFINITIONS]
     @test issubset(PARTITION_DEFINITIONS, recorded)
-    @test isempty(intersect(PARTITION_DEFINITIONS,
-        map(BRM._brm_traceable_name, BRM._BRM_TRACEABLE_DEFINITIONS)))
     for name in PARTITION_DEFINITIONS
         # No untyped copy in the extension: the one method is BRM's.
         @test only(methods(getfield(BRM, name))).module === BRM
@@ -267,41 +265,56 @@ const PARTITION_DEFINITIONS = [:_brm_group_values, :_brm_cell_labels,
     end
 end
 
-@testset "each remaining @_brm_traceable definition can be registered for RK" begin
+# The definitions that were `@_brm_traceable` besides the partition (cell-total
+# coordinates, cell Dirichlet densities, a cell vector argument, centering
+# cells, the `constant(...)` finiteness check, the RW2 walk): `@_brm_source`
+# too, so the extension defines no second method of theirs either.
+const FORMER_TRACEABLE_DEFINITIONS = [:_brm_sum_to_zero_values, :_brm_shares_log_values,
+    :_brm_shares_values, :_brm_cell_dirichlet_logpdf, :_brm_cell_vector_arg,
+    :brm_level_projection, :_brm_level_code_slots, :_brm_level_code_width,
+    :brm_level_share_index, :brm_level_share_weights, :brm_level_joint_projection,
+    :brm_level_joint_share_weights, :brm_centering_log_scale, :_brm_constant_finite,
+    :brm_rw2_factors, :brm_rw2_transform, :brm_rw2_basis_path]
+
+# `cpp_source` translates a recorded source only for the method the call
+# selects, so every recorded signature must be what a call with its formal
+# types selects, and the provider must answer for it.
+@testset "every recorded source is the method its formal types select" begin
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     @test ext !== nothing
-    defs = BRM._BRM_TRACEABLE_DEFINITIONS
-    untyped = map(BRM._brm_untyped_definition, defs)
-    names = map(BRM._brm_traceable_name, untyped)
-    # RK registers untyped methods. The two Dirichlet log densities share a
-    # name, but take (w, alpha) and (w, K, a) respectively.
-    parameters = map(BRM._brm_traceable_formals, untyped)
-    arities = length.(parameters)
-    @test allunique(zip(names, arities))
-    @test :_brm_cell_dirichlet_logpdf in names
-    for (def, formals) in zip(defs, parameters)
-        @test all(f -> f isa Symbol, formals)
-        @test length(formals) == length(BRM._brm_traceable_formals(def))
-        # The typed method Julia calls is the one defined here.
-        f = getfield(BRM, BRM._brm_traceable_name(def))
-        @test any(m -> m.module === BRM && length(m.sig.parameters) == length(formals) + 1,
-            methods(f))
-        @test which(f, NTuple{length(formals), Any}).module === ext
+    recorded = [BRM._brm_definition_name(def) for (def, _, _) in BRM._BRM_SOURCE_DEFINITIONS]
+    @test issubset(FORMER_TRACEABLE_DEFINITIONS, recorded)
+    for name in FORMER_TRACEABLE_DEFINITIONS
+        @test all(m -> m.module === BRM, methods(getfield(BRM, name)))
     end
-    @test all(n -> isdefined(BRM, n), BRM._brm_traceable_callees())
-    @test_throws ArgumentError BRM._brm_traceable_formals(:(f(; k = 1) = k))
-    @test_throws "needs a typed formal" BRM.var"@_brm_traceable"(LineNumberNode(0), BRM,
-        :(_brm_untyped_probe(x) = x))
+    for (def, signature, mod) in BRM._BRM_SOURCE_DEFINITIONS
+        types = signature.parameters[2:end]
+        # A vararg method's translations each take one arity (`@_brm_translation`).
+        any(T -> T isa Core.TypeofVararg, types) && continue
+        f = signature.parameters[1].instance
+        @test which(f, Tuple{types...}).sig == signature
+        source = ext._brm_source_provider(f, Tuple{types...})
+        @test source isa ReactiveKernels.TraceableSource
+        @test length(source.argument_names) == length(types)
+    end
+    # The macros build the recorded signature from the formals' written types,
+    # outside the method: a destructuring formal has no name to bind, and a
+    # `where` clause's type variables are not defined there.
+    @test_throws "not a plain positional formal" BRM._brm_source_formals(:(f((a, b)) = a))
+    @test_throws "`where` clause" BRM._brm_definition_call(:(f(x::T) where {T} = x))
 end
 
-@testset "both registered cell Dirichlet densities agree with Julia" begin
+@testset "both recorded cell Dirichlet densities agree with Julia" begin
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     f = BRM._brm_cell_dirichlet_logpdf
     w = [0.2, 0.3, 0.5]
     for args in ((3, 1.5), ([0.8, 1.5, 2.0],))
         expected = logpdf(Dirichlet(args...), w)
         @test which(f, typeof((w, args...))).module === BRM
         @test f(w, args...) ≈ expected
-        # Ordinary dispatch selects the typed method. Invoke RK's copy explicitly.
-        @test invoke(f, NTuple{1 + length(args), Any}, w, args...) ≈ expected
+        # RK's emitters get the source of the method this call selects.
+        source = ext._brm_source_provider(f, typeof((w, args...)))
+        @test source isa ReactiveKernels.TraceableSource
+        @test length(source.argument_names) == 1 + length(args)
     end
 end

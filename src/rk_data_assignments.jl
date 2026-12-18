@@ -587,7 +587,8 @@ end
 # module's `prepare_data` (snag `jax-source-canno-e77e6b61`), so each step is
 # in what RK translates on the host: the planned type is decided by dispatch,
 # which RK resolves while emitting (each method's body is straight-line), and
-# the finiteness check is `@_brm_traceable` source (`src/traceable_definitions.jl`).
+# the finiteness check is an `@_brm_source` definition
+# (`src/traceable_definitions.jl`).
 _rk_constant_result(::Type{T}, name, result) where {T} =
     _brm_constant_finite(name, _rk_constant_typed(T, name, result))::T
 _rk_constant_typed(::Type{T}, _name, value::T) where {T<:Real} = value
@@ -606,7 +607,7 @@ end
     "RK backend: `$name = constant(...)` evaluated to $(repr(value)) " *
     "(::$(typeof(value))) in the graph, but to a $T when the model was planned " *
     "from the same inputs")
-@_brm_traceable function _brm_constant_finite(name::Symbol, value)
+@_brm_source function _brm_constant_finite(name::Symbol, value)
     finite = true
     if typeof(value) <: AbstractArray
         for k in eachindex(value)
