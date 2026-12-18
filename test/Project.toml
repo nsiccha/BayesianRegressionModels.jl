@@ -659,7 +659,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK 0.2.75 (51819b4e) has 0.2.73's repair of the guard on a hoisted plate
 # invariant: from 0.2.63 on, evaluating a model whose group-level scale
 # prior is computed from data could call `nothing` (test/rk_fitted_state.jl).
-rev = "51819b4ed6279a26f509c72126c82310b9b7ccbc"
+# RK 0.2.117 (a7d160af, main) is the RK main RKPPL 0.2.78's C++ entries of a
+# plate's joint cell latents were verified with (test/rk_cpp_cells.jl).
+rev = "a7d160af5ad59d7744ad76f73cbb86db094859bc"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -688,7 +690,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "51819b4ed6279a26f509c72126c82310b9b7ccbc"
+rev = "a7d160af5ad59d7744ad76f73cbb86db094859bc"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -730,12 +732,15 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # RKPPL 0.2.70 (713c8eb3) reads an operator broadcast written as a function,
 # `(-).(x)`, inside a response as `.-x`. RKBRMI writes a model value's
 # negation that way (test/rk_fused_negation.jl).
+# RKPPL 0.2.78 (cd46ffc5) translates a plate's joint cell latents to C++: a
+# cell latent whose geometry gives `@kernel` endpoints, such as BRM's cell
+# `Dirichlet` (test/rk_cpp_cells.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "713c8eb3cfad2b28f74644bfab2fb3ed00564aad"
+rev = "cd46ffc543ef37e93fa58250645fdb86c19caaa1"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "51819b4ed6279a26f509c72126c82310b9b7ccbc"
+rev = "a7d160af5ad59d7744ad76f73cbb86db094859bc"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

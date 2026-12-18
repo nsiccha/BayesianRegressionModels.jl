@@ -124,13 +124,18 @@ BRM._rk_kernel_function_arguments(::BRM._BRMCellODE) = (1,)
 # `log.(T)` (Stan's simplex coordinates of the shares), mapped by BRM's own
 # maps onto positive values summing to `total`. The log-Jacobian is
 # `sum(log.(T)) - log(total)`, as on SBBRMI; it reads the total, which may be
-# a sampled value.
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMShares}, args, shape) =
+# a sampled value. The map and its log-Jacobian are `@kernel` graphs that name
+# every argument (the law's take any number), so RKPPL composes them into the
+# program and `cpp_source` translates the latent, as for the cell Dirichlet below.
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMShares}, args, shape)
+    inputs = (:u, :shape, :n, :total, ntuple(j -> Symbol(:argument_, j), length(args) - 2)...)
+    values = GlobalRef(BRM, :_brm_shares_values)
+    log_values = GlobalRef(BRM, :_brm_shares_log_values)
     ReactiveKernelsPPL.ParameterGeometry((args[1],), :($(args[1]) - 1); support=:positive,
-        constrain=(u, shape, n, total, rest...) -> BRM._brm_shares_values(u, total),
+        constrain=_rk_density_spec(inputs, :($values(u, total))),
         unconstrain=(T, shape, n, total, rest...) -> _brm_shares_unconstrain(T, total),
-        logjac=(u, shape, n, total, rest...) ->
-            sum(BRM._brm_shares_log_values(u, total)) - log(total))
+        logjac=_rk_density_spec(inputs, :(sum($log_values(u, total)) - log(total))))
+end
 
 # Values that do not sum to the total are no point of the latent: refused, never
 # rescaled.
@@ -155,11 +160,29 @@ end
 # A simplex per cell, `theta ~ Dirichlet(K, a)` (src/cell_total_coordinates.jl):
 # `theta[i] ~ _BRMCellDirichlet(K, 1.0, args…)` has the geometry of `shares`
 # with the total 1 (log-Jacobian `sum(log.(theta))`) and the Dirichlet's density.
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMCellDirichlet}, args, shape) =
+# The map and its log-Jacobian are `@kernel` graphs over BRM's `@_brm_source`
+# maps, one per constructor, naming every argument (a splat is an opaque call
+# path): RKPPL composes them into the program, so `cpp_source` and `jax_source`
+# translate the latent (RKPPL 0.2.78), as they do the density below.
+@kernel _brm_symmetric_simplex_values(u, shape, n, total, K, a) = begin
+    return BRM._brm_shares_values(u, total)
+end
+@kernel _brm_simplex_values(u, shape, n, total, alpha) = begin
+    return BRM._brm_shares_values(u, total)
+end
+@kernel _brm_symmetric_simplex_logjac(u, shape, n, total, K, a) = begin
+    return sum(BRM._brm_shares_log_values(u, total))
+end
+@kernel _brm_simplex_logjac(u, shape, n, total, alpha) = begin
+    return sum(BRM._brm_shares_log_values(u, total))
+end
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMCellDirichlet}, args, shape)
+    symmetric = length(args) == 4
     ReactiveKernelsPPL.ParameterGeometry((args[1],), :($(args[1]) - 1); support=:positive,
-        constrain=(u, shape, n, total, rest...) -> BRM._brm_shares_values(u, total),
+        constrain=symmetric ? _brm_symmetric_simplex_values : _brm_simplex_values,
         unconstrain=(w, shape, n, total, rest...) -> _brm_simplex_unconstrain(w),
-        logjac=(u, shape, n, total, rest...) -> sum(BRM._brm_shares_log_values(u, total)))
+        logjac=symmetric ? _brm_symmetric_simplex_logjac : _brm_simplex_logjac)
+end
 
 function _brm_check_cell_simplex(w)
     isapprox(sum(w), 1; rtol=1e-8) && all(>(0), w) || throw(ArgumentError(
@@ -203,10 +226,21 @@ function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMCellStickDirichle
         unconstrain=symmetric ? _brm_stick_unconstrain_symmetric : _brm_stick_unconstrain,
         logjac=symmetric ? _brm_stick_logjac_symmetric : _brm_stick_logjac)
 end
-_brm_stick_constrain_symmetric(u, shape, n, total, K, a) = BRM._brm_stick_values(u, n, K, a)
-_brm_stick_constrain(u, shape, n, total, alpha) = BRM._brm_stick_values(u, n, alpha)
-_brm_stick_logjac_symmetric(u, shape, n, total, K, a) = BRM._brm_stick_logdensity(u, n, K, a)
-_brm_stick_logjac(u, shape, n, total, alpha) = BRM._brm_stick_logdensity(u, n, alpha)
+# The map and the coordinates' density are `@kernel` graphs over BRM's
+# `@_brm_source` stick helpers (ReparametrizableDistributions provides
+# `dirichlet_log_simplex!`'s source), so `cpp_source` translates the latent.
+@kernel _brm_stick_constrain_symmetric(u, shape, n, total, K, a) = begin
+    return BRM._brm_stick_values(u, n, K, a)
+end
+@kernel _brm_stick_constrain(u, shape, n, total, alpha) = begin
+    return BRM._brm_stick_values(u, n, alpha)
+end
+@kernel _brm_stick_logjac_symmetric(u, shape, n, total, K, a) = begin
+    return BRM._brm_stick_logdensity(u, n, K, a)
+end
+@kernel _brm_stick_logjac(u, shape, n, total, alpha) = begin
+    return BRM._brm_stick_logdensity(u, n, alpha)
+end
 _brm_stick_unconstrain_symmetric(w, shape, n, total, K, a) =
     BRM._brm_stick_coordinates(_brm_check_cell_simplex(w), n, K, a)
 _brm_stick_unconstrain(w, shape, n, total, alpha) =
