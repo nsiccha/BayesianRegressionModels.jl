@@ -43,6 +43,16 @@ and zero-output models, broader BRM constructs (computed vector/matrix extents,
 fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
 runtime validation, and loud refusals on unsupported host-only constructs.
 
+`rk_cpp_cells.jl` checks the C++ entries of plate cells holding a simplex,
+`theta ~ Dirichlet(K, a)` and `theta ~ Dirichlet(alpha)`, on several data
+sets per model. One `want = :data` and one `want = :sampler` source serve
+every data set, and the entry kernel equals the sampler query. Compiled with
+a C++17 compiler, the data entry gives the tables native binding gives, and
+the sampler gives the native log density on them. Without a compiler the
+compiled checks skip. Without Boost.Math headers, which the Dirichlet's
+`loggamma` needs (set `RK_CPP_BOOST_INCLUDE` when they are outside the
+compiler's include path), the compiled sampler checks skip.
+
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
 one process:
 

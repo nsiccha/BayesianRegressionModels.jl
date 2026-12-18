@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.68
+
+- `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings
+  of an `RKBRMI` whose `@plate` cells hold a simplex with a given
+  concentration, `theta ~ Dirichlet(K, a)` or `theta ~ Dirichlet(alpha)`,
+  translate both the `want = :data` and the `want = :sampler` entry. Compiled,
+  they give the native tables and log density
+  (`test/rk_cpp_cells.jl`). Before, the sampler entry refused the latent ("has
+  a Julia callback as its `constrain` or `logjac` endpoint"). The cell
+  latent's geometry now gives its map and log-Jacobian as `@kernel` graphs,
+  which ReactiveKernelsPPL 0.2.78 and later composes into the C++ program. The
+  compiled sampler needs Boost.Math headers for `loggamma`.
+- The geometries of `T::shares(total) .~ Law.(…)` cell latents and of a
+  Dirichlet cell latent whose concentration the model samples (the stick
+  frame) now give `@kernel` graphs too. Their C++ entries still stop at
+  statements outside this change: a cell observing a vector of its own length
+  (`y[i] .~ …`) at ReactiveKernelsPPL's ragged response ranges, a shares
+  sampler at `_brm_density_indices`, and the stick frame at
+  ReactiveKernels' `similar` and `logbeta`. Native and JAX results are
+  unchanged for all three.
+
 ## 0.3.67
 
 - A keyed collection whose member draws `w ~ Dirichlet(entry.n, a)` from its
