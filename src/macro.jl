@@ -4419,6 +4419,11 @@ _brm_read_binding_names(models::BRMI...) = Tuple(unique!(Symbol[
     key for model in models for (key, op) in pairs(model.operations)
     if _brm_is_read_binding(op)]))
 
+# `Inf` and `nothing` are Julia's values, not names a model declares. The builder
+# binds each to a placeholder, as it does any name it cannot resolve, and the
+# backends read it as the value: an open bound.
+_brm_is_literal_name(name::Symbol) = name === :Inf || name === :nothing
+
 # A read of a name the model declares refers to that declaration wherever the
 # two statements stand. The builder body runs in source order, so a statement
 # that reads a name above its declaration (or a fragment that reads what

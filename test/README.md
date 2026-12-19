@@ -615,6 +615,15 @@ with an independent density. It also replays fitted states whose program holds
 the number instead of the input. It accepts testset substring filters; run it as
 a standalone script in the test environment.
 
+`component_open_bounds.jl` checks `nothing` as an omitted bound inside a record
+component: a weighted `double_interval_censored` delay, a censored and a
+truncated response, each on `RKBRMI` (density and gradient) and in compiled Stan
+against an independent density. It also checks a member's SD prior that the
+parent samples and a model's group SD prior, where `nothing` must give the same
+Stan program and RK density as `Inf`.
+It accepts testset substring filters; run it as a standalone script in the test
+environment.
+
 `component_start_values.jl` checks native component-local starts, recursive
 scalar prior medians, repeated and nested call paths, constrained values,
 explicit precedence, numeric-base preservation and input immutability.
