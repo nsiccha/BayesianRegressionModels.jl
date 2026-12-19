@@ -737,9 +737,10 @@ const PINS = [
     # RK 0.2.75 (51819b4e) has 0.2.73's repair of the guard on a hoisted plate
     # invariant: from 0.2.63 on, evaluating a model whose group-level scale
     # prior is computed from data could call `nothing` (test/rk_fitted_state.jl).
-    # RK 0.2.117 (a7d160af, main) is the RK main RKPPL 0.2.78's C++ entries of
-    # a plate's joint cell latents were verified with (test/rk_cpp_cells.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "a7d160af5ad59d7744ad76f73cbb86db094859bc"),
+    # RK 0.2.135 (97bb17f9, main) translates to C++ a factor column's coding,
+    # `findfirst(isequal(label), levels)` over text, categorical labels and
+    # integers, and binds a Vararg helper's source (test/rk_cpp_cells.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "97bb17f9d3250a83513f376a8187439b75cab6a9"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
