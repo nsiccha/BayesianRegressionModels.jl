@@ -29,9 +29,12 @@ instead of failing at run time.
   of an `RKBRMI` translate more models' entries. Compiled, each entry gives
   the native tables and log density (`test/rk_cpp_cells.jl`):
   - A `factor(f)` column of text, categorical or integer labels: both
-    entries, also for a fit's data-free replay (`brm_fitted_state`) and its
-    data-bound replay (`reprocess`), which code new rows against the fit's
-    levels. The data entry codes rows with `findfirst(isequal(label),
+    entries through the bound plan, `(rk.model, rk_bound_plan(rk))` or
+    `replay = true` for the data entry. The first-fit
+    `cpp_entry(rk; want = :data)` still refuses a text or categorical column.
+    A fit's data-free replay (`brm_fitted_state`) and its data-bound replay
+    (`reprocess`) code new rows against the fit's levels.
+    The data entry codes rows with `findfirst(isequal(label),
     levels)`, which ReactiveKernels 0.2.135 and later translates. The compiled
     sampler needs Eigen's headers for the design matrix's product.
   - A `T::shares(total[i]) .~ Law.(…)` cell latent read by one response per
