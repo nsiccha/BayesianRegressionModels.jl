@@ -29,6 +29,10 @@ instead of failing at run time.
   the recorded source was that of a second, untyped copy of each, defined in
   the extension, which `cpp_source` does not read. Native results, refusals
   and messages are unchanged.
+- Compiled, the `want = :data` entry of a model with grouped reads over integer
+  labels returns the partitions native binding computes
+  (`test/rk_cpp_cells.jl`). With text labels it still stops, in
+  ReactiveKernels, whose C++ returns no vector of strings.
 
 ## 0.3.93
 
