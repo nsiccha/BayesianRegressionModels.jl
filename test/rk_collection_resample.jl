@@ -62,7 +62,32 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "rk_source_roundtrip.jl"))
     old_state = fixture.state
     current = RKBRMI(collection_model(collection_train))
     @test old_state.program != brm_fitted_state(current).program
-    restored = RKBRMI(collection_model(collection_train), old_state)
+    # The 0.2.486 file names width but stores neither fitted value. Even
+    # matching keys and coordinates cannot verify the prior on a new design.
+    swapped = merge(collection_train, (; records=reverse(collection_train.records)))
+    a, b = collection_train.records
+    wider = merge(collection_train, (; records=[merge(a, (; width=0.8)), b]))
+    for data in (collection_train, swapped, wider)
+        @test_throws "saved program lacks a component prior input" RKBRMI(collection_model(data), old_state)
+    end
+
+    # Supply the known training widths on a copy to test recognition of
+    # the earlier program spelling independently of the missing inputs.
+    inputs = filter(startswith("component prior input: "), brm_fitted_state(current).program)
+    @test length(inputs) == 2
+    @test all(endswith(line, " = $(entry.width)") for (line, entry) in
+        zip(inputs, collection_train.records))
+    with_inputs(lines) = BRM._rk_with_fitted_program(old_state, [old_state.program; lines])
+    for partial in (inputs[1:1], inputs[2:2])
+        @test_throws "saved program lacks a component prior input" RKBRMI(
+            collection_model(collection_train), with_inputs(partial))
+    end
+    recorded = with_inputs(inputs)
+    @test_throws "component prior input" RKBRMI(collection_model(wider), recorded)
+    restored = RKBRMI(collection_model(swapped), recorded)
+    @test_throws "component prior input" reprocess(restored, wider)
+    @test reprocess(restored, collection_design;
+        resample_groups=[:subject, :reading_group]) isa RKBRMI
     @test coordinate_names(restored.model.layout) == old_state.coordinates
     @test brm_fitted_state(restored).program == brm_fitted_state(current).program
     @test haskey(restored.model.spec.ports, :sensors_loc)
@@ -75,10 +100,10 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "rk_source_roundtrip.jl"))
         Base.invokelatest(read, fixture.u)
     end
     @test values[1] ≈ values[2] ≈ fixture.locations
-    changed = copy(old_state.program)
+    changed = copy(recorded.program)
     push!(changed, "statement: invented = 1")
     @test_throws "program" RKBRMI(collection_model(collection_train),
-        BRM._rk_with_fitted_program(old_state, changed))
+        BRM._rk_with_fitted_program(recorded, changed))
 end
 
 @stestset "Record fields accept zero group effects on RK" begin

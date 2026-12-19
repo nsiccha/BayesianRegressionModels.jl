@@ -193,9 +193,10 @@ function _rk_source_data_columns(plan, source::_RKSourceInputs; frozen=nothing)
             "RK source: vector extent input `$name` collides with another binding")
         columns[name] = value
     end
-    # A number the program reads by name is an input of it. A name bound to a
-    # number pins a declaration of that name, so those are never inputs.
+    # Numeric scalars and whole predictor matrices bind by name. An input
+    # must neither pin a declaration nor replace a frozen fit-role copy.
     for (name, value) in _rk_input_bindings(plan)
+        frozen !== nothing && haskey(frozen.inputs, name) && continue
         name in source.scalar_inputs && !haskey(columns, name) && (columns[name] = value)
     end
     # A generated input may size a declaration, which no value read counts.
@@ -2107,8 +2108,10 @@ function _rk_ast_cdar_block!(definitions, taken, term, group_rows, step_rows,
     end
     # One recurrence per group over its own innovations, so a cell computes
     # only its group's walk; each row then reads its group's walk at its step.
-    # RKPPL refuses an RK `plate`/`scan` `do` block in a submodel body, so the
-    # walk is a shared RK kernel the block calls.
+    # RKPPL takes a whole-array helper with nested plates and scans as a
+    # caller-owned function, not as `plate(...) do` in a model body
+    # (rkppl-use §13: retired in RKPPL 0.2, refused by 0.1), so the walk is a
+    # shared RK kernel the block calls.
     walk_body = Base.remove_linenums!(quote
         scale = sqrt(1.0 - rho^2)
         # Group g's innovations sit at `rows[g] = [g, g + P, …]` of the
@@ -2242,8 +2245,9 @@ function _rk_ast_rw_block!(definitions, taken, term, step_rows, step_levels;
         # The path is a recurrence: a shared RK kernel runs it as `cdar`'s walk
         # does, one group here, `brm_walk_rows(1, n - 1)`, so a cell (a row the
         # sparse Laplace evaluates) computes it inside an authored plate, which
-        # has a row form; `cumsum` has none. RKPPL refuses a `scan` `do` block
-        # in a submodel body. The scan includes its zero start.
+        # has a row form; `cumsum` has none. The plate and scan sit in that
+        # caller-owned kernel for the reason given at `cdar`. The scan
+        # includes its zero start.
         z, rows = _rk_block_local!(block, :z), _rk_block_local!(block, :rows)
         scans = order == 1 ? Base.remove_linenums!(quote
             path = ReactiveKernels.scan(e; init = 0.0, include_init = true) do level, x

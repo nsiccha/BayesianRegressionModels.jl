@@ -152,7 +152,9 @@ end
     simplex = index("mo_rank.simplex_incr.1")
     @test length(names) == 8
     oracle(u) = begin
-        q = 1/(1+exp(-u[simplex]))
+        # BRM 0.2.510 uses Stan's simplex transform for mo increments.
+        # For two weights the logits are (u, -u) / sqrt(2).
+        q = 1/(1+exp(-sqrt(2)*u[simplex]))
         increments = [q, 1-q]
         contrast = [sum(increments[1:(rank-1)]) for rank in scored.rank]
         tau = exp(u[sd])
@@ -166,7 +168,7 @@ end
         prior = logpdf(Normal(0, 0.4), u[a]) + logpdf(Normal(), u[b]) +
             logpdf(Normal(0, 0.7), u[intercept]) + logpdf(Exponential(0.9), tau) +
             sum(logpdf.(Normal(), u[z])) + logpdf(Dirichlet([1., 2.]), increments)
-        prior + u[sd] + log(q) + log1p(-q) + likelihood
+        prior + u[sd] + log(q) + log1p(-q) + log(2)/2 + likelihood
     end
     problem = rk_logdensity_problem(own; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     for u in (zeros(8), fill(0.13, 8), collect(range(-0.2, 0.3; length=8)))

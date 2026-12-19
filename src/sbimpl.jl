@@ -5946,11 +5946,11 @@ function _sb_matrix_extent_keys!(data, target, op)
 end
 
 function _sb_emit_vector_prior!(stmts, data, target, ::typeof(_brm_matrix_prior), op)
-    law = last(getargs(op, 3))
+    law = last(_brm_semantic_args(op))
     extents = _sb_matrix_extent_keys!(data, target, op)
     law isa ExprColumn || error(
         "sbimpl: `$target[1:m, 1:n] .~ ...` needs a scalar distribution, got `$law`.")
-    element = _sb_vector_prior_element(data, target, law, extents.m * extents.n, Ref(0))
+    element = _sb_vector_prior_element(data, target, law, extents, Ref(0))
     f = getf(element)
     scalar = Any[]
     _sb_emit_prior!(scalar, target, f, element) ||
@@ -5995,12 +5995,12 @@ function _sb_vector_prior_element(data, target, law::ExprColumn, n, counter)
     _brm_respelled(law, map(arg, getargs(law))...; map(arg, getkwargs(law))...)
 end
 _sb_vector_prior_arg(_data, _target, x, _n, _counter) = x
-function _sb_vector_prior_arg(_data, target, x::NamedColumn, n, _counter)
+function _sb_vector_prior_arg(_data, target, x::NamedColumn, n::Integer, _counter)
     value = _brm_data_value(x)
     value isa AbstractVector && _sb_vector_prior_length_check(target, x, value, n)
     x
 end
-function _sb_vector_prior_arg(data, target, x::ExprColumn, n, counter)
+function _sb_vector_prior_arg(data, target, x::ExprColumn, n::Integer, counter)
     # A nested law (`truncated(Normal(...), lo, hi)`) keeps its own arguments.
     _brm_prior_constructor(getf(x)) &&
         return _sb_vector_prior_element(data, target, x, n, counter)
@@ -6018,6 +6018,53 @@ end
 _sb_vector_prior_length_check(target, arg, value, n) = length(value) == n || error(
     "sbimpl: `$target[1:$n] .~ ...`: the argument `$arg` has $(length(value)) ",
     "elements, not $n.")
+
+# An argument of a declared matrix's element law (`extents`, from
+# `_sb_matrix_extent_keys!`) reads as Julia's broadcast against the declaration
+# reads it: a scalar for every entry, a column (`m` entries, or `m × 1`) down
+# every column, a row (`1 × n`) along every row, an `m × n` value entry by
+# entry. StanBlocks' matrix variate takes each argument as a scalar or a matrix
+# of the variate's own shape (its `_check_matrix_variate_args`), so a data
+# argument ships broadcast to that shape, as `<x>_arg<k>`, and a model value's
+# column or row is repeated in Stan (`rep_matrix`). Declaration bounds are
+# arguments too: `matrix<lower=L>[m, n]` takes `L` of the same shape.
+function _sb_vector_prior_arg(data, target, x::Union{NamedColumn,ExprColumn},
+        extents::NamedTuple, counter)
+    x isa ExprColumn && _brm_prior_constructor(getf(x)) &&
+        return _sb_vector_prior_element(data, target, x, extents, counter)
+    dims = (extents.m, extents.n)
+    value = _brm_data_value(x)
+    value isa Real && return x isa NamedColumn ? x : value
+    shape = value isa AbstractArray{<:Real} ? size(value) : _brm_entry_shape(x)
+    # No shape known here (or a row count only the fitted model has):
+    # StanBlocks checks it.
+    shape isa Tuple{Vararg{Int}} || return x
+    shape === () && return x
+    problem = _brm_element_shape_problem("sbimpl", target, x, shape, dims)
+    problem === nothing || error(problem)
+    if value isa AbstractArray{<:Real}
+        x isa NamedColumn && shape == dims && return x
+        key = Symbol(target, :_arg, counter[] += 1)
+        haskey(data, key) && error(
+            "sbimpl: `$target[1:m, 1:n] .~ ...` reserves data key `$key`, but that name ",
+            "is already used. Rename the parameter.")
+        data[key] = Float64.(value) .+ zeros(dims)
+        return NamedColumn(key, DataColumn(data[key]))
+    end
+    rows, cols = length(shape) == 2 ? shape : (only(shape), 1)
+    rows == 1 && extents.m != 1 && (x = ExprColumn(_sb_repeat_rows, x, first(extents.keys)))
+    cols == 1 && extents.n != 1 && (x = ExprColumn(_sb_repeat_columns, x, last(extents.keys)))
+    x
+end
+# A model value's row, repeated down `m` rows, and its column (or vector),
+# repeated across `n` columns: Julia's broadcast of it against a declared
+# matrix, spelled `rep_matrix` in Stan. The extent is the data key that holds it.
+_sb_repeat_rows(x, m) = repeat(reshape(x, 1, :), m, 1)
+_sb_repeat_columns(x, n) = repeat(reshape(x, :, 1), 1, n)
+_sb_julia_stan_call(::typeof(_sb_repeat_rows), args) =
+    Expr(:call, :rep_matrix, Expr(:call, :to_row_vector, first(args)), last(args))
+_sb_julia_stan_call(::typeof(_sb_repeat_columns), args) =
+    Expr(:call, :rep_matrix, Expr(:call, :to_vector, first(args)), last(args))
 
 # Affine priors and observations share the complete base-call transformation.
 function _sb_emit_prior!(stmts, target, ::Type{<:LocationScale}, op)

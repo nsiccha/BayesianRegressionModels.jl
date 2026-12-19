@@ -291,14 +291,19 @@ function measured_source(ex)
     Expr(ex.head, map(measured_source, ex.args)...)
 end
 
+calls(f, name) = f === name || (Meta.isexpr(f, :., 2) && last(f.args) == QuoteNode(name))
+
 function shape_loop_depths!(depths, ex, depth=0)
     ex isa Expr || return depths
     if ex.head === :call
         f = first(ex.args)
-        if f === :brm_test_measured_hypot ||
-                (Meta.isexpr(f, :., 2) && last(f.args) == QuoteNode(:brm_test_measured_hypot))
-            push!(depths, depth)
-        end
+        calls(f, :brm_test_measured_hypot) && push!(depths, depth)
+        # Since ReactiveKernels 0.2.63 a plate that hoists a shared value above
+        # its loop passes `_plate_hoist_guard` a copy of the first cell's work,
+        # which runs only if that value throws, to keep the first cell's errors
+        # first. It is not where the shape runs: the counts above show each
+        # call once per row.
+        calls(f, :_plate_hoist_guard) && return depths
     end
     next = depth + (ex.head in (:for, :while))
     foreach(arg -> shape_loop_depths!(depths, arg, next), ex.args)

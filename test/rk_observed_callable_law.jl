@@ -10,9 +10,9 @@ StanBlocks.@deffun begin
         result::real=0.0
         for i in 1:n
             if y[i]<=lo
-                result+=normal_lcdf(lo,mu,sigma)
+                result+=normal_lcdf_stable(lo,mu,sigma)
             elseif y[i]>=hi
-                result+=normal_lccdf(hi,mu,sigma)
+                result+=normal_lccdf_stable(hi,mu,sigma)
             else
                 result+=normal_lpdf(y[i],mu,sigma)
             end
@@ -23,9 +23,9 @@ StanBlocks.@deffun begin
         result::vector[n]
         for i in 1:n
             if y[i]<=lo
-                result[i]=normal_lcdf(lo,mu,sigma)
+                result[i]=normal_lcdf_stable(lo,mu,sigma)
             elseif y[i]>=hi
-                result[i]=normal_lccdf(hi,mu,sigma)
+                result[i]=normal_lccdf_stable(hi,mu,sigma)
             else
                 result[i]=normal_lpdf(y[i],mu,sigma)
             end

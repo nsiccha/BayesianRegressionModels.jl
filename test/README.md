@@ -43,6 +43,16 @@ and zero-output models, broader BRM constructs (computed vector/matrix extents,
 fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
 runtime validation, and loud refusals on unsupported host-only constructs.
 
+`rk_cpp_cells.jl` checks the C++ entries of plate cells holding a simplex,
+`theta ~ Dirichlet(K, a)` and `theta ~ Dirichlet(alpha)`, on several data
+sets per model. One `want = :data` and one `want = :sampler` source serve
+every data set, and the entry kernel equals the sampler query. Compiled with
+a C++17 compiler, the data entry gives the tables native binding gives, and
+the sampler gives the native log density on them. Without a compiler the
+compiled checks skip. Without Boost.Math headers, which the Dirichlet's
+`loggamma` needs (set `RK_CPP_BOOST_INCLUDE` when they are outside the
+compiler's include path), the compiled sampler checks skip.
+
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
 one process:
 
@@ -104,6 +114,12 @@ inside a `@plate` cell, lists of computed numbers passed to a dotted law,
 its rows share their weights, on both backends where both run the form. A
 fitted state with the program BRM 0.3.0 exported must replay when its list
 holds numbers and be refused when it holds vectors.
+
+`rk_nested_column_calls.jl` checks that a dotted call over two or more data
+columns nested in a model value, as in `m = v[1] .* hypot.(loc, x)` or a
+caller-defined `g3.(loc, scale, x)`, gives one number per row on RKBRMI. It
+compares the density and gradient with plain Julia, beside the same call with
+one sampled argument. ReactiveKernelsPPL 0.2.32 restored the row axis.
 
 `cell_matrix_functions.jl` compares a `@plate` cell's matrix exponential and
 matrix powers with plain Julia on the compiled Stan model, and the power on
@@ -372,6 +388,13 @@ has different Julia and Python names. One JAX module runs on the original
 records and on reordered records with a changed vector. Set `RK_JAX_PYTHON`
 and `BRM_JAX_REQUIRE=1` to require eager and JIT comparisons with the native
 log density and gradient.
+
+`rk_collection_dirichlet.jl` checks a keyed record member that declares
+`w ~ Dirichlet(entry.n, 1.0)`. With widths 2 and 2, 1 and 1, and 1 and 7, the
+collection has `sum(n - 1)` coordinates, and each member's first share and the
+sampler density equal those of separate single-simplex models. Members keep
+their values by key when records reorder. With `RK_JAX_PYTHON` set, the JAX
+export matches the native density and Enzyme reverse gradient.
 
 `seal_density_dependence.jl` checks both grey-seal model forms against Vanko
 et al. (2026): birth and pregnancy boundary identities, compiled gradients
@@ -684,6 +707,22 @@ a declaration guard: each member against the same smooth fitted alone
 (compiled Stan density and gradient, the floor read back with
 `brm_length_scale_floor(...; submodel)`), native RK against compiled Stan, a
 member beside a `parentblock` margin, and the name's refusals elsewhere.
+`component_member_grouped_hsgp_scales.jl` checks a record member's grouped
+`hsgp(record.x; by = record.g)` whose length scale and amplitude are the
+member's own computed values: `exp(w)` with a fixed amplitude, both scales
+inline, both through named locals that share the block's own local names, and
+one operand read by both scales.
+The members are ragged (three modes over three levels, four over two). Each
+case compares the native RK density and reverse gradient with a plain-Julia
+oracle at two points, each member's spectral scales and returned curve, the
+packed order of the 9 + 8 weights (member, then mode, then level), and checks
+that moving one member's scale coordinate leaves the other member unchanged.
+`rk_centering_cells` couples all 17 weights in one chart cell; its log scales,
+maps and density are compared with the same oracle, and moving one member's
+length scale moves only that member's log scales.
+It needs ReactiveKernelsPPL 0.1.420 or later, which resolves a nested
+submodel's free names in the calls around it (RKPPL snag
+`nested-submodel-405c01f0`).
 
 `component_collection_named_returns.jl` checks record components whose named
 return holds a per-member vector: a curve beside a fitted scale, and a margin
@@ -3100,7 +3139,10 @@ The same file checks both comparisons in `docs/src/adaptive-centering.md`
 (Eight Schools and HSGP). It finds Stan by language, runs `stanc`, and checks
 that the displayed SLIC body calls the configured submodels shown above it.
 For the grouping projection in `docs/src/terms-reference.md`, the JAX pane
-must show the emitted module or the exporter's own `JAXEmissionError`.
+must show the emitted module or the exporter's own `JAXEmissionError`. For the
+grouped HSGP length scale with a site slope on the same page, it must show the
+module, with `prepare_data` and `log_density`. That needs ReactiveKernels 0.2.12
+or later.
 
 The page tests load `Main.BRMDocsComparisons` once, as Documenter does.
 Run them together with
@@ -3547,11 +3589,12 @@ at selected days. Truncated and interval-censored Poisson and censored
 LogNormal cells exercise the shared bounded-family lowering beyond censoring.
 `rk_observed_graph_law.jl` checks the public inclusive threshold law's lower
 and upper branches and normalized interior in that built graph, against
-independent native values/gradients. The retained ordinary-constructor fixture
-`rk_observed_callable_law.jl` has three strict Stan-gradient failures caused
-by the independently attributed upstream `normal_lcdf` derivative
-approximation (`inclusive-normal-eff38407`, StanBlocks issue #59); this
-source/graph bridge does not repair or relax that scientific comparison.
+independent native values/gradients. The ordinary-constructor fixture
+`rk_observed_callable_law.jl` uses StanBlocks' `normal_lcdf_stable` and
+`normal_lccdf_stable` for both total and pointwise log densities. The original
+Stan-native `normal_lcdf` derivative approximation caused three failures in
+the strict gradient comparison (`inclusive-normal-eff38407`, StanBlocks
+issue #59). The analytic gradient and tolerances are unchanged.
 
 `rk_plain.jl` and `rk_statistical_library.jl` exercise BRM-owned statistical
 declarations through ordinary RKPPL lowering. `rk_statistical_library.jl` also

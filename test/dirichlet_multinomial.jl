@@ -202,7 +202,8 @@ end
     for total in (5, 7)
         data = (; y=[[2, 3, 1], [0, 4, 0]], n=[total, 4], p=[0.2, 0.5, 0.3])
         stan = consumer_stan(dm_shared(data), "dm_shared")
-        @test_throws ErrorException BridgeStan.log_density(stan.model, [0.0];
+        # Direct BridgeStan calls raise the typed rejection (BRM 0.2.546).
+        @test_throws BridgeStan.StanDomainError BridgeStan.log_density(stan.model, [0.0];
             propto=false, jacobian=true)
     end
 end

@@ -122,7 +122,10 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
         _rk_refuse_partial_joint_resample(parent(rk),
             _rk_resample_group_set(brm_source(rk), resample_groups; prefix); prefix)
         axes = _brm_collection_axes(brm_source(rk))
-        rebound = isempty(axes) ? _brm_rebind_brmi(parent(rk), new_data) :
+        # Like a builder, bind the constants before handing the model to
+        # RKBRMI. The source and its parent share those values.
+        rebound = isempty(axes) ?
+            _brm_evaluate_constants(_brm_rebind_brmi(parent(rk), new_data)) :
             first(axes).builder(new_data)
         return RKBRMI(rebound; held_out, completions=_rk_completion_mode(rk.plan),
             car_units=_rk_rebuilt_car_units(car_units))
@@ -811,8 +814,8 @@ end
 
 # The names the laws of a program's sampled declarations read, directly or
 # through the assignments they read. An observation's law is no prior, and a
-# callee's arguments count only where its own laws read them: a component's
-# design matrix reads no prior, its location and scale do. A placeholder
+# call passes an input to a prior in its own body or through a returned
+# value that another prior reads. A placeholder
 # (`_rk_placeholder_names`) is observed only to carry prior density, so its
 # law, in the program or in the callee it is passed to, reads priors.
 _rk_prior_reads(emitted::_RKEmittedProgram, observed, placeholders=()) =
@@ -829,17 +832,37 @@ function _rk_definition_parts(definition)
     (; name=first(signature.args), parameters=map(parameter, signature.args[2:end]), statements)
 end
 
-function _rk_law_inputs(statements, observed, callees, inputs, placeholders)
-    reads = Set{Symbol}()
+function _rk_law_inputs(statements, observed, callees, inputs, placeholders, result=nothing)
+    # A prior can read a component's return or one named field of it.
+    # Trace that value like an assignment, only at the call that reads it.
+    reads = Set{Union{Symbol,Pair{Symbol,Symbol}}}()
+    if result === :return
+        body = Meta.isexpr(statements, :block) ? statements.args : (statements,)
+        for line in body
+            Meta.isexpr(line, :return, 1) && _rk_value_names!(reads, only(line.args))
+        end
+    elseif result !== nothing
+        push!(reads, result)
+    end
     assigned = Dict{Symbol,Vector{Any}}()
     _rk_scan_laws!(reads, assigned, statements, observed, callees, inputs, placeholders)
     pending = collect(reads)
     while !isempty(pending)
-        for value in get(assigned, pop!(pending), ()), name in _rk_value_names!(Symbol[], value)
-            name in reads || (push!(reads, name); push!(pending, name))
+        key = pop!(pending)
+        target, field = key isa Pair ? key : (key, :return)
+        for value in get(assigned, target, ())
+            dependencies = eltype(reads)[]
+            if Meta.isexpr(value, :call, 3) && first(value.args) in (:~, :.~)
+                _rk_law_reads!(dependencies, last(value.args), callees, inputs, placeholders, field)
+            else
+                _rk_value_names!(dependencies, value)
+            end
+            for name in dependencies
+                name in reads || (push!(reads, name); push!(pending, name))
+            end
         end
     end
-    reads
+    Set{Symbol}((key isa Pair ? first(key) : key) for key in reads)
 end
 
 _rk_scan_laws!(_reads, _assigned, _statement, _observed, _callees, _inputs, _placeholders) = nothing
@@ -847,8 +870,14 @@ function _rk_scan_laws!(reads, assigned, statement::Expr, observed, callees, inp
     scan(s) = _rk_scan_laws!(reads, assigned, s, observed, callees, inputs, placeholders)
     if statement.head === :call && length(statement.args) == 3 &&
             first(statement.args) in (:~, :.~)
-        _rk_emitted_observation_name(statement.args[2]) in observed ||
-            _rk_law_reads!(reads, statement.args[3], callees, inputs, placeholders)
+        target = _rk_emitted_observation_name(statement.args[2])
+        target in observed && return nothing
+        law = statement.args[3]
+        _rk_law_reads!(reads, law, callees, inputs, placeholders)
+        # Keep the call for a later law that reads its value.
+        if target !== nothing && Meta.isexpr(law, :call) && haskey(callees, first(law.args))
+            push!(get!(assigned, target, Any[]), statement)
+        end
     elseif statement.head === :(=)
         for name in _rk_source_lhs!(Set{Symbol}(), first(statement.args))
             push!(get!(assigned, name, Any[]), last(statement.args))
@@ -861,7 +890,7 @@ function _rk_scan_laws!(reads, assigned, statement::Expr, observed, callees, inp
     nothing
 end
 
-function _rk_law_reads!(reads, law, callees, inputs, placeholders)
+function _rk_law_reads!(reads, law, callees, inputs, placeholders, result=nothing)
     callee = Meta.isexpr(law, :call) ? get(callees, first(law.args), nothing) : nothing
     callee === nothing && return _rk_value_names!(reads, law)
     arguments = law.args[2:end]
@@ -870,9 +899,9 @@ function _rk_law_reads!(reads, law, callees, inputs, placeholders)
     carried = length(arguments) == length(callee.parameters) ?
         Set{Symbol}(parameter for (parameter, argument) in zip(callee.parameters, arguments)
             if argument isa Symbol && argument in placeholders) : Set{Symbol}()
-    used = get!(inputs, (callee.name, sort!(collect(carried)))) do
+    used = get!(inputs, (callee.name, sort!(collect(carried)), result)) do
         _rk_law_inputs(callee.statements, setdiff(Set{Symbol}(callee.parameters), carried),
-            callees, inputs, carried)
+            callees, inputs, carried, result)
     end
     # What its laws read that it neither takes nor defines is the caller's value:
     # a block's law reads a prior's input freely (`_RKBlockBody`).
@@ -891,6 +920,17 @@ end
 _rk_value_names!(names, _value) = names
 _rk_value_names!(names, value::Symbol) = push!(names, value)
 function _rk_value_names!(names, value::Expr)
+    if Meta.isexpr(value, :., 2) && value.args[2] isa QuoteNode &&
+            value.args[2].value isa Symbol
+        # In a plate, m[i].location still reads the named field of m.
+        base = first(value.args)
+        while Meta.isexpr(base, :ref)
+            foreach(index -> _rk_value_names!(names, index), base.args[2:end])
+            base = first(base.args)
+        end
+        base isa Symbol && return push!(names, base => value.args[2].value)
+        return _rk_value_names!(names, base)
+    end
     skip = value.head in (:call, :kw, :macrocall) ||
         (value.head === :. && !(last(value.args) isa QuoteNode)) ? 1 : 0
     foreach(arg -> _rk_value_names!(names, arg), value.args[skip+1:end])
@@ -1326,10 +1366,88 @@ end
 # The program's text no longer holds its generated inputs (a literal `lkj_eta`, a
 # known correlation factor, a factor's fitted levels), so a frozen replay
 # compares them beside it.
-_rk_generated_statements(plan) = String["input: $name = $(repr(value))"
-    for (name, value) in sort!(collect(_rk_generated_inputs(plan)); by=first)]
+# A component's generated prior inputs become columns in the calling
+# program. Take their values from the actual plans, including assignments
+# passed through another call. Each member has its own fitted position.
+# Follow formal arguments back to raw names for the design binder. A local
+# computation or an individual member has no such column in the outer model.
+function _rk_checked_prior_arrays!(inputs, plan, path="", callers=Any[])
+    plan isa _RKHeldOutPlan && return _rk_checked_prior_arrays!(inputs, plan.parent, path, callers)
+    regression = plan isa _RKValuePlan ? plan.regression : plan
+    if regression isa _RKStructuralPlan
+        for entry in values(regression.prior_reads)
+            entry.checked || continue
+            column = entry.source
+            for names in Iterators.reverse(callers)
+                column = names === nothing ? nothing : get(names, column, nothing)
+                column === nothing && break
+            end
+            push!(inputs, (; path, source=entry.source, column, value=entry.value))
+        end
+    end
+    plan isa _RKValuePlan || return inputs
+    for assignment in plan.assignments
+        if assignment isa _RKPreparedSubmodelAssignment
+            assignment.component === nothing && continue
+            push!(callers, assignment.component.inputs)
+            _rk_checked_prior_arrays!(inputs, assignment.component.plan,
+                string(path, assignment.name, "."), callers)
+            pop!(callers)
+        elseif assignment isa _RKPreparedKernelAssignment
+            for statement in assignment.body
+                _rk_is_cell_component(statement) || continue
+                members = _rk_prepared_cell_component(statement).plans
+                push!(callers, nothing)
+                for (i, member) in enumerate(members)
+                    prefix = string(path, assignment.name, ".", first(statement.args), ".", i, ".")
+                    _rk_checked_prior_arrays!(inputs, member, prefix, callers)
+                end
+                pop!(callers)
+            end
+        end
+    end
+    inputs
+end
+
+# A record's scalar fields reach the program through the columns of a
+# plate. Use the complete program's prior reads. A field can supply a prior
+# inside the member or through its return in the calling model.
+function _rk_checked_prior_inputs(plan, emitted, reads=nothing)
+    inputs = _rk_checked_prior_arrays!(NamedTuple[], plan)
+    for kernel in _rk_plan_kernels(plan), axis in values(kernel.columns)
+        axis isa _BRMCollectionAxis && length(axis.path) == 2 &&
+            first(axis.path) === kernel.name || continue
+        reads === nothing && (reads = _rk_prior_reads(emitted,
+            _rk_data_response_names(plan), _rk_placeholder_names(plan)))
+        for port in values(axis.ports)
+            port.column in reads || continue
+            column = kernel.columns[port.column]
+            all(x -> x isa Real, column) || continue
+            for (i, x) in enumerate(column)
+                # Record order is the fit's key order. Preserve numbers that
+                # cannot be represented exactly as Float64.
+                numeric = Float64(x)
+                value = isequal(x, numeric) ? numeric : x
+                path = string(kernel.name, ".", last(axis.path), ".", i, ".")
+                push!(inputs, (; path, source=port.formal, column=nothing, value))
+            end
+        end
+    end
+    inputs
+end
+
+function _rk_generated_statements(plan, emitted, reads=nothing)
+    lines = String["input: $name = $(repr(value))"
+        for (name, value) in sort!(collect(_rk_generated_inputs(plan)); by=first)]
+    members = String[]
+    for entry in _rk_checked_prior_inputs(plan, emitted, reads)
+        isempty(entry.path) && continue  # root inputs are already in lines
+        push!(members, "component prior input: $(entry.path)$(entry.source) = $(repr(entry.value))")
+    end
+    append!(lines, sort!(members))
+end
 _rk_replay_statements(emitted, plan) =
-    vcat(_rk_program_statements(emitted), _rk_generated_statements(plan))
+    vcat(_rk_program_statements(emitted), _rk_generated_statements(plan, emitted))
 
 # What identifies a fit's model, for a checkpoint, a carried posterior or a
 # filter that holds on to it: the program, its generated inputs and the numbers
@@ -1338,7 +1456,7 @@ function _rk_identity_statements(rk)
     emitted = _rk_retained_program(rk)
     scalars = _rk_fitted_scalars(rk)
     reads = _rk_prior_reads(emitted, _rk_data_response_names(rk.plan), _rk_placeholder_names(rk.plan))
-    vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan),
+    vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan, emitted, reads),
         String["prior input: $name = $(repr(scalars[name]))"
             for name in sort!(collect(intersect(reads, keys(scalars))))])
 end
@@ -1357,6 +1475,24 @@ function _rk_check_replay_program(fitted::Vector{String}, replay::Vector{String}
     difference = "First difference:\n" *
         "  fitted: $(get(fitted, k, "(end of program)"))\n" *
         "  replay: $(get(replay, k, "(end of program)"))\n"
+    # An older file can also omit an unused named return before the
+    # changed input. Keep the first mismatch and show the prior as well.
+    if exported
+        prior = startswith("component prior input: ")
+        stored, current = filter(prior, fitted), filter(prior, replay)
+        if stored != current && !occursin("component prior input: ", difference)
+            j = _rk_first_program_difference(stored, current)
+            difference *= "First difference in component prior inputs:\n" *
+                "  fitted: $(get(stored, j, "(none)"))\n" *
+                "  replay: $(get(current, j, "(none)"))\n"
+        end
+        if length(stored) < length(current)
+            error("$prefix: the saved program lacks a component prior input. " *
+                "BRM cannot verify the prior from the new data. " * difference *
+                "Export the state again from the original fit with this version " *
+                "(`brm_fitted_state`), or refit if that fit is unavailable.")
+        end
+    end
     exported && error("$prefix: the new data changes the fitted RK program, or the " *
         "fitted state was exported by a BayesianRegressionModels version that emits " *
         "this model differently from this one ($(pkgversion(@__MODULE__))), so its " *

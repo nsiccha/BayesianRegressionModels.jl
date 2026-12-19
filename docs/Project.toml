@@ -46,7 +46,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 rev = "51819b4ed6279a26f509c72126c82310b9b7ccbc"
 
 [sources.ReactiveKernelsPPL]
-# RKPPL's own repository; same commit as test/Project.toml.
+# RKPPL's own repository, at BRM's [compat] floor 0.2.76 (21740126), with the
+# ReactiveKernels commit above. test/Project.toml pins RKPPL 0.2.78 for its
+# C++ entries of cell latents.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
 rev = "2174012606359a2985c8ad0ec47eecec7bc9be60"
 

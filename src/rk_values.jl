@@ -796,6 +796,10 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
                 !(head in _RK_ASSIGNMENT_CALLABLES)
             return true
         end
+        # The formula route has one `Beta` law. Any other spelling of its shapes,
+        # links or wrappers is an ordinary value law, not a refusal.
+        head === Beta && !_rk_beta_formula_law(program, rhs, collect(predictors)) &&
+            return true
         if head === LocationScale || (head isa Type && head <: UnivariateDistribution)
             reachable = _brm_reachable_operations(program,
                 _brm_prepared_references(_brm_prepare_expr(family)))
@@ -1024,11 +1028,47 @@ _rk_formula_shape_argument(_head, _arg, _predictors) = false
 _rk_formula_shape_argument(::Type{<:LocationScale}, arg, _predictors) = getf(arg) === TDist
 _rk_formula_shape_argument(::Type{<:Gamma}, arg, predictors) =
     getf(arg) === (/) && _rk_is_predictor_ref(first(getargs(arg)), predictors)
-_rk_formula_shape_argument(::Type{<:Beta}, arg, predictors) =
-    getf(arg) === (*) && any(getargs(arg)) do factor
-        _rk_is_predictor_ref(factor, predictors) ||
-            any(p -> _rk_beta_is_complement(factor, p), predictors)
+function _rk_formula_shape_argument(::Type{<:Beta}, arg, predictors)
+    _rk_beta_product(arg) && length(getargs(arg)) == 2 || return false
+    # The formula route pairs a named or literal concentration across both
+    # shapes. An inline calculation such as exp(a) stays on the value route.
+    shape(mu, kappa) = kappa isa Union{Number,NamedColumn} &&
+        (_rk_is_predictor_ref(mu, predictors) ||
+            any(p -> _rk_beta_is_complement(mu, p), predictors))
+    a, b = getargs(arg)
+    shape(a, b) || shape(b, a)
+end
+
+# Whether a whole response law is the formula route's `Beta`: unwrapped,
+# `Beta(mu*kappa, (1-mu)*kappa)` with a `logit(mu)` predictor and one `kappa` in
+# both shapes, which is a number, a scalar or a `log(kappa)` predictor. Each
+# shape alone cannot tell: `mu*kappa2` is a formula spelling that does not match
+# `mu*kappa`.
+function _rk_beta_formula_law(program, law, predictors::Vector{Symbol})
+    law isa ExprColumn && getf(law) === Beta || return false
+    shapes = getargs(law)
+    length(shapes) == 2 || return false
+    all(s -> _rk_beta_product(s) && length(getargs(s)) == 2, shapes) || return false
+    first_factors, second_factors = map(getargs, shapes)
+    orders(factors) = (factors, reverse(factors))
+    any(orders(first_factors)) do (mu, kappa)
+        _rk_is_predictor_ref(mu, predictors) &&
+            _rk_authored_link(program, name(mu)) === :logit &&
+            (kappa isa Number || kappa isa NamedColumn) &&
+            (!_rk_is_predictor_ref(kappa, predictors) ||
+                _rk_authored_link(program, name(kappa)) === :log) &&
+            any(orders(second_factors)) do (complement, other)
+                _rk_beta_is_complement(complement, name(mu)) &&
+                    _rk_gamma_same_alpha(kappa, other)
+            end
     end
+end
+# The link a predictor's declaration names, `nothing` if it is not a function.
+function _rk_authored_link(program, key::Symbol)
+    op = only(op for op in program.operations if op.name === key && op.role === :predictor)
+    link = first(_peel_lp_lhs(first(getargs(op.expression))))
+    link isa Function ? nameof(link) : nothing
+end
 
 # A bare-column reduction is scalar on the structural route. A computed
 # operand such as `sum(sigma .* x)` still needs elementwise arithmetic first.
@@ -1301,7 +1341,9 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     append!(vectors, components.vectors)
     # What priors read from data arrays, before the columns are copied below: a
     # design column a prior reads adds its fit-role copy to them.
-    prior_reads = _rk_prior_read_values!(derived, columns, taken, prepared, context.data, components.priors)
+    inputs = _rk_predictor_inputs(context.data, components.predictors)
+    prior_reads = _rk_prior_read_values!(derived, columns, inputs, taken, prepared,
+        context.data, components.priors)
     # Regression columns each keep their own row axis. The PPL binder checks
     # their consumers; neither a subject nor a secondary axis is resized to y.
     value_columns = Dict{Symbol,Any}(columns)
@@ -1381,7 +1423,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     regression = _RKStructuralPlan(_RKLikelihoodSpec[], components.predictors,
         components.priors, parameters, _RKAssignmentSpec[], derived, columns,
         0, components.buckets, vectors, components.r2d2_priors,
-        components.horseshoe_priors, _rk_predictor_inputs(context.data, components.predictors), prior_reads)
+        components.horseshoe_priors, inputs, prior_reads)
     _RKValuePlan(regression, assignments, obs, value_columns, Tuple(completions))
 end
 

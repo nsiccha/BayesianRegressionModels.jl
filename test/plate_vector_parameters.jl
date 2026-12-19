@@ -74,7 +74,11 @@ end
     laws = (
         :(x[1:length(axis) / 2] .~ Normal.(0.0, 0.8)),
         :(x[1:n] .~ Normal.(0.0, scale)),
+        # A whole mean, vector of scales or covariance may size the prior
+        # (BRM 0.2.227). None supplies the plate's observation rows.
         :(x ~ MvNormal(zeros(n), covariance)),
+        :(x ~ MvNormal(prior_mean, 0.8)),
+        :(x ~ MvNormal(zeros(n), scale)),
         :(x ~ MvNormal(n, 0.8)),
         :(x ~ Dirichlet(3, 1.2)),
         :(x ~ Dirichlet([1.0, 2.0, 3.0])),
@@ -86,7 +90,7 @@ end
                 y[i] ~ Normal(x[i], 0.6)
             end
         end; mod=@__MODULE__)
-        brmi = builder(vector_plate_data)
+        brmi = builder(merge(vector_plate_data, (; prior_mean=[-0.1, 0.2, 0.3])))
         sb = SBBRMI(brmi; mod=@__MODULE__)
         @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         rk = RKBRMI(brmi)

@@ -76,13 +76,14 @@ end
     @test getfield.(hyper_panes[1:6], :language) ==
         ["brm-comparison", "julia", "julia", "julia", "stan", "julia"]
     @test StanBlocks.stanc_check(hyper_panes[5].code; warn_pedantic=false).ok
-    if last(hyper_panes).language == "text"
-        @test length(hyper_panes) == 7
-        @test startswith(last(hyper_panes).code, "This model has no JAX module yet.\n\n")
-    else
-        @test getfield.(hyper_panes[7:8], :language) == ["python", "python"]
-        @test occursin("def log_density", hyper_panes[8].code)
-    end
+    # The JAX pane holds the emitted module. The model gives one data value two
+    # names (`hsgp_x_level_z = hsgp_x_level_z_fit`); ReactiveKernels 0.2.12
+    # (`a52029e5`) plans every function of the module in one graph for that,
+    # where 0.1.704 failed with "hsgp_x_level_z is read before it is computed".
+    @test !any(pane -> occursin("no JAX module yet", pane.code), hyper_panes)
+    @test getfield.(hyper_panes[7:8], :language) == ["python", "python"]
+    @test occursin("def prepare_data", hyper_panes[8].code)
+    @test occursin("def log_density", hyper_panes[8].code)
     mktemp() do path, io
         show(io, MIME"text/markdown"(), rendered)
         println(io)

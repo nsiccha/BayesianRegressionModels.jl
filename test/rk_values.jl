@@ -201,6 +201,35 @@ end
     @test length(coordinate_names(backend.model.layout)) == 1
 end
 
+# The second argument is read whole, even when named `none`
+# (RKPPL snag rkppl-none-input-495c6aac).
+@stestset "whole-array arguments named none and past" begin
+    summed(x, m) = x .+ sum(m)
+    with_none = @brm begin
+        scale ~ Normal(0.0, 1.0)
+        Y = summed(x .* exp(scale), none)
+        y .~ Normal.(Y, 1.0)
+    end
+    with_past = @brm begin
+        scale ~ Normal(0.0, 1.0)
+        Y = summed(x .* exp(scale), past)
+        y .~ Normal.(Y, 1.0)
+    end
+    inputs = (zeros(0, 3), fill(0.25, 2, 3), fill(-0.25, 1, 3), Float64[])
+    for (name, model) in ((:none, with_none), (:past, with_past))
+        @testset "$name $(size(m))" for m in inputs
+            x = collect(range(0.1, 1.0; length=30 * size(m, 2)))
+            y = zeros(length(x))
+            rk = RKBRMI(model((; x, y, name => m)))
+            for u in ([-0.31], [0.27])
+                expected = x .* exp(only(u)) .+ sum(m)
+                @test value_query(rk, (:Y,), u) ≈ expected
+                @test value_query(rk, :pointwise, u).y ≈ logpdf.(Normal.(expected, 1.0), y)
+            end
+        end
+    end
+end
+
 read_rows(value, rows) = value[rows]
 
 @stestset "ordinary AR and DAR arrays on a different observation axis" begin

@@ -17,7 +17,7 @@
 """
     BRMFittedState
 
-The frozen preprocessing of a fitted `RKBRMI`, without its training rows:
+The frozen preprocessing of a fitted `RKBRMI`:
 what [`brm_fitted_state`](@ref) returns. It holds
 
 - `fitted`: the values the emitted program computes from its fit-role inputs
@@ -34,17 +34,23 @@ what [`brm_fitted_state`](@ref) returns. It holds
   spline fits), and which assignments produced data columns with what element
   types, keyed by what they fit;
 - `constants`: the `name = constant(expr)` values;
-- `scalars`: numeric scalar data inputs, including prior arguments and inputs
-  of `constant(...)`, and the data arrays only a prior reads. Omitted fields take
-  these fitted values; a supplied prior
-  argument must equal its fitted value, literal or read by name in the program;
+- `scalars` holds numeric scalar data inputs, including prior arguments and
+  inputs of `constant(...)`, and raw data arrays read only by a prior in the
+  main program. Omitted fields take their fitted values. A supplied prior
+  argument must equal its fitted value, whether literal or read by name in
+  the program.
 - `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
   model must repeat. A 0.2 declaration can gain the explicit Julia spellings
   (broadcast dots, `Ref(...)`, positional per-entry bounds, `vcat.(...)`,
   left-nested `+`/`*` chains, postfix `'`, and resugared cell bijections),
   including in declarations with inline component calls, when the entire
   emitted program still matches;
-- `program`: the fit's emitted program, which a replay must reproduce. Older
+- `program` holds the emitted program and the inputs it checks on replay.
+  Each component call records arrays read only by its prior and scalar
+  record fields the prior reads. A replay may reorder records by key.
+  It must keep these inputs unchanged for each record. If an earlier
+  export omitted such an input for a retained call, export the state
+  again from the original fit, or refit if it is unavailable. Older
   spellings of macro locations, ragged joins, undotted cell addition and
   subtraction, n-ary dotted sums and products, and grouped HSGP levels are
   recognized when the program matches;
@@ -56,8 +62,8 @@ what [`brm_fitted_state`](@ref) returns. It holds
 - `held_out`: the fit's response hold-outs.
 
 Level sets include the group labels of the fitted subjects; means, SDs, level
-sets and basis fits are summaries of the training data, never its rows. It
-round-trips through `Serialization`.
+sets and basis fits summarize the training data. A prior that reads an entire
+array retains the array itself. The state round-trips through `Serialization`.
 """
 struct BRMFittedState
     format::Int
@@ -82,7 +88,7 @@ const _BRM_FITTED_STATE_FORMAT = 2
     brm_fitted_state(rk::RKBRMI) -> BRMFittedState
 
 Export the frozen preprocessing of the fitted model `rk` as a
-[`BRMFittedState`](@ref) that holds no training rows. A model is exported
+[`BRMFittedState`](@ref) that holds the fitted values. A model is exported
 only when every value its program fits from the training data is a fitted
 value the state holds. Otherwise the error names the statement that still
 reads a training column, and that model is replayed with
@@ -167,10 +173,13 @@ function _rk_fitted_value_names(emitted, plan, fit_inputs::Set{Symbol}; prefix)
         for name in terminal)
 end
 
-# Each top-level statement of an emitted program with the data it reads: data
-# columns and names the program defines.
+# Each statement with the data it reads. A matrix supplied as a fit-role
+# input is bound by name outside the vector columns.
 function _rk_statement_reads(emitted, plan)
     data = Set{Symbol}(keys(plan.columns))
+    for (name, value) in _rk_input_bindings(plan)
+        value isa AbstractArray && push!(data, name)
+    end
     for statement in emitted.main.args
         _rk_source_assignments!(data, statement)
         _rk_source_outputs!(data, statement)
@@ -1093,6 +1102,133 @@ function _rk_explicit_call_match(cur_call, sto_call; law::Bool, in_dotted_law::B
         in_dotted_law=child_in_dotted, stored_dotted_law), keys(kws_c))
 end
 
+# Before it binds the program, the planner validates each MvNormal law
+# and sizes its vector. Read its frozen arguments under the names the
+# stored program actually used, including fresh names for Gaussian
+# arguments. This also covers earlier states and leaves the state intact.
+Base.@nospecializeinfer function _rk_replay_prior_arguments(state, @nospecialize(retained),
+        collections)
+    # Resolve only the saved law arguments. The full program check below
+    # still compares the model and the inputs in the fitted spelling.
+    arguments = Dict{Tuple{Symbol,Symbol},Any}()
+    # Even without a frozen value, a prior can have a literal scale or a
+    # checked input in the saved program.
+    has_values = !isempty(retained) || any(line -> occursin(" = [", line) ||
+        occursin("prior_input_", line), state.program)
+    definitions = Dict{Symbol,Any}()
+    statements = Any[]
+    for line in state.program
+        # Older programs held an indirect predictor input as a checked
+        # prior array. A computed column can appear here without a raw
+        # field in state.scalars. Preserve the input and its value check.
+        if startswith(line, "input: prior_input_")
+            name = _rk_program_line_name(line)
+            name === nothing && continue
+            arguments[(:prior_input, Symbol(chopprefix(name, "prior_input_")))] = true
+        elseif !has_values
+            continue
+        elseif startswith(line, "definition: ") && occursin('~', line)
+            definition = Meta.parse(chopprefix(line, "definition: "); raise=false)
+            Meta.isexpr(definition, :(=), 2) &&
+                _rk_definition_name(definition) isa Symbol || continue
+            part = _rk_definition_parts(definition)
+            definitions[part.name] = part
+        elseif startswith(line, "statement: ") && (occursin('~', line) || occursin(" = [", line))
+            push!(statements, Meta.parse(chopprefix(line, "statement: "); raise=false))
+        end
+    end
+    has_values && _rk_scoped_prior_arguments!(arguments, statements, definitions, retained, "",
+        collections)
+    isempty(arguments) ? state.fits : merge(state.fits, arguments)
+end
+
+# Fitted values are hoisted out of components. Follow the saved call's
+# arguments back into the body, under the same path as _brm_component_replay_scope.
+Base.@nospecializeinfer function _rk_scoped_prior_arguments!(arguments, statements, definitions,
+        @nospecialize(retained), prefix, collections)
+    # Earlier Diagonal(v) priors stored literal standard deviations.
+    literals = Set{Symbol}()
+    for stmt in statements
+        Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Symbol || continue
+        name, value = stmt.args
+        Meta.isexpr(value, :vect) && push!(literals, name)
+        # In a component an older checked input was a formal argument,
+        # read under its local name even when the caller renamed it.
+        isempty(prefix) && continue
+        Meta.isexpr(value, :call, 2) && first(value.args) === :copy || continue
+        startswith(string(name), "prior_") || continue
+        source = Symbol(chopprefix(string(name), "prior_"))
+        last(value.args) === _rk_prior_array_input(source) &&
+            (arguments[(:prior_input, Symbol(prefix, source))] = true)
+    end
+    for stmt in statements
+        Meta.isexpr(stmt, :call, 3) || continue
+        op, lhs, law = stmt.args
+        op in (:~, :.~) && Meta.isexpr(lhs, :ref, 2) && lhs.args[1] isa Symbol || continue
+        call = _rk_call_parts(law)
+        call === nothing && continue
+        family, args, _ = call
+        family in (:MvNormal, :Normal) && length(args) == 2 || continue
+        target = Symbol(prefix, lhs.args[1])
+        if family === :Normal && args[2] isa Symbol && args[2] in literals
+            arguments[(:literal_prior_scale, target)] = true
+        end
+        for (tag, arg) in zip((:mvnormal_mean, :mvnormal_scale), args)
+            arg isa Symbol && haskey(retained, arg) || continue
+            arguments[(tag, target)] = retained[arg]
+        end
+    end
+    isempty(definitions) && return nothing
+    calls = Tuple{Any,Expr}[]
+    for stmt in statements
+        _rk_law_calls!(calls, stmt)
+    end
+    for (lhs, rhs) in calls
+        callee = first(rhs.args)
+        # A definition cannot call itself in a valid program. Exclude it
+        # while following this path, then allow another call to the same body.
+        part = pop!(definitions, callee, nothing)
+        part === nothing && continue
+        body = _brm_source_statements!(Any[], part.statements)
+        if lhs isa Symbol
+            inputs = _rk_component_prior_inputs(retained, part.parameters, rhs)
+            _rk_scoped_prior_arguments!(arguments, body, definitions, inputs,
+                string(prefix, lhs, "."), collections)
+        elseif Meta.isexpr(lhs, :ref, 2)
+            # A collection shares one body. Its axis gives the members even
+            # when all scales were saved as literals in that body.
+            target, index = lhs.args
+            for axis in collections
+                !isempty(axis.path) && last(axis.path) === target || continue
+                for i in eachindex(axis)
+                    inputs = _rk_component_prior_inputs(retained, part.parameters, rhs, index, i)
+                    _rk_scoped_prior_arguments!(arguments, body, definitions, inputs,
+                        string(prefix, target, ".", i, "."), collections)
+                end
+            end
+        end
+        definitions[callee] = part
+    end
+    nothing
+end
+
+# An indexed actual supplies one value per member. A plain vector
+# argument is still a whole vector in every call.
+Base.@nospecializeinfer function _rk_component_prior_inputs(@nospecialize(retained),
+        parameters, rhs, index=nothing, position=nothing)
+    inputs = Dict{Symbol,Any}()
+    for (formal, arg) in zip(parameters, rhs.args[2:end])
+        formal isa Symbol || continue
+        if arg isa Symbol && haskey(retained, arg)
+            inputs[formal] = retained[arg]
+        elseif index !== nothing && Meta.isexpr(arg, :ref, 2) &&
+                arg.args[2] === index && arg.args[1] isa Symbol && haskey(retained, arg.args[1])
+            inputs[formal] = retained[arg.args[1]][position]
+        end
+    end
+    inputs
+end
+
 # The plan of `new_data` under the exported fits alone, as `reprocess` plans it
 # under the training data: every Julia-side fit and `constant(...)` value comes
 # from `state`, the fit-role inputs bind the replay data's own values (a
@@ -1146,7 +1282,9 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
             "the fitted state again with `brm_fitted_state`."))
     end
     training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
-    frozen = _BRMFrozenReplay(training, groups, state.fits, record)
+    retained = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
+    fits = _rk_replay_prior_arguments(state, retained.values, _brm_collection_axes(rebound))
+    frozen = _BRMFrozenReplay(training, groups, fits, record)
     # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
     planning = _RKFrozenPlanning(rebound, held_out, state.constants, nothing,
         something(inactive, ()))
@@ -1174,14 +1312,10 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     # The roles RKPPL finds in a candidate program, lowered once with the state's
     # fitted values. A program of another spelling than the state's does not
     # define the names those values freeze, so it has no roles to read here.
-    fit_inputs = Ref{Any}(nothing)
-    frozen_fits() = something(fit_inputs[], Some(nothing)) === nothing ?
-        (fit_inputs[] = _rk_frozen_subset(state,
-            _rk_resampled_fit_inputs(state, Tuple(sort!(collect(groups)))))) : fit_inputs[]
     known_roles = IdDict{Any,Any}()
     roles(candidate, candidate_plan) = get!(known_roles, candidate) do
-        _rk_defines_frozen(candidate, frozen_fits()) ?
-            _rk_emitted_roles(candidate, candidate_plan, frozen_fits()) : nothing
+        _rk_defines_frozen(candidate, retained) ?
+            _rk_emitted_roles(candidate, candidate_plan, retained) : nothing
     end
     # The model stated whole, in this spelling or an earlier one, is the stored
     # program of a fit that observed every response.
@@ -1313,7 +1447,11 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
                 return nothing
             _, nearer = _rk_recognised_fitted_state(state, previous, old, documentation;
                 prefix, roles)
-            closest = _rk_closer_program(closest, nearer)
+            # Such a program lists no component prior inputs either. Against a
+            # design with another number it first differs where this BRM's
+            # spelling does, at that prior, but by the number alone: the
+            # refusal is the changed data's, not a missing input's.
+            closest = _rk_closer_program(closest, nearer; shared=true)
             _rk_checked_fitted_state(state, previous, old, documentation; prefix, replan,
                 roles, refuse=false)
         end
@@ -1378,8 +1516,8 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     # Through 0.3.14 BRM left out of a program what no observation reaches. The
     # stored program is then this one without some of its unfitted statements,
     # which add no coordinate and no density: the same fit.
-    if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted,
-            () -> roles(emitted, plan); completions=_rk_value_completions(plan))
+    if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted, plan,
+            () -> roles(emitted, plan))
         return _rk_with_fitted_program(state, current), (stored, current)
     end
     closest = (stored, current)
@@ -1400,9 +1538,8 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
         ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
         # That era's program without its unfitted statements is the same fit
         # too, by the roles RKPPL finds in that era's program.
-        if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier,
-                () -> _rk_with_law_era(() -> roles(earlier, plan), era);
-                completions=_rk_value_completions(plan))
+        if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier, plan,
+                () -> _rk_with_law_era(() -> roles(earlier, plan), era))
             return _rk_with_fitted_program(state, current), legacy
         end
         closest = _rk_closer_program(closest, legacy)
@@ -1457,15 +1594,16 @@ end
 # `y .~ law`). This program names those rows `y_obs` beside the completion
 # `y ~ …`. Where the roles leave that completion out, the lines of `current`
 # are compared with the observed rows under the name the stored program gave
-# them (`completions`: the plan's).
+# them.
 #
 # Through 0.3.45 a `@plate` cell also left out the statements only an omitted
 # response reads. A stored `@plate` statement that is not one of `current` is
 # read as the `@plate` of `current` it is without such statements
 # (`_rk_plate_less_unfitted`).
-function _rk_program_less_unfitted(stored, current, emitted, roles; completions=())
+function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
     # A cell that alone lost statements leaves as many lines.
     length(stored) <= length(current) || return false
+    completions = _rk_value_completions(plan)
     whole = issubset(stored, current)
     lines = Set{String}(current)
     plates = whole ? Pair{String,Any}[] : Pair{String,Any}[
@@ -1501,19 +1639,33 @@ function _rk_program_less_unfitted(stored, current, emitted, roles; completions=
     rows = Pair{Regex,String}[Regex("\\b\\Q$(c.observed)\\E\\b") => string(c.source)
         for c in unread]
     stated(line) = foldl(replace, rows; init=line)
-    skippable = Set{String}(stated(last(statement)) for statement in left_out)
+    skippable = Dict{String,Set{Symbol}}(
+        stated(last(statement)) => first(statement) for statement in left_out)
+    omitted = Set{Symbol}()
     # The stored program stated such a response's law on its observed rows by
     # the name this one binds for the completion: the same callable.
     laws = Set{String}("binding: " * string(first(binding)) for binding in emitted.bindings
         if any(c -> c.distribution.callable === last(binding), unread))
     next = 1
-    for line in current
-        cell = get(cells, line, nothing)
-        line = stated(line)
+    for written_line in current
+        cell = get(cells, written_line, nothing)
+        line = stated(written_line)
         if next <= length(stored) && (stored[next] == line || stored[next] == cell)
             next += 1
         elseif startswith(line, "statement: ")
-            line in skippable || return false
+            haskey(skippable, line) || return false
+            union!(omitted, skippable[line])
+        elseif startswith(written_line, "component prior input: ")
+            # Older files could omit a whole unfitted call. Never waive
+            # a missing input of a call that the file did retain.
+            any(name -> startswith(written_line, "component prior input: $name."), omitted) ||
+                return false
+            # A collection's flattened result can be unused even though
+            # the plate that writes its cells still contributes to the fit.
+            for kernel in _rk_plan_kernels(plan)
+                startswith(written_line, "component prior input: $(kernel.name).") || continue
+                kernel.cells in omitted || return false
+            end
         elseif startswith(line, "overlay: ")
             return false
         elseif line in laws
@@ -1599,8 +1751,23 @@ function _rk_defines_frozen(emitted, frozen)
     all(in(defined), keys(frozen.values))
 end
 
-_rk_closer_program(a, b) =
-    _rk_first_program_difference(b...) > _rk_first_program_difference(a...) ? b : a
+# Of two (stored, replay) pairs, the one whose replay agrees longer with the
+# stored program. With `shared`, at the same first difference, the one with fewer
+# statements only one side has.
+function _rk_closer_program(a, b; shared::Bool=false)
+    ka, kb = _rk_first_program_difference(a...), _rk_first_program_difference(b...)
+    shared && ka == kb &&
+        return _rk_unshared_statements(b...) < _rk_unshared_statements(a...) ? b : a
+    kb > ka ? b : a
+end
+
+# How many statements one program has and the other lacks, repeats counted.
+function _rk_unshared_statements(fitted, replay)
+    counts = Dict{String,Int}()
+    foreach(line -> counts[line] = get(counts, line, 0) + 1, fitted)
+    foreach(line -> counts[line] = get(counts, line, 0) - 1, replay)
+    sum(abs, values(counts); init=0)
+end
 
 # `state` with `program` as the program it stores, every other field as it is.
 _rk_with_fitted_program(state::BRMFittedState, program) = BRMFittedState(
@@ -1656,12 +1823,15 @@ end
 """
     RKBRMI(brmi::BRMI, state::BRMFittedState; resample_groups=(), held_out=<the fit's>)
 
-A fitted model's RK backend on the data of `brmi` (`builder(design)`), with the
-fit's frozen preprocessing taken from `state` ([`brm_fitted_state`](@ref)) and
-no training data. Its program and coordinates are the fit's, and its bound
+Rebuild the fitted RK backend on the data in `brmi` (`builder(design)`).
+The frozen preprocessing in `state` ([`brm_fitted_state`](@ref)) can include
+a whole training vector or matrix used as a prior argument. The caller
+need not supply the original training table.
+
+The backend keeps the fit's program and coordinates. Its bound
 inputs and graph values equal those of `reprocess(rk, design; resample_groups,
-held_out)` on the training fit `rk`. The fit-role inputs (`x_fit`) are not
-bound: the values the program fits from them are bound frozen in their place.
+held_out)` on the training fit `rk`. Replay binds the frozen values computed
+from the fit-role inputs (`x_fit`).
 [`reprocess`](@ref) and [`rk_design_binder`](@ref) on the result replay further
 designs from `state` as well. `brmi` must be the fit's model (the same
 declaration); a design `reprocess` refuses is refused with the same error.

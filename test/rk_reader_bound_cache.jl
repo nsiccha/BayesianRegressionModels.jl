@@ -5,8 +5,11 @@ include(joinpath(@__DIR__, "testset_filter.jl"))
 
 module BoundReaderCacheFixture
 using BayesianRegressionModels, Distributions, ReactiveKernels
-const calls = Ref(0)
-counted_positions(kinds) = (calls[] += 1; findall(isone, kinds))
+const calls = Vector{Int}[]
+function counted_positions(kinds)
+    push!(calls, copy(kinds))
+    findall(isone, kinds)
+end
 
 function build(data)
     @brm data begin
@@ -66,24 +69,26 @@ function cell_source(brmi)
 end
 
 # Value and gradient against central differences at several points; the
-# data-only index work runs once per subject at preparation when RK caches it.
+# data-only index work runs once per subject across binding and preparation.
 function check_bound_cell(brmi, data, case_id)
     fixture = BoundReaderCacheFixture
     BRM = BayesianRegressionModels
     backend = RKBRMI(brmi)
-    bound = BRM.rk_translate_artifact(BRM.emit_rk_artifact(brmi; case_id))
+    artifact = BRM.emit_rk_artifact(brmi; case_id)
+    translated = BRM.rk_translate_artifact(artifact)
+    inputs = BRM.rk_artifact_inputs(artifact)
     n = length(coordinate_names(backend.model.layout))
     u = zeros(n)
-    fixture.calls[] = 0
+    # Lowering may evaluate data to discover the shape of a cell. Measure
+    # one new binding and its sampler together (rkppl-use §§1, 2, 13).
+    empty!(fixture.calls)
+    bound = bind_data(translated, inputs)
     sampler = prepare_sampler(backend.model, bound, u;
         backend=AutoEnzyme(; mode=Enzyme.Reverse))
-    # The checked-in test pin predates RK's array-valued plate cache. Exercise
-    # the cache assertion when that capability is present (including b0f6fc08).
-    array_cache = isdefined(ReactiveKernels, :_partial_plate_cacheable)
-    if array_cache
-        @test fixture.calls[] == length(data.subject)
-        @test !occursin("counted_positions", string(ReactiveKernels.code_expr(sampler.kernel)))
-    end
+    # Each subject contributes its own schedule once, in any execution order.
+    @test sort(fixture.calls) == sort(data.kinds)
+    empty!(fixture.calls)
+    @test !occursin("counted_positions", string(ReactiveKernels.code_expr(sampler.kernel)))
     for point in (u, fill(0.13, n), collect(range(-0.2, 0.3; length=n)))
         gradient = similar(point)
         value, _ = sampler_value_and_gradient!(sampler, gradient, point)
@@ -98,9 +103,7 @@ function check_bound_cell(brmi, data, case_id)
         @test all(isfinite, gradient)
         @test gradient ≈ finite_difference atol=2e-7 rtol=2e-7
     end
-    if array_cache
-        @test fixture.calls[] == length(data.subject)
-    end
+    @test isempty(fixture.calls)
 end
 
 # A cell whose authored range is a live predictor iterates a bound data input

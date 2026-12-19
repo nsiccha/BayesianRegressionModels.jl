@@ -4604,7 +4604,7 @@ function _nested_rewrite_categorical!(target, lhs, rhs, pending, occupied)
         _nested_predictor!(pending, occupied, target,
                            (_nested_path_token(:arg, 1), class_token), formula)
     end
-    ExprColumn(getf(rhs), refs...)
+    _brm_respelled(rhs, refs...)
 end
 
 # Whether a concise categorical formula is one class block: an intercept

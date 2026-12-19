@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.64
+## 0.3.70
 
 - FOCE and FOCEI fit a `@plate` model whose Gaussian scale varies by subject,
   such as `log(sigma) ~ 1 + (1 | subject)` with
@@ -22,6 +22,131 @@ instead of failing at run time.
 - **Breaking:** RKBRMI and the NLMEEstimation extension need
   ReactiveKernelsPPL 0.2.76 or later, which reads a linked scale per cell in a
   plate cell's observation record. Move its pin with the BRM pin.
+
+## 0.3.69
+
+- `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings
+  of an `RKBRMI` whose `@plate` cells hold a simplex with a given
+  concentration, `theta ~ Dirichlet(K, a)` or `theta ~ Dirichlet(alpha)`,
+  translate both the `want = :data` and the `want = :sampler` entry. Compiled,
+  they give the native tables and log density
+  (`test/rk_cpp_cells.jl`). Before, the sampler entry refused the latent ("has
+  a Julia callback as its `constrain` or `logjac` endpoint"). The cell
+  latent's geometry now gives its map and log-Jacobian as `@kernel` graphs,
+  which ReactiveKernelsPPL 0.2.78 and later composes into the C++ program. The
+  compiled sampler needs Boost.Math headers for `loggamma`.
+- The geometries of `T::shares(total) .~ Law.(…)` cell latents and of a
+  Dirichlet cell latent whose concentration the model samples (the stick
+  frame) now give `@kernel` graphs too. Their C++ entries still stop at
+  statements outside this change: a cell observing a vector of its own length
+  (`y[i] .~ …`) at ReactiveKernelsPPL's ragged response ranges, a shares
+  sampler at `_brm_density_indices`, and the stick frame at
+  ReactiveKernels' `similar` and `logbeta`. Native and JAX results are
+  unchanged for all three.
+
+## 0.3.68
+
+- RKBRMI hands ReactiveKernelsPPL a model's comprehensions and generators as
+  the model writes them, instead of respelling them around refusals of the
+  ReactiveKernelsPPL 0.1 line.
+  - A model-scope `[…]` or `T[…]` is no longer emitted as
+    `Base.collect(generator)` or `Base.collect(T, generator)`, and a call that
+    consumes a generator (`sum(exp(d[k]) for k in 1:n)`) no longer has its
+    callee replaced by a `GlobalRef`. ReactiveKernelsPPL and ReactiveKernels
+    lower the expression as they lower it in a hand-written `@rkppl` model.
+  - A generator in an `@plate` cell stays in the cell instead of moving into a
+    separate `brm_generator` kernel.
+  - Values and gradients are unchanged. The emitted program text changes for
+    models that use these forms, so fitted-state replay refuses a state saved
+    by an earlier BRM from such a model, as it refuses any change to the
+    program text.
+
+## 0.3.67
+
+- A keyed collection whose member draws `w ~ Dirichlet(entry.n, a)` from its
+  own record (`a[entry.id] ~ member(entry)`) gets a separate simplex for each
+  record on RKBRMI and in its JAX export: `entry.n - 1` coordinates each, none
+  for `n = 1`, whose simplex is `[1.0]`. Each simplex stays with its key when
+  the records are reordered. `test/rk_collection_dirichlet.jl` now checks this
+  against separate single-simplex models. With ReactiveKernelsPPL before
+  0.1.419, RKBRMI refused the draw ("unknown distribution `:Dirichlet`").
+
+## 0.3.66
+
+- **Breaking:** a frozen replay checks the prior inputs of every component
+  call and of every record in a collection, as it already did for priors in the
+  main program. If `sd(effect, entry.group) ~ Normal(0, entry.width)`, then
+  `reprocess(rk, data)`, `RKBRMI(model, state)` and a reused
+  `rk_design_binder` now refuse another `width` for a fitted record. Such a
+  change was accepted silently and moved the log density. The check follows
+  the record keys, so records can be reordered, and it follows a scalar or an
+  array through a component's return. A field that only shifts the
+  observations can still change.
+- **Breaking:** `RKBRMI(model, state)` refuses an older fitted state that kept
+  a component call but not the prior inputs of that call, because the file
+  cannot establish the values the fit used. Export the state again from the
+  original fit with `brm_fitted_state`, or refit. A state that omitted a whole
+  generated call still opens, and so does one with the computed number in its
+  program (see 0.3.54), because that number is the fit's. A design with another
+  number is refused as changed data, not as a file to export again.
+- A column can supply a predictor and a prior at the same time. With
+  `mu ~ 0 + x` and `z ~ MvNormal(x, 0.8)`, a frozen replay reads the new rows
+  of `x` for `mu` and keeps the fitted mean of `z`, also when the new design
+  has another number of rows. This holds for vectors of standard deviations,
+  for `MvNormal(Diagonal(x))`, for a covariance matrix, for a prior on
+  `mean(t)` when the predictor reads `tt = t .+ t2`, and for each call of a
+  component. A state from `brm_fitted_state` can therefore contain a whole
+  training vector or matrix that a prior uses.
+- A `MvNormal` parameter whose mean, scale or covariance is a data array can be
+  read in a `@plate` whose rows come from another column. Planning it on RKBRMI
+  failed before.
+- `reprocess(rk, data; freeze_constants=false)` evaluates each
+  `constant(...)` once on the new data. `brm_source` and `parent` of the result
+  now share those values.
+- RKBRMI recognises the mean and concentration of a Beta response in both
+  Julia spellings, `Beta.(mu * kappa, (1 .- mu) * kappa)` for one shared
+  concentration and `Beta.(mu .* kappa, (1 .- mu) .* kappa)` for one per row,
+  in either order of the factors and inside a mixture.
+- `y .~ CategoricalLogit.(@brm(1 + x + g))` with a factor `g` keeps its
+  broadcast when BRM expands it into one predictor per class. The expanded
+  law received whole predictor vectors before.
+- A vector whose length comes from a data array, such as
+  `z[1:length(axis) / 2] .~ Normal.(0, 1)`, can grow with the array in a
+  growing SMC window. If a prior also reads the array, the replay still refuses
+  other values.
+
+## 0.3.65
+
+- `RKBRMI` builds a grouped HSGP, `hsgp(record.x; by = record.g)`, inside a
+  record member whose length scale or amplitude the member computes, written
+  inline (`length_scale(f, hsgp(record.x)) = exp(w)`) or through a named local
+  (`rho = exp(w)`). Each member reads its own scales, and
+  `rk_centering_cells` couples all members' weights in one chart cell.
+  `test/component_member_grouped_hsgp_scales.jl` now covers this. With
+  ReactiveKernelsPPL before 0.1.420, construction failed with `array plate
+  column reads unknown name w`; 0.1.420 resolves a nested submodel's free names
+  in the calls around it, and BRM's `[compat]` floor is already above it.
+
+## 0.3.64
+
+- A declared matrix's law `W[1:m, 1:n] .~ restricted.(D, lo, hi)` builds on
+  SBBRMI and RKBRMI, as a declared vector's does: each entry is bounded,
+  without renormalizing `D`, by bounds broadcast against the declaration, a
+  number, a column (`m` entries), a 1×n row or an m×n matrix. Before, both
+  refused it, even with a literal bound ("prior `restricted` is out of slice
+  1", "the element law `restricted` has no Stan translation").
+- SBBRMI builds a declared matrix whose element law reads a column or a 1×n
+  row, as Julia's broadcast repeats it against the declaration:
+  `W[1:n, 1:2] .~ Normal.(m .* x, 1.0)` draws `W[i, j]` from
+  `Normal(m * x[i], 1.0)`, and `Normal.(m .* r, 1.0)` with a 1×2 row `r` from
+  `Normal(m * r[j], 1.0)`. Before, SBBRMI refused both (a StanBlocks transpile
+  error, or "a matrix argument of an elementwise family must have the
+  variate's own shape"), while RKBRMI built them.
+- RKBRMI takes a declared array's data bound as a column or row that
+  broadcasts against the declaration, not only one bound per element, and as
+  a data-only expression of data arrays, `lo .+ 2.0`, as SBBRMI does. An
+  element-law argument or bound that does not broadcast is refused with its
+  size and the declared one on both backends.
 
 ## 0.3.63
 

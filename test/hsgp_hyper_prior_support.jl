@@ -79,9 +79,14 @@ function log_hyper_printed_sampler(backend)
 ")
     Core.eval(namespace,Meta.parseall(definitions))
     body=Meta.parse(sprint(Base.show_unquoted,emitted.main))
+    # BRM 0.2.461 states the HSGP law in the model and samples its
+    # standardized weights through the overlay, as in rk_hsgp_domains.jl.
+    model=Core.eval(namespace,Expr(:macrocall,Symbol("@rkppl"),LineNumberNode(0),body))
+    overlay=BRM._rk_law_overlay(emitted)
+    target=isnothing(overlay) ? model : merge(model,Meta.parse(sprint(Base.show_unquoted,overlay)))
     # Emitted assignments own prepared indices retained in the plan cache.
     inputs=BRM._rk_source_data_columns(backend.plan,emitted)
-    bound=bind_data(lower_rkppl(body,inputs;mod=namespace,
+    bound=bind_data(lower_rkppl(target,inputs;
         conditioned=BRM._rk_observed_names(backend.plan)),inputs)
     built=build_kernel(bound)
     @test coordinate_names(built.layout)==coordinate_names(backend.model.layout)
