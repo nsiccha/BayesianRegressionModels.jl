@@ -723,7 +723,7 @@ end
     @test state.scalars == Dict(:prior_sd_scale => train.prior_sd_scale)
     free = check_data_free(build, state, rk, design)
     check_data_free(build, state, rk, (; subject=design.subject, x=design.x))
-    # A held-out response and a build without the response read it the same way.
+    # Replay and fit-time omission both retain the scalar prior input.
     joint = @brm merge(train, (; z=[0.1, 0.3, -0.2, 0.5])) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
@@ -732,7 +732,7 @@ end
         y .~ Normal.(mu, sigma)
         z .~ Normal.(eta, sigma)
     end
-    @test rk_bound_data(RKBRMI(joint; held_out=(:z,))).prior_sd_scale == 1.7
+    @test rk_bound_data(reprocess(RKBRMI(joint), train)).prior_sd_scale == 1.7
     predictive = RKBRMI(build((; subject=train.subject, x=train.x,
         prior_sd_scale=train.prior_sd_scale)))
     # With nothing observed, the program is the same model, every site of it
@@ -1031,6 +1031,235 @@ end
             check_inputs(binder(next), trained(next), state, rk)
         end
     end
+end
+
+# Each omitted field shares its name with a value this module binds: a function
+# of Distributions, one of Base, and a number.
+module ScopedFieldModels
+using BayesianRegressionModels, Distributions, Statistics
+const anchor = 3.0
+end
+
+@stestset "an omitted constant input is the fit's data field, not a value in scope" begin
+    source(expression) = quote
+        shift = constant($expression)
+        shifted = x .- shift
+        sigma ~ Exponential(1)
+        mu ~ 1 + shifted
+        y .~ Normal.(mu, sigma)
+    end
+    train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1])
+    design = (; x=[2.0, 5.0], y=[0.3, -0.4])
+    later = (; x=[7.0], y=[0.6])
+    for (clash, renamed, value, shift) in (
+            (:scale, :scale_field, 1.7, 1.7),
+            (:anchor, :anchor_field, -0.8, -0.8),
+            (:(mean(time)), :(mean(time_field)), [0.5, 1.0, 4.5], 2.0))
+        field = clash isa Symbol ? clash : last(clash.args)
+        other = renamed isa Symbol ? renamed : last(renamed.args)
+        plain = RKBRMI(brm(source(renamed); mod=ScopedFieldModels)(
+            merge(train, NamedTuple{(other,)}((value,)))))
+        macro_build = Core.eval(ScopedFieldModels, :(@brm $(source(clash))))
+        for build in (brm(source(clash); mod=ScopedFieldModels), macro_build)
+            rk = RKBRMI(build(merge(train, NamedTuple{(field,)}((value,)))))
+            state = brm_fitted_state(rk)
+            free = check_data_free(build, state, rk, design)
+            u = point(free)
+            @test graph_value(free, :shifted, u) == design.x .- shift
+            @test density(free, u) == density(reprocess(plain, design), u)
+            # Again from the reopened fit, its own export and its binder.
+            check_data_free(build, brm_fitted_state(free), rk, design)
+            again = reprocess(free, later)
+            @test graph_value(again, :shifted, u) == later.x .- shift
+            @test density(again, u) == density(reprocess(plain, later), u)
+            check_inputs(rk_design_binder(free)(later), rk_design_binder(rk)(later), state, rk)
+        end
+    end
+    # A name the fit did not read as data keeps the scope's value.
+    build = brm(source(:(anchor * pi)); mod=ScopedFieldModels)
+    rk = RKBRMI(build(train))
+    free = check_data_free(build, brm_fitted_state(rk), rk, design)
+    @test graph_value(free, :shifted, point(free)) == design.x .- 3pi
+end
+
+# A state as an earlier BRM wrote it, where each scalar a constant reads is a
+# number in the program and the constant no fitted value. `lines` maps the
+# statements this BRM writes to the ones it wrote then.
+function literal_constants(state, lines, inputs)
+    @assert all(line -> line in state.program, first.(lines))
+    program = replace(state.program, lines...)
+    values = NamedTuple(name => value for (name, value) in pairs(state.fitted.values)
+        if !issubset(state.fitted_reads[name], inputs))
+    kept = NamedTuple(name => value for (name, value) in pairs(state.fitted.inputs)
+        if !(name in inputs))
+    reads = Dict(name => setdiff(state.fitted_reads[name], inputs) for name in keys(values))
+    twins = filter(twin -> !(first(twin) in inputs), state.fit_twins)
+    BRM.BRMFittedState(state.format, typeof(state.fitted)(values, kept),
+        setdiff(state.fit_inputs, inputs), reads, twins, state.fits, state.constants,
+        state.scalars, state.declaration, program, state.coordinates, state.columns,
+        state.responses, state.held_out)
+end
+
+@stestset "a scalar a constant reads is data, not part of the program" begin
+    build = brm(quote
+        shift = constant(scale)
+        level = constant(mean(reference) + scale)
+        shifted = x .- shift .* level
+        sigma ~ Exponential(1)
+        mu ~ 1 + shifted
+        y .~ Normal.(mu, sigma)
+    end; mod=ScopedFieldModels)
+    train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1], reference=[0.5, 1.5], scale=2.0)
+    design = (; x=[2.0, 5.0], y=[0.3, -0.4])
+    rk = RKBRMI(build(train))
+    other = RKBRMI(build(merge(train, (; scale=5.0))))
+    state = brm_fitted_state(rk)
+    # One program for both fits, though their checkpoints stay apart.
+    @test state.program == brm_fitted_state(other).program
+    @test !any(line -> occursin("2.0", line), state.program)
+    @test BRM._brm_svi_source_id(rk) != BRM._brm_svi_source_id(other)
+    free = check_data_free(build, state, rk, design)
+    @test graph_value(free, :shifted, point(free)) == design.x .- 2.0 * 3.0
+
+    # A saved fit of the earlier spelling opens as the same model, and its
+    # identities are the ones computed then.
+    literal = BRM._rk_constant_literals(BRM._rk_retained_program(rk), rk.plan)
+    statements(program) = [BRM._rk_statement_text(s) for s in program.main.args
+        if !(s isa LineNumberNode)]
+    now, then = statements(BRM._rk_retained_program(rk)), statements(literal)
+    changed = findall(now .!= then)
+    @test length(changed) == 2
+    @test endswith(then[changed[1]], "(2.0)")
+    @test endswith(then[changed[2]], "(reference_fit, 2.0)")
+    older = literal_constants(state, [now[i] => then[i] for i in changed], [:scale_fit])
+    @test older.program != state.program
+    reopened = RKBRMI(build(design), older)
+    u = point(reopened)
+    @test reopened.fitted.state.program == state.program
+    @test graph_value(reopened, :shifted, u) == graph_value(free, :shifted, u)
+    @test density(reopened, u) == density(free, u)
+    @test issubset(then, BRM._rk_identity_statements(rk))
+    @test !haskey(BRM._rk_identity_data(rk), :scale_fit)
+    # The next replays, its export and its binder follow the fit too.
+    later = (; x=[7.0], y=[0.6])
+    for fit in (reopened, RKBRMI(build(design), brm_fitted_state(reopened)))
+        @test density(reprocess(fit, later), u) == density(reprocess(rk, later), u)
+        bound, replay = rk_design_binder(fit)(later), rk_bound_data(reprocess(fit, later))
+        @test all(name -> isequal(bound[name], replay[name]), keys(bound))
+    end
+    # A state of another model is still refused.
+    @test_throws "another model" RKBRMI(brm(quote
+        shift = constant(scale + 1)
+        sigma ~ Exponential(1)
+        mu ~ 1 + x
+        y .~ Normal.(mu, sigma)
+    end; mod=ScopedFieldModels)(design), older)
+end
+
+@stestset "a fitted transform may read a constant of a scalar" begin
+    # `z_fit = x_fit .* scale` mixed the training column with a number the
+    # program held, so an earlier BRM could not export such a fit.
+    train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1], size=2.0)
+    design = (; x=[2.0, 5.0], y=[0.3, -0.4])
+    for term in (:(center(z)), :(standardize(z)), :(center(z) + center(x)))
+        build = brm(quote
+            scale = constant(size)
+            z = x .* scale
+            sigma ~ Exponential(1)
+            mu ~ 1 + $term
+            y .~ Normal.(mu, sigma)
+        end; mod=ScopedFieldModels)
+        rk = RKBRMI(build(train))
+        check_data_free(build, brm_fitted_state(rk), rk, design)
+    end
+end
+
+@stestset "a wide model's identities hash its data in the order the fit wrote them" begin
+    # A binding lists its columns in the order of the `Dict` that holds them, and
+    # that order follows how the `Dict` grew. With the two inputs only its
+    # constants read, the twenty columns here are bound in another order, so the
+    # identities hash the data the program with each number written binds:
+    # the data, and the order, of the program an earlier BRM wrote.
+    body(c, d) = quote
+        c = constant($c); d = constant($d)
+        s1 = (x .- c) ./ d; s2 = x2 .* d; s3 = x3 .- c; s4 = abs.(x4) .+ d
+        sigma ~ Exponential(1); tau ~ Exponential(1)
+        mu ~ 1 + s1 + s2 + s3 + s4 + standardize(x5) + (1 + s1 | g) + (1 | h)
+        y .~ Normal.(mu, sigma)
+    end
+    train = (; x=[2.0, 3.0, 4.0, 5.5], y=[1.0, 0.0, 2.0, 0.5], g=[1, 2, 1, 2], h=[1, 1, 2, 2],
+        x2=[1.0, 0.5, 2.0, 1.5], x3=[0.1, 0.2, 0.4, 0.3], x4=[-1.0, 1.0, 2.0, 0.0],
+        x5=[3.0, 1.0, 2.0, 5.0], scale=2.0, other=4.0)
+    rk = RKBRMI(brm(body(:(scale / other), :other); mod=ScopedFieldModels)(train))
+    written = RKBRMI(brm(body(0.5, 4.0); mod=ScopedFieldModels)(train))
+    data, expected = BRM._rk_identity_data(rk), rk_bound_data(written)
+    @test length(data) == 20
+    @test collect(keys(data)) == collect(keys(expected))
+    @test all(name -> isequal(data[name], expected[name]), keys(expected))
+    @test BRM._brm_rk_binding_parts(rk).data == BRM._brm_rk_binding_parts(written).data
+end
+
+module MemberConstantModels
+using BayesianRegressionModels, Distributions
+@brm function offset(entry)
+    c = constant(entry.scale)
+    z = entry.x .- c
+    b ~ Normal(0, 1)
+    return sum(z) * b
+end
+# The member's prior reads the number its constant reads.
+@brm function prior_offset(entry)
+    c = constant(entry.scale)
+    z = entry.x .- c
+    b ~ Normal(log(entry.scale), 1)
+    return sum(z) * b
+end
+end
+
+@stestset "members whose constants read different numbers share one program" begin
+    # Each member's constant reads its own record's number. The numbers are
+    # then data of one program; an earlier BRM gave the members different
+    # programs and refused the collection.
+    build = brm(quote
+        for entry in records
+            blocks[entry.id] ~ offset(entry)
+        end
+        y .~ Normal.(blocks, 1)
+    end; mod=MemberConstantModels)
+    records(a, b; u=[1.0, 2.0]) = (; y=[0.1, 0.2],
+        records=[(id=:a, scale=a, x=u), (id=:b, scale=b, x=[0.5, 1.0])])
+    rk = RKBRMI(build(records(1.0, 4.0)))
+    other = RKBRMI(build(records(2.0, 5.0)))
+    # Their numbers are fitted values, as a centering mean is: the checkpoints
+    # of the two fits stay apart, while their SVI source, which hashes the
+    # program alone, is one.
+    @test brm_fitted_state(rk).program == brm_fitted_state(other).program
+    @test BRM._brm_rk_binding_identity(rk, "t") != BRM._brm_rk_binding_identity(other, "t")
+    @test BRM._brm_svi_source_id(rk) == BRM._brm_svi_source_id(other)
+    design = records(1.0, 4.0; u=[3.0, 1.0])
+    free = check_data_free(build, brm_fitted_state(rk), rk, design; want=:blocks)
+    check_data_free(build, brm_fitted_state(free), rk, design; want=:blocks)
+    # Equal numbers keep the program BRM wrote before, with the number in it.
+    same = RKBRMI(build(records(2.0, 2.0)))
+    @test brm_fitted_state(same).program != brm_fitted_state(rk).program
+    @test any(line -> occursin("2.0", line), brm_fitted_state(same).program)
+    @test !any(line -> occursin("4.0", line), brm_fitted_state(rk).program)
+    # When the member's prior reads the number as well, it is also a prior
+    # input of its record, which a replay checks (0.3.66). The members still
+    # share one program; the two fits' states differ only in those inputs.
+    priors = brm(quote
+        for entry in records
+            blocks[entry.id] ~ prior_offset(entry)
+        end
+        y .~ Normal.(blocks, 1)
+    end; mod=MemberConstantModels)
+    first_fit, second_fit = RKBRMI(priors(records(1.0, 4.0))), RKBRMI(priors(records(2.0, 5.0)))
+    statements(fit) = BRM._rk_program_statements(BRM._rk_retained_program(fit))
+    @test statements(first_fit) == statements(second_fit)
+    prior_input = startswith("component prior input: ")
+    a, b = brm_fitted_state(first_fit).program, brm_fitted_state(second_fit).program
+    @test any(prior_input, a) && a != b
+    @test filter(!prior_input, a) == filter(!prior_input, b)
 end
 
 @stestset "scalar replay re-exports mixed constants and resampled groups" begin

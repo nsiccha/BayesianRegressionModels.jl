@@ -85,7 +85,7 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     @test isequal(data, before)
 end
 
-@stestset "factor preparation stays graph-valued on the held-out value route" begin
+@stestset "factor preparation stays graph-valued on a design without one response" begin
     data = (;
         subject=["s1", "s2", "s3"],
         weight=[60.0, 75.0, 90.0],
@@ -108,15 +108,14 @@ end
         end
     end
 
-    artifact = BRM.emit_rk_artifact(
-        brmi; case_id="factor-gather-held-out-value", held_out=:pk_y)
-    translated = BRM.rk_translate_artifact(artifact)
-    built = build_kernel(translated)
-
-    @test Symbol("qt_fixed_treatment.1") in coordinate_names(built.layout)
+    fit = RKBRMI(brmi)
+    replay = reprocess(fit, Base.structdiff(data, NamedTuple{(:pk_y,)}))
+    emitted = BRM._rk_emit_ast(replay.plan)
+    @test !haskey(BRM._rk_source_data_columns(replay, emitted), :pk_y)
+    @test Symbol("qt_fixed_treatment.1") in BRM._rk_bound_coordinate_names(replay)
     # Preparation remains inside the emitted graph, as one data-only value.
     # Wrapping it as an observation-shaped source hides it from positional
-    # gather validation on the held-out value route.
-    @test occursin("treatment_level = brm_prepared_indices", string(artifact.ast))
-    @test !occursin("treatment_level_source_values", string(artifact.ast))
+    # gather validation on replay.
+    @test occursin("treatment_level = brm_prepared_indices", string(emitted.main))
+    @test !occursin("treatment_level_source_values", string(emitted.main))
 end

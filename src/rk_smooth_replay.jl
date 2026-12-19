@@ -297,7 +297,7 @@ _rk_program_of_spelling(spelling::_RKLawEra, program) =
 _rk_older_program(rk, program) =
     any(spelling -> _rk_program_of_spelling(spelling, program), _rk_older_spellings(rk))
 
-# `rk` as `spelling` builds it: its source planned with the same held-out rows,
+# `rk` as `spelling` builds it: its source planned with the same
 # completion parametrization and CAR units, or, for a data-free replay, its
 # design replayed from `state`, the older spelling's fitted state the replay
 # converted (`RKBRMI(brmi, state)`). `nothing` when `rk` is neither (a frozen
@@ -309,13 +309,11 @@ function _rk_older_spelling(rk::RKBRMI, spelling; state=nothing)
         state !== nothing && _rk_program_of_spelling(spelling, state.program) ||
             return nothing
         return spelling() do
-            RKBRMI(source, state; resample_groups=rk.fitted.resample,
-                held_out=_rk_held_out_names(rk.plan))
+            RKBRMI(source, state; resample_groups=rk.fitted.resample)
         end
     end
     spelling() do
-        RKBRMI(source; held_out=_rk_held_out_names(rk.plan),
-            completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
+        RKBRMI(source; completions=_rk_completion_mode(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
     end
 end
 

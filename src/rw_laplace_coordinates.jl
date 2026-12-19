@@ -48,8 +48,6 @@ end
 
 # Selected intrinsic RW2 and independent AR(1) walks integrate in standardized
 # field values. Other population coordinates keep the public model's meaning.
-_brm_laplace_field_plan(p::_RKHeldOutPlan, selected) =
-    _RKHeldOutPlan(_brm_laplace_field_plan(p.parent, selected), p.held_out)
 _brm_laplace_field_plan(p::_RKValuePlan, selected) = _RKValuePlan(
     _brm_laplace_field_plan(p.regression, selected), p.assignments, p.observations, p.columns, p.completions)
 function _brm_laplace_field_plan(p::_RKStructuralPlan, selected)

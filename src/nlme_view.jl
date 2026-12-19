@@ -183,7 +183,7 @@ Base.show(io::IO, v::BRMNLMEView) = print(io, "BRMNLMEView(",
 
 # The coordinate records this view reads. `kernel(...) do` and `@plate for`
 # cells are value plans.
-_brm_nlme_records(plan::Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan}) =
+_brm_nlme_records(plan::Union{_RKStructuralPlan,_RKValuePlan}) =
     _brm_nlme_component_blocks(plan, _rk_coordinate_records(plan))
 
 # A plan describes all declarations. Only those that RKPPL packed into the
@@ -363,7 +363,6 @@ _brm_nlme_block_identity(record) = (; group=record.group, id=record.id,
 
 _brm_nlme_regression(plan::_RKStructuralPlan) = plan
 _brm_nlme_regression(plan::_RKValuePlan) = plan.regression
-_brm_nlme_regression(plan::_RKHeldOutPlan) = _brm_nlme_regression(plan.parent)
 
 # Read the same scalar design columns that the RK affine emitter multiplies by
 # its population coefficients. Other coefficient families need a separate
@@ -1546,8 +1545,6 @@ _brm_nlme_identity_factor(L::AbstractArray{<:Any,3}) =
 # generated; they are drawn after the fit and do not decide it.
 _brm_nlme_gaussian_plan(backend::RKBRMI) =
     _brm_nlme_gaussian_plan(backend.plan, Set(_rk_bound_roles(backend).observed))
-_brm_nlme_gaussian_plan(plan::_RKHeldOutPlan, observed) =
-    isempty(plan.held_out) && _brm_nlme_gaussian_plan(plan.parent, observed)
 function _brm_nlme_gaussian_plan(plan::_RKStructuralPlan, observed)
     responses = filter(o -> o.response in observed, plan.responses)
     !isempty(responses) && all(o -> o.family === :gaussian && o.weights === nothing &&
@@ -1682,8 +1679,6 @@ end
 # reads it.
 _brm_nlme_row_subjects(backend::RKBRMI, subjects) = _brm_nlme_row_subjects(
     backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)))
-_brm_nlme_row_subjects(plan::_RKHeldOutPlan, subjects, unfitted) =
-    _brm_nlme_row_subjects(plan.parent, subjects, unfitted)
 _brm_nlme_row_subjects(_plan, _subjects, _unfitted) =
     (; completions=Dict{Symbol,Any}(), observations=Dict{Symbol,Any}())
 function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
@@ -1784,8 +1779,6 @@ end
 # The grouping-axis rows of a completion's missing cells, in the order of its
 # sampled coordinates, when its observed and missing rows cover exactly the
 # `nrows` rows of the grouping column; `nothing` otherwise.
-_brm_nlme_completion_missing_rows(plan::_RKHeldOutPlan, target, nrows) =
-    _brm_nlme_completion_missing_rows(plan.parent, target, nrows)
 _brm_nlme_completion_missing_rows(_plan, _target, _nrows) = nothing
 function _brm_nlme_completion_missing_rows(plan::_RKValuePlan, target, nrows)
     c = _brm_nlme_axis_completion(plan, target, nrows)
@@ -1810,8 +1803,6 @@ end
 # The rows of each group's missing entries of `mi(target)::shares(total, rows)`,
 # in the completion's group order, or `nothing` when its rows are not the
 # grouping column's.
-_brm_nlme_completion_groups(plan::_RKHeldOutPlan, target, nrows) =
-    _brm_nlme_completion_groups(plan.parent, target, nrows)
 _brm_nlme_completion_groups(_plan, _target, _nrows) = nothing
 function _brm_nlme_completion_groups(plan::_RKValuePlan, target, nrows)
     c = _brm_nlme_axis_completion(plan, target, nrows)
@@ -1823,8 +1814,6 @@ end
 
 # The groups of the non-centered completion whose group terms the observation
 # `name` holds (`_rk_mi_grouped_arguments!`), or `nothing`.
-_brm_nlme_completion_weights(plan::_RKHeldOutPlan, name, subjects) =
-    _brm_nlme_completion_weights(plan.parent, name, subjects)
 _brm_nlme_completion_weights(_plan, _name, _subjects) = nothing
 function _brm_nlme_completion_weights(plan::_RKValuePlan, name, subjects)
     matches = [c for c in plan.completions if c.noncentered && c.totals !== nothing &&
@@ -1860,8 +1849,6 @@ function _brm_nlme_group_subject(row_subject, rows, target, g, group)
 end
 
 _brm_nlme_completion_rows(_plan, _name, _subjects) = nothing
-_brm_nlme_completion_rows(plan::_RKHeldOutPlan, name, subjects) =
-    _brm_nlme_completion_rows(plan.parent, name, subjects)
 function _brm_nlme_completion_rows(plan::_RKValuePlan, name, subjects)
     matches = [c for c in plan.completions if c.observed === name ||
         _rk_mi_free_weight_name(c) === name]

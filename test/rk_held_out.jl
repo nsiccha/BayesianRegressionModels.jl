@@ -1,123 +1,148 @@
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random: Xoshiro
+using Serialization
 
-# A held-out response is the given-a-fit program: the full fit's model with the
-# response conditioned on and no value bound. A fit of the full model supplies
-# its draws; it reads values and priors from them and redraws the response.
-# It has no density to sample: a fit that does not condition on a response
-# omits its column (user decision `0daz9rw`).
-@stestset "a held-out response keeps the full fit's coordinates and has no density" begin
-    data = (; y=[0.2, -0.4, 0.7], z=[0.1, 0.3, -0.2], x=[-0.2, 0.4, 0.8])
-    before = deepcopy(data)
-    for separate in (false, true), hold in (:y, :z)
-        brmi = if separate
-            @brm data begin
-                a ~ Normal(0, 1)
-                b ~ Normal(0, 2)
-                mu_y = a .+ x
-                mu_z = b .- x
-                y .~ Normal.(mu_y, 1)
-                z .~ Normal.(mu_z, 1)
-            end
-        else
-            @brm data begin
-                a ~ Normal(0, 1)
-                mu = a .+ x
-                y .~ Normal.(mu, 1)
-                z .~ Normal.(mu, 1)
-            end
-        end
-        full = RKBRMI(brmi)
-        backend = check_rk_source_roundtrip(RKBRMI(brmi; held_out=hold))
-        names = coordinate_names(backend.model.layout)
-        expected_names = separate ? [:a, :b] : [:a]
-        # Also a parameter only the held-out response reads stays a coordinate.
-        @test names == expected_names == coordinate_names(full.model.layout)
-        active = hold === :y ? :z : :y
-        ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-        # The program is the full fit's, with both observation statements.
-        @test BRM._rk_program_statements(BRM._rk_emit_ast(backend.plan)) ==
-            BRM._rk_program_statements(BRM._rk_emit_ast(full.plan))
-        @test BRM._rk_observed_names(backend.plan) == (active,)
-        @test issetequal(BRM._rk_conditioned_names(backend.plan), (:y, :z))
-        @test occursin("held_out    = [$hold]", BRM.show_rk_plan(backend.plan))
-        # No value of the held-out response is bound.
-        bound = BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan))
-        @test !haskey(bound, hold)
-        @test bound[active] == getproperty(data, active)
-        @test_throws "holds out $hold" rk_logdensity_problem(backend;
-            ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-        sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out=hold)
-        stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-consumer", "held-out-$separate-$hold.stan"))
-        @test BridgeStan.param_unc_names(stan.model) == string.(expected_names)
-        # A fit of the full model supplies the draws.
-        U = separate ? [0.0 0.23 -0.17; 0.0 -0.31 0.29] : [0.0 0.23 -0.17]
-        read = separate ? (:mu_y, :mu_z) : (:mu,)
-        @test rk_draw_values(backend, U, read) == rk_draw_values(full, U, read)
-        prior(model, plan) = prepare_query(model, plan, :prior)
-        held_prior = prior(backend.model, ext._rk_translated_plan(backend.plan))
-        full_prior = prior(full.model, ext._rk_translated_plan(full.plan))
-        predict = prepare_predictive(backend.model, rk_bound_plan(backend))
-        location = hold === :y ? (separate ? :mu_y : :mu) : (separate ? :mu_z : :mu)
-        for (k, u) in enumerate(eachcol(U))
-            u = collect(u)
-            @test Base.invokelatest(held_prior, u) == Base.invokelatest(full_prior, u)
-            # The held-out response is redrawn under its law at the fit's draw.
-            @test mean.(getproperty(predictive_laws(predict, u), hold)) ≈
-                getproperty(rk_draw_values(backend, U, (location,)), location)[k]
-            @test size(getproperty(predict(u, Xoshiro(k)), hold)) == size(data.x)
-        end
-        artifact = BRM.emit_rk_artifact(brmi; case_id="held-out-$separate-$hold", held_out=hold)
-        translated = BRM.rk_translate_artifact(artifact)
-        rebuilt = build_kernel(translated)
-        @test coordinate_names(rebuilt.layout) == names
-        for u in eachcol(U)
-            @test isequal(Base.invokelatest(prior(rebuilt, translated), collect(u)),
-                Base.invokelatest(held_prior, collect(u)))
-        end
-        for selection in (:all, (:y, :z), :typo, "y", (1,))
-            @test_throws ErrorException RKBRMI(brmi; held_out=selection)
-            @test_throws ErrorException SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out=selection)
-        end
-        @test isequal(data, before)
+const joint = @brm begin
+    a ~ Normal(0, 1)
+    b ~ Normal(0, 2)
+    mu_y = a .+ x
+    mu_z = b .- x
+    y .~ Normal.(mu_y, 1)
+    z .~ Normal.(mu_z, 1)
+end
+const data = (; y=[0.2, -0.4, 0.7], z=[0.1, 0.3, -0.2], x=[-0.2, 0.4, 0.8])
+
+# The RK migration must name both alternatives, even for an explicitly empty
+# selection. A cross-validation mark is for prediction given a fit (10u52zc).
+@stestset "RK rejects held_out and explains fitting and prediction" begin
+    brmi = joint(data)
+    fit = RKBRMI(brmi)
+    state = brm_fitted_state(fit)
+    routes = r"held_out.*fit without a response, omit.*redraw.*reprocess\(rk, design\).*omitted"
+    for held_out in (:y, (), nothing)
+        @test_throws routes RKBRMI(brmi; held_out)
+        @test_throws routes RKBRMI(brmi, state; held_out)
+        @test_throws routes BRM.emit_rk_artifact(brmi; case_id="joint", held_out)
+        @test_throws routes reprocess(fit, data; held_out)
+        @test_throws routes rk_design_binder(fit; held_out)
     end
+    @test_throws "typo" RKBRMI(brmi; typo=:y)
+    @test SBBRMI(brmi; mod=@__MODULE__, held_out=:y).held_out == Set([:y])
 end
 
-# A first fit has no fitted state to read a held-out response's facts from. An
-# ordinal response's level count comes from the outcomes it withholds, so the
-# program and the coordinates are those of the fit that observes it.
-@stestset "a held-out ordinal response keeps the full fit's levels" begin
-    data = (; x=[-1.0, -0.2, 0.3, 0.9, 1.4, 2.0], c=[1, 2, 2, 3, 1, 3],
-        w=[0.1, 0.0, 0.4, 0.2, -0.1, 0.5])
-    brmi = @brm data begin
+@stestset "omitting a response at fit time and on replay" begin
+    before = deepcopy(data)
+    full = RKBRMI(joint(data))
+    U = [0.0 0.23 -0.17; 0.0 -0.31 0.29]
+    u0 = U[:, 1]
+    scores = BRM._rk_pointwise_values(BRM._rk_pointwise_query(full), u0)
+    @test scores.y ≈ logpdf.(Normal.(data.x, 1), data.y)
+    @test scores.z ≈ logpdf.(Normal.(-data.x, 1), data.z)
+    @test BRM._rk_likelihood_reader(full)(u0) ≈ sum(scores.y) + sum(scores.z)
+    for (response, retained, location) in ((:y, :b, :mu_y), (:z, :a, :mu_z))
+        design = Base.structdiff(data, NamedTuple{(response,)})
+        # At fit time only the coefficient the other response reads is fitted.
+        partial = RKBRMI(joint(design))
+        @test coordinate_names(partial.model.layout) == [retained]
+        @test response in ReactiveKernelsPPL.authored_roles(rk_bound_plan(partial)).generated
+        # A replay takes the full fit's draws, including the coefficient only
+        # the missing response reads. Its prior and predictive law are unchanged.
+        replay = reprocess(full, design)
+        @test replay.model === full.model
+        @test BRM._rk_bound_coordinate_names(replay) == [:a, :b]
+        columns = BRM._rk_source_data_columns(replay, BRM._rk_emit_ast(replay.plan))
+        @test !haskey(columns, response)
+        other = response === :y ? :z : :y
+        @test columns[other] == getproperty(data, other)
+        @test rk_draw_values(replay, U, (:mu_y, :mu_z)) == rk_draw_values(full, U, (:mu_y, :mu_z))
+        # A query that scores the omitted column must fail, including through
+        # BRM's likelihood readers (RKPPL §14, Predicting without the response).
+        @test_throws ReactiveKernelsPPL.ContractValidationError LogDensityProblems.logdensity(
+            rk_logdensity_problem(replay; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u0)
+        @test_throws ReactiveKernelsPPL.ContractValidationError BRM._rk_likelihood_reader(replay)(u0)
+        @test_throws ReactiveKernelsPPL.ContractValidationError BRM._rk_pointwise_values(
+            BRM._rk_pointwise_query(replay), u0)
+        replay_prior = prepare_query(replay.model, rk_bound_plan(replay), :prior)
+        full_prior = prepare_query(full.model, rk_bound_plan(full), :prior)
+        predict = prepare_predictive(replay.model, rk_bound_plan(replay))
+        expected = getproperty(rk_draw_values(full, U, (location,)), location)
+        for (k, u) in enumerate(eachcol(U))
+            u = collect(u)
+            @test Base.invokelatest(replay_prior, u) == Base.invokelatest(full_prior, u)
+            @test mean.(getproperty(predictive_laws(predict, u), response)) ≈ expected[k]
+            @test size(getproperty(predict(u, Xoshiro(k)), response)) == size(data.x)
+        end
+    end
+    @test isequal(data, before)
+end
+
+# Reconstruct the fields written by a previously marked fit. Such records
+# carried the full program and its coordinates, and could save scalar outcomes.
+function marked_state(state; scalars=state.scalars)
+    BRMFittedState((name === :held_out ? (:y,) :
+        name === :scalars ? scalars : getfield(state, name)
+        for name in fieldnames(BRMFittedState))...)
+end
+
+# Keep the format-2 record readable without scoring a saved mark (190qce1).
+@stestset "format-2 replay of a previously marked fit" begin
+    fit = RKBRMI(joint(data))
+    state = brm_fitted_state(fit)
+    @test state.held_out == ()
+    io = IOBuffer()
+    serialize(io, marked_state(state))
+    stored = deserialize(seekstart(io))
+    design = (; data.x, data.z)
+    replay = RKBRMI(joint(design), stored)
+    U = [0.0 0.23; 0.0 -0.31]
+    @test rk_draw_values(replay, U, (:mu_y,)) == rk_draw_values(fit, U, (:mu_y,))
+    @test_throws r"saved fit marked `y`.*Omit" RKBRMI(joint(data), stored)
+    @test_throws r"saved fit marked `y`.*Omit" reprocess(replay, data)
+    @test_throws r"saved fit marked `y`.*Omit" reprocess(replay, data; freeze_constants=false)
+    binder = rk_design_binder(replay)
+    @test keys(binder(design)) == keys(rk_bound_data(replay))
+    @test_throws r"saved fit marked `y`.*Omit" binder(data)
+    exported = brm_fitted_state(replay)
+    @test exported.held_out == (:y,)
+    @test_throws r"saved fit marked `y`.*Omit" RKBRMI(joint(data), exported)
+    @test stored.held_out == (:y,)
+end
+
+@stestset "an omitted scalar response is never a replay default" begin
+    scalar = @brm begin
+        a ~ Normal(0, prior_sd)
+        y ~ Normal(a, 1)
+        z ~ Normal(a, 2)
+    end
+    rows = (; y=0.25, z=-0.3, prior_sd=1.5)
+    fit = RKBRMI(scalar(rows))
+    state = brm_fitted_state(fit)
+    @test state.scalars == Dict(:prior_sd => rows.prior_sd)
+    legacy = marked_state(state; scalars=Dict{Symbol,Any}(pairs(rows)))
+    design = (; rows.z, rows.prior_sd)
+    @test isfinite(BRM._rk_likelihood_reader(fit)([0.0]))
+    for replay in (reprocess(fit, design), RKBRMI(scalar(design), state),
+            RKBRMI(scalar(design), legacy))
+        @test !haskey(BRM._rk_source_data_columns(replay, BRM._rk_retained_program(replay)), :y)
+        @test_throws ReactiveKernelsPPL.ContractValidationError BRM._rk_likelihood_reader(replay)([0.0])
+        @test !haskey(brm_fitted_state(replay).scalars, :y)
+    end
+    @test legacy.scalars[:y] == rows.y
+end
+
+@stestset "a replay without ordinal outcomes keeps the fitted level count" begin
+    ordinal = @brm begin
         eta ~ 0 + x
         c .~ OrderedLogistic.(eta)
         mu ~ 1 + x
         sigma ~ Exponential(1)
         w .~ Normal.(mu, sigma)
     end
-    full = RKBRMI(brmi)
-    held = RKBRMI(brmi; held_out=:c)
-    names = coordinate_names(full.model.layout)
+    rows = (; x=[-1.0, -0.2, 0.3, 0.9, 1.4, 2.0], c=[1, 2, 2, 3, 1, 3],
+        w=[0.1, 0.0, 0.4, 0.2, -0.1, 0.5])
+    fit = RKBRMI(ordinal(rows))
+    replay = reprocess(fit, (; rows.x, rows.w))
+    names = coordinate_names(fit.model.layout)
     @test count(name -> occursin("cutpoints", string(name)), names) == 2
-    @test coordinate_names(held.model.layout) == names
-    @test brm_fitted_state(held).program == brm_fitted_state(full).program
-end
-
-@stestset "held-out selection requires measured outcomes" begin
-    shared = @brm begin
-        mu ~ 1 + x
-        ya .~ Normal.(mu, 0.5)
-        yb .~ Normal.(mu, 0.5)
-    end
-    rows = (; x=[-0.7, 0.3, 0.5], ya=ones(3))
-    partial = shared(rows)
-    @test :yb in authored_roles(rk_bound_plan(RKBRMI(partial))).generated
-    @test_throws "unbound (response omitted)" RKBRMI(partial; held_out=:yb)
-    @test_throws "covers every observation" RKBRMI(partial; held_out=:ya)
-    full = shared((; rows..., yb=zeros(3)))
-    held = RKBRMI(full; held_out=:yb)
-    @test :yb in authored_roles(rk_bound_plan(held)).observed
-    @test brm_descriptor(held).held_out == (:yb,)
-    @test coordinate_names(held.model.layout) == coordinate_names(RKBRMI(full).model.layout)
+    @test BRM._rk_bound_coordinate_names(replay) == names
 end

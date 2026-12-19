@@ -32,7 +32,7 @@ per_cell(d) = @brm d begin
         y[i] .~ Normal.(conc[i] .+ background[i], sigma)
     end
 end
-# A second response, so either one can be held out.
+# A second response, so the replay can omit either one.
 two_responses(d) = @brm d begin
     sigma ~ Exponential(1)
     log_k ~ Normal(0, 0.5)
@@ -317,15 +317,14 @@ end
 end
 
 @stestset "every RK plan kind reads through rk_draw_values" begin
-    # A model with a held-out response keeps its plate outputs per cell,
-    # whichever response is held out.
+    # The replay retains plate outputs when the design omits either response.
     data = (; PK.dose, PK.t, PK.y, w=[0.1, 0.2])
+    fit = RKBRMI(PM.two_responses(data))
+    U = draw_matrix(fit)
     for hold in (:y, :w)
-        held = RKBRMI(PM.two_responses(data); held_out=hold)
-        @test held.plan isa BRM._RKHeldOutPlan
-        U = draw_matrix(held)
-        v = rk_draw_values(held, U, (:m,))
-        for (k, log_k) in enumerate(draw_rates(held, U))
+        replay = reprocess(fit, Base.structdiff(data, NamedTuple{(hold,)}))
+        v = rk_draw_values(replay, U, (:m,))
+        for (k, log_k) in enumerate(draw_rates(fit, U))
             @test v.m[k] ≈ draw_conc(log_k) atol=1e-12 rtol=1e-12
         end
     end

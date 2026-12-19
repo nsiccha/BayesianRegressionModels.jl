@@ -12,6 +12,58 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.74
+
+- A numeric scalar field that a `constant(...)` reads is now data of the
+  ReactiveKernels program instead of a number written into it. Fits whose
+  scalars differ share one program, so reopening a saved fit
+  (`RKBRMI(builder(design), state)`) reuses the prepared build, also the one a
+  package image stores. Before, each new value built the model again. Fits saved
+  by earlier versions open as before, and checkpoints stay valid.
+  `rk_bound_data(rk)` holds such a field `scale` as `scale_fit`. A `constant(...)`
+  inside a component still writes its scalars into the program, unless
+  members of one collection read different numbers.
+- A collection whose members' `constant(...)` read different numbers, such as
+  `c = constant(entry.scale)` in `blocks[entry.id] ~ f(entry)` with a `scale`
+  per record, now fits on RK. It stopped with "has different programs within a
+  collection variant". Those numbers are then data of one program, and fitted
+  values of the fit, as a centering mean is: fits with other numbers share the
+  program, but not their checkpoints. A number a member's prior also reads is
+  a prior input of its record as well, which the fitted state keeps and a
+  replay checks (see 0.3.66).
+- `brm_fitted_state(rk)` exports a fit whose transform reads such a constant,
+  such as `z = x .* c; mu ~ 1 + center(z)`. It stopped with "reads the training
+  data beside other values".
+
+## 0.3.73
+
+- Reopening a saved RK fit (`RKBRMI(builder(design), state)`) no longer
+  confuses a data field with a value of the same name in the model's module. A
+  `constant(...)` input is a field of the data or else a value in scope. When
+  the design left out a field the fit had read, such as `scale` beside
+  `using Distributions` or `time`, which Base defines, the model took the value
+  in scope instead of the fitted one. It now uses the fitted value, as it does
+  for every other omitted field. The same holds for `reprocess` and
+  `rk_design_binder` on a reopened fit.
+
+## 0.3.72
+
+- **Breaking:** RK no longer accepts `held_out`, even `held_out=()`. Remove
+  the keyword from `RKBRMI` (including when opening a saved fit),
+  `emit_rk_artifact`, `reprocess` and `rk_design_binder`. To fit without
+  a response, omit its column from the fitting data. To redraw it at draws
+  of a full fit, call `reprocess(rk, design)` with that column omitted from
+  the design. This keeps the fit's coordinates. The StanBlocks backend
+  (`SBBRMI`) still accepts `held_out` for cross-validation.
+- RK still reads format-2 `BRMFittedState` records and checks the saved
+  program and coordinates as before. If a saved fit marked a response with
+  `held_out`, omit that column on every replay. Supplying it raises an
+  error so the response cannot be scored by mistake. Re-export preserves
+  the mark. New fits store `()` in the legacy field.
+- An omitted scalar response now stays unbound, even when an older state
+  included its training value in `scalars`. New exports exclude scalar
+  outcomes from the defaults used on replay.
+
 ## 0.3.71
 
 - FOCE and FOCEI fit a `@plate` model whose Gaussian scale varies by subject,
