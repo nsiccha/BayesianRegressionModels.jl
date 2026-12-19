@@ -141,6 +141,47 @@ end
     @test length(coordinate_names(fit.model.layout)) == 2
 end
 
+# `w` is a term of `b` alone, and only the omitted `yb` reads `b`. The wildcard
+# prior still has that coefficient to reach, and it is the law the coefficient
+# is drawn from. Both planning routes, marked `optional` or not.
+@stestset "a wildcard prior reaches a predictor only an omitted response reads" begin
+    flat = (; x=[-0.5, 0.2, 0.7, 0.1], w=[0.4, -0.3, 0.1, 0.6], ya=[0.1, 0.3, 0.2, 0.5])
+    cells = (; subject=[1, 2, 3], x=[-0.5, 0.2, 0.7], w=[0.4, -0.3, 0.1],
+        obs_subject=[1, 1, 2, 2, 3, 3], time=[0.2, 0.9, 0.3, 0.8, 0.4, 1.1],
+        ya=[[0.1, 0.3], [0.2, 0.5], [0.4, 0.9]])
+    formula(prior) = quote
+        a ~ 1 + x
+        b ~ 0 + w
+        $prior
+        ya .~ Normal.(a, 0.5)
+        yb .~ Normal.(b, 0.5)
+    end
+    plate(prior) = quote
+        a ~ 1 + x
+        b ~ 0 + w
+        $prior
+        rows = groups(obs_subject => subject)
+        @plate for i in eachindex(subject)
+            ya[i] .~ Normal.(a[i] .* time[rows[i]], 0.5)
+            yb[i] .~ Normal.(b[i] .* time[rows[i]], 0.5)
+        end
+    end
+    for (body, data) in ((formula, flat), (plate, cells)),
+            prior in (:(optional(effect(:, w)) ~ Normal(2.0, 1.0e-9)),
+                :(effect(:, w) ~ Normal(2.0, 1.0e-9)))
+        fit = RKBRMI(brm(body(prior); mod=@__MODULE__)(data))
+        @test length(coordinate_names(fit.model.layout)) == 2
+        batch = rk_generated_draws(fit, zeros(2, 2); seed=82)
+        @test all(b -> isapprox(b, 2 .* data.w; atol=1.0e-6),
+            rk_draw_values(fit, batch, (:b,)).b)
+    end
+    # A name no predictor has is still refused unless it is marked `optional`.
+    for (body, data) in ((formula, flat), (plate, cells))
+        @test_throws "matches no population coefficient" RKBRMI(
+            brm(body(:(effect(:, typo) ~ Normal(0, 1))); mod=@__MODULE__)(data))
+    end
+end
+
 @stestset "one scalar assignment feeds a prior and a broadcast observation" begin
     data = (; x=[1., 2., 6.], ya=[-0.2, 0.5, 0.7])
     function generated(location)
