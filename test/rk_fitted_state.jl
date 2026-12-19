@@ -1033,6 +1033,55 @@ end
     end
 end
 
+# Each omitted field shares its name with a value this module binds: a function
+# of Distributions, one of Base, and a number.
+module ScopedFieldModels
+using BayesianRegressionModels, Distributions, Statistics
+const anchor = 3.0
+end
+
+@stestset "an omitted constant input is the fit's data field, not a value in scope" begin
+    source(expression) = quote
+        shift = constant($expression)
+        shifted = x .- shift
+        sigma ~ Exponential(1)
+        mu ~ 1 + shifted
+        y .~ Normal.(mu, sigma)
+    end
+    train = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1])
+    design = (; x=[2.0, 5.0], y=[0.3, -0.4])
+    later = (; x=[7.0], y=[0.6])
+    for (clash, renamed, value, shift) in (
+            (:scale, :scale_field, 1.7, 1.7),
+            (:anchor, :anchor_field, -0.8, -0.8),
+            (:(mean(time)), :(mean(time_field)), [0.5, 1.0, 4.5], 2.0))
+        field = clash isa Symbol ? clash : last(clash.args)
+        other = renamed isa Symbol ? renamed : last(renamed.args)
+        plain = RKBRMI(brm(source(renamed); mod=ScopedFieldModels)(
+            merge(train, NamedTuple{(other,)}((value,)))))
+        macro_build = Core.eval(ScopedFieldModels, :(@brm $(source(clash))))
+        for build in (brm(source(clash); mod=ScopedFieldModels), macro_build)
+            rk = RKBRMI(build(merge(train, NamedTuple{(field,)}((value,)))))
+            state = brm_fitted_state(rk)
+            free = check_data_free(build, state, rk, design)
+            u = point(free)
+            @test graph_value(free, :shifted, u) == design.x .- shift
+            @test density(free, u) == density(reprocess(plain, design), u)
+            # Again from the reopened fit, its own export and its binder.
+            check_data_free(build, brm_fitted_state(free), rk, design)
+            again = reprocess(free, later)
+            @test graph_value(again, :shifted, u) == later.x .- shift
+            @test density(again, u) == density(reprocess(plain, later), u)
+            check_inputs(rk_design_binder(free)(later), rk_design_binder(rk)(later), state, rk)
+        end
+    end
+    # A name the fit did not read as data keeps the scope's value.
+    build = brm(source(:(anchor * pi)); mod=ScopedFieldModels)
+    rk = RKBRMI(build(train))
+    free = check_data_free(build, brm_fitted_state(rk), rk, design)
+    @test graph_value(free, :shifted, point(free)) == design.x .- 3pi
+end
+
 @stestset "scalar replay re-exports mixed constants and resampled groups" begin
     build = brm(quote
         anchor_fit = constant(mean(reference) + anchor)

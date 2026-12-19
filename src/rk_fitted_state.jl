@@ -1911,6 +1911,41 @@ Base.@nospecializeinfer function _rk_kept_joint_groups(@nospecialize(template), 
     values
 end
 
+# A `constant(...)` input is a field of the data, or else a value of the
+# builder's scope (`_brm_constant_input`). A design may omit a field the fit
+# read, and the scope may bind that name too: Base's `time`, Distributions'
+# `scale`, a number in the model's module. The builder then took the scope's
+# value. The state names the fit's data fields, so such an input is that field,
+# omitted from the design, and replay restores it as it does any other.
+struct _RKFittedConstantFields <: _BRMRebindPass
+    fields::Set{Symbol}
+    rebuilt::_BRMRebuiltDeclarations
+end
+_rk_scope_over_field(node::ExprColumn{typeof(constant)}, fields) =
+    any(((key, input),) -> input isa _BRMConstantScopeValue && key in fields,
+        zip(first(getargs(node)).inputs, Base.tail(getargs(node))))
+function _brm_rebind_value(x::NamedColumn, pass::_RKFittedConstantFields)
+    parent(x) isa Union{DataColumn,MissingColumn} && return x
+    _brm_rebuild_declaration(x, pass, pass.rebuilt)
+end
+function _brm_rebind_value(x::ExprColumn{typeof(constant)}, pass::_RKFittedConstantFields)
+    _rk_scope_over_field(x, pass.fields) || return x
+    spec = first(getargs(x))
+    inputs = map(spec.inputs, Base.tail(getargs(x))) do key, input
+        input isa _BRMConstantScopeValue && key in pass.fields ?
+            NamedColumn(key, MissingColumn()) : input
+    end
+    _brm_constant_with(ExprColumn(constant, spec, inputs...), nothing)
+end
+Base.@nospecializeinfer function _rk_fitted_constant_fields(@nospecialize(template::BRMI), state)
+    fields = union!(Set{Symbol}(keys(state.columns)), keys(state.scalars))
+    any(_brm_operation_values(template)) do op
+        op isa NamedColumn && _brm_is_constant_declaration(parent(op)) &&
+            _rk_scope_over_field(last(getargs(parent(op), 2)), fields)
+    end || return template
+    _brm_rebind_brmi(template, _RKFittedConstantFields(fields, _BRMRebuiltDeclarations()))
+end
+
 # A data-free replay of `new_data`: planned from `state` alone
 # (`_rk_fitted_replay_plan`), bound with the fitted values frozen in place of the
 # fit-role inputs, on the graph of `previous` (a data-free backend this replays)
@@ -1930,6 +1965,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
         "$prefix: unsupported coordinate replay mode $coordinates"))
     coordinates === :growing && !isempty(resample_groups) && throw(ArgumentError(
         "$prefix: growing windows retain the fitted group levels"))
+    template = _rk_fitted_constant_fields(template, state)
     groups = _rk_resample_group_set(template, resample_groups; prefix)
     # A replay of a data-free backend keeps the roles that backend was stated in.
     plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
