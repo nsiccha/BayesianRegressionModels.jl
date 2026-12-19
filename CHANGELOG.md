@@ -12,6 +12,45 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.70
+
+- `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings
+  of an `RKBRMI` translate more models' entries. Compiled, each entry gives
+  the native tables and log density (`test/rk_cpp_cells.jl`):
+  - A `factor(f)` column of text, categorical or integer labels: both
+    entries, also for a fit's data-free replay (`brm_fitted_state`) and its
+    data-bound replay (`reprocess`), which code new rows against the fit's
+    levels. The data entry codes rows with `findfirst(isequal(label),
+    levels)`, which ReactiveKernels 0.2.135 and later translates. The compiled
+    sampler needs Eigen's headers for the design matrix's product.
+  - A `T::shares(total[i]) .~ Law.(…)` cell latent read by one response per
+    cell: the sampler, which stopped at `_brm_density_indices`. That method
+    now takes the law arguments' extents as one tuple, and has a recorded
+    source. A cell whose law argument's length differs from the latent's
+    still throws `DimensionMismatch` natively, and the compiled sampler
+    returns status 1.
+  - Lower-bounded shares cells, `T::shares(total[i]) .~ truncated.(…, lo[i],
+    nothing)`: both entries with a bound per entry, in both completion modes.
+    With one bound per cell, the sampler translates.
+- The geometries of `mi(x)::shares(total, rows)`, its lower-bounded form,
+  lower-bounded shares cells, and a lower-bounded completion's scalar and
+  matrix shapes now give their maps and log-Jacobians as `@kernel` graphs. A
+  non-centered completion's group term now has a density graph.
+- These entries still stop outside BRM, each reported upstream:
+  - A partly missing column's data entry stops at ReactiveKernels' C++
+    `findall`.
+  - The sampler of a lower-bounded completion (`mi(x) .~ truncated.(…)`, and
+    `mi(x)::shares(total, rows)` under one) scores an entry at a time. So does
+    the data entry of a shares cell with one bound per cell. Both take
+    `length` of a number, which ReactiveKernels' C++ emits as code that does
+    not compile.
+  - `mi(x)::shares(total, rows)` stops at its `Base.OneTo` row index input,
+    which ReactiveKernels' C++ interface refuses. BRM's density plate range
+    is now `1:n`, since `Base.OneTo(n)` is not translated either.
+  - The centered lower-bounded grouped completion stops at `similar`, as the
+    stick frame does.
+- Native and JAX results are unchanged.
+
 ## 0.3.69
 
 - `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings
