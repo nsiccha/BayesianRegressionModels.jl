@@ -129,7 +129,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         claimed = _rk_submodel_rhs!(defs, statements, columns, bound, lhs, component, rhs)
         law = claimed.law
     else
-        programs = map(eachindex(calls)) do i
+        member_programs() = map(eachindex(calls)) do i
             defs, body = Expr[], Expr[]
             data, bindings = Dict{Symbol,Any}(), Pair{Symbol,Any}[]
             member = _brm_collection_member_context(member_axis, i) do
@@ -140,10 +140,17 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
                 member.observed, member.plan, member.levels, member.law,
                 member.source, member.fitted_names)
         end
+        shared(programs) = (head = first(programs); all(p -> p.defs == head.defs &&
+            p.body == head.body && keys(p.data) == keys(head.data) &&
+            p.bindings == head.bindings && p.fits == head.fits && p.law == head.law, programs))
+        programs = member_programs()
+        # Members whose constants read different numbers read them as data, and
+        # then share one program. An older spelling replays as it was written.
+        if !shared(programs) && !_rk_number_component_inputs() && !_rk_component_constants_as_data()
+            programs = task_local_storage(member_programs, _RK_COMPONENT_CONSTANTS_AS_DATA, true)
+        end
         head = first(programs)
-        all(p -> p.defs == head.defs && p.body == head.body &&
-            keys(p.data) == keys(head.data) && p.bindings == head.bindings && p.fits == head.fits &&
-            p.law == head.law, programs) ||
+        shared(programs) ||
             throw(_rk_number_component_inputs() ? _RKMembersDiffer() :
                 ArgumentError("component `$(component.name)` has different programs within a collection variant"))
         append!(defs, head.defs)

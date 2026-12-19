@@ -108,7 +108,7 @@ const BRM = BayesianRegressionModels
 const EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
 function translated(model)
     brmi = BRM._brm_resolve_optional_priors(model(RKImageModels.PK))
-    plan = BRM._brm_rk_plan(brmi; held_out=())
+    plan = BRM._brm_rk_plan(brmi)
     (; brmi, plan, program=EXT._RKProgram(BRM._rk_emit_ast(plan)))
 end
 const TRANSLATED = (provided=translated(RKImageModels.provided),

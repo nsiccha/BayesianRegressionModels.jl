@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.70
+## 0.3.76
 
 - `rk_centering_cells(rk)` charts an `|ID|` block shared by predictors on
   different row sets, each reading its levels through its own grouping column
@@ -30,6 +30,136 @@ instead of failing at run time.
   level index of each term. A joined block's terms read one per predictor,
   each into the joint level table; its `level_index` is then `nothing`.
   Otherwise `level_index` is the one index every term reads, as before.
+
+## 0.3.75
+
+- Per-group fields shared, and correlated, across predictors of different
+  families (a linear model of coregionalisation) are written as latent fields
+  with loadings: `f ~ 0 + hsgp(day; by=person)` with no likelihood of its own,
+  gathered onto each predictor's rows (`f_on = f[pos_on]`) and read there as a
+  term whose population coefficient is that predictor's loading
+  (`test/shared_latent_fields.jl`). Both backends give one density, and these
+  fixes make the route complete:
+  - Adaptive centring keeps a predictor's data columns' projection beside a
+    model-valued column (a gathered field, or a covariate computed from
+    parameters), in `adaptive_centering_cells` on both backends and in
+    `rk_centering_cells`. Before, such a column left the native rows without
+    any projection, and `rk_centering_cells` threw (it froze the design, which
+    reads a parameter).
+  - A bound on some of a predictor's coefficients (a positive loading) leaves
+    the others in the cells' locations: SBBRMI's rows read each coefficient's
+    own bound, and `rk_centering_cells` reads the split scalar coefficients
+    (`pop_<lp>.beta_pop_<j>`). Before, SBBRMI's random-effect cells of that
+    predictor had no location, and the chart skipped them.
+  - A whole-predictor `r2d2` budget over a model-valued column divides its
+    scale by that column's variance per draw on RKBRMI too, as SBBRMI does.
+    Before, RKBRMI refused to build it (`Cannot convert Missing to Float64`).
+- A tuple `by=(a, b)` on `hsgp` or another structured term is refused with its
+  reason (`by=` takes one grouping column) and, for `hsgp`, the shared-field
+  route. Before, it failed with "expects a data-column argument" or a
+  `MethodError`.
+
+## 0.3.74
+
+- A numeric scalar field that a `constant(...)` reads is now data of the
+  ReactiveKernels program instead of a number written into it. Fits whose
+  scalars differ share one program, so reopening a saved fit
+  (`RKBRMI(builder(design), state)`) reuses the prepared build, also the one a
+  package image stores. Before, each new value built the model again. Fits saved
+  by earlier versions open as before, and checkpoints stay valid.
+  `rk_bound_data(rk)` holds such a field `scale` as `scale_fit`. A `constant(...)`
+  inside a component still writes its scalars into the program, unless
+  members of one collection read different numbers.
+- A collection whose members' `constant(...)` read different numbers, such as
+  `c = constant(entry.scale)` in `blocks[entry.id] ~ f(entry)` with a `scale`
+  per record, now fits on RK. It stopped with "has different programs within a
+  collection variant". Those numbers are then data of one program, and fitted
+  values of the fit, as a centering mean is: fits with other numbers share the
+  program, but not their checkpoints. A number a member's prior also reads is
+  a prior input of its record as well, which the fitted state keeps and a
+  replay checks (see 0.3.66).
+- `brm_fitted_state(rk)` exports a fit whose transform reads such a constant,
+  such as `z = x .* c; mu ~ 1 + center(z)`. It stopped with "reads the training
+  data beside other values".
+
+## 0.3.73
+
+- Reopening a saved RK fit (`RKBRMI(builder(design), state)`) no longer
+  confuses a data field with a value of the same name in the model's module. A
+  `constant(...)` input is a field of the data or else a value in scope. When
+  the design left out a field the fit had read, such as `scale` beside
+  `using Distributions` or `time`, which Base defines, the model took the value
+  in scope instead of the fitted one. It now uses the fitted value, as it does
+  for every other omitted field. The same holds for `reprocess` and
+  `rk_design_binder` on a reopened fit.
+
+## 0.3.72
+
+- **Breaking:** RK no longer accepts `held_out`, even `held_out=()`. Remove
+  the keyword from `RKBRMI` (including when opening a saved fit),
+  `emit_rk_artifact`, `reprocess` and `rk_design_binder`. To fit without
+  a response, omit its column from the fitting data. To redraw it at draws
+  of a full fit, call `reprocess(rk, design)` with that column omitted from
+  the design. This keeps the fit's coordinates. The StanBlocks backend
+  (`SBBRMI`) still accepts `held_out` for cross-validation.
+- RK still reads format-2 `BRMFittedState` records and checks the saved
+  program and coordinates as before. If a saved fit marked a response with
+  `held_out`, omit that column on every replay. Supplying it raises an
+  error so the response cannot be scored by mistake. Re-export preserves
+  the mark. New fits store `()` in the legacy field.
+- An omitted scalar response now stays unbound, even when an older state
+  included its training value in `scalars`. New exports exclude scalar
+  outcomes from the defaults used on replay.
+
+## 0.3.71
+
+- FOCE and FOCEI fit a `@plate` model whose Gaussian scale varies by subject,
+  such as `log(sigma) ~ 1 + (1 | subject)` with
+  `y[i] ~ normal(mu[i], sigma[i])` in the cell. Before, the observation moments
+  stopped with "`y.scale` has 3 entries for a plate cell with 2 observations":
+  each cell's scale was the whole `sigma` vector instead of `sigma[i]`.
+- **Breaking:** RKBRMI and the NLMEEstimation extension need
+  ReactiveKernelsPPL 0.2.76 or later, which reads a linked scale per cell in a
+  plate cell's observation record. Move its pin with the BRM pin.
+
+## 0.3.70
+
+- `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings
+  of an `RKBRMI` translate more models' entries. Compiled, each entry gives
+  the native tables and log density (`test/rk_cpp_cells.jl`):
+  - A `factor(f)` column of text, categorical or integer labels: both
+    entries, also for a fit's data-free replay (`brm_fitted_state`) and its
+    data-bound replay (`reprocess`), which code new rows against the fit's
+    levels. The data entry codes rows with `findfirst(isequal(label),
+    levels)`, which ReactiveKernels 0.2.135 and later translates. The compiled
+    sampler needs Eigen's headers for the design matrix's product.
+  - A `T::shares(total[i]) .~ Law.(…)` cell latent read by one response per
+    cell: the sampler, which stopped at `_brm_density_indices`. That method
+    now takes the law arguments' extents as one tuple, and has a recorded
+    source. A cell whose law argument's length differs from the latent's
+    still throws `DimensionMismatch` natively, and the compiled sampler
+    returns status 1.
+  - Lower-bounded shares cells, `T::shares(total[i]) .~ truncated.(…, lo[i],
+    nothing)`: both entries with a bound per entry, in both completion modes.
+    With one bound per cell, the sampler translates.
+- The geometries of `mi(x)::shares(total, rows)`, its lower-bounded form,
+  lower-bounded shares cells, and a lower-bounded completion's scalar and
+  matrix shapes now give their maps and log-Jacobians as `@kernel` graphs. A
+  non-centered completion's group term now has a density graph.
+- These entries still stop outside BRM, each reported upstream:
+  - A partly missing column's data entry stops at ReactiveKernels' C++
+    `findall`.
+  - The sampler of a lower-bounded completion (`mi(x) .~ truncated.(…)`, and
+    `mi(x)::shares(total, rows)` under one) scores an entry at a time. So does
+    the data entry of a shares cell with one bound per cell. Both take
+    `length` of a number, which ReactiveKernels' C++ emits as code that does
+    not compile.
+  - `mi(x)::shares(total, rows)` stops at its `Base.OneTo` row index input,
+    which ReactiveKernels' C++ interface refuses. BRM's density plate range
+    is now `1:n`, since `Base.OneTo(n)` is not translated either.
+  - The centered lower-bounded grouped completion stops at `similar`, as the
+    stick frame does.
+- Native and JAX results are unchanged.
 
 ## 0.3.69
 

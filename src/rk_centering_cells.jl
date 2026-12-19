@@ -404,6 +404,7 @@ function _rk_centering_population_in(assignments, calls, records, entries, read:
     length(sums) == 1 || return nothing
     components = NamedTuple[]
     factors = NamedTuple[]
+    sampled = x -> _rk_centering_sampled(entries, entry_name, x)
     for s in _rk_centering_summands(only(sums))
         if s isa Symbol && any(r -> r.kind === :population &&
                 r.declaration === s && isempty(get(r, :index, ())) &&
@@ -411,20 +412,36 @@ function _rk_centering_population_in(assignments, calls, records, entries, read:
             # The row map uses only unbounded population coordinates.
             entries[entry_name(s)].transform === :identity || continue
             push!(components, (; call=s, design=nothing, declaration=s, ncoef=1,
-                                 column=nothing, slots=1:1))
+                                 column=nothing, slots=1:1, split=nothing, columns=nothing))
         elseif s isa Symbol && haskey(calls, s)
             # A layout entry holds `members` × the design's width coefficients.
             width = declaration -> let e = get(entries, entry_name(declaration), nothing)
                 e === nothing || e.size % members != 0 ? nothing : e.size ÷ members
             end
-            component = _rk_centering_component_in(calls, records, s, nothing; width)
+            # Coefficients with laws of their own are one scalar entry each.
+            split_width = call -> let j = 0
+                while haskey(entries, entry_name(Symbol(call, ".beta_pop_", j + 1)))
+                    j += 1
+                end
+                j
+            end
+            component = _rk_centering_component_in(calls, records, s, nothing; width,
+                                                   split_width)
             component === nothing && continue
             component === false && return nothing
+            component = _rk_centering_data_slots(assignments, calls, entries, component;
+                                                 entry_name, sampled)
+            component isa AbstractString && return component
+            isempty(component.slots) && continue
             push!(components, component)
         elseif s isa Symbol && Meta.isexpr(get(assignments, s, nothing), :ref, 3)
             component = _rk_centering_joint_column_in(assignments, calls, records, s)
             component === nothing && continue
             component === false && return nothing
+            component = _rk_centering_data_slots(assignments, calls, entries, component;
+                                                 entry_name, sampled)
+            component isa AbstractString && return component
+            isempty(component.slots) && continue
             push!(components, component)
         elseif Meta.isexpr(s, :ref, 2) && s.args[2] isa Symbol
             vector, codes = s.args
@@ -471,11 +488,13 @@ _rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol) =
 # `width(declaration)` gives the width from the layout when the call states it
 # as an expression (`size(X, 2)` for a design of matrix columns).
 function _rk_centering_component_in(calls, records, call::Symbol, column;
-                                    width=Returns(nothing))
+                                    width=Returns(nothing), split_width=Returns(0))
     declaration = Symbol(call, ".beta_pop")
     indices = [r.index for r in records if r.kind === :population &&
                r.declaration === declaration]
     column === nothing || filter!(i -> length(i) == 2 && last(i) == column, indices)
+    isempty(indices) && column === nothing &&
+        return _rk_centering_split_component_in(calls, records, call, split_width)
     isempty(indices) && return nothing
     all(i -> length(i) == (column === nothing ? 1 : 2), indices) || return false
     slots = sort!(Int[first(i) for i in indices])
@@ -484,12 +503,130 @@ function _rk_centering_component_in(calls, records, call::Symbol, column;
     ncoef = length(args) >= 3 && args[3] isa Integer ? Int(args[3]) : width(declaration)
     design isa Symbol && ncoef !== nothing && allunique(slots) &&
         all(j -> 1 <= j <= ncoef, slots) || return false
-    (; call, design, declaration, ncoef, column, slots)
+    (; call, design, declaration, ncoef, column, slots, split=nothing, columns=nothing)
 end
+
+# The component of `call ~ f(X)` whose coefficients have laws of their own, as
+# a bound on one of them emits it: each is a scalar `call.beta_pop_<j>`, named
+# by its own `:population` record (`split[j]`), and `split_width(call)` counts
+# the design's columns from the layout. `nothing` when no record names one.
+function _rk_centering_split_component_in(calls, records, call::Symbol, split_width)
+    prefix = string(call, ".beta_pop_")
+    split = Dict{Int,Symbol}()
+    for r in records
+        r.kind === :population && isempty(get(r, :index, ())) || continue
+        name = String(r.declaration)
+        startswith(name, prefix) || continue
+        j = tryparse(Int, name[ncodeunits(prefix)+1:end])
+        j === nothing || (split[j] = r.declaration)
+    end
+    isempty(split) && return nothing
+    args = calls[call].args
+    design = args[2]
+    ncoef = split_width(call)
+    slots = sort!(collect(keys(split)))
+    design isa Symbol && ncoef > 0 && all(j -> 1 <= j <= ncoef, slots) || return false
+    (; call, design, declaration=nothing, ncoef, column=nothing, slots, split, columns=nothing)
+end
+
+# Whether program value `x` is sampled: a layout entry of its own, or the
+# root of one (`f` of `f.z`).
+function _rk_centering_sampled(entries, entry_name, x::Symbol)
+    haskey(entries, entry_name(x)) && return true
+    root = string(entry_name(x), ".")
+    any(k -> startswith(String(k), root), keys(entries))
+end
+
+# Whether program value `x` reads data alone: a program input, or a main-block
+# assignment whose right-hand side reads data alone. A submodel call, a sampled
+# value or anything reading one is not, such as a gathered latent field
+# `f_on = f[pos_on]` or a covariate computed from parameters.
+function _rk_centering_data_only(assignments, calls, sampled, x, seen=Dict{Symbol,Bool}())
+    if x isa Expr
+        Meta.isexpr(x, :., 2) && x.args[2] isa QuoteNode &&
+            return _rk_centering_data_only(assignments, calls, sampled, x.args[1], seen)
+        return all(a -> _rk_centering_data_only(assignments, calls, sampled, a, seen), x.args)
+    end
+    x isa Symbol || return true
+    haskey(seen, x) && return seen[x]
+    (haskey(calls, x) || sampled(x)) && return (seen[x] = false)
+    seen[x] = true
+    rhs = get(assignments, x, nothing)
+    seen[x] = rhs === nothing || _rk_centering_data_only(assignments, calls, sampled, rhs, seen)
+end
+
+# A design column the bridge reads on the program's data: a named data value,
+# or the intercept column `ones(length(rows))`. Its value, given the named
+# values `values`, and the names it reads; `nothing` for any other column.
+function _rk_centering_column_reads(a)
+    a isa Symbol && return (a,)
+    Meta.isexpr(a, :call, 2) && a.args[1] === :ones && Meta.isexpr(a.args[2], :call, 2) &&
+        a.args[2].args[1] === :length && a.args[2].args[2] isa Symbol &&
+        return (a.args[2].args[2],)
+    nothing
+end
+_rk_centering_column_value(a::Symbol, values) = Float64.(values[a])
+_rk_centering_column_value(a::Expr, values) = ones(length(values[a.args[2].args[2]]))
+
+# Component `c` restricted to the slots native adaptive centring projects: an
+# unbounded coefficient (a scalar of the split form may be bounded) whose design
+# column reads data alone. A design `X = hcat(columns...)` that reads a model
+# value keeps its data columns in `columns` (`nothing` for a model value), and
+# the locations project on them, with a zero column in place of each model
+# value. A reason when the design reads model values in a form the bridge does
+# not split into columns.
+function _rk_centering_data_slots(assignments, calls, entries, c; entry_name, sampled)
+    slots = collect(c.slots)
+    c.split === nothing ||
+        filter!(j -> entries[entry_name(c.split[j])].transform === :identity, slots)
+    columns = nothing
+    if c.design isa Symbol && !_rk_centering_data_only(assignments, calls, sampled, c.design)
+        rhs = get(assignments, c.design, nothing)
+        Meta.isexpr(rhs, :call) && rhs.args[1] in (:hcat, :(Base.hcat)) &&
+                length(rhs.args) - 1 == c.ncoef ||
+            return "its population design `$(c.design)` reads a model value in a form " *
+                "the bridge does not split into data columns"
+        columns = Any[_rk_centering_data_only(assignments, calls, sampled, a) ? a : nothing
+                      for a in rhs.args[2:end]]
+        all(a -> a === nothing || _rk_centering_column_reads(a) !== nothing, columns) ||
+            return "its population design `$(c.design)` reads a model value beside a data " *
+                "column the bridge does not read"
+        filter!(j -> columns[j] !== nothing, slots)
+    end
+    (; c..., slots, columns)
+end
+
+# The design component `c`'s location weights project on, as a program
+# expression over the rows of `level`, and its value on the program's data.
+_rk_centering_design_expr(c, level) = c.design === nothing ?
+    Expr(:call, :ones, Expr(:call, :length, level), 1) :
+    c.columns === nothing ? c.design :
+    Expr(:call, :hcat, (a === nothing ? Expr(:call, :zeros, Expr(:call, :length, level)) : a
+                        for a in c.columns)...)
+function _rk_centering_design_value(c, values, level)
+    c.design === nothing && return ones(length(level), 1)
+    c.columns === nothing && return values[c.design]
+    reduce(hcat, [a === nothing ? zeros(length(level)) : _rk_centering_column_value(a, values)
+                  for a in c.columns])
+end
+# The named values that design reads.
+_rk_centering_design_reads(c) = c.design === nothing ? Symbol[] :
+    c.columns === nothing ? Symbol[c.design] :
+    Symbol[r for a in c.columns if a !== nothing for r in _rk_centering_column_reads(a)]
 
 # The recorded coordinates in design order. Check the names against the layout
 # before using the slots, including the column-major stride of a joint block.
 function _rk_centering_component_coordinates(cx::_RKCenteringContext, c)
+    if c.split !== nothing
+        coordinates = Int[]
+        for j in c.slots
+            e = get(cx.entries, c.split[j], nothing)
+            e !== nothing && e.size == 1 && cx.names[e.offset] == String(c.split[j]) ||
+                return "population coefficient `$(c.split[j])` is not a scalar coordinate"
+            push!(coordinates, e.offset)
+        end
+        return coordinates
+    end
     e = cx.entries[c.declaration]
     if c.column === nothing
         if c.design === nothing
@@ -518,6 +655,8 @@ end
 # `r2d2` budget only the recorded `c.slots` enter, each through its own design
 # column (as `_rk_centering_check_term_weights` reads them).
 function _rk_centering_component_summands(c, weights)
+    c.split === nothing || return Any[Expr(:call, :.*, Expr(:ref, weights, :(:), j),
+        _rk_centering_path(c.split[j])) for j in c.slots]
     coefficient = c.column === nothing ? _rk_centering_path(c.declaration) :
         Expr(:ref, _rk_centering_path(c.declaration), :(:), c.column)
     c.design === nothing &&
@@ -702,14 +841,15 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
         return (; k, read, population=nothing, joint=nothing, matched)
     end
     population = _rk_centering_population(cx, read.name)
+    population isa AbstractString && return population
     population === nothing && return "the program's population summands are not in " *
         "a form the bridge reads"
     covered = Dict{Int,Any}()
     for (i, c) in enumerate(population.components)
         coordinates = _rk_centering_component_coordinates(cx, c)
         coordinates isa AbstractString && return coordinates
-        transform = cx.entries[c.declaration].transform
         for (j, x) in zip(c.slots, coordinates)
+            transform = cx.entries[c.split === nothing ? c.declaration : c.split[j]].transform
             covered[x] = (; kind=:component, k=i, j, transform)
         end
     end
@@ -898,10 +1038,10 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
             "`$(p.latent)` enters (data-only): one column per random-effect term there.")
         summands = Any[]
         for c in t.population.components
-            population_design = c.design === nothing ?
-                Expr(:call, :ones, Expr(:call, :length, level), 1) : c.design
+            population_design = _rk_centering_design_expr(c, level)
             described = c.design === nothing ? "the constant intercept column" :
-                "`$(c.design)`'s columns"
+                c.columns === nothing ? "`$(c.design)`'s columns" :
+                "`$(c.design)`'s data columns (a model value's column is zero)"
             weights = define!("centering_weights", joint === nothing ?
                 Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
                 Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
@@ -964,7 +1104,7 @@ function _rk_centering_check_term_weights(rows, t, values, G)
     joint = t.joint === nothing ? nothing : reduce(hcat, map(column, t.joint.columns))
     project(X) = joint === nothing ? brm_level_projection(level, design, X, G) :
         brm_level_joint_projection(level, joint, t.joint.m, X, G)
-    W = [project(c.design === nothing ? ones(length(level), 1) : values[c.design])
+    W = [project(_rk_centering_design_value(c, values, level))
          for c in t.population.components]
     for (k, c) in enumerate(t.population.components)
         size(W[k], 2) == c.ncoef || return "`$(c.design)` has $(size(W[k], 2)) " *
@@ -1282,6 +1422,20 @@ function _rk_centering_member_matched(cx::_RKCenteringContext, sub, m::Int, marg
 end
 
 function _rk_centering_member_component_coordinates(cx::_RKCenteringContext, sub, m::Int, c)
+    if c.split !== nothing
+        coords = Int[]
+        for j in c.slots
+            entry_name = Symbol(sub.plate, ".", c.split[j])
+            e = get(cx.entries, entry_name, nothing)
+            e !== nothing && e.size == sub.n_members ||
+                return "population coefficient `$(entry_name)` is not one scalar per member"
+            i = e.offset + m - 1
+            cx.names[i] == "$(entry_name).$m" ||
+                return "population coefficient `$(entry_name)` is not packed in member order"
+            push!(coords, i)
+        end
+        return coords
+    end
     entry_name = Symbol(sub.plate, ".", c.declaration)
     haskey(cx.entries, entry_name) || return "population coefficients `$(entry_name)` have no layout entry"
     e = cx.entries[entry_name]
@@ -1558,6 +1712,7 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
         end
         population = _rk_centering_population_in(sub.assignments, sub.calls, sub.records,
             cx.entries, read.name; entry_name=s -> Symbol(plate, ".", s), members=sub.n_members)
+        population isa AbstractString && return population
         population === nothing && return "the program's population summands are not in " *
             "a form the bridge reads"
         member_covered = Dict{Int,Dict{Int,Any}}()
@@ -1566,8 +1721,9 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
             for (ci, c) in enumerate(population.components)
                 coords = _rk_centering_member_component_coordinates(cx, sub, m, c)
                 coords isa AbstractString && return coords
-                transform = cx.entries[Symbol(plate, ".", c.declaration)].transform
                 for (j, x) in zip(c.slots, coords)
+                    transform = cx.entries[Symbol(plate, ".",
+                        c.split === nothing ? c.declaration : c.split[j])].transform
                     covered_m[x] = (; kind=:component, k=ci, j, transform)
                 end
             end
@@ -1685,10 +1841,10 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
             "term $(t.k) of `$(p.latent)` enters (data-only): one column per random-effect term.")
         summands = Any[]
         for c in t.population.components
-            population_design = c.design === nothing ?
-                Expr(:call, :ones, Expr(:call, :length, level), 1) : c.design
+            population_design = _rk_centering_design_expr(c, level)
             described = c.design === nothing ? "the constant intercept column" :
-                "`$(c.design)`'s columns"
+                c.columns === nothing ? "`$(c.design)`'s columns" :
+                "`$(c.design)`'s data columns (a model value's column is zero)"
             weights = define!("centering_weights", joint === nothing ?
                 Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
                 Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
@@ -1752,7 +1908,7 @@ function _rk_centering_check_member_weights(rows, p, values)
         syms = Symbol[t.read.level]
         t.read.column === nothing || push!(syms, t.read.column)
         t.joint === nothing || append!(syms, (c for c in t.joint.columns if c !== nothing))
-        append!(syms, (c.design for c in t.population.components if c.design !== nothing))
+        foreach(c -> append!(syms, _rk_centering_design_reads(c)), t.population.components)
         append!(syms, (f.codes for f in t.population.factors))
         unique!(syms)
         for m in p.active
@@ -2199,7 +2355,9 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
                 push!(needed, port(t.read.level))
                 t.read.column === nothing || push!(needed, port(t.read.column))
                 t.joint === nothing || append!(needed, (port(c) for c in t.joint.columns if c !== nothing))
-                append!(needed, (port(c.design) for c in t.population.components if c.design !== nothing))
+                for c in t.population.components
+                    append!(needed, (port(r) for r in _rk_centering_design_reads(c)))
+                end
                 append!(needed, (port(f.codes) for f in t.population.factors))
             end
         elseif p.kind === :hsgp && p.table !== nothing

@@ -284,19 +284,11 @@ _rk_bound_column(observed::_BRMObservedMemberRows) = _rk_bound_column(observed.r
 
 _rk_bind_source_column!(columns, name, value, plan) =
     (columns[name] = _rk_bound_column(value); columns)
-# An absent response (a `reprocess` design without it, or a held-out one) is
-# never bound: RKPPL keeps its observation and leaves the value out of every
-# query's inputs (rkppl-use §14, "Predicting without the response"). An omitted
-# response is never bound either, and is no observation.
-#
-# A fit input the program computes a response's facts from (`c_fit`, an ordinal
-# response's levels) is not the observation. A response a first fit holds out
-# binds it from the values it withholds, as the fit that observes it does.
+# A replay can leave a conditioned response unbound. An omitted response
+# at fit time is unconditioned. Neither supplies a value for other inputs.
 function _rk_bind_source_column!(columns, name, value::_BRMAbsentResponse, plan)
     value.omitted && return columns
-    name in _rk_response_names(plan) && return columns
-    withheld = _brm_withheld_values(value)
-    withheld === nothing || return (columns[name] = withheld; columns)
+    name in _rk_observed_names(plan) && return columns
     error("RK reprocess: `new_data` omits response `$(value.name)`, which this " *
         "model also reads as `$name`; supply `$(value.name)`")
 end
@@ -718,16 +710,28 @@ function _rk_ast_fitted_input!(fitted, name::Symbol, source)
 end
 
 # A column's variance an R2D2 budget allocates by, read off its fit-role twin:
-# a fitted value of the program (`x_fit_var = brm_covariate_var(x_fit)`).
+# a fitted value of the program (`x_fit_var = brm_covariate_var(x_fit)`). A
+# model-valued column (a covariate computed from parameters, a gathered latent
+# field) has no twin: its variance over the predictor's rows is a named value
+# of the program, computed per draw (`f_on_var = brm_covariate_var(f_on)`), as
+# SBBRMI's `brm_col_variances` computes it.
 function _rk_ast_fitted_variance!(definitions, statements, taken, fitted, column)
     call = _rk_ast_statistical_call!(definitions, taken, :brm_covariate_var, column;
         kernel=true)
-    _rk_ast_fitted_value!(statements, taken, fitted, :brm_covariate_var, call)
+    value = _rk_ast_fitted_value!(statements, taken, fitted, :brm_covariate_var, call)
+    value === call || return value
+    name = _rk_ast_fresh_name(string(column, "_var"), taken)
+    push!(statements, Expr(:(=), name, call))
+    name
 end
 
-function _rk_ast_r2d2_scale(r2d2, addressee; scalar=true, variance_values=nothing)
-    shares, variances = r2d2.allocation[addressee]
-    variance_values === nothing || (variances = variance_values)
+# Each column's R2D2 scale `tau * sqrt(phi[share] * R2 / variance)`, with the
+# column variances the caller emits (`_rk_ast_fitted_variance!`).
+function _rk_ast_r2d2_scale(r2d2, addressee, variances; scalar=true)
+    shares = r2d2.allocation[addressee]
+    length(variances) == length(shares) || error(
+        "RK backend: internal: R2D2 addressee `$addressee` has $(length(shares)) shares " *
+        "but $(length(variances)) column variances")
     scales = Any[Expr(:call, :*, r2d2.tau,
         Expr(:call, :sqrt, Expr(:call, :/,
             Expr(:call, :*, Expr(:ref, r2d2.phi, shares[j]), r2d2.r2),
@@ -2781,12 +2785,12 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 # (planner gate); normalize to the family shape here. The
                 # budget allocates no share to a zero-width factor block.
                 r2 = get(r2d2.overrides, term.addressee, nothing)
-                # The variances read the columns' fit-role twins.
+                # The variances read the columns' fit-role twins, frozen on
+                # replay; a model-valued column (no twin) is read per draw.
                 r2 === nothing ? (kind === :intercept ||
                         _rk_zero_width_factor(term) ? (:Normal, (0.0, 1.0)) :
-                    (:Normal, (0.0, _rk_ast_r2d2_scale(r2d2, term.addressee;
-                        scalar=kind !== :factor,
-                        variance_values=kind === :factor ?
+                    (:Normal, (0.0, _rk_ast_r2d2_scale(r2d2, term.addressee,
+                        kind === :factor ?
                             [_rk_ast_fitted_variance!(defs, stmts, taken, fitted,
                                 _rk_ast_fitted_input!(fitted, _rk_ast_factor_indicator!(
                                     defs, stmts, taken, string(predictor.name, "_", label),
@@ -2795,7 +2799,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                                     _rk_fit_of(fit_sources, only(term.columns))))
                                 for (j, label) in enumerate(term.options.labels)] :
                             [_rk_ast_fitted_variance!(defs, stmts, taken, fitted,
-                                _rk_fit_of(fit_sources, colactual[index]))])))) :
+                                _rk_fit_of(fit_sources, colactual[index]))];
+                        scalar=kind !== :factor)))) :
                     (:Normal, r2)
             end
             if kind === :factor

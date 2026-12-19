@@ -261,7 +261,7 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
     K, c = _brm_hsgp_options(kw, length(axes))
     period = _brm_gp_period(kw, :hsgp, cov)
     fitted_axes = _brm_hsgp_masked_axes(axes, mask)
-    by = get(kw, :by, nothing)
+    by = haskey(kw, :by) ? _brm_group_keyword(term, :by) : nothing
     (isnothing(at) && isnothing(multiply)) || isnothing(by) || error(
         "BRM term preparation: `hsgp(...; at=.../multiply=...)` with `by=` is not supported")
     by_state = if isnothing(by)

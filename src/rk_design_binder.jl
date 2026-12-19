@@ -20,12 +20,11 @@
 # `show(binder)` names.
 
 """
-    rk_design_binder(rk::RKBRMI; resample_groups=(), condition_groups=(;),
-                     held_out=<the fit's>) -> RKDesignBinder
+    rk_design_binder(rk::RKBRMI; resample_groups=(), condition_groups=(;)) -> RKDesignBinder
 
 The graph inputs of new designs (prediction scenarios) for the fitted model
 `rk`, built once, at a draw of the fit. `binder(design)` returns the inputs
-`rk_bound_data(reprocess(rk, design; resample_groups, held_out))` holds, as a
+`rk_bound_data(reprocess(rk, design; resample_groups))` holds, as a
 `NamedTuple`, without planning, emitting or lowering the program again: the
 first design of each kind (the same columns, column types, empty columns and
 missing values) is replayed in full, and every later one is checked and bound
@@ -125,7 +124,6 @@ struct RKDesignBinder
     resample_groups::Tuple{Vararg{Symbol}}
     # Each conditioned grouping's reading in the program (`_rk_condition_sites`).
     conditions::Tuple
-    held_out::Tuple{Vararg{Symbol}}
     # The fit's data columns: what a design's kind is read from.
     columns::Vector{Symbol}
     # Raw columns no cut of the fit's graph reads, left out of `binder(design)`.
@@ -181,7 +179,8 @@ _rk_design_planned(class::_RKDesignClass) = !isempty(class.derived)
 
 Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
         @nospecialize(resample_groups=()), @nospecialize(condition_groups=(;)),
-        @nospecialize(held_out=_rk_held_out_names(rk.plan)))
+        kwargs...)
+    _rk_check_keywords(kwargs)
     prefix = "RK design binder"
     conditions = _rk_condition_pairs(condition_groups; prefix)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
@@ -199,8 +198,8 @@ Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
     levels = _rk_fit_coordinate_levels(rk, groups)
     redrawn = Dict{Symbol,Any}(_rk_record_root(name) => input.columns
         for (name, input) in _brm_named_entries(levels.inputs))
-    sites = _rk_condition_sites(rk, conditions, redrawn, Tuple(held_out))
-    RKDesignBinder(rk, groups, sites, Tuple(held_out), sort!(collect(training)),
+    sites = _rk_condition_sites(rk, conditions, redrawn)
+    RKDesignBinder(rk, groups, sites, sort!(collect(training)),
         _rk_unread_design_columns(rk), merge(_rk_design_fitted(rk, groups), levels.values), levels.inputs, levels,
         _RKOnce(), Dict{Any,Any}(), ReentrantLock())
 end
@@ -649,7 +648,7 @@ end
 Base.@nospecializeinfer _rk_design_replay(binder::RKDesignBinder, @nospecialize(design)) =
     _rk_reprocess(binder.rk, design; freeze_constants=true,
         resample_groups=binder.resample_groups, resample_covariates=(), keep_observed=false,
-        held_out=binder.held_out, own_kernel=false)
+        own_kernel=false)
 
 _rk_design_input(source::_RKFixedInput, _design) = source.value
 _rk_design_input(source::_RKDesignInput, design) = _brm_df_column(design, source.column)
@@ -723,7 +722,6 @@ function _rk_plan_fit_inputs(plan::_RKValuePlan)
     end
     inputs
 end
-_rk_plan_fit_inputs(plan::_RKHeldOutPlan) = _rk_plan_fit_inputs(plan.parent)
 _rk_plan_fit_inputs(_plan) = Dict{Symbol,Symbol}()
 function _rk_fit_inputs(derived)
     inputs = Dict{Symbol,Symbol}()
@@ -737,7 +735,6 @@ end
 
 _rk_plan_kernels(plan::_RKValuePlan) =
     Tuple(a for a in plan.assignments if a isa _RKPreparedKernelAssignment)
-_rk_plan_kernels(plan::_RKHeldOutPlan) = _rk_plan_kernels(plan.parent)
 _rk_plan_kernels(_plan) = ()
 
 # An areal field's graph inputs, by its area column: the graph is a fit of the
@@ -755,12 +752,14 @@ end
 # The inputs no design changes: fit-role inputs and fitted graphs of the
 # columns that are not resampled, and fitted `constant(...)` values. A
 # data-free backend binds no fit-role input: its frozen fitted values take
-# their place.
+# their place. The exception is a scalar a constant reads, which a state saved
+# by an earlier BRM holds as a scalar alone.
 Base.@nospecializeinfer function _rk_design_fitted(@nospecialize(rk::RKBRMI), groups)
     columns = _rk_source_data_columns(rk, _rk_retained_program(rk))
     # Each fitted input, by the column whose resampling refits it.
     fits = merge(_rk_plan_fit_inputs(rk.plan), _rk_plan_graph_inputs(rk.plan))
-    constants = _rk_fit_constant_names(rk)
+    constants = union!(_rk_fit_constant_names(rk),
+        (name for scalars in values(_rk_constant_scalar_inputs(rk.plan)) for name in keys(scalars)))
     frozen = rk.fitted !== nothing
     generated = _rk_generated_inputs(rk.plan)
     names = sort!([name for name in keys(columns) if name in constants ||
@@ -854,7 +853,6 @@ Base.@nospecializeinfer function _rk_design_kept_scalars(@nospecialize(rk::RKBRM
 end
 
 _rk_design_checked(::Union{_RKStructuralPlan,_RKValuePlan}) = true
-_rk_design_checked(plan::_RKHeldOutPlan) = _rk_design_checked(plan.parent)
 _rk_design_checked(_plan) = false
 
 # The design column an input is (by identity: the planner binds raw columns
@@ -976,7 +974,6 @@ end
 
 # The level count of each `OrderedLogistic` observation with an authored
 # location: one more than its implicit cutpoint vector's length.
-_rk_ordered_observation_levels(plan::_RKHeldOutPlan) = _rk_ordered_observation_levels(plan.parent)
 _rk_ordered_observation_levels(_plan) = Dict{Symbol,Int}()
 function _rk_ordered_observation_levels(plan::_RKValuePlan)
     sizes = Dict{Symbol,Any}(v.name => v.size for v in plan.regression.vector_parameters)
@@ -994,7 +991,6 @@ end
 
 # A reader-route response keeps its formula weight column under the column's
 # own name (`_rk_value_observation_weight`); in-cell weights are cell values.
-_rk_value_weight_sources(plan::_RKHeldOutPlan) = _rk_value_weight_sources(plan.parent)
 _rk_value_weight_sources(_plan) = Pair{Symbol,Symbol}[]
 _rk_value_weight_sources(plan::_RKValuePlan) = Pair{Symbol,Symbol}[
     observation.name => observation.weight.name for observation in plan.observations

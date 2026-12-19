@@ -39,8 +39,27 @@ end
 # no data is needed here; only `_brm_structured_group_column` reads it.
 _brm_structured_group_name(gspec, term) =
     haskey(gspec, :fn) ? gspec.fn_name :
-    haskey(gspec, :kwarg) ? name(getkwargs(term)[gspec.kwarg]) :
+    haskey(gspec, :kwarg) ? name(_brm_group_keyword(term, gspec.kwarg)) :
                             name(getargs(term)[gspec.arg_pos])
+
+# The grouping column a structured term's keyword (`by=`) names. It names one
+# column, whose levels each get their own copy of the term's latent (`cor=`
+# correlates those levels); a tuple of columns is refused with that reason. A
+# field shared and correlated across predictors is one latent field per factor,
+# gathered and read as a term by each predictor (snag latent-gp-shared-fd07b491).
+function _brm_group_keyword(term, kwarg::Symbol)
+    value = getkwargs(term)[kwarg]
+    value isa Tuple || return value
+    callee = nameof(getf(term))
+    error("BRM term preparation: `$callee(...; $kwarg=$value)` names $(length(value)) " *
+          "columns; `$kwarg=` takes one grouping column, whose levels each get their own " *
+          "copy of the term (`cor=` correlates those levels)." *
+          (callee === :hsgp ? " For fields shared, and correlated, across predictors, " *
+              "declare each field once with no likelihood (`f ~ 0 + hsgp(x; by=g)`), " *
+              "gather it onto each predictor's rows (`f_a = f[pos_a]`) and read it there " *
+              "as a term, its population coefficient that predictor's loading " *
+              "(brm-use: shared latent fields)." : ""))
+end
 
 function _brm_native_structured_effect end
 function _brm_native_structured_effect(term, _block, _field)

@@ -63,7 +63,7 @@ const _RK_ADAPTIVE_RECORD_KINDS = (:mm_ranef, :r2d2_ranef)
 _rk_strip_adaptive_records!(records) =
     filter!(r -> !(r.kind in _RK_ADAPTIVE_RECORD_KINDS), records)
 
-_rk_coordinate_records(plan::Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan};
+_rk_coordinate_records(plan::Union{_RKStructuralPlan,_RKValuePlan};
         term_starts=false, adaptive=false) =
     _rk_select_records!(last(_rk_emit_with_records(plan)); term_starts, adaptive)
 # A backend's inventory is its plan's, emitted once (`_BRMPreparedSlot`); each
@@ -110,7 +110,7 @@ end
 
 # A plan's emitted program and its complete coordinate inventory, from one
 # emission; `nothing` for a plan with no inventory.
-function _rk_emit_with_records(plan::Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan})
+function _rk_emit_with_records(plan::Union{_RKStructuralPlan,_RKValuePlan})
     records = Any[]
     _rk_emit_ast(plan; coordinates=records), records
 end
@@ -502,7 +502,7 @@ physical agreement at concrete points with
 For an already retained artifact build, use `RKBRMI(brmi, artifact.plan, built)`
 with the original `brmi`, artifact plan and `built = build_kernel(bound)`.
 That constructor wraps the exact values without translating or building again.
-Use the same `held_out` selection for both backends. Known coverage boundaries
+Use the full fit for coordinate transport. Known coverage boundaries
 and incompatible parameterizations throw [`BRMCoordinateTransportError`](@ref)
 with distinct `reason` values; other failures propagate normally.
 """

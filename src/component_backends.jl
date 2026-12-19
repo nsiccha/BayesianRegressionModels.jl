@@ -321,7 +321,16 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
         external_inputs=component.inputs)
     plan = member ? _rk_with_member_smooth_names(planned) : planned()
     isempty(kernels) || (plan = _rk_with_kernel_observations(plan, kernels, program))
-    _rk_attach_data_assignments!(plan, assignments, constants)
+    # Such an input would be a port of the component's own kernel, so a scalar its
+    # constants read stays part of the program, except in a collection whose
+    # members' numbers differ (`_rk_component_constants_as_data`). There a
+    # constant reads it as data where the call passes a named value (`entry`). A
+    # literal or computed argument (`f(x, 2.0)`) has no column of the caller to
+    # stand for, so its number stays.
+    literal = Set{Symbol}(input for (input, argument) in
+        zip(component.inputs, _brm_component_arguments(component, call)) if !(argument isa NamedColumn))
+    _rk_attach_data_assignments!(plan, assignments, constants;
+        scalar_constants=_rk_component_constants_as_data() ? literal : false)
     plan, instance
 end
 

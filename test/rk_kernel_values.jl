@@ -251,7 +251,7 @@ function build(data)
 end
 end
 
-@stestset "kernel response aliases withhold one likelihood on independent axes" begin
+@stestset "kernel responses on independent axes replay by data column" begin
     data = (; index=[[1, 2, 1]], y=[[0.1, -0.2, 0.4]],
         z=[[0.2, -0.3]], catalog=[[0.2, 0.7]])
     saved = deepcopy(data)
@@ -267,21 +267,18 @@ end
     end
     copy_brmi = deepcopy(brmi)
     @test copy_brmi !== brmi
-    # A held-out response is conditioned on without its values: the program
-    # and coordinates are the full fit's, whose draws it reads, and it has no
-    # density to sample (test/rk_held_out.jl).
-    full = RKBRMI(brmi)
+    # RK designs omit the public data column. Stan's cross-validation
+    # selection also accepts the cell-local alias.
+    full = check_rk_source_roundtrip(RKBRMI(brmi))
     for (selection, active, held) in ((:yy, :z, :y), (:z, :y, :z))
-        backend = check_rk_source_roundtrip(RKBRMI(brmi; held_out=selection))
-        @test coordinate_names(backend.model.layout) == [:shift]
+        backend = reprocess(full, Base.structdiff(data, NamedTuple{(held,)}))
+        @test BRM._rk_bound_coordinate_names(backend) == [:shift]
+        columns = BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan))
         roles = authored_roles(rk_bound_plan(backend))
         @test issetequal(roles.observed, (:y, :z))
         @test held ∉ roles.generated
-        bound = BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan))
-        @test bound[active] == data[active]
-        @test !haskey(bound, held)
-        @test_throws "holds out $held" rk_logdensity_problem(backend;
-            ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        @test columns[active] == data[active]
+        @test !haskey(columns, held)
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=(), held_out=selection)
         stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(), "brm-rk-consumer",
             "kernel-held-out-$selection.stan"))
@@ -289,8 +286,6 @@ end
         U = [0.0 0.2 -0.3]
         @test rk_draw_values(backend, U, (:pred,)) == rk_draw_values(full, U, (:pred,))
     end
-    @test_throws "covers every observation" RKBRMI(brmi; held_out=(:yy, :z))
-    @test_throws "unknown response" RKBRMI(brmi; held_out=:typo)
     @test isequal(data, saved)
 end
 
@@ -809,8 +804,7 @@ end
         @test isequal(data, saved)
     end
 
-    # Holding a response out keeps the full fit's program and coordinates,
-    # whichever response it is, and leaves no density to sample.
+    # Replaying without either response keeps the full program and coordinates.
     z = [0.2, -0.1]
     both = @brm (; data..., z) begin
         log_k ~ Normal(0, 1)
@@ -823,14 +817,13 @@ end
         end
         z .~ Normal.(log_k, 1)
     end
-    for (hold, active) in ((:y, :z), (:z, :y))
-        held = check_rk_source_roundtrip(RKBRMI(both; held_out=hold))
-        @test BRM._rk_observed_names(held.plan) == (active,)
-        @test occursin("y[i] .~", sprint(Base.show_unquoted, BRM._rk_emit_ast(held.plan).main))
-        @test coordinate_names(held.model.layout) == coordinate_names(RKBRMI(both).model.layout)
-        @test !haskey(BRM._rk_source_data_columns(held, BRM._rk_emit_ast(held.plan)), hold)
-        @test_throws "holds out $hold" rk_logdensity_problem(held;
-            ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    full = RKBRMI(both)
+    for hold in (:y, :z)
+        replay = reprocess(full, Base.structdiff((; data..., z), NamedTuple{(hold,)}))
+        emitted = BRM._rk_emit_ast(replay.plan)
+        @test occursin("y[i] .~", sprint(Base.show_unquoted, emitted.main))
+        @test BRM._rk_bound_coordinate_names(replay) == coordinate_names(full.model.layout)
+        @test !haskey(BRM._rk_source_data_columns(replay, emitted), hold)
     end
     @test isequal(data, saved)
 end

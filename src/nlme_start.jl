@@ -156,7 +156,6 @@ function _brm_nlme_scalar_data(plan, name)
     isnothing(x) && name === :Inf ? Inf : x
 end
 
-_brm_nlme_bound_scalar(plan::_RKHeldOutPlan, name) = _brm_nlme_bound_scalar(plan.parent, name)
 function _brm_nlme_bound_scalar(plan, name)
     x = get(plan.columns, name, nothing)
     x isa Real && return Float64(x)

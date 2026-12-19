@@ -26,8 +26,7 @@
 # do not read it evaluate and the density is refused, naming it.
 
 """
-    reprocess(rk::RKBRMI, new_data; freeze_constants=true, resample_groups=(),
-              held_out=<the fit's hold-outs>) -> RKBRMI
+    reprocess(rk::RKBRMI, new_data; freeze_constants=true, resample_groups=()) -> RKBRMI
 
 Bind `new_data` to the fitted RK model `rk` with the TRAINING fit's
 preprocessing, reusing its executable graph (`rk.model`; no rebuild) and its
@@ -61,7 +60,6 @@ through [`rk_bound_plan`](@ref).
   group effects and grouped HSGPs follow the same selection. A partial
   selection of a joined block requires `freeze_constants=true` to retain the
   other margins; use the binder and population helper for fitted-draw replay.
-- `held_out`: the response hold-outs of the replay, as in `RKBRMI`.
 - `resample_covariates=[:x], keep_observed=true`: forecast new rows of a fit
   with an `mi(x)` covariate. The design's observed `x` values are used as
   given; its missing entries are coordinates of the replay, in place of the
@@ -78,7 +76,7 @@ through [`rk_bound_plan`](@ref).
 
 `new_data` supplies every data column the model reads. With
 `freeze_constants=true` it may omit numeric scalar inputs (their fitted values
-are kept) and responses: responses are bound without values,
+are kept) and responses. Omitted responses, including scalar outcomes, are bound without values,
 so authored values (`want=(:mu,)`, `@plate` cell outputs) evaluate on the new
 rows, while the density and other queries that read an omitted response are
 refused, naming it. Bounded likelihoods (`censored`, `truncated`,
@@ -94,12 +92,13 @@ reads through an assignment. A scalar only a `@plate` cell's values or
 observations read (a dose, a known observation scale) is a design input, and
 takes the design's value.
 """
-Base.@nospecializeinfer reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
+Base.@nospecializeinfer function reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         freeze_constants::Bool=true, @nospecialize(resample_groups=()),
-        @nospecialize(resample_covariates=()), keep_observed::Bool=false,
-        @nospecialize(held_out=_rk_held_out_names(rk.plan))) =
+        @nospecialize(resample_covariates=()), keep_observed::Bool=false, kwargs...)
+    _rk_check_keywords(kwargs)
     _rk_reprocess(rk, new_data; freeze_constants, resample_groups, resample_covariates,
-        keep_observed, held_out, own_kernel=true)
+        keep_observed, own_kernel=true)
+end
 
 # `own_kernel=false` is the design binder's replay: it cuts the fit's graph and
 # never reads a replay's own, so a replay whose inputs the fit's graph does not
@@ -107,8 +106,7 @@ Base.@nospecializeinfer reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_d
 # (`_rk_same_input_types`).
 Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         freeze_constants::Bool, @nospecialize(resample_groups),
-        @nospecialize(resample_covariates), keep_observed::Bool,
-        @nospecialize(held_out), own_kernel::Bool)
+        @nospecialize(resample_covariates), keep_observed::Bool, own_kernel::Bool)
     prefix = "RK reprocess"
     covariates = _rk_forecast_covariates(rk.plan, resample_covariates, keep_observed; prefix)
     isempty(covariates) || freeze_constants || throw(ArgumentError("$prefix: " *
@@ -119,6 +117,7 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
         "replay of a fitted state does not forecast `mi()` covariates yet"))
     car_units = _rk_fitted_car_units(rk.plan)
     if !freeze_constants
+        rk.fitted === nothing || _rk_check_saved_responses(rk.fitted.state, new_data, prefix)
         _rk_refuse_partial_joint_resample(parent(rk),
             _rk_resample_group_set(brm_source(rk), resample_groups; prefix); prefix)
         axes = _brm_collection_axes(brm_source(rk))
@@ -127,11 +126,11 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
         rebound = isempty(axes) ?
             _brm_evaluate_constants(_brm_rebind_brmi(parent(rk), new_data)) :
             first(axes).builder(new_data)
-        return RKBRMI(rebound; held_out, completions=_rk_completion_mode(rk.plan),
+        return RKBRMI(rebound; completions=_rk_completion_mode(rk.plan),
             car_units=_rk_rebuilt_car_units(car_units))
     end
     new_data = _brm_collection_replay_data(brm_source(rk), new_data)
-    _rk_frozen_reprocess(rk, new_data; held_out, resample_groups, covariates, car_units, prefix,
+    _rk_frozen_reprocess(rk, new_data; resample_groups, covariates, car_units, prefix,
         own_kernel)
 end
 
@@ -139,7 +138,7 @@ end
 # its model, whose types spell the model's columns, so a process compiles them
 # once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
-        @nospecialize(held_out), @nospecialize(resample_groups), @nospecialize(covariates),
+        @nospecialize(resample_groups), @nospecialize(covariates),
         @nospecialize(car_units), prefix, own_kernel::Bool=true)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
     _rk_refuse_level_correlated_resample(parent(rk), groups; prefix)
@@ -151,23 +150,17 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     end
     # A data-free backend (`RKBRMI(brmi, state)`) replays from its fitted state.
     rk.fitted === nothing || return _rk_fitted_replay_of(brm_source(rk), new_data,
-        _rk_fitted_state(rk), resample_groups, held_out, rk, prefix, :fixed)
+        _rk_fitted_state(rk), resample_groups, rk, prefix, :fixed)
     training = _rk_frozen_training(parent(rk))
     unknown = setdiff(groups, keys(training))
     isempty(unknown) || error(
         "$prefix: `resample_groups` names $(sort!(collect(unknown))), which " *
         "is not a data column of the fitted model")
-    # Loops, not comprehensions: a closure over `new_data` compiles once per
-    # model's columns.
-    absent = Dict{Symbol,Any}()
-    for name in _rk_response_names(rk.plan)
+    # Scalar defaults must never fill a response omitted from the design.
+    # Use loops here so a closure over `new_data` need not compile per model.
+    absent = _rk_omitted_scalars(_rk_replay_scalars(rk), new_data)
+    for name in _rk_observed_names(rk.plan)
         haskey(training, name) && !_brm_df_has_column(new_data, name) &&
-            (absent[name] = _BRMAbsentResponse{eltype(training[name])}(name))
-    end
-    # A response the replay holds out is conditioned on without its values,
-    # like one its design omits.
-    for name in _rk_held_out_selection(parent(rk), held_out)
-        haskey(training, name) &&
             (absent[name] = _BRMAbsentResponse{eltype(training[name])}(name))
     end
     # A response the fit left unobserved stays unobserved on its replays, so a
@@ -183,12 +176,11 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         column isa _BRMAbsentResponse && (absent[name] = column)
     end
     merge!(absent, _rk_car_fitted_edges(parent(rk), new_data, training))
-    merge!(absent, _rk_omitted_scalars(_rk_replay_scalars(rk), new_data))
     data = _BRMReplayData(new_data, absent)
     rebound = _brm_rebind_brmi(parent(rk), data)
     _, fitted = _brm_resolve_constants(parent(rk); prefix)
     constants = Dict{Symbol,Any}(c.name => c.value for c in fitted)
-    plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, held_out, constants,
+    plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, constants,
         (_rk_completion_request(rk.plan), car_units), _rk_plan_inactive(rk.plan)),
         _BRMFrozenReplay(training, groups))
     retained = _rk_retained_program(rk)
@@ -206,7 +198,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     compatible = isempty(groups) && isempty(covariates)
     generated_design = if compatible
         fit = isnothing(rk.generated_design) ? rk : rk.generated_design.fit
-        (; fit, data=new_data, held_out)
+        (; fit, data=new_data)
     end
     replay = _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan, rk.model; program,
         source=brm_source(rk), model_plan=rk.model_plan, generated_design,
@@ -318,7 +310,7 @@ function _rk_generated_readout(rk)
         design = rk.generated_design
         isnothing(design) && return _rk_ordinary_readout(rk)
         original = _rk_generated_readout(design.fit)
-        backend = reprocess(original.backend, design.data; design.held_out)
+        backend = reprocess(original.backend, design.data)
         merge(original, (; backend, coordinates=_rk_bound_coordinate_names(backend)))
     end
 end
@@ -344,8 +336,8 @@ function _rk_ordinary_readout(rk)
         source = _brm_rebind_brmi(brmi, _RKResponseSubstitution(missing))
         # Conditioning the omitted responses can turn generated entries into
         # fitted ones. Keep their original coordinates for the draw transfer.
-        _rk_build_backend(source; held_out=_rk_held_out_names(rk.plan),
-            completions=_rk_completion_request(rk.plan), car_units=_rk_fitted_car_units(rk.plan))
+        _rk_build_backend(source; completions=_rk_completion_request(rk.plan),
+            car_units=_rk_fitted_car_units(rk.plan))
     end
     (; fit=rk, target=backend, backend, coordinates=_rk_layout_coordinate_names(backend),
         generator=_RKOnce())
@@ -413,7 +405,6 @@ function _rk_forecast_covariates(plan, resample_covariates, keep_observed; prefi
     names
 end
 _rk_value_completions(plan::_RKValuePlan) = plan.completions
-_rk_value_completions(plan::_RKHeldOutPlan) = _rk_value_completions(plan.parent)
 _rk_value_completions(plan) = ()
 
 # Coordinate names without the missing entries of the named covariates: a
@@ -495,11 +486,9 @@ _rk_same_bindings(a, b) = length(a) == length(b) &&
 
 _rk_replay_predictors(plan::_RKStructuralPlan) = plan.predictors
 _rk_replay_predictors(plan::_RKValuePlan) = plan.regression.predictors
-_rk_replay_predictors(plan::_RKHeldOutPlan) = _rk_replay_predictors(plan.parent)
 _rk_replay_predictors(_plan) = ()
 
 _rk_replay_responses(plan::_RKStructuralPlan) = plan.responses
-_rk_replay_responses(plan::_RKHeldOutPlan) = _rk_replay_responses(plan.parent)
 _rk_replay_responses(_plan) = ()
 
 # Latent values that belong to the training rows themselves (an exact GP's
@@ -521,7 +510,6 @@ end
 
 _rk_replay_buckets(plan::_RKStructuralPlan) = plan.ranef_buckets
 _rk_replay_buckets(plan::_RKValuePlan) = plan.regression.ranef_buckets
-_rk_replay_buckets(plan::_RKHeldOutPlan) = _rk_replay_buckets(plan.parent)
 _rk_replay_buckets(_plan) = ()
 
 # Plain blocks read their levels from a fit-role copy of the grouping column;
@@ -649,17 +637,16 @@ end
 # is the fit's `(completions, car_units)` to plan with.
 struct _RKFrozenPlanning
     brmi::Any
-    held_out::Any
     constants::Dict{Symbol,Any}
     extend::Any
     # The fit's activity decision (`_rk_plan_inactive`).
     inactive::Any
-    Base.@nospecializeinfer _RKFrozenPlanning(@nospecialize(brmi), held_out,
-            constants, extend, inactive) = new(brmi, held_out, constants, extend, inactive)
+    Base.@nospecializeinfer _RKFrozenPlanning(@nospecialize(brmi),
+            constants, extend, inactive) = new(brmi, constants, extend, inactive)
 end
 function (p::_RKFrozenPlanning)()
     constants = p.constants
-    plan = _brm_rk_plan(p.brmi; held_out=p.held_out, inactive=p.inactive,
+    plan = _brm_rk_plan(p.brmi; inactive=p.inactive,
         fitted_constants=(name, _source) -> get(constants, name, nothing))
     p.extend === nothing && return plan
     completions, car_units = p.extend
@@ -726,16 +713,10 @@ Base.@nospecializeinfer function _rk_car_fitted_edges(@nospecialize(brmi::BRMI),
     edges
 end
 
-# Every response the fit conditions on, held out or not.
-_rk_response_names(plan) = _rk_observed_names(plan)
-_rk_response_names(plan::_RKHeldOutPlan) = _rk_observed_names(plan.parent)
 # The responses without the placeholders, whose laws carry prior density
 # (`_rk_placeholder_names`). A scalar such a law reads is a prior input.
 _rk_data_response_names(plan) =
-    Tuple(setdiff(_rk_response_names(plan), _rk_placeholder_names(plan)))
-
-_rk_held_out_names(plan) = ()
-_rk_held_out_names(plan::_RKHeldOutPlan) = Tuple(sort!(collect(plan.held_out)))
+    Tuple(setdiff(_rk_observed_names(plan), _rk_placeholder_names(plan)))
 
 function _rk_resample_group_set(groups; prefix)
     groups === nothing && return Set{Symbol}()
@@ -1103,7 +1084,8 @@ function _rk_entry_weights_identity(line, definition)
     line
 end
 
-function _rk_identity_program(emitted::_RKEmittedProgram)
+function _rk_identity_program(emitted::_RKEmittedProgram, plan)
+    emitted = _rk_constant_literals(emitted, plan)
     lines = map(_rk_joint_identity_statement, _rk_program_statements(emitted))
     for (i, definition) in enumerate(emitted.defs)
         lines[i] = _rk_entry_weights_identity(lines[i], definition)
@@ -1372,7 +1354,6 @@ end
 # Follow formal arguments back to raw names for the design binder. A local
 # computation or an individual member has no such column in the outer model.
 function _rk_checked_prior_arrays!(inputs, plan, path="", callers=Any[])
-    plan isa _RKHeldOutPlan && return _rk_checked_prior_arrays!(inputs, plan.parent, path, callers)
     regression = plan isa _RKValuePlan ? plan.regression : plan
     if regression isa _RKStructuralPlan
         for entry in values(regression.prior_reads)
@@ -1456,7 +1437,7 @@ function _rk_identity_statements(rk)
     emitted = _rk_retained_program(rk)
     scalars = _rk_fitted_scalars(rk)
     reads = _rk_prior_reads(emitted, _rk_data_response_names(rk.plan), _rk_placeholder_names(rk.plan))
-    vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan, emitted, reads),
+    vcat(_rk_identity_program(emitted, rk.plan), _rk_generated_statements(rk.plan, emitted, reads),
         String["prior input: $name = $(repr(scalars[name]))"
             for name in sort!(collect(intersect(reads, keys(scalars))))])
 end
@@ -1544,9 +1525,9 @@ function rk_bound_data end
 # checkpoints of a model with such a callable hold.
 function _brm_rk_binding_identity(rk, tag; stable=true)
     emitted = _rk_retained_program(rk)
-    data = rk_bound_data(rk)
+    data = _rk_identity_data(rk)
     io = IOBuffer()
-    serialize(io, (format=1, program=_rk_identity_program(emitted),
+    serialize(io, (format=1, program=_rk_identity_program(emitted, rk.plan),
         callables=stable ? _brm_stable_bindings(emitted.bindings) : emitted.bindings,
         data=stable ? map(_brm_stable_value, data) : data,
         coordinates=_rk_bound_coordinate_names(rk)))
@@ -1560,9 +1541,9 @@ function _brm_rk_binding_parts(rk)
     emitted = _rk_retained_program(rk)
     digests(entries) = Pair{Symbol,String}[name => _brm_value_digest(_brm_stable_value(value))
         for (name, value) in entries]
-    (; format=2, program=_brm_value_digest(_rk_identity_program(emitted)),
+    (; format=2, program=_brm_value_digest(_rk_identity_program(emitted, rk.plan)),
        callables=digests(emitted.bindings),
-       data=digests(pairs(rk_bound_data(rk))),
+       data=digests(pairs(_rk_identity_data(rk))),
        coordinates=_brm_value_digest(_rk_bound_coordinate_names(rk)))
 end
 
