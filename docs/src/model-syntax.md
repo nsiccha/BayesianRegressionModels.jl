@@ -415,9 +415,12 @@ member's formula can carry its own terms beside that margin, as in
 `effect(shift, Intercept) ~ Normal(0, 1)` then sets that member's intercept
 prior.
 
-The member can also set the between-site SD prior of its own margin:
+The member can also set the between-site SD prior of its own margin. Here each
+meter's site effects are measured against its own residual `scale`:
 
-```julia
+```@eval
+Main.BRMDocsComparisons.comparison(
+    Main.BRMDocsComparisons.example_module(:MemberMarginGuide), raw"""
 @brm function meter(setting)
     scale ~ LogNormal(log(0.5), 1)
     shift ~ 1 + (1 | parentblock(:p) | setting.site)
@@ -427,11 +430,26 @@ The member can also set the between-site SD prior of its own margin:
     end
     return shift
 end
+
+network = @brm begin
+    sigma ~ Exponential(1)
+    level ~ 1 + (1 | p | site)
+    for setting in settings
+        meters[setting.id] ~ meter(setting)
+    end
+    sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
+    y .~ Normal.(level, sigma)
+end
+
+settings = [(id=:left, site=["north", "south"], y=[0.1, 0.4]),
+            (id=:right, site=["south", "north", "south"], y=[0.2, 0.1, 0.5])]
+model = network((; settings, site=["north", "south"], y=[0.3, -0.1]))
+""", :model; title="Meters sharing one random-effect budget", require_stan=true)
 ```
 
-With `sd(:, p) ~ r2d2(...; reference_scale=sigma)` in the parent, every
-member's margin shares the block's one `R2` and is measured against that
-member's `scale`; a member without a statement keeps `sigma`. The reference
+Every member's margin shares the one `R2` of the parent's
+`sd(:, p) ~ r2d2(...)` and is measured against that member's `scale`; a
+member without a statement keeps the parent's `sigma`. The reference
 can be a parameter or assignment of the member, a record field, a component
 input or a number, and the statement can sit under `if setting.flag`. When the
 parent gives no block-wide R2D2 prior, the same address takes a full
