@@ -35,7 +35,8 @@ function _rk_density_sum(F, arguments::Tuple, value)
     # Only extents enter the validation helper, so it does not obscure a
     # law argument's elementwise footprint or numerical arithmetic.
     lengths = [:($arg isa Real ? length($value) : length($arg)) for arg in arguments]
-    indices = Expr(:call, GlobalRef(BRM, :_brm_density_indices), :(length($value)), lengths...)
+    indices = Expr(:call, GlobalRef(BRM, :_brm_density_indices), :(length($value)),
+        Expr(:tuple, lengths...))
     quote
         density_indices = $indices
         density_terms = ReactiveKernels.plate(density_indices) do j
@@ -107,7 +108,8 @@ function ReactiveKernelsPPL.sampling_distribution_graph(
     vector = _rk_family_by_score(Fs, Ar, Nm, :(value[j]), at...)
     (scalar === nothing || vector === nothing) && return nothing
     lengths = [:($port isa Real ? length(value) : length($port)) for port in ports]
-    indices = Expr(:call, GlobalRef(BRM, :_brm_density_indices), :(length(value)), lengths...)
+    indices = Expr(:call, GlobalRef(BRM, :_brm_density_indices), :(length(value)),
+        Expr(:tuple, lengths...))
     body = quote
         if value isa Real
             $scalar

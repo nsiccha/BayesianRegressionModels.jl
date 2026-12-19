@@ -123,12 +123,14 @@ function _brm_lower_floor(F)
 end
 _brm_effective_lower(lo::Real, floor::Real) = max(lo, floor)
 _brm_effective_lower(lo, floor::Real) = max.(lo, floor)
-_brm_lower_at(lo::Real, _) = lo
-_brm_lower_at(lo, j) = lo[j]
-_brm_lower_slice(lo::Real, _) = lo
-_brm_lower_slice(lo, rows) = view(lo, rows)
-_brm_lower_sum(lo::Real, n) = n * lo
-_brm_lower_sum(lo, _) = sum(lo)
+# Recorded sources (`@_brm_source`), as are the maps below that the RK
+# geometries of lower-bounded shares call, so that `cpp_source` translates them.
+@_brm_source _brm_lower_at(lo::Real, j) = lo
+@_brm_source _brm_lower_at(lo, j) = lo[j]
+@_brm_source _brm_lower_slice(lo::Real, rows) = lo
+@_brm_source _brm_lower_slice(lo, rows) = view(lo, rows)
+@_brm_source _brm_lower_sum(lo::Real, n) = n * lo
+@_brm_source _brm_lower_sum(lo, n) = sum(lo)
 
 function _rk_lower_completion_law(d::_BRMPreparedExpr)
     spec = _brm_lower_parts(d)
@@ -186,7 +188,7 @@ end
 # A singleton is exactly its residual, including an endpoint admitted by the
 # law. With two or more entries the slack must be strictly positive: there is
 # no full-dimensional continuous simplex at zero slack.
-function _brm_lower_shares_valid(total, lo, n)
+@_brm_source function _brm_lower_shares_valid(total, lo, n)
     slack = total - _brm_lower_sum(lo, n)
     isfinite(slack) && (n == 1 ? slack >= 0 : slack > 0)
 end
@@ -199,7 +201,7 @@ function _brm_lower_grouped_valid(ends, residuals, lo)
     end
     true
 end
-function _brm_shares_values(y::AbstractVector, total::Real, lo)
+@_brm_source function _brm_shares_values(y::AbstractVector, total::Real, lo)
     n = length(y) + 1
     n == 1 && return [total + zero(eltype(y))]
     slack = total - _brm_lower_sum(lo, n)
@@ -209,7 +211,7 @@ function _brm_shares_values(y::AbstractVector, total::Real, lo)
         (isfinite(_brm_lower_at(lo, j)) ? _brm_lower_at(lo, j) : 0.) for j in 1:n]
     _brm_shares_values(y, slack) .+ lo
 end
-function _brm_lower_shares_logjac(y, total, lo)
+@_brm_source function _brm_lower_shares_logjac(y, total, lo)
     n = length(y) + 1
     _brm_lower_shares_valid(total, lo, n) || return -Inf
     n == 1 && return zero(eltype(y))
@@ -226,7 +228,7 @@ function _brm_shares_coordinates(x, lo)
         "shares values must be strictly above their row lower bounds"))
     _brm_shares_coordinates(x .- lo)
 end
-function _brm_grouped_shares_values(y::AbstractVector, ends, residuals, lo)
+@_brm_source function _brm_grouped_shares_values(y::AbstractVector, ends, residuals, lo)
     out = similar(y, last(ends))
     start, coordinate = 1, 1
     for (k, stop) in enumerate(ends)
@@ -246,7 +248,7 @@ function _brm_grouped_shares_coordinates(x, ends, lo)
     end
     out
 end
-function _brm_lower_grouped_logjac(y, ends, residuals, lo)
+@_brm_source function _brm_lower_grouped_logjac(y, ends, residuals, lo)
     result = zero(eltype(y))
     start, coordinate = 1, 1
     for (k, stop) in enumerate(ends)

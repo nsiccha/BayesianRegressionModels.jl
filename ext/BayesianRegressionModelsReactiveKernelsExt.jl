@@ -279,16 +279,21 @@ ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMCellStickDirichl
 # each group of K entries packs its shares' K - 1 coordinates, group after
 # group (SBBRMI's `y_shares`), and BRM's maps put the entries on their
 # residuals. The log-Jacobian is each group's `sum(log.(x)) - log(residual)`,
-# as on SBBRMI. The packed extent is the entries less one per group.
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMGroupedShares}, args, shape) =
+# as on SBBRMI. The packed extent is the entries less one per group. The map
+# and its log-Jacobian are `@kernel` graphs naming every argument, over BRM's
+# `@_brm_source` map, so RKPPL composes them into the program and `cpp_source`
+# translates them.
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMGroupedShares}, args, shape)
+    inputs = (:u, :shape, :ends, :residuals, ntuple(j -> Symbol(:argument_, j), length(args) - 2)...)
+    values = GlobalRef(BRM, :_brm_grouped_shares_values)
     ReactiveKernelsPPL.ParameterGeometry(shape,
         :(last($(args[1])) - length($(args[1]))); support=:positive,
-        constrain=(u, shape, ends, residuals, rest...) ->
-            BRM._brm_grouped_shares_values(u, ends, residuals),
+        constrain=_rk_density_spec(inputs, :($values(u, ends, residuals))),
         unconstrain=(x, shape, ends, residuals, rest...) ->
             _brm_grouped_shares_unconstrain(x, ends, residuals),
-        logjac=(u, shape, ends, residuals, rest...) ->
-            sum(log, BRM._brm_grouped_shares_values(u, ends, residuals)) - sum(log, residuals))
+        logjac=_rk_density_spec(inputs,
+            :(sum(log.($values(u, ends, residuals))) - sum(log.(residuals)))))
+end
 
 # Values whose groups do not sum to their residuals are no point of the
 # latent: refused, never rescaled.
@@ -340,8 +345,11 @@ ReactiveKernelsPPL.sampling_draw(::Random.AbstractRNG, ::BRM._BRMCarShared) =
         "shared coordinates have a density and no generator"))
 
 # A non-centered completion's group term (`BRM._BRMGroupShareWeight`): the
-# observed placeholder carries no information, the weight is the density.
+# observed placeholder carries no information, the weight is the density. The
+# same density as a graph, so that the C++ entries read it.
 ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMLogWeight, _placeholder) = d.weight
+ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMLogWeight}, args::Tuple) =
+    length(args) == 1 ? _rk_density_spec((:value, :weight), :weight) : nothing
 
 ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMLowerLaw, x) = BRM.Distributions.logpdf(d, x)
 # The normalized lower-bounded law is the truncated distribution, one draw per
@@ -378,15 +386,19 @@ end
 ReactiveKernels.@kernel function _lower_constrain_2(u, shape, lo, argument_1, argument_2)
     return _lower_constrain_0(u, shape, lo)
 end
+# A scalar or matrix latent takes its map from the same graph builder, and every
+# shape its log-Jacobian `sum(u)`: no endpoint is a Julia callback.
 function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerLaw}, args, shape)
+    inputs = (:u, :shape, :lo, ntuple(j -> Symbol(:argument_, j), length(args) - 1)...)
     constrain = length(shape) == 1 ?
         (_lower_constrain_0, _lower_constrain_1, _lower_constrain_2)[length(args)] :
-        ((u, shape, lo, rest...) -> isempty(shape) ? lo + exp(only(u)) : reshape(lo .+ exp.(u), shape))
+        _rk_density_spec(inputs, isempty(shape) ? :(lo + exp(only(u))) :
+            :(reshape(lo .+ exp.(u), shape)))
     ReactiveKernelsPPL.ParameterGeometry(shape,
         isempty(shape) ? 1 : Expr(:call, :*, (:(length($axis)) for axis in shape)...); support=:real,
         constrain,
         unconstrain=(x, shape, lo, rest...) -> isempty(shape) ? [log(x - lo)] : vec(log.(x .- lo)),
-        logjac=(u, shape, rest...) -> sum(u))
+        logjac=_rk_density_spec(inputs, :(sum(u))))
 end
 
 # A `family_by` prior (src/rk_family_by.jl): each entry on its selected law's
@@ -429,11 +441,17 @@ function ReactiveKernelsPPL.sampling_geometry(
         logjac=transform(:_brm_family_by_logjac; jacobian=true))
 end
 
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerShares}, args, shape) =
+# Lower-bounded shares, alone and grouped: `@kernel` endpoints over BRM's
+# `@_brm_source` maps (src/lower_bounded_shares.jl), as for the shares above.
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerShares}, args, shape)
+    inputs = (:u, :shape, :n, :total, :lo, ntuple(j -> Symbol(:argument_, j), length(args) - 3)...)
+    values = GlobalRef(BRM, :_brm_shares_values)
+    logjac = GlobalRef(BRM, :_brm_lower_shares_logjac)
     ReactiveKernelsPPL.ParameterGeometry((args[1],), :($(args[1]) - 1); support=:real,
-        constrain=(u, shape, n, total, lo, rest...) -> BRM._brm_shares_values(u, total, lo),
+        constrain=_rk_density_spec(inputs, :($values(u, total, lo))),
         unconstrain=(x, shape, n, total, lo, rest...) -> _brm_lower_shares_unconstrain(x, total, lo),
-        logjac=(u, shape, n, total, lo, rest...) -> BRM._brm_lower_shares_logjac(u, total, lo))
+        logjac=_rk_density_spec(inputs, :($logjac(u, total, lo))))
+end
 function _brm_lower_shares_unconstrain(x, total, lo)
     isapprox(sum(x), total; rtol=1e-8) || throw(ArgumentError("shares values must sum to their total"))
     all(j -> x[j] >= BRM._brm_lower_at(lo, j), eachindex(x)) ||
@@ -450,11 +468,16 @@ end
     end
     result
 end
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerGroupedShares}, args, shape) =
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerGroupedShares}, args, shape)
+    inputs = (:u, :shape, :ends, :residuals, :lo,
+        ntuple(j -> Symbol(:argument_, j), length(args) - 3)...)
+    values = GlobalRef(BRM, :_brm_grouped_shares_values)
+    logjac = GlobalRef(BRM, :_brm_lower_grouped_logjac)
     ReactiveKernelsPPL.ParameterGeometry(shape, :(last($(args[1])) - length($(args[1]))); support=:real,
-        constrain=(u, shape, ends, residuals, lo, rest...) -> BRM._brm_grouped_shares_values(u, ends, residuals, lo),
+        constrain=_rk_density_spec(inputs, :($values(u, ends, residuals, lo))),
         unconstrain=(x, shape, ends, residuals, lo, rest...) -> _brm_lower_grouped_unconstrain(x, ends, residuals, lo),
-        logjac=(u, shape, ends, residuals, lo, rest...) -> BRM._brm_lower_grouped_logjac(u, ends, residuals, lo))
+        logjac=_rk_density_spec(inputs, :($logjac(u, ends, residuals, lo))))
+end
 function _brm_lower_grouped_unconstrain(x, ends, residuals, lo)
     start = 1
     for (k, stop) in enumerate(ends)

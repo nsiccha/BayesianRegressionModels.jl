@@ -657,14 +657,23 @@ end
 @noinline _brm_shares_length_error(m, n) = throw(DimensionMismatch(
     "a `shares(total)` cell latent has $n entries in this cell; its law has an " *
     "argument of length $m"))
+# Its ReactiveKernels translation: the same error with a fixed message, since
+# `cpp_source` formats no strings.
+@_brm_translation _brm_shares_length_error(m, n) = throw(DimensionMismatch(
+    "a `shares(total)` cell latent's law has an argument whose length differs " *
+    "from the latent's"))
 
 # Density graphs validate only extents here; active law arguments remain
-# visible as elementwise reads in the graph's plate.
-function _brm_density_indices(n::Integer, lengths::Integer...)
+# visible as elementwise reads in the graph's plate. The law arguments' extents
+# come as one tuple, so the method has a recorded source that `cpp_source`
+# translates: a provided source takes a fixed number of arguments. The range is
+# `1:n`; ReactiveKernels' C++ does not translate `Base.OneTo(n)` yet (snag
+# ReactiveKernels `cpp-source-base-ff66877a`).
+@_brm_source function _brm_density_indices(n::Integer, lengths::Tuple)
     for m in lengths
         m == n || _brm_shares_length_error(m, n)
     end
-    Base.OneTo(n)
+    1:n
 end
 
 # ---- A completion with group totals: `mi(x)::shares(total, rows) ~ Law(…)` ---
@@ -852,7 +861,7 @@ end
 
 # The values of the grouped entries from their coordinates (`K - 1` per group
 # of `K`), and back (brm_start, the RK geometry, tests).
-function _brm_grouped_shares_values(y::AbstractVector{<:Real}, ends, residuals)
+@_brm_source function _brm_grouped_shares_values(y::AbstractVector{<:Real}, ends, residuals)
     out = similar(y, ends[end])
     start, coordinate = 1, 1
     for (k, stop) in enumerate(ends)
