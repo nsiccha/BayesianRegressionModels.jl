@@ -12,6 +12,33 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.70
+
+- `adaptive_centering_problem` adapts population coefficients whose prior
+  scale is a parameter, on SBBRMI and RKBRMI (snag adaptive-centrin-fe1c24fa,
+  decision `0ff037u`). Each coefficient is one cell, centred on its prior
+  location at its prior scale: an R2D2 coefficient (whole-predictor, or under
+  a joint `include = (:population, :contrasts)` budget), a `Normal(m, s)`
+  coefficient whose `s` is sampled or a product, quotient or power of sampled
+  positives (SBBRMI; RKBRMI takes only a literal or data scale there), and a
+  Horseshoe coefficient (its standardized draw, target 0). Numeric slopes,
+  factor levels and categorical contrasts are covered. A coefficient with a
+  constant or data scale has no cell; one whose prior does not compile keeps
+  its frame and is named in one warning. Before, these coefficients stayed in
+  their emitted frame whatever the posterior geometry.
+- Population cells come first in the wrapper's pair order, so
+  `centeredness` vectors, `adaptive_centering_controls` rows
+  (`family = :pop`, with `margin`, `term` and the prior `location`) and
+  checkpoints of a model with such coefficients gain these cells in front.
+  **Breaking:** a checkpoint or `centeredness` vector written for such a model
+  by an earlier BRM no longer matches; pass `population = false` (new keyword,
+  both backends) to keep the earlier cells and order. A random-effect cell
+  centred on a coefficient reads that coefficient's model value.
+  `:midpoint` leaves population cells at their compiled frame.
+- `adaptive_centering_cells` lists the population cells first
+  (`family = :pop`, their log scale as atoms and `location = (; constant)`),
+  and takes `population` too; its docstring states their map.
+
 ## 0.3.69
 
 - `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings
