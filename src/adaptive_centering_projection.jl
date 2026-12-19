@@ -236,10 +236,17 @@ function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate;
     # depend on another predictor and therefore need not be data columns.
     terms = Tuple(t for t in _brm_additive_terms(rhs) if
                   !_brm_prepares_term(t) && !(t isa ExprColumn{typeof(offset)}))
+    # A term with no data columns (a covariate computed from parameters, a
+    # gathered latent field) has no numeric design to project, and its
+    # coefficient's summand moves with that model value: the cells project the
+    # predictor's data columns alone. Before, such a term left the predictor
+    # without any design, so the cells projected none of its data columns.
+    data_columns(term; cellmeans) = something(_brm_design_columns(term; cellmeans), ())
     design = _brm_population_design(predictor, terms, context.data,
                                     get(context.target_obs, predictor, nothing);
                                     fallback_row_source=isnothing(row_source) ? nothing :
-                                        () -> row_source)
+                                        () -> row_source,
+                                    population_columns=data_columns)
     isnothing(design) && return out
     names = popcoefnames(brmi, predictor)
     for column in design.columns
