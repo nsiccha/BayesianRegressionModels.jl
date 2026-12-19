@@ -948,7 +948,13 @@ const PINS = [
     # instead of -1 (test/laplace_shared_prefix.jl). It also contains 63cfa9f0, the
     # guarded slot of a union that carries a boxed value (Enzyme snag
     # ordinary-reverse-0594d051; "dormant branch" in test/nlme_svi_owned.jl).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "6dc0c7a9c1cbfd99c397c9b4af5e32228821ff4e"),  # dogfood
+    # a4c896f4 (0.13.224) / libEnzyme f281abbb contains 6dc0c7a9 and registers
+    # `union_return_null_box` (Enzyme snag dogfood-runtime-d7aa5f73): Reverse
+    # differentiates a reduction over a generator, which returns a union stored
+    # unboxed. The caller-defined `sum_of(exp(dg[k]) for k in 1:n3)` in
+    # test/model_comprehensions.jl otherwise stops with an
+    # EnzymeRuntimeActivityError.
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "a4c896f47f4a6e01bbc79277f88f6e56e460f891"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag
