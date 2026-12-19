@@ -2824,8 +2824,29 @@ function _adaptive_population_coordinate(descriptor, logical, coefficient, unc_n
                                                  coefficient)
     (resolved.recovered || length(resolved.coordinates) != 1 ||
      resolved.output.kind !== :parameter ||
-     !isempty(resolved.output.constraints)) && return 0
+     !_adaptive_unbounded_element(descriptor, resolved.output, coefficient)) && return 0
     only(resolved.coordinates)
+end
+
+# Whether coefficient `coefficient` of population output `o` is declared without
+# a bound. A bound on some coefficients declares the vector with one bound per
+# coordinate, the others infinite (`_sb_vector_prior_bound`), and Stan's
+# transform is the identity on those: their coordinates are the values. Before,
+# any bound on the vector, such as a positive factor loading, left every
+# coefficient of the predictor out of the cells' locations.
+function _adaptive_unbounded_element(descriptor, o::BRMOutput, coefficient)
+    isempty(o.constraints) && return true
+    issubset(keys(o.constraints), (:lower, :upper)) || return false
+    j = isnothing(o.labels) ? nothing : findfirst(==(coefficient), o.labels)
+    for (side, unbounded) in ((:lower, -Inf), (:upper, Inf))
+        haskey(o.constraints, side) || continue
+        value = _brm_constraint_value(descriptor, o, side)
+        value isa Real && value == unbounded && continue
+        value isa AbstractVector{<:Real} && j !== nothing && length(value) == length(o.labels) &&
+            value[j] == unbounded && continue
+        return false
+    end
+    true
 end
 
 # Hierarchical centring of random-effect cells (Gelfand, Sahu and Carlin 1995).

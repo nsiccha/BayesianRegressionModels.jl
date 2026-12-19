@@ -12,6 +12,34 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.70
+
+- Per-group fields shared, and correlated, across predictors of different
+  families (a linear model of coregionalisation) are written as latent fields
+  with loadings: `f ~ 0 + hsgp(day; by=person)` with no likelihood of its own,
+  gathered onto each predictor's rows (`f_on = f[pos_on]`) and read there as a
+  term whose population coefficient is that predictor's loading
+  (`test/shared_latent_fields.jl`). Both backends give one density, and these
+  fixes make the route complete:
+  - Adaptive centring keeps a predictor's data columns' projection beside a
+    model-valued column (a gathered field, or a covariate computed from
+    parameters), in `adaptive_centering_cells` on both backends and in
+    `rk_centering_cells`. Before, such a column left the native rows without
+    any projection, and `rk_centering_cells` threw (it froze the design, which
+    reads a parameter).
+  - A bound on some of a predictor's coefficients (a positive loading) leaves
+    the others in the cells' locations: SBBRMI's rows read each coefficient's
+    own bound, and `rk_centering_cells` reads the split scalar coefficients
+    (`pop_<lp>.beta_pop_<j>`). Before, SBBRMI's random-effect cells of that
+    predictor had no location, and the chart skipped them.
+  - A whole-predictor `r2d2` budget over a model-valued column divides its
+    scale by that column's variance per draw on RKBRMI too, as SBBRMI does.
+    Before, RKBRMI refused to build it (`Cannot convert Missing to Float64`).
+- A tuple `by=(a, b)` on `hsgp` or another structured term is refused with its
+  reason (`by=` takes one grouping column) and, for `hsgp`, the shared-field
+  route. Before, it failed with "expects a data-column argument" or a
+  `MethodError`.
+
 ## 0.3.69
 
 - `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings

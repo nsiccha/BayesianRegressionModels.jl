@@ -329,18 +329,20 @@ end
 # (planned alongside, in `parameters`/`vector_parameters`); `tau` is a
 # sampled half-Normal name or the data `tau_bsv` literal; `overrides`
 # maps explicit-Normal addressees to (location, scale) — those columns
-# keep their own scale and leave the simplex (share 0).
+# keep their own scale and leave the simplex (share 0). `allocation` maps
+# each addressee to its columns' share indices. The variances a column's
+# scale divides by are emitted with it (`_rk_ast_r2d2_scale`): a data
+# column's from its fit-role twin, a model-valued column's per draw.
 struct _RKR2D2Prior
     predictor::Symbol
     r2::Symbol
     phi::Symbol
     tau::Union{Symbol,Float64}
     overrides::Dict{Symbol,Tuple{Float64,Float64}}
-    allocation::Dict{Symbol,Tuple{Vector{Int},Vector{Float64}}}
+    allocation::Dict{Symbol,Vector{Int}}
 end
 _RKR2D2Prior(predictor, r2, phi, tau, overrides) =
-    _RKR2D2Prior(predictor, r2, phi, tau, overrides,
-        Dict{Symbol,Tuple{Vector{Int},Vector{Float64}}}())
+    _RKR2D2Prior(predictor, r2, phi, tau, overrides, Dict{Symbol,Vector{Int}}())
 
 # Per-coefficient structured Horseshoe (SB `effect(lp, coef) ~ Horseshoe(...)`
 # mirror, SB-literal per-coefficient tau). One per horseshoe addressee; an
@@ -6648,8 +6650,10 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
             "`effect($target, $(term.addressee)) ~ Normal(0, s)` " *
             "(share-0 override) or use full-rank coding")
     end
-    allocation = Dict(addressee => (r2plan.share_indices[idxs],
-        Float64[var(design.columns[i].values) for i in idxs])
+    # Only the share indices: a model-valued column (a covariate computed from
+    # parameters, a gathered latent field) has no values here, so its variance
+    # is the program's, per draw, as SBBRMI's `brm_col_variances`.
+    allocation = Dict(addressee => r2plan.share_indices[idxs]
         for (addressee, idxs) in groups)
     (; prior=_RKR2D2Prior(target, r2_name, phi_name, tau, overrides, allocation),
         scalars, phi)
