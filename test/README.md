@@ -157,6 +157,9 @@ julia --project=test test/prior_entrywise.jl
 enclosing scope while a second `for` reads the first loop's variables.
 It compares the input names and likelihoods before and after renaming an
 iterator, including a plate that reads both a vector and its current entry.
+A plate cell that sums a model matrix and vector over lags, at positions its
+index computes, must prepare under strict type stability and match a plain
+Julia density and its finite-difference gradient under Enzyme Reverse.
 
 `prediction_trace_reuse.jl` counts Stan traces in draw transport and population
 projection: one lazy trace per model or plan, none for stored descriptors.
