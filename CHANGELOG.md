@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.70
+
+- `rk_centering_cells(rk)` charts an `|ID|` block shared by predictors on
+  different row sets, each reading its levels through its own grouping column
+  with the same labels: `a ~ 1 + x + (1 | p | a_g)` beside
+  `b ~ 0 + x + (1 | p | b_g)`, one block over the columns' joint labels, at
+  top level and in record members. Before, every cell of such a block was in
+  `c.skipped` ("its terms read different level indices"), so a chart route
+  charted none of its effects. The native rows (`adaptive_centering_cells`)
+  project nothing on a joined block's levels, so each term is centred on its
+  matched population coefficient alone, at every level, or on 0 without one,
+  and the chart reads that same location; the endpoints equal the rows' map,
+  natively and in the emitted Python/JAX module
+  (`test/rk_centering_cells.jl`, `test/rk_member_centering.jl`).
+- A random-effect block's `c.design[key]` gains `level_indices`, the per-row
+  level index of each term. A joined block's terms read one per predictor,
+  each into the joint level table; its `level_index` is then `nothing`.
+  Otherwise `level_index` is the one index every term reads, as before.
+
 ## 0.3.69
 
 - `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings
