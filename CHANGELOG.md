@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.71
+
+- FOCE and FOCEI fit a `@plate` model whose Gaussian scale varies by subject,
+  such as `log(sigma) ~ 1 + (1 | subject)` with
+  `y[i] ~ normal(mu[i], sigma[i])` in the cell. Before, the observation moments
+  stopped with "`y.scale` has 3 entries for a plate cell with 2 observations":
+  each cell's scale was the whole `sigma` vector instead of `sigma[i]`.
+- **Breaking:** RKBRMI and the NLMEEstimation extension need
+  ReactiveKernelsPPL 0.2.76 or later, which reads a linked scale per cell in a
+  plate cell's observation record. Move its pin with the BRM pin.
+
 ## 0.3.70
 
 - `cpp_entry`, `cpp_source`, `entry_kernel` and the R and WebAssembly bindings

@@ -733,6 +733,9 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # RKPPL 0.2.70 (713c8eb3) reads an operator broadcast written as a function,
 # `(-).(x)`, inside a response as `.-x`. RKBRMI writes a model value's
 # negation that way (test/rk_fused_negation.jl).
+# RKPPL 0.2.76 (21740126) gives a dotted `@plate` cell's observation record
+# the cell's own linked scale, `sigma[i]` of `sigma = exp.(log_sigma)`, not
+# the whole vector (test/nlme_estimation_ext.jl, per-cell Gaussian scales).
 # RKPPL 0.2.78 (cd46ffc5) translates a plate's joint cell latents to C++: a
 # cell latent whose geometry gives `@kernel` endpoints, such as BRM's cell
 # `Dirichlet` (test/rk_cpp_cells.jl).
