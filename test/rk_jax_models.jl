@@ -398,7 +398,7 @@ end
     datasets = (station_daily_data(6), station_daily_data(2; sigma_scale = 0.2, period = 300.0),
         station_daily_data(12; station_scale = 0.5))
     rks = [RKBRMI(JMS.station_daily(d)) for d in datasets]
-    @test allequal(string(rk.model.program) for rk in rks)
+    @test allequal(rk_program_text(rk.model) for rk in rks)
     src = jax_source(rks[1].model, rk_bound_plan(rks[1]))
     @test src isa JAXSource
     @test all(rk -> without_layout_constants(jax_source(rk.model, rk_bound_plan(rk))) ==
@@ -477,7 +477,7 @@ car_data(area, from, to) = (; area, from, to, y = 0.2 .* sin.(1:length(area)),
     for (model, graphs) in ((JaxCarModels.icar, (path5, path3, island)),
             (JaxCarModels.bym2, (path5, path3, two, island)))
         rks = [RKBRMI(model(d)) for d in graphs]
-        @test allequal(string(rk.model.program) for rk in rks)
+        @test allequal(rk_program_text(rk.model) for rk in rks)
         src = jax_source(rks[1].model, rk_bound_plan(rks[1]))
         @test src isa JAXSource
         @test all(rk -> without_layout_constants(jax_source(rk.model, rk_bound_plan(rk))) ==

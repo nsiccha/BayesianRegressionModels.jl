@@ -1171,7 +1171,9 @@ end
         x5=[3.0, 1.0, 2.0, 5.0], scale=2.0, other=4.0)
     rk = RKBRMI(brm(body(:(scale / other), :other); mod=ScopedFieldModels)(train))
     written = RKBRMI(brm(body(0.5, 4.0); mod=ScopedFieldModels)(train))
-    data, expected = BRM._rk_identity_data(rk), rk_bound_data(written)
+    # Read the literal model's columns directly. Its executable graph also
+    # takes captured functions, which the checkpoint hashes as callables.
+    data, expected = BRM._rk_identity_data(rk), rk_bound_plan(written).columns
     @test length(data) == 20
     @test collect(keys(data)) == collect(keys(expected))
     @test all(name -> isequal(data[name], expected[name]), keys(expected))

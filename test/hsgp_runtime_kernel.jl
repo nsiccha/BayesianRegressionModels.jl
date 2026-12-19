@@ -18,6 +18,7 @@ using LogDensityProblems
 using Enzyme, WarmupHMC
 using DifferentiationInterface: AutoEnzyme
 using Distributions: Normal, LogNormal
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 
 const BRM = BayesianRegressionModels
 const RUNTIME = get(ENV, "BRM_GP_RUNTIME", "1") != "0"
@@ -29,7 +30,7 @@ kernel_df(; n=14, kernel=1, kk=7, shift=0.0) = begin
 end
 sbb(brmi) = SBBRMI(brmi; mod=@__MODULE__)
 code_of(sb) = StanBlocks.stan_code(sb.model)
-rk_program(rk) = string(rk.model.program)
+rk_program(rk) = rk_program_text(rk.model)
 enzyme_problem(rk) = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
 
 # The sine kernels in code order, and the literal terms they must reproduce.

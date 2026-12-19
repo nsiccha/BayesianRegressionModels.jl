@@ -23,6 +23,7 @@ using Enzyme, WarmupHMC
 using DifferentiationInterface: AutoEnzyme
 using SpecialFunctions: gamma
 using Distributions: Normal, LogNormal, LKJCholesky
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 
 const BRM = BayesianRegressionModels
 const MATERN_RUNTIME = get(ENV, "BRM_GP_RUNTIME", "1") != "0"
@@ -297,7 +298,7 @@ rk_draw(rk, u) = ReactiveKernelsPPL.constrain(rk.model.layout, u).mu
         block = only(BRM._rk_adaptive_hsgp_blocks(rk))
         @test only(block.length_scale_lower) ≈
             BRM._BRM_HSGP_FLOOR_CONSTANTS[cov] / 1.75 * ref_exp_quad_floor(fit[2], 7) rtol=1e-12
-        push!(programs, string(rk.model.program))
+        push!(programs, rk_program_text(rk.model))
     end
     @test allequal(programs)
     @test !occursin("matern", string(RKBRMI(matern_builder(:exp_quad)(df)).model.program))

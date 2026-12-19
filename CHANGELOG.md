@@ -33,6 +33,10 @@ instead of failing at run time.
   arguments, keywords and simple type annotations. Macros, varargs, `where`
   clauses and closures that assign captured variables are not supported in
   such a definition. Bind any other function as a separately named leaf.
+- `rk_bound_data(rk)` now includes captured functions after the data, under
+  internal names. Pass the whole record to `ReactiveKernels.prepare`.
+  `brm_descriptor(rk).inputs` lists only the data. Checkpoints still identify
+  functions by their callable definitions.
 - Provider kernels with named endpoints such as `child(x).locations()` use
   `ReactiveKernels.kernel_from_expr`.
 - **Breaking:** RKBRMI requires ReactiveKernels 0.2.178 or later for type

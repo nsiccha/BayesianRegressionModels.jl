@@ -6,7 +6,7 @@ function filter_calibration(fit; scale, basis, inputs, max_reflections, maxiter,
     inputs = Tuple(Symbol.(inputs))
     observations = Tuple(BRM._rk_conditioned_names(rk.plan))
     names = PPL.filter_parameter_names(BRM._rk_target_model(rk);
-        observations, inputs, data=BRM.rk_bound_data(rk))
+        observations, inputs, data=BRM._rk_data_inputs(rk))
     isempty(names) && throw(ArgumentError("BRM filter learning: no static parameters to learn"))
     posterior = PPL.carry_smc(fit.state; parameters=names,
         calibration_id=fit.binding_id, scale, basis, max_reflections, maxiter, progress)

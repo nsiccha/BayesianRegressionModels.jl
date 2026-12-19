@@ -1530,8 +1530,9 @@ end
 The bound inputs of `rk`'s executable graph for its own data: pass them as
 `bound=` to `ReactiveKernels.prepare(rk.model.spec; have=(:unconstrained,
 keys(bound)...), want, bound)`. For [`reprocess`](@ref)'d backends these are
-the new data's inputs with the training preprocessing frozen. They are the
-columns of [`rk_bound_plan`](@ref)`(rk)`. On a `resample_groups` replay they
+the new data's inputs with the training preprocessing frozen. They are
+the columns of [`rk_bound_plan`](@ref)`(rk)`, then each function the program
+captures, under an internal name. On a `resample_groups` replay they
 bind the design's levels of the resampled groupings, so they pack the replay's
 own coordinates, not the fit's; the inputs of a cut at a draw of the fit come
 from [`rk_design_binder`](@ref). Implemented by the ReactiveKernels package
@@ -1552,6 +1553,10 @@ The one-argument method returns the native graph's inputs; use this two-argument
 method to collect inputs for the emitted module.
 """
 function rk_bound_data end
+
+# The data among `rk_bound_data(rk)`, without the functions the program
+# captures. Identities hash those by what they compute, as `callables`.
+function _rk_data_inputs end
 
 # The identity of the density a backend binds: its emitted program and
 # callables, its complete bound inputs (data and frozen preprocessing, not a

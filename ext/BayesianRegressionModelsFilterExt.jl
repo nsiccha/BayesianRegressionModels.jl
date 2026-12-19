@@ -50,7 +50,7 @@ function BRM.brm_filter(model::Union{BRM.BRMI,BRM.RKBRMI}; parameters=nothing,
     observations = Tuple(BRM._rk_conditioned_names(rk.plan))
     inputs = Tuple(Symbol.(inputs))
     source = BRM._rk_target_model(rk)
-    columns = BRM.rk_bound_data(rk)
+    columns = BRM._rk_data_inputs(rk)
     select(point) = PPL.filter_parameters(source, constrained(rk, point);
         observations, inputs, data=columns)
     if ensemble === nothing
