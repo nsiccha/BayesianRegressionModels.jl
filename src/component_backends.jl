@@ -242,6 +242,9 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
     nothing
 end
 
+# State keys for repeated component calls use the fitted member order.
+_brm_member_fit_prefix(target, position) = string(target, ".", position, ".")
+
 function _brm_component_replay_scope(build, target, component, call; cell=nothing)
     frozen = _brm_frozen_replay()
     frozen === nothing && return build()
@@ -272,7 +275,7 @@ function _brm_component_replay_scope(build, target, component, call; cell=nothin
     end
     # Fits use the same local names as the component body, but a fitted-state
     # export owns each call's fits under its full enclosing component path.
-    prefix = cell === nothing ? string(target, ".") : string(target, ".", cell.position, ".")
+    prefix = cell === nothing ? string(target, ".") : _brm_member_fit_prefix(target, cell.position)
     fits = frozen.fits === nothing ? nothing : Dict{Tuple{Symbol,Symbol},Any}(
         (tag, Symbol(chop(string(name); head=length(prefix), tail=0))) => value
         for ((tag, name), value) in frozen.fits if startswith(string(name), prefix))
@@ -487,7 +490,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # each member's plan for the levels of its own random-effect blocks.
     cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan,
         source=instance, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
-        levels=_rk_member_level_records(plan, emitted, renames, column_names), law)
+        levels=_rk_member_level_records(plan, emitted, renames, column_names, coordinates), law)
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells
         returned = output === cell_output ? component.result : output

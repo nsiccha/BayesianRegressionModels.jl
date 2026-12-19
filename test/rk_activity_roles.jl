@@ -816,6 +816,15 @@ end
     values = rk_draw_values(replay, U, (:a_loc,)).a_loc
     expected = rk_draw_values(reprocess(fit, design), U, (:a_loc,)).a_loc
     @test values ≈ expected
+
+    # The completion uses the same labels but has no fitted coordinates.
+    labels = (; subject=[9, 8, 9])
+    binder = rk_design_binder(fit; resample_groups=:subject)
+    @test keys(binder.level_inputs) == (:b_p_subject,)
+    effects = rk_new_population_effects(binder, labels, U; seed=41)
+    @test size(effects.b_p_subject) == (2, 2, 2)
+    saved = rk_design_binder(replay; resample_groups=:subject)
+    @test rk_new_population_effects(saved, labels, U; seed=41) == effects
 end
 
 @stestset "omitted nested responses share the design axis on replay" begin
