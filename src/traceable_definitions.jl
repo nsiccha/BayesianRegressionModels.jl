@@ -19,13 +19,13 @@
 # (`rk_data_assignments.jl`), the RW2 walk (`rw2_walk.jl`) and the one-axis
 # HSGP helpers (`preparation_hsgp.jl`, `StatisticalPreparation`).
 #
-# Until snag `translating-web-10c74a8e`, the partition, cell-total, cell
-# vector, centering, finiteness and RW2 definitions were `@_brm_traceable`
-# ones (decision `1fg2s0z`), from before BRM could hand RK a source: the
-# extension defined each once more, with untyped formals, under
-# `ReactiveKernels.@traceable`. `jax_source` read that copy, but `cpp_source`
-# refuses a `@traceable` source when the call selects another method, and the
-# call selected BRM's typed one.
+# Until snag `translating-web-10c74a8e`, the partition, cell vector,
+# centering, finiteness and RW2 definitions (and until BRM 0.3.69 the
+# cell-total ones) were `@_brm_traceable` ones (decision `1fg2s0z`), from
+# before BRM could hand RK a source: the extension defined each once more,
+# with untyped formals, under `ReactiveKernels.@traceable`. `jax_source` read
+# that copy, but `cpp_source` refuses a `@traceable` source when the call
+# selects another method, and the call selected BRM's typed one.
 
 # The `@_brm_source` definitions, in definition order: each definition, its
 # method's signature, which the RK extension's provider matches against the
