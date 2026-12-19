@@ -139,9 +139,15 @@ function _adaptive_cell_level_hypers(s::_HSGPLevelScale, g)
      for (i, lo, hi) in zip(s.coordinates, s.lower, s.upper)]
 end
 
+# A model's population-coefficient cells (`population = true`), as the wrapper
+# maps them: an RKBRMI's from its program, an SBBRMI's from its emitted body.
+_adaptive_cell_population(rk::RKBRMI, layout) = _rk_adaptive_population_cells(rk, layout)
+_adaptive_cell_population(model, names) = _adaptive_population_cells(model, names)
+
 function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                                    hsgp=true, hsgp_levels=false, cdar_coordinates=:level,
-                                   chart_only=nothing)
+                                   chart_only=nothing, population=true)
+    population isa Bool || throw(ArgumentError("population must be true or false"))
     cdar_coordinates in (:level, :innovations) || throw(ArgumentError(
         "cdar_coordinates must be :level or :innovations; got $(repr(cdar_coordinates))"))
     # Split the RK layout into member coordinates once for all families.
@@ -159,17 +165,40 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
         "build the per-innovation frame."))
     ordered, locations = _adaptive_cell_blocks(model, layout)
     margins = _adaptive_cell_margins(model, layout)
+    level_blocks = _adaptive_cell_hsgp_level_blocks(model, layout, hsgp_levels)
+    # Population cells first (`_joint_centering_state`), one block each. The
+    # cdar level frame raised above, so no cdar walk projects a coefficient.
+    pop = population ? _adaptive_population_wrapper_blocks(
+        _adaptive_cell_population(model, layout),
+        _adaptive_cell_car_blocks(model, layout, fields), level_blocks, Set{Symbol}()) :
+        R2D2AdaptiveCenteringBlock[]
+    blocks = NamedTuple[]
+    cells = NamedTuple[]
+    for b in pop
+        bi = length(blocks) + 1
+        r = b.ranef
+        coefficient = only(r.levels)
+        log_scale = _adaptive_cell_log_scale(only(b.scales))
+        push!(blocks, (; block=bi, family=:pop, binding=r.binding,
+            margin=(; predictor=r.binding, coefficient), target=b.target_c,
+            log_scale, location=(; constant=only(b.offset))))
+        push!(cells, (; cell=bi, family=:pop, block=bi, binding=r.binding,
+            group=nothing, margin=(; predictor=r.binding, coefficient), level=nothing,
+            level_index=1, term=coefficient, effect=b.effects[1, 1],
+            name=names[b.effects[1, 1]], target=b.target_c, scale=log_scale,
+            location=(; constant=only(b.offset))))
+    end
     lookup = IdDict{Any,Matrix{Int}}()
-    p = 0
+    p = length(cells)
     for b in ordered
         lookup[b] = collect(reshape((p + 1):(p + b.ranef.n_terms * b.ranef.n_groups),
                                     b.ranef.n_terms, b.ranef.n_groups))
         p += b.ranef.n_terms * b.ranef.n_groups
     end
     effects = BitSet(Iterators.flatten(vec(b.effects) for b in ordered))
-    blocks = NamedTuple[]
-    cells = NamedTuple[]
-    for (bi, b) in enumerate(ordered)
+    npop = length(blocks)
+    for (bj, b) in enumerate(ordered)
+        bi = npop + bj
         r = b.ranef
         K, G = r.n_terms, r.n_groups
         labels = get(margins, r.binding, ())
@@ -271,7 +300,6 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     end
     # Grouped HSGP level cells: term, basis, then level. Unlike the independent
     # basis blocks above, the earlier levels of this basis condition each cell.
-    level_blocks = _adaptive_cell_hsgp_level_blocks(model, layout, hsgp_levels)
     for b in level_blocks
         bi = length(blocks) + 1
         G, B = size(b.effects)
@@ -392,11 +420,13 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
 end
 
 """
-    adaptive_centering_cells(rk::RKBRMI, unc_names=<the RK layout names>; hsgp=true, hsgp_levels=false, fields=false, cdar_coordinates=:level) -> (; blocks, cells)
-    adaptive_centering_cells(model, unc_names; cdar_coordinates=:level) -> (; blocks, cells)
+    adaptive_centering_cells(rk::RKBRMI, unc_names=<the RK layout names>; hsgp=true, hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true) -> (; blocks, cells)
+    adaptive_centering_cells(model, unc_names; cdar_coordinates=:level, population=true) -> (; blocks, cells)
 
 The cells [`adaptive_centering_problem`](@ref) adapts for `model` (an
-[`RKBRMI`](@ref), `SBBRMI` or `GenerativePlan`): the innovation cells of its
+[`RKBRMI`](@ref), `SBBRMI` or `GenerativePlan`): its population coefficients
+whose prior scale is a parameter (unless `population = false`, as for the
+wrapper), the innovation cells of its
 zero-start `rw(...)` walks, its random-effect cells, its
 HSGP basis-weight cells (an RKBRMI's unless `hsgp = false`), grouped HSGP
 level cells (an RKBRMI's under `hsgp_levels = true`), exact totals and S2Z
@@ -411,7 +441,8 @@ so a caller outside BRM can rebuild it without BRM internals. Reading them
 needs no WarmupHMC and builds no wrapper.
 
 `cells[p]`, in the wrapper's cell order (the order of `centeredness`,
-[`adaptive_centering_controls`](@ref) and checkpoints: `rw` walk cells, walk by
+[`adaptive_centering_controls`](@ref) and checkpoints: population cells,
+predictor by predictor; then `rw` walk cells, walk by
 walk and step by step; then random-effect cells of
 ordinary blocks, then of derived-scale blocks, each containing blocks first,
 then level, then term; then HSGP basis cells; then HSGP level cells; then
@@ -437,6 +468,17 @@ random-effect cell (`family = :ranef`) has:
   every one earlier than `p`. (`terms` replaces the earlier `factors`, whose
   entries all had weight 1: a reader of the old field fails on the missing
   field instead of rebuilding a different map.)
+
+A population cell (`family = :pop`, one per population coefficient whose prior
+scale is a parameter: an R2D2 coefficient, a `Normal(m, s)` coefficient with a
+sampled `s`, a Horseshoe coefficient) has `cell`, `family`, `block`, `binding`
+(the predictor), `margin` (`(; predictor, coefficient)`), `term` (the
+coefficient's label), `group` and `level` (`nothing`), `level_index` (1),
+`effect` and `name` (the coefficient's coordinate: a Horseshoe coefficient's
+standardized `raw` draw), `target` (1 for a coefficient compiled centred, 0 for
+a Horseshoe `raw`), `scale` (its prior scale's log as atoms `(; constant,
+linear, unit, simplex, bounded)`, as a block's `log_scales[k]`) and `location =
+(; constant)`, its prior location.
 
 An `rw` walk cell (`family = :rw`, one per innovation of a zero-start
 `rw(...)` walk) has the fields of a random-effect cell: `binding` (the term,
@@ -479,6 +521,8 @@ fastest) has `cell`, `family`, `block`, `binding`, `margin`, `level` (`nothing`)
 `name`, `scale = (; sigma, rho, cdiag, step)` and `location = (;)`. A known
 marginal SD has `sigma.coordinate == 0` and `sigma.lower == sigma.upper`.
 
+A population cell's block: `block`, `family` (`:pop`), `binding`, `margin`,
+`target`, `log_scale` and `location`, as its one cell has them.
 `blocks[b]` of a random-effect block, or of an `rw` walk's cells (`family =
 :rw`, one term, its levels the steps after the first, its one log scale the
 walk's SD coordinate, `target = 0`): `block`, `family` (`:ranef`), `binding`,
@@ -532,9 +576,16 @@ accept any compiled frame.
 
 # The map
 
-Read `x` as the sampler's unconstrained vector and map cells in order; a
-coordinate no cell names passes through unchanged. For cell `p` (block `b`,
-term `k`, level `g`, control `c`, target `t`):
+Read `x` as the sampler's unconstrained vector and map cells in order into
+`y`, starting from `y = x`; a coordinate no cell names passes through
+unchanged. A population cell (control `c`, target `t`) has `log s` from its
+`scale` atoms as `log τ_i` below, and `m = location.constant`: its compiled
+value is `y[effect] = t * m + (x[effect] - c * m) * s^(t - c)`, and the
+log-Jacobian adds `(t - c) * log s`. Population cells come first, so a
+random-effect cell's location below reads each coordinate at `y`: a population
+cell's compiled value, and `x` for every coordinate no earlier cell maps. For
+random-effect cell `p` (block `b`, term `k`, level `g`, control `c`, target
+`t`):
 
 - `log τ_i = constant + Σ weight * x[coordinate]` (linear atoms)
   `+ Σ (log_weight * log σ(x[i]) + log1m_weight * log(1 - σ(x[i])))` (unit;
@@ -551,7 +602,7 @@ term `k`, level `g`, control `c`, target `t`):
 - the earlier terms' innovations `ζ_l = (y_l - t * loc_l) / s_l^t` over
   `conditioning` (`y_l` their compiled values; `ζ_l = y_l` when `t = 0`), and
   `m = Σ_l C[k, l] * ζ_l`;
-- `loc = m + x[coefficient] + Σ_f weight_f * σ_f * x[coordinate_f] + Σ_a e_a
+- `loc = m + y[coefficient] + Σ_f weight_f * σ_f * y[coordinate_f] + Σ_a e_a
   + Σ_r weight_r * e_r`: over `terms`, `σ_f = exp(x[log_scale_f])` (1 where
   `log_scale_f == 0`); over `containers`, a containing cell `a`'s effect
   `e_a = s_a * y_a` in a block with `target = 0` and `y_a` otherwise; over
@@ -639,12 +690,14 @@ function adaptive_centering_cells end
 
 function adaptive_centering_cells(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
                                   hsgp=true, hsgp_levels=false, fields=false,
-                                  cdar_coordinates=:level)
+                                  cdar_coordinates=:level, population=true)
     names = String.(unc_names)
-    _adaptive_centering_cells(rk, names; fields, hsgp, hsgp_levels, cdar_coordinates)
+    _adaptive_centering_cells(rk, names; fields, hsgp, hsgp_levels, cdar_coordinates,
+                              population)
 end
 
-function adaptive_centering_cells(model, unc_names; cdar_coordinates=:level)
+function adaptive_centering_cells(model, unc_names; cdar_coordinates=:level,
+                                  population=true)
     names = String.(unc_names)
-    _adaptive_centering_cells(model, names; cdar_coordinates)
+    _adaptive_centering_cells(model, names; cdar_coordinates, population)
 end
