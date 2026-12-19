@@ -34,10 +34,10 @@ rk_artifact_version() = 5
 # (`rk_translate_artifact`) consult. It currently equals the extension's
 # `_RK_PLAN_TYPES`; it is kept as its own predicate so a future plan kind
 # can join the RK backend without silently becoming an artifact kind.
-const _RK_ARTIFACT_PLAN_TYPES = Union{_RKStructuralPlan,_RKValuePlan,_RKHeldOutPlan}
+const _RK_ARTIFACT_PLAN_TYPES = Union{_RKStructuralPlan,_RKValuePlan}
 
 """
-    emit_rk_artifact(brmi::BRMI; case_id, provenance=nothing, brm_pin=nothing, held_out=())
+    emit_rk_artifact(brmi::BRMI; case_id, provenance=nothing, brm_pin=nothing)
 
 Lower `brmi` through the production RK route (`_brm_rk_plan` →
 `_rk_emit_ast` with production defaults) and pack the v5 append artifact
@@ -62,10 +62,11 @@ here shells out). Fails closed on a malformed emission.
 # reusing one inferred entry across structurally different models.
 Base.@nospecializeinfer function emit_rk_artifact(@nospecialize(brmi::BRMI);
         case_id::AbstractString,
-        provenance=nothing, brm_pin=nothing, held_out=())
+        provenance=nothing, brm_pin=nothing, kwargs...)
+    _rk_check_keywords(kwargs)
     isempty(case_id) && error(
         "RK artifact: case_id must be non-empty")
-    plan = _brm_rk_plan(brmi; held_out)
+    plan = _brm_rk_plan(brmi)
     emitted = _rk_emit_ast(plan; documentation=brm_documentation(brmi))
     _check_emitted(emitted, case_id)
     columns = plan.columns
@@ -208,11 +209,6 @@ function show_rk_plan(plan::_RKValuePlan)
     "values      = ordinary callable assignments\n" *
         "observations = [$(join((string(o.name) for o in plan.observations), ", "))]\n" *
         show_rk_plan(plan.regression)
-end
-
-function show_rk_plan(plan::_RKHeldOutPlan)
-    "held_out    = [$(join(sort!(string.(collect(plan.held_out))), ", "))]\n" *
-        show_rk_plan(plan.parent)
 end
 
 function _rk_show_terms(terms)

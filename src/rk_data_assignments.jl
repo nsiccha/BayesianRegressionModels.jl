@@ -283,7 +283,6 @@ end
 # a fit-role input instead, whose fitted values the state records.
 _rk_prior_arrays(_plan, _training) = Dict{Symbol,Any}()
 _rk_prior_arrays(plan::_RKValuePlan, training) = _rk_prior_arrays(plan.regression, training)
-_rk_prior_arrays(plan::_RKHeldOutPlan, training) = _rk_prior_arrays(plan.parent, training)
 _rk_prior_arrays(plan::_RKStructuralPlan, training) = Dict{Symbol,Any}(
     entry.source => deepcopy(training[entry.source])
     for entry in Base.values(plan.prior_reads) if haskey(training, entry.source))

@@ -284,19 +284,11 @@ _rk_bound_column(observed::_BRMObservedMemberRows) = _rk_bound_column(observed.r
 
 _rk_bind_source_column!(columns, name, value, plan) =
     (columns[name] = _rk_bound_column(value); columns)
-# An absent response (a `reprocess` design without it, or a held-out one) is
-# never bound: RKPPL keeps its observation and leaves the value out of every
-# query's inputs (rkppl-use §14, "Predicting without the response"). An omitted
-# response is never bound either, and is no observation.
-#
-# A fit input the program computes a response's facts from (`c_fit`, an ordinal
-# response's levels) is not the observation. A response a first fit holds out
-# binds it from the values it withholds, as the fit that observes it does.
+# A replay can leave a conditioned response unbound. An omitted response
+# at fit time is unconditioned. Neither supplies a value for other inputs.
 function _rk_bind_source_column!(columns, name, value::_BRMAbsentResponse, plan)
     value.omitted && return columns
-    name in _rk_response_names(plan) && return columns
-    withheld = _brm_withheld_values(value)
-    withheld === nothing || return (columns[name] = withheld; columns)
+    name in _rk_observed_names(plan) && return columns
     error("RK reprocess: `new_data` omits response `$(value.name)`, which this " *
         "model also reads as `$name`; supply `$(value.name)`")
 end

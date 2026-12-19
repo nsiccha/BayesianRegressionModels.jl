@@ -275,10 +275,10 @@ Stan descriptor fail at transpile, while the RK descriptor of the same model
 reads the backend's program: an id equal across builds, names and data values
 of the same shape, and inputs equal to `rk_bound_data(rk)` with their columns.
 On a model with a Stan form it agrees with the Stan descriptor on `columns` and
-`formula` and reports the factor's generated level table and count. A held-out
-response, a non-centered `mi` completion and another formula each change the
-id, a held-out response is no input, and a frozen `reprocess` replay keeps the
-fit's id. On a grouped model with String labels and a `center(x)` term, every
+`formula` and reports the factor's generated level table and count. A non-centered
+`mi` completion and another formula each change the id. Frozen replays keep
+the fit's id, including when a response column is absent. On a grouped model
+with String labels and a `center(x)` term, every
 input has a column or a transform: the fit-role inputs copy `site` and `x`
 (`transform = :fit`, the training columns on a frozen replay), and the
 grouping's level table and row levels are `:computed`. A function component
@@ -467,7 +467,7 @@ an interaction operand, a random slope, a data-only assignment, a component's
 argument and model-value offsets. It compares an independent likelihood oracle and
 compiled Stan (value and native Reverse gradient), replays the printed source, checks
 that another value emits the same program, and covers frozen and data-free replay, a
-design binder, a held-out response and the forms that stay refused. It accepts testset
+design binder, replay without a response and the forms that stay refused. It accepts testset
 substring filters.
 `runtime_numeric_settings.jl` checks that sizes and numeric settings are inputs of
 the emitted programs (user principle `0ikeidi`): one Stan and one RK program across
@@ -3175,7 +3175,8 @@ putting a `const` or helper between a docstring and its function before
 `rk_retained_transport.jl` attaches `RKBRMI(brmi, artifact.plan, built)` to
 the artifact route's existing build. It checks normalized compiled Stan
 densities, every ordinary Reverse coordinate and the physical-check return
-schema, with all responses and a held-out response. A centered SBBRMI maps
+schema. A replay without one response also checks coordinate transport against
+the Stan cross-validation program. A centered SBBRMI maps
 exactly onto the same build (densities and gradients included) while the
 permutation-only helpers refuse it; invalid input and a corrupted permutation
 remain errors. Public block metadata identifies known parameterization mismatches
@@ -3406,14 +3407,13 @@ specificity errors. Its unchanged linked multi-axis model compares normalized
 Normal/censored densities, standard native Enzyme gradients, mapped compiled
 Stan and complete public printed-source replay.
 
-`rk_held_out.jl` checks response-level likelihood withholding with shared and
-separate parameter branches. It preserves every fitted prior and coordinate,
-compares normalized native densities and reverse gradients against independent
-oracles and compiled Stan, and replays the complete emitted source and artifact.
+`rk_held_out.jl` checks the migration error for the removed RK keyword,
+fit-time omission, replay at full-fit draws, prior and predictive queries,
+ordinal levels and the format-2 saved-state contract.
 
-`held_out_rows.jl` checks that a per-row `held_out` mask is refused on both
-backends and on every replay (a fit receives only the rows it conditions on,
-user decision `1bwqnxs`), that a replay's `held_out=` replaces the fit's
+`held_out_rows.jl` checks that both backends refuse a per-row `held_out` mask
+(a fit receives only the rows it conditions on, user decision `1bwqnxs`),
+that a Stan replay's `held_out=` replaces the fit's
 whole-response hold-outs through `reprocess`, `restan_data`, `generative_plan`
 and the descriptor, and that a per-subject window fitted on its kept rows
 replays onto the full data, a denser grid and a re-drawn subject with its
@@ -3464,8 +3464,8 @@ its testset names as filters.
 `rk_callable_terms.jl` checks positional/keyword formula broadcasting, including
 singleton input axes, against independent and compiled Stan targets.
 `rk_kernel_values.jl` checks unequal and empty grouped cells, explicit ragged
-joins, lexical native callables, distinct catalogue/response axes and in-cell
-held-out aliases without rewriting the original BRMI.
+joins, lexical native callables, distinct catalogue/response axes and replay
+by response column without rewriting the original BRMI.
 `rk_cell_latents.jl` checks latents declared in a `@plate` cell on RKBRMI:
 scalar, varying-length vector and bounded latents, and laws reading sampled
 scalars or a per-cell formula predictor (`m[i]`, which needs the RK pin

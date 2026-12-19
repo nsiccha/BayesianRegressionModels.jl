@@ -723,7 +723,7 @@ end
     @test state.scalars == Dict(:prior_sd_scale => train.prior_sd_scale)
     free = check_data_free(build, state, rk, design)
     check_data_free(build, state, rk, (; subject=design.subject, x=design.x))
-    # A held-out response and a build without the response read it the same way.
+    # Replay and fit-time omission both retain the scalar prior input.
     joint = @brm merge(train, (; z=[0.1, 0.3, -0.2, 0.5])) begin
         sigma ~ Exponential(1)
         mu ~ 1 + x + (1 + x | p | subject)
@@ -732,7 +732,7 @@ end
         y .~ Normal.(mu, sigma)
         z .~ Normal.(eta, sigma)
     end
-    @test rk_bound_data(RKBRMI(joint; held_out=(:z,))).prior_sd_scale == 1.7
+    @test rk_bound_data(reprocess(RKBRMI(joint), train)).prior_sd_scale == 1.7
     predictive = RKBRMI(build((; subject=train.subject, x=train.x,
         prior_sd_scale=train.prior_sd_scale)))
     # With nothing observed, the program is the same model, every site of it

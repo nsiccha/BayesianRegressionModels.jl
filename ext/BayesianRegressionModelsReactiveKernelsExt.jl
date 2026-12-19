@@ -504,7 +504,7 @@ end
 # The emitted source is the executable contract. Every statistical prior and
 # observation role lowers through the public RKPPL surface; binding supplies
 # the data, with no ordinal or missing-response plan mutations.
-const _RK_PLAN_TYPES = Union{BRM._RKStructuralPlan,BRM._RKValuePlan,BRM._RKHeldOutPlan}
+const _RK_PLAN_TYPES = Union{BRM._RKStructuralPlan,BRM._RKValuePlan}
 
 # A fresh module for one program's definitions. While a package image is
 # generated, a module made by `Module()` is closed to `eval`, so the module is
@@ -907,9 +907,11 @@ end
 
 # Planning and building read the model as syntax; only wrapping the retained
 # original `brmi` constructs a model-specific `RKBRMI` type.
-Base.@nospecializeinfer BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
-        completions=:centered, car_units=nothing) =
-    BRM._rk_build_backend(source; held_out, completions, car_units)
+Base.@nospecializeinfer function BRM.RKBRMI(@nospecialize(source::BRM.BRMI);
+        completions=:centered, car_units=nothing, kwargs...)
+    BRM._rk_check_keywords(kwargs)
+    BRM._rk_build_backend(source; completions, car_units)
+end
 
 # Keep the model out of a closure type so each pass reuses compilation
 # across models with different operation names.
@@ -944,21 +946,21 @@ end
 # alike (`BRM._rk_split_predictors`); only then is the model planned and lowered
 # again, with that decision.
 Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM.BRMI);
-        held_out=(), completions=:centered, car_units=nothing, inactive=nothing)
+        completions=:centered, car_units=nothing, inactive=nothing)
     # The retained parent holds its constants' values, so every replay of this
     # fit reads the ones it was planned with.
     brmi = BRM._brm_evaluate_constants(BRM._brm_resolve_optional_priors(source))
     documentation = BRM.brm_documentation(source)
     split(build) = BRM._rk_split_predictors(build.plan, build.roles, build.program.emitted)
     decision = something(inactive, ())
-    base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+    base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; inactive=decision), car_units)
     build = _rk_lower_completions(base, documentation, completions)
     if isnothing(inactive)
         decision = split(build)
         if !isempty(decision)
             # Keep the first plan's completion decisions when splitting blocks.
             request = BRM._rk_completion_request(build.plan)
-            base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+            base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; inactive=decision), car_units)
             build = _rk_lower_backend(BRM._rk_plan_completions(base, request), documentation)
             split(build) == decision || error("RK backend: internal: stating the blocks of " *
                 "`$(join(sort!(collect(decision)), ", "))` apart changed which predictors " *
@@ -993,21 +995,9 @@ struct RKLogDensityProblem{Q<:SamplerQuery}
     query::Q
 end
 
-# A held-out response is conditioned on without a value, so its program has no
-# density: it reads the draws of a fit of the full model.
-function _rk_require_density(backend::BRM.RKBRMI, what)
-    held = BRM._rk_held_out_names(backend.plan)
-    isempty(held) || throw(ArgumentError("$what: this model holds out " *
-        join(held, ", ") * ", so it has no density to evaluate or sample. A held-out " *
-        "model reads the draws of a fit of the full model: values, priors and redraws " *
-        "of the held-out response. To fit without a response, omit its column."))
-    nothing
-end
-
 function BRM.rk_logdensity_problem(backend::BRM.RKBRMI;
         ad_backend,
         u0=nothing)
-    _rk_require_density(backend, "rk_logdensity_problem")
     u0 = @something u0 BRM._rk_preparation_point(backend)
     translated = _rk_translated(backend)
     query = prepare_sampler(backend.model, translated, u0; backend=ad_backend)
@@ -1314,7 +1304,6 @@ BRM._rk_unconstrained_point(backend::BRM.RKBRMI, values::NamedTuple) =
 # reverse sweep also retains those pointwise densities (reverse-mode Enzyme
 # only; RK refuses other backends when preparing it).
 function BRM._rk_pointwise_query(backend::BRM.RKBRMI)
-    _rk_require_density(backend, "pointwise log likelihood")
     prepare_query(backend.model, _rk_translated(backend), :pointwise)
 end
 BRM._rk_pointwise_values(query, u::AbstractVector) = Base.invokelatest(query, u)
@@ -1465,7 +1454,6 @@ BRM._rk_nlme_raw_cell_footprint(query, point, row) =
 # cold preparation, 70 s of it compilation. Without `u0` it is prepared at
 # `BRM._rk_preparation_point`, computed then too.
 function BRM._rk_retained_pointwise_sampler(backend::BRM.RKBRMI; ad_backend, u0=nothing)
-    _rk_require_density(backend, "pointwise log likelihood")
     (; backend, ad_backend, u0, cached=Ref{Any}(nothing), lock=ReentrantLock())
 end
 
@@ -1640,7 +1628,6 @@ BRM._rk_cut_target(built, plan; ad_backend, u0) = RKLogDensityProblem(
 
 # A backend's summed observation log density at an unconstrained point.
 function BRM._rk_likelihood_reader(rk::BRM.RKBRMI)
-    _rk_require_density(rk, "log likelihood")
     query = prepare_query(rk.model, _rk_translated(rk), :likelihood)
     u -> Base.invokelatest(query, Vector{Float64}(u))
 end
