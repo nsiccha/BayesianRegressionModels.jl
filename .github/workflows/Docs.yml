@@ -33,7 +33,8 @@ jobs:
     if: github.repository == 'nsiccha/BayesianRegressionModels.jl'
     runs-on: ubuntu-latest
     # Bound a wedged docs build well under GitHub's default six-hour timeout.
-    timeout-minutes: 90
+    # Full builds took 53 to 87 minutes in December 2026.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
       - name: Configure git for private repos
