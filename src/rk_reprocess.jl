@@ -1084,7 +1084,8 @@ function _rk_entry_weights_identity(line, definition)
     line
 end
 
-function _rk_identity_program(emitted::_RKEmittedProgram)
+function _rk_identity_program(emitted::_RKEmittedProgram, plan)
+    emitted = _rk_constant_literals(emitted, plan)
     lines = map(_rk_joint_identity_statement, _rk_program_statements(emitted))
     for (i, definition) in enumerate(emitted.defs)
         lines[i] = _rk_entry_weights_identity(lines[i], definition)
@@ -1436,7 +1437,7 @@ function _rk_identity_statements(rk)
     emitted = _rk_retained_program(rk)
     scalars = _rk_fitted_scalars(rk)
     reads = _rk_prior_reads(emitted, _rk_data_response_names(rk.plan), _rk_placeholder_names(rk.plan))
-    vcat(_rk_identity_program(emitted), _rk_generated_statements(rk.plan, emitted, reads),
+    vcat(_rk_identity_program(emitted, rk.plan), _rk_generated_statements(rk.plan, emitted, reads),
         String["prior input: $name = $(repr(scalars[name]))"
             for name in sort!(collect(intersect(reads, keys(scalars))))])
 end
@@ -1524,9 +1525,9 @@ function rk_bound_data end
 # checkpoints of a model with such a callable hold.
 function _brm_rk_binding_identity(rk, tag; stable=true)
     emitted = _rk_retained_program(rk)
-    data = rk_bound_data(rk)
+    data = _rk_identity_data(rk)
     io = IOBuffer()
-    serialize(io, (format=1, program=_rk_identity_program(emitted),
+    serialize(io, (format=1, program=_rk_identity_program(emitted, rk.plan),
         callables=stable ? _brm_stable_bindings(emitted.bindings) : emitted.bindings,
         data=stable ? map(_brm_stable_value, data) : data,
         coordinates=_rk_bound_coordinate_names(rk)))
@@ -1540,9 +1541,9 @@ function _brm_rk_binding_parts(rk)
     emitted = _rk_retained_program(rk)
     digests(entries) = Pair{Symbol,String}[name => _brm_value_digest(_brm_stable_value(value))
         for (name, value) in entries]
-    (; format=2, program=_brm_value_digest(_rk_identity_program(emitted)),
+    (; format=2, program=_brm_value_digest(_rk_identity_program(emitted, rk.plan)),
        callables=digests(emitted.bindings),
-       data=digests(pairs(rk_bound_data(rk))),
+       data=digests(pairs(_rk_identity_data(rk))),
        coordinates=_brm_value_digest(_rk_bound_coordinate_names(rk)))
 end
 

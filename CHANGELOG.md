@@ -12,6 +12,29 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.74
+
+- A numeric scalar field that a `constant(...)` reads is now data of the
+  ReactiveKernels program instead of a number written into it. Fits whose
+  scalars differ share one program, so reopening a saved fit
+  (`RKBRMI(builder(design), state)`) reuses the prepared build, also the one a
+  package image stores. Before, each new value built the model again. Fits saved
+  by earlier versions open as before, and checkpoints stay valid.
+  `rk_bound_data(rk)` holds such a field `scale` as `scale_fit`. A `constant(...)`
+  inside a component still writes its scalars into the program, unless
+  members of one collection read different numbers.
+- A collection whose members' `constant(...)` read different numbers, such as
+  `c = constant(entry.scale)` in `blocks[entry.id] ~ f(entry)` with a `scale`
+  per record, now fits on RK. It stopped with "has different programs within a
+  collection variant". Those numbers are then data of one program, and fitted
+  values of the fit, as a centering mean is: fits with other numbers share the
+  program, but not their checkpoints. A number a member's prior also reads is
+  a prior input of its record as well, which the fitted state keeps and a
+  replay checks (see 0.3.66).
+- `brm_fitted_state(rk)` exports a fit whose transform reads such a constant,
+  such as `z = x .* c; mu ~ 1 + center(z)`. It stopped with "reads the training
+  data beside other values".
+
 ## 0.3.73
 
 - Reopening a saved RK fit (`RKBRMI(builder(design), state)`) no longer

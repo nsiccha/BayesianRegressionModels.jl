@@ -112,7 +112,7 @@ end
         return weights
     end))
     @test program[i] != state.program[i]
-    @test BRM._rk_identity_program(BRM._rk_retained_program(rk))[i] == program[i]
+    @test BRM._rk_identity_program(BRM._rk_retained_program(rk), rk.plan)[i] == program[i]
     replay = RKBRMI(model, BRM._rk_with_fitted_program(state, program))
     @test brm_fitted_state(replay).program == state.program
     # An earlier fit can lack a helper that a newly stated completion

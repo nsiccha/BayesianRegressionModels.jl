@@ -132,7 +132,11 @@ end
 
 # Select graph summaries without rerunning the planner's fit collection.
 # A data-free backend already binds those summaries from its fitted record.
-Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI); prefix)
+# `spelled` gives the spelling of the program whose fitted values are meant: what
+# an identity or a carry of an earlier BRM holds is read in the spelling it was
+# written in (`_rk_constant_literals`).
+Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI); prefix,
+        spelled=identity)
     _rk_design_checked(rk.plan) || error(
         "$prefix: a $(nameof(typeof(rk.plan))) program has no fitted-state export")
     for predictor in _rk_replay_predictors(rk.plan), term in predictor.terms
@@ -140,7 +144,7 @@ Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI
         reason === nothing || error("$prefix: $reason; replay this model with " *
             "`reprocess(rk, new_data)` on the training fit")
     end
-    emitted = _rk_retained_program(rk)
+    emitted = spelled(_rk_retained_program(rk))
     fit_inputs = Set{Symbol}(keys(_rk_plan_fit_inputs(rk.plan)))
     _rk_fitted_value_names(emitted, rk.plan, fit_inputs; prefix)
 end
@@ -1518,19 +1522,27 @@ _rk_calls_components(_plan) = false
 # binders, resampling and exports all use the in-graph level set. Returns the
 # state to replay, or `nothing` when no spelling of `plan` is the stored
 # program, and beside it the spelling the stored program came closest to.
+#
+# An earlier BRM wrote a scalar field a constant reads into the program as
+# its value. The saved program is compared in that spelling (`spelled`) when it
+# does not hold such a constant as this BRM writes it. The replay binds the
+# scalar the state holds (`scalars`), so nothing else of the state changes.
 function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix, roles=nothing)
+    program = _rk_replay_statements(emitted, plan)
+    spelled(candidate) = _rk_constants_as_stored(state.program, candidate, plan)
     # The saved program read as `candidate` writes it, beside `candidate`'s own.
     compared(candidate) = (_rk_stored_program(state.program, candidate),
         _rk_replay_statements(candidate, plan))
-    stored, current = compared(emitted)
-    stored == current && return (state.program == current ? state :
-        _rk_with_fitted_program(state, current)), (stored, current)
+    candidate = spelled(emitted)
+    stored, current = compared(candidate)
+    stored == current && return (state.program == program ? state :
+        _rk_with_fitted_program(state, program)), (stored, current)
     # Through 0.3.14 BRM left out of a program what no observation reaches. The
     # stored program is then this one without some of its unfitted statements,
     # which add no coordinate and no density: the same fit.
-    if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted, plan,
+    if roles !== nothing && _rk_program_less_unfitted(stored, current, candidate, plan,
             () -> roles(emitted, plan))
-        return _rk_with_fitted_program(state, current), (stored, current)
+        return _rk_with_fitted_program(state, program), (stored, current)
     end
     closest = (stored, current)
     # An earlier law era wrote fewer blocks as their law and the others in their
@@ -1546,13 +1558,14 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
         earlier = _rk_with_law_era(era) do
             _rk_emit_ast(plan; documentation)
         end
-        legacy = compared(earlier)
-        ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
+        candidate = spelled(earlier)
+        legacy = compared(candidate)
+        ==(legacy...) && return _rk_with_fitted_program(state, program), legacy
         # That era's program without its unfitted statements is the same fit
         # too, by the roles RKPPL finds in that era's program.
-        if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier, plan,
+        if roles !== nothing && _rk_program_less_unfitted(legacy..., candidate, plan,
                 () -> _rk_with_law_era(() -> roles(earlier, plan), era))
-            return _rk_with_fitted_program(state, current), legacy
+            return _rk_with_fitted_program(state, program), legacy
         end
         closest = _rk_closer_program(closest, legacy)
     end
@@ -1575,17 +1588,17 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     if any(s -> startswith(s, "binding: _rk_kernel_stan_add") ||
             startswith(s, "binding: _rk_kernel_stan_sub"), stored)
         for spelling in (:plain, :broadcast)
-            legacy = compared(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, spelling) do
+            legacy = compared(spelled(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, spelling) do
                 _rk_emit_ast(plan; documentation, laws=nothing, options...)
-            end)
-            ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
+            end))
+            ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, program, by_input;
                 prefix), legacy
             closest = _rk_closer_program(closest, legacy)
         end
     end
     if !isempty(literals)
-        legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing, options...))
-        ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
+        legacy = compared(spelled(_rk_emit_ast(plan; documentation, laws=nothing, options...)))
+        ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, program, by_input;
             prefix), legacy
         closest = _rk_closer_program(closest, legacy)
     end

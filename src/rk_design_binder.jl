@@ -752,12 +752,14 @@ end
 # The inputs no design changes: fit-role inputs and fitted graphs of the
 # columns that are not resampled, and fitted `constant(...)` values. A
 # data-free backend binds no fit-role input: its frozen fitted values take
-# their place.
+# their place. The exception is a scalar a constant reads, which a state saved
+# by an earlier BRM holds as a scalar alone.
 Base.@nospecializeinfer function _rk_design_fitted(@nospecialize(rk::RKBRMI), groups)
     columns = _rk_source_data_columns(rk, _rk_retained_program(rk))
     # Each fitted input, by the column whose resampling refits it.
     fits = merge(_rk_plan_fit_inputs(rk.plan), _rk_plan_graph_inputs(rk.plan))
-    constants = _rk_fit_constant_names(rk)
+    constants = union!(_rk_fit_constant_names(rk),
+        (name for scalars in values(_rk_constant_scalar_inputs(rk.plan)) for name in keys(scalars)))
     frozen = rk.fitted !== nothing
     generated = _rk_generated_inputs(rk.plan)
     names = sort!([name for name in keys(columns) if name in constants ||
