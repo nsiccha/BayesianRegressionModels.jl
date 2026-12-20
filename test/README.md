@@ -46,7 +46,11 @@ runtime validation, and loud refusals on unsupported host-only constructs.
 `rk_cpp_cells.jl` checks the C++ entries of RKBRMI models, on several data
 sets per model:
 - plate cells holding a simplex (`theta ~ Dirichlet(K, a)`,
-  `theta ~ Dirichlet(alpha)`), or shares, with or without a lower bound;
+  `theta ~ Dirichlet(alpha)`, or `Dirichlet(K, a)` with a sampled `a`), or
+  shares, with or without a lower bound;
+- shares observed through `y[i] .~ Normal.(T[obs[i]], sigma)` with unequal
+  observation counts. RKPPL 0.2.80 derives the outer indices `eachindex(y)`
+  in the data entry, not cumulative observation counts;
 - `factor(f)` columns of text, categorical and integer labels, and a
   factor fit's data-free and data-bound replays.
 

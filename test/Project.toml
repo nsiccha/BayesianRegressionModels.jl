@@ -662,7 +662,10 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK 0.2.135 (97bb17f9, main) translates to C++ a factor column's coding,
 # `findfirst(isequal(label), levels)` over text, categorical labels and
 # integers, and binds a Vararg helper's source (test/rk_cpp_cells.jl).
-rev = "97bb17f9d3250a83513f376a8187439b75cab6a9"
+# RK 0.2.141 translates `similar` and `logbeta`, which a cell `Dirichlet` with a
+# sampled concentration reads, and RK 0.2.145 (c5acef58, main) `length` of a
+# number, which a shares cell with one bound per cell takes (test/rk_cpp_cells.jl).
+rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -691,7 +694,7 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "97bb17f9d3250a83513f376a8187439b75cab6a9"
+rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -739,12 +742,14 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # RKPPL 0.2.78 (cd46ffc5) translates a plate's joint cell latents to C++: a
 # cell latent whose geometry gives `@kernel` endpoints, such as BRM's cell
 # `Dirichlet` (test/rk_cpp_cells.jl).
+# RKPPL 0.2.80 (461b60a0) translates a plate cell that observes a vector of
+# its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "cd46ffc543ef37e93fa58250645fdb86c19caaa1"
+rev = "461b60a04d597b9d76bbf9a15c5560b58ca83b9a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "97bb17f9d3250a83513f376a8187439b75cab6a9"
+rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
