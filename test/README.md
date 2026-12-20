@@ -46,7 +46,11 @@ runtime validation, and loud refusals on unsupported host-only constructs.
 `rk_cpp_cells.jl` checks the C++ entries of RKBRMI models, on several data
 sets per model:
 - plate cells holding a simplex (`theta ~ Dirichlet(K, a)`,
-  `theta ~ Dirichlet(alpha)`), or shares, with or without a lower bound;
+  `theta ~ Dirichlet(alpha)`, or `Dirichlet(K, a)` with a sampled `a`), or
+  shares, with or without a lower bound;
+- shares observed through `y[i] .~ Normal.(T[obs[i]], sigma)` with unequal
+  observation counts. RKPPL 0.2.80 derives the outer indices `eachindex(y)`
+  in the data entry, not cumulative observation counts;
 - `factor(f)` columns of text, categorical and integer labels, and a
   factor fit's data-free and data-bound replays.
 
@@ -1392,6 +1396,20 @@ completion, `z2 = z[pos2]` where `z` reads part-1 data columns), read by a
 backends equal the twin with the part-1 columns gathered by hand (RK centered
 and non-centered completions), RK equals Stan, and a part-1 column read directly
 is still refused. Snag `rk-backend-predi-9a0c2121`.
+
+`shared_latent_fields.jl` checks per-group HSGP fields shared across predictors
+of different families (a linear model of coregionalisation): a field with no
+likelihood of its own, gathered onto each predictor's rows and read there as a
+term whose coefficient is the loading. Both backends give one density (one
+field; two fields with lower-triangular, positive-diagonal loadings beside a
+correlated random-intercept block), and RKBRMI's equals the loadings written
+as model-scope arithmetic. Adaptive centring keeps the data columns' projection
+beside a model-valued column (the field, or a covariate computed from a
+parameter) in the native rows of both backends and in `rk_centering_cells`, and
+keeps the unbounded coefficients beside a bounded loading; chart locations equal
+the native rows. A whole-predictor R2D2 budget over the field divides by its
+variance per draw (an override keeps the loading out), and a tuple `by=` is
+refused with its reason. Snag `latent-gp-shared-fd07b491`.
 
 `plate_grouping.jl` checks model-scope `rows = groups(group => labels)`
 bindings that `@plate for` cells read as `x[rows[i]]`: `groups` itself,
