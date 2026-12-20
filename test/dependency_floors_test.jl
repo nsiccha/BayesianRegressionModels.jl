@@ -59,6 +59,14 @@ end
         @test haskey(selected, name)
     end
     @test !haskey(selected, "ReactiveKernels")
+    @test !haskey(selected, "OptimizationBase")
+    @test !haskey(selected, "OptimizationOptimJL")
+
+    # A plotting-only source must survive Julia 1.10's lack of [sources].
+    fresh = deepcopy(plots)
+    url, rev = "https://example.invalid/PlotOnly.jl", repeat("a", 40)
+    fresh["sources"]["PlotOnly"] = Dict("url" => url, "rev" => rev)
+    @test ("PlotOnly", url, rev) in EightSchoolsPlots.plot_pins(fresh)
 
     mktempdir() do dir
         env = joinpath(dir, "plots")
@@ -125,7 +133,7 @@ end
         revision = String(make_package_checkout(package))
         host_mirrors = joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors")
         for (name, _, _) in BootstrapConfig.PINS
-            configured = get(BootstrapConfig.MIRRORS, name, "")
+            configured = BootstrapConfig.package_mirror(name)
             mirror_name = get(BootstrapConfig.MIRROR_NAMES, name, name)
             @test configured == joinpath(host_mirrors, "$mirror_name.jl.git")
             isempty(configured) && continue

@@ -8,8 +8,9 @@ julia --startup-file=no --project=test \
   research/eight_schools_centering/plots/bootstrap.jl
 ```
 
-The bootstrap reads the required source revisions from `test/setup_env.jl`
-and develops them together with this checkout of BRM, including on Julia 1.10.
+The bootstrap reads shared revisions from `test/setup_env.jl` and plotting-only
+sources from this directory's `Project.toml`. It develops them together with
+this checkout of BRM, including on Julia 1.10.
 It uses the [test package store](../../../test/README.md) and needs the
 native libEnzyme build specified by the pinned Enzyme checkout. It locates
 the resolver at `~/github/nsiccha/Claude/lib-resolve.sh` by default. Set

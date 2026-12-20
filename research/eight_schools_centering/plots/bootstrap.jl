@@ -4,14 +4,23 @@
 # Including the test bootstrap defines its pins and helpers without running it.
 include(joinpath(@__DIR__, "..", "..", "..", "test", "setup_env.jl"))
 
-function plot_pins()
-    plots = TOML.parsefile(joinpath(@__DIR__, "Project.toml"))
+function plot_pins(plots=TOML.parsefile(joinpath(@__DIR__, "Project.toml")))
     brm = TOML.parsefile(joinpath(REPO, "Project.toml"))
     # Select repositories, not just packages. WarmupHMC also needs Pathfinder,
     # PrecompileTools, RecipesBase (Plots) and the two Optimization subpackages.
     names = union(keys(plots["deps"]), keys(plots["extras"]), keys(brm["deps"]),
         ("Pathfinder", "PrecompileTools", "Plots", "Optimization"))
-    return filter(pin -> first(pin) in names, PINS)
+    pins = filter(pin -> first(pin) in names, PINS)
+
+    # Julia 1.10 ignores [sources]. Include repositories specific to the
+    # renderer as well as the shared pins. Optimization is already above.
+    for (name, source) in plots["sources"]
+        haskey(source, "url") || continue
+        name in ("OptimizationBase", "OptimizationOptimJL") && continue
+        any(pin -> first(pin) == name, pins) && continue
+        push!(pins, (name, source["url"], source["rev"]))
+    end
+    return pins
 end
 
 function ensure_plot_project(env)

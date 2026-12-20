@@ -9,7 +9,7 @@
 # full-SHA revision is branch-independent, so it does not matter that several of
 # these live on a `dev`/`devibe` branch rather than `main`; the commit only has to
 # be pushed to GitHub, except fleet revisions and unpublished review candidates,
-# which are materialized from their host mirrors (`MIRRORS`).
+# which are materialized from their host mirrors (`package_mirror`).
 #
 # The store is what lets a fresh worktree or job reuse compiled images: Julia
 # rejects an image built from another source path, so a dependency under the
@@ -22,7 +22,7 @@
 # Enzyme is the ecosystem's `dogfood` line (user pick on decision
 # `BayesianRegressionModels/decisions/2026-10-28T15-34-11-008-0n0kgfh`): reviewed
 # repairs no registered release carries, which BRM's RK cell gradients need. Its
-# commits are materialized from the KB hosts' Enzyme mirror (`MIRRORS`) when
+# commits are materialized from the KB hosts' Enzyme mirror (`package_mirror`) when
 # available, and it runs against its own libEnzyme build
 # (`deps/dogfood_libenzyme.toml`). `apply_dogfood_libenzyme()` checks the host
 # and Julia version and points `Enzyme_jll` at the matching build
@@ -981,11 +981,8 @@ const PINS = [
 const MIRROR_NAMES = Dict("BridgeStan" => "bridgestan")
 # A package that is a directory of its pinned repository rather than its root.
 const PACKAGE_SUBDIRS = Dict("BridgeStan" => "julia")
-const MIRRORS = Dict(
-    name => joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors",
-        "$(get(MIRROR_NAMES, name, name)).jl.git")
-    for (name, _, _) in PINS
-)
+package_mirror(name) = joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors",
+    "$(get(MIRROR_NAMES, name, name)).jl.git")
 
 # The KB resolver's dogfood-libEnzyme step, printed by the public
 # `dogfood_libenzyme_program` of Claude's `lib-resolve.sh` (the one
@@ -1039,7 +1036,7 @@ function pinned_package_paths(pins)
             name,
             rev;
             cache_root=store,
-            mirror=MIRRORS[name],
+            mirror=package_mirror(name),
             origin=url,
             subdir=get(PACKAGE_SUBDIRS, name, ""),
         )
