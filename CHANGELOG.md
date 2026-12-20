@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.79
+
+- `RKBRMI(brmi, state)` and the data-free replay read a fitted state stored
+  before BRM 0.3.46 from a fit with an omitted response, when a predictor only
+  that response reads shares a factor with a fitted one. RKBRMI numbers the
+  inputs it generates for a factor by predictor (`g_levels`, `g_levels_2`,
+  `g_n`, `g_n_2`). That BRM left the unfitted predictor out, so a fitted
+  statement read its levels or coefficient count under another number, and the
+  state was refused. A stored statement is now this BRM's statement when they
+  differ only in the number of such an input and both inputs hold the same
+  value. The fit's coordinates and density are unchanged, and the replay stores
+  this BRM's program. A state whose statement read another value is still
+  refused.
+
 ## 0.3.78
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.80 or later. Move its pin
