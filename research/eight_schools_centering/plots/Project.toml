@@ -11,7 +11,6 @@ Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
 MutatingFunctions = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"
@@ -46,11 +45,6 @@ rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
 rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
-
-# Current CompilerCaching and CEnum together, retaining Julia 1.10.
-[sources.LMDB]
-url = "https://github.com/nsiccha/LMDB.jl.git"
-rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl.git"
