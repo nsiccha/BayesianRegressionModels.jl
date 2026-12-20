@@ -26,6 +26,7 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 [compat]
 AlgebraOfVega = "0.2.108"
 CSV = "1.3.0"
+WarmupHMC = "0.3.47"
 julia = "1.10"
 
 [sources.AlgebraOfVega]
@@ -45,7 +46,7 @@ rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
+rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
 
 # Current CompilerCaching and CEnum together, retaining Julia 1.10.
 [sources.LMDB]
@@ -78,13 +79,14 @@ rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl.git"
-rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
+rev = "36a242687ea8c7634c3d89431e7c5b2aba017191"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
+rev = "4688ada805d3d282df80e023e83fa60daf2cb568"
 
 [extras]
+Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"

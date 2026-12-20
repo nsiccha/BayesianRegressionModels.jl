@@ -26,7 +26,7 @@ BridgeStan = "2.9"
 Enzyme = "0.13.222"
 PSIS = "0.9"
 PowerScaling = "0.1.1"
-WarmupHMC = "0.3.36"
+WarmupHMC = "0.3.47"
 julia = "1.10"
 
 [sources.BayesianRegressionModels]
@@ -45,7 +45,7 @@ rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
 url = "https://github.com/nsiccha/Treebars.jl"
 
 [sources.WarmupHMC]
-rev = "de837090b5ad331f69cb7025aaf568a08b86f873"
+rev = "4688ada805d3d282df80e023e83fa60daf2cb568"
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 
 [sources.Distributions]
@@ -54,7 +54,7 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "fca125e295ceda35b2d7938128a0284fdc685a7a"
+rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
 
 # Current CompilerCaching and CEnum together, retaining Julia 1.10.
 [sources.LMDB]
@@ -62,6 +62,7 @@ url = "https://github.com/nsiccha/LMDB.jl.git"
 rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [extras]
+Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"

@@ -1029,10 +1029,12 @@ function with_resolve_project(f, testenv)
     return nothing
 end
 
-function main()
+# Tests and the eight-schools renderer share the same source revisions,
+# checkout layout and staged resolution. Only the tests need the RK packages.
+function pinned_package_paths(pins)
     store = test_package_store()
     paths = Dict("BayesianRegressionModels" => REPO)
-    for (name, url, rev) in PINS
+    for (name, url, rev) in pins
         paths[name] = resolve_git_revision_checkout(
             name,
             rev;
@@ -1055,6 +1057,27 @@ function main()
     optimization_root = pop!(paths, "Optimization")
     paths["OptimizationBase"] = joinpath(optimization_root, "lib", "OptimizationBase")
     paths["OptimizationOptimJL"] = joinpath(optimization_root, "lib", "OptimizationOptimJL")
+    return paths
+end
+
+function setup_environment(env, paths)
+    with_resolve_project(env) do
+        Pkg.develop(PackageSpec[
+            PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
+        ])
+        Pkg.instantiate(; allow_autoprecomp=false)
+    end
+
+    # Apply preferences and precompile in the actual environment.
+    # Instantiating again would reintroduce the authored URL sources.
+    Pkg.activate(env)
+    apply_dogfood_libenzyme()
+    Pkg.precompile(; already_instantiated=true)
+    return nothing
+end
+
+function main()
+    paths = pinned_package_paths(PINS)
     # Nested monorepo packages develop from the pinned ReactiveKernels
     # checkout (same revision, no separate pins).
     rk_root = paths["ReactiveKernels"]
@@ -1064,20 +1087,7 @@ function main()
     # models' exact data bindings from here — no transcription.
     paths["ReactiveKernelsPPLExamples"] =
         joinpath(rk_root, "packages", "ReactiveKernelsPPLExamples")
-
-    with_resolve_project(TESTENV) do
-        Pkg.develop(PackageSpec[
-            PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
-        ])
-        Pkg.instantiate(; allow_autoprecomp=false)
-    end
-
-    # Apply preferences and precompile where the tests will actually run.
-    # Instantiating again would reintroduce the authored URL sources.
-    Pkg.activate(TESTENV)
-    apply_dogfood_libenzyme()
-    Pkg.precompile(; already_instantiated=true)
-    return nothing
+    setup_environment(TESTENV, paths)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

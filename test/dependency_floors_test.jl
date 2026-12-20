@@ -29,6 +29,50 @@ module BootstrapConfig
 include("setup_env.jl")
 end
 
+module EightSchoolsPlots
+include("../research/eight_schools_centering/plots/bootstrap.jl")
+end
+
+@testset "eight-schools plots and examples use compatible source pins" begin
+    root = BootstrapConfig.REPO
+    project(dir) = TOML.parsefile(joinpath(root, dir, "Project.toml"))
+    plots = project("research/eight_schools_centering/plots")
+    examples = project("docs/examples")
+    brm = project(".")
+    tests = project("test")
+    for env in (plots, examples)
+        @test env["compat"]["WarmupHMC"] == brm["compat"]["WarmupHMC"]
+        @test env["sources"]["WarmupHMC"] == brm["sources"]["WarmupHMC"]
+        @test env["extras"]["Enzyme_jll"] == tests["deps"]["Enzyme_jll"]
+    end
+
+    # Check the entry point itself without fetching packages or running Pkg.
+    selected = Dict(name => rev for (name, _, rev) in EightSchoolsPlots.plot_pins())
+    @test examples["sources"]["Enzyme"]["rev"] == selected["Enzyme"]
+    for (name, source) in plots["sources"]
+        name == "BayesianRegressionModels" && continue
+        repo = name in ("OptimizationBase", "OptimizationOptimJL") ? "Optimization" : name
+        @test selected[repo] == source["rev"]
+    end
+    for name in ("PowerScaling", "ReparametrizableDistributions", "Pathfinder",
+            "PrecompileTools", "Plots", "SpecialFunctions", "StatsFuns", "BridgeStan")
+        @test haskey(selected, name)
+    end
+    @test !haskey(selected, "ReactiveKernels")
+
+    mktempdir() do dir
+        env = joinpath(dir, "plots")
+        EightSchoolsPlots.ensure_plot_project(env)
+        path = joinpath(env, "Project.toml")
+        generated = TOML.parsefile(path)
+        @test generated["deps"] == plots["deps"]
+        @test generated["sources"]["BayesianRegressionModels"]["path"] == root
+        write(path, "# local project\n")
+        EightSchoolsPlots.ensure_plot_project(env)
+        @test read(path, String) == "# local project\n"
+    end
+end
+
 @testset "bootstrap never replaces the authored project" begin
     mktempdir() do root
         file = joinpath(root, "Project.toml")
