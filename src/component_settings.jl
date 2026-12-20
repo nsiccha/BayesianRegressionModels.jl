@@ -9,13 +9,27 @@ end
 
 _brm_declaration_guard(stmt) = Meta.isexpr(_brm_undoc(stmt), (:if, :elseif))
 
-# A collection binds record fields to column names before lowering its plates.
-# At component definition time the record is still a formal argument.
+# A collection binds record fields to column names before lowering its plates
+# and observations. At component definition time the record is still a formal
+# argument.
+_brm_is_input_field(x, inputs) =
+    Meta.isexpr(x, :., 2) && x.args[1] in inputs && x.args[2] isa QuoteNode
+
+# `entry.y .~ law` observes a field of the record, as do `~`, `mi(entry.y)` and
+# a joint `[entry.y, entry.z]`. Until the record is bound the field is no
+# column, so the parser cannot tell it from a declaration.
+function _brm_observes_input_field(stmt, inputs)
+    observation = _brm_undoc(stmt)
+    response(x) = _brm_is_input_field(x, inputs) ||
+        (isxcall(x, :mi) || Meta.isexpr(x, :vect)) && any(response, x.args)
+    _brm_sampling_statement(observation) && response(observation.args[2])
+end
+
 function _brm_plate_slices_input_field(stmt, inputs)
     plate = _brm_undoc(stmt)
     _is_brm_plate(plate) || return false
     index, range, body = _brm_plate_loop(plate)
-    field(x) = Meta.isexpr(x, :., 2) && x.args[1] in inputs && x.args[2] isa QuoteNode
+    field(x) = _brm_is_input_field(x, inputs)
     slices(x) = x isa Expr && ((_brm_plate_indexed(x, index) && field(first(x.args))) ||
         any(slices, x.args))
     (Meta.isexpr(range, :call) && any(field, range.args[2:end])) || slices(body)
@@ -87,6 +101,11 @@ function (body::_BRMGuardedComponentBody)(df)
     selected = _brm_guarded_statements(body, inputs)
     any(_brm_has_record_rhs, selected) && throw(ArgumentError(
         "@brm: rhs(record.field) requires a component bound in a record collection"))
+    observed = findfirst(st -> _brm_observes_input_field(st, body.inputs), selected)
+    isnothing(observed) || throw(ArgumentError(
+        "@brm: `$(sprint(Base.show_unquoted, _brm_undoc(selected[observed])))` observes a " *
+        "record field, which requires a component bound in a record collection: " *
+        "`for entry in records; members[entry.id] ~ component(entry); end`"))
     brm(Expr(:block, selected...); mod=body.scope)(df)
 end
 

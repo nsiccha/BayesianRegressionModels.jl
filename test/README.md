@@ -718,6 +718,11 @@ members that observe their own record field, selected by member key: ragged
 readings, subjects and members without readings, two declarations of one
 collection, replays and a new population, against densities computed from each
 member's fitted locations.
+`component_record_observations.jl` checks members that observe their own field
+with a statement of the component's body (`entry.y .~ Normal.(a, entry.s)`, and a
+weighted, double interval-censored delay), without a declaration guard: native RK
+densities and gradients against a plain-Julia oracle, the guarded spelling and
+compiled Stan. It also checks which left-hand sides are still refused.
 `component_length_scale_floor.jl` checks `length_scale_floor` in a record
 member's own `length_scale(trend, hsgp(config.time))` prior, with and without
 a declaration guard: each member against the same smooth fitted alone

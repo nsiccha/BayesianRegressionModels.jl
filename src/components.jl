@@ -194,7 +194,8 @@ function _brm_component(source::Expr, scope::Module)
     end
     statements = _brm_strip_observers(Expr(:block, located..., assignments...))
     builder = if any(st -> _brm_declaration_guard(st) || _brm_has_record_rhs(st) ||
-            _brm_plate_slices_input_field(st, inputs), body)
+            _brm_plate_slices_input_field(st, inputs) ||
+            _brm_observes_input_field(st, inputs), body)
         BRMBuilder(_BRMGuardedComponentBody(statements, inputs, scope),
             statements, inputs, scope)
     else

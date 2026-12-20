@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.76
+
+- A record component can observe its record's fields outside a guard:
+  `entry.y .~ Normal.(mu, entry.sd)` as a statement of the component's body, as
+  it already could inside `if entry.on … end`. The definition stopped with "a
+  vector parameter is declared `name[1:n] .~ Family.(args...)`". The same holds
+  for a scalar field (`entry.y ~ Normal(mu, 1)`).
+- Passing such a component one record directly, `path ~ component(entry)`
+  instead of a loop over records, now says that the observation needs a record
+  collection. It gave the same message about a vector parameter.
+
 ## 0.3.75
 
 - Per-group fields shared, and correlated, across predictors of different
