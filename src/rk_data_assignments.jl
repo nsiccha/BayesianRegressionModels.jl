@@ -495,6 +495,15 @@ function _rk_constants_as_stored(program, candidate::_RKEmittedProgram, plan)
     end ? candidate : literal
 end
 
+# Fit-role inputs introduced by writing constants over scalar data. A scalar
+# also read elsewhere in the literal program already had a fit-role input.
+function _rk_literal_unused_inputs(literal, plan)
+    scalars = Set{Symbol}(name for inputs in values(_rk_constant_scalar_inputs(plan))
+        for name in keys(inputs))
+    isempty(scalars) || setdiff!(scalars, _rk_source_symbols!(Set{Symbol}(), literal.main))
+    scalars
+end
+
 # The bound data beside that spelling, for the identities that hash it: the data
 # bound to that program (`_rk_literal_bound_data`), which reads none of the inputs
 # only such constants read. A binding lists its columns in the order of the `Dict`
@@ -504,8 +513,7 @@ end
 function _rk_identity_data(rk)
     data = rk_bound_data(rk)
     literal = _rk_constant_literals(_rk_retained_program(rk), rk.plan)
-    added = setdiff(Set{Symbol}(name for scalars in values(_rk_constant_scalar_inputs(rk.plan))
-        for name in keys(scalars)), _rk_source_symbols!(Set{Symbol}(), literal.main))
+    added = _rk_literal_unused_inputs(literal, rk.plan)
     any(in(added), keys(data)) || return data
     _rk_literal_bound_data(rk, literal)
 end

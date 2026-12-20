@@ -1502,7 +1502,10 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
             closest = _rk_closer_program(closest, nearer)
             recognised === nothing ? nothing : (recognised, older_plan, older)
         end
-        older === nothing || return _rk_current_smooth_state(older..., plan, emitted,
+        # Recognition has already updated the program in the returned state.
+        # Its fitted values still belong to the original constant spelling.
+        older === nothing || return _rk_current_smooth_state(older..., plan,
+            _rk_constants_as_stored(state.program, emitted, plan),
             _rk_replay_statements(emitted, plan); prefix)
     end
     # Refuse by the spelling the saved program shares the most statements with.
