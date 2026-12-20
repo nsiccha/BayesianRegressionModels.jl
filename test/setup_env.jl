@@ -9,7 +9,7 @@
 # full-SHA revision is branch-independent, so it does not matter that several of
 # these live on a `dev`/`devibe` branch rather than `main`; the commit only has to
 # be pushed to GitHub, except fleet revisions and unpublished review candidates,
-# which are materialized from their host mirrors (`MIRRORS`).
+# which are materialized from their host mirrors (`package_mirror`).
 #
 # The store is what lets a fresh worktree or job reuse compiled images: Julia
 # rejects an image built from another source path, so a dependency under the
@@ -22,7 +22,7 @@
 # Enzyme is the ecosystem's `dogfood` line (user pick on decision
 # `BayesianRegressionModels/decisions/2026-10-28T15-34-11-008-0n0kgfh`): reviewed
 # repairs no registered release carries, which BRM's RK cell gradients need. Its
-# commits are materialized from the KB hosts' Enzyme mirror (`MIRRORS`) when
+# commits are materialized from the KB hosts' Enzyme mirror (`package_mirror`) when
 # available, and it runs against its own libEnzyme build
 # (`deps/dogfood_libenzyme.toml`). `apply_dogfood_libenzyme()` checks the host
 # and Julia version and points `Enzyme_jll` at the matching build
@@ -979,11 +979,8 @@ const PINS = [
 const MIRROR_NAMES = Dict("BridgeStan" => "bridgestan")
 # A package that is a directory of its pinned repository rather than its root.
 const PACKAGE_SUBDIRS = Dict("BridgeStan" => "julia")
-const MIRRORS = Dict(
-    name => joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors",
-        "$(get(MIRROR_NAMES, name, name)).jl.git")
-    for (name, _, _) in PINS
-)
+package_mirror(name) = joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors",
+    "$(get(MIRROR_NAMES, name, name)).jl.git")
 
 # The KB resolver's dogfood-libEnzyme step, printed by the public
 # `dogfood_libenzyme_program` of Claude's `lib-resolve.sh` (the one
@@ -1027,15 +1024,17 @@ function with_resolve_project(f, testenv)
     return nothing
 end
 
-function main()
+# Tests and the eight-schools renderer share the same source revisions,
+# checkout layout and staged resolution. Only the tests need the RK packages.
+function pinned_package_paths(pins)
     store = test_package_store()
     paths = Dict("BayesianRegressionModels" => REPO)
-    for (name, url, rev) in PINS
+    for (name, url, rev) in pins
         paths[name] = resolve_git_revision_checkout(
             name,
             rev;
             cache_root=store,
-            mirror=MIRRORS[name],
+            mirror=package_mirror(name),
             origin=url,
             subdir=get(PACKAGE_SUBDIRS, name, ""),
         )
@@ -1053,6 +1052,27 @@ function main()
     optimization_root = pop!(paths, "Optimization")
     paths["OptimizationBase"] = joinpath(optimization_root, "lib", "OptimizationBase")
     paths["OptimizationOptimJL"] = joinpath(optimization_root, "lib", "OptimizationOptimJL")
+    return paths
+end
+
+function setup_environment(env, paths)
+    with_resolve_project(env) do
+        Pkg.develop(PackageSpec[
+            PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
+        ])
+        Pkg.instantiate(; allow_autoprecomp=false)
+    end
+
+    # Apply preferences and precompile in the actual environment.
+    # Instantiating again would reintroduce the authored URL sources.
+    Pkg.activate(env)
+    apply_dogfood_libenzyme()
+    Pkg.precompile(; already_instantiated=true)
+    return nothing
+end
+
+function main()
+    paths = pinned_package_paths(PINS)
     # Nested monorepo packages develop from the pinned ReactiveKernels
     # checkout (same revision, no separate pins).
     rk_root = paths["ReactiveKernels"]
@@ -1062,20 +1082,7 @@ function main()
     # models' exact data bindings from here — no transcription.
     paths["ReactiveKernelsPPLExamples"] =
         joinpath(rk_root, "packages", "ReactiveKernelsPPLExamples")
-
-    with_resolve_project(TESTENV) do
-        Pkg.develop(PackageSpec[
-            PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
-        ])
-        Pkg.instantiate(; allow_autoprecomp=false)
-    end
-
-    # Apply preferences and precompile where the tests will actually run.
-    # Instantiating again would reintroduce the authored URL sources.
-    Pkg.activate(TESTENV)
-    apply_dogfood_libenzyme()
-    Pkg.precompile(; already_instantiated=true)
-    return nothing
+    setup_environment(TESTENV, paths)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
