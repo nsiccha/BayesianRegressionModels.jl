@@ -2787,10 +2787,9 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 string(predictor.name, "_", term.addressee), taken)
             coefs[index] = coef
             prior = _rk_ast_population_law(override[1], override[2]...)
-            paired(term) &&
-                _rk_coordinate_record!(coordinates, (; kind=:population,
-                    declaration=coef, predictor=predictor.name,
-                    coefficient=term.addressee, prior))
+            _rk_population_record!(coordinates, paired(term), (; kind=:population,
+                declaration=coef, predictor=predictor.name,
+                coefficient=term.addressee, prior))
             Expr(:call, :~, coef, prior)
         end
         for (index, term) in enumerate(predictor.terms)
@@ -2938,8 +2937,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 override === nothing || push!(stmts,
                     _rk_ast_factor_prior(coef, col, term.options, K,
                         override[1], override[2]))
-                override !== nothing && paired(term) && haskey(term.options, :level_values) &&
-                    _rk_coordinate_record!(coordinates, (; kind=:population_block,
+                override !== nothing && haskey(term.options, :level_values) &&
+                    _rk_population_record!(coordinates, paired(term), (; kind=:population_block,
                         declaration=coef, predictor=predictor.name,
                         coefficient=term.addressee, column=col,
                         labels=term.options.labels,

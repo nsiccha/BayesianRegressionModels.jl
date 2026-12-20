@@ -55,11 +55,18 @@ _rk_record_roots(record) = foldl(_RK_RECORD_DECLARATION_FIELDS; init=Set{Symbol}
     _rk_record_roots!(roots, get(record, field, nothing))
 end
 
+# A joint R2D2 budget prevents pairing a coefficient for transport, but its
+# sampled value still enters random-effect locations. Keep its actual slot in
+# the adaptive inventory only.
+_rk_population_record!(records, paired, record) =
+    _rk_coordinate_record!(records, paired ? record : (; record..., adaptive_only=true))
+
 # Multi-membership and joint R2D2M2 records are for adaptive centring.
 # A whole-predictor residual block also has a transport.
 const _RK_ADAPTIVE_RECORD_KINDS = (:mm_ranef, :r2d2_ranef)
 _rk_strip_adaptive_records!(records) =
-    filter!(r -> !(r.kind in _RK_ADAPTIVE_RECORD_KINDS) || get(r, :residual, false), records)
+    filter!(r -> !get(r, :adaptive_only, false) &&
+        (!(r.kind in _RK_ADAPTIVE_RECORD_KINDS) || get(r, :residual, false)), records)
 
 _rk_coordinate_records(plan::Union{_RKStructuralPlan,_RKValuePlan};
         term_starts=false, adaptive=false) =
