@@ -397,6 +397,52 @@ end
     t * L + (src[j] - c * L) * exp(log_s * (t - c))
 end
 
+# A reader for a source-frame computation over many locations at one `x`: the
+# model value of every population cell a location reads (`location_cells`),
+# rebuilt once by `_population_values!` with the inner `reader`, which also
+# reads every control. A location may read the same population cell in each of
+# its levels (a group-level predictor's slope, read through `pair_factors`), so
+# rebuilding it per read multiplies the rebuild by the number of levels: on the
+# reporter-shaped model of snag adaptive-centrin-fe1c24fa (`research/
+# adaptive_centering/population_cells.jl`: 22 population slopes, 61 groups),
+# that made the blockwise gradient 13 times slower than without population
+# cells. `_population_values!` builds `values[j]` as `_location_coordinate(x,
+# src, state, j, reader)`, bit for bit; the learned-order inverse reads it off
+# its compiled input instead (`_ordered_population_reader`).
+struct _PopulationValues{V<:AbstractVector,R}
+    values::V
+    reader::R
+end
+@inline _centering_c(r::_PopulationValues, state, i, log_scale) =
+    _centering_c(r.reader, state, i, log_scale)
+@inline _location_coordinate(x, src, state, j, r::_PopulationValues) =
+    _population_location(state, j) ? r.values[j] : x[j]
+
+# `values[j]` for every population cell `j` a location reads; `values` has
+# `length(state.location_cells)` entries, and the others are left unread.
+function _population_values!(values, x, src, state, reader)
+    for j in eachindex(state.location_cells)
+        state.location_cells[j] == 0 && continue
+        values[j] = _location_coordinate(x, src, state, j, reader)
+    end
+    values
+end
+
+# How many population blocks lead `state.blocks` (they come first: every
+# location reads them at their model values).
+_population_block_count(state) =
+    something(findfirst(b -> b.ranef.family !== :pop, state.blocks),
+              length(state.blocks) + 1) - 1
+
+# `reader` itself when no location reads a population cell, else the
+# `_PopulationValues` of it at this `x`.
+function _population_reader(state, x, src, reader)
+    isempty(state.location_cells) && return reader
+    T = promote_type(eltype(x), eltype(src))
+    _PopulationValues(_population_values!(zeros(T, length(state.location_cells)), x,
+                                          src, state, reader), reader)
+end
+
 # `_factor_term` at a source-frame `x`: its coordinate read by
 # `_location_coordinate`.
 @inline function _factor_source_term(x, src, state, f, reader)
@@ -809,6 +855,8 @@ function _centering_frame(state::_BRMRanefCenteringState{N}, position, gradient,
                           ordered=nothing) where {N}
     T = promote_type(eltype(position), eltype(gradient), Float64)
     n = length(state.sources)
+    # Every population cell a location reads, rebuilt once for this position.
+    reader = _population_reader(state, position, position, _CellCentering())
     source = Vector{T}(undef, n)
     location = Vector{T}(undef, n)
     scale = Vector{T}(undef, n)
@@ -852,7 +900,7 @@ function _centering_frame(state::_BRMRanefCenteringState{N}, position, gradient,
                 # The source-frame location, a population coefficient included
                 # (`_source_location`); it does not depend on the innovations, so
                 # `A` and the invariant gradient are unchanged by it.
-                loc = _source_location(m, position, position, state, p, _CellCentering())
+                loc = _source_location(m, position, position, state, p, reader)
                 z[j] = (u - c * loc) / s^c
                 A[j, j] = s^c
                 location[p] = loc
@@ -2429,7 +2477,8 @@ end
 # One group of one block, source -> compiled. Every source value is read before
 # any output is written, so `y === x` is safe.
 function _ordered_group_forward!(y, x, state, block, lookup, g, C, Cp, perms, q,
-                                 declared, ::Val{KMAX}) where {KMAX}
+                                 declared, ::Val{KMAX},
+                                 reader=_ConstantCentering()) where {KMAX}
     T = eltype(x)
     K = block.ranef.n_terms
     t = block.target_c
@@ -2453,7 +2502,7 @@ function _ordered_group_forward!(y, x, state, block, lookup, g, C, Cp, perms, q,
         # one only when compiled at `t = 0`, so the reordered path's `t * m`
         # keeps the model-frame mean; a population cell (one term, so always in
         # the declared order) is compiled centred on its prior location.
-        loc = _source_location(m, x, state, lookup[a, g])
+        loc = _source_location(m, x, x, state, lookup[a, g], reader)
         w = _tset(w, (u[a] - c * loc) / s^c, j)
         if declared
             # WarmupHMC's per-pair spelling (`warmuphmc-use` §5c), so the
@@ -2485,7 +2534,8 @@ end
 # One group of one block, compiled -> source; the exact inverse of
 # `_ordered_group_forward!`.
 function _ordered_group_inverse!(y, x, state, block, lookup, g, C, Cp, perms, q,
-                                 declared, ::Val{KMAX}) where {KMAX}
+                                 declared, ::Val{KMAX},
+                                 reader=_ConstantCentering()) where {KMAX}
     T = eltype(x)
     K = block.ranef.n_terms
     t = block.target_c
@@ -2510,7 +2560,7 @@ function _ordered_group_inverse!(y, x, state, block, lookup, g, C, Cp, perms, q,
             # The exact inverse of the forward's per-pair spelling, at the full
             # location: a population cell is compiled centred (`t = 1`) on its
             # prior location (`pair_offset`).
-            loc = _source_location(m, x, y, state, lookup[k, g])
+            loc = _source_location(m, x, y, state, lookup[k, g], reader)
             y[block.effects[k, g]] = c * loc + (v[k] - t * loc) * exp(log_scale * (c - t))
             ljac += log_scale * (c - t)
         else
@@ -2529,14 +2579,15 @@ function _ordered_group_inverse!(y, x, state, block, lookup, g, C, Cp, perms, q,
         end
         s = Cp[_tri(j, j)]
         w = _tset(w, (b[a] - m) / s, j)
-        y[block.effects[a, g]] = c * _source_location(m, x, y, state, lookup[a, g]) + s^c * w[j]
+        y[block.effects[a, g]] =
+            c * _source_location(m, x, y, state, lookup[a, g], reader) + s^c * w[j]
         ljac += (c - 1) * log(s)
     end
     ljac
 end
 
 function _ordered_block_map!(y, x, ir::BRMOrderedCenteringReparametrization{N},
-                             bi) where {N}
+                             bi, reader=_ConstantCentering()) where {N}
     state = ir.state.ranef
     block = state.blocks[bi]
     K = block.ranef.n_terms
@@ -2578,9 +2629,9 @@ function _ordered_block_map!(y, x, ir::BRMOrderedCenteringReparametrization{N},
                  _tscale(Cp, _pair_mixing_scale(x, state, p)))
             ljac += ir.direction > 0 ?
                 _ordered_group_forward!(y, x, state, block, lookup, g, Cg, Cpg,
-                                        perms, q, declared, Val(N + 1)) :
+                                        perms, q, declared, Val(N + 1), reader) :
                 _ordered_group_inverse!(y, x, state, block, lookup, g, Cg, Cpg,
-                                        perms, q, declared, Val(N + 1))
+                                        perms, q, declared, Val(N + 1), reader)
         end
     end
     ljac
@@ -2595,6 +2646,27 @@ function _cell_map!(y, x, idx, location, log_scale, target, source, direction)
     log_scale * (to - from)
 end
 
+# The model value of every population cell a location reads, once per map
+# (`_PopulationValues`), taken before any output is written, so also when
+# `y === x`: source -> compiled rebuilds it from the source `x`; compiled ->
+# source reads it off `x`, where it is the input itself. Rebuilt per read, it
+# made this map's gradient about 3 times slower on the reporter-shaped model of
+# snag adaptive-centrin-fe1c24fa (22.0 ms against 7.5 ms, and 6.0 ms without
+# population cells). Always a `_PopulationValues`, empty when no
+# location reads one (every coordinate is then read from `x`, as before), so
+# the map's types do not depend on the model.
+function _ordered_population_reader(state, x, direction)
+    values = zeros(eltype(x), length(state.location_cells))
+    if direction > 0
+        _population_values!(values, x, x, state, _ConstantCentering())
+    else
+        for j in eachindex(state.location_cells)
+            state.location_cells[j] == 0 || (values[j] = x[j])
+        end
+    end
+    _PopulationValues(values, _ConstantCentering())
+end
+
 function WarmupHMC.with_logabsdet_jacobian!(y::AbstractVector,
         ir::BRMOrderedCenteringReparametrization, x::AbstractVector)
     s = ir.state
@@ -2605,8 +2677,9 @@ function WarmupHMC.with_logabsdet_jacobian!(y::AbstractVector,
     # containing (earlier) blocks are still unwritten.
     blocks = s.ranef.extended && ir.direction > 0 ?
         reverse(eachindex(s.ranef.blocks)) : eachindex(s.ranef.blocks)
+    reader = _ordered_population_reader(s.ranef, x, ir.direction)
     for bi in blocks
-        ljac += _ordered_block_map!(y, x, ir, bi)
+        ljac += _ordered_block_map!(y, x, ir, bi, reader)
     end
     offset = s.n_ranef + s.n_r2d2
     for p in eachindex(s.hsgp.sources)

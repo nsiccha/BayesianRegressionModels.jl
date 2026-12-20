@@ -310,9 +310,7 @@ function _blockwise_logdensity_and_gradient(problem, state, x)
         LogDensityProblems.logdensity_and_gradient(problem.problem, y)
     position = convert(Vector{Float64}, x)
     gradient = zeros(Float64, length(position))
-    Enzyme.autodiff(Enzyme.Reverse, _blockwise_objective, Enzyme.Active,
-        Enzyme.Duplicated(position, gradient), Enzyme.Const(state),
-        Enzyme.Const(model_gradient))
+    _blockwise_gradient!(gradient, position, state, model_gradient)
     for index in eachindex(gradient)
         index in state.effect_indices ||
             (gradient[index] += model_gradient[index])
@@ -326,16 +324,90 @@ end
 # `(u - c * loc) / s^c`, the number `_block_location` reads off its model value.
 # Only flat arrays and an `NTuple{N}` of innovations are read inside the loops,
 # the Julia 1.10 rule `_block_location` states.
-function _blockwise_objective(x, state, seed)
+function _blockwise_objective(x, state, seed, blocks=eachindex(state.blocks),
+                              reader=AC_EXT._ConstantCentering())
     acc = zero(eltype(x))
-    for bi in eachindex(state.blocks)
-        acc += _blockwise_objective(x, state, bi, seed)
+    for bi in blocks
+        acc += _blockwise_objective(x, state, bi, seed, reader)
     end
     acc
 end
 
-function _blockwise_objective(x, state::AC_EXT._BRMRanefCenteringState{N}, bi,
-                              seed) where {N}
+# The objective's gradient into `gradient`, at `seed` (the model gradient).
+# Population blocks (one cell each, first in block order) take their own loop,
+# `_population_objective`: through the per-block loops below each of them cost
+# about 10 µs of reverse-pass overhead, on the reporter-shaped model of snag
+# adaptive-centrin-fe1c24fa (22 population slopes) most of the gradient. A
+# location that reads a population cell (`location_cells`) reads its model
+# value, a function of the cell's source and scale, which rebuilt inside every
+# read made that model's pass about 13 times slower (`AC_EXT._PopulationValues`).
+# It is then built once and the pass is split by the chain rule: the readers
+# (every other block) are differentiated with the values as a `Duplicated`
+# input, and each value's adjoint joins the seed of its own population cell,
+# differentiated last. Each split is the single pass's gradient to rounding.
+function _blockwise_gradient!(gradient, position, state, seed)
+    npop = AC_EXT._population_block_count(state)
+    if npop == 0
+        Enzyme.autodiff(Enzyme.Reverse, _blockwise_objective, Enzyme.Active,
+            Enzyme.Duplicated(position, gradient), Enzyme.Const(state),
+            Enzyme.Const(seed))
+    elseif isempty(state.location_cells)
+        Enzyme.autodiff(Enzyme.Reverse, _blockwise_split, Enzyme.Active,
+            Enzyme.Duplicated(position, gradient), Enzyme.Const(state),
+            Enzyme.Const(seed), Enzyme.Const(npop))
+    else
+        values = AC_EXT._population_values!(zeros(length(state.location_cells)),
+            position, position, state, AC_EXT._ConstantCentering())
+        adjoint = zeros(length(values))
+        Enzyme.autodiff(Enzyme.Reverse, _blockwise_readers, Enzyme.Active,
+            Enzyme.Duplicated(position, gradient), Enzyme.Const(state),
+            Enzyme.Const(seed), Enzyme.Duplicated(values, adjoint), Enzyme.Const(npop))
+        population_seed = copy(seed)
+        for j in eachindex(state.location_cells)
+            state.location_cells[j] == 0 || (population_seed[j] += adjoint[j])
+        end
+        Enzyme.autodiff(Enzyme.Reverse, _population_objective, Enzyme.Active,
+            Enzyme.Duplicated(position, gradient), Enzyme.Const(state),
+            Enzyme.Const(population_seed), Enzyme.Const(npop))
+    end
+    gradient
+end
+
+# Every block, the `npop` population blocks in their own loop.
+_blockwise_split(x, state, seed, npop) =
+    _population_objective(x, state, seed, npop) +
+    _blockwise_objective(x, state, seed, npop + 1:length(state.blocks))
+
+# Every block after the `npop` population blocks, reading the population cells'
+# model values from `values`.
+_blockwise_readers(x, state, seed, values, npop) =
+    _blockwise_objective(x, state, seed, npop + 1:length(state.blocks),
+        AC_EXT._PopulationValues(values, AC_EXT._ConstantCentering()))
+
+# The first `npop` blocks, population blocks of one cell each: the per-block
+# objective below at `K = 1` and one level, operation for operation (its stick
+# is one and its conditional mean zero), in one loop.
+function _population_objective(x, state, seed, npop)
+    T = eltype(x)
+    acc = zero(T)
+    for bi in 1:npop
+        block = state.blocks[bi]
+        t = block.target_c
+        p = state.pair_lookup[bi][1, 1]
+        s = AC_EXT._block_tau(x, block, 1) * one(T)
+        c = state.sources[p]
+        index = block.effects[1, 1]
+        u = x[index]
+        loc = AC_EXT._source_location(zero(T), x, x, state, p)
+        log_scale = AC_EXT._log_cell_scale(s, x, block, 1, zero(T))
+        acc += seed[index] * (t * loc + (u - c * loc) * exp(log_scale * (t - c)))
+        acc += log_scale * (t - c)
+    end
+    acc
+end
+
+function _blockwise_objective(x, state::AC_EXT._BRMRanefCenteringState{N}, bi::Integer,
+                              seed, reader=AC_EXT._ConstantCentering()) where {N}
     T = eltype(x)
     block = state.blocks[bi]
     K = block.ranef.n_terms
@@ -359,7 +431,7 @@ function _blockwise_objective(x, state::AC_EXT._BRMRanefCenteringState{N}, bi,
             index = block.effects[j, g]
             u = x[index]
             # The pair's source-frame location (`AC_EXT._source_location`).
-            loc = AC_EXT._source_location(m, x, state, lookup[j, g])
+            loc = AC_EXT._source_location(m, x, x, state, lookup[j, g], reader)
             j < K && (innovations = Base.setindex(innovations, (u - c * loc) / s^c, j))
             log_scale = AC_EXT._log_cell_scale(s, x, block, j, zero(T))
             acc += seed[index] * (t * loc + (u - c * loc) * exp(log_scale * (t - c)))
