@@ -341,7 +341,7 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
         zip(inputs, _brm_component_arguments(component, call)) if !(argument isa NamedColumn))
     _rk_attach_data_assignments!(plan, assignments, constants;
         scalar_constants=_rk_component_constants_as_data() ? literal : false)
-    plan, instance, inputs
+    plan, instance, inputs, Set{Symbol}(constant.name for constant in constants)
 end
 
 # `_brm_component_replay_scope` files a call's training values under the
@@ -384,13 +384,38 @@ function _rk_drop_unread_level_twins!(fit_inputs, plan, emitted)
     fit_inputs
 end
 
+# What each input a component's plan binds for itself holds, as
+# `brm_descriptor(::RKBRMI)` reports it: the kind of a value BRM generates,
+# `:constant` for a value the component states, or an extent. The caller binds
+# these inputs under names of its own, where nothing else says what they are.
+# `constants` names the component's `constant(...)` declarations, which its
+# resolved `instance` no longer shows.
+function _rk_component_input_labels(plan, instance, constants)
+    labels = _rk_plan_component_labels(plan)
+    foreach(name -> labels[name] = (; transform=:constant, derived=false),
+        union(first(_brm_rk_assigned_names(instance)), constants))
+    for (name, entry) in _rk_generated_input_entries(plan)
+        labels[name] = (; transform=entry.kind, derived=false)
+    end
+    for (name, _) in _rk_extent_bindings(plan)
+        labels[name] = (; transform=nothing, derived=true)
+    end
+    # A record member's own level table (`_rk_collection_smooth_inputs!`).
+    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+        levels = get(term.options, :collection_levels, nothing)
+        levels === nothing || (labels[levels] = (; transform=:levels, derived=false))
+    end
+    labels
+end
+
 function _rk_submodel_rhs!(definitions, statements, data, bindings,
         target::Symbol, component::BRMComponent, call; reserved=(), cell=nothing,
         collection_cell::Bool=cell !== nothing)
-    plan, instance, formals, transforms = _brm_component_replay_scope(target, component, call; cell) do
-        plan, instance, formals = _brm_component_rk_plan(component, call;
+    plan, instance, formals, constants, transforms = _brm_component_replay_scope(
+            target, component, call; cell) do
+        plan, instance, formals, constants = _brm_component_rk_plan(component, call;
             member=cell !== nothing, collection_cell)
-        plan, instance, formals, isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance)
+        plan, instance, formals, constants, isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance)
     end
     collection_cell && _rk_collection_smooth_inputs!(plan)
     cells = Dict{Symbol,Symbol}()
@@ -478,11 +503,14 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     columns = merge(_rk_source_data_columns(plan, emitted), Dict(_rk_extent_bindings(plan)))
     column_names = Dict{Symbol,Any}(input => arg for (input, arg) in zip(params, args))
     local_reads = _rk_source_symbols!(Set{Symbol}(), body)
+    own_labels = _rk_component_input_labels(plan, instance, constants)
+    labels = _RKComponentLabels()
     for (key, value) in sort!(collect(columns); by=first)
         key in formals && continue
         outer = _rk_ast_fresh_name(string(target, "_component_", key), taken)
         data[outer] = value
         column_names[key] = outer
+        haskey(own_labels, key) && (labels[outer] = own_labels[key])
         if key in local_reads
             push!(params, key)
             push!(args, outer)
@@ -531,7 +559,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # in the parent graph. Its caller supplies their per-member summaries.
     # Its coordinate records let transport pair declarations by meaning. Keep
     # each member's plan for the levels of its own random-effect blocks.
-    cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan,
+    cell === nothing || return (; fits=outer_fits, labels, coordinates, transforms, observed, plan,
         source=instance, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
         levels=_rk_member_level_records(plan, emitted, renames, column_names, coordinates), law)
     row_cells = Dict{Symbol,Any}()
@@ -556,7 +584,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         for (input, value) in zip(formals, arguments) if value isa NamedColumn)
     metadata = (; definition=component, source=instance, plan, entry, renames, row_cells,
         coordinates, inputs, formals)
-    (; kind=:component, fit_inputs=outer_fits, observed, component=metadata, law)
+    (; kind=:component, fit_inputs=outer_fits, labels, observed, component=metadata, law)
 end
 
 # The helper definitions of a component stated as their law (`stated`), named

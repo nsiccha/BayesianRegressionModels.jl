@@ -31,6 +31,10 @@ Model-specific downstream mathematics stays in the downstream extension.
 """
 _rk_submodel_rhs!(definitions, statements, data, bindings, target, f, rhs) = nothing
 
+# The labels `brm_descriptor(::RKBRMI)` gives a component's own inputs, by the
+# name the calling program binds each under (`_rk_component_input_labels`).
+const _RKComponentLabels = Dict{Symbol,@NamedTuple{transform::Union{Nothing,Symbol}, derived::Bool}}
+
 struct _RKPreparedSubmodelAssignment
     name::Symbol
     definitions::Vector{Expr}
@@ -39,6 +43,7 @@ struct _RKPreparedSubmodelAssignment
     bindings::Vector{Pair{Symbol,Any}}
     globals::Vector{Symbol}
     fit_inputs::Dict{Symbol,Symbol}
+    labels::_RKComponentLabels
     observed::Tuple{Vararg{Symbol}}
     component::Any
     # A component's helper definitions stated as their law, with its overlay
@@ -76,6 +81,8 @@ function _rk_prepare_submodel_values(program; collection_cell=false)
             statements, columns, bindings, globals,
             claimed isa NamedTuple ? get(claimed, :fit_inputs, Dict{Symbol,Symbol}()) :
                 Dict{Symbol,Symbol}(),
+            claimed isa NamedTuple ? get(claimed, :labels, _RKComponentLabels()) :
+                _RKComponentLabels(),
             claimed isa NamedTuple ? get(claimed, :observed, ()) : (),
             claimed isa NamedTuple ? get(claimed, :component, nothing) : nothing,
             _rk_canonical_component_law(claimed isa NamedTuple ? get(claimed, :law, nothing) : nothing)))
