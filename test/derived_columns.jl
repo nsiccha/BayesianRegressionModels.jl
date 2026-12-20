@@ -603,7 +603,7 @@ function inferred_statement_type(rk, name)
         first(s.args) === name)
     call = last(statement.args)
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    callee = getfield(ext._rk_program(rk).mod, first(call.args))
+    callee = getfield(ext._rk_program(rk).definitions, first(call.args))
     inputs = rk_bound_data(rk)
     argument_types = map(call.args[2:end]) do arg
         arg isa Symbol && return typeof(inputs[arg])

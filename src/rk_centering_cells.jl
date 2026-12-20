@@ -24,7 +24,7 @@
 # `@_brm_source` (src/traceable_definitions.jl): Julia runs these methods, and
 # `jax_source` and `cpp_source` translate the same bodies, the data-only ones
 # into the module's `prepare_data` and the entry's host code. Their names are
-# imported into every program module (`_RK_SOURCE_IMPORTS`).
+# imported into the shared source scope (`_RK_SOURCE_IMPORTS`).
 
 # Per grouping level `g`, the least-squares weight of each column of `X` on the
 # level's one-column random-effect design `design` (all ones for an intercept):

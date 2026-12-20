@@ -49,7 +49,7 @@ source_text(emitted) = join((sprint(Base.show_unquoted, d) for d in emitted.defs
     @test (:cell_decay => PublicCallableNames.cell_decay) in emitted.bindings
     @test occursin("cell_decay(t[i], dose[i], exp(log_k))", source)
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    @test getfield(ext._rk_emit_module(emitted), :cell_decay) === PublicCallableNames.cell_decay
+    @test ext._rk_definitions(emitted).cell_decay === PublicCallableNames.cell_decay
 
     names = coordinate_names(backend.model.layout)
     ik, ia, ib = (findfirst(==(n), names) for n in (:log_k, :a, :b))

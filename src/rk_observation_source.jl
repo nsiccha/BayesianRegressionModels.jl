@@ -22,10 +22,10 @@ whole. In a plate this is one event per cell. A caller-owned family can declare
 distribution type retain elementwise broadcasting. The scalar return value is
 a log density, not a declaration that the event itself is scalar.
 
-The appended definitions are evaluated in the build's own module, not in the
-module that defines this method, so a quoted body sees only Base and Core, the
-modules `ReactiveKernels`, `ReactiveKernelsPPL` and `BayesianRegressionModels`,
-RKPPL's exports, `@kernel`, `plate`, BRM's `brm_*` basis helpers, and the
+The appended definitions resolve names in the emitted program's scope.
+A quoted body sees Base and Core, the modules `ReactiveKernels`,
+`ReactiveKernelsPPL`, `CategoricalArrays` and `BayesianRegressionModels`,
+RKPPL's exports, `@kernel`, `plate`, `levels`, BRM's `brm_*` preparation helpers, and the
 program's definitions and bindings. Any other function it calls (`logsumexp`,
 `loggamma`, a consumer helper, an RK family object) is bound as a leaf named
 from `entry` and called by that name

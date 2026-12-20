@@ -1,9 +1,7 @@
 # BRM-side `@rkppl` AST emission (phase 2 U3 retarget). Pure Julia: builds
 # the `_RKEmittedProgram` (surface-spelling submodel `defs` + the `main`
-# `begin ... end` block `Expr`) that the thin layer lowers via
-# `lower_rkppl(main, data_names; mod)` after evaluating the defs through
-# `@rkppl` — no ReactiveKernels dependency, so this file is
-# committed-testable without the PPL.
+# `begin ... end` block `Expr`). The extension captures the block with its
+# local definitions before lowering. Emission has no RK dependency.
 #
 # Formula predictors: offset-only predictors emit a bare data
 # affine (`mu = z`, no coefficients, no priors), and a predictor sharing
@@ -46,8 +44,14 @@ function _rk_source_definition(definition)
     (; name, kind)
 end
 
-# Emitted source spells a submodel as its bare assignment; evaluation applies
-# @rkppl to it once. Other definitions are already in their emitted spelling.
+# Extract the assignment or function from a validated source definition.
+function _rk_definition_body(definition)
+    definition = _brm_undoc(definition)
+    Meta.isexpr(definition, :macrocall) || return definition
+    only(filter(arg -> !(arg isa LineNumberNode), definition.args[2:end]))
+end
+
+# Emitted source spells a submodel as its bare assignment.
 function _rk_canonical_source_definition(definition)
     if _brm_is_doc(definition)
         result = deepcopy(definition)
@@ -56,7 +60,7 @@ function _rk_canonical_source_definition(definition)
     end
     Meta.isexpr(definition, :macrocall) &&
         _rk_source_definition(definition).kind === :rkppl || return definition
-    only(filter(arg -> !(arg isa LineNumberNode), definition.args[2:end]))
+    _rk_definition_body(definition)
 end
 
 # Julia owns definition documentation, so the wrapper stays outside @rkppl.
@@ -144,6 +148,74 @@ function _rk_validate_source_definitions(emitted)
             "RK source: callable `$name` is both bound and defined; use separate entry and leaf names")
     end
     nothing
+end
+
+# A parameter can shadow another definition. Its type and default still
+# read the enclosing scope. In a keyword list, later defaults can also read
+# earlier keywords, so work back from the body in reverse declaration order.
+function _rk_parameter_reads!(used, arg)
+    if arg isa Symbol
+        delete!(used, arg)
+    elseif Meta.isexpr(arg, :parameters)
+        for keyword in Iterators.reverse(arg.args)
+            _rk_parameter_reads!(used, keyword)
+        end
+    elseif Meta.isexpr(arg, :kw, 2) || Meta.isexpr(arg, :(::), 2)
+        _rk_parameter_reads!(used, first(arg.args))
+        _rk_source_symbols!(used, last(arg.args))
+    else
+        _rk_source_symbols!(used, arg)
+    end
+end
+
+# Visit only names this definition reads, in their original order. Hash
+# iteration order must not affect either construction order or binding types.
+function _rk_read_indices(positions, used)
+    sort!(Int[positions[name] for name in used if haskey(positions, name)])
+end
+
+# A scoped edit can call helpers absent from the authored submodel. Only
+# the names it reads affect captured definitions, never its fitted literals.
+function _rk_law_reads(emitted)
+    Dict(name => sort!(collect(_rk_source_symbols!(Set{Symbol}(), law.statements)))
+        for (name, law) in emitted.laws)
+end
+
+# An ordinary helper can call a second function written below it. Construct
+# the latter first, without changing source order in text or fitted records.
+# A symbol can also be a local variable, so seeing a name twice is harmless.
+# Lexical resolution stays with the constructor of each definition.
+function _rk_definition_order(emitted, law_reads=_rk_law_reads(emitted))
+    _rk_validate_source_definitions(emitted)
+    definitions = map(emitted.defs) do def
+        (; name, kind) = _rk_source_definition(def)
+        signature, body = _rk_definition_body(def).args
+        used = _rk_source_symbols!(Set{Symbol}(), body)
+        if kind === :rkppl && haskey(law_reads, name)
+            union!(used, law_reads[name])
+        end
+        # Julia puts the keyword list before the positional arguments.
+        for arg in signature.args[2:end]
+            _rk_parameter_reads!(used, arg)
+        end
+        (; name, kind, def, used)
+    end
+    positions = Dict(d.name => i for (i, d) in enumerate(definitions))
+    order = empty(definitions)
+    seen = Set{Symbol}()
+    function visit(d)
+        d.name in seen && return
+        push!(seen, d.name)
+        for i in _rk_read_indices(positions, d.used)
+            visit(definitions[i])
+        end
+        push!(order, d)
+    end
+    for d in definitions
+        d.kind === :rkppl || visit(d)
+    end
+    foreach(visit, definitions)
+    order
 end
 
 # Names read by an emitted program. These depend only on its code; the values

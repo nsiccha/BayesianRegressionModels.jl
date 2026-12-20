@@ -48,8 +48,8 @@ samples.
 
 The text names the program's inputs and the `brm_*` preparation functions; it
 does not carry their values. [`rk_bound_data`](@ref) returns the bound inputs
-and [`rkppl_model`](@ref) the captured model in the module that binds those
-functions. Load ReactiveKernels and ReactiveKernelsPPL first.
+and [`rkppl_model`](@ref) the captured model with its local bindings.
+Load ReactiveKernels and ReactiveKernelsPPL first.
 
 ```julia
 rk = RKBRMI(model)

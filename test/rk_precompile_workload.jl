@@ -128,7 +128,7 @@ function concentrations(rk)
     query = ReactiveKernels.prepare(rk.model.spec;
         have=(:unconstrained, keys(bound)...), want=(:conc,), bound)
     u = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-    Base.invokelatest(query, u)
+    query(u)
 end
 end
 """
@@ -143,6 +143,7 @@ const INDIRECT_SOURCE = """
 module RKImageIndirect
 import RKImageConsumer, RKImageModels
 const TRANSLATED = RKImageConsumer.translated(RKImageModels.native)
+const WAS_PRECOMPILED = ccall(:jl_generating_output, Cint, ()) != 0
 end
 """
 
@@ -280,18 +281,17 @@ mktempdir() do root
             const C = RKImageConsumer
             const EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
             @test C.WAS_PRECOMPILED
-            for (owner, name, t) in ((C, :provided, C.TRANSLATED.provided),
-                    (C, :native, C.TRANSLATED.native),
-                    (RKImageIndirect, :native, RKImageIndirect.TRANSLATED))
-                # The definitions live in a module of the image that
-                # translated them ...
-                @test parentmodule(t.program.mod) === owner
-                # ... and run after loading: the image's program binds and
-                # computes what a run-time translation does.
+            @test RKImageIndirect.WAS_PRECOMPILED
+            for (name, t) in ((:provided, C.TRANSLATED.provided),
+                    (:native, C.TRANSLATED.native), (:native, RKImageIndirect.TRANSLATED))
+                # Bind the actual program serialized in each package image.
+                # The runtime translation must build its own program and
+                # compute the same result.
+                loaded = C.bound_backend(t)
+                @test EXT._rk_program(loaded) === t.program
                 fresh = C.fit(name)
-                # At run time a translation's module stays anonymous.
-                @test parentmodule(EXT._rk_program(fresh).mod) === Main
-                @test C.concentrations(C.bound_backend(t)) == C.concentrations(fresh)
+                @test EXT._rk_program(fresh) !== t.program
+                @test C.concentrations(loaded) == C.concentrations(fresh)
             end
             println("CONCENTRATIONS=", repr(C.concentrations(C.fit(:provided))))
             """)
@@ -341,7 +341,7 @@ mktempdir() do root
                 query = ReactiveKernels.prepare(rk.model.spec;
                     have=(:unconstrained, keys(bound)...), want=(:conc,), bound)
                 u = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-                Base.invokelatest(query, u)
+                query(u)
             end
             fresh = RKBRMI(RKImageModels.provided(RKImageModels.PK))
             @test concentrations(RKImageWorkload.RK) == concentrations(fresh)

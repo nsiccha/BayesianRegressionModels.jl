@@ -32,7 +32,7 @@
 # Where each piece sits at the head of a term's fitted basis.
 const _RK_HSGP_BASIS_SLOTS = (modes=1, center=2, width=3)
 
-# A graph's name from the words that say what it is. The emission module
+# A graph's name from the words that say what it is. The program
 # imports some of BRM's own helpers by name (`_RK_SOURCE_IMPORTS`), which a
 # definition cannot take.
 function _rk_hsgp_name(parts...)

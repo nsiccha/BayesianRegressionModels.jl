@@ -16,7 +16,7 @@ include(joinpath(@__DIR__, "rk_source_roundtrip.jl"))
 function value_query(backend, name, u)
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     translated = ext._rk_translated_plan(backend.plan)
-    Base.invokelatest(prepare_query(backend.model, translated, name), u)
+    prepare_query(backend.model, translated, name)(u)
 end
 
 function check_value_gradient(backend)
@@ -393,8 +393,8 @@ inverse_link_collision_reader(p, q, r, rows, logistic, brm_value_function) =
             binding = only(filter(pair -> last(pair) === BRM.logistic, emitted.bindings))
             @test first(binding) ∉ keys(data)
             ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-            mod = ext._rk_emit_module(emitted)
-            @test getfield(mod, first(binding)) === BRM.logistic
+            definitions = ext._rk_definitions(emitted)
+            @test definitions[first(binding)] === BRM.logistic
             names = coordinate_names(backend.model.layout)
             # The three linked targets share `hcat(1, x)`: one joint block, one
             # coefficient column per target in formula order.

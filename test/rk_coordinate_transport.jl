@@ -588,9 +588,9 @@ end
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     record = only(records)
     for program in (emitted, parsed)
-        translated = bind_data(lower_rkppl(program.main, data;
-            mod=ext._rk_emit_module(program), conditioned=(:y,)), data)
-        model = Base.invokelatest(build_kernel, translated)
+        captured = ext._rk_captured_model(ext._RKProgram(program))
+        translated = bind_data(lower_rkppl(captured, data; conditioned=(:y,)), data)
+        model = build_kernel(translated)
         names = coordinate_names(model.layout)
         index(name) = only(findall(==(Symbol(name)), names))
         hyper = index(:z)

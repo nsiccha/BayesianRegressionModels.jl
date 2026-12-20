@@ -4,8 +4,13 @@
     W = RKImageWorkload
     BRM = BayesianRegressionModels
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    image_constructors = IdDict(def.code.value.builds => def.code.value.builds.entry
-        for def in BRM._brm_image_table(W).definitions)
+    # Snapshot all three pieces before opening any fit. A runtime miss or a
+    # child revision may replace a slot, so reading the table afterwards
+    # cannot prove that the loaded image supplied the code.
+    image_code = [def.code.value for def in BRM._brm_image_table(W).definitions]
+    image_constructors = IdDict(code.builds => code.builds.entry for code in image_code)
+    from_image(program) = any(code -> program.definitions === code.definitions &&
+        program.plans === code.plans && program.builds === code.builds, image_code)
     data = (; x=[0., 1., 2.], y=[2., 1., 4.])
     train(shift) = RKBRMI(W.template((; x=data.x .+ shift, data.y)))
     first_fit, second_fit = train(0), train(10)
@@ -16,7 +21,7 @@
         query = ReactiveKernels.prepare(rk.model.spec;
             have=(:unconstrained, keys(bound)...), want=(:mu,), bound)
         u = collect(range(-0.6; step=0.2, length=rk.model.layout.total))
-        result = Base.invokelatest(query, u)
+        result = query(u)
         result isa Tuple ? only(result) : result
     end
     # Whether an open's lowering replays its program's one stored lowering:
@@ -36,7 +41,7 @@
     end
 
     a, b = fetch.([Threads.@spawn RKBRMI(W.template(design), state) for state in states])
-    @test parentmodule(ext._rk_program(a).mod) === W
+    @test from_image(ext._rk_program(a))
     centered_builds = ext._rk_program(a).builds
     @test !isnothing(image_constructors[centered_builds]) &&
         centered_builds.entry === image_constructors[centered_builds]
@@ -49,7 +54,7 @@
     image_lowering = only(values(ext._rk_program(a).plans.entries)).plan
     @test isempty(image_lowering.columns) && image_lowering.data_values === nothing
     @test isempty(image_lowering.frozen.values) && isempty(image_lowering.frozen.inputs)
-    @test ext._rk_program(b).mod === ext._rk_program(a).mod
+    @test ext._rk_program(b).definitions === ext._rk_program(a).definitions
     @test ext._rk_program(a).captured !== ext._rk_program(b).captured
     @test rk_bound_plan(a) !== rk_bound_plan(b)
     for (rk, fit, state) in zip((a, b), (first_fit, second_fit), states)
@@ -83,15 +88,15 @@
         RKBRMI(model, brm_fitted_state(RKBRMI(model)))
     end
     @test first_call.fitted.state.program == second_call.fitted.state.program
-    @test parentmodule(ext._rk_program(first_call).mod) === W
-    @test parentmodule(ext._rk_program(second_call).mod) === Main
+    @test from_image(ext._rk_program(first_call))
+    @test !from_image(ext._rk_program(second_call))
     @test mean_prediction(second_call) ≈ mean_prediction(first_call) .+ data.x
 
     # Independent opens of a runtime miss converge on one definition, even
     # across tasks. Every public graph and binding belongs to that open.
     opens = fetch.([Threads.@spawn RKBRMI(builder(design), own) for _ in 1:4])
-    @test parentmodule(ext._rk_program(first(opens)).mod) === Main
-    @test all(rk -> ext._rk_program(rk).mod === ext._rk_program(first(opens)).mod, opens)
+    @test !from_image(ext._rk_program(first(opens)))
+    @test all(rk -> ext._rk_program(rk).definitions === ext._rk_program(first(opens)).definitions, opens)
     # They share one lowering too, stored by whichever open lowered first.
     @test lowering_hit(last(opens))
     @test all(rk -> mean_prediction(rk) == mean_prediction(first(opens)), opens)
@@ -112,7 +117,7 @@
         fit = RKBRMI(constant_builder(merge(data, (; scale))))
         reopened = RKBRMI(constant_builder(design), brm_fitted_state(fit))
         program = ext._rk_program(reopened)
-        @test parentmodule(program.mod) === W
+        @test from_image(program)
         @test !isnothing(image_constructors[program.builds]) &&
             program.builds.entry === image_constructors[program.builds]
         @test mean_prediction(reopened) == mean_prediction(reprocess(fit, design))
@@ -144,10 +149,10 @@
     fixed_rk = RKBRMI(fixed, fixed_state)
     fixed_prediction = mean_prediction(fixed_rk)
     fixed_builds = ext._rk_program(fixed_rk).builds
-    @test parentmodule(ext._rk_program(fixed_rk).mod) === W
+    @test from_image(ext._rk_program(fixed_rk))
     @test !isnothing(fixed_builds.entry) && fixed_builds.entry === image_constructors[fixed_builds]
     before = reopen()
-    @test parentmodule(ext._rk_program(before).mod) === W
+    @test from_image(ext._rk_program(before))
     builds = ext._rk_program(before).builds
     @test !isnothing(image_constructors[builds]) && builds.entry === image_constructors[builds]
     @test ext._rk_program(reopen()).builds === builds
@@ -167,7 +172,9 @@
     try
         child.ports[:z] = child.ports[:a]
         changed = reopen()
-        @test ext._rk_program(changed).mod !== ext._rk_program(before).mod
+        @test !from_image(ext._rk_program(changed))
+        @test ext._rk_program(changed).child_revisions != ext._rk_program(before).child_revisions
+        @test ext._rk_program(changed).builds !== builds
         @test mean_prediction(changed) ≈ expected_child .- 1
         @test mean_prediction(reprocess(before, design)) ≈ expected_child .- 1
         @test mean_prediction(before) == expected_child
@@ -182,7 +189,7 @@
     cell_builder = brm(W.WITH_CELL; mod=W)
     cell_fit = RKBRMI(cell_builder(merge(data, (; scale=5.0))))
     cell_open = RKBRMI(cell_builder(design), brm_fitted_state(cell_fit))
-    @test parentmodule(ext._rk_program(cell_open).mod) === W
+    @test from_image(ext._rk_program(cell_open))
     @test mean_prediction(cell_open) == mean_prediction(reprocess(cell_fit, design))
 
     table = BRM._brm_image_table(W)

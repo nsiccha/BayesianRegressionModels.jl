@@ -654,10 +654,9 @@ end
     value
 end
 
-# The builder stays eval-free, but a runtime graph must not interpret its
-# constant's AST on every call. Emit that expression as ordinary Julia in the
-# backend's existing compilation module. A result assertion alone types the
-# graph value, not the interpreter's internals under RK's strict audit.
+# Emit the expression as ordinary Julia so RK can compile it once with its
+# local bindings. Interpreting the AST on each call would fail RK's strict
+# inference check even if the result type were asserted.
 function _rk_callable_source!(definitions, bindings, entry,
         f::_RKConstantEvaluator{T,<:_BRMClosure}) where {T}
     closure = f.evaluate

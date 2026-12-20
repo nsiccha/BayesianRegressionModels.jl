@@ -679,7 +679,7 @@ end
 end
 
 @stestset "a replay binds the fit's translated program" begin
-    # Translation (emission, definition module, lowering) is per program and
+    # Translation (emission, definitions, lowering) is per program and
     # binding per data (snag `rk-bound-data-re-ddd101cb`): a replay shares the
     # fit's program and binds only its own data, once, for every query.
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
@@ -692,7 +692,7 @@ end
                 (without(merge(rows_of(PK, [2]), (; subject=["new"])), :y), [:subject]))
             replay = reprocess(rk, design; resample_groups=groups)
             @test replay.program === rk.program
-            @test ext._rk_program(replay).mod === ext._rk_program(rk).mod
+            @test ext._rk_program(replay) === ext._rk_program(rk)
             bound = rk_bound_data(replay)
             columns = fresh(replay)
             # An omitted response binds as RKPPL's absent stand-in, whose

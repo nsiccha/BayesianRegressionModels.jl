@@ -46,27 +46,32 @@ function _rk_density_sum(F, arguments::Tuple, value)
     end
 end
 
-function _rk_density_definition(entry, inputs, body)
+module _RKDensityScope
+import ReactiveKernels
+end
+
+function _rk_density_assignment(entry, inputs, body)
     statements = Meta.isexpr(body, :block) ?
         filter(x -> !(x isa LineNumberNode), body.args) : Any[body]
     statements[end] = Expr(:return, last(statements))
-    Expr(:macrocall, Symbol("@kernel"), LineNumberNode(0),
-        Expr(:(=), Expr(:call, entry, inputs...), Expr(:block, statements...)))
+    Expr(:(=), Expr(:call, entry, inputs...), Expr(:block, statements...))
 end
+_rk_density_definition(entry, inputs, body) = Expr(:macrocall, Symbol("@kernel"),
+    LineNumberNode(0), _rk_density_assignment(entry, inputs, body))
 
-function _rk_density_spec(inputs, body; valid=nothing)
+function _rk_density_spec(inputs, body; valid=nothing, bindings=(;))
     body === nothing && return nothing
-    # The public hook reconstructs this local spec on printed-source replay.
-    # Nothing is registered globally, and no argument AST is evaluated here.
-    mod = _rk_new_module()
-    Core.eval(mod, :(const ReactiveKernels = $ReactiveKernels))
-    Core.eval(mod, :(using .ReactiveKernels: @kernel))
-    if valid === nothing
-        return Core.eval(mod, _rk_density_definition(:brm_owned_density, inputs, body))
+    # Keep the density behind the validity check as a child. An invalid
+    # input must never reach the score or its derivative.
+    if valid !== nothing
+        child = _rk_density_assignment(:brm_owned_valid_density, inputs, body)
+        brm_owned_valid_density = KernelSpec(child; mod=_RKDensityScope, bindings)
+        bindings = (; bindings..., brm_owned_valid_density)
+        call = Expr(:call, :brm_owned_valid_density, inputs...)
+        body = :($valid ? $call : -Inf)
     end
-    Core.eval(mod, _rk_density_definition(:brm_owned_valid_density, inputs, body))
-    call = Expr(:call, :brm_owned_valid_density, inputs...)
-    Core.eval(mod, _rk_density_definition(:brm_owned_density, inputs, :($valid ? $call : -Inf)))
+    KernelSpec(_rk_density_assignment(:brm_owned_density, inputs, body);
+        mod=_RKDensityScope, bindings)
 end
 
 # Probability on (lower, upper], including one-sided and unbounded limits

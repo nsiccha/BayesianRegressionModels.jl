@@ -807,10 +807,7 @@ _rk_prior_reads(emitted::_RKEmittedProgram, observed, placeholders=()) =
         Set{Symbol}(placeholders))
 
 function _rk_definition_parts(definition)
-    definition = _brm_undoc(definition)
-    body = Meta.isexpr(definition, :macrocall) ?
-        only(filter(arg -> !(arg isa LineNumberNode), definition.args[2:end])) : definition
-    signature, statements = body.args
+    signature, statements = _rk_definition_body(definition).args
     parameter(arg) = Meta.isexpr(arg, :(::)) ? first(arg.args) : arg
     (; name=first(signature.args), parameters=map(parameter, signature.args[2:end]), statements)
 end

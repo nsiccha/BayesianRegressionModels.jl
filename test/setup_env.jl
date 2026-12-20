@@ -745,8 +745,14 @@ const PINS = [
     # its seeded length, so a grown cell vector no longer makes the next Enzyme
     # gradient write past it (test/nlme_view.jl); 0.2.184 (98b36144, main)
     # shares a freshly packed row between cells again.
+    # RK 0.2.142 builds provider kernels with named endpoints from expressions.
+    # RK 0.2.146 accepts read-only `do` blocks in compiled helpers.
+    # RK 0.2.159 tracks selected rows through callable inputs.
+    # RK 0.2.160 infers nested helpers and calls to a bound kernel.
     # RK 0.2.166 keeps a typed input named zero distinct from the function
     # called by a summed plate (test/rk_observation_source_names.jl).
+    # RK 0.2.169 preserves bound types in plate calls in density graphs.
+    # RK 0.2.178 keeps bound mean and std calls translatable in JAX.
     ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "98b36144fb8522eb52a20ededa125f1427fc74f9"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
@@ -800,12 +806,19 @@ const PINS = [
     # its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
     # RKPPL 0.2.83 (d189f42a) finds a sum computed in an earlier `@plate` over
     # another input again, so a cell's factors keep the rows that sum reads
-    # (test/rk_producer_plate_locality.jl). Previously pinned at 0.2.86 (e12646b4).
+    # (test/rk_producer_plate_locality.jl).
+    # RKPPL 0.2.84 builds models with captured graph laws. 0.2.85 exposes
+    # captured function inputs through `bound_inputs`, 0.2.89 binds data a
+    # captured kernel reads whole, and 0.2.91 resolves captures in filters.
     # RKPPL 0.2.94 (69764cef) draws Normal arrays with each plate member's
     # own key (test/rk_collection_resample.jl).
     # RKPPL 0.2.96 protects generated calls to sum when an observation has
     # that name (test/rk_observation_source_names.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "f98fb9cad1ad2fe80b9b8d7be16f88bbf3421d8e"),  # master
+    # 0.2.95 recognizes rebuilt child kernels on SMC resume. 0.2.97 reuses
+    # construction instructions for direct calls to bound child kernels.
+    # 0.2.100 recognizes captured laws and helpers on SMC resume. 0.2.101
+    # resolves bound helpers while preparing data for JAX export.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "97891b4682d1d80ccd81f7399f1e3cd3bb20c00e"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
@@ -971,7 +984,10 @@ const PINS = [
     # unboxed. The caller-defined `sum_of(exp(dg[k]) for k in 1:n3)` in
     # test/model_comprehensions.jl otherwise stops with an
     # EnzymeRuntimeActivityError.
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "a4c896f47f4a6e01bbc79277f88f6e56e460f891"),  # dogfood
+    # 6bd17414 (0.13.224) / libEnzyme f281abbb includes forwarded_references.
+    # Reverse keeps the layouts of a Matrix{Bool} and a BitMatrix separate
+    # in the grouped HSGP space-time panel (test/nlme_svi.jl).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "6bd174144bbc2c119999ca0a3740162cda256e7a"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag

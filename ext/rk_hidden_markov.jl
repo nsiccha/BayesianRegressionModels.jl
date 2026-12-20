@@ -42,9 +42,9 @@ end
 function ReactiveKernelsPPL.sampling_distribution_graph(
         ::Type{<:BRM._BRMHiddenMarkovLaw{F,M,B,L}}, args::Tuple) where {F,M,B,L}
     inputs, body = _rk_hmm_density_body(fieldtypes(F), M, B)
-    _rk_hmm_density_spec(inputs, body,
-        L ? DistributionKernelSources.hmm_log_weights_logdensity :
-            DistributionKernelSources.hmm_logdensity)
+    brm_hmm_forward = L ? DistributionKernelSources.hmm_log_weights_logdensity :
+        DistributionKernelSources.hmm_logdensity
+    _rk_density_spec(inputs, body; bindings=(; brm_hmm_forward))
 end
 
 # The density's inputs and body: the log-emission matrix, then the forward
@@ -80,14 +80,4 @@ function _rk_hmm_density_body(families, M, B)
     body = Expr(:block, :(hmm_steps = length(value)), emissions...,
         :(brm_hmm_forward(log_emissions, transition, initial)))
     (:value, :initial, :transition, captures...), body
-end
-
-# As `_rk_density_spec`, with the forward algorithm bound by name in the
-# kernel's module, so the density composes it as a child graph.
-function _rk_hmm_density_spec(inputs, body, forward)
-    mod = _rk_new_module()
-    Core.eval(mod, :(const ReactiveKernels = $ReactiveKernels))
-    Core.eval(mod, :(using .ReactiveKernels: @kernel))
-    Core.eval(mod, :(const brm_hmm_forward = $forward))
-    Core.eval(mod, _rk_density_definition(:brm_owned_density, inputs, body))
 end

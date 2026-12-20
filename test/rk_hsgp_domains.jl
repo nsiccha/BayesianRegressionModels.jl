@@ -30,8 +30,7 @@ function printed_hsgp_replay(backend)
     namespace=Module(gensym(:PrintedHSGP))
     Core.eval(namespace,:(using ReactiveKernelsPPL))
     Core.eval(namespace,:(import ReactiveKernels))
-    # The names emitted source spells directly, which the module a program is
-    # lowered in imports (`_rk_emit_module`): a grouping's fitted levels are
+    # Reproduce the fixed imports of the program. A grouping's fitted levels are
     # `g_fit_levels = brm_fit_levels(g_fit)`.
     for (source,names) in pairs(BRM._RK_SOURCE_IMPORTS)
         Core.eval(namespace,Expr(:import,Expr(:(:),Expr(:.,source),
@@ -125,8 +124,8 @@ end
             @test !occursin(retired,text*main)
         end
         ext = Base.get_extension(BRM,:BayesianRegressionModelsReactiveKernelsExt)
-        mod = ext._rk_emit_module(emitted)
-        owner = getfield(mod,:brm_hsgp_eigenfunctions)
+        definitions = ext._rk_definitions(emitted)
+        owner = definitions.brm_hsgp_eigenfunctions
         # The basis sizes and fixed domain are bound inputs of the program
         # (user principle `0ikeidi`), each under its own name.
         bound = rk_bound_data(backend)
@@ -137,7 +136,7 @@ end
         @test width == [(hi-lo)/2 for (lo,hi) in domains]
         # One graph argument holds the axes: the axis itself, or a column each.
         stacked(axes) = length(axes) == 1 ? only(axes) : reduce(hcat,axes)
-        basis = Base.invokelatest(owner,stacked((data.x,data.w)[1:length(K)]),modes,center,width)
+        basis = owner(stacked((data.x,data.w)[1:length(K)]),modes,center,width)
         @test length(basis) == 2
         for (actual, expected) in zip(basis,(PHI,omega2))
             @test actual ≈ expected atol=2e-15 rtol=2e-15
@@ -150,13 +149,13 @@ end
         else
             # The floor reads the bound sizes and domain, not numbers of its own.
             @test occursin("rho_floor = $(floor_graph)(basis)",text)
-            @test Base.invokelatest(getfield(mod,floor_graph),(modes,center,width)) ≈
+            @test definitions[floor_graph]((modes,center,width)) ≈
                 (iso ? maximum(floors) : floors) atol=2e-15 rtol=2e-15
         end
         new_axes = ([0.9,-0.8,0.1,0.3],[-0.7,0.2,0.4,-0.3])[1:length(K)]
         new_expected = first(fixed_hsgp_oracle(new_axes,K,domains))
-        @test first(Base.invokelatest(owner,stacked(new_axes),modes,center,width)) ≈ new_expected atol=2e-15 rtol=2e-15
-        @test first(Base.invokelatest(owner,stacked(map(x->view(x,:),new_axes)),modes,center,width)) ≈ new_expected atol=2e-15 rtol=2e-15
+        @test first(owner(stacked(new_axes),modes,center,width)) ≈ new_expected atol=2e-15 rtol=2e-15
+        @test first(owner(stacked(map(x->view(x,:),new_axes)),modes,center,width)) ≈ new_expected atol=2e-15 rtol=2e-15
         names = coordinate_names(backend.model.layout)
         position(name) = only(findall(==(Symbol(name)),names))
         # The HSGP component owns its hyperparameters and basis weights.

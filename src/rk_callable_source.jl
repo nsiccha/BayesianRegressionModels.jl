@@ -17,17 +17,23 @@ scientifically equivalent API rather than retain a historical argument count.
 Provider graph definitions precede their emitted reader/cell graphs; place
 helper graph definitions before entries that compose them.
 
+BRM constructs ordinary helpers with `ReactiveKernels.compile_helper`.
+Use one named function per helper, with positional arguments, optional or
+required keywords, and simple type annotations. Nested lambdas and generators
+may read captured variables. Macros, varargs, `where` clauses and assignment
+to captured variables inside a closure are unsupported in these definitions.
+
 `entry` is the callable's own name (`nameof`), made fresh with trailing
 underscores only where the emitted program already reads that name or the
 name has another fixed meaning in RK source: an export of Core, Base,
 Distributions or LogExpFunctions, RKPPL's built-in vocabulary, or an import
-of the emission module. Closures, anonymous functions and callable objects
+of the emitted program. Closures, anonymous functions and callable objects
 receive the generic `brm_value_function`.
 
-The provider receives no values, lowered plan or derivative. It supplies its
-own native mathematics, evaluated in the build's own module with only the
-names `_rk_observation_source!` lists; bind any other function it calls as a
-separately named leaf. An entry cannot
+The provider receives no values, lowered plan or derivative. Its definitions
+see the program's local bindings and the imports listed by
+`_rk_observation_source!`. Bind any other function it calls as a separately
+named leaf. An entry cannot
 also be bound, and rebinding the original callable as its own leaf is refused.
 Providers sharing a helper may each append it: an equal definition (source
 locations aside) under one name is emitted once, at its first position, while
@@ -318,7 +324,7 @@ const _RK_CALLABLE_PLACEHOLDER = "#brm_callable"
 _rk_is_callable_placeholder(name::Symbol) =
     startswith(string(name), _RK_CALLABLE_PLACEHOLDER)
 
-# What the RK emission module imports beside `using ReactiveKernelsPPL`.
+# Fixed imports in the RK source scope beside `using ReactiveKernelsPPL`.
 # Emitted source spells these names directly. `levels` is `DataAPI.levels`
 # (CategoricalArrays extends it), the level source RKPPL reads a `levels(g)`
 # axis with: a value call (a stratified block's `indexin(levels(g), g)`, and

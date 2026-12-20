@@ -243,8 +243,8 @@ field sizes are read from the graph the model prepares); the same statements
 over `car_graph`'s fields bound as data give the same densities and translate,
 and they also take `car_graph`'s `nodes`.
 
-The backend overload captures its retained emitted declarations in the same
-module as their submodels, callable bindings and kernel definitions. It is
+The backend overload captures its retained emitted declarations with
+their submodels, callable bindings and kernel definitions. It is
 cached once per emitted program and shared by replays that share that program.
 Treat the returned model and its source as read-only.
 
