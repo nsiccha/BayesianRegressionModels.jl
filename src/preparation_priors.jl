@@ -217,7 +217,9 @@ end
 _brm_constant_design_column(_) = false
 function _brm_constant_design_column(values::AbstractVector)
     all(v -> v isa Real, values) || return false
-    length(values) < 2 && return true
+    # The mean of identical floats can round away from their common value,
+    # giving even fill(0.1, 3) a positive sample variance.
+    allequal(values) && return true
     v = var(values)
     !(v > 0)
 end

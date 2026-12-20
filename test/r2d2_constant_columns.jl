@@ -34,6 +34,7 @@ frame(x2; g=repeat(1:N_G, inner=PER)) = (; g,
     y=Int.(isodd.(1:length(g))), w=Int.(iseven.((1:length(g)) .÷ 2)))
 # `x2` is 0 on every row; `varied` is the same design with `x2` observed.
 const CONSTANT = frame(zeros(N))
+const FRACTIONAL = frame(fill(0.1, N))
 const VARIED = frame(Float64.(isodd.((1:N) .÷ 3)))
 
 flat = @brm begin
@@ -106,12 +107,15 @@ end
 @testset "the check judges only columns of present numbers" begin
     constant = BayesianRegressionModels._brm_constant_design_column
     @test constant(zeros(5)) && constant([1.0]) && !constant([0.0, 1.0])
+    @test constant(fill(0.1, 3))
+    @test !constant([0.1, nextfloat(0.1), 0.1])
     @test !constant(fill(missing, 4)) && !constant([1.0, missing, 1.0]) &&
         !constant(nothing)
 end
 
 @testset "SBBRMI refuses a constant R2D2 column at construction" begin
     names_the_column(refusal(() -> SBBRMI(flat(CONSTANT))))
+    names_the_column(refusal(() -> SBBRMI(flat(FRACTIONAL))))
     names_the_column(refusal(() -> SBBRMI(joint(CONSTANT))); joint=true)
     # A builder-backed plan is a construction on its own data too.
     names_the_column(refusal(() -> generative_plan(flat, CONSTANT)))
@@ -143,6 +147,7 @@ end
 @testset "RKBRMI refuses a constant R2D2 column at construction" begin
     names_the_column(refusal(() -> RKBRMI(flat(CONSTANT))))
     names_the_column(refusal(() -> RKBRMI(joint(CONSTANT))); joint=true)
+    names_the_column(refusal(() -> RKBRMI(joint(FRACTIONAL))); joint=true)
 
     rk = RKBRMI(escaped(CONSTANT))
     if RUNTIME
