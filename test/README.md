@@ -3142,6 +3142,13 @@ versions and results as a run directory (`manifest.json`, `parity.json`,
 RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk_jax_inference.jl
 ```
 
+`rk_jax_reproduce_driver.jl` checks that `research/jax/reproduce.jl` parses whole
+on Julia 1.10, selects and hashes both driver scripts (`reproduce.jl` and
+`sample_numpyro.py`) in an isolated temporary directory without touching committed
+results, and exercises the shared `flat_names`/`constrained_scalars` reader
+(`test/rk_constrained_scalars.jl`) used by `reproduce.jl`, `rk_jax_inference.jl`
+and `rk_jax_models.jl`. No sampling or Python is required.
+
 `docs_ou_backends.jl` and `docs_wastewater_backends.jl` run two published
 documentation models through their retained artifacts, with their data and
 priors unchanged and no fit: the irregularly observed Ornstein–Uhlenbeck

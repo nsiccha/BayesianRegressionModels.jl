@@ -53,67 +53,7 @@ grouped(d) = @brm d begin
     effect(mu, Intercept) ~ Normal(xbar, 1)
     y .~ Normal.(mu, sigma)
 end
-smooth(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5)
-    y .~ Normal.(mu, sigma)
-end
-smooth_rows(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, rows=keep)
-    y .~ Normal.(mu, sigma)
-end
-smooth_2d(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3))
-    y .~ Normal.(mu, sigma)
-end
-smooth_orthogonal(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_orthogonal_domain(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, domain=(0.0, 7.0), orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_2d_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3), orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-smooth_rows_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, rows=keep, orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-# `by=`: each level's projection is fitted on that level's rows.
-smooth_grouped_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3), by=gs, orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-smooth_grouped_linear(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, by=gs, orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_clamped(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, extrapolate=:clamp)
-    y .~ Normal.(mu, sigma)
-end
-thin_plate(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + s(x)
-    y .~ Normal.(mu, sigma)
-end
-tensor(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + t2(x, z)
-    y .~ Normal.(mu, sigma)
-end
+include(joinpath(@__DIR__, "rk_smooth_replay_models.jl"))
 shrunk(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + gs + (1 | subject)
@@ -365,17 +305,7 @@ end
         FM.centered(TRAIN), TRAIN, other)
 end
 
-# An authored value of `rk`'s graph on its own bound data.
-function graph_value(rk, want, u)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    value = Base.invokelatest(query, u)
-    value isa Tuple ? only(value) : value
-end
-point(rk) = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-density(rk, u) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+include(joinpath(@__DIR__, "rk_replay_support.jl"))
 absent(v) = occursin("Absent", string(nameof(typeof(v))))
 
 # The names a data-free binding of `rk`'s program holds absent: the fit-role
@@ -1746,5 +1676,19 @@ end
         completions === :centered || @test older.program != state.program
         @test RKBRMI(two_completions(design), older).fitted.state.program == state.program
     end
+end
+
+@stestset "shared smooth fixtures keep module scope and direct first-use evaluation" begin
+    @test parentmodule(FM.smooth) === FittedStateModels
+    function first_use_fitted_replay(build, train, design)
+        rk = RKBRMI(build(train))
+        state = brm_fitted_state(rk)
+        free = RKBRMI(build(design), state)
+        replay = reprocess(rk, design)
+        u = point(replay)
+        graph_value(free, :mu, u), graph_value(replay, :mu, u)
+    end
+    free_mu, replay_mu = first_use_fitted_replay(FM.smooth, TRAIN, rows(TRAIN, 3:7))
+    @test isequal(free_mu, replay_mu)
 end
 

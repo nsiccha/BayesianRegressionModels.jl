@@ -206,9 +206,7 @@ function native_reference(rk, us; values = ())
 end
 
 # The module's `constrain` names a submodel's parameter `<submodel>.<name>`.
-flat_names(nt::NamedTuple, prefix = "") = reduce(vcat,
-    [v isa NamedTuple ? flat_names(v, prefix * string(k) * ".") : [(prefix * string(k), v)] for (k, v) in pairs(nt)];
-    init = Tuple{String,Any}[])
+include("rk_constrained_scalars.jl")
 
 const FUNCTIONS = (("log_density", :sampler), ("log_prior", :prior),
     ("log_likelihood", :likelihood), ("log_jacobian", :log_jacobian))
