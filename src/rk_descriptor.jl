@@ -10,8 +10,9 @@
 # Nothing here is a second source. The identity hashes the program text and
 # callables that the checkpoint identities already hash (`_rk_program_statements`,
 # `_brm_stable_bindings`; `_brm_rk_binding_identity` adds the bound data), and
-# the inputs are the backend's bound inputs (`rk_bound_data`), classified by the
-# plan's own records of what it observes, generates and sizes.
+# the inputs are the backend's bound inputs (`rk_bound_data`) by the names the
+# program reads (`_rk_named_inputs`), classified by the plan's own records of
+# what it observes, generates and sizes.
 
 """
     BRMRKDescriptor
@@ -24,7 +25,7 @@ runs. Construct with [`brm_descriptor`](@ref)`(rk::RKBRMI; name)`.
 | `id` | `"rk:<sha256>"`: the hash of the backend's emitted RK program, its definitions, main statements and binding names (without macro-call places or documentation) and its callables (a generated function enters by what it computes). Independent of `name` and of the data's values: the same program and callables give the same id. It changes with the formula, `completions`, `car_units` or a callable, and when a BRM release emits the model differently |
 | `name` | informational label: `name=` at construction, else `:model` |
 | `formula` | the canonical rendering of the declaration (`show` of [`brm_source`](@ref)`(rk)`), as on a [`BRMDescriptor`](@ref) |
-| `inputs` | `Tuple` of [`BRMInput`](@ref), one per input the RK graph binds ([`rk_bound_data`](@ref)), in that order |
+| `inputs` | `Tuple` of [`BRMInput`](@ref), one per input the RK graph binds ([`rk_bound_data`](@ref)), in that order. A number the model reads from the data is listed once, under its column's name (`<column>_fit` when only a `constant(...)` reads it). `rk_bound_data` can hold it under an internal name, alone or beside its own; a number held only there is listed in that place |
 | `columns` | the dataframe columns the declaration reads ([`brm_columns`](@ref)) |
 | `held_out` | always `()`, retained for readers of earlier RK descriptors |
 | `program` | `(; defs, main, bindings)`: a copy of the emitted program `id` hashes |
@@ -116,9 +117,14 @@ function _brm_rk_raw_columns(brmi::BRMI)
     union!(Set{Symbol}(keys(columns)), data_columns(brmi))
 end
 
+# The values the program binds, each under the name the program reads it by: the
+# bound inputs of `rk_bound_data(rk)`, without RKPPL's internal copies of data
+# numbers. A number bound only as such a copy is listed there under its own name.
+function _rk_named_inputs end
+
 function _brm_rk_descriptor_inputs(rk, emitted)
     plan = rk.plan
-    bound = rk_bound_data(rk)
+    bound = _rk_named_inputs(rk)
     observed = Set{Symbol}(_rk_observed_names(plan))
     generated = _rk_generated_input_entries(plan)
     extents = Set{Symbol}(first(extent) for extent in _rk_extent_bindings(plan))

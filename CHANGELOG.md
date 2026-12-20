@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.94
+
+- `brm_descriptor(rk::RKBRMI)` lists a number the model reads from the data
+  once, under its own name, with its `column` and `transform = nothing`. Before,
+  `inputs` and `required_brm_inputs` named ReactiveKernelsPPL's internal copy
+  of it (`_rkppl_value_tau` for `cor = multigroup(Omega, tau)`, with
+  `column = nothing` and `transform = :computed`), or listed both the number
+  and the copy (`lam` in `multigroup((sx, sy), lam)`, `s` in
+  `sigma ~ Exponential(s)`). The same holds for a factor's level count. A
+  number only a `constant(...)` reads is its column's fit-role input, such as
+  `scale_fit` with `transform = :fit`. An input bound without a value, such as
+  the response of a prediction, is listed as before. `rk_bound_data(rk)` still
+  returns the native binding, copies included. Densities and draws are
+  unchanged (`test/rk_descriptor.jl`, `test/rk_design_binder.jl`).
+
 ## 0.3.93
 
 - The R2D2 check now catches a population column whose entries all equal
