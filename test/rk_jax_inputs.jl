@@ -79,7 +79,7 @@ function check_plate_inputs(rk, data, calibration)
             (a^2 + sum(abs2, residuals)) / 2
         expected_gradient = -a + sum((y - a * x / scale) * x / scale
             for (xs, ys) in zip(data.x, data.y) for (x, y) in zip(xs, ys))
-        @test Base.invokelatest(query, u) ≈ expected rtol=1e-12
+        @test query(u) ≈ expected rtol=1e-12
         if rk_jax_available()
             result = rk_jax_evaluate(source, "log_density", (u, values(inputs)...);
                 grad=true, prepare=true)
@@ -137,8 +137,8 @@ end
         u = collect(range(-0.4, 0.7; length=rk.model.layout.total))
         result = rk_jax_evaluate(source, "log_density", (u, values(inputs)...);
             grad=true, prepare=true)
-        @test result.value ≈ Base.invokelatest(query, u) rtol=1e-12
-        @test result.grad ≈ rk_fd_gradient(v -> Base.invokelatest(query, v), u) rtol=1e-6 atol=1e-6
+        @test result.value ≈ query(u) rtol=1e-12
+        @test result.grad ≈ rk_fd_gradient(query, u) rtol=1e-6 atol=1e-6
     else
         @test_skip "RK_JAX_PYTHON names no Python with jax"
     end
@@ -254,7 +254,8 @@ end
         twin_source = case === :plate ? M.TWINS.plate : M.TWINS.scalar_fields
         twin = RKBRMI(brm(twin_source; mod=M)(twin_data[case]))
         twin_query = prepare_query(twin.model, rk_bound_plan(twin), :sampler)
-        for build in (M.MACROS[case], brm(M.SOURCES[case]; mod=M))
+        builders = (; macro_builder=M.MACROS[case], source_builder=brm(M.SOURCES[case]; mod=M))
+        @testset "$case ($builder)" for (builder, build) in pairs(builders)
             saved = deepcopy(data)
             rk = RKBRMI(build(data))
             source = jax_source(rk.model, rk_bound_plan(rk))
@@ -263,14 +264,13 @@ end
             @test all(name -> !haskey(inputs, name), constants[case])
             query = prepare_query(rk.model, rk_bound_plan(rk), :sampler)
             for u in ([0.1, -0.2], [0.7, 0.3])
-                native = Base.invokelatest(query, u)
-                @test native == Base.invokelatest(twin_query, u)
+                native = query(u)
+                @test native == twin_query(u)
                 if rk_jax_available()
                     result = rk_jax_evaluate(source, "log_density", (u, values(inputs)...);
                         grad=true, prepare=true)
                     @test result.value ≈ native rtol=1e-12
-                    @test result.grad ≈ rk_fd_gradient(
-                        v -> Base.invokelatest(query, v), u) rtol=1e-6 atol=1e-6
+                    @test result.grad ≈ rk_fd_gradient(query, u) rtol=1e-6 atol=1e-6
                 else
                     @test_skip "RK_JAX_PYTHON names no Python with jax"
                 end
