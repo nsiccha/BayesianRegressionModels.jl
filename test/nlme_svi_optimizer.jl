@@ -239,6 +239,14 @@ end
     @test stable(svi_shift_with(1.0)) == stable(svi_shift_with(1.0))
     @test stable(svi_shift_with(1.0)) != stable(svi_shift_with(2.0))
     @test stable(svi_shift_with(1.0)) != stable(svi_shift_with(1))
+    # A closure type alone has no instance to query. Both methods count,
+    # including the one whose body changes while the capture stays fixed.
+    overloaded = :(let c = 1; f(x) = x + c; f(x, y) = x + y + c; f; end)
+    changed = :(let c = 1; f(x) = x + c; f(x, y) = x - y + c; f; end)
+    closure = eval(overloaded)
+    @test !Base.issingletontype(typeof(closure))
+    @test stable(typeof(closure)) == stable(typeof(eval(overloaded)))
+    @test stable(typeof(closure)) != stable(typeof(eval(changed)))
     # Nested generated functions, keyword and optional arguments, recursion.
     for (same, other) in ((:(x -> map(y -> y + 1, x)), :(x -> map(y -> y + 2, x))),
             (:((x; s=1) -> x + s), :((x; s=2) -> x + s)),
