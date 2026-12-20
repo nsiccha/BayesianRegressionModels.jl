@@ -666,6 +666,26 @@ function _rk_centering_component_summands(c, weights)
         for j in c.slots]
 end
 
+# A term of a joined `|ID|` block (its record has `joint_columns`), located as
+# its native rows locate it: the one matched coefficient every level reads at
+# weight 1, with nothing projected. `nothing` for a block that is not joined, or
+# whose rows locate the term otherwise (the projection then reads them, and
+# `_rk_centering_check_weights` compares the two).
+function _rk_centering_joined_matched(cx::_RKCenteringContext, b, margin, cells)
+    record = _rk_centering_ranef_record(cx, b.binding)
+    record !== nothing && haskey(record, :joint_columns) || return nothing
+    i = _rk_centering_matched_alone(cells)
+    i == 0 ? nothing : _rk_centering_matched(cx, margin, i)
+end
+
+# The one coefficient every cell's location reads, at weight 1 and with nothing
+# else; 0 when the cells read none, another term, or different coefficients.
+function _rk_centering_matched_alone(cells)
+    i = first(cells).location.coefficient
+    i != 0 && all(c -> c.location.coefficient == i && isempty(c.location.terms), cells) ?
+        i : 0
+end
+
 function _rk_centering_matched(cx::_RKCenteringContext, margin, i)
     # Use the record's indices, including both axes of a joint block.
     for r in cx.records
@@ -796,6 +816,14 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
     margin === nothing && return "its cells name no margin whose population the " *
         "location reads"
     predictor = margin.predictor
+    # An `|ID|` block joined by label over predictors on different row sets
+    # (`(1 | p | a_g)` beside `(1 | p | b_g)`) has no one set of row codes, so
+    # the native rows project nothing on its levels (`_rk_adaptive_group_rows`):
+    # each term is centred on its matched coefficient alone, at every level,
+    # including the levels its predictor has no rows of. Read that coefficient.
+    matched = _rk_centering_joined_matched(cx, b, margin, cells)
+    matched === nothing || return matched isa AbstractString ? matched :
+        (; k, read, population=nothing, joint=nothing, matched)
     joint = _rk_centering_joint_design(cx, b, k, predictor, read)
     joint isa AbstractString && return joint
     # A model-valued slope has no fitted numerical design. The row map then
@@ -935,11 +963,25 @@ function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
         t isa AbstractString && return t
         push!(terms, merge(t, (; ids=ids[((k - 1) * G + 1):(k * G)])))
     end
-    levels = [t.read.level for t in terms if t.read !== nothing]
-    allequal(levels) || return "its terms read different level indices"
+    level_indices = _rk_centering_level_indices(terms)
     (; kind=:ranef, b, ids, latent, record, log_scale, log_diagonal, mixing, table, terms,
-       level_index=isempty(levels) ? nothing : first(levels), plate=nothing, sub=nothing,
-       n_terms=K)
+       level_index=_rk_centering_common_level(level_indices), level_indices,
+       plate=nothing, sub=nothing, n_terms=K)
+end
+
+# The per-row level index each term of a block reads its levels through
+# (`nothing` for a term the program reads in no parsed form, centred on 0). An
+# `|ID|` block shared by predictors on different row sets, `(1 | p | a_g)`
+# beside `(1 | p | b_g)`, reads one per predictor, each into the block's joint
+# level table; every location definition and weight check reads its own term's.
+_rk_centering_level_indices(terms) =
+    Tuple(t.read === nothing ? nothing : t.read.level for t in terms)
+
+# The one level index all of a block's terms read, or `nothing` when they read
+# several (predictors on different row sets) or none.
+function _rk_centering_common_level(level_indices)
+    read = unique(l for l in level_indices if l !== nothing)
+    length(read) == 1 ? only(read) : nothing
 end
 
 # The definitions of a covered block: its weights (data-only), location and log
@@ -1638,11 +1680,16 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
         margin = rows.cells[first(m_ids_k[first(active)])].margin
         margin === nothing && return "its cells name no margin whose population the location reads"
         predictor = margin.predictor
-        joint = _rk_centering_joint_design_in(sub.assignments, sub.records,
-            local_binding, record.group, k, predictor, read)
+        # A member's joined `|ID|` block is centred as the native rows centre
+        # it (`_rk_centering_joined_matched`): each member's cells on its
+        # matched coefficient alone, read as for a model-valued slope below.
+        joined = haskey(record, :joint_columns) &&
+            all(m -> _rk_centering_matched_alone(rows.cells[m_ids_k[m]]) != 0, active)
+        joint = joined ? nothing : _rk_centering_joint_design_in(sub.assignments,
+            sub.records, local_binding, record.group, k, predictor, read)
         joint isa AbstractString && return joint
         columns = joint === nothing ? (read.column,) : joint.columns
-        if any(c -> !is_data_col(c), columns)
+        if joined || any(c -> !is_data_col(c), columns)
             first_matched = nothing
             for m in active
                 m_cells_k = rows.cells[m_ids_k[m]]
@@ -1705,11 +1752,10 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
         push!(terms, (; k, read, population, joint, matched=nothing,
             member_ids=m_ids_k, member_covered))
     end
-    levels = [t.read.level for t in terms if t.read !== nothing]
-    allequal(levels) || return "its terms read different level indices"
+    level_indices = _rk_centering_level_indices(terms)
     (; kind=:ranef, b=ref_b, ids, latent, record, log_scale, log_diagonal, mixing,
-       table, local_table, terms, level_index=isempty(levels) ? nothing : first(levels),
-       plate, sub, member_n_levels, active, n_terms=K)
+       table, local_table, terms, level_index=_rk_centering_common_level(level_indices),
+       level_indices, plate, sub, member_n_levels, active, n_terms=K)
 end
 
 function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key)
@@ -1961,17 +2007,16 @@ function _rk_centering_ranef_design(p, controls)
         p.plate === nothing ? t.read.column :
         t.read.column === nothing ? nothing :
         _rk_centering_member_port(p.sub, t.read.column) for t in p.terms)
-    level_index = p.level_index === nothing ? nothing :
-        p.plate === nothing ? p.level_index : Symbol(p.plate, ".", p.level_index)
-    mixing = p.mixing === nothing ? nothing :
-        p.plate === nothing ? p.mixing : Symbol(p.plate, ".", p.mixing)
+    scoped(v) = v === nothing || p.plate === nothing ? v : Symbol(p.plate, ".", v)
+    level_index = scoped(p.level_index)
+    level_indices = map(scoped, p.level_indices)
+    mixing = scoped(p.mixing)
     corr = p.n_terms > 1 && !isempty(p.b.correlation.free) ?
         get(p.record, :L, nothing) : nothing
-    correlation = corr === nothing ? nothing :
-        p.plate === nothing ? corr : Symbol(p.plate, ".", corr)
+    correlation = scoped(corr)
     common = (; family=:ranef, rows=controls, grouping=p.b.group, level_index,
         levels=p.table)
-    rest = (; n_terms=p.n_terms, columns,
+    rest = (; n_terms=p.n_terms, columns, level_indices,
         margins=Tuple(p.b.margins),
         mixing, correlation)
     p.n_terms == 1 ? merge(common, (; column=only(columns)), rest) : merge(common, rest)
@@ -2183,8 +2228,11 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   unconstrained vector in packed order. Each matching position of `rows` is a
   row id of `adaptive_centering_cells` or `nothing` for a weight with no native
   control. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
-  levels, column, n_terms, columns, margins, mixing, correlation, effects)`:
-  `level_index` the per-row level index (`g_level`), `levels` the fitted level
+  levels, column, n_terms, columns, level_indices, margins, mixing, correlation,
+  effects)`: `level_index` the per-row level index (`g_level`) its terms read
+  (`nothing` when they read several), `level_indices` that index per term (an
+  `|ID|` block over predictors on different row sets reads one per predictor,
+  each into the joint level table), `levels` the fitted level
   table, `column` (one-term blocks only) the data column or model value of a slope (`nothing`
   for an intercept), `columns` that column per term, `margins` the rows'
   margins per term, `mixing` the Student-t mixing weights' program value
@@ -2207,7 +2255,12 @@ cells"; ReactiveKernels' guide "JAX partial centering").
 
 Covered: random-effect blocks, Gaussian or Student-t, of one term or
 correlated terms (a sampled or known correlation, an `|ID|` block shared across
-predictors included), with sampled, bounded, known or R2D2-derived scales,
+predictors included, also when the predictors read its levels on different row
+sets through their own grouping columns, `(1 | p | a_g)` beside `(1 | p | b_g)`,
+joined by label: there each term is centred on its matched population
+coefficient alone at every level, or on 0 without one, as the native rows
+centre it; nothing is projected on a joined block's levels), with sampled,
+bounded, known or R2D2-derived scales,
 each term centred on 0 or on its
 predictor's unbounded population coefficients (including a lone scalar
 intercept, numeric columns, `factor(...)` levels, and the predictor's column of
