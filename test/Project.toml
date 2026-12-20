@@ -694,11 +694,11 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "6bd174144bbc2c119999ca0a3740162cda256e7a"
+rev = "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "6bd174144bbc2c119999ca0a3740162cda256e7a"
+rev = "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"
 subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]

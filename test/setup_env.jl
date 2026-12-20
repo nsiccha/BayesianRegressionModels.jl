@@ -984,10 +984,15 @@ const PINS = [
     # unboxed. The caller-defined `sum_of(exp(dg[k]) for k in 1:n3)` in
     # test/model_comprehensions.jl otherwise stops with an
     # EnzymeRuntimeActivityError.
-    # 6bd17414 (0.13.224) / libEnzyme f281abbb includes forwarded_references.
-    # Reverse keeps the layouts of a Matrix{Bool} and a BitMatrix separate
-    # in the grouped HSGP space-time panel (test/nlme_svi.jl).
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "6bd174144bbc2c119999ca0a3740162cda256e7a"),  # dogfood
+    # 5270f5c2 (0.13.228) / libEnzyme 5179460b contains 6bd17414 and still
+    # registers `forwarded_references`: Reverse keeps the layouts of a
+    # Matrix{Bool} and a BitMatrix separate in the grouped HSGP space-time panel
+    # (test/nlme_svi.jl). It also registers `bypassed_use_adjoints` (Enzyme snag
+    # reverse-nan-for-eea5b19e): Reverse gives a zero, not NaN, for a product
+    # such as `upper * (1 / mu)` at `upper = Inf` that the taken path never
+    # reads. The truncated `family_by` response with one `hi = Inf` in
+    # test/family_by.jl needs it.
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag

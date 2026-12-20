@@ -55,7 +55,7 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "6bd174144bbc2c119999ca0a3740162cda256e7a"
+rev = "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"
 
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
