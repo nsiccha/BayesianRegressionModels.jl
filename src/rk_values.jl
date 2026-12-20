@@ -237,7 +237,7 @@ _rk_bucket_eta(bucket) = something(bucket.eta_input, bucket.lkj_eta)
 function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindings;
         level_indices, level_sources=Dict{Symbol,Symbol}(), predictors=(),
         population_priors=Dict(), coordinates=nothing, columns=(;), collection_cell=false,
-        laws=nothing, completed=nothing)
+        laws=nothing, completed=nothing, r2d2s=Dict())
     grouping = bucket.grouping
     K = length(bucket.margins)
     group = first(grouping.columns)
@@ -322,20 +322,23 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
                 Tuple(Symbol(draws, ".tau_", k) for k in 1:K),
             z=Symbol(draws, ".z"), L=K == 1 ? nothing : Symbol(draws, ".L"),
             scale_priors=Tuple(priors)))
-    elseif bucket.decomposition !== nothing
-        # Shared R2D2M2 budgets derive the scales in the main block; the
-        # component still owns its correlation factor and draws.
+    elseif bucket.decomposition !== nothing || haskey(r2d2s, first(bucket.margins).predictor)
+        # Both allocations supply scales to the same group component. The
+        # component still owns its correlation factor and standardized draws.
         tau = _rk_ast_fresh_name(string(draws, "_tau"), taken)
-        r2d2 = _rk_ast_ranef_r2d2!(definitions, stmts, bucket, tau, bindings, taken,
-            predictors, population_priors; stem_base=draws)
+        residual = bucket.decomposition === nothing
+        r2d2 = residual ? _rk_ast_residual_scales!(stmts, bucket, tau, r2d2s) :
+            _rk_ast_ranef_r2d2!(definitions, stmts, bucket, tau, bindings, taken,
+                predictors, population_priors; stem_base=draws)
         _rk_ast_group_component!(definitions, stmts, taken, draws, levels_of, K,
             _rk_bucket_eta(bucket), (); scale_value=tau, fitted_levels,
             laws)
-        # Read by adaptive centring alone (`_RK_ADAPTIVE_RECORD_KINDS`): each
-        # margin's derived scale (`_rk_ast_ranef_r2d2!`).
+        # Both supply centring scales. Whole-predictor budgets also pair
+        # their draws and factor by fitted level and semantic margin.
         _rk_coordinate_record!(coordinates, merge((; kind=:r2d2_ranef,
             group=grouping.form === :plain ? bucket.group : Tuple(grouping.columns),
             form=grouping.form, columns=Tuple(grouping.columns), id=bucket.id,
+            residual, margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
             margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
             z=Symbol(draws, ".z"), L=K == 1 ? nothing : Symbol(draws, ".L"), r2d2),
             _rk_joins_columns(grouping) ? (; joint_columns=grouping.columns) : (;)))
@@ -1152,6 +1155,7 @@ Base.@nospecializeinfer function _rk_predictor_components(@nospecialize(brmi::BR
         push!(r2d2_vectors, r2d2.phi)
     end
     _brm_validate_population_effect_defaults(brmi, matched_defaults)
+    isempty(r2d2_priors) || _rk_check_residual_buckets(buckets, r2d2_priors)
     for predictor in predictors, term in predictor.terms
         source = haskey(term.options, :zero_source) ? term.options.zero_source :
             term.kind in (:monotonic, :monotonic_summand) ? term.options.source : nothing

@@ -312,8 +312,8 @@ function _rk_check_adaptive_blocks(out)
     out
 end
 
-# An R2D2-scaled block (`sd(...) ~ r2d2(...)`, `:r2d2_ranef`) in derived-scale
-# form, as `_adaptive_r2d2_block` reads the SBBRMI emission. Margin `k`'s scale
+# A whole-predictor budget leaves `tau_bsv * sqrt(1 - R2)` for the
+# residual group margin. Under `sd(...) ~ r2d2(...)`, margin `k`'s scale
 # is `reference * sqrt(phi[entry] * R2 / (1 - R2))` (`brm_r2d2m2_scale`, unit
 # variance), so its log is linear in log-atoms of RK coordinates:
 # `log(reference)` (a constant, a data scalar, or a sampled positive scale's
@@ -360,8 +360,8 @@ function _rk_adaptive_r2d2_block(rk, record, levels, effects, pos, transforms,
             r2 = coordinate(spec.r2, "R2")
             bounds[r2] == (0.0, 1.0) || _rk_adaptive_refuse(record, "samples its " *
                 "`R2` under the RK transform `$(repr(transforms[r2]))`, not on (0, 1).")
-            push!(unit, (0.5, -0.5, r2))
-            if spec.n > 1
+            push!(unit, record.residual ? (0.0, 0.5, r2) : (0.5, -0.5, r2))
+            if !record.residual && spec.n > 1
                 phi = [coordinate(Symbol(spec.phi, ".", i), "share") for i in 1:spec.n - 1]
                 all(i -> transforms[i] === :simplex, phi) || _rk_adaptive_refuse(record,
                     "samples its shares `$(spec.phi)` under a transform other than " *

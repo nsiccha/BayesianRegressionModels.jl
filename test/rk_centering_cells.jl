@@ -1004,6 +1004,7 @@ function joined_centering_models(data)
             b ~ 1 + xb + (1 | p | b_g)
             c ~ 1 + xc + (1 | p | c_g)
             effect(a, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+            effect(b, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
             effect(c, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
             ya .~ BernoulliLogit.(a)
             yb .~ Normal.(b, sb)
@@ -1028,13 +1029,10 @@ end
         @test d.level_indices ==
               Tuple(Symbol(group_of[m.predictor], "_level") for m in d.margins)
         @test d.level_index === nothing
-        # The native rows centre every term on its matched coefficient alone, or
-        # on 0: `b` of `joined` has no intercept, and under a whole-predictor
-        # `r2d2` the rows read no unbounded intercept of `a` and `c`. (The
-        # R2D2 slopes themselves are population cells of the native wrapper
-        # since snag adaptive-centrin-fe1c24fa; these rows leave them out.)
+        # A whole-predictor budget leaves each population intercept outside
+        # the allocation. Only `b` of `joined` lacks a matching intercept.
         @test all(r -> isempty(r.location.terms), rows.cells)
-        centred_on_zero = label === :joined ? [:b] : label === :joined_r2d2 ? [:a, :c] : Symbol[]
+        centred_on_zero = label === :joined ? [:b] : Symbol[]
         @test sort!(unique([r.margin.predictor for r in rows.cells
                             if r.location.coefficient == 0])) == centred_on_zero
     end
