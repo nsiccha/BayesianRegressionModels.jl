@@ -69,9 +69,13 @@ function _rk_density_spec(inputs, body; valid=nothing)
     Core.eval(mod, _rk_density_definition(:brm_owned_density, inputs, :($valid ? $call : -Inf)))
 end
 
-# Probability on (lower, upper], including one-sided and unbounded limits.
-# Use the public law endpoints and the better-conditioned tail subtraction.
+# Probability on (lower, upper], including one-sided and unbounded limits
+# (`nothing`: the side has no bound). Use the public law endpoints and the
+# better-conditioned tail subtraction.
 function _rk_family_by_logmass(object, lower, upper)
+    lower === nothing && upper === nothing && return 0.0
+    lower === nothing && return :($upper == Inf ? 0.0 : $object.logcdf($upper))
+    upper === nothing && return :($lower == -Inf ? 0.0 : $object.logccdf($lower))
     sub = GlobalRef(BRM.LogExpFunctions, :logsubexp)
     :($lower == -Inf ? ($upper == Inf ? 0.0 : $object.logcdf($upper)) :
       $upper == Inf ? $object.logccdf($lower) :
@@ -124,19 +128,56 @@ function ReactiveKernelsPPL.sampling_distribution_graph(
     _rk_density_spec((:value, ports...), body)
 end
 
-function _rk_family_by_response_score(law, value)
+# The score of one law of a response, under the response's bounds (`nothing`
+# where a side has none), or `nothing` where the graph endpoints do not give it.
+# The bounds' score equals `logpdf` of Distributions' `truncated` and `censored`
+# law and its `logdiffcdf`, whose reverse gradient is NaN where a bound meets
+# the end of the law's support (0 or Inf for a Gamma).
+function _rk_family_by_response_score(law, value, kind, lower, upper)
     # Nested constructor graphs are left to their owning public mapping.
     any(arg -> arg isa NamedTuple, law.arguments) && return nothing
     object = ReactiveKernelsPPL.sampling_distribution_graph(law.constructor, law.arguments)
     object isa Expr || return nothing
-    :($object.logpdf($value))
+    density = :($object.logpdf($value))
+    kind === nothing && return density
+    # The tails leave out an atom at the lower bound, which a truncated
+    # discrete law counts: those keep the native constructors.
+    law.constructor isa Type && law.constructor <: BRM.ContinuousUnivariateDistribution &&
+        _rk_graph_has_log_tails(object) || return nothing
+    if kind === :truncated
+        score = :($density - $(_rk_family_by_logmass(object, lower, upper)))
+        upper === nothing || (score = :($value <= $upper ? $score : -Inf))
+        lower === nothing || (score = :($lower <= $value ? $score : -Inf))
+        return score
+    elseif kind === :censored
+        score = density
+        upper === nothing || (score = :($value < $upper ? $score :
+            $value == $upper ? $object.logccdf($upper) : -Inf))
+        lower === nothing || (score = :($lower < $value ? $score :
+            $lower == $value ? $object.logcdf($lower) : -Inf))
+        lower === nothing || upper === nothing ||
+            (score = :($lower == $value == $upper ? 0.0 : $score))
+        return score
+    elseif kind === :interval_censored && upper !== nothing
+        # The response is the interval's lower end: the mass on (value, upper].
+        return :($value < $upper ? $(_rk_family_by_logmass(object, value, upper)) : -Inf)
+    end
+    nothing
+end
+
+function _rk_graph_has_log_tails(object)
+    head = first(object.args)
+    head isa GlobalRef || return false
+    law = getfield(head.mod, head.name)
+    applicable(ReactiveKernels.kernel_endpoint_names, law) &&
+        issubset((:logcdf, :logccdf), ReactiveKernels.kernel_endpoint_names(law))
 end
 
 function BRM._rk_family_by_response_source!(defs, bindings, entry, ports, laws::Tuple,
         kind, weight)
-    kind === nothing || return nothing
+    lower, upper = (port in ports ? port : nothing for port in (:lower, :upper))
     terms = map(laws) do law
-        score = _rk_family_by_response_score(law, :value)
+        score = _rk_family_by_response_score(law, :value, kind, lower, upper)
         score === nothing ? nothing : weight === nothing ? score : :($weight * $score)
     end
     any(isnothing, terms) && return nothing

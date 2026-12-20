@@ -195,6 +195,58 @@ end
             for (y, c) in zip(d.y, d.ycode))
     check_family_by(bounded, (merge(td, (; ycode=[1, 2, 2, 1])), merge(td, (; ycode=[2, 1, 1, 2]))),
         bounded_oracle; label="truncated")
+
+    # The mass of each kind of window, for either selected law: inside the
+    # Gamma's support, and open above from its support's minimum or from inside.
+    windows = (
+        (0.1, 5.0, @brm begin
+            mu ~ LogNormal(0, 0.5)
+            y .~ truncated.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)), 0.1, 5.0)
+        end),
+        (0.0, nothing, @brm begin
+            mu ~ LogNormal(0, 0.5)
+            y .~ truncated.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)), 0.0, nothing)
+        end),
+        (0.1, nothing, @brm begin
+            mu ~ LogNormal(0, 0.5)
+            y .~ truncated.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)), 0.1, nothing)
+        end),
+    )
+    for (lower, upper, model) in windows
+        oracle(d) = nt -> logpdf(LogNormal(0, 0.5), nt.mu) +
+            sum(logpdf(truncated((c == 1 ? Normal(nt.mu, 1.0) : Gamma(2.0, nt.mu)), lower, upper), y)
+                for (y, c) in zip(d.y, d.ycode))
+        for ycode in ([1, 1, 1, 1], [2, 2, 2, 2], [1, 2, 2, 1])
+            data = merge(td, (; ycode))
+            check_family_by_rk(model(data), oracle(data))
+        end
+    end
+
+    # Censored responses, with entries at a bound: at both, then at the upper
+    # one with the lower at the Gamma's support minimum.
+    clamped = @brm begin
+        mu ~ LogNormal(0, 0.5)
+        y .~ censored.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)), lo, hi)
+    end
+    clamped_oracle(d) = nt -> logpdf(LogNormal(0, 0.5), nt.mu) +
+        sum(logpdf(censored((c == 1 ? Normal(nt.mu, 1.0) : Gamma(2.0, nt.mu)), d.lo, d.hi), y)
+            for (y, c) in zip(d.y, d.ycode))
+    # Interval-censored ones: from the support's minimum, and open above.
+    binned = @brm begin
+        mu ~ LogNormal(0, 0.5)
+        y .~ interval_censored.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)); upper=hi)
+    end
+    binned_oracle(d) = nt -> logpdf(LogNormal(0, 0.5), nt.mu) +
+        sum(Distributions.logdiffcdf((c == 1 ? Normal(nt.mu, 1.0) : Gamma(2.0, nt.mu)), hi, y)
+            for (y, hi, c) in zip(d.y, d.hi, d.ycode))
+    for ycode in ([1, 1, 1, 1], [2, 2, 2, 2], [1, 2, 2, 1], [2, 1, 1, 2])
+        for bounds in ((; lo=0.3, hi=4.1), (; lo=0.0, hi=4.1))
+            data = merge(td, bounds, (; ycode))
+            check_family_by_rk(clamped(data), clamped_oracle(data))
+        end
+        data = (; y=[0.0, 1.2, 4.1, 0.8], hi=[0.5, 2.0, Inf, 0.9], ycode)
+        check_family_by_rk(binned(data), binned_oracle(data))
+    end
 end
 
 @stestset "plate cells" begin

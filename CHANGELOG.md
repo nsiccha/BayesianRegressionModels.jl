@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.79
+
+- On RKBRMI, a `truncated`, `censored` or `interval_censored` `family_by`
+  response is scored by the same density graph as one without bounds, when
+  every law is continuous and has log tail functions. A truncated response
+  used Distributions' constructors before, and its reverse gradient was `NaN`
+  where a bound met the end of the law's support: `truncated.(family_by.(code,
+  Normal(mu, 1), Gamma(2, mu)), 0.0, 5.0)`, or no upper bound. Discrete laws
+  keep the constructors.
+
 ## 0.3.78
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.80 or later. Move its pin
