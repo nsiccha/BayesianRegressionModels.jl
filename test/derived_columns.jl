@@ -541,7 +541,7 @@ function uninferred_values(rk, want)
 end
 
 # The type Julia infers for the value of the program statement `name = f(args...)`,
-# its arguments literals or bound data.
+# including a scalar read from a one-element fit input.
 function inferred_statement_type(rk, name)
     program = BRM._rk_retained_program(rk)
     statement = only(s for s in program.main.args if Meta.isexpr(s, :(=)) &&
@@ -550,7 +550,12 @@ function inferred_statement_type(rk, name)
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     callee = getfield(ext._rk_program(rk).mod, first(call.args))
     inputs = rk_bound_data(rk)
-    argument_types = map(a -> a isa Symbol ? typeof(inputs[a]) : typeof(a), call.args[2:end])
+    argument_types = map(call.args[2:end]) do arg
+        arg isa Symbol && return typeof(inputs[arg])
+        BRM._rk_fit_scalar_read(arg) &&
+            return Base.promote_op(getindex, typeof(inputs[first(arg.args)]), Int)
+        typeof(arg)
+    end
     Base.promote_op(callee, argument_types...)
 end
 
@@ -586,9 +591,8 @@ end
     @test inferred_statement_type(rk, :z_loc) === Float64
     @test inferred_statement_type(rk, :z_scale) === Float64
     @test inferred_statement_type(rk, :x_moments) === Vector{Float64}
-    # A cut of a plate's value computes a scalar constant on every call from no
-    # input, and RK checks that recipe (with the evaluator untyped, it reports
-    # both constants).
+    # Also check the warnings for an unbound cut through a plate. RK may skip
+    # recipes with untyped inputs, so the direct inference checks above matter.
     subjects = (; subject=collect(1:6), age=[31.0, 45.0, 52.0, 38.0, 60.0, 27.0],
         obs_subject=repeat(1:6, inner=3), t=repeat([0.5, 1.0, 2.0], 6),
         y=randn(rng, 18), age_center=42.0, age_spread=11.0)
